@@ -1,0 +1,44 @@
+package announcement_responder
+
+import (
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+)
+
+// DedupeCapacity is dedupeCapacity, for the external test suite in this
+// directory.
+//
+// The bound is worth measuring against a ceremony that actually ran, and the
+// tests that run one live in package signer_test. Aliased rather than
+// restated there so a change to the production constant moves the assertion
+// with it: an attempt that reaches this ceiling ends permanently and cannot
+// be reminted, so a ceiling quietly lowered under a real ceremony's own
+// envelope count is an account that dies mid-DKG.
+const DedupeCapacity = dedupeCapacity
+
+// ProtocolCodeForTest exposes the production resolver to external tests
+// without duplicating its classification table.
+func ProtocolCodeForTest(err error) pairing.ErrorCode { return protocolCode(err) }
+
+// DeadlineUnixMsForTest reads the ONE deadline a live attempt is currently
+// bounded by (attempt.go's deadlineUnixMs, under its own lock), for the
+// external test suite's Worker.ExtendLease cases.
+//
+// It exists because the alternative -- waiting on a real Receive to time out
+// or not -- races the Go scheduler against whatever else this package's
+// other tests are doing at the same moment, and this package also runs real
+// native cb-mpc computations on ten-plus OS threads apiece: a wall-clock
+// margin generous enough to survive that contention makes the suite slow, and
+// one that is not generous enough is an intermittent failure with no defect
+// behind it. Reading the exact value ExtendLease computed removes the race
+// instead of budgeting around it. The second return is false for an attempt
+// this process is not running, which "the deadline is 0" cannot distinguish
+// from "the deadline really is zero".
+func (r *Relay) DeadlineUnixMsForTest(attemptID ids.AttemptID) (int64, bool) {
+	attempt, live := r.attemptFor(attemptID)
+	if !live {
+		return 0, false
+	}
+
+	return attempt.deadline(), true
+}

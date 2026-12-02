@@ -1,0 +1,636 @@
+package auth_service_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/pquerna/otp/totp"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/app/auth_service"
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/authcrypto"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+	"github.com/vilna-io/vks-signer/internal/view"
+	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+)
+
+type passwordHasher struct{ verified, release chan struct{} }
+
+func (*passwordHasher) Hash(_ context.Context, p []byte) (string, error) {
+	return "test:" + string(p), nil
+}
+func (h *passwordHasher) Verify(_ context.Context, phc string, password []byte) (bool, error) {
+	verified := phc == "test:"+string(password)
+	if h.verified != nil {
+		close(h.verified)
+		<-h.release
+	}
+
+	return verified, nil
+}
+func (*passwordHasher) VerifyDummy(context.Context, []byte) error { return nil }
+
+type protector struct{}
+
+func (protector) SealTOTP(_ context.Context, _ auth.TOTPBinding, p []byte) ([]byte, error) {
+	return append([]byte(nil), p...), nil
+}
+func (protector) OpenTOTP(_ context.Context, _ auth.TOTPBinding, p []byte) (*secretbuf.Buf, error) {
+	return secretbuf.Wrap(append([]byte(nil), p...)), nil
+}
+
+type fixture struct {
+	service  *auth_service.Service
+	repo     *postgres.AuthRepo
+	manager  *postgres.Manager
+	now      time.Time
+	user     auth.User
+	hash     *passwordHasher
+	signerID ids.SignerID
+}
+
+func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
+	t.Helper()
+	db := pgtest.New(t, "../../../database/postgres/migrations")
+	database := postgres.NewDatabase(db.Pool(t))
+	repo := postgres.NewAuthRepo(database)
+	manager := postgres.NewManager(database)
+	fixture := &fixture{
+		repo:    repo,
+		manager: manager,
+		now:     time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC),
+		hash:    &passwordHasher{},
+	}
+	uid, err := ids.NewUserID()
+	require.NoError(t, err)
+	signer, err := ids.NewSignerID()
+	require.NoError(t, err)
+	fixture.signerID = signer
+	fixture.user = auth.User{
+		ID:                 uid,
+		Login:              "Owner",
+		Role:               auth.RoleOwner,
+		State:              state,
+		PasswordPHC:        "test:temporary",
+		CredentialsVersion: 1,
+		CreatedAt:          fixture.now,
+		UpdatedAt:          fixture.now,
+	}
+	if state == auth.UserPending {
+		expiry := fixture.now.Add(24 * time.Hour)
+		fixture.user.TemporaryExpiresAt = &expiry
+	}
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		inputErr1 := repo.InsertUser(ctx, fixture.user)
+		if inputErr1 != nil {
+			return inputErr1
+		}
+		settings, err := repo.LockSettings(ctx, true)
+		if err != nil {
+			return err
+		}
+		settings.Policy = policy
+
+		return repo.UpdateSettings(ctx, settings)
+	}))
+	fixture.service = auth_service.New(
+		repo,
+		manager,
+		fixture.hash,
+		authcrypto.NewTOTPCodes(),
+		protector{},
+		signer,
+		func() time.Time { return fixture.now },
+		auth_service.Config{
+			TempPasswordTTL:   24 * time.Hour,
+			SessionTTL:        12 * time.Hour,
+			SessionIdleTTL:    30 * time.Minute,
+			LimitedSessionTTL: 10 * time.Minute,
+			TOTPDraftTTL:      5 * time.Minute,
+		},
+	)
+
+	return fixture
+}
+func (fixture *fixture) login(t *testing.T) view.AuthIssuedSession {
+	t.Helper()
+	v, err := fixture.service.CreateSession(
+		t.Context(),
+		auth_service.CreateSessionDTO{Login: "owner", Password: []byte("temporary")},
+	)
+	require.NoError(t, err)
+
+	return v
+}
+func (fixture *fixture) principal(t *testing.T, token string) auth.Principal {
+	t.Helper()
+	p, err := fixture.service.Authenticate(t.Context(), token, false)
+	require.NoError(t, err)
+
+	return p
+}
+func setupCode(t *testing.T, v view.AuthTOTPSetup, now time.Time) string {
+	t.Helper()
+	u, err := url.Parse(v.URI)
+	require.NoError(t, err)
+	code, err := totp.GenerateCode(u.Query().Get("secret"), now)
+	require.NoError(t, err)
+
+	return code
+}
+func proof(v view.AuthTOTPSetup, code string) *auth_service.SetupProof {
+	return &auth_service.SetupProof{SetupID: ids.GenerationIDFromUUID(v.SetupID), Code: code}
+}
+
+// Removing transition-specific expiry or revocation must break these flows.
+func TestSessionFlows(t *testing.T) {
+	t.Parallel()
+	t.Run("pending activation rotates token", func(t *testing.T) {
+		t.Parallel()
+		fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+		v := fixture.login(t)
+		require.Equal(t, "activation_required", v.Session.Flow.State)
+		p := fixture.principal(t, v.Token)
+		_, err := fixture.service.Activate(t.Context(), p, auth_service.ActivateDTO{Password: []byte("temporary")})
+		require.Error(t, err)
+		login := "NewOwner"
+		activated, err := fixture.service.Activate(
+			t.Context(),
+			p,
+			auth_service.ActivateDTO{Login: &login, Password: []byte("new permanent password")},
+		)
+		require.NoError(t, err)
+		require.Equal(t, "authenticated", activated.Session.Flow.State)
+		require.NotEqual(t, v.Token, activated.Token)
+		_, err = fixture.service.Authenticate(t.Context(), v.Token, false)
+		require.ErrorIs(t, err, auth.ErrUnauthorized)
+		_, err = fixture.service.CreateSession(
+			t.Context(),
+			auth_service.CreateSessionDTO{Login: login, Password: []byte("new permanent password")},
+		)
+		require.NoError(t, err)
+	})
+	t.Run("required activation is atomic", func(t *testing.T) {
+		t.Parallel()
+		fixture := setup(t, auth.UserPending, auth.PolicyRequired)
+		v := fixture.login(t)
+		p := fixture.principal(t, v.Token)
+		_, err := fixture.service.Activate(
+			t.Context(),
+			p,
+			auth_service.ActivateDTO{Password: []byte("new permanent password")},
+		)
+		require.ErrorIs(t, err, auth.ErrPolicyInvalid)
+		draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
+		require.NoError(t, err)
+		out, err := fixture.service.Activate(
+			t.Context(),
+			p,
+			auth_service.ActivateDTO{
+				Password: []byte("new permanent password"),
+				TOTP:     proof(draft, setupCode(t, draft, fixture.now)),
+			},
+		)
+		require.NoError(t, err)
+		require.Equal(t, "authenticated", out.Session.Flow.State)
+		login, err := fixture.service.CreateSession(
+			t.Context(),
+			auth_service.CreateSessionDTO{Login: "owner", Password: []byte("new permanent password")},
+		)
+		require.NoError(t, err)
+		require.Equal(t, "totp_required", login.Session.Flow.State)
+	})
+	t.Run("setup restriction survives policy relaxation", func(t *testing.T) {
+		t.Parallel()
+		fixture := setup(t, auth.UserActive, auth.PolicyRequired)
+		v := fixture.login(t)
+		require.Equal(t, "totp_setup_required", v.Session.Flow.State)
+		p := fixture.principal(t, v.Token)
+		require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
+			settings, err := fixture.repo.LockSettings(ctx, true)
+			if err != nil {
+				return err
+			}
+			settings.Policy = auth.PolicyOptional
+			settings.PolicyVersion++
+
+			return fixture.repo.UpdateSettings(ctx, settings)
+		}))
+		require.ErrorIs(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
+			_, err := fixture.service.Authorize(ctx, p, auth.ActionReadWork, nil)
+
+			return err
+		}), auth.ErrForbidden)
+		draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
+		require.NoError(t, err)
+		out, err := fixture.service.ConfirmTOTPSetup(
+			t.Context(),
+			p,
+			auth_service.ConfirmSetupDTO{SetupProof: *proof(draft, setupCode(t, draft, fixture.now))},
+		)
+		require.NoError(t, err)
+		require.NotNil(t, out)
+		require.Equal(t, "authenticated", out.Session.Flow.State)
+	})
+}
+func TestSessionTimeAndActivity(t *testing.T) {
+	t.Parallel()
+	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	v := fixture.login(t)
+	p := fixture.principal(t, v.Token)
+	initial := v.Session.IdleExpiresAt
+	fixture.now = fixture.now.Add(5 * time.Minute)
+	current, err := fixture.service.Current(t.Context(), p)
+	require.NoError(t, err)
+	require.Equal(t, initial, current.IdleExpiresAt)
+	_, err = fixture.service.Authenticate(t.Context(), v.Token, false)
+	require.NoError(t, err)
+	current, err = fixture.service.Current(t.Context(), p)
+	require.NoError(t, err)
+	require.Equal(t, initial, current.IdleExpiresAt)
+	_, err = fixture.service.Authenticate(t.Context(), v.Token, true)
+	require.NoError(t, err)
+	current, err = fixture.service.Current(t.Context(), p)
+	require.NoError(t, err)
+	require.Equal(t, fixture.now.Add(30*time.Minute), current.IdleExpiresAt)
+	fixture.now = current.IdleExpiresAt
+	_, err = fixture.service.Authenticate(t.Context(), v.Token, true)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	require.ErrorIs(t, fixture.service.Logout(t.Context(), p), auth.ErrUnauthorized)
+	fresh := fixture.login(t)
+	currentPrincipal := fixture.principal(t, fresh.Token)
+	require.NoError(t, fixture.service.Logout(t.Context(), currentPrincipal))
+	_, err = fixture.service.Authenticate(t.Context(), fresh.Token, true)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	row, err := fixture.repo.GetSessionByVerifier(t.Context(), sha256.Sum256([]byte(fresh.Token)))
+	require.NoError(t, err)
+	require.Nil(t, row)
+}
+func TestTOTPGenerationIsolation(t *testing.T) {
+	t.Parallel()
+	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	a := fixture.login(t)
+	b := fixture.login(t)
+	principalA := fixture.principal(t, a.Token)
+	principalB := fixture.principal(t, b.Token)
+	draftB, err := fixture.service.CreateTOTPSetup(t.Context(), principalB)
+	require.NoError(t, err)
+	old, err := fixture.service.CreateTOTPSetup(t.Context(), principalA)
+	require.NoError(t, err)
+	draft, err := fixture.service.CreateTOTPSetup(t.Context(), principalA)
+	require.NoError(t, err)
+	preservedB, err := fixture.repo.GetDraft(
+		t.Context(),
+		principalB.SessionID(),
+		ids.GenerationIDFromUUID(draftB.SetupID),
+	)
+	require.NoError(t, err)
+	require.NotNil(t, preservedB)
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	_, err = fixture.service.ConfirmTOTPSetup(
+		t.Context(),
+		principalA,
+		auth_service.ConfirmSetupDTO{
+			SetupProof:   *proof(old, setupCode(t, old, fixture.now)),
+			Confirmation: &confirmation,
+		},
+	)
+	require.ErrorIs(t, err, auth.ErrStateConflict)
+	_, err = fixture.service.ConfirmTOTPSetup(
+		t.Context(),
+		principalB,
+		auth_service.ConfirmSetupDTO{
+			SetupProof:   *proof(draft, setupCode(t, draft, fixture.now)),
+			Confirmation: &confirmation,
+		},
+	)
+	require.ErrorIs(t, err, auth.ErrStateConflict)
+	_, err = fixture.service.ConfirmTOTPSetup(
+		t.Context(),
+		principalA,
+		auth_service.ConfirmSetupDTO{
+			SetupProof:   *proof(draft, setupCode(t, draft, fixture.now.Add(30*time.Second))),
+			Confirmation: &confirmation,
+		},
+	)
+	require.NoError(t, err)
+	login := fixture.login(t)
+	require.Equal(t, "totp_required", login.Session.Flow.State)
+	p := fixture.principal(t, login.Token)
+	_, err = fixture.service.VerifyTOTP(t.Context(), p, setupCode(t, draft, fixture.now))
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	fixture.now = fixture.now.Add(time.Minute)
+	out, err := fixture.service.VerifyTOTP(t.Context(), p, setupCode(t, draft, fixture.now))
+	require.NoError(t, err)
+	require.Equal(t, "authenticated", out.Session.Flow.State)
+}
+
+// A failed replacement must preserve the original factor and leave its code
+// usable, while a committed personal change revokes every session and draft.
+func TestPersonalChangesRevokeAll(t *testing.T) {
+	t.Parallel()
+	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	v := fixture.login(t)
+	p := fixture.principal(t, v.Token)
+	original, err := fixture.service.CreateTOTPSetup(t.Context(), p)
+	require.NoError(t, err)
+	password := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	_, err = fixture.service.ConfirmTOTPSetup(
+		t.Context(),
+		p,
+		auth_service.ConfirmSetupDTO{
+			SetupProof:   *proof(original, setupCode(t, original, fixture.now)),
+			Confirmation: &password,
+		},
+	)
+	require.NoError(t, err)
+	fixture.now = fixture.now.Add(30 * time.Second)
+	login := fixture.login(t)
+	limited := fixture.principal(t, login.Token)
+	full, err := fixture.service.VerifyTOTP(t.Context(), limited, setupCode(t, original, fixture.now))
+	require.NoError(t, err)
+	p = fixture.principal(t, full.Token)
+	other := fixture.login(t)
+	otherPrincipal := fixture.principal(t, other.Token)
+	require.Equal(t, auth.SessionTOTPRequired, otherPrincipal.State())
+	replacement, err := fixture.service.CreateTOTPSetup(t.Context(), p)
+	require.NoError(t, err)
+	fixture.now = fixture.now.Add(30 * time.Second)
+	oldCode := setupCode(t, original, fixture.now)
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: oldCode}
+	_, err = fixture.service.ConfirmTOTPSetup(
+		t.Context(),
+		p,
+		auth_service.ConfirmSetupDTO{SetupProof: *proof(replacement, "invalid"), Confirmation: &confirmation},
+	)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	active, err := fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
+	require.NoError(t, err)
+	require.Equal(t, original.SetupID, active.GenerationID.UUID())
+	// A correct new proof plus a wrong current factor also rolls back the new step.
+	wrong := auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: "invalid"}
+	_, err = fixture.service.ConfirmTOTPSetup(
+		t.Context(),
+		p,
+		auth_service.ConfirmSetupDTO{
+			SetupProof:   *proof(replacement, setupCode(t, replacement, fixture.now)),
+			Confirmation: &wrong,
+		},
+	)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	_, err = fixture.service.ConfirmTOTPSetup(
+		t.Context(),
+		p,
+		auth_service.ConfirmSetupDTO{
+			SetupProof:   *proof(replacement, setupCode(t, replacement, fixture.now)),
+			Confirmation: &confirmation,
+		},
+	)
+	require.NoError(t, err)
+	for _, token := range []string{full.Token, other.Token} {
+		_, err = fixture.service.Authenticate(t.Context(), token, false)
+		require.ErrorIs(t, err, auth.ErrUnauthorized)
+	}
+	draft, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationIDFromUUID(replacement.SetupID))
+	require.NoError(t, err)
+	require.Nil(t, draft)
+	fixture.now = fixture.now.Add(30 * time.Second)
+	login = fixture.login(t)
+	limited = fixture.principal(t, login.Token)
+	full, err = fixture.service.VerifyTOTP(t.Context(), limited, setupCode(t, replacement, fixture.now))
+	require.NoError(t, err)
+	p = fixture.principal(t, full.Token)
+	fixture.now = fixture.now.Add(30 * time.Second)
+	require.NoError(
+		t,
+		fixture.service.ChangePassword(
+			t.Context(),
+			p,
+			auth_service.ChangePasswordDTO{
+				Password: []byte("updated permanent password"),
+				Confirmation: auth.Confirmation{
+					Kind: auth.ConfirmationTOTP,
+					Code: setupCode(t, replacement, fixture.now),
+				},
+			},
+		),
+	)
+	_, err = fixture.service.Authenticate(t.Context(), full.Token, true)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	login, err = fixture.service.CreateSession(
+		t.Context(),
+		auth_service.CreateSessionDTO{Login: "owner", Password: []byte("updated permanent password")},
+	)
+	require.NoError(t, err)
+	limited = fixture.principal(t, login.Token)
+	fixture.now = fixture.now.Add(30 * time.Second)
+	full, err = fixture.service.VerifyTOTP(t.Context(), limited, setupCode(t, replacement, fixture.now))
+	require.NoError(t, err)
+	p = fixture.principal(t, full.Token)
+	fixture.now = fixture.now.Add(30 * time.Second)
+	require.NoError(
+		t,
+		fixture.service.DisableTOTP(
+			t.Context(),
+			p,
+			auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: setupCode(t, replacement, fixture.now)},
+		),
+	)
+	active, err = fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
+	require.NoError(t, err)
+	require.Nil(t, active)
+	_, err = fixture.service.Authenticate(t.Context(), full.Token, false)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+}
+func TestPendingExpiryAtEveryStep(t *testing.T) {
+	t.Parallel()
+	for _, operation := range []string{"login", "authenticate", "current", "setup", "activate"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+			v := fixture.login(t)
+			p := fixture.principal(t, v.Token)
+			fixture.now = *fixture.user.TemporaryExpiresAt
+			var err error
+			switch operation {
+			case "login":
+				_, err = fixture.service.CreateSession(
+					t.Context(),
+					auth_service.CreateSessionDTO{Login: "owner", Password: []byte("temporary")},
+				)
+			case "authenticate":
+				_, err = fixture.service.Authenticate(t.Context(), v.Token, true)
+			case "current":
+				_, err = fixture.service.Current(t.Context(), p)
+			case "setup":
+				_, err = fixture.service.CreateTOTPSetup(t.Context(), p)
+			case "activate":
+				_, err = fixture.service.Activate(
+					t.Context(),
+					p,
+					auth_service.ActivateDTO{Password: []byte("new permanent password")},
+				)
+			default:
+				t.Fatal("unknown operation")
+			}
+			require.ErrorIs(t, err, auth.ErrUnauthorized)
+		})
+	}
+}
+func TestOperatorCannotRenameOnActivation(t *testing.T) {
+	t.Parallel()
+	fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+	require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
+		fixture.user.Role = auth.RoleOperator
+
+		return fixture.repo.UpdateUser(ctx, fixture.user)
+	}))
+	v := fixture.login(t)
+	p := fixture.principal(t, v.Token)
+	login := "other"
+	_, err := fixture.service.Activate(
+		t.Context(),
+		p,
+		auth_service.ActivateDTO{Login: &login, Password: []byte("new permanent password")},
+	)
+	require.ErrorIs(t, err, auth.ErrForbidden)
+}
+func TestDraftExpiryLogoutAndReset(t *testing.T) {
+	t.Parallel()
+	for _, operation := range []string{"expiry", "logout", "reset"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+			v := fixture.login(t)
+			p := fixture.principal(t, v.Token)
+			draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
+			require.NoError(t, err)
+			switch operation {
+			case "expiry":
+				fixture.now = draft.ExpiresAt
+			case "logout":
+				require.NoError(t, fixture.service.Logout(t.Context(), p))
+			case "reset":
+				reset(t, fixture)
+			default:
+				t.Fatal("unknown operation")
+			}
+			confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+			_, err = fixture.service.ConfirmTOTPSetup(
+				t.Context(),
+				p,
+				auth_service.ConfirmSetupDTO{
+					SetupProof:   *proof(draft, setupCode(t, draft, fixture.now)),
+					Confirmation: &confirmation,
+				},
+			)
+			if operation == "expiry" {
+				require.ErrorIs(t, err, auth.ErrStateConflict)
+			} else {
+				require.ErrorIs(t, err, auth.ErrUnauthorized)
+			}
+		})
+	}
+}
+
+func TestTemporaryPasswordBoundsAndEquality(t *testing.T) {
+	t.Parallel()
+	fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+	temporary := []byte("a temporary password")
+	require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
+		fixture.user.PasswordPHC = "test:" + string(temporary)
+
+		return fixture.repo.UpdateUser(ctx, fixture.user)
+	}))
+	issued, err := fixture.service.CreateSession(
+		t.Context(),
+		auth_service.CreateSessionDTO{Login: "owner", Password: temporary},
+	)
+	require.NoError(t, err)
+	p := fixture.principal(t, issued.Token)
+	_, err = fixture.service.Activate(t.Context(), p, auth_service.ActivateDTO{Password: temporary})
+	require.ErrorIs(t, err, auth.ErrPasswordInvalid)
+	require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
+		fixture.user.PasswordPHC = "test:x"
+
+		return fixture.repo.UpdateUser(ctx, fixture.user)
+	}))
+	_, err = fixture.service.CreateSession(
+		t.Context(),
+		auth_service.CreateSessionDTO{Login: "owner", Password: []byte("x")},
+	)
+	require.NoError(t, err)
+}
+func TestActivityCapsAtAbsoluteExpiry(t *testing.T) {
+	t.Parallel()
+	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	v := fixture.login(t)
+	p := fixture.principal(t, v.Token)
+	for range 28 {
+		fixture.now = fixture.now.Add(25 * time.Minute)
+		_, err := fixture.service.Authenticate(t.Context(), v.Token, true)
+		require.NoError(t, err)
+	}
+	current, err := fixture.service.Current(t.Context(), p)
+	require.NoError(t, err)
+	require.Equal(t, v.Session.ExpiresAt, current.IdleExpiresAt)
+	fixture.now = v.Session.ExpiresAt
+	_, err = fixture.service.Authenticate(t.Context(), v.Token, true)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+}
+
+// A forged flow snapshot cannot skip the full session's password confirmation.
+func TestForgedFlowCannotSkipConfirmation(t *testing.T) {
+	t.Parallel()
+	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	issued := fixture.login(t)
+	principal := fixture.principal(t, issued.Token)
+	draft, err := fixture.service.CreateTOTPSetup(t.Context(), principal)
+	require.NoError(t, err)
+	forged, err := auth.NewPrincipal(
+		auth.Session{
+			ID:                 principal.SessionID(),
+			UserID:             principal.UserID(),
+			State:              auth.SessionTOTPSetupRequired,
+			CredentialsVersion: principal.CredentialsVersion(),
+		},
+		fixture.user,
+	)
+	require.NoError(t, err)
+	wrong := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("wrong")}
+	_, err = fixture.service.ConfirmTOTPSetup(
+		t.Context(),
+		forged,
+		auth_service.ConfirmSetupDTO{SetupProof: *proof(draft, setupCode(t, draft, fixture.now)), Confirmation: &wrong},
+	)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+}
+
+func TestCredentialsVersionRejectsBeforeIdleWrite(t *testing.T) {
+	t.Parallel()
+	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	issued := fixture.login(t)
+	fixture.now = fixture.now.Add(5 * time.Minute)
+	require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
+		users, err := fixture.repo.LockUsers(ctx, []auth.UserID{fixture.user.ID})
+		if err != nil {
+			return err
+		}
+		user := users[0]
+		user.CredentialsVersion++
+
+		return fixture.repo.UpdateUser(ctx, user)
+	}))
+	_, err := fixture.service.Authenticate(t.Context(), issued.Token, true)
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	row, err := fixture.repo.GetSessionByVerifier(t.Context(), sha256.Sum256([]byte(issued.Token)))
+	require.NoError(t, err)
+	require.NotNil(t, row)
+	require.Equal(t, issued.Session.IdleExpiresAt, row.IdleExpiresAt)
+}

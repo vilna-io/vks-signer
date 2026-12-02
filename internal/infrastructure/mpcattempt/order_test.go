@@ -1,0 +1,176 @@
+package mpcattempt_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+
+	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/chain"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
+	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+)
+
+// recorder is the order every step of one attempt happened in.
+type recorder struct {
+	mu    sync.Mutex
+	steps []string
+}
+
+func newRecorder() *recorder { return &recorder{mu: sync.Mutex{}, steps: nil} }
+
+func (r *recorder) step(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.steps = append(r.steps, name)
+}
+
+func (r *recorder) taken() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return append([]string(nil), r.steps...)
+}
+
+// runContextKey distinguishes the attempt's context from its caller's.
+type runContextKey struct{}
+
+// recordingAttempts is the registry, recording when the attempt became live.
+type recordingAttempts struct {
+	into      *recorder
+	directory pairing.Directory
+}
+
+func (a recordingAttempts) Directory() (pairing.Directory, error) {
+	a.into.step("resolve")
+
+	return a.directory, nil
+}
+
+func (a recordingAttempts) Open(
+	_ context.Context, _ mpc.AttemptBinding, _ pairing.Roster, _ ids.SignerID,
+) (mpc.OpenedAttempt, error) {
+	a.into.step("register")
+
+	return mpc.OpenedAttempt{
+		Transport: nil,
+		Context:   context.WithValue(context.Background(), runContextKey{}, true),
+		Quiesce:   func() {},
+		Release:   func() {},
+	}, nil
+}
+
+// recordingBackend is the crypto adapter, recording when the computation began.
+//
+// It reports the REAL build's descriptors: what the capability check compares
+// an account manifest against is a property of the binary, and a double that
+// invented its own would make every fixture manifest unrunnable or every
+// manifest runnable, neither of which is the question these tests ask.
+type recordingBackend struct {
+	into *recorder
+	key  []byte
+
+	// onCreateShare and onSignDigests, when set, are handed the context the
+	// corresponding call actually received. Every test but
+	// TestTheNativeCallRunsUnderTheRunsOwnContext leaves both nil, so nothing
+	// about their own behaviour changes.
+	onCreateShare func(context.Context)
+	onSignDigests func(context.Context)
+}
+
+func (recordingBackend) Descriptors() []mpc.Descriptor { return cbmpc.New().Descriptors() }
+
+func (b recordingBackend) CreateShare(
+	ctx context.Context, _ mpc.CreateShareRequest, _ mpc.Transport,
+) (mpc.CreateShareResult, error) {
+	b.into.step("compute")
+
+	if b.onCreateShare != nil {
+		b.onCreateShare(ctx)
+	}
+
+	return mpc.CreateShareResult{
+		Material:  secretbuf.Wrap([]byte("a share")),
+		PublicKey: b.key,
+	}, nil
+}
+
+func (b recordingBackend) SignDigests(
+	ctx context.Context, _ mpc.SignDigestsRequest, _ mpc.Material, _ mpc.Transport,
+) ([]chain.Signature, error) {
+	b.into.step("sign")
+
+	if b.onSignDigests != nil {
+		b.onSignDigests(ctx)
+	}
+
+	return nil, nil
+}
+
+// passthroughCustody seals by copying: what is under test is the order, not
+// the encryption.
+type passthroughCustody struct{}
+
+func (passthroughCustody) Seal(
+	_ context.Context, _ domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+) (secret.Sealed, error) {
+	return secret.Sealed{KDFVersion: 1, Ciphertext: append([]byte(nil), plaintext.Bytes()...)}, nil
+}
+
+func (passthroughCustody) Open(
+	context.Context, domainsigner.MaterialBinding, secret.Sealed,
+) (*secretbuf.Buf, error) {
+	return secretbuf.Wrap(nil), nil
+}
+
+// doubledExecution is one party wired to the recording backend, so a test can
+// assert what happened BEFORE the computation was reached.
+func doubledExecution(t *testing.T, live *mpcVault, order *recorder) *mpcattempt.Execution {
+	t.Helper()
+
+	accountKey, err := secp256k1.GeneratePrivateKey()
+	require.NoError(t, err)
+
+	return mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
+		Backend:  recordingBackend{into: order, key: accountKey.PubKey().SerializeUncompressed()},
+		Attempts: recordingAttempts{into: order, directory: live.directory},
+		Bindings: live.parties[0].bindings,
+		Custody:  passthroughCustody{},
+		Identity: live.parties[0],
+		Chains:   executionChains,
+		Now:      live.clock(),
+	})
+}
+
+// The attempt is LIVE before the computation starts, and that ordering is the
+// whole of the guarantee this signer gives a faster peer.
+//
+// cb-mpc broadcasts its first round-message from inside CreateShare. If the
+// registry learned about the attempt only afterwards, this signer's own first
+// envelope would be on the wire while an envelope coming back had nothing to
+// be judged against.
+func TestTheAttemptIsRegisteredBeforeTheComputationBegins(t *testing.T) {
+	t.Parallel()
+
+	order := newRecorder()
+	live := newMPCVault(t)
+	manifest := live.account
+
+	_, _, err := doubledExecution(t, live, order).RunDKG(t.Context(), mpc.DKGRequest{
+		Attempt: live.attempt(account.AttemptKindDKG), Manifest: &manifest,
+	})
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"resolve", "register", "compute"}, order.taken(),
+		"the computation began before the attempt was live")
+}

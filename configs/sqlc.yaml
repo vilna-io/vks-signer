@@ -1,0 +1,22 @@
+version: "2"
+sql:
+  - engine: "postgresql"
+    queries: "../internal/infrastructure/postgres/sql/*.sql"
+    schema: "../database/postgres/migrations/*.up.sql"
+    gen:
+      go:
+        package: "sqlc"
+        out: "../internal/infrastructure/postgres/sqlc"
+        sql_package: "pgx/v5"
+        emit_db_tags: true
+        emit_methods_with_db_argument: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          # exec mode must distinguish JSON from bytea without server descriptions.
+          - db_type: "jsonb"
+            go_type:
+              import: "encoding/json"
+              type: "RawMessage"

@@ -1,0 +1,736 @@
+package artifacts
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/keyprofile"
+)
+
+// This file holds AccountCertificate.Verify's fifteen checks and the
+// per-check detail helpers they share, split out of certificate.go for size.
+// certificate.go keeps the type, its Canonical/Hash encoding and the
+// Verify/VerifyDraft dispatch; nothing here changes what a check reads or
+// what a detail says.
+
+// challengeHashPrefix is the required prefix of an ActivationTest's
+// ChallengeHash, matching ActivationChallenge.Hash's own formatting.
+const challengeHashPrefix = "sha256:"
+
+// challengeHashHexLen is the length in hex characters of the digest
+// ActivationChallenge.Hash carries after its "sha256:" prefix.
+const challengeHashHexLen = sha256.Size * 2
+
+// checkVaultManifestValid is check 1: the certificate's own layout version,
+// and the embedded vault manifest satisfying its own structural rules.
+func (c *AccountCertificate) checkVaultManifestValid() Check {
+	const name = "vault manifest is valid"
+	if c.Version != AccountCertificateVersion {
+		return Check{name, false, fmt.Sprintf(
+			"certificate version %d, want %d", c.Version, AccountCertificateVersion)}
+	}
+
+	err := c.VaultManifest.Validate()
+	if err != nil {
+		return Check{name, false, err.Error()}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkVaultHashMatches is check 2: VaultHash must be the embedded vault
+// manifest's own exact hash.
+func (c *AccountCertificate) checkVaultHashMatches() Check {
+	const name = "vault hash matches vault manifest"
+	if !validCanonicalHash(c.VaultHash) {
+		return Check{name, false, "certificate vault_hash is malformed"}
+	}
+
+	want := c.VaultManifest.Hash()
+	if c.VaultHash != want {
+		return Check{name, false, fmt.Sprintf(
+			"certificate vault_hash %s does not match the embedded vault manifest hash %s",
+			c.VaultHash, want)}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkAccountManifestValidAndLinked is check 3: the embedded account
+// manifest must satisfy its own rules, name this certificate's account and
+// key epoch, and point at this certificate's vault.
+//
+// The vault link is the one an attacker most wants to break: an account
+// manifest naming a different vault would be an account authorised by a
+// roster this certificate does not carry, and every later check would still
+// pass, since none of them reads the manifest's vault hash again.
+func (c *AccountCertificate) checkAccountManifestValidAndLinked() Check {
+	const name = "account manifest is valid and links to this vault"
+	if c.AccountID == uuid.Nil {
+		return Check{name, false, "certificate account_id is nil"}
+	}
+
+	err := c.AccountManifest.Validate()
+	if err != nil {
+		return Check{name, false, err.Error()}
+	}
+
+	if c.AccountManifest.AccountID != c.AccountID {
+		return Check{name, false, "certificate account_id does not match the embedded account manifest"}
+	}
+	if c.AccountManifest.KeyEpoch != c.KeyEpoch {
+		return Check{name, false, "certificate key_epoch does not match the embedded account manifest"}
+	}
+	if c.AccountManifest.VaultHash != c.VaultHash {
+		return Check{name, false, fmt.Sprintf(
+			"the account manifest names vault %s, the certificate names %s",
+			c.AccountManifest.VaultHash, c.VaultHash)}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkAccountManifestHashMatches is check 4: AccountManifestHash must be
+// the embedded account manifest's own exact hash.
+func (c *AccountCertificate) checkAccountManifestHashMatches() Check {
+	const name = "account manifest hash matches account manifest"
+	if !validCanonicalHash(c.AccountManifestHash) {
+		return Check{name, false, "certificate account_manifest_hash is malformed"}
+	}
+
+	want := c.AccountManifest.Hash()
+	if c.AccountManifestHash != want {
+		return Check{name, false, fmt.Sprintf(
+			"certificate account_manifest_hash %s does not match the embedded account manifest hash %s",
+			c.AccountManifestHash, want)}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkStageBindings is check 5: every DKG attestation must explicitly bind
+// this certificate's account, account manifest, key epoch and shared attempt.
+func (c *AccountCertificate) checkStageBindings() Check {
+	const name = "DKG stage bindings match certificate"
+	if c.DKGAttemptID == uuid.Nil {
+		return Check{name, false, "certificate dkg_attempt_id is nil"}
+	}
+
+	for i, attestation := range c.DKGAttestations {
+		if attestation == nil {
+			return Check{name, false, fmt.Sprintf("DKG attestation %d is nil", i)}
+		}
+		if attestation.AccountID != c.AccountID ||
+			attestation.AccountManifestHash != c.AccountManifestHash ||
+			attestation.KeyEpoch != c.KeyEpoch ||
+			attestation.AttemptID != c.DKGAttemptID {
+			return Check{name, false, fmt.Sprintf(
+				"DKG attestation %d does not match account/manifest/epoch/attempt", i)}
+		}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkPublicKeyWellFormed is check 6: PublicKey must be a well-formed
+// public key of the suite the account manifest declares -- SEC1 uncompressed
+// and on the curve for secp256k1, a canonical 32-byte point for ed25519.
+// The profile answers that; a length rule written here would be one curve's
+// rule applied to both.
+func (c *AccountCertificate) checkPublicKeyWellFormed() Check {
+	const name = "public key is well formed"
+
+	profile, detail := c.profile()
+	if detail != "" {
+		return Check{name, false, detail}
+	}
+
+	err := profile.ValidatePublicKey(c.PublicKey)
+	if err != nil {
+		return Check{name, false, err.Error()}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkAddressDerivesFromPublicKey is check 7: the certificate's single
+// address must be exactly what the account's address format derives from its
+// public key. One account, one format, one address, so this is
+// one derivation and one comparison -- no set arithmetic to get wrong.
+//
+// The family comes from the caller's own chain.Set: which families a process
+// serves is a decision of its composition root, not a side effect of what
+// happened to link in. A family absent from that set fails this check with a
+// clear message rather than skipping the derivation. Treating that as
+// "nothing to check" would let a certificate with a swapped address pass --
+// exactly the hostile hub scenario this check exists for.
+//
+// The account is built with chain.NewAccount, so the suite is derived from
+// the format's own row in the protocol table and the key is validated
+// against it before any family is consulted; the manifest's protocol block
+// is never taken at its word here.
+func (c *AccountCertificate) checkAddressDerivesFromPublicKey(set chain.Set) Check {
+	const name = "address derives from public key"
+
+	format := c.AccountManifest.AddressFormat
+
+	// The resolution is Set.ForFormat, the seam's own: the same two
+	// refusals -- an undeclared format, and a declared one whose family the
+	// caller's set does not carry -- with the sentinels named in the detail.
+	family, err := set.ForFormat(format)
+	if err != nil {
+		return Check{name, false, fmt.Sprintf(
+			"resolving the family for address format %q: %v", format, err)}
+	}
+
+	acc, err := chain.NewAccount(format, c.PublicKey)
+	if err != nil {
+		return Check{name, false, fmt.Sprintf("building the %s account: %v", format, err)}
+	}
+
+	addr, err := family.DeriveAddress(acc)
+	if err != nil {
+		return Check{name, false, fmt.Sprintf("deriving the %s address: %v", format, err)}
+	}
+
+	if addr != c.Address {
+		return Check{name, false, fmt.Sprintf(
+			"recorded address %s does not match the address derived from the public key (%s)",
+			c.Address, addr)}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkEveryParticipantAttested is check 8: DKGAttestations must hold exactly
+// one attestation per vault participant -- unique signer ids, every
+// participant covered, and nobody from outside.
+//
+// One each, not "the same set": a signer's genuine attestation present twice
+// leaves the set of signer ids equal to the roster and every signature valid,
+// so a set comparison passes a list that misrepresents who attested. The
+// count is what makes the list mean what it says.
+//
+// This is deliberately independent of AgreeOn (check 10): AgreeOn reports
+// agreement vacuously for fewer than two attestations, so completeness has to
+// be checked on its own.
+func (c *AccountCertificate) checkEveryParticipantAttested() Check {
+	const name = "every participant attested the DKG result"
+
+	attested := make(map[uuid.UUID]bool, len(c.DKGAttestations))
+	for i, a := range c.DKGAttestations {
+		if a == nil {
+			return Check{name, false, fmt.Sprintf("DKG attestation %d is nil", i)}
+		}
+
+		if attested[a.SignerID] {
+			return Check{name, false, fmt.Sprintf(
+				"signer %s attested more than once", a.SignerID)}
+		}
+
+		attested[a.SignerID] = true
+	}
+
+	for _, id := range c.VaultManifest.ParticipantIDs() {
+		if !attested[id] {
+			return Check{name, false, fmt.Sprintf("participant %s has no DKG attestation", id)}
+		}
+	}
+
+	// Ids are unique and every participant is covered, so a longer list can
+	// only mean an id the vault does not name.
+	if len(c.DKGAttestations) != len(c.VaultManifest.Participants) {
+		return Check{name, false, "the DKG attestations name a signer outside the vault's participants"}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkAttestationSignaturesVerify is check 9: for every DKG attestation,
+// the vault participant it claims to be from must have declared exactly the
+// fingerprint of the key it presents, and the signature must verify under
+// that key. Without this cross-check a certificate could not be verified
+// offline at all -- IdentityPublicKey exists on DKGAttestation precisely so
+// this check can run with nothing but the file.
+func (c *AccountCertificate) checkAttestationSignaturesVerify() Check {
+	const name = "attestation signatures verify"
+
+	profile, detail := c.profile()
+	if detail != "" {
+		return Check{name, false, detail}
+	}
+
+	byID := make(map[uuid.UUID]Participant, len(c.VaultManifest.Participants))
+	for _, p := range c.VaultManifest.Participants {
+		byID[p.SignerID] = p
+	}
+
+	for i, a := range c.DKGAttestations {
+		if a == nil {
+			return Check{name, false, fmt.Sprintf("DKG attestation %d is nil", i)}
+		}
+
+		if reason := attestationSignatureDetail(a, byID, profile); reason != "" {
+			return Check{name, false, reason}
+		}
+	}
+
+	return Check{name, true, ""}
+}
+
+// attestationSignatureDetail is check 9's per-attestation logic: it returns
+// "" if a's signature verifies under the key its vault participant declared,
+// and a detail message otherwise. a is assumed non-nil -- the caller's own
+// loop guards that before calling this.
+func attestationSignatureDetail(
+	a *DKGAttestation, byID map[uuid.UUID]Participant, profile keyprofile.Profile,
+) string {
+	p, ok := byID[a.SignerID]
+	if !ok {
+		return fmt.Sprintf("attestation signer %s is not a vault participant", a.SignerID)
+	}
+
+	gotFP := a.IdentityPublicKey.Fingerprint()
+	if gotFP != p.IdentityKeyFingerprint {
+		return fmt.Sprintf(
+			"attestation for %s presents a key fingerprinting to %s, the vault records %s",
+			a.SignerID, gotFP, p.IdentityKeyFingerprint)
+	}
+
+	err := a.Verify(a.IdentityPublicKey, profile)
+	if err != nil {
+		return fmt.Sprintf("attestation for %s: %v", a.SignerID, err)
+	}
+
+	return ""
+}
+
+// checkAttestationsAgree is check 10: the DKG attestations must describe the
+// same result -- both with each other (AgreeOn) and with the certificate
+// that embeds them. This is deliberately independent of check 8: AgreeOn
+// reports agreement vacuously for fewer than two attestations, so it cannot
+// by itself notice a missing attestation.
+//
+// The certificate-vs-attestation half is what ties the certificate's own
+// PublicKey, Address and stage bindings to something a participant's
+// identity key actually signed. Check 7 re-derives an address from
+// c.PublicKey and compares it with c.Address -- both attacker-controlled
+// claims, so a self-consistent lie passes it. Check 13 verifies a signature
+// under c.PublicKey over a digest the certificate itself names -- again
+// nothing but the attacker's own claims.
+func (c *AccountCertificate) checkAttestationsAgree() Check {
+	const name = "attestations agree"
+
+	field, ok := AgreeOn(c.DKGAttestations)
+	if !ok {
+		return Check{name, false, "DKG attestations disagree on " + field}
+	}
+
+	if len(c.DKGAttestations) == 0 {
+		return Check{name, true, ""}
+	}
+
+	a := c.DKGAttestations[0]
+
+	if !bytes.Equal(a.PublicKey, c.PublicKey) {
+		return Check{name, false, "a DKG attestation's public key does not match the certificate's public key"}
+	}
+
+	if a.Address != c.Address {
+		return Check{name, false, "a DKG attestation's address does not match the certificate's address"}
+	}
+
+	if a.AccountID != c.AccountID || a.AccountManifestHash != c.AccountManifestHash ||
+		a.KeyEpoch != c.KeyEpoch || a.AttemptID != c.DKGAttemptID {
+		return Check{name, false,
+			"a DKG attestation's stage bindings do not match the certificate"}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkActivationQuorumsAuthorized is check 11: every activation test's
+// quorum must actually be authorized by the vault's access rule, and its
+// one-time attempt and challenge must be unique in the certificate.
+func (c *AccountCertificate) checkActivationQuorumsAuthorized() Check {
+	const name = "activation quorums are authorized"
+	pubByID := make(map[uuid.UUID]identity.PublicKey, len(c.DKGAttestations))
+	for _, attestation := range c.DKGAttestations {
+		if attestation != nil {
+			pubByID[attestation.SignerID] = attestation.IdentityPublicKey
+		}
+	}
+	seenActivationAttempts := make(map[uuid.UUID]struct{}, len(c.ActivationTests))
+	seenChallengeHashes := make(map[string]struct{}, len(c.ActivationTests))
+
+	for i, t := range c.ActivationTests {
+		detail := c.activationTestDetail(i, t, pubByID, seenActivationAttempts, seenChallengeHashes)
+		if detail != "" {
+			return Check{name, false, detail}
+		}
+	}
+
+	return Check{name, true, ""}
+}
+
+func (c *AccountCertificate) activationTestDetail(
+	index int,
+	test *ActivationTest,
+	pubByID map[uuid.UUID]identity.PublicKey,
+	seenAttempts map[uuid.UUID]struct{},
+	seenChallengeHashes map[string]struct{},
+) string {
+	if test == nil {
+		return fmt.Sprintf("activation test %d is nil", index)
+	}
+	if !c.VaultManifest.AccessRule.Authorizes(test.QuorumSignerIDs) {
+		return fmt.Sprintf(
+			"activation test %d's quorum is not authorized by the vault's access rule", index)
+	}
+	if detail := c.activationAttestationDetail(test, pubByID); detail != "" {
+		return fmt.Sprintf("activation test %d: %s", index, detail)
+	}
+
+	attemptID := firstActivationAttemptID(test.Attestations)
+	if _, duplicate := seenAttempts[attemptID]; duplicate {
+		return fmt.Sprintf(
+			"activation test %d: activation attempt_id is reused across activation tests", index)
+	}
+	seenAttempts[attemptID] = struct{}{}
+	if _, duplicate := seenChallengeHashes[test.ChallengeHash]; duplicate {
+		return fmt.Sprintf(
+			"activation test %d: challenge_hash is reused across activation tests", index)
+	}
+	seenChallengeHashes[test.ChallengeHash] = struct{}{}
+
+	return ""
+}
+
+func firstActivationAttemptID(attestations []*ActivationAttestation) uuid.UUID {
+	for _, attestation := range attestations {
+		if attestation != nil {
+			return attestation.AttemptID
+		}
+	}
+
+	return uuid.Nil
+}
+
+func (c *AccountCertificate) activationAttestationDetail(
+	test *ActivationTest, pubByID map[uuid.UUID]identity.PublicKey,
+) string {
+	want := make(map[uuid.UUID]bool, len(test.QuorumSignerIDs))
+	for _, signerID := range test.QuorumSignerIDs {
+		want[signerID] = true
+	}
+	if detail := c.activationAttemptDetail(test.Attestations); detail != "" {
+		return detail
+	}
+	seen := make(map[uuid.UUID]bool, len(test.Attestations))
+	for i, attestation := range test.Attestations {
+		detail := c.oneActivationAttestationDetail(test, attestation, want, seen, pubByID)
+		if detail != "" {
+			return fmt.Sprintf("activation attestation %d: %s", i, detail)
+		}
+	}
+	if len(seen) != len(want) {
+		return "activation attestations do not cover the exact quorum"
+	}
+
+	return ""
+}
+
+func (c *AccountCertificate) activationAttemptDetail(
+	attestations []*ActivationAttestation,
+) string {
+	activationAttemptID := uuid.Nil
+	for _, attestation := range attestations {
+		if attestation == nil {
+			continue
+		}
+		if attestation.AttemptID == c.DKGAttemptID {
+			return "activation attempt_id reuses certificate dkg_attempt_id"
+		}
+		if activationAttemptID == uuid.Nil {
+			activationAttemptID = attestation.AttemptID
+
+			continue
+		}
+		if attestation.AttemptID != activationAttemptID {
+			return "activation attestations do not share one activation attempt_id"
+		}
+	}
+
+	return ""
+}
+
+func (c *AccountCertificate) oneActivationAttestationDetail(
+	test *ActivationTest,
+	attestation *ActivationAttestation,
+	want, seen map[uuid.UUID]bool,
+	pubByID map[uuid.UUID]identity.PublicKey,
+) string {
+	if attestation == nil {
+		return "is nil"
+	}
+	if !want[attestation.SignerID] || seen[attestation.SignerID] {
+		return "does not name one unique quorum member"
+	}
+	seen[attestation.SignerID] = true
+	if !c.activationAttestationBindingsMatch(test, attestation) {
+		return "has mismatched stage bindings"
+	}
+	pub, ok := pubByID[attestation.SignerID]
+	if !ok {
+		return "has no identity key"
+	}
+	err := attestation.Verify(pub)
+	if err != nil {
+		return err.Error()
+	}
+
+	return ""
+}
+
+func (c *AccountCertificate) activationAttestationBindingsMatch(
+	test *ActivationTest, attestation *ActivationAttestation,
+) bool {
+	return attestation.AccountID == c.AccountID &&
+		attestation.AccountManifestHash == c.AccountManifestHash &&
+		attestation.KeyEpoch == c.KeyEpoch &&
+		attestation.ChallengeHash == test.ChallengeHash &&
+		quorumKey(attestation.QuorumSignerIDs) == quorumKey(test.QuorumSignerIDs)
+}
+
+// quorumKey renders a quorum as a canonical, order-independent string:
+// members sorted, then joined. Used to compare quorums as sets rather than
+// as ordered slices.
+func quorumKey(ids []uuid.UUID) string {
+	sorted := append([]uuid.UUID(nil), ids...)
+	slices.SortFunc(sorted, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+
+	parts := make([]string, len(sorted))
+	for i, id := range sorted {
+		parts[i] = id.String()
+	}
+
+	return strings.Join(parts, ",")
+}
+
+// checkEveryMinimalQuorumTested is check 12: the set of quorums the
+// certificate's activation tests cover must include every minimal quorum
+// the vault's access rule admits.
+func (c *AccountCertificate) checkEveryMinimalQuorumTested() Check {
+	const name = "every minimal quorum was activation-tested"
+
+	minimal, err := c.VaultManifest.AccessRule.MinimalQuorums()
+	if err != nil {
+		return Check{name, false, fmt.Sprintf("computing the vault's minimal quorums: %v", err)}
+	}
+
+	tested := make(map[string]bool, len(c.ActivationTests))
+	for i, t := range c.ActivationTests {
+		if t == nil {
+			return Check{name, false, fmt.Sprintf("activation test %d is nil", i)}
+		}
+
+		tested[quorumKey(t.QuorumSignerIDs)] = true
+	}
+
+	for _, q := range minimal {
+		if !tested[quorumKey(q)] {
+			return Check{name, false,
+				"a minimal quorum admitted by the vault's access rule was never activation-tested"}
+		}
+	}
+
+	return Check{name, true, ""}
+}
+
+// decodeChallengeDigest parses an ActivationTest's ChallengeHash back into
+// the 32-byte digest ActivationChallenge.Digest produced -- the same
+// "sha256:" + 64 lowercase hex characters shape ActivationChallenge.Hash
+// always emits. Any deviation -- wrong prefix, wrong length, uppercase hex,
+// non-hex characters -- is an error, never a fallback value: silently
+// treating a malformed hash as "nothing to check" would let a certificate
+// with a bad activation record pass check 13 by accident.
+func decodeChallengeDigest(hash string) ([32]byte, error) {
+	var digest [32]byte
+
+	if !strings.HasPrefix(hash, challengeHashPrefix) {
+		return digest, fmt.Errorf(
+			"%w: challenge hash %q does not have the %q prefix", ErrInvalid, hash, challengeHashPrefix)
+	}
+
+	hexPart := hash[len(challengeHashPrefix):]
+	if len(hexPart) != challengeHashHexLen {
+		return digest, fmt.Errorf(
+			"%w: challenge hash %q has %d hex character(s) after the prefix, want %d", ErrInvalid,
+			hash, len(hexPart), challengeHashHexLen)
+	}
+
+	for _, r := range hexPart {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return digest, fmt.Errorf("%w: challenge hash %q is not lowercase hex", ErrInvalid, hash)
+		}
+	}
+
+	raw, err := hex.DecodeString(hexPart)
+	if err != nil {
+		return digest, fmt.Errorf("%w: challenge hash %q is not valid hex: %w", ErrInvalid, hash, err)
+	}
+
+	copy(digest[:], raw)
+
+	return digest, nil
+}
+
+// checkActivationSignaturesVerify is check 13: every activation test's
+// Signature must verify against the account public key and the digest its
+// ChallengeHash names. This is a property of the account key and the
+// challenge, not of any chain family -- it goes through the suite's key
+// profile, never through anything in chain/evm.
+func (c *AccountCertificate) checkActivationSignaturesVerify() Check {
+	const name = "activation signatures verify against the account public key"
+
+	profile, detail := c.profile()
+	if detail != "" {
+		return Check{name, false, detail}
+	}
+
+	for i, t := range c.ActivationTests {
+		if t == nil {
+			return Check{name, false, fmt.Sprintf("activation test %d is nil", i)}
+		}
+
+		digest, err := decodeChallengeDigest(t.ChallengeHash)
+		if err != nil {
+			return Check{name, false, fmt.Sprintf("activation test %d: %v", i, err)}
+		}
+
+		err = profile.Verify(c.PublicKey, digest[:], t.Signature)
+		if err != nil {
+			return Check{name, false, fmt.Sprintf("activation test %d: %v", i, err)}
+		}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkEveryParticipantAccepted is check 14: Acceptances must hold exactly
+// one acceptance per vault participant, for the reason check 8 gives -- and
+// here the duplicate is cheaper still to mint, since Canonical excludes
+// Acceptances and appending one does not move the hash they stand over.
+func (c *AccountCertificate) checkEveryParticipantAccepted() Check {
+	const name = "every participant accepted the certificate"
+
+	accepted := make(map[uuid.UUID]bool, len(c.Acceptances))
+	for i, a := range c.Acceptances {
+		if a == nil {
+			return Check{name, false, fmt.Sprintf("acceptance %d is nil", i)}
+		}
+
+		if accepted[a.SignerID] {
+			return Check{name, false, fmt.Sprintf(
+				"signer %s accepted more than once", a.SignerID)}
+		}
+
+		accepted[a.SignerID] = true
+	}
+
+	for _, id := range c.VaultManifest.ParticipantIDs() {
+		if !accepted[id] {
+			return Check{name, false, fmt.Sprintf("participant %s has no certificate acceptance", id)}
+		}
+	}
+
+	// Ids are unique and every participant is covered, so a longer list can
+	// only mean an id the vault does not name.
+	if len(c.Acceptances) != len(c.VaultManifest.Participants) {
+		return Check{name, false, "the certificate acceptances name a signer outside the vault's participants"}
+	}
+
+	return Check{name, true, ""}
+}
+
+// checkAcceptanceSignaturesVerify is check 15: every CertificateAcceptance
+// must name this certificate's own hash and verify under the same identity
+// key that its own DKG attestation presented.
+//
+// The hash comparison is what makes this check bind the acceptance to *this*
+// certificate rather than to whatever an attacker claims: without it, a
+// genuinely-signed acceptance from before the certificate's PublicKey or
+// Address were swapped would still verify -- its signature stands over its
+// own recorded CertificateHash, which a signature check alone never compares
+// against c.Hash() at all.
+//
+// CertificateAcceptance carries no public key of its own; DKGAttestations is
+// the only place in the certificate a public key is embedded, and check 9
+// already establishes that a signer's attestation there presents its
+// vault-declared key. This check does not re-derive that trust -- it reuses
+// it.
+func (c *AccountCertificate) checkAcceptanceSignaturesVerify() Check {
+	const name = "acceptance signatures verify"
+
+	certHash := c.Hash()
+
+	pubByID := make(map[uuid.UUID]identity.PublicKey, len(c.DKGAttestations))
+	for i, a := range c.DKGAttestations {
+		if a == nil {
+			return Check{name, false, fmt.Sprintf("DKG attestation %d is nil", i)}
+		}
+
+		pubByID[a.SignerID] = a.IdentityPublicKey
+	}
+
+	for i, acc := range c.Acceptances {
+		if acc == nil {
+			return Check{name, false, fmt.Sprintf("acceptance %d is nil", i)}
+		}
+
+		detail := acceptanceSignatureDetail(acc, c.AccountID, c.AccountManifestHash, c.KeyEpoch, certHash, pubByID)
+		if detail != "" {
+			return Check{name, false, detail}
+		}
+	}
+
+	return Check{name, true, ""}
+}
+
+// acceptanceSignatureDetail is check 15's per-acceptance logic: it returns
+// "" if acc names certHash and verifies under the identity key pubByID
+// records for its SignerID, and a detail message otherwise. acc is assumed
+// non-nil -- the caller's own loop guards that before calling this.
+func acceptanceSignatureDetail(
+	acc *CertificateAcceptance, accountID uuid.UUID, accountManifestHash string, keyEpoch uint64,
+	certHash string, pubByID map[uuid.UUID]identity.PublicKey,
+) string {
+	pub, ok := pubByID[acc.SignerID]
+	if !ok {
+		return fmt.Sprintf(
+			"acceptance from %s has no corresponding DKG attestation to source its identity key from", acc.SignerID)
+	}
+
+	if acc.CertificateHash != certHash {
+		return "acceptance names a different certificate hash"
+	}
+	if acc.AccountID != accountID || acc.AccountManifestHash != accountManifestHash ||
+		acc.KeyEpoch != keyEpoch {
+		return "acceptance account/manifest/epoch does not match the certificate"
+	}
+
+	err := acc.Verify(pub)
+	if err != nil {
+		return fmt.Sprintf("acceptance from %s: %v", acc.SignerID, err)
+	}
+
+	return ""
+}

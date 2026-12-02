@@ -1,0 +1,166 @@
+// Package hubenrollment implements short enrollment RPCs on the signer-facing endpoint.
+package hubenrollment
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"time"
+
+	"buf.build/go/protovalidate"
+	"github.com/google/uuid"
+	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/status"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+)
+
+const exchangeBudget = 5 * time.Second
+
+// Client maps one RPC attempt. The confirmation use case owns Complete retries.
+type Client struct {
+	transport credentials.TransportCredentials
+	budget    time.Duration
+}
+
+// New verifies the endpoint's certificate and name using the system trust roots.
+func New() *Client { return clientWithBudget(exchangeBudget) }
+
+// NewWithTransport accepts explicit process transport configuration, never token input.
+func NewWithTransport(transport credentials.TransportCredentials) *Client {
+	return &Client{transport: transport, budget: exchangeBudget}
+}
+
+func clientWithBudget(budget time.Duration) *Client {
+	var cfg tls.Config
+	cfg.MinVersion = tls.VersionTLS13
+
+	return &Client{transport: credentials.NewTLS(&cfg), budget: budget}
+}
+
+func (c *Client) Begin(ctx context.Context, endpoint, token string) (pairing.EnrollmentBegin, error) {
+	bounded, cancel := context.WithTimeout(ctx, c.budget)
+	defer cancel()
+	guard := guardedTransport(c.transport)
+	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(guard), grpc.WithDisableRetry())
+	if err != nil {
+		return pairing.EnrollmentBegin{}, unusable("addressing the Hub")
+	}
+	defer func() { _ = conn.Close() }()
+	request := relayv1.BeginEnrollmentRequest_builder{Token: new(token)}.Build()
+	response, err := relayv1.NewSignerEnrollmentServiceClient(conn).BeginEnrollment(bounded, request)
+	if err != nil {
+		if guard.failed.Load() {
+			return pairing.EnrollmentBegin{}, unusable("verifying Hub TLS")
+		}
+
+		return pairing.EnrollmentBegin{}, classify(err)
+	}
+	if response == nil || protovalidate.Validate(response) != nil {
+		return pairing.EnrollmentBegin{}, unusable("reading the Hub answer")
+	}
+	id, err := uuid.FromBytes(response.GetHubId())
+	if err != nil || id == uuid.Nil {
+		return pairing.EnrollmentBegin{}, unusable("reading the Hub identity")
+	}
+
+	return pairing.EnrollmentBegin{
+		IsCompleted:       response.GetIsCompleted(),
+		HubID:             ids.HubIDFromUUID(id),
+		IdentityPublicKey: response.GetHubIdentityPublicKey(),
+		Challenge:         response.GetChallenge(),
+		RelayAddress:      response.GetEndpoint(),
+		ExpiresAt:         time.UnixMilli(response.GetExpiresAtUnixMs()).UTC(),
+	}, nil
+}
+
+func (c *Client) Complete(
+	ctx context.Context,
+	endpoint string,
+	submission pairing.EnrollmentSubmission,
+) (pairing.EnrollmentCompletion, error) {
+	bounded, cancel := context.WithTimeout(ctx, c.budget)
+	defer cancel()
+	guard := guardedTransport(c.transport)
+	conn, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(guard), grpc.WithDisableRetry())
+	if err != nil {
+		return pairing.EnrollmentCompletion{}, unusable("addressing the Hub")
+	}
+	defer func() { _ = conn.Close() }()
+	signerID := submission.SignerID.UUID()
+	request := relayv1.CompleteEnrollmentRequest_builder{
+		Token: new(
+			submission.Token,
+		),
+		SignerId:            signerID[:],
+		IdentityPublicKey:   submission.IdentityPublicKey,
+		EncryptionPublicKey: submission.EncryptionPublicKey,
+		SignedAtUnixMs:      new(submission.SignedAtUnixMs),
+		ChallengeSignature:  submission.ChallengeSignature,
+	}.Build()
+	response, err := relayv1.NewSignerEnrollmentServiceClient(conn).CompleteEnrollment(bounded, request)
+	if err != nil {
+		if guard.failed.Load() {
+			return pairing.EnrollmentCompletion{}, unusable("verifying Hub TLS")
+		}
+
+		return pairing.EnrollmentCompletion{}, classify(err)
+	}
+	if response == nil || protovalidate.Validate(response) != nil {
+		return pairing.EnrollmentCompletion{}, unusable("reading the Hub answer")
+	}
+	id, err := uuid.FromBytes(response.GetHubId())
+	if err != nil || id == uuid.Nil {
+		return pairing.EnrollmentCompletion{}, unusable("reading the Hub identity")
+	}
+
+	return pairing.EnrollmentCompletion{
+		HubID:             ids.HubIDFromUUID(id),
+		IdentityPublicKey: response.GetHubIdentityPublicKey(),
+		RelayAddress:      response.GetEndpoint(),
+	}, nil
+}
+
+// classify preserves only fixed local classes; an untrusted peer's text never escapes.
+func classify(err error) error {
+	switch status.Code(err) {
+	case codes.InvalidArgument, codes.Unauthenticated, codes.PermissionDenied:
+		return refused()
+	case codes.AlreadyExists:
+		return fmt.Errorf("the Hub rejected this signer identity: %w", pairing.ErrIdentityRejected)
+	case codes.Unavailable, codes.DeadlineExceeded:
+		return fmt.Errorf(
+			"the enrollment transport did not acknowledge the operation: %w: %w",
+			pairing.ErrHubUnavailable,
+			pairing.ErrEnrollmentTransient,
+		)
+	case codes.OK,
+		codes.Canceled,
+		codes.Unknown,
+		codes.NotFound,
+		codes.ResourceExhausted,
+		codes.FailedPrecondition,
+		codes.Aborted,
+		codes.OutOfRange,
+		codes.Unimplemented,
+		codes.Internal,
+		codes.DataLoss:
+		return unusable("exchanging enrollment with the Hub")
+	}
+
+	return unusable("exchanging enrollment with the Hub")
+}
+func refused() error {
+	return fmt.Errorf("the Hub refused this enrollment token: %w", pairing.ErrTokenRefused)
+}
+func unusable(step string) error {
+	return fmt.Errorf(
+		"the Hub could not be reached or answered something unusable while %s: %w",
+		step,
+		pairing.ErrHubUnavailable,
+	)
+}

@@ -1,0 +1,247 @@
+package transaction_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/transaction"
+)
+
+// The manager decides a transaction, an adopted attempt starts signing, and a
+// result completes it. Exercise every state/command pair.
+
+func signingInstant() time.Time {
+	return time.Date(2026, time.September, 10, 9, 0, 0, 0, time.UTC)
+}
+
+func transactionIn(state transaction.State) *transaction.Transaction {
+	return &transaction.Transaction{State: state}
+}
+
+func TestTransactionCommandsWalkTheWholeTable(t *testing.T) {
+	t.Parallel()
+
+	attempt := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+
+	moves := []struct {
+		name   string
+		target transaction.State
+		apply  func(*transaction.Transaction) error
+	}{
+		{"Approve", transaction.StateApproved, func(tx *transaction.Transaction) error {
+			return tx.Approve(&transaction.StoredDecision{ArtifactHash: "hash"}, signingInstant())
+		}},
+		{"Reject", transaction.StateRejected, func(tx *transaction.Transaction) error {
+			return tx.Reject(&transaction.StoredDecision{ArtifactHash: "hash"}, signingInstant())
+		}},
+		{"StartSigning", transaction.StateSigning, func(tx *transaction.Transaction) error {
+			return tx.StartSigning(attempt, signingInstant())
+		}},
+		{
+			"MarkParticipationCompleted",
+			transaction.StateParticipationCompleted,
+			func(tx *transaction.Transaction) error {
+				return tx.MarkParticipationCompleted(signingInstant())
+			},
+		},
+		{"MarkSigned", transaction.StateSigned, func(tx *transaction.Transaction) error {
+			return tx.MarkSigned(&transaction.StoredResult{TransactionHash: "0xhash"}, signingInstant())
+		}},
+		{"Fail", transaction.StateFailed, func(tx *transaction.Transaction) error {
+			return tx.Fail(transaction.ReasonIntentInvalid, signingInstant())
+		}},
+	}
+
+	allowedFrom := map[string][]transaction.State{
+		"Approve": {transaction.StatePendingDecision},
+		"Reject":  {transaction.StatePendingDecision},
+		"StartSigning": {
+			transaction.StateApproved,
+			transaction.StateSigning,
+			transaction.StateParticipationCompleted,
+		},
+		"MarkParticipationCompleted": {transaction.StateSigning},
+		"MarkSigned":                 {transaction.StateSigning},
+		"Fail":                       {transaction.StatePendingDecision},
+	}
+
+	for _, from := range transaction.StateValues() {
+		for _, move := range moves {
+			t.Run(string(from)+"->"+move.name, func(t *testing.T) {
+				t.Parallel()
+
+				live := false
+				for _, state := range allowedFrom[move.name] {
+					live = live || state == from
+				}
+
+				value := transactionIn(from)
+
+				err := move.apply(value)
+
+				if live {
+					require.NoError(t, err)
+					require.Equal(t, move.target, value.State)
+				} else {
+					require.ErrorIs(t, err, transaction.ErrTransitionForbidden)
+					require.Equal(t, from, value.State, "a refused move left the row as it was")
+				}
+			})
+		}
+	}
+}
+
+func TestStartSigningFromSigningIsTheRemintRepoint(t *testing.T) {
+	t.Parallel()
+
+	// The one self-edge in the table: a transaction already signing under a
+	// terminal attempt is repointed at the Hub's replacement. Refusing here
+	// would strand every restarted signature until the intent expired.
+	first := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	second := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+
+	value := transactionIn(transaction.StateSigning)
+	value.SigningAttemptID = first
+
+	require.NoError(t, value.StartSigning(second, signingInstant()))
+	require.Equal(t, transaction.StateSigning, value.State)
+	require.Equal(t, second, value.SigningAttemptID)
+	require.Equal(t, signingInstant(), value.UpdatedAt)
+}
+
+func TestApproveCarriesTheStoredDecision(t *testing.T) {
+	t.Parallel()
+
+	value := transactionIn(transaction.StatePendingDecision)
+	decision := &transaction.StoredDecision{ArtifactHash: "the-hash", DecidedAt: signingInstant()}
+
+	require.NoError(t, value.Approve(decision, signingInstant()))
+
+	require.Equal(t, transaction.StateApproved, value.State)
+	require.Equal(t, decision, value.Decision)
+	require.Equal(t, signingInstant(), value.UpdatedAt)
+}
+
+func TestMarkSignedCarriesTheStoredResult(t *testing.T) {
+	t.Parallel()
+
+	value := transactionIn(transaction.StateSigning)
+	result := &transaction.StoredResult{
+		RawTransaction:  []byte("raw"),
+		TransactionHash: "0xhash",
+		PayloadBytes:    []byte("payload"),
+		PayloadHash:     "hash",
+	}
+
+	require.NoError(t, value.MarkSigned(result, signingInstant()))
+
+	require.Equal(t, transaction.StateSigned, value.State)
+	require.Equal(t, result, value.Result)
+	require.Equal(t, signingInstant(), value.UpdatedAt)
+}
+
+func TestStatePredicates(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range transaction.StateValues() {
+		require.Equal(t, state == transaction.StatePendingDecision, state.AwaitingDecision())
+		require.Equal(t, state == transaction.StateExpired, state.Expired())
+		require.Equal(t, state == transaction.StateSigned, state.Signed())
+		require.Equal(t,
+			state == transaction.StateApproved || state == transaction.StateSigning ||
+				state == transaction.StateSigned || state == transaction.StateParticipationCompleted,
+			state.Adoptable())
+	}
+}
+
+// Both ends are terminal: nothing writes over a row that already reached
+// them. failed has exactly one writer INTO it -- the ingress refusal, from
+// pending_decision -- and expired has none at all: an attempt failing or
+// lapsing leaves the transaction in signing on purpose (the Hub owns the
+// remint rules), and a window that closes is refused at the decide and adopt
+// doors rather than written over the row.
+func TestTheTwoRefusalStatesHaveNoWriter(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []transaction.State{transaction.StateFailed, transaction.StateExpired} {
+		value := transactionIn(state)
+
+		require.ErrorIs(t, value.Approve(&transaction.StoredDecision{}, signingInstant()),
+			transaction.ErrTransitionForbidden)
+		require.ErrorIs(t, value.Reject(&transaction.StoredDecision{}, signingInstant()),
+			transaction.ErrTransitionForbidden)
+		require.ErrorIs(t, value.StartSigning(ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())), signingInstant()),
+			transaction.ErrTransitionForbidden)
+		require.ErrorIs(t, value.MarkSigned(&transaction.StoredResult{}, signingInstant()),
+			transaction.ErrTransitionForbidden)
+		require.ErrorIs(t, value.Fail(transaction.ReasonIntentInvalid, signingInstant()),
+			transaction.ErrTransitionForbidden)
+		require.Equal(t, state, value.State)
+	}
+}
+
+// Fail records the reason the row is read as, and refuses to record none: the
+// storage CHECK requires one for every terminal shape, and a caller that
+// passed the empty string is asking for a row the schema will not take.
+func TestFailRecordsItsReasonAndRefusesNone(t *testing.T) {
+	t.Parallel()
+
+	value := transactionIn(transaction.StatePendingDecision)
+
+	require.ErrorIs(t, value.Fail("", signingInstant()), transaction.ErrReasonMissing)
+	require.Equal(t, transaction.StatePendingDecision, value.State,
+		"a refusal with no reason moved the row anyway")
+
+	require.NoError(t, value.Fail(transaction.ReasonIntentInvalid, signingInstant()))
+	require.Equal(t, transaction.StateFailed, value.State)
+	require.Equal(t, transaction.ReasonIntentInvalid, *value.FailureCode)
+	require.Equal(t, signingInstant(), value.UpdatedAt)
+	require.Nil(t, value.Decision, "a refusal invented a manager decision")
+}
+
+// RefusedAtIngress is what the announce path answers a redelivery FROM, and
+// its answer is the recorded reason -- so a row carrying none is not a
+// refusal it can answer from. Naming the code in the predicate rather than
+// assuming it is what keeps the Hub-facing ingress from dereferencing nil.
+func TestRefusedAtIngressRequiresTheRecordedReason(t *testing.T) {
+	t.Parallel()
+
+	require.False(t, (*transaction.Transaction)(nil).RefusedAtIngress())
+
+	refused := transactionIn(transaction.StatePendingDecision)
+	require.NoError(t, refused.Fail(transaction.ReasonIntentInvalid, signingInstant()))
+	require.True(t, refused.RefusedAtIngress())
+
+	codeless := transactionIn(transaction.StateFailed)
+	require.False(t, codeless.RefusedAtIngress(),
+		"a failed row with no recorded reason was answered as a refusal")
+
+	// The other shape of failed: a signing attempt's failure, which carries
+	// the manager's approval. It is terminal too, and it is not this.
+	code := transaction.ReasonIntentInvalid
+	decided := transactionIn(transaction.StateFailed)
+	decided.FailureCode = &code
+	decided.Decision = &transaction.StoredDecision{Decision: transaction.DecisionApproved}
+	require.False(t, decided.RefusedAtIngress())
+}
+
+func TestParticipationCompletesOnlyTheLocalWork(t *testing.T) {
+	t.Parallel()
+	value := transactionIn(transaction.StateSigning)
+	value.Decision = &transaction.StoredDecision{ArtifactHash: "approval"}
+	attempt := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	value.SigningAttemptID = attempt
+	require.NoError(t, value.MarkParticipationCompleted(signingInstant()))
+	require.Equal(t, transaction.StateParticipationCompleted, value.State)
+	require.False(t, value.State.Signed())
+	require.True(t, value.State.Adoptable())
+	require.Nil(t, value.Result)
+	require.Equal(t, "approval", value.Decision.ArtifactHash)
+	require.Equal(t, attempt, value.SigningAttemptID)
+	require.Equal(t, signingInstant(), value.UpdatedAt)
+	require.NoError(t, value.StartSigning(ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())), signingInstant()))
+}

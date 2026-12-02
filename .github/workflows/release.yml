@@ -1,0 +1,136 @@
+name: Release image
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version (vMAJOR.MINOR.PATCH, optional prerelease)
+        required: true
+        type: string
+      publish:
+        description: Publish qualified images to GHCR (default branch only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: signer-release-${{ inputs.version }}
+  cancel-in-progress: false
+jobs:
+  identity:
+    runs-on: ubuntu-24.04
+    outputs:
+      timestamp: ${{ steps.identity.outputs.timestamp }}
+    steps:
+      - id: identity
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          echo "timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+  qualify:
+    needs: identity
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
+      RELEASE_COMMIT: ${{ github.sha }}
+      RELEASE_BUILD_TIME: ${{ needs.identity.outputs.timestamp }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and execute qualification on native architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mise run docker:test --platform "linux/$ARCH"
+          mise run docker:build --platform "linux/$ARCH" --tag candidate --archive image.tar
+          mise run docker:smoke --platform "linux/$ARCH" --tag candidate
+          docker image inspect vks-signer:candidate --format '{{.Id}}' > image.id
+          sha256sum image.tar > image.tar.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.arch }}
+          path: |
+            image.tar
+            image.tar.sha256
+            image.id
+          retention-days: 7
+  publish:
+    needs: qualify
+    if: inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ inputs.version }}
+      REPOSITORY: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          path: images
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote checked images without rebuilding
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${REPOSITORY,,}"
+          # GHCR may deny a manifest lookup before the package's first push.
+          # Only an authenticated Packages API 404 permits that initial creation.
+          owner="${REPOSITORY%%/*}"
+          package="${REPOSITORY#*/}"
+          case "$OWNER_TYPE" in
+            Organization) scope=orgs ;;
+            User) scope=users ;;
+            *) echo "Unsupported repository owner type" >&2; exit 1 ;;
+          esac
+          status=$(curl --silent --show-error --output package-response --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            --header 'X-GitHub-Api-Version: 2022-11-28' \
+            "https://api.github.com/$scope/$owner/packages/container/${package,,}")
+          case "$status" in
+            200)
+              for tag in "$VERSION" "$VERSION-amd64" "$VERSION-arm64"; do
+                if docker buildx imagetools inspect "$image:$tag" 2> registry-error; then
+                  echo "Refusing to overwrite $image:$tag" >&2; exit 1
+                fi
+                grep -Eiq 'manifest unknown|not found' registry-error || { cat registry-error >&2; exit 1; }
+              done
+              ;;
+            404) ;;
+            *) echo "Package existence check failed: HTTP $status" >&2; cat package-response >&2; exit 1 ;;
+          esac
+          for arch in amd64 arm64; do
+            directory="images/image-$arch"
+            (cd "$directory" && sha256sum -c image.tar.sha256)
+            docker load -i "$directory/image.tar"
+            id=$(cat "$directory/image.id")
+            test "$(docker image inspect vks-signer:candidate --format '{{.Id}}')" = "$id"
+            docker tag "$id" "$image:$VERSION-$arch"
+            docker push "$image:$VERSION-$arch"
+            docker buildx imagetools inspect "$image:$VERSION-$arch" --format '{{.Manifest.Digest}}' > "$arch.digest"
+          done
+          docker buildx imagetools create -t "$image:$VERSION" \
+            "$image@$(cat amd64.digest)" "$image@$(cat arm64.digest)"

@@ -1,0 +1,330 @@
+[tools]
+go = "1.27.4"
+golangci-lint = "2.15.0"
+cmake = "4.5.1"
+gomigrate = "4.20.1"
+sqlc = { version = "1.31.1", platforms = { "linux-arm64" = { asset_pattern = "sqlc_1.31.1_linux_arm64.tar.gz" }, "linux-arm64-musl" = { asset_pattern = "sqlc_1.31.1_linux_arm64.tar.gz" }, "linux-x64" = { asset_pattern = "sqlc_1.31.1_linux_amd64.tar.gz" }, "linux-x64-musl" = { asset_pattern = "sqlc_1.31.1_linux_amd64.tar.gz" }, "macos-arm64" = { asset_pattern = "sqlc_1.31.1_darwin_arm64.tar.gz" }, "macos-x64" = { asset_pattern = "sqlc_1.31.1_darwin_amd64.tar.gz" }, "windows-x64" = { asset_pattern = "sqlc_1.31.1_windows_amd64.tar.gz" } } }
+node = "26.14.0"
+"npm:@dbml/cli" = "13.1.0"
+"aqua:fe3dback/go-arch-lint" = "1.19.3"
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+
+[settings]
+lockfile = true
+
+[env]
+GOWORK = "off"
+_.file = "build/versions.env"
+CGO_CFLAGS = "-I{{config_root}}/{{env.CBMPC_PREFIX}}/{{vars.native_target}}/include"
+CGO_CXXFLAGS = "-I{{config_root}}/{{env.CBMPC_PREFIX}}/{{vars.native_target}}/include"
+CGO_LDFLAGS = "-L{{config_root}}/{{env.CBMPC_PREFIX}}/{{vars.native_target}}/lib -L{{config_root}}/{{env.CBMPC_OPENSSL_ROOT}}/{{vars.native_target}}/lib -L{{config_root}}/{{env.CBMPC_OPENSSL_ROOT}}/{{vars.native_target}}/lib64"
+# Use go-ethereum's pure-Go secp256k1 to avoid duplicate native symbols.
+GOFLAGS = "-tags=gofuzz"
+POSTGRES_MIGRATE_URL = "{{ env.POSTGRES_MIGRATE_URL | default(value='postgres://signer_dev_ddl:signer_dev_ddl@127.0.0.1:5432/vks_signer?sslmode=disable') }}"
+API_DATABASE_URL = "postgres://signer_dev_api:signer_dev_api@127.0.0.1:5432/vks_signer?sslmode=disable&default_query_exec_mode=exec"
+SIGNER_DATABASE_URL = "postgres://signer_dev_worker:signer_dev_worker@127.0.0.1:5432/vks_signer?sslmode=disable&default_query_exec_mode=exec"
+VKS_TEST_POSTGRES_ADMIN_URL = "{{ env.VKS_TEST_POSTGRES_ADMIN_URL | default(value='postgres://app:app@127.0.0.1:5432/postgres?sslmode=disable') }}"
+VKS_TEST_REQUIRE_POSTGRES = "1"
+
+[vars]
+native_target = "{{ exec(command='uname -s') }}-{{ exec(command='uname -m | sed -e s/aarch64/arm64/ -e s/x86_64/amd64/') }}"
+version = "{{ exec(command='v=$(git describe --tags --always --dirty 2>/dev/null | tr -cd \"A-Za-z0-9._-\"); [ -n \"$v\" ] || v=dev; printf %s \"$v\"') }}"
+commit = "{{ exec(command='git rev-parse HEAD 2>/dev/null || echo none') }}"
+build_time = "{{ exec(command='date -u +%Y-%m-%dT%H:%M:%SZ') }}"
+ldflags = "-X github.com/vilna-io/vks-signer/internal/appinfo.version={{vars.version}} -X github.com/vilna-io/vks-signer/internal/appinfo.commit={{vars.commit}} -X github.com/vilna-io/vks-signer/internal/appinfo.buildTime={{vars.build_time}}"
+
+[tasks.install]
+description = "Prepare the pinned native dependencies for this platform"
+depends = ["cbmpc:acquire"]
+run = ["./build/cbmpc.sh", "./build/cbmpc.sh --check"]
+
+[tasks."cbmpc:acquire"]
+description = "Acquire immutable native source without compiling it"
+run = "./build/cbmpc.sh --acquire"
+
+[tasks."cbmpc:build"]
+description = "Build and install the pinned cb-mpc native library (see build/versions.env)"
+run = "./build/cbmpc.sh"
+
+[tasks."cbmpc:check"]
+description = "Verify the native cb-mpc library is built before compiling code that links it"
+hide = true
+run = "./build/cbmpc.sh --check"
+
+[tasks."test:native-provenance"]
+description = "Reject a changed public header through the actual consumer verifier"
+depends = ["cbmpc:check"]
+run = "bash build/tests/provenance.sh"
+
+[tasks.build]
+description = "Build every cmd/* into ./bin, or just one: mise run build api"
+depends = ["cbmpc:check"]
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$#" -eq 0 ]; then
+  go build -trimpath -ldflags="{{vars.ldflags}}" -o ./bin/ ./cmd/...
+  exit 0
+fi
+
+if [ "$#" -gt 1 ]; then
+  echo "usage: mise run build [name]" >&2
+  exit 1
+fi
+
+if [ ! -d "cmd/$1" ]; then
+  echo "no such binary: cmd/$1 (have: $(ls cmd | tr '\n' ' '))" >&2
+  exit 1
+fi
+
+go build -trimpath -ldflags="{{vars.ldflags}}" -o ./bin/ "./cmd/$1"
+'''
+
+[tasks.test]
+description = "Run tests"
+depends = ["cbmpc:check"]
+wait_for = ["lint", "lint:arch", "lint:catalog", "lint:goleak", "lint:handlers", "lint:pins", "lint:structure", "lint:tags", "lint:tidy", "vuln"]
+run = "go test -parallel 1024 -timeout 10m ./..."
+
+[tasks."test:race"]
+description = "Run the concurrent packages under the race detector"
+depends = ["cbmpc:check"]
+wait_for = [
+  "lint",
+  "lint:arch",
+  "lint:catalog",
+  "lint:goleak",
+  "lint:handlers",
+  "lint:pins",
+  "lint:structure",
+  "lint:tags",
+  "lint:tidy",
+  "vuln",
+  "test",
+]
+run = """
+go test -race -count=1 \
+  ./internal/transport/announcement_responder/... \
+  ./internal/workers/announcement_responder/... \
+  ./internal/bootstrap/... \
+  ./internal/infrastructure/postgres/... \
+  ./internal/transport/api/... \
+  ./internal/app/auth_service/... \
+  ./internal/app/transaction_service/... \
+  ./internal/app/vault_service/... \
+  ./internal/app/pairing_service/... \
+  ./internal/app/settings_service/...
+"""
+
+[tasks."test:quorum"]
+description = "Verify authorized and forbidden quorums across ten native protocol runs"
+depends = ["cbmpc:check"]
+run = '''
+#!/usr/bin/env bash
+set -uo pipefail
+
+pattern='^(TestForbiddenQuorumCannotSign|TestAuthorizedQuorumsSign)$'
+out="$(go test ./internal/infrastructure/cbmpc/ -run "$pattern" -count=10 -timeout 30m -v)"
+status=$?
+printf '%s\n' "$out"
+
+fail=0
+if [ "$status" -ne 0 ]; then
+  echo "test:quorum: go test exited $status" >&2
+  fail=1
+fi
+
+for name in TestForbiddenQuorumCannotSign TestAuthorizedQuorumsSign; do
+  got=$(printf '%s\n' "$out" | grep -c "^--- PASS: ${name} (")
+  if [ "$got" -ne 10 ]; then
+    echo "test:quorum: ${name} passed ${got}/10 times; expected exactly 10" >&2
+    fail=1
+  fi
+done
+
+failed=$(printf '%s\n' "$out" | grep -c "^--- FAIL")
+if [ "$failed" -ne 0 ]; then
+  echo "test:quorum: ${failed} subtest(s) reported FAIL" >&2
+  fail=1
+fi
+
+exit "$fail"
+'''
+
+[tasks.lint]
+description = "Run golangci-lint"
+depends = ["cbmpc:check"]
+run = "golangci-lint run ./..."
+
+[tasks."lint:fix"]
+description = "Run golangci-lint and apply the fixes it can make itself"
+depends = ["cbmpc:check"]
+run = "golangci-lint run --fix ./..."
+
+[tasks."lint:goleak"]
+description = "Require a goroutine-leak barrier in each test package"
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+missing=0
+for d in $(find . -name '*_test.go' -not -path './vendor/*' -not -path './build/*' -not -path './.worktrees/*' | xargs -n1 dirname | sort -u); do
+  grep -sq 'goleak\.VerifyTestMain' "$d"/*_test.go || { echo "missing goleak barrier: $d"; missing=1; }
+done
+exit $missing
+'''
+
+[tasks."lint:arch"]
+description = "Check the layer dependency direction"
+run = "go-arch-lint check --project-path ."
+
+[tasks.vuln]
+description = "Scan dependencies with govulncheck"
+depends = ["cbmpc:check"]
+run = "govulncheck ./..."
+
+[tasks."lint:tidy"]
+description = "Fail when go.mod/go.sum are not what `go mod tidy` would write"
+run = '''
+set -eu
+go mod tidy -diff
+'''
+
+[tasks."lint:tags"]
+description = "Keep serialization tags out of domain and view models"
+run = '''
+for dir in internal/domain internal/view; do
+  if [ ! -d "$dir" ]; then
+    echo "lint:tags has nothing to check: $dir does not exist"
+    exit 1
+  fi
+done
+hits=$(grep -rEn '`[^`]*(json|yaml|xml|db|sql|bson):' internal/domain internal/view --include='*.go' || true)
+if [ -n "$hits" ]; then
+  echo "$hits"
+  echo "serialization tags are banned in internal/domain and internal/view"
+  exit 1
+fi
+'''
+
+[tasks."lint:pins"]
+description = "Require matching application Go and mise toolchain pins"
+run = '''
+set -eu
+mod=$(awk '/^go /{print $2; exit}' go.mod)
+pinned="{{ tools.go.version }}"
+if [ "$mod" != "$pinned" ]; then
+  echo "go.mod requires Go $mod but mise.toml pins $pinned" >&2
+  exit 1
+fi
+'''
+
+[tasks."docker:build"]
+description = "Build one Linux runtime image; optionally export its exact Docker archive"
+dir = "{{config_root}}"
+usage = '''
+flag "--tag <tag>" help="image tag" default="local"
+flag "--platform <platform>" help="linux/amd64 or linux/arm64"
+flag "--source-context <path>" help="explicit bounded reviewed candidate source context"
+flag "--archive <path>" help="save the built image for qualification and later promotion"
+'''
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+args=()
+if [ -n "${usage_source_context:-}" ]; then
+  args+=(--build-context "cbmpc-source=${usage_source_context}" --build-arg NATIVE_STAGE=native-candidate)
+fi
+if [ -n "${usage_platform:-}" ]; then args+=(--platform "$usage_platform"); fi
+docker buildx build -f build/Dockerfile "${args[@]}" \
+  --build-arg GO_VERSION="{{ tools.go.version }}" \
+  --build-arg MIGRATE_VERSION="v{{ tools.gomigrate.version }}" \
+  --build-arg VERSION="${RELEASE_VERSION:-{{vars.version}}}" \
+  --build-arg COMMIT="${RELEASE_COMMIT:-{{vars.commit}}}" \
+  --build-arg BUILD_TIME="${RELEASE_BUILD_TIME:-{{vars.build_time}}}" \
+  -t "vks-signer:${usage_tag}" --load .
+if [ -n "${usage_archive:-}" ]; then docker save -o "$usage_archive" "vks-signer:${usage_tag}"; fi
+'''
+
+[tasks."docker:test"]
+description = "Execute target-platform native adapter, provenance and quorum qualification"
+dir = "{{config_root}}"
+usage = '''
+flag "--platform <platform>" help="linux/amd64 or linux/arm64"
+flag "--source-context <path>" help="explicit bounded reviewed candidate source context"
+'''
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+args=()
+if [ -n "${usage_source_context:-}" ]; then
+  args+=(--build-context "cbmpc-source=${usage_source_context}" --build-arg NATIVE_STAGE=native-candidate)
+fi
+if [ -n "${usage_platform:-}" ]; then args+=(--platform "$usage_platform"); fi
+docker buildx build -f build/Dockerfile --target qualification "${args[@]}" \
+  --build-arg GO_VERSION="{{ tools.go.version }}" \
+  --build-arg VERSION="${RELEASE_VERSION:-{{vars.version}}}" \
+  --build-arg COMMIT="${RELEASE_COMMIT:-{{vars.commit}}}" \
+  --build-arg BUILD_TIME="${RELEASE_BUILD_TIME:-{{vars.build_time}}}" \
+  --no-cache-filter qualification --output type=cacheonly .
+'''
+
+[tasks."docker:smoke"]
+description = "Qualify an existing runtime image against disposable PostgreSQL"
+usage = '''
+flag "--tag <tag>" help="existing local image tag" default="local"
+flag "--platform <platform>" help="Linux execution platform" default="linux/amd64"
+'''
+run = 'bash build/image-smoke.sh "vks-signer:${usage_tag}" "$usage_platform"'
+
+[tasks.generate]
+description = "Generate Go enums and SQL code"
+run = "./mise-tasks/generate"
+
+[tasks.verify]
+description = "Verify generated outputs in an isolated temporary copy"
+run = "bash scripts/verify-generated.sh"
+
+[tasks."db:create"]
+description = "Create the clean signer developer database (idempotent)"
+run = "./build/db-create.sh"
+
+[tasks.migrate]
+description = "Apply clean signer migrations; defaults to up and accepts migrate commands"
+run = "./mise-tasks/migrate"
+
+[tasks.fmt]
+description = "Format using the formatters configured in .golangci.yaml"
+run = "golangci-lint fmt"
+
+[tasks.check]
+description = "Source validation and isolated generated-output verification"
+depends = [
+  "lint",
+  "lint:arch",
+  "lint:catalog",
+  "lint:docs",
+  "lint:goleak",
+  "lint:handlers",
+  "lint:pins",
+  "lint:providers",
+  "lint:structure",
+  "lint:tags",
+  "lint:tidy",
+  "verify",
+  "vuln",
+]
+
+[tasks."check:database"]
+description = "Run schema and database-backed tests against disposable PostgreSQL"
+run = "bash scripts/check-database.sh"
+
+[tasks.mockery]
+description = "Build exact mockery with Go-compatible package tooling, then generate test mocks"
+run = '''
+go -C tools/mockery build -mod=readonly -o "{{config_root}}/bin/tools/mockery" github.com/vektra/mockery/v3
+"{{config_root}}/bin/tools/mockery" --config configs/mockery.yaml
+'''
+
+[tool_alias]
+sqlc = "github:sqlc-dev/sqlc"

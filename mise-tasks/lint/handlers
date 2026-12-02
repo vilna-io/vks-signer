@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+#MISE description="Check handler test coverage against generated HTTP operations"
+
+set -eu
+
+handlers_dir="internal/transport/api/handlers"
+
+# A service with no request-serving surface has nothing to check — the rule is
+# about the operations a contract declares, and there is no contract here.
+[ -d "$handlers_dir" ] || { echo "no $handlers_dir — nothing to check"; exit 0; }
+
+# Resolve the generated contract through the handlers' actual import graph.
+oas_import=$(go list -f '{{range .Imports}}{{println .}}{{end}}' ./"$handlers_dir" | grep '/oas$' | head -1)
+[ -n "$oas_import" ] || { echo "$handlers_dir imports no generated oas package" >&2; exit 1; }
+
+oas_dir=$(go list -f '{{.Dir}}' "$oas_import")
+server_gen="$oas_dir/oas_server_gen.go"
+
+[ -f "$server_gen" ] || { echo "no $server_gen — is $oas_import ogen-generated?" >&2; exit 1; }
+
+# The Handler interface's methods are the contract's operations. NewError is the
+# generated error hook rather than an operation: it answers no request of its own
+# and has no response type, so it is not a handler test's subject.
+operations=$(awk '
+  /^type Handler interface \{/ { inside = 1; next }
+  inside && /^\}/              { inside = 0 }
+  inside && /^\t[A-Z][A-Za-z0-9]*\(ctx context\.Context/ {
+    name = substr($0, 2, index($0, "(") - 2)
+    if (name != "NewError") { print name }
+  }
+' "$server_gen" | sort)
+
+tests=$(grep -h '^func TestHandler_' "$handlers_dir"/*_test.go 2>/dev/null |
+  sed 's/^func TestHandler_//; s/(.*//' | sort)
+
+# Two directions, and only two: a second test for the same operation would be a
+# redeclared function in one package, which the compiler refuses before this
+# task ever runs.
+missing=$(comm -23 <(printf '%s\n' "$operations") <(printf '%s\n' "$tests"))
+extra=$(comm -13 <(printf '%s\n' "$operations") <(printf '%s\n' "$tests"))
+
+fail=0
+
+if [ -n "$missing" ]; then
+  fail=1
+  echo "operations with no handler test:" >&2
+  printf '  %s\n' $missing >&2
+fi
+
+if [ -n "$extra" ]; then
+  fail=1
+  echo "handler tests naming no operation — renamed or removed from the contract:" >&2
+  printf '  %s\n' $extra >&2
+fi
+
+[ "$fail" -eq 0 ] || exit 1
+
+echo "handler tests OK: $(printf '%s\n' "$operations" | grep -c .) operations, one test each"

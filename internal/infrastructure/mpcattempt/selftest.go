@@ -1,0 +1,240 @@
+package mpcattempt
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/keyprofile"
+	"github.com/vilna-io/vks-core/protocol"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+)
+
+// RunActivationSelfTest signs the Hub's one-time challenge with ONE minimal
+// quorum, which is what proves the freshly generated key can actually sign
+// before an account is ever activated for real.
+//
+// The challenge is used exactly as announced — its nonce is what makes it
+// usable once — and the quorum is used in the Hub's own order, because element
+// zero of it is the party cb-mpc hands the finished signature to.
+// The second return value is opened.Release (RunDKG's own doc has the split
+// from opened.Quiesce, which stays under this method's own defer below),
+// handed back rather than run under a defer here, for the same reason
+// RunDKG's own doc gives: the registry slot must stay reserved until the
+// caller commits this attempt's terminal row, not until this native call
+// returns. Nil until Open has succeeded, non-nil on every return after.
+func (e *Execution) RunActivationSelfTest(
+	ctx context.Context, request mpc.ActivationRequest,
+) (mpc.ActivationResult, func(), error) {
+	var none mpc.ActivationResult
+
+	self, err := e.identity.Metadata(ctx)
+	if err != nil {
+		return none, nil, fmt.Errorf("reading this signer's identity: %w", err)
+	}
+
+	committed, err := e.committed(ctx, request.Attempt)
+	if err != nil {
+		return none, nil, err
+	}
+
+	descriptor, err := e.runnable(committed.account.Protocol)
+	if err != nil {
+		return none, nil, err
+	}
+
+	material, share, err := e.share(ctx, request.Attempt, account.AttemptKindActivation)
+	if err != nil {
+		return none, nil, err
+	}
+
+	// The share's lifetime is this call's, whichever way it returns.
+	defer share.Zero()
+
+	err = challengeAnswerable(request.Challenge, committed, material)
+	if err != nil {
+		return none, nil, err
+	}
+
+	opened, err := e.attempt(ctx, request.Attempt, committed, request.Quorum,
+		account.AttemptKindActivation)
+	if err != nil {
+		return none, nil, err
+	}
+
+	// Quiesce runs the instant this method returns (RunDKG's own doc).
+	defer opened.Quiesce()
+
+	release := opened.Release
+
+	digest := request.Challenge.Digest()
+
+	// opened.Context, not ctx, from here down: the native call and the
+	// attestation that follows it must outlive the announcement's own
+	// context (Open's doc).
+	signatures, err := e.backend.SignDigests(opened.Context, signRequest(
+		self.SignerID, request.Quorum, committed, material, []chain.SigningRequest{
+			{Index: 0, Message: digest[:], Label: "activation self-test"},
+		}), share, opened.Transport)
+	if err != nil {
+		return none, release, fmt.Errorf("running the activation self-test: %w", err)
+	}
+
+	quorumSignature, err := selfTested(descriptor.Suite, signatures, material.PublicKey, digest)
+	if err != nil {
+		return none, release, err
+	}
+
+	attestation, err := e.attestSelfTest(opened.Context, self, request, committed, material)
+	if err != nil {
+		return none, release, err
+	}
+
+	return mpc.ActivationResult{Attestation: attestation, QuorumSignature: quorumSignature}, release, nil
+}
+
+// challengeAnswerable refuses a challenge that is not about the key, the
+// account or the epoch this attempt holds.
+//
+// Every field the challenge carries is compared, not just the key: the Hub is
+// untrusted, and an attestation this signer produces names the challenge only
+// by hash — so a challenge naming another account's manifest would be signed
+// into an artifact that binds this signer to a self-test it never ran.
+func challengeAnswerable(
+	challenge *artifacts.ActivationChallenge, committed commitment, material *account.Material,
+) error {
+	if challenge == nil {
+		return fmt.Errorf("%w: this activation attempt carries no challenge to answer",
+			errorz.CeremonyAttestationInvalid)
+	}
+
+	profile, ok := keyprofile.For(committed.account.Protocol.Suite)
+	if !ok {
+		return keyProfileError(committed.account.Protocol.Suite)
+	}
+
+	err := challenge.Validate(profile)
+	if err != nil {
+		return fmt.Errorf("checking the activation challenge: %w: %w", errorz.CeremonyAttestationInvalid, err)
+	}
+
+	if challenge.AccountManifestHash != committed.accountManifestHash ||
+		challenge.AccountID != material.AccountID.UUID() ||
+		challenge.KeyEpoch != uint64(material.KeyEpoch) {
+		return fmt.Errorf(
+			"%w: this activation challenge does not name account %s at epoch %d",
+			errorz.CeremonyAttestationInvalid, material.AccountID, material.KeyEpoch)
+	}
+
+	if !bytes.Equal(challenge.PublicKey, material.PublicKey) {
+		// The Hub is asking this signer to prove a key it does not hold.
+		// Neither key is printed: both are public, and what an operator acts on
+		// is the account.
+		return fmt.Errorf(
+			"%w: this activation challenge names a public key that is not the one account %s generated here",
+			errorz.CeremonyPublicKeyMismatch, material.AccountID)
+	}
+
+	return nil
+}
+
+// selfTested reads what the backend handed this party, and it is the whole of
+// the self-test's own verification.
+//
+// cb-mpc hands the finished signature to exactly one party — quorum element
+// zero — and returns nothing to everyone else, so an empty answer is a success
+// for a non-receiver rather than a silent failure. The receiver checks the
+// signature against the account's own public key before reporting it: the
+// point of a self-test is proving the key can sign, and a signature nobody
+// verified proves only that the protocol ran.
+//
+// The check goes through the SUITE's key profile rather than through
+// secp256k1 directly, because which curve and which signature encoding are
+// correct is the suite's answer and not this package's.
+func selfTested(
+	suite protocol.Suite, signatures []chain.Signature, publicKey []byte, digest [32]byte,
+) ([]byte, error) {
+	if len(signatures) == 0 {
+		return nil, nil
+	}
+
+	if len(signatures) != 1 {
+		return nil, fmt.Errorf("%w: the activation self-test produced %d signatures over one message",
+			errorz.BackendFailure, len(signatures))
+	}
+
+	profile, ok := keyprofile.For(suite)
+	if !ok {
+		return nil, keyProfileError(suite)
+	}
+
+	err := profile.Verify(publicKey, digest[:], signatures[0].Value)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"the activation self-test signature does not verify under this account's own public key: %w: %w",
+			errorz.CeremonyAttestationInvalid, err)
+	}
+
+	return signatures[0].Value, nil
+}
+
+// attestSelfTest builds and signs this signer's proof that it took part.
+func (e *Execution) attestSelfTest(
+	ctx context.Context,
+	self domainsigner.Identity,
+	request mpc.ActivationRequest,
+	committed commitment,
+	material *account.Material,
+) (artifact.Signed, error) {
+	var none artifact.Signed
+
+	//nolint:exhaustruct_v5 // the signature is set below, over everything else.
+	attestation := artifacts.ActivationAttestation{
+		Version:             artifacts.ActivationAttestationVersion,
+		SignerID:            self.SignerID.UUID(),
+		AccountID:           request.Attempt.AccountID.UUID(),
+		AccountManifestHash: committed.accountManifestHash,
+		KeyEpoch:            uint64(material.KeyEpoch),
+		AttemptID:           request.Attempt.AttemptID.UUID(),
+		ChallengeHash:       request.Challenge.Hash(),
+		QuorumSignerIDs:     sortedQuorum(request.Quorum),
+		CreatedAtUnixMs:     e.now().UnixMilli(),
+	}
+
+	canonicalBytes := attestation.Canonical()
+
+	signature, err := e.identity.SignActivationAttestation(
+		ctx, domainsigner.ActivationAttestationCanonical(canonicalBytes))
+	if err != nil {
+		return none, fmt.Errorf("signing the activation attestation: %w", err)
+	}
+
+	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}, nil
+}
+
+// sortedQuorum is the quorum as the attestation records it: sorted, because
+// the artifact is a statement about WHICH signers took part rather than about
+// the order they were addressed in. The order the backend is given is the
+// Hub's own and is not touched.
+func sortedQuorum(quorum []ids.SignerID) []uuid.UUID {
+	sorted := make([]uuid.UUID, len(quorum))
+	for index, id := range quorum {
+		sorted[index] = id.UUID()
+	}
+
+	slices.SortFunc(sorted, func(left, right uuid.UUID) int {
+		return bytes.Compare(left[:], right[:])
+	})
+
+	return sorted
+}

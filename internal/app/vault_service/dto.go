@@ -1,0 +1,59 @@
+package vault_service
+
+import (
+	"github.com/google/uuid"
+
+	"github.com/vilna-io/vks-signer/internal/view"
+)
+
+// Filter carries raw OR state values; an empty slice selects all vaults.
+type Filter struct {
+	States []string
+}
+
+// ListDTO is the vault page request.
+type ListDTO struct {
+	Filter     Filter
+	Pagination Pagination
+}
+
+// DecideDTO is the manager's verdict on one vault. Both fields are raw: the
+// identifier as the uuid the route published, the verdict as the word the
+// route fixed, each parsed on this side of the boundary.
+//
+// The raw uuid here and the typed ids.VaultID on Find are not an
+// inconsistency. A DTO carries what an untrusted caller sent and nothing else;
+// a bare lookup parameter is the one place this product
+// overrides that, because two identifier KINDS must not be interchangeable at
+// a service's door (internal/domain/ids/typed_boundaries_test.go). Decide
+// reads its identifier out of a struct that also carries an unparsed verdict,
+// so the parse of both belongs to the same step.
+type DecideDTO struct {
+	VaultID  uuid.UUID
+	Decision string
+}
+
+// OneResp carries no References field: a vault view composes nothing from
+// another aggregate — the roster and the rule are the manifest's own, stored
+// with the row.
+type OneResp struct {
+	Item view.Vault
+}
+
+// FindResp and DecideResp share OneResp's exact shape through aliases:
+// both answer with this signer's own row, and each operation
+// keeps its own name on the signature.
+type (
+	FindResp   = OneResp
+	DecideResp = OneResp
+)
+
+// ListAndCountResp is one page of the collection.
+//
+// It carries no separate Total: view.Pager is the RESOLVED page envelope and
+// already holds the collection total and the page count derived from it, so a
+// second field would be the same number twice.
+type ListAndCountResp struct {
+	Items []view.Vault
+	Pager view.Pager
+}

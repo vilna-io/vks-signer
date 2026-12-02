@@ -1,0 +1,443 @@
+package announcement_responder_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcement_responder"
+)
+
+// The native-execution classification table (terminal.go's stale/
+// classifyExecution), exercised through the real DKG handler rather than
+// called directly: what matters is that the WIRE code and the ROW reason a
+// failed attempt earns are the ones the V1 table fixes, not that some
+// internal function returns the right enum value in isolation.
+
+// A permanent local refusal -- a suite this build cannot run, a manifest
+// mismatch, unusable material -- is answered STALE_ATTEMPT and the row is
+// FAILED under the sentinel's own name: the Hub may never mint a replacement
+// for it.
+func TestPermanentExecutionFailuresAreClassifiedStaleAttempt(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]error{
+		"a suite this build does not implement": mpc.ErrSuiteUnsupported,
+		"a manifest that does not match":        mpc.ErrManifestMismatch,
+		"material that may not be used":         mpc.ErrMaterialUnusable,
+		"an access rule that authorizes no one": mpc.ErrAccessRuleInvalid,
+	}
+
+	for name, sentinel := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			self := newHarness(t)
+			sample := newFixture(t)
+			withAcceptedVault(self, sample)
+
+			attempt := attemptID(t)
+			self.accounts.value = sample.accountRow(account.StateProvisioning)
+			self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+			self.runDKG(t, workersannouncementresponder.DKGResult{}, errWrap(sentinel))
+			begin := self.begin(t)
+			failed := self.fail(t, true, nil)
+
+			frame := self.announce(t, sample.accountManifestControl(attempt))
+
+			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			wait.Within(t, begin, recordWait, "the attempt was never begun")
+			row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+			require.Equal(t, account.AttemptStateFailed, row.state)
+		})
+	}
+}
+
+// A roster or challenge key that misses its pinned fingerprint is classified
+// as PUBLIC_KEY_MISMATCH.
+func TestARosterMismatchDuringExecutionIsClassifiedPublicKeyMismatch(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	attempt := attemptID(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+	self.runDKG(t, workersannouncementresponder.DKGResult{}, errWrap(errorz.CeremonyPublicKeyMismatch))
+	begin := self.begin(t)
+	failed := self.fail(t, true, nil)
+
+	frame := self.announce(t, sample.accountManifestControl(attempt))
+
+	requireRefusal(t, frame, pairing.ErrorPublicKeyMismatch)
+	wait.Within(t, begin, recordWait, "the attempt was never begun")
+	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	require.Equal(t, account.AttemptStateFailed, row.state)
+	require.Equal(t, "PUBLIC_KEY_MISMATCH", row.code)
+}
+
+// An unclassified failure -- a backend error, an aborted or unfinished
+// computation -- is answered NATIVE_STATE_LOST: the one classification that
+// lets the Hub mint a replacement while the immutable parent is still valid.
+func TestAnUnclassifiedExecutionFailureIsNativeStateLost(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	attempt := attemptID(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+	self.runDKG(t, workersannouncementresponder.DKGResult{}, errors.New("the backend fell over"))
+	begin := self.begin(t)
+	failed := self.fail(t, true, nil)
+
+	frame := self.announce(t, sample.accountManifestControl(attempt))
+
+	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+	wait.Within(t, begin, recordWait, "the attempt was never begun")
+	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
+	require.Equal(t, account.ReasonNativeStateLost, row.code)
+}
+
+// Directory failures before registration leave the control due for reconnection;
+// they must not record a permanent native failure.
+func TestClassifyExecutionLeavesAnAttemptAliveWhenTheDirectoryCannotAnswer(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]error{
+		"no Hub session is attached at all (ErrNoHubSession)":                                         workersannouncementresponder.ErrNoHubSession,
+		"a session is attached but the connection under it is dead (pairing.ErrDirectoryUnreachable)": pairing.ErrDirectoryUnreachable,
+	}
+
+	for name, sentinel := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			self := newHarness(t)
+			sample := newFixture(t)
+			withAcceptedVault(self, sample)
+
+			attempt := attemptID(t)
+			self.accounts.value = sample.accountRow(account.StateProvisioning)
+			self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+			self.runDKG(t, workersannouncementresponder.DKGResult{}, errWrap(sentinel))
+			begin := self.begin(t)
+
+			// No Fail expectation is armed: an unexpected call fails the test
+			// by name, which is how the mock spells "the row was closed
+			// while the control was still due" -- the defect this fix
+			// closes.
+			frame, announceErr := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
+
+			require.ErrorIs(
+				t,
+				announceErr,
+				sentinel,
+				"a resolve that could not reach the Hub reached the default classification instead of leaving the row due",
+			)
+			require.Nil(t, frame, "a refusal frame was sent for a control that should have been left due")
+			wait.Within(t, begin, recordWait, "the attempt was never begun")
+		})
+	}
+}
+
+// A row settled by a sibling reaction must not receive a second terminal outcome.
+// Even when execution returns a reservation with this refusal, the caller must
+// release it rather than leave the registry slot busy.
+func TestAnAttemptRowSettledDuringExecutionLeavesTheControlDueAndFreesTheSlot(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	attempt := attemptID(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+
+	binding := mpc.AttemptBinding{
+		AttemptID:           attempt,
+		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountManifestHash: sample.accountM.Hash(),
+		KeyEpoch:            0,
+		Suite:               sample.suite,
+		Kind:                account.AttemptKindDKG,
+		ExpiresAtUnixMs:     testNow().Add(time.Hour).UnixMilli(),
+	}
+
+	// Exercise the execution refusal while allowing the registry's row read.
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+
+	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
+	require.NoError(t, err, "the fixture's own registration must succeed")
+
+	self.runDKGWithRelease(t, workersannouncementresponder.DKGResult{}, opened.Release,
+		errWrap(workersannouncementresponder.ErrAttemptRowSettled))
+	begin := self.begin(t)
+
+	// No Fail expectation is armed: an unexpected call fails the test by
+	// name, exactly as the resolve-side leave-alive test above.
+	frame, announceErr := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
+
+	require.ErrorIs(t, announceErr, workersannouncementresponder.ErrAttemptRowSettled,
+		"a stale-row refusal reached the default classification instead of leaving the row due")
+	require.Nil(t, frame, "a refusal frame was sent for a control that should have been left due")
+	wait.Within(t, begin, recordWait, "the attempt was never begun")
+
+	// Retryable refusal must release any reservation it acquired.
+	_, err = self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
+	require.NoError(t, err,
+		"a stale-row refusal left the registry slot busy forever instead of freeing it")
+}
+
+// Repeatable failures must release any reservation returned by execution.
+// Storage failures can occur after registration during sealing or attestation.
+// Verify release by reopening the actual slot, not by counting mock calls.
+func TestARepeatableExecutionFailureFreesWhateverRegistrationItCarries(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]error{
+		"the attempt is already running (ErrJobBusy)":                  workersannouncementresponder.ErrJobBusy,
+		"this process is shutting down (ErrRelayStopped)":              workersannouncementresponder.ErrRelayStopped,
+		"a repository call did not answer (errorz.StorageFailure)":     errorz.StorageFailure,
+		"no Hub session is attached (ErrNoHubSession)":                 workersannouncementresponder.ErrNoHubSession,
+		"the Hub connection is dead (pairing.ErrDirectoryUnreachable)": pairing.ErrDirectoryUnreachable,
+	}
+
+	for name, sentinel := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			self := newHarness(t)
+			sample := newFixture(t)
+			withAcceptedVault(self, sample)
+
+			attempt := attemptID(t)
+			self.accounts.value = sample.accountRow(account.StateProvisioning)
+			self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+
+			binding := mpc.AttemptBinding{
+				AttemptID:           attempt,
+				AccountID:           ids.AccountIDFromUUID(sample.accountID),
+				AccountManifestHash: sample.accountM.Hash(),
+				KeyEpoch:            0,
+				Suite:               sample.suite,
+				Kind:                account.AttemptKindDKG,
+				ExpiresAtUnixMs:     testNow().Add(time.Hour).UnixMilli(),
+			}
+
+			// Allow the row read needed to create the reservation under test.
+			self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+
+			opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
+			require.NoError(t, err, "the fixture's own registration must succeed")
+
+			self.runDKGWithRelease(t, workersannouncementresponder.DKGResult{}, opened.Release, errWrap(sentinel))
+			begin := self.begin(t)
+
+			// No Fail expectation is armed: a repeatable cause writes
+			// nothing, exactly as the leave-alive tests above assert.
+			_, announceErr := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
+			require.ErrorIs(t, announceErr, sentinel)
+			wait.Within(t, begin, recordWait, "the attempt was never begun")
+
+			// The same attempt must be able to register after retryable failure.
+			_, err = self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
+			require.NoError(t, err,
+				"a repeatable failure left the registry slot busy forever instead of freeing it")
+		})
+	}
+}
+
+// Keep the registry slot busy while recording a classified failure, then release
+// it after the write. Probe the reservation inside Fail to exercise that window.
+func TestAClassifiedExecutionFailureFreesARealRegistration(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	attempt := attemptID(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+
+	binding := mpc.AttemptBinding{
+		AttemptID:           attempt,
+		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountManifestHash: sample.accountM.Hash(),
+		KeyEpoch:            0,
+		Suite:               sample.suite,
+		Kind:                account.AttemptKindDKG,
+		ExpiresAtUnixMs:     testNow().Add(time.Hour).UnixMilli(),
+	}
+
+	// Allow the row read needed to create the reservation under test.
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+
+	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
+	require.NoError(t, err, "the fixture's own registration must succeed")
+
+	self.runDKGWithRelease(t, workersannouncementresponder.DKGResult{}, opened.Release,
+		errors.New("the backend fell over"))
+	begin := self.begin(t)
+
+	var probeErr error
+
+	failed := make(chan terminalRow, 1)
+	self.ceremonies.EXPECT().Fail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Run(func(_ context.Context, _ ids.AttemptID, state account.AttemptState, code string) {
+			// Execution returned, but its terminal write is still in progress.
+			_, probeErr = self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
+			failed <- terminalRow{state: state, code: code}
+		}).
+		Return(true, nil).Once()
+
+	frame := self.announce(t, sample.accountManifestControl(attempt))
+
+	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+	wait.Within(t, begin, recordWait, "the attempt was never begun")
+	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
+
+	require.ErrorIs(t, probeErr, workersannouncementresponder.ErrJobBusy,
+		"a re-announcement landing between the classified failure and its own commit opened a second native run")
+
+	// A completed terminal write must release the registry slot.
+	_, err = self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
+	require.NoError(t, err,
+		"a classified failure left the registry slot busy after its terminal write committed")
+}
+
+// Other backend failures remain terminal; only the directory sentinels permit
+// leaving the attempt live.
+func TestBackendFailuresBesideAnUnreachableDirectoryAreStillNativeStateLost(t *testing.T) {
+	t.Parallel()
+
+	_, _, unimplementedErr := workersannouncementresponder.UnimplementedExecution{}.RunDKG(
+		t.Context(), workersannouncementresponder.DKGRequest{})
+	require.Error(t, unimplementedErr, "UnimplementedExecution.RunDKG answered success")
+
+	// Classification depends on the wrapped sentinel, not error text.
+	nilNilDefect := fmt.Errorf("a hostile value carrying only errorz.BackendFailure: %w", errorz.BackendFailure)
+
+	// A non-transport gRPC refusal is an answer, not an unreachable directory.
+	hubAnsweredOnResolve := fmt.Errorf("resolving this attempt's participants: %w",
+		fmt.Errorf("resolving 2 signer bundle(s) from the Hub: %w",
+			status.Error(codes.NotFound, "no such signer")))
+
+	cases := map[string]error{
+		"no MPC backend is composed (UnimplementedExecution)":                       unimplementedErr,
+		"adoption produced neither a row nor a reason (the (nil, nil) defect)":      nilNilDefect,
+		"the Hub answered a resolve with a refusal, not a dead connection (Р-S4-6)": hubAnsweredOnResolve,
+	}
+
+	for name, cause := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			self := newHarness(t)
+			sample := newFixture(t)
+			withAcceptedVault(self, sample)
+
+			attempt := attemptID(t)
+			self.accounts.value = sample.accountRow(account.StateProvisioning)
+			self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+			self.runDKG(t, workersannouncementresponder.DKGResult{}, cause)
+			begin := self.begin(t)
+			failed := self.fail(t, true, nil)
+
+			frame := self.announce(t, sample.accountManifestControl(attempt))
+
+			requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+			wait.Within(t, begin, recordWait, "the attempt was never begun")
+			row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+			require.Equal(t, account.AttemptStateNativeStateLost, row.state)
+			require.Equal(t, account.ReasonNativeStateLost, row.code)
+		})
+	}
+}
+
+// A chain-ID mismatch is permanent: preparation refuses it before sending.
+// Persist and return INTENT_INVALID rather than leaving the attempt live.
+func TestATransactionIntentInvalidFailureDuringSigningIsClassifiedIntentInvalid(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withActiveAccount(self, sample)
+
+	approved := sample.transactionRow(transactiondomain.StateApproved)
+	self.willGet(t, approved)
+
+	attempt := attemptID(t)
+	self.adoptSigning(t, pendingSigningAttempt(attempt, approved), nil)
+	self.runSigning(t, workersannouncementresponder.SigningResult{}, errWrap(transactiondomain.ErrIntentInvalid))
+	begun := self.beginSigning(t)
+	failed := self.failSigning(t, true, nil)
+
+	frame := self.announce(t, sample.signingControl(attempt))
+
+	requireRefusal(t, frame, pairing.ErrorIntentInvalid)
+	wait.Within(t, begun, recordWait, "the attempt was never begun")
+	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	require.Equal(t, account.AttemptStateFailed, row.state)
+	require.Equal(t, "INTENT_INVALID", row.code)
+}
+
+// Terminal-state recording must survive cancellation of the execution context.
+// A dying session and a failing attempt can coincide; using that canceled
+// context for the database write would lose the outcome.
+func TestTerminalWriteSurvivesACancelledContext(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	attempt := attemptID(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+	self.runDKG(t, workersannouncementresponder.DKGResult{}, errors.New("the backend fell over"))
+	begin := self.begin(t)
+
+	failed := make(chan terminalRow, 1)
+	self.ceremonies.EXPECT().Fail(mock.Anything, mock.Anything, mock.Anything, mock.Anything).
+		Run(func(ctx context.Context, _ ids.AttemptID, state account.AttemptState, reason string) {
+			require.NoError(t, ctx.Err(),
+				"the terminal write ran under the session's own cancelled context, not its own")
+			failed <- terminalRow{state: state, code: reason}
+		}).
+		Return(true, nil).Once()
+
+	session, cancelSession := context.WithCancel(t.Context())
+	cancelSession()
+
+	frame, err := self.worker.Announce(session, sample.accountManifestControl(attempt), nil)
+	require.NoError(t, err)
+
+	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
+	wait.Within(t, begin, recordWait, "the attempt was never begun")
+	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
+	require.Equal(t, account.ReasonNativeStateLost, row.code)
+}

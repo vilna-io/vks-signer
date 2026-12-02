@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Verify DBML in an isolated copy against disposable PostgreSQL"
+set -euo pipefail
+if [ "${VKS_SIGNER_SCHEMA_DISPOSABLE:-}" != 1 ]; then
+  exec bash scripts/check-database.sh --schema-only
+fi
+root="$(pwd -P)"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+while IFS= read -r -d '' path; do
+  if [ -f "$path" ] || [ -L "$path" ]; then printf '%s\0' "$path"; fi
+done < <(git ls-files --cached --others --exclude-standard -z) > "$work/paths"
+mkdir "$work/source"
+tar --null -T "$work/paths" -cf - | tar -xf - -C "$work/source"
+(cd "$work/source"; mise run schema:dbml)
+diff -u "$root/database/postgres/schema.dbml" "$work/source/database/postgres/schema.dbml"

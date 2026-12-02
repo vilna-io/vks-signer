@@ -1,0 +1,500 @@
+package keyprotector
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/canonical"
+	"github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/protocol"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+)
+
+type memoryIdentityStore struct {
+	mu      sync.Mutex
+	bundle  *domainsigner.Bundle
+	inserts int
+}
+
+func (s *memoryIdentityStore) Get(_ context.Context) (*domainsigner.Bundle, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.bundle.Clone(), nil
+}
+
+func (s *memoryIdentityStore) Insert(_ context.Context, bundle *domainsigner.Bundle) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.inserts++
+	if s.bundle != nil {
+		return false, nil
+	}
+
+	s.bundle = bundle.Clone()
+
+	return true, nil
+}
+
+func (s *memoryIdentityStore) snapshot() (*domainsigner.Bundle, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.bundle.Clone(), s.inserts
+}
+
+func newSignerDataDir(t *testing.T) string {
+	t.Helper()
+
+	return filepath.Join(t.TempDir(), "signer")
+}
+
+func createRootKey(t *testing.T, dataDir string) {
+	t.Helper()
+
+	require.NoError(t, Create(filepath.Join(dataDir, masterKeyFilename)))
+}
+
+func TestOpenSigner_InitializesTheMissingKeyAndIdentity(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	custodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, custodian.Close(context.WithoutCancel(t.Context()))) })
+	metadata, err := custodian.Metadata(t.Context())
+	require.NoError(t, err)
+
+	bundle, inserts := store.snapshot()
+	require.NotNil(t, bundle)
+	require.Equal(t, 1, inserts)
+	require.Equal(t, bundle.SignerID, metadata.SignerID)
+
+	info, err := os.Stat(filepath.Join(dataDir, masterKeyFilename))
+	require.NoError(t, err)
+	require.Equal(t, fs.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestOpenSigner_CompletesIdentityCreationWithAnExistingKey(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	createRootKey(t, dataDir)
+	store := &memoryIdentityStore{}
+
+	custodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, custodian.Close(context.WithoutCancel(t.Context()))) })
+
+	bundle, inserts := store.snapshot()
+	require.NotNil(t, bundle)
+	require.Equal(t, 1, inserts)
+}
+
+func TestOpenSigner_LoadsTheExistingIdentityWithoutReplacingIt(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	first, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	firstMetadata, err := first.Metadata(t.Context())
+	require.NoError(t, err)
+	wantSignerID := firstMetadata.SignerID
+	require.NoError(t, first.Close(t.Context()))
+
+	second, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, second.Close(context.WithoutCancel(t.Context()))) })
+	secondMetadata, err := second.Metadata(t.Context())
+	require.NoError(t, err)
+
+	_, inserts := store.snapshot()
+	require.Equal(t, 1, inserts)
+	require.Equal(t, wantSignerID, secondMetadata.SignerID)
+}
+
+func TestCustodians_MetadataReturnsClonedPublicKeys(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	signerCustodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	bundle, _ := store.snapshot()
+	require.NotNil(t, bundle)
+
+	assertClonedPublicKeys := func(
+		t *testing.T,
+		metadata func(context.Context) (domainsigner.Identity, error),
+	) {
+		t.Helper()
+
+		wantIdentity := slices.Clone(bundle.IdentityPublicKey)
+		wantEncryption := slices.Clone(bundle.EncryptionPublicKey)
+		first, metadataErr := metadata(t.Context())
+		require.NoError(t, metadataErr)
+		require.Equal(t, wantIdentity, first.IdentityPublicKey)
+		require.Equal(t, wantEncryption, first.EncryptionPublicKey)
+
+		first.IdentityPublicKey[0] ^= 0xff
+		first.EncryptionPublicKey[0] ^= 0xff
+
+		second, metadataErr := metadata(t.Context())
+		require.NoError(t, metadataErr)
+		require.Equal(t, wantIdentity, second.IdentityPublicKey)
+		require.Equal(t, wantEncryption, second.EncryptionPublicKey)
+	}
+
+	assertClonedPublicKeys(t, signerCustodian.Metadata)
+	require.NoError(t, signerCustodian.Close(t.Context()))
+
+	apiCustodian, err := OpenAPI(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, apiCustodian.Close(context.WithoutCancel(t.Context()))) })
+	assertClonedPublicKeys(t, apiCustodian.Metadata)
+}
+
+func TestOpenSigner_RefusesAnIdentityWithoutItsRootKey(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	custodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	require.NoError(t, custodian.Close(t.Context()))
+	require.NoError(t, os.Remove(filepath.Join(dataDir, masterKeyFilename)))
+
+	_, err = OpenSigner(t.Context(), dataDir, store)
+	require.Error(t, err)
+
+	_, inserts := store.snapshot()
+	require.Equal(t, 1, inserts)
+	_, statErr := os.Stat(filepath.Join(dataDir, masterKeyFilename))
+	require.ErrorIs(t, statErr, fs.ErrNotExist)
+}
+
+func TestOpenSigner_RefusesUnsafeRootKeyPermissions(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	custodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	require.NoError(t, custodian.Close(t.Context()))
+	require.NoError(t, os.Chmod(filepath.Join(dataDir, masterKeyFilename), 0o644))
+
+	_, err = OpenSigner(t.Context(), dataDir, store)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "mode")
+}
+
+func TestOpenSigner_RefusesACorruptRootKey(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	custodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	require.NoError(t, custodian.Close(t.Context()))
+	require.NoError(t, os.WriteFile(filepath.Join(dataDir, masterKeyFilename), []byte("corrupt"), 0o600))
+
+	_, err = OpenSigner(t.Context(), dataDir, store)
+	require.Error(t, err)
+}
+
+func TestOpenSigner_RefusesAnIdentityEncryptedUnderAnotherRootKey(t *testing.T) {
+	t.Parallel()
+
+	firstDataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	custodian, err := OpenSigner(t.Context(), firstDataDir, store)
+	require.NoError(t, err)
+	require.NoError(t, custodian.Close(t.Context()))
+
+	secondDataDir := newSignerDataDir(t)
+	createRootKey(t, secondDataDir)
+
+	_, err = OpenSigner(t.Context(), secondDataDir, store)
+	require.Error(t, err)
+	require.ErrorContains(t, err, "decrypt")
+
+	_, inserts := store.snapshot()
+	require.Equal(t, 1, inserts)
+}
+
+func TestOpenSigner_ConcurrentInitializationNeverReplacesTheWinner(t *testing.T) {
+	t.Parallel()
+
+	const attempts = 12
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+	results := make(chan *SignerCustodian, attempts)
+	errorsChannel := make(chan error, attempts)
+
+	var wait sync.WaitGroup
+	wait.Add(attempts)
+	for range attempts {
+		go func() {
+			defer wait.Done()
+
+			custodian, err := OpenSigner(t.Context(), dataDir, store)
+			if err != nil {
+				errorsChannel <- err
+
+				return
+			}
+
+			results <- custodian
+		}()
+	}
+
+	wait.Wait()
+	close(results)
+	close(errorsChannel)
+
+	bundle, _ := store.snapshot()
+	require.NotNil(t, bundle)
+
+	successes := 0
+	for custodian := range results {
+		successes++
+		metadata, metadataErr := custodian.Metadata(t.Context())
+		require.NoError(t, metadataErr)
+		require.Equal(t, bundle.SignerID, metadata.SignerID)
+		require.NoError(t, custodian.Close(t.Context()))
+	}
+	require.Positive(t, successes)
+
+	for err := range errorsChannel {
+		require.NotErrorIs(t, err, context.Canceled)
+	}
+
+	reopened, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	metadata, err := reopened.Metadata(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, bundle.SignerID, metadata.SignerID)
+	require.NoError(t, reopened.Close(t.Context()))
+}
+
+func TestOpenAPI_NeverInitializesMissingState(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	_, err := OpenAPI(t.Context(), dataDir, store)
+	require.Error(t, err)
+	require.ErrorIs(t, err, domainsigner.ErrIdentityNotInitialized)
+
+	_, inserts := store.snapshot()
+	require.Zero(t, inserts)
+	_, statErr := os.Stat(filepath.Join(dataDir, masterKeyFilename))
+	require.ErrorIs(t, statErr, fs.ErrNotExist)
+}
+
+func TestOpenAPI_RetainsOnlyFixedDomainIdentitySigning(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+	signerCustodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	require.NoError(t, signerCustodian.Close(t.Context()))
+	bundle, _ := store.snapshot()
+	rootInfo, err := os.Stat(filepath.Join(dataDir, masterKeyFilename))
+	require.NoError(t, err)
+
+	apiCustodian, err := OpenAPI(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	require.Nil(t, apiCustodian.keys.encryption)
+	metadata, err := apiCustodian.Metadata(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, bundle.SignerID, metadata.SignerID)
+
+	challenge := domainsigner.EnrollmentChallengeCanonical{0x00, 0xff, 0x01}
+	signature, err := apiCustodian.SignEnrollmentChallenge(t.Context(), challenge)
+	require.NoError(t, err)
+	require.NoError(t, identity.Verify(
+		bundle.IdentityPublicKey,
+		canonical.DomainEnrollmentChallenge,
+		challenge,
+		signature,
+	))
+	require.Error(t, identity.Verify(
+		bundle.IdentityPublicKey,
+		canonical.DomainVaultAcceptance,
+		challenge,
+		signature,
+	))
+
+	require.NoError(t, apiCustodian.Close(t.Context()))
+	_, err = apiCustodian.Metadata(t.Context())
+	require.Error(t, err)
+	_, err = apiCustodian.SignEnrollmentChallenge(t.Context(), challenge)
+	require.Error(t, err)
+	require.NoError(t, apiCustodian.Close(t.Context()))
+
+	rootInfoAfter, err := os.Stat(filepath.Join(dataDir, masterKeyFilename))
+	require.NoError(t, err)
+	require.Equal(t, rootInfo.ModTime(), rootInfoAfter.ModTime(), "API must not replace the root key")
+	_, inserts := store.snapshot()
+	require.Equal(t, 1, inserts, "API must not replace the identity")
+}
+
+func TestAPICustodian_EachDecisionMethodPinsItsReviewedDomain(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+	signerCustodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	require.NoError(t, signerCustodian.Close(t.Context()))
+	bundle, _ := store.snapshot()
+
+	apiCustodian, err := OpenAPI(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, apiCustodian.Close(context.WithoutCancel(t.Context()))) })
+
+	vaultBytes := domainsigner.VaultDecisionCanonical{0x10, 0x11}
+	vaultSignature, err := apiCustodian.SignVaultDecisionCanonical(t.Context(), vaultBytes)
+	require.NoError(t, err)
+	require.NoError(t, identity.Verify(
+		bundle.IdentityPublicKey,
+		canonical.DomainVaultAcceptance,
+		vaultBytes,
+		vaultSignature,
+	))
+
+	transactionBytes := domainsigner.TransactionDecisionCanonical{0x20, 0x21}
+	transactionSignature, err := apiCustodian.SignTransactionDecisionCanonical(t.Context(), transactionBytes)
+	require.NoError(t, err)
+	require.NoError(t, identity.Verify(
+		bundle.IdentityPublicKey,
+		canonical.DomainTransactionApproval,
+		transactionBytes,
+		transactionSignature,
+	))
+	require.Error(t, identity.Verify(
+		bundle.IdentityPublicKey,
+		canonical.DomainVaultAcceptance,
+		transactionBytes,
+		transactionSignature,
+	))
+
+	auditBytes := domainsigner.AuditEventCanonical{0x30, 0x31}
+	auditSignature, err := apiCustodian.SignAuditEvent(t.Context(), auditBytes)
+	require.NoError(t, err)
+	require.NoError(t, identity.Verify(
+		bundle.IdentityPublicKey,
+		canonical.DomainAuditEvent,
+		auditBytes,
+		auditSignature,
+	))
+	require.Error(t, identity.Verify(
+		bundle.IdentityPublicKey,
+		canonical.DomainTransactionApproval,
+		auditBytes,
+		auditSignature,
+	))
+}
+
+func TestCustodians_CloseZeroizesPrivateKeysWithinTheDeadline(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	store := &memoryIdentityStore{}
+
+	custodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	bundle, _ := store.snapshot()
+	hello := domainsigner.SessionHelloCanonical{0x30, 0x31}
+	signature, err := custodian.SignSessionHello(t.Context(), hello)
+	require.NoError(t, err)
+	require.NoError(t, identity.Verify(
+		bundle.IdentityPublicKey,
+		canonical.DomainSignerHello,
+		hello,
+		signature,
+	))
+	binding := domainsigner.MaterialBinding{
+		AccountID:      ids.AccountIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000301")),
+		KeyEpoch:       4,
+		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
+		BackendVersion: "cb-mpc/v1",
+	}
+	plaintext := secretbuf.Wrap([]byte{0x00, 0xff, 0x80})
+	defer plaintext.Zero()
+	sealed, err := custodian.Material().Seal(t.Context(), binding, plaintext)
+	require.NoError(t, err)
+	opened, err := custodian.Material().Open(t.Context(), binding, sealed)
+	require.NoError(t, err)
+	require.Equal(t, plaintext.Bytes(), opened.Bytes())
+	opened.Zero()
+
+	identityView := custodian.keys.identity.Bytes()
+	encryptionView := custodian.keys.encryption.Bytes()
+	masterView := custodian.material.protector.master.Bytes()
+
+	closeCtx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	require.NoError(t, custodian.Close(closeCtx))
+	require.Equal(t, make([]byte, len(identityView)), identityView)
+	require.Equal(t, make([]byte, len(encryptionView)), encryptionView)
+	require.Equal(t, make([]byte, len(masterView)), masterView)
+
+	secondCloseCtx, secondCancel := context.WithTimeout(t.Context(), time.Second)
+	defer secondCancel()
+	require.NoError(t, custodian.Close(secondCloseCtx))
+
+	_, err = custodian.Metadata(t.Context())
+	require.Error(t, err)
+	_, err = custodian.SignSessionHello(t.Context(), hello)
+	require.Error(t, err)
+	_, err = custodian.Material().Open(t.Context(), binding, sealed)
+	require.Error(t, err)
+}
+
+func TestOpenSigner_WrapsStoreFailuresWithoutLeakingState(t *testing.T) {
+	t.Parallel()
+
+	wantErr := errors.New("storage unavailable")
+	store := failingIdentityStore{err: wantErr}
+
+	_, err := OpenSigner(t.Context(), newSignerDataDir(t), store)
+	require.ErrorIs(t, err, wantErr)
+}
+
+type failingIdentityStore struct{ err error }
+
+func (s failingIdentityStore) Get(context.Context) (*domainsigner.Bundle, error) {
+	return nil, s.err
+}
+
+func (s failingIdentityStore) Insert(context.Context, *domainsigner.Bundle) (bool, error) {
+	return false, s.err
+}

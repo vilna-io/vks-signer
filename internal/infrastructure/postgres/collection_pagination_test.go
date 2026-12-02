@@ -1,0 +1,442 @@
+package postgres_test
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+)
+
+func TestVaultRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
+	t.Parallel()
+
+	testDB := newRepositoryTestDatabase(t)
+	repo := postgres.NewVaultRepo(postgres.NewDatabase(testDB.owner))
+	base := repositoryTestTime()
+	rows := make([]*vault.Vault, 0, 4)
+	for index := range 4 {
+		item := repositoryTestVault(testUUID(1000 + index))
+		item.State = []vault.State{vault.StateExpired, vault.StateInvited}[index%2]
+		item.ReceivedAt = base
+		item.ExpiresAt = base.Add(time.Duration(8-index) * time.Hour)
+		inserted, err := repo.Insert(t.Context(), item)
+		require.NoError(t, err)
+		require.True(t, inserted)
+		rows = append(rows, item)
+	}
+
+	for _, orderBy := range vault.OrderByValues() {
+		assertVaultOrder(t, repo, rows, orderBy)
+	}
+	assertVaultPagePartition(t, repo)
+}
+
+func TestAccountRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
+	t.Parallel()
+
+	testDB := newRepositoryTestDatabase(t)
+	database := postgres.NewDatabase(testDB.owner)
+	repo := postgres.NewAccountRepo(database)
+	manager := postgres.NewManager(database)
+	vaults := postgres.NewVaultRepo(database)
+
+	base := repositoryTestTime()
+	rows := make([]*account.Account, 0, 4)
+	for index := range 4 {
+		// One vault per account: accounts_one_provisioning_per_vault_key
+		// admits a single unfinished account per vault, and the page these
+		// four rows make has nothing to do with that rule.
+		parent := repositoryTestVault(testUUID(1200 + index))
+		inserted, err := vaults.Insert(t.Context(), parent)
+		require.NoError(t, err)
+		require.True(t, inserted)
+
+		value, epoch := repositoryTestAccount(parent)
+		value.CreatedAt = base
+		value.UpdatedAt = base
+		created := false
+		require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+			var createErr error
+			created, createErr = repo.Create(ctx, value, epoch)
+
+			return createErr
+		}))
+		require.True(t, created)
+		if index%2 == 0 {
+			failureCode := "SELF_TEST_FAILED"
+			value.State = account.StateFailed
+			value.FailureCode = &failureCode
+			require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+				_, updateErr := repo.UpdateProjection(ctx, value)
+
+				return updateErr
+			}))
+		}
+		rows = append(rows, value)
+	}
+
+	for _, orderBy := range account.OrderByValues() {
+		assertAccountOrder(t, repo, rows, orderBy)
+	}
+	assertAccountPagePartition(t, repo)
+}
+
+func TestTransactionRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
+	t.Parallel()
+
+	testDB := newRepositoryTestDatabase(t)
+	database := postgres.NewDatabase(testDB.owner)
+	repo := postgres.NewTransactionRepo(database)
+	base := repositoryTestTime()
+	_, value := repositoryTestSeededAccount(t, database)
+	rows := make([]*transactiondomain.Transaction, 0, 4)
+	for index := range 4 {
+		item := repositoryTestTransaction(
+			testUUID(1310+index), value.AccountID, []byte{byte(index + 1)})
+		item.ReceivedAt = base
+		item.ExpiresAt = base.Add(time.Duration(8-index) * time.Hour)
+		// Half the page is terminal, so ordering by state has two values to
+		// order. The row is stored in that state rather than aged into it:
+		// the insert writes the row the entity holds, terminal included.
+		if index%2 == 0 {
+			failureCode := "INTENT_EXPIRED"
+			item.State = transactiondomain.StateExpired
+			item.FailureCode = &failureCode
+		}
+		inserted, err := repo.Insert(t.Context(), item)
+		require.NoError(t, err)
+		require.True(t, inserted)
+		rows = append(rows, item)
+	}
+
+	for _, orderBy := range transactiondomain.OrderByValues() {
+		assertTransactionOrder(t, repo, rows, orderBy)
+	}
+	assertTransactionPagePartition(t, repo)
+}
+
+func TestAuditRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
+	t.Parallel()
+
+	testDB := newRepositoryTestDatabase(t)
+	repo := postgres.NewAuditEventRepo(postgres.NewDatabase(testDB.owner))
+	base := repositoryTestTime()
+	rawSignerID := testUUID(1400)
+	signerID := ids.SignerIDFromUUID(rawSignerID)
+	repositoryTestSignerIdentity(t, testDB.owner, rawSignerID, base)
+	rows := make([]*audit.Event, 0, 4)
+	var previousHash *string
+	for index := range 4 {
+		canonicalHash := repositoryTestHash(byte('a' + index))
+		item := &audit.Event{
+			EventID: testEventID(1410 + index), SignerID: signerID, Sequence: int64(index),
+			PreviousEventHash: previousHash, EventType: "pagination_test", EventPayloadHash: "",
+			CanonicalBytes: []byte{byte(index + 1)}, CanonicalHash: canonicalHash,
+			IdentitySignature: []byte{byte(index + 10)}, CreatedAt: base, UpdatedAt: base,
+		}
+		require.NoError(t, repo.Insert(t.Context(), item))
+		rows = append(rows, item)
+		previousHash = &canonicalHash
+	}
+
+	for _, orderBy := range audit.OrderByValues() {
+		assertAuditOrder(t, repo, rows, orderBy)
+	}
+	assertAuditPagePartition(t, repo)
+}
+
+func assertVaultOrder(
+	t *testing.T,
+	repo *postgres.VaultRepo,
+	inserted []*vault.Vault,
+	orderBy vault.OrderBy,
+) {
+	t.Helper()
+	want := slices.Clone(inserted)
+	slices.SortFunc(want, func(left, right *vault.Vault) int {
+		var result int
+		switch orderBy {
+		case vault.OrderByReceivedAt:
+			result = left.ReceivedAt.Compare(right.ReceivedAt)
+		case vault.OrderByExpiresAt:
+			result = left.ExpiresAt.Compare(right.ExpiresAt)
+		case vault.OrderByState:
+			result = strings.Compare(string(left.State), string(right.State))
+		default:
+			t.Fatalf("unexpected vault order %q", orderBy)
+		}
+
+		return cmp.Or(result, strings.Compare(left.VaultID.String(), right.VaultID.String()))
+	})
+	asc, err := repo.SelectAll(t.Context(), collectionPager(t, vault.OrderByValues(), orderBy, false, 100, 1))
+	require.NoError(t, err)
+	desc, err := repo.SelectAll(t.Context(), collectionPager(t, vault.OrderByValues(), orderBy, true, 100, 1))
+	require.NoError(t, err)
+	require.Equal(t, vaultIDs(want), vaultIDs(asc))
+	require.Equal(t, reversed(vaultIDs(want)), vaultIDs(desc))
+}
+
+func assertAccountOrder(
+	t *testing.T,
+	repo *postgres.AccountRepo,
+	inserted []*account.Account,
+	orderBy account.OrderBy,
+) {
+	t.Helper()
+	want := slices.Clone(inserted)
+	slices.SortFunc(want, func(left, right *account.Account) int {
+		var result int
+		switch orderBy {
+		case account.OrderByCreatedAt:
+			result = left.CreatedAt.Compare(right.CreatedAt)
+		case account.OrderByState:
+			result = strings.Compare(string(left.State), string(right.State))
+		default:
+			t.Fatalf("unexpected account order %q", orderBy)
+		}
+
+		return cmp.Or(result, strings.Compare(left.AccountID.String(), right.AccountID.String()))
+	})
+	asc, err := repo.SelectAll(t.Context(), collectionPager(t, account.OrderByValues(), orderBy, false, 100, 1))
+	require.NoError(t, err)
+	desc, err := repo.SelectAll(t.Context(), collectionPager(t, account.OrderByValues(), orderBy, true, 100, 1))
+	require.NoError(t, err)
+	require.Equal(t, accountIDs(want), accountIDs(asc))
+	require.Equal(t, reversed(accountIDs(want)), accountIDs(desc))
+}
+
+func assertTransactionOrder(
+	t *testing.T,
+	repo *postgres.TransactionRepo,
+	inserted []*transactiondomain.Transaction,
+	orderBy transactiondomain.OrderBy,
+) {
+	t.Helper()
+	want := slices.Clone(inserted)
+	slices.SortFunc(want, func(left, right *transactiondomain.Transaction) int {
+		var result int
+		switch orderBy {
+		case transactiondomain.OrderByReceivedAt:
+			result = left.ReceivedAt.Compare(right.ReceivedAt)
+		case transactiondomain.OrderByExpiresAt:
+			result = left.ExpiresAt.Compare(right.ExpiresAt)
+		case transactiondomain.OrderByState:
+			result = strings.Compare(string(left.State), string(right.State))
+		default:
+			t.Fatalf("unexpected transaction order %q", orderBy)
+		}
+
+		return cmp.Or(result, strings.Compare(left.IntentID.String(), right.IntentID.String()))
+	})
+	asc, err := repo.SelectAll(
+		t.Context(),
+		collectionPager(t, transactiondomain.OrderByValues(), orderBy, false, 100, 1),
+	)
+	require.NoError(t, err)
+	desc, err := repo.SelectAll(
+		t.Context(),
+		collectionPager(t, transactiondomain.OrderByValues(), orderBy, true, 100, 1),
+	)
+	require.NoError(t, err)
+	require.Equal(t, intentIDs(want), intentIDs(asc))
+	require.Equal(t, reversed(intentIDs(want)), intentIDs(desc))
+}
+
+func assertAuditOrder(t *testing.T, repo *postgres.AuditEventRepo, inserted []*audit.Event, orderBy audit.OrderBy) {
+	t.Helper()
+	want := slices.Clone(inserted)
+	slices.SortFunc(want, func(left, right *audit.Event) int {
+		var result int
+		switch orderBy {
+		case audit.OrderByCreatedAt:
+			result = left.CreatedAt.Compare(right.CreatedAt)
+		case audit.OrderBySequence:
+			result = cmp.Compare(left.Sequence, right.Sequence)
+		default:
+			t.Fatalf("unexpected audit order %q", orderBy)
+		}
+
+		return cmp.Or(result, strings.Compare(left.EventID.String(), right.EventID.String()))
+	})
+	asc, err := repo.SelectAll(t.Context(), collectionPager(t, audit.OrderByValues(), orderBy, false, 100, 1))
+	require.NoError(t, err)
+	desc, err := repo.SelectAll(t.Context(), collectionPager(t, audit.OrderByValues(), orderBy, true, 100, 1))
+	require.NoError(t, err)
+	require.Equal(t, eventIDs(want), eventIDs(asc))
+	require.Equal(t, reversed(eventIDs(want)), eventIDs(desc))
+}
+
+func assertVaultPagePartition(t *testing.T, repo *postgres.VaultRepo) {
+	t.Helper()
+	collect := func() []ids.VaultID {
+		var result []ids.VaultID
+		for page := 1; page <= 2; page++ {
+			items, err := repo.SelectAll(
+				t.Context(),
+				collectionPager(t, vault.OrderByValues(), vault.OrderByReceivedAt, true, 2, page),
+			)
+			require.NoError(t, err)
+			result = append(result, vaultIDs(items)...)
+		}
+
+		return result
+	}
+	assertStablePartition(t, collect(), collect())
+}
+
+func assertAccountPagePartition(t *testing.T, repo *postgres.AccountRepo) {
+	t.Helper()
+	collect := func() []ids.AccountID {
+		var result []ids.AccountID
+		for page := 1; page <= 2; page++ {
+			items, err := repo.SelectAll(
+				t.Context(),
+				collectionPager(t, account.OrderByValues(), account.OrderByCreatedAt, true, 2, page),
+			)
+			require.NoError(t, err)
+			result = append(result, accountIDs(items)...)
+		}
+
+		return result
+	}
+	assertStablePartition(t, collect(), collect())
+}
+
+func assertTransactionPagePartition(t *testing.T, repo *postgres.TransactionRepo) {
+	t.Helper()
+	collect := func() []ids.IntentID {
+		var result []ids.IntentID
+		for page := 1; page <= 2; page++ {
+			items, err := repo.SelectAll(
+				t.Context(),
+				collectionPager(
+					t,
+					transactiondomain.OrderByValues(),
+					transactiondomain.OrderByReceivedAt,
+					true,
+					2,
+					page,
+				),
+			)
+			require.NoError(t, err)
+			result = append(result, intentIDs(items)...)
+		}
+
+		return result
+	}
+	assertStablePartition(t, collect(), collect())
+}
+
+func assertAuditPagePartition(t *testing.T, repo *postgres.AuditEventRepo) {
+	t.Helper()
+	collect := func() []ids.EventID {
+		var result []ids.EventID
+		for page := 1; page <= 2; page++ {
+			items, err := repo.SelectAll(
+				t.Context(),
+				collectionPager(t, audit.OrderByValues(), audit.OrderByCreatedAt, true, 2, page),
+			)
+			require.NoError(t, err)
+			result = append(result, eventIDs(items)...)
+		}
+
+		return result
+	}
+	assertStablePartition(t, collect(), collect())
+}
+
+func collectionPager[T ~string](
+	t *testing.T,
+	allowed []T,
+	orderBy T,
+	desc bool,
+	limit int,
+	page int,
+) paging.PagerSQL {
+	t.Helper()
+	rules := paging.Rules[T]{
+		MaxLimit:     100,
+		DefaultLimit: 30,
+		DefaultOrder: allowed[0],
+		AllowedOrder: allowed,
+	}.MustValid()
+	pager, err := rules.New(limit, page, string(orderBy), desc)
+	require.NoError(t, err)
+
+	return pager.ToPagerSQL()
+}
+
+func assertStablePartition[T comparable](t *testing.T, first, repeated []T) {
+	t.Helper()
+	require.Equal(t, first, repeated)
+	require.Len(t, first, 4)
+	seen := make(map[T]struct{}, len(first))
+	for _, value := range first {
+		_, duplicated := seen[value]
+		require.False(t, duplicated, "pages must contain each row exactly once")
+		seen[value] = struct{}{}
+	}
+}
+
+func testUUID(value int) uuid.UUID {
+	return uuid.MustParse(fmt.Sprintf("01993c3c-0000-7000-8000-%012d", value))
+}
+
+func testEventID(value int) ids.EventID { return ids.EventIDFromUUID(testUUID(value)) }
+
+func vaultIDs(items []*vault.Vault) []ids.VaultID {
+	result := make([]ids.VaultID, 0, len(items))
+	for _, item := range items {
+		result = append(result, item.VaultID)
+	}
+
+	return result
+}
+
+func accountIDs(items []*account.Account) []ids.AccountID {
+	result := make([]ids.AccountID, 0, len(items))
+	for _, item := range items {
+		result = append(result, item.AccountID)
+	}
+
+	return result
+}
+
+func intentIDs(items []*transactiondomain.Transaction) []ids.IntentID {
+	result := make([]ids.IntentID, 0, len(items))
+	for _, item := range items {
+		result = append(result, item.IntentID)
+	}
+
+	return result
+}
+
+func eventIDs(items []*audit.Event) []ids.EventID {
+	result := make([]ids.EventID, 0, len(items))
+	for _, item := range items {
+		result = append(result, item.EventID)
+	}
+
+	return result
+}
+
+func reversed[T any](values []T) []T {
+	result := slices.Clone(values)
+	slices.Reverse(result)
+
+	return result
+}

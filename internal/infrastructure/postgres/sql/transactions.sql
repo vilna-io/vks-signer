@@ -1,0 +1,145 @@
+-- Insert refused intents directly in their terminal state. The kind constraint
+-- permits an unsupported kind only with its refusal code, never as pending.
+-- Accepted intents have no failure_code.
+-- name: TransactionInsert :one
+INSERT INTO transactions (
+    intent_id,
+    account_id,
+    key_epoch,
+    kind,
+    chain_gid,
+    state,
+    intent_bytes,
+    intent_hash,
+    view,
+    failure_code,
+    received_at,
+    expires_at,
+    created_at,
+    updated_at
+) VALUES (
+    sqlc.arg('intent_id'),
+    sqlc.arg('account_id'),
+    sqlc.arg('key_epoch'),
+    sqlc.arg('kind'),
+    sqlc.arg('chain_gid'),
+    sqlc.arg('state'),
+    sqlc.arg('intent_bytes'),
+    sqlc.arg('intent_hash'),
+    sqlc.arg('view'),
+    sqlc.narg('failure_code'),
+    sqlc.arg('received_at'),
+    sqlc.arg('expires_at'),
+    sqlc.arg('created_at'),
+    sqlc.arg('updated_at')
+)
+ON CONFLICT DO NOTHING
+RETURNING *;
+
+-- name: TransactionFindByIntentID :one
+SELECT *
+FROM transactions
+WHERE intent_id = sqlc.arg('intent_id');
+
+-- name: TransactionGetLockByIntentID :one
+SELECT *
+FROM transactions
+WHERE intent_id = sqlc.arg('intent_id')
+FOR UPDATE;
+
+-- name: TransactionUpdateDecision :execrows
+UPDATE transactions
+SET state = sqlc.arg('state'),
+    decision = sqlc.arg('decision'),
+    decision_source = sqlc.arg('decision_source'),
+    decision_artifact_bytes = sqlc.arg('decision_artifact_bytes'),
+    decision_artifact_hash = sqlc.arg('decision_artifact_hash'),
+    decided_at = sqlc.arg('decided_at'),
+    updated_at = sqlc.arg('updated_at')
+WHERE intent_id = sqlc.arg('intent_id');
+
+-- The predicate is the remint rule in the database, not only in the code above
+-- it: the row may be repointed only from the attempt the caller read under its
+-- own lock. A second writer that repointed it in between matches nothing here,
+-- so the update affects no row and the caller refuses instead of overwriting a
+-- pointer it never saw.
+-- name: TransactionUpdateSigningAttempt :execrows
+UPDATE transactions
+SET state = 'signing',
+    signing_attempt_id = sqlc.arg('signing_attempt_id'),
+    signing_attempt_kind = 'signing',
+    updated_at = sqlc.arg('updated_at')
+WHERE intent_id = sqlc.arg('intent_id')
+  AND signing_attempt_id IS NOT DISTINCT FROM sqlc.narg('previous_attempt_id');
+
+-- The predicate is the second half of the same rule the repoint above states:
+-- a result is stored only while the row is still signing and still points at
+-- the very attempt that produced it. A signing attempt's deadline is enforced
+-- on inbound envelopes only, so a local computation can finish after the Hub
+-- expired it and repointed the transaction at a replacement -- and the result
+-- it then hands in belongs to nothing. The lifecycle CHECK can require
+-- signing_attempt_id IS NOT NULL for signed but cannot bind it to the attempt
+-- that produced the payload; this can.
+-- name: TransactionUpdateResult :execrows
+UPDATE transactions
+SET state = 'signed',
+    raw_transaction = sqlc.arg('raw_transaction'),
+    transaction_hash = sqlc.arg('transaction_hash'),
+    result_payload_bytes = sqlc.arg('result_payload_bytes'),
+    result_payload_hash = sqlc.arg('result_payload_hash'),
+    result_form = sqlc.arg('result_form'),
+    failure_code = NULL,
+    failure_detail = NULL,
+    updated_at = sqlc.arg('updated_at')
+WHERE intent_id = sqlc.arg('intent_id')
+  AND state = 'signing'
+  AND signing_attempt_id = sqlc.arg('signing_attempt_id');
+
+-- Participation changes only state/time while the current attempt is signing.
+-- name: TransactionUpdateParticipation :execrows
+UPDATE transactions
+SET state = 'participation_completed',
+    updated_at = sqlc.arg('updated_at')
+WHERE intent_id = sqlc.arg('intent_id')
+  AND state = 'signing'
+  AND signing_attempt_id = sqlc.arg('signing_attempt_id');
+
+-- name: TransactionSelectAll :many
+SELECT *
+FROM transactions
+WHERE coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[])
+ORDER BY
+    CASE WHEN sqlc.arg('order_by')::text = 'received_at' AND NOT sqlc.arg('order_desc')::boolean
+        THEN received_at END ASC,
+    CASE WHEN sqlc.arg('order_by')::text = 'received_at' AND sqlc.arg('order_desc')::boolean
+        THEN received_at END DESC,
+    CASE WHEN sqlc.arg('order_by')::text = 'expires_at' AND NOT sqlc.arg('order_desc')::boolean
+        THEN expires_at END ASC,
+    CASE WHEN sqlc.arg('order_by')::text = 'expires_at' AND sqlc.arg('order_desc')::boolean
+        THEN expires_at END DESC,
+    CASE WHEN sqlc.arg('order_by')::text = 'state' AND NOT sqlc.arg('order_desc')::boolean
+        THEN state END ASC,
+    CASE WHEN sqlc.arg('order_by')::text = 'state' AND sqlc.arg('order_desc')::boolean
+        THEN state END DESC,
+    CASE WHEN NOT sqlc.arg('order_desc')::boolean THEN intent_id END ASC,
+    CASE WHEN sqlc.arg('order_desc')::boolean THEN intent_id END DESC
+LIMIT sqlc.arg('page_limit')::bigint OFFSET sqlc.arg('page_offset')::bigint;
+
+-- name: TransactionCount :one
+SELECT count(*)
+FROM transactions
+WHERE coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[]);
+
+-- The sweep half of the R-11c rule, as it applies to a transaction intent:
+-- an intent whose window elapsed expires with a failure code, because
+-- transactions_lifecycle_shape_check demands one in the expired state -- an
+-- expired intent failed to be decided or signed in time, and the code is the
+-- reason a reader will see. The decision, attempt and result columns are left
+-- exactly as the state's three allowed shapes admit.
+-- name: TransactionExpireSweep :execrows
+UPDATE transactions
+SET state = 'expired',
+    failure_code = 'expired',
+    updated_at = sqlc.arg('now')
+WHERE state IN ('pending_decision', 'approved')
+  AND expires_at <= sqlc.arg('now');

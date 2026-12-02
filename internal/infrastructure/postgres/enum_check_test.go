@@ -1,0 +1,184 @@
+package postgres_test
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/chain/bitcoin"
+	"github.com/vilna-io/vks-core/chain/evm"
+	"github.com/vilna-io/vks-core/chain/tron"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
+	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+)
+
+// Database CHECK constraints and domain enums must agree in both directions:
+// neither storage nor application decoding may accept an unsupported value.
+func TestEnumCheckConstraints(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		constraint string
+		column     string
+		goValues   []string
+	}{
+		{"vaults_state_check", "state", stringValues(vault.StateValues())},
+		{"vaults_decision_check", "decision", stringValues(vault.DecisionValues())},
+		{"vaults_decision_source_check", "decision_source", stringValues(vault.DecisionSources())},
+		{"accounts_state_check", "state", stringValues(account.StateValues())},
+		{"account_epochs_state_check", "state", stringValues(account.EpochStateValues())},
+		{"key_material_state_check", "state", stringValues(account.MaterialStateValues())},
+		{"ceremony_attempts_kind_check", "kind", stringValues(account.AttemptKinds())},
+		{"ceremony_attempts_state_check", "state", stringValues(account.AttemptStateValues())},
+		{"transactions_state_check", "state", stringValues(transactiondomain.StateValues())},
+		{"transactions_decision_check", "decision", stringValues(transactiondomain.DecisionValues())},
+		{"transactions_decision_source_check", "decision_source", stringValues(transactiondomain.DecisionSources())},
+		{"settings_hub_name_status_check", "hub_name_status", stringValues(domainsettings.HubNameStatuses())},
+		// No enumerator: this column's CHECK is not the transactions' own kind
+		// vocabulary, it is a narrower business rule ("this column, when set,
+		// is always exactly signing") over ONE member of account's
+		// AttemptKind -- account.AttemptKinds() would wrongly assert this
+		// column accepts dkg/activation too. The literal is the honest
+		// enumeration of what the CHECK actually allows.
+		{"transactions_signing_attempt_kind_check", "signing_attempt_kind",
+			[]string{string(account.AttemptKindSigning)}},
+		// Allowed intent kinds are the union published by linked chain families.
+		// Adding a family action requires a migration admitting it.
+		//
+		// Refused intents may retain an unsupported announced kind. Restrict extraction
+		// to the column allowlist so that exemption cannot silently widen accepted kinds.
+		{"transactions_kind_check", "kind", familyActionUnion()},
+		// The form a stored result takes is the chain seam's own vocabulary
+		// (chain.FormValues), not this repository's: a family reports it on
+		// chain.Assembled, and migration 000006's CHECK is the column's copy
+		// of it.
+		{"transactions_result_form_check", "result_form", stringValues(chain.FormValues())},
+	}
+
+	testDB := newTestDatabase(t)
+
+	for _, tc := range cases {
+		dbValues := queryCheckValues(t, testDB.owner, tc.constraint, tc.column)
+		slices.Sort(dbValues)
+
+		goValues := slices.Clone(tc.goValues)
+		slices.Sort(goValues)
+
+		require.Equal(t, goValues, dbValues,
+			"Go enum values do not match DB CHECK constraint %s", tc.constraint)
+
+		// Lowercase is the phase's vocabulary rule, and the
+		// agreement above cannot enforce it: two lists that were both
+		// uppercased would still match each other. hub_name_status is where
+		// this bit: it shipped as UNKNOWN/ACCEPTED/CONFLICT against a contract
+		// that spells the same three values in lowercase.
+		for _, value := range dbValues {
+			require.Equal(t, strings.ToLower(value), value,
+				"%s admits %q, and this phase's enum values are lowercase", tc.constraint, value)
+		}
+	}
+}
+
+// The three values the settings singleton's CHECK admits, written out rather
+// than derived: HubNameStatuses() is what the case above compares the CHECK
+// against, so a rename that moved BOTH would pass it. These are the spellings
+// the signer contract 2.0.0 publishes, and the SPA reads them.
+func TestHubNameStatusSpellsTheContractsThreeValues(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t,
+		[]string{"unknown", "accepted", "conflict"},
+		stringValues(domainsettings.HubNameStatuses()))
+}
+
+// familyActionUnion is the vocabulary migration 000006's CHECK admits: every
+// action the three linked families declare, deduplicated because "transfer"
+// is the same word in all three and the column stores one string.
+//
+// It is derived rather than written down for the reason the whole file
+// exists: a literal list only catches the DB widening past the Go side, never
+// the reverse.
+func familyActionUnion() []string {
+	values := make([]string, 0, len(evm.ActionValues())+len(tron.ActionValues())+len(bitcoin.ActionValues()))
+
+	for _, action := range evm.ActionValues() {
+		values = append(values, string(action))
+	}
+
+	for _, action := range tron.ActionValues() {
+		values = append(values, string(action))
+	}
+
+	for _, action := range bitcoin.ActionValues() {
+		values = append(values, string(action))
+	}
+
+	slices.Sort(values)
+
+	return slices.Compact(values)
+}
+
+// stringValues converts a slice of any string-backed enum type to plain
+// strings, so every case above can compare against queryCheckValues' output
+// uniformly regardless of which package's type it enumerates.
+func stringValues[T ~string](values []T) []string {
+	out := make([]string, len(values))
+	for i, v := range values {
+		out[i] = string(v)
+	}
+
+	return out
+}
+
+// reCheckValues extracts one quoted member of a CHECK expression, in either
+// the array form (ARRAY['invited'::text, 'accepted'::text, ...]) or the
+// single-value equality form (decision_source = 'manager'::text).
+var reCheckValues = regexp.MustCompile(`'([^']+)'::text`)
+
+// queryCheckValues answers the values CONSTRAINT compares COLUMN against.
+//
+// The column is named rather than "every literal in the expression" because a
+// CHECK is free to carry more than its column's vocabulary:
+// transactions_kind_check also names the state and the reason of a recorded
+// ingress refusal, which is the row the allowlist deliberately exempts
+// (migration 000006). Reading the whole expression would fold those two words
+// into the vocabulary and the comparison would then pass for a set no family
+// publishes -- the exact drift this file exists to catch.
+func queryCheckValues(t *testing.T, conn *pgx.Conn, constraintName, column string) []string {
+	t.Helper()
+
+	var expr string
+
+	// pg_constraint is committed catalog state -- a plain connection read.
+	err := conn.QueryRow(t.Context(), `
+		SELECT pg_get_constraintdef(oid)
+		FROM pg_constraint
+		WHERE conname = $1
+	`, constraintName).Scan(&expr)
+	require.NoError(t, err, "constraint %s not found", constraintName)
+
+	scoped := regexp.MustCompile(
+		regexp.QuoteMeta(column)+` = (?:ANY \(ARRAY\[([^\]]*)\]|('[^']+'::text))`,
+	).FindAllStringSubmatch(expr, -1)
+	require.NotEmpty(t, scoped, "no %s comparison found in CHECK expression: %s", column, expr)
+
+	values := make([]string, 0, len(scoped))
+
+	for _, comparison := range scoped {
+		members := reCheckValues.FindAllStringSubmatch(comparison[1]+comparison[2], -1)
+		require.NotEmpty(t, members, "no values found in CHECK expression: %s", expr)
+
+		for _, member := range members {
+			values = append(values, member[1])
+		}
+	}
+
+	return values
+}

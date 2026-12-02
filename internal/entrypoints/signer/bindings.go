@@ -1,0 +1,58 @@
+package signer
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+)
+
+// attemptBindings is the adapter behind ProvideAttemptBindings: it hands the
+// native executor the three reads an adopted attempt runs under, as this
+// signer committed them — the account it belongs to, the vault that
+// authorised that account, and the sealed share of its epoch.
+//
+// It is an adapter of its own rather than a service method because no
+// application service owns all three rows under these exact shapes: the
+// account and the material are the ceremony service's tables, the vault is
+// the vault service's, and what the executor needs is the reads themselves,
+// not the transactions they came from.
+type attemptBindings struct {
+	accounts  *postgres.AccountRepo
+	vaults    *postgres.VaultRepo
+	materials *postgres.MaterialRepo
+}
+
+func (b attemptBindings) Account(
+	ctx context.Context, accountID ids.AccountID,
+) (*account.Account, error) {
+	stored, err := b.accounts.GetByAccountID(ctx, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the account an attempt is bound to: %w", err)
+	}
+
+	return stored, nil
+}
+
+func (b attemptBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error) {
+	stored, err := b.vaults.GetByVaultID(ctx, vaultID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the vault that authorised an attempt's account: %w", err)
+	}
+
+	return stored, nil
+}
+
+func (b attemptBindings) Material(
+	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
+) (*account.Material, error) {
+	stored, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+	if err != nil {
+		return nil, fmt.Errorf("reading the sealed share an attempt reuses: %w", err)
+	}
+
+	return stored, nil
+}

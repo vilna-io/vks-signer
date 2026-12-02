@@ -1,0 +1,1571 @@
+package hubclient
+
+import (
+	"fmt"
+	"reflect"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/envelope"
+	"github.com/vilna-io/vks-core/protocol"
+	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+)
+
+// Both directions are total. A class silently missing from a mapping is a
+// frame the session refuses at runtime for a reason no test names, so every
+// class the contract declares is driven here.
+
+// testBackends is one complete descriptor, for the cases that are not about
+// the report itself.
+func testBackends() []pairing.BackendDescriptor {
+	return []pairing.BackendDescriptor{{
+		Suite:   protocol.SuiteCBMPCEcdsaMPACv1,
+		Curve:   protocol.CurveSecp256k1,
+		Backend: "cb-mpc-go",
+		Version: "cb-mpc/v0.0.0+cb-mpc-go/v0.0.0",
+	}}
+}
+
+func TestEveryOutboundClassIsMapped(t *testing.T) {
+	t.Parallel()
+
+	signerID := ids.SignerIDFromUUID(uuid.New())
+	artifact := pairing.SignedArtifact{Canonical: []byte("canonical"), IdentitySignature: []byte("signature")}
+
+	cases := []struct {
+		name  string
+		frame pairing.SignerFrame
+		// want is the payload case's own name: the generated case TYPE is
+		// unexported, while its constants are not.
+		want string
+	}{
+		{
+			name: "hello",
+			frame: pairing.SignerFrame{
+				Kind: pairing.SignerFrameHello,
+				Hello: &pairing.SignerHello{
+					SignerID: signerID, SessionGeneration: 12, ProtocolVersion: protocol.SignerProtocolV1,
+					IdentitySignature: []byte("sig"),
+				},
+			},
+			want: relayv1.SignerFrame_SignerHello_case.String(),
+		},
+		{
+			name: "heartbeat",
+			frame: pairing.SignerFrame{
+				Kind:      pairing.SignerFrameHeartbeat,
+				Heartbeat: &pairing.Heartbeat{SignerID: signerID, SessionGeneration: 12, SentAtUnixMs: 5},
+			},
+			want: relayv1.SignerFrame_Heartbeat_case.String(),
+		},
+		{
+			name: "manifest acceptance",
+			frame: pairing.SignerFrame{
+				Kind: pairing.SignerFrameResponse,
+				Response: &pairing.ControlResponse{
+					Class: pairing.ResponseVaultAcceptance, Artifact: artifact,
+				},
+			},
+			want: relayv1.SignerFrame_VaultAcceptance_case.String(),
+		},
+		{
+			name: "dkg attestation",
+			frame: pairing.SignerFrame{
+				Kind:     pairing.SignerFrameResponse,
+				Response: &pairing.ControlResponse{Class: pairing.ResponseDKGAttestation, Artifact: artifact},
+			},
+			want: relayv1.SignerFrame_DkgAttestation_case.String(),
+		},
+		{
+			name: "activation attestation",
+			frame: pairing.SignerFrame{
+				Kind: pairing.SignerFrameResponse,
+				Response: &pairing.ControlResponse{
+					Class: pairing.ResponseActivationAttestation, Artifact: artifact,
+					QuorumSignature: []byte("quorum"),
+				},
+			},
+			want: relayv1.SignerFrame_ActivationAttestation_case.String(),
+		},
+		{
+			name: "certificate acceptance",
+			frame: pairing.SignerFrame{
+				Kind: pairing.SignerFrameResponse,
+				Response: &pairing.ControlResponse{
+					Class: pairing.ResponseCertificateAcceptance, Artifact: artifact,
+				},
+			},
+			want: relayv1.SignerFrame_CertificateAcceptance_case.String(),
+		},
+		{
+			name: "transaction approval",
+			frame: pairing.SignerFrame{
+				Kind: pairing.SignerFrameResponse,
+				Response: &pairing.ControlResponse{
+					Class: pairing.ResponseTransactionApproval, Artifact: artifact,
+				},
+			},
+			want: relayv1.SignerFrame_TransactionApproval_case.String(),
+		},
+		{
+			name: "transaction result",
+			frame: pairing.SignerFrame{
+				Kind:     pairing.SignerFrameResponse,
+				Response: &pairing.ControlResponse{Class: pairing.ResponseTransactionResult, Artifact: artifact},
+			},
+			want: relayv1.SignerFrame_TransactionResult_case.String(),
+		},
+		{
+			name: "envelope",
+			frame: pairing.SignerFrame{
+				Kind:     pairing.SignerFrameEnvelope,
+				Envelope: &pairing.Envelope{Ciphertext: []byte("opaque"), Sequence: 3},
+			},
+			want: relayv1.SignerFrame_MpcRelay_case.String(),
+		},
+		{
+			name: "relay accepted",
+			frame: pairing.SignerFrame{
+				Kind: pairing.SignerFrameRelayAccepted,
+				RelayAccepted: &pairing.RelayReceipt{
+					MessageID: ids.MessageIDFromUUID(uuid.New()),
+					AttemptID: ids.AttemptIDFromUUID(uuid.New()),
+				},
+			},
+			want: relayv1.SignerFrame_RelayAccepted_case.String(),
+		},
+		{
+			name: "protocol error",
+			frame: pairing.SignerFrame{
+				Kind: pairing.SignerFrameError,
+				Error: &pairing.ProtocolError{
+					Code: pairing.ErrorControlOverload, Message: "full",
+				},
+			},
+			want: relayv1.SignerFrame_ProtocolError_case.String(),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			wire, err := encodeSignerFrame(tc.frame, testBackends())
+			require.NoError(t, err)
+			require.Equal(t, tc.want, wire.WhichPayload().String())
+		})
+	}
+
+	require.Len(t, cases, 11, "a class was added to the contract without a case here")
+}
+
+// The exact bytes travel: nothing in this repository re-encodes or re-signs a
+// stored artifact, so the mapping must not touch either half.
+func TestAnArtifactTravelsByteForByte(t *testing.T) {
+	t.Parallel()
+
+	canonical := []byte{0x00, 0xff, 0x10, 0x7f}
+	signature := []byte{0x01, 0x02, 0x03}
+
+	wire, err := encodeSignerFrame(pairing.SignerFrame{
+		Kind: pairing.SignerFrameResponse,
+		Response: &pairing.ControlResponse{
+			Class:    pairing.ResponseDKGAttestation,
+			Artifact: pairing.SignedArtifact{Canonical: canonical, IdentitySignature: signature},
+		},
+	}, testBackends())
+	require.NoError(t, err)
+
+	require.Equal(t, canonical, wire.GetDkgAttestation().GetCanonical())
+	require.Equal(t, signature, wire.GetDkgAttestation().GetIdentitySignature())
+}
+
+func TestEveryInboundClassIsMapped(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.New()
+
+	cases := []struct {
+		name  string
+		build func() *relayv1.HubFrame
+		kind  pairing.HubFrameKind
+		class pairing.ControlClass
+	}{
+		{
+			name: "hello",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetHubHello(relayv1.HubHello_builder{
+					HubId: id[:], SignerId: id[:], ProtocolVersion: new(uint64(1)),
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameHello,
+		},
+		{
+			name: "heartbeat",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetHeartbeat(
+					relayv1.Heartbeat_builder{SignerId: id[:], SessionGeneration: new(uint64(4))}.Build(),
+				)
+
+				return frame
+			},
+			kind: pairing.HubFrameHeartbeat,
+		},
+		{
+			name: "invitation",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetVaultInvitation(relayv1.VaultInvitation_builder{ManifestCanonical: []byte("manifest")}.Build())
+
+				return frame
+			},
+			kind:  pairing.HubFrameControl,
+			class: pairing.ControlVaultInvitation,
+		},
+		{
+			name: "ceremony start",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetAccountManifest(relayv1.AccountManifest_builder{
+					AccountId: id[:], AttemptId: id[:], KeyEpoch: new(uint64(0)),
+				}.Build())
+
+				return frame
+			},
+			kind:  pairing.HubFrameControl,
+			class: pairing.ControlAccountManifest,
+		},
+		{
+			name: "activation request",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetActivationRequest(relayv1.ActivationRequest_builder{
+					ChallengeCanonical: []byte("challenge"), AttemptId: id[:], QuorumSignerIds: [][]byte{id[:]},
+				}.Build())
+
+				return frame
+			},
+			kind:  pairing.HubFrameControl,
+			class: pairing.ControlActivationRequest,
+		},
+		{
+			name: "certificate",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetAccountCertificate(relayv1.AccountCertificate_builder{
+					CertificateCanonical: []byte("certificate"),
+					Acceptances: []*relayv1.CertificateAcceptance{
+						relayv1.CertificateAcceptance_builder{
+							Canonical: []byte("acceptance"), IdentitySignature: []byte("sig"),
+						}.Build(),
+					},
+				}.Build())
+
+				return frame
+			},
+			kind:  pairing.HubFrameControl,
+			class: pairing.ControlAccountCertificate,
+		},
+		{
+			name: "transaction decision",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetTransactionDecisionRequest(
+					relayv1.TransactionDecisionRequest_builder{IntentCanonical: []byte("intent")}.Build())
+
+				return frame
+			},
+			kind:  pairing.HubFrameControl,
+			class: pairing.ControlTransactionDecision,
+		},
+		{
+			name: "signing attempt",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetSigningAttemptRequest(relayv1.SigningAttemptRequest_builder{
+					IntentCanonical: []byte("intent"), AttemptId: id[:], AttemptDeadlineUnixMs: new(int64(9)),
+				}.Build())
+
+				return frame
+			},
+			kind:  pairing.HubFrameControl,
+			class: pairing.ControlSigningAttempt,
+		},
+		{
+			name: "account closed",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetAccountClosed(relayv1.AccountClosed_builder{
+					AccountId:           id[:],
+					AccountManifestHash: []byte("sha256:abcd"),
+					Reason:              new("hub_refused"),
+				}.Build())
+
+				return frame
+			},
+			kind:  pairing.HubFrameControl,
+			class: pairing.ControlAccountClosed,
+		},
+		{
+			name: "envelope",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetMpcRelay(relayv1.RelayEnvelope_builder{
+					HeaderCanonical: decodableHeaderBytes(id),
+					MessageId:       id[:], AttemptId: id[:], SenderSignerId: id[:], RecipientSignerId: id[:],
+					Ciphertext: []byte("opaque"), Sequence: new(uint64(2)),
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameEnvelope,
+		},
+		{
+			name: "relay stored",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetRelayStored(relayv1.RelayStored_builder{MessageId: id[:], AttemptId: id[:]}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameRelayStored,
+		},
+		{
+			name: "protocol error",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetProtocolError(relayv1.ProtocolError_builder{
+					Code:    relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_SESSION_PREEMPTED.Enum(),
+					Message: new("newer session"),
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameError,
+		},
+		{
+			name: "ceremony abort",
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetCeremonyAbort(relayv1.CeremonyAbort_builder{
+					AttemptId: id[:], AccountId: id[:], AccountManifestHash: []byte("sha256:abcd"),
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameCeremonyAbort,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			frame, err := decodeHubFrame(tc.build())
+			require.NoError(t, err)
+			require.Equal(t, tc.kind, frame.Kind)
+
+			if tc.kind == pairing.HubFrameControl {
+				require.Equal(t, tc.class, frame.Control.Class)
+			}
+		})
+	}
+
+	require.Len(t, cases, 13, "a class was added to the contract without a case here")
+}
+
+// Everything the closed contract does not declare is refused through the
+// domain's own sentinel, because the session above classifies on it: an
+// unmappable frame ends the process, an ordinary read error does not.
+func TestFramesOutsideTheContractAreRefusedThroughTheSentinel(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]func() *relayv1.HubFrame{
+		"no payload at all": func() *relayv1.HubFrame { return &relayv1.HubFrame{} },
+		"an error code outside the closed set": func() *relayv1.HubFrame {
+			frame := &relayv1.HubFrame{}
+			frame.SetProtocolError(relayv1.ProtocolError_builder{Code: relayv1.ProtocolErrorCode(99).Enum()}.Build())
+
+			return frame
+		},
+	}
+
+	for name, build := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := decodeHubFrame(build())
+
+			require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+		})
+	}
+}
+
+// Malformed payloads in a declared frame class must not acquire the
+// process-terminal sentinel used for unknown required frames.
+func TestAnUndecodablePayloadKeepsItsClassAndItsCorrelation(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.New()
+
+	cases := map[string]struct {
+		build func() *relayv1.HubFrame
+		kind  pairing.HubFrameKind
+	}{
+		"a three-byte message id": {
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetMpcRelay(relayv1.RelayEnvelope_builder{
+					HeaderCanonical: decodableHeaderBytes(id),
+					MessageId:       []byte{0x01, 0x02, 0x03},
+					AttemptId:       id[:], AccountId: id[:], SenderSignerId: id[:],
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameEnvelope,
+		},
+		"a truncated signed header": {
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetMpcRelay(relayv1.RelayEnvelope_builder{
+					HeaderCanonical: decodableHeaderBytes(id)[:7],
+					MessageId:       id[:], AttemptId: id[:], AccountId: id[:], SenderSignerId: id[:],
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameEnvelope,
+		},
+		"a control announcement with a malformed account id": {
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetAccountManifest(relayv1.AccountManifest_builder{
+					AccountId: []byte{0x00}, AttemptId: id[:],
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameControl,
+		},
+		"an account closed with a malformed account id": {
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetAccountClosed(relayv1.AccountClosed_builder{
+					AccountId: []byte{0x00}, Reason: new("hub_refused"),
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameControl,
+		},
+		"a relay receipt with a fifteen-byte message id": {
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetRelayStored(relayv1.RelayStored_builder{
+					MessageId: id[:15], AttemptId: id[:],
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameRelayStored,
+		},
+		"a protocol error with a fifteen-byte attempt id": {
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetProtocolError(relayv1.ProtocolError_builder{
+					Code:      relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD.Enum(),
+					AttemptId: id[:15], AccountId: id[:],
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameError,
+		},
+		"a heartbeat with a two-byte signer id": {
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetHeartbeat(relayv1.Heartbeat_builder{SignerId: []byte{0x01, 0x02}}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameHeartbeat,
+		},
+		"an activation request with a malformed quorum member": {
+			build: func() *relayv1.HubFrame {
+				frame := &relayv1.HubFrame{}
+				frame.SetActivationRequest(relayv1.ActivationRequest_builder{
+					QuorumSignerIds: [][]byte{{0xaa}}, AttemptId: id[:],
+				}.Build())
+
+				return frame
+			},
+			kind: pairing.HubFrameControl,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			frame, err := decodeHubFrame(tc.build())
+
+			require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+			require.NotErrorIs(t, err, pairing.ErrUnmappableFrame,
+				"a malformed payload must not read as a frame outside the contract")
+			require.Equal(t, tc.kind, frame.Kind, "the frame class did not survive the decode failure")
+		})
+	}
+}
+
+// The correlation the refusal needs has to survive the field that failed:
+// an answer naming nothing would leave the Hub redelivering the same bytes
+// until the attempt's deadline.
+func TestAnUndecodableEnvelopeKeepsEveryIdentifierThatDidDecode(t *testing.T) {
+	t.Parallel()
+
+	attempt, account, sender := uuid.New(), uuid.New(), uuid.New()
+
+	wire := &relayv1.HubFrame{}
+	wire.SetMpcRelay(relayv1.RelayEnvelope_builder{
+		HeaderCanonical: decodableHeaderBytes(attempt),
+		MessageId:       []byte{0x01, 0x02, 0x03},
+		AttemptId:       attempt[:], AccountId: account[:], SenderSignerId: sender[:],
+		KeyEpoch: new(uint64(7)),
+	}.Build())
+
+	frame, err := decodeHubFrame(wire)
+
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.Equal(t, attempt, frame.Envelope.AttemptID.UUID())
+	require.Equal(t, account, frame.Envelope.AccountID.UUID())
+	require.Equal(t, sender, frame.Envelope.SenderSignerID.UUID())
+	require.Equal(t, uint64(7), frame.Envelope.KeyEpoch)
+	require.True(t, frame.Envelope.MessageID.IsZero(), "the field that failed must read as unknown")
+}
+
+// An empty identifier field is the contract's "this axis is not known", and it
+// has to read as the zero identifier rather than as a malformed one --
+// otherwise every error frame without an account would be refused.
+func TestAnAbsentIdentifierReadsAsZero(t *testing.T) {
+	t.Parallel()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetProtocolError(relayv1.ProtocolError_builder{
+		Code: relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD.Enum(),
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+
+	require.NoError(t, err)
+	require.True(t, decoded.Error.AccountID.IsZero())
+	require.True(t, decoded.Error.AttemptID.IsZero())
+}
+
+// Every code round-trips through one table, so a code cannot be mapped one way
+// and forgotten the other.
+func TestEveryActionableErrorCodeRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range pairing.ErrorCodes() {
+		if code == pairing.ErrorUnspecified {
+			continue
+		}
+
+		decoded, err := decodeErrorCode(*encodeErrorCode(code))
+
+		require.NoError(t, err)
+		require.Equal(t, code, decoded)
+	}
+}
+
+// The unspecified code is also what an error frame whose code was never set
+// looks like on the wire, and it names no action at all — so an error frame
+// carrying it is a frame this signer cannot act on rather than a peer
+// condition it should classify.
+func TestAnErrorFrameWithNoCodeIsRefused(t *testing.T) {
+	t.Parallel()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetProtocolError(relayv1.ProtocolError_builder{Message: new("nothing in particular")}.Build())
+
+	_, err := decodeHubFrame(frame)
+
+	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+}
+
+// The peer's own message text never enters this process. It is bytes an
+// untrusted Hub chose, and a message that is never carried cannot later be
+// logged by accident.
+func TestThePeersMessageTextIsNotCarriedInland(t *testing.T) {
+	t.Parallel()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetProtocolError(relayv1.ProtocolError_builder{
+		Code:    relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_SESSION_PREEMPTED.Enum(),
+		Message: new("PEER-CONTROLLED-TEXT"),
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+
+	require.NoError(t, err)
+	require.Empty(t, decoded.Error.Message)
+	require.NotContains(t, fmt.Sprintf("%+v", decoded), "PEER-CONTROLLED-TEXT")
+}
+
+// decodableHeaderBytes is a signed routing header that parses. The mapping
+// checks that it does, so every fixture that is not ABOUT a broken header
+// needs a real one.
+func decodableHeaderBytes(id uuid.UUID) []byte {
+	return envelope.Header{
+		Version:             envelope.HeaderVersion,
+		ProtocolVersion:     protocol.SignerProtocolV1,
+		MessageID:           id,
+		AccountID:           id,
+		AccountManifestHash: "sha256:0000",
+		KeyEpoch:            0,
+		AttemptID:           id,
+		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
+		SenderSignerID:      id,
+		RecipientSignerID:   id,
+		Round:               1,
+		Sequence:            1,
+		CreatedAtUnixMs:     1,
+		ExpiresAtUnixMs:     2,
+	}.Canonical()
+}
+
+// An outbound frame whose union arm is empty is refused rather than sent as a
+// frame with no payload, which the far side would have to treat as unknown.
+func TestAnEmptyOutboundUnionIsRefused(t *testing.T) {
+	t.Parallel()
+
+	_, err := encodeSignerFrame(pairing.SignerFrame{Kind: pairing.SignerFrameHello}, testBackends())
+
+	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+}
+
+// Advertise every supported backend descriptor without dropping fields.
+func TestHelloAnnouncesEveryDescriptor(t *testing.T) {
+	t.Parallel()
+
+	announced := []pairing.BackendDescriptor{
+		{
+			Suite:   protocol.SuiteCBMPCEcdsaMPACv1,
+			Curve:   protocol.CurveSecp256k1,
+			Backend: "cb-mpc-go",
+			Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
+		},
+		{
+			Suite:   protocol.SuiteCBMPCEddsaMPACv1,
+			Curve:   protocol.CurveEd25519,
+			Backend: "cb-mpc-go",
+			Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
+		},
+	}
+
+	frame, err := encodeSignerFrame(helloFrame(), announced)
+	require.NoError(t, err)
+
+	reported := frame.GetSignerHello().GetBackendDescriptors()
+	require.Len(t, reported, len(announced), "the hello dropped a backend this build supports")
+
+	for index, want := range announced {
+		require.Equal(t, string(want.Suite), reported[index].GetSuite())
+		require.Equal(t, string(want.Curve), reported[index].GetCurve())
+		require.Equal(t, want.Backend, reported[index].GetBackend())
+		require.Equal(t, want.Version, reported[index].GetVersion())
+	}
+}
+
+// An incomplete descriptor is dropped from the array, and a hello left with an
+// empty array is refused before it reaches the wire.
+//
+// Both halves follow from the Hub REPLACING rather than merging: a half-filled
+// entry would be stored as a backend nobody can run, and an empty array is a
+// hello the Hub answers with UNSUPPORTED_PROTOCOL. Refusing locally says the
+// same thing one round trip earlier and without a peer's help.
+func TestAnIncompleteBackendDescriptorIsNotAnnounced(t *testing.T) {
+	t.Parallel()
+
+	usable := pairing.BackendDescriptor{
+		Suite: protocol.SuiteCBMPCEcdsaMPACv1, Curve: protocol.CurveSecp256k1,
+		Backend: "cb-mpc-go", Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
+	}
+	halfFilled := pairing.BackendDescriptor{
+		Suite: protocol.SuiteCBMPCEddsaMPACv1, Curve: protocol.CurveEd25519, Backend: "cb-mpc-go",
+	}
+
+	frame, err := encodeSignerFrame(helloFrame(), []pairing.BackendDescriptor{usable, halfFilled})
+	require.NoError(t, err)
+
+	reported := frame.GetSignerHello().GetBackendDescriptors()
+	require.Len(t, reported, 1, "the half-filled descriptor was announced anyway")
+	require.Equal(t, string(usable.Suite), reported[0].GetSuite())
+
+	_, err = encodeSignerFrame(helloFrame(), []pairing.BackendDescriptor{halfFilled})
+	require.ErrorIs(t, err, pairing.ErrUnmappableFrame,
+		"a hello announcing no usable backend must not reach the wire")
+
+	_, err = encodeSignerFrame(helloFrame(), nil)
+	require.ErrorIs(t, err, pairing.ErrUnmappableFrame,
+		"a hello announcing nothing at all must not reach the wire")
+}
+
+// helloFrame is a well-formed outbound hello for the cases that are about what
+// travels BESIDE its signed body.
+func helloFrame() pairing.SignerFrame {
+	return pairing.SignerFrame{
+		Kind: pairing.SignerFrameHello,
+		Hello: &pairing.SignerHello{
+			SignerID: ids.SignerIDFromUUID(uuid.New()), SessionGeneration: 1,
+			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"),
+		},
+	}
+}
+
+// A refusal that names no key epoch is encoded as a frame that names no key
+// epoch, and one that names epoch ZERO is encoded as naming it.
+//
+// The two are different statements and the wire has room for both: epoch zero
+// is the real epoch of every initial key generation, so a mapping that always
+// wrote a present value would report "this signer read epoch 0" for a frame it
+// could not read at all — and the Hub would correlate the refusal to work that
+// has nothing to do with it.
+func TestAnAbsentKeyEpochStaysAbsentOnTheWire(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		epoch   *uint64
+		present bool
+	}{
+		{name: "a refusal that read no header", epoch: nil, present: false},
+		{name: "a refusal about the initial epoch", epoch: new(uint64(0)), present: true},
+		{name: "a refusal about a later epoch", epoch: new(uint64(4)), present: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			frame, err := encodeSignerFrame(pairing.SignerFrame{
+				Kind: pairing.SignerFrameError,
+				Error: &pairing.ProtocolError{
+					Code: pairing.ErrorInvalidEnvelope, KeyEpoch: tc.epoch,
+				},
+			}, testBackends())
+			require.NoError(t, err)
+
+			require.Equal(t, tc.present, frame.GetProtocolError().HasKeyEpoch())
+
+			if tc.present {
+				require.Equal(t, *tc.epoch, frame.GetProtocolError().GetKeyEpoch())
+			}
+		})
+	}
+}
+
+// The same absence survives the inbound direction: a Hub refusal that names no
+// epoch is not read as naming the first one.
+func TestAReportedRefusalKeepsTheEpochItDidNotName(t *testing.T) {
+	t.Parallel()
+
+	id := uuid.New()
+
+	build := func(epoch *uint64) *relayv1.HubFrame {
+		wire := &relayv1.HubFrame{}
+		wire.SetProtocolError(relayv1.ProtocolError_builder{
+			Code:      relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_INVALID_ENVELOPE.Enum(),
+			AccountId: id[:],
+			AttemptId: id[:],
+			SignerId:  id[:],
+			MessageId: id[:],
+			KeyEpoch:  epoch,
+		}.Build())
+
+		return wire
+	}
+
+	absent, err := decodeHubFrame(build(nil))
+	require.NoError(t, err)
+	require.Nil(t, absent.Error.KeyEpoch, "an unnamed epoch was read as the initial one")
+
+	named, err := decodeHubFrame(build(new(uint64(0))))
+	require.NoError(t, err)
+	require.NotNil(t, named.Error.KeyEpoch, "an epoch the Hub did name was dropped")
+	require.Equal(t, uint64(0), *named.Error.KeyEpoch)
+}
+
+// The name rides the hello the way the backend descriptor does: beside the
+// signed body, never inside it. Nothing here re-derives the signature, so the
+// only thing this can prove is that the field arrives and the signature the
+// caller handed over is passed through untouched — which is exactly the
+// property a Hub relies on when it reads a name from an authenticated session.
+func TestTheHelloCarriesTheAnnouncedNameBesideItsUntouchedSignature(t *testing.T) {
+	t.Parallel()
+
+	signature := []byte("sig")
+
+	frame, err := encodeSignerFrame(pairing.SignerFrame{
+		Kind: pairing.SignerFrameHello,
+		Hello: &pairing.SignerHello{
+			SignerID: ids.SignerIDFromUUID(uuid.New()), SessionGeneration: 1,
+			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: signature,
+			Name: "owner-node",
+		},
+	}, testBackends())
+	require.NoError(t, err)
+
+	require.Equal(t, "owner-node", frame.GetSignerHello().GetName())
+	require.Equal(t, signature, frame.GetSignerHello().GetIdentitySignature())
+}
+
+// A signer with no name reports no name, exactly as an incomplete backend
+// descriptor reports nothing: an empty field is "nothing to say", and the Hub
+// keeps whatever its catalogue already holds. The API process refuses pairing
+// before a name exists, so this is the defensive path rather than a state a
+// deployment reaches.
+func TestAnUnnamedSignerAnnouncesNoNameAtAll(t *testing.T) {
+	t.Parallel()
+
+	frame, err := encodeSignerFrame(pairing.SignerFrame{
+		Kind: pairing.SignerFrameHello,
+		Hello: &pairing.SignerHello{
+			SignerID: ids.SignerIDFromUUID(uuid.New()), SessionGeneration: 1,
+			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"),
+		},
+	}, testBackends())
+	require.NoError(t, err)
+
+	require.False(t, frame.GetSignerHello().HasName(), "an unnamed signer sent a name field")
+}
+
+// Every declared status is decoded from its own wire value. The table lives
+// here rather than in the adapter because the adapter only ever decodes: a
+// status the contract declares and the mapping forgets would otherwise reach
+// the product vocabulary as UNSPECIFIED and look like a Hub saying nothing.
+func TestEverySignerNameStatusIsDecodedFromItsWireValue(t *testing.T) {
+	t.Parallel()
+
+	wire := map[pairing.SignerNameStatus]relayv1.SignerNameStatus{
+		pairing.SignerNameUnspecified: relayv1.SignerNameStatus_SIGNER_NAME_STATUS_UNSPECIFIED,
+		pairing.SignerNameAccepted:    relayv1.SignerNameStatus_SIGNER_NAME_STATUS_ACCEPTED,
+		pairing.SignerNameConflict:    relayv1.SignerNameStatus_SIGNER_NAME_STATUS_CONFLICT,
+	}
+
+	require.Len(t, wire, len(pairing.SignerNameStatuses()),
+		"a status was declared without a wire value beside it here")
+
+	for _, status := range pairing.SignerNameStatuses() {
+		value, declared := wire[status]
+		require.True(t, declared, "status %s has no wire value", status)
+		require.Equal(t, status, decodeSignerNameStatus(value))
+	}
+}
+
+// A status this build has no name for is folded into the unspecified one
+// rather than refused. It is the deliberate opposite of decodeErrorCode: an
+// error code names an ACTION and one with no action is a frame this signer
+// cannot act on, while a name status names nothing to do at all — and the plan
+// fixes that no name may ever end a session.
+func TestAnUnknownNameStatusIsToleratedAsUnspecified(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, pairing.SignerNameUnspecified, decodeSignerNameStatus(relayv1.SignerNameStatus(99)))
+}
+
+// The Hub's answer reaches the product vocabulary. On a conflict the name it
+// carries is the one the catalogue KEPT, which is why the two fields are read
+// together rather than the status alone.
+func TestTheHubHelloCarriesTheNameAnswer(t *testing.T) {
+	t.Parallel()
+
+	wire := &relayv1.HubHello{}
+	wire.SetSignerName("someone-else")
+	wire.SetSignerNameStatus(relayv1.SignerNameStatus_SIGNER_NAME_STATUS_CONFLICT)
+
+	decoded, err := decodeHubHello(wire)
+	require.NoError(t, err)
+
+	require.Equal(t, "someone-else", decoded.Hello.SignerName)
+	require.Equal(t, pairing.SignerNameConflict, decoded.Hello.SignerNameStatus)
+}
+
+// A Hub that says nothing about the name — an older one, or one that simply
+// had nothing to answer — decodes as the unspecified status and no name, and
+// the hello is otherwise a perfectly ordinary one.
+func TestAHubHelloWithNoNameAnswerDecodesAsUnspecified(t *testing.T) {
+	t.Parallel()
+
+	decoded, err := decodeHubHello(&relayv1.HubHello{})
+	require.NoError(t, err)
+
+	require.Empty(t, decoded.Hello.SignerName)
+	require.Equal(t, pairing.SignerNameUnspecified, decoded.Hello.SignerNameStatus)
+}
+
+// Every payload the 0.3.0 inventory declares is driven through this mapping,
+// in the direction the adapter implements for it, and the bytes it carries are
+// compared on the other side.
+//
+// Twenty is the whole contract: eleven cases outbound and twelve inbound, of
+// which heartbeat, the MPC relay envelope and the protocol error appear on
+// both. A class missing from a mapping is not a compile error and not a test
+// failure anywhere else -- it is a frame the session refuses at runtime for a
+// reason no test names -- so the count is asserted, and a frame added to the
+// contract without a case here fails on that count rather than in production.
+func TestEveryFrameRoundTrips(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]func(*testing.T){
+		// --- signer to Hub ---
+		"SignerHello":            roundTripSignerHello,
+		"Heartbeat/outbound":     roundTripHeartbeatOut,
+		"VaultAcceptance":        roundTripResponse(pairing.ResponseVaultAcceptance, vaultAcceptanceBytes),
+		"DKGAttestation":         roundTripResponse(pairing.ResponseDKGAttestation, dkgAttestationBytes),
+		"ActivationAttestation":  roundTripActivationAttestation,
+		"CertificateAcceptance":  roundTripResponse(pairing.ResponseCertificateAcceptance, certificateAcceptanceBytes),
+		"TransactionApproval":    roundTripResponse(pairing.ResponseTransactionApproval, transactionApprovalBytes),
+		"TransactionResult":      roundTripResponse(pairing.ResponseTransactionResult, transactionResultBytes),
+		"RelayEnvelope/outbound": roundTripEnvelopeOut,
+		"RelayAccepted":          roundTripRelayAccepted,
+		"ProtocolError/outbound": roundTripErrorOut,
+
+		// --- Hub to signer ---
+		"HubHello":                   roundTripHubHello,
+		"Heartbeat/inbound":          roundTripHeartbeatIn,
+		"VaultInvitation":            roundTripVaultInvitation,
+		"AccountManifest":            roundTripAccountManifest,
+		"ActivationRequest":          roundTripActivationRequest,
+		"AccountCertificate":         roundTripAccountCertificate,
+		"TransactionDecisionRequest": roundTripTransactionDecision,
+		"SigningAttemptRequest":      roundTripSigningAttempt,
+		"AccountClosed":              roundTripAccountClosed,
+		"RelayEnvelope/inbound":      roundTripEnvelopeIn,
+		"RelayStored":                roundTripRelayStored,
+		"ProtocolError/inbound":      roundTripErrorIn,
+		"CeremonyAbort":              roundTripCeremonyAbort,
+	}
+
+	require.Len(t, cases, 24,
+		"a payload case was added to the contract without a round trip here")
+
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			run(t)
+		})
+	}
+}
+
+// The three artifact payloads that differ only in which arm they land on share
+// one round trip: the exact stored bytes travel, and nothing re-encodes or
+// re-signs them.
+func roundTripResponse(
+	class pairing.ResponseClass, read artifactReader,
+) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Helper()
+
+		artifact := pairing.SignedArtifact{
+			Canonical:         []byte{0x00, 0xff, 0x10, 0x7f},
+			IdentitySignature: []byte{0x01, 0x02, 0x03},
+		}
+
+		frame, err := encodeSignerFrame(pairing.SignerFrame{
+			Kind:     pairing.SignerFrameResponse,
+			Response: &pairing.ControlResponse{Class: class, Artifact: artifact},
+		}, testBackends())
+		require.NoError(t, err)
+
+		got := read(frame)
+		require.Equal(t, artifact.Canonical, got.Canonical)
+
+		// The transaction result carries no identity signature on the wire at
+		// all: its canonical artifact is already a signed core artifact.
+		if class != pairing.ResponseTransactionResult {
+			require.Equal(t, artifact.IdentitySignature, got.Signature)
+		}
+	}
+}
+
+// wireArtifact is the pair of byte fields one response arm carries. It is a
+// struct rather than two returns of the same type because the two are exactly
+// the values a caller must not swap.
+type wireArtifact struct {
+	Canonical []byte
+	Signature []byte
+}
+
+// artifactReader reads that pair off one arm, so the five arms that differ
+// only in which arm they are can share a round trip.
+type artifactReader func(*relayv1.SignerFrame) wireArtifact
+
+func vaultAcceptanceBytes(f *relayv1.SignerFrame) wireArtifact {
+	return wireArtifact{
+		Canonical: f.GetVaultAcceptance().GetAcceptanceCanonical(),
+		Signature: f.GetVaultAcceptance().GetIdentitySignature(),
+	}
+}
+
+func dkgAttestationBytes(f *relayv1.SignerFrame) wireArtifact {
+	return wireArtifact{
+		Canonical: f.GetDkgAttestation().GetCanonical(),
+		Signature: f.GetDkgAttestation().GetIdentitySignature(),
+	}
+}
+
+func certificateAcceptanceBytes(f *relayv1.SignerFrame) wireArtifact {
+	return wireArtifact{
+		Canonical: f.GetCertificateAcceptance().GetCanonical(),
+		Signature: f.GetCertificateAcceptance().GetIdentitySignature(),
+	}
+}
+
+func transactionApprovalBytes(f *relayv1.SignerFrame) wireArtifact {
+	return wireArtifact{
+		Canonical: f.GetTransactionApproval().GetCanonical(),
+		Signature: f.GetTransactionApproval().GetIdentitySignature(),
+	}
+}
+
+func transactionResultBytes(f *relayv1.SignerFrame) wireArtifact {
+	return wireArtifact{Canonical: f.GetTransactionResult().GetCanonical(), Signature: nil}
+}
+
+func roundTripSignerHello(t *testing.T) {
+	t.Helper()
+
+	signerID, hubID := ids.SignerIDFromUUID(uuid.New()), ids.HubIDFromUUID(uuid.New())
+	hello := &pairing.SignerHello{
+		SignerID: signerID, HubID: hubID, HubNonce: []byte("32-byte-challenge"),
+		SessionGeneration: 42, SentAtUnixMs: 1_700_000_000_000,
+		ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"), Name: "owner",
+	}
+
+	frame, err := encodeSignerFrame(
+		pairing.SignerFrame{Kind: pairing.SignerFrameHello, Hello: hello}, testBackends())
+	require.NoError(t, err)
+
+	wire := frame.GetSignerHello()
+	require.Equal(t, signerID.UUID(), mustUUIDBytes(t, wire.GetSignerId()))
+	require.Equal(t, hubID.UUID(), mustUUIDBytes(t, wire.GetHubId()))
+	require.Equal(t, hello.HubNonce, wire.GetHubNonce())
+	require.Equal(t, hello.SessionGeneration, wire.GetSessionGeneration())
+	require.Equal(t, hello.SentAtUnixMs, wire.GetSentAtUnixMs())
+	require.Equal(t, uint64(hello.ProtocolVersion), wire.GetProtocolVersion())
+	require.Equal(t, hello.IdentitySignature, wire.GetIdentitySignature())
+	require.Equal(t, hello.Name, wire.GetName())
+	require.Len(t, wire.GetBackendDescriptors(), 1)
+}
+
+func roundTripHeartbeatOut(t *testing.T) {
+	t.Helper()
+
+	beat := pairing.Heartbeat{
+		SignerID: ids.SignerIDFromUUID(uuid.New()), SessionGeneration: 7, SentAtUnixMs: 11,
+	}
+
+	frame, err := encodeSignerFrame(
+		pairing.SignerFrame{Kind: pairing.SignerFrameHeartbeat, Heartbeat: &beat}, testBackends())
+	require.NoError(t, err)
+
+	wire := frame.GetHeartbeat()
+	require.Equal(t, beat.SignerID.UUID(), mustUUIDBytes(t, wire.GetSignerId()))
+	require.Equal(t, beat.SessionGeneration, wire.GetSessionGeneration())
+	require.Equal(t, beat.SentAtUnixMs, wire.GetSentAtUnixMs())
+}
+
+func roundTripActivationAttestation(t *testing.T) {
+	t.Helper()
+
+	frame, err := encodeSignerFrame(pairing.SignerFrame{
+		Kind: pairing.SignerFrameResponse,
+		Response: &pairing.ControlResponse{
+			Class:           pairing.ResponseActivationAttestation,
+			Artifact:        pairing.SignedArtifact{Canonical: []byte("att"), IdentitySignature: []byte("sig")},
+			QuorumSignature: []byte("quorum"),
+		},
+	}, testBackends())
+	require.NoError(t, err)
+
+	wire := frame.GetActivationAttestation()
+	require.Equal(t, []byte("att"), wire.GetCanonical())
+	require.Equal(t, []byte("sig"), wire.GetIdentitySignature())
+	require.Equal(t, []byte("quorum"), wire.GetQuorumSignature(),
+		"only the result party sets it, and when it does it must survive")
+}
+
+func roundTripEnvelopeOut(t *testing.T) {
+	t.Helper()
+
+	value := fullEnvelope(t)
+
+	frame, err := encodeSignerFrame(
+		pairing.SignerFrame{Kind: pairing.SignerFrameEnvelope, Envelope: &value}, testBackends())
+	require.NoError(t, err)
+
+	wire := frame.GetMpcRelay()
+	require.Equal(t, value.HeaderCanonical, wire.GetHeaderCanonical())
+	require.Equal(t, value.Encapsulation, wire.GetEncapsulation())
+	require.Equal(t, value.Ciphertext, wire.GetCiphertext())
+	require.Equal(t, value.SenderSignature, wire.GetSenderSignature())
+	require.Equal(t, uint64(value.ProtocolVersion), wire.GetProtocolVersion())
+	require.Equal(t, value.MessageID.UUID(), mustUUIDBytes(t, wire.GetMessageId()))
+	require.Equal(t, value.AccountID.UUID(), mustUUIDBytes(t, wire.GetAccountId()))
+	require.Equal(t, value.AccountManifestHash, wire.GetAccountManifestHash(),
+		"the Hub compares this projection against the signed header before it stores anything")
+	require.Equal(t, value.KeyEpoch, wire.GetKeyEpoch())
+	require.Equal(t, value.AttemptID.UUID(), mustUUIDBytes(t, wire.GetAttemptId()))
+	require.Equal(t, string(value.Suite), wire.GetSuite())
+	require.Equal(t, value.SenderSignerID.UUID(), mustUUIDBytes(t, wire.GetSenderSignerId()))
+	require.Equal(t, value.RecipientSignerID.UUID(), mustUUIDBytes(t, wire.GetRecipientSignerId()))
+	require.Equal(t, value.Round, wire.GetRound())
+	require.Equal(t, value.Sequence, wire.GetSequence())
+	require.Equal(t, value.IssuedAtUnixMs, wire.GetIssuedAtUnixMs())
+	require.Equal(t, value.ExpiresAtUnixMs, wire.GetExpiresAtUnixMs())
+}
+
+func roundTripRelayAccepted(t *testing.T) {
+	t.Helper()
+
+	receipt := pairing.RelayReceipt{
+		MessageID: ids.MessageIDFromUUID(uuid.New()), AttemptID: ids.AttemptIDFromUUID(uuid.New()),
+	}
+
+	frame, err := encodeSignerFrame(
+		pairing.SignerFrame{Kind: pairing.SignerFrameRelayAccepted, RelayAccepted: &receipt}, testBackends())
+	require.NoError(t, err)
+
+	require.Equal(t, receipt.MessageID.UUID(), mustUUIDBytes(t, frame.GetRelayAccepted().GetMessageId()))
+	require.Equal(t, receipt.AttemptID.UUID(), mustUUIDBytes(t, frame.GetRelayAccepted().GetAttemptId()))
+}
+
+func roundTripErrorOut(t *testing.T) {
+	t.Helper()
+
+	refusal := &pairing.ProtocolError{
+		Code: pairing.ErrorInvalidEnvelope, Message: "the relay envelope did not decode",
+		ControlResourceID: []byte("resource"),
+		AccountID:         ids.AccountIDFromUUID(uuid.New()),
+		KeyEpoch:          new(uint64(3)),
+		AttemptID:         ids.AttemptIDFromUUID(uuid.New()),
+		MessageID:         ids.MessageIDFromUUID(uuid.New()),
+		SignerID:          ids.SignerIDFromUUID(uuid.New()),
+		SessionGeneration: 5,
+	}
+
+	frame, err := encodeSignerFrame(
+		pairing.SignerFrame{Kind: pairing.SignerFrameError, Error: refusal}, testBackends())
+	require.NoError(t, err)
+
+	wire := frame.GetProtocolError()
+	require.Equal(t, refusal.Message, wire.GetMessage())
+	require.Equal(t, refusal.ControlResourceID, wire.GetControlResourceId())
+	require.Equal(t, refusal.AccountID.UUID(), mustUUIDBytes(t, wire.GetAccountId()))
+	require.Equal(t, *refusal.KeyEpoch, wire.GetKeyEpoch())
+	require.Equal(t, refusal.AttemptID.UUID(), mustUUIDBytes(t, wire.GetAttemptId()))
+	require.Equal(t, refusal.MessageID.UUID(), mustUUIDBytes(t, wire.GetMessageId()))
+	require.Equal(t, refusal.SignerID.UUID(), mustUUIDBytes(t, wire.GetSignerId()))
+	require.Equal(t, refusal.SessionGeneration, wire.GetSessionGeneration())
+}
+
+func roundTripHubHello(t *testing.T) {
+	t.Helper()
+
+	hubID, signerID := uuid.New(), uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetHubHello(relayv1.HubHello_builder{
+		HubId: hubID[:], SignerId: signerID[:],
+		HubIdentityPublicKey: []byte("hub-key"), Nonce: []byte("echoed-challenge"),
+		SentAtUnixMs: new(int64(1_700_000_000_000)), ProtocolVersion: new(uint64(1)),
+		IdentitySignature: []byte("sig"), SignerName: new("owner"),
+		SignerNameStatus: relayv1.SignerNameStatus_SIGNER_NAME_STATUS_ACCEPTED.Enum(),
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameHello, decoded.Kind)
+
+	require.Equal(t, hubID, decoded.Hello.HubID.UUID())
+	require.Equal(t, signerID, decoded.Hello.SignerID.UUID())
+	require.Equal(t, []byte("hub-key"), decoded.Hello.HubIdentityPublicKey)
+	require.Equal(t, []byte("echoed-challenge"), decoded.Hello.Nonce)
+	require.Equal(t, int64(1_700_000_000_000), decoded.Hello.SentAtUnixMs)
+	require.Equal(t, protocol.SignerProtocolV1, decoded.Hello.ProtocolVersion)
+	require.Equal(t, []byte("sig"), decoded.Hello.IdentitySignature)
+	require.Equal(t, "owner", decoded.Hello.SignerName)
+	require.Equal(t, pairing.SignerNameAccepted, decoded.Hello.SignerNameStatus)
+}
+
+func roundTripHeartbeatIn(t *testing.T) {
+	t.Helper()
+
+	signerID := uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetHeartbeat(relayv1.Heartbeat_builder{
+		SignerId: signerID[:], SessionGeneration: new(uint64(9)), SentAtUnixMs: new(int64(4)),
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameHeartbeat, decoded.Kind)
+	require.Equal(t, signerID, decoded.Heartbeat.SignerID.UUID())
+	require.Equal(t, uint64(9), decoded.Heartbeat.SessionGeneration)
+	require.Equal(t, int64(4), decoded.Heartbeat.SentAtUnixMs)
+}
+
+func roundTripVaultInvitation(t *testing.T) {
+	t.Helper()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetVaultInvitation(
+		relayv1.VaultInvitation_builder{ManifestCanonical: []byte("vault-manifest")}.Build())
+
+	control := decodedControl(t, frame, pairing.ControlVaultInvitation)
+	require.Equal(t, []byte("vault-manifest"), control.Canonical)
+	require.True(t, control.AccountID.IsZero(), "an invitation names no account")
+	require.True(t, control.AttemptID.IsZero(), "an invitation names no attempt")
+}
+
+func roundTripAccountManifest(t *testing.T) {
+	t.Helper()
+
+	accountID, attemptID := uuid.New(), uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetAccountManifest(relayv1.AccountManifest_builder{
+		AccountId: accountID[:], AttemptId: attemptID[:],
+		StartsAtUnixMs: new(int64(100)), ManifestCanonical: []byte("account-manifest"),
+		KeyEpoch: new(uint64(0)), AttemptDeadlineUnixMs: new(int64(900)),
+	}.Build())
+
+	control := decodedControl(t, frame, pairing.ControlAccountManifest)
+	require.Equal(t, []byte("account-manifest"), control.Canonical,
+		"the manifest travels whole: the signer checks the vault hash inside it itself")
+	require.Equal(t, accountID, control.AccountID.UUID())
+	require.Equal(t, attemptID, control.AttemptID.UUID())
+	require.Equal(t, uint64(0), control.KeyEpoch)
+	require.Equal(t, int64(100), control.StartsAtUnixMs)
+	require.Equal(t, int64(900), control.DeadlineUnixMs)
+}
+
+// roundTripActivationRequest checks that an announced deadline survives
+// protobuf conversion and an absent deadline remains zero for parent-window
+// fallback.
+func roundTripActivationRequest(t *testing.T) {
+	t.Helper()
+
+	attemptID, first, second := uuid.New(), uuid.New(), uuid.New()
+
+	withDeadline := &relayv1.HubFrame{}
+	withDeadline.SetActivationRequest(relayv1.ActivationRequest_builder{
+		ChallengeCanonical: []byte("challenge"), AttemptId: attemptID[:],
+		QuorumSignerIds: [][]byte{first[:], second[:]}, AttemptDeadlineUnixMs: new(int64(99)),
+	}.Build())
+
+	control := decodedControl(t, withDeadline, pairing.ControlActivationRequest)
+	require.Equal(t, []byte("challenge"), control.Canonical)
+	require.Equal(t, attemptID, control.AttemptID.UUID())
+	require.Equal(t, []ids.SignerID{ids.SignerIDFromUUID(first), ids.SignerIDFromUUID(second)},
+		control.QuorumSignerIDs, "the quorum travels in the Hub's own order")
+	require.Equal(t, int64(99), control.DeadlineUnixMs,
+		"the attempt's own deadline (relay 0.6.0, gate R) did not reach the same field DKG and signing use")
+
+	noDeadline := &relayv1.HubFrame{}
+	noDeadline.SetActivationRequest(relayv1.ActivationRequest_builder{
+		ChallengeCanonical: []byte("challenge"), AttemptId: attemptID[:],
+	}.Build())
+
+	fallback := decodedControl(t, noDeadline, pairing.ControlActivationRequest)
+	require.Equal(t, int64(0), fallback.DeadlineUnixMs,
+		"an activation request naming no deadline must decode as none, not as a manufactured value")
+}
+
+func roundTripAccountCertificate(t *testing.T) {
+	t.Helper()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetAccountCertificate(relayv1.AccountCertificate_builder{
+		CertificateCanonical: []byte("certificate"),
+		Acceptances: []*relayv1.CertificateAcceptance{
+			relayv1.CertificateAcceptance_builder{
+				Canonical: []byte("acceptance"), IdentitySignature: []byte("sig"),
+			}.Build(),
+		},
+	}.Build())
+
+	control := decodedControl(t, frame, pairing.ControlAccountCertificate)
+	require.Equal(t, []byte("certificate"), control.Canonical)
+	require.Equal(t, []pairing.SignedArtifact{
+		{Canonical: []byte("acceptance"), IdentitySignature: []byte("sig")},
+	}, control.Acceptances)
+}
+
+func roundTripTransactionDecision(t *testing.T) {
+	t.Helper()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetTransactionDecisionRequest(
+		relayv1.TransactionDecisionRequest_builder{IntentCanonical: []byte("intent")}.Build())
+
+	control := decodedControl(t, frame, pairing.ControlTransactionDecision)
+	require.Equal(t, []byte("intent"), control.Canonical)
+	require.True(t, control.AttemptID.IsZero(), "a decision request mints no attempt")
+}
+
+func roundTripSigningAttempt(t *testing.T) {
+	t.Helper()
+
+	attemptID, member := uuid.New(), uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetSigningAttemptRequest(relayv1.SigningAttemptRequest_builder{
+		IntentCanonical: []byte("intent"), AttemptId: attemptID[:],
+		QuorumSignerIds: [][]byte{member[:]}, AttemptDeadlineUnixMs: new(int64(77)),
+	}.Build())
+
+	control := decodedControl(t, frame, pairing.ControlSigningAttempt)
+	require.Equal(t, []byte("intent"), control.Canonical)
+	require.Equal(t, attemptID, control.AttemptID.UUID())
+	require.Equal(t, []ids.SignerID{ids.SignerIDFromUUID(member)}, control.QuorumSignerIDs)
+	require.Equal(t, int64(77), control.DeadlineUnixMs)
+}
+
+// A closure names an account and nothing else: no canonical artifact travels
+// (the Hub's statement is the frame), no attempt is minted, and the manifest
+// hash arrives as the string the Hub compares, not re-encoded.
+func roundTripAccountClosed(t *testing.T) {
+	t.Helper()
+
+	accountID := uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetAccountClosed(relayv1.AccountClosed_builder{
+		AccountId:           accountID[:],
+		AccountManifestHash: []byte("sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"),
+		Reason:              new("hub_retired_the_account"),
+	}.Build())
+
+	control := decodedControl(t, frame, pairing.ControlAccountClosed)
+	require.Empty(t, control.Canonical, "a closure carries no canonical artifact")
+	require.True(t, control.AttemptID.IsZero(), "a closure mints no attempt")
+	require.Equal(t, uint64(0), control.KeyEpoch)
+	require.Equal(t, accountID, control.AccountID.UUID())
+	require.Equal(t,
+		"sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+		control.AccountManifestHash)
+	require.Equal(t, "hub_retired_the_account", control.Reason)
+}
+
+// roundTripCeremonyAbort proves both halves of the frame's own routing: it
+// decodes as pairing.HubFrameCeremonyAbort rather than as a control (it is
+// handled inside decodeSessionFrame's own switch, not
+// decodeControlAnnouncement's), and it carries no reason -- there is no
+// field to lose in the round trip, because the contract never gave it one.
+func roundTripCeremonyAbort(t *testing.T) {
+	t.Helper()
+
+	attemptID, accountID := uuid.New(), uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetCeremonyAbort(relayv1.CeremonyAbort_builder{
+		AttemptId:           attemptID[:],
+		AccountId:           accountID[:],
+		AccountManifestHash: []byte("sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b"),
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameCeremonyAbort, decoded.Kind)
+	require.Equal(t, attemptID, decoded.CeremonyAbort.AttemptID.UUID())
+	require.Equal(t, accountID, decoded.CeremonyAbort.AccountID.UUID())
+	require.Equal(t,
+		"sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
+		decoded.CeremonyAbort.AccountManifestHash)
+}
+
+func roundTripEnvelopeIn(t *testing.T) {
+	t.Helper()
+
+	value := fullEnvelope(t)
+
+	frame := &relayv1.HubFrame{}
+	frame.SetMpcRelay(relayv1.RelayEnvelope_builder{
+		HeaderCanonical: value.HeaderCanonical, Encapsulation: value.Encapsulation,
+		Ciphertext: value.Ciphertext, SenderSignature: value.SenderSignature,
+		ProtocolVersion:     new(uint64(value.ProtocolVersion)),
+		MessageId:           uuidBytes(value.MessageID.UUID()),
+		AccountId:           uuidBytes(value.AccountID.UUID()),
+		AccountManifestHash: value.AccountManifestHash,
+		KeyEpoch:            new(value.KeyEpoch),
+		AttemptId:           uuidBytes(value.AttemptID.UUID()),
+		Suite:               new(string(value.Suite)),
+		SenderSignerId:      uuidBytes(value.SenderSignerID.UUID()),
+		RecipientSignerId:   uuidBytes(value.RecipientSignerID.UUID()),
+		Round:               new(value.Round), Sequence: new(value.Sequence),
+		IssuedAtUnixMs: new(value.IssuedAtUnixMs), ExpiresAtUnixMs: new(value.ExpiresAtUnixMs),
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameEnvelope, decoded.Kind)
+	require.Equal(t, value, *decoded.Envelope)
+}
+
+func roundTripRelayStored(t *testing.T) {
+	t.Helper()
+
+	messageID, attemptID := uuid.New(), uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetRelayStored(
+		relayv1.RelayStored_builder{MessageId: messageID[:], AttemptId: attemptID[:]}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameRelayStored, decoded.Kind)
+	require.Equal(t, messageID, decoded.RelayStored.MessageID.UUID())
+	require.Equal(t, attemptID, decoded.RelayStored.AttemptID.UUID())
+}
+
+func roundTripErrorIn(t *testing.T) {
+	t.Helper()
+
+	accountID, attemptID := uuid.New(), uuid.New()
+	messageID, signerID := uuid.New(), uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetProtocolError(relayv1.ProtocolError_builder{
+		Code:    relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT.Enum(),
+		Message: new("PEER-CONTROLLED-TEXT"), ControlResourceId: []byte("resource"),
+		AccountId: accountID[:], AttemptId: attemptID[:], MessageId: messageID[:],
+		SignerId: signerID[:], KeyEpoch: new(uint64(2)), SessionGeneration: new(uint64(6)),
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameError, decoded.Kind)
+
+	require.Equal(t, pairing.ErrorStaleAttempt, decoded.Error.Code)
+	require.Empty(t, decoded.Error.Message, "the peer's own words must not travel inland")
+	require.Equal(t, []byte("resource"), decoded.Error.ControlResourceID)
+	require.Equal(t, accountID, decoded.Error.AccountID.UUID())
+	require.Equal(t, attemptID, decoded.Error.AttemptID.UUID())
+	require.Equal(t, messageID, decoded.Error.MessageID.UUID())
+	require.Equal(t, signerID, decoded.Error.SignerID.UUID())
+	require.Equal(t, uint64(2), *decoded.Error.KeyEpoch)
+	require.Equal(t, uint64(6), decoded.Error.SessionGeneration)
+}
+
+// decodedControl decodes one control announcement and checks its class before
+// a case looks at what it carries.
+func decodedControl(
+	t *testing.T, frame *relayv1.HubFrame, class pairing.ControlClass,
+) pairing.Control {
+	t.Helper()
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameControl, decoded.Kind)
+	require.Equal(t, class, decoded.Control.Class)
+
+	return *decoded.Control
+}
+
+// fullEnvelope is a relay envelope with every field set to a distinct value,
+// so a mapping that dropped or crossed one is caught rather than tolerated.
+func fullEnvelope(t *testing.T) pairing.Envelope {
+	t.Helper()
+
+	id := uuid.New()
+
+	return pairing.Envelope{
+		HeaderCanonical: decodableHeaderBytes(id),
+		Encapsulation:   []byte("encapsulation"),
+		Ciphertext:      []byte("opaque"),
+		SenderSignature: []byte("sender-signature"),
+		ProtocolVersion: protocol.SignerProtocolV1,
+		MessageID:       ids.MessageIDFromUUID(uuid.New()),
+		AccountID:       ids.AccountIDFromUUID(uuid.New()),
+		// The prefixed hash form, as bytes: this is a projection of the string
+		// inside the signed header, not a second encoding of it.
+		AccountManifestHash: []byte("sha256:0000"),
+		KeyEpoch:            4,
+		AttemptID:           ids.AttemptIDFromUUID(uuid.New()),
+		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
+		SenderSignerID:      ids.SignerIDFromUUID(uuid.New()),
+		RecipientSignerID:   ids.SignerIDFromUUID(uuid.New()),
+		Round:               2,
+		Sequence:            3,
+		IssuedAtUnixMs:      1_700_000_000_000,
+		ExpiresAtUnixMs:     1_700_000_060_000,
+	}
+}
+
+func uuidBytes(value uuid.UUID) []byte { return value[:] }
+
+func mustUUIDBytes(t *testing.T, raw []byte) uuid.UUID {
+	t.Helper()
+
+	value, err := uuid.FromBytes(raw)
+	require.NoError(t, err)
+
+	return value
+}
+
+// HubHello is the one message the 0.3.0 break deliberately left alone, and
+// "left alone" is a claim about the WHOLE message rather than about the fields
+// this adapter happens to read.
+//
+// A field ADDED to it is the failure this guards: the Hub would be saying
+// something on every handshake that this signer silently drops, and nothing
+// else in the repository would go red. The frozen list is compared against the
+// generated builder rather than against the decoder, because a field the
+// decoder never learned about is exactly the case a decoder-derived list
+// cannot see.
+func TestHubHelloUnchanged(t *testing.T) {
+	t.Parallel()
+
+	frozen := []string{
+		"HubIdentityPublicKey",
+		"Nonce",
+		"SentAtUnixMs",
+		"IdentitySignature",
+		"ProtocolVersion",
+		"HubId",
+		"SignerId",
+		"SignerName",
+		"SignerNameStatus",
+	}
+
+	var declared []string
+
+	for field := range reflect.TypeFor[relayv1.HubHello_builder]().Fields() {
+		// The builder's first member is the blank guard the generator adds to
+		// stop unkeyed literals; it is not a wire field.
+		if field.Name == "_" {
+			continue
+		}
+
+		declared = append(declared, field.Name)
+	}
+
+	require.Equal(t, frozen, declared,
+		"HubHello changed; relay 0.3.0 declares it unchanged, so either the contract or this list is wrong")
+
+	// And the case it occupies on the Hub's oneof is still the first one: a
+	// renumbering would be a wire break every bit as much as a new field.
+	require.Equal(t, 1, int(relayv1.HubFrame_HubHello_case))
+}

@@ -1,0 +1,85 @@
+package postgres_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+func TestTheSignerRoleCannotInsertAForgedManagerDecision(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	signer := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+
+	now := time.Date(2026, time.September, 6, 13, 0, 0, 0, time.UTC)
+	vaultID := uuid.Must(uuid.NewV7())
+	artifactBytes := []byte("a decision artifact the manager never signed")
+
+	_, err := signer.Exec(t.Context(), `
+		INSERT INTO vaults (
+			vault_id, vault_hash, state, manifest_canonical,
+			decision, decision_source, decision_artifact_bytes, decision_artifact_hash, decided_at,
+			received_at, expires_at, created_at, updated_at
+		) VALUES ($1, $2, 'accepted', $3, 'accepted', 'manager', $4, $5, $6, $6, $7, $6, $6)`,
+		vaultID, hashValue('1'), []byte("manifest canonical"),
+		artifactBytes, hashValue('2'), now, now.Add(time.Hour))
+	require.Equal(t, "42501", postgresCode(t, err),
+		"the signer role forged a vault the manager had accepted")
+
+	// The announcement's own columns still work: this is a narrowing, not a
+	// revocation, and a signer that could no longer announce a vault would
+	// have no workflow at all.
+	_, err = signer.Exec(t.Context(), `
+		INSERT INTO vaults (
+			vault_id, vault_hash, state, manifest_canonical,
+			received_at, expires_at, created_at, updated_at
+		) VALUES ($1, $2, 'invited', $3, $4, $5, $4, $4)`,
+		vaultID, hashValue('1'), []byte("manifest canonical"), now, now.Add(time.Hour))
+	require.NoError(t, err, "the signer role can no longer announce a vault at all")
+
+	// The account and its first epoch are a creation-order circle under the
+	// DEFERRABLE accounts_active_epoch_fkey, so they are born together.
+	accountID := uuid.Must(uuid.NewV7())
+	tx, err := signer.Begin(t.Context())
+	require.NoError(t, err)
+
+	_, err = tx.Exec(t.Context(), `
+		INSERT INTO accounts (
+			account_id, vault_id, address_format, chain_family, suite, key_epoch,
+			state, manifest_canonical, account_manifest_hash, created_at, updated_at
+		) VALUES ($1, $2, 'evm', 'evm', 'cb-mpc/ecdsa-mp-ac/v1', 0, 'provisioning', $3, $4, $5, $5)`,
+		accountID, vaultID, []byte("manifest canonical"), bareDigest('a'), now)
+	require.NoError(t, err)
+
+	_, err = tx.Exec(t.Context(), `
+		INSERT INTO account_epochs (account_id, key_epoch, state, created_at, updated_at)
+		VALUES ($1, 0, 'preparing', $2, $2)`, accountID, now)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit(t.Context()))
+
+	intentID := uuid.Must(uuid.NewV7())
+	_, err = signer.Exec(t.Context(), `
+		INSERT INTO transactions (
+			intent_id, account_id, key_epoch, kind, chain_gid, state, intent_bytes, intent_hash,
+			view,
+			decision, decision_source, decision_artifact_bytes, decision_artifact_hash, decided_at,
+			received_at, expires_at, created_at, updated_at
+		) VALUES ($1, $2, 0, 'transfer', 'eip155:11155111', 'approved', $3, $4,
+			'{}'::jsonb, 'approved', 'manager', $5, $6, $7, $7, $8, $7, $7)`,
+		intentID, accountID, []byte("exact intent"), hashValue('3'),
+		artifactBytes, hashValue('4'), now, now.Add(time.Hour))
+	require.Equal(t, "42501", postgresCode(t, err),
+		"the signer role forged a transaction the manager had approved")
+
+	_, err = signer.Exec(t.Context(), `
+		INSERT INTO transactions (
+			intent_id, account_id, key_epoch, kind, chain_gid, state, intent_bytes, intent_hash,
+			view, received_at, expires_at, created_at, updated_at
+		) VALUES ($1, $2, 0, 'transfer', 'eip155:11155111', 'pending_decision', $3, $4,
+			'{}'::jsonb, $5, $6, $5, $5)`,
+		intentID, accountID, []byte("exact intent"), hashValue('3'), now, now.Add(time.Hour))
+	require.NoError(t, err, "the signer role can no longer announce a transaction at all")
+}

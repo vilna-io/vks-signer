@@ -1,0 +1,239 @@
+package artifact_test
+
+import (
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+)
+
+// The happy path, in both rounds. It is asserted first and on its own because
+// every hostile case below is built by bending one field of exactly this
+// value: a fixture that did not verify would make all of them pass for the
+// wrong reason.
+func TestABothRoundCertificateOfThisSignersOwnAccountVerifies(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+
+	require.NoError(t, artifact.VerifyDraftCertificate(fixture.draft(t), fixture.local(), fixture.families()))
+	require.NoError(t, artifact.VerifyCertificate(fixture.complete(t), fixture.local(), fixture.families()))
+}
+
+// The draft round exists because a CertificateAcceptance binds the
+// certificate's own hash, so no acceptance can exist before the certificate
+// does. A draft is therefore accepted with none, and the complete round is
+// refused without every one of them.
+func TestTheTwoRoundsDifferOnlyInTheAcceptancesTheyRequire(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+
+	draft := fixture.draft(t)
+
+	// The same bytes the draft round accepts are refused by the full
+	// verification, which is the whole reason the two entry points exist.
+	require.NoError(t, artifact.VerifyDraftCertificate(draft, fixture.local(), fixture.families()))
+	require.ErrorIs(
+		t,
+		artifact.VerifyCertificate(draft, fixture.local(), fixture.families()),
+		artifact.ErrCertificateInvalid,
+	)
+
+	// One acceptance short is still short: the check counts participants, not
+	// signatures.
+	partial := fixture.draft(t)
+	partial.Acceptances = fixture.acceptancesFor(t, partial, fixture.parties[:len(fixture.parties)-1])
+
+	require.ErrorIs(
+		t,
+		artifact.VerifyCertificate(partial, fixture.local(), fixture.families()),
+		artifact.ErrCertificateInvalid,
+	)
+}
+
+// Core certificate verification must run before local-state comparisons.
+// Mutating the nested vault manifest breaks its hash binding and must fail that
+// check, rather than compare local state against an incoherent certificate.
+func TestCertificateVerificationUsesCoreChecks(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+
+	cases := map[string]struct {
+		bend func(*artifacts.AccountCertificate)
+		want string
+	}{
+		"the nested vault manifest was rewritten": {
+			bend: func(c *artifacts.AccountCertificate) {
+				c.VaultManifest.ExpiresAtUnixMs += 1000
+			},
+			want: "vault hash matches vault manifest",
+		},
+		"the nested account manifest was rewritten": {
+			bend: func(c *artifacts.AccountCertificate) {
+				c.AccountManifest.ExpiresAtUnixMs += 1000
+			},
+			want: "account manifest hash matches account manifest",
+		},
+		"the address is not the one the key derives": {
+			bend: func(c *artifacts.AccountCertificate) {
+				c.Address = "0x000000000000000000000000000000000000dEaD"
+			},
+			want: "address derives from public key",
+		},
+		"a participant did not attest": {
+			bend: func(c *artifacts.AccountCertificate) {
+				c.DKGAttestations = c.DKGAttestations[:len(c.DKGAttestations)-1]
+			},
+			want: "every participant attested the DKG result",
+		},
+		"an activation signature was replaced": {
+			bend: func(c *artifacts.AccountCertificate) {
+				c.ActivationTests[0].Signature = []byte{0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01}
+			},
+			want: "activation signatures verify against the account public key",
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			certificate := fixture.draft(t)
+			tc.bend(certificate)
+
+			err := artifact.VerifyDraftCertificate(certificate, fixture.local(), fixture.families())
+			require.Error(t, err)
+			require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+
+			// The failing CHECK is named, and its detail is not: a detail
+			// quotes artifact contents, which come from an untrusted Hub.
+			require.Containsf(t, err.Error(), tc.want,
+				"the refusal does not name the core check that should have failed")
+		})
+	}
+}
+
+// The local half, which vks-core cannot do: a certificate can be entirely
+// self-consistent and be about a vault this signer never joined, an account it
+// never generated a key for, or a key it does not hold.
+//
+// Each case bends the LOCAL side rather than the certificate, which is the
+// hostile shape stated the honest way round: the certificate is exactly what a
+// coherent hub would publish, and the question is whether this node recognises
+// it as its own.
+func TestCertificateVerificationRefusesACertificateThatIsNotThisSignersOwn(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+
+	cases := map[string]func(local *artifact.Local){
+		"another vault's manifest": func(local *artifact.Local) {
+			// Byte-different and still valid: the same roster under a
+			// different window. A hash comparison alone would catch this one
+			// too; what it would not catch is a manifest rewritten together
+			// with the hash beside it, which is why the bytes are compared.
+			other := newCertFixture(t)
+			local.Vault = other.vault
+		},
+		"the same vault with one field moved": func(local *artifact.Local) {
+			moved := fixture.vault
+			moved.ExpiresAtUnixMs += 1000
+			local.Vault = moved
+		},
+		"another account":           func(local *artifact.Local) { local.AccountID = uuid.New() },
+		"another account manifest":  func(local *artifact.Local) { local.AccountManifestHash = otherHash },
+		"another key epoch":         func(local *artifact.Local) { local.KeyEpoch = 7 },
+		"another key":               func(local *artifact.Local) { local.PublicKey = newCertFixture(t).publicKey },
+		"an address nobody derived": func(local *artifact.Local) { local.Address = "0xdead" },
+		"the same address, recased": func(local *artifact.Local) { local.Address = lowercased(fixture.address) },
+	}
+
+	for name, bend := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			local := fixture.local()
+			bend(&local)
+
+			err := artifact.VerifyCertificate(fixture.complete(t), local, fixture.families())
+			require.Error(t, err)
+			require.ErrorIs(t, err, artifact.ErrManifestMismatch)
+		})
+	}
+}
+
+// A caller that does not say what it holds must not be able to accept a
+// certificate on the strength of comparisons that compared nothing.
+//
+// This is the signer's own defect rather than the Hub's, and it is a distinct
+// sentinel for that reason: an empty public key or address would otherwise
+// make the "my key" half vacuously true, and every certificate would pass it.
+func TestCertificateVerificationRefusesAnIncompleteLocalAccount(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	certificate := fixture.complete(t)
+
+	cases := map[string]func(local *artifact.Local){
+		"no account id":     func(local *artifact.Local) { local.AccountID = uuid.Nil },
+		"no manifest hash":  func(local *artifact.Local) { local.AccountManifestHash = "" },
+		"no accepted vault": func(local *artifact.Local) { local.Vault = artifacts.VaultManifest{} },
+		"no public key":     func(local *artifact.Local) { local.PublicKey = nil },
+		"no address":        func(local *artifact.Local) { local.Address = "" },
+	}
+
+	for name, bend := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			local := fixture.local()
+			bend(&local)
+
+			err := artifact.VerifyCertificate(certificate, local, fixture.families())
+			require.Error(t, err)
+			require.ErrorIs(t, err, artifact.ErrLocalIncomplete)
+		})
+	}
+}
+
+// Neither entry point dereferences a certificate that is not there. The Hub is
+// untrusted and a decoder that answered nil would otherwise crash the process
+// that was asked to verify its output.
+func TestCertificateVerificationRefusesTheAbsenceOfACertificate(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+
+	require.ErrorIs(
+		t,
+		artifact.VerifyDraftCertificate(nil, fixture.local(), fixture.families()),
+		artifact.ErrCertificateInvalid,
+	)
+	require.ErrorIs(
+		t,
+		artifact.VerifyCertificate(nil, fixture.local(), fixture.families()),
+		artifact.ErrCertificateInvalid,
+	)
+}
+
+// otherHash is a canonical-shaped hash nothing in these fixtures derives.
+const otherHash = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+
+// lowercased is an EIP-55 address with its checksum casing removed: the same
+// address to a human, a different string to a byte comparison, and the one
+// guard a manager reading it by eye has.
+func lowercased(address string) string {
+	out := []rune(address)
+	for index, character := range out {
+		if character >= 'A' && character <= 'F' {
+			out[index] = character + ('a' - 'A')
+		}
+	}
+
+	return string(out)
+}

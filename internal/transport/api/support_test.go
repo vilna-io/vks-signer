@@ -1,0 +1,824 @@
+package api_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
+	"github.com/vilna-io/vks-core/artifacts"
+	coreidentity "github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-openapi/signer/oas"
+
+	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
+	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
+	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
+	settingsservice "github.com/vilna-io/vks-signer/internal/app/settings_service"
+	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
+	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	transportapi "github.com/vilna-io/vks-signer/internal/transport/api"
+	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
+	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
+	"github.com/vilna-io/vks-signer/internal/view"
+	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+)
+
+const (
+	testSignerID              = "01993c3c-0000-7000-8000-0000000000a1"
+	testIdentityFingerprint   = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	testEncryptionFingerprint = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+)
+
+// stubIdentity is the safe public identity projection the status endpoint
+// reads. It never holds a private key, which is why a stub is enough here.
+type stubIdentity struct {
+	metadata domainsigner.Identity
+	err      error
+	// panicWith, when set, makes Metadata panic instead of answering — the
+	// seam TestAPanickingHandlerIsRecoveredAsAProblem uses to reach the real
+	// chain's panic barrier through a route this contract actually serves.
+	panicWith any
+	// blockOnContext, when set, makes Metadata wait for ctx to end instead of
+	// answering — the seam TestARequestPastItsBudgetIsCancelled uses to
+	// stand in for a handler blocked on a real dependency (Postgres, the
+	// pairing exchange) with nothing of its own to bound it.
+	blockOnContext bool
+	// hold and entered, set together, make Metadata close entered and then
+	// wait for hold to close before answering — the seam
+	// TestASecondRequestPastTheInFlightCapIsRefused uses to hold the API's
+	// one admitted slot open on a controllable schedule, rather than a
+	// sleep, while a second, concurrent request is refused.
+	hold    chan struct{}
+	entered chan struct{}
+}
+
+// stubPairing answers every pairing question from fields a test sets, so the
+// transport's own mapping is what each assertion is about.
+type stubPairing struct {
+	value      *pairing.HubPairing
+	pending    *pairing.PendingEnrollment
+	err        error
+	beginErr   error
+	confirmErr error
+	begun      []string
+	cancels    int
+}
+
+// stubSettings answers the settings surface from fields a test sets. Its zero
+// value is the never-named state — the one every existing test starts from,
+// which is why complete() defaults to it rather than to a named signer.
+type stubSettings struct {
+	value *domainsettings.Settings
+	err   error
+	// written records every raw name the transport handed down, and writeErr
+	// is the refusal SetName raises.
+	written  []string
+	writeErr error
+	// maxWritten records every max_accounts value the transport handed down,
+	// and maxErr is the refusal SetMaxAccounts raises.
+	maxWritten []int
+	maxErr     error
+}
+
+// stubVaults supplies vault reads, filtered lists and manager decisions.
+// Invitations are vaults in the invited state.
+type stubVaults struct {
+	item      *vault.Vault
+	page      vaultservice.ListAndCountResp
+	statePage vaultservice.ListAndCountResp
+	err       error
+	asked     []vaultservice.ListDTO
+	vaultID   ids.VaultID
+	decided   *vault.Vault
+	decideErr error
+	// decisions records every DTO the transport asked a decision with, so a
+	// route that fixes the wrong verdict is a failure rather than a response
+	// that happens to look right.
+	decisions []vaultservice.DecideDTO
+}
+
+// stubAccounts answers the account reads. Accounts have no manager action on
+// this surface — the contract's account routes are both reads.
+type stubAccounts struct {
+	item      *account.Account
+	page      accountservice.ListAndCountResp
+	err       error
+	asked     []accountservice.ListDTO
+	accountID ids.AccountID
+}
+
+// stubTransactions answers the signing-intent surface from fields a test
+// sets: the read, the page and the one decision both action routes commit
+// through.
+type stubTransactions struct {
+	item      *transactiondomain.Transaction
+	page      transactionservice.ListAndCountResp
+	err       error
+	asked     []transactionservice.ListDTO
+	intentID  ids.IntentID
+	decided   *transactiondomain.Transaction
+	decideErr error
+	// decisions records every DTO the transport asked a decision with, so a
+	// route that fixes the wrong verdict is a failure rather than a response
+	// that happens to look right.
+	decisions []transactionservice.DecideDTO
+}
+
+type stubAuditEvents struct {
+	page  auditservice.ListAndCountResp
+	err   error
+	asked []auditservice.ListDTO
+}
+
+// deps carries the stubs a test wants to control; every field it leaves nil is
+// filled with an empty stub, so a test names only what it is about.
+type deps struct {
+	identity     stubIdentity
+	pairing      *stubPairing
+	settings     *stubSettings
+	vaults       *stubVaults
+	accounts     *stubAccounts
+	transactions *stubTransactions
+	auditEvents  *stubAuditEvents
+	draining     bool
+	// requestTimeout and maxInFlight override the chain's own bounds.
+	// Left zero, newTestServer applies the same generous
+	// defaults production configuration does, so every test that does not
+	// name them keeps testing ordinary behaviour rather than an edge of the
+	// budget or the admission cap.
+	requestTimeout time.Duration
+	maxInFlight    int
+}
+
+// newTestServer builds the whole transport the process serves — generated
+// router, mount prefix and CORS included — so every assertion below is made
+// against what a browser actually reaches.
+// testRequestTimeout and testMaxInFlight are the generous defaults every
+// test gets unless it names its own — production's own defaults (30s, 256)
+// would make a suite this size slow to fail when something really does hang,
+// so a smaller but still generous budget stands in for it here.
+const (
+	testRequestTimeout = 5 * time.Second
+	testMaxInFlight    = 256
+)
+
+type response struct {
+	status int
+	header http.Header
+	body   string
+}
+
+// ── domain fixtures the read projections are built from ───────────────────
+
+const (
+	fixtureVaultHash       = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	fixtureArtifactHash    = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+	fixtureIntentHash      = "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+	fixtureCanonicalHash   = "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+	fixtureCertificateHash = "sha256:7777777777777777777777777777777777777777777777777777777777777777"
+)
+
+type boundaryAuth struct {
+	apihandlers.AuthService
+
+	t *testing.T
+}
+
+type boundarySecurity struct{}
+
+func testIdentity(t *testing.T) domainsigner.Identity {
+	t.Helper()
+
+	signerID, err := ids.ParseSignerID(testSignerID)
+	require.NoError(t, err)
+
+	return domainsigner.Identity{
+		SignerID:              signerID,
+		PartyName:             ids.PartyName(signerID),
+		IdentityFingerprint:   coreidentity.Fingerprint(testIdentityFingerprint),
+		EncryptionFingerprint: coreidentity.Fingerprint(testEncryptionFingerprint),
+	}
+}
+
+func newTestServer(t *testing.T, dependencies *deps) *httptest.Server {
+	t.Helper()
+
+	requestTimeout := dependencies.requestTimeout
+	if requestTimeout == 0 {
+		requestTimeout = testRequestTimeout
+	}
+
+	maxInFlight := dependencies.maxInFlight
+	if maxInFlight == 0 {
+		maxInFlight = testMaxInFlight
+	}
+
+	// nil falls back to the generated server's own default (otel.GetMeterProvider,
+	// the SDK's global no-op): this suite exercises the HTTP contract, not the
+	// metrics bridge, which internal/bootstrap's own tests cover.
+	handler, err := transportapi.NewServer(
+		apihandlers.NewHandler(dependencies.complete(t)),
+		apimiddleware.RequestTimeout(
+			requestTimeout,
+		),
+		apimiddleware.MaxInFlight(maxInFlight),
+		nil,
+		apimiddleware.AllowedOrigins{"https://signer.example"},
+	)
+	require.NoError(t, err)
+
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+// newTestClient builds the contract's OWN generated client against the running
+// server, mounted where the process mounts it. Reading a response through the
+// client rather than through hand-written JSON is what makes these tests
+// contract tests: a field the server writes in a shape the contract does not
+// describe fails to decode here.
+func newTestClient(t *testing.T, server *httptest.Server) *oas.Client {
+	t.Helper()
+
+	client, err := oas.NewClient(server.URL+"/v1", boundarySecurity{}, oas.WithClient(server.Client()))
+	require.NoError(t, err)
+
+	return client
+}
+
+func newServerAndClient(t *testing.T, dependencies *deps) (*httptest.Server, *oas.Client) {
+	t.Helper()
+
+	server := newTestServer(t, dependencies)
+
+	return server, newTestClient(t, server)
+}
+
+func do(t *testing.T, server *httptest.Server, method, path, contentType, body string) response {
+	t.Helper()
+
+	var reader io.Reader
+	if body != "" {
+		reader = strings.NewReader(body)
+	}
+
+	request, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, reader)
+	require.NoError(t, err)
+
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+
+	request.Header.Set("Authorization", "Bearer boundary-fixture")
+	request.Header.Set("Origin", "https://signer.example")
+	result, err := server.Client().Do(request)
+	require.NoError(t, err)
+
+	defer func() { require.NoError(t, result.Body.Close()) }()
+
+	payload, err := io.ReadAll(result.Body)
+	require.NoError(t, err)
+
+	return response{status: result.StatusCode, header: result.Header, body: string(payload)}
+}
+
+func testPairing(t *testing.T) *pairing.HubPairing {
+	t.Helper()
+
+	return &pairing.HubPairing{
+		HubID:               ids.HubIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000b2")),
+		IdentityPublicKey:   []byte{0x01, 0x02, 0x03},
+		IdentityFingerprint: testIdentityFingerprint,
+		Endpoint:            "127.0.0.1:9443",
+		PairedAt:            time.Unix(1_700_000_000, 0).UTC(),
+	}
+}
+
+func testPendingPairing(t *testing.T) *pairing.PendingEnrollment {
+	t.Helper()
+
+	return &pairing.PendingEnrollment{
+		HubID:               ids.HubIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000b3")),
+		IdentityPublicKey:   []byte{0x04, 0x05, 0x06},
+		IdentityFingerprint: testEncryptionFingerprint,
+		Challenge:           []byte("hub-minted-challenge"),
+		Endpoint:            "127.0.0.1:9443",
+		ExpiresAt:           time.Unix(1_700_000_900, 0).UTC(),
+	}
+}
+
+// testNamedSettings is the state every pairing exchange now requires: a signer
+// the manager has already named.
+func testNamedSettings() *stubSettings {
+	return &stubSettings{value: &domainsettings.Settings{Name: "signer-01"}}
+}
+
+// fixtureVault is an INVITED vault — the state the invitation projection
+// exists to show. Its manifest carries a two-signer roster with a one-required
+// one-optional rule, which is the shape every projection axis below exercises.
+func fixtureVault(t *testing.T, vaultID uuid.UUID) *vault.Vault {
+	t.Helper()
+
+	owner := uuid.MustParse("01993c3c-0000-7000-8000-0000000000c1")
+	optional := uuid.MustParse("01993c3c-0000-7000-8000-0000000000c2")
+
+	manifest := artifacts.VaultManifest{
+		Version: 1,
+		VaultID: vaultID,
+		Participants: []artifacts.Participant{
+			{
+				SignerID:                 owner,
+				IdentityKeyFingerprint:   fixtureFingerprint(t, 1),
+				EncryptionKeyFingerprint: fixtureFingerprint(t, 2),
+			},
+			{
+				SignerID:                 optional,
+				IdentityKeyFingerprint:   fixtureFingerprint(t, 3),
+				EncryptionKeyFingerprint: fixtureFingerprint(t, 4),
+			},
+		},
+		AccessRule: accessrule.Rule{
+			Required:  []accessrule.SignerID{owner},
+			Optional:  []accessrule.SignerID{optional},
+			Threshold: 1,
+		},
+		CreatedAtUnixMs: 1_700_000_100_000,
+		ExpiresAtUnixMs: 1_700_000_400_000,
+	}
+
+	return &vault.Vault{
+		VaultID:    ids.VaultIDFromUUID(vaultID),
+		State:      vault.StateInvited,
+		VaultHash:  manifest.Hash(),
+		Manifest:   manifest,
+		ReceivedAt: time.Unix(1_700_000_100, 0).UTC(),
+		ExpiresAt:  time.Unix(1_700_000_400, 0).UTC(),
+		CreatedAt:  time.Unix(1_700_000_100, 0).UTC(),
+		UpdatedAt:  time.Unix(1_700_000_100, 0).UTC(),
+	}
+}
+
+func fixtureAccount(t *testing.T, accountID uuid.UUID) *account.Account {
+	t.Helper()
+
+	vaultID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000c3")
+	address := "0x1111111111111111111111111111111111111111"
+	certificate := fixtureCertificateHash
+
+	return &account.Account{
+		AccountID:             ids.AccountIDFromUUID(accountID),
+		VaultID:               ids.VaultIDFromUUID(vaultID),
+		AddressFormat:         protocol.AddressFormatEVM,
+		Family:                protocol.FamilyEVM,
+		Suite:                 protocol.SuiteCBMPCEcdsaMPACv1,
+		KeyEpoch:              1,
+		State:                 account.StateActive,
+		PublicKey:             []byte{0x02, 0xaa, 0xbb},
+		Address:               &address,
+		ActiveCertificateHash: &certificate,
+		CreatedAt:             time.Unix(1_700_000_100, 0).UTC(),
+		UpdatedAt:             time.Unix(1_700_000_200, 0).UTC(),
+	}
+}
+
+func fixtureAuditEvent(t *testing.T, eventID uuid.UUID) *audit.Event {
+	t.Helper()
+
+	signerID, err := ids.ParseSignerID(testSignerID)
+	require.NoError(t, err)
+
+	return &audit.Event{
+		EventID:           ids.EventIDFromUUID(eventID),
+		SignerID:          signerID,
+		Sequence:          0,
+		PreviousEventHash: nil,
+		EventType:         string(audit.EventHubPaired),
+		EventPayloadHash:  "",
+		CanonicalBytes:    []byte("CANONICAL-AUDIT-BYTES-MUST-NOT-REACH-A-RESPONSE"),
+		CanonicalHash:     fixtureCanonicalHash,
+		IdentitySignature: []byte("AUDIT-SIGNATURE-MUST-NOT-REACH-A-RESPONSE"),
+		CreatedAt:         time.Unix(1_700_000_500, 0).UTC(),
+	}
+}
+
+// fixtureFingerprint builds a canonical fingerprint value the manifest's own
+// validator accepts — placeholders would make the fixture unusable for tests
+// that also exercise the vault service's admission gates.
+func fixtureFingerprint(t *testing.T, seed byte) coreidentity.Fingerprint {
+	t.Helper()
+
+	digest := sha256.Sum256([]byte{seed})
+
+	return coreidentity.Fingerprint("sha256:" + hex.EncodeToString(digest[:]))
+}
+
+// emptyPager resolves the collection's own default page, which is what an
+// application service returns for a collection with nothing in it.
+// emptyViewPager is emptyPager rendered as the projection an application
+// service now answers with: the same resolved page, plus the total the
+// envelope carries (view.Pager holds both).
+func emptyViewPager[T ~string](t *testing.T, defaultSort string, total int64) view.Pager {
+	t.Helper()
+
+	return view.NewPager(emptyPager[T](t, defaultSort), total)
+}
+
+func emptyPager[T ~string](t *testing.T, defaultSort string) paging.PagerParams {
+	t.Helper()
+
+	field := paging.SortField(defaultSort)
+
+	pager, err := paging.Rules[T]{
+		MaxLimit: 100, DefaultLimit: 30, DefaultOrder: T(field.Field()),
+		AllowedOrder: []T{T(field.Field())},
+	}.MustValid().New(0, 0, field.Field(), field.Desc())
+	require.NoError(t, err)
+
+	return pager.ToPagerParams()
+}
+
+func (s stubIdentity) Metadata(ctx context.Context) (domainsigner.Identity, error) {
+	if s.panicWith != nil {
+		panic(s.panicWith)
+	}
+
+	if s.hold != nil {
+		close(s.entered)
+		<-s.hold
+
+		return s.metadata, s.err
+	}
+
+	if s.blockOnContext {
+		<-ctx.Done()
+
+		return domainsigner.Identity{}, ctx.Err()
+	}
+
+	return s.metadata, s.err
+}
+
+// Get mirrors the service's own invariant -- StatePaired exactly when a
+// committed row exists -- so every transport assertion keeps the meaning it
+// had when the state was read off the row. The one test that violates that
+// invariant on purpose (pairing_internal_test.go) constructs a
+// pairingservice.GetResp directly rather than through this stub, because
+// doing it here would let every other test accidentally reach it too.
+func (s *stubPairing) Status(_ context.Context, _ auth.Principal) (pairingservice.StatusResp, error) {
+	return pairingservice.StatusResp{State: s.state(), Pending: s.pending != nil}, s.err
+}
+
+func (s *stubPairing) Get(_ context.Context, _ auth.Principal) (pairingservice.GetResp, error) {
+	return pairingservice.NewRespMapper().ToGetResp(s.state(), s.value), s.err
+}
+
+func (s *stubPairing) Pending(_ context.Context, _ auth.Principal) (pairingservice.PendingResp, error) {
+	return pairingservice.NewRespMapper().ToPendingResp(s.pending), nil
+}
+
+func (s *stubPairing) BeginAuthenticated(
+	_ context.Context,
+	_ auth.Principal,
+	token string,
+) (pairingservice.BeginResp, error) {
+	s.begun = append(s.begun, token)
+
+	if s.beginErr != nil {
+		return pairingservice.BeginResp{}, s.beginErr
+	}
+
+	return pairingservice.NewRespMapper().ToBeginResp(s.pending), nil
+}
+
+func (s *stubPairing) ConfirmAuthenticated(_ context.Context, _ auth.Principal) (pairingservice.ConfirmResp, error) {
+	if s.confirmErr != nil {
+		return pairingservice.ConfirmResp{}, s.confirmErr
+	}
+
+	return pairingservice.NewRespMapper().ToConfirmResp(s.value), nil
+}
+
+func (s *stubPairing) CancelAuthenticated(_ context.Context, _ auth.Principal) error {
+	s.cancels++
+
+	return nil
+}
+
+func (s *stubSettings) Status(ctx context.Context, p auth.Principal) (settingsservice.StatusResp, error) {
+	found, err := s.Get(ctx, p)
+	if found.Item == nil {
+		return settingsservice.StatusResp{Name: "", HubName: "", HubNameStatus: "unknown"}, err
+	}
+
+	return settingsservice.StatusResp{
+		Name: found.Item.Name, HubName: found.Item.HubName, HubNameStatus: found.Item.HubNameStatus,
+	}, err
+}
+
+func (s *stubSettings) Get(_ context.Context, _ auth.Principal) (settingsservice.GetResp, error) {
+	if s.value == nil || s.err != nil {
+		return settingsservice.GetResp{}, s.err
+	}
+
+	projected := view.NewSettings(s.value)
+
+	return settingsservice.GetResp{Item: &projected}, s.err
+}
+
+func (s *stubSettings) SetNameAuthenticated(
+	_ context.Context,
+	_ auth.Principal,
+	raw string,
+) (settingsservice.SetNameResp, error) {
+	s.written = append(s.written, raw)
+
+	if s.writeErr != nil {
+		return settingsservice.SetNameResp{}, s.writeErr
+	}
+
+	return s.storedRow(), nil
+}
+
+func (s *stubSettings) SetMaxAccountsAuthenticated(
+	_ context.Context,
+	_ auth.Principal,
+	maxAccounts int,
+) (settingsservice.SetMaxAccountsResp, error) {
+	s.maxWritten = append(s.maxWritten, maxAccounts)
+
+	if s.maxErr != nil {
+		return settingsservice.SetMaxAccountsResp{}, s.maxErr
+	}
+
+	return s.storedRow(), nil
+}
+
+func (s *stubVaults) Find(_ context.Context, _ auth.Principal, vaultID ids.VaultID) (vaultservice.FindResp, error) {
+	s.vaultID = vaultID
+
+	if s.err != nil {
+		return vaultservice.FindResp{}, s.err
+	}
+
+	if s.item == nil {
+		return vaultservice.FindResp{}, errorz.VaultNotFound
+	}
+
+	return vaultservice.FindResp{Item: view.NewVault(s.item)}, nil
+}
+
+// ListAndCount records the whole DTO, filter included: what keeps the
+// invitation surface from quietly reverting to a page of the whole collection
+// filtered afterwards is that the state crossed this boundary at all.
+func (s *stubVaults) ListAndCount(
+	_ context.Context,
+	_ auth.Principal,
+	dto vaultservice.ListDTO,
+) (vaultservice.ListAndCountResp, error) {
+	s.asked = append(s.asked, dto)
+
+	if len(dto.Filter.States) > 0 {
+		return s.statePage, s.err
+	}
+
+	return s.page, s.err
+}
+
+func (s *stubVaults) DecideAuthenticated(
+	_ context.Context,
+	_ auth.Principal,
+	dto vaultservice.DecideDTO,
+) (vaultservice.DecideResp, error) {
+	s.decisions = append(s.decisions, dto)
+
+	if s.decideErr != nil {
+		return vaultservice.DecideResp{}, s.decideErr
+	}
+
+	return vaultservice.DecideResp{Item: view.NewVault(s.decided)}, nil
+}
+
+func (s *stubAccounts) Find(
+	_ context.Context,
+	_ auth.Principal,
+	accountID ids.AccountID,
+) (accountservice.FindResp, error) {
+	s.accountID = accountID
+
+	if s.err != nil {
+		return accountservice.FindResp{}, s.err
+	}
+
+	if s.item == nil {
+		return accountservice.FindResp{}, errorz.AccountNotFound
+	}
+
+	return accountservice.FindResp{Item: view.NewAccount(s.item)}, nil
+}
+
+func (s *stubAccounts) ListAndCount(
+	_ context.Context,
+	_ auth.Principal,
+	dto accountservice.ListDTO,
+) (accountservice.ListAndCountResp, error) {
+	s.asked = append(s.asked, dto)
+
+	return s.page, s.err
+}
+
+func (s *stubTransactions) DecideAuthenticated(
+	_ context.Context,
+	_ auth.Principal,
+	dto transactionservice.DecideDTO,
+) (transactionservice.DecideResp, error) {
+	s.decisions = append(s.decisions, dto)
+
+	if s.decideErr != nil {
+		return transactionservice.DecideResp{}, s.decideErr
+	}
+
+	return transactionservice.DecideResp{Item: view.NewTransaction(s.decided)}, nil
+}
+
+func (s *stubTransactions) Find(
+	_ context.Context,
+	_ auth.Principal,
+	intentID ids.IntentID,
+) (transactionservice.FindResp, error) {
+	s.intentID = intentID
+
+	if s.err != nil {
+		return transactionservice.FindResp{}, s.err
+	}
+
+	if s.item == nil {
+		return transactionservice.FindResp{}, errorz.TransactionNotFound
+	}
+
+	return transactionservice.FindResp{Item: view.NewTransaction(s.item)}, nil
+}
+
+func (s *stubTransactions) ListAndCount(
+	_ context.Context,
+	_ auth.Principal,
+	dto transactionservice.ListDTO,
+) (transactionservice.ListAndCountResp, error) {
+	s.asked = append(s.asked, dto)
+
+	return s.page, s.err
+}
+
+func (s *stubAuditEvents) ListAndCount(
+	_ context.Context,
+	_ auth.Principal,
+	dto auditservice.ListDTO,
+) (auditservice.ListAndCountResp, error) {
+	s.asked = append(s.asked, dto)
+
+	return s.page, s.err
+}
+
+func (a boundaryAuth) Authenticate(_ context.Context, token string, _ bool) (auth.Principal, error) {
+	if token != "boundary-fixture" {
+		return auth.Principal{}, auth.ErrUnauthorized
+	}
+	_, p, _ := authfixture.NewRows(a.t, time.Now)
+
+	return p, nil
+}
+
+func (boundarySecurity) Auth(context.Context, oas.OperationName) (oas.Auth, error) {
+	return oas.Auth{Token: "boundary-fixture"}, nil
+}
+
+func (s *stubVaults) FindInvitation(
+	ctx context.Context,
+	p auth.Principal,
+	id ids.VaultID,
+) (vaultservice.FindResp, error) {
+	return s.Find(ctx, p, id)
+}
+
+func (s *stubVaults) ListInvitations(
+	ctx context.Context,
+	p auth.Principal,
+	dto vaultservice.ListDTO,
+) (vaultservice.ListAndCountResp, error) {
+	return s.ListAndCount(ctx, p, dto)
+}
+
+func (s *stubPairing) state() pairing.State {
+	if s.value == nil {
+		return pairing.StateUnpaired
+	}
+
+	return pairing.StatePaired
+}
+
+// storedRow mirrors the service's own post-write answer: the row as it stands,
+// never the request echoed back. A stub with no value answers the zero
+// projection, which is what a signer written to with max_accounts alone looks
+// like.
+func (s *stubSettings) storedRow() settingsservice.OneResp {
+	if s.value == nil {
+		return settingsservice.OneResp{}
+	}
+
+	return settingsservice.OneResp{Item: view.NewSettings(s.value)}
+}
+
+// askedStates is what the invitation surface filtered ON, in the order it
+// asked. A whole-collection page contributes nothing.
+func (s *stubVaults) askedStates() []string {
+	states := make([]string, 0, len(s.asked))
+	for _, dto := range s.asked {
+		if len(dto.Filter.States) > 0 {
+			states = append(states, dto.Filter.States...)
+		}
+	}
+
+	return states
+}
+
+func (d *deps) complete(t *testing.T) apihandlers.Dependencies {
+	t.Helper()
+
+	if d.pairing == nil {
+		d.pairing = &stubPairing{}
+	}
+
+	// Named deliberately: an unnamed signer is the state pairing's 422 and
+	// Status's empty name project, so a test that does not name this stub
+	// starts — like the real process — unnamed.
+	if d.settings == nil {
+		d.settings = &stubSettings{}
+	}
+
+	// An empty page still carries the pager the application resolved — that is
+	// what a real service returns for an empty collection, and a stub that
+	// left it nil would be testing a shape production never produces.
+	if d.vaults == nil {
+		d.vaults = &stubVaults{
+			page:      vaultservice.ListAndCountResp{Pager: emptyViewPager[vault.OrderBy](t, "-received_at", 0)},
+			statePage: vaultservice.ListAndCountResp{Pager: emptyViewPager[vault.OrderBy](t, "-received_at", 0)},
+		}
+	}
+
+	if d.accounts == nil {
+		d.accounts = &stubAccounts{
+			page: accountservice.ListAndCountResp{Pager: emptyViewPager[account.OrderBy](t, "-created_at", 0)},
+		}
+	}
+
+	if d.transactions == nil {
+		d.transactions = &stubTransactions{
+			page: transactionservice.ListAndCountResp{
+				Pager: emptyViewPager[transactiondomain.OrderBy](t, "-received_at", 0),
+			},
+		}
+	}
+
+	if d.auditEvents == nil {
+		d.auditEvents = &stubAuditEvents{
+			page: auditservice.ListAndCountResp{Pager: emptyViewPager[audit.OrderBy](t, "-created_at", 0)},
+		}
+	}
+
+	lifecycle := apihandlers.NewLifecycle()
+	if d.draining {
+		lifecycle.Drain()
+	}
+
+	return apihandlers.Dependencies{
+		Auth:         boundaryAuth{AuthService: nil, t: t},
+		Identity:     d.identity,
+		Pairing:      d.pairing,
+		Settings:     d.settings,
+		Vaults:       d.vaults,
+		Accounts:     d.accounts,
+		Transactions: d.transactions,
+		AuditEvents:  d.auditEvents,
+		Lifecycle:    lifecycle,
+	}
+}

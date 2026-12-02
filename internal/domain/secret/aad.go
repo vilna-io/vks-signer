@@ -1,0 +1,70 @@
+package secret
+
+import (
+	"github.com/vilna-io/vks-core/canonical"
+	"github.com/vilna-io/vks-core/protocol"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+)
+
+// MaterialFormatVersion identifies the blob framing this build seals.
+// It belongs to the producer implementation, not caller-supplied metadata.
+const MaterialFormatVersion uint64 = 1
+
+// AAD binds sealed bytes to their secret kind and identity fields through
+// canonical encoding, avoiding ambiguous concatenation. Account material is
+// bound to one account/key epoch rather than a separate configuration axis.
+type AAD struct {
+	Kind                  Kind
+	SignerID              ids.SignerID
+	AccountID             ids.AccountID
+	KeyEpoch              uint64
+	ProtocolSuite         protocol.Suite
+	BackendVersion        string
+	MaterialFormatVersion uint64
+}
+
+// Canonical renders the AAD as the one byte string this field set may
+// produce. The field order here is the encoding: changing it changes every
+// AAD, and every object sealed under the old order becomes unopenable.
+func (a AAD) Canonical() []byte {
+	return canonical.New().
+		String(string(a.Kind)).
+		Bytes(a.SignerID[:]).
+		Bytes(a.AccountID[:]).
+		Uint64(a.KeyEpoch).
+		String(string(a.ProtocolSuite)).
+		String(a.BackendVersion).
+		Uint64(a.MaterialFormatVersion).
+		Finish()
+}
+
+// KeyAAD builds the AAD for a signer's own long-lived key: no account exists
+// for it, and the zero values of the account fields are part of the binding
+// rather than placeholders.
+func KeyAAD(k Kind, signerID ids.SignerID) AAD {
+	return AAD{
+		Kind:                  k,
+		SignerID:              signerID,
+		AccountID:             ids.AccountID{},
+		KeyEpoch:              0,
+		ProtocolSuite:         "",
+		BackendVersion:        "",
+		MaterialFormatVersion: 0,
+	}
+}
+
+// MaterialAAD builds the AAD for one key-material object.
+func MaterialAAD(signerID ids.SignerID, accountID ids.AccountID, keyEpoch uint64,
+	suite protocol.Suite, backendVersion string,
+) AAD {
+	return AAD{
+		Kind:                  KindMaterial,
+		SignerID:              signerID,
+		AccountID:             accountID,
+		KeyEpoch:              keyEpoch,
+		ProtocolSuite:         suite,
+		BackendVersion:        backendVersion,
+		MaterialFormatVersion: MaterialFormatVersion,
+	}
+}

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#MISE description="Keep providers.go limited to dependency wiring"
+
+# These files are exempt from layer checks, so forbid methods and control flow
+# that would otherwise bypass those checks.
+set -eu
+files=$(find internal -name providers.go)
+# Avoid invoking grep without file operands, which would read stdin.
+if [ -z "$files" ]; then
+  echo "no providers.go found under internal/ — the check has nothing to police" >&2
+  exit 1
+fi
+fail=0
+
+hits=$(grep -nH -E '^func \(' $files || true)
+if [ -n "$hits" ]; then
+  echo "$hits"
+  echo "providers.go declares no methods — put them in a normal file the arch linter can see"
+  fail=1
+fi
+
+hits=$(grep -nH -E '^\t+(if|for|switch|select|go|defer) ' $files || true)
+if [ -n "$hits" ]; then
+  echo "$hits"
+  echo "providers.go providers construct and return — logic belongs in a normal file"
+  fail=1
+fi
+
+hits=$(grep -nH -E '^func [A-Z]' $files | grep -vE ':func Provide' || true)
+if [ -n "$hits" ]; then
+  echo "$hits"
+  echo "the only exported API in providers.go is a Provide* function"
+  fail=1
+fi
+
+exit $fail

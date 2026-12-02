@@ -1,0 +1,180 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
+)
+
+// SettingsRepo persists the manager-owned settings singleton. The row's two
+// halves have different writers (migration 000002's column grants): this
+// adapter exposes each half through its own method, so no caller can hold the
+// privileges of the other process.
+type SettingsRepo struct {
+	database *Database
+	sql      *sqlc.Queries
+}
+
+func NewSettingsRepo(database *Database) *SettingsRepo {
+	return &SettingsRepo{database: database, sql: sqlc.New()}
+}
+
+// Get reports the settings singleton, or (nil, nil) while this signer has
+// never been named — the state the pairing precondition refuses.
+func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, error) {
+	row, err := r.sql.SettingsFind(ctx, r.database.client(ctx))
+	if errors.Is(err, pgx.ErrNoRows) {
+		//nolint:nilnil // the row's absence is the never-named state.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, storageError(err, "getting signer settings")
+	}
+
+	return decodeSettings(row)
+}
+
+// GetForUpdate reports the settings singleton under its row lock, or
+// (nil, nil) while this signer has never been named.
+//
+// It exists for account admission and for nothing else: the ceiling and the
+// one-unfinished-account-per-vault rule are both read-then-insert decisions,
+// and this lock is what makes the pair a serialization rather than two
+// snapshots that both said yes. It must be called inside a transaction; the
+// client seam refuses otherwise.
+func (r *SettingsRepo) GetForUpdate(ctx context.Context) (*domainsettings.Settings, error) {
+	client, err := r.database.transactionClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	row, err := r.sql.SettingsLock(ctx, client)
+	if errors.Is(err, pgx.ErrNoRows) {
+		//nolint:nilnil // the row's absence is the never-named state.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, storageError(err, "locking signer settings")
+	}
+
+	return decodeSettings(row)
+}
+
+// SetName upserts the name half: the first call creates the row, every later
+// call renames in place. name arrives as the parsed domain type, so a value
+// the row's own CHECK would refuse cannot cross this seam.
+func (r *SettingsRepo) SetName(ctx context.Context, name domainsettings.Name, now time.Time) error {
+	err := r.sql.SettingsUpsertName(ctx, r.database.client(ctx), sqlc.SettingsUpsertNameParams{
+		Name: string(name),
+		Now:  encodeTimestamp(now),
+	})
+	if err != nil {
+		return storageError(err, "setting the signer name")
+	}
+
+	return nil
+}
+
+// SetMaxAccounts moves the manager-owned admission ceiling. Zero rows matched
+// means the row was never created — the manager never named this signer — and
+// that is refused rather than no-opped: this method's caller is the manager's
+// own PUT, and a ceiling written nowhere must not read as success. The row
+// cannot be minted here either: name is NOT NULL, and only the naming PUT
+// carries one.
+func (r *SettingsRepo) SetMaxAccounts(ctx context.Context, maxAccounts int, now time.Time) error {
+	rows, err := r.sql.SettingsSetMaxAccounts(ctx, r.database.client(ctx), sqlc.SettingsSetMaxAccountsParams{
+		MaxAccounts: int32(maxAccounts),
+		Now:         encodeTimestamp(now),
+	})
+	if err != nil {
+		return storageError(err, "setting max_accounts")
+	}
+
+	if rows == 0 {
+		return fmt.Errorf("no settings row to set max_accounts on: %w", errorz.SignerNotFound)
+	}
+
+	return nil
+}
+
+// SetHubName records what the Hub last answered about the name. With no row
+// it touches nothing and still succeeds: the manager's name PUT is what
+// creates the row, a paired session — the only caller of this method — cannot
+// exist before that, and an orphan HubHello is dropped rather than minting a
+// row this process's role holds no INSERT privilege for.
+func (r *SettingsRepo) SetHubName(
+	ctx context.Context,
+	name string,
+	status domainsettings.HubNameStatus,
+	now time.Time,
+) error {
+	if !knownHubNameStatus(status) {
+		// backend.failure, not a request code: the status arrives from the
+		// relay session's own mapping of the Hub's answer, which only
+		// produces known values, so an unknown one here is a programming
+		// error rather than a client's argument.
+		return fmt.Errorf("unknown Hub name status %q: %w", string(status), errorz.BackendFailure)
+	}
+
+	_, err := r.sql.SettingsSetHubName(ctx, r.database.client(ctx), sqlc.SettingsSetHubNameParams{
+		HubName:       name,
+		HubNameStatus: string(status),
+		Now:           encodeTimestamp(now),
+	})
+	if err != nil {
+		return storageError(err, "recording the Hub's name answer")
+	}
+
+	return nil
+}
+
+func decodeSettings(row sqlc.Setting) (*domainsettings.Settings, error) {
+	if !row.UpdatedAt.Valid {
+		return nil, fmt.Errorf(
+			"stored signer settings have no update timestamp: %w", errorz.StorageFailure)
+	}
+
+	status, err := parseHubNameStatus(row.HubNameStatus)
+	if err != nil {
+		return nil, err
+	}
+
+	return &domainsettings.Settings{
+		Name:          domainsettings.Name(row.Name),
+		HubName:       row.HubName,
+		HubNameStatus: status,
+		MaxAccounts:   int(row.MaxAccounts),
+		UpdatedAt:     row.UpdatedAt.Time.UTC(),
+	}, nil
+}
+
+// parseHubNameStatus refuses a value outside the closed vocabulary. The
+// row's CHECK keeps one from ever landing; this keeps a drifted row from
+// being read as if it were a known state.
+func parseHubNameStatus(value string) (domainsettings.HubNameStatus, error) {
+	status := domainsettings.HubNameStatus(value)
+	if !knownHubNameStatus(status) {
+		return "", fmt.Errorf(
+			"stored Hub name status %q is not a known value: %w", value, errorz.StorageFailure)
+	}
+
+	return status, nil
+}
+
+func knownHubNameStatus(status domainsettings.HubNameStatus) bool {
+	switch status {
+	case domainsettings.HubNameStatusUnknown,
+		domainsettings.HubNameStatusAccepted,
+		domainsettings.HubNameStatusConflict:
+		return true
+	default:
+		return false
+	}
+}

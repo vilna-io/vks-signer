@@ -1,0 +1,27 @@
+all: false
+dir: "{{.InterfaceDir}}"
+filename: mocks_test.go
+force-file-write: true
+formatter: goimports
+log-level: info
+structname: "Mock{{.InterfaceName}}"
+pkgname: "{{.SrcPackageName}}"
+recursive: false
+template: testify
+# Generate interaction mocks for these ports. Keep stateful protocol doubles and
+# scheduling-sensitive behavior in their owning test fixtures.
+packages:
+  github.com/vilna-io/vks-signer/internal/transport/announcement_responder:
+    config: {}
+    interfaces:
+      MPCReactions:
+  github.com/vilna-io/vks-signer/internal/workers/announcement_responder:
+    config: {}
+    interfaces:
+      Ceremonies:
+      Transactions:
+      AttemptExecution:
+  github.com/vilna-io/vks-signer/internal/domain/auth:
+    config: {}
+    interfaces:
+      Repository:

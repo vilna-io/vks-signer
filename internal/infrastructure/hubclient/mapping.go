@@ -1,0 +1,331 @@
+package hubclient
+
+import (
+	"fmt"
+
+	"buf.build/go/protovalidate"
+	"github.com/google/uuid"
+	"github.com/vilna-io/vks-core/protocol"
+	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+)
+
+// This file is the whole reason this package exists: the generated V1
+// vocabulary meets the product's own here and nowhere else. Both directions
+// are total -- every frame class the contract declares is mapped -- because a
+// class silently missing from a mapping is a frame the session would refuse at
+// runtime for a reason no test names.
+
+// encodeSignerFrame renders one outbound frame in the wire vocabulary.
+//
+// backends is every MPC backend this build reports, and only the hello carries
+// them: unsigned diagnostic data the Hub records per signer, travelling from
+// the crypto backend through this one mapping so no layer above ever derives
+// it a second time.
+func encodeSignerFrame(
+	frame pairing.SignerFrame, backends []pairing.BackendDescriptor,
+) (*relayv1.SignerFrame, error) {
+	switch frame.Kind {
+	case pairing.SignerFrameHello:
+		return encodeHello(frame.Hello, backends)
+	case pairing.SignerFrameHeartbeat:
+		return encodeHeartbeatFrame(frame.Heartbeat)
+	case pairing.SignerFrameResponse:
+		return encodeResponse(frame.Response)
+	case pairing.SignerFrameEnvelope:
+		return encodeEnvelopeFrame(frame.Envelope)
+	case pairing.SignerFrameRelayAccepted:
+		return encodeRelayAccepted(frame.RelayAccepted)
+	case pairing.SignerFrameDirectoryRequest:
+		return encodeDirectoryRequest(frame.DirectoryRequest)
+	case pairing.SignerFrameError:
+		return encodeErrorFrame(frame.Error)
+	case pairing.SignerFrameUnknown:
+		return nil, unmappable("outbound frame has no class")
+	default:
+		return nil, unmappable("outbound frame class %d is not in the V1 contract", frame.Kind)
+	}
+}
+
+func encodeHello(
+	hello *pairing.SignerHello, backends []pairing.BackendDescriptor,
+) (*relayv1.SignerFrame, error) {
+	if hello == nil {
+		return nil, unmappable("hello frame carries no hello")
+	}
+
+	announced := completeDescriptors(backends)
+	if len(announced) == 0 {
+		// A hello announcing no backend at all is one the Hub answers with
+		// UNSUPPORTED_PROTOCOL, because it cannot place this signer in any
+		// account: relay 0.3.0 made the array the only report there is. This
+		// build has nothing to say and nothing to do, so it says so here,
+		// loudly and locally, rather than learning it from a peer one round
+		// trip later.
+		return nil, unmappable("this build announces no usable MPC backend")
+	}
+
+	//nolint:exhaustruct_v5 // reserved wire fields have no builder field; every declared one is set.
+	wire := relayv1.SignerHello_builder{
+		SignerId:          encodeUUID(hello.SignerID.UUID()),
+		HubId:             encodeUUID(hello.HubID.UUID()),
+		HubNonce:          hello.HubNonce,
+		SessionGeneration: new(hello.SessionGeneration),
+		SentAtUnixMs:      new(hello.SentAtUnixMs),
+		ProtocolVersion:   new(uint64(hello.ProtocolVersion)),
+		IdentitySignature: hello.IdentitySignature,
+	}.Build()
+
+	wire.SetBackendDescriptors(announced)
+
+	// The name travels the same way and is omitted on the same principle: an
+	// absent field says "nothing new to say" and the Hub keeps the name its
+	// catalogue already holds, while a present empty one would be a name it
+	// has to judge and refuse. A signer with no name is a signer that has not
+	// been paired yet, so a deployment never reaches this branch.
+	if hello.Name != "" {
+		wire.SetName(hello.Name)
+	}
+
+	frame := &relayv1.SignerFrame{}
+	frame.SetSignerHello(wire)
+
+	return frame, nil
+}
+
+// completeDescriptors renders every backend this build reports in full, and
+// drops the ones it cannot report in full.
+//
+// The Hub REPLACES what it holds for this signer with the whole array on every
+// hello -- it does not merge -- so a half-filled entry would not sit harmlessly
+// beside the good ones: it would be stored as a backend, and an account whose
+// address format matched its empty suite would be created against a signer
+// that cannot run it. Dropping it is the conservative half of the same rule
+// that made the field repeated.
+func completeDescriptors(backends []pairing.BackendDescriptor) []*relayv1.SignerBackendDescriptor {
+	announced := make([]*relayv1.SignerBackendDescriptor, 0, len(backends))
+
+	for _, backend := range backends {
+		if !backend.Complete() {
+			continue
+		}
+
+		announced = append(announced, relayv1.SignerBackendDescriptor_builder{
+			Suite:   new(string(backend.Suite)),
+			Curve:   new(string(backend.Curve)),
+			Backend: new(backend.Backend),
+			Version: new(backend.Version),
+		}.Build())
+	}
+
+	return announced
+}
+
+func encodeHeartbeatFrame(beat *pairing.Heartbeat) (*relayv1.SignerFrame, error) {
+	if beat == nil {
+		return nil, unmappable("heartbeat frame carries no heartbeat")
+	}
+
+	frame := &relayv1.SignerFrame{}
+	frame.SetHeartbeat(encodeHeartbeat(*beat))
+
+	return frame, nil
+}
+
+func encodeHeartbeat(beat pairing.Heartbeat) *relayv1.Heartbeat {
+	return relayv1.Heartbeat_builder{
+		SignerId:          encodeUUID(beat.SignerID.UUID()),
+		SessionGeneration: new(beat.SessionGeneration),
+		SentAtUnixMs:      new(beat.SentAtUnixMs),
+	}.Build()
+}
+
+// encodeResponse maps the six committed control answers. The artifact bytes
+// travel exactly as stored: nothing here re-encodes or re-signs them.
+func encodeResponse(response *pairing.ControlResponse) (*relayv1.SignerFrame, error) {
+	if response == nil {
+		return nil, unmappable("response frame carries no response")
+	}
+
+	frame := &relayv1.SignerFrame{}
+
+	switch response.Class {
+	case pairing.ResponseVaultAcceptance:
+		frame.SetVaultAcceptance(relayv1.VaultAcceptance_builder{
+			AcceptanceCanonical: response.Artifact.Canonical,
+			IdentitySignature:   response.Artifact.IdentitySignature,
+		}.Build())
+	case pairing.ResponseDKGAttestation:
+		frame.SetDkgAttestation(relayv1.DKGAttestation_builder{
+			Canonical: response.Artifact.Canonical, IdentitySignature: response.Artifact.IdentitySignature,
+		}.Build())
+	case pairing.ResponseActivationAttestation:
+		frame.SetActivationAttestation(relayv1.ActivationAttestation_builder{
+			Canonical: response.Artifact.Canonical, IdentitySignature: response.Artifact.IdentitySignature,
+			QuorumSignature: response.QuorumSignature,
+		}.Build())
+	case pairing.ResponseCertificateAcceptance:
+		frame.SetCertificateAcceptance(relayv1.CertificateAcceptance_builder{
+			Canonical: response.Artifact.Canonical, IdentitySignature: response.Artifact.IdentitySignature,
+		}.Build())
+	case pairing.ResponseTransactionApproval:
+		frame.SetTransactionApproval(relayv1.TransactionApproval_builder{
+			Canonical: response.Artifact.Canonical, IdentitySignature: response.Artifact.IdentitySignature,
+		}.Build())
+	case pairing.ResponseTransactionResult:
+		frame.SetTransactionResult(relayv1.TransactionResult_builder{Canonical: response.Artifact.Canonical}.Build())
+	default:
+		return nil, unmappable("response class %d is not in the V1 contract", response.Class)
+	}
+
+	return frame, nil
+}
+
+func encodeEnvelopeFrame(value *pairing.Envelope) (*relayv1.SignerFrame, error) {
+	if value == nil {
+		return nil, unmappable("envelope frame carries no envelope")
+	}
+
+	frame := &relayv1.SignerFrame{}
+	frame.SetMpcRelay(encodeEnvelope(*value))
+
+	return frame, nil
+}
+
+func encodeEnvelope(value pairing.Envelope) *relayv1.RelayEnvelope {
+	return relayv1.RelayEnvelope_builder{
+		HeaderCanonical:     value.HeaderCanonical,
+		Encapsulation:       value.Encapsulation,
+		Ciphertext:          value.Ciphertext,
+		SenderSignature:     value.SenderSignature,
+		ProtocolVersion:     new(uint64(value.ProtocolVersion)),
+		MessageId:           encodeUUID(value.MessageID.UUID()),
+		AccountId:           encodeUUID(value.AccountID.UUID()),
+		AccountManifestHash: value.AccountManifestHash,
+		KeyEpoch:            new(value.KeyEpoch),
+		AttemptId:           encodeUUID(value.AttemptID.UUID()),
+		Suite:               new(string(value.Suite)),
+		SenderSignerId:      encodeUUID(value.SenderSignerID.UUID()),
+		RecipientSignerId:   encodeUUID(value.RecipientSignerID.UUID()),
+		Round:               new(value.Round),
+		Sequence:            new(value.Sequence),
+		IssuedAtUnixMs:      new(value.IssuedAtUnixMs),
+		ExpiresAtUnixMs:     new(value.ExpiresAtUnixMs),
+	}.Build()
+}
+
+func encodeRelayAccepted(receipt *pairing.RelayReceipt) (*relayv1.SignerFrame, error) {
+	if receipt == nil {
+		return nil, unmappable("relay-accepted frame carries no receipt")
+	}
+
+	frame := &relayv1.SignerFrame{}
+	frame.SetRelayAccepted(relayv1.RelayAccepted_builder{
+		MessageId: encodeUUID(receipt.MessageID.UUID()),
+		AttemptId: encodeUUID(receipt.AttemptID.UUID()),
+	}.Build())
+
+	return frame, nil
+}
+
+func encodeErrorFrame(value *pairing.ProtocolError) (*relayv1.SignerFrame, error) {
+	if value == nil {
+		return nil, unmappable("error frame carries no error")
+	}
+
+	frame := &relayv1.SignerFrame{}
+	frame.SetProtocolError(relayv1.ProtocolError_builder{
+		Code:                encodeErrorCode(value.Code),
+		Message:             new(value.Message),
+		ControlResourceId:   value.ControlResourceID,
+		AccountId:           encodeUUID(value.AccountID.UUID()),
+		AccountManifestHash: value.AccountManifestHash,
+		// Passed through as the pointer it is: the field is optional on the
+		// wire, and an absent epoch must stay absent rather than become a
+		// present zero, which is a real epoch.
+		KeyEpoch:          value.KeyEpoch,
+		AttemptId:         encodeUUID(value.AttemptID.UUID()),
+		MessageId:         encodeUUID(value.MessageID.UUID()),
+		SignerId:          encodeUUID(value.SignerID.UUID()),
+		SessionGeneration: new(value.SessionGeneration),
+	}.Build())
+
+	return frame, nil
+}
+
+// encodeUUID renders an identifier, or nothing at all for the zero value: the
+// contract spells an unknown axis as an empty field, and a zero identifier is
+// the product vocabulary's only way of saying the same thing.
+func encodeUUID(value uuid.UUID) []byte {
+	if value == uuid.Nil {
+		return nil
+	}
+
+	return value[:]
+}
+
+// unmappable reports a frame outside the V1 contract, always through the
+// domain's own sentinel: the session above classifies on it, and a mapping
+// failure that did not carry it would be read as an ordinary read error and
+// retried forever against a Hub speaking something this signer cannot map.
+// undecodable reports a payload that did not decode inside a frame class this
+// contract DOES declare. It is the attempt-scoped half of the pair: the caller
+// keeps the frame's class and answers the peer, instead of ending the process.
+//
+// The cause is formatted rather than wrapped on purpose: wrapping would carry
+// ErrUnmappableFrame out of a complaint that is explicitly not one.
+//
+//nolint:err113 // wraps the domain sentinel pairing.ErrUndecodableFrame via a runtime-built format.
+func undecodable(format string, args ...any) error {
+	return fmt.Errorf(format+": %w", append(args, pairing.ErrUndecodableFrame)...)
+}
+
+//nolint:err113 // wraps the domain sentinel pairing.ErrUnmappableFrame via a runtime-built format.
+func unmappable(format string, args ...any) error {
+	return fmt.Errorf(format+": %w", append(args, pairing.ErrUnmappableFrame)...)
+}
+
+// decodeUUID reads an identifier, treating an empty field as the zero value.
+// A field of the wrong length is refused rather than padded: an identifier the
+// Hub could not encode is not an identifier this signer may guess at.
+func decodeUUID(raw []byte, field string) (uuid.UUID, error) {
+	if len(raw) == 0 {
+		return uuid.Nil, nil
+	}
+
+	value, err := uuid.FromBytes(raw)
+	if err != nil {
+		return uuid.Nil, unmappable("decoding %s: %s", field, err)
+	}
+
+	return value, nil
+}
+
+func decodeSignerID(raw []byte, field string) (ids.SignerID, error) {
+	value, err := decodeUUID(raw, field)
+
+	return ids.SignerIDFromUUID(value), err
+}
+
+func decodeProtocolVersion(raw uint64) protocol.SignerProtocolVersion {
+	return protocol.SignerProtocolVersion(raw)
+}
+
+func encodeDirectoryRequest(request *pairing.SignerDirectoryRequest) (*relayv1.SignerFrame, error) {
+	if request == nil {
+		return nil, unmappable("directory request has no request")
+	}
+	wire := relayv1.SignerBundleRequest_builder{
+		SignerIds: encodeSignerIDs(request.SignerIDs),
+		RequestId: request.RequestID[:],
+	}.Build()
+	if protovalidate.Validate(wire) != nil {
+		return nil, unmappable("directory request has invalid correlation or participants")
+	}
+	frame := &relayv1.SignerFrame{}
+	frame.SetSignerBundleRequest(wire)
+
+	return frame, nil
+}

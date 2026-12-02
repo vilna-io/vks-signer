@@ -1,0 +1,36 @@
+# System and component names match the binaries' OpenTelemetry identities.
+apiVersion: backstage.io/v1alpha1
+kind: System
+metadata:
+  name: vks-signer
+  description: "A threshold-signing node with separate management API and key-share worker processes."
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+  tags:
+    - go
+    - postgres
+    - mpc
+spec:
+  owner: group:default/vks
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: api
+  description: "Authenticated management HTTP API for pairing, approvals, transactions and audit."
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:default/vks
+  system: vks-signer
+---
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: signer
+  description: "Key-share worker owning node identity, authenticated relay envelopes and native signing attempts."
+spec:
+  type: service
+  lifecycle: experimental
+  owner: group:default/vks
+  system: vks-signer

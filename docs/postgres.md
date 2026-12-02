@@ -1,0 +1,220 @@
+# PostgreSQL
+
+Signer is a standalone, client-operated installation. Provision a database and
+credentials, apply migrations explicitly, then start the API and signer processes.
+Neither process migrates at startup. Kubernetes and the Vilna development cluster
+are not prerequisites.
+
+## Access profiles
+
+| Connection | Stable NOLOGIN capability | Operations |
+| --- | --- | --- |
+| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Cannot read `key_material`. |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state and signing results. Cannot insert or update manager verdicts. |
+| Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
+
+The [owning migrations](../database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
+and subsequent per-table migrations own schema usage and precise table/column grants. In particular, the
+API owns the manager verdict columns, local name and admission limit; the signer
+owns Hub response fields and pairing session generation. Shared lifecycle columns
+retain their existing grants. PostgreSQL enforces these grants on each operation;
+startup does not audit catalogs, ownership, memberships or server settings.
+
+Local auth migration 000015 adds four tables. Only API has auth privileges:
+`auth_settings` SELECT/UPDATE; `auth_users` SELECT/INSERT/UPDATE;
+`auth_sessions` and `auth_totp` SELECT/INSERT/UPDATE/DELETE. The signer capability
+has no privileges on any auth table. Neither runtime can TRUNCATE these tables;
+API cannot recreate/delete the settings marker or physically delete users.
+Sessions are revoked by physical deletion, cascading their drafts. Users retain
+historical identity through terminal soft deletion. Audit remains append-only.
+
+The migration seeds exactly one initialization marker: `legacy_pending` when
+signer identity already exists, otherwise `fresh_pending`. Provisioning changes
+that durable marker to `provisioned`; a missing marker is a storage error and
+runtime never repairs it with an upsert. Auth locks and mutations require the
+existing application transaction. Lock order is settings, users sorted by UUID,
+session, business rows, then audit. Lists and count share a consistent read.
+
+Migration 000021 adds API-only `rpc_sources`, with exactly `chain_gid`,
+`source_id` and `config_ciphertext`. The worker receives no grants. The API
+derives a separate `vks-signer/rpc-source/v1` key before destroying root custody;
+versioned ciphertext binds signer identity, chain and source UUID. Shutdown
+zeroizes the narrow key. This protects a database-only leak, not a compromised
+running API.
+
+Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion
+at `/v1/settings/rpc-sources/{chain_gid}`. Any valid CAIP-2 identifier is accepted,
+without enabling signing support. Endpoint and headers are write-only, encrypted
+together and never returned in metadata, errors or audit. Every replacement
+rotates the UUID; omitted headers mean empty, not retained credentials. Saves do
+not probe a source. Mutations emit `rpc_source_replaced`/`rpc_source_deleted`
+through the existing atomic management audit path without configuration values.
+
+`GET /v1/transactions/{transaction_id}/context` independently reads accepted
+Bitcoin transfer/transaction outpoints. Authorization and local source-version
+capture finish before network IO. The bounded, non-redirecting consumer checks
+`getblockhash(0)` against the bip122 reference, then uses a checked
+`gettxout(txid,vout,true)` batch with exact satoshi conversion. Results distinguish
+available, null/not-found and sanitized unavailable reasons; unsupported consumers
+return no items. Observations are not persisted, an atomic snapshot, prevout proof,
+confirmed fee or approval gate. Source replacement cannot relabel an in-flight
+observation.
+
+Infrastructure owns LOGIN names, credentials, database creation, CONNECT,
+membership, TLS, server policy and database/schema ownership setup. Runtime LOGINs
+must not own application objects, be superusers, or have a path to the owner role.
+API and signer require distinct backend identities: neither direct nor indirect
+membership nor available `SET ROLE` may reach the other capability. Never configure
+PgBouncer with a forced backend user that combines both profiles.
+
+## Example operator setup
+
+Names below are examples; choose your own LOGIN names. On a new installation,
+provision the stable NOLOGIN capabilities and separate LOGINs through your
+infrastructure tooling or PostgreSQL client:
+
+```sql
+CREATE ROLE vks_signer_api NOLOGIN;
+CREATE ROLE vks_signer_signer NOLOGIN;
+CREATE ROLE customer_schema LOGIN;
+CREATE ROLE customer_manager LOGIN INHERIT;
+CREATE ROLE customer_signing LOGIN INHERIT;
+GRANT vks_signer_api TO customer_manager;
+GRANT vks_signer_signer TO customer_signing;
+CREATE DATABASE customer_signer OWNER customer_schema;
+```
+
+Set independent passwords with `psql \password` or your secret provisioning system.
+Connect as the operator to the new database, revoke PUBLIC database creation and
+connection rights as appropriate, grant CONNECT to the three LOGINs, and give the
+migration LOGIN CREATE/ownership on the target schema. Migration DDL and native
+permission errors describe missing access; there is no admission validator.
+For example:
+
+```sql
+REVOKE ALL ON DATABASE customer_signer FROM PUBLIC;
+GRANT CONNECT ON DATABASE customer_signer TO customer_schema, customer_manager, customer_signing;
+ALTER SCHEMA public OWNER TO customer_schema;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+```
+
+Server limits are optional additional bounds, set on the actual backend LOGIN,
+not on the NOLOGIN capability (role settings do not inherit). For example:
+
+```sql
+ALTER ROLE customer_manager IN DATABASE customer_signer SET statement_timeout = '30s';
+ALTER ROLE customer_signing IN DATABASE customer_signer SET statement_timeout = '30s';
+```
+
+Neither signer runtime profile needs BYPASSRLS. Request SQL may use a transaction
+pooler; no PostgreSQL listener endpoint is required by this service.
+
+Apply `mise run migrate` with the direct migration DSN. Set `API_DATABASE_URL` and
+`SIGNER_DATABASE_URL` to the respective unprivileged LOGINs. The immutable image
+contains `/app/migrate` and `/app/db/migrations`. Capability and LOGIN provisioning
+belongs to infrastructure, using the example above or its equivalent; then invoke
+`/app/migrate` separately. Executable provisioning SQL is not shipped in the image.
+
+Existing migrations describe clean installation. They do not upgrade retained
+legacy databases or authorize resetting custody data. Native golang-migrate
+version, dirty-state and locking behavior remains in place. Do not adopt or reset
+an existing signer database as part of this setup. Full down/up checks belong only
+in disposable databases.
+
+### Sponsor projection cutover (000019)
+
+Stop API and signer writers and finish or explicitly settle active signing
+ceremonies before applying 000019 with the coordinated Core / signer API 0.13.0
+release. The migration removes only saved EVM sponsor `event.inner`; intent,
+approval, manifest, epoch and result artifacts and all other projections remain
+unchanged. It validates sponsor-like discriminators before updating any row and
+refuses malformed or contradictory history atomically. Such history requires a
+separately agreed repair, not an automatic fallback or migration bypass.
+
+Sponsor candidates must also carry exactly one 32-byte digest in the existing
+padded standard-base64 storage encoding. Missing, mistyped, malformed or
+wrong-length digest data refuses the entire migration before any row changes;
+the migration never repairs or replaces cryptographic artifacts.
+
+000019 refuses reversal whenever sponsor-envelope history exists: carried business
+views cannot be reconstructed safely. Empty or non-sponsor disposable databases
+can still round-trip; qualify sponsor history with forward and refusal fixtures.
+
+### Generic action cutover (000020)
+
+Coordinate the Core generic-action families and signer API 0.14.0 with the API
+and signer writers stopped. Bitcoin Views now carry a nested `action`; Tron
+Views include the exact signed reference bytes/hash, timestamp and expiration.
+Migration 000020 atomically refuses retained Bitcoin or Tron projections missing
+this required shape. It does not invent headers, reconstruct history or delete
+rows. Use the agreed clean VKS installation when incompatible history exists;
+this is not permission to reset an existing custody database or bypass a dirty
+migration. Downgrade likewise refuses unsupported generic-action kinds.
+
+## Runtime and transaction pooling
+
+Use `default_query_exec_mode=exec` for transaction pooling. Runtime performs no
+session `SET ROLE`, session advisory locking or automatic migration. TLS and
+PgBouncer authentication are infrastructure configuration. Keep the two backend
+identities separate even if both clients use one database alias.
+
+Client budgets remain local: `POSTGRES_CONNECT_TIMEOUT`,
+`POSTGRES_ACQUIRE_TIMEOUT`, `POSTGRES_QUERY_TIMEOUT` and
+`POSTGRES_STARTUP_TIMEOUT` must be positive. Earlier caller cancellation/deadlines
+still win. Startup pings within its budget, timestamps decode in UTC, pool metrics
+remain registered, and shutdown is bounded. The service does not send its own
+`statement_timeout` startup setting and does not require a server timeout. Operators
+may provision server timeouts independently; query timeout no longer needs to
+exceed a configured server maximum. Startup options explicitly supplied in a DSN
+or environment remain subject to the endpoint's own support.
+
+## Local development
+
+`mise run db:create` provisions public toy credentials from
+`build/development-logins.sql`: `signer_dev_ddl`, `signer_dev_api` and
+`signer_dev_worker`. It is a development helper, never a retained-installation
+upgrade command. The stable capabilities stay NOLOGIN. `mise run migrate` is a
+separate step. No shared-library `pg` dependency is needed: the existing pgx
+client deadline hooks remain local.
+
+SQL tests create and remove their own `test_sgn_*` databases through
+`VKS_TEST_POSTGRES_ADMIN_URL`. They verify allowed writes and actual permission
+errors, including key-material access and forged manager decisions. Structural
+baseline and up/down/up checks remain. They never reset the persistent signer
+custody database.
+
+## Coordinated backup and restore
+
+Stop both API and signer, confirm they have exited, and keep them stopped while
+capturing the backup. Use an operator connection, not either runtime identity.
+Save a consistent PostgreSQL backup together with the existing signer data
+directory (master key and identity), configuration, migration version/dirty state,
+and the exact software/native tuple. Store this material encrypted with access
+restricted to the custody operator. A database dump alone is not a key backup.
+
+For example, with a protected PostgreSQL service definition already configured:
+
+```sh
+umask 077
+backup="$(mktemp -d)"
+PGSERVICE=vks_backup pg_dump --format=custom --file="$backup/database.dump"
+cp -a /var/lib/vks/signer "$backup/signer"
+```
+
+Run the filesystem copy with the required storage privileges. Record configuration
+and version inputs through the operator's protected backup mechanism; do not copy
+secrets into the repository or ordinary logs. Encrypt and transfer the resulting
+backup before restarting either process.
+
+Restore only into an isolated installation with both processes stopped. Provision
+the separate database roles and memberships first, restore the matching database
+and original data directory, preserve owner UID 65532 and directory mode 0700,
+and check the retained migration ledger before starting the worker and then API.
+Do not create a replacement master key or initialize a new identity over restored
+encrypted material. Reapply migrations only through the supported upgrade path;
+a dirty ledger requires investigation rather than forcing a version.
+
+Keep the original installation fenced during recovery so two copies cannot run
+with the same identity. Validate readiness and authenticated management access
+before reconnecting the recovered node. A lost required key share is not repaired
+by database restoration; coordinated backup does not add protocol-level recovery.

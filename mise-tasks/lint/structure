@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+#MISE description="Validate executable roots and application view boundaries"
+set -eu
+
+fail=0
+
+report() {
+  printf 'structure: %s\n' "$1" >&2
+  fail=1
+}
+
+
+shopt -s dotglob nullglob
+for path in cmd/*; do
+  [ -d "$path" ] || continue
+  name=${path##*/}
+  case "$name" in
+    api|signer) ;;
+    *) report "unexpected first-level cmd root: $path" ;;
+  esac
+done
+
+for name in api signer; do
+  [ -d "cmd/$name" ] || report "missing first-level cmd root: cmd/$name"
+done
+
+# Only the application layer constructs views; transports map those views
+# into their wire representation. Tests may construct their own fixtures.
+outside_sources=''
+if [ -d internal ]; then
+  outside_sources=$(find internal -name '*.go' ! -name '*_test.go' ! -path 'internal/app/*' 2>/dev/null || true)
+fi
+
+if [ -n "$outside_sources" ]; then
+  # shellcheck disable=SC2086 # the file list is this repository's own paths, none with spaces.
+  hits=$(grep -nH -E 'view\.(New|To)[A-Z]' $outside_sources || true)
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits"
+    report "view.New*/view.To* outside internal/app/: transports must map existing views"
+  fi
+fi
+
+exit "$fail"

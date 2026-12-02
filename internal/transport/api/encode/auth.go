@@ -1,0 +1,116 @@
+package encode
+
+import (
+	"errors"
+	"net/url"
+
+	"github.com/vilna-io/vks-openapi/signer/oas"
+
+	"github.com/vilna-io/vks-signer/internal/view"
+)
+
+var errInvalidAuthProjection = errors.New("invalid authentication projection")
+
+func ToAuthSession(v view.AuthSession) (oas.Session, error) {
+	var flow oas.SessionFlow
+	policy := oas.TOTPPolicy(v.Flow.Policy)
+	switch v.Flow.State {
+	case "activation_required":
+		if v.Flow.ActivationExpiresAt == nil {
+			return oas.Session{}, errInvalidAuthProjection
+		}
+		flow = oas.NewActivationRequiredSessionFlowSessionFlow(
+			oas.ActivationRequiredSessionFlow{
+				State:               oas.ActivationRequiredSessionFlowStateActivationRequired,
+				TotpPolicy:          policy,
+				CanChangeLogin:      v.Flow.CanChangeLogin,
+				ActivationExpiresAt: *v.Flow.ActivationExpiresAt,
+			},
+		)
+	case "totp_required":
+		flow = oas.NewTOTPRequiredSessionFlowSessionFlow(
+			oas.TOTPRequiredSessionFlow{State: oas.TOTPRequiredSessionFlowStateTotpRequired},
+		)
+	case "totp_setup_required":
+		flow = oas.NewTOTPSetupRequiredSessionFlowSessionFlow(
+			oas.TOTPSetupRequiredSessionFlow{
+				State:      oas.TOTPSetupRequiredSessionFlowStateTotpSetupRequired,
+				TotpPolicy: policy,
+			},
+		)
+	case "authenticated":
+		flow = oas.NewAuthenticatedSessionFlowSessionFlow(
+			oas.AuthenticatedSessionFlow{
+				State:       oas.AuthenticatedSessionFlowStateAuthenticated,
+				TotpPolicy:  policy,
+				TotpEnabled: v.Flow.TOTPEnabled,
+			},
+		)
+	default:
+		return oas.Session{}, errInvalidAuthProjection
+	}
+
+	return oas.Session{
+		User: oas.SessionUser{
+			UserID: v.User.UserID,
+			Login:  oas.Login(v.User.Login),
+			Role:   oas.UserRole(v.User.Role),
+		},
+		ExpiresAt:     v.ExpiresAt,
+		IdleExpiresAt: v.IdleExpiresAt,
+		Flow:          flow,
+	}, nil
+}
+
+func ToAuthIssued(v view.AuthIssuedSession) (*oas.SessionIssuedResponseHeaders, error) {
+	session, err := ToAuthSession(v.Session)
+	if err != nil {
+		return nil, err
+	}
+
+	return &oas.SessionIssuedResponseHeaders{
+		CacheControl: oas.IssuanceCacheControlNoStore,
+		Response:     oas.SessionIssuedResponse{Item: oas.SessionIssued{Token: v.Token, Session: session}},
+	}, nil
+}
+func ToAuthUser(v view.AuthUser) oas.User {
+	var expiry oas.OptDateTime
+	if v.ActivationExpiresAt != nil {
+		expiry = oas.NewOptDateTime(*v.ActivationExpiresAt)
+	}
+
+	return oas.User{
+		UserID:              v.UserID,
+		Login:               oas.Login(v.Login),
+		Role:                oas.UserRole(v.Role),
+		Status:              oas.UserStatus(v.Status),
+		TotpEnabled:         v.TOTPEnabled,
+		CreatedAt:           v.CreatedAt,
+		UpdatedAt:           v.UpdatedAt,
+		ActivationExpiresAt: expiry,
+	}
+}
+func ToAuthCredentials(v view.AuthCredentialsIssued) *oas.UserCredentialsIssuedResponseHeaders {
+	return &oas.UserCredentialsIssuedResponseHeaders{
+		CacheControl: oas.IssuanceCacheControlNoStore,
+		Response: oas.UserCredentialsIssuedResponse{
+			Item: oas.UserCredentialsIssued{
+				User:        ToAuthUser(v.User),
+				Credentials: oas.TemporaryCredentials{TemporaryPassword: v.TemporaryPassword, ExpiresAt: v.ExpiresAt},
+			},
+		},
+	}
+}
+func ToAuthSetup(v view.AuthTOTPSetup) (*oas.TOTPSetupResponseHeaders, error) {
+	uri, err := url.Parse(v.URI)
+	if err != nil {
+		return nil, errInvalidAuthProjection
+	}
+
+	return &oas.TOTPSetupResponseHeaders{
+		CacheControl: oas.IssuanceCacheControlNoStore,
+		Response: oas.TOTPSetupResponse{
+			Item: oas.TOTPSetup{SetupID: v.SetupID, OtpauthURI: *uri, ExpiresAt: v.ExpiresAt},
+		},
+	}, nil
+}

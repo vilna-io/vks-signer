@@ -1,0 +1,40 @@
+# Release requirements
+
+Contributor checks do not publish images, tags or packages and do not deploy. A release requires reviewed immutable owner pins, regenerated bindings/vendor, security scanning, source/generated/native/database checks and actual API/worker startup smoke evidence on the claimed platform.
+
+Preserve separate operator provisioning, migrator credentials and API/worker identities. Migrations are explicit and precede process restart; runtime never migrates on startup. Stop both processes and retain a coherent database, master-key directory and configuration backup before upgrades. Existing installations must follow the migration sequence rather than reset custody state. Downgrade is not a general rollback strategy after newer participation/auth state has been written.
+
+The native compatibility identity stored with accounts is distinct from build provenance. Updating the wrapper commit must not silently change account compatibility, protocol bytes or supported signing policies. Linux amd64/arm64 and macOS amd64/arm64 remain the native targets; claiming qualification requires testing the actual target, not cross-compilation alone.
+
+## Manual image release
+
+Run the **Release image** workflow manually with a candidate version such as
+`v0.2.0-rc.1`. `publish` defaults to false. Qualification has read-only repository
+permissions and uses the dispatch commit (`github.sha`), one UTC timestamp and
+the supplied version in both binaries and OCI labels.
+
+Linux amd64 and arm64 qualify on separate native Linux runners. Each runs native
+adapter tests, provenance corruption checks and ten authorized/forbidden quorum
+runs, then builds one runtime image archive. That exact image runs migrations and
+API/worker readiness and graceful-stop smokes against disposable PostgreSQL with
+separate migrator/API/worker identities. The smoke also checks bundled legal texts
+and migrations. No deployment or retained database is involved.
+
+Only a successful default-branch dispatch with `publish: true` enables the separate
+package-write job. It verifies archive checksums and image IDs, loads rather than
+rebuilds each qualified image, refuses existing version tags, pushes
+`ghcr.io/<owner>/<repository>:<version>-amd64` and `:<version>-arm64`, and creates
+`:<version>` from their registry digests. It does not create Git tags or a `latest`
+tag. Treat partial publication as a failed release: choose a new version rather
+than overwrite an architecture tag. Keep package writes restricted to this path;
+the preflight cannot prevent an external writer racing the workflow.
+
+The default path must acquire independently reachable immutable native inputs from
+`build/versions.env`. A local reviewed candidate can be selected explicitly with
+`--source-context /path/to/bounded-source` on both `docker:test` and `docker:build`;
+this is preparation evidence, not public pinned-input qualification. Never
+silently substitute a candidate checkout for inaccessible public inputs.
+
+See [Development](development.md) for local commands. Legal attribution and a
+secure vulnerability-reporting channel require owner confirmation before public
+publication.

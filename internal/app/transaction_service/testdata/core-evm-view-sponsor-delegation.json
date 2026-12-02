@@ -1,0 +1,57 @@
+{
+  "note": "The JSON view View renders for the sponsor_delegation case (signer contract's EVMSponsorDelegationView/EVMSponsorDelegationEvent, vks-openapi/signer 2026-09-10): the same synthetic sponsored account view_envelope.json uses (private key 2) revokes its own delegate -- a fresh tuple naming the zero delegate, signed the same independent way. There is no \"inner\" key at all: a revocation carries no action signature, and the signer contract's own EVMSponsorDelegationEvent does not declare one. built is type 4: sponsor_delegation always carries a tuple.",
+  "tx": {
+    "chain_id": "11155111",
+    "to": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+    "nonce": "1",
+    "gas_limit": "134816",
+    "max_fee_per_gas": "2303209824",
+    "max_priority_fee_per_gas": "50000000",
+    "ingredient_hex": "09080000000000000001080000000000000000080000000000000001080000000000aa36a72a307830303030303030303030303030303030303030303030303030303030303030303030303030303030080000000000000002080000000000000000209b184b90a503205bd8f81bd9a0a8a65fbde67da5f6e3556c1a383059be6586382070ae2c947e600f0c228d2a894e383047f12d1843d7b50fd456914d4d17d3adc3"
+  },
+  "body": {
+    "family": "evm",
+    "action": {
+      "kind": "sponsor_delegation",
+      "chain_id": "11155111",
+      "payment": {
+        "mode": "self",
+        "nonce": "1",
+        "gas_limit": "134816",
+        "max_fee_per_gas": "2303209824",
+        "max_priority_fee_per_gas": "50000000"
+      },
+      "event": {
+        "to": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+        "authorization": {
+          "chain_id": "11155111",
+          "delegate": "0x0000000000000000000000000000000000000000",
+          "nonce": "2",
+          "y_parity": 0,
+          "r": "0x9b184b90a503205bd8f81bd9a0a8a65fbde67da5f6e3556c1a383059be658638",
+          "s": "0x70ae2c947e600f0c228d2a894e383047f12d1843d7b50fd456914d4d17d3adc3"
+        }
+      },
+      "built": {
+        "type": 4,
+        "to": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+        "value": "0",
+        "calldata": "0x",
+        "nonce": "1",
+        "gas_limit": "134816",
+        "max_fee_per_gas": "2303209824",
+        "max_priority_fee_per_gas": "50000000",
+        "authorization_list": [
+          {
+            "chain_id": "11155111",
+            "delegate": "0x0000000000000000000000000000000000000000",
+            "nonce": "2",
+            "y_parity": 0,
+            "r": "0x9b184b90a503205bd8f81bd9a0a8a65fbde67da5f6e3556c1a383059be658638",
+            "s": "0x70ae2c947e600f0c228d2a894e383047f12d1843d7b50fd456914d4d17d3adc3"
+          }
+        ]
+      }
+    }
+  }
+}

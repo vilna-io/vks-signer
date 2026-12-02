@@ -1,0 +1,154 @@
+// Package authfixture supplies current rows to the production authorizer for business unit tests.
+package authfixture
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+)
+
+// Rows embeds only the unsupported portion of the repository. Unsupported calls panic;
+// the four authorization reads below select explicit fixture identifiers.
+type Rows struct {
+	auth.Repository
+
+	User     auth.User
+	Session  *auth.Session
+	Settings auth.Settings
+}
+
+func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func() time.Time) {
+	tb.Helper()
+	clock := now
+	if clock == nil {
+		clock = time.Now
+	}
+	instant := clock()
+	user := auth.User{
+		ID:                 ids.UserIDFromUUID(uuid.New()),
+		Login:              "fixture-owner",
+		Role:               auth.RoleOwner,
+		State:              auth.UserActive,
+		CredentialsVersion: 1,
+		HasTOTP:            false,
+		PasswordPHC:        "",
+		TemporaryExpiresAt: nil,
+		CreatedAt:          instant,
+		UpdatedAt:          instant,
+	}
+	session := auth.Session{
+		TokenVerifier:      [32]byte{},
+		ID:                 ids.SessionIDFromUUID(uuid.New()),
+		UserID:             user.ID,
+		State:              auth.SessionAuthenticated,
+		CredentialsVersion: 1,
+		CreatedAt:          instant,
+		ExpiresAt:          instant.Add(365 * 24 * time.Hour),
+		IdleExpiresAt:      instant.Add(365 * 24 * time.Hour),
+	}
+	principal, err := auth.NewPrincipal(session, user)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	rows := &Rows{
+		Repository: nil,
+		User:       user,
+		Session:    &session,
+		Settings: auth.Settings{
+			Policy:              auth.PolicyOptional,
+			InitializationState: auth.InitializationProvisioned,
+			InitialOwnerID:      user.ID,
+			ProvisionedAt:       &instant,
+			PolicyVersion:       1,
+		},
+	}
+
+	return rows, principal, clock
+}
+
+func (r *Rows) LockSettings(context.Context, bool) (auth.Settings, error) { return r.Settings, nil }
+func (r *Rows) LockUsers(_ context.Context, userIDs []auth.UserID) ([]auth.User, error) {
+	result := []auth.User{}
+	for _, id := range userIDs {
+		if id == r.User.ID {
+			result = append(result, r.User)
+		}
+	}
+
+	return result, nil
+}
+func (r *Rows) LockSession(_ context.Context, id auth.SessionID) (*auth.Session, error) {
+	if r.Session == nil || r.Session.ID != id {
+		return nil, nil //nolint:nilnil // Missing current session is the repository contract.
+	}
+	copied := *r.Session
+
+	return &copied, nil
+}
+
+//nolint:nilnil // The fixture has no configured active second factor.
+func (*Rows) GetActiveTOTP(context.Context, auth.UserID) (*auth.TOTP, error) { return nil, nil }
+
+// SeedPostgres seeds authentication rows and creates a principal using the live
+// fixture's transaction manager. It does not create bearer credentials or alter worker wiring.
+func SeedPostgres(
+	tb testing.TB,
+	database *postgres.Database,
+	manager *postgres.Manager,
+	now func() time.Time,
+) (*postgres.AuthRepo, auth.Principal) {
+	tb.Helper()
+	instant := now()
+	user := auth.User{
+		ID:                 ids.UserIDFromUUID(uuid.New()),
+		Login:              "fixture-owner",
+		Role:               auth.RoleOwner,
+		State:              auth.UserActive,
+		CredentialsVersion: 1,
+		PasswordPHC:        "fixture",
+		CreatedAt:          instant,
+		UpdatedAt:          instant,
+		HasTOTP:            false,
+		TemporaryExpiresAt: nil,
+	}
+	session := auth.Session{
+		ID:                 ids.SessionIDFromUUID(uuid.New()),
+		UserID:             user.ID,
+		State:              auth.SessionAuthenticated,
+		CredentialsVersion: 1,
+		CreatedAt:          instant,
+		ExpiresAt:          instant.Add(time.Hour),
+		IdleExpiresAt:      instant.Add(time.Hour),
+		TokenVerifier:      sha256.Sum256([]byte(uuid.NewString())),
+	}
+	repo := postgres.NewAuthRepo(database)
+	err := manager.Do(tb.Context(), func(ctx context.Context) error {
+		_, lockErr := repo.LockSettings(ctx, false)
+		if lockErr != nil {
+			return fmt.Errorf("locking fixture authentication settings: %w", lockErr)
+		}
+		insertErr := repo.InsertUser(ctx, user)
+		if insertErr != nil {
+			return fmt.Errorf("inserting fixture auth user: %w", insertErr)
+		}
+
+		return repo.InsertSession(ctx, session)
+	})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	principal, err := auth.NewPrincipal(session, user)
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return repo, principal
+}

@@ -1,0 +1,28 @@
+package cbmpc
+
+import (
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+)
+
+// This adapter speaks the product's own MPC vocabulary rather than one of its
+// own, and the aliases below are how: internal/domain/mpc owns the shapes, so
+// the worker that adopts an attempt and this adapter name the SAME types
+// without either importing the other.
+//
+// They are aliases and not definitions on purpose. A defined type here would
+// be a second vocabulary to convert at every call, and a conversion is exactly
+// where a roster order or a digest index goes missing.
+type (
+	// Descriptor names one exact protocol this build speaks.
+	Descriptor = mpc.Descriptor
+	// Material is decrypted key material with an explicit lifetime.
+	Material = mpc.Material
+	// CreateShareRequest is one signer's side of a DKG ceremony.
+	CreateShareRequest = mpc.CreateShareRequest
+	// CreateShareResult is what a completed DKG leaves this signer holding.
+	CreateShareResult = mpc.CreateShareResult
+	// SignDigestsRequest is one signer's side of a signing ceremony.
+	SignDigestsRequest = mpc.SignDigestsRequest
+	// Transport carries protocol messages between parties.
+	Transport = mpc.Transport
+)

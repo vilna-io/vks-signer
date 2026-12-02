@@ -1,0 +1,35 @@
+{
+  "note": "The JSON view View renders for the sponsored transfer case (signer contract's EVMSponsoredPayment/EVMAuthorizationHint, vks-openapi/signer 2026-09-10): to, value, sponsor, delegate_nonce and the authorization hint's delegate/account_nonce are design appendix A's own worked example (the same transaction authorization.json and handleops.json pin) -- a sponsored 0.001 ETH transfer to the same recipient view.json's own demo pays, before the account's first sponsored use (delegate_nonce 0, a fresh authorization). built is always null: a sponsored payment's own Form is FormIngredient, never a broadcast-ready transaction. The account this vector's View call actually signs for is this package's own demoAccount (generator-point G, address 0x7E5F...), not design appendix A's real sender: nothing in this module can construct an account for a real, undisclosed Sepolia private key. digests[0] (the authorization tuple's own SigHash) and digests[1] (the HandleOps EIP-712 digest) are therefore demoAccount's own values, not byte-identical to design appendix A's stated digest -- handleops.json and handleops_test.go pin that digest directly, against the appendix's own account, independently of this file.",
+  "tx": {
+    "chain_id": "11155111",
+    "to": "0x8B9EfAA487bAf75a37588fa9A1603c10aF5508c2",
+    "value": "1000000000000000",
+    "sponsor": "0x8b353299baf186027B060E9666986EF3bB70cD65",
+    "delegate_nonce": "0",
+    "authorization": {
+      "delegate": "0xa34E1E389097409aA65Ff374Af50B402E4A8F5C3",
+      "account_nonce": "1"
+    }
+  },
+  "body": {
+    "family": "evm",
+    "action": {
+      "kind": "transfer",
+      "chain_id": "11155111",
+      "payment": {
+        "mode": "sponsored",
+        "sponsor": "0x8b353299baf186027B060E9666986EF3bB70cD65",
+        "delegate_nonce": "0",
+        "authorization": {
+          "delegate": "0xa34E1E389097409aA65Ff374Af50B402E4A8F5C3",
+          "account_nonce": "1"
+        }
+      },
+      "event": {
+        "to": "0x8B9EfAA487bAf75a37588fa9A1603c10aF5508c2",
+        "value": "1000000000000000"
+      },
+      "built": null
+    }
+  }
+}

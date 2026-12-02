@@ -1,0 +1,300 @@
+package auth_service
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"time"
+
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/view"
+)
+
+func (s *Service) CreateSession(ctx context.Context, dto CreateSessionDTO) (view.AuthIssuedSession, error) {
+	validationErr := s.config.Validate()
+	if validationErr != nil {
+		return view.AuthIssuedSession{}, validationErr
+	}
+	login, err := auth.NormalizeLogin(dto.Login)
+	if err != nil {
+		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+	}
+	err = auth.ValidatePasswordInput(dto.Password)
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("ValidatePasswordInput", err)
+	}
+	snapshot, err := s.repo.GetUserByLogin(ctx, login)
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("GetUserByLogin", err)
+	}
+	if snapshot == nil || snapshot.State == auth.UserDeleted {
+		err = s.hasher.VerifyDummy(ctx, dto.Password)
+		if err != nil {
+			return view.AuthIssuedSession{}, operationError("VerifyDummy", err)
+		}
+
+		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+	}
+	ok, err := s.hasher.Verify(ctx, snapshot.PasswordPHC, dto.Password)
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("Verify", err)
+	}
+	if !ok {
+		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+	}
+	var result view.AuthIssuedSession
+	err = s.manager.Do(ctx, func(ctx context.Context) error {
+		var txErr error
+		result, txErr = s.completeLogin(ctx, *snapshot)
+
+		return txErr
+	})
+
+	return result, operationError("Do", err)
+}
+func sameCredentials(a, b auth.User) bool {
+	return a.ID == b.ID && a.CredentialsVersion == b.CredentialsVersion && a.PasswordPHC == b.PasswordPHC &&
+		a.State == b.State
+}
+
+func (s *Service) issue(
+	ctx context.Context,
+	rows currentRows,
+	state auth.SessionState,
+	now time.Time,
+) (view.AuthIssuedSession, error) {
+	raw := make([]byte, tokenBytes)
+	_, err := rand.Read(raw)
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("Read", err)
+	}
+	defer clear(raw)
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	id, err := ids.NewSessionID()
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("NewSessionID", err)
+	}
+	expiry := now.Add(s.config.SessionTTL)
+	idle := minTime(now.Add(s.config.SessionIdleTTL), expiry)
+	if state != auth.SessionAuthenticated {
+		expiry = now.Add(s.config.LimitedSessionTTL)
+		if rows.user.State == auth.UserPending && rows.user.TemporaryExpiresAt != nil {
+			expiry = minTime(expiry, *rows.user.TemporaryExpiresAt)
+		}
+		idle = expiry
+	}
+	rows.session = auth.Session{
+		ID:                 id,
+		UserID:             rows.user.ID,
+		TokenVerifier:      sha256.Sum256([]byte(token)),
+		State:              state,
+		CredentialsVersion: rows.user.CredentialsVersion,
+		CreatedAt:          now,
+		ExpiresAt:          expiry,
+		IdleExpiresAt:      idle,
+	}
+	err = s.repo.InsertSession(ctx, rows.session)
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("InsertSession", err)
+	}
+
+	return view.AuthIssuedSession{Token: token, Session: projection(rows)}, nil
+}
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+
+	return b
+}
+
+//nolint:revive // activity is the fixed request-activity contract; renewal stays within this guarded transaction.
+func (s *Service) Authenticate(ctx context.Context, token string, activity bool) (auth.Principal, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil || len(raw) != tokenBytes {
+		return auth.Principal{}, auth.ErrUnauthorized
+	}
+	clear(raw)
+	session, err := s.repo.GetSessionByVerifier(ctx, sha256.Sum256([]byte(token)))
+	if err != nil {
+		return auth.Principal{}, operationError("GetSessionByVerifier", err)
+	}
+	if session == nil {
+		return auth.Principal{}, auth.ErrUnauthorized
+	}
+	user, err := s.repo.GetUser(ctx, session.UserID)
+	if err != nil {
+		return auth.Principal{}, operationError("GetUser", err)
+	}
+	if user == nil {
+		return auth.Principal{}, auth.ErrUnauthorized
+	}
+	p, err := auth.NewPrincipal(*session, *user)
+	if err != nil {
+		return auth.Principal{}, operationError("NewPrincipal", err)
+	}
+	idleExtension := time.Duration(0)
+	if activity {
+		idleExtension = s.config.SessionIdleTTL
+	}
+	var result auth.Principal
+	err = s.manager.Do(ctx, func(ctx context.Context) error {
+		var txErr error
+		result, txErr = s.authenticateLocked(ctx, p, idleExtension)
+
+		return txErr
+	})
+
+	return result, operationError("Do", err)
+}
+func (s *Service) Current(ctx context.Context, p auth.Principal) (view.AuthSession, error) {
+	var result view.AuthSession
+	err := s.manager.Do(ctx, func(ctx context.Context) error {
+		rows, err := s.lockRows(ctx, p, nil)
+		if err != nil {
+			return err
+		}
+		result = projection(rows)
+
+		return nil
+	})
+
+	return result, operationError("Do", err)
+}
+func (s *Service) Logout(ctx context.Context, p auth.Principal) error {
+	return operationError("Do", s.manager.Do(ctx, func(ctx context.Context) error {
+		_, err := s.lockRows(ctx, p, nil)
+		if err != nil {
+			return err
+		}
+
+		return operationError("DeleteSession", s.repo.DeleteSession(ctx, p.SessionID()))
+	}))
+}
+func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string) (view.AuthIssuedSession, error) {
+	var result view.AuthIssuedSession
+	err := s.manager.Do(ctx, func(ctx context.Context) error {
+		rows, err := s.lockRows(ctx, p, nil)
+		if err != nil {
+			return err
+		}
+		if rows.session.State != auth.SessionTOTPRequired {
+			return auth.ErrStateConflict
+		}
+		if rows.active == nil {
+			return auth.ErrUnauthorized
+		}
+		err = s.consume(ctx, *rows.active, code, s.now())
+		if err != nil {
+			return err
+		}
+		err = s.repo.DeleteSession(ctx, rows.session.ID)
+		if err != nil {
+			return operationError("DeleteSession", err)
+		}
+		result, err = s.issue(ctx, rows, auth.SessionAuthenticated, s.now())
+
+		return err
+	})
+
+	return result, operationError("Do", err)
+}
+
+func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.AuthIssuedSession, error) {
+	settings, err := s.repo.LockSettings(ctx, false)
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("LockSettings", err)
+	}
+	users, err := s.repo.LockUsers(ctx, []auth.UserID{snapshot.ID})
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("LockUsers", err)
+	}
+	if len(users) != 1 || !sameCredentials(users[0], snapshot) {
+		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+	}
+	user := users[0]
+	now := s.now()
+	if !loginAllowed(user, now) {
+		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+	}
+	active, err := s.repo.GetActiveTOTP(ctx, user.ID)
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("GetActiveTOTP", err)
+	}
+	state := loginState(user, active, settings.Policy)
+	var emptySession auth.Session
+	result, err := s.issue(
+		ctx,
+		currentRows{settings: settings, user: user, active: active, session: emptySession},
+		state,
+		now,
+	)
+	if err != nil {
+		return view.AuthIssuedSession{}, err
+	}
+
+	err = s.repo.CleanupExpired(ctx, now, cleanupBatchSize)
+	if err != nil {
+		return view.AuthIssuedSession{}, operationError("CleanupExpired", err)
+	}
+
+	return result, nil
+}
+
+func (s *Service) authenticateLocked(
+	ctx context.Context,
+	p auth.Principal,
+	idleExtension time.Duration,
+) (auth.Principal, error) {
+	rows, err := s.lockRows(ctx, p, nil)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	now := s.now()
+	if idleExtension > 0 && rows.session.State == auth.SessionAuthenticated {
+		idle := minTime(now.Add(idleExtension), rows.session.ExpiresAt)
+		err = s.repo.TouchSession(ctx, rows.session.ID, rows.user.CredentialsVersion, now, idle)
+		if err != nil {
+			return auth.Principal{}, operationError("TouchSession", err)
+		}
+	}
+	result, err := auth.NewPrincipal(rows.session, rows.user)
+	if err != nil {
+		return auth.Principal{}, operationError("NewPrincipal", err)
+	}
+
+	err = s.repo.CleanupExpired(ctx, now, cleanupBatchSize)
+	if err != nil {
+		return auth.Principal{}, operationError("CleanupExpired", err)
+	}
+
+	return result, nil
+}
+
+func loginState(user auth.User, active *auth.TOTP, policy auth.Policy) auth.SessionState {
+	state := auth.SessionAuthenticated
+	switch {
+	case user.State == auth.UserPending:
+		state = auth.SessionActivationRequired
+	case active != nil:
+		state = auth.SessionTOTPRequired
+	case policy == auth.PolicyRequired:
+		state = auth.SessionTOTPSetupRequired
+	default:
+	}
+
+	return state
+}
+
+func loginAllowed(user auth.User, now time.Time) bool {
+	if !user.Role.Valid() {
+		return false
+	}
+	if user.State == auth.UserPending {
+		return user.TemporaryExpiresAt != nil && now.Before(*user.TemporaryExpiresAt)
+	}
+
+	return user.State == auth.UserActive
+}

@@ -1,0 +1,418 @@
+package mpcattempt
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/protocol"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+)
+
+// Execution is the native half of an adopted attempt: the cb-mpc job and the
+// relay traffic it needs, and nothing else.
+//
+// It writes no attempt row, no material row and no audit event. The worker
+// around it owns all three, which is what keeps "what this signer committed"
+// and "what this process is computing" apart: the first survives a restart,
+// the second never does.
+type Execution struct {
+	backend  MPC
+	attempts Attempts
+	bindings Bindings
+	custody  MaterialCustody
+	identity Attestor
+	chains   chain.Set
+	now      Clock
+}
+
+// Attempts is the process-owned registry of live native attempts, as this
+// adapter uses it: a place to register one attempt's transport, and the live
+// session's directory to resolve its participants through.
+//
+// It is a port rather than an import because the registry belongs to the
+// runtime — an ordinary disconnect does not destroy a running computation, so
+// it outlives every session, and it is the runtime that knows when.
+type Attempts interface {
+	Directory() (pairing.Directory, error)
+	// Open returns the attempt's transport, context and lifecycle callbacks.
+	// Run methods use that context, defer Quiesce, and return Release to the
+	// caller. Dropping the requesting session must not cancel native work.
+	Open(
+		ctx context.Context, binding mpc.AttemptBinding, roster pairing.Roster, self ids.SignerID,
+	) (mpc.OpenedAttempt, error)
+}
+
+// Clock is the wall clock this adapter reads. Every artifact it signs carries
+// an instant from here, so it is a seam rather than a call to time.Now buried
+// in a branch no test can reach.
+type Clock func() time.Time
+
+// MPC is the crypto backend as this package uses it. It is the ONE seam here
+// that names the cb-mpc adapter's own vocabulary, and it does so because the
+// adapter's request types are its own: an interface restating them would be a
+// second copy of a shape whose whole point is that there is one.
+//
+// Descriptors is plural because a build may link more than one suite, and
+// every call below carries the suite the account manifest declared: this
+// package never lets the backend pick.
+type MPC interface {
+	Descriptors() []mpc.Descriptor
+	CreateShare(
+		ctx context.Context, req mpc.CreateShareRequest, transport mpc.Transport,
+	) (mpc.CreateShareResult, error)
+	SignDigests(
+		ctx context.Context, req mpc.SignDigestsRequest, m mpc.Material, transport mpc.Transport,
+	) ([]chain.Signature, error)
+}
+
+// Bindings is what an adopted attempt runs under, as this signer committed it:
+// the account it belongs to, the vault that authorised that account, and the
+// sealed share of its epoch. All three are reads — nothing here mutates any of
+// them.
+//
+// Two manifests rather than one, because the model splits them: a vault says
+// who may sign and in what combination, an account says which key in which
+// address format. An attempt needs the roster and the access rule from the
+// first and the suite, epoch and address format from the second.
+type Bindings interface {
+	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
+	Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error)
+	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, error)
+}
+
+// MaterialCustody is the dedicated account-share capability: it seals and
+// opens only with the complete typed binding, and cannot name identity
+// ciphertext.
+type MaterialCustody interface {
+	Seal(
+		ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+	) (secret.Sealed, error)
+	Open(
+		ctx context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
+	) (*secretbuf.Buf, error)
+}
+
+// Attestor is the identity capability an attempt's own statements need: who
+// this signer is, and one signature per attestation domain. It cannot sign a
+// manager decision, a session hello or an audit link.
+type Attestor interface {
+	Metadata(ctx context.Context) (domainsigner.Identity, error)
+	SignDKGAttestation(ctx context.Context, value domainsigner.DKGAttestationCanonical) ([]byte, error)
+	SignActivationAttestation(
+		ctx context.Context, value domainsigner.ActivationAttestationCanonical,
+	) ([]byte, error)
+}
+
+// ExecutionDependencies is Execution's constructor argument, a struct for the
+// same reason Worker's is: six positional interface values is a call nobody
+// can read, and a transposed pair of them would compile.
+type ExecutionDependencies struct {
+	Backend  MPC
+	Attempts Attempts
+	Bindings Bindings
+	Custody  MaterialCustody
+	Identity Attestor
+	Chains   chain.Set
+	Now      Clock
+}
+
+// NewExecution builds the attempt-execution port over the cb-mpc backend.
+func NewExecution(deps ExecutionDependencies) *Execution {
+	return &Execution{
+		backend:  deps.Backend,
+		attempts: deps.Attempts,
+		bindings: deps.Bindings,
+		custody:  deps.Custody,
+		identity: deps.Identity,
+		chains:   deps.Chains,
+		now:      deps.Now,
+	}
+}
+
+// RunDKG runs one adopted key generation and returns what it produced: this
+// signer's own sealed share, and its signed statement about the result.
+//
+// The roster is every vault participant, in the order every one of them
+// derives independently (see rosterOrder): cb-mpc addresses parties by their
+// position, so a roster that differed by one place between two nodes would
+// produce a protocol failure with no diagnosable cause.
+//
+// Native computation, sealing and attestation use the attempt's context, not the
+// announcement's. Lease expiry after computation still aborts sealing; the share
+// is zeroed and the attempt reports NATIVE_STATE_LOST.
+//
+// Quiesce runs before this method returns. Release is returned to the caller so
+// the registry slot remains reserved during outcome handling. It is nil only
+// when registration never succeeded; all later returns carry it, including errors.
+func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKGResult, func(), error) {
+	var none mpc.DKGResult
+
+	self, err := e.identity.Metadata(ctx)
+	if err != nil {
+		return none, nil, fmt.Errorf("reading this signer's identity: %w", err)
+	}
+
+	committed, err := e.committed(ctx, request.Attempt)
+	if err != nil {
+		return none, nil, err
+	}
+
+	// The manifest the Hub announced this ceremony under is compared against
+	// the one this signer admitted, rather than trusted: without it a drifted
+	// announcement would resolve peers against one manifest and stamp every
+	// envelope with the hash of another, which peers refuse as invalid with no
+	// diagnosable cause anywhere.
+	if request.Manifest == nil || request.Manifest.Hash() != committed.accountManifestHash {
+		return none, nil, fmt.Errorf(
+			"%w: the announced manifest of account %s is not the one this attempt runs under",
+			mpc.ErrManifestMismatch, request.Attempt.AccountID)
+	}
+
+	descriptor, err := e.runnable(committed.account.Protocol)
+	if err != nil {
+		return none, nil, err
+	}
+
+	roster := rosterOrder(committed.vault.Participants)
+
+	opened, err := e.attempt(ctx, request.Attempt, committed, roster, account.AttemptKindDKG)
+	if err != nil {
+		return none, nil, err
+	}
+
+	// Stop transport immediately; the caller retains the registry reservation.
+	defer opened.Quiesce()
+
+	release := opened.Release
+
+	// opened.Context, not ctx, from here down (see the doc above).
+	result, err := e.backend.CreateShare(opened.Context, mpc.CreateShareRequest{
+		Self:   self.SignerID,
+		Roster: roster,
+		Access: committed.vault.AccessRule,
+		Suite:  descriptor.Suite,
+	}, opened.Transport)
+	if err != nil {
+		return none, release, fmt.Errorf("running the distributed key generation: %w", err)
+	}
+
+	// The share belongs to this function: it is sealed below and zeroed
+	// whichever way this returns. Nothing above ever holds a plaintext.
+	defer result.Material.Zero()
+
+	material, err := e.seal(opened.Context, request.Attempt, committed.account.Protocol, result)
+	if err != nil {
+		return none, release, err
+	}
+
+	attestation, err := e.attest(opened.Context, self, request.Attempt, committed, material)
+	if err != nil {
+		return none, release, err
+	}
+
+	return mpc.DKGResult{Attestation: attestation, Material: material}, release, nil
+}
+
+// runnable refuses an account whose protocol block this build does not
+// implement, and reports the descriptor it matched.
+//
+// It is not defensiveness: the values below are hashed into the account
+// manifest every attestation this attempt produces names, so a signer that
+// generated a share under a suite the account did not declare would produce an
+// artifact nobody can verify — and would have written the share to disk before
+// anyone found out.
+//
+// The suite is looked up in the build's LIST rather than compared against a
+// single descriptor, because a build may link several; an unmatched suite is
+// mpc.ErrSuiteUnsupported, the one classification every caller reads the same
+// way.
+func (e *Execution) runnable(block artifacts.ProtocolBlock) (mpc.Descriptor, error) {
+	for _, descriptor := range e.backend.Descriptors() {
+		if descriptor.Suite != block.Suite {
+			continue
+		}
+
+		if descriptor.Curve == block.Curve && descriptor.Scheme == block.Scheme &&
+			descriptor.Backend == block.Backend && descriptor.Version == block.BackendVersion {
+			return descriptor, nil
+		}
+
+		// The suite matches and the rest of the block does not. That is not an
+		// unsupported suite -- this build runs it -- but material produced here
+		// would carry a backend version the manifest does not name, and every
+		// verifier compares the two.
+		return mpc.Descriptor{}, fmt.Errorf(
+			"%w: this account names backend %q suite %q scheme %q version %q, and this build runs %q %q %q %q",
+			mpc.ErrManifestMismatch, block.Backend, block.Suite, block.Scheme, block.BackendVersion,
+			descriptor.Backend, descriptor.Suite, descriptor.Scheme, descriptor.Version)
+	}
+
+	return mpc.Descriptor{}, fmt.Errorf(
+		"%w: this account names suite %q, and this build links none of it", mpc.ErrSuiteUnsupported, block.Suite)
+}
+
+// seal turns the backend's plaintext share into the row the Worker persists.
+// The sealed bytes are authenticated with every axis they are stored under,
+// so a row whose epoch or suite was rewritten no
+// longer opens at all.
+func (e *Execution) seal(
+	ctx context.Context,
+	adopted *account.Attempt,
+	block artifacts.ProtocolBlock,
+	result mpc.CreateShareResult,
+) (*account.Material, error) {
+	//nolint:exhaustruct_v5 // CreatedAt and UpdatedAt are the persisting service's.
+	material := &account.Material{
+		AccountID: adopted.AccountID,
+		KeyEpoch:  adopted.KeyEpoch,
+		// pending, never active: a share becomes usable only when the account
+		// certificate activates it, and one marked active here would be a
+		// share the quarantine sweeps must then refuse to touch.
+		State:          account.MaterialStatePending,
+		PublicKey:      result.PublicKey,
+		Suite:          block.Suite,
+		BackendVersion: block.BackendVersion,
+	}
+
+	sealed, err := e.custody.Seal(ctx, materialBinding(material), result.Material)
+	if err != nil {
+		return nil, fmt.Errorf("sealing this signer's share: %w", err)
+	}
+
+	material.SealedBytes = sealed.Encode()
+	material.SealedHash = artifact.Hash(material.SealedBytes)
+
+	return material, nil
+}
+
+// attest builds and signs this signer's statement of what the key generation
+// produced, over the key it just derived and the one address that key answers
+// to under the account's own address format.
+func (e *Execution) attest(
+	ctx context.Context,
+	self domainsigner.Identity,
+	adopted *account.Attempt,
+	committed commitment,
+	material *account.Material,
+) (artifact.Signed, error) {
+	var none artifact.Signed
+
+	address, err := e.deriveAddress(committed.account, material)
+	if err != nil {
+		return none, err
+	}
+
+	//nolint:exhaustruct_v5 // Version and the signature are set below, in that order.
+	attestation := artifacts.DKGAttestation{
+		Version:             artifacts.DKGAttestationVersion,
+		AccountID:           adopted.AccountID.UUID(),
+		AccountManifestHash: committed.accountManifestHash,
+		KeyEpoch:            uint64(adopted.KeyEpoch),
+		AttemptID:           adopted.AttemptID.UUID(),
+		PublicKey:           material.PublicKey,
+		Address:             address,
+		SignerID:            self.SignerID.UUID(),
+		IdentityPublicKey:   self.IdentityPublicKey,
+		CreatedAtUnixMs:     e.now().UnixMilli(),
+	}
+
+	canonicalBytes := attestation.Canonical()
+
+	signature, err := e.identity.SignDKGAttestation(ctx, domainsigner.DKGAttestationCanonical(canonicalBytes))
+	if err != nil {
+		return none, fmt.Errorf("signing the DKG attestation: %w", err)
+	}
+
+	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}, nil
+}
+
+// deriveAddress derives the account's address from its locally produced key
+// and declared address format. Never accept an announced address as authority.
+// An unsupported family is a refusal, not an empty address in an attestation.
+func (e *Execution) deriveAddress(
+	manifest artifacts.AccountManifest, material *account.Material,
+) (string, error) {
+	family, err := e.chains.ForFormat(manifest.AddressFormat)
+	if err != nil {
+		return "", fmt.Errorf("%w: no family of this chain set serves format %q: %w",
+			mpc.ErrSuiteUnsupported, manifest.AddressFormat, err)
+	}
+
+	chainAccount, err := chain.NewAccount(manifest.AddressFormat, material.PublicKey)
+	if err != nil {
+		return "", fmt.Errorf("building this account at format %s: %w", manifest.AddressFormat, err)
+	}
+
+	address, err := family.DeriveAddress(chainAccount)
+	if err != nil {
+		return "", fmt.Errorf("deriving the %s address of this account: %w", family.ID(), err)
+	}
+
+	return address, nil
+}
+
+// materialBinding is the complete typed binding a share is sealed and opened
+// under. Both halves build it from the row itself: a field taken from anywhere
+// else opens nothing, and says only that decryption failed.
+func materialBinding(material *account.Material) domainsigner.MaterialBinding {
+	return domainsigner.MaterialBinding{
+		AccountID:      material.AccountID,
+		KeyEpoch:       uint64(material.KeyEpoch),
+		Suite:          material.Suite,
+		BackendVersion: material.BackendVersion,
+	}
+}
+
+// signRequest is the backend call both signing paths make: this signer, the
+// quorum in the Hub's own order, the access rule from the accepted vault, the
+// suite from the accepted account, the suite the share was actually sealed
+// under, and messages this process computed.
+//
+// The access rule comes from the VAULT MANIFEST rather than from the
+// material's own header, and the adapter compares the two before a single
+// message is sent: the header is bytes on a disk an attacker may rewrite, and
+// the manifest is what every participant signed.
+//
+// The two suites are a pair for a different reason. The framing carries no
+// suite at all, so there is no header claim to compare against; the second
+// statement is the material ROW's suite, which the AAD authenticates because
+// the share was sealed under it. material comes from the row this attempt
+// opened its share from, and passing it anywhere else -- the manifest read
+// twice, say -- would make the comparison agree with itself and answer
+// nothing.
+func signRequest(
+	self ids.SignerID,
+	quorum []ids.SignerID,
+	committed commitment,
+	material *account.Material,
+	requests []chain.SigningRequest,
+) mpc.SignDigestsRequest {
+	return mpc.SignDigestsRequest{
+		Self:          self,
+		Quorum:        quorum,
+		Access:        committed.vault.AccessRule,
+		Suite:         committed.account.Protocol.Suite,
+		MaterialSuite: material.Suite,
+		Requests:      requests,
+	}
+}
+
+// keyProfileError is the refusal shape both signing paths share when the
+// account's suite has no key profile in this build. It is unreachable behind
+// runnable, and refused rather than skipped so that a suite whose signatures
+// nothing could verify cannot pass for a suite that works.
+func keyProfileError(suite protocol.Suite) error {
+	return fmt.Errorf("%w: suite %q has no key profile in this build", mpc.ErrSuiteUnsupported, suite)
+}

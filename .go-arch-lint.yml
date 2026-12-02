@@ -1,0 +1,167 @@
+version: 3
+workdir: .
+allow:
+  depOnAnyVendor: true
+
+exclude:
+  # The native cb-mpc checkout and vendored modules are build inputs, not
+  # packages owned by this repository's architecture.
+  - build/.work
+  - vendor
+  # Nested worktrees are separate checkouts.
+  - .worktrees
+
+excludeFiles:
+  - "^.*_test\\.go$"
+  # lint:providers checks that providers.go contains wiring only.
+  - "^.*/providers\\.go$"
+  - "^.*/wire_gen\\.go$"
+
+components:
+  cmd:           { in: cmd/** }
+  entrypoints:   { in: internal/entrypoints/** }
+  appinfo:       { in: internal/appinfo/** }
+  bootstrap:     { in: internal/bootstrap/** }
+  config:        { in: internal/config/** }
+  errorz:        { in: internal/errorz/** }
+
+  domain:        { in: internal/domain/** }
+  domain_ids:    { in: internal/domain/ids/** }
+  # Shared secret value objects have their own component so every layer can
+  # use them without importing other domain packages.
+  domain_secret: { in: internal/domain/secret/** }
+  domain_mpc:    { in: internal/domain/mpc/** }
+
+  app:       { in: internal/app/** }
+  transport: { in: internal/transport/** }
+
+  # The relay supervisor may call its worker's reaction logic.
+  transport_announcement_responder: { in: internal/transport/announcement_responder }
+
+  # HTTP dependencies are one-way: the root composes handlers and middleware;
+  # handlers use decode, encode, and problem, never the reverse.
+  transport_api:            { in: internal/transport/api }
+  transport_api_handlers:   { in: internal/transport/api/handlers/** }
+  transport_api_decode:     { in: internal/transport/api/decode/** }
+  transport_api_encode:     { in: internal/transport/api/encode/** }
+  transport_api_middleware: { in: internal/transport/api/middleware/** }
+  transport_api_problem:    { in: internal/transport/api/problem/** }
+  view:      { in: internal/view/** }
+  workers:   { in: internal/workers/** }
+
+  authcrypto:     { in: internal/infrastructure/authcrypto/** }
+  cbmpc:          { in: internal/infrastructure/cbmpc/** }
+  keyprotector:   { in: internal/infrastructure/keyprotector/** }
+  hubenrollment:  { in: internal/infrastructure/hubenrollment/** }
+  bitcoinrpc:     { in: internal/infrastructure/bitcoinrpc/** }
+  postgres:       { in: internal/infrastructure/postgres/** }
+  mpcattempt:     { in: internal/infrastructure/mpcattempt/** }
+  hubclient:      { in: internal/infrastructure/hubclient/** }
+
+  testutil:      { in: internal/testutil/** }
+
+  pkg_secretbuf: { in: pkg/secretbuf/** }
+  pkg_gokit_paging: { in: pkg/gokit/paging/** }
+  pkg_gokit_mix: { in: pkg/gokit/mix/** }
+
+deps:
+  # Command packages are thin wrappers around their matching entrypoint,
+  # bootstrap exit funnel, and build metadata.
+  cmd:
+    mayDependOn: [entrypoints, bootstrap, appinfo]
+
+  # Entrypoints and bootstrap are composition roots.
+  entrypoints:
+    anyProjectDeps: true
+  bootstrap:
+    anyProjectDeps: true
+
+  # A domain package may use shared identifiers but cannot import a sibling
+  # package hidden by the broader domain component.
+  domain:
+    mayDependOn: [domain_ids]
+
+  # MPC contracts combine domain types without importing their implementations.
+  domain_mpc:
+    mayDependOn: [domain, domain_ids]
+
+  # Application code owns domain orchestration and builds read projections.
+  # Transport calls application capabilities and maps projections to the wire.
+  app:
+    mayDependOn: [domain, domain_mpc, view]
+  transport:
+    mayDependOn: [app, domain, view]
+
+  # The relay supervisor drives reactions using domain pairing state.
+  transport_announcement_responder:
+    mayDependOn: [domain, workers]
+
+  # The root composes; it implements nothing itself.
+  transport_api:
+    mayDependOn: [transport_api_handlers, transport_api_middleware, transport_api_problem]
+
+  # Handlers are the only subpackage that talks to the application layer, and
+  # they reach the wire only through the other three.
+  transport_api_handlers:
+    mayDependOn:
+      [app, domain, view, transport_api_decode, transport_api_encode, transport_api_problem]
+
+  # decode turns a request into a DTO, so it names the services whose DTOs
+  # those are; encode turns a view into the contract's types and needs no
+  # service at all.
+  transport_api_decode:
+    mayDependOn: [app, domain, pkg_gokit_paging]
+  transport_api_encode:
+    mayDependOn: [view]
+
+  # Middleware refuses before any handler runs and writes that refusal the
+  # same way every other one is written.
+  transport_api_middleware:
+    mayDependOn: [transport_api_problem]
+
+  # Components without a deps entry may use only common components and vendors.
+  view:
+    mayDependOn: [domain]
+  # Workers call application services. Native backends are injected through
+  # domain ports rather than imported directly.
+  workers:
+    mayDependOn: [app, domain, domain_mpc]
+
+  # Test provisioning may access migrations but is not a production dependency.
+  testutil:
+    anyProjectDeps: true
+
+  # Each adapter implements domain or application ports. Separate grants prevent
+  # one adapter from importing another.
+  authcrypto:
+    mayDependOn: [domain]
+  keyprotector:
+    mayDependOn: [domain]
+  bitcoinrpc:
+    mayDependOn: [domain]
+  # The cb-mpc boundary speaks the product's MPC vocabulary and nothing else of
+  # this repository beyond the shared identifiers every component may use.
+  cbmpc:
+    mayDependOn: [domain_mpc]
+  # Enrollment exchanges depend on domain types only.
+  hubenrollment:
+    mayDependOn: [domain]
+  # The attempt executor reaches the MPC vocabulary and the domain it works
+  # over; the crypto backend behind its port is bound by the composition root,
+  # never imported.
+  mpcattempt:
+    mayDependOn: [domain, domain_mpc]
+  # Storage's internal sqlc, decode, and encode packages share this component.
+  postgres:
+    mayDependOn: [domain, domain_mpc, postgres]
+  # The relay adapter maps protocol messages to domain pairing types.
+  hubclient:
+    mayDependOn: [domain]
+
+commonComponents:
+  - errorz
+  - domain_ids
+  - domain_secret
+  - pkg_secretbuf
+  - pkg_gokit_paging
+  - pkg_gokit_mix

@@ -1,0 +1,114 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      source: ${{ steps.paths.outputs.source }}
+      native: ${{ steps.paths.outputs.native }}
+      database: ${{ steps.paths.outputs.database }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          source=true; native=true; database=true
+          if [[ "$EVENT" == pull_request ]]; then
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]
+            source=false; native=false; database=false
+            # Match the PR's changes, not unrelated changes on its base branch.
+            # Disable rename detection so both the old and new paths are selected.
+            git diff --no-renames --name-only -z "$BASE...$HEAD" > "$RUNNER_TEMP/paths"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                docs/environments.md) source=true ;;
+                README.md|docs/*.md) ;;
+                database/*|internal/infrastructure/postgres/*|internal/testutil/pgtest/*)
+                  source=true; database=true ;;
+                internal/app/*|internal/domain/*|internal/transport/api/*|internal/workers/*)
+                  source=true; database=true ;;
+                # Native integration and shared tooling/dependencies need consumer
+                # coverage from the full database-backed suite as well.
+                *) source=true; native=true; database=true ;;
+              esac
+            done < "$RUNNER_TEMP/paths"
+          fi
+          printf 'source=%s\nnative=%s\ndatabase=%s\n' "$source" "$native" "$database" >> "$GITHUB_OUTPUT"
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: bash mise-tasks/lint/docs
+  source:
+    needs: select
+    if: needs.select.outputs.source == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: mise run install
+      - run: |
+          mise run check
+  native:
+    needs: select
+    if: needs.select.outputs.native == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: mise run install
+      - run: |
+          mise run test:native-provenance
+          mise exec -- env -u VKS_TEST_REQUIRE_POSTGRES -u VKS_TEST_POSTGRES_ADMIN_URL go test ./internal/infrastructure/cbmpc/... ./internal/entrypoints/api/... ./internal/entrypoints/signer/...
+  database:
+    needs: select
+    if: needs.select.outputs.database == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - run: mise run install
+      - run: |
+          mise run check:database
+  required:
+    if: always()
+    needs: [select, docs, source, native, database]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          SELECT: ${{ needs.select.result }}
+          DOCS: ${{ needs.docs.result }}
+          SOURCE_SELECTED: ${{ needs.select.outputs.source }}
+          SOURCE_RESULT: ${{ needs.source.result }}
+          NATIVE_SELECTED: ${{ needs.select.outputs.native }}
+          NATIVE_RESULT: ${{ needs.native.result }}
+          DATABASE_SELECTED: ${{ needs.select.outputs.database }}
+          DATABASE_RESULT: ${{ needs.database.result }}
+        run: |
+          set -euo pipefail
+          test "$SELECT" = success
+          test "$DOCS" = success
+          for job in SOURCE NATIVE DATABASE; do
+            selected="${job}_SELECTED"; result="${job}_RESULT"
+            if [[ "${!selected}" == true ]]; then
+              test "${!result}" = success
+            else
+              test "${!selected}" = false
+              test "${!result}" = skipped
+            fi
+          done

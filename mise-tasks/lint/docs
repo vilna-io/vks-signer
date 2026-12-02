@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+#MISE description="Validate documentation files, local links and reachability from README"
+
+set -eu
+root=$(pwd -P)
+fail=0
+
+for f in README.md docs/index.md docs/overview.md docs/development.md docs/environments.md; do
+  [ -f "$f" ] || { echo "missing required document: $f"; fail=1; }
+done
+
+# Check owned Markdown, excluding vendored sources and ignored build output.
+pages=$(git ls-files --cached --others --exclude-standard '*.md' ':(exclude)vendor/**' |
+  while IFS= read -r page; do
+    [ ! -f "$page" ] || printf '%s\n' "$page"
+  done | sort -u)
+
+case $pages in
+  *\ *) echo "a documentation path contains a space, which this gate cannot follow:"; echo "$pages" | grep ' '; exit 1 ;;
+esac
+
+# Ignore code examples rather than interpreting their syntax as Markdown links.
+links_of() {
+  awk '
+    /^[ \t]*```/ { fence = !fence; next }
+    fence         { next }
+    {
+      line = $0
+      gsub(/`[^`]*`/, "", line)
+      while (match(line, /\]\([^)]+\)/)) {
+        link = substr(line, RSTART + 2, RLENGTH - 3)
+        line = substr(line, RSTART + RLENGTH)
+        sub(/^</, "", link)
+        sub(/>$/, "", link)
+        sub(/[ \t].*$/, "", link)
+        print link
+      }
+    }
+  ' "$1"
+}
+
+# Preserve Unicode letters when deriving heading anchors.
+anchors_of() {
+  perl -CSD -ne '
+    if (/^[ \t]*```/) { $fence = !$fence; next }
+    next if $fence;
+    next unless /^#{1,6}[ \t]+(.*?)[ \t]*$/;
+    $a = lc $1;
+    $a =~ s/[^\p{L}\p{N} _-]//g;
+    $a =~ s/ /-/g;
+    print "$a\n";
+  ' "$1"
+}
+
+resolve() {
+  t="$1/$2"
+  [ -e "$t" ] || return 1
+  d=$(cd "$(dirname "$t")" && pwd -P)
+  if [ "$d" = "$root" ]; then printf '%s\n' "$(basename "$t")"
+  else printf '%s/%s\n' "${d#"$root"/}" "$(basename "$t")"; fi
+}
+
+for page in $pages; do
+  dir=$(dirname "$page")
+  for link in $(links_of "$page"); do
+    case $link in http://*|https://*|mailto:*) continue ;; esac
+
+    target=${link%%#*}
+    frag=""
+    case $link in *#*) frag=${link#*#} ;; esac
+    [ -n "$target" ] || target=$(basename "$page")
+
+    if ! resolved=$(resolve "$dir" "$target"); then
+      echo "$page: broken link -> $link"
+      fail=1
+      continue
+    fi
+
+    case $frag in
+      "") continue ;;
+    esac
+    case $resolved in *.md) ;; *) continue ;; esac
+
+    # Decode URL fragments and compare them literally, not as regular expressions.
+    case $frag in
+      *%[0-9A-Fa-f][0-9A-Fa-f]*) frag=$(printf '%b' "${frag//%/\\x}") ;;
+    esac
+
+    if ! anchors_of "$resolved" | grep -qxF "$frag"; then
+      echo "$page: link -> $link names no heading in $resolved"
+      fail=1
+    fi
+  done
+done
+
+seen=" "
+queue="README.md"
+while [ -n "$queue" ]; do
+  page=${queue%% *}
+  queue=${queue#"$page"}
+  queue=${queue# }
+  case $seen in *" $page "*) continue ;; esac
+  seen="$seen$page "
+  dir=$(dirname "$page")
+  for link in $(links_of "$page"); do
+    case $link in http://*|https://*|mailto:*) continue ;; esac
+    target=${link%%#*}
+    case $target in ""|*.md) ;; *) continue ;; esac
+    [ -n "$target" ] || continue
+    resolved=$(resolve "$dir" "$target") || continue
+    case $seen in *" $resolved "*) continue ;; esac
+    queue="$queue $resolved"
+  done
+done
+
+for page in $pages; do
+  case $page in docs/*) ;; *) continue ;; esac
+  case $seen in
+    *" $page "*) ;;
+    *) echo "orphan: $page is linked from nothing the README reaches"; fail=1 ;;
+  esac
+done
+
+exit $fail

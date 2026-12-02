@@ -1,0 +1,115 @@
+package keyprotector
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"io"
+	"sync"
+
+	"golang.org/x/crypto/chacha20poly1305"
+	"golang.org/x/crypto/hkdf"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
+	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+)
+
+const rpcSourcePurpose = "vks-signer/rpc-source/v1"
+
+var errRPCSourceCustody = errors.New("RPC source custody unavailable")
+
+type rpcSourceProtector struct {
+	mu       sync.Mutex
+	key      *secretbuf.Buf
+	signerID ids.SignerID
+}
+
+func (p *Protector) deriveRPCSource(signerID ids.SignerID) (*rpcSourceProtector, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.usableMaster() != nil {
+		return nil, errRPCSourceCustody
+	}
+	key := secretbuf.New(chacha20poly1305.KeySize)
+	_, err := io.ReadFull(hkdf.New(sha256.New, p.master.Bytes(), nil, []byte(rpcSourcePurpose)), key.Bytes())
+	if err != nil {
+		key.Zero()
+
+		return nil, errRPCSourceCustody
+	}
+
+	return &rpcSourceProtector{mu: sync.Mutex{}, key: key, signerID: signerID}, nil
+}
+func rpcSourceAAD(b rpcsource.Binding) []byte {
+	var out []byte
+	for _, field := range []string{rpcSourcePurpose, b.SignerID.String(), b.ChainGID, b.SourceID.String(), "1"} {
+		out = binary.BigEndian.AppendUint32(out, uint32(len(field)))
+		out = append(out, field...)
+	}
+
+	return out
+}
+func (p *rpcSourceProtector) valid(ctx context.Context, b rpcsource.Binding) bool {
+	return b.SignerID == p.signerID && p.key != nil && !b.SourceID.IsZero() &&
+		ctx.Err() == nil && rpcsource.ValidChain(b.ChainGID)
+}
+func (p *rpcSourceProtector) sealConfigBytes(ctx context.Context, b rpcsource.Binding, plain []byte) ([]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.valid(ctx, b) {
+		return nil, errRPCSourceCustody
+	}
+	cipher, err := chacha20poly1305.NewX(p.key.Bytes())
+	if err != nil {
+		return nil, errRPCSourceCustody
+	}
+	sealed := make([]byte, 1+chacha20poly1305.NonceSizeX)
+	sealed[0] = 1
+	_, err = rand.Read(sealed[1:])
+	if err != nil {
+		return nil, errRPCSourceCustody
+	}
+
+	return cipher.Seal(sealed, sealed[1:], plain, rpcSourceAAD(b)), nil
+}
+
+func (p *rpcSourceProtector) openConfigBytes(
+	ctx context.Context,
+	b rpcsource.Binding,
+	sealed []byte,
+) (*secretbuf.Buf, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	const prefix = 1 + chacha20poly1305.NonceSizeX
+	if len(sealed) < prefix+chacha20poly1305.Overhead || !p.valid(ctx, b) {
+		return nil, errRPCSourceCustody
+	}
+	if sealed[0] != 1 {
+		return nil, errRPCSourceCustody
+	}
+	cipher, err := chacha20poly1305.NewX(p.key.Bytes())
+	if err != nil {
+		return nil, errRPCSourceCustody
+	}
+	plain, err := cipher.Open(nil, sealed[1:prefix], sealed[prefix:], rpcSourceAAD(b))
+	if err != nil {
+		return nil, errRPCSourceCustody
+	}
+
+	return secretbuf.Wrap(plain), nil
+}
+func (p *rpcSourceProtector) close() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.key != nil {
+		p.key.Zero()
+		p.key = nil
+	}
+}
+func (c *APICustodian) RPCSourceProtector() rpcsource.Protector { return c.rpcSource }

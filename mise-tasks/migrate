@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Apply clean signer migrations; defaults to up and accepts migrate commands"
+
+set -euo pipefail
+
+if [ "$#" -eq 0 ]; then
+  set -- up
+fi
+
+migrate -path database/postgres/migrations -database "$POSTGRES_MIGRATE_URL" "$@"

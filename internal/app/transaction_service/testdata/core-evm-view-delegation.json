@@ -1,0 +1,19 @@
+{
+  "note": "An EVM revocation delegation has no payment or built transaction. Its event carries only account_nonce; the delegate is implicitly the zero address.",
+  "tx": {
+    "chain_id": "11155111",
+    "account_nonce": "2"
+  },
+  "body": {
+    "family": "evm",
+    "action": {
+      "kind": "delegation",
+      "chain_id": "11155111",
+      "payment": null,
+      "event": {
+        "account_nonce": "2"
+      },
+      "built": null
+    }
+  }
+}

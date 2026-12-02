@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+#MISE description="Validate catalog identities, component references and documentation navigation"
+
+set -eu
+fail=0
+
+[ -f catalog-info.yaml ] || { echo "no catalog-info.yaml"; exit 1; }
+
+entities=$(awk '
+  /^---[[:space:]]*$/ { print kind "|" name "|" owner "|" type "|" life "|" sys
+                        kind = ""; name = ""; owner = ""; type = ""; life = ""; sys = ""; sect = ""; next }
+  /^#/                { next }
+  /^kind:/            { kind = $2; next }
+  /^metadata:/        { sect = "metadata"; next }
+  /^spec:/            { sect = "spec"; next }
+  sect == "metadata" && /^  name:/      { name = $2; next }
+  sect == "spec"     && /^  owner:/     { owner = $2; next }
+  sect == "spec"     && /^  type:/      { type = $2; next }
+  sect == "spec"     && /^  lifecycle:/ { life = $2; next }
+  sect == "spec"     && /^  system:/    { sys = $2; next }
+  END { print kind "|" name "|" owner "|" type "|" life "|" sys }
+' catalog-info.yaml)
+
+system_name=$(echo "$entities" | awk -F'|' '$1 == "System" { print $2 }')
+system_count=$(echo "$entities" | awk -F'|' '$1 == "System"' | wc -l | tr -d ' ')
+
+if [ "$system_count" != "1" ]; then
+  echo "expected exactly one kind: System, found $system_count"
+  fail=1
+fi
+
+app_name=$(awk -F'"' '/^\tname[[:space:]]*=[[:space:]]*"/ { print $2 }' internal/appinfo/appinfo.go)
+if [ "$system_name" != "$app_name" ]; then
+  echo "System is named '$system_name' but appinfo.Name is '$app_name'"
+  fail=1
+fi
+
+binaries=$(find cmd -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort)
+components=$(echo "$entities" | awk -F'|' '$1 == "Component" { print $2 }' | sort)
+if [ "$binaries" != "$components" ]; then
+  echo "Components and cmd/ binaries disagree:"
+  echo "  cmd/:       $(echo $binaries)"
+  echo "  Components: $(echo $components)"
+  fail=1
+fi
+
+echo "$entities" | while IFS='|' read -r kind name owner type life system; do
+  [ -n "$kind" ] || continue
+  [ -n "$owner" ] || { echo "$kind/$name declares no spec.owner"; exit 1; }
+  case $owner in
+    group:*) ;;
+    *) echo "$kind/$name owner must reference a group, found '$owner'"; exit 1 ;;
+  esac
+  case $kind in
+    Component|API)
+      [ -n "$type" ] || { echo "$kind/$name declares no spec.type"; exit 1; }
+      [ -n "$life" ] || { echo "$kind/$name declares no spec.lifecycle"; exit 1; }
+      case $life in
+        experimental|production|deprecated) ;;
+        *) echo "$kind/$name has unsupported lifecycle '$life'"; exit 1 ;;
+      esac
+      [ "$system" = "$system_name" ] || { echo "$kind/$name belongs to system '$system', not '$system_name'"; exit 1; }
+      ;;
+  esac
+done || fail=1
+
+for ref in $(awk '/\$text:/ { print $2 }' catalog-info.yaml); do
+  [ -f "$ref" ] || { echo "catalog-info.yaml embeds missing file $ref"; fail=1; }
+done
+
+# An advertised API must have a corresponding catalog entity.
+declared_apis=$(echo "$entities" | awk -F'|' '$1 == "API" { print $2 }')
+for ref in $(awk '
+  /^  providesApis:/ { in_list = 1; next }
+  in_list && /^    - / { print $2; next }
+  in_list { in_list = 0 }
+' catalog-info.yaml); do
+  echo "$declared_apis" | grep -qx "$ref" || {
+    echo "Component provides '$ref', which no kind: API entity in this file declares"
+    fail=1
+  }
+done
+
+if grep -q 'backstage.io/techdocs-ref' catalog-info.yaml; then
+  [ -f mkdocs.yml ] || { echo "techdocs-ref is declared but mkdocs.yml is absent"; fail=1; }
+  [ -f docs/index.md ] || { echo "techdocs-ref is declared but docs/index.md is absent"; fail=1; }
+  if [ -f mkdocs.yml ]; then
+    grep -q '^site_name:' mkdocs.yml || { echo "mkdocs.yml declares no site_name"; fail=1; }
+    grep -q '^nav:' mkdocs.yml || { echo "mkdocs.yml declares no nav — the order would be discovered instead of stated"; fail=1; }
+    dir=$(awk '/^docs_dir:/ { print $2; exit }' mkdocs.yml)
+    dir=${dir:-docs}
+    for target in $(awk '/^nav:/ { in_nav = 1; next } /^[a-z_]+:/ { in_nav = 0 } in_nav && /^  - / { print $NF }' mkdocs.yml); do
+      [ -f "$dir/$target" ] || { echo "mkdocs.yml navigates to $dir/$target, which does not exist"; fail=1; }
+    done
+    for page in $(find "$dir" -maxdepth 1 -name '*.md' -exec basename {} \;); do
+      grep -q "[ :]$page\$" mkdocs.yml || { echo "$dir/$page is absent from mkdocs.yml's nav"; fail=1; }
+    done
+  fi
+elif [ -f mkdocs.yml ]; then
+  echo "mkdocs.yml exists but no techdocs-ref annotation points at it"
+  fail=1
+fi
+
+exit $fail

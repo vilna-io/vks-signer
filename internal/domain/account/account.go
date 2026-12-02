@@ -1,0 +1,148 @@
+package account
+
+import (
+	"bytes"
+	"strings"
+	"time"
+
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/protocol"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+)
+
+// State is an account's lifecycle. The values are lowercase, like every enum
+// in the new canon, and they match accounts_state_check in the baseline
+// migration. An account is born provisioning, becomes active when a
+// certificate activates its first (or a later) key epoch, and failed is
+// terminal with a reason.
+//
+// ENUM(provisioning, active, failed)
+//
+//go:generate go tool go-enum --values --template ../../../configs/go-enum-header.tmpl
+type State string
+
+// Terminated reports whether the account has finished for good. Active is a
+// usable state, not a terminal one; failed is the only state no ceremony may
+// move out of.
+func (a Account) Terminated() bool { return a.State == StateFailed }
+
+// hashPrefix is what artifacts.Hash() values carry in front of the digest.
+// The accounts table stores the bare digest half (its CHECK pins exactly 64
+// lowercase hex characters), so this is the only place the seam is named.
+const hashPrefix = "sha256:"
+
+// ManifestHash is the account manifest hash as this signer stores it: the
+// bare 64-hex digest of artifacts.AccountManifest.Hash(), which itself
+// returns "sha256:<digest>". The two forms are one value in two spellings;
+// this function and PrefixedHash below are the whole seam.
+func ManifestHash(manifest artifacts.AccountManifest) string {
+	return strings.TrimPrefix(manifest.Hash(), hashPrefix)
+}
+
+// PrefixedHash is ManifestHash's inverse: the artifact-spelled form of a
+// stored digest, for comparison against values vks-core artifacts carry.
+func PrefixedHash(storedDigest string) string {
+	if strings.HasPrefix(storedDigest, hashPrefix) {
+		return storedDigest
+	}
+
+	return hashPrefix + storedDigest
+}
+
+// Account is one key in one address format inside one accepted vault, and
+// this signer's projection of its lifecycle. The active projection (public
+// key, address, active certificate) is denormalized onto this row exactly
+// the way the predecessor entity denormalized it: the manager and worker
+// read paths stay on one stable row, and foreign keys in the baseline bind
+// every pointer to its source.
+type Account struct {
+	AccountID             ids.AccountID
+	VaultID               ids.VaultID
+	AddressFormat         protocol.AddressFormat
+	Family                protocol.Family
+	Suite                 protocol.Suite
+	KeyEpoch              int64
+	State                 State
+	Manifest              artifacts.AccountManifest
+	AccountManifestHash   string
+	PublicKey             []byte
+	Address               *string
+	ActiveCertificateHash *string
+	FailureCode           *string
+	CreatedAt             time.Time
+	UpdatedAt             time.Time
+}
+
+// New adopts an account manifest as a fresh account: state provisioning,
+// no projection. Suite and family are read off the manifest -- the
+// manifest's own Validate keeps the two in agreement with the address
+// format, so the row cannot disagree with the artifact it stores. The vault
+// id is the row-level name of the vault whose hash the manifest carries:
+// the caller resolved that hash to an accepted vault before admitting, and
+// hands the id in because the manifest itself deliberately carries only the
+// hash.
+func New(vaultID ids.VaultID, manifest artifacts.AccountManifest, now time.Time) (*Account, error) {
+	family, ok := manifest.Family()
+	if !ok {
+		// Unreachable for a manifest that passed Validate; New refuses
+		// rather than stores a family the vocabulary does not declare.
+		return nil, ErrManifestFamilyUnknown
+	}
+
+	return &Account{
+		AccountID:             ids.AccountIDFromUUID(manifest.AccountID),
+		VaultID:               vaultID,
+		AddressFormat:         manifest.AddressFormat,
+		Family:                family,
+		Suite:                 manifest.Protocol.Suite,
+		KeyEpoch:              int64(manifest.KeyEpoch),
+		State:                 StateProvisioning,
+		Manifest:              manifest,
+		AccountManifestHash:   ManifestHash(manifest),
+		PublicKey:             nil,
+		Address:               nil,
+		ActiveCertificateHash: nil,
+		FailureCode:           nil,
+		CreatedAt:             now,
+		UpdatedAt:             now,
+	}, nil
+}
+
+// Clone returns a deep copy, safe to hand to a path that mutates the
+// projection without exposing the caller's copy to the change. The manifest
+// is value-shaped throughout, so the struct copy is already deep for it.
+func (a *Account) Clone() *Account {
+	if a == nil {
+		return nil
+	}
+	result := *a
+	result.PublicKey = bytes.Clone(a.PublicKey)
+	result.Address = cloneString(a.Address)
+	result.ActiveCertificateHash = cloneString(a.ActiveCertificateHash)
+	result.FailureCode = cloneString(a.FailureCode)
+
+	return &result
+}
+
+// SameImmutableInput reports whether two account rows describe the same
+// admission rather than a conflicting reuse of one identity: same id, same
+// manifest hash and same canonical manifest bytes.
+func (a *Account) SameImmutableInput(other *Account) bool {
+	if a == nil || other == nil {
+		return false
+	}
+
+	return a.AccountID == other.AccountID &&
+		a.AccountManifestHash == other.AccountManifestHash &&
+		bytes.Equal(a.Manifest.Canonical(), other.Manifest.Canonical())
+}
+
+func cloneString(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	result := *value
+
+	return &result
+}

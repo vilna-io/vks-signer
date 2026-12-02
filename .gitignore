@@ -1,0 +1,15 @@
+/bin/
+/data/
+# Default custody directory: never commit master keys or owner credentials.
+/.signer/
+*.out
+.env
+.env.local
+# Native source, OpenSSL builds and public install artifacts.
+/build/.work/
+/.worktrees/
+/dbml-error.log
+
+# Upstream assistant instructions are not dependency source.
+vendor/**/AGENTS.md
+vendor/**/CLAUDE.md

@@ -1,0 +1,75 @@
+{
+  "note": "The JSON view View renders for the sponsor_envelope case (signer contract's EVMSponsorEnvelopeView/EVMSponsorEnvelopeEvent/EVMCarriedActionView, vks-openapi/signer 2026-09-10): a synthetic fixture, not design appendix A's own real accounts -- this module cannot construct an account for a real, undisclosed Sepolia private key, so the sponsor is this package's own demoAccount (generator-point G) and the sponsored account is private key 2, both derived and signed with go-ethereum's own crypto.Sign, independently of this package's own Assemble. event.inner is the carried transfer reconstructed from the ingredient's own userOps bytes (0.001 ETH to erc20_calldata.json's own recipient), event.authorization the signed installation tuple for Sepolia's own delegate table row. built is type 4: the fixture carries a fresh authorization tuple.",
+  "tx": {
+    "chain_id": "11155111",
+    "to": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+    "nonce": "0",
+    "gas_limit": "134816",
+    "max_fee_per_gas": "2303209824",
+    "max_priority_fee_per_gas": "50000000",
+    "ingredient_hex": "0d080000000000000001080000000000000001548b9efaa487baf75a37588fa9a1603c10af5508c200000000000000000000000000000000000000000000000000038d7ea4c680000000000000000000000000000000000000000000000000000000000000000000080000000000000000200b48184919b1134f1cf444c536ece051e439a3c12bd11f5f4c53faf4d399a748208b4d91092f57e38395962f0a7a7ef462506b433c7f3ac625208b80d9b26dadd9080000000000000001080000000000aa36a72a30786133344531453338393039373430396141363546663337344166353042343032453441384635433308000000000000000108000000000000000020e3a0ebb2547ca41785327db37d4987857c77a7aa2a8431922b9c418a5f31b6ca20010bc9fe1292383b3a9ce6f08cd37e65f2a92cc1cb734c2f0839c2ad1b7d1711"
+  },
+  "body": {
+    "family": "evm",
+    "action": {
+      "kind": "sponsor_envelope",
+      "chain_id": "11155111",
+      "payment": {
+        "mode": "self",
+        "nonce": "0",
+        "gas_limit": "134816",
+        "max_fee_per_gas": "2303209824",
+        "max_priority_fee_per_gas": "50000000"
+      },
+      "event": {
+        "to": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+        "inner": {
+          "kind": "transfer",
+          "chain_id": "11155111",
+          "payment": {
+            "mode": "sponsored",
+            "sponsor": "0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf",
+            "delegate_nonce": "0",
+            "authorization": {
+              "delegate": "0xa34E1E389097409aA65Ff374Af50B402E4A8F5C3",
+              "account_nonce": "1"
+            }
+          },
+          "event": {
+            "to": "0x8B9EfAA487bAf75a37588fa9A1603c10aF5508c2",
+            "value": "1000000000000000"
+          },
+          "built": null
+        },
+        "authorization": {
+          "chain_id": "11155111",
+          "delegate": "0xa34E1E389097409aA65Ff374Af50B402E4A8F5C3",
+          "nonce": "1",
+          "y_parity": 0,
+          "r": "0xe3a0ebb2547ca41785327db37d4987857c77a7aa2a8431922b9c418a5f31b6ca",
+          "s": "0x010bc9fe1292383b3a9ce6f08cd37e65f2a92cc1cb734c2f0839c2ad1b7d1711"
+        }
+      },
+      "built": {
+        "type": 4,
+        "to": "0x2B5AD5c4795c026514f8317c7a215E218DcCD6cF",
+        "value": "0",
+        "calldata": "0x74fa412100000000000000000000000000000000000000000000000000000000000000600b48184919b1134f1cf444c536ece051e439a3c12bd11f5f4c53faf4d399a7488b4d91092f57e38395962f0a7a7ef462506b433c7f3ac625208b80d9b26dadd900000000000000000000000000000000000000000000000000000000000000548b9efaa487baf75a37588fa9a1603c10af5508c200000000000000000000000000000000000000000000000000038d7ea4c680000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "nonce": "0",
+        "gas_limit": "134816",
+        "max_fee_per_gas": "2303209824",
+        "max_priority_fee_per_gas": "50000000",
+        "authorization_list": [
+          {
+            "chain_id": "11155111",
+            "delegate": "0xa34E1E389097409aA65Ff374Af50B402E4A8F5C3",
+            "nonce": "1",
+            "y_parity": 0,
+            "r": "0xe3a0ebb2547ca41785327db37d4987857c77a7aa2a8431922b9c418a5f31b6ca",
+            "s": "0x010bc9fe1292383b3a9ce6f08cd37e65f2a92cc1cb734c2f0839c2ad1b7d1711"
+          }
+        ]
+      }
+    }
+  }
+}
