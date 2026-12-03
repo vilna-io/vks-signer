@@ -49,7 +49,7 @@ The [Caddyfile](../deploy/Caddyfile) terminates TLS and forwards requests to the
 
 Open [signer.vilna.io](https://signer.vilna.io) and enter your node's HTTPS address **without** `/v1`. Your browser connects to that API; the hosted UI does not provide a signing worker or hold its key shares.
 
-For an optional self-hosted UI, set `SIGNER_UI_API_URL` to the browser-reachable API base URL **including** `/v1`, add that UI's origin to `API_AUTH_ALLOWED_ORIGINS`, and run `docker compose --profile ui up -d ui`. Its local port is `127.0.0.1:8081`; put your own HTTPS proxy in front of it for remote use. See the [Signer App runtime configuration](https://github.com/vilna-io/vks-signer-app) for its deployment contract.
+For an optional self-hosted UI, set `SIGNER_UI_API_URL` to the browser-reachable API base URL **including** `/v1`, add that UI's origin to `API_AUTH_ALLOWED_ORIGINS`, and run `docker compose --profile ui up -d api ui` to apply the API's updated origin list as well. Its local port is `127.0.0.1:8081`; put your own HTTPS proxy in front of it for remote use. See the [Signer App runtime configuration](https://github.com/vilna-io/vks-signer-app) for its deployment contract.
 
 For an isolated local check, forward API and UI loopback ports over SSH and use a local HTTP UI origin. Do not open the API publicly over HTTP or attempt to connect the hosted HTTPS UI to an HTTP API: browsers block mixed content.
 
