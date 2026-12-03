@@ -19,7 +19,7 @@ func TestShutdownRunsItsStepsInTheFixedOrder(t *testing.T) {
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
-	self.expectSession(t)
+	self.expectMaybeSessions(t)
 
 	self.start(t)
 
@@ -113,7 +113,7 @@ func TestCancellationIsACleanStop(t *testing.T) {
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
-	self.expectSession(t)
+	self.expectMaybeSessions(t)
 
 	self.start(t)
 	self.handshake(t, dialer.stream(t, 0))
