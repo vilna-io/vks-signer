@@ -10,7 +10,7 @@ require (
 	github.com/caarlos0/env/v11 v11.4.2
 	github.com/coinbase/cb-mpc-go v0.0.0-20261202162923-7b3bccd6eb4c
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
-	github.com/ethereum/go-ethereum v1.17.10
+	github.com/ethereum/go-ethereum v1.17.11
 	github.com/getsentry/sentry-go v0.50.0
 	github.com/go-faster/jx v1.2.0
 	github.com/go-playground/validator/v10 v10.30.6
@@ -22,17 +22,17 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/google/wire v0.7.0
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/ogen-go/ogen v1.26.0
+	github.com/ogen-go/ogen v1.27.0
 	github.com/pquerna/otp v1.5.0
 	github.com/prometheus/client_golang v1.25.0
 	github.com/rs/zerolog v1.35.1
 	github.com/stretchr/testify v1.12.1
 	github.com/vilna-io/vks-core v0.10.0
 	github.com/vilna-io/vks-core/chain/bitcoin v0.0.0-20261202023215-27312343bcd6
-	github.com/vilna-io/vks-core/chain/evm v0.0.0-20261202023215-27312343bcd6
-	github.com/vilna-io/vks-core/chain/tron v0.0.0-20261202023215-27312343bcd6
-	github.com/vilna-io/vks-openapi/signer v0.0.0-20261202014223-66c642879440
-	github.com/vilna-io/vks-proto/vks/relay v0.0.0-20261202012152-75cc6a84c7a9
+	github.com/vilna-io/vks-core/chain/evm v0.0.0-20261203070043-cac42a34b115
+	github.com/vilna-io/vks-core/chain/tron v0.0.0-20261203070043-cac42a34b115
+	github.com/vilna-io/vks-openapi/signer v0.0.0-20261203073720-fcf073e6021e
+	github.com/vilna-io/vks-proto/vks/relay v0.0.0-20261203084404-df9fed64851c
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/prometheus v0.69.0
 	go.opentelemetry.io/otel/metric v1.47.0
@@ -51,10 +51,11 @@ require (
 	cel.dev/cel-go v0.33.4 // indirect
 	cel.dev/expr v0.26.0 // indirect
 	dario.cat/mergo v1.0.2 // indirect
+	github.com/0xPolygonHermez/zisk/ziskasm/lang/go v0.0.0-20261103142117-f557332704da // indirect
 	github.com/Masterminds/goutils v1.1.1 // indirect
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
 	github.com/Masterminds/sprig/v3 v3.3.0 // indirect
-	github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20261129081121-7400c2472ab8 // indirect
+	github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20261203025952-07aea4c8e024 // indirect
 	github.com/abice/go-enum v0.9.5 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
@@ -78,7 +79,6 @@ require (
 	github.com/fbsobreira/gotron-sdk v0.27.1 // indirect
 	github.com/g4s8/envdoc v1.12.0 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
-	github.com/ghodss/yaml v1.0.0 // indirect
 	github.com/go-faster/errors v0.8.0 // indirect
 	github.com/go-faster/yaml v0.4.6 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
@@ -132,10 +132,9 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
 	golang.org/x/tools/cmd/cover v0.1.0-deprecated // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261201194521-28d205f37f71 // indirect
-	google.golang.org/genproto/googleapis/rpc v0.0.0-20261201194521-28d205f37f71 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
+	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
-	gopkg.in/yaml.v2 v2.4.0 // indirect
 )
 
 tool (
