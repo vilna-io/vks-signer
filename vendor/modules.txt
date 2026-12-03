@@ -38,6 +38,9 @@ cel.dev/expr
 # dario.cat/mergo v1.0.2
 ## explicit; go 1.13
 dario.cat/mergo
+# github.com/0xPolygonHermez/zisk/ziskasm/lang/go v0.0.0-20261103142117-f557332704da
+## explicit; go 1.22
+github.com/0xPolygonHermez/zisk/ziskasm/lang/go
 # github.com/KimMachineGun/automemlimit v1.0.2
 ## explicit; go 1.21.0
 github.com/KimMachineGun/automemlimit/memlimit
@@ -50,7 +53,7 @@ github.com/Masterminds/semver/v3
 # github.com/Masterminds/sprig/v3 v3.3.0
 ## explicit; go 1.21
 github.com/Masterminds/sprig/v3
-# github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20261129081121-7400c2472ab8
+# github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime v0.0.0-20261203025952-07aea4c8e024
 ## explicit; go 1.25.0
 github.com/ProjectZKM/Ziren/crates/go-runtime/zkvm_runtime
 # github.com/abice/go-enum v0.9.5
@@ -157,7 +160,7 @@ github.com/dlclark/regexp2/v2/syntax
 # github.com/ethereum/c-kzg-4844/v2 v2.1.8
 ## explicit; go 1.19
 github.com/ethereum/c-kzg-4844/v2/bindings/go
-# github.com/ethereum/go-ethereum v1.17.10
+# github.com/ethereum/go-ethereum v1.17.11
 ## explicit; go 1.25.0
 github.com/ethereum/go-ethereum/common
 github.com/ethereum/go-ethereum/common/bitutil
@@ -220,9 +223,6 @@ github.com/getsentry/sentry-go/internal/ratelimit
 github.com/getsentry/sentry-go/internal/telemetry
 github.com/getsentry/sentry-go/internal/util
 github.com/getsentry/sentry-go/report
-# github.com/ghodss/yaml v1.0.0
-## explicit
-github.com/ghodss/yaml
 # github.com/go-faster/errors v0.8.0
 ## explicit; go 1.20
 github.com/go-faster/errors
@@ -341,7 +341,7 @@ github.com/mitchellh/reflectwalk
 # github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822
 ## explicit
 github.com/munnerz/goautoneg
-# github.com/ogen-go/ogen v1.26.0
+# github.com/ogen-go/ogen v1.27.0
 ## explicit; go 1.26.0
 github.com/ogen-go/ogen/conv
 github.com/ogen-go/ogen/http
@@ -468,16 +468,16 @@ github.com/vilna-io/vks-core/secp256k1
 # github.com/vilna-io/vks-core/chain/bitcoin v0.0.0-20261202023215-27312343bcd6
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-core/chain/bitcoin
-# github.com/vilna-io/vks-core/chain/evm v0.0.0-20261202023215-27312343bcd6
+# github.com/vilna-io/vks-core/chain/evm v0.0.0-20261203070043-cac42a34b115
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-core/chain/evm
-# github.com/vilna-io/vks-core/chain/tron v0.0.0-20261202023215-27312343bcd6
+# github.com/vilna-io/vks-core/chain/tron v0.0.0-20261203070043-cac42a34b115
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-core/chain/tron
-# github.com/vilna-io/vks-openapi/signer v0.0.0-20261202014223-66c642879440
+# github.com/vilna-io/vks-openapi/signer v0.0.0-20261203073720-fcf073e6021e
 ## explicit; go 1.26.6
 github.com/vilna-io/vks-openapi/signer/oas
-# github.com/vilna-io/vks-proto/vks/relay v0.0.0-20261202012152-75cc6a84c7a9
+# github.com/vilna-io/vks-proto/vks/relay v0.0.0-20261203084404-df9fed64851c
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-proto/vks/relay/v1
 # github.com/xrash/smetrics v0.0.0-20261013231157-39c47d93efba
@@ -676,10 +676,10 @@ golang.org/x/tools/internal/versions
 # golang.org/x/tools/cmd/cover v0.1.0-deprecated
 ## explicit; go 1.18
 golang.org/x/tools/cmd/cover
-# google.golang.org/genproto/googleapis/api v0.0.0-20261201194521-28d205f37f71
+# google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972
 ## explicit; go 1.26.0
 google.golang.org/genproto/googleapis/api/expr/v1alpha1
-# google.golang.org/genproto/googleapis/rpc v0.0.0-20261201194521-28d205f37f71
+# google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972
 ## explicit; go 1.26.0
 google.golang.org/genproto/googleapis/rpc/status
 # google.golang.org/grpc v1.85.0
@@ -793,7 +793,4 @@ google.golang.org/protobuf/types/known/fieldmaskpb
 google.golang.org/protobuf/types/known/structpb
 google.golang.org/protobuf/types/known/timestamppb
 google.golang.org/protobuf/types/known/wrapperspb
-# gopkg.in/yaml.v2 v2.4.0
-## explicit; go 1.15
-gopkg.in/yaml.v2
 # github.com/coinbase/cb-mpc-go => github.com/vilna-io/cb-mpc-go v0.0.0-20261202162923-7b3bccd6eb4c
