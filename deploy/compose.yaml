@@ -1,0 +1,106 @@
+name: vks-signer
+
+services:
+  postgres:
+    image: postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vks_signer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      MIGRATOR_PASSWORD: ${MIGRATOR_PASSWORD:?Set MIGRATOR_PASSWORD}
+      API_PASSWORD: ${API_PASSWORD:?Set API_PASSWORD}
+      SIGNER_PASSWORD: ${SIGNER_PASSWORD:?Set SIGNER_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./postgres-init.sql:/docker-entrypoint-initdb.d/10-signer.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d vks_signer']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate:
+    image: ${SIGNER_IMAGE:?Set SIGNER_IMAGE to the selected release image}
+    profiles: [maintenance]
+    entrypoint: /app/migrate
+    command: [-path, /app/db/migrations, -database, '${MIGRATOR_DATABASE_URL:?Set MIGRATOR_DATABASE_URL}', up]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  signer:
+    image: ${SIGNER_IMAGE:?Set SIGNER_IMAGE to the selected release image}
+    restart: unless-stopped
+    stop_grace_period: 90s
+    environment:
+      SIGNER_DATA_DIR: /data
+      SIGNER_DATABASE_URL: ${SIGNER_DATABASE_URL:?Set SIGNER_DATABASE_URL}
+      HEALTH_PORT: '8003'
+    volumes:
+      - type: bind
+        source: ${SIGNER_DATA_PATH:-./data}
+        target: /data
+        bind:
+          create_host_path: false
+    ports:
+      - '127.0.0.1:8003:8003'
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: ${SIGNER_IMAGE:?Set SIGNER_IMAGE to the selected release image}
+    entrypoint: /app/api
+    restart: unless-stopped
+    stop_grace_period: 90s
+    environment:
+      SIGNER_DATA_DIR: /data
+      API_DATABASE_URL: ${API_DATABASE_URL:?Set API_DATABASE_URL}
+      SIGNER_API_ADDRESS: 0.0.0.0:8080
+      API_AUTH_ALLOWED_ORIGINS: ${API_AUTH_ALLOWED_ORIGINS:?Set API_AUTH_ALLOWED_ORIGINS}
+      HEALTH_PORT: '8002'
+    volumes:
+      - type: bind
+        source: ${SIGNER_DATA_PATH:-./data}
+        target: /data
+        bind:
+          create_host_path: false
+    ports:
+      - '127.0.0.1:8080:8080'
+      - '127.0.0.1:8002:8002'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      signer:
+        condition: service_started
+
+  proxy:
+    image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    profiles: [https]
+    restart: unless-stopped
+    environment:
+      SIGNER_DOMAIN: ${SIGNER_DOMAIN:-signer.example.com}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      api:
+        condition: service_started
+
+  ui:
+    image: ghcr.io/vilna-io/vks-signer-app:v0.4.0@sha256:067379525bf1a9b446a743498177e4f7538ce338d05cac29b0cd1294725b3282
+    profiles: [ui]
+    restart: unless-stopped
+    environment:
+      SIGNER_API_URL: ${SIGNER_UI_API_URL:-}
+    ports:
+      - '127.0.0.1:8081:8080'
+
+volumes:
+  postgres-data:
+  caddy-data:
+  caddy-config:
