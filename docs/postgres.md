@@ -1,9 +1,9 @@
 # PostgreSQL
 
 Signer is a standalone, client-operated installation. Provision a database and
-credentials, apply migrations explicitly, then start the API and signer processes.
-Neither process migrates at startup. Kubernetes and the Vilna development cluster
-are not prerequisites.
+credentials, apply migrations, then start the API and signer processes.
+Neither process migrates at startup. The bundled Compose deployment runs a
+one-shot migrator before starting the worker and API.
 
 ## Access profiles
 

@@ -83,6 +83,12 @@ jobs:
           pattern: image-*
           path: images
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        id: metadata
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{raw}},value=${{ inputs.version }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -93,6 +99,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          IMAGE_TAGS: ${{ steps.metadata.outputs.tags }}
         run: |
           set -euo pipefail
           image="ghcr.io/${REPOSITORY,,}"
@@ -132,5 +139,9 @@ jobs:
             docker push "$image:$VERSION-$arch"
             docker buildx imagetools inspect "$image:$VERSION-$arch" --format '{{.Manifest.Digest}}' > "$arch.digest"
           done
-          docker buildx imagetools create -t "$image:$VERSION" \
+          tags=()
+          while IFS= read -r tag; do
+            tags+=(--tag "$tag")
+          done <<< "$IMAGE_TAGS"
+          docker buildx imagetools create "${tags[@]}" \
             "$image@$(cat amd64.digest)" "$image@$(cat arm64.digest)"
