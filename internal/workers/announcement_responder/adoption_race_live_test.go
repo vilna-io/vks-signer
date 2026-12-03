@@ -289,6 +289,12 @@ func (stage *raceStage) race(
 	t.Helper()
 
 	release := holdAttemptInserts(t, stage.database)
+	// Keep the winner's slot live until the other announcement is refused.
+	finishNative := make(chan time.Time)
+	releaseNative := sync.OnceFunc(func() { close(finishNative) })
+	defer releaseNative()
+	left.native.WaitUntil(finishNative)
+	right.native.WaitUntil(finishNative)
 
 	answers := make(chan raceAnswer, 2)
 
@@ -298,7 +304,7 @@ func (stage *raceStage) race(
 	awaitBlockedWriters(t, stage.database, blockedWriters)
 	release()
 
-	return settleRace(t, collectRace(t, answers), loserCode)
+	return settleRace(t, collectRace(t, answers, releaseNative), loserCode)
 }
 
 // seedVault commits the ACCEPTED vault an account manifest is admitted under.
@@ -377,6 +383,7 @@ type raceNode struct {
 	control   pairing.Control
 	worker    *workersannouncementresponder.Worker
 	execution *workersannouncementresponder.MockAttemptExecution
+	native    *mock.Call
 }
 
 type raceAnswer struct {
@@ -396,11 +403,8 @@ func (stage *raceStage) node(t *testing.T, sample *fixture, attempt ids.AttemptI
 	stage.vaults.byHash[sample.vaultManifest.Hash()] = sample.vaultRow(vault.StateAccepted)
 
 	execution := workersannouncementresponder.NewMockAttemptExecution(t)
-	// The computation is not what these tests are about, and a failure is the
-	// cheapest way to end the winner without three signers and a hub. Which
-	// racer reaches it at all is the race under test, so the count is
-	// deliberately not pinned.
-	execution.EXPECT().RunDKG(mock.Anything, mock.Anything).
+	// Races control when the fake computation may finish.
+	native := execution.EXPECT().RunDKG(mock.Anything, mock.Anything).
 		Return(workersannouncementresponder.DKGResult{}, noopRelease, errNoNativeRun).Maybe()
 
 	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
@@ -422,6 +426,7 @@ func (stage *raceStage) node(t *testing.T, sample *fixture, attempt ids.AttemptI
 		control:   sample.accountManifestControl(attempt),
 		worker:    worker,
 		execution: execution,
+		native:    native,
 	}
 }
 
@@ -455,7 +460,7 @@ func (n *raceNode) announce(t *testing.T, answers chan<- raceAnswer) {
 
 // collectRace waits for both racers rather than blocking forever on the one
 // that did not answer.
-func collectRace(t *testing.T, answers <-chan raceAnswer) [2]raceAnswer {
+func collectRace(t *testing.T, answers <-chan raceAnswer, releaseNative func()) [2]raceAnswer {
 	t.Helper()
 
 	var collected [2]raceAnswer
@@ -463,6 +468,7 @@ func collectRace(t *testing.T, answers <-chan raceAnswer) [2]raceAnswer {
 	for index := range collected {
 		select {
 		case collected[index] = <-answers:
+			releaseNative()
 		case <-time.After(30 * time.Second):
 			t.Fatal("a racing announcement never answered")
 		}
