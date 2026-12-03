@@ -20,8 +20,7 @@ services:
       retries: 12
 
   migrate:
-    image: ${SIGNER_IMAGE:?Set SIGNER_IMAGE to the selected release image}
-    profiles: [maintenance]
+    image: ${SIGNER_IMAGE:-ghcr.io/vilna-io/vks-signer:latest}
     entrypoint: /app/migrate
     command: [-path, /app/db/migrations, -database, '${MIGRATOR_DATABASE_URL:?Set MIGRATOR_DATABASE_URL}', up]
     depends_on:
@@ -29,7 +28,7 @@ services:
         condition: service_healthy
 
   signer:
-    image: ${SIGNER_IMAGE:?Set SIGNER_IMAGE to the selected release image}
+    image: ${SIGNER_IMAGE:-ghcr.io/vilna-io/vks-signer:latest}
     restart: unless-stopped
     stop_grace_period: 90s
     environment:
@@ -45,11 +44,11 @@ services:
     ports:
       - '127.0.0.1:8003:8003'
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   api:
-    image: ${SIGNER_IMAGE:?Set SIGNER_IMAGE to the selected release image}
+    image: ${SIGNER_IMAGE:-ghcr.io/vilna-io/vks-signer:latest}
     entrypoint: /app/api
     restart: unless-stopped
     stop_grace_period: 90s
@@ -69,10 +68,8 @@ services:
       - '127.0.0.1:8080:8080'
       - '127.0.0.1:8002:8002'
     depends_on:
-      postgres:
-        condition: service_healthy
       signer:
-        condition: service_started
+        condition: service_healthy
 
   proxy:
     image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
@@ -89,10 +86,10 @@ services:
       - caddy-config:/config
     depends_on:
       api:
-        condition: service_started
+        condition: service_healthy
 
   ui:
-    image: ghcr.io/vilna-io/vks-signer-app:v0.4.0@sha256:067379525bf1a9b446a743498177e4f7538ce338d05cac29b0cd1294725b3282
+    image: ghcr.io/vilna-io/vks-signer-app:latest
     profiles: [ui]
     restart: unless-stopped
     environment:

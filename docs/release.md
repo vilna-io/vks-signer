@@ -24,9 +24,11 @@ Only a successful default-branch dispatch with `publish: true` enables the separ
 package-write job. It verifies archive checksums and image IDs, loads rather than
 rebuilds each qualified image, refuses existing version tags, pushes
 `ghcr.io/<owner>/<repository>:<version>-amd64` and `:<version>-arm64`, and creates
-`:<version>` from their registry digests. It does not create Git tags or a `latest`
-tag. Treat partial publication as a failed release: choose a new version rather
-than overwrite an architecture tag. Keep package writes restricted to this path;
+`:<version>` from their registry digests. Docker metadata preserves the exact
+`v`-prefixed version and also tags normal releases (including `v0.x.y`) as `latest`;
+prereleases receive only their exact version tag. No extra version aliases or Git
+tags are created. Treat partial publication as a failed release: choose a new
+version rather than overwrite an architecture tag. Keep package writes restricted to this path;
 the preflight cannot prevent an external writer racing the workflow.
 
 The default path must acquire independently reachable immutable native inputs from

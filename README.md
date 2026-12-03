@@ -6,7 +6,7 @@ VKS Signer is a self-hosted threshold-signing node. It separates the management 
 
 ## Get started
 
-Follow [first launch](docs/first-launch.md) using the [Docker Compose bundle](deploy/compose.yaml). It runs a worker, a management API and PostgreSQL; building from source is optional. Apply migrations explicitly before starting either process. The API requires local authentication; network reachability alone does not authorize management actions.
+Follow [first launch](docs/first-launch.md) using the [Docker Compose bundle](deploy/compose.yaml). It starts PostgreSQL, runs migrations, waits for the signing worker to become ready and starts the management API. Images use `latest`; building from source is optional. Keep the node up to date using the documented update steps. The API requires local authentication.
 
 ## Development
 
