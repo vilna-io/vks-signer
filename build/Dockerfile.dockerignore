@@ -30,6 +30,7 @@ mise.*.local.toml
 .golangci.yaml
 .go-arch-lint.yml
 configs
+deploy
 
 # Documentation is not a runtime input.
 docs

@@ -115,6 +115,11 @@ contains `/app/migrate` and `/app/db/migrations`. Capability and LOGIN provision
 belongs to infrastructure, using the example above or its equivalent; then invoke
 `/app/migrate` separately. Executable provisioning SQL is not shipped in the image.
 
+The [Docker Compose bundle](../deploy/compose.yaml) supplies
+[initialization SQL](../deploy/postgres-init.sql) outside the runtime image for a
+new, dedicated PostgreSQL volume. Its `migrate` service is still an explicit
+one-off operation; see [first launch](first-launch.md).
+
 Existing migrations describe clean installation. They do not upgrade retained
 legacy databases or authorize resetting custody data. Native golang-migrate
 version, dirty-state and locking behavior remains in place. Do not adopt or reset
@@ -205,6 +210,31 @@ Run the filesystem copy with the required storage privileges. Record configurati
 and version inputs through the operator's protected backup mechanism; do not copy
 secrets into the repository or ordinary logs. Encrypt and transfer the resulting
 backup before restarting either process.
+
+For the bundled Compose deployment, run from its configuration directory:
+
+```sh
+docker compose stop api signer
+umask 077
+backup="$(mktemp -d)"
+docker compose exec -T postgres pg_dump -U postgres -d vks_signer --format=custom > "$backup/database.dump"
+sudo cp -a data "$backup/data"
+cp -p compose.yaml postgres-init.sql Caddyfile .env "$backup/"
+docker compose exec -T postgres psql -U postgres -d vks_signer -c 'TABLE schema_migrations;' > "$backup/migrations.txt"
+docker compose images --format json > "$backup/images.json"
+```
+
+Use `SIGNER_DATA_PATH` instead of `data` if customized. Keep both runtimes stopped
+until the complete backup has been encrypted and transferred to protected storage.
+The copied `.env` contains database passwords. Never attach this backup to an
+issue or support request.
+
+For a Compose recovery, prepare a separate host with the saved configuration and
+original data directory. Start only PostgreSQL with a new volume, allowing the
+saved initialization SQL to provision the roles, then restore the dump with
+`docker compose exec -T postgres pg_restore -U postgres -d vks_signer --exit-on-error < database.dump`.
+Do not run migrations before restoring the dump. Retain the same image and
+check the migration ledger before the ordered runtime startup below.
 
 Restore only into an isolated installation with both processes stopped. Provision
 the separate database roles and memberships first, restore the matching database
