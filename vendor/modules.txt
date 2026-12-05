@@ -468,7 +468,7 @@ github.com/vilna-io/vks-core/secp256k1
 # github.com/vilna-io/vks-core/chain/bitcoin v0.0.0-20261202023215-27312343bcd6
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-core/chain/bitcoin
-# github.com/vilna-io/vks-core/chain/evm v0.0.0-20261203070043-cac42a34b115
+# github.com/vilna-io/vks-core/chain/evm v0.0.0-20261205173056-764d6c33d08f
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-core/chain/evm
 # github.com/vilna-io/vks-core/chain/tron v0.0.0-20261203070043-cac42a34b115

@@ -28,7 +28,11 @@ The EIP-712 domain is `EIP712Domain(uint256 chainId,address verifyingContract)`;
 the verifying contract is the account, not the delegate. The signed structure is
 `HandleOps(bytes32 data,uint256 nonce,address sponsor)`, with exact typehash spelling.
 Delegate nonce is distinct from EVM account nonce. Delegate addresses must match
-the configured network table, and self-sponsorship is rejected.
+the configured network table, and self-sponsorship is rejected. The table allows
+the Dfns EIP-7702 delegate `0xa34E1E389097409aA65Ff374Af50B402E4A8F5C3`, deployed
+with identical bytecode on Ethereum mainnet (1), BNB Smart Chain (56), Ethereum
+Sepolia (11155111), Ethereum Hoodi (560048) and BNB Smart Chain Testnet (97).
+Sponsored actions on other chains are rejected.
 
 Sponsor envelopes validate ingredient form, low-S action signatures, recovered
 user address, exact packed-user-operation framing and authorization network,

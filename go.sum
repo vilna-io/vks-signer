@@ -261,8 +261,8 @@ github.com/vilna-io/vks-core v0.10.0 h1:x6a0m63s7yf3YQ1F9b1VG/nCFbu7NPMSRGJEqbom
 github.com/vilna-io/vks-core v0.10.0/go.mod h1:pHqgjbFHm11z6xutqSqNZlWbXN9FUzsfEGGaDLC67E4=
 github.com/vilna-io/vks-core/chain/bitcoin v0.0.0-20261202023215-27312343bcd6 h1:X0KnBPaLOP7363iuFF2eMOiXwpFAzTsUxbGuHlbTCpQ=
 github.com/vilna-io/vks-core/chain/bitcoin v0.0.0-20261202023215-27312343bcd6/go.mod h1:mpsOZM5DR67nub8q8pHZA0zP0Sd+VdySUINLeNUxt+s=
-github.com/vilna-io/vks-core/chain/evm v0.0.0-20261203070043-cac42a34b115 h1:f9q5eDBoiI0ChxOV0ZD9uNc9/zZ3mUKs+3lahIsuOLk=
-github.com/vilna-io/vks-core/chain/evm v0.0.0-20261203070043-cac42a34b115/go.mod h1:LCJ3fTDPYe06akYgi2HNWtGzHhhxVfViTDfb/YVkowc=
+github.com/vilna-io/vks-core/chain/evm v0.0.0-20261205173056-764d6c33d08f h1:rswVr2Sc6e8Dh8kqi43ZUcdJNkNyk0Fwt7ZXFoMnl/o=
+github.com/vilna-io/vks-core/chain/evm v0.0.0-20261205173056-764d6c33d08f/go.mod h1:LCJ3fTDPYe06akYgi2HNWtGzHhhxVfViTDfb/YVkowc=
 github.com/vilna-io/vks-core/chain/tron v0.0.0-20261203070043-cac42a34b115 h1:CWtqJYE5RHrNllzrYU4H4mAlJPAc0SioMfeUVtWtgAg=
 github.com/vilna-io/vks-core/chain/tron v0.0.0-20261203070043-cac42a34b115/go.mod h1:0ArEN5eAiBxVGbDkRKiXv+TJipH+5J7L+VoznzkdDjE=
 github.com/vilna-io/vks-core/chaintest v0.5.0 h1:51BgfaQLSnwUy6kQnh/w6VFbjR9Euivuq35oWDQI5J4=
