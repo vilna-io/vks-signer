@@ -10,14 +10,23 @@ type DelegateEntry struct {
 
 // delegateTable restricts installation and sponsored actions to known delegate
 // contracts. Revocation instead authorizes the zero address and needs no entry.
-// The supported Dfns delegate uses handleOps(bytes,uint256,uint256).
+// The supported Dfns delegate uses handleOps(bytes,uint256,uint256). The same
+// delegate bytecode is deployed at the same address on Ethereum mainnet, BNB
+// Smart Chain, Ethereum Sepolia, Ethereum Hoodi and BNB Smart Chain Testnet,
+// so every row shares one entry; the nonce slot is a constant of that code.
 // A fresh map prevents mutation of shared policy.
 func delegateTable() map[uint64]DelegateEntry {
+	dfns := DelegateEntry{
+		Address:   "0xa34E1E389097409aA65Ff374Af50B402E4A8F5C3",
+		NonceSlot: "0x10ee8db8a0021e326896fcf9b44ce61becefe5f52e3dfd0bb294aee9b73bc000",
+	}
+
 	return map[uint64]DelegateEntry{
-		11155111: { // Sepolia
-			Address:   "0xa34E1E389097409aA65Ff374Af50B402E4A8F5C3",
-			NonceSlot: "0x10ee8db8a0021e326896fcf9b44ce61becefe5f52e3dfd0bb294aee9b73bc000",
-		},
+		1:        dfns, // Ethereum mainnet
+		56:       dfns, // BNB Smart Chain
+		97:       dfns, // BNB Smart Chain Testnet
+		560048:   dfns, // Ethereum Hoodi
+		11155111: dfns, // Ethereum Sepolia
 	}
 }
 

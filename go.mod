@@ -29,7 +29,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/vilna-io/vks-core v0.10.0
 	github.com/vilna-io/vks-core/chain/bitcoin v0.0.0-20261202023215-27312343bcd6
-	github.com/vilna-io/vks-core/chain/evm v0.0.0-20261203070043-cac42a34b115
+	github.com/vilna-io/vks-core/chain/evm v0.0.0-20261205173056-764d6c33d08f
 	github.com/vilna-io/vks-core/chain/tron v0.0.0-20261203070043-cac42a34b115
 	github.com/vilna-io/vks-openapi/signer v0.0.0-20261203073720-fcf073e6021e
 	github.com/vilna-io/vks-proto/vks/relay v0.0.0-20261203084404-df9fed64851c
