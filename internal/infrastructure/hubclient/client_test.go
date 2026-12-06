@@ -18,7 +18,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
-	"github.com/vilna-io/vks-signer/internal/testutil/fakerelay"
+	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 )
 
 const dialBound = 5 * time.Second
@@ -45,7 +45,7 @@ func testDescriptors() []pairing.BackendDescriptor {
 func TestTheAdapterSpeaksToTheContractsOwnServer(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 	signerID := ids.SignerIDFromUUID(uuid.New())
 
 	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
@@ -86,7 +86,7 @@ func TestTheAdapterSpeaksToTheContractsOwnServer(t *testing.T) {
 func TestAnEndedStreamReportsAnOrdinaryEnd(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 
 	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
 		Connect(t.Context(), relay.Address())
@@ -166,7 +166,7 @@ func TestConnectingToASilentListenerFailsInsideTheDialBound(t *testing.T) {
 func TestClosingTwiceIsHarmless(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 
 	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
 		Connect(t.Context(), relay.Address())
@@ -183,7 +183,7 @@ func TestClosingTwiceIsHarmless(t *testing.T) {
 func TestClosingUnblocksABlockedRead(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 
 	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
 		Connect(t.Context(), relay.Address())
@@ -216,7 +216,7 @@ func TestClosingUnblocksABlockedRead(t *testing.T) {
 func TestTheDirectoryAsksForExactlyTheSignersItWasGiven(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 
 	left := ids.SignerIDFromUUID(uuid.New())
 	right := ids.SignerIDFromUUID(uuid.New())
@@ -260,7 +260,7 @@ func TestTheDirectoryAsksForExactlyTheSignersItWasGiven(t *testing.T) {
 func TestADirectoryAnswerWithAMalformedIdentifierIsRefused(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 
 	relay.Answer([]*relayv1.SignerBundle{
 		relayv1.SignerBundle_builder{
@@ -288,7 +288,7 @@ func TestADirectoryAnswerWithAMalformedIdentifierIsRefused(t *testing.T) {
 func TestAResolveTheHubNeverAnsweredIsDirectoryUnreachable(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 	relay.AnswerError(status.Error(codes.Unavailable, "no connection is available"))
 
 	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
@@ -309,7 +309,7 @@ func TestAResolveTheHubNeverAnsweredIsDirectoryUnreachable(t *testing.T) {
 func TestAResolveTheHubAnsweredWithARefusalIsNotDirectoryUnreachable(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 	relay.AnswerError(status.Error(codes.NotFound, "no such signer"))
 
 	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).

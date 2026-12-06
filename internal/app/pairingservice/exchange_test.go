@@ -13,7 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubenrollment"
-	"github.com/vilna-io/vks-signer/internal/testutil/fakehub"
+	"github.com/vilna-io/vks-signer/internal/testutil/hubtest"
 )
 
 // These tests compose the actual enrollment adapter and service against the
@@ -27,7 +27,7 @@ func TestBeginCallsTheHubTheTokenNamesAndNoOther(t *testing.T) {
 	t.Parallel()
 
 	exchange := newExchange(t)
-	decoy := fakehub.Start(t, fakehub.Usable(t))
+	decoy := hubtest.Start(t, hubtest.Usable(t))
 
 	pending, err := exchange.service.Begin(t.Context(), exchange.token)
 	require.NoError(t, err)
@@ -75,8 +75,8 @@ func TestTheSubstitutionMatrixIsRefusedOverRealTLS(t *testing.T) {
 	otherKey, _, err := coreidentity.Generate(nil)
 	require.NoError(t, err)
 
-	beginCases := map[string]func(*fakehub.Hub){
-		"begin naming another relay address": func(h *fakehub.Hub) {
+	beginCases := map[string]func(*hubtest.Hub){
+		"begin naming another relay address": func(h *hubtest.Hub) {
 			h.BeginRelay = "attacker.internal:9443"
 		},
 	}
@@ -93,10 +93,10 @@ func TestTheSubstitutionMatrixIsRefusedOverRealTLS(t *testing.T) {
 		})
 	}
 
-	completeCases := map[string]func(*fakehub.Hub){
-		"complete naming another Hub id":        func(h *fakehub.Hub) { h.CompleteHubID = &otherHubID },
-		"complete naming another identity key":  func(h *fakehub.Hub) { h.CompleteKey = otherKey },
-		"complete naming another relay address": func(h *fakehub.Hub) { h.CompleteRelay = "attacker.internal:9443" },
+	completeCases := map[string]func(*hubtest.Hub){
+		"complete naming another Hub id":        func(h *hubtest.Hub) { h.CompleteHubID = &otherHubID },
+		"complete naming another identity key":  func(h *hubtest.Hub) { h.CompleteKey = otherKey },
+		"complete naming another relay address": func(h *hubtest.Hub) { h.CompleteRelay = "attacker.internal:9443" },
 	}
 
 	for name, substitute := range completeCases {
@@ -124,22 +124,22 @@ func TestTheSubstitutionMatrixIsRefusedOverRealTLS(t *testing.T) {
 
 type exchangeFixture struct {
 	service  *managementFixture
-	hub      *fakehub.Hub
+	hub      *hubtest.Hub
 	identity *stubIdentity
 	repo     *stubRepository
 	auditor  *stubAuditor
 	token    string
 }
 
-func newExchange(t *testing.T, tune ...func(*fakehub.Hub)) *exchangeFixture {
+func newExchange(t *testing.T, tune ...func(*hubtest.Hub)) *exchangeFixture {
 	t.Helper()
 
-	hub := fakehub.Usable(t)
+	hub := hubtest.Usable(t)
 	for _, apply := range tune {
 		apply(hub)
 	}
 
-	fakehub.Start(t, hub)
+	hubtest.Start(t, hub)
 
 	identity := newStubIdentity(t)
 	repo := &stubRepository{}

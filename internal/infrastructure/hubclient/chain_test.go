@@ -20,7 +20,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/testutil/hubsession"
+	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -138,7 +138,7 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 	t.Parallel()
 
 	wire := newWireStream()
-	hub := hubsession.NewHub(t)
+	hub := sessiontest.NewHub(t)
 
 	public, private, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
@@ -155,15 +155,15 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 	}})
 
 	supervisor := announcementresponder.NewSupervisor(announcementresponder.Dependencies{
-		Dialer:       hubsession.Dialer{Stream: stream},
-		Pairings:     hubsession.NewPairings(hub),
-		Transactions: hubsession.Transactions{},
-		Identity:     hubsession.Identity{SignerID: signerID, Public: public, Private: private},
-		Control:      hubsession.Silent{},
+		Dialer:       sessiontest.Dialer{Stream: stream},
+		Pairings:     sessiontest.NewPairings(hub),
+		Transactions: sessiontest.Transactions{},
+		Identity:     sessiontest.Identity{SignerID: signerID, Public: public, Private: private},
+		Control:      sessiontest.Silent{},
 		MPC:          unusedRelayPlane{},
-		Drain:        hubsession.NoDrain{},
-		Settings:     hubsession.NewSettings(),
-		Config:       hubsession.Config(),
+		Drain:        sessiontest.NoDrain{},
+		Settings:     sessiontest.NewSettings(),
+		Config:       sessiontest.Config(),
 	}, nil)
 
 	runContext, cancel := context.WithCancel(t.Context())

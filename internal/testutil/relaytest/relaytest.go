@@ -1,4 +1,4 @@
-// Package fakerelay is a Hub relay test double built on the relay contract's
+// Package relaytest is a Hub relay test double built on the relay contract's
 // OWN generated server.
 //
 // It exists so the bytes on the wire are the published V1 contract's rather
@@ -9,7 +9,7 @@
 // It is the one package besides internal/infrastructure/hubclient that imports
 // the generated relay bindings, and that is deliberate — a double of the Hub's
 // relay is written against the Hub's own server.
-package fakerelay
+package relaytest
 
 import (
 	"context"

@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/internal/testutil/pgserver"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgservertest"
 )
 
 // serverStartTimeout bounds starting the package's PostgreSQL container: an
@@ -41,7 +41,7 @@ const sessionVariable = "TESTCONTAINERS_SESSION_ID"
 //nolint:gochecknoglobals // one server per test binary is the unit of isolation; there is no narrower owner.
 var shared struct {
 	once   sync.Once
-	server *pgserver.Server
+	server *pgservertest.Server
 	err    error
 }
 
@@ -60,7 +60,7 @@ func startShared() {
 	ctx, cancel := context.WithTimeout(context.Background(), serverStartTimeout)
 	defer cancel()
 
-	shared.server, shared.err = pgserver.Start(ctx)
+	shared.server, shared.err = pgservertest.Start(ctx)
 }
 
 // serverDSN returns the administrator connection of this binary's server,

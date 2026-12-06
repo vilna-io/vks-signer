@@ -10,7 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -48,7 +48,7 @@ func TestAnAdmittedEnvelopeIsAcknowledgedOnTheWire(t *testing.T) {
 
 	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
 
-	wait.Within(t, delivered, patience, "the envelope was never delivered")
+	waittest.Within(t, delivered, patience, "the envelope was never delivered")
 
 	accepted := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
 		return frame.Kind == pairing.SignerFrameRelayAccepted
@@ -90,7 +90,7 @@ func TestARelayRefusalCarriesThisSessionsIdentity(t *testing.T) {
 
 	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
 
-	wait.Within(t, delivered, patience, "the envelope was never delivered")
+	waittest.Within(t, delivered, patience, "the envelope was never delivered")
 
 	refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
 		return frame.Kind == pairing.SignerFrameError && frame.Error.Code == pairing.ErrorEnvelopeReplay
@@ -124,7 +124,7 @@ func TestASilentRelayReactionAcknowledgesNothing(t *testing.T) {
 
 	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
 
-	wait.Within(t, delivered, patience, "the envelope was never delivered")
+	waittest.Within(t, delivered, patience, "the envelope was never delivered")
 
 	// Long enough for a frame to have been written if one were going to be.
 	require.Never(t, func() bool {

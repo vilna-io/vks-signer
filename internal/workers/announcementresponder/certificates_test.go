@@ -13,7 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 )
 
 // withDKGAttempt arms the Attempt lookup that answers the succeeded DKG
@@ -75,7 +75,7 @@ func TestControlAccountCertificateAcceptsADraftAndAnswersTheAcceptance(t *testin
 	require.Equal(t, []byte("my acceptance"), response.Artifact.Canonical)
 	require.Equal(t, []byte("my signature"), response.Artifact.IdentitySignature)
 
-	checks := wait.Within(t, accepted, recordWait, "the acceptance was never recorded")
+	checks := waittest.Within(t, accepted, recordWait, "the acceptance was never recorded")
 	require.Equal(t, certificate.Hash(), checks.CertificateHash)
 	// No Activate expectation is armed: an unexpected call fails the test by
 	// name — "a draft round activated the account".
@@ -106,8 +106,8 @@ func TestControlAccountCertificateActivatesOnTheCompleteRound(t *testing.T) {
 
 	requireResponse(t, frame, pairing.ResponseCertificateAcceptance)
 
-	wait.Within(t, accepted, recordWait, "the acceptance was never recorded")
-	activation := wait.Within(t, activated, recordWait, "the epoch was never activated")
+	waittest.Within(t, accepted, recordWait, "the acceptance was never recorded")
+	activation := waittest.Within(t, activated, recordWait, "the epoch was never activated")
 	require.Equal(t, certificate.PublicKey, activation.PublicKey)
 	require.Equal(t, certificate.Address, activation.Address)
 	require.Equal(t, certificate.Hash(), activation.CertificateHash)

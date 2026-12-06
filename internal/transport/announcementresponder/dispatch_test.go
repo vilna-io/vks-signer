@@ -12,7 +12,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -63,7 +63,7 @@ func TestTheReaderKeepsReadingWhileEveryControlStrandIsBusy(t *testing.T) {
 
 	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameEnvelope, Envelope: &envelope})
 
-	wait.Within(t, delivered, patience, "the envelope was never delivered")
+	waittest.Within(t, delivered, patience, "the envelope was never delivered")
 
 	close(self.controls.block)
 }
@@ -129,7 +129,7 @@ func TestTheRelayLaneDeliversInOrder(t *testing.T) {
 	}
 
 	for index := range count {
-		envelope := wait.Within(t, delivered, patience, "the envelope was never delivered")
+		envelope := waittest.Within(t, delivered, patience, "the envelope was never delivered")
 		require.Equal(t, uint64(index), envelope.Sequence, "the relay lane delivered out of order")
 	}
 }
@@ -181,7 +181,7 @@ func TestASaturatedRelayLaneNeitherBlocksNorEndsTheSession(t *testing.T) {
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
 	stream.push(t, envelopeFrame(0))
-	wait.Within(t, entered, patience, "the strand never picked the first envelope up")
+	waittest.Within(t, entered, patience, "the strand never picked the first envelope up")
 
 	for sequence := range uint64(7) {
 		stream.push(t, envelopeFrame(sequence+1))
@@ -213,8 +213,8 @@ func TestASaturatedRelayLaneNeitherBlocksNorEndsTheSession(t *testing.T) {
 	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
 
 	close(release)
-	wait.Within(t, delivered, patience, "the envelope was never delivered")
-	wait.Within(t, delivered, patience, "the envelope was never delivered")
+	waittest.Within(t, delivered, patience, "the envelope was never delivered")
+	waittest.Within(t, delivered, patience, "the envelope was never delivered")
 }
 
 // A control the lane cannot admit is answered with the retryable overload

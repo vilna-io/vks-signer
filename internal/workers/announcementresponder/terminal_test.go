@@ -18,7 +18,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
@@ -60,8 +60,8 @@ func TestPermanentExecutionFailuresAreClassifiedStaleAttempt(t *testing.T) {
 			frame := self.announce(t, sample.accountManifestControl(attempt))
 
 			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-			wait.Within(t, begin, recordWait, "the attempt was never begun")
-			row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+			waittest.Within(t, begin, recordWait, "the attempt was never begun")
+			row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 			require.Equal(t, account.AttemptStateFailed, row.state)
 		})
 	}
@@ -86,8 +86,8 @@ func TestARosterMismatchDuringExecutionIsClassifiedPublicKeyMismatch(t *testing.
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
 	requireRefusal(t, frame, pairing.ErrorPublicKeyMismatch)
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
-	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
+	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateFailed, row.state)
 	require.Equal(t, "PUBLIC_KEY_MISMATCH", row.code)
 }
@@ -112,8 +112,8 @@ func TestAnUnclassifiedExecutionFailureIsNativeStateLost(t *testing.T) {
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
 	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
-	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
+	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
 	require.Equal(t, account.ReasonNativeStateLost, row.code)
 }
@@ -155,7 +155,7 @@ func TestClassifyExecutionLeavesAnAttemptAliveWhenTheDirectoryCannotAnswer(t *te
 				"a resolve that could not reach the Hub reached the default classification instead of leaving the row due",
 			)
 			require.Nil(t, frame, "a refusal frame was sent for a control that should have been left due")
-			wait.Within(t, begin, recordWait, "the attempt was never begun")
+			waittest.Within(t, begin, recordWait, "the attempt was never begun")
 		})
 	}
 }
@@ -201,7 +201,7 @@ func TestAnAttemptRowSettledDuringExecutionLeavesTheControlDueAndFreesTheSlot(t 
 	require.ErrorIs(t, announceErr, workersannouncementresponder.ErrAttemptRowSettled,
 		"a stale-row refusal reached the default classification instead of leaving the row due")
 	require.Nil(t, frame, "a refusal frame was sent for a control that should have been left due")
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 
 	// Retryable refusal must release any reservation it acquired.
 	_, err = self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
@@ -258,7 +258,7 @@ func TestARepeatableExecutionFailureFreesWhateverRegistrationItCarries(t *testin
 			// nothing, exactly as the leave-alive tests above assert.
 			_, announceErr := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
 			require.ErrorIs(t, announceErr, sentinel)
-			wait.Within(t, begin, recordWait, "the attempt was never begun")
+			waittest.Within(t, begin, recordWait, "the attempt was never begun")
 
 			// The same attempt must be able to register after retryable failure.
 			_, err = self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
@@ -315,8 +315,8 @@ func TestAClassifiedExecutionFailureFreesARealRegistration(t *testing.T) {
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
 	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
-	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
+	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
 
 	require.ErrorIs(t, probeErr, workersannouncementresponder.ErrJobBusy,
@@ -369,8 +369,8 @@ func TestBackendFailuresBesideAnUnreachableDirectoryAreStillNativeStateLost(t *t
 			frame := self.announce(t, sample.accountManifestControl(attempt))
 
 			requireRefusal(t, frame, pairing.ErrorNativeStateLost)
-			wait.Within(t, begin, recordWait, "the attempt was never begun")
-			row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+			waittest.Within(t, begin, recordWait, "the attempt was never begun")
+			row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 			require.Equal(t, account.AttemptStateNativeStateLost, row.state)
 			require.Equal(t, account.ReasonNativeStateLost, row.code)
 		})
@@ -398,8 +398,8 @@ func TestATransactionIntentInvalidFailureDuringSigningIsClassifiedIntentInvalid(
 	frame := self.announce(t, sample.signingControl(attempt))
 
 	requireRefusal(t, frame, pairing.ErrorIntentInvalid)
-	wait.Within(t, begun, recordWait, "the attempt was never begun")
-	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	waittest.Within(t, begun, recordWait, "the attempt was never begun")
+	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateFailed, row.state)
 	require.Equal(t, "INTENT_INVALID", row.code)
 }
@@ -436,8 +436,8 @@ func TestTerminalWriteSurvivesACancelledContext(t *testing.T) {
 	require.NoError(t, err)
 
 	requireRefusal(t, frame, pairing.ErrorNativeStateLost)
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
-	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
+	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateNativeStateLost, row.state)
 	require.Equal(t, account.ReasonNativeStateLost, row.code)
 }

@@ -20,7 +20,7 @@ clone could not run `mise run test` without hidden setup, and a local run could
 point the suite at a database that held something else.
 
 **Decision.** Each test binary that needs PostgreSQL starts one container
-(`internal/testutil/pgserver`) on first use and removes it when the binary
+(`internal/testutil/pgservertest`) on first use and removes it when the binary
 ends. Tests create one throwaway database per test inside it. No address
 reaches a test through the environment, and a package that needs a database and
 cannot start one fails instead of skipping.

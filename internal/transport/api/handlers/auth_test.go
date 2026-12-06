@@ -13,7 +13,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
@@ -27,7 +27,7 @@ type authProjectionService struct {
 
 func newAuthParity(t *testing.T) (*handlers.Handler, context.Context) {
 	t.Helper()
-	_, principal, _ := authfixture.NewRows(t, time.Now)
+	_, principal, _ := authtest.NewRows(t, time.Now)
 	service := &authProjectionService{t: t, principal: principal}
 	handler := handlers.NewHandler(handlers.Dependencies{Auth: service})
 	authenticatedContexts := make(chan context.Context, 1)

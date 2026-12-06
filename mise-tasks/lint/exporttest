@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="export_test.go re-exports internals and declares no test, benchmark or fuzz function"
+
+set -eu
+
+# An export_test.go is the white-box seam of its package (testing.md R5): it shares the
+# package's unexported names with the external tests and holds nothing that runs. A
+# Test, Benchmark or Fuzz function there is a white-box test under a name the testpackage
+# linter exempts without a reason; it belongs in a file named for its subject under a
+# `//nolint:testpackage` that names the unexported subject.
+hits=$(find . \( -name vendor -o -name testdata -o -name '.?*' \) -prune -o -name export_test.go -print |
+  while read -r file; do
+    grep -Hn '^func \(Test\|Benchmark\|Fuzz\)' "$file" || true
+  done)
+
+if [ -n "$hits" ]; then
+  echo "export_test.go declares test functions:" >&2
+  printf '%s\n' "$hits" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+echo "export_test.go OK: no test function in any export_test.go"
