@@ -67,7 +67,6 @@ func encodeHello(
 		return nil, unmappable("this build announces no usable MPC backend")
 	}
 
-	//nolint:exhaustruct_v5 // reserved wire fields have no builder field; every declared one is set.
 	wire := relayv1.SignerHello_builder{
 		SignerId:          encodeUUID(hello.SignerID.UUID()),
 		HubId:             encodeUUID(hello.HubID.UUID()),

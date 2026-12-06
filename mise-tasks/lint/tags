@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="domain/ and view/ structs carry no serialization tags"
+set -eu
+# shellcheck disable=SC2016 # backticks describe Go tags literally.
+hits=$(grep -rEn '`[^`]*(json|yaml|xml|db|sql|bson):' internal/domain internal/view --include='*.go' || true)
+if [ -n "$hits" ]; then
+  echo "$hits"
+  echo "serialization tags are banned in domain/ and view/"
+  exit 1
+fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Validate catalog identities, component references and documentation navigation"
+#MISE description="The passport renders the identity the code already declares"
 
 set -eu
 fail=0
@@ -29,9 +29,9 @@ if [ "$system_count" != "1" ]; then
   fail=1
 fi
 
-app_name=$(awk -F'"' '/^\tname[[:space:]]*=[[:space:]]*"/ { print $2 }' internal/appinfo/appinfo.go)
+app_name=$(awk -F'"' '/^const Name = "/ { print $2 }' internal/appinfo/appinfo.go)
 if [ "$system_name" != "$app_name" ]; then
-  echo "System is named '$system_name' but appinfo.Name is '$app_name'"
+  echo "System is named '$system_name' but appinfo.Name is '$app_name' — one service, two names"
   fail=1
 fi
 
@@ -39,7 +39,10 @@ binaries=$(find cmd -mindepth 1 -maxdepth 1 -type d -exec basename {} \; | sort)
 components=$(echo "$entities" | awk -F'|' '$1 == "Component" { print $2 }' | sort)
 if [ "$binaries" != "$components" ]; then
   echo "Components and cmd/ binaries disagree:"
+  # Unquoted on purpose: the newline-separated names join onto one line.
+  # shellcheck disable=SC2116,SC2086
   echo "  cmd/:       $(echo $binaries)"
+  # shellcheck disable=SC2116,SC2086
   echo "  Components: $(echo $components)"
   fail=1
 fi
@@ -49,7 +52,7 @@ echo "$entities" | while IFS='|' read -r kind name owner type life system; do
   [ -n "$owner" ] || { echo "$kind/$name declares no spec.owner"; exit 1; }
   case $owner in
     group:*) ;;
-    *) echo "$kind/$name owner must reference a group, found '$owner'"; exit 1 ;;
+    *) echo "$kind/$name is owned by '$owner' — ownership is a group, never a person"; exit 1 ;;
   esac
   case $kind in
     Component|API)
@@ -57,19 +60,26 @@ echo "$entities" | while IFS='|' read -r kind name owner type life system; do
       [ -n "$life" ] || { echo "$kind/$name declares no spec.lifecycle"; exit 1; }
       case $life in
         experimental|production|deprecated) ;;
-        *) echo "$kind/$name has unsupported lifecycle '$life'"; exit 1 ;;
+        *) echo "$kind/$name has lifecycle '$life', outside the vocabulary"; exit 1 ;;
       esac
       [ "$system" = "$system_name" ] || { echo "$kind/$name belongs to system '$system', not '$system_name'"; exit 1; }
       ;;
   esac
 done || fail=1
 
+# shellcheck disable=SC2013 # a reference is one path, with no whitespace
 for ref in $(awk '/\$text:/ { print $2 }' catalog-info.yaml); do
-  [ -f "$ref" ] || { echo "catalog-info.yaml embeds missing file $ref"; fail=1; }
+  [ -f "$ref" ] || { echo "the passport embeds $ref, which does not exist"; fail=1; }
 done
 
-# An advertised API must have a corresponding catalog entity.
+# Every `providesApis` entry names an `API` entity this file declares. The two
+# are added together — by the scaffold, when the `openapi/` folder arrives — and
+# nothing else in the file couples them, so a rename or a half-done addition
+# leaves a Component advertising a contract the catalog cannot resolve. This
+# reference declares neither, which is what its own passport says it holds
+# — the check is documented form here and load-bearing in a scaffolded service.
 declared_apis=$(echo "$entities" | awk -F'|' '$1 == "API" { print $2 }')
+# shellcheck disable=SC2013 # a reference is one path, with no whitespace
 for ref in $(awk '
   /^  providesApis:/ { in_list = 1; next }
   in_list && /^    - / { print $2; next }
@@ -81,23 +91,59 @@ for ref in $(awk '
   }
 done
 
+readme_line=$(awk '
+  /^#/      { next }
+  /^\[!\[/  { next }
+  /^[[:space:]]*$/ { next }
+  { print; exit }
+' README.md)
+passport_line=$(awk -F'description: ' '/^  description:/ { print $2; exit }' catalog-info.yaml | sed -e 's/^"//' -e 's/"$//')
+if [ "$readme_line" != "$passport_line" ]; then
+  echo "the System description and the README's one-line description differ:"
+  echo "  README:   $readme_line"
+  echo "  passport: $passport_line"
+  fail=1
+fi
+
 if grep -q 'backstage.io/techdocs-ref' catalog-info.yaml; then
   [ -f mkdocs.yml ] || { echo "techdocs-ref is declared but mkdocs.yml is absent"; fail=1; }
   [ -f docs/index.md ] || { echo "techdocs-ref is declared but docs/index.md is absent"; fail=1; }
   if [ -f mkdocs.yml ]; then
     grep -q '^site_name:' mkdocs.yml || { echo "mkdocs.yml declares no site_name"; fail=1; }
     grep -q '^nav:' mkdocs.yml || { echo "mkdocs.yml declares no nav — the order would be discovered instead of stated"; fail=1; }
-    dir=$(awk '/^docs_dir:/ { print $2; exit }' mkdocs.yml)
+    dir=$(awk '/^docs_dir:/ { $1 = ""; sub(/[ \t]+#.*$/, ""); print; exit }' mkdocs.yml | tr -d " \"'" | sed -e 's|^\./||' -e 's|/*$||')
     dir=${dir:-docs}
-    for target in $(awk '/^nav:/ { in_nav = 1; next } /^[a-z_]+:/ { in_nav = 0 } in_nav && /^  - / { print $NF }' mkdocs.yml); do
+    # A nav entry is a list item at any depth: `- page.md`, `- Title: page.md`,
+    # or a section `- Title:` that holds further items. Comments are not part
+    # of the entry.
+    nav=$(awk '
+      /^nav:/ { in_nav = 1; next }
+      /^[A-Za-z_]+:/ { in_nav = 0 }
+      in_nav && /^[ \t]*- / {
+        sub(/[ \t]+#.*$/, "")
+        sub(/^[ \t]*- +/, "")
+        if ($0 ~ /: /) sub(/^.*: /, "")
+        else if ($0 ~ /:[ \t]*$/) next
+        gsub(/^[ \t"\x27]+|[ \t"\x27]+$/, "")
+        if ($0 != "") print
+      }
+    ' mkdocs.yml)
+    for target in $nav; do
+      case $target in http://*|https://*) continue ;; esac
       [ -f "$dir/$target" ] || { echo "mkdocs.yml navigates to $dir/$target, which does not exist"; fail=1; }
     done
-    for page in $(find "$dir" -maxdepth 1 -name '*.md' -exec basename {} \;); do
-      grep -q "[ :]$page\$" mkdocs.yml || { echo "$dir/$page is absent from mkdocs.yml's nav"; fail=1; }
+    for page in $(cd "$dir" && find . -name '*.md' | sed 's|^\./||' | sort); do
+      # A translation is not a page of the site: the nav stays in the source
+      # language, and the pointer in the source is what carries a reader to it
+      # (a translated page would otherwise have to appear twice).
+      case ${page##*/} in *.[a-z][a-z].md) continue ;; esac
+      # Process documents are not part of the documentation set.
+      case $page in superpowers/*) continue ;; esac
+      echo "$nav" | grep -qxF "$page" || { echo "$dir/$page is in the document set but absent from mkdocs.yml's nav"; fail=1; }
     done
   fi
 elif [ -f mkdocs.yml ]; then
-  echo "mkdocs.yml exists but no techdocs-ref annotation points at it"
+  echo "mkdocs.yml exists but no techdocs-ref annotation points at it — the site would be built by nobody"
   fail=1
 fi
 

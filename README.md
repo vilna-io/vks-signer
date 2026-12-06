@@ -1,5 +1,7 @@
 # VKS Signer
 
+A threshold-signing node with separate management API and key-share worker processes.
+
 [Apache-2.0 license](LICENSE) · [Security reporting](SECURITY.md)
 
 VKS Signer is a self-hosted threshold-signing node. It separates the management HTTP API from the worker that holds encrypted key shares and participates in signing over authenticated gRPC.
@@ -12,7 +14,6 @@ Follow [first launch](docs/first-launch.md) using the [Docker Compose bundle](de
 
 ```sh
 mise install
-mise run install
 mise run check
 ```
 
@@ -23,6 +24,7 @@ Native compilation supports Linux and macOS on amd64 and arm64. Docker builds ta
 - [Overview](docs/overview.md)
 - [First launch](docs/first-launch.md)
 - [Development](docs/development.md)
+- [Decision log](docs/decisions.md)
 - [Environment reference](docs/environments.md)
 - [PostgreSQL and recovery](docs/postgres.md)
 - [Owner provisioning and recovery](docs/local-auth-operations.md)

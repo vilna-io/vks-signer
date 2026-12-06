@@ -1,22 +1,68 @@
 # Development
 
-Run commands from this repository root with mise. No adjacent checkout is required.
+Run commands from this repository root with mise. No adjacent checkout is required. Every command runs through mise: `go` and the linters are pinned in `mise.toml` and are not assumed to be on `PATH`.
+
+## Prerequisites
+
+- mise, at least the `min_version` in `mise.toml`;
+- `git`, `bash`, `awk`, `grep`, `sed` and `perl`;
+- network access (tools, modules, the native sources, the vulnerability database);
+- a C/C++ toolchain for the native cb-mpc library (`cmake` is pinned by mise);
+- a Docker engine, only for the tasks tagged `docker` (`mise tasks ls --tag docker`): the test suite, `schema:dbml`, `docker:build`, `docker:test` and `docker:smoke`.
+
+With these, a fresh clone passes the static gate:
 
 ```sh
 mise install
-mise run cbmpc:acquire
-mise run cbmpc:build
-mise run cbmpc:check
 mise run check
 ```
 
-Commit `mise.lock` and its generated `.mise/locks` sidecars together. Locked tool installation requires both; an existing local tool cache can hide a missing sidecar.
+`check` builds the native library itself the first time (`mise run cbmpc`, about a minute) and verifies it on every later run. Every task that compiles or type-checks code linking the library depends on that task, so nothing else has to be run first.
 
-Acquisition is separate from compilation. Native inputs are immutable commits in `build/versions.env`; installation uses public headers and archives with validation enabled. Verification rejects changed source, recipes, compiler identity, headers, archives and OpenSSL artifacts. `mise run test:native-provenance` exercises corruption rejection.
+Commit `mise.lock` and its generated `.mise/locks` sidecars together. Locked tool installation requires both; an existing local tool cache can hide a missing sidecar. `mise run lint:locks` fails when a sidecar is not tracked.
 
-`mise run generate` regenerates enums, Wire injectors, SQL code, environment reference, mocks and vendor using their existing owners. `mise run verify` compares generation in an isolated temporary copy; it does not regenerate and restore the working tree. Preserve `wireinject` and `gofuzz`: they serve different purposes.
+## Tasks
 
-`mise run check` runs source checks and isolated generated verification. Native headers must already be installed for type checking. `mise run check:database` creates a disposable PostgreSQL container, runs schema checks and complete tests, then removes the container. `mise run schema:check` and `mise run schema:dbml` also own disposable servers; schema generation writes DBML, while schema verification uses an isolated copy. `mise run db:create` is a local toy-credential helper, not production provisioning. Never supply production credentials to development tasks.
+| Task | What it does |
+|---|---|
+| `mise run check` | Every static gate: lint, architecture, documentation, catalog, goroutine-leak barriers, module pins and tidiness, vulnerabilities. No Docker, no database, no tracked file rewritten. |
+| `mise run test` | The whole suite, fast: no race detector, no coverage. Packages that need PostgreSQL start their own container. |
+| `mise run test:cover` | The same suite under the race detector with a coverage profile (`coverage.txt`), the one pass CI makes. |
+| `mise run test:native-provenance` | Rejects a changed public header, archive or input stamp through the real consumer verifier. |
+| `mise run test:quorum` | Ten native protocol runs of the authorized and forbidden quorums. |
+| `mise run generate` | Regenerates enums, Wire injectors, SQL code, the environment reference, mocks and vendor. |
+| `mise run verify` | Runs `generate` and fails when it moved a committed file. It rewrites tracked files, so it is not part of `check`. |
+| `mise run schema:dbml`, `mise run schema:check` | Regenerate or verify `database/postgres/schema.dbml` from a disposable PostgreSQL started for the run. |
+| `mise run migrate -- up\|down\|version` | Apply, roll back or inspect migrations against `POSTGRES_MIGRATE_URL` (for example in `.env.local`). |
+| `mise run db:create` | Creates the persistent developer database `vks_signer` with public toy credentials; needs `psql` and a server named by `VKS_SIGNER_POSTGRES_ADMIN_URL`. It is not production provisioning, and no other task depends on it. |
+| `mise run build [name]` | Builds `./cmd/<name>` (all commands without a name) into `./bin`. |
+
+A few tasks have no name because the native command is the same command:
+
+| Instead of | Run |
+|---|---|
+| `install` | `mise install`, then `mise run cbmpc` for the native library |
+| `fmt` | `mise x -- golangci-lint fmt` |
+| `lint:fix` | `mise x -- golangci-lint run --fix ./...` |
+| `test:race` | `mise run test:cover` |
+| `check:database` | `mise run test` and `mise run schema:check` |
+| `cbmpc:acquire`, `cbmpc:build`, `cbmpc:check` | `mise run cbmpc` |
+
+Per-repository `go test` flags live in the committed `.env` as `GO_TEST_FLAGS`; per-machine overrides go in `.env.local`.
+
+## Native library
+
+Acquisition is part of the same task as compilation. Native inputs are immutable commits in `build/versions.env`; installation uses public headers and archives with validation enabled. Verification rejects changed source, recipes, compiler identity, headers, archives and OpenSSL artifacts, and `mise run test:native-provenance` exercises corruption rejection.
+
+## Generated files
+
+`mise run generate` regenerates enums, Wire injectors, SQL code, environment reference, mocks and vendor using their existing owners (`go generate` directives next to the code, and `configs/generate.go` for the config-driven generators). `mise run verify` runs it and compares the working tree before and after, so it needs the files it checks to be committed or at least stable. Preserve `wireinject` and `gofuzz`: they serve different purposes.
+
+## Database
+
+Tests that need PostgreSQL start a PostgreSQL container for their package and create one throwaway database per test inside it; nothing is read from the environment and no server has to exist beforehand. `mise run schema:dbml` starts a container of its own; with `POSTGRES_ADMIN_URL` set to a plain libpq URL it creates a uniquely named scratch database on that server instead and drops it when it finishes. Never supply production credentials to development tasks.
+
+## Images and release qualification
 
 ```sh
 mise run build
@@ -24,7 +70,7 @@ mise run docker:build --tag local
 mise run docker:test
 ```
 
-Docker uses the same acquisition/build script and pins as local development. Tests requiring PostgreSQL fail when the required test database is unavailable. Keep API graph, health, gRPC supervision, auth/approval, provider and architecture boundary tests.
+Docker uses the same acquisition/build script and pins as local development. Tests requiring PostgreSQL fail when the container cannot start; they are never skipped. Keep API graph, health, gRPC supervision, auth/approval, provider and architecture boundary tests.
 
 For release qualification, use a recent Docker Engine with Buildx and mise. Run
 each target on a native Linux host of that architecture; QEMU execution is useful

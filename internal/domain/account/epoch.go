@@ -11,7 +11,7 @@ import (
 //
 // ENUM(preparing, material_pending, attested, self_tested, active, retired, failed, quarantined)
 //
-//go:generate go tool go-enum --values --template ../../../configs/go-enum-header.tmpl
+//go:generate go tool go-enum --values
 type EpochState string
 
 // Epoch is one (account, key_epoch) cell: the immutable axis every ceremony,

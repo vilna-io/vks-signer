@@ -38,7 +38,7 @@ jobs:
               case "$path" in
                 docs/environments.md) source=true ;;
                 README.md|docs/*.md) ;;
-                database/*|internal/infrastructure/postgres/*|internal/testutil/pgtest/*)
+                database/*|internal/infrastructure/postgres/*|internal/testutil/pgtest/*|internal/testutil/pgserver/*)
                   source=true; database=true ;;
                 internal/app/*|internal/domain/*|internal/transport/api/*|internal/workers/*)
                   source=true; database=true ;;
@@ -61,9 +61,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      - run: mise run install
-      - run: |
-          mise run check
+      - run: mise run check
+      - run: mise run verify
   native:
     needs: select
     if: needs.select.outputs.native == 'true'
@@ -71,10 +70,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      - run: mise run install
       - run: |
           mise run test:native-provenance
-          mise exec -- env -u VKS_TEST_REQUIRE_POSTGRES -u VKS_TEST_POSTGRES_ADMIN_URL go test ./internal/infrastructure/cbmpc/... ./internal/entrypoints/api/... ./internal/entrypoints/signer/...
+          mise exec -- go test ./internal/infrastructure/cbmpc/... ./internal/entrypoints/api/... ./internal/entrypoints/signer/...
   database:
     needs: select
     if: needs.select.outputs.database == 'true'
@@ -82,9 +80,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
-      - run: mise run install
       - run: |
-          mise run check:database
+          mise run schema:check
+          mise run test:cover
   required:
     if: always()
     needs: [select, docs, source, native, database]

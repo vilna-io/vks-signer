@@ -10,17 +10,13 @@ import (
 // TestMain arms the goroutine-leak barrier every test package carries
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(reporterTestMain{M: m})
+	goleak.VerifyTestMain(m, goleak.Cleanup(closeReporter))
 }
 
-// reporterTestMain closes the stock worker after tests and before leak inspection.
-type reporterTestMain struct{ *testing.M }
-
-func (m reporterTestMain) Run() int {
-	code := m.M.Run()
+// closeReporter closes the stock error-reporting worker after the tests and
+// before leak inspection.
+func closeReporter(int) {
 	if client := sentry.CurrentHub().Client(); client != nil {
 		client.Close()
 	}
-
-	return code
 }

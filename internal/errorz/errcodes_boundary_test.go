@@ -72,7 +72,7 @@ func TestNoErrcodesImport(t *testing.T) {
 			return nil
 		}
 
-		source, readErr := os.ReadFile(path) //nolint:gosec // the path comes from this repository's own tree walk.
+		source, readErr := os.ReadFile(path)
 		require.NoError(t, readErr)
 
 		if !strings.Contains(string(source), errcodesImport) {

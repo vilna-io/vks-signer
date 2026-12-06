@@ -4,7 +4,6 @@
 // domain twin — so the ladder below matches by identity against errorz and
 // never needs the resolveOr fallback the dual-sentinel vocabularies carry.
 
-//nolint:dupl // the twin of accounts.go's directive: same read shape, different aggregate and different refusal vocabulary (errorz single sentinels here).
 package handlers
 
 import (

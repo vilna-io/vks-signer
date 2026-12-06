@@ -13,8 +13,6 @@ import "github.com/google/wire"
 // NewDatabase is deliberately absent: it takes an unexported seam over the
 // pool, so the one place that can satisfy it is the composition root that owns
 // the pool's lifetime.
-//
-//nolint:gochecknoglobals // wire resolves provider sets from package-level values.
 var ProviderSet = wire.NewSet(
 	NewManager,
 	NewAuthRepo,

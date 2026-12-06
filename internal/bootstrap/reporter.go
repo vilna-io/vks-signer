@@ -27,7 +27,6 @@ func InitReporter(cfg config.ReporterConfig, binaryName string) error {
 		return nil
 	}
 	info := appinfo.Current()
-	//nolint:exhaustruct_v5 // retain SDK defaults for error-only reporting
 	err := sentry.Init(sentry.ClientOptions{
 		Dsn:         cfg.DSN,
 		Environment: cfg.Environment,

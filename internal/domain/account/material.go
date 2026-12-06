@@ -24,7 +24,7 @@ import (
 //
 // ENUM(pending, active, retired, quarantined, abandoned)
 //
-//go:generate go tool go-enum --values --template ../../../configs/go-enum-header.tmpl
+//go:generate go tool go-enum --values
 type MaterialState string
 
 // Material is one account epoch's sealed key material: the sealed bytes and

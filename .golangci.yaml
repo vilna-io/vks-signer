@@ -36,7 +36,6 @@ linters:
   disable:
     - gomodguard # deprecated since v2.12.0, replaced by gomodguard_v2 (enabled via default: all)
     - exhaustruct # deprecated since v2.13.0, replaced by exhaustruct_v5 (enabled via default: all)
-    - nolintlint # https://github.com/golangci/golangci-lint/issues/3228
 
     # TODO
     - wsl
@@ -48,18 +47,18 @@ linters:
     - contextcheck
   settings:
     gomoddirectives:
-      # One local replacement is legitimate and no more: a scaffolded service's
-      # own API contract at `./openapi`, while it still lives beside the service
-      # instead of in a repository of its own. A service whose contract already
-      # lives in a repository of its own carries none.
-      # The linter cannot tell that one from any other, so what it enforces is
-      # the narrower half — every other directive it polices stays on.
+      # One local replacement is legitimate: a scaffolded service's own API
+      # contract at `./openapi`, while it still lives beside the service
+      # instead of in a repository of its own. A service whose contract is
+      # already published carries no `replace`, so the exemption stays unused
+      # there. The linter cannot tell that replacement from any other, so what
+      # it enforces is the narrower half — every other directive it polices
+      # stays on.
       replace-local: true
       # --- service-specific ---
       # reason: the native cb-mpc fork is pinned remotely under the upstream import path
       replace-allow-list:
         - github.com/coinbase/cb-mpc-go
-
     varnamelen:
       ignore-names:
         # ── Production vocabulary ──────────────────────────────────────────
@@ -74,9 +73,11 @@ linters:
         - t # types
         - p # problems
         - to
+        - tp # OpenTelemetry TracerProvider
+        - mp # OpenTelemetry MeterProvider
         - v # view.*
-        # ── Test vocabulary ────────────────────────────────
-        # varnamelen runs in _test.go files too; these are the
+        # ── Test vocabulary ────────────────────────────────────────────────
+        # varnamelen runs in _test.go files too; these are the canonical
         # short names tests may use.
         - tc # table-driven case
         - li # line item
@@ -102,7 +103,7 @@ linters:
         - u url.URL
         - f *os.File
         - r rune
-        # ── Test vocabulary ────────────────────────────────
+        # ── Test vocabulary ────────────────────────────────────────────────
         - t testing.T
         - m *testing.M
         - f *fabrix.Fabrix
@@ -110,6 +111,7 @@ linters:
         - js nats.JetStreamContext
         - db *postgres.Database
         - v view.* # view.InvoiceView and friends — app-layer mapper/resolver code
+        - r chi.Router
     depguard:
       rules:
         main:
@@ -151,6 +153,8 @@ linters:
               desc: the domain layer holds no transport types
             - pkg: github.com/avito-tech/go-transaction-manager
               desc: the domain layer knows nothing of transactions
+            # A service adds the module path of its own generated contract here,
+            # as a marked addition: the domain layer holds no generated contract types.
             # --- service-specific ---
             # reason: generated relay and API contract types stay in transport adapters
             - pkg: github.com/vilna-io/vks-proto
@@ -222,6 +226,11 @@ linters:
         - "^github.com/nats-io/nats.go/micro.Config$"
         - "^github.com/jackc/pgx/v5.TxOptions$"
         - "^github.com/getsentry/sentry-go.ClientOptions$"
+        # Protobuf opaque-API builders: the generated code owns every field, and
+        # a builder literal sets only the ones a call needs. An underscore type
+        # name fails revive's var-naming in this repository's own code, so no
+        # type of ours can match.
+        - ".*\\.[A-Za-z0-9_]+_builder$"
 
     forbidigo:
       # Default: [ '^(fmt\.Print(|f|ln)|print|println)$' ]
@@ -231,18 +240,17 @@ linters:
       # which defaults to true.
       forbid:
         - pattern: '^(fmt\.Print(|f|ln)|print|println)$'
-        # The binary writes nothing to its own root filesystem, so
-        # turning on a hardened manifest is a configuration change rather than an
-        # incident. Reading is untouched — these are the calls that create or
-        # modify. A service that genuinely writes to a mounted volume says so
-        # with a nolint naming the path at the call site.
+        # The binary writes nothing to its own root filesystem, so turning on a
+        # hardened manifest is a configuration change rather than an incident.
+        # Reading is untouched — these are the calls that create or modify. A
+        # service that genuinely writes to a mounted volume says so with a
+        # nolint naming the path at the call site.
         - pattern: '^os\.(Create|CreateTemp|WriteFile|Mkdir|MkdirAll|MkdirTemp|OpenFile|Rename|Remove|RemoveAll|Truncate|Symlink|Link)$'
           msg: writes to the container filesystem — a mounted path is the exception and says so with a justified nolint
-        # zerolog's Fatal and Panic end the process from a log
-        # line — os.Exit(1) and panic() once the event is sent — which takes
-        # process death away from the single exit funnel in cmd/main.
-        # The level an operator sets is their floor
-        # to choose; how the process dies is not.
+        # zerolog's Fatal and Panic end the process from a log line — os.Exit(1)
+        # and panic() once the event is sent — which takes process death away
+        # from the single exit funnel in cmd/main. The level an operator sets is
+        # their floor to choose; how the process dies is not.
         - pattern: '^log\.(Fatal|Panic)$'
           msg: ends the process from a log line — return the error to the exit funnel instead
 
@@ -268,9 +276,9 @@ linters:
       # Form first — the `basic` set is `pkg-doc`, `single-pkg-doc`,
       # `start-with-name` and `deprecated`. Not one of them asks for a comment
       # that is not already there: they check what is written. `require-doc`, which
-      # demands one per exported symbol, stays absent: it
-      # would ask for a comment on every exported symbol, including ones whose
-      # package doc already states the contract each of them would restate.
+      # demands one per exported symbol, stays absent — measured on this template it
+      # asks for 480, and 48 of those sit in one package whose own doc already
+      # states the family contract each of them would restate.
       default: basic
       # The one addition: a package anything outside this module could import has to
       # say what it is for. Aimed at `pkg/` by the exclusion further down, because
@@ -280,17 +288,18 @@ linters:
 
     godot:
       # A `go-enum` ENUM(...) block is generator input that has to sit inside the
-      # declaration's doc comment, because that is where go-enum reads it.
-      # Go's own definition of a directive comment —
+      # declaration's doc comment, because that is where go-enum reads it. Go's
+      # own definition of a directive comment —
       # `//(line |extern |export |[a-z0-9]+:[a-z0-9])` — does not cover it, so a
       # prose check reads the block as the end of the sentence. Excluded by shape
       # rather than by file, and in two patterns because matching is per comment
       # line and the shapes fail on different ones: the single-line form on the
       # ENUM line itself, the `/* */` form on its closing paren. Anchoring the
-      # first was tried and does not match.
+      # first was tried and does not match — measured, not assumed. The closer is
+      # `^ ?\)$` because the `// )` form arrives with a leading space.
       exclude:
         - "ENUM\\("
-        - "^\\)$"
+        - "^ ?\\)$"
 
     mnd:
       # List of function patterns to exclude from analysis.
@@ -353,8 +362,8 @@ linters:
       enable-all: true
 
     usetesting:
-      # Off by default upstream; without these two, the t.Context mandate
-      # has no mechanical teeth.
+      # Off by default upstream; without these two, the rule that tests take
+      # their context from t.Context has no mechanical teeth.
       context-background: true
       context-todo: true
 
@@ -372,7 +381,6 @@ linters:
         - .Errorf(
         - errors.New(
         - errors.Join(
-
       ignore-package-globs:
         - google.golang.org/grpc/*
       # --- temporary ---
@@ -425,6 +433,10 @@ linters:
           arguments: ["nolint:"]
 
     nolintlint:
+      # Enabled since 2.15.0. It was disabled for golangci-lint#3228 (an
+      # "unused" report that flipped between runs of one tree); twenty
+      # cold-cache runs over the template at 2.15.0 returned byte-identical
+      # output. A flip found later is the reason to disable it again, here.
       require-specific: true
 
     importas:
@@ -461,10 +473,10 @@ linters:
       - path: "cmd"
         linters: [funlen]
       # An entrypoint's Run is a flat sequence of composition steps in a fixed
-      # order, and a helper performing several of them hides the order the
-      # whole layout exists to make visible. A length check therefore argues
-      # against that layout, so both of them are off here — revive's, and
-      # funlen's statement count, which cmd/ is already excluded from for the same reason.
+      # order, and a helper performing several of them hides the order the whole
+      # layout exists to make visible. A length check therefore argues against
+      # the layout, so both of them are off here — revive's, and funlen's
+      # statement count, which cmd/ is already excluded from for the same reason.
       #
       # The complexity checks go with them, and for the same reason rather than
       # a weaker one: every step that can fail contributes its own `if err !=
@@ -552,6 +564,10 @@ linters:
       # reason: package-level list specs are still declared as globals
       - source: "paging.NewSpec"
         linters: ["gochecknoglobals"]
+      # A TestMain bootstrap declares its providers as package variables; the
+      # exclusion covers that one file and no other test file.
+      - path: '(^|/)main_test\.go$'
+        linters: [gochecknoglobals]
 
       # exhaustruct_v5 5.0.3 panics "makeslice: cap out of range" on the Go 1.27
       # promoted-field literals that modernize's embedlit rewrite produces, and the

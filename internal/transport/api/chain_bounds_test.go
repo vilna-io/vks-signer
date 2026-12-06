@@ -81,7 +81,6 @@ func TestASecondRequestPastTheInFlightCapIsRefused(t *testing.T) {
 	firstDone := make(chan outcome, 1)
 
 	go func() {
-		//nolint:noctx // a bare client call is fine for a background test helper
 		request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/v1/status", nil)
 		request.Header.Set("Authorization", "Bearer boundary-fixture")
 		resp, doErr := server.Client().Do(request)

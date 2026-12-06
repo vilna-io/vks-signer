@@ -8,13 +8,17 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/vilna-io/vks-signer/internal/entrypoints/api"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // Environment mutation requires serial tests. Bind probes and metrics to
 // ephemeral ports so other local processes cannot affect startup results.
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(reporterTestMain{M: m})
+	goleak.VerifyTestMain(m, goleak.Cleanup(func(code int) {
+		closeReporter(code)
+		pgtest.Stop(code)
+	}))
 }
 
 func TestRunLoadsOnlyAPIConfiguration(t *testing.T) {
@@ -48,16 +52,12 @@ func TestRunWrapsAPIConfigurationFailure(t *testing.T) {
 	require.ErrorContains(t, err, "API_DATABASE_URL")
 }
 
-// reporterTestMain closes the stock worker after tests and before leak inspection.
-type reporterTestMain struct{ *testing.M }
-
-func (m reporterTestMain) Run() int {
-	code := m.M.Run()
+// closeReporter closes the stock error-reporting worker after the tests and
+// before leak inspection.
+func closeReporter(int) {
 	if client := sentry.CurrentHub().Client(); client != nil {
 		client.Close()
 	}
-
-	return code
 }
 
 func TestEmptyOriginsFailsBeforeAnyInfrastructureOrOwnerMutation(t *testing.T) {

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+#MISE description="Check layer boundaries with go-arch-lint, then fail when a service-specific component names a path that matches no file"
+set -eu
+go-arch-lint check
+
+# The canon components stay optional (ignoreNotFoundComponents), so a missing
+# `in:` path among them is not an error. A component the service added is: its
+# path is a typo or a directory since renamed, and the linter would skip it
+# silently, leaving the layer it was meant to protect unchecked. Added components
+# sit under a `# --- service-specific ---` or `# --- temporary ---` marker (the
+# canon config's header rule) and run to the next blank line or comment.
+config=.go-arch-lint.yml
+[ -f "$config" ] || { echo "no $config" >&2; exit 1; }
+status=0
+set -f # the globs below are data, not patterns for the shell to expand
+# in: values, one per line: the marked components' `in:` globs, split on commas
+# for the list form `in: [a, b]`.
+paths=$(awk '
+  /^[[:space:]]*#[[:space:]]*---[[:space:]]*(service-specific|temporary)/ { marked = 1; next }
+  /^[[:space:]]*#[[:space:]]*reason:/ { next }
+  /^[[:space:]]*(#.*)?$/ { marked = 0; next }
+  marked && match($0, /in:[[:space:]]*\[?[^}\]]+/) {
+    value = substr($0, RSTART + 3, RLENGTH - 3)
+    gsub(/[\[\]"]/, "", value)
+    n = split(value, parts, ",")
+    for (i = 1; i <= n; i++) {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", parts[i])
+      if (parts[i] != "") print parts[i]
+    }
+  }
+  /^[a-zA-Z]/ { marked = 0 }
+' "$config")
+for glob in $paths; do
+  dir=${glob%%\**}
+  dir=${dir%/}
+  [ -n "$dir" ] || dir=.
+  if [ ! -d "$dir" ] || [ -z "$(find "$dir" -name '*.go' -not -path '*/vendor/*' -print -quit)" ]; then
+    echo "$config: component path '$glob' matches no Go file" >&2
+    status=1
+  fi
+done
+exit "$status"

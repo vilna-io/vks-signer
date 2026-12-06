@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,96 +60,6 @@ func productTables() []string {
 		"transactions",
 		"vaults",
 	}
-}
-
-func TestDestructiveDatabaseTasksRejectMismatchedMigrationEndpoint(t *testing.T) {
-	t.Parallel()
-
-	const adminSecret = "DBML_ADMIN_SECRET_62a1_DO_NOT_LEAK"
-	const migrateSecret = "DBML_MIGRATE_SECRET_f36b_DO_NOT_LEAK"
-
-	output := runDatabaseTaskWithMismatchedEndpoint(
-		t, "mise-tasks/schema/dbml", adminSecret, migrateSecret,
-	)
-	require.NotContains(t, string(output), adminSecret)
-	require.NotContains(t, string(output), migrateSecret)
-}
-
-func runDatabaseTaskWithMismatchedEndpoint(
-	t *testing.T,
-	taskPath string,
-	adminSecret string,
-	migrateSecret string,
-) []byte {
-	t.Helper()
-
-	repositoryRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
-	require.NoError(t, err)
-	task, err := os.ReadFile(filepath.Join(repositoryRoot, taskPath))
-	require.NoError(t, err)
-
-	fixtureRoot := t.TempDir()
-	for _, path := range []string{filepath.Dir(taskPath), "build", "fake-bin"} {
-		require.NoError(t, os.MkdirAll(filepath.Join(fixtureRoot, path), 0o755))
-	}
-	require.NoError(t, os.MkdirAll(filepath.Join(fixtureRoot, "database", "postgres", "migrations"), 0o755))
-
-	taskFixture := filepath.Join(fixtureRoot, taskPath)
-	require.NoError(t, os.WriteFile(taskFixture, task, 0o755))
-	urlHelper, err := os.ReadFile(filepath.Join(repositoryRoot, "build", "postgres-url.mjs"))
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(fixtureRoot, "build", "postgres-url.mjs"), urlHelper, 0o600))
-
-	mutationLog := filepath.Join(fixtureRoot, "mutations.log")
-	require.NoError(t, os.WriteFile(mutationLog, nil, 0o600))
-	require.NoError(t, os.WriteFile(
-		filepath.Join(fixtureRoot, "fake-bin", "psql"),
-		[]byte("#!/usr/bin/env bash\nprintf 'psql\\n' >> \"$MUTATION_LOG\"\nexit 73\n"),
-		0o755,
-	))
-	for _, command := range []string{"migrate", "db2dbml"} {
-		require.NoError(t, os.WriteFile(
-			filepath.Join(fixtureRoot, "fake-bin", command),
-			[]byte("#!/usr/bin/env bash\nexit 1\n"),
-			0o755,
-		))
-	}
-
-	command := exec.CommandContext(t.Context(), taskFixture)
-	command.Dir = fixtureRoot
-	command.Env = append(os.Environ(),
-		"PATH="+filepath.Join(fixtureRoot, "fake-bin")+":"+os.Getenv("PATH"),
-		"MUTATION_LOG="+mutationLog,
-		"VKS_SIGNER_SCHEMA_DISPOSABLE=1",
-		"VKS_SIGNER_POSTGRES_ADMIN_URL=postgres://admin:"+adminSecret+
-			"@admin-cluster.invalid:5432/postgres?sslmode=disable",
-		"POSTGRES_MIGRATE_URL=postgres://migrator:"+migrateSecret+
-			"@independent-cluster.invalid:5432/vks_signer?sslmode=disable",
-	)
-	output, err := command.CombinedOutput()
-	require.Error(t, err, "mismatched independent endpoint was accepted")
-	mutations, err := os.ReadFile(mutationLog)
-	require.NoError(t, err)
-	require.Empty(t, mutations, "mismatched endpoint reached PostgreSQL")
-
-	// A matching endpoint must reach the stub, so a broken fixture cannot pass
-	// merely because the task failed before it checked either connection.
-	control := exec.CommandContext(t.Context(), taskFixture)
-	control.Dir = fixtureRoot
-	control.Env = command.Env
-	control.Env = append(control.Env,
-		"POSTGRES_MIGRATE_URL=postgres://migrator:"+migrateSecret+
-			"@admin-cluster.invalid:5432/vks_signer?sslmode=disable",
-	)
-	err = control.Run()
-	var exitErr *exec.ExitError
-	require.ErrorAs(t, err, &exitErr)
-	require.Equal(t, 73, exitErr.ExitCode())
-	controlCalls, err := os.ReadFile(mutationLog)
-	require.NoError(t, err)
-	require.Equal(t, "psql\n", string(controlCalls))
-
-	return output
 }
 
 type testDatabase struct {

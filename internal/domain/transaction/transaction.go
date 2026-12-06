@@ -17,7 +17,7 @@ import (
 //
 // ENUM(pending_decision, approved, rejected, signing, participation_completed, signed, failed, expired)
 //
-//go:generate go tool go-enum --values --template ../../../configs/go-enum-header.tmpl
+//go:generate go tool go-enum --values
 type State string
 
 // Decision is a manager's verdict on a transaction; the values are lowercase

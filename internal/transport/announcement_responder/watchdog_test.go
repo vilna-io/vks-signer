@@ -24,7 +24,7 @@ type wedgedPairings struct{}
 func (wedgedPairings) Get(ctx context.Context) (*pairing.HubPairing, error) {
 	<-ctx.Done()
 
-	return nil, ctx.Err() //nolint:wrapcheck // a stub answering the interface it implements, not a real adapter.
+	return nil, ctx.Err()
 }
 
 func (wedgedPairings) AdvanceSessionGeneration(context.Context, time.Time) (*pairing.HubPairing, error) {

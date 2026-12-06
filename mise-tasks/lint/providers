@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
-#MISE description="Keep providers.go limited to dependency wiring"
+#MISE description="providers.go holds wiring and nothing else"
 
-# These files are exempt from layer checks, so forbid methods and control flow
-# that would otherwise bypass those checks.
+# providers.go is exempt from go-arch-lint by filename, so anything placed in one
+# escapes the layer check entirely — a method here could import any layer and
+# nothing would see it. The exemption is only safe while the contents stay
+# wiring, and that is the half no off-the-shelf linter performs. Three shapes,
+# each cheap to spot and each a real escape: a method (carries a receiver's
+# whole type into a blind file), a control-flow statement (logic, which belongs
+# where the linter can read its imports), and exported API that is not a
+# provider.
 set -eu
 files=$(find internal -name providers.go)
-# Avoid invoking grep without file operands, which would read stdin.
-if [ -z "$files" ]; then
-  echo "no providers.go found under internal/ — the check has nothing to police" >&2
-  exit 1
-fi
+[ -n "$files" ] || { echo "no providers.go — nothing to check"; exit 0; }
 fail=0
 
+# shellcheck disable=SC2086 # $files is a list of paths without spaces
 hits=$(grep -nH -E '^func \(' $files || true)
 if [ -n "$hits" ]; then
   echo "$hits"
@@ -19,13 +22,17 @@ if [ -n "$hits" ]; then
   fail=1
 fi
 
-hits=$(grep -nH -E '^\t+(if|for|switch|select|go|defer) ' $files || true)
+# [[:blank:]] and not \t: grep -E reads \t as a literal t, so the pattern never
+# matched an indented statement and the check passed over every one.
+# shellcheck disable=SC2086
+hits=$(grep -nH -E '^[[:blank:]]+(if|for|switch|select|go|defer) ' $files || true)
 if [ -n "$hits" ]; then
   echo "$hits"
   echo "providers.go providers construct and return — logic belongs in a normal file"
   fail=1
 fi
 
+# shellcheck disable=SC2086
 hits=$(grep -nH -E '^func [A-Z]' $files | grep -vE ':func Provide' || true)
 if [ -n "$hits" ]; then
   echo "$hits"

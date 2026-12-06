@@ -13,7 +13,7 @@ import (
 //
 // ENUM(invited, accepted, rejected, expired)
 //
-//go:generate go tool go-enum --values --template ../../../configs/go-enum-header.tmpl
+//go:generate go tool go-enum --values
 type State string
 
 // Decision is a manager's verdict on a vault. The values deliberately match

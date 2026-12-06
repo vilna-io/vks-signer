@@ -17,8 +17,6 @@ import (
 // process's configuration and its own shutdown path, which transport reads as
 // plain typed values rather than by importing internal/config
 
-//
-//nolint:gochecknoglobals // wire resolves provider sets from package-level values.
 var ProviderSet = wire.NewSet(
 	handlers.ProviderSet,
 	NewServer,

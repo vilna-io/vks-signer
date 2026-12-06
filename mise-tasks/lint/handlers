@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Check handler test coverage against generated HTTP operations"
+#MISE description="Every contract operation has exactly one handler test, and no test names an operation that is gone"
 
 set -eu
 
@@ -9,7 +9,9 @@ handlers_dir="internal/transport/api/handlers"
 # about the operations a contract declares, and there is no contract here.
 [ -d "$handlers_dir" ] || { echo "no $handlers_dir — nothing to check"; exit 0; }
 
-# Resolve the generated contract through the handlers' actual import graph.
+# The generated package, located through the module graph rather than by path:
+# the template consumes the contract through a `replace`, a scaffolded service
+# through its own module path, and neither spelling is knowable from here.
 oas_import=$(go list -f '{{range .Imports}}{{println .}}{{end}}' ./"$handlers_dir" | grep '/oas$' | head -1)
 [ -n "$oas_import" ] || { echo "$handlers_dir imports no generated oas package" >&2; exit 1; }
 
@@ -44,12 +46,14 @@ fail=0
 if [ -n "$missing" ]; then
   fail=1
   echo "operations with no handler test:" >&2
+  # shellcheck disable=SC2086 # operation names are words, split on purpose
   printf '  %s\n' $missing >&2
 fi
 
 if [ -n "$extra" ]; then
   fail=1
   echo "handler tests naming no operation — renamed or removed from the contract:" >&2
+  # shellcheck disable=SC2086 # operation names are words, split on purpose
   printf '  %s\n' $extra >&2
 fi
 

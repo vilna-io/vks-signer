@@ -11,7 +11,7 @@ import (
 // like every enum in the new canon, and they match ceremony_attempts_kind_check
 // in the baseline migration.
 //
-//go:generate go tool go-enum --values --template ../../../configs/go-enum-header.tmpl
+//go:generate go tool go-enum --values
 type AttemptKind string
 
 const (

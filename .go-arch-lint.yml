@@ -4,7 +4,7 @@ allow:
   depOnAnyVendor: true # vendor/3rd-party allow-listing is out of scope for this lint; it only enforces internal layering
   # A service need not have every optional component below (contracts, domain/ids,
   # ...): without this, go-arch-lint rejects a component whose directory is absent,
-  # and the only way left to lint such a service would be to delete shared lines.
+  # and the only way left to lint such a service would be to delete canon lines.
   ignoreNotFoundComponents: true
 
 # workdir is the module root rather than internal/, so the top-level directories
@@ -14,7 +14,7 @@ exclude:
   - internal/testutil # test-support code (factories/helpers), analogous to the _test.go exclusion below
   - internal/infrastructure/postgres/fabrix # database-backed test factory — test-support code co-located with the repos it exercises, same rationale as testutil above
   - vendor # vendored third-party source — workdir is the module root (see comment above), so vendor/ is now in scope unless excluded; it was never meant to be linted as this project's own layering
-  - mise-tasks # programs behind mise tasks, e.g. lint:goleak's checker: a main package of the standard library alone that imports nothing from this module, plus its parser fixtures under testdata/
+  - mise-tasks # programs behind mise tasks, e.g. the lint:goleak checker and the schema map's: Go packages of this module, some importing third-party modules, plus parser fixtures under testdata/
   - configs # codegen tool config (sqlc.yaml, mockery.yaml, generate.go) — not part of the layered architecture
   - openapi # the API contract: a module of its own with its own gate, reachable from here only as a dependency — arch-lint scans the working directory, so a service whose contract has not moved out yet would otherwise be asked to place another module's generated code in its own layering
   # --- service-specific ---
@@ -90,7 +90,7 @@ components:
 # composition path — cmd (below), entrypoints, bootstrap (both anyProjectDeps)
 # — and everything else receives identity as a value built at the composition
 # root (e.g. transport's middleware.Identity).
-# Shared packages are modules now and fall under
+# Shared packages (gokit, pg, natskit) are modules now and fall under
 # depOnAnyVendor; this file governs only this module's own layering.
 commonComponents:
   - errorz
@@ -151,12 +151,12 @@ deps:
       - domain
 
   # domain_filters is listed here for the identical reason app already
-  # lists it: the decode-side sort-map translates
+  # lists it: pagination's decode-side sort-map translates
   # an oas-generated client enum into paging.SortField(filters.InvoiceOrderByXxx)
   # — a typed reference into the domain's own sortable-field allowlist, not a
   # raw string, so a typo doesn't compile.
   #
-  # workers is listed here: a worker's thin entrypoint
+  # workers is listed here starting with Task 9: a worker's thin entrypoint
   # wrapper (transport/<worker>/worker.go) imports
   # its own workers/<worker> business-logic package by design — that's the
   # whole point of the split (poll cadence and heartbeat here, the actual
@@ -194,16 +194,16 @@ deps:
 
   # workers has NO app grant, and the omission is the rule: a worker owns
   # narrow service and repository methods shaped by what its job needs, and
-  # never reaches a transport-facing app service for reference data.
-  # The grant was present and dead — no worker has ever
+  # never reaches a transport-facing app service for reference data
+  # (the resolver rule). The grant was present and dead — no worker has ever
   # imported internal/app — which is the worst state for a permission: it
-  # licensed the shape the design forbids and nothing would have reported
+  # licensed the shape the standards forbid and nothing would have reported
   # the first import. Its absence is now what machine-enforces the rule.
   #
   # The infrastructure and self grants went the same way and for the same
   # reason: every workers→infrastructure import lives in an excluded
   # providers.go, and no worker imports a sibling worker — the interfaces
-  # each one declares for itself are what the design asks for, and a
+  # each one declares for itself are what the standards ask for, and a
   # sibling grant would license sharing them instead.
   workers:
     mayDependOn:
@@ -223,8 +223,9 @@ deps:
     anyProjectDeps: true # binary main(): starts bootstrap
 
   # cmd/<binary>/main.go is the thinnest possible wrapper: it calls its
-  # matching entrypoints/<binary>.Run(ctx) and hands the returned error to
-  # bootstrap.Exit — the single process-exit funnel. Those two are its
+  # matching entrypoints/<binary>.Run(ctx) and hands the
+  # returned error to bootstrap.Exit — the single process-exit funnel.
+  # Those two are its
   # only intended edges; naming them explicitly documents that instead of
   # leaving cmd as wide as bootstrap/entrypoints themselves.
   cmd:

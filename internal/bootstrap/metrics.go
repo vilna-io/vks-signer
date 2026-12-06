@@ -174,7 +174,6 @@ func (m *Metrics) Shutdown() {
 func buildInfoCollector() prometheus.Collector {
 	info := appinfo.Current()
 
-	//nolint:exhaustruct_v5 // third-party option bag; Namespace, Name, Help and ConstLabels are the whole identity.
 	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 		Namespace: metricNamespace(),
 		Name:      "build_info",

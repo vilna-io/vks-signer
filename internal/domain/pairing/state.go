@@ -11,5 +11,5 @@ package pairing
 //
 // ENUM(unpaired, paired)
 //
-//go:generate go tool go-enum --values --template ../../../configs/go-enum-header.tmpl
+//go:generate go tool go-enum --values
 type State string

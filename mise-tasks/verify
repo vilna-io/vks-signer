@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Regenerate everything and fail if generation moved a committed artifact"
+set -eu
+# Reports, never rewrites: a pipeline that commits its own fix hides the edit
+# somebody made directly in generated output. Not a dependency of `check`, which
+# runs against a tree that is mid-edit and rewrites no tracked file; this asks a
+# different question about that tree.
+#
+# The question is asked as a before/after comparison rather than as "is the tree
+# clean at the end". On a runner's fresh checkout the two are the same, because
+# the tree starts clean; on a workstation only this one answers what was
+# actually asked — did generation move anything — instead of failing over the
+# edit in progress. The status listing catches an output that appeared, the diff
+# catches one whose contents changed.
+before=$(git status --porcelain .; git diff .)
+mise run generate
+after=$(git status --porcelain .; git diff .)
+if [ "$before" != "$after" ]; then
+  echo "generation moved something: a committed artifact had drifted from the source it is derived from." >&2
+  echo "Read it with \`git status\` and \`git diff\`, then commit the regenerated result." >&2
+  exit 1
+fi
