@@ -31,6 +31,7 @@ import (
 
 	"github.com/caarlos0/env/v11"
 	"github.com/go-playground/validator/v10"
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog"
 )
 
@@ -147,12 +148,12 @@ var addressRules = sync.OnceValue(func() *validator.Validate { return validator.
 func Load[T any]() (T, error) {
 	cfg, err := env.ParseAs[T]()
 	if err != nil {
-		return cfg, fmt.Errorf("parsing configuration: %w", err)
+		return cfg, werr.Wrapf(err, "parsing configuration")
 	}
 
 	err = validate.Struct(cfg)
 	if err != nil {
-		return cfg, fmt.Errorf("validating configuration: %w", validationError(err))
+		return cfg, werr.Wrapf(validationError(err), "validating configuration")
 	}
 
 	custom, ok := any(cfg).(interface{ Validate() error })
@@ -160,7 +161,7 @@ func Load[T any]() (T, error) {
 	if ok {
 		err = custom.Validate()
 		if err != nil {
-			return cfg, fmt.Errorf("validating configuration: %w", err)
+			return cfg, werr.Wrapf(err, "validating configuration")
 		}
 	}
 
@@ -181,7 +182,7 @@ func validationError(err error) error {
 			failure.Field(), constraint(failure), rejectedValue(failure)))
 	}
 
-	return fmt.Errorf("%w:\n%s", errInvalidConfig, strings.Join(reasons, "\n"))
+	return werr.Wrapf(errInvalidConfig, "%s", strings.Join(reasons, "\n"))
 }
 
 func constraint(failure validator.FieldError) string {

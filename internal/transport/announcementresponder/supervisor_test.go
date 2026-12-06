@@ -96,7 +96,7 @@ func newHubKeys(t *testing.T) hubKeys {
 	public, private, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
 
-	return hubKeys{id: ids.HubIDFromUUID(uuid.New()), public: public, private: private}
+	return hubKeys{id: ids.HubID(uuid.New()), public: public, private: private}
 }
 
 // helloShape is every value a hostile Hub might substitute in its half of the
@@ -195,7 +195,7 @@ func newFakeIdentity(t *testing.T) *fakeIdentity {
 	public, private, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 
 	return &fakeIdentity{
 		meta: domainsigner.Identity{

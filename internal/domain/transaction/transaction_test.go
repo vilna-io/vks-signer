@@ -15,8 +15,8 @@ import (
 
 func baseTransaction() *transaction.Transaction {
 	return &transaction.Transaction{
-		IntentID:    ids.IntentIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID:   ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID:    ids.IntentID(uuid.Must(uuid.NewV7())),
+		AccountID:   ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:    0,
 		Kind:        evm.ActionTransfer.Kind(),
 		ChainGID:    "eip155:11155111",
@@ -49,7 +49,7 @@ func TestCloneIsolatesEveryMutableField(t *testing.T) {
 		ArtifactHash:  "sha256:bb",
 		DecidedAt:     decidedAt,
 	}
-	base.SigningAttemptID = ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	base.SigningAttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
 	base.State = transaction.StateSigned
 	base.Result = &transaction.StoredResult{
 		RawTransaction:  []byte{0x04},
@@ -90,10 +90,10 @@ func TestSameImmutableInput(t *testing.T) {
 
 	cases := map[string]func(*transaction.Transaction){
 		"different intent id": func(tx *transaction.Transaction) {
-			tx.IntentID = ids.IntentIDFromUUID(uuid.Must(uuid.NewV7()))
+			tx.IntentID = ids.IntentID(uuid.Must(uuid.NewV7()))
 		},
 		"different account": func(tx *transaction.Transaction) {
-			tx.AccountID = ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+			tx.AccountID = ids.AccountID(uuid.Must(uuid.NewV7()))
 		},
 		"different key epoch": func(tx *transaction.Transaction) { tx.KeyEpoch = 2 },
 		"different intent hash": func(tx *transaction.Transaction) {

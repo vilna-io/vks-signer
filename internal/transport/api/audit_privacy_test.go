@@ -37,7 +37,7 @@ func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T)
 		event := fixtureAuditEvent(t, uuid.New())
 		event.ActorKind = kind
 		if kind == audit.ActorHuman {
-			event.Actor = &audit.Actor{UserID: ids.UserIDFromUUID(userID), LoginSnapshot: loginSnapshot}
+			event.Actor = &audit.Actor{UserID: ids.UserID(userID), LoginSnapshot: loginSnapshot}
 		}
 		values = append(values, view.NewAuditEvent(event))
 	}
@@ -148,14 +148,14 @@ func newOperatorPrivacyServer(t *testing.T, dependencies *deps) *httptest.Server
 	t.Helper()
 	now := time.Now()
 	user := auth.User{
-		ID:                 ids.UserIDFromUUID(uuid.New()),
+		ID:                 ids.UserID(uuid.New()),
 		Login:              "privacy-operator",
 		Role:               auth.RoleOperator,
 		State:              auth.UserActive,
 		CredentialsVersion: 1,
 	}
 	session := auth.Session{
-		ID:                 ids.SessionIDFromUUID(uuid.New()),
+		ID:                 ids.SessionID(uuid.New()),
 		UserID:             user.ID,
 		State:              auth.SessionAuthenticated,
 		CredentialsVersion: 1,

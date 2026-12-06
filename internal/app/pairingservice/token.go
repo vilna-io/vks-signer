@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"strconv"
 	"strings"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -45,7 +48,7 @@ func (enrollmentToken) Format(f fmt.State, _ rune) {
 func (enrollmentToken) MarshalJSON() ([]byte, error) {
 	// backend.failure, not a pairing code: this is a programming error in
 	// whatever tried to marshal, never a state of the pairing itself.
-	return nil, fmt.Errorf("enrollment tokens must not be serialized: %w", errorz.BackendFailure)
+	return nil, werr.Wrapf(errorz.BackendFailure, "enrollment tokens must not be serialized")
 }
 
 // tokenPayload is the canonical issuer shape. Older multi-endpoint forms are refused.
@@ -140,6 +143,8 @@ func validateSecret(value string) error {
 // and nothing else — no cause, no input — because the cause of a parse failure
 // is a description of the credential that failed.
 func malformedToken() error {
-	return fmt.Errorf("the enrollment token is not a valid vksenroll:v1 credential: %w: %w",
-		errorz.PairingTokenMalformed, pairing.ErrTokenMalformed)
+	return werr.Wrapf(
+		errors.Join(errorz.PairingTokenMalformed, pairing.ErrTokenMalformed),
+		"the enrollment token is not a valid vksenroll:v1 credential",
+	)
 }

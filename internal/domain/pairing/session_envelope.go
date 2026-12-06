@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -76,5 +77,5 @@ func (e Envelope) Format(state fmt.State, _ rune) {
 // ciphertext with no error at all. Failing loudly turns an accidental
 // json.Marshal into an error instead of a silent leak.
 func (Envelope) MarshalJSON() ([]byte, error) {
-	return nil, fmt.Errorf("relay envelopes must not be serialized: %w", errorz.BackendFailure)
+	return nil, werr.Wrapf(errorz.BackendFailure, "relay envelopes must not be serialized")
 }

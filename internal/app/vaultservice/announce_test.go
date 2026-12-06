@@ -29,7 +29,7 @@ func newAnnouncements(
 ) *vaultservice.Announcements {
 	t.Helper()
 
-	var now vaultservice.Clock = testNow
+	now := testNow
 	if clock != nil {
 		now = clock.Now
 	}

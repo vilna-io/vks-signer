@@ -3,11 +3,11 @@ package transactionservice_test
 import (
 	"crypto/ed25519"
 	"crypto/rand"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
@@ -104,7 +104,7 @@ func (viewFamily) Assemble(chain.Intent, chain.SigningPlan, []chain.Signature) (
 type refusingViewFamily struct{ viewFamily }
 
 func (refusingViewFamily) View(chain.Account, chain.Intent) (chain.View, error) {
-	return chain.View{}, fmt.Errorf("%w: this fixture views nothing", chain.ErrIntentInvalid)
+	return chain.View{}, werr.Wrapf(chain.ErrIntentInvalid, "this fixture views nothing")
 }
 
 // refusingFamily is the family that serves NOTHING: present in the set, so
@@ -410,10 +410,10 @@ func TestAnnounceRefusesARowThatContradictsItsSignedIntent(t *testing.T) {
 
 	for name, drift := range map[string]func(*transactiondomain.Transaction){
 		"the row names another intent id": func(c *transactiondomain.Transaction) {
-			c.IntentID = ids.IntentIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000002ff"))
+			c.IntentID = ids.IntentID(uuid.MustParse("01993c3c-0000-7000-8000-0000000002ff"))
 		},
 		"the row names another account": func(c *transactiondomain.Transaction) {
-			c.AccountID = ids.AccountIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000001ff"))
+			c.AccountID = ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-0000000001ff"))
 		},
 		"the row names another key epoch": func(c *transactiondomain.Transaction) { c.KeyEpoch = 6 },
 		"the row names another kind": func(c *transactiondomain.Transaction) {

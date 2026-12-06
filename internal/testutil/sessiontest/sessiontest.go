@@ -48,7 +48,7 @@ func NewHub(t *testing.T) *Hub {
 	public, private, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
 
-	return &Hub{ID: ids.HubIDFromUUID(uuid.New()), Public: public, private: private}
+	return &Hub{ID: ids.HubID(uuid.New()), Public: public, private: private}
 }
 
 // Pinned is the ONE Hub identity a test process pins. A signer pins the Hub's

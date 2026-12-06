@@ -3,9 +3,10 @@ package encode
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -149,8 +150,10 @@ func (*Encoder) TransactionInsert(
 		Body:    value.View.Body,
 	})
 	if err != nil {
-		return sqlc.TransactionInsertParams{}, fmt.Errorf(
-			"encoding transaction view: %w: %w", errorz.StorageFailure, err)
+		return sqlc.TransactionInsertParams{}, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"encoding transaction view",
+		)
 	}
 
 	return sqlc.TransactionInsertParams{

@@ -73,6 +73,7 @@ func Wire(
 		ProvideBackendDescriptors,
 		ProvideRequestTimeout,
 		ProvideMaxInFlight,
+		ProvideClock,
 	))
 }
 
@@ -94,7 +95,7 @@ func WireAuth(
 			ProvideAuthConfig,
 			ProvideAuthProtector,
 			ProvideAuthSignerID,
-			ProvideAuthClock,
+			ProvideClock,
 		),
 	)
 }

@@ -26,7 +26,7 @@ func TestAuthenticatedDirectoryRefusalIsNeverTransportUnreachable(t *testing.T) 
 			defer cancel()
 			result := make(chan error, 1)
 			go func() {
-				_, err := stream.ResolveSigners(ctx, []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+				_, err := stream.ResolveSigners(ctx, []ids.SignerID{ids.SignerID(uuid.New())})
 				result <- err
 			}()
 			request := <-stream.requests

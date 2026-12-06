@@ -25,7 +25,7 @@ import (
 func attemptID(t *testing.T) ids.AttemptID {
 	t.Helper()
 
-	return ids.AttemptIDFromUUID(uuid.New())
+	return ids.AttemptID(uuid.New())
 }
 
 // The first announcement of a vault manifest persists exactly what the Hub

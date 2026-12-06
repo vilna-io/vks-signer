@@ -2,9 +2,9 @@ package cbmpc
 
 import (
 	"errors"
-	"fmt"
 
 	cbmpc "github.com/coinbase/cb-mpc-go/pkg/mpc"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -218,17 +218,20 @@ func (o mpcOperation) passesKeyMaterial() bool {
 func backendError(operation mpcOperation, err error) error {
 	switch {
 	case errors.Is(err, cbmpc.ErrNetworkFailure), errors.Is(err, cbmpc.ErrTransportClosed):
-		return fmt.Errorf("cbmpc: %s: %w: %w", operation, ErrTransport, err)
+		return werr.Wrapf(errors.Join(ErrTransport, err), "cbmpc: %s", operation)
 	case errors.Is(err, cbmpc.ErrInvalidKeyShare), errors.Is(err, cbmpc.ErrInvalidData):
-		return fmt.Errorf("cbmpc: %s: %w: %w", operation, ErrInvalidBlob, err)
+		return werr.Wrapf(errors.Join(ErrInvalidBlob, err), "cbmpc: %s", operation)
 	case errors.Is(err, cbmpc.ErrProtocolFailure):
 		// Expose E_INSUFFICIENT through the domain tag so workers can classify an
 		// access refusal without importing the concrete native adapter.
-		return fmt.Errorf("cbmpc: %s: %w: %w: %w", operation, ErrRefusedByBackend, mpc.ErrForbiddenQuorum, err)
+		return werr.Wrapf(errors.Join(ErrRefusedByBackend, mpc.ErrForbiddenQuorum, err), "cbmpc: %s", operation)
 	case errors.Is(err, cbmpc.ErrInvalidParameter) && operation.passesKeyMaterial():
-		return fmt.Errorf("cbmpc: %s: %w: %w: %w",
-			operation, ErrKeyMaterialMismatch, errorz.CeremonyPublicKeyMismatch, err)
+		return werr.Wrapf(
+			errors.Join(ErrKeyMaterialMismatch, errorz.CeremonyPublicKeyMismatch, err),
+			"cbmpc: %s",
+			operation,
+		)
 	default:
-		return fmt.Errorf("cbmpc: %s: %w: %w", operation, ErrBackendUnclassified, err)
+		return werr.Wrapf(errors.Join(ErrBackendUnclassified, err), "cbmpc: %s", operation)
 	}
 }

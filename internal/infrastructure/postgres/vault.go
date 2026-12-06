@@ -3,9 +3,10 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -14,8 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/decode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/encode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
-	"github.com/vilna-io/vks-signer/pkg/mix"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type VaultRepo struct {
@@ -40,7 +39,7 @@ func (r *VaultRepo) Insert(ctx context.Context, value *vault.Vault) (bool, error
 		return true, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return false, storageError(err, "inserting vault")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting vault")
 	}
 
 	return r.resolveInsertConflict(ctx, value)
@@ -53,12 +52,12 @@ func (r *VaultRepo) GetByVaultID(ctx context.Context, vaultID ids.VaultID) (*vau
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting vault")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting vault")
 	}
 
 	stored, err := r.decoder.Vault(row)
 	if err != nil {
-		return nil, storageError(err, "decoding vault")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
 	}
 
 	return stored, nil
@@ -71,12 +70,12 @@ func (r *VaultRepo) GetByVaultHash(ctx context.Context, vaultHash string) (*vaul
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting vault by hash")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting vault by hash")
 	}
 
 	stored, err := r.decoder.Vault(row)
 	if err != nil {
-		return nil, storageError(err, "decoding vault")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
 	}
 
 	return stored, nil
@@ -93,12 +92,12 @@ func (r *VaultRepo) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "locking vault")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking vault")
 	}
 
 	stored, err := r.decoder.Vault(row)
 	if err != nil {
-		return nil, storageError(err, "decoding vault")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
 	}
 
 	return stored, nil
@@ -111,7 +110,7 @@ func (r *VaultRepo) UpdateDecision(ctx context.Context, value *vault.Vault) (int
 	}
 	affected, err := r.sql.VaultUpdateDecision(ctx, client, r.encoder.VaultDecision(value))
 	if err != nil {
-		return 0, storageError(err, "updating vault decision")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "updating vault decision")
 	}
 
 	return affected, nil
@@ -124,17 +123,17 @@ func (r *VaultRepo) SelectAll(
 	states ...vault.State,
 ) ([]*vault.Vault, error) {
 	rows, err := r.sql.VaultSelectAll(ctx, r.database.client(ctx), sqlc.VaultSelectAllParams{
-		States:  mix.SliceConvert(states, func(state vault.State) string { return string(state) }),
-		OrderBy: pager.OrderBy(), OrderDesc: pager.Desc(),
+		States:  stateNames(states),
+		OrderBy: pager.Field(), OrderDesc: pager.Desc(),
 		PageOffset: postgresInt64(pager.Offset()), PageLimit: postgresInt64(pager.Limit()),
 	})
 	if err != nil {
-		return nil, storageError(err, "listing vaults")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing vaults")
 	}
 
 	stored, err := r.decoder.Vaults(rows)
 	if err != nil {
-		return nil, storageError(err, "decoding vaults")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vaults")
 	}
 
 	return stored, nil
@@ -144,10 +143,10 @@ func (r *VaultRepo) Count(ctx context.Context, states ...vault.State) (int64, er
 	count, err := r.sql.VaultCount(
 		ctx,
 		r.database.client(ctx),
-		mix.SliceConvert(states, func(state vault.State) string { return string(state) }),
+		stateNames(states),
 	)
 	if err != nil {
-		return 0, storageError(err, "counting vaults")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting vaults")
 	}
 
 	return count, nil
@@ -160,7 +159,7 @@ func (r *VaultRepo) Count(ctx context.Context, states ...vault.State) (int64, er
 func (r *VaultRepo) ExpireSweep(ctx context.Context, now time.Time) (int64, error) {
 	affected, err := r.sql.VaultExpireSweep(ctx, r.database.client(ctx), encodeTimestamp(now))
 	if err != nil {
-		return 0, storageError(err, "expiring vault invitations")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "expiring vault invitations")
 	}
 
 	return affected, nil
@@ -180,8 +179,7 @@ func (r *VaultRepo) resolveInsertConflict(ctx context.Context, value *vault.Vaul
 		return false, nil
 	}
 	if existing != nil {
-		return false, fmt.Errorf("vault id was reused with different immutable input: %w",
-			errorz.VaultImmutableMismatch)
+		return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault id was reused with different immutable input")
 	}
 
 	existing, findErr = r.GetByVaultHash(ctx, value.VaultHash)
@@ -192,10 +190,8 @@ func (r *VaultRepo) resolveInsertConflict(ctx context.Context, value *vault.Vaul
 		return false, nil
 	}
 	if existing != nil {
-		return false, fmt.Errorf("vault hash was reused by a different manifest: %w",
-			errorz.VaultImmutableMismatch)
+		return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault hash was reused by a different manifest")
 	}
 
-	return false, fmt.Errorf("vault insert conflicted with a row no longer readable: %w",
-		errorz.StorageFailure)
+	return false, werr.Wrapf(errorz.StorageFailure, "vault insert conflicted with a row no longer readable")
 }

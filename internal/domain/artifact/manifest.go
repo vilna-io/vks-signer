@@ -1,10 +1,11 @@
 package artifact
 
 import (
-	"fmt"
+	"errors"
 	"math"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 )
 
@@ -19,7 +20,7 @@ func CheckAccountManifest(
 ) error {
 	err := manifest.Validate()
 	if err != nil {
-		return fmt.Errorf("%w: %w", ErrManifestMismatch, err)
+		return werr.Wrap(errors.Join(ErrManifestMismatch, err))
 	}
 
 	// The accepted manifest is re-hashed rather than compared against a stored
@@ -31,8 +32,11 @@ func CheckAccountManifest(
 		// Neither hash is printed. Both are public, but an error message is a
 		// channel out of this process and the account id is what an operator
 		// acts on; the hashes are in the artifacts themselves.
-		return fmt.Errorf("%w: account %s names a vault this signer has not accepted",
-			ErrManifestMismatch, manifest.AccountID)
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s names a vault this signer has not accepted",
+			manifest.AccountID,
+		)
 	}
 
 	// The key epoch is an untrusted uint64 on the wire and a signed int64 in
@@ -43,15 +47,23 @@ func CheckAccountManifest(
 	// arrive as a CHECK constraint the Hub redelivers forever instead of the
 	// terminal answer a permanent input defect earns.
 	if manifest.KeyEpoch > math.MaxInt64 {
-		return fmt.Errorf("%w: account %s names a key epoch this signer cannot store",
-			ErrManifestMismatch, manifest.AccountID)
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s names a key epoch this signer cannot store",
+			manifest.AccountID,
+		)
 	}
 
 	// Strictly after, matching vks-core's own structural rule: a manifest whose
 	// window ends at this instant has no time left in it.
 	if now.UnixMilli() >= manifest.ExpiresAtUnixMs {
-		return fmt.Errorf("%w: account %s expired at %d and it is now %d",
-			ErrManifestExpired, manifest.AccountID, manifest.ExpiresAtUnixMs, now.UnixMilli())
+		return werr.Wrapf(
+			ErrManifestExpired,
+			"account %s expired at %d and it is now %d",
+			manifest.AccountID,
+			manifest.ExpiresAtUnixMs,
+			now.UnixMilli(),
+		)
 	}
 
 	return nil

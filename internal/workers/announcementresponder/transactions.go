@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 
@@ -47,7 +47,7 @@ func (w *Worker) transactionDecision(
 		return w.refuseIntent(
 			ctx,
 			control,
-			audit.AccountSubject(ids.AccountIDFromUUID(intent.AccountID)),
+			audit.AccountSubject(ids.AccountID(intent.AccountID)),
 			intent.Hash(),
 			err,
 		)
@@ -92,9 +92,9 @@ func (w *Worker) signingAttempt(
 	control := frame.forAccount(intent.AccountID, intent.AccountManifestHash, intent.KeyEpoch).
 		forResource(intent.IntentID)
 
-	value, err := w.transactions.Get(ctx, ids.IntentIDFromUUID(intent.IntentID))
+	value, err := w.transactions.Get(ctx, ids.IntentID(intent.IntentID))
 	if err != nil {
-		return nil, fmt.Errorf("reading the transaction this attempt signs: %w", err)
+		return nil, werr.Wrapf(err, "reading the transaction this attempt signs")
 	}
 
 	if value == nil {
@@ -114,7 +114,7 @@ func (w *Worker) signingAttempt(
 		return payload(pairing.ResponseTransactionResult, value.Result.PayloadBytes), nil
 	}
 
-	if !w.now().UTC().Before(value.ExpiresAt) {
+	if !w.now().Before(value.ExpiresAt) {
 		// The parent window closed. No signature is produced under an intent
 		// whose own window has passed, whatever deadline the Hub announces.
 		return refuse(pairing.ErrorAttemptExpired,
@@ -147,16 +147,16 @@ func (w *Worker) settleIntent(
 ) (*pairing.SignerFrame, error) {
 	if value.IntentHash != intent.Hash() || !bytes.Equal(value.IntentBytes, canonicalBytes) {
 		err := w.evidence.Record(
-			ctx, audit.AccountSubject(value.AccountID), audit.EventMismatchDetected, value.IntentHash, w.now().UTC())
+			ctx, audit.AccountSubject(value.AccountID), audit.EventMismatchDetected, value.IntentHash, w.now())
 		if err != nil {
-			return nil, fmt.Errorf("recording the intent conflict: %w", err)
+			return nil, werr.Wrapf(err, "recording the intent conflict")
 		}
 
 		return refuse(pairing.ErrorStaleAttempt,
 			"this intent identifier was already received with different bytes", control), nil
 	}
 
-	if value.AccountID != ids.AccountIDFromUUID(intent.AccountID) || uint64(value.KeyEpoch) != intent.KeyEpoch {
+	if value.AccountID != ids.AccountID(intent.AccountID) || uint64(value.KeyEpoch) != intent.KeyEpoch {
 		return refuse(pairing.ErrorStaleAttempt,
 			"this attempt names an account or epoch other than the stored intent's", control), nil
 	}
@@ -186,7 +186,7 @@ func (w *Worker) runSigning(
 
 	err = w.transactions.BeginSigning(ctx, attempt.AttemptID)
 	if err != nil {
-		return nil, fmt.Errorf("starting the signing attempt: %w", err)
+		return nil, werr.Wrapf(err, "starting the signing attempt")
 	}
 
 	result, release, err := w.execution.RunSigning(ctx, SigningRequest{
@@ -228,7 +228,7 @@ func (w *Worker) runSigning(
 	}
 
 	if err != nil {
-		return nil, fmt.Errorf("recording the transaction result: %w", err)
+		return nil, werr.Wrapf(err, "recording the transaction result")
 	}
 
 	return payload(pairing.ResponseTransactionResult, result.Result), nil
@@ -247,7 +247,7 @@ func (w *Worker) completeParticipation(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("recording this signer's part in the signature: %w", err)
+		return nil, werr.Wrapf(err, "recording this signer's part in the signature")
 	}
 
 	//nolint:nilnil // took part, produced no result: nothing to say.
@@ -284,7 +284,7 @@ func (w *Worker) settleLiveSigning(
 		return nil, true, nil
 	}
 
-	over, err := expired(attempt, announcedDeadline(control, live), value.ExpiresAt, w.now().UTC())
+	over, err := expired(attempt, announcedDeadline(control, live), value.ExpiresAt, w.now())
 	if err != nil {
 		return nil, false, err
 	}
@@ -296,7 +296,7 @@ func (w *Worker) settleLiveSigning(
 	recorded, err := w.transactions.FailSigning(
 		ctx, attempt.AttemptID, account.AttemptStateExpired, account.ReasonAttemptExpired)
 	if err != nil {
-		return nil, false, fmt.Errorf("expiring the signing attempt whose deadline passed: %w", err)
+		return nil, false, werr.Wrapf(err, "expiring the signing attempt whose deadline passed")
 	}
 
 	if !recorded {
@@ -324,9 +324,9 @@ func (w *Worker) refuseIntent(
 ) (*pairing.SignerFrame, error) {
 	switch {
 	case errors.Is(cause, errorz.TransactionImmutableMismatch):
-		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, intentHash, w.now().UTC())
+		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, intentHash, w.now())
 		if err != nil {
-			return nil, fmt.Errorf("recording the transaction conflict: %w", err)
+			return nil, werr.Wrapf(err, "recording the transaction conflict")
 		}
 
 		// Resolve the immutable-mismatch sentinel matched by this branch. An outer
@@ -360,7 +360,7 @@ func (w *Worker) refuseIntent(
 		return refuse(pairing.ErrorAttemptExpired,
 			"the transaction this intent names has a closed window", control), nil
 	default:
-		return nil, fmt.Errorf("receiving the announced transaction: %w", cause)
+		return nil, werr.Wrapf(cause, "receiving the announced transaction")
 	}
 }
 
@@ -377,9 +377,9 @@ func (w *Worker) refuseSigning(
 ) (*pairing.SignerFrame, error) {
 	switch {
 	case errors.Is(cause, account.ErrAttemptConflict):
-		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, intentHash, w.now().UTC())
+		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, intentHash, w.now())
 		if err != nil {
-			return nil, fmt.Errorf("recording the signing attempt conflict: %w", err)
+			return nil, werr.Wrapf(err, "recording the signing attempt conflict")
 		}
 
 		// STALE_ATTEMPT stays explicit: the guard names a DOMAIN sentinel,
@@ -424,19 +424,22 @@ func (w *Worker) receivedIntent(
 	canonicalBytes []byte,
 	control announcement,
 ) (*transactiondomain.Transaction, *pairing.SignerFrame, error) {
-	now := w.now().UTC()
+	now := w.now()
 	expiresAt := time.UnixMilli(intent.ExpiresAtUnixMs).UTC()
 
 	if !now.Before(expiresAt) {
-		return nil, nil, fmt.Errorf("the announced transaction's window closed at %s: %w",
-			expiresAt, errorz.CeremonyExpired)
+		return nil, nil, werr.Wrapf(
+			errorz.CeremonyExpired,
+			"the announced transaction's window closed at %s",
+			expiresAt,
+		)
 	}
 
-	accountID := ids.AccountIDFromUUID(intent.AccountID)
+	accountID := ids.AccountID(intent.AccountID)
 
 	existing, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading the account this intent names: %w", err)
+		return nil, nil, werr.Wrapf(err, "reading the account this intent names")
 	}
 
 	if existing == nil {
@@ -460,7 +463,7 @@ func (w *Worker) receivedIntent(
 
 	//nolint:exhaustruct_v5 // a pending transaction carries no description, decision or result yet.
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intent.IntentID),
+		IntentID:    ids.IntentID(intent.IntentID),
 		AccountID:   accountID,
 		KeyEpoch:    existing.KeyEpoch,
 		Kind:        intent.Kind,
@@ -579,14 +582,14 @@ func refuseInvalidIntent(
 func decodeIntent(canonicalBytes []byte) (*artifacts.TransactionIntent, error) {
 	intent, err := artifacts.DecodeTransactionIntent(canonicalBytes)
 	if err != nil {
-		return nil, fmt.Errorf("decoding the announced intent: %w", err)
+		return nil, werr.Wrapf(err, "decoding the announced intent")
 	}
 
 	err = intent.Validate()
 	if err != nil {
 		return nil, &intentValidationError{
 			intent: intent,
-			cause:  fmt.Errorf("validating the announced intent: %w", err),
+			cause:  werr.Wrapf(err, "validating the announced intent"),
 		}
 	}
 

@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 func TestIdentifierTypesAreDistinct(t *testing.T) {
@@ -40,25 +39,24 @@ func TestIdentifiersRoundTripAtUUIDBoundaries(t *testing.T) {
 	t.Parallel()
 
 	raw := uuid.MustParse("01993c3c-0000-7000-8000-000000000001")
-	require.Equal(t, raw, ids.SignerIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.HubIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.VaultIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.AccountIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.AttemptIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.IntentIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.EventIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.MessageIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.UserIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.SessionIDFromUUID(raw).UUID())
-	require.Equal(t, raw, ids.GenerationIDFromUUID(raw).UUID())
+	require.Equal(t, raw, ids.SignerID(raw).UUID())
+	require.Equal(t, raw, ids.HubID(raw).UUID())
+	require.Equal(t, raw, ids.VaultID(raw).UUID())
+	require.Equal(t, raw, ids.AccountID(raw).UUID())
+	require.Equal(t, raw, ids.AttemptID(raw).UUID())
+	require.Equal(t, raw, ids.IntentID(raw).UUID())
+	require.Equal(t, raw, ids.EventID(raw).UUID())
+	require.Equal(t, raw, ids.MessageID(raw).UUID())
+	require.Equal(t, raw, ids.UserID(raw).UUID())
+	require.Equal(t, raw, ids.SessionID(raw).UUID())
+	require.Equal(t, raw, ids.GenerationID(raw).UUID())
 }
 
 func TestSignerIDOwnsTextSerialization(t *testing.T) {
 	t.Parallel()
 
 	const encoded = "01993c3c-0000-7000-8000-000000000101"
-	signerID, err := ids.ParseSignerID(encoded)
-	require.NoError(t, err)
+	signerID := ids.SignerID(uuid.MustParse(encoded))
 	require.Equal(t, encoded, signerID.String())
 
 	text, err := signerID.MarshalText()
@@ -73,8 +71,6 @@ func TestSignerIDOwnsTextSerialization(t *testing.T) {
 	require.NoError(t, decoded.UnmarshalText(text))
 	require.Equal(t, signerID, decoded)
 
-	err = decoded.UnmarshalText([]byte("not-a-uuid"))
-	require.Error(t, err)
-	require.ErrorIs(t, err, errorz.RequestInvalid,
-		"the refusal must carry the registry's classification")
+	require.Error(t, decoded.UnmarshalText([]byte("not-a-uuid")))
+	require.Equal(t, signerID, decoded, "a refused text leaves the value as it was")
 }

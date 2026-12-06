@@ -2,11 +2,11 @@ package transaction
 
 import (
 	"bytes"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
 
@@ -134,18 +134,22 @@ const MaxKindLength = 64
 // Empty kinds are rejected earlier by TransactionIntent.Validate.
 func CheckKind(kind protocol.IntentKind) error {
 	if !utf8.ValidString(string(kind)) {
-		return fmt.Errorf("%w: it is not valid UTF-8", ErrUnstorableKind)
+		return werr.Wrapf(ErrUnstorableKind, "it is not valid UTF-8")
 	}
 
 	// Only U+0000 encodes to a 0x00 byte in UTF-8, so after the check above
 	// this is the byte-level rule as well as the rune-level one.
 	if strings.ContainsRune(string(kind), 0) {
-		return fmt.Errorf("%w: it carries a NUL", ErrUnstorableKind)
+		return werr.Wrapf(ErrUnstorableKind, "it carries a NUL")
 	}
 
 	if len(kind) > MaxKindLength {
-		return fmt.Errorf("%w: it is %d bytes, past the %d this signer stores",
-			ErrUnstorableKind, len(kind), MaxKindLength)
+		return werr.Wrapf(
+			ErrUnstorableKind,
+			"it is %d bytes, past the %d this signer stores",
+			len(kind),
+			MaxKindLength,
+		)
 	}
 
 	return nil

@@ -2,10 +2,11 @@ package pairingservice_test
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
@@ -32,10 +33,9 @@ func (e *lostCompletion) Complete(
 		return completed, err
 	}
 	if len(e.submissions) == 1 {
-		return pairing.EnrollmentCompletion{}, fmt.Errorf(
-			"completion acknowledgement lost: %w: %w",
-			pairing.ErrHubUnavailable,
-			pairing.ErrEnrollmentTransient,
+		return pairing.EnrollmentCompletion{}, werr.Wrapf(
+			errors.Join(pairing.ErrHubUnavailable, pairing.ErrEnrollmentTransient),
+			"completion acknowledgement lost",
 		)
 	}
 

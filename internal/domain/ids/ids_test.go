@@ -28,14 +28,10 @@ func TestEveryOwnedConstructorProducesAUUIDv7(t *testing.T) {
 	assertUUIDv7(t, "NewGenerationID", ids.NewGenerationID)
 }
 
-func assertUUIDv7[T interface{ UUID() uuid.UUID }](t *testing.T, name string, newID func() (T, error)) {
+func assertUUIDv7[T interface{ UUID() uuid.UUID }](t *testing.T, name string, newID func() T) {
 	t.Helper()
 
-	id, err := newID()
-	if err != nil {
-		require.FailNow(t, "assertion failed", "%s: %v", name, err)
-	}
-
+	id := newID()
 	raw := id.UUID()
 	require.Equal(t, wantVersion, raw.Version(), "%s produced the wrong UUID version", name)
 	require.Equal(t, uuid.RFC4122, raw.Variant(), "%s produced the wrong UUID variant", name)
@@ -51,16 +47,10 @@ func TestIdentifiersSortInGenerationOrder(t *testing.T) {
 
 	const count = 64
 
-	previous, err := ids.NewEventID()
-	if err != nil {
-		require.FailNow(t, "assertion failed", "NewEventID: %v", err)
-	}
+	previous := ids.NewEventID()
 
 	for i := range count {
-		next, nextErr := ids.NewEventID()
-		if nextErr != nil {
-			require.FailNow(t, "assertion failed", "NewEventID: %v", nextErr)
-		}
+		next := ids.NewEventID()
 
 		// String order and byte order agree for a UUID, and the string is what
 		// an ORDER BY on a uuid column compares in effect.

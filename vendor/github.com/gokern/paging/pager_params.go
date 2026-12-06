@@ -2,7 +2,7 @@ package paging
 
 // PagerParams provides access to pagination parameters for the presentation
 // layer. It abstracts pagination information without exposing SQL-specific
-// details — useful for API response metadata.
+// details — useful for response metadata.
 type PagerParams interface {
 	// Limit returns the number of items per page.
 	Limit() uint64
@@ -12,9 +12,9 @@ type PagerParams interface {
 	OrderBy() string
 	// Desc returns true if sorting is descending, false for ascending.
 	Desc() bool
-	// TotalPages calculates the total number of pages for a given total item count.
-	// Always returns at least 1.
-	TotalPages(total int64) uint64
+	// TotalPages returns the number of pages for a total item count; see
+	// [TotalPages].
+	TotalPages(total int64) int
 }
 
 // pagerParams implements PagerParams.
@@ -29,7 +29,10 @@ var _ PagerParams = (*pagerParams)(nil)
 
 func newPagerParams[T ~string](pager Pager[T]) PagerParams {
 	return &pagerParams{
-		limit: pager.limit, page: pager.page, orderBy: string(pager.orderBy), desc: pager.orderDesc,
+		limit:   pager.limit,
+		page:    pager.page,
+		orderBy: string(pager.orderBy),
+		desc:    pager.orderDesc,
 	}
 }
 
@@ -49,6 +52,6 @@ func (p *pagerParams) Desc() bool {
 	return p.desc
 }
 
-func (p *pagerParams) TotalPages(total int64) uint64 {
+func (p *pagerParams) TotalPages(total int64) int {
 	return TotalPages(total, p.limit)
 }

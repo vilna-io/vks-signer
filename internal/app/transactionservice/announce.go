@@ -3,9 +3,9 @@ package transactionservice
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -37,7 +37,7 @@ type Announcements struct {
 	chains   chain.Set
 	identity Identity
 	auditor  AuditAppender
-	now      Clock
+	now      func() time.Time
 }
 
 // AttemptRepository is the adopted-attempt table, as this package needs it.
@@ -83,7 +83,7 @@ func NewAnnouncements(
 	chains chain.Set,
 	identity Identity,
 	auditor AuditAppender,
-	now Clock,
+	now func() time.Time,
 ) *Announcements {
 	return &Announcements{
 		manager: manager, repo: repo, attempts: attempts, accounts: accounts,
@@ -116,12 +116,16 @@ func (a *Announcements) Announce(
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("receiving the announced transaction: %w", err)
+		return nil, werr.Wrapf(err, "receiving the announced transaction")
 	}
 
 	if value.RefusedAtIngress() {
-		return nil, fmt.Errorf("the announced intent %s is recorded refused under %s: %w",
-			value.IntentID, *value.FailureCode, transactiondomain.ErrIntentInvalid)
+		return nil, werr.Wrapf(
+			transactiondomain.ErrIntentInvalid,
+			"the announced intent %s is recorded refused under %s",
+			value.IntentID,
+			*value.FailureCode,
+		)
 	}
 
 	return value, nil
@@ -135,7 +139,7 @@ func (a *Announcements) Get(
 ) (*transactiondomain.Transaction, error) {
 	value, err := a.repo.GetByIntentID(ctx, intentID)
 	if err != nil {
-		return nil, fmt.Errorf("getting the announced transaction: %w", err)
+		return nil, werr.Wrapf(err, "getting the announced transaction")
 	}
 
 	return value, nil
@@ -237,7 +241,7 @@ func (a *Announcements) CompleteSigning(ctx context.Context, outcome ResultDTO) 
 		return a.storeSigningResult(ctx, outcome)
 	})
 	if err != nil {
-		return fmt.Errorf("recording the transaction result: %w", err)
+		return werr.Wrapf(err, "recording the transaction result")
 	}
 
 	return nil
@@ -254,7 +258,7 @@ func (a *Announcements) CompleteParticipation(
 		return a.storeParticipation(ctx, intentID, attemptID)
 	})
 	if err != nil {
-		return fmt.Errorf("completing signing participation: %w", err)
+		return werr.Wrapf(err, "completing signing participation")
 	}
 
 	return nil
@@ -299,20 +303,19 @@ func (a *Announcements) FailSigning(
 func (a *Announcements) storeParticipation(ctx context.Context, intentID ids.IntentID, attemptID ids.AttemptID) error {
 	parent, err := a.repo.GetLockByIntentID(ctx, intentID)
 	if err != nil {
-		return fmt.Errorf("locking the transaction: %w", err)
+		return werr.Wrapf(err, "locking the transaction")
 	}
 	if parent == nil {
-		return fmt.Errorf("this signer has no transaction with that identifier: %w", transactiondomain.ErrNotFound)
+		return werr.Wrapf(transactiondomain.ErrNotFound, "this signer has no transaction with that identifier")
 	}
 	attempt, err := a.attempts.GetLockByAttemptID(ctx, attemptID)
 	if err != nil {
-		return fmt.Errorf("locking the signing attempt: %w", err)
+		return werr.Wrapf(err, "locking the signing attempt")
 	}
 	if attempt == nil {
-		return fmt.Errorf(
-			"this signer has no signing attempt with that identifier: %w: %w",
-			errorz.AccountAttemptNotFound,
-			account.ErrAttemptNotFound,
+		return werr.Wrapf(
+			errors.Join(errorz.AccountAttemptNotFound, account.ErrAttemptNotFound),
+			"this signer has no signing attempt with that identifier",
 		)
 	}
 
@@ -341,7 +344,7 @@ func (a *Announcements) storeParticipationOnLockedRows(
 	}
 	affected, err := a.repo.UpdateParticipation(ctx, parent, attempt.AttemptID)
 	if err != nil {
-		return fmt.Errorf("storing signing participation: %w", err)
+		return werr.Wrapf(err, "storing signing participation")
 	}
 	if affected != 1 {
 		return refusedSuperseded(attempt.AttemptID)
@@ -370,17 +373,17 @@ func (a *Announcements) participationInstant(
 	if parent.State != transactiondomain.StateSigning || attempt.State.Terminal() {
 		return time.Time{}, refusedSuperseded(attempt.AttemptID)
 	}
-	now := a.now().UTC()
+	now := a.now()
 	err := attempt.Succeed(nil, "", now)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("marking the attempt succeeded: %w", err)
+		return time.Time{}, werr.Wrapf(err, "marking the attempt succeeded")
 	}
 	affected, err := a.attempts.UpdateOutcome(ctx, attempt)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("updating the signing attempt: %w", err)
+		return time.Time{}, werr.Wrapf(err, "updating the signing attempt")
 	}
 	if affected != 1 {
-		return time.Time{}, fmt.Errorf("the signing attempt update matched no row: %w", errorz.StorageFailure)
+		return time.Time{}, werr.Wrapf(errorz.StorageFailure, "the signing attempt update matched no row")
 	}
 
 	return now, nil
@@ -447,20 +450,20 @@ func (a *Announcements) store(
 ) (*transactiondomain.Transaction, error) {
 	inserted, insertErr := a.repo.Insert(ctx, candidate)
 	if insertErr != nil {
-		return nil, fmt.Errorf("inserting the transaction intent: %w", insertErr)
+		return nil, werr.Wrapf(insertErr, "inserting the transaction intent")
 	}
 
 	if inserted {
 		subject := audit.AccountSubject(candidate.AccountID)
 		_, appendErr := a.auditor.Append(ctx, subject, audit.EventTransactionReceived, candidate.IntentHash, a.now())
 		if appendErr != nil {
-			return nil, fmt.Errorf("recording the received transaction: %w", appendErr)
+			return nil, werr.Wrapf(appendErr, "recording the received transaction")
 		}
 	}
 
 	persisted, readErr := a.repo.GetByIntentID(ctx, candidate.IntentID)
 	if readErr != nil {
-		return nil, fmt.Errorf("reading back the transaction intent: %w", readErr)
+		return nil, werr.Wrapf(readErr, "reading back the transaction intent")
 	}
 
 	return persisted, nil
@@ -476,7 +479,7 @@ func (a *Announcements) settled(
 ) (*transactiondomain.Transaction, error) {
 	stored, err := a.repo.GetByIntentID(ctx, candidate.IntentID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the transaction intent this announcement names: %w", err)
+		return nil, werr.Wrapf(err, "reading the transaction intent this announcement names")
 	}
 
 	if stored == nil {
@@ -485,8 +488,11 @@ func (a *Announcements) settled(
 	}
 
 	if !stored.SameImmutableInput(candidate) {
-		return nil, fmt.Errorf("the announcement reuses intent identifier %s with different bytes: %w",
-			candidate.IntentID, errorz.TransactionImmutableMismatch)
+		return nil, werr.Wrapf(
+			errorz.TransactionImmutableMismatch,
+			"the announcement reuses intent identifier %s with different bytes",
+			candidate.IntentID,
+		)
 	}
 
 	return stored, nil
@@ -524,12 +530,12 @@ func (a *Announcements) recordRefusal(
 ) (*transactiondomain.Transaction, error) {
 	failErr := candidate.Fail(transactiondomain.ReasonIntentInvalid, a.now())
 	if failErr != nil {
-		return nil, fmt.Errorf("refusing the announced transaction intent: %w", failErr)
+		return nil, werr.Wrapf(failErr, "refusing the announced transaction intent")
 	}
 
 	inserted, insertErr := a.repo.Insert(ctx, candidate)
 	if insertErr != nil {
-		return nil, fmt.Errorf("inserting the refused transaction intent: %w", insertErr)
+		return nil, werr.Wrapf(insertErr, "inserting the refused transaction intent")
 	}
 
 	if !inserted {
@@ -543,9 +549,11 @@ func (a *Announcements) recordRefusal(
 		// wrote is live and still decidable. The storage class leaves the
 		// control due instead, so the next delivery meets one row and settles
 		// it.
-		return nil, fmt.Errorf(
-			"the announced intent %s was written by another announcement while it was being refused: %w",
-			candidate.IntentID, errorz.StorageFailure)
+		return nil, werr.Wrapf(
+			errorz.StorageFailure,
+			"the announced intent %s was written by another announcement while it was being refused",
+			candidate.IntentID,
+		)
 	}
 
 	// The intent, its account, the chain it named and WHICH refusal it was --
@@ -563,12 +571,12 @@ func (a *Announcements) recordRefusal(
 
 	_, appendErr := a.auditor.Append(ctx, subject, audit.EventTransactionRefused, candidate.IntentHash, a.now())
 	if appendErr != nil {
-		return nil, fmt.Errorf("recording the refusal of the transaction: %w", appendErr)
+		return nil, werr.Wrapf(appendErr, "recording the refusal of the transaction")
 	}
 
 	persisted, readErr := a.repo.GetByIntentID(ctx, candidate.IntentID)
 	if readErr != nil {
-		return nil, fmt.Errorf("reading back the refused transaction intent: %w", readErr)
+		return nil, werr.Wrapf(readErr, "reading back the refused transaction intent")
 	}
 
 	return persisted, nil
@@ -587,7 +595,7 @@ func (a *Announcements) recordRefusal(
 // still finds each.
 func (a *Announcements) recordForgery(ctx context.Context, intentID ids.IntentID, cause error) error {
 	if !errors.Is(cause, transactiondomain.ErrApprovalUnverified) {
-		return fmt.Errorf("adopting the signing attempt: %w", cause)
+		return werr.Wrapf(cause, "adopting the signing attempt")
 	}
 
 	auditErr := a.manager.Do(ctx, func(ctx context.Context) error {
@@ -604,18 +612,18 @@ func (a *Announcements) recordForgery(ctx context.Context, intentID ids.IntentID
 			subject = audit.AccountSubject(value.AccountID)
 		}
 
-		_, appendErr := a.auditor.Append(ctx, subject, audit.EventMismatchDetected, payload, a.now().UTC())
+		_, appendErr := a.auditor.Append(ctx, subject, audit.EventMismatchDetected, payload, a.now())
 		if appendErr != nil {
-			return fmt.Errorf("recording the unverifiable approval: %w", appendErr)
+			return werr.Wrapf(appendErr, "recording the unverifiable approval")
 		}
 
 		return nil
 	})
 	if auditErr != nil {
-		return fmt.Errorf("adopting the signing attempt: %w: %w", cause, auditErr)
+		return werr.Wrapf(errors.Join(cause, auditErr), "adopting the signing attempt")
 	}
 
-	return fmt.Errorf("adopting the signing attempt: %w", cause)
+	return werr.Wrapf(cause, "adopting the signing attempt")
 }
 
 func (a *Announcements) adoptSigningAttempt(
@@ -624,12 +632,11 @@ func (a *Announcements) adoptSigningAttempt(
 ) (*account.Attempt, error) {
 	locked, err := a.repo.GetLockByIntentID(ctx, adoption.IntentID)
 	if err != nil {
-		return nil, fmt.Errorf("locking the transaction: %w", err)
+		return nil, werr.Wrapf(err, "locking the transaction")
 	}
 
 	if locked == nil {
-		return nil, fmt.Errorf("this signer has no transaction with that identifier: %w",
-			transactiondomain.ErrNotFound)
+		return nil, werr.Wrapf(transactiondomain.ErrNotFound, "this signer has no transaction with that identifier")
 	}
 
 	err = a.approved(ctx, locked)
@@ -640,7 +647,7 @@ func (a *Announcements) adoptSigningAttempt(
 	previous := locked.SigningAttemptID
 
 	if previous == adoption.AttemptID {
-		return a.adoptAttemptRow(ctx, signingAttemptOf(locked, adoption, a.now().UTC()))
+		return a.adoptAttemptRow(ctx, signingAttemptOf(locked, adoption, a.now()))
 	}
 
 	// The parent window is the intent's own, read from the row this call
@@ -651,7 +658,7 @@ func (a *Announcements) adoptSigningAttempt(
 		return nil, err
 	}
 
-	candidate := signingAttemptOf(locked, adoption, a.now().UTC())
+	candidate := signingAttemptOf(locked, adoption, a.now())
 
 	adopted, err := a.adoptAttemptRow(ctx, candidate)
 	if err != nil {
@@ -693,13 +700,18 @@ func (a *Announcements) approved(ctx context.Context, locked *transactiondomain.
 	// whose result the row already stores, which is what an operator acts on;
 	// a general state refusal in front of it would replace that with less.
 	if !locked.State.Adoptable() {
-		return fmt.Errorf("a transaction in %s takes no signing attempt: %w",
-			locked.State, errorz.TransactionStateInvalid)
+		return werr.Wrapf(
+			errorz.TransactionStateInvalid,
+			"a transaction in %s takes no signing attempt",
+			locked.State,
+		)
 	}
 
 	if locked.Decision == nil || locked.Decision.Decision != transactiondomain.DecisionApproved {
-		return fmt.Errorf("this transaction carries no manager approval to sign under: %w: %w",
-			errorz.TransactionNotApproved, transactiondomain.ErrNotApproved)
+		return werr.Wrapf(
+			errors.Join(errorz.TransactionNotApproved, transactiondomain.ErrNotApproved),
+			"this transaction carries no manager approval to sign under",
+		)
 	}
 
 	// The refusal this can produce carries ErrApprovalUnverified, which is
@@ -719,19 +731,23 @@ func (a *Announcements) approved(ctx context.Context, locked *transactiondomain.
 func (a *Announcements) verifyApproval(ctx context.Context, locked *transactiondomain.Transaction) error {
 	metadata, err := a.identity.Metadata(ctx)
 	if err != nil {
-		return fmt.Errorf("reading signer identity to verify the stored approval: %w", err)
+		return werr.Wrapf(err, "reading signer identity to verify the stored approval")
 	}
 
 	signed, err := artifact.Decode(locked.Decision.ArtifactBytes)
 	if err != nil {
-		return fmt.Errorf("the stored approval is not a signed artifact: %w: %w: %w",
-			errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified, err)
+		return werr.Wrapf(
+			errors.Join(errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified, err),
+			"the stored approval is not a signed artifact",
+		)
 	}
 
 	approval, err := artifacts.DecodeTransactionApproval(signed.Canonical)
 	if err != nil {
-		return fmt.Errorf("the stored approval does not decode as one: %w: %w: %w",
-			errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified, err)
+		return werr.Wrapf(
+			errors.Join(errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified, err),
+			"the stored approval does not decode as one",
+		)
 	}
 
 	// The signature travelled beside the canonical bytes, which is where
@@ -741,8 +757,10 @@ func (a *Announcements) verifyApproval(ctx context.Context, locked *transactiond
 
 	err = approval.Verify(metadata.IdentityPublicKey)
 	if err != nil {
-		return fmt.Errorf("the stored approval does not verify under this signer's identity key: %w: %w: %w",
-			errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified, err)
+		return werr.Wrapf(
+			errors.Join(errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified, err),
+			"the stored approval does not verify under this signer's identity key",
+		)
 	}
 
 	return boundTo(approval, locked, metadata.SignerID)
@@ -756,8 +774,10 @@ func boundTo(
 ) error {
 	intent, err := artifacts.DecodeTransactionIntent(locked.IntentBytes)
 	if err != nil {
-		return fmt.Errorf("decoding the intent the stored approval should be about: %w: %w: %w",
-			errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified, err)
+		return werr.Wrapf(
+			errors.Join(errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified, err),
+			"decoding the intent the stored approval should be about",
+		)
 	}
 
 	// Named per axis so a refusal says WHICH binding failed; no identifier is
@@ -765,17 +785,20 @@ func boundTo(
 	mismatches := map[string]bool{
 		"signer":        approval.SignerID != self.UUID(),
 		"decision":      approval.Decision != artifacts.DecisionAccepted,
-		"intent":        ids.IntentIDFromUUID(approval.IntentID) != locked.IntentID,
+		"intent":        ids.IntentID(approval.IntentID) != locked.IntentID,
 		"intent hash":   approval.IntentHash != locked.IntentHash,
-		"account":       ids.AccountIDFromUUID(approval.AccountID) != locked.AccountID,
+		"account":       ids.AccountID(approval.AccountID) != locked.AccountID,
 		"key epoch":     approval.KeyEpoch != uint64(locked.KeyEpoch),
 		"manifest hash": approval.AccountManifestHash != intent.AccountManifestHash,
 	}
 
 	for axis, drifted := range mismatches {
 		if drifted {
-			return fmt.Errorf("the stored approval's %s is not this transaction's: %w: %w",
-				axis, errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified)
+			return werr.Wrapf(
+				errors.Join(errorz.TransactionNotApproved, transactiondomain.ErrApprovalUnverified),
+				"the stored approval's %s is not this transaction's",
+				axis,
+			)
 		}
 	}
 
@@ -794,26 +817,28 @@ func (a *Announcements) repoint(
 ) error {
 	signErr := locked.StartSigning(fresh, now)
 	if signErr != nil {
-		return fmt.Errorf("pointing the transaction at its signing attempt: %w", signErr)
+		return werr.Wrapf(signErr, "pointing the transaction at its signing attempt")
 	}
 
 	affected, err := a.repo.UpdateSigningAttempt(ctx, locked, previous)
 	if err != nil {
-		return fmt.Errorf("pointing the transaction at its signing attempt: %w", err)
+		return werr.Wrapf(err, "pointing the transaction at its signing attempt")
 	}
 
 	// The query matches on the attempt this call read under its lock, so no
 	// row means somebody else repointed it first — a refusal, never an
 	// overwrite of a pointer nobody here saw.
 	if affected != 1 {
-		return fmt.Errorf("this transaction was repointed at another signing attempt: %w: %w",
-			errorz.AccountAttemptNotRemintable, account.ErrAttemptNotRemintable)
+		return werr.Wrapf(
+			errors.Join(errorz.AccountAttemptNotRemintable, account.ErrAttemptNotRemintable),
+			"this transaction was repointed at another signing attempt",
+		)
 	}
 
 	_, err = a.auditor.Append(
 		ctx, audit.AccountSubject(locked.AccountID), audit.EventCeremonyStarted, locked.IntentHash, now)
 	if err != nil {
-		return fmt.Errorf("recording the adopted signing attempt: %w", err)
+		return werr.Wrapf(err, "recording the adopted signing attempt")
 	}
 
 	return nil
@@ -844,13 +869,16 @@ func (a *Announcements) replaceable(
 	// been skipped entirely for a non-terminal attempt past its deadline,
 	// which is the one path that returns without consulting it.
 	if locked.State.Signed() {
-		return fmt.Errorf("this transaction already stores the result signing attempt %s produced: %w: %w",
-			previous, errorz.AccountAttemptNotRemintable, account.ErrAttemptNotRemintable)
+		return werr.Wrapf(
+			errors.Join(errorz.AccountAttemptNotRemintable, account.ErrAttemptNotRemintable),
+			"this transaction already stores the result signing attempt %s produced",
+			previous,
+		)
 	}
 
 	current, err := a.attempts.GetLockByAttemptID(ctx, previous)
 	if err != nil {
-		return fmt.Errorf("locking the signing attempt being replaced: %w", err)
+		return werr.Wrapf(err, "locking the signing attempt being replaced")
 	}
 
 	if current == nil {
@@ -875,10 +903,10 @@ func (a *Announcements) replaceable(
 		// ErrUncappedDeadline, answered through the signing refusal path's
 		// default branch, which needs the sentinel's identity rather than
 		// a wire code.
-		return fmt.Errorf("judging the signing attempt a fresh identifier would replace: %w", err)
+		return werr.Wrapf(err, "judging the signing attempt a fresh identifier would replace")
 	}
 
-	if !current.State.Terminal() && !a.now().UTC().Before(deadline) {
+	if !current.State.Terminal() && !a.now().Before(deadline) {
 		// The row this holds is already locked, so the transition is written
 		// through it rather than through a second SELECT ... FOR UPDATE of the
 		// same id in the same transaction.
@@ -911,13 +939,18 @@ func (a *Announcements) replaceable(
 func refusedReplacement(current *account.Attempt) error {
 	previous := current.AttemptID
 	if current.State.Terminal() {
-		return fmt.Errorf("signing attempt %s cannot be replaced by a fresh identifier: %w: %w",
-			previous, errorz.AccountAttemptNotRemintable, account.ErrAttemptNotRemintable)
+		return werr.Wrapf(
+			errors.Join(errorz.AccountAttemptNotRemintable, account.ErrAttemptNotRemintable),
+			"signing attempt %s cannot be replaced by a fresh identifier",
+			previous,
+		)
 	}
 
-	return fmt.Errorf("signing attempt %s is still live for this transaction: %w: %w: %w",
-		previous, errorz.AccountAttemptNotRemintable,
-		account.ErrAttemptStillLive, account.ErrAttemptNotRemintable)
+	return werr.Wrapf(
+		errors.Join(errorz.AccountAttemptNotRemintable, account.ErrAttemptStillLive, account.ErrAttemptNotRemintable),
+		"signing attempt %s is still live for this transaction",
+		previous,
+	)
 }
 
 // expireAttempt adapts the domain command to writeAttempt's shape, and stays
@@ -932,7 +965,7 @@ func refusedReplacement(current *account.Attempt) error {
 func expireAttempt(locked *account.Attempt, now time.Time) error {
 	err := locked.Expire(now)
 	if err != nil {
-		return fmt.Errorf("marking the attempt expired: %w", err)
+		return werr.Wrapf(err, "marking the attempt expired")
 	}
 
 	return nil
@@ -947,13 +980,16 @@ func (a *Announcements) adoptAttemptRow(
 ) (*account.Attempt, error) {
 	existing, err := a.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the signing attempt: %w", err)
+		return nil, werr.Wrapf(err, "reading the signing attempt")
 	}
 
 	if existing != nil {
 		if !existing.SameAdoption(candidate) {
-			return nil, fmt.Errorf("the Hub reused attempt %s for different immutable input: %w: %w",
-				candidate.AttemptID, errorz.AccountAttemptConflict, account.ErrAttemptConflict)
+			return nil, werr.Wrapf(
+				errors.Join(errorz.AccountAttemptConflict, account.ErrAttemptConflict),
+				"the Hub reused attempt %s for different immutable input",
+				candidate.AttemptID,
+			)
 		}
 
 		return existing, nil
@@ -961,7 +997,7 @@ func (a *Announcements) adoptAttemptRow(
 
 	_, err = a.attempts.Insert(ctx, candidate)
 	if err != nil {
-		return nil, fmt.Errorf("inserting the signing attempt: %w", err)
+		return nil, werr.Wrapf(err, "inserting the signing attempt")
 	}
 
 	// From the row, never from the candidate — the same rule the ceremony
@@ -970,11 +1006,11 @@ func (a *Announcements) adoptAttemptRow(
 	// wrote.
 	persisted, err := a.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if err != nil {
-		return nil, fmt.Errorf("reading back the signing attempt: %w", err)
+		return nil, werr.Wrapf(err, "reading back the signing attempt")
 	}
 
 	if persisted == nil {
-		return nil, fmt.Errorf("the adopted signing attempt stored no row: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "the adopted signing attempt stored no row")
 	}
 
 	return persisted, nil
@@ -983,12 +1019,11 @@ func (a *Announcements) adoptAttemptRow(
 func (a *Announcements) storeSigningResult(ctx context.Context, outcome ResultDTO) error {
 	locked, err := a.repo.GetLockByIntentID(ctx, outcome.IntentID)
 	if err != nil {
-		return fmt.Errorf("locking the transaction: %w", err)
+		return werr.Wrapf(err, "locking the transaction")
 	}
 
 	if locked == nil {
-		return fmt.Errorf("this signer has no transaction with that identifier: %w",
-			transactiondomain.ErrNotFound)
+		return werr.Wrapf(transactiondomain.ErrNotFound, "this signer has no transaction with that identifier")
 	}
 
 	done, err := alreadySigned(locked, outcome.AttemptID)
@@ -996,7 +1031,7 @@ func (a *Announcements) storeSigningResult(ctx context.Context, outcome ResultDT
 		return err
 	}
 
-	now := a.now().UTC()
+	now := a.now()
 	stored := outcome.Result
 	hash := artifact.Hash(stored)
 
@@ -1021,8 +1056,11 @@ func (a *Announcements) storeSigningResult(ctx context.Context, outcome ResultDT
 		// The attempt was already terminal, so this result belongs to work
 		// something else closed -- the Hub's own expiry, a shutdown, or a
 		// refusal. Nothing is written; the enclosing transaction rolls back.
-		return fmt.Errorf("signing attempt %s was already terminal when its result arrived: %w: %w",
-			outcome.AttemptID, errorz.TransactionResultSuperseded, transactiondomain.ErrResultSuperseded)
+		return werr.Wrapf(
+			errors.Join(errorz.TransactionResultSuperseded, transactiondomain.ErrResultSuperseded),
+			"signing attempt %s was already terminal when its result arrived",
+			outcome.AttemptID,
+		)
 	}
 
 	// MarkSigned refuses a row that is not SIGNING; the row this call locked
@@ -1061,7 +1099,7 @@ func (a *Announcements) storeResultOnLockedRow(
 
 	affected, err := a.repo.UpdateResult(ctx, locked, outcome.AttemptID)
 	if err != nil {
-		return fmt.Errorf("storing the exact transaction result: %w", err)
+		return werr.Wrapf(err, "storing the exact transaction result")
 	}
 
 	if affected != 1 {
@@ -1071,7 +1109,7 @@ func (a *Announcements) storeResultOnLockedRow(
 	_, err = a.auditor.Append(
 		ctx, audit.AccountSubject(locked.AccountID), audit.EventTransactionSigned, hash, now)
 	if err != nil {
-		return fmt.Errorf("recording the signed transaction: %w", err)
+		return werr.Wrapf(err, "recording the signed transaction")
 	}
 
 	return nil
@@ -1081,8 +1119,11 @@ func (a *Announcements) storeResultOnLockedRow(
 // refusal rather than a storage fault -- the locked row said so -- and the
 // enclosing transaction rolls back, leaving the attempt as whatever closed it.
 func refusedSuperseded(attemptID ids.AttemptID) error {
-	return fmt.Errorf("this transaction no longer points at signing attempt %s: %w: %w",
-		attemptID, errorz.TransactionResultSuperseded, transactiondomain.ErrResultSuperseded)
+	return werr.Wrapf(
+		errors.Join(errorz.TransactionResultSuperseded, transactiondomain.ErrResultSuperseded),
+		"this transaction no longer points at signing attempt %s",
+		attemptID,
+	)
 }
 
 // alreadySigned answers for a transaction that already carries a result.
@@ -1097,9 +1138,12 @@ func alreadySigned(locked *transactiondomain.Transaction, attemptID ids.AttemptI
 	}
 
 	if locked.SigningAttemptID != attemptID {
-		return true, fmt.Errorf("this transaction was signed by attempt %s, not by %s: %w: %w",
-			locked.SigningAttemptID, attemptID,
-			errorz.TransactionResultSuperseded, transactiondomain.ErrResultSuperseded)
+		return true, werr.Wrapf(
+			errors.Join(errorz.TransactionResultSuperseded, transactiondomain.ErrResultSuperseded),
+			"this transaction was signed by attempt %s, not by %s",
+			locked.SigningAttemptID,
+			attemptID,
+		)
 	}
 
 	return true, nil
@@ -1122,12 +1166,14 @@ func (a *Announcements) finishAttempt(
 ) (bool, error) {
 	locked, err := a.attempts.GetLockByAttemptID(ctx, attemptID)
 	if err != nil {
-		return false, fmt.Errorf("locking the signing attempt: %w", err)
+		return false, werr.Wrapf(err, "locking the signing attempt")
 	}
 
 	if locked == nil {
-		return false, fmt.Errorf("this signer has no signing attempt with that identifier: %w: %w",
-			errorz.AccountAttemptNotFound, account.ErrAttemptNotFound)
+		return false, werr.Wrapf(
+			errors.Join(errorz.AccountAttemptNotFound, account.ErrAttemptNotFound),
+			"this signer has no signing attempt with that identifier",
+		)
 	}
 
 	if locked.State.Terminal() {
@@ -1136,16 +1182,16 @@ func (a *Announcements) finishAttempt(
 
 	err = locked.Succeed(stored, hash, now)
 	if err != nil {
-		return false, fmt.Errorf("marking the attempt succeeded: %w", err)
+		return false, werr.Wrapf(err, "marking the attempt succeeded")
 	}
 
 	affected, err := a.attempts.UpdateOutcome(ctx, locked)
 	if err != nil {
-		return false, fmt.Errorf("updating the signing attempt: %w", err)
+		return false, werr.Wrapf(err, "updating the signing attempt")
 	}
 
 	if affected != 1 {
-		return false, fmt.Errorf("the signing attempt update matched no row: %w", errorz.StorageFailure)
+		return false, werr.Wrapf(errorz.StorageFailure, "the signing attempt update matched no row")
 	}
 
 	return true, nil
@@ -1167,7 +1213,7 @@ func (a *Announcements) moveAttempt(
 		return applyErr
 	})
 	if err != nil {
-		return false, fmt.Errorf("moving the signing attempt: %w", err)
+		return false, werr.Wrapf(err, "moving the signing attempt")
 	}
 
 	return moved, nil
@@ -1180,12 +1226,14 @@ func (a *Announcements) applyToAttempt(
 ) (bool, error) {
 	locked, err := a.attempts.GetLockByAttemptID(ctx, attemptID)
 	if err != nil {
-		return false, fmt.Errorf("locking the signing attempt: %w", err)
+		return false, werr.Wrapf(err, "locking the signing attempt")
 	}
 
 	if locked == nil {
-		return false, fmt.Errorf("this signer has no signing attempt with that identifier: %w: %w",
-			errorz.AccountAttemptNotFound, account.ErrAttemptNotFound)
+		return false, werr.Wrapf(
+			errors.Join(errorz.AccountAttemptNotFound, account.ErrAttemptNotFound),
+			"this signer has no signing attempt with that identifier",
+		)
 	}
 
 	return a.writeAttempt(ctx, locked, apply)
@@ -1206,18 +1254,18 @@ func (a *Announcements) writeAttempt(
 		return false, nil
 	}
 
-	applyErr := apply(locked, a.now().UTC())
+	applyErr := apply(locked, a.now())
 	if applyErr != nil {
 		return false, applyErr
 	}
 
 	affected, err := a.attempts.UpdateOutcome(ctx, locked)
 	if err != nil {
-		return false, fmt.Errorf("updating the signing attempt: %w", err)
+		return false, werr.Wrapf(err, "updating the signing attempt")
 	}
 
 	if affected != 1 {
-		return false, fmt.Errorf("the signing attempt update matched no row: %w", errorz.StorageFailure)
+		return false, werr.Wrapf(errorz.StorageFailure, "the signing attempt update matched no row")
 	}
 
 	return true, nil

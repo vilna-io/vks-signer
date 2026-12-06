@@ -9,6 +9,7 @@ import (
 	"io"
 	"sync"
 
+	"github.com/gokern/werr/v2"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/hkdf"
 
@@ -31,14 +32,14 @@ func (p *Protector) deriveRPCSource(signerID ids.SignerID) (*rpcSourceProtector,
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if p.usableMaster() != nil {
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 	key := secretbuf.New(chacha20poly1305.KeySize)
 	_, err := io.ReadFull(hkdf.New(sha256.New, p.master.Bytes(), nil, []byte(rpcSourcePurpose)), key.Bytes())
 	if err != nil {
 		key.Zero()
 
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 
 	return &rpcSourceProtector{mu: sync.Mutex{}, key: key, signerID: signerID}, nil
@@ -60,17 +61,17 @@ func (p *rpcSourceProtector) sealConfigBytes(ctx context.Context, b rpcsource.Bi
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.valid(ctx, b) {
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 	cipher, err := chacha20poly1305.NewX(p.key.Bytes())
 	if err != nil {
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 	sealed := make([]byte, 1+chacha20poly1305.NonceSizeX)
 	sealed[0] = 1
 	_, err = rand.Read(sealed[1:])
 	if err != nil {
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 
 	return cipher.Seal(sealed, sealed[1:], plain, rpcSourceAAD(b)), nil
@@ -85,18 +86,18 @@ func (p *rpcSourceProtector) openConfigBytes(
 	defer p.mu.Unlock()
 	const prefix = 1 + chacha20poly1305.NonceSizeX
 	if len(sealed) < prefix+chacha20poly1305.Overhead || !p.valid(ctx, b) {
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 	if sealed[0] != 1 {
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 	cipher, err := chacha20poly1305.NewX(p.key.Bytes())
 	if err != nil {
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 	plain, err := cipher.Open(nil, sealed[1:prefix], sealed[prefix:], rpcSourceAAD(b))
 	if err != nil {
-		return nil, errRPCSourceCustody
+		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 
 	return secretbuf.Wrap(plain), nil

@@ -98,7 +98,7 @@ func TestHandler_GetAccount(t *testing.T) {
 	got, ok := answer.(*oas.AccountResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
-	require.Equal(t, ids.AccountIDFromUUID(accountID), service.asked,
+	require.Equal(t, ids.AccountID(accountID), service.asked,
 		"the route's uuid did not reach the service as the typed account id")
 	require.Equal(t, accountID, got.Item.AccountID)
 	require.Equal(t, oas.AccountStateActive, got.Item.State)

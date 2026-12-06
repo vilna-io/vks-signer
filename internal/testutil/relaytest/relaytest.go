@@ -19,13 +19,13 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"fmt"
 	"math/big"
 	"net"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 	"google.golang.org/grpc"
@@ -249,7 +249,7 @@ func (r *Relay) deliver(stream grpc.BidiStreamingServer[relayv1.SignerFrame, rel
 		case frame := <-r.outbound:
 			err := stream.Send(frame)
 			if err != nil {
-				return fmt.Errorf("sending a frame to the signer: %w", err)
+				return werr.Wrapf(err, "sending a frame to the signer")
 			}
 		case <-stream.Context().Done():
 			return nil

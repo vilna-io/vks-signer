@@ -73,7 +73,7 @@ func TestFindReportsAnUnknownVaultAsTheNotFoundSentinel(t *testing.T) {
 		&testRepository{}, vaultservice.NewRespMapper(), testNow)
 
 	_, err := service.Find(t.Context(),
-		ids.VaultIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000ff")))
+		ids.VaultID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000ff")))
 	require.Error(t, err)
 	require.ErrorIs(t, err, errorz.VaultNotFound)
 }

@@ -2,10 +2,10 @@ package transactionservice_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -38,8 +38,8 @@ func businessPrincipal(
 	t.Helper()
 	repo := postgres.NewAuthRepo(handle)
 	now := testNow()
-	uid := ids.UserIDFromUUID(uuid.New())
-	sid := ids.SessionIDFromUUID(uuid.New())
+	uid := ids.UserID(uuid.New())
+	sid := ids.SessionID(uuid.New())
 	role := auth.RoleOwner
 	if login == "Second" {
 		role = auth.RoleOperator
@@ -302,7 +302,7 @@ func (a failingHumanAuditor) AppendWithActor(
 		return nil, appendWithActorErr
 	}
 
-	return nil, fmt.Errorf("fail after real human audit insert: %w", errTestDouble)
+	return nil, werr.Wrapf(errTestDouble, "fail after real human audit insert")
 }
 func TestHumanAuditAtomicity(t *testing.T) {
 	t.Parallel()

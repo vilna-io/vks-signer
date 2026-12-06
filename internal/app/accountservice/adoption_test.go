@@ -1,10 +1,11 @@
 package accountservice_test
 
 import (
-	"fmt"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -29,9 +30,11 @@ func TestAConflictWhoseRowCannotBeReadIsNotIdentifierReuse(t *testing.T) {
 	// insert race carries the registry's classification beside the domain
 	// sentinel, and a failed read carries a plain storage failure.
 	attempts := &conflictingAttempts{
-		conflict: fmt.Errorf("ceremony attempt identity conflicts with persisted input: %w: %w",
-			errorz.AccountAttemptConflict, account.ErrAttemptConflict),
-		readErr:  fmt.Errorf("the read did not answer: %w", errorz.StorageFailure),
+		conflict: werr.Wrapf(
+			errors.Join(errorz.AccountAttemptConflict, account.ErrAttemptConflict),
+			"ceremony attempt identity conflicts with persisted input",
+		),
+		readErr:  werr.Wrapf(errorz.StorageFailure, "the read did not answer"),
 		inserted: false,
 	}
 
@@ -48,8 +51,8 @@ func TestAConflictWhoseRowCannotBeReadIsNotIdentifierReuse(t *testing.T) {
 	})
 
 	_, err := ceremonies.Adopt(t.Context(), accountservice.Adoption{
-		AttemptID:    ids.AttemptIDFromUUID(uuid.MustParse("7c111111-0000-4000-8000-000000000001")),
-		AccountID:    ids.AccountIDFromUUID(uuid.MustParse("7c222222-0000-4000-8000-000000000002")),
+		AttemptID:    ids.AttemptID(uuid.MustParse("7c111111-0000-4000-8000-000000000001")),
+		AccountID:    ids.AccountID(uuid.MustParse("7c222222-0000-4000-8000-000000000002")),
 		KeyEpoch:     0,
 		Kind:         account.AttemptKindDKG,
 		RequestBytes: []byte("the manifest this attempt runs over"),
@@ -82,8 +85,8 @@ func TestAdoptionTakesAccountRowLockBeforeInsert(t *testing.T) {
 	})
 
 	_, err := ceremonies.Adopt(t.Context(), accountservice.Adoption{
-		AttemptID:    ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID:    ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		AttemptID:    ids.AttemptID(uuid.Must(uuid.NewV7())),
+		AccountID:    ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:     0,
 		Kind:         account.AttemptKindDKG,
 		RequestBytes: []byte("request"),

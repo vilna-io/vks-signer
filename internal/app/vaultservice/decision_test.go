@@ -399,7 +399,7 @@ func TestDecideRefusesALockedRowWhoseAxesMovedByOneByte(t *testing.T) {
 			value.VaultHash = other.Hash()
 		},
 		"the vault id": func(value *vault.Vault) {
-			value.VaultID = ids.VaultIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000999"))
+			value.VaultID = ids.VaultID(uuid.MustParse("01993c3c-0000-7000-8000-000000000999"))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

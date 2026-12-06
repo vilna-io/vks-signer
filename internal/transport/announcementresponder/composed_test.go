@@ -148,7 +148,7 @@ func newComposed(t *testing.T, self *harness) *composed {
 
 	now := time.Date(2026, time.September, 2, 10, 0, 0, 0, time.UTC)
 	party := newComposedParty(t, self.identity.meta.SignerID)
-	peer := newComposedParty(t, ids.SignerIDFromUUID(uuid.New()))
+	peer := newComposedParty(t, ids.SignerID(uuid.New()))
 	ended := &endedByRefusal{mu: sync.Mutex{}, rows: nil}
 
 	relay := workersannouncementresponder.NewRelay(
@@ -162,8 +162,8 @@ func newComposed(t *testing.T, self *harness) *composed {
 	})
 
 	binding := mpc.AttemptBinding{
-		AttemptID:           ids.AttemptIDFromUUID(uuid.New()),
-		AccountID:           ids.AccountIDFromUUID(uuid.New()),
+		AttemptID:           ids.AttemptID(uuid.New()),
+		AccountID:           ids.AccountID(uuid.New()),
 		AccountManifestHash: "sha256:" + strings.Repeat("0", 64),
 		KeyEpoch:            0,
 		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
@@ -217,14 +217,14 @@ func (c *composed) sealed(t *testing.T, sequence uint64, bend func(*envelope.Hea
 		Ciphertext:          sealed.Ciphertext,
 		SenderSignature:     sealed.SenderSignature,
 		ProtocolVersion:     sealed.Header.ProtocolVersion,
-		MessageID:           ids.MessageIDFromUUID(sealed.Header.MessageID),
-		AccountID:           ids.AccountIDFromUUID(sealed.Header.AccountID),
+		MessageID:           ids.MessageID(sealed.Header.MessageID),
+		AccountID:           ids.AccountID(sealed.Header.AccountID),
 		AccountManifestHash: []byte(sealed.Header.AccountManifestHash),
 		KeyEpoch:            sealed.Header.KeyEpoch,
-		AttemptID:           ids.AttemptIDFromUUID(sealed.Header.AttemptID),
+		AttemptID:           ids.AttemptID(sealed.Header.AttemptID),
 		Suite:               sealed.Header.Suite,
-		SenderSignerID:      ids.SignerIDFromUUID(sealed.Header.SenderSignerID),
-		RecipientSignerID:   ids.SignerIDFromUUID(sealed.Header.RecipientSignerID),
+		SenderSignerID:      ids.SignerID(sealed.Header.SenderSignerID),
+		RecipientSignerID:   ids.SignerID(sealed.Header.RecipientSignerID),
 		Round:               sealed.Header.Round,
 		Sequence:            sealed.Header.Sequence,
 		IssuedAtUnixMs:      sealed.Header.CreatedAtUnixMs,

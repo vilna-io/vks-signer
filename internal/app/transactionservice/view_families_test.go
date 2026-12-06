@@ -87,7 +87,7 @@ func familyCandidate(
 	}
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intent.IntentID),
+		IntentID:    ids.IntentID(intent.IntentID),
 		AccountID:   testAccountID(),
 		KeyEpoch:    7,
 		Kind:        kind,

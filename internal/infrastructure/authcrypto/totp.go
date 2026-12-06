@@ -4,9 +4,9 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base32"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/pquerna/otp"
 	"github.com/pquerna/otp/totp"
 
@@ -21,7 +21,7 @@ func (*TOTPCodes) GenerateSecret() ([]byte, error) {
 	secret := make([]byte, totpSecretBytes)
 	_, err := rand.Read(secret)
 	if err != nil {
-		return nil, fmt.Errorf("generating TOTP secret: %w", err)
+		return nil, werr.Wrapf(err, "generating TOTP secret")
 	}
 
 	return secret, nil
@@ -72,7 +72,7 @@ func (*TOTPCodes) EnrollmentURI(secret []byte, signerID ids.SignerID, login stri
 	}
 	_, validationErr := auth.NormalizeLogin(login)
 	if validationErr != nil {
-		return "", fmt.Errorf("validating enrollment login: %w", validationErr)
+		return "", werr.Wrapf(validationErr, "validating enrollment login")
 	}
 	key, err := totp.Generate(
 		totp.GenerateOpts{
@@ -87,7 +87,7 @@ func (*TOTPCodes) EnrollmentURI(secret []byte, signerID ids.SignerID, login stri
 		},
 	)
 	if err != nil {
-		return "", fmt.Errorf("encoding TOTP enrollment: %w", err)
+		return "", werr.Wrapf(err, "encoding TOTP enrollment")
 	}
 
 	return key.URL(), nil

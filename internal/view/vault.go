@@ -105,3 +105,13 @@ func uuidsFrom(values []uuid.UUID) []uuid.UUID {
 
 	return result
 }
+
+// NewVaults projects a page of vaults in storage order.
+func NewVaults(values []*vault.Vault) []Vault {
+	projections := make([]Vault, len(values))
+	for index, value := range values {
+		projections[index] = NewVault(value)
+	}
+
+	return projections
+}

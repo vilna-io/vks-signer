@@ -240,7 +240,7 @@ func envelopeCandidate(
 	require.NoError(t, intent.Validate())
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intentID),
+		IntentID:    ids.IntentID(intentID),
 		AccountID:   testAccountID(),
 		KeyEpoch:    5,
 		Kind:        action.Kind(),
@@ -537,7 +537,7 @@ func unknownKindCandidate(t *testing.T, kind protocol.IntentKind, intentID uuid.
 	require.NoError(t, intent.Validate())
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intentID),
+		IntentID:    ids.IntentID(intentID),
 		AccountID:   testAccountID(),
 		KeyEpoch:    5,
 		Kind:        kind,

@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vilna-io/vks-core/envelope"
@@ -38,7 +38,7 @@ func (r *IdentityRepo) Get(ctx context.Context) (*domainsigner.Bundle, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting signer identity")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting signer identity")
 	}
 
 	return decodeIdentity(row)
@@ -57,7 +57,7 @@ func (r *IdentityRepo) Insert(ctx context.Context, bundle *domainsigner.Bundle) 
 		return false, nil
 	}
 	if err != nil {
-		return false, storageError(err, "inserting signer identity")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting signer identity")
 	}
 
 	return true, nil
@@ -68,8 +68,7 @@ func encodeIdentity(bundle *domainsigner.Bundle) (sqlc.SignerIdentityInsertParam
 		// backend.failure, not a request code: the bundle is minted in this
 		// process at start-up and never read off the wire, so an absent one
 		// is a programming error, not a client's argument.
-		return sqlc.SignerIdentityInsertParams{}, fmt.Errorf(
-			"signer identity is absent: %w", errorz.BackendFailure)
+		return sqlc.SignerIdentityInsertParams{}, werr.Wrapf(errorz.BackendFailure, "signer identity is absent")
 	}
 
 	createdAt := time.UnixMilli(bundle.CreatedAtUnixMs).UTC()
@@ -91,29 +90,27 @@ func encodeIdentity(bundle *domainsigner.Bundle) (sqlc.SignerIdentityInsertParam
 func decodeIdentity(row sqlc.SignerIdentity) (*domainsigner.Bundle, error) {
 	identityPublic := identity.PublicKey(bytes.Clone(row.IdentityPublicKey))
 	if got := string(identityPublic.Fingerprint()); got != row.IdentityFingerprint {
-		return nil, fmt.Errorf(
-			"stored identity fingerprint does not match public key: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "stored identity fingerprint does not match public key")
 	}
 	encryptionPublic := envelope.EncryptionPublicKey(bytes.Clone(row.EncryptionPublicKey))
 	if got := string(encryptionPublic.Fingerprint()); got != row.EncryptionFingerprint {
-		return nil, fmt.Errorf(
-			"stored encryption fingerprint does not match public key: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "stored encryption fingerprint does not match public key")
 	}
 
 	sealedIdentity, err := secret.DecodeSealed(row.SealedIdentityKey)
 	if err != nil {
-		return nil, fmt.Errorf("decoding sealed identity key: %w", err)
+		return nil, werr.Wrapf(err, "decoding sealed identity key")
 	}
 	sealedEncryption, err := secret.DecodeSealed(row.SealedEncryptionKey)
 	if err != nil {
-		return nil, fmt.Errorf("decoding sealed encryption key: %w", err)
+		return nil, werr.Wrapf(err, "decoding sealed encryption key")
 	}
 	if !row.CreatedAt.Valid {
-		return nil, fmt.Errorf("stored identity has no creation timestamp: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "stored identity has no creation timestamp")
 	}
 
 	return &domainsigner.Bundle{
-		SignerID:            ids.SignerIDFromUUID(row.SignerID),
+		SignerID:            ids.SignerID(row.SignerID),
 		PartyName:           row.PartyName,
 		IdentityPublicKey:   identityPublic,
 		EncryptionPublicKey: encryptionPublic,

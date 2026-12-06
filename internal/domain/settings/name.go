@@ -1,10 +1,11 @@
 package settings
 
 import (
-	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -28,26 +29,25 @@ const nameMaxRunes = 64
 func ParseName(raw string) (Name, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", fmt.Errorf(
-			"the signer name is empty once surrounding whitespace is trimmed: %w", errorz.SignerNameInvalid,
+		return "", werr.Wrapf(
+			errorz.SignerNameInvalid,
+			"the signer name is empty once surrounding whitespace is trimmed",
 		)
 	}
 
 	if !utf8.ValidString(trimmed) {
-		return "", fmt.Errorf("the signer name is not valid UTF-8: %w", errorz.SignerNameInvalid)
+		return "", werr.Wrapf(errorz.SignerNameInvalid, "the signer name is not valid UTF-8")
 	}
 
 	if count := utf8.RuneCountInString(trimmed); count > nameMaxRunes {
-		return "", fmt.Errorf(
-			"the signer name must be at most 64 characters, got %d: %w", count, errorz.SignerNameInvalid,
-		)
+		return "", werr.Wrapf(errorz.SignerNameInvalid, "the signer name must be at most 64 characters, got %d", count)
 	}
 
 	for _, r := range trimmed {
 		if isRefusedNameRune(r) {
-			return "", fmt.Errorf(
-				"the signer name must not contain control, format or non-space separator characters: %w",
+			return "", werr.Wrapf(
 				errorz.SignerNameInvalid,
+				"the signer name must not contain control, format or non-space separator characters",
 			)
 		}
 	}

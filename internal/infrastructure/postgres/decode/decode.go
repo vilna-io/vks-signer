@@ -4,9 +4,10 @@ package decode
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -47,7 +48,7 @@ type storedView struct {
 
 func (*Decoder) HubPairing(row sqlc.HubPairing) *pairing.HubPairing {
 	return &pairing.HubPairing{
-		HubID: ids.HubIDFromUUID(row.HubID), IdentityPublicKey: bytes.Clone(row.IdentityPublicKey),
+		HubID: ids.HubID(row.HubID), IdentityPublicKey: bytes.Clone(row.IdentityPublicKey),
 		IdentityFingerprint: row.IdentityFingerprint, Endpoint: row.Endpoint,
 		SessionGeneration: row.SessionGeneration, PairedAt: row.PairedAt.Time,
 		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
@@ -57,10 +58,10 @@ func (*Decoder) HubPairing(row sqlc.HubPairing) *pairing.HubPairing {
 func (*Decoder) Vault(row sqlc.Vault) (*vault.Vault, error) {
 	manifest, err := artifacts.DecodeVaultManifest(bytes.Clone(row.ManifestCanonical))
 	if err != nil {
-		return nil, fmt.Errorf("decoding stored vault manifest: %w: %w", errorz.StorageFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding stored vault manifest")
 	}
 	result := &vault.Vault{
-		VaultID: ids.VaultIDFromUUID(row.VaultID), State: vault.State(row.State),
+		VaultID: ids.VaultID(row.VaultID), State: vault.State(row.State),
 		VaultHash: row.VaultHash, Manifest: *manifest,
 		ReceivedAt: row.ReceivedAt.Time, ExpiresAt: row.ExpiresAt.Time,
 		DecidedAt: timestampPointer(row.DecidedAt), Acceptance: nil,
@@ -94,12 +95,12 @@ func (d *Decoder) Vaults(rows []sqlc.Vault) ([]*vault.Vault, error) {
 func (*Decoder) Account(row sqlc.Account) (*account.Account, error) {
 	manifest, err := artifacts.DecodeAccountManifest(bytes.Clone(row.ManifestCanonical))
 	if err != nil {
-		return nil, fmt.Errorf("decoding stored account manifest: %w: %w", errorz.StorageFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding stored account manifest")
 	}
 
 	return &account.Account{
-		AccountID:             ids.AccountIDFromUUID(row.AccountID),
-		VaultID:               ids.VaultIDFromUUID(row.VaultID),
+		AccountID:             ids.AccountID(row.AccountID),
+		VaultID:               ids.VaultID(row.VaultID),
 		AddressFormat:         protocol.AddressFormat(row.AddressFormat),
 		Family:                protocol.Family(row.ChainFamily),
 		Suite:                 protocol.Suite(row.Suite),
@@ -131,7 +132,7 @@ func (d *Decoder) Accounts(rows []sqlc.Account) ([]*account.Account, error) {
 
 func (*Decoder) Epoch(row sqlc.AccountEpoch) *account.Epoch {
 	return &account.Epoch{
-		AccountID: ids.AccountIDFromUUID(row.AccountID), KeyEpoch: row.KeyEpoch,
+		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch,
 		State: account.EpochState(row.State), FailureCode: textPointer(row.FailureCode),
 		FailureDetail: textPointer(row.FailureDetail), CreatedAt: row.CreatedAt.Time,
 		UpdatedAt: row.UpdatedAt.Time,
@@ -149,8 +150,8 @@ func (d *Decoder) Epochs(rows []sqlc.AccountEpoch) []*account.Epoch {
 
 func (*Decoder) Attempt(row sqlc.CeremonyAttempt) *account.Attempt {
 	return &account.Attempt{
-		AttemptID:     ids.AttemptIDFromUUID(row.AttemptID),
-		AccountID:     ids.AccountIDFromUUID(row.AccountID),
+		AttemptID:     ids.AttemptID(row.AttemptID),
+		AccountID:     ids.AccountID(row.AccountID),
 		KeyEpoch:      row.KeyEpoch,
 		Kind:          account.AttemptKind(row.Kind),
 		State:         account.AttemptState(row.State),
@@ -179,7 +180,7 @@ func (d *Decoder) Attempts(rows []sqlc.CeremonyAttempt) []*account.Attempt {
 
 func (*Decoder) Certificate(row sqlc.AccountCertificate) *account.Certificate {
 	return &account.Certificate{
-		AccountID: ids.AccountIDFromUUID(row.AccountID), KeyEpoch: row.KeyEpoch,
+		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch,
 		CertificateBytes: bytes.Clone(row.CertificateBytes), CertificateHash: row.CertificateHash,
 		AcceptanceBytes: bytes.Clone(row.AcceptanceBytes), AcceptanceHash: row.AcceptanceHash,
 		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
@@ -188,7 +189,7 @@ func (*Decoder) Certificate(row sqlc.AccountCertificate) *account.Certificate {
 
 func (*Decoder) Material(row sqlc.KeyMaterial) *account.Material {
 	return &account.Material{
-		AccountID: ids.AccountIDFromUUID(row.AccountID), KeyEpoch: row.KeyEpoch,
+		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch,
 		State:       account.MaterialState(row.State),
 		SealedBytes: bytes.Clone(row.SealedBytes), SealedHash: row.SealedHash,
 		PublicKey: bytes.Clone(row.PublicKey), Suite: protocol.Suite(row.Suite),
@@ -200,7 +201,7 @@ func (*Decoder) Transaction(row sqlc.Transaction) (*transactiondomain.Transactio
 	var stored storedView
 	err := json.Unmarshal(row.View, &stored)
 	if err != nil {
-		return nil, fmt.Errorf("decoding stored transaction view: %w: %w", errorz.StorageFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding stored transaction view")
 	}
 
 	// A row refused at ingress carries no view at all: the announce path
@@ -215,7 +216,7 @@ func (*Decoder) Transaction(row sqlc.Transaction) (*transactiondomain.Transactio
 	}
 
 	result := &transactiondomain.Transaction{
-		IntentID: ids.IntentIDFromUUID(row.IntentID), AccountID: ids.AccountIDFromUUID(row.AccountID),
+		IntentID: ids.IntentID(row.IntentID), AccountID: ids.AccountID(row.AccountID),
 		KeyEpoch: row.KeyEpoch, Kind: protocol.IntentKind(row.Kind), ChainGID: row.ChainGid,
 		State: transactiondomain.State(row.State), Decision: nil,
 		IntentBytes: bytes.Clone(row.IntentBytes), IntentHash: row.IntentHash,
@@ -265,14 +266,14 @@ func (*Decoder) AuditEvent(row sqlc.AuditEvent) *audit.Event {
 	var actor *audit.Actor
 	if row.ActorUserID.Valid {
 		actor = &audit.Actor{
-			UserID:        ids.UserIDFromUUID(row.ActorUserID.Bytes),
+			UserID:        ids.UserID(row.ActorUserID.Bytes),
 			LoginSnapshot: row.ActorLoginSnapshot.String,
 		}
 	}
 
 	return &audit.Event{
 		ActorKind: audit.ActorKind(row.ActorKind), Actor: actor,
-		EventID: ids.EventIDFromUUID(row.EventID), SignerID: ids.SignerIDFromUUID(row.SignerID),
+		EventID: ids.EventID(row.EventID), SignerID: ids.SignerID(row.SignerID),
 		VaultID: vaultIDPointer(row.VaultID), AccountID: accountIDPointer(row.AccountID),
 		Sequence: row.Sequence, PreviousEventHash: textPointer(row.PreviousEventHash),
 		EventType: row.EventType, EventPayloadHash: row.EventPayloadHash,
@@ -314,14 +315,14 @@ func attemptIDValue(value pgtype.UUID) ids.AttemptID {
 		return ids.AttemptID{}
 	}
 
-	return ids.AttemptIDFromUUID(value.Bytes)
+	return ids.AttemptID(value.Bytes)
 }
 
 func vaultIDPointer(value pgtype.UUID) *ids.VaultID {
 	if !value.Valid {
 		return nil
 	}
-	result := ids.VaultIDFromUUID(value.Bytes)
+	result := ids.VaultID(value.Bytes)
 
 	return &result
 }
@@ -330,7 +331,7 @@ func accountIDPointer(value pgtype.UUID) *ids.AccountID {
 	if !value.Valid {
 		return nil
 	}
-	result := ids.AccountIDFromUUID(value.Bytes)
+	result := ids.AccountID(value.Bytes)
 
 	return &result
 }

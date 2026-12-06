@@ -58,8 +58,8 @@ func TestPasswordInputRules(t *testing.T) {
 // A principal must reject mismatched or stale credentials before authorization.
 func TestPrincipalRejectsStaleCredentials(t *testing.T) {
 	t.Parallel()
-	uid, _ := ids.NewUserID()
-	sid, _ := ids.NewSessionID()
+	uid := ids.NewUserID()
+	sid := ids.NewSessionID()
 	user := auth.User{ID: uid, Login: "Owner", Role: auth.RoleOwner, State: auth.UserActive, CredentialsVersion: 2}
 	session := auth.Session{ID: sid, UserID: uid, State: auth.SessionAuthenticated, CredentialsVersion: 2}
 	p, err := auth.NewPrincipal(session, user)

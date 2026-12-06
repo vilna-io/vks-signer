@@ -3,16 +3,30 @@ package authservice
 import (
 	"context"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
+
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/paging"
+)
+
+// The list defaults of the signer's collections: a request that names no page
+// size gets 30, and a larger one is clamped to 100.
+const (
+	defaultLimit = 30
+	maxLimit     = 100
 )
 
 var userListSpec = paging.NewSpec(
-	"user",
-	auth.UserOrderByCreatedAt,
-	[]auth.UserOrderBy{auth.UserOrderByCreatedAt, auth.UserOrderByLogin},
-	auth.ErrInvalidInput,
+	paging.Rules[auth.UserOrderBy]{
+		DefaultLimit: defaultLimit,
+		MaxLimit:     maxLimit,
+		DefaultOrder: auth.UserOrderByCreatedAt,
+		AllowedOrder: []auth.UserOrderBy{auth.UserOrderByCreatedAt, auth.UserOrderByLogin},
+	},
+	func(field, allowed string) error {
+		return werr.Wrapf(auth.ErrInvalidInput, "user sort field %q is invalid; allowed: %s", field, allowed)
+	},
 )
 
 func ownerRows(rows currentRows) error {
@@ -62,7 +76,7 @@ func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsers
 	if err != nil {
 		return view.AuthUsers{}, err
 	}
-	pager, err := userListSpec.Build(dto.Pagination)
+	pager, err := werr.Wrap2(userListSpec.Build(dto.Pagination))
 	if err != nil {
 		return view.AuthUsers{}, err
 	}

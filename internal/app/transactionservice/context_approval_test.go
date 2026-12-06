@@ -70,7 +70,7 @@ func TestMissingOrUnreachableContextDoesNotChangeApprovalEligibility(t *testing.
 		sources := contextSources{}
 		expected := tc.NotConfigured
 		if configured {
-			metadata := rpcsource.Metadata{ChainGID: accepted.ChainGID, SourceID: ids.RPCSourceIDFromUUID(uuid.New())}
+			metadata := rpcsource.Metadata{ChainGID: accepted.ChainGID, SourceID: ids.RPCSourceID(uuid.New())}
 			sources.source = &rpcsource.Source{Metadata: metadata, ConfigCiphertext: []byte{1}}
 			expected = tc.Unreachable
 		}
@@ -83,7 +83,7 @@ func TestMissingOrUnreachableContextDoesNotChangeApprovalEligibility(t *testing.
 			sources,
 			sources,
 			unavailableContextLookup{manager: manager, t: t},
-			ids.SignerIDFromUUID(uuid.New()),
+			ids.SignerID(uuid.New()),
 			testNow,
 		)
 		before := string(repo.item.IntentBytes)

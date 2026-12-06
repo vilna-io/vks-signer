@@ -2,8 +2,9 @@ package artifact
 
 import (
 	"bytes"
-	"fmt"
+	"errors"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/canonical"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -55,35 +56,43 @@ func DecodeResponse(stored []byte) (Response, error) {
 
 	decoder, err := canonical.NewDecoder(stored)
 	if err != nil {
-		return empty, fmt.Errorf("decoding a stored attempt response: %w: %w", errorz.StorageFailure, err)
+		return empty, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a stored attempt response")
 	}
 
 	canonicalBytes, err := decoder.Bytes()
 	if err != nil {
-		return empty, fmt.Errorf(
-			"reading the canonical half of a stored attempt response: %w: %w", errorz.StorageFailure, err)
+		return empty, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"reading the canonical half of a stored attempt response",
+		)
 	}
 
 	signature, err := decoder.Bytes()
 	if err != nil {
-		return empty, fmt.Errorf(
-			"reading the signature half of a stored attempt response: %w: %w", errorz.StorageFailure, err)
+		return empty, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"reading the signature half of a stored attempt response",
+		)
 	}
 
 	quorumSignature, err := decoder.Bytes()
 	if err != nil {
-		return empty, fmt.Errorf(
-			"reading the quorum signature of a stored attempt response: %w: %w", errorz.StorageFailure, err)
+		return empty, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"reading the quorum signature of a stored attempt response",
+		)
 	}
 
 	err = decoder.Finish()
 	if err != nil {
-		return empty, fmt.Errorf("finishing a stored attempt response decode: %w: %w", errorz.StorageFailure, err)
+		return empty, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "finishing a stored attempt response decode")
 	}
 
 	if len(canonicalBytes) == 0 {
-		return empty, fmt.Errorf(
-			"a stored attempt response carries the canonical bytes it answers with: %w", errorz.StorageFailure)
+		return empty, werr.Wrapf(
+			errorz.StorageFailure,
+			"a stored attempt response carries the canonical bytes it answers with",
+		)
 	}
 
 	return Response{

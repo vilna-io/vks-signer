@@ -39,20 +39,10 @@ func ParseSortField(value string) (string, bool) {
 	if value == "" {
 		return "", false
 	}
+
 	if field, ok := strings.CutPrefix(value, "-"); ok {
 		return field, true
 	}
 
 	return value, false
-}
-
-// TotalPages calculates the total number of pages for a given total item
-// count and limit. Always returns at least 1. Non-positive totals are
-// treated as zero.
-func TotalPages(total int64, limit uint64) uint64 {
-	if total <= 0 || limit == 0 {
-		return 1
-	}
-
-	return (uint64(total)-1)/limit + 1
 }

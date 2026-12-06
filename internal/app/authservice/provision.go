@@ -4,8 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -44,7 +45,7 @@ func (s *Service) ownerProvisioningState(ctx context.Context, settings auth.Sett
 	case auth.InitializationProvisioned:
 		return false, s.verifyProvisionedOwner(ctx, settings)
 	default:
-		return false, fmt.Errorf("unknown initialization marker: %w", auth.ErrStateConflict)
+		return false, werr.Wrapf(auth.ErrStateConflict, "unknown initialization marker")
 	}
 }
 
@@ -55,10 +56,7 @@ func (s *Service) PrepareFreshOwner(ctx context.Context) (PendingOwner, *secretb
 	if err != nil {
 		return PendingOwner{}, nil, operationError("prepare owner", err)
 	}
-	id, err := ids.NewUserID()
-	if err != nil {
-		return PendingOwner{}, nil, operationError("prepare owner", err)
-	}
+	id := ids.NewUserID()
 	raw := secretbuf.New(tokenBytes)
 	defer raw.Zero()
 	_, err = rand.Read(raw.Bytes())
@@ -77,14 +75,14 @@ func (s *Service) PrepareFreshOwner(ctx context.Context) (PendingOwner, *secretb
 	return PendingOwner{
 		UserID:       id,
 		PasswordHash: hash,
-		ExpiresAt:    s.now().UTC().Add(s.config.TempPasswordTTL),
+		ExpiresAt:    s.now().Add(s.config.TempPasswordTTL),
 	}, password, nil
 }
 
 // ProvisionFreshOwner returns true only after a successful commit. An unknown
 // commit outcome never authorizes publication of the candidate's password.
 func (s *Service) ProvisionFreshOwner(ctx context.Context, candidate PendingOwner) (bool, error) {
-	now := s.now().UTC()
+	now := s.now()
 	validationErr := validatePendingOwner(candidate, now)
 	if validationErr != nil {
 		return false, validationErr
@@ -110,7 +108,7 @@ func (s *Service) provisionOwnerLocked(ctx context.Context, candidate PendingOwn
 	if err != nil || !needed {
 		return false, err
 	}
-	now := s.now().UTC()
+	now := s.now()
 	err = validatePendingOwner(candidate, now)
 	if err != nil {
 		return false, err

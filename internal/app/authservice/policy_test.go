@@ -133,7 +133,7 @@ func TestPolicyNoOpPreservesDraftAndCredentials(t *testing.T) {
 	factor, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
 	require.NoError(t, err)
 	require.Equal(t, active, factor)
-	retained, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationIDFromUUID(draft.SetupID))
+	retained, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationID(draft.SetupID))
 	require.NoError(t, err)
 	require.NotNil(t, retained)
 	_, err = fixture.service.Authenticate(t.Context(), token, false)
@@ -153,8 +153,7 @@ func TestPolicyRelaxationPreservesSetupRestriction(t *testing.T) {
 	t.Parallel()
 	fixture := setup(t, auth.UserActive, auth.PolicyRequired)
 	p, draft, _ := ownerFactor(t, fixture)
-	uid, err := ids.NewUserID()
-	require.NoError(t, err)
+	uid := ids.NewUserID()
 	user := auth.User{
 		ID:                 uid,
 		Login:              "Alice",

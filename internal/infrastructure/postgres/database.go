@@ -3,9 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -19,6 +19,13 @@ type beginner interface {
 }
 
 // Database routes repository calls to an ambient application transaction when present.
+//
+// Every repository error is classified as errorz.StorageFailure where it is
+// raised, as werr.Wrapf(errors.Join(errorz.StorageFailure, err), "<operation>"),
+// so the frame names the repository method and not a shared helper. The
+// execution seam (mpcattempt.Bindings reads through these repositories) reads
+// the classification back via errors.Is to decide leave-attempt-live in
+// workers/announcementresponder's classifyExecution.
 type Database struct {
 	root beginner
 }
@@ -42,7 +49,7 @@ func (*Database) transactionClient(ctx context.Context) (sqlc.DBTX, error) {
 		return tx, nil
 	}
 
-	return nil, fmt.Errorf("repository operation requires an application transaction: %w", errorz.StorageFailure)
+	return nil, werr.Wrapf(errorz.StorageFailure, "repository operation requires an application transaction")
 }
 
 // Manager owns write and repeatable-read transaction boundaries for application services.
@@ -72,7 +79,7 @@ func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(co
 
 	tx, err := m.database.root.BeginTx(ctx, options)
 	if err != nil {
-		return storageError(err, "beginning postgres transaction")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "beginning postgres transaction")
 	}
 
 	txContext := context.WithValue(ctx, transactionContextKey{}, tx)
@@ -80,7 +87,10 @@ func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(co
 	if err != nil {
 		rollbackErr := tx.Rollback(ctx)
 		if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
-			return storageError(errors.Join(err, rollbackErr), "rolling back postgres transaction")
+			return werr.Wrapf(
+				errors.Join(errorz.StorageFailure, errors.Join(err, rollbackErr)),
+				"rolling back postgres transaction",
+			)
 		}
 
 		return err
@@ -88,18 +98,10 @@ func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(co
 
 	err = tx.Commit(ctx)
 	if err != nil {
-		return storageError(err, "committing postgres transaction")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "committing postgres transaction")
 	}
 
 	return nil
-}
-
-// storageError attaches the StorageFailure classification to every
-// repository error. The execution seam (mpcattempt.Bindings reads through
-// these repositories) reads it back via errors.Is to decide leave-attempt-live
-// in workers/announcementresponder's classifyExecution.
-func storageError(err error, operation string) error {
-	return fmt.Errorf("%s: %w: %w", operation, errorz.StorageFailure, err)
 }
 
 func encodeTimestamp(value time.Time) pgtype.Timestamptz {

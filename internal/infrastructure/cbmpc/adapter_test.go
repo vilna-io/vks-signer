@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -13,6 +12,7 @@ import (
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	secp256k1ecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -80,9 +80,9 @@ const suiteCheckMessage = "was sealed under suite"
 // roster and blob_test.go's rule describe one vault.
 func demoRoster() []ids.SignerID {
 	return []ids.SignerID{
-		ids.SignerIDFromUUID(uuid.MustParse("00000000-0000-7000-8000-000000000001")),
-		ids.SignerIDFromUUID(uuid.MustParse("00000000-0000-7000-8000-000000000002")),
-		ids.SignerIDFromUUID(uuid.MustParse("00000000-0000-7000-8000-000000000003")),
+		ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-000000000001")),
+		ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-000000000002")),
+		ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-000000000003")),
 	}
 }
 
@@ -421,7 +421,7 @@ func TestSignRejectsMaterialWhoseHeaderDisagreesWithTheManifest(t *testing.T) {
 
 	roster := demoRoster()
 
-	stranger := ids.SignerIDFromUUID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
+	stranger := ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
 
 	cases := map[string]accessrule.Rule{
 		// The comparison is over the whole canonicalised structure, so both
@@ -565,7 +565,7 @@ func TestCreateShareRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {
 	t.Parallel()
 
 	roster := demoRoster()
-	stranger := ids.SignerIDFromUUID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
+	stranger := ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
 
 	cases := map[string]struct {
 		req    cbmpc.CreateShareRequest
@@ -682,7 +682,7 @@ func TestSignDigestsRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {
 	t.Parallel()
 
 	roster := demoRoster()
-	stranger := ids.SignerIDFromUUID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
+	stranger := ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
 	framed := func() []byte { return cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")) }
 
 	cases := map[string]struct {
@@ -962,15 +962,18 @@ type mesh struct {
 	sent atomic.Int64
 }
 
+// errMesh is the leaf of every failure the in-memory mesh reports.
+var errMesh = errors.New("mesh transport")
+
 func (m *mesh) Send(to ids.SignerID, payload []byte) error {
 	peer, ok := m.peers[to]
 	if !ok {
-		return fmt.Errorf("mesh %s: unknown peer %s", m.self, to)
+		return werr.Wrapf(errMesh, "%s: unknown peer %s", m.self, to)
 	}
 
 	inbox, ok := peer.inbox[m.self]
 	if !ok {
-		return fmt.Errorf("mesh %s: peer %s has no inbox for us", m.self, to)
+		return werr.Wrapf(errMesh, "%s: peer %s has no inbox for us", m.self, to)
 	}
 
 	select {
@@ -979,21 +982,21 @@ func (m *mesh) Send(to ids.SignerID, payload []byte) error {
 
 		return nil
 	case <-time.After(meshTimeout):
-		return fmt.Errorf("mesh %s: send to %s blocked for %s", m.self, to, meshTimeout)
+		return werr.Wrapf(errMesh, "%s: send to %s blocked for %s", m.self, to, meshTimeout)
 	}
 }
 
 func (m *mesh) Receive(from ids.SignerID) ([]byte, error) {
 	inbox, ok := m.inbox[from]
 	if !ok {
-		return nil, fmt.Errorf("mesh %s: no inbox for %s", m.self, from)
+		return nil, werr.Wrapf(errMesh, "%s: no inbox for %s", m.self, from)
 	}
 
 	select {
 	case payload := <-inbox:
 		return payload, nil
 	case <-time.After(meshTimeout):
-		return nil, fmt.Errorf("mesh %s: receive from %s blocked for %s", m.self, from, meshTimeout)
+		return nil, werr.Wrapf(errMesh, "%s: receive from %s blocked for %s", m.self, from, meshTimeout)
 	}
 }
 

@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/decode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/encode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type AuditEventRepo struct {
@@ -49,7 +51,7 @@ func (r *AuditEventRepo) LockChain(ctx context.Context) error {
 
 	err = r.sql.AuditChainLock(ctx, client, auditChainLockKey)
 	if err != nil {
-		return storageError(err, "serializing the audit chain")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "serializing the audit chain")
 	}
 
 	return nil
@@ -59,7 +61,7 @@ func (r *AuditEventRepo) LockChain(ctx context.Context) error {
 func (r *AuditEventRepo) Insert(ctx context.Context, value *audit.Event) error {
 	_, err := r.sql.AuditEventInsert(ctx, r.database.client(ctx), r.encoder.AuditInsert(value))
 	if err != nil {
-		return storageError(err, "appending audit event")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "appending audit event")
 	}
 
 	return nil
@@ -72,7 +74,7 @@ func (r *AuditEventRepo) GetByEventID(ctx context.Context, eventID ids.EventID) 
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting audit event")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting audit event")
 	}
 
 	return r.decoder.AuditEvent(row), nil
@@ -85,7 +87,7 @@ func (r *AuditEventRepo) GetLatestBySignerID(ctx context.Context, signerID ids.S
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting latest audit event")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting latest audit event")
 	}
 
 	return r.decoder.AuditEvent(row), nil
@@ -102,7 +104,7 @@ func (r *AuditEventRepo) GetLatestByAccountID(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting latest account audit event")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting latest account audit event")
 	}
 
 	return r.decoder.AuditEvent(row), nil
@@ -113,11 +115,11 @@ func (r *AuditEventRepo) GetLatestByAccountID(
 
 func (r *AuditEventRepo) SelectAll(ctx context.Context, pager paging.PagerSQL) ([]*audit.Event, error) {
 	rows, err := r.sql.AuditEventSelectAll(ctx, r.database.client(ctx), sqlc.AuditEventSelectAllParams{
-		OrderBy: pager.OrderBy(), OrderDesc: pager.Desc(),
+		OrderBy: pager.Field(), OrderDesc: pager.Desc(),
 		PageOffset: postgresInt64(pager.Offset()), PageLimit: postgresInt64(pager.Limit()),
 	})
 	if err != nil {
-		return nil, storageError(err, "listing audit events")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing audit events")
 	}
 
 	return r.decoder.AuditEvents(rows), nil
@@ -126,7 +128,7 @@ func (r *AuditEventRepo) SelectAll(ctx context.Context, pager paging.PagerSQL) (
 func (r *AuditEventRepo) Count(ctx context.Context) (int64, error) {
 	count, err := r.sql.AuditEventCount(ctx, r.database.client(ctx))
 	if err != nil {
-		return 0, storageError(err, "counting audit events")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting audit events")
 	}
 
 	return count, nil

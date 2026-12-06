@@ -1,8 +1,7 @@
 package mpc
 
 import (
-	"fmt"
-
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/accessrule"
 )
 
@@ -44,8 +43,12 @@ const MinSigningQuorum = 2
 func ValidateSignable(rule accessrule.Rule) error {
 	quorum := len(rule.Required) + rule.Threshold
 	if quorum < MinSigningQuorum {
-		return fmt.Errorf("%w: the rule authorizes a quorum of %d, and a signing quorum needs at least %d signers",
-			ErrAccessRuleInvalid, quorum, MinSigningQuorum)
+		return werr.Wrapf(
+			ErrAccessRuleInvalid,
+			"the rule authorizes a quorum of %d, and a signing quorum needs at least %d signers",
+			quorum,
+			MinSigningQuorum,
+		)
 	}
 
 	return nil

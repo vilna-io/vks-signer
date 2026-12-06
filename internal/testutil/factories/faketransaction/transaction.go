@@ -47,8 +47,8 @@ func Transaction() *transactiondomain.Transaction {
 	now := time.Now()
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intent.IntentID),
-		AccountID:   ids.AccountIDFromUUID(intent.AccountID),
+		IntentID:    ids.IntentID(intent.IntentID),
+		AccountID:   ids.AccountID(intent.AccountID),
 		KeyEpoch:    int64(intent.KeyEpoch),
 		Kind:        intent.Kind,
 		ChainGID:    intent.ChainGID,

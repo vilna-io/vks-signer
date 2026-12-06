@@ -1,8 +1,9 @@
 package settings
 
 import (
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -46,8 +47,13 @@ const (
 // (the default? the old value?) is a decision the caller must make out loud.
 func (s Settings) Validate() error {
 	if s.MaxAccounts < MinMaxAccounts || s.MaxAccounts > MaxMaxAccounts {
-		return fmt.Errorf("max_accounts %d is outside the accepted range [%d, %d]: %w",
-			s.MaxAccounts, MinMaxAccounts, MaxMaxAccounts, errorz.SignerSettingsInvalid)
+		return werr.Wrapf(
+			errorz.SignerSettingsInvalid,
+			"max_accounts %d is outside the accepted range [%d, %d]",
+			s.MaxAccounts,
+			MinMaxAccounts,
+			MaxMaxAccounts,
+		)
 	}
 
 	return nil

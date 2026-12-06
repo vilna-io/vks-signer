@@ -42,7 +42,7 @@ func TestHandler_GetTransaction(t *testing.T) {
 	got, ok := answer.(*oas.TransactionResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
-	require.Equal(t, ids.IntentIDFromUUID(transactionID), service.asked,
+	require.Equal(t, ids.IntentID(transactionID), service.asked,
 		"the route's uuid did not reach the service as the typed intent id")
 
 	require.True(t, got.Item.View.Value.IsEVMTransactionView(),

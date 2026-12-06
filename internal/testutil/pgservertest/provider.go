@@ -3,9 +3,9 @@ package pgservertest
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -54,12 +54,12 @@ var ErrUnknownUser = errors.New("the disposable database has no such login")
 // DSN returns the connection URL of the migration login.
 func (p *Provider) DSN(user string) (string, error) {
 	if user != p.superuser {
-		return "", fmt.Errorf("%w: %q", ErrUnknownUser, user)
+		return "", werr.Wrapf(ErrUnknownUser, "%q", user)
 	}
 
 	dsn, err := url.Parse(p.server.AdminURL())
 	if err != nil {
-		return "", fmt.Errorf("parse the server address: %w", err)
+		return "", werr.Wrapf(err, "parse the server address")
 	}
 
 	dsn.User = url.UserPassword(p.superuser, p.password)
@@ -70,7 +70,7 @@ func (p *Provider) DSN(user string) (string, error) {
 func (p *Provider) provision(ctx context.Context) (err error) {
 	conn, err := pgx.Connect(ctx, p.server.AdminURL())
 	if err != nil {
-		return fmt.Errorf("connect as the administrator: %w", err)
+		return werr.Wrapf(err, "connect as the administrator")
 	}
 
 	defer func() { err = errors.Join(err, conn.Close(ctx)) }()
@@ -79,14 +79,14 @@ func (p *Provider) provision(ctx context.Context) (err error) {
 	for _, role := range []string{"vks_signer_api", "vks_signer_signer"} {
 		_, err = conn.Exec(ctx, "CREATE ROLE "+pgx.Identifier{role}.Sanitize()+" NOLOGIN")
 		if err != nil {
-			return fmt.Errorf("create role %s: %w", role, err)
+			return werr.Wrapf(err, "create role %s", role)
 		}
 	}
 
 	_, err = conn.Exec(ctx,
 		"CREATE ROLE "+pgx.Identifier{p.superuser}.Sanitize()+" LOGIN SUPERUSER PASSWORD '"+p.password+"'")
 	if err != nil {
-		return fmt.Errorf("create the migration login: %w", err)
+		return werr.Wrapf(err, "create the migration login")
 	}
 
 	return nil

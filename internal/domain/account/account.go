@@ -91,7 +91,7 @@ func New(vaultID ids.VaultID, manifest artifacts.AccountManifest, now time.Time)
 	}
 
 	return &Account{
-		AccountID:             ids.AccountIDFromUUID(manifest.AccountID),
+		AccountID:             ids.AccountID(manifest.AccountID),
 		VaultID:               vaultID,
 		AddressFormat:         manifest.AddressFormat,
 		Family:                family,

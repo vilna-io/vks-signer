@@ -74,8 +74,8 @@ func TestAShutdownRaceBetweenResolveAndOpenZeroesTheShare(t *testing.T) {
 	})
 
 	activationAttempt := &account.Attempt{
-		AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID: ids.AccountIDFromUUID(live.accountID),
+		AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
+		AccountID: ids.AccountID(live.accountID),
 		KeyEpoch:  0,
 		Kind:      account.AttemptKindActivation,
 		State:     account.AttemptStateRunning,

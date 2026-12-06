@@ -80,3 +80,13 @@ func uuidPtrFrom[T interface{ UUID() uuid.UUID }](value *T) *uuid.UUID {
 
 	return &result
 }
+
+// NewAuditEvents projects a page of audit events in storage order.
+func NewAuditEvents(values []*audit.Event) []AuditEvent {
+	projections := make([]AuditEvent, len(values))
+	for index, value := range values {
+		projections[index] = NewAuditEvent(value)
+	}
+
+	return projections
+}

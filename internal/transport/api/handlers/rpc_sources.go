@@ -2,9 +2,9 @@ package handlers
 
 import (
 	"context"
-	"fmt"
 	"maps"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
@@ -17,7 +17,7 @@ func rpcSourceItem(metadata rpcsource.Metadata) oas.RPCSource {
 func (h *Handler) ListRPCSources(ctx context.Context, _ oas.ListRPCSourcesParams) (oas.ListRPCSourcesRes, error) {
 	items, err := h.rpcSources.List(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("listing RPC source metadata: %w", err)
+		return nil, werr.Wrapf(err, "listing RPC source metadata")
 	}
 	out := make([]oas.RPCSource, len(items))
 	for i, item := range items {
@@ -36,7 +36,7 @@ func (h *Handler) ReplaceRPCSource(ctx context.Context, req *oas.ReplaceRPCSourc
 		ChainGID: params.ChainGid, Config: rpcsource.Config{Endpoint: req.Endpoint.String(), Headers: headers},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("replacing RPC source: %w", err)
+		return nil, werr.Wrapf(err, "replacing RPC source")
 	}
 	out := rpcSourceItem(item)
 
@@ -49,7 +49,7 @@ func (h *Handler) DeleteRPCSource(
 ) (oas.DeleteRPCSourceRes, error) {
 	err := h.rpcSources.Delete(ctx, principal(ctx), params.ChainGid)
 	if err != nil {
-		return nil, fmt.Errorf("deleting RPC source: %w", err)
+		return nil, werr.Wrapf(err, "deleting RPC source")
 	}
 
 	return &oas.DeleteRPCSourceNoContent{}, nil

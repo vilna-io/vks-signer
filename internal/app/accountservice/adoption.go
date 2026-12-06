@@ -2,8 +2,10 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -51,7 +53,7 @@ type Adoption struct {
 // recorded outcome intact) or the Hub contradicting itself, which is a
 // protocol failure rather than an update.
 func (c *Ceremonies) Adopt(ctx context.Context, adoption Adoption) (*account.Attempt, error) {
-	candidate := attemptOf(adoption, c.now().UTC())
+	candidate := attemptOf(adoption, c.now())
 
 	var adopted *account.Attempt
 
@@ -72,7 +74,7 @@ func (c *Ceremonies) Adopt(ctx context.Context, adoption Adoption) (*account.Att
 		return adoptErr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("adopting the ceremony attempt: %w", err)
+		return nil, werr.Wrapf(err, "adopting the ceremony attempt")
 	}
 
 	return adopted, nil
@@ -108,15 +110,15 @@ func (c *Ceremonies) Begin(ctx context.Context, attemptID ids.AttemptID) error {
 			return nil
 		}
 
-		runErr := locked.Run(c.now().UTC())
+		runErr := locked.Run(c.now())
 		if runErr != nil {
-			return fmt.Errorf("moving the attempt to running: %w", runErr)
+			return werr.Wrapf(runErr, "moving the attempt to running")
 		}
 
 		return c.write(ctx, locked)
 	})
 	if err != nil {
-		return fmt.Errorf("starting the ceremony attempt: %w", err)
+		return werr.Wrapf(err, "starting the ceremony attempt")
 	}
 
 	return nil
@@ -139,13 +141,16 @@ func (c *Ceremonies) settleConflict(
 ) error {
 	existing, err := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if err != nil {
-		return fmt.Errorf("reading the ceremony attempt: %w", err)
+		return werr.Wrapf(err, "reading the ceremony attempt")
 	}
 
 	if existing != nil {
 		if !existing.SameAdoption(candidate) {
-			return fmt.Errorf("the Hub reused attempt %s for different immutable input: %w: %w",
-				candidate.AttemptID, errorz.AccountAttemptConflict, account.ErrAttemptConflict)
+			return werr.Wrapf(
+				errors.Join(errorz.AccountAttemptConflict, account.ErrAttemptConflict),
+				"the Hub reused attempt %s for different immutable input",
+				candidate.AttemptID,
+			)
 		}
 
 		return nil
@@ -157,7 +162,7 @@ func (c *Ceremonies) settleConflict(
 func (c *Ceremonies) adoptAttempt(ctx context.Context, candidate *account.Attempt) (*account.Attempt, error) {
 	existing, err := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the ceremony attempt: %w", err)
+		return nil, werr.Wrapf(err, "reading the ceremony attempt")
 	}
 
 	if existing != nil {
@@ -178,7 +183,7 @@ func (c *Ceremonies) adoptAttempt(ctx context.Context, candidate *account.Attemp
 		subject := audit.AccountSubject(candidate.AccountID)
 		_, err = c.auditor.Append(ctx, subject, audit.EventCeremonyStarted, candidate.RequestHash, candidate.CreatedAt)
 		if err != nil {
-			return nil, fmt.Errorf("recording the adopted attempt: %w", err)
+			return nil, werr.Wrapf(err, "recording the adopted attempt")
 		}
 	}
 
@@ -189,8 +194,11 @@ func (c *Ceremonies) adoptExisting(
 	ctx context.Context, existing *account.Attempt, candidate *account.Attempt,
 ) (*account.Attempt, error) {
 	if !existing.SameAdoption(candidate) {
-		return nil, fmt.Errorf("the Hub reused attempt %s for different immutable input: %w: %w",
-			candidate.AttemptID, errorz.AccountAttemptConflict, account.ErrAttemptConflict)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.AccountAttemptConflict, account.ErrAttemptConflict),
+			"the Hub reused attempt %s for different immutable input",
+			candidate.AttemptID,
+		)
 	}
 
 	err := c.accountIsLive(ctx, candidate.AccountID)
@@ -222,10 +230,10 @@ func (c *Ceremonies) explainRefusedInsert(
 	_, readErr := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if readErr != nil {
 		// Neither answer has been established, so neither may be given.
-		return fmt.Errorf("reading back the refused ceremony attempt: %w", readErr)
+		return werr.Wrapf(readErr, "reading back the refused ceremony attempt")
 	}
 
-	return fmt.Errorf("inserting the ceremony attempt: %w", cause)
+	return werr.Wrapf(cause, "inserting the ceremony attempt")
 }
 
 // remintable refuses a fresh AttemptID that would run beside, or replace,
@@ -249,7 +257,7 @@ func (c *Ceremonies) remintable(
 	siblings, err := c.attempts.SelectOthersForKind(
 		ctx, candidate.AccountID, candidate.KeyEpoch, candidate.Kind, candidate.AttemptID)
 	if err != nil {
-		return fmt.Errorf("reading the sibling attempts of a fresh identifier: %w", err)
+		return werr.Wrapf(err, "reading the sibling attempts of a fresh identifier")
 	}
 
 	for _, sibling := range siblings {
@@ -264,14 +272,23 @@ func (c *Ceremonies) remintable(
 			// TEMPORARY blockage with a retryable code instead of ending a
 			// replacement the Hub may legitimately re-announce once the
 			// sibling ends.
-			return fmt.Errorf("attempt %s is still live for this account epoch: %w: %w: %w",
-				blocking.AttemptID, errorz.AccountAttemptNotRemintable,
-				account.ErrAttemptStillLive, account.ErrAttemptNotRemintable)
+			return werr.Wrapf(
+				errors.Join(
+					errorz.AccountAttemptNotRemintable,
+					account.ErrAttemptStillLive,
+					account.ErrAttemptNotRemintable,
+				),
+				"attempt %s is still live for this account epoch",
+				blocking.AttemptID,
+			)
 		}
 
 		if candidate.Kind == account.AttemptKindDKG && !blocking.Remintable() {
-			return fmt.Errorf("attempt %s ended in a state this account epoch cannot replace: %w: %w",
-				blocking.AttemptID, errorz.AccountAttemptNotRemintable, account.ErrAttemptNotRemintable)
+			return werr.Wrapf(
+				errors.Join(errorz.AccountAttemptNotRemintable, account.ErrAttemptNotRemintable),
+				"attempt %s ended in a state this account epoch cannot replace",
+				blocking.AttemptID,
+			)
 		}
 	}
 
@@ -301,10 +318,10 @@ func (c *Ceremonies) overdue(
 		// ErrUncappedDeadline, and the announce path answers it through
 		// adoptionRefusal's default branch, which needs the sentinel's
 		// identity rather than a wire code.
-		return nil, fmt.Errorf("judging the sibling attempt of a fresh identifier: %w", err)
+		return nil, werr.Wrapf(err, "judging the sibling attempt of a fresh identifier")
 	}
 
-	if sibling.State.Terminal() || c.now().UTC().Before(deadline) {
+	if sibling.State.Terminal() || c.now().Before(deadline) {
 		return sibling, nil
 	}
 
@@ -315,11 +332,11 @@ func (c *Ceremonies) overdue(
 
 	expired, err := c.attempts.GetByAttemptID(ctx, sibling.AttemptID)
 	if err != nil {
-		return nil, fmt.Errorf("reading back the expired sibling attempt: %w", err)
+		return nil, werr.Wrapf(err, "reading back the expired sibling attempt")
 	}
 
 	if expired == nil {
-		return nil, fmt.Errorf("the expired sibling attempt vanished: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "the expired sibling attempt vanished")
 	}
 
 	return expired, nil

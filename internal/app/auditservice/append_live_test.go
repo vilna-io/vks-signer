@@ -155,7 +155,7 @@ func seedLiveIdentity(t *testing.T, handle *postgres.Database) *liveAuditIdentit
 	encryption, err := ecdh.X25519().GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.Must(uuid.NewV7()))
+	signerID := ids.SignerID(uuid.Must(uuid.NewV7()))
 	sealed := secret.Sealed{
 		KDFVersion: 1,
 		WrappedDEK: []byte{0x01},

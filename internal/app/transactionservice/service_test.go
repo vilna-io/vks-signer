@@ -20,7 +20,7 @@ func TestFindTurnsAMissingTransactionIntoTheNotFoundSentinel(t *testing.T) {
 		nil, transactionservice.NewDomainMapper(), nil,
 		manager, repo, transactionservice.NewRespMapper(), testNow)
 
-	_, err := service.Find(t.Context(), ids.IntentIDFromUUID(uuid.Must(uuid.NewV7())))
+	_, err := service.Find(t.Context(), ids.IntentID(uuid.Must(uuid.NewV7())))
 	require.ErrorIs(t, err, errorz.TransactionNotFound,
 		"an absent transaction answered a nil the transport would have to re-interpret")
 }

@@ -2,9 +2,11 @@ package pairingservice
 
 import (
 	"crypto/subtle"
-	"fmt"
+	"errors"
 	"sync"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -165,7 +167,7 @@ func (a *Attempt) store(now time.Time, candidate *pendingAttempt) (*pairing.Pend
 	if a.closed {
 		candidate.zero()
 
-		return nil, fmt.Errorf("this API process is shutting down: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "this API process is shutting down")
 	}
 
 	current := a.live(now)
@@ -210,14 +212,18 @@ func (a *Attempt) take(now time.Time) (*pendingAttempt, error) {
 	defer a.mu.Unlock()
 
 	if a.current == nil {
-		return nil, fmt.Errorf("no Hub pairing is pending confirmation: %w: %w",
-			errorz.PairingNotPending, pairing.ErrNoPendingEnrollment)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.PairingNotPending, pairing.ErrNoPendingEnrollment),
+			"no Hub pairing is pending confirmation",
+		)
 	}
 
 	current := a.live(now)
 	if current == nil {
-		return nil, fmt.Errorf("the pending Hub pairing expired before it was confirmed: %w: %w",
-			errorz.PairingExpired, pairing.ErrEnrollmentExpired)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.PairingExpired, pairing.ErrEnrollmentExpired),
+			"the pending Hub pairing expired before it was confirmed",
+		)
 	}
 
 	if a.expiry != nil {
@@ -240,6 +246,8 @@ func (a *Attempt) cancel() {
 }
 
 func enrollmentPending() error {
-	return fmt.Errorf("cancel the pending Hub pairing before beginning another: %w: %w",
-		errorz.PairingAlreadyPending, pairing.ErrEnrollmentPending)
+	return werr.Wrapf(
+		errors.Join(errorz.PairingAlreadyPending, pairing.ErrEnrollmentPending),
+		"cancel the pending Hub pairing before beginning another",
+	)
 }

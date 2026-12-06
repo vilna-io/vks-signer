@@ -78,7 +78,7 @@ func TestAWorkerRefusalCarriesThisSessionsIdentity(t *testing.T) {
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	self.controls.reply = &pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,
@@ -170,7 +170,7 @@ func TestExactDuplicatesCoalesceToOneWorkerCall(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 	for range 8 {
 		stream.push(t, controlFrame(pairing.ControlAccountManifest, attempt))
 	}
@@ -208,7 +208,7 @@ func TestAFullLaneRefusesWithoutTheWorkerSeeingIt(t *testing.T) {
 	const announced = 12
 
 	for range announced {
-		stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New())))
+		stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
 	}
 
 	refusal := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
@@ -237,7 +237,7 @@ func TestTheRealWorkerAnswersAnAnnouncementThroughTheSession(t *testing.T) {
 	manifest := fakevault.Manifest()
 
 	decided := &vault.Vault{
-		VaultID: ids.VaultIDFromUUID(manifest.VaultID),
+		VaultID: ids.VaultID(manifest.VaultID),
 		State:   vault.StateAccepted,
 		Acceptance: &vault.StoredAcceptance{
 			Source:        vault.DecisionSourceManager,
@@ -353,7 +353,7 @@ func TestAnExtensionReachesAReactionThatIsAlreadyRunning(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 	firstMs := time.Now().Add(time.Minute).UnixMilli()
 	extendedMs := time.Now().Add(time.Hour).UnixMilli()
 

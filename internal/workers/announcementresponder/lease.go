@@ -2,9 +2,9 @@ package announcementresponder
 
 import (
 	"context"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -42,7 +42,7 @@ func (w *Worker) ExtendLease(ctx context.Context, attemptID ids.AttemptID, annou
 
 	attempt, err := w.ceremonies.Attempt(ctx, attemptID)
 	if err != nil {
-		return fmt.Errorf("reading the attempt a lease extension names: %w", err)
+		return werr.Wrapf(err, "reading the attempt a lease extension names")
 	}
 
 	if attempt == nil {
@@ -51,12 +51,12 @@ func (w *Worker) ExtendLease(ctx context.Context, attemptID ids.AttemptID, annou
 
 	parent, err := w.parentWindow(ctx, attempt)
 	if err != nil {
-		return fmt.Errorf("resolving the parent window a lease extension is capped by: %w", err)
+		return werr.Wrapf(err, "resolving the parent window a lease extension is capped by")
 	}
 
 	deadline, err := attempt.EffectiveDeadline(announcedUnixMs, parent)
 	if err != nil {
-		return fmt.Errorf("judging the effective deadline of a lease extension: %w", err)
+		return werr.Wrapf(err, "judging the effective deadline of a lease extension")
 	}
 
 	w.relay.Extend(attemptID, deadline.UnixMilli())
@@ -83,7 +83,7 @@ func (w *Worker) parentWindow(ctx context.Context, attempt *account.Attempt) (ti
 	if attempt.Kind == account.AttemptKindSigning {
 		intent, err := artifacts.DecodeTransactionIntent(attempt.RequestBytes)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("decoding the signing attempt's own stored intent: %w", err)
+			return time.Time{}, werr.Wrapf(err, "decoding the signing attempt's own stored intent")
 		}
 
 		return time.UnixMilli(intent.ExpiresAtUnixMs).UTC(), nil
@@ -91,12 +91,14 @@ func (w *Worker) parentWindow(ctx context.Context, attempt *account.Attempt) (ti
 
 	existing, err := w.accounts.Account(ctx, attempt.AccountID)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("reading the account a lease extension is capped by: %w", err)
+		return time.Time{}, werr.Wrapf(err, "reading the account a lease extension is capped by")
 	}
 
 	if existing == nil {
-		return time.Time{}, fmt.Errorf(
-			"%w: this signer holds no account for a lease extension to be capped by", errorz.BackendFailure)
+		return time.Time{}, werr.Wrapf(
+			errorz.BackendFailure,
+			"this signer holds no account for a lease extension to be capped by",
+		)
 	}
 
 	return time.UnixMilli(existing.Manifest.ExpiresAtUnixMs).UTC(), nil

@@ -2,10 +2,11 @@ package hubclient
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"slices"
 
 	"buf.build/go/protovalidate"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/identity"
@@ -58,17 +59,15 @@ func (s *Stream) ResolveSigners(
 }
 
 func directoryUnavailable() error {
-	return fmt.Errorf(
-		"the authenticated Hub directory did not acknowledge the lookup: %w: %w",
-		pairing.ErrDirectoryUnreachable,
-		errorz.BackendFailure,
+	return werr.Wrapf(
+		errors.Join(pairing.ErrDirectoryUnreachable, errorz.BackendFailure),
+		"the authenticated Hub directory did not acknowledge the lookup",
 	)
 }
 func directoryRefused() error {
-	return fmt.Errorf(
-		"the authenticated Hub directory answer cannot be used: %w: %w",
-		pairing.ErrRosterUntrusted,
-		errorz.CeremonyPublicKeyMismatch,
+	return werr.Wrapf(
+		errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+		"the authenticated Hub directory answer cannot be used",
 	)
 }
 func (s *Stream) removeLookup(id uuid.UUID, call *lookupCall) {
@@ -113,8 +112,10 @@ func decodeBundles(wire []*relayv1.SignerBundle) ([]pairing.SignerBundle, error)
 			// the same classification VerifyRoster's own refusals carry,
 			// because this signer cannot use a resolve answer it cannot even
 			// parse any more than one that failed a fingerprint check.
-			return nil, fmt.Errorf("the Hub answered a resolve request with a malformed signer id: %w: %w: %w",
-				pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch, err)
+			return nil, werr.Wrapf(
+				errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch, err),
+				"the Hub answered a resolve request with a malformed signer id",
+			)
 		}
 
 		bundles = append(bundles, pairing.SignerBundle{

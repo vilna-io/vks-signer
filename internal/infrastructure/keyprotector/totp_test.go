@@ -20,9 +20,9 @@ func TestTOTPCustodyBindingAndDestruction(t *testing.T) {
 	t.Parallel()
 	root := bytes.Repeat([]byte{42}, 32)
 	p := newProtector(secretbuf.Wrap(bytes.Clone(root)), 1)
-	signer, _ := ids.NewSignerID()
-	user, _ := ids.NewUserID()
-	generation, _ := ids.NewGenerationID()
+	signer := ids.NewSignerID()
+	user := ids.NewUserID()
+	generation := ids.NewGenerationID()
 	custodian, err := p.deriveTOTP(signer)
 	require.NoError(t, err)
 	expected := make([]byte, 32)
@@ -47,9 +47,9 @@ func TestTOTPCustodyBindingAndDestruction(t *testing.T) {
 	require.Equal(t, []byte("secret"), plain.Bytes())
 	plain.Zero()
 	for _, changed := range []auth.TOTPBinding{
-		{SignerID: ids.SignerIDFromUUID(uuid.New()), UserID: user, GenerationID: generation},
-		{SignerID: signer, UserID: ids.UserIDFromUUID(uuid.New()), GenerationID: generation},
-		{SignerID: signer, UserID: user, GenerationID: ids.GenerationIDFromUUID(uuid.New())},
+		{SignerID: ids.SignerID(uuid.New()), UserID: user, GenerationID: generation},
+		{SignerID: signer, UserID: ids.UserID(uuid.New()), GenerationID: generation},
+		{SignerID: signer, UserID: user, GenerationID: ids.GenerationID(uuid.New())},
 	} {
 		_, err = custodian.OpenTOTP(t.Context(), changed, sealed)
 		require.Error(t, err)
@@ -90,8 +90,8 @@ func TestAPICustodyDestroysBroadCapabilitiesBeforeReturning(t *testing.T) {
 	require.Nil(t, api.keys.encryption)
 	binding := auth.TOTPBinding{
 		SignerID:     bundle.SignerID,
-		UserID:       ids.UserIDFromUUID(uuid.New()),
-		GenerationID: ids.GenerationIDFromUUID(uuid.New()),
+		UserID:       ids.UserID(uuid.New()),
+		GenerationID: ids.GenerationID(uuid.New()),
 	}
 	capability := api.TOTPProtector()
 	sealed, err := capability.SealTOTP(t.Context(), binding, []byte("secret"))

@@ -3,9 +3,9 @@ package announcementresponder
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -163,11 +163,6 @@ type Evidence interface {
 	) error
 }
 
-// Clock is the wall clock this worker reads. Every deadline and every window
-// is compared against it, so it is a seam rather than a call to time.Now
-// buried in a branch no test can reach.
-type Clock func() time.Time
-
 // Worker reacts to Hub control announcements from committed local state. The
 // package doc states the rules it holds to.
 type Worker struct {
@@ -182,7 +177,7 @@ type Worker struct {
 	closer         Closer
 	relay          *Relay
 	chains         chain.Set
-	now            Clock
+	now            func() time.Time
 }
 
 // Dependencies is Worker's constructor argument. It is a struct because ten
@@ -200,7 +195,7 @@ type Dependencies struct {
 	Closer         Closer
 	Relay          *Relay
 	Chains         chain.Set
-	Now            Clock
+	Now            func() time.Time
 }
 
 func New(deps Dependencies) *Worker {
@@ -278,11 +273,7 @@ func (w *Worker) Announce(
 	case pairing.ControlAccountClosed:
 		return w.accountClosed(ctx, about)
 	default:
-		return nil, fmt.Errorf(
-			"%w: control class %d is not one this signer handles",
-			errorz.BackendFailure,
-			control.Class,
-		)
+		return nil, werr.Wrapf(errorz.BackendFailure, "control class %d is not one this signer handles", control.Class)
 	}
 }
 
@@ -305,7 +296,7 @@ func (w *Worker) AbortNativeAttempts(ctx context.Context) error {
 		}
 	}
 
-	return errors.Join(failures...)
+	return werr.Wrap(errors.Join(failures...))
 }
 
 // QuarantinePendingMaterial is step 7 of the shutdown sequence:
@@ -315,7 +306,7 @@ func (w *Worker) AbortNativeAttempts(ctx context.Context) error {
 func (w *Worker) QuarantinePendingMaterial(ctx context.Context) error {
 	err := w.ceremonies.QuarantinePendingMaterial(ctx)
 	if err != nil {
-		return fmt.Errorf("quarantining pending key material: %w", err)
+		return werr.Wrapf(err, "quarantining pending key material")
 	}
 
 	return nil
@@ -346,7 +337,7 @@ func (w *Worker) failNative(
 	if attempt.Kind == account.AttemptKindSigning {
 		recorded, err := w.transactions.FailSigning(ctx, attempt.AttemptID, state, reason)
 		if err != nil {
-			return false, fmt.Errorf("ending the signing attempt: %w", err)
+			return false, werr.Wrapf(err, "ending the signing attempt")
 		}
 
 		return recorded, nil
@@ -354,7 +345,7 @@ func (w *Worker) failNative(
 
 	recorded, err := w.ceremonies.Fail(ctx, attempt.AttemptID, state, reason)
 	if err != nil {
-		return false, fmt.Errorf("ending the ceremony attempt: %w", err)
+		return false, werr.Wrapf(err, "ending the ceremony attempt")
 	}
 
 	return recorded, nil
@@ -419,7 +410,7 @@ func settle(
 func expired(attempt *account.Attempt, announced int64, parent time.Time, now time.Time) (bool, error) {
 	deadline, err := attempt.EffectiveDeadline(announced, parent)
 	if err != nil {
-		return false, fmt.Errorf("judging this attempt's window: %w", err)
+		return false, werr.Wrapf(err, "judging this attempt's window")
 	}
 
 	return !now.Before(deadline), nil
@@ -466,7 +457,7 @@ func announcedDeadline(control announcement, live pairing.Deadline) int64 {
 func (w *Worker) vaultManifestOf(ctx context.Context, vaultHash string) (*vault.Vault, error) {
 	accepted, err := w.acceptedVaults.GetByVaultHash(ctx, vaultHash)
 	if err != nil {
-		return nil, fmt.Errorf("reading the accepted vault an announcement names: %w", err)
+		return nil, werr.Wrapf(err, "reading the accepted vault an announcement names")
 	}
 
 	return accepted, nil

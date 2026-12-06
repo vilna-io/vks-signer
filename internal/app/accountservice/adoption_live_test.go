@@ -29,7 +29,7 @@ func TestAdoptingTheSameAttemptTwiceWritesOneRowAndOneEvent(t *testing.T) {
 	seeded := live.seedAccount(t)
 	before := live.auditEvents(t)
 
-	adoption := live.adoption(seeded, ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())), account.AttemptKindDKG)
+	adoption := live.adoption(seeded, ids.AttemptID(uuid.Must(uuid.NewV7())), account.AttemptKindDKG)
 
 	first, err := live.ceremonies.Adopt(t.Context(), adoption)
 	require.NoError(t, err)
@@ -49,7 +49,7 @@ func TestAdoptingOneIdentifierForDifferentWorkIsRefused(t *testing.T) {
 	live := newLiveCeremonies(t)
 	seeded := live.seedAccount(t)
 
-	id := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	id := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	adoption := live.adoption(seeded, id, account.AttemptKindDKG)
 
 	_, err := live.ceremonies.Adopt(t.Context(), adoption)
@@ -77,7 +77,7 @@ func TestAdoptingTheSameAttemptWithARestampedDeadlineIsNotAConflict(t *testing.T
 	live := newLiveCeremonies(t)
 	seeded := live.seedAccount(t)
 
-	id := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	id := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	adoption := live.adoption(seeded, id, account.AttemptKindDKG)
 
 	_, err := live.ceremonies.Adopt(t.Context(), adoption)
@@ -158,7 +158,7 @@ func TestAFreshIdentifierFollowsOnlyAReplaceableAttempt(t *testing.T) {
 			first := live.seedAttempt(t, seeded, account.AttemptKindDKG, account.AttemptStateRunning)
 			want.arrange(t, live, seeded, first)
 
-			fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+			fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 			_, err := live.ceremonies.Adopt(t.Context(), live.adoption(seeded, fresh, account.AttemptKindDKG))
 
@@ -206,7 +206,7 @@ func TestAFinishedActivationDoesNotBlockTheNextQuorum(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	second := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	second := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err = live.ceremonies.Adopt(t.Context(), live.adoption(seeded, second, account.AttemptKindActivation))
 	require.NoError(t, err, "the second minimal quorum's self-test was refused")
@@ -221,8 +221,8 @@ func TestTwoFreshIdentifiersRacingForOneEpochLeaveOneWinner(t *testing.T) {
 	live := newLiveCeremonies(t)
 	seeded := live.seedAccount(t)
 
-	left := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
-	right := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	left := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	right := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	outcomes := make(chan error, 2)
 	start := make(chan struct{})
@@ -355,7 +355,7 @@ func TestReplacementAdoptionAndLateOutcomeUseAccountThenAttemptOrder(t *testing.
 
 	adoptDone := make(chan error, 1)
 	go func() {
-		fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+		fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 		adoption := live.adoption(seeded, fresh, account.AttemptKindDKG)
 		adoption.ParentExpiry = liveNow().Add(time.Hour)
 		_, err := ceremonies.Adopt(
@@ -408,7 +408,7 @@ func TestTheDatabaseAdmitsOneLiveAttemptPerEpochAndKind(t *testing.T) {
 
 	// A second identifier, inserted straight past the application's own check.
 	second := attemptRowFor(live.adoption(seeded,
-		ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())), account.AttemptKindDKG))
+		ids.AttemptID(uuid.Must(uuid.NewV7())), account.AttemptKindDKG))
 
 	insertErr := live.manager.Do(t.Context(), func(ctx context.Context) error {
 		_, err := attempts.Insert(ctx, second)
@@ -431,10 +431,10 @@ func TestAConflictingStartPreparesNothing(t *testing.T) {
 
 	live := newLiveCeremonies(t)
 
-	stranger := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	stranger := ids.AccountID(uuid.Must(uuid.NewV7()))
 	existing := live.seedAccount(t)
 
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	_, err := live.ceremonies.Adopt(t.Context(), live.adoption(existing, attemptID, account.AttemptKindDKG))
 	require.NoError(t, err)
 
@@ -469,7 +469,7 @@ func TestAFreshIdentifierExpiresASiblingWhoseDeadlineHasPassed(t *testing.T) {
 	overdue := live.seedAttemptExpiring(t, seeded, liveNow().Add(-time.Minute))
 	before := live.auditEvents(t)
 
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	adopted, err := live.ceremonies.Adopt(t.Context(), live.adoption(seeded, fresh, account.AttemptKindDKG))
 	require.NoError(t, err, "the Hub's own replacement for an overdue attempt was refused")
@@ -494,7 +494,7 @@ func TestAFreshIdentifierStillRefusesASiblingInsideItsWindow(t *testing.T) {
 	seeded := live.seedAccount(t)
 
 	running := live.seedAttemptExpiring(t, seeded, liveNow().Add(time.Hour))
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := live.ceremonies.Adopt(t.Context(), live.adoption(seeded, fresh, account.AttemptKindDKG))
 	require.ErrorIs(t, err, account.ErrAttemptNotRemintable)
@@ -525,7 +525,7 @@ func TestAFreshIdentifierLeavesASiblingTheRuntimeStillHoldsOpen(t *testing.T) {
 	seeded := live.seedAccount(t)
 
 	extended := live.seedAttemptExpiring(t, seeded, liveNow().Add(-time.Minute))
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	adoption := live.adoption(seeded, fresh, account.AttemptKindDKG)
 	// The invitation's window, which the caller must supply beside any
@@ -565,7 +565,7 @@ func TestAFreshIdentifierExpiresASiblingHeldOpenPastItsParentWindow(t *testing.T
 	seeded := live.seedAccount(t)
 
 	overdue := live.seedAttemptExpiring(t, seeded, liveNow().Add(-time.Minute))
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	adoption := live.adoption(seeded, fresh, account.AttemptKindDKG)
 	// The parent window closed a second ago; the Hub says the attempt has
@@ -601,7 +601,7 @@ func TestAnAnnouncedDeadlineWithNoParentWindowIsRefused(t *testing.T) {
 	seeded := live.seedAccount(t)
 
 	sibling := live.seedAttemptExpiring(t, seeded, liveNow().Add(-time.Minute))
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	adoption := live.adoption(seeded, fresh, account.AttemptKindDKG)
 	adoption.LiveDeadline = func(ids.AttemptID) (int64, bool) {
@@ -631,7 +631,7 @@ func TestAdoptRefusesTerminatedAccount(t *testing.T) {
 			t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
 		require.NoError(t, err)
 
-		attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+		attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 		_, err = live.ceremonies.Adopt(t.Context(), live.adoption(seeded, attemptID, account.AttemptKindDKG))
 		require.ErrorIs(t, err, errorz.AccountStateInvalid)
 
@@ -664,7 +664,7 @@ func TestAdoptRefusesTerminatedAccount(t *testing.T) {
 			t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
 		require.NoError(t, err)
 
-		attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+		attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 		_, err = live.admissions.Start(
 			t.Context(),
 			accountservice.Foundation{AccountID: seeded.accountID, Manifest: seeded.manifest},

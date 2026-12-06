@@ -21,7 +21,7 @@ import (
 func TestControlKeyIdentifiesTheDueControlRatherThanTheFrame(t *testing.T) {
 	t.Parallel()
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	first := pairing.Control{
 		Class: pairing.ControlSigningAttempt, AttemptID: attempt,
@@ -35,7 +35,7 @@ func TestControlKeyIdentifiesTheDueControlRatherThanTheFrame(t *testing.T) {
 		Canonical: []byte("intent-bytes"), StartsAtUnixMs: 500, DeadlineUnixMs: 9000,
 	}
 	other := pairing.Control{
-		Class: pairing.ControlSigningAttempt, AttemptID: ids.AttemptIDFromUUID(uuid.New()),
+		Class: pairing.ControlSigningAttempt, AttemptID: ids.AttemptID(uuid.New()),
 		Canonical: []byte("intent-bytes"), StartsAtUnixMs: 10, DeadlineUnixMs: 1000,
 	}
 
@@ -55,8 +55,8 @@ func TestTimingIsOutsideAControlsIdentity(t *testing.T) {
 
 	base := pairing.Control{
 		Class:     pairing.ControlAccountManifest,
-		AttemptID: ids.AttemptIDFromUUID(uuid.New()),
-		AccountID: ids.AccountIDFromUUID(uuid.New()),
+		AttemptID: ids.AttemptID(uuid.New()),
+		AccountID: ids.AccountID(uuid.New()),
 		Canonical: []byte("challenge"),
 	}
 
@@ -105,7 +105,7 @@ func TestControlKeyOfAnIdentifierlessAnnouncementFollowsItsArtifact(t *testing.T
 func TestControlKeySeparatesClassesSharingAnIdentifier(t *testing.T) {
 	t.Parallel()
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	activation := pairing.Control{Class: pairing.ControlActivationRequest, AttemptID: attempt}
 	signing := pairing.Control{Class: pairing.ControlSigningAttempt, AttemptID: attempt}
@@ -203,7 +203,7 @@ func TestEnvelopeNeverPrintsItsCiphertextUnderAnyVerb(t *testing.T) {
 	value := pairing.Envelope{
 		Ciphertext:    secret,
 		Encapsulation: []byte("ENCAPSULATION"),
-		MessageID:     ids.MessageIDFromUUID(uuid.New()),
+		MessageID:     ids.MessageID(uuid.New()),
 	}
 
 	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%X", "%d", "%b", "%o", "%c", "%U", "%p"} {
@@ -244,7 +244,7 @@ func TestEnvelopeRefusesToBeSerialized(t *testing.T) {
 func TestControlRendersItsIdentifiersWithoutItsArtifact(t *testing.T) {
 	t.Parallel()
 
-	accountID := ids.AccountIDFromUUID(uuid.New())
+	accountID := ids.AccountID(uuid.New())
 	value := pairing.Control{
 		Class: pairing.ControlAccountCertificate, AccountID: accountID, Canonical: []byte("CERTIFICATE-BYTES"),
 	}
@@ -315,10 +315,10 @@ func TestTheIdentityDigestMovesWithEveryFieldItCovers(t *testing.T) {
 		"class":     func(c *pairing.Control) { c.Class = pairing.ControlActivationRequest },
 		"artifact":  func(c *pairing.Control) { c.Canonical = []byte("another intent") },
 		"key epoch": func(c *pairing.Control) { c.KeyEpoch = 3 },
-		"account":   func(c *pairing.Control) { c.AccountID = ids.AccountIDFromUUID(uuid.New()) },
-		"attempt":   func(c *pairing.Control) { c.AttemptID = ids.AttemptIDFromUUID(uuid.New()) },
+		"account":   func(c *pairing.Control) { c.AccountID = ids.AccountID(uuid.New()) },
+		"attempt":   func(c *pairing.Control) { c.AttemptID = ids.AttemptID(uuid.New()) },
 		"quorum": func(c *pairing.Control) {
-			c.QuorumSignerIDs = []ids.SignerID{ids.SignerIDFromUUID(uuid.New())}
+			c.QuorumSignerIDs = []ids.SignerID{ids.SignerID(uuid.New())}
 		},
 		"acceptances": func(c *pairing.Control) {
 			c.Acceptances = []pairing.SignedArtifact{{Canonical: []byte("a"), IdentitySignature: []byte("s")}}
@@ -402,7 +402,7 @@ func TestTheIdentityDigestCannotBeConfusedByListBoundaries(t *testing.T) {
 
 	quorum := pairing.Control{
 		Class:           pairing.ControlAccountCertificate,
-		QuorumSignerIDs: []ids.SignerID{ids.SignerIDFromUUID(first), ids.SignerIDFromUUID(second)},
+		QuorumSignerIDs: []ids.SignerID{ids.SignerID(first), ids.SignerID(second)},
 	}
 
 	require.NotEqual(t, acceptances.IdentityDigest(), quorum.IdentityDigest(),

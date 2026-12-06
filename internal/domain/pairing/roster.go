@@ -1,8 +1,10 @@
 package pairing
 
 import (
+	"errors"
 	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/identity"
@@ -77,7 +79,7 @@ func peersOf(expected []artifacts.Participant, self ids.SignerID) map[ids.Signer
 	wanted := make(map[ids.SignerID]artifacts.Participant, len(expected))
 
 	for _, participant := range expected {
-		id := ids.SignerIDFromUUID(participant.SignerID)
+		id := ids.SignerID(participant.SignerID)
 		if id == self {
 			continue
 		}
@@ -143,5 +145,9 @@ func verifyBundle(participant artifacts.Participant, bundle SignerBundle) (Peer,
 // classification workers/announcementresponder's native-execution table reads without
 // importing this package's own sentinel.
 func untrusted(format string, args ...any) error {
-	return fmt.Errorf("%w: %w: %s", ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch, fmt.Sprintf(format, args...))
+	return werr.Wrapf(
+		errors.Join(ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+		"%s",
+		fmt.Sprintf(format, args...),
+	)
 }

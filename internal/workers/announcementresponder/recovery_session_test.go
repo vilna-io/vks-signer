@@ -46,12 +46,12 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 	require.NoError(t, err)
 	peerKey, _, err := envelope.GenerateEncryptionKey(rand.Reader)
 	require.NoError(t, err)
-	selfID := ids.SignerIDFromUUID(uuid.New())
-	peerID := ids.SignerIDFromUUID(uuid.New())
+	selfID := ids.SignerID(uuid.New())
+	peerID := ids.SignerID(uuid.New())
 	crypto := &recoverySealer{private: private}
 	relay := workersannouncementresponder.NewRelay(crypto, recoveryNoAttempts{}, time.Now)
 	binding := mpc.AttemptBinding{
-		AttemptID: ids.AttemptIDFromUUID(uuid.New()), AccountID: ids.AccountIDFromUUID(uuid.New()),
+		AttemptID: ids.AttemptID(uuid.New()), AccountID: ids.AccountID(uuid.New()),
 		AccountManifestHash: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
 		KeyEpoch:            0, Suite: protocol.SuiteCBMPCEcdsaMPACv1, Kind: account.AttemptKindDKG,
 		ExpiresAtUnixMs: time.Now().Add(time.Minute).UnixMilli(),

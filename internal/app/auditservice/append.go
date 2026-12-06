@@ -3,10 +3,10 @@ package auditservice
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"strings"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 
@@ -51,7 +51,7 @@ func (s *Service) AppendWithActor(
 	actor audit.Actor,
 ) (*audit.Event, error) {
 	if actor.LoginSnapshot == "" || actor.UserID.IsZero() {
-		return nil, fmt.Errorf("invalid audit actor: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "invalid audit actor")
 	}
 
 	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, audit.ActorHuman, &actor, appendAlways)
@@ -111,14 +111,17 @@ func (s *Service) appendEvent(
 	duplicateOf duplicateCheck,
 ) (*audit.Event, error) {
 	if !validPayloadHash(payloadHash) {
-		return nil, fmt.Errorf(
-			"audit event payload hash is neither empty nor %q followed by %d lowercase hex characters: %w",
-			hashPrefix, hashHexLen, errorz.AuditPayloadHashInvalid)
+		return nil, werr.Wrapf(
+			errorz.AuditPayloadHashInvalid,
+			"audit event payload hash is neither empty nor %q followed by %d lowercase hex characters",
+			hashPrefix,
+			hashHexLen,
+		)
 	}
 
 	metadata, err := s.identity.Metadata(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("reading signer identity for the audit chain: %w", err)
+		return nil, werr.Wrapf(err, "reading signer identity for the audit chain")
 	}
 
 	// Serialized before the head is read, not after: two appends that read the
@@ -127,7 +130,7 @@ func (s *Service) appendEvent(
 	// failure, so the loser waits here instead.
 	err = s.repo.LockChain(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("serializing the audit chain: %w", err)
+		return nil, werr.Wrapf(err, "serializing the audit chain")
 	}
 
 	duplicate, err := duplicateOf(ctx, subject, eventType, payloadHash)
@@ -137,13 +140,10 @@ func (s *Service) appendEvent(
 
 	head, err := s.repo.GetLatestBySignerID(ctx, metadata.SignerID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the audit chain head: %w", err)
+		return nil, werr.Wrapf(err, "reading the audit chain head")
 	}
 
-	eventID, err := ids.NewEventID()
-	if err != nil {
-		return nil, fmt.Errorf("minting an audit event id: %w", err)
-	}
+	eventID := ids.NewEventID()
 
 	event := s.link(head, metadata, eventID, subject, eventType, payloadHash, occurredAt)
 	event.ActorKind = actorKind
@@ -151,14 +151,14 @@ func (s *Service) appendEvent(
 
 	signature, err := s.identity.SignAuditEvent(ctx, domainsigner.AuditEventCanonical(event.CanonicalBytes))
 	if err != nil {
-		return nil, fmt.Errorf("signing an audit event: %w", err)
+		return nil, werr.Wrapf(err, "signing an audit event")
 	}
 
 	event.IdentitySignature = signature
 
 	err = s.repo.Insert(ctx, event)
 	if err != nil {
-		return nil, fmt.Errorf("appending an audit event: %w", err)
+		return nil, werr.Wrapf(err, "appending an audit event")
 	}
 
 	return event, nil
@@ -180,7 +180,7 @@ func (s *Service) latestDuplicateAccountEvent(
 
 	latest, err := s.repo.GetLatestByAccountID(ctx, *subject.AccountID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the account audit head: %w", err)
+		return nil, werr.Wrapf(err, "reading the account audit head")
 	}
 	if latest != nil && latest.EventPayloadHash == payloadHash && latest.EventType == string(eventType) {
 		return latest, nil

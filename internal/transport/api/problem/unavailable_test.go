@@ -3,10 +3,10 @@ package problem
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 )
 
@@ -23,12 +23,12 @@ import (
 func TestUnavailableFromContextClassifiesDeadlineAndCancelDistinctly(t *testing.T) {
 	t.Parallel()
 
-	deadline := unavailableFromContext(fmt.Errorf("reading signer identity: %w", context.DeadlineExceeded))
+	deadline := unavailableFromContext(werr.Wrapf(context.DeadlineExceeded, "reading signer identity"))
 	require.NotNil(t, deadline)
 	require.Equal(t, http.StatusServiceUnavailable, deadline.StatusCode)
 	require.Equal(t, codeRequestTimeout, deadline.Response.Code)
 
-	canceled := unavailableFromContext(fmt.Errorf("reading signer identity: %w", context.Canceled))
+	canceled := unavailableFromContext(werr.Wrapf(context.Canceled, "reading signer identity"))
 	require.NotNil(t, canceled)
 	require.Equal(t, http.StatusServiceUnavailable, canceled.StatusCode)
 	require.Equal(t, codeRequestCanceled, canceled.Response.Code)

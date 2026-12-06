@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
@@ -145,8 +146,8 @@ func ProvideNativeAttempts(relay *workersannouncementresponder.Relay) mpcattempt
 	return relay
 }
 
-// ProvideExecutionClock is the adapter's own wall clock.
-func ProvideExecutionClock() mpcattempt.Clock { return time.Now }
+// ProvideClock hands the process's one UTC clock to every service and worker of the graph.
+func ProvideClock() func() time.Time { return bootstrap.Clock }
 
 // ProvideAttemptExecution composes the native half of an adopted attempt: the
 // cb-mpc job and the relay traffic it needs. The worker around it owns every
@@ -158,7 +159,7 @@ func ProvideAttemptExecution(
 	custody mpcattempt.MaterialCustody,
 	attestor mpcattempt.Attestor,
 	chains chain.Set,
-	now mpcattempt.Clock,
+	now func() time.Time,
 ) workersannouncementresponder.AttemptExecution {
 	return mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
 		Backend:  backend,

@@ -1,15 +1,15 @@
 package transactionservice
 
 import (
-	"fmt"
+	"errors"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/mix"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // RespMapper is the domain→view direction : pure projection,
@@ -38,7 +38,7 @@ func (*respMapper) ToListAndCountResp(
 	total int64,
 ) ListAndCountResp {
 	return ListAndCountResp{
-		Items: mix.SliceConvert(values, view.NewTransaction),
+		Items: view.NewTransactions(values),
 		Pager: view.NewPager(pager, total),
 	}
 }
@@ -62,9 +62,10 @@ func NewDomainMapper() DomainMapper { return &domainMapper{} }
 func (*domainMapper) ToDecision(dto DecideDTO) (transactiondomain.Decision, error) {
 	decision, err := transactiondomain.ParseDecision(dto.Decision)
 	if err != nil {
-		return decision, fmt.Errorf(
-			"a transaction decision is either an approval or a rejection: %w: %w",
-			errorz.TransactionDecisionInvalid, err)
+		return decision, werr.Wrapf(
+			errors.Join(errorz.TransactionDecisionInvalid, err),
+			"a transaction decision is either an approval or a rejection",
+		)
 	}
 
 	return decision, nil
@@ -84,7 +85,7 @@ func (*domainMapper) ToDecision(dto DecideDTO) (transactiondomain.Decision, erro
 func (*domainMapper) ToIntent(intentBytes []byte) (artifacts.TransactionIntent, error) {
 	intent, err := artifacts.DecodeTransactionIntent(intentBytes)
 	if err != nil {
-		return artifacts.TransactionIntent{}, fmt.Errorf("decoding the canonical transaction intent: %w", err)
+		return artifacts.TransactionIntent{}, werr.Wrapf(err, "decoding the canonical transaction intent")
 	}
 
 	return *intent, nil
@@ -96,7 +97,7 @@ func (*domainMapper) ToFilter(dto Filter) ([]transactiondomain.State, error) {
 	for _, raw := range dto.States {
 		state, err := transactiondomain.ParseState(raw)
 		if err != nil {
-			return nil, fmt.Errorf("invalid collection state: %w: %w", errorz.TransactionStateInvalid, err)
+			return nil, werr.Wrapf(errors.Join(errorz.TransactionStateInvalid, err), "invalid collection state")
 		}
 		states = append(states, state)
 	}

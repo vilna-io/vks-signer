@@ -207,8 +207,8 @@ func BenchmarkPassword(b *testing.B) {
 func TestEnrollmentURI(t *testing.T) {
 	t.Parallel()
 	secret := []byte("12345678901234567890")
-	a := ids.SignerIDFromUUID(uuid.MustParse("019a1000-0000-7000-8000-000000000001"))
-	b := ids.SignerIDFromUUID(uuid.MustParse("019a1000-0000-7000-8000-000000000002"))
+	a := ids.SignerID(uuid.MustParse("019a1000-0000-7000-8000-000000000001"))
+	b := ids.SignerID(uuid.MustParse("019a1000-0000-7000-8000-000000000002"))
 	for _, signer := range []ids.SignerID{a, b} {
 		uri, err := NewTOTPCodes().EnrollmentURI(secret, signer, "Owner")
 		if err != nil {

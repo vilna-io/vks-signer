@@ -1,6 +1,6 @@
 package view
 
-import "github.com/vilna-io/vks-signer/pkg/paging"
+import "github.com/gokern/paging"
 
 // Pager is the pagination envelope a list response carries. Every field is
 // what the application RESOLVED, never what the caller asked for: a limit

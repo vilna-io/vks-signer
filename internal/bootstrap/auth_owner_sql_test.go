@@ -85,7 +85,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	require.EqualValues(t, 1, version)
 	// Existing auth service verifies salt32 and enters pending activation.
 	database := postgres.NewDatabase(pool)
-	signer, _ := ids.NewSignerID()
+	signer := ids.NewSignerID()
 	service := authservice.New(
 		postgres.NewAuthRepo(database),
 		postgres.NewManager(database),

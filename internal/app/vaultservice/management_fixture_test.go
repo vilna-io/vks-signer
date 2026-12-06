@@ -3,6 +3,7 @@ package vaultservice_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
@@ -25,7 +26,7 @@ func testNew(tb testing.TB,
 	manager vaultservice.Manager,
 	repo vaultservice.Repository,
 	respMapper vaultservice.RespMapper,
-	now vaultservice.Clock,
+	now func() time.Time,
 ) *managementFixture {
 	tb.Helper()
 	configuredAuditor := auditor

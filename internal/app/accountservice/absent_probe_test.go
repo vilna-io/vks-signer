@@ -95,7 +95,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 
-	id := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	id := ids.AccountID(uuid.Must(uuid.NewV7()))
 	seeded := seededAccount{accountID: id, manifest: liveManifest(id)}
 	accounts := &absentProbeAccounts{
 		AccountRepo:    postgres.NewAccountRepo(live.handle),
@@ -136,7 +136,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 		Now:         liveNow,
 	})
 	admissions := accountservice.NewAdmissions(live.manager, admission, ceremonies)
-	fresh := live.adoption(seeded, ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())), account.AttemptKindDKG)
+	fresh := live.adoption(seeded, ids.AttemptID(uuid.Must(uuid.NewV7())), account.AttemptKindDKG)
 	fresh.ParentExpiry = liveNow().Add(time.Hour)
 	startDone := make(chan error, 1)
 
@@ -156,7 +156,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 	}
 
 	// A competing admission becomes visible between Start's two statements.
-	record, err := account.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), seeded.manifest, liveNow())
+	record, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), seeded.manifest, liveNow())
 	require.NoError(t, err)
 	now := liveNow()
 	require.NoError(t, live.manager.Do(ctx, func(tx context.Context) error {

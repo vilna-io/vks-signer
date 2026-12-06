@@ -3,6 +3,8 @@ package announcementresponder
 import (
 	"fmt"
 
+	"github.com/gokern/werr/v2"
+
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
@@ -26,7 +28,7 @@ import (
 func answer(class pairing.ResponseClass, stored []byte) (*pairing.SignerFrame, error) {
 	signed, err := artifact.Decode(stored)
 	if err != nil {
-		return nil, fmt.Errorf("the stored %s is not a signed artifact container: %w", class, err)
+		return nil, werr.Wrapf(err, "the stored %s is not a signed artifact container", class)
 	}
 
 	return signedAnswer(class, pairing.SignedArtifact(signed), nil), nil
@@ -42,7 +44,7 @@ func answer(class pairing.ResponseClass, stored []byte) (*pairing.SignerFrame, e
 func answerAttempt(class pairing.ResponseClass, stored []byte) (*pairing.SignerFrame, error) {
 	response, err := artifact.DecodeResponse(stored)
 	if err != nil {
-		return nil, fmt.Errorf("the stored %s is not an attempt response container: %w", class, err)
+		return nil, werr.Wrapf(err, "the stored %s is not an attempt response container", class)
 	}
 
 	return signedAnswer(class, pairing.SignedArtifact{

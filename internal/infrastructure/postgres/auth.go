@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -12,8 +14,8 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 const authCleanupBatchSize int32 = 100
@@ -59,7 +61,7 @@ func authWriteError(err error) error {
 		}
 	}
 	if err != nil {
-		return storageError(err, "writing local auth")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "writing local auth")
 	}
 
 	return nil
@@ -67,7 +69,7 @@ func authWriteError(err error) error {
 func authUser(row sqlc.AuthUser) auth.User {
 	return auth.User{
 		HasTOTP:            false,
-		ID:                 ids.UserIDFromUUID(row.UserID),
+		ID:                 ids.UserID(row.UserID),
 		Login:              row.Login,
 		Role:               auth.Role(row.Role),
 		State:              auth.UserState(row.State),
@@ -84,14 +86,14 @@ func authSession(row sqlc.AuthSession, err error) (*auth.Session, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "reading auth session")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth session")
 	}
 	var verifier [32]byte
 	copy(verifier[:], row.TokenVerifier)
 
 	return &auth.Session{
-		ID:                 ids.SessionIDFromUUID(row.SessionID),
-		UserID:             ids.UserIDFromUUID(row.UserID),
+		ID:                 ids.SessionID(row.SessionID),
+		UserID:             ids.UserID(row.UserID),
 		TokenVerifier:      verifier,
 		State:              auth.SessionState(row.Flow),
 		CredentialsVersion: row.CredentialsVersion,
@@ -106,7 +108,7 @@ func authTOTP(row sqlc.AuthTotp, err error) (*auth.TOTP, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "reading auth TOTP")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth TOTP")
 	}
 	var step *int64
 	if row.LastAcceptedStep.Valid {
@@ -114,9 +116,9 @@ func authTOTP(row sqlc.AuthTotp, err error) (*auth.TOTP, error) {
 	}
 
 	return &auth.TOTP{
-		GenerationID:     ids.GenerationIDFromUUID(row.GenerationID),
-		UserID:           ids.UserIDFromUUID(row.UserID),
-		SessionID:        ids.SessionIDFromUUID(row.SessionID.Bytes),
+		GenerationID:     ids.GenerationID(row.GenerationID),
+		UserID:           ids.UserID(row.UserID),
+		SessionID:        ids.SessionID(row.SessionID.Bytes),
 		Ciphertext:       row.Ciphertext,
 		ExpiresAt:        authTimePtr(row.ExpiresAt),
 		LastAcceptedStep: step,
@@ -124,14 +126,14 @@ func authTOTP(row sqlc.AuthTotp, err error) (*auth.TOTP, error) {
 }
 func authSettings(row sqlc.AuthSetting, err error) (auth.Settings, error) {
 	if err != nil {
-		return auth.Settings{}, storageError(err, "reading auth settings singleton")
+		return auth.Settings{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth settings singleton")
 	}
 
 	return auth.Settings{
 		Policy:              auth.Policy(row.TotpPolicy),
 		PolicyVersion:       row.PolicyVersion,
 		InitializationState: auth.InitializationState(row.InitializationState),
-		InitialOwnerID:      ids.UserIDFromUUID(row.InitialOwnerID.Bytes),
+		InitialOwnerID:      ids.UserID(row.InitialOwnerID.Bytes),
 		ProvisionedAt:       authTimePtr(row.ProvisionedAt),
 	}, nil
 }
@@ -163,7 +165,7 @@ func (r *AuthRepo) GetUser(ctx context.Context, id auth.UserID) (*auth.User, err
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "reading auth user")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth user")
 	}
 	u := authUser(row.AuthUser)
 	u.HasTOTP = row.HasTotp
@@ -177,7 +179,7 @@ func (r *AuthRepo) GetUserByLogin(ctx context.Context, id string) (*auth.User, e
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "reading auth user")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth user")
 	}
 	u := authUser(row)
 
@@ -194,7 +196,7 @@ func (r *AuthRepo) LockUsers(ctx context.Context, users []auth.UserID) ([]auth.U
 	}
 	rows, err := r.sql.AuthLockUsers(ctx, client, values)
 	if err != nil {
-		return nil, storageError(err, "locking auth users")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking auth users")
 	}
 	result := make([]auth.User, 0, len(rows))
 	for _, row := range rows {
@@ -532,28 +534,28 @@ func (r *AuthRepo) CleanupExpired(ctx context.Context, now time.Time, limit int3
 func (r *AuthRepo) CountUsers(ctx context.Context) (int64, error) {
 	rowsAffected, queryErr := r.sql.AuthCountUsers(ctx, r.database.client(ctx))
 	if queryErr != nil {
-		return 0, storageError(queryErr, "counting auth users")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, queryErr), "counting auth users")
 	}
 
 	return rowsAffected, nil
 }
 func (r *AuthRepo) ListUsers(ctx context.Context, pager paging.Pager[auth.UserOrderBy]) ([]auth.User, error) {
 	p := pager.ToPagerSQL()
-	if p.OrderBy() != string(auth.UserOrderByCreatedAt) && p.OrderBy() != string(auth.UserOrderByLogin) {
+	if p.Field() != string(auth.UserOrderByCreatedAt) && p.Field() != string(auth.UserOrderByLogin) {
 		return nil, auth.ErrInvalidInput
 	}
 	rows, queryErr := r.sql.AuthListUsers(
 		ctx,
 		r.database.client(ctx),
 		sqlc.AuthListUsersParams{
-			Sort:       p.OrderBy(),
+			Sort:       p.Field(),
 			Descending: p.Desc(),
 			PageLimit:  postgresInt64(p.Limit()),
 			PageOffset: postgresInt64(p.Offset()),
 		},
 	)
 	if queryErr != nil {
-		return nil, storageError(queryErr, "listing auth users")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, queryErr), "listing auth users")
 	}
 	result := make([]auth.User, 0, len(rows))
 	for _, row := range rows {

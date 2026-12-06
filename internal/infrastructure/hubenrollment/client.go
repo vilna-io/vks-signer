@@ -4,10 +4,11 @@ package hubenrollment
 import (
 	"context"
 	"crypto/tls"
-	"fmt"
+	"errors"
 	"time"
 
 	"buf.build/go/protovalidate"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 	"google.golang.org/grpc"
@@ -70,7 +71,7 @@ func (c *Client) Begin(ctx context.Context, endpoint, token string) (pairing.Enr
 
 	return pairing.EnrollmentBegin{
 		IsCompleted:       response.GetIsCompleted(),
-		HubID:             ids.HubIDFromUUID(id),
+		HubID:             ids.HubID(id),
 		IdentityPublicKey: response.GetHubIdentityPublicKey(),
 		Challenge:         response.GetChallenge(),
 		RelayAddress:      response.GetEndpoint(),
@@ -119,7 +120,7 @@ func (c *Client) Complete(
 	}
 
 	return pairing.EnrollmentCompletion{
-		HubID:             ids.HubIDFromUUID(id),
+		HubID:             ids.HubID(id),
 		IdentityPublicKey: response.GetHubIdentityPublicKey(),
 		RelayAddress:      response.GetEndpoint(),
 	}, nil
@@ -131,12 +132,11 @@ func classify(err error) error {
 	case codes.InvalidArgument, codes.Unauthenticated, codes.PermissionDenied:
 		return refused()
 	case codes.AlreadyExists:
-		return fmt.Errorf("the Hub rejected this signer identity: %w", pairing.ErrIdentityRejected)
+		return werr.Wrapf(pairing.ErrIdentityRejected, "the Hub rejected this signer identity")
 	case codes.Unavailable, codes.DeadlineExceeded:
-		return fmt.Errorf(
-			"the enrollment transport did not acknowledge the operation: %w: %w",
-			pairing.ErrHubUnavailable,
-			pairing.ErrEnrollmentTransient,
+		return werr.Wrapf(
+			errors.Join(pairing.ErrHubUnavailable, pairing.ErrEnrollmentTransient),
+			"the enrollment transport did not acknowledge the operation",
 		)
 	case codes.OK,
 		codes.Canceled,
@@ -155,12 +155,12 @@ func classify(err error) error {
 	return unusable("exchanging enrollment with the Hub")
 }
 func refused() error {
-	return fmt.Errorf("the Hub refused this enrollment token: %w", pairing.ErrTokenRefused)
+	return werr.Wrapf(pairing.ErrTokenRefused, "the Hub refused this enrollment token")
 }
 func unusable(step string) error {
-	return fmt.Errorf(
-		"the Hub could not be reached or answered something unusable while %s: %w",
-		step,
+	return werr.Wrapf(
 		pairing.ErrHubUnavailable,
+		"the Hub could not be reached or answered something unusable while %s",
+		step,
 	)
 }

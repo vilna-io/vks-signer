@@ -5,12 +5,12 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/gokern/taskgroup"
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/identity"
@@ -214,7 +214,7 @@ func (s *Supervisor) runSession(ctx context.Context, pinned *pairing.HubPairing)
 		// Local identity that cannot be read is a local invariant failure,
 		// not a connection problem: reconnecting cannot fix it and would
 		// spin forever.
-		return false, terminalWrap(fmt.Errorf("reading this signer's identity: %w", err))
+		return false, terminalWrap(werr.Wrapf(err, "reading this signer's identity"))
 	}
 
 	announced, err := s.readAnnouncedName(ctx)
@@ -236,7 +236,7 @@ func (s *Supervisor) runSession(ctx context.Context, pinned *pairing.HubPairing)
 
 	stream, err := s.deps.Dialer.Connect(sessionContext, fenced.Endpoint)
 	if err != nil {
-		return false, fmt.Errorf("connecting to the Hub relay: %w", err)
+		return false, werr.Wrapf(err, "connecting to the Hub relay")
 	}
 
 	defer func() { _ = stream.Close() }()
@@ -266,7 +266,7 @@ func (s *Supervisor) runSession(ctx context.Context, pinned *pairing.HubPairing)
 func (s *Supervisor) readAnnouncedName(ctx context.Context) (string, error) {
 	settings, err := s.deps.Settings.Get(ctx)
 	if err != nil {
-		return "", fmt.Errorf("reading this signer's settings: %w", err)
+		return "", werr.Wrapf(err, "reading this signer's settings")
 	}
 
 	if settings == nil {
@@ -287,7 +287,7 @@ func (s *Supervisor) fence(ctx context.Context, pinned *pairing.HubPairing) (*pa
 	err := s.deps.Transactions.Do(ctx, func(txContext context.Context) error {
 		advanced, advanceErr := s.deps.Pairings.AdvanceSessionGeneration(txContext, s.clock())
 		if advanceErr != nil {
-			return fmt.Errorf("incrementing the persisted session generation: %w", advanceErr)
+			return werr.Wrapf(advanceErr, "incrementing the persisted session generation")
 		}
 
 		fenced = advanced
@@ -295,7 +295,7 @@ func (s *Supervisor) fence(ctx context.Context, pinned *pairing.HubPairing) (*pa
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("advancing the session generation: %w", err)
+		return nil, werr.Wrapf(err, "advancing the session generation")
 	}
 
 	if fenced == nil || fenced.SessionGeneration <= pinned.SessionGeneration {
@@ -353,7 +353,7 @@ func (s *Supervisor) handshake(
 		pairing.SignerFrame{Kind: pairing.SignerFrameHello, Hello: hello},
 		s.deps.Config.HandshakeTimeout)
 	if err != nil {
-		return fmt.Errorf("sending the signer hello: %w", err)
+		return werr.Wrapf(err, "sending the signer hello")
 	}
 
 	frame, err := recvWithin(bounded, stream, s.deps.Config.HandshakeTimeout)
@@ -471,7 +471,7 @@ func freshChallenge() ([]byte, error) {
 
 	_, err := rand.Read(challenge)
 	if err != nil {
-		return nil, fmt.Errorf("drawing a handshake challenge: %w", err)
+		return nil, werr.Wrapf(err, "drawing a handshake challenge")
 	}
 
 	return challenge, nil
@@ -504,7 +504,7 @@ func (s *Supervisor) signHello(
 	signature, err := s.deps.Identity.SignSessionHello(
 		ctx, domainsigner.SessionHelloCanonical(body.Canonical()))
 	if err != nil {
-		return nil, terminalWrap(fmt.Errorf("signing the signer hello: %w", err))
+		return nil, terminalWrap(werr.Wrapf(err, "signing the signer hello"))
 	}
 
 	return &pairing.SignerHello{
@@ -575,7 +575,7 @@ func verifyHubHello(
 
 	err := body.Verify(identity.PublicKey(pinned.IdentityPublicKey))
 	if err != nil {
-		return terminalWrap(fmt.Errorf("verifying the hub hello: %w", err))
+		return terminalWrap(werr.Wrapf(err, "verifying the hub hello"))
 	}
 
 	return nil
@@ -627,7 +627,7 @@ func recvWithin(ctx context.Context, stream pairing.Stream, bound time.Duration)
 	_ = stream.Close()
 	<-received
 
-	return pairing.HubFrame{}, fmt.Errorf("waiting for the hub hello: %w", cause)
+	return pairing.HubFrame{}, werr.Wrapf(cause, "waiting for the hub hello")
 }
 
 // sendWithin writes one frame under a fixed bound, or until ctx ends.
@@ -668,7 +668,7 @@ func sendWithin(
 	//nolint:errcheck // Join the closed send; the admission timeout or cancellation remains the returned cause.
 	<-sent
 
-	return fmt.Errorf("waiting for the send to be admitted: %w", cause)
+	return werr.Wrapf(cause, "waiting for the send to be admitted")
 }
 
 // errHubHelloRepeated is what a second hello mid-session reads as. It is
@@ -718,7 +718,7 @@ func (s *Supervisor) serve(
 
 	err := inner.Run(ctx)
 	if err != nil {
-		return fmt.Errorf("running the Hub session: %w", err)
+		return werr.Wrapf(err, "running the Hub session")
 	}
 
 	return nil

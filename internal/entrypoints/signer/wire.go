@@ -64,7 +64,7 @@ func Wire(
 		ProvideAttestor,
 		ProvideMPCBackend,
 		ProvideNativeAttempts,
-		ProvideExecutionClock,
+		ProvideClock,
 	))
 }
 
@@ -85,5 +85,6 @@ func WireReconciler(
 		accountservice.CeremoniesProviderSet,
 
 		ProvideDatabase,
+		ProvideClock,
 	))
 }

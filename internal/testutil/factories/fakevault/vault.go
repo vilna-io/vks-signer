@@ -77,7 +77,7 @@ func Vault() *vault.Vault {
 	receivedAt := time.Now()
 
 	return vault.New(
-		ids.VaultIDFromUUID(manifest.VaultID), *manifest, receivedAt, time.UnixMilli(manifest.ExpiresAtUnixMs),
+		ids.VaultID(manifest.VaultID), *manifest, receivedAt, time.UnixMilli(manifest.ExpiresAtUnixMs),
 	)
 }
 
@@ -85,12 +85,7 @@ func Vault() *vault.Vault {
 // well-formed "sha256:<64 hex>" fingerprints manifest validation demands,
 // derived from the id so a roster of fresh ids never collides.
 func participant() artifacts.Participant {
-	signerID, err := ids.NewSignerID()
-	if err != nil {
-		// Only crypto/rand failing gets here -- a factory cannot produce a
-		// value worth returning past that point.
-		panic(err)
-	}
+	signerID := ids.NewSignerID()
 
 	return artifacts.Participant{
 		SignerID:                 signerID.UUID(),

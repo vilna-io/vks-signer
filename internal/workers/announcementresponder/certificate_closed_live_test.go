@@ -55,7 +55,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 		}
 
 		pending := sample.attemptRow(
-			ids.AttemptIDFromUUID(sample.dkgAttemptID()), account.AttemptKindDKG, account.AttemptStatePending)
+			ids.AttemptID(sample.dkgAttemptID()), account.AttemptKindDKG, account.AttemptStatePending)
 		_, err = attempts.Insert(ctx, pending)
 		if err != nil {
 			return err
@@ -99,7 +99,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	})
 
 	_, err := accountService.Close(
-		t.Context(), ids.AccountIDFromUUID(sample.accountID), sample.accountM.Hash(), "aborted")
+		t.Context(), ids.AccountID(sample.accountID), sample.accountM.Hash(), "aborted")
 	require.NoError(t, err)
 
 	frame, err := worker.Announce(
@@ -109,7 +109,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	require.Zero(t, identity.signCalls, "the closed account's draft was signed")
 
 	stored, err := certificates.GetByAccountIDAndKeyEpoch(
-		t.Context(), ids.AccountIDFromUUID(sample.accountID), 0)
+		t.Context(), ids.AccountID(sample.accountID), 0)
 	require.NoError(t, err)
 	require.Nil(t, stored, "the closed account gained an acceptance row")
 }

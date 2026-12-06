@@ -29,7 +29,7 @@ func TestBeginMapsTheHubsAnswerAndForwardsTheWholeToken(t *testing.T) {
 	hub := hubtest.Start(t, hubtest.Usable(t))
 	got, err := hubenrollment.NewWithTransport(hub.Credentials()).Begin(t.Context(), hub.URL, hostileToken)
 	require.NoError(t, err)
-	require.Equal(t, ids.HubIDFromUUID(hub.HubID), got.HubID)
+	require.Equal(t, ids.HubID(hub.HubID), got.HubID)
 	require.Equal(t, hub.IdentityKey, got.IdentityPublicKey)
 	require.Equal(t, hub.Challenge, got.Challenge)
 	require.Equal(t, hub.RelayAddress, got.RelayAddress)
@@ -43,7 +43,7 @@ func TestCompleteMapsTheHubsAnswerAndSubmitsTheSignedBundle(t *testing.T) {
 	hub := hubtest.Start(t, hubtest.Usable(t))
 	submission := pairing.EnrollmentSubmission{
 		Token:               hostileToken,
-		SignerID:            ids.SignerIDFromUUID(uuid.New()),
+		SignerID:            ids.SignerID(uuid.New()),
 		IdentityPublicKey:   make([]byte, 32),
 		EncryptionPublicKey: make([]byte, 32),
 		SignedAtUnixMs:      1700000000000,
@@ -51,7 +51,7 @@ func TestCompleteMapsTheHubsAnswerAndSubmitsTheSignedBundle(t *testing.T) {
 	}
 	got, err := hubenrollment.NewWithTransport(hub.Credentials()).Complete(t.Context(), hub.URL, submission)
 	require.NoError(t, err)
-	require.Equal(t, ids.HubIDFromUUID(hub.HubID), got.HubID)
+	require.Equal(t, ids.HubID(hub.HubID), got.HubID)
 	require.Equal(t, hub.IdentityKey, got.IdentityPublicKey)
 	require.Equal(t, hub.RelayAddress, got.RelayAddress)
 	require.Equal(t, submission, hub.Observed().CompletedWith)

@@ -19,8 +19,8 @@ import (
 func TestToListAndCountRespProjectsThePublicShadowOnly(t *testing.T) {
 	t.Parallel()
 
-	accountID := ids.AccountIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000e1"))
-	vaultID := ids.VaultIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000c3"))
+	accountID := ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000e1"))
+	vaultID := ids.VaultID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000c3"))
 	created := time.Date(2026, time.September, 10, 12, 0, 0, 0, time.UTC)
 
 	pager, err := (accountservice.Pagination{}).Build()

@@ -2,7 +2,12 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/gokern/werr/v2"
+
+	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Restart reconciliation terminates attempts whose native state was lost and
@@ -22,7 +27,7 @@ func (r *CeremonyAttemptRepo) MarkNonTerminalNativeStateLost(
 
 	affected, err := r.sql.CeremonyAttemptMarkNonTerminalNativeStateLost(ctx, client, encodeTimestamp(endedAt))
 	if err != nil {
-		return 0, storageError(err, "marking non-terminal ceremony attempts lost")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "marking non-terminal ceremony attempts lost")
 	}
 
 	return affected, nil
@@ -38,7 +43,7 @@ func (r *MaterialRepo) QuarantinePending(ctx context.Context, updatedAt time.Tim
 
 	affected, err := r.sql.KeyMaterialQuarantinePending(ctx, client, encodeTimestamp(updatedAt))
 	if err != nil {
-		return 0, storageError(err, "quarantining pending key material")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "quarantining pending key material")
 	}
 
 	return affected, nil
@@ -60,7 +65,10 @@ func (r *EpochRepo) QuarantineWithQuarantinedMaterial(
 
 	affected, err := r.sql.AccountEpochQuarantineWithQuarantinedMaterial(ctx, client, encodeTimestamp(updatedAt))
 	if err != nil {
-		return 0, storageError(err, "quarantining epochs whose material was quarantined")
+		return 0, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"quarantining epochs whose material was quarantined",
+		)
 	}
 
 	return affected, nil

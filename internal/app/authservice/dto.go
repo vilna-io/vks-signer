@@ -1,8 +1,9 @@
 package authservice
 
 import (
+	"github.com/gokern/paging"
+
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type CreateSessionDTO struct {

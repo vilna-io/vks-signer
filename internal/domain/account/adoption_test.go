@@ -15,8 +15,8 @@ import (
 // request body and a deadline as it was adopted.
 func baseAttempt() *account.Attempt {
 	return &account.Attempt{
-		AttemptID:    ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID:    ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		AttemptID:    ids.AttemptID(uuid.Must(uuid.NewV7())),
+		AccountID:    ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:     0,
 		Kind:         account.AttemptKindDKG,
 		State:        account.AttemptStateRunning,
@@ -65,10 +65,10 @@ func TestSameAdoptionRejectsEveryOtherDrift(t *testing.T) {
 
 	cases := map[string]func(*account.Attempt){
 		"different attempt id": func(a *account.Attempt) {
-			a.AttemptID = ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+			a.AttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
 		},
 		"different account": func(a *account.Attempt) {
-			a.AccountID = ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+			a.AccountID = ids.AccountID(uuid.Must(uuid.NewV7()))
 		},
 		"different key epoch": func(a *account.Attempt) { a.KeyEpoch = 4 },
 		"different kind":      func(a *account.Attempt) { a.Kind = account.AttemptKindActivation },

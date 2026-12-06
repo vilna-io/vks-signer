@@ -5,9 +5,11 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/decode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/encode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
@@ -44,7 +46,7 @@ func (r *HubPairingRepo) Lock(ctx context.Context) error {
 
 	err = r.sql.HubPairingLock(ctx, client, hubPairingLockKey)
 	if err != nil {
-		return storageError(err, "serializing the Hub pairing")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "serializing the Hub pairing")
 	}
 
 	return nil
@@ -57,7 +59,7 @@ func (r *HubPairingRepo) Get(ctx context.Context) (*pairing.HubPairing, error) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting Hub pairing")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting Hub pairing")
 	}
 
 	return r.decoder.HubPairing(row), nil
@@ -74,7 +76,7 @@ func (r *HubPairingRepo) GetLock(ctx context.Context) (*pairing.HubPairing, erro
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "locking Hub pairing")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking Hub pairing")
 	}
 
 	return r.decoder.HubPairing(row), nil
@@ -91,7 +93,7 @@ func (r *HubPairingRepo) Insert(ctx context.Context, value *pairing.HubPairing) 
 	}
 
 	if err != nil {
-		return false, storageError(err, "inserting Hub pairing")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting Hub pairing")
 	}
 
 	return true, nil
@@ -111,7 +113,7 @@ func (r *HubPairingRepo) AdvanceSessionGeneration(
 		encodeTimestamp(updatedAt),
 	)
 	if err != nil {
-		return nil, storageError(err, "advancing Hub session generation")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "advancing Hub session generation")
 	}
 
 	return r.decoder.HubPairing(row), nil

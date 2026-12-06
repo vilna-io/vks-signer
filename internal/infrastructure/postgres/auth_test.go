@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // Removing the API-only grants or singleton seed must break runtime startup.
@@ -222,9 +222,9 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 	manager := postgres.NewManager(database)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	uid, _ := ids.NewUserID()
-	sid, _ := ids.NewSessionID()
-	gid, _ := ids.NewGenerationID()
+	uid := ids.NewUserID()
+	sid := ids.NewSessionID()
+	gid := ids.NewGenerationID()
 	user := auth.User{
 		ID:                 uid,
 		Login:              "Owner",
@@ -353,9 +353,9 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 	manager := postgres.NewManager(database)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	uid, _ := ids.NewUserID()
-	gid, _ := ids.NewGenerationID()
-	sid, _ := ids.NewSessionID()
+	uid := ids.NewUserID()
+	gid := ids.NewGenerationID()
+	sid := ids.NewSessionID()
 	user := auth.User{
 		ID:                 uid,
 		Login:              "Operator",
@@ -371,7 +371,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 		manager.Do(ctx, func(txContext context.Context) error { return repo.InsertUser(txContext, user) }),
 	)
 	conflict := user
-	conflict.ID, _ = ids.NewUserID()
+	conflict.ID = ids.NewUserID()
 	conflict.Login = "OPERATOR"
 	require.ErrorIs(
 		t,
@@ -428,7 +428,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 		t,
 		manager.Do(ctx, func(txContext context.Context) error { return repo.InsertSession(txContext, session) }),
 	)
-	draftID, _ := ids.NewGenerationID()
+	draftID := ids.NewGenerationID()
 	draft := auth.TOTP{
 		GenerationID: draftID,
 		UserID:       uid,
@@ -440,7 +440,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 		t,
 		manager.Do(ctx, func(txContext context.Context) error { return repo.ReplaceDraft(txContext, draft) }),
 	)
-	replacement, _ := ids.NewGenerationID()
+	replacement := ids.NewGenerationID()
 	draft.GenerationID = replacement
 	require.NoError(
 		t,
@@ -462,7 +462,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 	require.NoError(t, promotionErr)
 	require.Equal(t, replacement, promoted.GenerationID)
 	// Restore a draft for expiry cleanup independently of the active generation.
-	replacement, _ = ids.NewGenerationID()
+	replacement = ids.NewGenerationID()
 	draft.GenerationID = replacement
 	require.NoError(
 		t,
@@ -471,7 +471,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 	old, queryErr := repo.GetDraft(ctx, sid, draftID)
 	require.NoError(t, queryErr)
 	require.Nil(t, old)
-	otherSid, _ := ids.NewSessionID()
+	otherSid := ids.NewSessionID()
 	wrong, queryErr := repo.GetDraft(ctx, otherSid, replacement)
 	require.NoError(t, queryErr)
 	require.Nil(t, wrong)
@@ -517,7 +517,7 @@ func TestAuthUserPagesIncludeDeletedAndStableTies(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	users := make([]auth.User, 3)
 	for index := range users {
-		id := ids.UserIDFromUUID(testUUID(9000 + index))
+		id := ids.UserID(testUUID(9000 + index))
 		users[index] = auth.User{
 			ID:                 id,
 			Login:              []string{"Charlie", "Alpha", "Bravo"}[index],

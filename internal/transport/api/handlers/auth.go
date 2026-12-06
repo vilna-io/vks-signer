@@ -3,8 +3,9 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
@@ -14,7 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func (h *Handler) CreateSession(ctx context.Context, req *oas.CreateSessionRequest) (oas.CreateSessionRes, error) {
@@ -23,7 +23,7 @@ func (h *Handler) CreateSession(ctx context.Context, req *oas.CreateSessionReque
 		authservice.CreateSessionDTO{Login: string(req.Login), Password: []byte(req.Password)},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return issuedResponse(value)
@@ -35,11 +35,11 @@ func (h *Handler) GetCurrentSession(
 ) (oas.GetCurrentSessionRes, error) {
 	value, err := h.auth.Current(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 	session, err := encode.ToAuthSession(value)
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return &oas.SessionResponse{Item: session}, nil
@@ -51,7 +51,7 @@ func (h *Handler) DeleteCurrentSession(
 ) (oas.DeleteCurrentSessionRes, error) {
 	err := h.auth.Logout(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return &oas.DeleteCurrentSessionNoContent{}, nil
@@ -64,7 +64,7 @@ func (h *Handler) VerifyCurrentSessionTOTP(
 ) (oas.VerifyCurrentSessionTOTPRes, error) {
 	value, err := h.auth.VerifyTOTP(ctx, principal(ctx), string(req.Code))
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return issuedResponse(value)
@@ -82,14 +82,14 @@ func (h *Handler) ActivateCurrentSession(
 	}
 	if req.Totp.Set {
 		dto.TOTP = &authservice.SetupProof{
-			SetupID: ids.GenerationIDFromUUID(req.Totp.Value.SetupID),
+			SetupID: ids.GenerationID(req.Totp.Value.SetupID),
 			Code:    string(req.Totp.Value.Code),
 		}
 	}
 	p := principal(ctx)
 	value, err := h.auth.Activate(ctx, p, dto)
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 	if h.ownerActivated != nil && p.Role() == auth.RoleOwner {
 		h.ownerActivated(p.UserID(), p.CredentialsVersion())
@@ -104,12 +104,12 @@ func (h *Handler) CreateMeTOTPSetup(
 ) (oas.CreateMeTOTPSetupRes, error) {
 	value, err := h.auth.CreateTOTPSetup(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	response, err := encode.ToAuthSetup(value)
 	if err != nil {
-		return nil, fmt.Errorf("encoding TOTP setup: %w", err)
+		return nil, werr.Wrapf(err, "encoding TOTP setup")
 	}
 
 	return response, nil
@@ -124,13 +124,13 @@ func (h *Handler) ConfirmMeTOTPSetup(
 		ctx,
 		principal(ctx),
 		authservice.ConfirmSetupDTO{
-			SetupID:      ids.GenerationIDFromUUID(req.SetupID),
+			SetupID:      ids.GenerationID(req.SetupID),
 			Code:         string(req.Code),
 			Confirmation: decode.ToOptionalConfirmation(req.Confirmation),
 		},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 	if value == nil {
 		return &oas.ConfirmMeTOTPSetupNoContent{}, nil
@@ -153,7 +153,7 @@ func (h *Handler) ChangeMePassword(
 		},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return &oas.ChangeMePasswordNoContent{}, nil
@@ -166,7 +166,7 @@ func (h *Handler) DisableMeTOTP(
 ) (oas.DisableMeTOTPRes, error) {
 	err := h.auth.DisableTOTP(ctx, principal(ctx), decode.ToConfirmation(req.Confirmation))
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return &oas.DisableMeTOTPNoContent{}, nil
@@ -184,7 +184,7 @@ func (h *Handler) ListUsers(ctx context.Context, params oas.ListUsersParams) (oa
 		},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 	items := make([]oas.User, 0, len(value.Items))
 	for _, user := range value.Items {
@@ -194,9 +194,9 @@ func (h *Handler) ListUsers(ctx context.Context, params oas.ListUsersParams) (oa
 	return &oas.ListUsersResponse{Items: items, Pager: encode.ToPager(value.Pager)}, nil
 }
 func (h *Handler) GetUser(ctx context.Context, params oas.GetUserParams) (oas.GetUserRes, error) {
-	value, err := h.auth.GetUser(ctx, principal(ctx), ids.UserIDFromUUID(params.UserID))
+	value, err := h.auth.GetUser(ctx, principal(ctx), ids.UserID(params.UserID))
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return &oas.UserResponse{Item: encode.ToAuthUser(value)}, nil
@@ -213,7 +213,7 @@ func (h *Handler) CreateUser(
 		authservice.CreateUserDTO{Login: string(req.Login), Confirmation: decode.ToConfirmation(req.Confirmation)},
 	)
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return encode.ToAuthCredentials(value), nil
@@ -227,15 +227,15 @@ func (h *Handler) ResetUserAccess(
 	value, err := h.auth.ResetUser(
 		ctx,
 		principal(ctx),
-		ids.UserIDFromUUID(params.UserID),
+		ids.UserID(params.UserID),
 		decode.ToConfirmation(req.Confirmation),
 	)
 	if err != nil {
 		if errors.Is(err, auth.ErrStateConflict) {
-			return nil, errorz.UserStateInvalid
+			return nil, werr.Wrap(errorz.UserStateInvalid)
 		}
 
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return encode.ToAuthCredentials(value), nil
@@ -249,15 +249,15 @@ func (h *Handler) DeleteUser(
 	err := h.auth.DeleteUser(
 		ctx,
 		principal(ctx),
-		ids.UserIDFromUUID(params.UserID),
+		ids.UserID(params.UserID),
 		decode.ToConfirmation(req.Confirmation),
 	)
 	if err != nil {
 		if errors.Is(err, auth.ErrStateConflict) {
-			return nil, errorz.UserStateInvalid
+			return nil, werr.Wrap(errorz.UserStateInvalid)
 		}
 
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return &oas.DeleteUserNoContent{}, nil
@@ -265,7 +265,7 @@ func (h *Handler) DeleteUser(
 func (h *Handler) GetAuthSettings(ctx context.Context, _ oas.GetAuthSettingsParams) (oas.GetAuthSettingsRes, error) {
 	value, err := h.auth.GetSettings(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return &oas.AuthSettingsResponse{Item: oas.AuthSettings{TotpPolicy: oas.TOTPPolicy(value.TOTPPolicy)}}, nil
@@ -283,7 +283,7 @@ func (h *Handler) UpdateAuthSettings(
 		decode.ToOptionalConfirmation(req.Confirmation),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("handling authentication operation: %w", err)
+		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
 
 	return &oas.AuthSettingsResponse{Item: oas.AuthSettings{TotpPolicy: oas.TOTPPolicy(value.TOTPPolicy)}}, nil
@@ -292,7 +292,7 @@ func (h *Handler) UpdateAuthSettings(
 func issuedResponse(value view.AuthIssuedSession) (*oas.SessionIssuedResponseHeaders, error) {
 	response, err := encode.ToAuthIssued(value)
 	if err != nil {
-		return nil, fmt.Errorf("encoding issued session: %w", err)
+		return nil, werr.Wrapf(err, "encoding issued session")
 	}
 
 	return response, nil

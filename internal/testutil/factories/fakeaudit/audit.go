@@ -61,8 +61,8 @@ func link(prev *audit.Event, eventID, signerID uuid.UUID, occurredAt time.Time) 
 	return &audit.Event{
 		ActorKind:         audit.ActorSystem,
 		Actor:             nil,
-		EventID:           ids.EventIDFromUUID(eventID),
-		SignerID:          ids.SignerIDFromUUID(signerID),
+		EventID:           ids.EventID(eventID),
+		SignerID:          ids.SignerID(signerID),
 		VaultID:           nil,
 		AccountID:         nil,
 		Sequence:          sequence,

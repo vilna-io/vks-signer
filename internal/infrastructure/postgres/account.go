@@ -3,8 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -13,7 +14,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/decode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/encode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type AccountRepo struct {
@@ -41,8 +41,7 @@ func (r *AccountRepo) Create(ctx context.Context, value *account.Account, epoch 
 		// backend.failure, not a request code: the epoch is minted in this
 		// process beside the account it belongs to, never read off the wire,
 		// so a mismatched pair is a programming error.
-		return false, fmt.Errorf("first epoch does not match the account it is born with: %w",
-			errorz.BackendFailure)
+		return false, werr.Wrapf(errorz.BackendFailure, "first epoch does not match the account it is born with")
 	}
 
 	client, err := r.database.transactionClient(ctx)
@@ -59,7 +58,7 @@ func (r *AccountRepo) Create(ctx context.Context, value *account.Account, epoch 
 
 	_, err = r.sql.AccountEpochInsert(ctx, client, r.encoder.EpochInsert(epoch))
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false, storageError(err, "inserting the account's first epoch")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting the account's first epoch")
 	}
 
 	return true, nil
@@ -72,12 +71,12 @@ func (r *AccountRepo) GetByAccountID(ctx context.Context, accountID ids.AccountI
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting account")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account")
 	}
 
 	stored, err := r.decoder.Account(row)
 	if err != nil {
-		return nil, storageError(err, "decoding account")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
 	}
 
 	return stored, nil
@@ -97,12 +96,12 @@ func (r *AccountRepo) GetLockByAccountID(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "locking account")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account")
 	}
 
 	stored, err := r.decoder.Account(row)
 	if err != nil {
-		return nil, storageError(err, "decoding account")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
 	}
 
 	return stored, nil
@@ -120,7 +119,7 @@ func (r *AccountRepo) UpdateProjection(ctx context.Context, value *account.Accou
 	}
 	affected, err := r.sql.AccountUpdateProjection(ctx, client, r.encoder.AccountProjection(value))
 	if err != nil {
-		return 0, storageError(err, "updating account projection")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "updating account projection")
 	}
 
 	return affected, nil
@@ -131,16 +130,16 @@ func (r *AccountRepo) UpdateProjection(ctx context.Context, value *account.Accou
 
 func (r *AccountRepo) SelectAll(ctx context.Context, pager paging.PagerSQL) ([]*account.Account, error) {
 	rows, err := r.sql.AccountSelectAll(ctx, r.database.client(ctx), sqlc.AccountSelectAllParams{
-		OrderBy: pager.OrderBy(), OrderDesc: pager.Desc(),
+		OrderBy: pager.Field(), OrderDesc: pager.Desc(),
 		PageOffset: postgresInt64(pager.Offset()), PageLimit: postgresInt64(pager.Limit()),
 	})
 	if err != nil {
-		return nil, storageError(err, "listing accounts")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing accounts")
 	}
 
 	stored, err := r.decoder.Accounts(rows)
 	if err != nil {
-		return nil, storageError(err, "decoding accounts")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding accounts")
 	}
 
 	return stored, nil
@@ -154,7 +153,7 @@ func (r *AccountRepo) SelectAll(ctx context.Context, pager paging.PagerSQL) ([]*
 func (r *AccountRepo) CountUnfinishedByVault(ctx context.Context, vaultID ids.VaultID) (int64, error) {
 	count, err := r.sql.AccountCountUnfinishedByVault(ctx, r.database.client(ctx), vaultID.UUID())
 	if err != nil {
-		return 0, storageError(err, "counting the vault's unfinished accounts")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting the vault's unfinished accounts")
 	}
 
 	return count, nil
@@ -163,7 +162,7 @@ func (r *AccountRepo) CountUnfinishedByVault(ctx context.Context, vaultID ids.Va
 func (r *AccountRepo) Count(ctx context.Context) (int64, error) {
 	count, err := r.sql.AccountCount(ctx, r.database.client(ctx))
 	if err != nil {
-		return 0, storageError(err, "counting accounts")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting accounts")
 	}
 
 	return count, nil
@@ -172,7 +171,7 @@ func (r *AccountRepo) Count(ctx context.Context) (int64, error) {
 func (r *AccountRepo) CountNonterminal(ctx context.Context) (int64, error) {
 	count, err := r.sql.AccountCountNonterminal(ctx, r.database.client(ctx))
 	if err != nil {
-		return 0, storageError(err, "counting nonterminal accounts")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting nonterminal accounts")
 	}
 
 	return count, nil
@@ -191,8 +190,11 @@ func (r *AccountRepo) classifyInsert(
 	ctx context.Context, value *account.Account, err error,
 ) (bool, error) {
 	if constraintViolation(err, constraintOneUnfinishedAccountPerVault) {
-		return false, fmt.Errorf(
-			"vault %s already has an unfinished account: %w", value.VaultID, errorz.VaultAccountInProgress)
+		return false, werr.Wrapf(
+			errorz.VaultAccountInProgress,
+			"vault %s already has an unfinished account",
+			value.VaultID,
+		)
 	}
 
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -200,7 +202,7 @@ func (r *AccountRepo) classifyInsert(
 	}
 
 	if err != nil {
-		return false, storageError(err, "inserting account")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting account")
 	}
 
 	return true, nil
@@ -220,10 +222,8 @@ func (r *AccountRepo) resolveInsertConflict(ctx context.Context, value *account.
 		return nil
 	}
 	if existing != nil {
-		return fmt.Errorf("account id was reused with different immutable input: %w",
-			errorz.AccountImmutableMismatch)
+		return werr.Wrapf(errorz.AccountImmutableMismatch, "account id was reused with different immutable input")
 	}
 
-	return fmt.Errorf("account insert conflicted with a row no longer readable: %w",
-		errorz.StorageFailure)
+	return werr.Wrapf(errorz.StorageFailure, "account insert conflicted with a row no longer readable")
 }

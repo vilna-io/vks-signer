@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/canonical"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -61,7 +62,7 @@ func (s Sealed) Format(f fmt.State, _ rune) {
 // MarshalJSON always fails: encoding/json would base64-encode the ciphertext
 // with no error at all.
 func (Sealed) MarshalJSON() ([]byte, error) {
-	return nil, fmt.Errorf("secret.Sealed must not be serialized as JSON: %w", errorz.BackendFailure)
+	return nil, werr.Wrapf(errorz.BackendFailure, "secret.Sealed must not be serialized as JSON")
 }
 
 // Encode renders a Sealed for storage through vks-core/canonical -- the
@@ -93,39 +94,39 @@ func (s Sealed) Encode() []byte {
 func DecodeSealed(b []byte) (Sealed, error) {
 	dec, err := canonical.NewDecoder(b)
 	if err != nil {
-		return Sealed{}, fmt.Errorf("decoding a sealed object: %w: %w", errorz.StorageFailure, err)
+		return Sealed{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a sealed object")
 	}
 
 	version, err := dec.Uint64()
 	if err != nil {
-		return Sealed{}, fmt.Errorf("decoding a sealed object's KDF version: %w: %w", errorz.StorageFailure, err)
+		return Sealed{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a sealed object's KDF version")
 	}
 
 	wrappedDEK, err := dec.Bytes()
 	if err != nil {
-		return Sealed{}, fmt.Errorf("decoding a sealed object's wrapped DEK: %w: %w", errorz.StorageFailure, err)
+		return Sealed{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a sealed object's wrapped DEK")
 	}
 
 	dekNonce, err := dec.Bytes()
 	if err != nil {
-		return Sealed{}, fmt.Errorf("decoding a sealed object's DEK nonce: %w: %w", errorz.StorageFailure, err)
+		return Sealed{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a sealed object's DEK nonce")
 	}
 
 	nonce, err := dec.Bytes()
 	if err != nil {
-		return Sealed{}, fmt.Errorf("decoding a sealed object's nonce: %w: %w", errorz.StorageFailure, err)
+		return Sealed{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a sealed object's nonce")
 	}
 
 	ciphertext, err := dec.Bytes()
 	if err != nil {
-		return Sealed{}, fmt.Errorf("decoding a sealed object's ciphertext: %w: %w", errorz.StorageFailure, err)
+		return Sealed{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a sealed object's ciphertext")
 	}
 
 	// Finish is what refuses a blob carrying more than these five fields, or
 	// trailing bytes after them -- an input that was not produced by Encode.
 	err = dec.Finish()
 	if err != nil {
-		return Sealed{}, fmt.Errorf("decoding a sealed object: %w: %w", errorz.StorageFailure, err)
+		return Sealed{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a sealed object")
 	}
 
 	return Sealed{

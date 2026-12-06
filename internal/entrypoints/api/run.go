@@ -3,11 +3,11 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 
 	"github.com/gokern/probez"
 	"github.com/gokern/taskgroup"
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
@@ -62,7 +62,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Step 2: configuration.
 	cfg, err := config.Load[config.APIEnv]()
 	if err != nil {
-		return fmt.Errorf("loading api configuration: %w", err)
+		return werr.Wrapf(err, "loading api configuration")
 	}
 
 	// Immediately after configuration, before anything slower can hang without
@@ -71,7 +71,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// is the only honest evidence of liveness it has.
 	err = bootstrap.InitProbez(cfg.Health.Port, probez.WithAutoLive())
 	if err != nil {
-		return fmt.Errorf("starting api health probes: %w", err)
+		return werr.Wrapf(err, "starting api health probes")
 	}
 	defer bootstrap.ShutdownProbez()
 
@@ -79,7 +79,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// stall remains observable through runtime and build metrics.
 	metrics, err := bootstrap.StartMetrics(cfg.Metrics.Port)
 	if err != nil {
-		return fmt.Errorf("starting api metrics: %w", err)
+		return werr.Wrapf(err, "starting api metrics")
 	}
 	defer metrics.Shutdown()
 
@@ -87,7 +87,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Register shutdown after metrics so the provider closes first.
 	meterProvider, err := bootstrap.NewMeterProvider(metrics.Registry(), binaryName)
 	if err != nil {
-		return fmt.Errorf("building the api meter provider: %w", err)
+		return werr.Wrapf(err, "building the api meter provider")
 	}
 
 	defer func() {
@@ -100,7 +100,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Configure reporting after the logger so initialization has the same log destination.
 	err = bootstrap.InitReporter(cfg.Reporter, binaryName)
 	if err != nil {
-		return fmt.Errorf("initializing error reporter: %w", err)
+		return werr.Wrapf(err, "initializing error reporter")
 	}
 
 	bootstrap.WarnIfDrainCutsRequests(cfg.HTTP.RequestTimeout, cfg.SignerAPI.ShutdownTimeout)
@@ -108,7 +108,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Step 5: connect to PostgreSQL before opening application infrastructure.
 	pool, err := bootstrap.NewPool(ctx, cfg.Database.URL, cfg.Postgres, metrics.Registry())
 	if err != nil {
-		return fmt.Errorf("bootstrapping api database: %w", err)
+		return werr.Wrapf(err, "bootstrapping api database")
 	}
 	defer bootstrap.ShutdownPostgres(pool)
 
@@ -122,7 +122,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	repo := postgres.NewIdentityRepo(postgres.NewDatabase(pool))
 	custodian, err := bootstrap.OpenAPICustody(ctx, cfg.SignerData.Dir, repo)
 	if err != nil {
-		return fmt.Errorf("opening api identity custody: %w", err)
+		return werr.Wrapf(err, "opening api identity custody")
 	}
 
 	if observe.custody != nil {
@@ -138,7 +138,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 
 		closeErr := custodian.Close(closeContext)
 		if closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("closing api identity custody: %w", closeErr))
+			err = errors.Join(err, werr.Wrapf(closeErr, "closing api identity custody"))
 		}
 	}()
 
@@ -153,7 +153,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Step 7: Wire/composition of application and transport dependencies.
 	hubTransport, transportErr := bootstrap.HubTransportCredentials(cfg.HubTransport)
 	if transportErr != nil {
-		return fmt.Errorf("configuring Hub transport: %w", transportErr)
+		return werr.Wrapf(transportErr, "configuring Hub transport")
 	}
 
 	lifecycle := apihandlers.NewLifecycle()
@@ -168,7 +168,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	defer func() {
 		closeErr := attempt.Close()
 		if closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("closing the pending Hub pairing: %w", closeErr))
+			err = errors.Join(err, werr.Wrapf(closeErr, "closing the pending Hub pairing"))
 		}
 	}()
 
@@ -192,7 +192,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		},
 	)
 	if err != nil {
-		return fmt.Errorf("composing api dependencies: %w", err)
+		return werr.Wrapf(err, "composing api dependencies")
 	}
 
 	// Step 8: construction and listener binding of tasks.
@@ -213,7 +213,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		},
 	)
 	if err != nil {
-		return fmt.Errorf("binding the api listener: %w", err)
+		return werr.Wrapf(err, "binding the api listener")
 	}
 
 	tasks.Add(serverTask)
@@ -230,7 +230,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 
 	err = tasks.Run(ctx)
 	if err != nil {
-		return fmt.Errorf("running api: %w", err)
+		return werr.Wrapf(err, "running api")
 	}
 
 	return nil
@@ -245,15 +245,15 @@ func prepareInitialOwner(
 ) (*authservice.Service, error) {
 	contextErr := ctx.Err()
 	if contextErr != nil {
-		return nil, fmt.Errorf("preparing initial owner: %w", contextErr)
+		return nil, werr.Wrapf(contextErr, "preparing initial owner")
 	}
 	service, err := WireAuth(pool, custodian, cfg.Auth)
 	if err != nil {
-		return nil, fmt.Errorf("composing authentication: %w", err)
+		return nil, werr.Wrapf(err, "composing authentication")
 	}
 	err = bootstrap.EnsureInitialOwner(ctx, service, cfg.SignerData.Dir)
 	if err != nil {
-		return nil, fmt.Errorf("preparing initial owner: %w", err)
+		return nil, werr.Wrapf(err, "preparing initial owner")
 	}
 
 	return service, nil
@@ -262,7 +262,7 @@ func prepareInitialOwner(
 func authSignerID(custodian *keyprotector.APICustodian) (ids.SignerID, error) {
 	metadata, err := custodian.Metadata(context.Background())
 	if err != nil {
-		return ids.SignerID{}, fmt.Errorf("reading authentication signer identity: %w", err)
+		return ids.SignerID{}, werr.Wrapf(err, "reading authentication signer identity")
 	}
 
 	return metadata.SignerID, nil
@@ -271,6 +271,6 @@ func authSignerID(custodian *keyprotector.APICustodian) (ids.SignerID, error) {
 // recordMeterShutdownError retains cleanup failures alongside the process result.
 func recordMeterShutdownError(target *error, shutdownErr error) {
 	if shutdownErr != nil {
-		*target = errors.Join(*target, fmt.Errorf("shutting down the api meter provider: %w", shutdownErr))
+		*target = errors.Join(*target, werr.Wrapf(shutdownErr, "shutting down the api meter provider"))
 	}
 }

@@ -1,9 +1,8 @@
 package hubclient
 
 import (
-	"fmt"
-
 	"buf.build/go/protovalidate"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/protocol"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
@@ -273,17 +272,15 @@ func encodeUUID(value uuid.UUID) []byte {
 // contract DOES declare. It is the attempt-scoped half of the pair: the caller
 // keeps the frame's class and answers the peer, instead of ending the process.
 //
-// The cause is formatted rather than wrapped on purpose: wrapping would carry
-// ErrUnmappableFrame out of a complaint that is explicitly not one.
-//
-//nolint:err113 // wraps the domain sentinel pairing.ErrUndecodableFrame via a runtime-built format.
+// The cause is formatted into the message rather than wrapped on purpose:
+// wrapping would carry ErrUnmappableFrame out of a complaint that is explicitly
+// not one.
 func undecodable(format string, args ...any) error {
-	return fmt.Errorf(format+": %w", append(args, pairing.ErrUndecodableFrame)...)
+	return werr.Wrapf(pairing.ErrUndecodableFrame, format, args...)
 }
 
-//nolint:err113 // wraps the domain sentinel pairing.ErrUnmappableFrame via a runtime-built format.
 func unmappable(format string, args ...any) error {
-	return fmt.Errorf(format+": %w", append(args, pairing.ErrUnmappableFrame)...)
+	return werr.Wrapf(pairing.ErrUnmappableFrame, format, args...)
 }
 
 // decodeUUID reads an identifier, treating an empty field as the zero value.
@@ -305,7 +302,7 @@ func decodeUUID(raw []byte, field string) (uuid.UUID, error) {
 func decodeSignerID(raw []byte, field string) (ids.SignerID, error) {
 	value, err := decodeUUID(raw, field)
 
-	return ids.SignerIDFromUUID(value), err
+	return ids.SignerID(value), err
 }
 
 func decodeProtocolVersion(raw uint64) protocol.SignerProtocolVersion {

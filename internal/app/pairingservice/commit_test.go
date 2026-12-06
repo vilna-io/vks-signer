@@ -223,7 +223,7 @@ func (l *liveFixture) compose(t *testing.T, token string) *liveFixture {
 
 	l.enrollment = &stubEnrollment{
 		hub: hubIdentity{
-			id:     ids.HubIDFromUUID(uuid.Must(uuid.NewV7())),
+			id:     ids.HubID(uuid.Must(uuid.NewV7())),
 			public: hubPublic,
 		},
 		expiresAt: l.clock.now.Add(time.Hour),

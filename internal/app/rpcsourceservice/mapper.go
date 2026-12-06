@@ -1,7 +1,7 @@
 package rpcsourceservice
 
 import (
-	"fmt"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
 )
@@ -10,7 +10,7 @@ import (
 func replacementConfig(dto ReplaceDTO) (rpcsource.Config, error) {
 	err := rpcsource.Validate(dto.ChainGID, dto.Config)
 	if err != nil {
-		return rpcsource.Config{}, fmt.Errorf("validating RPC replacement: %w", err)
+		return rpcsource.Config{}, werr.Wrapf(err, "validating RPC replacement")
 	}
 
 	return dto.Config, nil

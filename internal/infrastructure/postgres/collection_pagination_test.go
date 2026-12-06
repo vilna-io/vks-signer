@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -18,7 +19,6 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func TestVaultRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
@@ -136,7 +136,7 @@ func TestAuditRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	repo := postgres.NewAuditEventRepo(postgres.NewDatabase(testDB.owner))
 	base := repositoryTestTime()
 	rawSignerID := testUUID(1400)
-	signerID := ids.SignerIDFromUUID(rawSignerID)
+	signerID := ids.SignerID(rawSignerID)
 	repositoryTestSignerIdentity(t, testDB.owner, rawSignerID, base)
 	rows := make([]*audit.Event, 0, 4)
 	var previousHash *string
@@ -396,7 +396,7 @@ func testUUID(value int) uuid.UUID {
 	return uuid.MustParse(fmt.Sprintf("01993c3c-0000-7000-8000-%012d", value))
 }
 
-func testEventID(value int) ids.EventID { return ids.EventIDFromUUID(testUUID(value)) }
+func testEventID(value int) ids.EventID { return ids.EventID(testUUID(value)) }
 
 func vaultIDs(items []*vault.Vault) []ids.VaultID {
 	result := make([]ids.VaultID, 0, len(items))

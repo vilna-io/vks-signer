@@ -18,8 +18,8 @@ func TestMaterialAADCanonicalEncodingIsStable(t *testing.T) {
 
 	rawSignerID := uuid.MustParse("018f159f-7c00-7000-8000-000000000001")
 	rawAccountID := uuid.MustParse("018f159f-7c00-7000-8000-000000000002")
-	signerID := ids.SignerIDFromUUID(rawSignerID)
-	accountID := ids.AccountIDFromUUID(rawAccountID)
+	signerID := ids.SignerID(rawSignerID)
+	accountID := ids.AccountID(rawAccountID)
 
 	got := secret.MaterialAAD(
 		signerID,
@@ -45,7 +45,7 @@ func TestMaterialAADCanonicalEncodingIsStable(t *testing.T) {
 func TestKeyAADAndMaterialAADNeverCollide(t *testing.T) {
 	t.Parallel()
 
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 	key := secret.KeyAAD(secret.KindMaterial, signerID)
 	material := secret.MaterialAAD(signerID, ids.AccountID{}, 0, "", "")
 

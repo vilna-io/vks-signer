@@ -2,13 +2,13 @@ package rpcsource
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/gokern/werr/v2"
 	"golang.org/x/net/http/httpguts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -50,14 +50,14 @@ func (c Config) Clone() Config {
 func ValidChain(chain string) bool { return chainPattern.MatchString(chain) }
 func Validate(chain string, config Config) error {
 	if !ValidChain(chain) {
-		return fmt.Errorf("invalid chain identifier: %w", errorz.RequestInvalid)
+		return werr.Wrapf(errorz.RequestInvalid, "invalid chain identifier")
 	}
 	if !validEndpoint(config.Endpoint) {
-		return fmt.Errorf("invalid RPC endpoint: %w", errorz.RequestInvalid)
+		return werr.Wrapf(errorz.RequestInvalid, "invalid RPC endpoint")
 	}
 	for name, value := range config.Headers {
 		if !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) {
-			return fmt.Errorf("invalid RPC header: %w", errorz.RequestInvalid)
+			return werr.Wrapf(errorz.RequestInvalid, "invalid RPC header")
 		}
 	}
 

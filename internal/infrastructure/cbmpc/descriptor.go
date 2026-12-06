@@ -1,8 +1,7 @@
 package cbmpc
 
 import (
-	"fmt"
-
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
 
@@ -71,7 +70,7 @@ func descriptorFor(suite protocol.Suite) (mpc.Descriptor, error) {
 	// The suite is echoed and nothing else is: it is a protocol constant a
 	// caller supplied, not key material, and an operator reading the log needs
 	// to know which value was refused.
-	return mpc.Descriptor{}, fmt.Errorf("%w: suite %q", mpc.ErrSuiteUnsupported, suite)
+	return mpc.Descriptor{}, werr.Wrapf(mpc.ErrSuiteUnsupported, "suite %q", suite)
 }
 
 // checkSigningRequests is every rule a signing request list must satisfy
@@ -97,15 +96,14 @@ func checkRequestIndices(requests []chain.SigningRequest) error {
 
 	for _, request := range requests {
 		if request.Index < 0 {
-			return fmt.Errorf("%w: request index %d is negative", ErrInvalidRequestIndex, request.Index)
+			return werr.Wrapf(ErrInvalidRequestIndex, "request index %d is negative", request.Index)
 		}
 
 		if _, duplicate := seen[request.Index]; duplicate {
 			// The index is echoed and the messages are not: an index is a
 			// position in a plan the caller built, a message is a digest of
 			// an intent.
-			return fmt.Errorf("%w: index %d is carried by two requests",
-				ErrInvalidRequestIndex, request.Index)
+			return werr.Wrapf(ErrInvalidRequestIndex, "index %d is carried by two requests", request.Index)
 		}
 
 		seen[request.Index] = struct{}{}
@@ -132,9 +130,14 @@ func checkMessageLengths(descriptor mpc.Descriptor, requests []chain.SigningRequ
 			// The message itself is never printed: it is a digest of an
 			// intent, and the index and the length are what an operator acts
 			// on.
-			return fmt.Errorf(
-				"%w: request %d carries a %d-byte message and suite %q signs %d-byte digests",
-				ErrInvalidMessage, request.Index, len(request.Message), descriptor.Suite, ecdsaMessageLen)
+			return werr.Wrapf(
+				ErrInvalidMessage,
+				"request %d carries a %d-byte message and suite %q signs %d-byte digests",
+				request.Index,
+				len(request.Message),
+				descriptor.Suite,
+				ecdsaMessageLen,
+			)
 		}
 	}
 

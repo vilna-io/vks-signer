@@ -180,7 +180,7 @@ func boundsCandidate(
 	require.NoError(t, intent.Validate())
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intentID),
+		IntentID:    ids.IntentID(intentID),
 		AccountID:   testAccountID(),
 		KeyEpoch:    5,
 		Kind:        action.Kind(),

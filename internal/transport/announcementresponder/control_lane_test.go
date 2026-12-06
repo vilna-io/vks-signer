@@ -3,11 +3,11 @@ package announcementresponder
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -22,7 +22,7 @@ func ceremony(t *testing.T) pairing.Control {
 
 	return pairing.Control{
 		Class:     pairing.ControlAccountManifest,
-		AttemptID: ids.AttemptIDFromUUID(uuid.New()),
+		AttemptID: ids.AttemptID(uuid.New()),
 	}
 }
 
@@ -255,7 +255,7 @@ func newTestSession(control, mpc, outboundDepth int) *session {
 		control:          newControlQueue(control),
 		mpc:              newMPCQueue(mpc),
 		outbound:         make(chan outbound, outboundDepth),
-		signerID:         ids.SignerIDFromUUID(uuid.New()),
+		signerID:         ids.SignerID(uuid.New()),
 		controlReactions: nil,
 		mpcReactions:     nil,
 		generation:       1,
@@ -399,8 +399,8 @@ func TestTheOverloadAnswerIsReleasedWhenTheSessionEnds(t *testing.T) {
 func TestADroppedControlIsLoggedWithItsCorrelation(t *testing.T) {
 	t.Parallel()
 
-	account := ids.AccountIDFromUUID(uuid.New())
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	account := ids.AccountID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	frame := pairing.HubFrame{
 		Kind: pairing.HubFrameControl,
@@ -537,7 +537,7 @@ func TestTheHeldDeadlineForOneAttemptIsTheLatestTheLaneHolds(t *testing.T) {
 	t.Parallel()
 
 	queue := newControlQueue(4)
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	// The LATER deadline goes into the lane that is scanned SECOND. A scan
 	// that stopped at its first match would answer with the earlier one every
@@ -574,9 +574,9 @@ func TestTheHeldDeadlineForOneAttemptIsTheLatestTheLaneHolds(t *testing.T) {
 func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
 	t.Parallel()
 
-	accountID := ids.AccountIDFromUUID(uuid.New())
-	attemptID := ids.AttemptIDFromUUID(uuid.New())
-	messageID := ids.MessageIDFromUUID(uuid.New())
+	accountID := ids.AccountID(uuid.New())
+	attemptID := ids.AttemptID(uuid.New())
+	messageID := ids.MessageID(uuid.New())
 
 	cases := map[string]struct {
 		frame pairing.HubFrame
@@ -686,7 +686,7 @@ func TestUndecodableFrameIsLoggedNotFatal(t *testing.T) {
 // undecodableCause is the shape the adapter produces for a field it could not
 // read inside a class the contract declares.
 func undecodableCause() error {
-	return fmt.Errorf("decoding account_id: %w", pairing.ErrUndecodableFrame)
+	return werr.Wrapf(pairing.ErrUndecodableFrame, "decoding account_id")
 }
 
 // declaredHubFrameKinds is every inbound class the contract declares, which is

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -25,7 +26,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakeaccount"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 const (
@@ -239,7 +239,7 @@ func TestTransactionOfAParticipantWithNoResultClaimsNothingItCannotShow(t *testi
 
 	value := testTransaction(t)
 	value.State = transactiondomain.StateParticipationCompleted
-	value.SigningAttemptID = ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	value.SigningAttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	got := view.NewTransaction(value)
 
@@ -296,7 +296,7 @@ func TestHubPairingProjectsTheCommittedSingleton(t *testing.T) {
 	t.Parallel()
 
 	value := &pairing.HubPairing{
-		HubID:               ids.HubIDFromUUID(uuid.Must(uuid.NewV7())),
+		HubID:               ids.HubID(uuid.Must(uuid.NewV7())),
 		IdentityPublicKey:   []byte{0x01, 0x02, 0x03},
 		IdentityFingerprint: fingerprint,
 		Endpoint:            "127.0.0.1:9443",
@@ -400,7 +400,7 @@ func testVault(t *testing.T) *vault.Vault {
 	}
 
 	return &vault.Vault{
-		VaultID:   ids.VaultIDFromUUID(manifest.VaultID),
+		VaultID:   ids.VaultID(manifest.VaultID),
 		State:     vault.StateAccepted,
 		VaultHash: manifest.Hash(),
 		Manifest:  manifest,
@@ -425,8 +425,8 @@ func testAccount(t *testing.T) *account.Account {
 	certificate := certificateHash
 
 	return &account.Account{
-		AccountID:             ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
-		VaultID:               ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())),
+		AccountID:             ids.AccountID(uuid.Must(uuid.NewV7())),
+		VaultID:               ids.VaultID(uuid.Must(uuid.NewV7())),
 		AddressFormat:         protocol.AddressFormatEVM,
 		Family:                protocol.FamilyEVM,
 		Suite:                 protocol.SuiteCBMPCEcdsaMPACv1,
@@ -453,8 +453,8 @@ func testTransaction(t *testing.T) *transactiondomain.Transaction {
 	t.Helper()
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID:   ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID:    ids.IntentID(uuid.Must(uuid.NewV7())),
+		AccountID:   ids.AccountID(uuid.Must(uuid.NewV7())),
 		Kind:        evm.ActionTransfer.Kind(),
 		ChainGID:    "eip155:11155111",
 		State:       transactiondomain.StatePendingDecision,
@@ -477,12 +477,12 @@ func testAuditEvent(t *testing.T) *audit.Event {
 	t.Helper()
 
 	previous := previousHash
-	vaultID := ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
-	accountID := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 
 	return &audit.Event{
-		EventID:           ids.EventIDFromUUID(uuid.Must(uuid.NewV7())),
-		SignerID:          ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
+		EventID:           ids.EventID(uuid.Must(uuid.NewV7())),
+		SignerID:          ids.SignerID(uuid.Must(uuid.NewV7())),
 		VaultID:           &vaultID,
 		AccountID:         &accountID,
 		Sequence:          7,
@@ -575,7 +575,7 @@ func TestAuditActorProjectionIsLocalToAudit(t *testing.T) {
 	event.ActorKind = audit.ActorSystem
 	require.Equal(t, view.AuditActor{Kind: "system"}, view.NewAuditEvent(event).Actor)
 	event.ActorKind = audit.ActorHuman
-	event.Actor = &audit.Actor{UserID: ids.UserIDFromUUID(uuid.New()), LoginSnapshot: "Owner"}
+	event.Actor = &audit.Actor{UserID: ids.UserID(uuid.New()), LoginSnapshot: "Owner"}
 	projected := view.NewAuditEvent(event)
 	require.Equal(t, "human", projected.Actor.Kind)
 	require.Equal(t, event.Actor.UserID.UUID(), *projected.Actor.UserID)

@@ -22,11 +22,11 @@ import (
 // because the signer read it.
 func signedCorrelation(header envelope.Header) pairing.EnvelopeCorrelation {
 	return pairing.EnvelopeCorrelation{
-		AccountID:           ids.AccountIDFromUUID(header.AccountID),
+		AccountID:           ids.AccountID(header.AccountID),
 		AccountManifestHash: []byte(header.AccountManifestHash),
 		KeyEpoch:            new(header.KeyEpoch),
-		AttemptID:           ids.AttemptIDFromUUID(header.AttemptID),
-		MessageID:           ids.MessageIDFromUUID(header.MessageID),
+		AttemptID:           ids.AttemptID(header.AttemptID),
+		MessageID:           ids.MessageID(header.MessageID),
 	}
 }
 
@@ -109,7 +109,7 @@ func announced(control pairing.Control) announcement {
 // Together with fixed-width identifiers and uint64 epochs, this keeps refusal
 // cache memory independent of the rejected payload's size.
 func (a announcement) forAccount(accountID uuid.UUID, manifestHash string, keyEpoch uint64) announcement {
-	a.about.AccountID = ids.AccountIDFromUUID(accountID)
+	a.about.AccountID = ids.AccountID(accountID)
 
 	if canonicalHashShape(manifestHash) {
 		a.about.AccountManifestHash = []byte(manifestHash)

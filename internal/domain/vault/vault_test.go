@@ -23,7 +23,7 @@ func TestNewAdoptsManifestAsInvited(t *testing.T) {
 	receivedAt := time.Date(2026, time.September, 6, 8, 0, 0, 0, time.UTC)
 	expiresAt := time.Date(2026, time.September, 6, 9, 0, 0, 0, time.UTC)
 
-	got := vault.New(ids.VaultIDFromUUID(manifest.VaultID), manifest, receivedAt, expiresAt)
+	got := vault.New(ids.VaultID(manifest.VaultID), manifest, receivedAt, expiresAt)
 
 	require.Equal(t, vault.StateInvited, got.State)
 	require.Equal(t, manifest.Hash(), got.VaultHash, "the vault hash is the manifest's own hash")
@@ -36,7 +36,7 @@ func TestNewAdoptsManifestAsInvited(t *testing.T) {
 func TestCloneIsolatesRosterAndAcceptance(t *testing.T) {
 	t.Parallel()
 
-	original := vault.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), validManifest(),
+	original := vault.New(ids.VaultID(uuid.Must(uuid.NewV7())), validManifest(),
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 	decidedAt := time.UnixMilli(3).UTC()
 	original.State = vault.StateAccepted
@@ -71,7 +71,7 @@ func TestSameManifestJudgesByCanonicalBytes(t *testing.T) {
 	t.Parallel()
 
 	manifest := validManifest()
-	left := vault.New(ids.VaultIDFromUUID(manifest.VaultID), manifest,
+	left := vault.New(ids.VaultID(manifest.VaultID), manifest,
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 
 	// A row carrying an independent copy of the same roster judges as the same
@@ -82,7 +82,7 @@ func TestSameManifestJudgesByCanonicalBytes(t *testing.T) {
 
 	other := validManifest()
 	other.ExpiresAtUnixMs++
-	right := vault.New(ids.VaultIDFromUUID(other.VaultID), other,
+	right := vault.New(ids.VaultID(other.VaultID), other,
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 	require.False(t, left.SameManifest(right))
 }
@@ -90,7 +90,7 @@ func TestSameManifestJudgesByCanonicalBytes(t *testing.T) {
 func TestSameImmutableInput(t *testing.T) {
 	t.Parallel()
 
-	base := vault.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), validManifest(),
+	base := vault.New(ids.VaultID(uuid.Must(uuid.NewV7())), validManifest(),
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 
 	same := *base

@@ -28,7 +28,7 @@ func testNew(tb testing.TB,
 	repo pairingservice.HubPairingRepository,
 	respMapper pairingservice.RespMapper,
 	ttl time.Duration,
-	now pairingservice.Clock,
+	now func() time.Time,
 ) *managementFixture {
 	tb.Helper()
 	rows, principal, clock := authtest.NewRows(tb, now)

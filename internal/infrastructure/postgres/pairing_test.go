@@ -84,7 +84,7 @@ func seedHubPairing(t *testing.T, database *postgres.Database) *pairing.HubPairi
 
 	now := time.Unix(1_700_000_000, 0).UTC()
 	value := &pairing.HubPairing{
-		HubID:               ids.HubIDFromUUID(uuid.Must(uuid.NewV7())),
+		HubID:               ids.HubID(uuid.Must(uuid.NewV7())),
 		IdentityPublicKey:   []byte{0x01, 0x02, 0x03},
 		IdentityFingerprint: "sha256:" + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 		Endpoint:            "hub.internal:9443",

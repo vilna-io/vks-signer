@@ -110,8 +110,8 @@ func withMaterialFormat(a secret.AAD, v uint64) secret.AAD {
 func TestUnsealRejectsAChangedAAD(t *testing.T) {
 	t.Parallel()
 
-	signerID := ids.SignerIDFromUUID(uuid.New())
-	accountID := ids.AccountIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
+	accountID := ids.AccountID(uuid.New())
 
 	p := newProtector(t)
 	aad := secret.MaterialAAD(signerID, accountID, 1,
@@ -127,8 +127,8 @@ func TestUnsealRejectsAChangedAAD(t *testing.T) {
 	// single-field test and fail on every other case below.
 	cases := map[string]secret.AAD{
 		"kind":            withKind(aad, secret.KindIdentity),
-		"signer_id":       withSignerID(aad, ids.SignerIDFromUUID(uuid.New())),
-		"account_id":      withAccountID(aad, ids.AccountIDFromUUID(uuid.New())),
+		"signer_id":       withSignerID(aad, ids.SignerID(uuid.New())),
+		"account_id":      withAccountID(aad, ids.AccountID(uuid.New())),
 		"key_epoch":       withEpoch(aad, 2),
 		"protocol_suite":  withSuite(aad, protocol.SuiteCBMPCEddsaMPACv1),
 		"backend_version": withBackendVersion(aad, "cb-mpc/v0.2.2+cb-mpc-go/v0.1.0-beta"),
@@ -155,7 +155,7 @@ func TestUnsealRejectsAChangedAAD(t *testing.T) {
 func TestCanonicalAADDistinguishesAFieldBoundaryShift(t *testing.T) {
 	t.Parallel()
 
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 
 	// The reason the AAD goes through vks-core/canonical: with plain
 	// concatenation these two produce identical bytes.
@@ -221,7 +221,7 @@ func TestEachSealGetsAFreshNonce(t *testing.T) {
 	t.Parallel()
 
 	p := newProtector(t)
-	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerIDFromUUID(uuid.New()))
+	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 
 	first, err := p.Seal(secretbuf.Wrap([]byte("same plaintext")), aad)
 	if err != nil {
@@ -275,7 +275,7 @@ func TestSealUnsealRoundTrip(t *testing.T) {
 	// one of them -- verified by mutation. This test is what makes them mean
 	// "the changed field is what broke it" rather than "something broke".
 	p := newProtector(t)
-	aad := secret.MaterialAAD(ids.SignerIDFromUUID(uuid.New()), ids.AccountIDFromUUID(uuid.New()), 7,
+	aad := secret.MaterialAAD(ids.SignerID(uuid.New()), ids.AccountID(uuid.New()), 7,
 		protocol.SuiteCBMPCEcdsaMPACv1, backendVersion)
 
 	want := []byte("key material that must survive the round trip")
@@ -302,7 +302,7 @@ func TestSealUnsealRoundTrip(t *testing.T) {
 func TestAnotherMasterKeyCannotUnseal(t *testing.T) {
 	t.Parallel()
 
-	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerIDFromUUID(uuid.New()))
+	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 
 	sealed, err := newProtector(t).Seal(secretbuf.Wrap([]byte("identity key")), aad)
 	if err != nil {
@@ -320,7 +320,7 @@ func TestUnsealRejectsATamperedCiphertext(t *testing.T) {
 	t.Parallel()
 
 	p := newProtector(t)
-	aad := secret.KeyAAD(secret.KindEncryption, ids.SignerIDFromUUID(uuid.New()))
+	aad := secret.KeyAAD(secret.KindEncryption, ids.SignerID(uuid.New()))
 
 	sealed, err := p.Seal(secretbuf.Wrap([]byte("hpke private key")), aad)
 	if err != nil {
@@ -350,8 +350,8 @@ func TestUnsealRejectsAForeignWrappedDEK(t *testing.T) {
 	t.Parallel()
 
 	p := newProtector(t)
-	first := secret.KeyAAD(secret.KindIdentity, ids.SignerIDFromUUID(uuid.New()))
-	second := secret.KeyAAD(secret.KindEncryption, ids.SignerIDFromUUID(uuid.New()))
+	first := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
+	second := secret.KeyAAD(secret.KindEncryption, ids.SignerID(uuid.New()))
 
 	a, err := p.Seal(secretbuf.Wrap([]byte("first secret")), first)
 	if err != nil {
@@ -381,7 +381,7 @@ func TestUnsealRejectsAMalformedSealedInsteadOfPanicking(t *testing.T) {
 	t.Parallel()
 
 	p := newProtector(t)
-	aad := secret.KeyAAD(secret.KindMaterial, ids.SignerIDFromUUID(uuid.New()))
+	aad := secret.KeyAAD(secret.KindMaterial, ids.SignerID(uuid.New()))
 
 	sealed, err := p.Seal(secretbuf.Wrap([]byte("material")), aad)
 	if err != nil {
@@ -422,7 +422,7 @@ func TestClosedProtectorSealsAndUnsealsNothing(t *testing.T) {
 	t.Parallel()
 
 	p := newProtector(t)
-	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerIDFromUUID(uuid.New()))
+	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 
 	sealed, err := p.Seal(secretbuf.Wrap([]byte("identity key")), aad)
 	if err != nil {

@@ -3,9 +3,10 @@ package mpcattempt
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"slices"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -40,7 +41,7 @@ func (e *Execution) RunActivationSelfTest(
 
 	self, err := e.identity.Metadata(ctx)
 	if err != nil {
-		return none, nil, fmt.Errorf("reading this signer's identity: %w", err)
+		return none, nil, werr.Wrapf(err, "reading this signer's identity")
 	}
 
 	committed, err := e.committed(ctx, request.Attempt)
@@ -87,7 +88,7 @@ func (e *Execution) RunActivationSelfTest(
 			{Index: 0, Message: digest[:], Label: "activation self-test"},
 		}), share, opened.Transport)
 	if err != nil {
-		return none, release, fmt.Errorf("running the activation self-test: %w", err)
+		return none, release, werr.Wrapf(err, "running the activation self-test")
 	}
 
 	quorumSignature, err := selfTested(descriptor.Suite, signatures, material.PublicKey, digest)
@@ -114,8 +115,10 @@ func challengeAnswerable(
 	challenge *artifacts.ActivationChallenge, committed commitment, material *account.Material,
 ) error {
 	if challenge == nil {
-		return fmt.Errorf("%w: this activation attempt carries no challenge to answer",
-			errorz.CeremonyAttestationInvalid)
+		return werr.Wrapf(
+			errorz.CeremonyAttestationInvalid,
+			"this activation attempt carries no challenge to answer",
+		)
 	}
 
 	profile, ok := keyprofile.For(committed.account.Protocol.Suite)
@@ -125,24 +128,29 @@ func challengeAnswerable(
 
 	err := challenge.Validate(profile)
 	if err != nil {
-		return fmt.Errorf("checking the activation challenge: %w: %w", errorz.CeremonyAttestationInvalid, err)
+		return werr.Wrapf(errors.Join(errorz.CeremonyAttestationInvalid, err), "checking the activation challenge")
 	}
 
 	if challenge.AccountManifestHash != committed.accountManifestHash ||
 		challenge.AccountID != material.AccountID.UUID() ||
 		challenge.KeyEpoch != uint64(material.KeyEpoch) {
-		return fmt.Errorf(
-			"%w: this activation challenge does not name account %s at epoch %d",
-			errorz.CeremonyAttestationInvalid, material.AccountID, material.KeyEpoch)
+		return werr.Wrapf(
+			errorz.CeremonyAttestationInvalid,
+			"this activation challenge does not name account %s at epoch %d",
+			material.AccountID,
+			material.KeyEpoch,
+		)
 	}
 
 	if !bytes.Equal(challenge.PublicKey, material.PublicKey) {
 		// The Hub is asking this signer to prove a key it does not hold.
 		// Neither key is printed: both are public, and what an operator acts on
 		// is the account.
-		return fmt.Errorf(
-			"%w: this activation challenge names a public key that is not the one account %s generated here",
-			errorz.CeremonyPublicKeyMismatch, material.AccountID)
+		return werr.Wrapf(
+			errorz.CeremonyPublicKeyMismatch,
+			"this activation challenge names a public key that is not the one account %s generated here",
+			material.AccountID,
+		)
 	}
 
 	return nil
@@ -169,8 +177,11 @@ func selfTested(
 	}
 
 	if len(signatures) != 1 {
-		return nil, fmt.Errorf("%w: the activation self-test produced %d signatures over one message",
-			errorz.BackendFailure, len(signatures))
+		return nil, werr.Wrapf(
+			errorz.BackendFailure,
+			"the activation self-test produced %d signatures over one message",
+			len(signatures),
+		)
 	}
 
 	profile, ok := keyprofile.For(suite)
@@ -180,9 +191,10 @@ func selfTested(
 
 	err := profile.Verify(publicKey, digest[:], signatures[0].Value)
 	if err != nil {
-		return nil, fmt.Errorf(
-			"the activation self-test signature does not verify under this account's own public key: %w: %w",
-			errorz.CeremonyAttestationInvalid, err)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.CeremonyAttestationInvalid, err),
+			"the activation self-test signature does not verify under this account's own public key",
+		)
 	}
 
 	return signatures[0].Value, nil
@@ -216,7 +228,7 @@ func (e *Execution) attestSelfTest(
 	signature, err := e.identity.SignActivationAttestation(
 		ctx, domainsigner.ActivationAttestationCanonical(canonicalBytes))
 	if err != nil {
-		return none, fmt.Errorf("signing the activation attestation: %w", err)
+		return none, werr.Wrapf(err, "signing the activation attestation")
 	}
 
 	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}, nil

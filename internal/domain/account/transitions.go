@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/gokern/werr/v2"
 )
 
 // ErrTransitionForbidden wraps every refused state move this package
@@ -106,7 +108,7 @@ func edgeAdmitted[T comparable](table map[T][]T, from, to T) bool {
 }
 
 func forbidden(from, to fmt.Stringer) error {
-	return fmt.Errorf("%w: from %s to %s", ErrTransitionForbidden, from, to)
+	return werr.Wrapf(ErrTransitionForbidden, "from %s to %s", from, to)
 }
 
 // Activate publishes a certificate activation: the account leaves
@@ -312,7 +314,7 @@ func (a *Attempt) Terminate(state AttemptState, code string, now time.Time) erro
 var ErrReasonMismatch = errors.New("terminal reason is not the one this state records")
 
 func mismatchedReason(state AttemptState, given, pinned string) error {
-	return fmt.Errorf("%w: %s records %s, not %s", ErrReasonMismatch, state, pinned, given)
+	return werr.Wrapf(ErrReasonMismatch, "%s records %s, not %s", state, pinned, given)
 }
 
 // backfillStartedAt invents a start instant for an attempt that reached its

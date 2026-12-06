@@ -6,6 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gokern/werr/v2"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
@@ -36,7 +38,7 @@ func edgeAdmitted(from, to State) bool {
 }
 
 func forbidden(from, to fmt.Stringer) error {
-	return fmt.Errorf("%w: from %s to %s", ErrTransitionForbidden, from, to)
+	return werr.Wrapf(ErrTransitionForbidden, "from %s to %s", from, to)
 }
 
 // Approve commits the manager's approval: the state moves and the signed
@@ -142,7 +144,7 @@ var ErrReasonMissing = errors.New("a terminal failure records no reason")
 // lets the Hub remint).
 func (t *Transaction) Fail(code string, now time.Time) error {
 	if code == "" {
-		return ErrReasonMissing
+		return werr.Wrap(ErrReasonMissing)
 	}
 
 	if !edgeAdmitted(t.State, StateFailed) {

@@ -3,9 +3,10 @@ package mpcattempt
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"slices"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -58,7 +59,7 @@ func (e *Execution) attempt(
 
 	self, err := e.identity.Metadata(ctx)
 	if err != nil {
-		return none, fmt.Errorf("reading this signer's identity: %w", err)
+		return none, werr.Wrapf(err, "reading this signer's identity")
 	}
 
 	expected, err := expectedParticipants(committed.vault, participants)
@@ -81,7 +82,7 @@ func (e *Execution) attempt(
 		ExpiresAtUnixMs:     adopted.ExpiresAt.UnixMilli(),
 	}, roster, self.SignerID)
 	if err != nil {
-		return none, fmt.Errorf("registering the live native attempt: %w", err)
+		return none, werr.Wrapf(err, "registering the live native attempt")
 	}
 
 	return opened, nil
@@ -95,7 +96,7 @@ func (e *Execution) resolve(
 	peers := make([]ids.SignerID, 0, len(expected))
 
 	for _, participant := range expected {
-		id := ids.SignerIDFromUUID(participant.SignerID)
+		id := ids.SignerID(participant.SignerID)
 		if id != self {
 			peers = append(peers, id)
 		}
@@ -107,17 +108,17 @@ func (e *Execution) resolve(
 
 	directory, err := e.attempts.Directory()
 	if err != nil {
-		return nil, fmt.Errorf("reaching the Hub directory this attempt resolves through: %w", err)
+		return nil, werr.Wrapf(err, "reaching the Hub directory this attempt resolves through")
 	}
 
 	answered, err := directory.ResolveSigners(ctx, peers)
 	if err != nil {
-		return nil, fmt.Errorf("resolving this attempt's participants: %w", err)
+		return nil, werr.Wrapf(err, "resolving this attempt's participants")
 	}
 
 	roster, err := pairing.VerifyRoster(expected, self, answered)
 	if err != nil {
-		return nil, fmt.Errorf("verifying this attempt's participants: %w", err)
+		return nil, werr.Wrapf(err, "verifying this attempt's participants")
 	}
 
 	return roster, nil
@@ -131,7 +132,7 @@ func expectedParticipants(
 ) ([]artifacts.Participant, error) {
 	byID := make(map[ids.SignerID]artifacts.Participant, len(manifest.Participants))
 	for _, participant := range manifest.Participants {
-		byID[ids.SignerIDFromUUID(participant.SignerID)] = participant
+		byID[ids.SignerID(participant.SignerID)] = participant
 	}
 
 	expected := make([]artifacts.Participant, 0, len(participants))
@@ -140,13 +141,19 @@ func expectedParticipants(
 	for _, id := range participants {
 		participant, member := byID[id]
 		if !member {
-			return nil, fmt.Errorf("%w: %w: signer %s is not a participant of this attempt's vault",
-				pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch, id)
+			return nil, werr.Wrapf(
+				errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+				"signer %s is not a participant of this attempt's vault",
+				id,
+			)
 		}
 
 		if _, duplicate := seen[id]; duplicate {
-			return nil, fmt.Errorf("%w: %w: signer %s is named twice in this attempt's signer set",
-				pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch, id)
+			return nil, werr.Wrapf(
+				errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+				"signer %s is named twice in this attempt's signer set",
+				id,
+			)
 		}
 
 		seen[id] = struct{}{}
@@ -173,7 +180,7 @@ func rosterOrder(participants []artifacts.Participant) []ids.SignerID {
 
 	roster := make([]ids.SignerID, len(sorted))
 	for index, participant := range sorted {
-		roster[index] = ids.SignerIDFromUUID(participant.SignerID)
+		roster[index] = ids.SignerID(participant.SignerID)
 	}
 
 	return roster
@@ -204,25 +211,30 @@ func (e *Execution) committed(ctx context.Context, adopted *account.Attempt) (co
 
 	stored, err := e.bindings.Account(ctx, adopted.AccountID)
 	if err != nil {
-		return none, fmt.Errorf("reading the account this attempt runs under: %w", err)
+		return none, werr.Wrapf(err, "reading the account this attempt runs under")
 	}
 
 	if stored == nil {
-		return none, fmt.Errorf("%w: this signer holds no account %s",
-			mpc.ErrManifestMismatch, adopted.AccountID)
+		return none, werr.Wrapf(mpc.ErrManifestMismatch, "this signer holds no account %s", adopted.AccountID)
 	}
 
 	manifestHash := account.ManifestHash(stored.Manifest)
 	if manifestHash != stored.AccountManifestHash {
-		return none, fmt.Errorf(
-			"%w: the stored manifest of account %s no longer hashes to the value stored beside it",
-			mpc.ErrManifestMismatch, adopted.AccountID)
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the stored manifest of account %s no longer hashes to the value stored beside it",
+			adopted.AccountID,
+		)
 	}
 
 	if stored.Manifest.KeyEpoch != uint64(adopted.KeyEpoch) {
-		return none, fmt.Errorf(
-			"%w: account %s is committed at key epoch %d and this attempt runs epoch %d",
-			mpc.ErrManifestMismatch, adopted.AccountID, stored.Manifest.KeyEpoch, adopted.KeyEpoch)
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"account %s is committed at key epoch %d and this attempt runs epoch %d",
+			adopted.AccountID,
+			stored.Manifest.KeyEpoch,
+			adopted.KeyEpoch,
+		)
 	}
 
 	authorising, err := e.acceptedVault(ctx, stored)
@@ -251,29 +263,42 @@ func (e *Execution) acceptedVault(
 
 	holder, err := e.bindings.Vault(ctx, stored.VaultID)
 	if err != nil {
-		return none, fmt.Errorf("reading the vault this account belongs to: %w", err)
+		return none, werr.Wrapf(err, "reading the vault this account belongs to")
 	}
 
 	if holder == nil {
-		return none, fmt.Errorf("%w: this signer holds no vault %s for account %s",
-			mpc.ErrManifestMismatch, stored.VaultID, stored.AccountID)
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"this signer holds no vault %s for account %s",
+			stored.VaultID,
+			stored.AccountID,
+		)
 	}
 
 	if !holder.State.Accepted() {
-		return none, fmt.Errorf("%w: vault %s is %s and authorises no ceremony",
-			mpc.ErrManifestMismatch, stored.VaultID, holder.State)
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"vault %s is %s and authorises no ceremony",
+			stored.VaultID,
+			holder.State,
+		)
 	}
 
 	hash := holder.Manifest.Hash()
 	if hash != holder.VaultHash {
-		return none, fmt.Errorf(
-			"%w: the stored manifest of vault %s no longer hashes to the value stored beside it",
-			mpc.ErrManifestMismatch, stored.VaultID)
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the stored manifest of vault %s no longer hashes to the value stored beside it",
+			stored.VaultID,
+		)
 	}
 
 	if stored.Manifest.VaultHash != hash {
-		return none, fmt.Errorf("%w: account %s names a vault this signer did not accept",
-			mpc.ErrManifestMismatch, stored.AccountID)
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"account %s names a vault this signer did not accept",
+			stored.AccountID,
+		)
 	}
 
 	return holder.Manifest, nil
@@ -300,28 +325,37 @@ func (e *Execution) share(
 ) (*account.Material, *secretbuf.Buf, error) {
 	material, err := e.bindings.Material(ctx, adopted.AccountID, adopted.KeyEpoch)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading this signer's share: %w", err)
+		return nil, nil, werr.Wrapf(err, "reading this signer's share")
 	}
 
 	if material == nil {
-		return nil, nil, fmt.Errorf("%w: this signer holds no key material for account %s epoch %d",
-			mpc.ErrMaterialUnusable, adopted.AccountID, adopted.KeyEpoch)
+		return nil, nil, werr.Wrapf(
+			mpc.ErrMaterialUnusable,
+			"this signer holds no key material for account %s epoch %d",
+			adopted.AccountID,
+			adopted.KeyEpoch,
+		)
 	}
 
 	if !material.State.UsableFor(kind) {
-		return nil, nil, fmt.Errorf(
-			"%w: the key material of account %s epoch %d is %s and may not be used by a %s attempt",
-			mpc.ErrMaterialUnusable, adopted.AccountID, adopted.KeyEpoch, material.State, kind)
+		return nil, nil, werr.Wrapf(
+			mpc.ErrMaterialUnusable,
+			"the key material of account %s epoch %d is %s and may not be used by a %s attempt",
+			adopted.AccountID,
+			adopted.KeyEpoch,
+			material.State,
+			kind,
+		)
 	}
 
 	sealed, err := secret.DecodeSealed(material.SealedBytes)
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading the sealed share of account %s: %w", adopted.AccountID, err)
+		return nil, nil, werr.Wrapf(err, "reading the sealed share of account %s", adopted.AccountID)
 	}
 
 	plaintext, err := e.custody.Open(ctx, materialBinding(material), sealed)
 	if err != nil {
-		return nil, nil, fmt.Errorf("opening the key material of account %s: %w", adopted.AccountID, err)
+		return nil, nil, werr.Wrapf(err, "opening the key material of account %s", adopted.AccountID)
 	}
 
 	return material, plaintext, nil

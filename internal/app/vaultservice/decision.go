@@ -2,9 +2,9 @@ package vaultservice
 
 import (
 	"context"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -46,14 +46,14 @@ func (s *Service) DecideAuthenticated(
 	dto DecideDTO,
 ) (DecideResp, error) {
 	if s.authorizer == nil {
-		return DecideResp{}, fmt.Errorf("authenticated decisions require configuration: %w", errorz.BackendFailure)
+		return DecideResp{}, werr.Wrapf(errorz.BackendFailure, "authenticated decisions require configuration")
 	}
 	// Before the vault is even read: an unknown verdict compared against a
 	// stored one would read as "different", and a manager's typo would come
 	// back as a conflict on a decision nobody made.
 	decision, err := s.domainMapper.ToDecision(dto)
 	if err != nil {
-		return DecideResp{}, fmt.Errorf("reading the manager's verdict: %w", err)
+		return DecideResp{}, werr.Wrapf(err, "reading the manager's verdict")
 	}
 
 	effects, err := effectsOf(decision)
@@ -62,7 +62,7 @@ func (s *Service) DecideAuthenticated(
 	}
 
 	decidedAt := decisionInstant(s.now())
-	vaultID := ids.VaultIDFromUUID(dto.VaultID)
+	vaultID := ids.VaultID(dto.VaultID)
 
 	current, settled, err := s.readAuthenticated(ctx, principal, vaultID, decision, decidedAt)
 	if err != nil {
@@ -95,7 +95,7 @@ func (s *Service) DecideAuthenticated(
 		return err
 	})
 	if err != nil {
-		return DecideResp{}, fmt.Errorf("recording the vault decision: %w", err)
+		return DecideResp{}, werr.Wrapf(err, "recording the vault decision")
 	}
 
 	// A use case that answered neither a projection nor a refusal is a bug in
@@ -103,8 +103,10 @@ func (s *Service) DecideAuthenticated(
 	// vault whenever it returns a nil error, and a transport boundary trusting
 	// that without a check is exactly the nil dereference this line prevents.
 	if updated == nil {
-		return DecideResp{}, fmt.Errorf(
-			"the vault decision produced neither a projection nor a refusal: %w", errorz.BackendFailure)
+		return DecideResp{}, werr.Wrapf(
+			errorz.BackendFailure,
+			"the vault decision produced neither a projection nor a refusal",
+		)
 	}
 
 	return s.respMapper.ToOneResp(updated), nil
@@ -133,20 +135,19 @@ func settle(
 ) (*vault.Vault, error) {
 	switch {
 	case value == nil:
-		return nil, fmt.Errorf("this signer has no vault with that identifier: %w", errorz.VaultNotFound)
+		return nil, werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
 
 	case value.Acceptance != nil && verdictOf(value.State) == decision:
 		return value.Clone(), nil
 
 	case value.Acceptance != nil:
-		return nil, fmt.Errorf(
-			"this vault already carries a different manager decision: %w", errorz.VaultDecisionConflict)
+		return nil, werr.Wrapf(errorz.VaultDecisionConflict, "this vault already carries a different manager decision")
 
 	case value.State.Expired(), !now.Before(value.ExpiresAt):
-		return nil, fmt.Errorf("this vault's window has closed: %w", errorz.VaultExpired)
+		return nil, werr.Wrapf(errorz.VaultExpired, "this vault's window has closed")
 
 	case !value.State.AwaitingDecision():
-		return nil, fmt.Errorf("this vault is not pending a manager decision: %w", errorz.VaultNotInvited)
+		return nil, werr.Wrapf(errorz.VaultNotInvited, "this vault is not pending a manager decision")
 
 	default:
 		// (nil, nil) is this function's "there is nothing to answer, go on and
@@ -193,7 +194,7 @@ func (s *Service) commit(
 ) (*vault.Vault, error) {
 	locked, err := s.repo.GetLockByVaultID(ctx, proposed.VaultID)
 	if err != nil {
-		return nil, fmt.Errorf("locking the vault: %w", err)
+		return nil, werr.Wrapf(err, "locking the vault")
 	}
 
 	// The clock is read AGAIN, here, under the lock, and it is not the instant
@@ -218,9 +219,10 @@ func (s *Service) commit(
 	}
 
 	if !sameVaultAxes(locked, proposed) {
-		return nil, fmt.Errorf(
-			"this vault's axes are not the ones the decision was signed over: %w",
-			errorz.VaultImmutableMismatch)
+		return nil, werr.Wrapf(
+			errorz.VaultImmutableMismatch,
+			"this vault's axes are not the ones the decision was signed over",
+		)
 	}
 
 	// The settle above guaranteed the vault was still awaiting a decision, so
@@ -228,17 +230,16 @@ func (s *Service) commit(
 	// anything was signed.
 	decideErr := effects.decide(locked, stored, proposed.DecidedAt)
 	if decideErr != nil {
-		return nil, fmt.Errorf("the vault refuses the decision: %w", decideErr)
+		return nil, werr.Wrapf(decideErr, "the vault refuses the decision")
 	}
 
 	affected, err := s.repo.UpdateDecision(ctx, locked)
 	if err != nil {
-		return nil, fmt.Errorf("updating the vault decision: %w", err)
+		return nil, werr.Wrapf(err, "updating the vault decision")
 	}
 
 	if affected != 1 {
-		return nil, fmt.Errorf(
-			"the vault decision updated an unexpected number of rows: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "the vault decision updated an unexpected number of rows")
 	}
 
 	// Same transaction, by contract: an audit append that fails rolls the whole
@@ -255,7 +256,7 @@ func (s *Service) commit(
 		actor,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("recording the vault decision audit event: %w", err)
+		return nil, werr.Wrapf(err, "recording the vault decision audit event")
 	}
 
 	// Return the committed aggregate. decisionInstant and the storage scan
@@ -276,7 +277,7 @@ func (s *Service) sign(
 ) ([]byte, error) {
 	metadata, err := s.identity.Metadata(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("reading signer identity for the vault decision: %w", err)
+		return nil, werr.Wrapf(err, "reading signer identity for the vault decision")
 	}
 
 	acceptance := artifacts.VaultAcceptance{
@@ -293,15 +294,17 @@ func (s *Service) sign(
 	signature, err := s.identity.SignVaultDecisionCanonical(
 		ctx, domainsigner.VaultDecisionCanonical(canonicalBytes))
 	if err != nil {
-		return nil, fmt.Errorf("signing the vault decision: %w", err)
+		return nil, werr.Wrapf(err, "signing the vault decision")
 	}
 
 	// A container is non-empty whatever it holds, so the schema's own length
 	// check would accept a pair with no signature in it. The refusal belongs
 	// here, where the missing half is still visible as one.
 	if len(signature) == 0 {
-		return nil, fmt.Errorf(
-			"the identity custodian returned no signature for the vault decision: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(
+			errorz.BackendFailure,
+			"the identity custodian returned no signature for the vault decision",
+		)
 	}
 
 	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}.Encode(), nil
@@ -390,8 +393,10 @@ func effectsOf(decision vault.Decision) (decisionEffects, error) {
 			auditEvent: audit.EventVaultRejected,
 		}, nil
 	default:
-		return decisionEffects{}, fmt.Errorf(
-			"a vault decision is either an acceptance or a rejection: %w", errorz.VaultDecisionInvalid)
+		return decisionEffects{}, werr.Wrapf(
+			errorz.VaultDecisionInvalid,
+			"a vault decision is either an acceptance or a rejection",
+		)
 	}
 }
 
@@ -412,14 +417,14 @@ func (s *Service) readAuthenticated(
 		var readErr error
 		current, readErr = s.repo.GetLockByVaultID(ctx, vaultID)
 		if readErr != nil {
-			return fmt.Errorf("reading decision under authorization: %w", readErr)
+			return werr.Wrapf(readErr, "reading decision under authorization")
 		}
 		settled, readErr = settle(current, decision, decidedAt)
 
 		return readErr
 	})
 	if err != nil {
-		return nil, false, fmt.Errorf("settling authorized decision: %w", err)
+		return nil, false, werr.Wrapf(err, "settling authorized decision")
 	}
 
 	if settled != nil {

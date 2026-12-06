@@ -2,9 +2,9 @@ package announcementresponder_test
 
 import (
 	"bytes"
-	"fmt"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -27,7 +27,7 @@ import (
 func (f *fixture) accountClosedControl(manifestHash string) pairing.Control {
 	return pairing.Control{
 		Class:               pairing.ControlAccountClosed,
-		AccountID:           ids.AccountIDFromUUID(f.accountID),
+		AccountID:           ids.AccountID(f.accountID),
 		AccountManifestHash: manifestHash,
 		Reason:              "hub_retired_the_account",
 	}
@@ -47,7 +47,7 @@ func TestAnAccountClosedAnnouncementClosesTheAccountTheFrameNames(t *testing.T) 
 	h.announce(t, closure.accountClosedControl(hash))
 
 	require.Equal(t, []closureCall{{
-		accountID:    ids.AccountIDFromUUID(closure.accountID),
+		accountID:    ids.AccountID(closure.accountID),
 		manifestHash: hash,
 		reason:       "hub_retired_the_account",
 	}}, h.closer.calls)
@@ -124,7 +124,7 @@ func TestAClosureTheServiceRefusesIsAnsweredWithAccountStateInvalid(t *testing.T
 
 	closure := newFixture(t)
 	h := newHarness(t)
-	h.closer.err = fmt.Errorf("closing the account: %w", errorz.AccountStateInvalid)
+	h.closer.err = werr.Wrapf(errorz.AccountStateInvalid, "closing the account")
 
 	frame := h.announce(t, closure.accountClosedControl("sha256:another"))
 

@@ -46,7 +46,7 @@ func TestTheAdapterSpeaksToTheContractsOwnServer(t *testing.T) {
 	t.Parallel()
 
 	relay := relaytest.Start(t)
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 
 	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
 		Connect(t.Context(), relay.Address())
@@ -218,8 +218,8 @@ func TestTheDirectoryAsksForExactlyTheSignersItWasGiven(t *testing.T) {
 
 	relay := relaytest.Start(t)
 
-	left := ids.SignerIDFromUUID(uuid.New())
-	right := ids.SignerIDFromUUID(uuid.New())
+	left := ids.SignerID(uuid.New())
+	right := ids.SignerID(uuid.New())
 
 	relay.Answer([]*relayv1.SignerBundle{
 		relayv1.SignerBundle_builder{
@@ -277,7 +277,7 @@ func TestADirectoryAnswerWithAMalformedIdentifierIsRefused(t *testing.T) {
 	t.Cleanup(func() { _ = stream.Close() })
 
 	driveDirectory(t, stream)
-	bundles, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+	bundles, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerID(uuid.New())})
 
 	require.Error(t, err)
 	require.Nil(t, bundles)
@@ -298,7 +298,7 @@ func TestAResolveTheHubNeverAnsweredIsDirectoryUnreachable(t *testing.T) {
 	t.Cleanup(func() { _ = stream.Close() })
 
 	driveDirectory(t, stream)
-	bundles, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+	bundles, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerID(uuid.New())})
 
 	require.Nil(t, bundles)
 	require.ErrorIs(t, err, pairing.ErrDirectoryUnreachable)
@@ -319,7 +319,7 @@ func TestAResolveTheHubAnsweredWithARefusalIsNotDirectoryUnreachable(t *testing.
 	t.Cleanup(func() { _ = stream.Close() })
 
 	driveDirectory(t, stream)
-	bundles, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+	bundles, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerID(uuid.New())})
 
 	require.Nil(t, bundles)
 	require.Error(t, err)

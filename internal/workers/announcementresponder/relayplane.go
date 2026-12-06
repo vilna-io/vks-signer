@@ -2,8 +2,8 @@ package announcementresponder
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/envelope"
 
@@ -47,8 +47,11 @@ func (w *Worker) Deliver(ctx context.Context, value pairing.Envelope) (*pairing.
 	case relayPathUnset:
 		fallthrough
 	default:
-		return nil, fmt.Errorf("the relay plane produced an answer with path %d, which names no half of it: %w",
-			answered.Path, errorz.BackendFailure)
+		return nil, werr.Wrapf(
+			errorz.BackendFailure,
+			"the relay plane produced an answer with path %d, which names no half of it",
+			answered.Path,
+		)
 	}
 
 	answer := answered.Frame
@@ -74,7 +77,7 @@ func (w *Worker) Deliver(ctx context.Context, value pairing.Envelope) (*pairing.
 		// failure: the Hub closes the attempt while the next announcement
 		// finds work still due here. Saying nothing leaves the envelope
 		// unacknowledged, which the Hub already knows how to retry.
-		return nil, fmt.Errorf("recording the attempt this signer refused an envelope for: %w", err)
+		return nil, werr.Wrapf(err, "recording the attempt this signer refused an envelope for")
 	}
 
 	return answerFor(answer, end), nil
@@ -164,7 +167,7 @@ func restated(answer *pairing.SignerFrame, code pairing.ErrorCode) *pairing.Sign
 func (w *Worker) Stored(ctx context.Context, receipt pairing.RelayReceipt) error {
 	err := w.relay.Stored(ctx, receipt)
 	if err != nil {
-		return fmt.Errorf("releasing a stored relay envelope: %w", err)
+		return werr.Wrapf(err, "releasing a stored relay envelope")
 	}
 
 	return nil
@@ -197,7 +200,7 @@ func (w *Worker) Terminate(ctx context.Context, reported pairing.ProtocolError) 
 	// half is the row catching up with what it said.
 	_, err := w.endAttempt(ctx, reported.AttemptID, outcome)
 	if err != nil {
-		return fmt.Errorf("ending the attempt the Hub reported: %w", err)
+		return werr.Wrapf(err, "ending the attempt the Hub reported")
 	}
 
 	return nil
@@ -244,9 +247,9 @@ func (w *Worker) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
 		}
 
 		err := w.evidence.Record(ctx, audit.AccountSubject(binding.AccountID),
-			audit.EventMismatchDetected, binding.AccountManifestHash, w.now().UTC())
+			audit.EventMismatchDetected, binding.AccountManifestHash, w.now())
 		if err != nil {
-			return fmt.Errorf("recording a ceremony abort that named another account: %w", err)
+			return werr.Wrapf(err, "recording a ceremony abort that named another account")
 		}
 
 		return nil
@@ -257,7 +260,7 @@ func (w *Worker) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
 		state: account.AttemptStateFailed, reason: account.ReasonHubAborted,
 	})
 	if err != nil {
-		return fmt.Errorf("ending the attempt the Hub aborted: %w", err)
+		return werr.Wrapf(err, "ending the attempt the Hub aborted")
 	}
 
 	return nil
@@ -282,7 +285,7 @@ func (w *Worker) endLocally(
 	}
 
 	signed, err := envelope.DecodeHeader(value.HeaderCanonical)
-	if err != nil || ids.AttemptIDFromUUID(signed.AttemptID) != refusal.AttemptID {
+	if err != nil || ids.AttemptID(signed.AttemptID) != refusal.AttemptID {
 		return none, nil //nolint:nilerr // an unsigned label names nothing this signer may end.
 	}
 

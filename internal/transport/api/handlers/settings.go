@@ -3,8 +3,8 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -22,7 +22,7 @@ func (h *Handler) GetSettings(ctx context.Context,
 ) (oas.GetSettingsRes, error) {
 	found, err := h.settings.Get(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("reading signer settings: %w", err)
+		return nil, werr.Wrapf(err, "reading signer settings")
 	}
 
 	if found.Item == nil {
@@ -78,8 +78,7 @@ func (h *Handler) UpdateSettings(
 	// written nothing is a bug in this process rather than a client error, and
 	// the default problem says so.
 	if !written {
-		return nil, fmt.Errorf(
-			"the settings write produced no stored row: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "the settings write produced no stored row")
 	}
 
 	return &oas.SettingsResponse{Item: settingsItem(found)}, nil
@@ -104,7 +103,7 @@ func updateSettingsRefusal(err error, field string) (oas.UpdateSettingsRes, erro
 		return problem.InvalidRequest(resolved,
 			oas.ProblemFieldsItem{Name: field, Reason: resolved.Detail}), nil
 	default:
-		return nil, fmt.Errorf("updating signer settings: %w", err)
+		return nil, werr.Wrapf(err, "updating signer settings")
 	}
 }
 

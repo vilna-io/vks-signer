@@ -272,7 +272,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	handle := postgres.NewDatabase(database.Pool(t))
 
 	self := &liveSigner{
-		signerID: ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
+		signerID: ids.SignerID(uuid.Must(uuid.NewV7())),
 		identity: private, public: public, encPublic: encPublic, encPrivate: encPrivate,
 		handle: handle,
 	}
@@ -461,7 +461,7 @@ func newLiveVaultWithRule(t *testing.T, rule func([]*liveSigner) accessrule.Rule
 
 	t.Cleanup(stop)
 
-	vaultID := ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
 
 	participants := make([]artifacts.Participant, len(signers))
 	for index, signer := range signers {
@@ -559,7 +559,7 @@ func (l *liveVault) keyGenerationStart(attemptID ids.AttemptID) pairing.Control 
 	return pairing.Control{
 		Class:          pairing.ControlAccountManifest,
 		Canonical:      l.accountM.Canonical(),
-		AccountID:      ids.AccountIDFromUUID(l.accountID),
+		AccountID:      ids.AccountID(l.accountID),
 		AttemptID:      attemptID,
 		KeyEpoch:       0,
 		StartsAtUnixMs: productNow().UnixMilli(),
@@ -634,7 +634,7 @@ func (l *liveVault) runKeyGeneration(t *testing.T, attemptID ids.AttemptID) []*p
 func TestAKeyGenerationCommitsItsShareAndAnswersNoTerminalCode(t *testing.T) {
 	live := newLiveVault(t)
 
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	answers := live.runKeyGeneration(t, attemptID)
 
 	var publicKey []byte
@@ -653,7 +653,7 @@ func TestAKeyGenerationCommitsItsShareAndAnswersNoTerminalCode(t *testing.T) {
 		require.NotEmpty(t, attempt.ResponseBytes)
 
 		material, err := signer.ceremonies.Material(t.Context(),
-			ids.AccountIDFromUUID(live.accountID), 0)
+			ids.AccountID(live.accountID), 0)
 		require.NoError(t, err)
 		require.NotNil(t, material, "signer %d committed no share", index)
 		require.Equal(t, account.MaterialStatePending, material.State)
@@ -715,7 +715,7 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 	// key the vault manifest pins, but not for that signer.
 	live.hub.Substitute(live.signers[1].signerID, live.signers[2].encPublic)
 
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	victim := live.signers[0]
 
 	answer, err := victim.worker.Announce(t.Context(), live.keyGenerationStart(attemptID), nil)
@@ -725,7 +725,7 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 	require.Equal(t, pairing.SignerFrameError, answer.Kind)
 	require.Equal(t, pairing.ErrorPublicKeyMismatch, answer.Error.Code)
 	require.Equal(t, attemptID, answer.Error.AttemptID)
-	require.Equal(t, ids.AccountIDFromUUID(live.accountID), answer.Error.AccountID)
+	require.Equal(t, ids.AccountID(live.accountID), answer.Error.AccountID)
 
 	attempt, err := victim.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
@@ -733,7 +733,7 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 	require.NotNil(t, attempt.ErrorCode)
 	require.Equal(t, "PUBLIC_KEY_MISMATCH", *attempt.ErrorCode)
 
-	material, err := victim.ceremonies.Material(t.Context(), ids.AccountIDFromUUID(live.accountID), 0)
+	material, err := victim.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
 	require.NoError(t, err)
 	require.Nil(t, material, "a share was committed under a key the vault manifest never pinned")
 
@@ -750,7 +750,7 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 func TestAShutdownMidKeyGenerationEndsTheAttemptAndQuarantinesTheShare(t *testing.T) {
 	live := newLiveVault(t)
 
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	control := live.keyGenerationStart(attemptID)
 
 	// Two of the three signers start; the ceremony cannot finish.
@@ -792,7 +792,7 @@ func TestAShutdownMidKeyGenerationEndsTheAttemptAndQuarantinesTheShare(t *testin
 	require.NotNil(t, attempt.ErrorCode)
 	require.Equal(t, account.ReasonNativeStateLost, *attempt.ErrorCode)
 
-	material, err := stopping.ceremonies.Material(t.Context(), ids.AccountIDFromUUID(live.accountID), 0)
+	material, err := stopping.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateQuarantined, material.State,
 		"an uncommitted share survived the shutdown as usable")
@@ -840,7 +840,7 @@ func (l *liveVault) activate(t *testing.T) {
 	family, familyErr := testChains.ForFormat(protocol.AddressFormatEVM)
 	require.NoError(t, familyErr, "the EVM family must be in the set the test workers run with")
 
-	accountID := ids.AccountIDFromUUID(l.accountID)
+	accountID := ids.AccountID(l.accountID)
 
 	for _, signer := range l.signers {
 		require.NoError(t, postgres.NewManager(signer.handle).Do(t.Context(), func(ctx context.Context) error {
@@ -924,7 +924,7 @@ func seedPendingMaterial(t *testing.T, signer *liveSigner, accountID uuid.UUID) 
 	descriptor := cbmpc.New().Descriptors()[0]
 
 	inserted, err := postgres.NewMaterialRepo(signer.handle).Insert(t.Context(), &account.Material{
-		AccountID: ids.AccountIDFromUUID(accountID), KeyEpoch: 0,
+		AccountID: ids.AccountID(accountID), KeyEpoch: 0,
 		State:       account.MaterialStatePending,
 		SealedBytes: sealed, SealedHash: artifact.Hash(sealed),
 		PublicKey:      make([]byte, 65),
@@ -956,7 +956,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 		return accessrule.Rule{Optional: optional, Threshold: 2}
 	})
 
-	live.runKeyGeneration(t, ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())))
+	live.runKeyGeneration(t, ids.AttemptID(uuid.Must(uuid.NewV7())))
 	live.activate(t)
 
 	intent := live.intent(t)
@@ -986,7 +986,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 		require.Equal(t, string(transactiondomain.StateApproved), decided.Item.State)
 	}
 
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	control := pairing.Control{
 		Class:           pairing.ControlSigningAttempt,
@@ -1003,7 +1003,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 	require.NotNil(t, answers[0], "the result party answered nothing")
 	require.Equal(t, pairing.ResponseTransactionResult, answers[0].Response.Class)
 
-	signed, err := live.signers[0].transactions.Get(t.Context(), ids.IntentIDFromUUID(intent.IntentID))
+	signed, err := live.signers[0].transactions.Get(t.Context(), ids.IntentID(intent.IntentID))
 	require.NoError(t, err)
 	require.NotNil(t, signed.Result, "the result party stored no result")
 	require.NotEmpty(t, signed.Result.RawTransaction)
@@ -1022,7 +1022,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 		"a participant's attempt was left running")
 	require.Empty(t, participation.ResponseBytes)
 
-	unsigned, err := live.signers[1].transactions.Get(t.Context(), ids.IntentIDFromUUID(intent.IntentID))
+	unsigned, err := live.signers[1].transactions.Get(t.Context(), ids.IntentID(intent.IntentID))
 	require.NoError(t, err)
 	require.Nil(t, unsigned.Result, "a participant stored a result it did not assemble")
 
@@ -1042,7 +1042,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, unsigned, replayed)
 
-	control.AttemptID = ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	control.AttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
 	control.QuorumSignerIDs = []ids.SignerID{live.signers[1].signerID, live.signers[2].signerID}
 	reminted := runSigningMembers(t, live.signers[1:], control)
 	require.NotNil(t, reminted[0])

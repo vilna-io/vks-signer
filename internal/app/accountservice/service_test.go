@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakeaccount"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func TestListAndCountValidatesAccountPaginationBeforeManager(t *testing.T) {
@@ -46,7 +46,7 @@ func TestFindReportsAnUnknownAccountAsTheNotFoundSentinel(t *testing.T) {
 	})
 
 	_, err := service.Find(t.Context(),
-		ids.AccountIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000ff")))
+		ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000ff")))
 	require.Error(t, err)
 	require.ErrorIs(t, err, errorz.AccountNotFound)
 }

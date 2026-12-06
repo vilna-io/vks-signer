@@ -3,8 +3,8 @@ package announcementresponder
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -59,7 +59,7 @@ func (w *Worker) accountClosed(ctx context.Context, about announcement) (*pairin
 			), nil
 		}
 
-		return nil, fmt.Errorf("closing the announced account: %w", err)
+		return nil, werr.Wrapf(err, "closing the announced account")
 	}
 
 	switch closure.Outcome {

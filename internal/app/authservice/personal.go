@@ -365,10 +365,7 @@ func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view
 	}
 	buffer := secretbuf.Wrap(secret)
 	defer buffer.Zero()
-	id, err := ids.NewGenerationID()
-	if err != nil {
-		return view.AuthTOTPSetup{}, operationError("NewGenerationID", err)
-	}
+	id := ids.NewGenerationID()
 	ciphertext, err := s.protector.SealTOTP(
 		ctx,
 		auth.TOTPBinding{SignerID: s.signerID, UserID: rows.user.ID, GenerationID: id},

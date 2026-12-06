@@ -2,7 +2,8 @@ package signer
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -31,7 +32,7 @@ func (b attemptBindings) Account(
 ) (*account.Account, error) {
 	stored, err := b.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the account an attempt is bound to: %w", err)
+		return nil, werr.Wrapf(err, "reading the account an attempt is bound to")
 	}
 
 	return stored, nil
@@ -40,7 +41,7 @@ func (b attemptBindings) Account(
 func (b attemptBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error) {
 	stored, err := b.vaults.GetByVaultID(ctx, vaultID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the vault that authorised an attempt's account: %w", err)
+		return nil, werr.Wrapf(err, "reading the vault that authorised an attempt's account")
 	}
 
 	return stored, nil
@@ -51,7 +52,7 @@ func (b attemptBindings) Material(
 ) (*account.Material, error) {
 	stored, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, fmt.Errorf("reading the sealed share an attempt reuses: %w", err)
+		return nil, werr.Wrapf(err, "reading the sealed share an attempt reuses")
 	}
 
 	return stored, nil

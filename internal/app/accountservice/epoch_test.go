@@ -22,9 +22,9 @@ import (
 func TestAMoveTheEpochAlreadySatisfiesWritesNothing(t *testing.T) {
 	t.Parallel()
 
-	accountID := ids.AccountIDFromUUID(uuid.MustParse("7c333333-0000-4000-8000-000000000003"))
-	first := ids.AttemptIDFromUUID(uuid.MustParse("7c444444-0000-4000-8000-000000000004"))
-	second := ids.AttemptIDFromUUID(uuid.MustParse("7c555555-0000-4000-8000-000000000005"))
+	accountID := ids.AccountID(uuid.MustParse("7c333333-0000-4000-8000-000000000003"))
+	first := ids.AttemptID(uuid.MustParse("7c444444-0000-4000-8000-000000000004"))
+	second := ids.AttemptID(uuid.MustParse("7c555555-0000-4000-8000-000000000005"))
 	now := func() time.Time { return time.Date(2026, time.September, 10, 12, 0, 0, 0, time.UTC) }
 
 	epochs := &countingEpochs{epoch: &account.Epoch{

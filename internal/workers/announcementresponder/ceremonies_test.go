@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -216,7 +217,7 @@ func TestALiveRunsRowIsNotExpiredByAReAnnouncementAndNoReplacementIsAdmitted(t *
 	// test, exactly as relay_live_test.go's shutdown proofs use it.
 	_, err := self.relay.Open(t.Context(), mpc.AttemptBinding{
 		AttemptID:           original,
-		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountID:           ids.AccountID(sample.accountID),
 		AccountManifestHash: sample.accountM.Hash(),
 		KeyEpoch:            0,
 		Suite:               sample.suite,
@@ -292,7 +293,7 @@ func TestAReAnnouncementLandingBetweenRunDKGsReturnAndItsCommitStaysRefused(t *t
 
 	binding := mpc.AttemptBinding{
 		AttemptID:           attempt,
-		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountID:           ids.AccountID(sample.accountID),
 		AccountManifestHash: sample.accountM.Hash(),
 		KeyEpoch:            0,
 		Suite:               sample.suite,
@@ -366,7 +367,7 @@ func TestAReAnnouncementWhoseReadPredatesItsSiblingsCommitIsRefusedWhenItReaches
 
 	binding := mpc.AttemptBinding{
 		AttemptID:           attempt,
-		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountID:           ids.AccountID(sample.accountID),
 		AccountManifestHash: sample.accountM.Hash(),
 		KeyEpoch:            0,
 		Suite:               sample.suite,
@@ -449,7 +450,7 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 
 	binding := mpc.AttemptBinding{
 		AttemptID:           attempt,
-		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountID:           ids.AccountID(sample.accountID),
 		AccountManifestHash: sample.accountM.Hash(),
 		KeyEpoch:            0,
 		Suite:               sample.suite,
@@ -515,7 +516,10 @@ func TestControlAccountManifestRefusesAReusedAttemptIdentifier(t *testing.T) {
 
 	attempt := attemptID(t)
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
-	self.admissions.startErr = fmt.Errorf("reused: %w: %w", errorz.AccountAttemptConflict, account.ErrAttemptConflict)
+	self.admissions.startErr = werr.Wrapf(
+		errors.Join(errorz.AccountAttemptConflict, account.ErrAttemptConflict),
+		"reused",
+	)
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
@@ -558,7 +562,7 @@ func TestAnAccountManifestAnnouncedUnderAnotherAccountIsRefusedBeforeAdmission(t
 	withAcceptedVault(self, sample)
 
 	attempt := attemptID(t)
-	stranger := ids.AccountIDFromUUID(uuid.MustParse("5eaf00d0-0000-4000-8000-000000000001"))
+	stranger := ids.AccountID(uuid.MustParse("5eaf00d0-0000-4000-8000-000000000001"))
 	control := sample.accountManifestControl(attempt)
 	control.AccountID = stranger
 

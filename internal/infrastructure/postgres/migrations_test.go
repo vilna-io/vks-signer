@@ -323,8 +323,8 @@ func storedRow(
 	accountID uuid.UUID, chainGID string, view transactiondomain.StoredView, now time.Time,
 ) *transactiondomain.Transaction {
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID:   ids.AccountIDFromUUID(accountID),
+		IntentID:    ids.IntentID(uuid.Must(uuid.NewV7())),
+		AccountID:   ids.AccountID(accountID),
 		Kind:        protocol.IntentKind("transfer"),
 		ChainGID:    chainGID,
 		State:       transactiondomain.StatePendingDecision,
@@ -3016,7 +3016,7 @@ func TestSponsorProjectionMigrationPreservesHistory(t *testing.T) {
 	)
 	require.False(t, hasInner)
 	loaded, err := postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner)).
-		GetByIntentID(t.Context(), ids.IntentIDFromUUID(id))
+		GetByIntentID(t.Context(), ids.IntentID(id))
 	require.NoError(t, err)
 	_, err = apiencode.ToTransaction(transactionview.NewTransaction(loaded))
 	require.NoError(t, err)

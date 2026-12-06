@@ -2,7 +2,9 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
+	"errors"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -19,14 +21,13 @@ import (
 func (c *Ceremonies) accountIsLive(ctx context.Context, accountID ids.AccountID) error {
 	locked, err := c.accounts.GetLockByAccountID(ctx, accountID)
 	if err != nil {
-		return fmt.Errorf("locking the account projection: %w", err)
+		return werr.Wrapf(err, "locking the account projection")
 	}
 	if locked == nil {
-		return fmt.Errorf("this signer never admitted account %s: %w", accountID, errorz.AccountNotFound)
+		return werr.Wrapf(errorz.AccountNotFound, "this signer never admitted account %s", accountID)
 	}
 	if locked.Terminated() {
-		return fmt.Errorf("account %s is terminal and runs no ceremony: %w",
-			accountID, errorz.AccountStateInvalid)
+		return werr.Wrapf(errorz.AccountStateInvalid, "account %s is terminal and runs no ceremony", accountID)
 	}
 
 	return nil
@@ -40,14 +41,13 @@ func (c *Ceremonies) accountIsLive(ctx context.Context, accountID ids.AccountID)
 func (c *Ceremonies) existingAccountIsLive(ctx context.Context, accountID ids.AccountID) error {
 	locked, err := c.accounts.GetLockByAccountID(ctx, accountID)
 	if err != nil {
-		return fmt.Errorf("locking the existing account projection: %w", err)
+		return werr.Wrapf(err, "locking the existing account projection")
 	}
 	if locked == nil {
 		return nil
 	}
 	if locked.Terminated() {
-		return fmt.Errorf("account %s is terminal and founds no ceremony: %w",
-			accountID, errorz.AccountStateInvalid)
+		return werr.Wrapf(errorz.AccountStateInvalid, "account %s is terminal and founds no ceremony", accountID)
 	}
 
 	return nil
@@ -59,11 +59,11 @@ func (c *Ceremonies) existingAccountIsLive(ctx context.Context, accountID ids.Ac
 func (c *Ceremonies) readBackAttempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
 	persisted, err := c.attempts.GetByAttemptID(ctx, attemptID)
 	if err != nil {
-		return nil, fmt.Errorf("reading back the adopted attempt: %w", err)
+		return nil, werr.Wrapf(err, "reading back the adopted attempt")
 	}
 
 	if persisted == nil {
-		return nil, fmt.Errorf("the adopted attempt stored no row: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "the adopted attempt stored no row")
 	}
 
 	return persisted, nil
@@ -106,29 +106,33 @@ func (c *Ceremonies) lockAttemptUnderAccount(
 ) (*account.Attempt, bool, error) {
 	observed, err := c.attempts.GetByAttemptID(ctx, attemptID)
 	if err != nil {
-		return nil, false, fmt.Errorf("reading the ceremony attempt before locking its account: %w", err)
+		return nil, false, werr.Wrapf(err, "reading the ceremony attempt before locking its account")
 	}
 	if observed == nil {
-		return nil, false, fmt.Errorf("this signer has no attempt with that identifier: %w: %w",
-			errorz.AccountAttemptNotFound, account.ErrAttemptNotFound)
+		return nil, false, werr.Wrapf(
+			errors.Join(errorz.AccountAttemptNotFound, account.ErrAttemptNotFound),
+			"this signer has no attempt with that identifier",
+		)
 	}
 
 	lockedAccount, err := c.accounts.GetLockByAccountID(ctx, observed.AccountID)
 	if err != nil {
-		return nil, false, fmt.Errorf("locking the ceremony attempt's account projection: %w", err)
+		return nil, false, werr.Wrapf(err, "locking the ceremony attempt's account projection")
 	}
 	if lockedAccount == nil {
-		return nil, false, fmt.Errorf("attempt %s has no account projection: %w",
-			attemptID, errorz.StorageFailure)
+		return nil, false, werr.Wrapf(errorz.StorageFailure, "attempt %s has no account projection", attemptID)
 	}
 
 	locked, err := c.attempts.GetLockByAttemptID(ctx, attemptID)
 	if err != nil {
-		return nil, false, fmt.Errorf("locking the ceremony attempt: %w", err)
+		return nil, false, werr.Wrapf(err, "locking the ceremony attempt")
 	}
 	if locked == nil || locked.AccountID != observed.AccountID {
-		return nil, false, fmt.Errorf("attempt %s changed while its account was locked: %w",
-			attemptID, errorz.StorageFailure)
+		return nil, false, werr.Wrapf(
+			errorz.StorageFailure,
+			"attempt %s changed while its account was locked",
+			attemptID,
+		)
 	}
 
 	return locked, lockedAccount.Terminated(), nil
@@ -137,11 +141,11 @@ func (c *Ceremonies) lockAttemptUnderAccount(
 func (c *Ceremonies) write(ctx context.Context, value *account.Attempt) error {
 	affected, err := c.attempts.UpdateOutcome(ctx, value)
 	if err != nil {
-		return fmt.Errorf("updating the ceremony attempt: %w", err)
+		return werr.Wrapf(err, "updating the ceremony attempt")
 	}
 
 	if affected != 1 {
-		return fmt.Errorf("the ceremony attempt update matched no row: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "the ceremony attempt update matched no row")
 	}
 
 	return nil

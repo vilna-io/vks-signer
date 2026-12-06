@@ -3,10 +3,9 @@ package errorz_test
 import (
 	"testing"
 
+	core "github.com/gokern/errorz"
 	"github.com/stretchr/testify/require"
 	signeroas "github.com/vilna-io/vks-openapi/signer/oas"
-
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // contractCount is the size of the contract's x-codes vocabulary at the
@@ -33,7 +32,7 @@ func TestTheRegistryIsExactlyTheContractVocabulary(t *testing.T) {
 	require.Len(t, signeroas.ProblemCodes, contractCount,
 		"the contract's x-codes list changed size; move the two vocabularies together")
 
-	registry := errorz.Registry()
+	registry := core.Registry()
 	contract := make(map[string]struct{}, len(signeroas.ProblemCodes))
 	for _, code := range signeroas.ProblemCodes {
 		_, duplicate := contract[code]

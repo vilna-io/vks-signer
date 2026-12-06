@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -14,7 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type closeHarness struct {
@@ -47,8 +47,8 @@ func newCloseHarness(stored *account.Account) *closeHarness {
 func closeableAccount(t *testing.T) *account.Account {
 	t.Helper()
 
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
-	stored, err := account.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), manifest, liveNow())
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
+	stored, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, liveNow())
 	require.NoError(t, err)
 
 	return stored
@@ -152,7 +152,7 @@ func TestCloseIgnoresUnknownAccount(t *testing.T) {
 	t.Parallel()
 
 	harness := newCloseHarness(nil)
-	accountID := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 
 	closed, err := harness.service.Close(t.Context(), accountID, "manifest", "aborted")
 	require.NoError(t, err)

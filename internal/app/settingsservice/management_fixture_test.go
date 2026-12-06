@@ -3,6 +3,7 @@ package settingsservice_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
@@ -25,7 +26,7 @@ func testNew(
 	manager settingsservice.Manager,
 	repo settingsservice.SettingsRepository,
 	respMapper settingsservice.RespMapper,
-	now settingsservice.Clock,
+	now func() time.Time,
 ) *managementFixture {
 	tb.Helper()
 	configuredManager := manager

@@ -3,9 +3,9 @@ package accountservice
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -81,8 +81,10 @@ func (s *Service) AdmitInTransaction(
 ) (*account.Account, *vault.Vault, error) {
 	err := manifest.Validate()
 	if err != nil {
-		return nil, nil, fmt.Errorf("the account manifest is malformed: %w: %w",
-			errorz.AccountManifestInvalid, err)
+		return nil, nil, werr.Wrapf(
+			errors.Join(errorz.AccountManifestInvalid, err),
+			"the account manifest is malformed",
+		)
 	}
 
 	// The one structural rule vks-core does not carry: the key epoch is an
@@ -91,13 +93,16 @@ func (s *Service) AdmitInTransaction(
 	// into a negative epoch the database's own CHECK would reject as a storage
 	// fault the Hub redelivers forever.
 	if manifest.KeyEpoch > math.MaxInt64 {
-		return nil, nil, fmt.Errorf("the account manifest names key epoch %d, beyond what this signer stores: %w",
-			manifest.KeyEpoch, errorz.AccountManifestInvalid)
+		return nil, nil, werr.Wrapf(
+			errorz.AccountManifestInvalid,
+			"the account manifest names key epoch %d, beyond what this signer stores",
+			manifest.KeyEpoch,
+		)
 	}
 
-	existing, err := s.accounts.GetByAccountID(ctx, ids.AccountIDFromUUID(manifest.AccountID))
+	existing, err := s.accounts.GetByAccountID(ctx, ids.AccountID(manifest.AccountID))
 	if err != nil {
-		return nil, nil, fmt.Errorf("reading the stored account: %w", err)
+		return nil, nil, werr.Wrapf(err, "reading the stored account")
 	}
 
 	if existing != nil {
@@ -137,13 +142,18 @@ func converge(
 		// with the input's own code rather than a bare wrap: an address format
 		// this build derives no family for is a fact about the manifest, not
 		// about this signer's health.
-		return nil, fmt.Errorf("deriving the announced account's chain family: %w: %w",
-			errorz.AccountAddressFormatUnsupported, err)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.AccountAddressFormatUnsupported, err),
+			"deriving the announced account's chain family",
+		)
 	}
 
 	if !existing.SameImmutableInput(candidate) {
-		return nil, fmt.Errorf("account %s was already admitted under a different manifest: %w",
-			existing.AccountID, errorz.AccountImmutableMismatch)
+		return nil, werr.Wrapf(
+			errorz.AccountImmutableMismatch,
+			"account %s was already admitted under a different manifest",
+			existing.AccountID,
+		)
 	}
 
 	return existing, nil
@@ -159,17 +169,19 @@ func (s *Service) admittedVault(
 ) (*vault.Vault, error) {
 	owner, err := s.vaults.GetByVaultHash(ctx, manifest.VaultHash)
 	if err != nil {
-		return nil, fmt.Errorf("reading the vault behind the account manifest: %w", err)
+		return nil, werr.Wrapf(err, "reading the vault behind the account manifest")
 	}
 
 	if owner == nil {
-		return nil, fmt.Errorf("the account manifest names a vault this signer does not hold: %w",
-			errorz.VaultNotFound)
+		return nil, werr.Wrapf(errorz.VaultNotFound, "the account manifest names a vault this signer does not hold")
 	}
 
 	if !owner.State.Accepted() {
-		return nil, fmt.Errorf("the vault behind the account manifest is %s, not accepted: %w",
-			owner.State, errorz.VaultStateInvalid)
+		return nil, werr.Wrapf(
+			errorz.VaultStateInvalid,
+			"the vault behind the account manifest is %s, not accepted",
+			owner.State,
+		)
 	}
 
 	return owner, nil
@@ -187,8 +199,11 @@ func (s *Service) supportedSuite(manifest artifacts.AccountManifest) error {
 		}
 	}
 
-	return fmt.Errorf("suite %s has no ceremony adapter in this build: %w",
-		manifest.Protocol.Suite, errorz.AccountSuiteUnsupported)
+	return werr.Wrapf(
+		errorz.AccountSuiteUnsupported,
+		"suite %s has no ceremony adapter in this build",
+		manifest.Protocol.Suite,
+	)
 }
 
 // commit is the whole admission decision and its write, in ONE transaction
@@ -215,14 +230,16 @@ func (s *Service) commit(
 	owner *vault.Vault,
 	manifest artifacts.AccountManifest,
 ) (*account.Account, error) {
-	now := s.now().UTC()
+	now := s.now()
 
 	admitted, err := account.New(owner.VaultID, manifest, now)
 	if err != nil {
 		// Unreachable for a manifest that passed Validate; the family is
 		// derived from the same vocabulary the gate above read.
-		return nil, fmt.Errorf("deriving the account's chain family: %w: %w",
-			errorz.AccountAddressFormatUnsupported, account.ErrManifestFamilyUnknown)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.AccountAddressFormatUnsupported, account.ErrManifestFamilyUnknown),
+			"deriving the account's chain family",
+		)
 	}
 
 	// KeyEpoch is uint64 in the artifact and int64 in the column, and
@@ -247,7 +264,7 @@ func (s *Service) commit(
 		return admitErr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("committing the admission: %w", err)
+		return nil, werr.Wrapf(err, "committing the admission")
 	}
 
 	return persisted, nil
@@ -279,12 +296,12 @@ func (s *Service) admitLocked(
 ) (*account.Account, error) {
 	settings, err := s.settings.GetForUpdate(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("reading the signer settings: %w", err)
+		return nil, werr.Wrapf(err, "reading the signer settings")
 	}
 
 	existing, err := s.accounts.GetByAccountID(ctx, admitted.AccountID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the stored account: %w", err)
+		return nil, werr.Wrapf(err, "reading the stored account")
 	}
 
 	if existing != nil {
@@ -320,24 +337,24 @@ func (s *Service) write(
 ) (*account.Account, error) {
 	inserted, err := s.accounts.Create(ctx, admitted, epoch)
 	if err != nil {
-		return nil, fmt.Errorf("inserting the account: %w", err)
+		return nil, werr.Wrapf(err, "inserting the account")
 	}
 
 	if inserted {
 		subject := audit.AccountInVault(admitted.VaultID, admitted.AccountID)
 		_, appendErr := s.auditor.Append(ctx, subject, audit.EventAccountCreated, manifest.Hash(), admitted.CreatedAt)
 		if appendErr != nil {
-			return nil, fmt.Errorf("recording the admitted account: %w", appendErr)
+			return nil, werr.Wrapf(appendErr, "recording the admitted account")
 		}
 	}
 
 	persisted, err := s.accounts.GetByAccountID(ctx, admitted.AccountID)
 	if err != nil {
-		return nil, fmt.Errorf("reading back the admitted account: %w", err)
+		return nil, werr.Wrapf(err, "reading back the admitted account")
 	}
 
 	if persisted == nil {
-		return nil, fmt.Errorf("the admitted account stored no row: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "the admitted account stored no row")
 	}
 
 	return persisted, nil
@@ -355,21 +372,24 @@ func (s *Service) underCeiling(ctx context.Context, settings *domainsettings.Set
 		// The manager has never named this signer, so no ceiling exists to
 		// admit against. Refused rather than defaulted: a ceiling nobody set
 		// is not a ceiling of any particular size.
-		return fmt.Errorf("this signer has no settings row to admit an account under: %w",
-			errorz.SignerNotFound)
+		return werr.Wrapf(errorz.SignerNotFound, "this signer has no settings row to admit an account under")
 	}
 
 	count, err := s.accounts.CountNonterminal(ctx)
 	if err != nil {
-		return fmt.Errorf("counting the nonterminal accounts: %w", err)
+		return werr.Wrapf(err, "counting the nonterminal accounts")
 	}
 
 	if count < int64(settings.MaxAccounts) {
 		return nil
 	}
 
-	return fmt.Errorf("ceiling %d reached at %d accounts: %w",
-		settings.MaxAccounts, count, errorz.SignerMaxAccountsReached)
+	return werr.Wrapf(
+		errorz.SignerMaxAccountsReached,
+		"ceiling %d reached at %d accounts",
+		settings.MaxAccounts,
+		count,
+	)
 }
 
 // vaultIsFree enforces one key generation per vault at a time.
@@ -378,15 +398,19 @@ func (s *Service) underCeiling(ctx context.Context, settings *domainsettings.Set
 func (s *Service) vaultIsFree(ctx context.Context, owner *vault.Vault) error {
 	unfinished, err := s.accounts.CountUnfinishedByVault(ctx, owner.VaultID)
 	if err != nil {
-		return fmt.Errorf("counting the vault's unfinished accounts: %w", err)
+		return werr.Wrapf(err, "counting the vault's unfinished accounts")
 	}
 
 	if unfinished == 0 {
 		return nil
 	}
 
-	return fmt.Errorf("vault %s already has %d unfinished account(s): %w",
-		owner.VaultID, unfinished, errorz.VaultAccountInProgress)
+	return werr.Wrapf(
+		errorz.VaultAccountInProgress,
+		"vault %s already has %d unfinished account(s)",
+		owner.VaultID,
+		unfinished,
+	)
 }
 
 // RecordAdmissionRefusal appends the evidence of a refused admission, in its
@@ -411,25 +435,25 @@ func (s *Service) RecordAdmissionRefusal(
 ) error {
 	event, recordable := refusalEvent(cause)
 	if !recordable || owner == nil {
-		return fmt.Errorf("admitting the account: %w", cause)
+		return werr.Wrapf(cause, "admitting the account")
 	}
 
 	auditErr := s.manager.Do(ctx, func(ctx context.Context) error {
 		// No account exists to name — the refusal is what stopped one being
 		// born — so the vault the admission targeted is the whole subject.
 		subject := audit.VaultSubject(owner.VaultID)
-		_, appendErr := s.auditor.Append(ctx, subject, event, manifest.Hash(), s.now().UTC())
+		_, appendErr := s.auditor.Append(ctx, subject, event, manifest.Hash(), s.now())
 		if appendErr != nil {
-			return fmt.Errorf("recording the refused admission: %w", appendErr)
+			return werr.Wrapf(appendErr, "recording the refused admission")
 		}
 
 		return nil
 	})
 	if auditErr != nil {
-		return fmt.Errorf("admitting the account: %w: %w", cause, auditErr)
+		return werr.Wrapf(errors.Join(cause, auditErr), "admitting the account")
 	}
 
-	return fmt.Errorf("admitting the account: %w", cause)
+	return werr.Wrapf(cause, "admitting the account")
 }
 
 // refusalEvent maps an admission refusal onto the audit event that records it,

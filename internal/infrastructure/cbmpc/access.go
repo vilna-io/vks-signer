@@ -1,10 +1,10 @@
 package cbmpc
 
 import (
-	"fmt"
 	"slices"
 
 	cbmpc "github.com/coinbase/cb-mpc-go/pkg/mpc"
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/accessrule"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -40,7 +40,7 @@ func accessFrom(rule accessrule.Rule) accessStructure {
 func partyNames(signers []accessrule.SignerID) []string {
 	names := make([]string, len(signers))
 	for i, id := range signers {
-		names[i] = ids.PartyName(ids.SignerIDFromUUID(id))
+		names[i] = ids.PartyName(ids.SignerID(id))
 	}
 
 	return names
@@ -104,7 +104,7 @@ func accessTree(access accessStructure) (*cbmpc.AccessStructure, error) {
 	}
 
 	if len(required) == 0 {
-		return nil, fmt.Errorf("%w: no parties", ErrInvalidAccess)
+		return nil, werr.Wrapf(ErrInvalidAccess, "no parties")
 	}
 
 	nodes = append(nodes, cbmpc.AccessStructureNode{
@@ -132,15 +132,14 @@ func leafNode(party string) cbmpc.AccessStructureNode {
 func validateThreshold(access accessStructure) error {
 	if len(access.optional) == 0 {
 		if access.threshold != 0 {
-			return fmt.Errorf("%w: threshold %d with no optional parties", ErrInvalidAccess, access.threshold)
+			return werr.Wrapf(ErrInvalidAccess, "threshold %d with no optional parties", access.threshold)
 		}
 
 		return nil
 	}
 
 	if access.threshold < 1 || access.threshold > len(access.optional) {
-		return fmt.Errorf("%w: threshold %d outside [1, %d]",
-			ErrInvalidAccess, access.threshold, len(access.optional))
+		return werr.Wrapf(ErrInvalidAccess, "threshold %d outside [1, %d]", access.threshold, len(access.optional))
 	}
 
 	return nil

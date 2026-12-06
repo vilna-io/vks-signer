@@ -2,8 +2,9 @@ package auditservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 )
@@ -44,7 +45,7 @@ func (r *Records) Record(
 		return appendErr
 	})
 	if err != nil {
-		return fmt.Errorf("recording an audit event: %w", err)
+		return werr.Wrapf(err, "recording an audit event")
 	}
 
 	return nil

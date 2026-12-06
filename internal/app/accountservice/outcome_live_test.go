@@ -92,7 +92,7 @@ func TestFailingAnAttemptThisSignerNeverAdoptedIsAnError(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveCeremonies(t)
-	stranger := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	stranger := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	recorded, err := live.ceremonies.Fail(
 		t.Context(), stranger, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)

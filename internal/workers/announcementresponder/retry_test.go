@@ -79,7 +79,7 @@ func TestRetryPassInspectionBoundStillReachesLateAttempt(t *testing.T) {
 	var late *liveAttempt
 	for range 71 {
 		binding := fixture.binding
-		binding.AttemptID = ids.AttemptIDFromUUID(uuid.New())
+		binding.AttemptID = ids.AttemptID(uuid.New())
 		opened, err := fixture.relay.Open(t.Context(), binding, fixture.roster, fixture.self.signerID)
 		require.NoError(t, err)
 		t.Cleanup(func() { opened.Quiesce(); opened.Release() })
@@ -197,7 +197,7 @@ func TestRetryWrongReceiptsAndRepeatedPassRequestsDoNotAmplify(t *testing.T) {
 	fixture := newRelayFixture(t)
 	attached, session, now := manualRetry(t, fixture)
 	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("only my receipt releases me")))
-	receipt := pairing.RelayReceipt{MessageID: session.sent()[0], AttemptID: ids.AttemptIDFromUUID(uuid.New())}
+	receipt := pairing.RelayReceipt{MessageID: session.sent()[0], AttemptID: ids.AttemptID(uuid.New())}
 	require.NoError(t, fixture.relay.Stored(t.Context(), receipt))
 	*now = now.Add(time.Second)
 	require.Equal(t, 1, fixture.relay.retryPass(attached).offered)
@@ -275,7 +275,7 @@ func TestRetryTraversalSurvivesReceiptRemovalAndNewAttempts(t *testing.T) {
 	attempts[0] = fixture.live
 	for range 2 {
 		binding := fixture.binding
-		binding.AttemptID = ids.AttemptIDFromUUID(uuid.New())
+		binding.AttemptID = ids.AttemptID(uuid.New())
 		opened, err := fixture.relay.Open(t.Context(), binding, fixture.roster, fixture.self.signerID)
 		require.NoError(t, err)
 		t.Cleanup(func() { opened.Quiesce(); opened.Release() })
@@ -306,7 +306,7 @@ func TestRetryTraversalSurvivesReceiptRemovalAndNewAttempts(t *testing.T) {
 				}))
 			}
 			binding := fixture.binding
-			binding.AttemptID = ids.AttemptIDFromUUID(uuid.New())
+			binding.AttemptID = ids.AttemptID(uuid.New())
 			opened, err := fixture.relay.Open(t.Context(), binding, fixture.roster, fixture.self.signerID)
 			require.NoError(t, err)
 			t.Cleanup(func() { opened.Quiesce(); opened.Release() })

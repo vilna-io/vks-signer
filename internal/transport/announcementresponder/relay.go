@@ -2,9 +2,9 @@ package announcementresponder
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/gokern/panics"
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -51,7 +51,7 @@ func (s *session) mpcStrand(ctx context.Context) error {
 			return nil
 		})
 		if err != nil {
-			return fmt.Errorf("delivering a relay unit: %w", err)
+			return werr.Wrapf(err, "delivering a relay unit")
 		}
 	}
 }

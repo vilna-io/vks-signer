@@ -2,7 +2,6 @@ package pgtest
 
 import (
 	"context"
-	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -94,7 +94,7 @@ func Stop() error {
 
 	err := shared.server.Stop(ctx)
 	if err != nil {
-		return fmt.Errorf("stopping the PostgreSQL container: %w", err)
+		return werr.Wrapf(err, "stopping the PostgreSQL container")
 	}
 
 	return nil

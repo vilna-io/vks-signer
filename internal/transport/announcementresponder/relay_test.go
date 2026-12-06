@@ -29,14 +29,14 @@ func TestAnAdmittedEnvelopeIsAcknowledgedOnTheWire(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 
-	message := ids.MessageIDFromUUID(uuid.New())
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	message := ids.MessageID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	answer := &pairing.SignerFrame{
 		Kind:          pairing.SignerFrameRelayAccepted,
 		RelayAccepted: &pairing.RelayReceipt{MessageID: message, AttemptID: attempt},
 	}
-	envelope := pairing.Envelope{MessageID: ids.MessageIDFromUUID(uuid.New()), Sequence: 1}
+	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
 	delivered := self.relayDeliveries(t, envelope, answer)
 	self.expectSession(t)
 
@@ -69,7 +69,7 @@ func TestARelayRefusalCarriesThisSessionsIdentity(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	answer := &pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,
@@ -78,7 +78,7 @@ func TestARelayRefusalCarriesThisSessionsIdentity(t *testing.T) {
 			AttemptID: attempt,
 		},
 	}
-	envelope := pairing.Envelope{MessageID: ids.MessageIDFromUUID(uuid.New()), Sequence: 1}
+	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
 	delivered := self.relayDeliveries(t, envelope, answer)
 	self.expectSession(t)
 
@@ -112,7 +112,7 @@ func TestASilentRelayReactionAcknowledgesNothing(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 
-	envelope := pairing.Envelope{MessageID: ids.MessageIDFromUUID(uuid.New()), Sequence: 1}
+	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
 	delivered := self.relayDeliveries(t, envelope, nil)
 	self.expectSession(t)
 
@@ -200,7 +200,7 @@ func TestThePublishedDirectoryIsThisSessionsOwnChannel(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	peer := ids.SignerIDFromUUID(uuid.New())
+	peer := ids.SignerID(uuid.New())
 
 	_, err := (<-attached).Directory.ResolveSigners(t.Context(), []ids.SignerID{peer})
 	require.NoError(t, err)

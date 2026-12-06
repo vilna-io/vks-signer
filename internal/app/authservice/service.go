@@ -2,8 +2,9 @@ package authservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -71,5 +72,5 @@ func operationError(operation string, err error) error {
 		return nil
 	}
 
-	return fmt.Errorf("auth %s: %w", operation, err)
+	return werr.Wrapf(err, "auth %s", operation)
 }

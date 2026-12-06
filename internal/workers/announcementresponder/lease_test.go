@@ -41,7 +41,7 @@ func openLeaseTestAttempt(
 	// renewal's own row read rather than being shadowed by a catch-all.
 	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, nil).Once()
 
-	opened, err := h.relay.Open(t.Context(), binding, pairing.Roster{}, ids.SignerIDFromUUID(uuid.New()))
+	opened, err := h.relay.Open(t.Context(), binding, pairing.Roster{}, ids.SignerID(uuid.New()))
 	require.NoError(t, err)
 	t.Cleanup(opened.Release)
 }
@@ -52,8 +52,8 @@ func TestExtendLeaseMovesTheLeaseToTheAnnouncedTermWithinTheParentWindow(t *test
 
 	h := newHarness(t)
 	sample := newFixture(t)
-	accountID := ids.AccountIDFromUUID(sample.accountID)
-	attemptID := ids.AttemptIDFromUUID(uuid.New())
+	accountID := ids.AccountID(sample.accountID)
+	attemptID := ids.AttemptID(uuid.New())
 
 	now := testNow()
 	originalMs := now.Add(time.Minute).UnixMilli()
@@ -83,8 +83,8 @@ func TestExtendLeaseCapsAnAnnouncedTermAtTheParentWindow(t *testing.T) {
 
 	h := newHarness(t)
 	sample := newFixture(t)
-	accountID := ids.AccountIDFromUUID(sample.accountID)
-	attemptID := ids.AttemptIDFromUUID(uuid.New())
+	accountID := ids.AccountID(sample.accountID)
+	attemptID := ids.AttemptID(uuid.New())
 
 	now := testNow()
 	originalMs := now.Add(time.Minute).UnixMilli()
@@ -121,8 +121,8 @@ func TestExtendLeaseReadsTheParentWindowFromTheSigningAttemptsOwnStoredIntent(t 
 
 	h := newHarness(t)
 	sample := newFixture(t)
-	accountID := ids.AccountIDFromUUID(sample.accountID)
-	attemptID := ids.AttemptIDFromUUID(uuid.New())
+	accountID := ids.AccountID(sample.accountID)
+	attemptID := ids.AttemptID(uuid.New())
 
 	now := testNow()
 	originalMs := now.Add(time.Minute).UnixMilli()
@@ -153,8 +153,8 @@ func TestAnnounceExtendsALiveAttemptsLeaseOnFreshAdmission(t *testing.T) {
 
 	h := newHarness(t)
 	sample := newFixture(t)
-	accountID := ids.AccountIDFromUUID(sample.accountID)
-	attemptID := ids.AttemptIDFromUUID(uuid.New())
+	accountID := ids.AccountID(sample.accountID)
+	attemptID := ids.AttemptID(uuid.New())
 
 	now := testNow()
 	originalMs := now.Add(time.Minute).UnixMilli()

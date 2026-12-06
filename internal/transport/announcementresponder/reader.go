@@ -3,10 +3,10 @@ package announcementresponder
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"sync/atomic"
 
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
@@ -115,7 +115,7 @@ func (*session) classifyReadFailure(ctx context.Context, err error) error {
 		return errStreamClosed
 	}
 
-	return fmt.Errorf("reading from the Hub: %w", err)
+	return werr.Wrapf(err, "reading from the Hub")
 }
 
 // route hands one frame to its plane.
@@ -166,8 +166,12 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 // because the next connection fences a higher generation and wins.
 func (s *session) acceptHeartbeat(beat *pairing.Heartbeat) error {
 	if beat.SessionGeneration != s.generation {
-		return fmt.Errorf("%w: the Hub beat for generation %d, this session holds %d",
-			errSessionSuperseded, beat.SessionGeneration, s.generation)
+		return werr.Wrapf(
+			errSessionSuperseded,
+			"the Hub beat for generation %d, this session holds %d",
+			beat.SessionGeneration,
+			s.generation,
+		)
 	}
 
 	// Not the same failure as the one above, and the difference is the whole
@@ -200,10 +204,11 @@ func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
 
 	switch peer.Code {
 	case pairing.ErrorUnsupportedProtocol, pairing.ErrorIdentityMismatch:
-		return terminalWrap(fmt.Errorf("the Hub refused this session with %s: %w",
-			peer.Code, errorFromRelayCode(peer.Code)))
+		return terminalWrap(
+			werr.Wrapf(errorFromRelayCode(peer.Code), "the Hub refused this session with %s", peer.Code),
+		)
 	case pairing.ErrorSessionPreempted:
-		return fmt.Errorf("%w (%s)", errSessionSuperseded, peer.Code)
+		return werr.Wrapf(errSessionSuperseded, "%s", peer.Code)
 	case pairing.ErrorStaleAttempt, pairing.ErrorAttemptExpired, pairing.ErrorEnvelopeReplay,
 		pairing.ErrorInvalidEnvelope, pairing.ErrorNativeStateLost, pairing.ErrorPublicKeyMismatch,
 		pairing.ErrorAccountStateInvalid, pairing.ErrorIntentInvalid:
@@ -233,11 +238,13 @@ func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
 	// uninitialised local ProtocolError would hold, and "no code" deserves to
 	// be named as that rather than as a code outside the contract.
 	case pairing.ErrorUnspecified:
-		return terminalWrap(fmt.Errorf("the Hub sent an error frame with no code: %w",
-			errorFromRelayCode(peer.Code)))
+		return terminalWrap(werr.Wrapf(errorFromRelayCode(peer.Code), "the Hub sent an error frame with no code"))
 	default:
-		return terminalWrap(fmt.Errorf("the Hub reported error code %d, which is outside the V1 contract: %w",
-			peer.Code, errorFromRelayCode(peer.Code)))
+		return terminalWrap(werr.Wrapf(
+			errorFromRelayCode(peer.Code),
+			"the Hub reported error code %d, which is outside the V1 contract",
+			peer.Code,
+		))
 	}
 }
 

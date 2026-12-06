@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/view"
@@ -17,7 +18,7 @@ func ToAuthSession(v view.AuthSession) (oas.Session, error) {
 	switch v.Flow.State {
 	case "activation_required":
 		if v.Flow.ActivationExpiresAt == nil {
-			return oas.Session{}, errInvalidAuthProjection
+			return oas.Session{}, werr.Wrap(errInvalidAuthProjection)
 		}
 		flow = oas.NewActivationRequiredSessionFlowSessionFlow(
 			oas.ActivationRequiredSessionFlow{
@@ -47,7 +48,7 @@ func ToAuthSession(v view.AuthSession) (oas.Session, error) {
 			},
 		)
 	default:
-		return oas.Session{}, errInvalidAuthProjection
+		return oas.Session{}, werr.Wrap(errInvalidAuthProjection)
 	}
 
 	return oas.Session{
@@ -104,7 +105,7 @@ func ToAuthCredentials(v view.AuthCredentialsIssued) *oas.UserCredentialsIssuedR
 func ToAuthSetup(v view.AuthTOTPSetup) (*oas.TOTPSetupResponseHeaders, error) {
 	uri, err := url.Parse(v.URI)
 	if err != nil {
-		return nil, errInvalidAuthProjection
+		return nil, werr.Wrap(errInvalidAuthProjection)
 	}
 
 	return &oas.TOTPSetupResponseHeaders{

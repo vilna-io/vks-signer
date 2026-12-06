@@ -59,3 +59,13 @@ func clonePtr[T any](value *T) *T {
 
 	return &result
 }
+
+// NewAccounts projects a page of accounts in storage order.
+func NewAccounts(values []*account.Account) []Account {
+	projections := make([]Account, len(values))
+	for index, value := range values {
+		projections[index] = NewAccount(value)
+	}
+
+	return projections
+}

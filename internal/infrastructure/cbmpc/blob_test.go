@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -79,7 +81,7 @@ func TestBlobDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 		fmt.Sprintf("%v", blob), fmt.Sprintf("%s", blob), fmt.Sprintf("%#v", blob),
 		fmt.Sprintf("%d", blob), fmt.Sprintf("%x", blob),
 		fmt.Sprintf("%v", struct{ B cbmpc.Blob }{blob}),
-		fmt.Errorf("wrapping %v", blob).Error(),
+		werr.Wrapf(errors.New("wrapping"), "%v", blob).Error(),
 	} {
 		if strings.Contains(got, "SECRET") {
 			require.Fail(t, "assertion failed", "rendered as %q", got)
@@ -118,10 +120,7 @@ func TestAPartyNameCannotCarryAFramingSeparator(t *testing.T) {
 	}
 
 	for range samples {
-		id, err := ids.NewSignerID()
-		if err != nil {
-			require.FailNow(t, "assertion failed", "NewSignerID: %v", err)
-		}
+		id := ids.NewSignerID()
 
 		names = append(names, ids.PartyName(id))
 	}

@@ -2,8 +2,8 @@ package artifact
 
 import (
 	"bytes"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -39,7 +39,7 @@ func VerifyDraftCertificate(
 	certificate *artifacts.AccountCertificate, local Local, chains chain.Set,
 ) error {
 	if certificate == nil {
-		return fmt.Errorf("%w: no certificate was announced", ErrCertificateInvalid)
+		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
 	}
 
 	return verified(certificate, local, certificate.VerifyDraft(chains))
@@ -59,7 +59,7 @@ func VerifyCertificate(
 	certificate *artifacts.AccountCertificate, local Local, chains chain.Set,
 ) error {
 	if certificate == nil {
-		return fmt.Errorf("%w: no certificate was announced", ErrCertificateInvalid)
+		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
 	}
 
 	return verified(certificate, local, certificate.Verify(chains))
@@ -85,10 +85,10 @@ func verified(
 			// VerifyDraft always returns thirteen -- and refused rather than
 			// treated as success, because VerifyResult{}.OK() is false exactly
 			// so that an empty list cannot pass for a full one.
-			return fmt.Errorf("%w: verification ran no checks", ErrCertificateInvalid)
+			return werr.Wrapf(ErrCertificateInvalid, "verification ran no checks")
 		}
 
-		return fmt.Errorf("%w: it failed at check %q", ErrCertificateInvalid, failure.Name)
+		return werr.Wrapf(ErrCertificateInvalid, "it failed at check %q", failure.Name)
 	}
 
 	return checkLocal(certificate, local)
@@ -113,27 +113,39 @@ func checkLocal(certificate *artifacts.AccountCertificate, local Local) error {
 	// rewritten AND a hash that was rewritten to match it, where comparing
 	// hashes alone would only catch the second.
 	if !bytes.Equal(certificate.VaultManifest.Canonical(), local.Vault.Canonical()) {
-		return fmt.Errorf("%w: it carries a vault manifest this signer did not accept", ErrManifestMismatch)
+		return werr.Wrapf(ErrManifestMismatch, "it carries a vault manifest this signer did not accept")
 	}
 
 	if certificate.VaultHash != local.Vault.Hash() {
-		return fmt.Errorf("%w: it names a vault hash this signer did not accept", ErrManifestMismatch)
+		return werr.Wrapf(ErrManifestMismatch, "it names a vault hash this signer did not accept")
 	}
 
 	// My account.
 	if certificate.AccountID != local.AccountID {
-		return fmt.Errorf("%w: it certifies account %s and this signer holds %s",
-			ErrManifestMismatch, certificate.AccountID, local.AccountID)
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"it certifies account %s and this signer holds %s",
+			certificate.AccountID,
+			local.AccountID,
+		)
 	}
 
 	if certificate.AccountManifestHash != local.AccountManifestHash {
-		return fmt.Errorf("%w: account %s is certified under a manifest this signer did not admit",
-			ErrManifestMismatch, local.AccountID)
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s is certified under a manifest this signer did not admit",
+			local.AccountID,
+		)
 	}
 
 	if certificate.KeyEpoch != local.KeyEpoch {
-		return fmt.Errorf("%w: account %s is certified at key epoch %d and this signer holds epoch %d",
-			ErrManifestMismatch, local.AccountID, certificate.KeyEpoch, local.KeyEpoch)
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s is certified at key epoch %d and this signer holds epoch %d",
+			local.AccountID,
+			certificate.KeyEpoch,
+			local.KeyEpoch,
+		)
 	}
 
 	return checkLocalKey(certificate, local)
@@ -154,13 +166,19 @@ func checkLocalKey(certificate *artifacts.AccountCertificate, local Local) error
 	if !bytes.Equal(certificate.PublicKey, local.PublicKey) {
 		// Neither key is printed: both are public, and the account is what an
 		// operator acts on.
-		return fmt.Errorf("%w: account %s is certified under a public key this signer did not generate",
-			ErrManifestMismatch, local.AccountID)
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s is certified under a public key this signer did not generate",
+			local.AccountID,
+		)
 	}
 
 	if certificate.Address != local.Address {
-		return fmt.Errorf("%w: account %s is certified under an address this signer did not derive",
-			ErrManifestMismatch, local.AccountID)
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s is certified under an address this signer did not derive",
+			local.AccountID,
+		)
 	}
 
 	return nil
@@ -176,15 +194,15 @@ func checkLocalKey(certificate *artifacts.AccountCertificate, local Local) error
 func (l Local) complete() error {
 	switch {
 	case l.AccountID == uuid.Nil:
-		return fmt.Errorf("%w: no account id", ErrLocalIncomplete)
+		return werr.Wrapf(ErrLocalIncomplete, "no account id")
 	case l.AccountManifestHash == "":
-		return fmt.Errorf("%w: no account manifest hash", ErrLocalIncomplete)
+		return werr.Wrapf(ErrLocalIncomplete, "no account manifest hash")
 	case len(l.Vault.Participants) == 0:
-		return fmt.Errorf("%w: no accepted vault manifest", ErrLocalIncomplete)
+		return werr.Wrapf(ErrLocalIncomplete, "no accepted vault manifest")
 	case len(l.PublicKey) == 0:
-		return fmt.Errorf("%w: no public key", ErrLocalIncomplete)
+		return werr.Wrapf(ErrLocalIncomplete, "no public key")
 	case l.Address == "":
-		return fmt.Errorf("%w: no address", ErrLocalIncomplete)
+		return werr.Wrapf(ErrLocalIncomplete, "no address")
 	default:
 		return nil
 	}

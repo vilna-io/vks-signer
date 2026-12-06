@@ -28,7 +28,7 @@ func TestLookupConcurrentCorrelations(t *testing.T) {
 	var workers sync.WaitGroup
 	for range 2 {
 		workers.Go(func() {
-			bundle, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+			bundle, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerID(uuid.New())})
 			results <- lookupResult{bundles: bundle, err: err}
 		})
 	}
@@ -87,7 +87,7 @@ func TestLookupLateResponseCannotCompleteNewSession(t *testing.T) {
 	newCtx, cancelNew := context.WithCancel(t.Context())
 	defer cancelNew()
 	newResult := make(chan lookupResult, 1)
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 	go func() {
 		bundles, err := old.ResolveSigners(oldCtx, []ids.SignerID{signerID})
 		oldResult <- lookupResult{bundles: bundles, err: err}
@@ -151,7 +151,7 @@ func TestCanceledLookupDoesNotSendQueuedRequest(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	finished := make(chan error, 1)
 	go func() {
-		_, err := stream.ResolveSigners(ctx, []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+		_, err := stream.ResolveSigners(ctx, []ids.SignerID{ids.SignerID(uuid.New())})
 		finished <- err
 	}()
 	request := <-stream.requests
@@ -190,7 +190,7 @@ func TestInboundHelloSchemaRefusesShortProof(t *testing.T) {
 func TestMatchedDirectoryReplyIsVisibleToSessionLiveness(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()
-	call := &lookupCall{requested: []ids.SignerID{ids.SignerIDFromUUID(uuid.New())}, result: make(chan lookupResult, 1)}
+	call := &lookupCall{requested: []ids.SignerID{ids.SignerID(uuid.New())}, result: make(chan lookupResult, 1)}
 	result := relayv1.SignerBundleResult_builder{
 		RequestId: id[:],
 		Error:     new(relayv1.SignerBundleError_SIGNER_BUNDLE_ERROR_NOT_FOUND),
@@ -219,12 +219,12 @@ func TestLookupPendingBoundAndCloseCancellation(t *testing.T) {
 	results := make(chan error, 64)
 	for range 64 {
 		go func() {
-			_, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+			_, err := stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerID(uuid.New())})
 			results <- err
 		}()
 		<-stream.requests
 	}
-	_, err = stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+	_, err = stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerID(uuid.New())})
 	require.ErrorIs(t, err, pairing.ErrDirectoryUnreachable, "pending map must remain bounded")
 	require.NoError(t, stream.Close())
 	for range 64 {
@@ -238,7 +238,7 @@ func TestLookupPendingBoundAndCloseCancellation(t *testing.T) {
 	stream.lookupMu.Lock()
 	require.Empty(t, stream.pending)
 	stream.lookupMu.Unlock()
-	_, err = stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerIDFromUUID(uuid.New())})
+	_, err = stream.ResolveSigners(t.Context(), []ids.SignerID{ids.SignerID(uuid.New())})
 	require.ErrorIs(t, err, pairing.ErrDirectoryUnreachable, "closed session cannot accept another lookup")
 	require.NoError(t, stream.Close())
 }

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -23,7 +25,6 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // The roster every manifest fixture carries. The identity's own signer
@@ -91,7 +92,7 @@ func invitedVault(t *testing.T) *vault.Vault {
 	manifest := testManifest()
 
 	return vault.New(
-		ids.VaultIDFromUUID(manifest.VaultID),
+		ids.VaultID(manifest.VaultID),
 		manifest,
 		time.UnixMilli(manifest.CreatedAtUnixMs).UTC(),
 		time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(),
@@ -203,8 +204,7 @@ func (r *testRepository) Insert(_ context.Context, value *vault.Vault) (bool, er
 			return false, nil
 		}
 
-		return false, fmt.Errorf(
-			"vault insert collided with a persisted vault: %w", errorz.VaultImmutableMismatch)
+		return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault insert collided with a persisted vault")
 	}
 
 	r.item = value.Clone()
@@ -322,7 +322,7 @@ func newTestIdentity(t *testing.T, manager *testManager) *testIdentity {
 
 	return &testIdentity{
 		manager:  manager,
-		signerID: ids.SignerIDFromUUID(testSignerID()),
+		signerID: ids.SignerID(testSignerID()),
 		public:   coreidentity.PublicKey(public),
 		private:  coreidentity.PrivateKey(private),
 	}

@@ -82,7 +82,7 @@ func (c *contextFixture) Lookup(
 	if c.replaceDuringLookup {
 		metadata := rpcsource.Metadata{
 			ChainGID: c.transaction.ChainGID,
-			SourceID: ids.RPCSourceIDFromUUID(uuid.New()),
+			SourceID: ids.RPCSourceID(uuid.New()),
 		}
 		c.source = &rpcsource.Source{Metadata: metadata, ConfigCiphertext: []byte{2}}
 	}
@@ -121,7 +121,7 @@ func fixtureTransaction(t *testing.T, kind protocol.IntentKind) *tx.Transaction 
 		ExpiresAtUnixMs: 2,
 	}
 
-	return &tx.Transaction{IntentID: ids.IntentIDFromUUID(intent.IntentID), IntentBytes: intent.Canonical(),
+	return &tx.Transaction{IntentID: ids.IntentID(intent.IntentID), IntentBytes: intent.Canonical(),
 		IntentHash: intent.Hash(), ChainGID: chain, Kind: kind, State: tx.StatePendingDecision}
 }
 func TestAcceptedInputsBothKindsAndReleasedLocks(t *testing.T) {
@@ -133,7 +133,7 @@ func TestAcceptedInputsBothKindsAndReleasedLocks(t *testing.T) {
 			unavailable:         tc.Unreachable,
 			replaceDuringLookup: true,
 		}
-		sourceID := ids.RPCSourceIDFromUUID(uuid.New())
+		sourceID := ids.RPCSourceID(uuid.New())
 		metadata := rpcsource.Metadata{ChainGID: fixture.transaction.ChainGID, SourceID: sourceID}
 		fixture.source = &rpcsource.Source{Metadata: metadata, ConfigCiphertext: []byte{1}}
 		consumer := service.New(
@@ -143,7 +143,7 @@ func TestAcceptedInputsBothKindsAndReleasedLocks(t *testing.T) {
 			fixture,
 			fixture,
 			fixture,
-			ids.SignerIDFromUUID(uuid.New()),
+			ids.SignerID(uuid.New()),
 			time.Now,
 		)
 		before := string(fixture.transaction.IntentBytes)
@@ -185,7 +185,7 @@ func TestUnsupportedConsumerEmptyAndLocalStorageErrorRemainsError(t *testing.T) 
 		fixture,
 		fixture,
 		fixture,
-		ids.SignerIDFromUUID(uuid.New()),
+		ids.SignerID(uuid.New()),
 		time.Now,
 	)
 	_, err := consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)

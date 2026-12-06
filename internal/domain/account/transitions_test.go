@@ -19,7 +19,7 @@ func transitionInstant() time.Time {
 
 func accountIn(state account.State) *account.Account {
 	return &account.Account{
-		AccountID: ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		AccountID: ids.AccountID(uuid.Must(uuid.NewV7())),
 		State:     state,
 	}
 }

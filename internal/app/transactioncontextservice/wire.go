@@ -11,5 +11,4 @@ var ProviderSet = wire.NewSet(
 	ProvideTransactions,
 	ProvideSources,
 	ProvideLookup,
-	ProvideClock,
 )

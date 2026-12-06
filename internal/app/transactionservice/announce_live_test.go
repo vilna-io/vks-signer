@@ -4,11 +4,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -73,7 +73,7 @@ func TestAnnouncingOneIntentTwiceWritesOneRowAndOneEvent(t *testing.T) {
 type refusingView struct{ viewFamily }
 
 func (refusingView) View(chain.Account, chain.Intent) (chain.View, error) {
-	return chain.View{}, fmt.Errorf("the fixture family refuses this payload: %w", chain.ErrIntentInvalid)
+	return chain.View{}, werr.Wrapf(chain.ErrIntentInvalid, "the fixture family refuses this payload")
 }
 
 // An intent the family refuses is written to a REAL database, terminally,
@@ -136,8 +136,11 @@ const canaryPayloadField = "PAYLOAD-CANARY-8f21"
 type quotingRefusal struct{ viewFamily }
 
 func (quotingRefusal) View(chain.Account, chain.Intent) (chain.View, error) {
-	return chain.View{}, fmt.Errorf("the recipient %q is not an address this family accepts: %w",
-		canaryPayloadField, chain.ErrIntentInvalid)
+	return chain.View{}, werr.Wrapf(
+		chain.ErrIntentInvalid,
+		"the recipient %q is not an address this family accepts",
+		canaryPayloadField,
+	)
 }
 
 // The refusal is logged, and what it logs is bounded.
@@ -216,7 +219,7 @@ func TestASignedTransactionKeepsItsExactResult(t *testing.T) {
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: attemptID,
@@ -274,7 +277,7 @@ func TestAFreshSigningIdentifierOverALiveAttemptIsRefused(t *testing.T) {
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	first := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	first := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: first,
@@ -285,7 +288,7 @@ func TestAFreshSigningIdentifierOverALiveAttemptIsRefused(t *testing.T) {
 	require.NoError(t, announcements.BeginSigning(t.Context(), first))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
-		IntentID: approved.IntentID, AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID: approved.IntentID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
 		RequestBytes: approved.IntentBytes, RequestHash: approved.IntentHash,
 		ExpiresAt: testNow().Add(time.Hour),
 	})
@@ -307,7 +310,7 @@ func TestAFreshSigningIdentifierAfterAForbiddenTerminalAttemptStaysRefused(t *te
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	first := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	first := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: first,
@@ -325,7 +328,7 @@ func TestAFreshSigningIdentifierAfterAForbiddenTerminalAttemptStaysRefused(t *te
 	require.True(t, recorded)
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
-		IntentID: approved.IntentID, AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID: approved.IntentID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
 		RequestBytes: approved.IntentBytes, RequestHash: approved.IntentHash,
 		ExpiresAt: testNow().Add(time.Hour),
 	})
@@ -346,7 +349,7 @@ func TestAFreshSigningIdentifierAfterALostAttemptIsAdopted(t *testing.T) {
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	first := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	first := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: first,
@@ -359,7 +362,7 @@ func TestAFreshSigningIdentifierAfterALostAttemptIsAdopted(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, recorded)
 
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: fresh,
@@ -381,7 +384,7 @@ func TestAParticipantThatProducedNoResultIsNotReportedLostAfterARestart(t *testi
 	attempts := postgres.NewCeremonyAttemptRepo(live.handle)
 
 	approved := live.seedApproved(t, announcements)
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: attemptID,
@@ -448,7 +451,7 @@ func TestRepointingFromAnAttemptTheRowDoesNotHoldMatchesNothing(t *testing.T) {
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	held := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	held := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: held,
@@ -458,14 +461,14 @@ func TestRepointingFromAnAttemptTheRowDoesNotHoldMatchesNothing(t *testing.T) {
 	require.NoError(t, err)
 
 	stored := live.read(t, approved.IntentID)
-	stored.SigningAttemptID = ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	stored.SigningAttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
 	stored.UpdatedAt = testNow()
 
 	err = live.manager.Do(t.Context(), func(ctx context.Context) error {
 		// Repointing FROM an attempt this row does not hold: a caller that
 		// read the row before somebody else moved it.
 		affected, updateErr := live.repo.UpdateSigningAttempt(
-			ctx, stored, ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())))
+			ctx, stored, ids.AttemptID(uuid.Must(uuid.NewV7())))
 		require.NoError(t, updateErr)
 		require.Zero(t, affected, "a stale repoint overwrote the pointer the row actually holds")
 
@@ -488,7 +491,7 @@ func TestAFreshSigningIdentifierExpiresAnAttemptWhoseDeadlineHasPassed(t *testin
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	overdue := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	overdue := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: overdue,
@@ -499,7 +502,7 @@ func TestAFreshSigningIdentifierExpiresAnAttemptWhoseDeadlineHasPassed(t *testin
 	require.NoError(t, err)
 	require.NoError(t, announcements.BeginSigning(t.Context(), overdue))
 
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: fresh,
@@ -534,7 +537,7 @@ func TestBothExpiryPathsRecordTheSameRow(t *testing.T) {
 	attempts := postgres.NewCeremonyAttemptRepo(live.handle)
 
 	announced := live.seedApproved(t, announcements)
-	first := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	first := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: announced.IntentID, AttemptID: first,
@@ -554,7 +557,7 @@ func TestBothExpiryPathsRecordTheSameRow(t *testing.T) {
 	// The other path, on its own transaction: a fresh identifier over an
 	// overdue sibling.
 	lazy := live.seedApproved(t, announcements)
-	overdue := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	overdue := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: lazy.IntentID, AttemptID: overdue,
@@ -564,7 +567,7 @@ func TestBothExpiryPathsRecordTheSameRow(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
-		IntentID: lazy.IntentID, AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID: lazy.IntentID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
 		RequestBytes: lazy.IntentBytes, RequestHash: lazy.IntentHash,
 		ExpiresAt: testNow().Add(time.Hour),
 	})
@@ -595,7 +598,7 @@ func TestAFreshSigningIdentifierLeavesAnAttemptTheRuntimeStillHoldsOpen(t *testi
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	extended := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	extended := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: extended,
@@ -606,7 +609,7 @@ func TestAFreshSigningIdentifierLeavesAnAttemptTheRuntimeStillHoldsOpen(t *testi
 	require.NoError(t, announcements.BeginSigning(t.Context(), extended))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
-		IntentID: approved.IntentID, AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID: approved.IntentID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
 		RequestBytes: approved.IntentBytes, RequestHash: approved.IntentHash,
 		ExpiresAt: testNow().Add(time.Hour),
 		LiveDeadline: func(asked ids.AttemptID) (int64, bool) {
@@ -654,7 +657,7 @@ func TestAFreshSigningIdentifierExpiresAnAttemptHeldOpenPastTheIntentsWindow(t *
 	announcements := live.announcementsAt(t, moving)
 
 	approved := live.seedApproved(t, announcements)
-	overdue := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	overdue := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: overdue,
@@ -669,7 +672,7 @@ func TestAFreshSigningIdentifierExpiresAnAttemptHeldOpenPastTheIntentsWindow(t *
 	later := start.Add(2 * time.Hour)
 	clock.Store(&later)
 
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: fresh,
@@ -699,7 +702,7 @@ func TestFailingASigningAttemptThisSignerNeverAdoptedIsAnError(t *testing.T) {
 
 	live := newLiveTransactions(t, nil, testNow)
 	announcements := live.announcements(t)
-	stranger := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	stranger := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	recorded, err := announcements.FailSigning(
 		t.Context(), stranger, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
@@ -727,7 +730,7 @@ func TestCompleteSigningRefusesResultOfAReplacedAttempt(t *testing.T) {
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	replaced := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	replaced := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: replaced,
@@ -739,7 +742,7 @@ func TestCompleteSigningRefusesResultOfAReplacedAttempt(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, announcements.BeginSigning(t.Context(), replaced))
 
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: fresh,
@@ -779,7 +782,7 @@ func TestRepointableAfterParticipation(t *testing.T) {
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	participated := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	participated := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: participated,
@@ -832,7 +835,7 @@ func TestRepointableAfterParticipation(t *testing.T) {
 	require.Equal(t, before, live.read(t, approved.IntentID))
 	require.Equal(t, events, live.auditEvents(t))
 
-	fresh := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	fresh := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: fresh,
@@ -877,7 +880,7 @@ func TestAFreshSigningIdentifierAfterAStoredResultIsRefused(t *testing.T) {
 	announcements := live.announcements(t)
 
 	approved := live.seedApproved(t, announcements)
-	completed := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	completed := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID: approved.IntentID, AttemptID: completed,
@@ -894,7 +897,7 @@ func TestAFreshSigningIdentifierAfterAStoredResultIsRefused(t *testing.T) {
 	}))
 
 	_, err = announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
-		IntentID: approved.IntentID, AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID: approved.IntentID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
 		RequestBytes: approved.IntentBytes, RequestHash: approved.IntentHash,
 		ExpiresAt: testNow().Add(time.Hour),
 	})
@@ -987,7 +990,7 @@ func TestAdoptingASigningAttemptRefusesAForgedApproval(t *testing.T) {
 			live.forgeApprovalArtifact(t, approved.IntentID, forge(t, live, approved))
 
 			_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
-				IntentID: approved.IntentID, AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+				IntentID: approved.IntentID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
 				RequestBytes: approved.IntentBytes, RequestHash: approved.IntentHash,
 				ExpiresAt: testNow().Add(time.Hour),
 			})
@@ -1018,7 +1021,7 @@ func TestAdoptingASigningAttemptAcceptsThisSignersOwnApproval(t *testing.T) {
 	approved := live.seedApproved(t, announcements)
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
-		IntentID: approved.IntentID, AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID: approved.IntentID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
 		RequestBytes: approved.IntentBytes, RequestHash: approved.IntentHash,
 		ExpiresAt: testNow().Add(time.Hour),
 	})
@@ -1037,7 +1040,7 @@ func TestAdoptingASigningAttemptRefusesAnExpiredTransaction(t *testing.T) {
 	live.expire(t, approved.IntentID)
 
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
-		IntentID: approved.IntentID, AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID: approved.IntentID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
 		RequestBytes: approved.IntentBytes, RequestHash: approved.IntentHash,
 		ExpiresAt: testNow().Add(time.Hour),
 	})
@@ -1154,7 +1157,7 @@ func TestParticipationIsAtomicAndTerminalFailuresStayTerminal(t *testing.T) {
 			live := newLiveTransactions(t, nil, testNow)
 			announcements := live.announcements(t)
 			approved := live.seedApproved(t, announcements)
-			attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+			attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 			_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 				IntentID:     approved.IntentID,
 				AttemptID:    attemptID,
@@ -1255,10 +1258,10 @@ func TestParticipationRequiresAnExistingParentAndCurrentAttempt(t *testing.T) {
 	live := newLiveTransactions(t, nil, testNow)
 	announcements := live.announcements(t)
 	approved := live.seedApproved(t, announcements)
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	require.ErrorIs(
 		t,
-		announcements.CompleteParticipation(t.Context(), ids.IntentIDFromUUID(uuid.Must(uuid.NewV7())), attemptID),
+		announcements.CompleteParticipation(t.Context(), ids.IntentID(uuid.Must(uuid.NewV7())), attemptID),
 		transactiondomain.ErrNotFound,
 	)
 	require.ErrorIs(
@@ -1291,7 +1294,7 @@ func (r participationAttemptRead) GetLockByAttemptID(
 func TestParticipationValidatesEveryAttemptIdentityAxis(t *testing.T) {
 	t.Parallel()
 	changes := map[string]func(*account.Attempt){
-		"account": func(a *account.Attempt) { a.AccountID = ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())) },
+		"account": func(a *account.Attempt) { a.AccountID = ids.AccountID(uuid.Must(uuid.NewV7())) },
 		"epoch":   func(a *account.Attempt) { a.KeyEpoch++ },
 		"kind":    func(a *account.Attempt) { a.Kind = account.AttemptKindDKG },
 	}
@@ -1301,7 +1304,7 @@ func TestParticipationValidatesEveryAttemptIdentityAxis(t *testing.T) {
 			live := newLiveTransactions(t, nil, testNow)
 			announcements := live.announcements(t)
 			approved := live.seedApproved(t, announcements)
-			attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+			attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 			_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 				IntentID:     approved.IntentID,
 				AttemptID:    attemptID,
@@ -1345,7 +1348,7 @@ func TestParticipationUpdateRequiresTheCurrentSigningPointer(t *testing.T) {
 	live := newLiveTransactions(t, nil, testNow)
 	announcements := live.announcements(t)
 	approved := live.seedApproved(t, announcements)
-	attemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	_, err := announcements.AdoptSigning(t.Context(), transactionservice.AdoptionDTO{
 		IntentID:     approved.IntentID,
 		AttemptID:    attemptID,
@@ -1360,12 +1363,12 @@ func TestParticipationUpdateRequiresTheCurrentSigningPointer(t *testing.T) {
 		affected, updateErr := live.repo.UpdateParticipation(
 			ctx,
 			parent,
-			ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
+			ids.AttemptID(uuid.Must(uuid.NewV7())),
 		)
 		require.NoError(t, updateErr)
 		require.Zero(t, affected)
 		missing := parent.Clone()
-		missing.IntentID = ids.IntentIDFromUUID(uuid.Must(uuid.NewV7()))
+		missing.IntentID = ids.IntentID(uuid.Must(uuid.NewV7()))
 		affected, updateErr = live.repo.UpdateParticipation(ctx, missing, attemptID)
 		require.NoError(t, updateErr)
 		require.Zero(t, affected)

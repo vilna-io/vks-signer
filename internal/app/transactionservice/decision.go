@@ -2,9 +2,10 @@ package transactionservice
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -30,11 +31,11 @@ func (s *Service) DecideAuthenticated(
 	dto DecideDTO,
 ) (DecideResp, error) {
 	if s.authorizer == nil {
-		return DecideResp{}, fmt.Errorf("authenticated decisions require configuration: %w", errorz.BackendFailure)
+		return DecideResp{}, werr.Wrapf(errorz.BackendFailure, "authenticated decisions require configuration")
 	}
 	decision, err := s.domainMapper.ToDecision(dto)
 	if err != nil {
-		return DecideResp{}, fmt.Errorf("reading the manager's verdict: %w", err)
+		return DecideResp{}, werr.Wrapf(err, "reading the manager's verdict")
 	}
 
 	effects, err := effectsOf(decision)
@@ -42,7 +43,7 @@ func (s *Service) DecideAuthenticated(
 		return DecideResp{}, err
 	}
 
-	intentID := ids.IntentIDFromUUID(dto.TransactionID)
+	intentID := ids.IntentID(dto.TransactionID)
 	decidedAt := decisionInstant(s.now())
 
 	current, settled, err := s.readAuthenticated(ctx, principal, intentID, decision, decidedAt)
@@ -77,7 +78,7 @@ func (s *Service) DecideAuthenticated(
 		return commitErr
 	})
 	if err != nil {
-		return DecideResp{}, fmt.Errorf("recording the transaction decision: %w", err)
+		return DecideResp{}, werr.Wrapf(err, "recording the transaction decision")
 	}
 
 	// A use case that answered neither a projection nor a refusal is a bug in
@@ -87,8 +88,10 @@ func (s *Service) DecideAuthenticated(
 	// prevents. It lives here rather than at the boundary because the
 	// boundary cannot tell a bug in this package from an answer.
 	if updated == nil {
-		return DecideResp{}, fmt.Errorf(
-			"the transaction decision produced neither a projection nor a refusal: %w", errorz.BackendFailure)
+		return DecideResp{}, werr.Wrapf(
+			errorz.BackendFailure,
+			"the transaction decision produced neither a projection nor a refusal",
+		)
 	}
 
 	return s.respMapper.ToOneResp(updated), nil
@@ -112,15 +115,16 @@ func (s *Service) settle(
 ) (*transactiondomain.Transaction, error) {
 	switch {
 	case value == nil:
-		return nil, fmt.Errorf("this signer has no transaction with that identifier: %w",
-			transactiondomain.ErrNotFound)
+		return nil, werr.Wrapf(transactiondomain.ErrNotFound, "this signer has no transaction with that identifier")
 
 	case value.Decision != nil && value.Decision.Decision == decision:
 		return value.Clone(), nil
 
 	case value.Decision != nil:
-		return nil, fmt.Errorf("this transaction already carries a different manager decision: %w: %w",
-			errorz.TransactionDecisionConflict, transactiondomain.ErrDecisionConflict)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionDecisionConflict, transactiondomain.ErrDecisionConflict),
+			"this transaction already carries a different manager decision",
+		)
 	}
 
 	lapsed, err := s.windowClosed(value, now)
@@ -130,12 +134,16 @@ func (s *Service) settle(
 
 	switch {
 	case value.State.Expired(), lapsed:
-		return nil, fmt.Errorf("this transaction's signing window has closed: %w: %w",
-			errorz.TransactionExpired, transactiondomain.ErrExpired)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionExpired, transactiondomain.ErrExpired),
+			"this transaction's signing window has closed",
+		)
 
 	case !value.State.AwaitingDecision():
-		return nil, fmt.Errorf("this transaction is not pending a manager decision: %w: %w",
-			errorz.TransactionNotPending, transactiondomain.ErrNotPending)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionNotPending, transactiondomain.ErrNotPending),
+			"this transaction is not pending a manager decision",
+		)
 
 	default:
 		// (nil, nil) is this function's "there is nothing to answer, go on and
@@ -163,13 +171,17 @@ func (s *Service) settle(
 func (s *Service) windowClosed(value *transactiondomain.Transaction, now time.Time) (bool, error) {
 	intent, err := s.domainMapper.ToIntent(value.IntentBytes)
 	if err != nil {
-		return false, fmt.Errorf("decoding the intent bytes the row carries: %w: %w",
-			errorz.TransactionDecisionInvalid, err)
+		return false, werr.Wrapf(
+			errors.Join(errorz.TransactionDecisionInvalid, err),
+			"decoding the intent bytes the row carries",
+		)
 	}
 
 	if intent.Hash() != value.IntentHash {
-		return false, fmt.Errorf("the row's intent hash does not cover the intent bytes it stores: %w: %w",
-			errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch)
+		return false, werr.Wrapf(
+			errors.Join(errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch),
+			"the row's intent hash does not cover the intent bytes it stores",
+		)
 	}
 
 	return !now.Before(time.UnixMilli(intent.ExpiresAtUnixMs).UTC()), nil
@@ -191,7 +203,7 @@ func (s *Service) commit(
 ) (*transactiondomain.Transaction, error) {
 	locked, err := s.repo.GetLockByIntentID(ctx, proposed.IntentID)
 	if err != nil {
-		return nil, fmt.Errorf("locking the transaction: %w", err)
+		return nil, werr.Wrapf(err, "locking the transaction")
 	}
 
 	// The clock is read AGAIN, under the lock, and it is not the instant the
@@ -207,10 +219,9 @@ func (s *Service) commit(
 	}
 
 	if !sameTransactionAxes(locked, proposed) {
-		return nil, fmt.Errorf(
-			"this transaction's immutable axes are not the ones the decision was signed over: %w: %w",
-			errorz.TransactionImmutableMismatch,
-			transactiondomain.ErrImmutableMismatch,
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch),
+			"this transaction's immutable axes are not the ones the decision was signed over",
 		)
 	}
 
@@ -220,17 +231,16 @@ func (s *Service) commit(
 	// signed.
 	decideErr := effects.decide(locked, stored, proposed.DecidedAt)
 	if decideErr != nil {
-		return nil, fmt.Errorf("the transaction refuses the decision: %w", decideErr)
+		return nil, werr.Wrapf(decideErr, "the transaction refuses the decision")
 	}
 
 	affected, err := s.repo.UpdateDecision(ctx, locked)
 	if err != nil {
-		return nil, fmt.Errorf("updating the transaction decision: %w", err)
+		return nil, werr.Wrapf(err, "updating the transaction decision")
 	}
 
 	if affected != 1 {
-		return nil, fmt.Errorf(
-			"the transaction decision updated an unexpected number of rows: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "the transaction decision updated an unexpected number of rows")
 	}
 
 	// proposed.DecidedAt, not committedAt: the chain records the decision that
@@ -244,7 +254,7 @@ func (s *Service) commit(
 		actor,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("recording the transaction decision audit event: %w", err)
+		return nil, werr.Wrapf(err, "recording the transaction decision audit event")
 	}
 
 	// The value assembled above, not a read-back: it must be indistinguishable
@@ -272,7 +282,7 @@ func (s *Service) sign(
 ) ([]byte, error) {
 	metadata, err := s.identity.Metadata(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("reading signer identity for the transaction decision: %w", err)
+		return nil, werr.Wrapf(err, "reading signer identity for the transaction decision")
 	}
 
 	// The artifact counts epochs as unsigned and the column is a signed
@@ -280,19 +290,22 @@ func (s *Service) sign(
 	// a negative value from wrapping into an enormous epoch inside a signed
 	// artifact rather than being refused.
 	if proposed.KeyEpoch < 0 {
-		return nil, fmt.Errorf("a key epoch is never negative: %w", errorz.TransactionDecisionInvalid)
+		return nil, werr.Wrapf(errorz.TransactionDecisionInvalid, "a key epoch is never negative")
 	}
 
 	intent, err := s.domainMapper.ToIntent(value.IntentBytes)
 	if err != nil {
-		return nil, fmt.Errorf("decoding the intent bytes the row carries: %w: %w",
-			errorz.TransactionDecisionInvalid, err)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionDecisionInvalid, err),
+			"decoding the intent bytes the row carries",
+		)
 	}
 
 	if intent.Hash() != proposed.IntentHash {
-		return nil, fmt.Errorf(
-			"the row's intent hash does not cover the intent bytes it stores: %w: %w",
-			errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch),
+			"the row's intent hash does not cover the intent bytes it stores",
+		)
 	}
 
 	approval := artifacts.TransactionApproval{
@@ -310,7 +323,7 @@ func (s *Service) sign(
 
 	err = approval.Validate()
 	if err != nil {
-		return nil, fmt.Errorf("validating the transaction approval before signing it: %w", err)
+		return nil, werr.Wrapf(err, "validating the transaction approval before signing it")
 	}
 
 	canonicalBytes := approval.Canonical()
@@ -318,12 +331,14 @@ func (s *Service) sign(
 	signature, err := s.identity.SignTransactionDecisionCanonical(
 		ctx, domainsigner.TransactionDecisionCanonical(canonicalBytes))
 	if err != nil {
-		return nil, fmt.Errorf("signing the transaction decision: %w", err)
+		return nil, werr.Wrapf(err, "signing the transaction decision")
 	}
 
 	if len(signature) == 0 {
-		return nil, fmt.Errorf(
-			"the identity custodian returned no signature for the transaction decision: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(
+			errorz.BackendFailure,
+			"the identity custodian returned no signature for the transaction decision",
+		)
 	}
 
 	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}.Encode(), nil
@@ -402,8 +417,10 @@ func effectsOf(decision transactiondomain.Decision) (decisionEffects, error) {
 			auditEvent: audit.EventTransactionDecided,
 		}, nil
 	default:
-		return decisionEffects{}, fmt.Errorf(
-			"a transaction decision is either an approval or a rejection: %w", errorz.TransactionDecisionInvalid)
+		return decisionEffects{}, werr.Wrapf(
+			errorz.TransactionDecisionInvalid,
+			"a transaction decision is either an approval or a rejection",
+		)
 	}
 }
 
@@ -424,14 +441,14 @@ func (s *Service) readAuthenticated(
 		var readErr error
 		current, readErr = s.repo.GetLockByIntentID(ctx, intentID)
 		if readErr != nil {
-			return fmt.Errorf("reading decision under authorization: %w", readErr)
+			return werr.Wrapf(readErr, "reading decision under authorization")
 		}
 		settled, readErr = s.settle(current, decision, decidedAt)
 
 		return readErr
 	})
 	if err != nil {
-		return nil, false, fmt.Errorf("settling authorized decision: %w", err)
+		return nil, false, werr.Wrapf(err, "settling authorized decision")
 	}
 
 	if settled != nil {

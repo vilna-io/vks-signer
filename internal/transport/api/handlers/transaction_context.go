@@ -3,8 +3,8 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -16,12 +16,12 @@ func (h *Handler) GetTransactionContext(
 	ctx context.Context,
 	p oas.GetTransactionContextParams,
 ) (oas.GetTransactionContextRes, error) {
-	found, err := h.transactionContext.Get(ctx, principal(ctx), ids.IntentIDFromUUID(p.TransactionID))
+	found, err := h.transactionContext.Get(ctx, principal(ctx), ids.IntentID(p.TransactionID))
 	if errors.Is(err, errorz.TransactionNotFound) {
 		return problem.NotFound(), nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading transaction context: %w", err)
+		return nil, werr.Wrapf(err, "reading transaction context")
 	}
 	out := &oas.TransactionContext{
 		IntentHash: oas.Hash(found.IntentHash),
@@ -56,7 +56,7 @@ func (h *Handler) GetTransactionContext(
 				},
 			)
 		default:
-			return nil, errorz.BackendFailure
+			return nil, werr.Wrap(errorz.BackendFailure)
 		}
 		out.Items[i] = oas.NewBitcoinPrevoutContextTransactionContextItem(
 			oas.BitcoinPrevoutContext{

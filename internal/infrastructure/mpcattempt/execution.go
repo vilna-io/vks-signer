@@ -2,9 +2,10 @@ package mpcattempt
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
@@ -34,7 +35,7 @@ type Execution struct {
 	custody  MaterialCustody
 	identity Attestor
 	chains   chain.Set
-	now      Clock
+	now      func() time.Time
 }
 
 // Attempts is the process-owned registry of live native attempts, as this
@@ -53,11 +54,6 @@ type Attempts interface {
 		ctx context.Context, binding mpc.AttemptBinding, roster pairing.Roster, self ids.SignerID,
 	) (mpc.OpenedAttempt, error)
 }
-
-// Clock is the wall clock this adapter reads. Every artifact it signs carries
-// an instant from here, so it is a seam rather than a call to time.Now buried
-// in a branch no test can reach.
-type Clock func() time.Time
 
 // MPC is the crypto backend as this package uses it. It is the ONE seam here
 // that names the cb-mpc adapter's own vocabulary, and it does so because the
@@ -125,7 +121,7 @@ type ExecutionDependencies struct {
 	Custody  MaterialCustody
 	Identity Attestor
 	Chains   chain.Set
-	Now      Clock
+	Now      func() time.Time
 }
 
 // NewExecution builds the attempt-execution port over the cb-mpc backend.
@@ -161,7 +157,7 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 
 	self, err := e.identity.Metadata(ctx)
 	if err != nil {
-		return none, nil, fmt.Errorf("reading this signer's identity: %w", err)
+		return none, nil, werr.Wrapf(err, "reading this signer's identity")
 	}
 
 	committed, err := e.committed(ctx, request.Attempt)
@@ -175,9 +171,11 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 	// envelope with the hash of another, which peers refuse as invalid with no
 	// diagnosable cause anywhere.
 	if request.Manifest == nil || request.Manifest.Hash() != committed.accountManifestHash {
-		return none, nil, fmt.Errorf(
-			"%w: the announced manifest of account %s is not the one this attempt runs under",
-			mpc.ErrManifestMismatch, request.Attempt.AccountID)
+		return none, nil, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the announced manifest of account %s is not the one this attempt runs under",
+			request.Attempt.AccountID,
+		)
 	}
 
 	descriptor, err := e.runnable(committed.account.Protocol)
@@ -205,7 +203,7 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		Suite:  descriptor.Suite,
 	}, opened.Transport)
 	if err != nil {
-		return none, release, fmt.Errorf("running the distributed key generation: %w", err)
+		return none, release, werr.Wrapf(err, "running the distributed key generation")
 	}
 
 	// The share belongs to this function: it is sealed below and zeroed
@@ -253,14 +251,25 @@ func (e *Execution) runnable(block artifacts.ProtocolBlock) (mpc.Descriptor, err
 		// unsupported suite -- this build runs it -- but material produced here
 		// would carry a backend version the manifest does not name, and every
 		// verifier compares the two.
-		return mpc.Descriptor{}, fmt.Errorf(
-			"%w: this account names backend %q suite %q scheme %q version %q, and this build runs %q %q %q %q",
-			mpc.ErrManifestMismatch, block.Backend, block.Suite, block.Scheme, block.BackendVersion,
-			descriptor.Backend, descriptor.Suite, descriptor.Scheme, descriptor.Version)
+		return mpc.Descriptor{}, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"this account names backend %q suite %q scheme %q version %q, and this build runs %q %q %q %q",
+			block.Backend,
+			block.Suite,
+			block.Scheme,
+			block.BackendVersion,
+			descriptor.Backend,
+			descriptor.Suite,
+			descriptor.Scheme,
+			descriptor.Version,
+		)
 	}
 
-	return mpc.Descriptor{}, fmt.Errorf(
-		"%w: this account names suite %q, and this build links none of it", mpc.ErrSuiteUnsupported, block.Suite)
+	return mpc.Descriptor{}, werr.Wrapf(
+		mpc.ErrSuiteUnsupported,
+		"this account names suite %q, and this build links none of it",
+		block.Suite,
+	)
 }
 
 // seal turns the backend's plaintext share into the row the Worker persists.
@@ -288,7 +297,7 @@ func (e *Execution) seal(
 
 	sealed, err := e.custody.Seal(ctx, materialBinding(material), result.Material)
 	if err != nil {
-		return nil, fmt.Errorf("sealing this signer's share: %w", err)
+		return nil, werr.Wrapf(err, "sealing this signer's share")
 	}
 
 	material.SealedBytes = sealed.Encode()
@@ -332,7 +341,7 @@ func (e *Execution) attest(
 
 	signature, err := e.identity.SignDKGAttestation(ctx, domainsigner.DKGAttestationCanonical(canonicalBytes))
 	if err != nil {
-		return none, fmt.Errorf("signing the DKG attestation: %w", err)
+		return none, werr.Wrapf(err, "signing the DKG attestation")
 	}
 
 	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}, nil
@@ -346,18 +355,21 @@ func (e *Execution) deriveAddress(
 ) (string, error) {
 	family, err := e.chains.ForFormat(manifest.AddressFormat)
 	if err != nil {
-		return "", fmt.Errorf("%w: no family of this chain set serves format %q: %w",
-			mpc.ErrSuiteUnsupported, manifest.AddressFormat, err)
+		return "", werr.Wrapf(
+			errors.Join(mpc.ErrSuiteUnsupported, err),
+			"no family of this chain set serves format %q",
+			manifest.AddressFormat,
+		)
 	}
 
 	chainAccount, err := chain.NewAccount(manifest.AddressFormat, material.PublicKey)
 	if err != nil {
-		return "", fmt.Errorf("building this account at format %s: %w", manifest.AddressFormat, err)
+		return "", werr.Wrapf(err, "building this account at format %s", manifest.AddressFormat)
 	}
 
 	address, err := family.DeriveAddress(chainAccount)
 	if err != nil {
-		return "", fmt.Errorf("deriving the %s address of this account: %w", family.ID(), err)
+		return "", werr.Wrapf(err, "deriving the %s address of this account", family.ID())
 	}
 
 	return address, nil
@@ -414,5 +426,5 @@ func signRequest(
 // runnable, and refused rather than skipped so that a suite whose signatures
 // nothing could verify cannot pass for a suite that works.
 func keyProfileError(suite protocol.Suite) error {
-	return fmt.Errorf("%w: suite %q has no key profile in this build", mpc.ErrSuiteUnsupported, suite)
+	return werr.Wrapf(mpc.ErrSuiteUnsupported, "suite %q has no key profile in this build", suite)
 }

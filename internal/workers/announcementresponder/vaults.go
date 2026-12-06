@@ -3,8 +3,8 @@ package announcementresponder
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -22,7 +22,7 @@ import (
 func (w *Worker) vaultInvitation(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	manifest, err := artifacts.DecodeVaultManifest(frame.Canonical)
 	if err != nil {
-		return nil, fmt.Errorf("decoding the announced vault manifest: %w", err)
+		return nil, werr.Wrapf(err, "decoding the announced vault manifest")
 	}
 
 	// The frame carries no correlation axis at all: an invitation names no
@@ -33,7 +33,7 @@ func (w *Worker) vaultInvitation(ctx context.Context, frame announcement) (*pair
 	value, err := w.vaults.Announce(ctx, *manifest)
 	if err != nil {
 		return w.refuseVault(
-			ctx, control, audit.VaultSubject(ids.VaultIDFromUUID(manifest.VaultID)), manifest.Hash(), err)
+			ctx, control, audit.VaultSubject(ids.VaultID(manifest.VaultID)), manifest.Hash(), err)
 	}
 
 	if value == nil || value.Acceptance == nil {
@@ -54,12 +54,12 @@ func (w *Worker) refuseVault(
 	cause error,
 ) (*pairing.SignerFrame, error) {
 	if !errors.Is(cause, errorz.VaultImmutableMismatch) {
-		return nil, fmt.Errorf("receiving the announced vault: %w", cause)
+		return nil, werr.Wrapf(cause, "receiving the announced vault")
 	}
 
-	err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, manifestHash, w.now().UTC())
+	err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, manifestHash, w.now())
 	if err != nil {
-		return nil, fmt.Errorf("recording the vault conflict: %w", err)
+		return nil, werr.Wrapf(err, "recording the vault conflict")
 	}
 
 	// Resolve the matched immutable-mismatch sentinel to STALE_ATTEMPT rather

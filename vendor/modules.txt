@@ -293,6 +293,12 @@ github.com/go-playground/universal-translator
 # github.com/go-playground/validator/v10 v10.30.6
 ## explicit; go 1.26.0
 github.com/go-playground/validator/v10
+# github.com/gokern/errorz v0.0.0-20261206191918-41709929a076
+## explicit; go 1.26
+github.com/gokern/errorz
+# github.com/gokern/paging v0.0.0-20261206191922-60edfb31a689
+## explicit; go 1.26
+github.com/gokern/paging
 # github.com/gokern/panics v1.0.0
 ## explicit; go 1.26
 github.com/gokern/panics
@@ -303,13 +309,16 @@ github.com/gokern/probez/cmd/health
 # github.com/gokern/taskgroup v1.3.0
 ## explicit; go 1.26
 github.com/gokern/taskgroup
+# github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
+## explicit; go 1.26
+github.com/gokern/uid
 # github.com/gokern/watchdog v0.1.0
 ## explicit; go 1.26
 github.com/gokern/watchdog
 # github.com/gokern/watchdog/watchdogprom v0.1.0
 ## explicit; go 1.26
 github.com/gokern/watchdog/watchdogprom
-# github.com/gokern/werr/v2 v2.0.0
+# github.com/gokern/werr/v2 v2.0.1-0.20261206192632-8468989645a1
 ## explicit; go 1.26
 github.com/gokern/werr/v2
 github.com/gokern/werr/v2/internal/arena

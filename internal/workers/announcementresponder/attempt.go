@@ -2,11 +2,12 @@ package announcementresponder
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"math"
 	"sync"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/envelope"
@@ -58,7 +59,7 @@ type liveAttempt struct {
 	self      ids.SignerID
 	envelopes Envelopes
 	relay     *Relay
-	now       Clock
+	now       func() time.Time
 
 	// The run context survives session disconnects. Its lease and Quiesce
 	// cancel it; process drain also unblocks Receive through done.
@@ -166,7 +167,7 @@ func newLiveAttempt(
 	roster pairing.Roster,
 	self ids.SignerID,
 	envelopes Envelopes,
-	now Clock,
+	now func() time.Time,
 ) *liveAttempt {
 	inbox := make(map[ids.SignerID]chan []byte, len(roster))
 	pairs := make(map[ids.SignerID]*outboundPair, len(roster))
@@ -214,7 +215,7 @@ func newLiveAttempt(
 func (a *liveAttempt) Send(to ids.SignerID, payload []byte) error {
 	peer, member := a.roster[to]
 	if !member {
-		return fmt.Errorf("%w: signer %s is not a peer this attempt resolved", errorz.BackendFailure, to)
+		return werr.Wrapf(errorz.BackendFailure, "signer %s is not a peer this attempt resolved", to)
 	}
 
 	pair := a.outboundPairs[to]
@@ -225,13 +226,10 @@ func (a *liveAttempt) Send(to ids.SignerID, payload []byte) error {
 	}
 	contextErr := a.ctx.Err()
 	if contextErr != nil {
-		return fmt.Errorf("sending on an ended attempt: %w: %w", errorz.CeremonyAborted, contextErr)
+		return werr.Wrapf(errors.Join(errorz.CeremonyAborted, contextErr), "sending on an ended attempt")
 	}
 
-	messageID, err := uuid.NewV7()
-	if err != nil {
-		return fmt.Errorf("generating a relay message id: %w: %w", errorz.BackendFailure, err)
-	}
+	messageID := ids.NewMessageID().UUID()
 
 	ordinal, err := a.nextOutbound(to)
 	if err != nil {
@@ -266,7 +264,7 @@ func (a *liveAttempt) Send(to ids.SignerID, payload []byte) error {
 
 	sealed, err := a.envelopes.SealEnvelope(a.ctx, header, peer.EncryptionPublicKey, payload)
 	if err != nil {
-		pair.failure = fmt.Errorf("sealing a relay envelope to signer %s: %w: %w", to, errorz.BackendFailure, err)
+		pair.failure = werr.Wrapf(errors.Join(errorz.BackendFailure, err), "sealing a relay envelope to signer %s", to)
 
 		return pair.failure
 	}
@@ -290,17 +288,20 @@ func (a *liveAttempt) Send(to ids.SignerID, payload []byte) error {
 func (a *liveAttempt) Receive(from ids.SignerID) ([]byte, error) {
 	inbox, member := a.inbox[from]
 	if !member {
-		return nil, fmt.Errorf("%w: signer %s is not a peer this attempt resolved", errorz.BackendFailure, from)
+		return nil, werr.Wrapf(errorz.BackendFailure, "signer %s is not a peer this attempt resolved", from)
 	}
 
 	select {
 	case payload := <-inbox:
 		return payload, nil
 	case <-a.done:
-		return nil, fmt.Errorf("%w: this attempt ended while waiting for signer %s", errorz.CeremonyAborted, from)
+		return nil, werr.Wrapf(errorz.CeremonyAborted, "this attempt ended while waiting for signer %s", from)
 	case <-a.ctx.Done():
-		return nil, fmt.Errorf("this attempt was cancelled while waiting for signer %s: %w: %w",
-			from, errorz.CeremonyAborted, a.ctx.Err())
+		return nil, werr.Wrapf(
+			errors.Join(errorz.CeremonyAborted, a.ctx.Err()),
+			"this attempt was cancelled while waiting for signer %s",
+			from,
+		)
 	}
 }
 
@@ -427,7 +428,7 @@ func (a *liveAttempt) admit(
 		return shapeAnswer(refuseRelay(pairing.ErrorAttemptExpired, "this attempt's deadline has passed", shapeAbout))
 	}
 
-	peer, member := a.roster[ids.SignerIDFromUUID(header.SenderSignerID)]
+	peer, member := a.roster[ids.SignerID(header.SenderSignerID)]
 	if !member {
 		// No key to check it against, so nothing here is anybody's word.
 
@@ -520,7 +521,7 @@ func (a *liveAttempt) bound(header envelope.Header, about pairing.EnvelopeCorrel
 	}
 
 	switch {
-	case ids.AccountIDFromUUID(header.AccountID) != a.binding.AccountID:
+	case ids.AccountID(header.AccountID) != a.binding.AccountID:
 		return invalid("the relay envelope names another account than its attempt")
 	case header.AccountManifestHash != a.binding.AccountManifestHash:
 		return invalid("the relay envelope names another account manifest than its attempt")
@@ -528,7 +529,7 @@ func (a *liveAttempt) bound(header envelope.Header, about pairing.EnvelopeCorrel
 		return invalid("the relay envelope names another key epoch than its attempt")
 	case header.Suite != a.binding.Suite:
 		return invalid("the relay envelope names another suite than its attempt")
-	case ids.SignerIDFromUUID(header.RecipientSignerID) != a.self:
+	case ids.SignerID(header.RecipientSignerID) != a.self:
 		return invalid("the relay envelope is addressed to another signer")
 	}
 
@@ -570,7 +571,7 @@ func current(
 func (a *liveAttempt) place(
 	env pairing.Envelope, header envelope.Header, plaintext []byte, about pairing.EnvelopeCorrelation,
 ) (admitted, *pairing.SignerFrame) {
-	sender := ids.SignerIDFromUUID(header.SenderSignerID)
+	sender := ids.SignerID(header.SenderSignerID)
 	hash := wireHash(env)
 
 	a.mu.Lock()
@@ -661,12 +662,15 @@ func (a *liveAttempt) nextOutbound(to ids.SignerID) (uint64, error) {
 	defer a.mu.Unlock()
 
 	if a.closed {
-		return 0, fmt.Errorf("this attempt has already ended: %w", errorz.CeremonyAborted)
+		return 0, werr.Wrapf(errorz.CeremonyAborted, "this attempt has already ended")
 	}
 
 	if a.outbound[to] >= math.MaxInt64 {
-		return 0, fmt.Errorf("this attempt has sent signer %s every ordinal the relay contract can carry: %w",
-			to, errorz.BackendFailure)
+		return 0, werr.Wrapf(
+			errorz.BackendFailure,
+			"this attempt has sent signer %s every ordinal the relay contract can carry",
+			to,
+		)
 	}
 
 	a.outbound[to]++
@@ -681,8 +685,11 @@ func (a *liveAttempt) retain(env pairing.Envelope) error {
 	defer a.mu.Unlock()
 
 	if len(a.unstored) >= outstandingCapacity {
-		return fmt.Errorf("the Hub has confirmed none of the last %d envelopes this attempt sent: %w",
-			outstandingCapacity, errorz.BackendFailure)
+		return werr.Wrapf(
+			errorz.BackendFailure,
+			"the Hub has confirmed none of the last %d envelopes this attempt sent",
+			outstandingCapacity,
+		)
 	}
 
 	retained := &retainedEnvelope{
@@ -745,17 +752,17 @@ func wireEnvelope(sealed *envelope.Envelope) pairing.Envelope {
 		Ciphertext:      sealed.Ciphertext,
 		SenderSignature: sealed.SenderSignature,
 		ProtocolVersion: header.ProtocolVersion,
-		MessageID:       ids.MessageIDFromUUID(header.MessageID),
-		AccountID:       ids.AccountIDFromUUID(header.AccountID),
+		MessageID:       ids.MessageID(header.MessageID),
+		AccountID:       ids.AccountID(header.AccountID),
 		// The routing projection of the signed header's own manifest hash:
 		// the Hub compares the two before it stores anything, and an envelope
 		// that omitted it would disagree with every header there is.
 		AccountManifestHash: []byte(header.AccountManifestHash),
 		KeyEpoch:            header.KeyEpoch,
-		AttemptID:           ids.AttemptIDFromUUID(header.AttemptID),
+		AttemptID:           ids.AttemptID(header.AttemptID),
 		Suite:               header.Suite,
-		SenderSignerID:      ids.SignerIDFromUUID(header.SenderSignerID),
-		RecipientSignerID:   ids.SignerIDFromUUID(header.RecipientSignerID),
+		SenderSignerID:      ids.SignerID(header.SenderSignerID),
+		RecipientSignerID:   ids.SignerID(header.RecipientSignerID),
 		Round:               header.Round,
 		Sequence:            header.Sequence,
 		IssuedAtUnixMs:      header.CreatedAtUnixMs,

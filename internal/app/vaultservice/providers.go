@@ -1,8 +1,6 @@
 package vaultservice
 
 import (
-	"time"
-
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
@@ -29,10 +27,6 @@ func ProvideIdentity(custodian *keyprotector.APICustodian) Identity { return cus
 // ProvideAuditAppender binds the append-only chain. The decision transaction
 // is the caller: auditservice opens none of its own.
 func ProvideAuditAppender(service *auditservice.Service) AuditAppender { return service }
-
-// ProvideClock is the wall clock in production. Tests hand the service their
-// own so an expired window is a decision rather than a sleep.
-func ProvideClock() Clock { return time.Now }
 
 var _ Authorizer = (*authservice.Service)(nil)
 

@@ -3,9 +3,9 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
+	"github.com/gokern/werr/v2"
 	"github.com/ogen-go/ogen/ogenerrors"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -56,7 +56,7 @@ func (h *Handler) HandleAuth(ctx context.Context, _ oas.OperationName, t oas.Aut
 	}
 	p, err := h.auth.Authenticate(ctx, t.Token, active)
 	if err != nil {
-		return ctx, fmt.Errorf("authenticating bearer: %w", err)
+		return ctx, werr.Wrapf(err, "authenticating bearer")
 	}
 
 	return context.WithValue(ctx, principalKey{}, p), nil

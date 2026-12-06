@@ -2,9 +2,9 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 )
 
@@ -21,12 +21,12 @@ import (
 // which is exactly the "uncertain material was activated" outcome the
 // quarantine exists to prevent.
 func (c *Ceremonies) ReconcileNativeState(ctx context.Context) error {
-	now := c.now().UTC()
+	now := c.now()
 
 	err := c.manager.Do(ctx, func(ctx context.Context) error {
 		attempts, attemptErr := c.attempts.MarkNonTerminalNativeStateLost(ctx, now)
 		if attemptErr != nil {
-			return fmt.Errorf("marking live attempts lost: %w", attemptErr)
+			return werr.Wrapf(attemptErr, "marking live attempts lost")
 		}
 
 		material, quarantineErr := c.quarantine(ctx, now)
@@ -42,7 +42,7 @@ func (c *Ceremonies) ReconcileNativeState(ctx context.Context) error {
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("reconciling native attempt state: %w", err)
+		return werr.Wrapf(err, "reconciling native attempt state")
 	}
 
 	return nil
@@ -52,7 +52,7 @@ func (c *Ceremonies) ReconcileNativeState(ctx context.Context) error {
 // The preceding shutdown step aborts native computations and terminates their
 // attempts; restart reconciliation repairs anything that step could not reach.
 func (c *Ceremonies) QuarantinePendingMaterial(ctx context.Context) error {
-	now := c.now().UTC()
+	now := c.now()
 
 	err := c.manager.Do(ctx, func(ctx context.Context) error {
 		_, quarantineErr := c.quarantine(ctx, now)
@@ -60,7 +60,7 @@ func (c *Ceremonies) QuarantinePendingMaterial(ctx context.Context) error {
 		return quarantineErr
 	})
 	if err != nil {
-		return fmt.Errorf("quarantining pending key material: %w", err)
+		return werr.Wrapf(err, "quarantining pending key material")
 	}
 
 	return nil
@@ -75,12 +75,12 @@ func (c *Ceremonies) QuarantinePendingMaterial(ctx context.Context) error {
 func (c *Ceremonies) quarantine(ctx context.Context, now time.Time) (int64, error) {
 	material, err := c.materials.QuarantinePending(ctx, now)
 	if err != nil {
-		return 0, fmt.Errorf("quarantining pending key material: %w", err)
+		return 0, werr.Wrapf(err, "quarantining pending key material")
 	}
 
 	_, err = c.epochs.QuarantineWithQuarantinedMaterial(ctx, now)
 	if err != nil {
-		return 0, fmt.Errorf("quarantining the epochs of quarantined material: %w", err)
+		return 0, werr.Wrapf(err, "quarantining the epochs of quarantined material")
 	}
 
 	return material, nil

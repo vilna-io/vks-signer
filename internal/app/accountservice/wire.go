@@ -13,7 +13,6 @@ import "github.com/google/wire"
 var sharedSeams = wire.NewSet(
 	ProvideManager,
 	ProvideAuditAppender,
-	ProvideClock,
 )
 
 // ceremonySeams are the ceremony half's own bindings, without the shared three

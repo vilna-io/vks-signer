@@ -37,13 +37,11 @@ func TestEventTypesAreUniqueAndLowercase(t *testing.T) {
 func TestCloneIsolatesEveryMutableField(t *testing.T) {
 	t.Parallel()
 
-	vaultID := ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
-	accountID := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 	previous := "sha256:aa"
-	signerID, err := ids.NewSignerID()
-	require.NoError(t, err)
-	eventID, err := ids.NewEventID()
-	require.NoError(t, err)
+	signerID := ids.NewSignerID()
+	eventID := ids.NewEventID()
 
 	base := &audit.Event{
 		EventID:           eventID,
@@ -63,8 +61,8 @@ func TestCloneIsolatesEveryMutableField(t *testing.T) {
 
 	clone := base.Clone()
 	*clone.PreviousEventHash = "sha256:zz"
-	*clone.VaultID = ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
-	*clone.AccountID = ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	*clone.VaultID = ids.VaultID(uuid.Must(uuid.NewV7()))
+	*clone.AccountID = ids.AccountID(uuid.Must(uuid.NewV7()))
 	clone.CanonicalBytes[0] = 0xff
 	clone.IdentitySignature[0] = 0xff
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
@@ -24,7 +25,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakeaccount"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // A vault is addressed by its VaultID — the same identifier the hub's vault_id
@@ -44,7 +44,7 @@ func TestGetVaultMapsTheVaultIDAndPublishesTheRoster(t *testing.T) {
 	got, ok := answer.(*oas.VaultResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
-	require.Equal(t, ids.VaultIDFromUUID(vaultID), vaults.vaultID,
+	require.Equal(t, ids.VaultID(vaultID), vaults.vaultID,
 		"the resource vault_id must be mapped onto the domain VaultID")
 	require.Equal(t, vaultID, got.Item.VaultID)
 	require.Equal(t, oas.VaultStateInvited, got.Item.State)
@@ -186,7 +186,7 @@ func TestGetAccountMapsTheAccountID(t *testing.T) {
 	got, ok := answer.(*oas.AccountResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
-	require.Equal(t, ids.AccountIDFromUUID(accountID), accounts.accountID)
+	require.Equal(t, ids.AccountID(accountID), accounts.accountID)
 	require.Equal(t, accountID, got.Item.AccountID)
 	require.Equal(t, oas.AccountStateActive, got.Item.State)
 	require.Equal(t, "evm", string(got.Item.AddressFormat))
@@ -291,7 +291,7 @@ func TestGetTransactionPublishesTheTypedViewAndNotTheIntent(t *testing.T) {
 	got, ok := answer.(*oas.TransactionResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
-	require.Equal(t, ids.IntentIDFromUUID(transactionID), transactions.intentID)
+	require.Equal(t, ids.IntentID(transactionID), transactions.intentID)
 	require.Equal(t, transactionID, got.Item.TransactionID)
 	require.Equal(t, "transfer", got.Item.Kind)
 	require.Equal(t, "eip155:11155111", got.Item.ChainGid)
@@ -604,7 +604,7 @@ func TestGetInvitationMapsTheVaultIDAndKeepsItInvited(t *testing.T) {
 	got, ok := answer.(*oas.VaultResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
-	require.Equal(t, ids.VaultIDFromUUID(invitationID), vaults.vaultID,
+	require.Equal(t, ids.VaultID(invitationID), vaults.vaultID,
 		"the route's invitation_id must be mapped onto the domain VaultID")
 	require.Equal(t, invitationID, got.Item.VaultID)
 	require.Equal(t, oas.VaultStateInvited, got.Item.State)
@@ -662,8 +662,8 @@ func fixtureTransaction(
 	accountID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000c4")
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(transactionID),
-		AccountID:   ids.AccountIDFromUUID(accountID),
+		IntentID:    ids.IntentID(transactionID),
+		AccountID:   ids.AccountID(accountID),
 		Kind:        evm.ActionTransfer.Kind(),
 		ChainGID:    "eip155:11155111",
 		State:       transactiondomain.StatePendingDecision,

@@ -2,8 +2,9 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -52,7 +53,7 @@ func (c *Ceremonies) Succeed(ctx context.Context, outcome Outcome) (*account.Att
 		return recordErr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("recording the ceremony outcome: %w", err)
+		return nil, werr.Wrapf(err, "recording the ceremony outcome")
 	}
 
 	return committed, nil
@@ -83,7 +84,7 @@ func (c *Ceremonies) Fail(
 		return failErr
 	})
 	if err != nil {
-		return false, fmt.Errorf("failing the ceremony attempt: %w", err)
+		return false, werr.Wrapf(err, "failing the ceremony attempt")
 	}
 
 	return recorded, nil
@@ -107,11 +108,11 @@ func (c *Ceremonies) recordOutcome(ctx context.Context, outcome Outcome) (*accou
 
 	stored := outcome.Response.Encode()
 	hash := artifact.Hash(stored)
-	ended := c.now().UTC()
+	ended := c.now()
 
 	err = locked.Succeed(stored, hash, ended)
 	if err != nil {
-		return nil, fmt.Errorf("marking the attempt succeeded: %w", err)
+		return nil, werr.Wrapf(err, "marking the attempt succeeded")
 	}
 
 	err = c.write(ctx, locked)
@@ -135,7 +136,7 @@ func (c *Ceremonies) recordOutcome(ctx context.Context, outcome Outcome) (*accou
 	subject := audit.AccountSubject(locked.AccountID)
 	_, err = c.auditor.Append(ctx, subject, outcome.AuditEvent, hash, ended)
 	if err != nil {
-		return nil, fmt.Errorf("recording the ceremony outcome audit event: %w", err)
+		return nil, werr.Wrapf(err, "recording the ceremony outcome audit event")
 	}
 
 	return locked.Clone(), nil
@@ -145,11 +146,11 @@ func (c *Ceremonies) failClosedAttempt(
 	ctx context.Context,
 	locked *account.Attempt,
 ) (*account.Attempt, error) {
-	ended := c.now().UTC()
+	ended := c.now()
 
 	err := locked.Fail(account.ReasonAccountClosed, ended)
 	if err != nil {
-		return nil, fmt.Errorf("marking the attempt failed: %w", err)
+		return nil, werr.Wrapf(err, "marking the attempt failed")
 	}
 
 	err = c.write(ctx, locked)
@@ -165,7 +166,7 @@ func (c *Ceremonies) failClosedAttempt(
 		ended,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("recording the closed account's failed attempt: %w", err)
+		return nil, werr.Wrapf(err, "recording the closed account's failed attempt")
 	}
 
 	return locked.Clone(), nil
@@ -181,13 +182,13 @@ func (c *Ceremonies) persistMaterial(ctx context.Context, material *account.Mate
 
 	_, err := c.materials.Insert(ctx, material)
 	if err != nil {
-		return fmt.Errorf("inserting the key material: %w", err)
+		return werr.Wrapf(err, "inserting the key material")
 	}
 
 	materialSubject := audit.AccountSubject(material.AccountID)
 	_, err = c.auditor.Append(ctx, materialSubject, audit.EventMaterialPersisted, material.SealedHash, now)
 	if err != nil {
-		return fmt.Errorf("recording the persisted material: %w", err)
+		return werr.Wrapf(err, "recording the persisted material")
 	}
 
 	return nil
@@ -204,14 +205,14 @@ func (c *Ceremonies) recordFailure(
 		return false, err
 	}
 
-	ended := c.now().UTC()
+	ended := c.now()
 
 	// Terminate is the domain's own mapping from the terminal state to the
 	// command that owns its reason and its instant shape, shared with the
 	// signing path so the two cannot record one state differently.
 	err = locked.Terminate(state, code, ended)
 	if err != nil {
-		return false, fmt.Errorf("marking the attempt terminal: %w", err)
+		return false, werr.Wrapf(err, "marking the attempt terminal")
 	}
 
 	err = c.write(ctx, locked)
@@ -222,7 +223,7 @@ func (c *Ceremonies) recordFailure(
 	failureSubject := audit.AccountSubject(locked.AccountID)
 	_, err = c.auditor.Append(ctx, failureSubject, audit.EventCeremonyFailed, locked.RequestHash, ended)
 	if err != nil {
-		return false, fmt.Errorf("recording the failed attempt: %w", err)
+		return false, werr.Wrapf(err, "recording the failed attempt")
 	}
 
 	return true, nil

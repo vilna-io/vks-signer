@@ -1,10 +1,10 @@
 package hubclient
 
 import (
-	"fmt"
 	"sync"
 
 	"buf.build/go/protovalidate"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 	"google.golang.org/grpc"
@@ -79,7 +79,7 @@ func (s *Stream) Send(frame pairing.SignerFrame) error {
 
 	err = s.stream.Send(wire)
 	if err != nil {
-		return fmt.Errorf("sending a %s frame to the Hub: %w", frame.Kind, err)
+		return werr.Wrapf(err, "sending a %s frame to the Hub", frame.Kind)
 	}
 
 	return nil
@@ -95,7 +95,7 @@ func (s *Stream) Send(frame pairing.SignerFrame) error {
 func (s *Stream) Recv() (pairing.HubFrame, error) {
 	wire, err := s.stream.Recv()
 	if err != nil {
-		return pairing.HubFrame{}, fmt.Errorf("receiving from the Hub: %w", err)
+		return pairing.HubFrame{}, werr.Wrapf(err, "receiving from the Hub")
 	}
 	if wire.WhichPayload() == relayv1.HubFrame_SignerBundleResult_case {
 		lookupErr := s.acceptLookup(wire.GetSignerBundleResult())
@@ -121,7 +121,7 @@ func (s *Stream) Recv() (pairing.HubFrame, error) {
 			return decoded, decodeErr
 		}
 		if decoded.Kind == pairing.HubFrameControl || decoded.Kind == pairing.HubFrameEnvelope {
-			return decoded, fmt.Errorf("the Hub frame violates the protobuf contract: %w", pairing.ErrUndecodableFrame)
+			return decoded, werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
 		}
 
 		return pairing.HubFrame{}, unmappable("the Hub session frame violates the protobuf contract")
@@ -143,7 +143,7 @@ func (s *Stream) Close() error {
 
 		err := s.connection.Close()
 		if err != nil {
-			s.closeErr = fmt.Errorf("closing the Hub relay channel: %w", err)
+			s.closeErr = werr.Wrapf(err, "closing the Hub relay channel")
 		}
 	})
 

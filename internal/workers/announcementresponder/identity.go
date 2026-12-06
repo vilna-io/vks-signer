@@ -2,7 +2,8 @@ package announcementresponder
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/gokern/werr/v2"
 
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -37,7 +38,7 @@ type noDecisionIdentity struct{ identity IdentityMetadata }
 func (i noDecisionIdentity) Metadata(ctx context.Context) (domainsigner.Identity, error) {
 	metadata, err := i.identity.Metadata(ctx)
 	if err != nil {
-		return domainsigner.Identity{}, fmt.Errorf("reading this signer's public metadata: %w", err)
+		return domainsigner.Identity{}, werr.Wrapf(err, "reading this signer's public metadata")
 	}
 
 	return metadata, nil
@@ -58,7 +59,8 @@ func (noDecisionIdentity) SignTransactionDecisionCanonical(
 }
 
 func noDecision() error {
-	return fmt.Errorf(
-		"the signer process cannot sign a manager decision; that is the API process's capability: %w",
-		errorz.BackendFailure)
+	return werr.Wrapf(
+		errorz.BackendFailure,
+		"the signer process cannot sign a manager decision; that is the API process's capability",
+	)
 }

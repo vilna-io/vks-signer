@@ -100,7 +100,7 @@ func TestExactlyTheAllowListedRefusalsAreRemembered(t *testing.T) {
 func TestTheSameAttemptWithDifferentBytesIsNotAnsweredFromMemory(t *testing.T) {
 	t.Parallel()
 
-	attempt := ids.AttemptIDFromUUID(uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"))
+	attempt := ids.AttemptID(uuid.MustParse("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"))
 
 	first := pairing.Control{
 		Class: pairing.ControlSigningAttempt, AttemptID: attempt, Canonical: []byte("the first bytes"),
@@ -173,7 +173,7 @@ func TestAnAttemptLessControlIsKeyedOnItsOwnDigestAlone(t *testing.T) {
 		memoryKey(first),
 		"the identity digest was carried twice in the attempt-less key")
 
-	attempt := ids.AttemptIDFromUUID(uuid.MustParse("cccccccc-cccc-4ccc-8ccc-cccccccccccc"))
+	attempt := ids.AttemptID(uuid.MustParse("cccccccc-cccc-4ccc-8ccc-cccccccccccc"))
 	bearing := pairing.Control{
 		Class: pairing.ControlSigningAttempt, AttemptID: attempt, Canonical: []byte("the attempt's bytes"),
 	}

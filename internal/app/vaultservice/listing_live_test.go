@@ -70,7 +70,7 @@ func seedVaultAt(
 	require.NoError(t, manifest.Validate())
 
 	row := vault.New(
-		ids.VaultIDFromUUID(vaultID), manifest, received,
+		ids.VaultID(vaultID), manifest, received,
 		time.UnixMilli(manifest.ExpiresAtUnixMs).UTC())
 
 	require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {

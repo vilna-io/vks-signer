@@ -7,8 +7,8 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -27,12 +27,12 @@ func (h *Handler) ListTransactions(
 ) (oas.ListTransactionsRes, error) {
 	resp, err := h.transactions.ListAndCount(ctx, principal(ctx), decode.ToTransactionListDTO(params))
 	if err != nil {
-		return nil, fmt.Errorf("reading the transaction page: %w", err)
+		return nil, werr.Wrapf(err, "reading the transaction page")
 	}
 
 	items, err := encode.ToTransactions(resp.Items)
 	if err != nil {
-		return nil, fmt.Errorf("rendering the transaction page: %w", err)
+		return nil, werr.Wrapf(err, "rendering the transaction page")
 	}
 
 	return &oas.ListTransactionsResponse{Items: items, Pager: encode.ToPager(resp.Pager)}, nil
@@ -45,18 +45,18 @@ func (h *Handler) GetTransaction(
 	ctx context.Context,
 	params oas.GetTransactionParams,
 ) (oas.GetTransactionRes, error) {
-	found, err := h.transactions.Find(ctx, principal(ctx), ids.IntentIDFromUUID(params.TransactionID))
+	found, err := h.transactions.Find(ctx, principal(ctx), ids.IntentID(params.TransactionID))
 	if err != nil {
 		if errors.Is(err, errorz.TransactionNotFound) {
 			return problem.NotFound(), nil
 		}
 
-		return nil, fmt.Errorf("reading the transaction: %w", err)
+		return nil, werr.Wrapf(err, "reading the transaction")
 	}
 
 	item, err := encode.ToTransaction(found.Item)
 	if err != nil {
-		return nil, fmt.Errorf("rendering the transaction: %w", err)
+		return nil, werr.Wrapf(err, "rendering the transaction")
 	}
 
 	return &oas.TransactionResponse{Item: item}, nil
@@ -108,7 +108,7 @@ func (h *Handler) decideTransaction(
 
 	item, err := encode.ToTransaction(decided.Item)
 	if err != nil {
-		return nil, fmt.Errorf("rendering the decided transaction: %w", err)
+		return nil, werr.Wrapf(err, "rendering the decided transaction")
 	}
 
 	return &oas.TransactionResponse{Item: item}, nil
@@ -129,6 +129,6 @@ func transactionDecisionRefusal(err error) (transactionDecisionRes, error) {
 	case errors.Is(err, transactiondomain.ErrExpired):
 		return problem.Precondition(problem.ResolveOr(err, errorz.TransactionExpired)), nil
 	default:
-		return nil, fmt.Errorf("deciding the transaction: %w", err)
+		return nil, werr.Wrapf(err, "deciding the transaction")
 	}
 }
