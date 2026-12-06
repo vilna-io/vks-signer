@@ -138,6 +138,9 @@ func TestControlOverloadIsNotRemembered(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
+	// The redelivery may land on a control the strand is still working, which
+	// coalesces into a lease extension instead of a second reaction.
+	self.allowLeaseExtensions(t)
 
 	self.controls.reply = &pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,
