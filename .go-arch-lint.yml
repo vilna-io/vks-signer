@@ -192,7 +192,7 @@ deps:
 
   # workers has NO app grant, and the omission is the rule: a worker owns
   # narrow service and repository methods shaped by what its job needs, and
-  # never reaches a transport-facing app service for reference data
+  # never reaches a transport-facing app service for reference data.
   # The grant was present and dead — no worker has ever
   # imported internal/app — which is the worst state for a permission: it
   # licensed the shape the design forbids and nothing would have reported
@@ -220,9 +220,9 @@ deps:
   entrypoints:
     anyProjectDeps: true # binary main(): starts bootstrap
 
-  # cmd/<binary>/main.go is the thinnest possible wrapper: it calls its matching entrypoints/<binary>.Run(ctx) and hands the
-  # returned error to bootstrap.Exit — the single process-exit funnel
-  # (bootstrap.Exit). Those two are its
+  # cmd/<binary>/main.go is the thinnest possible wrapper: it calls its
+  # matching entrypoints/<binary>.Run(ctx) and hands the returned error to
+  # bootstrap.Exit — the single process-exit funnel. Those two are its
   # only intended edges; naming them explicitly documents that instead of
   # leaving cmd as wide as bootstrap/entrypoints themselves.
   cmd:

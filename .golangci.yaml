@@ -130,7 +130,7 @@ linters:
         # The domain layer's purity, machine-checked. go-arch-lint governs
         # this module's own components; third-party infrastructure is outside
         # its reach (depOnAnyVendor), so a driver, broker client or HTTP type
-        # reaching a domain package would otherwise be caught only in review
+        # reaching a domain package would otherwise be caught only in review.
         # Deny the roots — subpackages inherit.
         domain-purity:
           list-mode: lax
@@ -240,7 +240,7 @@ linters:
           msg: writes to the container filesystem — a mounted path is the exception and says so with a justified nolint
         # zerolog's Fatal and Panic end the process from a log
         # line — os.Exit(1) and panic() once the event is sent — which takes
-        # process death away from the single exit funnel in cmd/main
+        # process death away from the single exit funnel in cmd/main.
         # The level an operator sets is their floor
         # to choose; how the process dies is not.
         - pattern: '^log\.(Fatal|Panic)$'
@@ -280,7 +280,7 @@ linters:
 
     godot:
       # A `go-enum` ENUM(...) block is generator input that has to sit inside the
-      # declaration's doc comment, because that is where go-enum reads it
+      # declaration's doc comment, because that is where go-enum reads it.
       # Go's own definition of a directive comment —
       # `//(line |extern |export |[a-z0-9]+:[a-z0-9])` — does not cover it, so a
       # prose check reads the block as the end of the sentence. Excluded by shape
@@ -461,10 +461,10 @@ linters:
       - path: "cmd"
         linters: [funlen]
       # An entrypoint's Run is a flat sequence of composition steps in a fixed
-      # order, and a helper
-      # performing several of them hides the order the whole layout exists to
-      # make visible. A length check therefore argues against that layout, so both of them are off here — revive's, and funlen's
-      # statement count, which cmd/ is already excluded from for the same reason.
+      # order, and a helper performing several of them hides the order the
+      # whole layout exists to make visible. A length check therefore argues
+      # against that layout, so both of them are off here — revive's, and
+      # funlen's statement count, which cmd/ is already excluded from for the same reason.
       #
       # The complexity checks go with them, and for the same reason rather than
       # a weaker one: every step that can fail contributes its own `if err !=
@@ -499,7 +499,7 @@ linters:
           - dupl
           - err113
           - exhaustruct_v5
-          # R24's filesystem ban is about the binary inside its container. Test
+          # The filesystem-write ban is about the binary inside its container. Test
           # code never ships in the image, and a fixture writing into t.TempDir
           # is the normal shape.
           - forbidigo

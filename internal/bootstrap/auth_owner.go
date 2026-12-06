@@ -244,7 +244,7 @@ func RemoveInitialOwnerCredentials(dataDir string, userID auth.UserID, credentia
 		return nil
 	}
 
-	//nolint:forbidigo // cleanup of the owner credential file this process created
+	//nolint:forbidigo // cleanup of the delivered 0600 owner credential file for this generation
 	err = os.Remove(path)
 	if err != nil {
 		return fmt.Errorf("owner credential operation: %w", err)
