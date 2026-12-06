@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"

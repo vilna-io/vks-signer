@@ -7,20 +7,20 @@ import (
 
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func (h *Handler) CreateSession(ctx context.Context, req *oas.CreateSessionRequest) (oas.CreateSessionRes, error) {
 	value, err := h.auth.CreateSession(
 		ctx,
-		auth_service.CreateSessionDTO{Login: string(req.Login), Password: []byte(req.Password)},
+		authservice.CreateSessionDTO{Login: string(req.Login), Password: []byte(req.Password)},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("handling authentication operation: %w", err)
@@ -75,13 +75,13 @@ func (h *Handler) ActivateCurrentSession(
 	req *oas.ActivateCurrentSessionRequest,
 	_ oas.ActivateCurrentSessionParams,
 ) (oas.ActivateCurrentSessionRes, error) {
-	dto := auth_service.ActivateDTO{Password: []byte(req.Password), Login: nil, TOTP: nil}
+	dto := authservice.ActivateDTO{Password: []byte(req.Password), Login: nil, TOTP: nil}
 	if req.Login.Set {
 		login := string(req.Login.Value)
 		dto.Login = &login
 	}
 	if req.Totp.Set {
-		dto.TOTP = &auth_service.SetupProof{
+		dto.TOTP = &authservice.SetupProof{
 			SetupID: ids.GenerationIDFromUUID(req.Totp.Value.SetupID),
 			Code:    string(req.Totp.Value.Code),
 		}
@@ -123,7 +123,7 @@ func (h *Handler) ConfirmMeTOTPSetup(
 	value, err := h.auth.ConfirmTOTPSetup(
 		ctx,
 		principal(ctx),
-		auth_service.ConfirmSetupDTO{
+		authservice.ConfirmSetupDTO{
 			SetupID:      ids.GenerationIDFromUUID(req.SetupID),
 			Code:         string(req.Code),
 			Confirmation: decode.ToOptionalConfirmation(req.Confirmation),
@@ -147,7 +147,7 @@ func (h *Handler) ChangeMePassword(
 	err := h.auth.ChangePassword(
 		ctx,
 		principal(ctx),
-		auth_service.ChangePasswordDTO{
+		authservice.ChangePasswordDTO{
 			Password:     []byte(req.Password),
 			Confirmation: decode.ToConfirmation(req.Confirmation),
 		},
@@ -175,7 +175,7 @@ func (h *Handler) ListUsers(ctx context.Context, params oas.ListUsersParams) (oa
 	value, err := h.auth.ListUsers(
 		ctx,
 		principal(ctx),
-		auth_service.ListUsersDTO{
+		authservice.ListUsersDTO{
 			Pagination: paging.Pagination{
 				Limit:  int(params.Limit.Or(0)),
 				Page:   int(params.Page.Or(0)),
@@ -210,7 +210,7 @@ func (h *Handler) CreateUser(
 	value, err := h.auth.CreateUser(
 		ctx,
 		principal(ctx),
-		auth_service.CreateUserDTO{Login: string(req.Login), Confirmation: decode.ToConfirmation(req.Confirmation)},
+		authservice.CreateUserDTO{Login: string(req.Login), Confirmation: decode.ToConfirmation(req.Confirmation)},
 	)
 	if err != nil {
 		return nil, fmt.Errorf("handling authentication operation: %w", err)

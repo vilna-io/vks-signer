@@ -18,7 +18,7 @@ var ErrForbiddenQuorum = errors.New("mpc: the access structure refused this quor
 // being used in — the header on a share does not name the rule or the suite it
 // was sealed under, or the material a request carries is not the one a running
 // attempt's account manifest describes. It is attempt-terminal and never retried
-// (workers/announcement_responder's classifyExecution treats it as permanent), because
+// (workers/announcementresponder's classifyExecution treats it as permanent), because
 // nothing about a mismatched identity repairs itself.
 var ErrManifestMismatch = errors.New("mpc: key material or manifest does not match this ceremony")
 

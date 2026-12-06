@@ -1,4 +1,3 @@
-//nolint:testpackage // exercises the unexported wire decoder at the wire-to-service seam.
 package hubclient
 
 import (
@@ -13,7 +12,7 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -22,7 +21,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
-	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcement_responder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 func accountClosedTestNow() time.Time {

@@ -8,15 +8,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc/credentials"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
-	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/internal/transport/announcement_responder"
-	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcement_responder"
+	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 //go:generate go tool wire
@@ -39,7 +39,7 @@ func Wire(
 	session config.HubSessionConfig,
 	track *watchdog.Track,
 	hubTransport credentials.TransportCredentials,
-) *announcement_responder.Supervisor {
+) *announcementresponder.Supervisor {
 	panic(wire.Build(
 		postgres.ProviderSet,
 
@@ -49,7 +49,7 @@ func Wire(
 		vaultservice.AnnouncementsProviderSet,
 
 		workersannouncementresponder.ProviderSet,
-		announcement_responder.ProviderSet,
+		announcementresponder.ProviderSet,
 
 		ProvideDatabase,
 		ProvideBackend,

@@ -17,7 +17,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
-	"github.com/vilna-io/vks-signer/internal/transport/announcement_responder"
+	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
 const (
@@ -58,7 +58,7 @@ func TestAnUnpairedSignerIsReadyAndStaysReady(t *testing.T) {
 	database := pgtest.New(t, migrationsPath)
 	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
 
-	require.Equal(t, announcement_responder.StatusUnpaired, running.supervisor.Status())
+	require.Equal(t, announcementresponder.StatusUnpaired, running.supervisor.Status())
 
 	require.Never(t, func() bool { return !running.probeIsReady(t) }, 2*time.Second, 100*time.Millisecond,
 		"an unpaired signer withdrew readiness")
@@ -82,14 +82,14 @@ func TestShutdownWithdrawsReadinessAndZeroizesCustodyLast(t *testing.T) {
 	// Readiness is not asserted here on purpose: the probe server itself is
 	// stopped on the way out, so a probe that no longer answers proves
 	// nothing about withdrawal. What the shutdown sequence does, and in which
-	// order, is held by internal/transport/announcement_responder's own tests; what this one
+	// order, is held by internal/transport/announcementresponder's own tests; what this one
 	// adds is that the real process reaches DRAINING and exits cleanly.
-	require.Equal(t, announcement_responder.StatusDraining, running.supervisor.Status())
+	require.Equal(t, announcementresponder.StatusDraining, running.supervisor.Status())
 }
 
 type runningSigner struct {
 	probeAddress string
-	supervisor   *announcement_responder.Supervisor
+	supervisor   *announcementresponder.Supervisor
 	custodian    *keyprotector.SignerCustodian
 	client       *http.Client
 	cancel       context.CancelFunc
@@ -149,7 +149,7 @@ func startSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	listening := make(chan string, 1)
-	composed := make(chan *announcement_responder.Supervisor, 1)
+	composed := make(chan *announcementresponder.Supervisor, 1)
 	custody := make(chan *keyprotector.SignerCustodian, 1)
 
 	running := &runningSigner{
@@ -160,7 +160,7 @@ func startSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 	go func() {
 		done <- runProcess(ctx, observers{
 			listening:  func(address string) { listening <- address },
-			supervisor: func(s *announcement_responder.Supervisor) { composed <- s },
+			supervisor: func(s *announcementresponder.Supervisor) { composed <- s },
 			custody:    func(c *keyprotector.SignerCustodian) { custody <- c },
 		})
 	}()
@@ -188,7 +188,7 @@ func startSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 // custodian, the backend check — leaves readiness never granted, and a
 // poll-only wait would report that as a timeout instead of as the error the
 // process actually returned.
-func waitReady(t *testing.T, running *runningSigner, composed <-chan *announcement_responder.Supervisor) {
+func waitReady(t *testing.T, running *runningSigner, composed <-chan *announcementresponder.Supervisor) {
 	t.Helper()
 
 	deadline := time.After(processPatience)
@@ -291,9 +291,9 @@ func TestTheNormativeRuntimeValuesComeFromTheRuntimeNotTheEnvironment(t *testing
 	require.Equal(t, time.Second, runtime.PairingPollInterval)
 	require.Equal(t, 64, runtime.ControlQueueCapacity)
 	require.Equal(t, 2, runtime.ControlConcurrency)
-	require.Equal(t, announcement_responder.NormativePairingPollInterval, runtime.PairingPollInterval)
-	require.Equal(t, announcement_responder.NormativeControlQueueCapacity, runtime.ControlQueueCapacity)
-	require.Equal(t, announcement_responder.NormativeControlConcurrency, runtime.ControlConcurrency)
+	require.Equal(t, announcementresponder.NormativePairingPollInterval, runtime.PairingPollInterval)
+	require.Equal(t, announcementresponder.NormativeControlQueueCapacity, runtime.ControlQueueCapacity)
+	require.Equal(t, announcementresponder.NormativeControlConcurrency, runtime.ControlConcurrency)
 
 	// Tunable, and carried through from the environment the process read.
 	require.Equal(t, 2*time.Second, runtime.HandshakeTimeout)
@@ -323,7 +323,7 @@ func TestIdentityCustodyIsZeroizedOnlyAfterTheWorkerStops(t *testing.T) {
 	_, err := running.custodian.Metadata(t.Context())
 	require.NoError(t, err)
 
-	require.Equal(t, announcement_responder.StatusUnpaired, running.supervisor.Status(),
+	require.Equal(t, announcementresponder.StatusUnpaired, running.supervisor.Status(),
 		"the supervisor was still running when custody was asked")
 
 	require.NoError(t, running.wait(t))

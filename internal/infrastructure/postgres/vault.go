@@ -14,8 +14,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/decode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/encode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
-	"github.com/vilna-io/vks-signer/pkg/gokit/mix"
-	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+	"github.com/vilna-io/vks-signer/pkg/mix"
+	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type VaultRepo struct {

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#MISE description="pkg/ imports nothing from this module's internal/, tests included — the independence that makes a pkg/ package extractable"
+
+set -eu
+
+# arch-lint cannot express this: every component, a pkg/ package's own included,
+# is granted errorz, domain_ids and domain_shared through commonComponents, and
+# arch-lint never reads _test.go files. The module path comes from `go list -m`
+# so the pattern survives a rename. `-tags integration` brings in test files
+# behind the build tag the lint config also builds with.
+[ -d pkg ] || { echo "no pkg — nothing to check"; exit 0; }
+
+module=$(go list -m)
+
+# One "<package> <import>" line per import of a package under pkg/: its own,
+# its in-package tests' and its external tests'.
+# A failing `go list` fails the task: its output is read into a variable first, so
+# a pipe cannot hide the exit status.
+imports=$(go list -tags integration -f '{{$p := .ImportPath}}{{range .Imports}}{{$p}} {{.}}{{"\n"}}{{end}}{{range .TestImports}}{{$p}} {{.}}{{"\n"}}{{end}}{{range .XTestImports}}{{$p}} {{.}}{{"\n"}}{{end}}' ./pkg/...)
+hits=$(printf '%s\n' "$imports" | awk -v prefix="$module/internal/" 'index($2, prefix) == 1')
+
+if [ -n "$hits" ]; then
+  echo "pkg/ packages importing internal/ (package, import):" >&2
+  printf '%s\n' "$hits" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+echo "pkg OK: no import of $module/internal/ from pkg/"

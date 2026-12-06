@@ -14,7 +14,7 @@ import (
 // ErrSealedShapeInvalid marks a Sealed value whose fields cannot be fed to
 // the AEAD it was encrypted with -- a nonce of the wrong length, or an empty
 // wrapped DEK or ciphertext. It is a plain sentinel, not an errorz value:
-// nothing outside workers/announcement_responder's native-execution classification
+// nothing outside workers/announcementresponder's native-execution classification
 // (classifyExecution's stale table) ever branches on it, and that consumer
 // never crosses an HTTP boundary. Unlike a decode failure (StorageFailure,
 // above), this is a shape a caller handed the protector directly -- keyprotector.Unseal's

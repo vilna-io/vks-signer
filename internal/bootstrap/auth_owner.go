@@ -15,7 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sys/unix"
 
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/pkg/secretbuf"
@@ -31,8 +31,8 @@ const (
 
 type ownerProvisioner interface {
 	InitialOwnerNeeded(ctx context.Context) (bool, error)
-	PrepareFreshOwner(ctx context.Context) (auth_service.PendingOwner, *secretbuf.Buf, error)
-	ProvisionFreshOwner(ctx context.Context, candidate auth_service.PendingOwner) (bool, error)
+	PrepareFreshOwner(ctx context.Context) (authservice.PendingOwner, *secretbuf.Buf, error)
+	ProvisionFreshOwner(ctx context.Context, candidate authservice.PendingOwner) (bool, error)
 }
 
 // ownerFiles groups the fallible durability operations of credential delivery.
@@ -50,7 +50,7 @@ func defaultOwnerFiles() ownerFiles {
 
 // EnsureInitialOwner delivers a fresh candidate only after its verifier commits.
 // Durable database state alone authorizes provisioning, never a local file.
-func EnsureInitialOwner(ctx context.Context, service *auth_service.Service, dataDir string) error {
+func EnsureInitialOwner(ctx context.Context, service *authservice.Service, dataDir string) error {
 	return ensureOwnerDelivery(ctx, service, dataDir, defaultOwnerFiles())
 }
 
@@ -187,7 +187,7 @@ func lockOwnerDirectory(ctx context.Context, dir *os.File) error {
 
 func writeOwnerCandidate(
 	path string,
-	candidate auth_service.PendingOwner,
+	candidate authservice.PendingOwner,
 	password *secretbuf.Buf,
 	files ownerFiles,
 ) error {

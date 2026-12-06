@@ -13,7 +13,7 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
-	"github.com/vilna-io/vks-signer/internal/transport/announcement_responder"
+	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
 // relayContract is the generated V1 vocabulary, and hubclient is the one
@@ -73,7 +73,7 @@ func TestTheSignerBinaryCarriesItsRuntime(t *testing.T) {
 	var found bool
 
 	for _, pkg := range binaryGraph(t) {
-		if pkg.ImportPath == "github.com/vilna-io/vks-signer/internal/transport/announcement_responder" {
+		if pkg.ImportPath == "github.com/vilna-io/vks-signer/internal/transport/announcementresponder" {
 			found = true
 		}
 	}
@@ -81,7 +81,7 @@ func TestTheSignerBinaryCarriesItsRuntime(t *testing.T) {
 	require.True(t, found, "cmd/signer does not reach the session runtime: the graph query names the wrong binary")
 
 	// And the composition root really is this package's.
-	require.NotNil(t, announcement_responder.NormativeConfig)
+	require.NotNil(t, announcementresponder.NormativeConfig)
 }
 
 // binaryGraph asks the toolchain which packages the signer binary is built
@@ -180,7 +180,7 @@ func TestTheSignerProcessServesTheAddressFamiliesItsCertificatesName(t *testing.
 // The chain-family adapters are protocol-bearing code, and the binary links
 // them in exactly three places: the composition root that states the set,
 // the worker that verifies certificates through it, and the attempt execution
-// that prepares and assembles what a plan signs. transaction_service
+// that prepares and assembles what a plan signs. transactionservice
 // deliberately imports only the seam (`chain`): resolving through the set is
 // the point, and a family's payload grammar has no business on any other path.
 func TestTheSignerBinaryLinksTheChainFamiliesOnlyWhereTheyExecute(t *testing.T) {
@@ -193,9 +193,9 @@ func TestTheSignerBinaryLinksTheChainFamiliesOnlyWhereTheyExecute(t *testing.T) 
 	}
 
 	allowed := map[string]bool{
-		"github.com/vilna-io/vks-signer/internal/entrypoints/signer":             true,
-		"github.com/vilna-io/vks-signer/internal/workers/announcement_responder": true,
-		"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt":      true,
+		"github.com/vilna-io/vks-signer/internal/entrypoints/signer":            true,
+		"github.com/vilna-io/vks-signer/internal/workers/announcementresponder": true,
+		"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt":     true,
 	}
 
 	for _, pkg := range binaryGraph(t) {

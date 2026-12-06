@@ -111,8 +111,9 @@ linters:
         - m *testing.M
         - f *fabrix.Fabrix
         - b []byte
-        - js nats.JetStreamContext
+        - js jetstream.JetStream
         - db *postgres.Database
+        - db *tenancy.Database
         - v view.* # view.InvoiceView and friends — app-layer mapper/resolver code
         - r chi.Router
     depguard:
@@ -361,6 +362,13 @@ linters:
           env: upperSnake
           envconfig: upperSnake
 
+    testpackage:
+      # A test file in the package under test is a sanctioned form only as
+      # export_test.go, or under a `//nolint:testpackage` that names the
+      # unexported subject. The linter's default skip-regexp
+      # also exempts any *_internal_test.go, a third form nothing reviews.
+      skip-regexp: '(^|/)export_test\.go$'
+
     testifylint:
       enable-all: true
 
@@ -389,7 +397,7 @@ linters:
       # --- temporary ---
       # reason: paging.Spec.Build errors are returned as they are until error wrapping converges
       ignore-sig-regexps:
-        - '\(github\.com/vilna-io/vks-signer/pkg/gokit/paging\.Spec\[.*\]\)\.Build\('
+        - '\(github\.com/vilna-io/vks-signer/pkg/paging\.Spec\[.*\]\)\.Build\('
 
     tagalign:
       order:
@@ -423,13 +431,20 @@ linters:
           disabled: true
         - name: max-public-structs
           arguments: [30]
-        - name: package-naming
-          disabled: true
-        - name: var-naming
+        - name: receiver-naming
+          # One or two letters. The rule's default checks that a type's receivers
+          # agree within a file; agreement across files is a review matter.
           arguments:
-            - ["ID"]
-            - ["VM"]
-            - - skip-package-name-checks: true
+            - maxLength: 2
+        - name: var-naming
+          # Initialisms keep one case. The allowlist is
+          # empty: allowing "Id" would silence the misspelling this rule exists
+          # for. revive's default blocklist has API, RPC, URL and HTTP but not
+          # CORS. Package names are checked by package-naming, so no third
+          # argument is given.
+          arguments:
+            - []
+            - ["VM", "CORS"]
         - name: cognitive-complexity
           arguments: [10]
         - name: comment-spacings
@@ -450,8 +465,8 @@ linters:
         - pkg: github.com/avito-tech/go-transaction-manager/trm/v2/context
           alias: trmcontext
         # --- service-specific ---
-        # reason: workers and transport announcement_responder read alike, so the workers half carries the alias
-        - pkg: github.com/vilna-io/vks-signer/internal/workers/announcement_responder
+        # reason: workers and transport announcementresponder read alike, so the workers half carries the alias
+        - pkg: github.com/vilna-io/vks-signer/internal/workers/announcementresponder
           alias: workersannouncementresponder
 
   exclusions:
@@ -492,6 +507,10 @@ linters:
         text: "^(function-length|cognitive-complexity|cyclomatic)"
       - path: "internal/entrypoints"
         linters: [funlen, cyclop]
+      # --- temporary ---
+      # reason: these packages keep in-package white-box suites (no export_test.go, no reasoned nolint) until their tests are rewritten against the exported surface
+      - path: "^internal/(app/(pairingservice|transactionservice)|infrastructure/(bitcoinrpc|hubclient|hubenrollment|keyprotector|mpcattempt|postgres)|transport/(announcementresponder|api/(handlers|problem))|workers/announcementresponder)/"
+        linters: [testpackage]
       - path: "pkg"
         linters: [wrapcheck]
       - path: "_test\\.go"
@@ -532,6 +551,11 @@ linters:
           - goconst
       - linters: [revive]
         text: "^(modifies-parameter: parameter 'ctx')"
+      # A test helper's nil-default idiom (`if svc == nil { svc = newMock(t) }`)
+      # reassigns its parameter by design; a second local would only rename it.
+      - path: "_test\\.go$"
+        linters: [revive]
+        text: "^(modifies-parameter:)"
       - path: "internal/infrastructure/postgres"
         linters: [revive]
         text: "^(modifies-parameter: parameter 'builder')"
@@ -555,7 +579,7 @@ linters:
         linters: ["gochecknoglobals"]
       - path: "internal/infrastructure/postgres/(encode|decode)"
         linters: ["gochecknoglobals"]
-      - path: "internal/testutil/factories/fake_*"
+      - path: "internal/testutil/factories/fake"
         linters: [mnd, govet, gochecknoglobals]
       - path: "internal/errorz"
         linters: [errname, gochecknoglobals]

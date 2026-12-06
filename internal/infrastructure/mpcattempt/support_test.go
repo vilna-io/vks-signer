@@ -168,7 +168,7 @@ func (a *liveAttempts) Open(
 
 // failDirectory makes every subsequent Directory call answer err instead of
 // the fake Hub, standing in for Relay.Directory's own refusal while no Hub
-// session is attached (relay.go, workers/announcement_responder).
+// session is attached (relay.go, workers/announcementresponder).
 func (a *liveAttempts) failDirectory(err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

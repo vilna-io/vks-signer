@@ -18,7 +18,7 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func TestVaultRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {

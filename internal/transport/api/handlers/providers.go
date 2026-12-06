@@ -1,15 +1,15 @@
 package handlers
 
 import (
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
-	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
-	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
-	rpcsourceservice "github.com/vilna-io/vks-signer/internal/app/rpcsource_service"
-	settingsservice "github.com/vilna-io/vks-signer/internal/app/settings_service"
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontext_service"
-	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
+	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
+	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 )
 
@@ -50,7 +50,7 @@ func ProvideTransactionService(service *transactionservice.Service) TransactionS
 
 func ProvideAuditEventReader(service *auditservice.Service) AuditEventReader { return service }
 
-func ProvideAuthService(service *auth_service.Service) AuthService { return service }
+func ProvideAuthService(service *authservice.Service) AuthService { return service }
 
 func ProvideRPCSourceService(s *rpcsourceservice.Service) RPCSourceService                 { return s }
 func ProvideTransactionContextService(s *contextservice.Service) TransactionContextService { return s }

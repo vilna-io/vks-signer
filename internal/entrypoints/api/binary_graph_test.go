@@ -121,8 +121,8 @@ func TestTheAPIBinaryCarriesNoRelayClient(t *testing.T) {
 
 	for _, forbidden := range []string{
 		modulePath + "/internal/infrastructure/hubclient",
-		modulePath + "/internal/transport/announcement_responder",
-		modulePath + "/internal/workers/announcement_responder",
+		modulePath + "/internal/transport/announcementresponder",
+		modulePath + "/internal/workers/announcementresponder",
 	} {
 		// One assertion per PREFIX, not one per (prefix, dependency) pair: the
 		// failure has to name the rule that was broken, and the pair form both
@@ -260,8 +260,8 @@ func TestTheDecisionUseCasesReachNoHubClient(t *testing.T) {
 	t.Parallel()
 
 	for _, useCase := range []string{
-		modulePath + "/internal/app/vault_service",
-		modulePath + "/internal/app/transaction_service",
+		modulePath + "/internal/app/vaultservice",
+		modulePath + "/internal/app/transactionservice",
 	} {
 		t.Run(useCase, func(t *testing.T) {
 			t.Parallel()

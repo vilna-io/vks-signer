@@ -13,7 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
-	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 const authCleanupBatchSize int32 = 100

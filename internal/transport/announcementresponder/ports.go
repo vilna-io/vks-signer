@@ -1,0 +1,149 @@
+package announcementresponder
+
+import (
+	"context"
+	"time"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+)
+
+// Every port below is declared by its consumer and satisfied by an adapter
+// that never imports this package: the storage repository, the identity
+// custodian, the gRPC dialer, and the worker layer. Their signatures are
+// product-owned domain types throughout, which is what lets the composition
+// root be the only place the two sides meet.
+
+// PairingRepository is the singleton Hub binding, read while unpaired and
+// fenced before every connection.
+//
+// AdvanceSessionGeneration is transaction-scoped: it must be called inside a
+// TransactionManager.Do, which is why both ports are injected rather than one.
+type PairingRepository interface {
+	Get(ctx context.Context) (*pairing.HubPairing, error)
+	AdvanceSessionGeneration(ctx context.Context, updatedAt time.Time) (*pairing.HubPairing, error)
+}
+
+// SettingsRepository reads the manager-owned name and records the Hub's answer.
+// The API and worker communicate name changes through the shared database;
+// the session rereads settings on its heartbeat tick.
+//
+// Get returns (nil, nil) before naming. SetHubName updates only worker-owned
+// columns; separate database grants prevent it from overwriting the API's name.
+type SettingsRepository interface {
+	Get(ctx context.Context) (*domainsettings.Settings, error)
+	SetHubName(ctx context.Context, name string, status domainsettings.HubNameStatus, now time.Time) error
+}
+
+// TransactionManager owns the transaction boundary the fence increment needs.
+type TransactionManager interface {
+	Do(ctx context.Context, fn func(context.Context) error) error
+}
+
+// SessionIdentity is the narrowest identity capability a Hub session needs:
+// this signer's public metadata, and a signature over the canonical hello body
+// and nothing else. It cannot seal, open or sign any other domain.
+type SessionIdentity interface {
+	Metadata(ctx context.Context) (domainsigner.Identity, error)
+	SignSessionHello(ctx context.Context, value domainsigner.SessionHelloCanonical) ([]byte, error)
+}
+
+// ControlReactions is the control plane's seam. One admitted announcement, one
+// call; the implementation owns its own transaction boundary and side effects
+// and returns when its unit of work is committed. It is called from the two
+// control strands, so it must be safe for two concurrent calls.
+//
+// What comes back is the frame to send, which is how a worker that owns no
+// transport reaches the wire at all. A nil frame means the announcement was
+// understood and nothing is committed to say about it yet — which is exactly
+// what an unanswered control already means to the Hub, so the control simply
+// stays due there. An error means the same to the Hub and something else to
+// the log: the reaction did not finish.
+//
+// deadline reports the deadline the lane CURRENTLY holds for this control, not
+// the one the frame carried when the strand picked it up: the Hub restamps
+// timing on every reconciliation pass and extends a deadline as an attempt
+// makes progress, and a coalesced re-announcement updates the held value while
+// this call is still running.
+//
+// The session stamps this signer's identity and the session generation onto a
+// returned protocol error before sending it. Those are facts about the
+// connection rather than about the announcement, and a worker that had to know
+// them would need a transport it deliberately does not have.
+//
+// Implemented in internal/workers/announcementresponder.
+type ControlReactions interface {
+	Announce(
+		ctx context.Context,
+		control pairing.Control,
+		deadline pairing.Deadline,
+	) (*pairing.SignerFrame, error)
+}
+
+// MPCReactions is the relay plane's seam.
+//
+// Deliver validates one envelope against the live attempt it names and admits
+// it; what comes back is the frame that outcome earns — the recipient
+// acknowledgement, or the attempt-scoped protocol error the V1 table fixes.
+// A nil frame is the deliberate silence of a saturated queue or an attempt
+// that closed underneath the delivery: nothing is acknowledged and the Hub
+// redelivers while the attempt is inside its deadline.
+//
+// Stored is the sender-side receipt telling this signer the Hub durably holds
+// an envelope it sent, which is what lets the in-memory copy go.
+//
+// Terminate applies an attempt-terminal condition the HUB reported. It shares
+// the strand with the other two so it cannot overtake an envelope of the very
+// attempt it ends, and a report that names no attempt is informational only.
+//
+// Attach publishes ONE session to the relay plane and returns the withdrawal.
+// The plane outlives any single session on purpose: an ordinary disconnect
+// does not destroy a running native computation, so the attempts that survive
+// it resend through whichever session is attached next.
+//
+// ExtendLease renews an attempt while its control strand is occupied. Renewals
+// travel through the relay queue because their database work must not block the
+// reader. A saturated queue drops the renewal; a later reannouncement retries it.
+//
+// It is a no-op for an attempt this process holds no row for, or is not
+// currently running, and a failure is logged and left for the next
+// re-announcement to retry, exactly as a failed Deliver is.
+//
+// Abort applies the Hub's own statement that one ceremony attempt is over.
+// It travels this lane rather than the control one for the same reason
+// ExtendLease does: an abort must reach a run that can be holding the
+// control strand for the whole of a multi-round ceremony, and this is the
+// lane already built to carry an attempt-scoped instruction past that
+// (Terminate's own path). What comes back is only an error to log: the frame
+// carries no reason and earns no answer of its own — the Hub already knows
+// the attempt is over, and a reply would be this signer answering a
+// statement, not a question.
+//
+// Deliver, Stored, ExtendLease and Abort are called from the single MPC
+// strand, so none is called concurrently with itself or with the others.
+// Attach is called by that same strand, once, before it takes anything.
+//
+// Implemented in internal/workers/announcementresponder.
+type MPCReactions interface {
+	Deliver(ctx context.Context, envelope pairing.Envelope) (*pairing.SignerFrame, error)
+	Stored(ctx context.Context, receipt pairing.RelayReceipt) error
+	Attach(link pairing.Link) func()
+	Terminate(ctx context.Context, reported pairing.ProtocolError) error
+	ExtendLease(ctx context.Context, attemptID ids.AttemptID, announcedUnixMs int64) error
+	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
+}
+
+// SessionDrain is the bounded shutdown work that belongs to the worker layer:
+// a live native MPC computation is aborted, its attempt is moved to a terminal
+// state with bounded database work, and any uncommitted material is
+// quarantined.
+//
+// It is a port rather than inline code because the ORDER is this package's to
+// fix and the WORK is the worker layer's to do. Both halves are implemented in
+// internal/workers/announcementresponder and composed at the entrypoint.
+type SessionDrain interface {
+	AbortNativeAttempts(ctx context.Context) error
+	QuarantinePendingMaterial(ctx context.Context) error
+}

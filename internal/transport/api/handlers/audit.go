@@ -6,7 +6,7 @@ import (
 
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
 )

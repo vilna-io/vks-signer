@@ -73,7 +73,7 @@ func ControlClasses() []ControlClass {
 // either an exact artifact the announcement carries or a correlation value the
 // contract puts beside it, and the dispatch that queues them must read the
 // correlation values without knowing which class it holds. The business
-// reaction to each class belongs to workers/announcement_responder, not here.
+// reaction to each class belongs to workers/announcementresponder, not here.
 type Control struct {
 	Class ControlClass
 	// Canonical is the exact canonical artifact this announcement carries:

@@ -8,15 +8,15 @@ package api
 
 import (
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/vilna-io/vks-signer/internal/app/account_service"
-	"github.com/vilna-io/vks-signer/internal/app/audit_service"
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
-	"github.com/vilna-io/vks-signer/internal/app/pairing_service"
-	"github.com/vilna-io/vks-signer/internal/app/rpcsource_service"
-	"github.com/vilna-io/vks-signer/internal/app/settings_service"
-	"github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	"github.com/vilna-io/vks-signer/internal/app/transactioncontext_service"
-	"github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
+	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
+	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/authcrypto"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubenrollment"
@@ -38,130 +38,130 @@ import (
 // process-owned inputs; this graph does not construct or close them. Enrollment
 // tokens are zeroized on process exit. Pairing and HTTP configuration also arrive
 // from the composition root rather than being read inside transport adapters.
-func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *handlers.Lifecycle, attempt *pairing_service.Attempt, pairing config.PairingConfig, httpCfg config.APIHTTPConfig, meterProvider metric.MeterProvider, hubTransport credentials.TransportCredentials, authService *auth_service.Service, origins middleware.AllowedOrigins, onActivated handlers.OwnerActivated) (http.Handler, error) {
+func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *handlers.Lifecycle, attempt *pairingservice.Attempt, pairing config.PairingConfig, httpCfg config.APIHTTPConfig, meterProvider metric.MeterProvider, hubTransport credentials.TransportCredentials, authService *authservice.Service, origins middleware.AllowedOrigins, onActivated handlers.OwnerActivated) (http.Handler, error) {
 	handlersAuthService := handlers.ProvideAuthService(authService)
 	identityReader := handlers.ProvideIdentityReader(custodian)
-	authorizer := pairing_service.ProvideAuthorizer(authService)
-	audit_serviceAuthorizer := audit_service.ProvideAuthorizer(authService)
+	authorizer := pairingservice.ProvideAuthorizer(authService)
+	auditserviceAuthorizer := auditservice.ProvideAuthorizer(authService)
 	database := ProvideDatabase(pool)
 	manager := postgres.NewManager(database)
-	audit_serviceManager := audit_service.ProvideManager(manager)
+	auditserviceManager := auditservice.ProvideManager(manager)
 	auditEventRepo := postgres.NewAuditEventRepo(database)
-	repository := audit_service.ProvideRepository(auditEventRepo)
-	identity := audit_service.ProvideAPIIdentity(custodian)
-	respMapper := audit_service.NewRespMapper()
-	service, err := audit_service.NewAuthenticated(audit_serviceAuthorizer, audit_serviceManager, repository, identity, respMapper)
+	repository := auditservice.ProvideRepository(auditEventRepo)
+	identity := auditservice.ProvideAPIIdentity(custodian)
+	respMapper := auditservice.NewRespMapper()
+	service, err := auditservice.NewAuthenticated(auditserviceAuthorizer, auditserviceManager, repository, identity, respMapper)
 	if err != nil {
 		return nil, err
 	}
-	auditAppender := pairing_service.ProvideAuditAppender(service)
+	auditAppender := pairingservice.ProvideAuditAppender(service)
 	client := hubenrollment.NewWithTransport(hubTransport)
-	enrollment := pairing_service.ProvideEnrollment(client)
-	pairing_serviceIdentity := pairing_service.ProvideIdentity(custodian)
-	pairing_serviceManager := pairing_service.ProvideManager(manager)
+	enrollment := pairingservice.ProvideEnrollment(client)
+	pairingserviceIdentity := pairingservice.ProvideIdentity(custodian)
+	pairingserviceManager := pairingservice.ProvideManager(manager)
 	hubPairingRepo := postgres.NewHubPairingRepo(database)
-	hubPairingRepository := pairing_service.ProvideHubPairingRepository(hubPairingRepo)
-	pairing_serviceRespMapper := pairing_service.NewRespMapper()
-	duration := pairing_service.ProvideAttemptTTL(pairing)
-	clock := pairing_service.ProvideClock()
-	pairing_serviceService, err := pairing_service.New(authorizer, attempt, auditAppender, enrollment, pairing_serviceIdentity, pairing_serviceManager, hubPairingRepository, pairing_serviceRespMapper, duration, clock)
+	hubPairingRepository := pairingservice.ProvideHubPairingRepository(hubPairingRepo)
+	pairingserviceRespMapper := pairingservice.NewRespMapper()
+	duration := pairingservice.ProvideAttemptTTL(pairing)
+	clock := pairingservice.ProvideClock()
+	pairingserviceService, err := pairingservice.New(authorizer, attempt, auditAppender, enrollment, pairingserviceIdentity, pairingserviceManager, hubPairingRepository, pairingserviceRespMapper, duration, clock)
 	if err != nil {
 		return nil, err
 	}
-	pairingService := handlers.ProvidePairingService(pairing_serviceService)
-	settings_serviceAuthorizer := settings_service.ProvideAuthorizer(authService)
-	settings_serviceManager := settings_service.ProvideManager(manager)
+	pairingService := handlers.ProvidePairingService(pairingserviceService)
+	settingsserviceAuthorizer := settingsservice.ProvideAuthorizer(authService)
+	settingsserviceManager := settingsservice.ProvideManager(manager)
 	settingsRepo := postgres.NewSettingsRepo(database)
-	settingsRepository := settings_service.ProvideSettingsRepository(settingsRepo)
-	settings_serviceRespMapper := settings_service.NewRespMapper()
-	settings_serviceClock := settings_service.ProvideClock()
-	settings_serviceService, err := settings_service.New(settings_serviceAuthorizer, settings_serviceManager, settingsRepository, settings_serviceRespMapper, settings_serviceClock)
+	settingsRepository := settingsservice.ProvideSettingsRepository(settingsRepo)
+	settingsserviceRespMapper := settingsservice.NewRespMapper()
+	settingsserviceClock := settingsservice.ProvideClock()
+	settingsserviceService, err := settingsservice.New(settingsserviceAuthorizer, settingsserviceManager, settingsRepository, settingsserviceRespMapper, settingsserviceClock)
 	if err != nil {
 		return nil, err
 	}
-	settingsService := handlers.ProvideSettingsService(settings_serviceService)
-	vault_serviceAuthorizer := vault_service.ProvideAuthorizer(authService)
-	vault_serviceAuditAppender := vault_service.ProvideAuditAppender(service)
-	domainMapper := vault_service.NewDomainMapper()
-	vault_serviceIdentity := vault_service.ProvideIdentity(custodian)
-	vault_serviceManager := vault_service.ProvideManager(manager)
+	settingsService := handlers.ProvideSettingsService(settingsserviceService)
+	vaultserviceAuthorizer := vaultservice.ProvideAuthorizer(authService)
+	vaultserviceAuditAppender := vaultservice.ProvideAuditAppender(service)
+	domainMapper := vaultservice.NewDomainMapper()
+	vaultserviceIdentity := vaultservice.ProvideIdentity(custodian)
+	vaultserviceManager := vaultservice.ProvideManager(manager)
 	vaultRepo := postgres.NewVaultRepo(database)
-	vault_serviceRepository := vault_service.ProvideRepository(vaultRepo)
-	vault_serviceRespMapper := vault_service.NewRespMapper()
-	vault_serviceClock := vault_service.ProvideClock()
-	vault_serviceService, err := vault_service.NewAuthenticated(vault_serviceAuthorizer, vault_serviceAuditAppender, domainMapper, vault_serviceIdentity, vault_serviceManager, vault_serviceRepository, vault_serviceRespMapper, vault_serviceClock)
+	vaultserviceRepository := vaultservice.ProvideRepository(vaultRepo)
+	vaultserviceRespMapper := vaultservice.NewRespMapper()
+	vaultserviceClock := vaultservice.ProvideClock()
+	vaultserviceService, err := vaultservice.NewAuthenticated(vaultserviceAuthorizer, vaultserviceAuditAppender, domainMapper, vaultserviceIdentity, vaultserviceManager, vaultserviceRepository, vaultserviceRespMapper, vaultserviceClock)
 	if err != nil {
 		return nil, err
 	}
-	vaultService := handlers.ProvideVaultService(vault_serviceService)
-	account_serviceAuthorizer := account_service.ProvideAuthorizer(authService)
-	account_serviceManager := account_service.ProvideManager(manager)
+	vaultService := handlers.ProvideVaultService(vaultserviceService)
+	accountserviceAuthorizer := accountservice.ProvideAuthorizer(authService)
+	accountserviceManager := accountservice.ProvideManager(manager)
 	accountRepo := postgres.NewAccountRepo(database)
-	accountRepository := account_service.ProvideAccountRepository(accountRepo)
-	vaultReader := account_service.ProvideVaultReader(vaultRepo)
-	settingsReader := account_service.ProvideSettingsReader(settingsRepo)
-	account_serviceAuditAppender := account_service.ProvideAuditAppender(service)
+	accountRepository := accountservice.ProvideAccountRepository(accountRepo)
+	vaultReader := accountservice.ProvideVaultReader(vaultRepo)
+	settingsReader := accountservice.ProvideSettingsReader(settingsRepo)
+	accountserviceAuditAppender := accountservice.ProvideAuditAppender(service)
 	materialRepo := postgres.NewMaterialRepo(database)
-	closeMaterials := account_service.ProvideCloseMaterials(materialRepo)
+	closeMaterials := accountservice.ProvideCloseMaterials(materialRepo)
 	epochRepo := postgres.NewEpochRepo(database)
-	closeEpochs := account_service.ProvideCloseEpochs(epochRepo)
+	closeEpochs := accountservice.ProvideCloseEpochs(epochRepo)
 	backendDescriptors := ProvideBackendDescriptors()
-	account_serviceRespMapper := account_service.NewRespMapper()
-	account_serviceClock := account_service.ProvideClock()
-	dependencies := account_service.Dependencies{
-		Manager:     account_serviceManager,
+	accountserviceRespMapper := accountservice.NewRespMapper()
+	accountserviceClock := accountservice.ProvideClock()
+	dependencies := accountservice.Dependencies{
+		Manager:     accountserviceManager,
 		Accounts:    accountRepository,
 		Vaults:      vaultReader,
 		Settings:    settingsReader,
-		Auditor:     account_serviceAuditAppender,
+		Auditor:     accountserviceAuditAppender,
 		Materials:   closeMaterials,
 		Epochs:      closeEpochs,
 		Descriptors: backendDescriptors,
-		RespMapper:  account_serviceRespMapper,
-		Now:         account_serviceClock,
+		RespMapper:  accountserviceRespMapper,
+		Now:         accountserviceClock,
 	}
-	account_serviceService, err := account_service.NewAuthenticated(account_serviceAuthorizer, dependencies)
+	accountserviceService, err := accountservice.NewAuthenticated(accountserviceAuthorizer, dependencies)
 	if err != nil {
 		return nil, err
 	}
-	accountReader := handlers.ProvideAccountReader(account_serviceService)
-	transaction_serviceAuthorizer := transaction_service.ProvideAuthorizer(authService)
-	transaction_serviceAuditAppender := transaction_service.ProvideAuditAppender(service)
-	transaction_serviceDomainMapper := transaction_service.NewDomainMapper()
-	transaction_serviceIdentity := transaction_service.ProvideIdentity(custodian)
-	transaction_serviceManager := transaction_service.ProvideManager(manager)
+	accountReader := handlers.ProvideAccountReader(accountserviceService)
+	transactionserviceAuthorizer := transactionservice.ProvideAuthorizer(authService)
+	transactionserviceAuditAppender := transactionservice.ProvideAuditAppender(service)
+	transactionserviceDomainMapper := transactionservice.NewDomainMapper()
+	transactionserviceIdentity := transactionservice.ProvideIdentity(custodian)
+	transactionserviceManager := transactionservice.ProvideManager(manager)
 	transactionRepo := postgres.NewTransactionRepo(database)
-	transaction_serviceRepository := transaction_service.ProvideRepository(transactionRepo)
-	transaction_serviceRespMapper := transaction_service.NewRespMapper()
-	transaction_serviceClock := transaction_service.ProvideClock()
-	transaction_serviceService, err := transaction_service.NewAuthenticated(transaction_serviceAuthorizer, transaction_serviceAuditAppender, transaction_serviceDomainMapper, transaction_serviceIdentity, transaction_serviceManager, transaction_serviceRepository, transaction_serviceRespMapper, transaction_serviceClock)
+	transactionserviceRepository := transactionservice.ProvideRepository(transactionRepo)
+	transactionserviceRespMapper := transactionservice.NewRespMapper()
+	transactionserviceClock := transactionservice.ProvideClock()
+	transactionserviceService, err := transactionservice.NewAuthenticated(transactionserviceAuthorizer, transactionserviceAuditAppender, transactionserviceDomainMapper, transactionserviceIdentity, transactionserviceManager, transactionserviceRepository, transactionserviceRespMapper, transactionserviceClock)
 	if err != nil {
 		return nil, err
 	}
-	transactionService := handlers.ProvideTransactionService(transaction_serviceService)
+	transactionService := handlers.ProvideTransactionService(transactionserviceService)
 	auditEventReader := handlers.ProvideAuditEventReader(service)
-	rpcsource_serviceManager := rpcsource_service.ProvideManager(manager)
-	rpcsource_serviceAuthorizer := rpcsource_service.ProvideAuthorizer(authService)
+	rpcsourceserviceManager := rpcsourceservice.ProvideManager(manager)
+	rpcsourceserviceAuthorizer := rpcsourceservice.ProvideAuthorizer(authService)
 	rpcSourceRepo := postgres.NewRPCSourceRepo(database)
-	rpcsource_serviceRepository := rpcsource_service.ProvideRepository(rpcSourceRepo)
+	rpcsourceserviceRepository := rpcsourceservice.ProvideRepository(rpcSourceRepo)
 	protector := ProvideRPCSourceProtector(custodian)
-	auditor := rpcsource_service.ProvideAuditor(service)
+	auditor := rpcsourceservice.ProvideAuditor(service)
 	v, err := ProvideAuthSignerID(custodian)
 	if err != nil {
 		return nil, err
 	}
-	rpcsource_serviceClock := rpcsource_service.ProvideClock()
-	rpcsource_serviceService := rpcsource_service.New(rpcsource_serviceManager, rpcsource_serviceAuthorizer, rpcsource_serviceRepository, protector, auditor, v, rpcsource_serviceClock)
-	rpcSourceService := handlers.ProvideRPCSourceService(rpcsource_serviceService)
-	transactioncontext_serviceManager := transactioncontext_service.ProvideManager(manager)
-	transactioncontext_serviceAuthorizer := transactioncontext_service.ProvideAuthorizer(authService)
-	transactions := transactioncontext_service.ProvideTransactions(transactionRepo)
-	sources := transactioncontext_service.ProvideSources(rpcSourceRepo)
+	rpcsourceserviceClock := rpcsourceservice.ProvideClock()
+	rpcsourceserviceService := rpcsourceservice.New(rpcsourceserviceManager, rpcsourceserviceAuthorizer, rpcsourceserviceRepository, protector, auditor, v, rpcsourceserviceClock)
+	rpcSourceService := handlers.ProvideRPCSourceService(rpcsourceserviceService)
+	transactioncontextserviceManager := transactioncontextservice.ProvideManager(manager)
+	transactioncontextserviceAuthorizer := transactioncontextservice.ProvideAuthorizer(authService)
+	transactions := transactioncontextservice.ProvideTransactions(transactionRepo)
+	sources := transactioncontextservice.ProvideSources(rpcSourceRepo)
 	bitcoinrpcClient := ProvideBitcoinRPC(httpCfg)
-	lookup := transactioncontext_service.ProvideLookup(bitcoinrpcClient)
-	transactioncontext_serviceClock := transactioncontext_service.ProvideClock()
-	transactioncontext_serviceService := transactioncontext_service.New(transactioncontext_serviceManager, transactioncontext_serviceAuthorizer, transactions, sources, protector, lookup, v, transactioncontext_serviceClock)
-	transactionContextService := handlers.ProvideTransactionContextService(transactioncontext_serviceService)
+	lookup := transactioncontextservice.ProvideLookup(bitcoinrpcClient)
+	transactioncontextserviceClock := transactioncontextservice.ProvideClock()
+	transactioncontextserviceService := transactioncontextservice.New(transactioncontextserviceManager, transactioncontextserviceAuthorizer, transactions, sources, protector, lookup, v, transactioncontextserviceClock)
+	transactionContextService := handlers.ProvideTransactionContextService(transactioncontextserviceService)
 	handlersDependencies := handlers.Dependencies{
 		Auth:               handlersAuthService,
 		OwnerActivated:     onActivated,
@@ -187,12 +187,12 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 }
 
 // WireAuth composes the bootstrap owner service before transport starts.
-func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg config.AuthConfig) (*auth_service.Service, error) {
+func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg config.AuthConfig) (*authservice.Service, error) {
 	database := ProvideDatabase(pool)
 	authRepo := postgres.NewAuthRepo(database)
-	repository := auth_service.ProvideRepository(authRepo)
+	repository := authservice.ProvideRepository(authRepo)
 	manager := postgres.NewManager(database)
-	auth_serviceManager := auth_service.ProvideManager(manager)
+	authserviceManager := authservice.ProvideManager(manager)
 	passwordHasher := authcrypto.NewPasswordHasher()
 	authPasswordHasher := authcrypto.ProvidePasswordHasher(passwordHasher)
 	totpCodes := authcrypto.NewTOTPCodes()
@@ -203,7 +203,7 @@ func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg conf
 		return nil, err
 	}
 	v2 := ProvideAuthClock()
-	auth_serviceConfig := ProvideAuthConfig(cfg)
-	service := auth_service.New(repository, auth_serviceManager, authPasswordHasher, authTOTPCodes, totpProtector, v, v2, auth_serviceConfig)
+	authserviceConfig := ProvideAuthConfig(cfg)
+	service := authservice.New(repository, authserviceManager, authPasswordHasher, authTOTPCodes, totpProtector, v, v2, authserviceConfig)
 	return service, nil
 }

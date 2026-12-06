@@ -94,7 +94,7 @@ type SignerMetricsConfig struct {
 // the MPC concurrency of 1. Those are correctness settings wearing performance
 // settings' clothes -- the relay plane's ordering IS the fact that there is
 // one strand, and a deployment that could raise it could break the protocol
-// from an environment file. internal/transport/announcement_responder spells them, and only
+// from an environment file. internal/transport/announcementresponder spells them, and only
 // its own tests inject anything else.
 type HubSessionConfig struct {
 	// DialTimeout bounds establishing the channel and the stream. It never

@@ -19,12 +19,12 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
-	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
-	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
-	settingsservice "github.com/vilna-io/vks-signer/internal/app/settings_service"
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
+	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -40,7 +40,7 @@ import (
 	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 const (
@@ -482,7 +482,7 @@ func (s stubIdentity) Metadata(ctx context.Context) (domainsigner.Identity, erro
 // Get mirrors the service's own invariant -- StatePaired exactly when a
 // committed row exists -- so every transport assertion keeps the meaning it
 // had when the state was read off the row. The one test that violates that
-// invariant on purpose (pairing_internal_test.go) constructs a
+// invariant on purpose (pairing_whitebox_test.go) constructs a
 // pairingservice.GetResp directly rather than through this stub, because
 // doing it here would let every other test accidentally reach it too.
 func (s *stubPairing) Status(_ context.Context, _ auth.Principal) (pairingservice.StatusResp, error) {

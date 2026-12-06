@@ -20,7 +20,7 @@ import (
 // # Why these are plain identity sentinels
 //
 // None of them is an errorz value: nothing outside this package's own tests
-// and workers/announcement_responder's native-execution classification ever branches on one,
+// and workers/announcementresponder's native-execution classification ever branches on one,
 // and neither of those crosses an HTTP boundary. errors.Is against the
 // sentinel below IS the classification -- there is no second code to keep in
 // step with it, and no table to drift one line at a time.
@@ -29,7 +29,7 @@ import (
 // backendError below rather than on the var itself: ErrRefusedByBackend
 // additionally wraps mpc.ErrForbiddenQuorum, and ErrKeyMaterialMismatch
 // additionally wraps errorz.CeremonyPublicKeyMismatch. Both are the shared,
-// cross-package tags workers/announcement_responder's classifyExecution reads without
+// cross-package tags workers/announcementresponder's classifyExecution reads without
 // importing this package at all -- the architecture boundary this package's
 // own .go-arch-lint.yml component draws (workers may not depend on
 // infrastructure/cbmpc).

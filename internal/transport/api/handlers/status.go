@@ -8,7 +8,7 @@ import (
 
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
 

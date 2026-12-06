@@ -15,16 +15,16 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
-	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/testutil/factories/fake_account"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakeaccount"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // A vault is addressed by its VaultID — the same identifier the hub's vault_id
@@ -212,7 +212,7 @@ func TestGetAccountLeavesUnprovisionedAxesAbsent(t *testing.T) {
 	// domain's own constructor has set format, family, suite and epoch 0,
 	// and nothing past adoption exists yet. The account's own id drives the
 	// route, so the round trip proves the read maps whatever row it is given.
-	row := fake_account.Account()
+	row := fakeaccount.Account()
 	accountID := row.AccountID.UUID()
 	accounts := &stubAccounts{item: row}
 	_, client := newServerAndClient(t, &deps{accounts: accounts})

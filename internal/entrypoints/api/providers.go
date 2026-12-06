@@ -5,8 +5,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -56,8 +56,8 @@ func ProvideMaxInFlight(cfg config.APIHTTPConfig) apimiddleware.MaxInFlight {
 	return apimiddleware.MaxInFlight(cfg.MaxInFlight)
 }
 
-func ProvideAuthConfig(cfg config.AuthConfig) auth_service.Config {
-	return auth_service.Config{
+func ProvideAuthConfig(cfg config.AuthConfig) authservice.Config {
+	return authservice.Config{
 		TempPasswordTTL:   cfg.TempPasswordTTL,
 		SessionTTL:        cfg.SessionTTL,
 		SessionIdleTTL:    cfg.SessionIdleTTL,
