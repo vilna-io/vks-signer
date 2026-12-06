@@ -509,7 +509,7 @@ linters:
         linters: [funlen, cyclop]
       # --- temporary ---
       # reason: these packages keep in-package white-box suites (no export_test.go, no reasoned nolint) until their tests are rewritten against the exported surface
-      - path: "^internal/(app/(pairingservice|transactionservice)|infrastructure/(bitcoinrpc|hubclient|hubenrollment|keyprotector|mpcattempt|postgres)|transport/(announcementresponder|api/(handlers|problem))|workers/announcementresponder)/"
+      - path: "^internal/(app/(pairingservice|transactionservice)|infrastructure/(bitcoinrpc|hubclient|hubenrollment|keyprotector|mpcattempt|postgres)|transport/(announcementresponder|api/(handlers|problem))|workers/announcementresponder)/[^/]+_test\\.go$"
         linters: [testpackage]
       - path: "pkg"
         linters: [wrapcheck]

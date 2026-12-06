@@ -209,8 +209,8 @@ func TestCreateRefusesToOverwriteAnExistingMasterKey(t *testing.T) {
 		require.FailNow(t, "assertion failed", "first Create: %v", err)
 	}
 
-	// Overwriting destroys every account this signer holds, and this PoC
-	// has no recovery. Refusing is the whole safety property.
+	// Overwriting destroys every account this signer holds, and there is
+	// no recovery path. Refusing is the whole safety property.
 	err = keyprotector.Create(path)
 	if err == nil {
 		require.FailNow(t, "assertion failed", "Create overwrote an existing master key")

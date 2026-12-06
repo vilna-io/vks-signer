@@ -218,9 +218,9 @@ func TestSealAndUnsealRefuseAZeroizedMasterKey(t *testing.T) {
 	// zeroized, the reference still non-nil. Before usableMaster existed,
 	// Seal here succeeded -- deriving its wrapping key by HKDF from
 	// thirty-two zero bytes, with no error and no log, producing an object no
-	// later Open could ever reproduce the key for. With no recovery in this
-	// PoC that row is dead permanently, and nothing says so until the first
-	// Unseal.
+	// later Open could ever reproduce the key for. There is no recovery
+	// path, so that row is dead permanently, and nothing says so until the
+	// first Unseal.
 	p.master.Zero()
 
 	_, err = p.Seal(secretbuf.Wrap([]byte("more material")), aad)

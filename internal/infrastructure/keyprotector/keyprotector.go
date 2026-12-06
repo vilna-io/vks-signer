@@ -48,10 +48,10 @@ const (
 // steps (zeroize the master, drop the reference) leave a window in which Seal
 // still sees a non-nil master, derives its wrapping key by HKDF from
 // thirty-two zero bytes, and SUCCEEDS: nothing errors, nothing logs, and the
-// object is sealed under a key no later Open can reproduce. With no recovery
-// in this PoC that row is dead permanently, and the symptom does not appear
-// until the first Unseal. Tasks 5 and 6 create exactly that shape -- a
-// protector opened at start-up, closed at shutdown while a ceremony runs.
+// object is sealed under a key no later Open can reproduce. There is no
+// recovery path, so that row is dead permanently, and the symptom does not
+// appear until the first Unseal. A protector opened at start-up and closed at
+// shutdown while a ceremony runs has exactly that shape.
 type Protector struct {
 	mu         sync.RWMutex
 	master     *secretbuf.Buf

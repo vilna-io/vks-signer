@@ -13,7 +13,7 @@ import (
 
 // mintTestToken builds a well-formed vksenroll:v1 token the same way the Hub
 // does, without depending on the external test package's own mintTokenFor
-// (this file's package is pairingservice, not pairing_service_test, because
+// (this file's package is pairingservice, not pairingservice_test, because
 // it reaches enrollmentToken's unexported fields).
 func mintTestToken(t *testing.T, endpoint, secret string) string {
 	t.Helper()

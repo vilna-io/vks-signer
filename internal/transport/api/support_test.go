@@ -482,7 +482,7 @@ func (s stubIdentity) Metadata(ctx context.Context) (domainsigner.Identity, erro
 // Get mirrors the service's own invariant -- StatePaired exactly when a
 // committed row exists -- so every transport assertion keeps the meaning it
 // had when the state was read off the row. The one test that violates that
-// invariant on purpose (pairing_whitebox_test.go) constructs a
+// invariant on purpose (hub_pairing_test.go) constructs a
 // pairingservice.GetResp directly rather than through this stub, because
 // doing it here would let every other test accidentally reach it too.
 func (s *stubPairing) Status(_ context.Context, _ auth.Principal) (pairingservice.StatusResp, error) {
