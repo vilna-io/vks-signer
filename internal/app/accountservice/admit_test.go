@@ -1,0 +1,485 @@
+package accountservice_test
+
+import (
+	"context"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/protocol"
+
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/pkg/paging"
+)
+
+// The admission ladder, in the order the brief states it: the vault hash must
+// resolve to a vault this signer ACCEPTED, the suite must be one this build
+// runs ceremonies for, and the ceiling must have room. Each test pins one
+// rung, so a gate that silently stops firing fails its own test by name.
+
+// admitHarness is the admission path over fakes: the ladder's decisions do
+// not depend on storage, only on what each port answers.
+type admitHarness struct {
+	service  *accountservice.Service
+	vaults   *admitVaults
+	settings *admitSettings
+	accounts *admitAccounts
+	auditor  *admitAuditor
+}
+
+func newAdmitHarness(vaultState vault.State, ceiling int64, descriptors ...mpc.Descriptor) *admitHarness {
+	harness := &admitHarness{
+		vaults:   &admitVaults{},
+		settings: &admitSettings{settings: &domainsettings.Settings{MaxAccounts: int(ceiling)}},
+		accounts: &admitAccounts{stored: map[ids.AccountID]*account.Account{}},
+		auditor:  &admitAuditor{},
+	}
+
+	roster := descriptors
+	if roster == nil {
+		roster = []mpc.Descriptor{{
+			Suite:   protocol.SuiteCBMPCEcdsaMPACv1,
+			Scheme:  protocol.SchemeECDSAMPC,
+			Curve:   protocol.CurveSecp256k1,
+			Backend: "cb-mpc-go",
+			Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
+		}}
+	}
+
+	harness.vaults.vault = admittedVault(statelessVaultHash(vaultState), vaultState)
+
+	harness.service = accountservice.New(accountservice.Dependencies{
+		Manager:     admitTestManager{},
+		Accounts:    harness.accounts,
+		Vaults:      harness.vaults,
+		Settings:    harness.settings,
+		Auditor:     harness.auditor,
+		Descriptors: admitDescriptors(roster),
+		Now:         liveNow,
+	})
+
+	return harness
+}
+
+// statelessVaultHash is a hash shape nothing resolves: the harness sets the
+// real one per test, and this keeps the constructor's vault harmless until
+// then.
+func statelessVaultHash(state vault.State) string {
+	return "sha256:" + repeatedDigit(state[0])
+}
+
+// admitVault answers the one read the gate makes: the vault behind the
+// manifest's hash.
+type admitVaults struct {
+	vault *vault.Vault
+}
+
+func (v *admitVaults) GetByVaultHash(context.Context, string) (*vault.Vault, error) {
+	return v.vault, nil
+}
+
+type admitSettings struct{ settings *domainsettings.Settings }
+
+func (s *admitSettings) Get(context.Context) (*domainsettings.Settings, error) {
+	return s.settings, nil
+}
+
+// GetForUpdate answers what Get does: the lock is a storage property, and the
+// serialization it buys is proved against a real database in
+// admit_live_test.go rather than pretended at here.
+func (s *admitSettings) GetForUpdate(context.Context) (*domainsettings.Settings, error) {
+	return s.settings, nil
+}
+
+type admitAccounts struct {
+	count  int64
+	stored map[ids.AccountID]*account.Account
+	epochs int
+}
+
+func (a *admitAccounts) Create(
+	_ context.Context,
+	value *account.Account,
+	_ *account.Epoch,
+) (bool, error) {
+	if _, exists := a.stored[value.AccountID]; exists {
+		return false, nil
+	}
+
+	a.stored[value.AccountID] = value.Clone()
+	a.epochs++
+
+	return true, nil
+}
+
+func (a *admitAccounts) GetByAccountID(
+	_ context.Context,
+	accountID ids.AccountID,
+) (*account.Account, error) {
+	return a.stored[accountID], nil
+}
+
+func (a *admitAccounts) GetLockByAccountID(
+	_ context.Context,
+	accountID ids.AccountID,
+) (*account.Account, error) {
+	return a.stored[accountID], nil
+}
+
+func (a *admitAccounts) UpdateProjection(_ context.Context, value *account.Account) (int64, error) {
+	a.stored[value.AccountID] = value.Clone()
+
+	return 1, nil
+}
+
+func (*admitAccounts) SelectAll(context.Context, paging.PagerSQL) ([]*account.Account, error) {
+	panic("admission lists nothing")
+}
+
+func (a *admitAccounts) Count(context.Context) (int64, error) { return a.count, nil }
+
+func (a *admitAccounts) CountNonterminal(context.Context) (int64, error) { return a.count, nil }
+
+// CountUnfinishedByVault counts what the index indexes: the vault's accounts
+// still in PROVISIONING.
+func (a *admitAccounts) CountUnfinishedByVault(_ context.Context, vaultID ids.VaultID) (int64, error) {
+	var unfinished int64
+
+	for _, stored := range a.stored {
+		if stored.VaultID == vaultID && stored.State == account.StateProvisioning {
+			unfinished++
+		}
+	}
+
+	return unfinished, nil
+}
+
+type admitAuditRecord struct {
+	subject     audit.Subject
+	eventType   audit.EventType
+	payloadHash string
+}
+
+type admitAuditor struct {
+	events []admitAuditRecord
+}
+
+func (a *admitAuditor) Append(
+	_ context.Context,
+	subject audit.Subject,
+	eventType audit.EventType,
+	payloadHash string,
+	_ time.Time,
+) (*audit.Event, error) {
+	a.events = append(a.events, admitAuditRecord{
+		subject: subject, eventType: eventType, payloadHash: payloadHash,
+	})
+
+	return &audit.Event{}, nil
+}
+
+func (a *admitAuditor) AppendIfLatestDiffers(
+	ctx context.Context,
+	subject audit.Subject,
+	eventType audit.EventType,
+	payloadHash string,
+	occurredAt time.Time,
+) (*audit.Event, error) {
+	return a.Append(ctx, subject, eventType, payloadHash, occurredAt)
+}
+
+type admitDescriptors []mpc.Descriptor
+
+func (d admitDescriptors) Descriptors() []mpc.Descriptor { return d }
+
+type admitTestManager struct{}
+
+func (admitTestManager) Do(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
+func (admitTestManager) DoConsistentRead(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
+// admittedVault is one vault row behind the manifest's own hash.
+func admittedVault(manifestVaultHash string, state vault.State) *vault.Vault {
+	return &vault.Vault{
+		VaultID:   ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())),
+		State:     state,
+		VaultHash: manifestVaultHash,
+	}
+}
+
+// A manifest whose VaultHash resolves to nothing this signer holds is
+// somebody else's account: the door names the vault, not the manifest.
+func TestAdmitRefusesForeignVaultHash(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	harness.vaults.vault = nil
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.VaultNotFound)
+	require.NotErrorIs(t, err, errorz.VaultStateInvalid, "the state gate fired before the vault was even found")
+
+	require.Empty(t, harness.accounts.stored, "a refused admission created an account")
+	require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")
+}
+
+// A vault the manager has not accepted — invited, rejected or expired — is
+// not a foundation for an account: the consent is the whole point of the door.
+func TestAdmitRefusesUnacceptedVault(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []vault.State{vault.StateInvited, vault.StateRejected, vault.StateExpired} {
+		harness := newAdmitHarness(state, 1000)
+		manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+		harness.vaults.vault = admittedVault(manifest.VaultHash, state)
+
+		_, err := harness.service.Admit(t.Context(), manifest)
+		require.ErrorIs(t, err, errorz.VaultStateInvalid, "state %s was admitted", state)
+
+		require.Empty(t, harness.accounts.stored, "a refused admission created an account")
+		require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")
+	}
+}
+
+// The suite gate names this build, not the manifest: a suite this signer has
+// no adapter for is refused even though the vault behind it is accepted.
+func TestAdmitRefusesUnknownSuite(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000,
+		mpc.Descriptor{
+			Suite:   protocol.SuiteCBMPCSchnorrMPACv1,
+			Scheme:  "schnorr_mpc",
+			Curve:   protocol.CurveSecp256k1,
+			Backend: "cb-mpc-go",
+			Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
+		})
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.AccountSuiteUnsupported)
+
+	require.Empty(t, harness.accounts.stored, "a refused admission created an account")
+	require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")
+}
+
+// The ceiling counts accounts, not attempts: the third account under a
+// ceiling of two is refused, the refusal is itself recorded, and nothing is
+// created.
+func TestAdmitRefusesBeyondMaxAccounts(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 2)
+	harness.accounts.count = 2
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.SignerMaxAccountsReached)
+
+	require.Empty(t, harness.accounts.stored, "a refused admission created an account")
+
+	require.Len(t, harness.auditor.events, 1, "the refusal left no evidence")
+	require.Equal(t, audit.EventAccountRefusedMaxAccounts, harness.auditor.events[0].eventType)
+	require.Equal(t, manifest.Hash(), harness.auditor.events[0].payloadHash,
+		"the refusal's payload is not the manifest it refused")
+}
+
+// The admitted account starts PROVISIONING beside its first PREPARING epoch,
+// and the chain records the admission.
+func TestAdmitWritesAccountCreatedAudit(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+
+	admitted, err := harness.service.Admit(t.Context(), manifest)
+	require.NoError(t, err)
+
+	require.Equal(t, account.StateProvisioning, admitted.State)
+	require.Equal(t, manifest.Protocol.Suite, admitted.Suite)
+	require.Equal(t, harness.vaults.vault.VaultID, admitted.VaultID)
+	require.Equal(t, 1, harness.accounts.epochs, "admission wrote no first epoch")
+
+	require.Len(t, harness.auditor.events, 1)
+	require.Equal(t, audit.EventAccountCreated, harness.auditor.events[0].eventType)
+	require.Equal(t, manifest.Hash(), harness.auditor.events[0].payloadHash)
+}
+
+// A repeated announcement of the SAME manifest converges on the stored
+// account instead of running the gates again — under a full ceiling the
+// second call must still answer with the account, not a refusal.
+func TestAdmitConvergesOnTheAccountItAlreadyHolds(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1)
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+
+	first, err := harness.service.Admit(t.Context(), manifest)
+	require.NoError(t, err)
+
+	harness.accounts.count = 1
+
+	second, err := harness.service.Admit(t.Context(), manifest)
+	require.NoError(t, err, "a re-announced account was refused under a ceiling it already occupies")
+	require.Equal(t, first.AccountID, second.AccountID)
+
+	require.Len(t, harness.auditor.events, 1, "a converged admission grew the audit chain")
+	require.Equal(t, 1, harness.accounts.epochs, "a converged admission wrote a second epoch")
+}
+
+// The same AccountID announcing DIFFERENT immutable input is a conflict, not
+// an update: the row is the record of what was admitted.
+func TestAdmitRefusesAManifestThatContradictsTheStoredAccount(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.NoError(t, err)
+
+	drifted := manifest
+	drifted.ExpiresAtUnixMs = manifest.ExpiresAtUnixMs + 60_000
+
+	_, err = harness.service.Admit(t.Context(), drifted)
+	require.ErrorIs(t, err, errorz.AccountImmutableMismatch)
+
+	require.Len(t, harness.auditor.events, 1, "a conflicting admission grew the audit chain")
+}
+
+// A malformed manifest never reaches the vaults: the structure is refused on
+// its own, so a hostile hub cannot probe stored vault hashes through it.
+func TestAdmitRefusesAMalformedManifest(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest.ExpiresAtUnixMs = manifest.CreatedAtUnixMs // the window inverts
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.AccountManifestInvalid)
+}
+
+// The key epoch is an untrusted uint64 on the wire and a signed int64 in every
+// column that stores it. vks-core's own Validate bounds neither, so the door
+// does: an epoch past MaxInt64 is a permanent input defect, refused with the
+// manifest's own code before anything is read or written -- not left to wrap
+// into a negative epoch the schema's CHECK rejects as a storage fault.
+func TestAdmitRefusesAKeyEpochItCannotStore(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest.KeyEpoch = math.MaxInt64 + 1
+	require.NoError(t, manifest.Validate(), "the bound is this door's own, not vks-core's")
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.AccountManifestInvalid)
+	require.Empty(t, harness.accounts.stored, "a manifest refused at the door created an account")
+}
+
+// A vault runs one key generation at a time. A second
+// manifest for a vault whose first account is still PROVISIONING is refused
+// with the typed conflict and recorded, and nothing is created — the hostile
+// value being the SECOND manifest, which is well formed in every other respect
+// and differs only in naming a vault that is already busy.
+func TestAdmitRefusesASecondAccountWhileTheVaultIsStillProvisioning(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	first := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(first.VaultHash, vault.StateAccepted)
+
+	admitted, err := harness.service.Admit(t.Context(), first)
+	require.NoError(t, err)
+	require.Equal(t, account.StateProvisioning, admitted.State)
+
+	second := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	second.VaultHash = first.VaultHash
+
+	_, err = harness.service.Admit(t.Context(), second)
+	require.ErrorIs(t, err, errorz.VaultAccountInProgress)
+
+	require.Len(t, harness.accounts.stored, 1, "a refused admission created a second account")
+	require.Len(t, harness.auditor.events, 2, "the refusal left no evidence")
+	require.Equal(t, audit.EventAccountRefusedInProgress, harness.auditor.events[1].eventType)
+	require.Equal(t, second.Hash(), harness.auditor.events[1].payloadHash,
+		"the refusal's payload is not the manifest it refused")
+}
+
+// An account that FINISHED does not hold its vault: the rule is one
+// UNFINISHED account per vault, not one account. Without this the SPA's
+// "create N accounts" loop would stop after the first.
+func TestAdmitAdmitsTheNextAccountOnceTheVaultIsFree(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	first := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(first.VaultHash, vault.StateAccepted)
+
+	admitted, err := harness.service.Admit(t.Context(), first)
+	require.NoError(t, err)
+
+	// The ceremony finished: the account left PROVISIONING.
+	harness.accounts.stored[admitted.AccountID].State = account.StateActive
+
+	second := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	second.VaultHash = first.VaultHash
+
+	_, err = harness.service.Admit(t.Context(), second)
+	require.NoError(t, err, "a finished account still held its vault")
+	require.Len(t, harness.accounts.stored, 2)
+}
+
+// A MALFORMED manifest reusing an account id this signer already holds is
+// refused as the malformed input it is, not reported as an internal failure.
+//
+// The convergence branch builds a candidate from the announced manifest, and
+// an address format no chain family claims makes that construction fail — with
+// nothing typed to say, before the structural gate was moved ahead of it. The
+// hostile value is exactly that: a stored account id carried by a manifest
+// whose address format is not one this vocabulary knows.
+func TestAdmitRefusesAMalformedManifestReusingAStoredAccountID(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+
+	stored, err := harness.service.Admit(t.Context(), manifest)
+	require.NoError(t, err)
+
+	hostile := manifest
+	hostile.AddressFormat = protocol.AddressFormat("not-an-address-format")
+
+	_, err = harness.service.Admit(t.Context(), hostile)
+	require.ErrorIs(t, err, errorz.AccountManifestInvalid,
+		"a malformed manifest reusing a stored account id was not refused as malformed")
+	require.NotErrorIs(t, err, errorz.BackendFailure)
+	require.NotErrorIs(t, err, errorz.StorageFailure)
+
+	// The good input still converges: the structural gate refuses the hostile
+	// manifest and lets the one that was admitted through unchanged.
+	again, err := harness.service.Admit(t.Context(), manifest)
+	require.NoError(t, err)
+	require.Equal(t, stored.AccountID, again.AccountID)
+}

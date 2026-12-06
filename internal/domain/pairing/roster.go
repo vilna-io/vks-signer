@@ -140,7 +140,7 @@ func verifyBundle(participant artifacts.Participant, bundle SignerBundle) (Peer,
 //
 // It carries two identities: ErrRosterUntrusted, which every caller in this
 // tree already branches on, and errorz.CeremonyPublicKeyMismatch, the shared
-// classification workers/announcement_responder's native-execution table reads without
+// classification workers/announcementresponder's native-execution table reads without
 // importing this package's own sentinel.
 func untrusted(format string, args ...any) error {
 	return fmt.Errorf("%w: %w: %s", ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch, fmt.Sprintf(format, args...))

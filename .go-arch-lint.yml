@@ -31,16 +31,23 @@ excludeFiles:
 
 components:
   domain:         { in: internal/domain/** }
-  # reusable leaf domains are carved out of "domain" (most-specific path wins),
-  # which is what makes the cross-domain import ban
-  # checkable: "domain" itself is granted only these leaves below. A future
-  # internal/domain/shared/ gets the identical treatment (domain_shared
-  # component + commonComponents entry). domain_filters is the inverse
-  # carve-out: the query-specification vocabulary is the
-  # one domain package sanctioned to import aggregates, so it cannot sit
-  # inside "domain" (which never self-lists) and gets its own component with
-  # an explicit domain grant below.
+  # Reusable leaf domains (ids, shared) are carved out of "domain" so the
+  # cross-domain import ban is checkable: "domain" itself is granted only these
+  # leaves below. go-arch-lint 1.19.3 (measured) attaches a package to the
+  # matching component that holds the FEWEST files; equal counts go to the
+  # longer component name, then to alphabetical order. There is no
+  # "most-specific path" rule, so a carve-out wins only while it is smaller
+  # than its parent, and one named shorter than its parent loses a tie: name
+  # every carve-out <canon component>_<suffix>. A grant
+  # is matched against the imported package's path, so a carve-out nested in a
+  # granted component stays importable by everyone the parent's grant covers;
+  # it changes only its own outbound edges.
+  # domain_filters is the inverse carve-out: the query-specification vocabulary
+  # is the one domain package sanctioned to import aggregates, so it cannot sit
+  # inside "domain" (which never self-lists) and gets its own component with an
+  # explicit domain grant below.
   domain_ids:     { in: internal/domain/ids/** }
+  domain_shared:  { in: internal/domain/shared/** }
   domain_filters: { in: internal/domain/filters/** }
   app:            { in: internal/app/** }
   infrastructure: { in: internal/infrastructure/** }
@@ -68,43 +75,51 @@ components:
   transport_api_problem:    { in: internal/transport/api/problem/** }
   # --- service-specific ---
   # reason: the relay supervisor may call its worker's reaction logic
-  transport_announcement_responder: { in: internal/transport/announcement_responder }
+  transport_announcementresponder: { in: internal/transport/announcementresponder }
   # --- service-specific ---
   # reason: each infrastructure adapter implements domain ports and must not import another adapter
-  authcrypto:     { in: internal/infrastructure/authcrypto/** }
-  cbmpc:          { in: internal/infrastructure/cbmpc/** }
-  keyprotector:   { in: internal/infrastructure/keyprotector/** }
-  hubenrollment:  { in: internal/infrastructure/hubenrollment/** }
-  bitcoinrpc:     { in: internal/infrastructure/bitcoinrpc/** }
-  postgres:       { in: internal/infrastructure/postgres/** }
-  mpcattempt:     { in: internal/infrastructure/mpcattempt/** }
-  hubclient:      { in: internal/infrastructure/hubclient/** }
+  infrastructure_authcrypto:     { in: internal/infrastructure/authcrypto/** }
+  infrastructure_cbmpc:          { in: internal/infrastructure/cbmpc/** }
+  infrastructure_keyprotector:   { in: internal/infrastructure/keyprotector/** }
+  infrastructure_hubenrollment:  { in: internal/infrastructure/hubenrollment/** }
+  infrastructure_bitcoinrpc:     { in: internal/infrastructure/bitcoinrpc/** }
+  infrastructure_postgres:       { in: internal/infrastructure/postgres/** }
+  infrastructure_mpcattempt:     { in: internal/infrastructure/mpcattempt/** }
+  infrastructure_hubclient:      { in: internal/infrastructure/hubclient/** }
   # --- service-specific ---
   # reason: one component per pkg/<name>, with no grant on internal/
   pkg_secretbuf:    { in: pkg/secretbuf/** }
-  pkg_gokit_paging: { in: pkg/gokit/paging/** }
-  pkg_gokit_mix:    { in: pkg/gokit/mix/** }
+  pkg_paging:    { in: pkg/paging/** }
+  pkg_mix:       { in: pkg/mix/** }
 
 # domain imports nothing internal except public error sentinels (errorz) and
-# the ids leaf domain; domain_ids itself is common because typed identifiers
-# appear in every layer's signatures (DTOs, views, filters, factories).
+# the ids and shared leaf domains; domain_ids and domain_shared are common
+# because typed identifiers and shared value types appear in every layer's
+# signatures (DTOs, views, filters, factories).
 # appinfo is deliberately NOT common: build metadata is read only on the
 # composition path — cmd (below), entrypoints, bootstrap (both anyProjectDeps)
 # — and everything else receives identity as a value built at the composition
 # root (e.g. transport's middleware.Identity).
 # Packages from other modules fall under depOnAnyVendor; this file governs only
 # this module's own layering.
+#
+# pkg/<name> packages are each a service-specific component (pkg_<name>, no
+# grants), so every file is attached to a component, but commonComponents gives
+# every component, pkg_<name> included, errorz, domain_ids and domain_shared.
+# This file therefore cannot say that pkg/ imports nothing from internal/; that
+# rule is the lint:pkg task.
 commonComponents:
   - errorz
   - domain_ids
+  - domain_shared
   # --- service-specific ---
   # reason: leaf primitives imported by every layer
   - domain_secret
   # --- temporary ---
   # reason: the domain layer still imports these shared packages directly
   - pkg_secretbuf
-  - pkg_gokit_paging
-  - pkg_gokit_mix
+  - pkg_paging
+  - pkg_mix
 
 deps:
   # domain deliberately does NOT list itself: with ids carved out into its
@@ -115,7 +130,7 @@ deps:
   # self-listing need still applies to every other component with more than
   # one subpackage (app, infrastructure, transport, workers) — each lists
   # itself below because go-arch-lint checks cross-subpackage imports against
-  # the component's own mayDependOn (e.g. app/customer_service importing
+  # the component's own mayDependOn (e.g. app/customerservice importing
   # app/dto).
   domain:
     mayDependOn:
@@ -242,7 +257,7 @@ deps:
     mayDependOn: [domain]
   # --- service-specific ---
   # reason: the relay supervisor drives reactions using domain pairing state and its worker
-  transport_announcement_responder:
+  transport_announcementresponder:
     mayDependOn: [domain, workers]
   # --- service-specific ---
   # reason: the HTTP root composes handlers, middleware and problem; it implements nothing itself
@@ -264,19 +279,19 @@ deps:
     mayDependOn: [transport_api_problem]
   # --- service-specific ---
   # reason: each infrastructure adapter may import only the domain vocabulary it implements
-  authcrypto:
+  infrastructure_authcrypto:
     mayDependOn: [domain]
-  keyprotector:
+  infrastructure_keyprotector:
     mayDependOn: [domain]
-  bitcoinrpc:
+  infrastructure_bitcoinrpc:
     mayDependOn: [domain]
-  hubenrollment:
+  infrastructure_hubenrollment:
     mayDependOn: [domain]
-  hubclient:
+  infrastructure_hubclient:
     mayDependOn: [domain]
-  cbmpc:
+  infrastructure_cbmpc:
     mayDependOn: [domain_mpc]
-  mpcattempt:
+  infrastructure_mpcattempt:
     mayDependOn: [domain, domain_mpc]
-  postgres:
-    mayDependOn: [domain, domain_mpc, postgres]
+  infrastructure_postgres:
+    mayDependOn: [domain, domain_mpc, infrastructure_postgres]

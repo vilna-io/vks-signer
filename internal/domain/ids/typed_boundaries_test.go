@@ -6,9 +6,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"

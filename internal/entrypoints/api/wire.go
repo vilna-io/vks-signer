@@ -10,15 +10,15 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc/credentials"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
-	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
-	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
-	rpcsourceservice "github.com/vilna-io/vks-signer/internal/app/rpcsource_service"
-	settingsservice "github.com/vilna-io/vks-signer/internal/app/settings_service"
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontext_service"
-	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
+	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
+	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/authcrypto"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubenrollment"
@@ -46,7 +46,7 @@ func Wire(
 	httpCfg config.APIHTTPConfig,
 	meterProvider metric.MeterProvider,
 	hubTransport credentials.TransportCredentials,
-	authService *auth_service.Service,
+	authService *authservice.Service,
 	origins apimiddleware.AllowedOrigins,
 	onActivated apihandlers.OwnerActivated,
 ) (http.Handler, error) {
@@ -81,11 +81,11 @@ func WireAuth(
 	pool *pgxpool.Pool,
 	custodian *keyprotector.APICustodian,
 	cfg config.AuthConfig,
-) (*auth_service.Service, error) {
+) (*authservice.Service, error) {
 	panic(
 		wire.Build(
 			postgres.ProviderSet,
-			auth_service.ProviderSet,
+			authservice.ProviderSet,
 			authcrypto.NewPasswordHasher,
 			authcrypto.NewTOTPCodes,
 			authcrypto.ProvidePasswordHasher,

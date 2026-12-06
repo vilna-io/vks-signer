@@ -30,7 +30,7 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/testutil/relayhub"
-	"github.com/vilna-io/vks-signer/internal/transport/announcement_responder"
+	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
 // Hub is the Hub's own identity: the key a signer pins at pairing and the
@@ -227,8 +227,8 @@ func (d Dialer) Connect(context.Context, string) (pairing.Stream, error) { retur
 // Config is the session configuration a harness runs under: normative where
 // the architecture fixes a value, and generous where a test would otherwise
 // race its own scheduler.
-func Config() announcement_responder.Config {
-	config := announcement_responder.NormativeConfig()
+func Config() announcementresponder.Config {
+	config := announcementresponder.NormativeConfig()
 	config.HandshakeTimeout = handshakeBudget
 	config.HeartbeatInterval = beatInterval
 	// An hour, because nothing here is testing liveness: a ceremony that pauses

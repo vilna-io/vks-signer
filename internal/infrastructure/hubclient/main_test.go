@@ -1,4 +1,3 @@
-//nolint:testpackage // shares the package of the mapping tests in this directory.
 package hubclient
 
 import (

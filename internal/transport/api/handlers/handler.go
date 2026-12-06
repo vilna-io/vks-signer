@@ -5,15 +5,15 @@ import (
 
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
-	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
-	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
-	rpcsourceservice "github.com/vilna-io/vks-signer/internal/app/rpcsource_service"
-	settingsservice "github.com/vilna-io/vks-signer/internal/app/settings_service"
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
-	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontext_service"
-	vaultservice "github.com/vilna-io/vks-signer/internal/app/vault_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
+	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
+	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
@@ -25,29 +25,29 @@ import (
 //nolint:interfacebloat // One cohesive application service owns local credential and session transitions.
 type AuthService interface {
 	Authenticate(ctx context.Context, token string, activity bool) (auth.Principal, error)
-	CreateSession(ctx context.Context, dto auth_service.CreateSessionDTO) (view.AuthIssuedSession, error)
+	CreateSession(ctx context.Context, dto authservice.CreateSessionDTO) (view.AuthIssuedSession, error)
 	Current(ctx context.Context, principal auth.Principal) (view.AuthSession, error)
 	Logout(ctx context.Context, principal auth.Principal) error
 	VerifyTOTP(ctx context.Context, principal auth.Principal, code string) (view.AuthIssuedSession, error)
 	Activate(
 		ctx context.Context,
 		principal auth.Principal,
-		dto auth_service.ActivateDTO,
+		dto authservice.ActivateDTO,
 	) (view.AuthIssuedSession, error)
 	CreateTOTPSetup(ctx context.Context, principal auth.Principal) (view.AuthTOTPSetup, error)
 	ConfirmTOTPSetup(
 		ctx context.Context,
 		principal auth.Principal,
-		dto auth_service.ConfirmSetupDTO,
+		dto authservice.ConfirmSetupDTO,
 	) (*view.AuthIssuedSession, error)
-	ChangePassword(ctx context.Context, principal auth.Principal, dto auth_service.ChangePasswordDTO) error
+	ChangePassword(ctx context.Context, principal auth.Principal, dto authservice.ChangePasswordDTO) error
 	DisableTOTP(ctx context.Context, principal auth.Principal, confirmation auth.Confirmation) error
-	ListUsers(ctx context.Context, principal auth.Principal, dto auth_service.ListUsersDTO) (view.AuthUsers, error)
+	ListUsers(ctx context.Context, principal auth.Principal, dto authservice.ListUsersDTO) (view.AuthUsers, error)
 	GetUser(ctx context.Context, principal auth.Principal, userID auth.UserID) (view.AuthUser, error)
 	CreateUser(
 		ctx context.Context,
 		principal auth.Principal,
-		dto auth_service.CreateUserDTO,
+		dto authservice.CreateUserDTO,
 	) (view.AuthCredentialsIssued, error)
 	ResetUser(
 		ctx context.Context,

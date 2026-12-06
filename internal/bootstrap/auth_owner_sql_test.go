@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/argon2"
 
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/authcrypto"
@@ -86,7 +86,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	// Existing auth service verifies salt32 and enters pending activation.
 	database := postgres.NewDatabase(pool)
 	signer, _ := ids.NewSignerID()
-	service := auth_service.New(
+	service := authservice.New(
 		postgres.NewAuthRepo(database),
 		postgres.NewManager(database),
 		authcrypto.NewPasswordHasher(),
@@ -94,7 +94,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 		nil,
 		signer,
 		time.Now,
-		auth_service.Config{
+		authservice.Config{
 			TempPasswordTTL:   24 * time.Hour,
 			SessionTTL:        12 * time.Hour,
 			SessionIdleTTL:    30 * time.Minute,
@@ -104,7 +104,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	)
 	issued, err := service.CreateSession(
 		t.Context(),
-		auth_service.CreateSessionDTO{Login: "owner", Password: []byte("temporary recovery input")},
+		authservice.CreateSessionDTO{Login: "owner", Password: []byte("temporary recovery input")},
 	)
 	require.NoError(t, err)
 	require.Equal(t, "activation_required", issued.Session.Flow.State)
@@ -160,7 +160,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	require.Error(t, err)
 	_, err = service.CreateSession(
 		t.Context(),
-		auth_service.CreateSessionDTO{Login: "owner", Password: []byte("temporary recovery input")},
+		authservice.CreateSessionDTO{Login: "owner", Password: []byte("temporary recovery input")},
 	)
 	require.Error(t, err)
 	var count int
@@ -168,7 +168,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	require.Zero(t, count)
 	replacement, err := service.CreateSession(
 		t.Context(),
-		auth_service.CreateSessionDTO{Login: "owner", Password: []byte("replacement recovery input")},
+		authservice.CreateSessionDTO{Login: "owner", Password: []byte("replacement recovery input")},
 	)
 	require.NoError(t, err)
 	require.Equal(t, "activation_required", replacement.Session.Flow.State)
@@ -178,7 +178,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	activated, err := service.Activate(
 		t.Context(),
 		principal,
-		auth_service.ActivateDTO{Login: &renamed, Password: []byte("permanent recovery input")},
+		authservice.ActivateDTO{Login: &renamed, Password: []byte("permanent recovery input")},
 	)
 	require.NoError(t, err)
 	// Best-effort local cleanup failure cannot reactivate a password after activation.
@@ -192,7 +192,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	)
 	_, err = service.CreateSession(
 		t.Context(),
-		auth_service.CreateSessionDTO{Login: renamed, Password: []byte("replacement recovery input")},
+		authservice.CreateSessionDTO{Login: renamed, Password: []byte("replacement recovery input")},
 	)
 	require.Error(t, err)
 	restartDir := t.TempDir()

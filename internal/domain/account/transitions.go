@@ -284,7 +284,7 @@ func (a *Attempt) LoseNativeState(now time.Time) error {
 // asked for expired under some other word was asking for a row this command
 // cannot write, and answering it with a row it did not ask for is how the two
 // callers end up telling different stories after all. Every caller in this
-// build takes its pair from one table (workers/announcement_responder's terminalFor), so the
+// build takes its pair from one table (workers/announcementresponder's terminalFor), so the
 // refusal names a wiring mistake, not a condition.
 //
 //nolint:exhaustive // the three terminal shapes are the whole mapping; live states have no arm here.

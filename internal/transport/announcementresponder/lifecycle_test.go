@@ -1,0 +1,1120 @@
+package announcementresponder_test
+
+import (
+	"bytes"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/protocol"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+)
+
+// A signer with no Hub is a healthy signer waiting for its manager. It polls
+// the singleton on a fixed cadence and dials nothing at all, which is the half
+// that matters: a supervisor that dialled an empty endpoint would be
+// permanently in backoff instead of permanently UNPAIRED.
+func TestUnpairedSupervisorPollsTheSingletonAndDialsNothing(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+
+	self.start(t)
+	self.awaitStatus(t, announcementresponder.StatusUnpaired)
+
+	require.Eventually(t, func() bool { return self.pairings.readCount() >= 3 },
+		patience, tick/2, "the singleton was read %d times", self.pairings.readCount())
+
+	require.Zero(t, dialer.callCount(), "an unpaired signer dialled a Hub it does not have")
+	require.Equal(t, announcementresponder.StatusUnpaired, self.supervisor.Status())
+}
+
+// The moment a pairing exists the supervisor connects, without a restart and
+// without any other prompt: the poll is the only signal.
+func TestSupervisorConnectsAsSoonAsAPairingAppears(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+
+	self.start(t)
+	self.awaitStatus(t, announcementresponder.StatusUnpaired)
+
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+	require.Equal(t, []string{self.pairings.endpoint}, dialer.endpoints)
+}
+
+// Fencing is durable and it happens BEFORE the connection: the value the hello
+// signs is already persisted, so a Hub that accepts it is accepting a
+// generation this signer cannot forget across a restart.
+// Both halves are asserted -- that the counter advanced, and that the
+// advanced value is the one signed.
+func TestSupervisorSignsTheGenerationItPersistedBeforeConnecting(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	before := self.pairings.generation
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	hello := self.handshake(t, stream)
+
+	require.Equal(t, 1, self.pairings.advanceCount())
+	require.Equal(t, uint64(before+1), hello.SessionGeneration,
+		"the hello signed a generation the database does not hold")
+	require.Equal(t, self.identity.meta.SignerID, hello.SignerID)
+	require.Equal(t, self.hub.id, hello.HubID)
+	require.Equal(t, protocol.SignerProtocolV1, hello.ProtocolVersion)
+
+	body := artifacts.SignerHelloBody{
+		Version:           artifacts.SignerHelloBodyVersion,
+		ProtocolVersion:   hello.ProtocolVersion,
+		SignerID:          hello.SignerID.UUID(),
+		HubID:             hello.HubID.UUID(),
+		HubNonce:          hello.HubNonce,
+		SessionGeneration: hello.SessionGeneration,
+		SentAtUnixMs:      hello.SentAtUnixMs,
+		IdentitySignature: hello.IdentitySignature,
+	}
+
+	require.NoError(t, body.Verify(self.identity.meta.IdentityPublicKey),
+		"the hello does not verify under this signer's own identity key")
+}
+
+// Every reconnect fences again. A session that reused a generation could not
+// preempt the stream it is replacing, which is the one thing the fence is for.
+func TestEveryConnectionAdvancesTheFenceAgain(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	first := self.handshake(t, dialer.stream(t, 0))
+
+	// End the first session the ordinary way: the Hub closed the stream.
+	require.NoError(t, dialer.stream(t, 0).Close())
+
+	second := self.handshake(t, dialer.stream(t, 1))
+
+	require.Equal(t, 2, self.pairings.advanceCount(),
+		"the second connection did not advance the durable fence again")
+	require.Equal(t, first.SessionGeneration+1, second.SessionGeneration,
+		"the second session did not sign the generation the second advance persisted")
+}
+
+// The persisted-invariant failure. A fence that stands still cannot preempt
+// anything, so the process ends rather than connecting under a generation that
+// says nothing.
+func TestSupervisorTerminatesWhenTheFenceDoesNotAdvance(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+	self.pairings.frozen = true
+
+	self.start(t)
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "did not advance")
+	require.Zero(t, dialer.callCount(), "the supervisor connected under a fence that did not advance")
+}
+
+// The four hostile hellos. Each substitutes exactly one value; every one of
+// them must end the PROCESS, because none of them is something a reconnect
+// could repair.
+func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name    string
+		mutate  func(t *testing.T, self *harness, shape *helloShape)
+		message string
+	}{
+		{
+			name: "signed by another key",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.signing = newHubKeys(t).private
+			},
+			message: "verifying the hub hello",
+		},
+		{
+			name: "naming a hub id one byte away",
+			mutate: func(t *testing.T, self *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.hubID = oneByteOff(self.hub.id)
+			},
+			message: "this signer is paired with",
+		},
+		{
+			name: "advertising an identity key this signer never pinned",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.advertised = newHubKeys(t).public
+			},
+			message: "did not pin",
+		},
+		{
+			name: "speaking protocol version 2",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.version = protocol.SignerProtocolV1 + 1
+			},
+			message: "signer protocol",
+		},
+		{
+			name: "addressed to another signer",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.signerID = ids.SignerIDFromUUID(uuid.New())
+			},
+			message: "is addressed to signer",
+		},
+		{
+			name: "echoing a challenge of its own",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.nonce = bytes.Repeat([]byte{0xa5}, 32)
+			},
+			message: "does not echo this session's challenge",
+		},
+		{
+			name: "echoing no challenge at all",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.nonce = nil
+			},
+			message: "does not echo this session's challenge",
+		},
+		{
+			name: "sent long before this handshake",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.sentAt = time.Now().Add(-2 * time.Hour)
+			},
+			message: "freshness window",
+		},
+		{
+			name: "sent from a clock far in the future",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.sentAt = time.Now().Add(2 * time.Hour)
+			},
+			message: "freshness window",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dialer := alwaysOpens()
+			self := newHarness(t, dialer, nil)
+			self.pairings.appear()
+			self.expectMaybeSessions(t)
+
+			self.start(t)
+
+			stream := dialer.stream(t, 0)
+			hello := self.awaitHello(t, stream)
+
+			shape := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce)
+			tc.mutate(t, self, &shape)
+			stream.push(t, helloFrame(shape.sign(t)))
+
+			err := self.failure(t)
+			require.Error(t, err)
+			require.ErrorContains(t, err, tc.message)
+		})
+	}
+}
+
+// oneByteOff returns an identifier that differs from value in its last byte.
+func oneByteOff(value ids.HubID) ids.HubID {
+	raw := value.UUID()
+	raw[len(raw)-1] ^= 0x01
+
+	return ids.HubIDFromUUID(raw)
+}
+
+// An ordinary network failure ends the session and nothing else: the
+// supervisor backs off, dials again, and the process stays up with readiness
+// untouched.
+func TestAnOrdinaryDialFailureReconnectsWithoutTouchingReadiness(t *testing.T) {
+	t.Parallel()
+
+	dialer := newFakeDialer(refusingDial())
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+	self.awaitStatus(t, announcementresponder.StatusBackoff)
+
+	require.Eventually(t, func() bool { return dialer.callCount() >= 3 },
+		patience, tick/2, "the supervisor stopped reconnecting after %d dials", dialer.callCount())
+
+	require.Zero(t, self.withdrawn.Load(), "a reconnect withdrew readiness")
+
+	select {
+	case err := <-self.outcome:
+		t.Fatalf("the process ended on an ordinary network failure: %v", err)
+	default:
+	}
+}
+
+// Reconnect delays stay inside the configured window. Unbounded growth is the
+// failure this asserts against: a signer that backs off for minutes is a
+// signer an operator has to restart.
+func TestReconnectDelaysStayInsideTheConfiguredWindow(t *testing.T) {
+	t.Parallel()
+
+	dialer := newFakeDialer(refusingDial())
+	self := newHarness(t, dialer, func(c *announcementresponder.Config) {
+		c.BackoffInitial = tick
+		c.BackoffMax = 2 * tick
+	})
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	// Six dials at a ceiling of two ticks take about a tenth of this window;
+	// without the ceiling the delays double each time and the sixth dial
+	// alone is later than this. The window is what makes the assertion about
+	// the BOUND rather than about the machine.
+	require.Eventually(t, func() bool { return dialer.callCount() >= 6 },
+		time.Second, tick/4, "only %d dials happened inside the bounded window", dialer.callCount())
+}
+
+// A heartbeat that stops is an ordinary reconnect. Nothing about the Hub going
+// quiet says anything about this signer's own state.
+func TestAHubThatStopsAnsweringIsReconnected(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	// The one deadline this test is about: the suite's default is an hour, at
+	// which a Hub that says nothing would be tolerated far past any patience
+	// here and nothing under test would ever run.
+	self := newHarness(t, dialer, func(c *announcementresponder.Config) {
+		c.HeartbeatTimeout = livenessDeadline
+	})
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+	self.handshake(t, dialer.stream(t, 0))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	// Nothing more is pushed: the Hub has gone quiet.
+	require.Eventually(t, func() bool { return dialer.callCount() >= 2 },
+		patience, tick/2, "the session survived a Hub that stopped answering")
+
+	require.Zero(t, self.withdrawn.Load(), "a heartbeat timeout withdrew readiness")
+}
+
+// And the deadline is checked while a WRITE is blocked, which is the shape a
+// Hub that stops reading actually has: the socket stays open, the session
+// stays CONNECTED, and the writer sits inside flow control. A writer that did
+// the send inline would never look at its own ticker again, and this signer
+// would stay attached to a dead peer for as long as the peer liked.
+func TestTheLivenessDeadlineIsCheckedWhileAWriteIsBlocked(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	// Shortened for the same reason as the test above: the deadline is what
+	// is under test, and the suite's default would never be reached.
+	self := newHarness(t, dialer, func(c *announcementresponder.Config) {
+		c.HeartbeatTimeout = livenessDeadline
+	})
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	// From here every send waits for the stream to close, and the Hub says
+	// nothing more.
+	stream.blockSends()
+
+	require.Eventually(t, func() bool { return dialer.callCount() >= 2 },
+		patience, tick/2, "a blocked write outlived the liveness deadline")
+
+	require.Zero(t, self.withdrawn.Load(), "a heartbeat timeout withdrew readiness")
+}
+
+// A session this signer no longer owns closes without mutating anything, and
+// the next connection fences a higher generation and wins. It is never a
+// process failure: preemption is the fence working, not a trust failure.
+func TestAPreemptedSessionReconnectsWithoutMutatingDomainState(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	// The suite's default liveness deadline is an hour, and this test needs
+	// it long: preemption has to be the only thing that can end this session.
+	// Under a short deadline a Hub that says nothing more would end it
+	// anyway, and the test would pass without the code under test ever
+	// running.
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+	first := self.handshake(t, dialer.stream(t, 0))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	dialer.stream(t, 0).push(t, pairing.HubFrame{
+		Kind: pairing.HubFrameError,
+		Error: &pairing.ProtocolError{
+			Code: pairing.ErrorSessionPreempted, Message: "a newer session is authoritative",
+		},
+	})
+
+	second := self.handshake(t, dialer.stream(t, 1))
+
+	require.Greater(t, second.SessionGeneration, first.SessionGeneration)
+	require.Empty(t, self.steps.recorded(), "a preempted session ran shutdown work")
+	require.Zero(t, self.withdrawn.Load())
+}
+
+// The same, through the other door: a heartbeat naming a generation this
+// session does not hold.
+func TestAHeartbeatForAnotherGenerationEndsOnlyThatSession(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	// The suite's default liveness deadline is an hour, and this test needs
+	// it long: the silence that follows the fenced heartbeat would otherwise
+	// end the session, and the fencing check is never what this test
+	// observes.
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+	first := self.handshake(t, dialer.stream(t, 0))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	dialer.stream(t, 0).push(t, pairing.HubFrame{
+		Kind: pairing.HubFrameHeartbeat,
+		Heartbeat: &pairing.Heartbeat{
+			SignerID: self.identity.meta.SignerID, SessionGeneration: first.SessionGeneration - 1,
+			SentAtUnixMs: time.Now().UnixMilli(),
+		},
+	})
+
+	second := self.handshake(t, dialer.stream(t, 1))
+	require.Greater(t, second.SessionGeneration, first.SessionGeneration)
+	require.Zero(t, self.withdrawn.Load())
+}
+
+// A recovered panic inside a session task is a bug in this process. Converting
+// it into reconnect noise would hide it behind a retry loop that looks exactly
+// like an unreachable Hub.
+//
+// This test races the silence deadline, which is why it runs at the suite's
+// default of an hour: the panic travels on the next heartbeat, and a deadline
+// that expired first would end the session with a RETRYABLE failure, which
+// reconnects onto a stream nothing answers. That is the very confusion the
+// test exists to refuse, so it must not be what the test itself observes.
+func TestAPanicInASessionTaskEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.mu.Lock()
+	stream.panicOnSend = true
+	stream.mu.Unlock()
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "a session task panicked")
+
+	// Exactly one connection, not "fewer than three": a panic ends the
+	// process, so the ONE dial this test made is all there may ever be. It is
+	// also what proves the liveness deadline never fired — a session that
+	// died of silence first would have dialled again.
+	require.Equal(t, 1, dialer.callCount(), "the panic was retried as if it were a network failure")
+}
+
+// The same rule on the strand a hostile Hub actually reaches: a control
+// reaction that panics ends the process through the supervisor's own sequence
+// rather than killing it where it stands.
+//
+// The distinction is the whole point. The Hub is unauthenticated here, so a
+// crafted frame reaching a defect in a reaction is a shape this signer has to
+// survive as a PROCESS: uncaught, the runtime stops it with no shutdown at
+// all, so a share that was mid-ceremony stays PENDING and a live attempt stays
+// RUNNING for the next process to puzzle over. Contained, it travels as the
+// error this test observes, and the supervisor quarantines and ends them
+// first. It still ends the process — a panic is a bug, not a refusal.
+func TestAPanickingControlReactionEndsTheProcessRatherThanCrashingIt(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+
+	self.controls.panicking = "a session task panicked inside a control reaction"
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptIDFromUUID(uuid.New())))
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "a session task panicked")
+	require.Equal(t, 1, dialer.callCount(), "the panic was retried as if it were a network failure")
+}
+
+// A frame outside the closed V1 contract closes the session as a terminal
+// process error. The unmappable sentinel is what
+// carries that across the adapter boundary.
+func TestAFrameOutsideTheContractEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameUnknown})
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "outside the V1 contract")
+}
+
+// The same refusal through the other door: the adapter itself could not map
+// the frame. It reaches the session as an ordinary read failure carrying the
+// domain's sentinel, and only the sentinel tells it apart from a broken
+// connection -- which is the difference between ending the process and
+// reconnecting forever against a Hub speaking something this signer cannot map.
+func TestAnUnmappableFrameFromTheAdapterEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.failReads(fmt.Errorf("receiving from the Hub: %w", pairing.ErrUnmappableFrame))
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Less(t, dialer.callCount(), 3, "an unmappable frame was retried as if it were a network failure")
+}
+
+// A second hello inside an established session cannot be told from an attempt
+// to restart the trust decision, so it ends the process too.
+func TestASecondHelloInsideASessionEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	hello := self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.push(t, helloFrame(self.hub.hello(self.identity.meta.SignerID, hello.HubNonce).sign(t)))
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "second hello")
+}
+
+// Local identity that cannot be read is a local invariant failure: reconnecting
+// cannot fix it, and a supervisor that retried it would spin forever.
+func TestUnreadableLocalIdentityEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+	self.identity.failing = errDialRefused
+
+	self.start(t)
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "reading this signer's identity")
+}
+
+// The Hub's own attempt-terminal codes close one attempt, never the session:
+// an attempt this signer no longer owns says nothing about the connection
+// carrying it.
+func TestAnAttemptTerminalCodeLeavesTheSessionRunning(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	// The suite's default liveness deadline is an hour, and this test needs
+	// it long: what is under test is that an attempt-scoped code does not end
+	// the session, and a Hub that says nothing else afterwards would end it
+	// for the unrelated reason that it went quiet.
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	for _, code := range []pairing.ErrorCode{
+		pairing.ErrorStaleAttempt, pairing.ErrorAttemptExpired, pairing.ErrorEnvelopeReplay,
+		pairing.ErrorInvalidEnvelope, pairing.ErrorNativeStateLost, pairing.ErrorPublicKeyMismatch,
+		pairing.ErrorAccountStateInvalid, pairing.ErrorIntentInvalid,
+	} {
+		stream.push(t, pairing.HubFrame{
+			Kind:  pairing.HubFrameError,
+			Error: &pairing.ProtocolError{Code: code, Message: "one attempt is over"},
+		})
+	}
+
+	// Still the same session, still connected, still the first stream.
+	require.Never(t, func() bool { return dialer.callCount() > 1 },
+		20*tick, tick, "an attempt-scoped error ended the session")
+	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
+}
+
+// The two codes that DO end the process, for the same reason the hostile
+// hellos do: neither is something a reconnect could repair.
+func TestASessionTerminalCodeEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	for _, code := range []pairing.ErrorCode{
+		pairing.ErrorUnsupportedProtocol, pairing.ErrorIdentityMismatch,
+	} {
+		t.Run(code.String(), func(t *testing.T) {
+			t.Parallel()
+
+			dialer := alwaysOpens()
+			self := newHarness(t, dialer, nil)
+			self.pairings.appear()
+			self.expectSession(t)
+
+			self.start(t)
+
+			stream := dialer.stream(t, 0)
+			self.handshake(t, stream)
+			self.awaitStatus(t, announcementresponder.StatusConnected)
+
+			stream.push(t, pairing.HubFrame{
+				Kind:  pairing.HubFrameError,
+				Error: &pairing.ProtocolError{Code: code, Message: "this session is refused"},
+			})
+
+			err := self.failure(t)
+			require.Error(t, err)
+			require.ErrorContains(t, err, code.String())
+		})
+	}
+}
+
+// The replay this challenge exists to stop, driven end to end rather than
+// asserted on a field: a HubHello captured from a completed handshake is
+// offered to the NEXT one. Every value it binds — hub id, signer id, hub key,
+// version — is still correct; only the challenge has moved on. Without the
+// echo check it would authenticate, forever, and a Hub key that leaked once
+// would never stop being usable.
+func TestACapturedHubHelloCannotAuthenticateTheNextHandshake(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	// One complete, honest handshake — and keep what the Hub said.
+	first := self.awaitHello(t, dialer.stream(t, 0))
+	captured := self.hub.hello(self.identity.meta.SignerID, first.HubNonce).sign(t)
+	dialer.stream(t, 0).push(t, helloFrame(captured))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	// End that session the ordinary way, then replay the captured hello at
+	// the fresh one.
+	require.NoError(t, dialer.stream(t, 0).Close())
+
+	second := self.awaitHello(t, dialer.stream(t, 1))
+	require.NotEqual(t, first.HubNonce, second.HubNonce, "the challenge was reused across sessions")
+
+	dialer.stream(t, 1).push(t, helloFrame(captured))
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "does not echo this session's challenge")
+}
+
+// The challenge is fresh per connection and wide enough to be one.
+func TestEveryHandshakeDrawsItsOwnChallenge(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	first := self.handshake(t, dialer.stream(t, 0))
+	require.Len(t, first.HubNonce, 32, "the hello carries no freshness challenge")
+
+	require.NoError(t, dialer.stream(t, 0).Close())
+
+	second := self.handshake(t, dialer.stream(t, 1))
+	require.NotEqual(t, first.HubNonce, second.HubNonce)
+}
+
+// A heartbeat for another SIGNER is not the same failure as one for another
+// generation, and the difference is the pinned identity. Losing a fencing race
+// is something this signer is allowed to lose; a Hub that believes it is
+// talking to somebody else is a fail-closed condition,
+// and reconnecting would keep this signer attached to it.
+func TestAHeartbeatForAnotherSignerEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	hello := self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.push(t, pairing.HubFrame{
+		Kind: pairing.HubFrameHeartbeat,
+		Heartbeat: &pairing.Heartbeat{
+			SignerID:          ids.SignerIDFromUUID(uuid.New()),
+			SessionGeneration: hello.SessionGeneration,
+			SentAtUnixMs:      time.Now().UnixMilli(),
+		},
+	})
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "beat for signer")
+	require.Less(t, dialer.callCount(), 3, "a pinned-identity failure was retried as a network failure")
+}
+
+// The peer's own words never reach a local error. Everything this signer needs
+// to act is the code and the identifiers beside it, and text an untrusted Hub
+// chose has no business in this process's diagnostics.
+func TestThePeersMessageTextNeverReachesALocalError(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.push(t, pairing.HubFrame{
+		Kind: pairing.HubFrameError,
+		Error: &pairing.ProtocolError{
+			Code: pairing.ErrorIdentityMismatch, Message: "PEER-CONTROLLED-TEXT",
+		},
+	})
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorContains(t, err, "IDENTITY_MISMATCH")
+	require.NotContains(t, err.Error(), "PEER-CONTROLLED-TEXT")
+}
+
+// The custodian signs under the SESSION's context, not a background one. It is
+// the process's identity key: a signature that cannot be interrupted is a stop
+// that waits for whatever the key custody is waiting for.
+func TestTheHelloIsSignedUnderTheSessionContext(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+	self.handshake(t, dialer.stream(t, 0))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	require.True(t, self.identity.cancellable.Load(),
+		"the hello was signed under a context no stop can reach")
+}
+
+// The same property one step later: a stop arriving while the handshake is
+// waiting for the Hub's hello must end that wait. The handshake has a bound of
+// its own, and a process that spent it on every stop would look wedged.
+func TestAStopDuringTheHandshakeIsPrompt(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, func(c *announcementresponder.Config) {
+		// Far beyond any patience this test has: only the stop reaching into
+		// the handshake can end it inside the window below.
+		c.HandshakeTimeout = time.Hour
+	})
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	// The signer has spoken; the Hub never answers.
+	self.awaitHello(t, dialer.stream(t, 0))
+
+	started := time.Now()
+	require.NoError(t, self.stop(t))
+
+	require.Less(t, time.Since(started), patience/2,
+		"the stop waited out the handshake bound instead of cancelling it")
+}
+
+// Unknown required frames are process-terminal during the handshake as well
+// as during an established session; reconnecting cannot repair the contract.
+func TestAnUnmappableFrameDuringTheHandshakeEndsTheProcess(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.awaitHello(t, stream)
+
+	stream.failNextRead(pairing.HubFrame{},
+		fmt.Errorf("hub frame carries no payload: %w", pairing.ErrUnmappableFrame))
+
+	err := self.failure(t)
+
+	require.Error(t, err)
+	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Less(t, dialer.callCount(), 3,
+		"an unknown frame during the handshake was retried as if it were a network failure")
+}
+
+// An attempt-terminal code that names NO attempt is informational, and the
+// session carries on.
+//
+// The Hub answers a resource-level refusal — a manifest acceptance it will not
+// take, a certificate acceptance, a transaction approval — with STALE_ATTEMPT
+// carrying the resource and no attempt at all. A signer that treated the code
+// alone as an attempt to close would dereference an identifier nobody sent.
+func TestAnAttemptTerminalCodeNamingNoAttemptKeepsTheSession(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.push(t, pairing.HubFrame{
+		Kind: pairing.HubFrameError,
+		Error: &pairing.ProtocolError{
+			Code:              pairing.ErrorStaleAttempt,
+			Message:           "this manifest is locked",
+			ControlResourceID: []byte("an account this signer named"),
+			SignerID:          self.identity.meta.SignerID,
+		},
+	})
+
+	// The session survives it, and goes on working: a control announced
+	// afterwards is still reacted to.
+	stream.push(t, controlFrame(pairing.ControlVaultInvitation, ids.AttemptID{}))
+
+	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
+		patience, tick/2, "the session ended on a refusal that named no attempt")
+
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	// No Terminate expectation is armed: an unexpected call fails the test by
+	// name, which is how the mock spells "this was never routed to the relay
+	// plane".
+}
+
+// The same code NAMING an attempt is routed to the relay plane, which owns
+// both the live computation and the row.
+//
+// This is the other half of the test above, and without it that one passes
+// vacuously: a runtime that ignored every reported condition would look
+// identical from the outside.
+func TestAnAttemptTerminalCodeNamingAnAttemptIsRoutedToTheRelayPlane(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	terminated := self.expectTerminations(t, 1)
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	attempt := ids.AttemptIDFromUUID(uuid.New())
+
+	stream.push(t, pairing.HubFrame{
+		Kind: pairing.HubFrameError,
+		Error: &pairing.ProtocolError{
+			Code:      pairing.ErrorEnvelopeReplay,
+			Message:   "this message id already arrived carrying different bytes",
+			AttemptID: attempt,
+			SignerID:  self.identity.meta.SignerID,
+		},
+	})
+
+	select {
+	case reported := <-terminated:
+		require.Equal(t, attempt, reported.AttemptID)
+		require.Equal(t, pairing.ErrorEnvelopeReplay, reported.Code)
+	case <-time.After(patience):
+		t.Fatal("the reported condition never reached the relay plane")
+	}
+
+	// And the session survives it: an attempt-scoped failure says nothing
+	// about the connection carrying it.
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+}
+
+// HandshakeTimeout must bound Send as well as Recv: flow control can block the
+// hello when a peer accepts a connection but never reads.
+func TestAHandshakeWhoseSendNeverDrainsEndsWithinTheBound(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpensUnread()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	// A second dial is the observable end of the first handshake: the session
+	// ended itself and the retry loop ran. Without the bound the first send
+	// never returns and this stays at one dial forever.
+	require.Eventually(t, func() bool { return dialer.callCount() >= 2 }, patience, tick,
+		"the handshake never ended, so the supervisor never reconnected")
+
+	require.NoError(t, self.stop(t))
+}
+
+// SESSION_PREEMPTED still drains exactly one session, and it still does so
+// when the refusal is stamped with the identifiers relay 0.3.0 renamed.
+//
+// The rename put an account id where a group id used to sit, on the same
+// ProtocolError that carries every attempt-terminal code. The two arms of the
+// closed action table are one switch apart, and the axes beside the code are
+// what an attempt-terminal arm acts on — so a preemption naming an account and
+// an attempt is precisely the frame a wrong arm would route to the relay plane
+// and close a live computation over.
+//
+// What must hold: the session ends and the next one is fenced above it, no
+// shutdown work runs, readiness is untouched, and the relay plane is told
+// nothing at all.
+func TestPreemptionStillDrainsUnderTheNewIDs(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	// The suite's default liveness deadline is an hour, and this test needs it
+	// long: preemption has to be the only thing that can end this session.
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+	first := self.handshake(t, dialer.stream(t, 0))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	epoch := uint64(2)
+
+	dialer.stream(t, 0).push(t, pairing.HubFrame{
+		Kind: pairing.HubFrameError,
+		Error: &pairing.ProtocolError{
+			Code:              pairing.ErrorSessionPreempted,
+			Message:           "a newer session is authoritative",
+			AccountID:         ids.AccountIDFromUUID(uuid.New()),
+			AttemptID:         ids.AttemptIDFromUUID(uuid.New()),
+			KeyEpoch:          &epoch,
+			MessageID:         ids.MessageIDFromUUID(uuid.New()),
+			SignerID:          self.identity.meta.SignerID,
+			SessionGeneration: first.SessionGeneration,
+		},
+	})
+
+	second := self.handshake(t, dialer.stream(t, 1))
+
+	require.Greater(t, second.SessionGeneration, first.SessionGeneration,
+		"the next session was not fenced above the preempted one")
+	require.Empty(t, self.steps.recorded(), "a preempted session ran shutdown work")
+	require.Zero(t, self.withdrawn.Load(), "a preempted session withdrew readiness")
+	// No Terminate expectation is armed: an unexpected call fails the test by
+	// name, which is how the mock spells "a preemption naming an attempt was
+	// not routed to the relay plane".
+}
+
+// A running control reaction must not keep its expired session or reconnect
+// loop blocked. ignoreCtx models native work after Relay.Open, which no longer
+// follows the announcement context; only the strand's select releases the
+// session while that work continues.
+func TestARunOutlivesTheSessionThatSubmittedItAndAnswersAReconnect(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.controls.block = make(chan struct{})
+	self.controls.ignoreCtx = true
+	self.controls.reply = &pairing.SignerFrame{
+		Kind: pairing.SignerFrameResponse,
+		Response: &pairing.ControlResponse{
+			Class: pairing.ResponseDKGAttestation,
+			Artifact: pairing.SignedArtifact{
+				Canonical: []byte("the attestation"), IdentitySignature: []byte("the signature"),
+			},
+		},
+	}
+
+	self.start(t)
+
+	first := dialer.stream(t, 0)
+	self.handshake(t, first)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	first.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New())))
+
+	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
+		patience, tick/2, "the reaction this test breaks the session under never started")
+
+	// The reaction is still blocked — nothing has released it — when the
+	// stream closes. A session that had to wait for it would still be
+	// waiting for the rest of this test.
+	require.NoError(t, first.Close())
+
+	// If controlStrand were still awaited by serve's own task group, this
+	// would time out: the first session's inner task group cannot return
+	// while a call ignoreCtx keeps alive is still running on it, so
+	// connectOnce would never reach a second dial. Reaching StatusConnected
+	// here, with the reaction demonstrably still blocked, is this fix's own
+	// select (strands.go) returning the moment the session's context ends
+	// rather than the moment the reaction does.
+	second := dialer.stream(t, 1)
+	self.handshake(t, second)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	require.Len(t, self.controls.announced(), 1,
+		"the reconnect re-ran the reaction instead of leaving the original run to finish")
+	require.Zero(t, self.controls.finishedCount(),
+		"the original run ended on its own before this test released it")
+
+	close(self.controls.block)
+
+	// The run itself — not a resubmission — is what finishes: the runner
+	// (runner.go) kept it alive under its own context the whole time the
+	// first session was gone and the second was coming up, exactly as the
+	// production path relies on a re-announcement finding ErrJobBusy, or the
+	// already-committed row, rather than a second native run
+	// (ceremonies.go/settle).
+	require.Eventually(t, func() bool { return self.controls.finishedCount() == 1 },
+		patience, tick/2, "the run this session no longer waited for never returned")
+	require.Len(t, self.controls.announced(), 1,
+		"a second call appeared where only the first run's own completion was expected")
+}

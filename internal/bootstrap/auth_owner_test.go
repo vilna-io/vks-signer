@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
@@ -24,7 +24,7 @@ type ownerState struct {
 	unknownCommit bool
 	missing       bool
 	prepareCount  int
-	candidate     auth_service.PendingOwner
+	candidate     authservice.PendingOwner
 }
 
 func (s *ownerState) InitialOwnerNeeded(context.Context) (bool, error) {
@@ -36,13 +36,13 @@ func (s *ownerState) InitialOwnerNeeded(context.Context) (bool, error) {
 
 	return !s.provisioned, nil
 }
-func (s *ownerState) PrepareFreshOwner(context.Context) (auth_service.PendingOwner, *secretbuf.Buf, error) {
+func (s *ownerState) PrepareFreshOwner(context.Context) (authservice.PendingOwner, *secretbuf.Buf, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prepareCount++
 	id, _ := ids.NewUserID()
 
-	return auth_service.PendingOwner{
+	return authservice.PendingOwner{
 		UserID:       id,
 		PasswordHash: "verifier",
 		ExpiresAt:    time.Now().Add(time.Hour),
@@ -50,7 +50,7 @@ func (s *ownerState) PrepareFreshOwner(context.Context) (auth_service.PendingOwn
 		[]byte("generated ephemeral password"),
 	), nil
 }
-func (s *ownerState) ProvisionFreshOwner(_ context.Context, candidate auth_service.PendingOwner) (bool, error) {
+func (s *ownerState) ProvisionFreshOwner(_ context.Context, candidate authservice.PendingOwner) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.provisioned {

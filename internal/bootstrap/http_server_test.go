@@ -22,7 +22,7 @@ import (
 // routingDelayForTest is the drain window observed from the inside. It is
 // sized for the machine rather than for a deployment: the test has to observe
 // the withdrawal AND dial the listener inside the window, on a machine where
-// the rest of the gate competes for the same cores.
+// the rest of the test run competes for the same cores.
 const routingDelayForTest = time.Second
 
 // Two of the three socket windows are configuration, not constants buried in

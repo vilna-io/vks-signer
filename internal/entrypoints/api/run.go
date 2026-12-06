@@ -10,8 +10,8 @@ import (
 	"github.com/gokern/taskgroup"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
-	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -242,7 +242,7 @@ func prepareInitialOwner(
 	pool *pgxpool.Pool,
 	custodian *keyprotector.APICustodian,
 	cfg config.APIEnv,
-) (*auth_service.Service, error) {
+) (*authservice.Service, error) {
 	contextErr := ctx.Err()
 	if contextErr != nil {
 		return nil, fmt.Errorf("preparing initial owner: %w", contextErr)

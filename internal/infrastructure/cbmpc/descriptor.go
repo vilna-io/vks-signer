@@ -60,7 +60,7 @@ func (*Backend) Descriptors() []mpc.Descriptor {
 // happens, and its refusal is mpc.ErrSuiteUnsupported rather than an
 // adapter-local sentinel: the classification a caller needs is "this build
 // cannot do that at all", which is the same answer whichever package asks, and
-// workers/announcement_responder reads it without importing this package.
+// workers/announcementresponder reads it without importing this package.
 func descriptorFor(suite protocol.Suite) (mpc.Descriptor, error) {
 	for _, descriptor := range (&Backend{}).Descriptors() {
 		if descriptor.Suite == suite {

@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	settingsservice "github.com/vilna-io/vks-signer/internal/app/settings_service"
+	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	"github.com/vilna-io/vks-signer/internal/view"

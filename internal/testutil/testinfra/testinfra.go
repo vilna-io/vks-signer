@@ -6,7 +6,7 @@
 // looked, or not at all when a hook is skipped. Main orders the three steps
 // explicitly: run the tests, release every resource, then look for leaks, and
 // it exits with the first failing result. A release step that fails turns a
-// green run red, as a failed stop does in the shared gokit harness.
+// green run red, as a failed stop does.
 package testinfra
 
 import (
