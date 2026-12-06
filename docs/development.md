@@ -7,7 +7,7 @@ Run commands from this repository root with mise. No adjacent checkout is requir
 - mise, at least the `min_version` in `mise.toml`;
 - `git`, `bash`, `awk`, `grep`, `sed` and `perl`;
 - network access (tools, modules, the native sources, the vulnerability database);
-- a C/C++ toolchain for the native cb-mpc library (`cmake` is pinned by mise);
+- a C/C++ toolchain, `curl` and `rsync` for the native cb-mpc library (`cmake` is pinned by mise);
 - a Docker engine, only for the tasks tagged `docker` (`mise tasks ls --tag docker`): the test suite, `schema:dbml`, `docker:build`, `docker:test` and `docker:smoke`.
 
 With these, a fresh clone passes the static gate:
@@ -17,7 +17,7 @@ mise install
 mise run check
 ```
 
-`check` builds the native library itself the first time (`mise run cbmpc`, about a minute) and verifies it on every later run. Every task that compiles or type-checks code linking the library depends on that task, so nothing else has to be run first.
+`check` builds the native library itself the first time (`mise run cbmpc`, about a minute). The task is skipped while `build/cbmpc.sh`, `build/versions.env` and `go.mod` are older than the installed library; run `./build/cbmpc.sh --check` to re-verify the install on demand, for example after a compiler change, which the skip does not notice. Every task that compiles or type-checks code linking the library depends on that task, so nothing else has to be run first.
 
 Commit `mise.lock` and its generated `.mise/locks` sidecars together. Locked tool installation requires both; an existing local tool cache can hide a missing sidecar. `mise run lint:locks` fails when a sidecar is not tracked.
 

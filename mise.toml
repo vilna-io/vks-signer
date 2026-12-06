@@ -265,7 +265,7 @@ description = "Every static gate in one command: lint, arch, docs, catalog, tidy
 depends = ["lint", "lint:actions", "lint:arch", "lint:catalog", "lint:docs", "lint:goleak", "lint:handlers", "lint:locks", "lint:pins", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
-# first time and verifies it on every later run.
+# first time and is skipped while its inputs are older than the installed library.
 #
 # `generate` and `verify` are file tasks (mise-tasks/generate, mise-tasks/verify).
 # `verify` is deliberately not one of `check`'s dependencies: it rewrites tracked

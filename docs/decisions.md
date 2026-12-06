@@ -55,7 +55,7 @@ instead of linking a library nobody checked. The wrapper is consumed through
 the one `replace` directive this module carries.
 
 **Consequences.** `mise run cbmpc` is idempotent and builds only when an input
-changed; tasks that compile native-linking code depend on it.
+changed (`build/cbmpc.sh --check` re-verifies on demand); tasks that compile native-linking code depend on it.
 
 ## 1. The API and the signing worker are separate processes
 

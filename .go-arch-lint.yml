@@ -92,8 +92,8 @@ components:
 # composition path — cmd (below), entrypoints, bootstrap (both anyProjectDeps)
 # — and everything else receives identity as a value built at the composition
 # root (e.g. transport's middleware.Identity).
-# Shared packages (gokit, pg, natskit) are modules now and fall under
-# depOnAnyVendor; this file governs only this module's own layering.
+# Packages from other modules fall under depOnAnyVendor; this file governs only
+# this module's own layering.
 commonComponents:
   - errorz
   - domain_ids
@@ -158,7 +158,7 @@ deps:
   # — a typed reference into the domain's own sortable-field allowlist, not a
   # raw string, so a typo doesn't compile.
   #
-  # workers is listed here starting with Task 9: a worker's thin entrypoint
+  # workers is listed here: a worker's thin entrypoint
   # wrapper (transport/<worker>/worker.go) imports
   # its own workers/<worker> business-logic package by design — that's the
   # whole point of the split (poll cadence and heartbeat here, the actual

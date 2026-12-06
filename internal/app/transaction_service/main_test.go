@@ -8,9 +8,9 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"go.uber.org/goleak"
 
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
 // capturedLog is everything this suite's code under test wrote to the global
@@ -58,5 +58,5 @@ var logged = &capturedLog{mu: sync.Mutex{}, buffer: bytes.Buffer{}}
 func TestMain(m *testing.M) {
 	log.Logger = zerolog.New(logged).Level(zerolog.DebugLevel)
 
-	goleak.VerifyTestMain(m, goleak.Cleanup(pgtest.Stop))
+	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
 }

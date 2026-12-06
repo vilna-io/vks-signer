@@ -25,6 +25,7 @@ func TestCheckDir(t *testing.T) {
 	}{
 		{dir: "pass_goleak"},
 		{dir: "pass_testinfra"},
+		{dir: "pass_own_harness"},
 		{dir: "pass_aliased"},
 		{dir: "pass_external"},
 		{dir: "pass_setup"},

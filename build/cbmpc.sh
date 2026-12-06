@@ -30,14 +30,14 @@ export CBMPC_OPENSSL_ROOT="$here/../$CBMPC_OPENSSL_ROOT/$target"
 }
 [[ "$CBMPC_GO_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo 'A qualified native owner commit is required' >&2; exit 1; }
 if [ "$mode" = check ]; then
-  [ -f "$prefix/.vks-source" ] || { echo 'Run cbmpc:build first' >&2; exit 1; }
+  [ -f "$prefix/.vks-source" ] || { echo 'Run mise run cbmpc first' >&2; exit 1; }
   installed_root="$(cat "$prefix/.vks-source")"
   [ -z "$source_root" ] || [ "$source_root" = "$installed_root" ] || exit 1
   source_root="$installed_root"
 elif [ -z "$source_root" ]; then
   source_root="${CBMPC_WORK:-${XDG_CACHE_HOME:-$HOME/.cache}/vks-signer/cbmpc}/$target/$CBMPC_GO_COMMIT"
   if [ ! -d "$source_root/.git" ]; then
-    [ "$mode" = acquire ] || { echo 'Run cbmpc:acquire before compilation' >&2; exit 1; }
+    [ "$mode" = acquire ] || { echo 'Run mise run cbmpc to acquire and build the native library' >&2; exit 1; }
     git clone "$CBMPC_GO_REPO" "$source_root"
     git -C "$source_root" checkout --detach "$CBMPC_GO_COMMIT"
     git -C "$source_root" submodule update --init --recursive

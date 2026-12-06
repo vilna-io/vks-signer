@@ -3,11 +3,12 @@
 #MISE sources=["build/cbmpc.sh", "build/versions.env", "go.mod"]
 #MISE outputs=["build/.work/*/install/public/*/.vks-artifacts"]
 set -eu
-# Idempotent: when the installed library already matches every pinned input,
-# the verification below is all that runs. Acquisition and compilation happen
-# only for a missing or changed library, and need git, network and a C/C++
-# toolchain. Every verification re-hashes the installed headers, archives and
-# OpenSSL files, so a corrupted install is rejected rather than trusted.
+# Idempotent: mise skips the task while the sources are older than the installed
+# library. A run that gets past that skip first verifies the install — it
+# re-hashes the headers, archives and OpenSSL files and compares the input
+# stamp, so a corrupted or stale install is rejected rather than trusted — and
+# acquires and compiles only when that verification fails. Compilation needs
+# git, curl, rsync, the network and a C/C++ toolchain.
 if ./build/cbmpc.sh --check >/dev/null 2>&1; then
   exit 0
 fi

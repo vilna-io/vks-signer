@@ -467,8 +467,8 @@ func isBarrier(stmt ast.Stmt, imports map[string]string, param string) bool {
 
 // isBarrierFunc reports whether fun names goleak.VerifyTestMain or
 // testinfra.Main through the name this file imported the package under. The
-// testinfra package is matched by its last path element, so a service whose
-// toolkit lives under another organization passes unchanged.
+// testinfra package is matched by its last path element, so a harness owned by the
+// repository itself, or by any organization's shared toolkit, passes unchanged.
 func isBarrierFunc(fun ast.Expr, imports map[string]string) bool {
 	if isQualified(fun, imports[goleakPath], "VerifyTestMain") {
 		return true

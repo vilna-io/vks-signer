@@ -279,9 +279,9 @@ linters:
       # Form first — the `basic` set is `pkg-doc`, `single-pkg-doc`,
       # `start-with-name` and `deprecated`. Not one of them asks for a comment
       # that is not already there: they check what is written. `require-doc`, which
-      # demands one per exported symbol, stays absent — measured on this template it
-      # asks for 480, and 48 of those sit in one package whose own doc already
-      # states the family contract each of them would restate.
+      # demands one per exported symbol, stays absent — on a service of this shape it
+      # asks for hundreds, many of them in packages whose own doc already states
+      # the family contract each would restate.
       default: basic
       # The one addition: a package anything outside this module could import has to
       # say what it is for. Aimed at `pkg/` by the exclusion further down, because
@@ -438,8 +438,8 @@ linters:
     nolintlint:
       # Enabled since 2.15.0. It was disabled for golangci-lint#3228 (an
       # "unused" report that flipped between runs of one tree); twenty
-      # cold-cache runs over the template at 2.15.0 returned byte-identical
-      # output. A flip found later is the reason to disable it again, here.
+      # cold-cache runs over a service of this shape at 2.15.0 returned
+      # byte-identical output. A flip found later is the reason to disable it again, here.
       require-specific: true
 
     importas:

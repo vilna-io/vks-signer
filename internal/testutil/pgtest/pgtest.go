@@ -77,13 +77,13 @@ func serverDSN(t *testing.T) string {
 }
 
 // Stop removes the server this binary started, if any. It is the cleanup a
-// test package passes to goleak in its TestMain:
+// test package passes to testinfra.Main in its TestMain:
 //
-//	goleak.VerifyTestMain(m, goleak.Cleanup(pgtest.Stop))
+//	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
 //
-// goleak runs it after the tests and before its leak inspection, which is when
+// testinfra.Main runs it after the tests and before its leak inspection, which is when
 // the container's client connections have to be closed.
-func Stop(int) {
+func Stop() {
 	if shared.server == nil {
 		return
 	}

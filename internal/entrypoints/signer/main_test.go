@@ -5,19 +5,16 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/goleak"
 
 	"github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
 // Environment mutation requires serial tests.
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m, goleak.Cleanup(func(code int) {
-		closeReporter(code)
-		pgtest.Stop(code)
-	}))
+	testinfra.Main(m, testinfra.Teardown(closeReporter), testinfra.Teardown(pgtest.Stop))
 }
 
 func TestRunLoadsOnlySignerConfiguration(t *testing.T) {
@@ -52,7 +49,7 @@ func TestRunWrapsSignerConfigurationFailure(t *testing.T) {
 
 // closeReporter closes the stock error-reporting worker after the tests and
 // before leak inspection.
-func closeReporter(int) {
+func closeReporter() {
 	if client := sentry.CurrentHub().Client(); client != nil {
 		client.Close()
 	}
