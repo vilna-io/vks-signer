@@ -98,6 +98,8 @@ commonComponents:
   # --- service-specific ---
   # reason: leaf primitives imported by every layer
   - domain_secret
+  # --- temporary ---
+  # reason: the domain layer still imports these shared packages directly
   - pkg_secretbuf
   - pkg_gokit_paging
   - pkg_gokit_mix

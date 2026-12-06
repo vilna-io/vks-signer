@@ -548,8 +548,8 @@ linters:
       # reason: wire numbers its own collision aliases in generated wire_gen.go on every regeneration
       - path: "internal/entrypoints/signer/wire_gen\\.go"
         linters: [importas]
-      # --- service-specific ---
-      # reason: one list spec per collection is a package-level value validated at start-up
+      # --- temporary ---
+      # reason: package-level list specs are still declared as globals
       - source: "paging.NewSpec"
         linters: ["gochecknoglobals"]
 
