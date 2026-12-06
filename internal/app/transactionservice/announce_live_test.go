@@ -106,8 +106,8 @@ func TestARefusedIntentIsStoredTerminallyAndAnsweredFromTheRow(t *testing.T) {
 
 	stored := live.read(t, candidate.IntentID)
 	require.Equal(t, transactiondomain.StateFailed, stored.State)
-	require.Equal(t, transactiondomain.ReasonIntentInvalid, *stored.FailureCode)
-	require.Nil(t, stored.FailureDetail, "the refusal echoed the cause into stored state")
+	require.Equal(t, transactiondomain.ReasonIntentInvalid, stored.FailureCode.Val)
+	require.False(t, stored.FailureDetail.Valid, "the refusal echoed the cause into stored state")
 	require.Nil(t, stored.Decision)
 	require.True(t, stored.SigningAttemptID.IsZero())
 	require.Equal(t, candidate.IntentBytes, stored.IntentBytes)
@@ -261,7 +261,7 @@ func TestASignedTransactionKeepsItsExactResult(t *testing.T) {
 	require.Equal(t, []byte("the immutable result payload"), response.Canonical)
 
 	// Each column's hash is over ITS OWN bytes, or nothing can check either.
-	require.Equal(t, artifact.Hash(attempt.ResponseBytes), *attempt.ResponseHash,
+	require.Equal(t, artifact.Hash(attempt.ResponseBytes), attempt.ResponseHash.Val,
 		"the attempt's response hash is not the hash of the bytes it stores")
 	require.Equal(t, artifact.Hash(stored.Result.PayloadBytes), stored.Result.PayloadHash,
 		"the transaction's payload hash is not the hash of the bytes it stores")
@@ -516,7 +516,7 @@ func TestAFreshSigningIdentifierExpiresAnAttemptWhoseDeadlineHasPassed(t *testin
 	stale, err := attempts.GetByAttemptID(t.Context(), overdue)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State, "the overdue attempt was left live")
-	require.Equal(t, account.ReasonAttemptExpired, *stale.ErrorCode)
+	require.Equal(t, account.ReasonAttemptExpired, stale.ErrorCode.Val)
 
 	require.Equal(t, fresh, live.read(t, approved.IntentID).SigningAttemptID)
 }
@@ -577,11 +577,11 @@ func TestBothExpiryPathsRecordTheSameRow(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, byDeadline.State, byLazyExpiry.State)
-	require.Equal(t, *byDeadline.ErrorCode, *byLazyExpiry.ErrorCode)
-	require.Equal(t, byDeadline.StartedAt == nil, byLazyExpiry.StartedAt == nil,
+	require.Equal(t, byDeadline.ErrorCode.Val, byLazyExpiry.ErrorCode.Val)
+	require.Equal(t, !byDeadline.StartedAt.Valid, !byLazyExpiry.StartedAt.Valid,
 		"one path invented a start instant the other did not")
-	require.NotNil(t, byLazyExpiry.EndedAt)
-	require.NotNil(t, byDeadline.EndedAt)
+	require.True(t, byLazyExpiry.EndedAt.Valid)
+	require.True(t, byDeadline.EndedAt.Valid)
 }
 
 // The signing half of the same rule: an attempt whose row is overdue but whose
@@ -829,9 +829,9 @@ func TestRepointableAfterParticipation(t *testing.T) {
 	require.NoError(t, replayErr)
 	require.Equal(t, account.AttemptStateSucceeded, replayed.State)
 	require.Equal(t, testNow(), replayed.UpdatedAt)
-	require.Equal(t, testNow(), *replayed.EndedAt)
+	require.Equal(t, testNow(), replayed.EndedAt.Val)
 	require.Nil(t, replayed.ResponseBytes)
-	require.Nil(t, replayed.ResponseHash)
+	require.False(t, replayed.ResponseHash.Valid)
 	require.Equal(t, before, live.read(t, approved.IntentID))
 	require.Equal(t, events, live.auditEvents(t))
 
@@ -1236,14 +1236,14 @@ func TestParticipationIsAtomicAndTerminalFailuresStayTerminal(t *testing.T) {
 				after := live.read(t, approved.IntentID)
 				require.Equal(t, transactiondomain.StateParticipationCompleted, after.State)
 				require.Nil(t, after.Result)
-				require.Nil(t, after.FailureCode)
+				require.False(t, after.FailureCode.Valid)
 				require.Equal(t, before.View, after.View)
 				ended, readErr := attempts.GetByAttemptID(t.Context(), attemptID)
 				require.NoError(t, readErr)
 				require.Equal(t, account.AttemptStateSucceeded, ended.State)
 				require.Nil(t, ended.ResponseBytes)
-				require.Nil(t, ended.ResponseHash)
-				require.Equal(t, *ended.EndedAt, after.UpdatedAt)
+				require.False(t, ended.ResponseHash.Valid)
+				require.Equal(t, ended.EndedAt.Val, after.UpdatedAt)
 				if outcome == "historical" {
 					require.Equal(t, attemptBefore, ended)
 				}

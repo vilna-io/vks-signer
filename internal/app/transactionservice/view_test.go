@@ -220,8 +220,8 @@ func TestAnnounceRefusesWhenViewRefuses(t *testing.T) {
 	require.NotNil(t, stored, "a refused view stored no row")
 	require.Equal(t, transactiondomain.StateFailed, stored.State,
 		"a refused view left the row decidable")
-	require.NotNil(t, stored.FailureCode)
-	require.Equal(t, transactiondomain.ReasonIntentInvalid, *stored.FailureCode)
+	require.True(t, stored.FailureCode.Valid)
+	require.Equal(t, transactiondomain.ReasonIntentInvalid, stored.FailureCode.Val)
 
 	require.Len(t, auditor.appends, 1, "a recorded refusal appended no evidence")
 }

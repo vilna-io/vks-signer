@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
@@ -34,7 +35,7 @@ func reset(t *testing.T, fixture *fixture) {
 		user.PasswordPHC = "test:reset"
 		user.State = auth.UserPending
 		expiry := fixture.now.Add(time.Hour)
-		user.TemporaryExpiresAt = &expiry
+		user.TemporaryExpiresAt = null.From(expiry)
 		err = fixture.repo.UpdateUser(ctx, user)
 		if err != nil {
 			return err
@@ -92,7 +93,7 @@ func TestActivationResetAndExpiry(t *testing.T) {
 			if mode == "reset" {
 				reset(t, fixture)
 			} else {
-				fixture.now = *fixture.user.TemporaryExpiresAt
+				fixture.now = fixture.user.TemporaryExpiresAt.Val
 			}
 			close(fixture.hash.release)
 			require.ErrorIs(t, <-done, auth.ErrUnauthorized)

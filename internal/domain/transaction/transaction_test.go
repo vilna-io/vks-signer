@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
@@ -58,20 +59,20 @@ func TestCloneIsolatesEveryMutableField(t *testing.T) {
 		PayloadHash:     "sha256:cc",
 	}
 	failure := "signing_failed"
-	base.FailureCode = &failure
+	base.FailureCode = null.From(failure)
 
 	clone := base.Clone()
 	clone.View.Body[0] = 'X'
 	clone.View.Digests[0][0] = 0xff
 	clone.IntentBytes[0] = 0xff
-	*clone.FailureCode = "other"
+	clone.FailureCode.Val = "other"
 	clone.Decision.ArtifactBytes[0] = 0xff
 	clone.Result.RawTransaction[0] = 0xff
 
 	require.JSONEq(t, `{"family":"evm"}`, string(base.View.Body))
 	require.Equal(t, [][]byte{{0x0a}, {0x0b}}, base.View.Digests)
 	require.Equal(t, []byte{0x01, 0x02}, base.IntentBytes)
-	require.Equal(t, "signing_failed", *base.FailureCode)
+	require.Equal(t, "signing_failed", base.FailureCode.Val)
 	require.Equal(t, []byte{0x03}, base.Decision.ArtifactBytes)
 	require.Equal(t, []byte{0x04}, base.Result.RawTransaction)
 

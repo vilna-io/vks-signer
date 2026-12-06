@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gokern/null"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -63,8 +64,8 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 
 		succeeded := sample.dkgAttemptRow(t)
 		started, ended := testNow(), testNow()
-		succeeded.StartedAt = &started
-		succeeded.EndedAt = &ended
+		succeeded.StartedAt = null.From(started)
+		succeeded.EndedAt = null.From(ended)
 		_, err = attempts.UpdateOutcome(ctx, succeeded)
 
 		return err

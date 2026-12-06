@@ -5,6 +5,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/gokern/null"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -140,8 +141,8 @@ func TestActivatingACertifiedAccountPublishesItOnce(t *testing.T) {
 	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateActive, stored.State)
-	require.Equal(t, activation.Address, *stored.Address)
-	require.Equal(t, certification.CertificateHash, *stored.ActiveCertificateHash)
+	require.Equal(t, activation.Address, stored.Address.Val)
+	require.Equal(t, certification.CertificateHash, stored.ActiveCertificateHash.Val)
 }
 
 // A share whose public key is not the certificate's is never activated: the
@@ -213,7 +214,7 @@ func TestPublishClearsFailureCode(t *testing.T) {
 			return lockErr
 		}
 		stale := "stale_failure"
-		locked.FailureCode = &stale
+		locked.FailureCode = null.From(stale)
 
 		_, updateErr := accounts.UpdateProjection(ctx, locked)
 
@@ -233,5 +234,5 @@ func TestPublishClearsFailureCode(t *testing.T) {
 	stored, err := accounts.GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateActive, stored.State)
-	require.Nil(t, stored.FailureCode, "activation retained a stale failure code")
+	require.False(t, stored.FailureCode.Valid, "activation retained a stale failure code")
 }

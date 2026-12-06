@@ -45,17 +45,17 @@ func TestCloseRetiresProvisioningAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, accountservice.ClosureRetired, closed.Outcome)
 	require.Equal(t, account.StateFailed, closed.Account.State)
-	require.Equal(t, reason, *closed.Account.FailureCode)
+	require.Equal(t, reason, closed.Account.FailureCode.Val)
 
 	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateFailed, stored.State)
-	require.Equal(t, reason, *stored.FailureCode)
+	require.Equal(t, reason, stored.FailureCode.Val)
 
 	epoch, err := postgres.NewEpochRepo(live.handle).GetByAccountIDAndKeyEpoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateFailed, epoch.State)
-	require.Equal(t, reason, *epoch.FailureCode)
+	require.Equal(t, reason, epoch.FailureCode.Val)
 
 	event, err := postgres.NewAuditEventRepo(live.handle).GetLatestBySignerID(
 		t.Context(), live.identity.metadata.SignerID)
@@ -102,7 +102,7 @@ func TestCloseWithLiveAttemptRetiresAccountAndLeavesAttemptToItsDoor(t *testing.
 	attempt, err := live.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, attempt.State)
-	require.Nil(t, attempt.ErrorCode)
+	require.False(t, attempt.ErrorCode.Valid)
 }
 
 func TestCloseRefusalsCommitTrustedAuditEvidence(t *testing.T) {

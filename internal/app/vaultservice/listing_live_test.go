@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -98,7 +99,7 @@ func seedVaultAt(
 			ArtifactHash:  "sha256:" + zeroHash(),
 			DecidedAt:     decided,
 		}
-		locked.DecidedAt = &decided
+		locked.DecidedAt = null.From(decided)
 		locked.UpdatedAt = decided
 
 		affected, updateErr := live.repo.UpdateDecision(ctx, locked)

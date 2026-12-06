@@ -65,7 +65,7 @@ func (*Backend) CreateShare(
 
 	_, err := descriptorFor(req.Suite)
 	if err != nil {
-		return empty, werr.Wrapf(err, "cbmpc: keygen")
+		return empty, werr.Wrapf(err, "keygen")
 	}
 
 	// The access rule's own vks-core classification is left to propagate
@@ -73,7 +73,7 @@ func (*Backend) CreateShare(
 	// the library's own check), and nothing here relabels it.
 	err = req.Access.Validate(coreSignerIDs(req.Roster))
 	if err != nil {
-		return empty, werr.Wrapf(err, "cbmpc: keygen: checking the access rule against the roster")
+		return empty, werr.Wrapf(err, "keygen: checking the access rule against the roster")
 	}
 
 	// The domain error comes FIRST and the sentinel second, because that is
@@ -86,19 +86,19 @@ func (*Backend) CreateShare(
 	// visits first would change.
 	err = mpc.ValidateSignable(req.Access)
 	if err != nil {
-		return empty, werr.Wrapf(errors.Join(err, ErrInvalidAccess), "cbmpc: keygen")
+		return empty, werr.Wrapf(errors.Join(err, ErrInvalidAccess), "keygen")
 	}
 
 	job, err := newJob(req.Self, req.Roster, transport)
 	if err != nil {
-		return empty, werr.Wrapf(err, "cbmpc: keygen")
+		return empty, werr.Wrapf(err, "keygen")
 	}
 
 	access := accessFrom(req.Access)
 
 	tree, err := accessTree(access)
 	if err != nil {
-		return empty, werr.Wrapf(err, "cbmpc: keygen")
+		return empty, werr.Wrapf(err, "keygen")
 	}
 
 	// The DKG quorum is the whole roster: every party contributes randomness to
@@ -148,7 +148,7 @@ func (*Backend) SignDigests(
 ) ([]chain.Signature, error) {
 	descriptor, err := descriptorFor(req.Suite)
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: sign")
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	err = sameSuite(req.MaterialSuite, req.Suite)
@@ -158,7 +158,7 @@ func (*Backend) SignDigests(
 
 	header, keyBlob, err := decodeBlob(material.Bytes())
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: sign")
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	access := accessFrom(req.Access)
@@ -174,24 +174,24 @@ func (*Backend) SignDigests(
 
 	err = checkSigningRequests(descriptor, req.Requests)
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: sign")
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	job, err := newJob(req.Self, req.Quorum, transport)
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: sign")
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	err = validateQuorum(req.Quorum, req.Access)
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: sign")
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	// The tree still names every party, not just the online quorum: the
 	// backend matches its leaves against the party set inside the key blob.
 	tree, err := accessTree(access)
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: sign")
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	return runSigning(ctx, job, keyBlob, tree, req.Requests)
@@ -331,12 +331,12 @@ func runSigning(
 func (*Backend) PublicKey(_ context.Context, suite protocol.Suite, material Material) ([]byte, error) {
 	_, err := descriptorFor(suite)
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: public key")
+		return nil, werr.Wrapf(err, "public key")
 	}
 
 	header, keyBlob, err := decodeBlob(material.Bytes())
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: public key")
+		return nil, werr.Wrapf(err, "public key")
 	}
 
 	// The key blob would answer perfectly well without this, which is exactly
@@ -346,7 +346,7 @@ func (*Backend) PublicKey(_ context.Context, suite protocol.Suite, material Mate
 	// trust.
 	err = validateThreshold(header)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "cbmpc: public key")
+		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "public key")
 	}
 
 	return publicKeyOfSuite(suite, keyBlob)
@@ -372,14 +372,14 @@ func publicKeyOfSuite(suite protocol.Suite, keyBlob []byte) ([]byte, error) {
 		// descriptorFor first -- and refused rather than skipped so that a
 		// suite this build links but vks-core has no profile for cannot
 		// silently produce an unchecked key.
-		return nil, werr.Wrapf(mpc.ErrSuiteUnsupported, "cbmpc: public key: suite %q has no key profile", suite)
+		return nil, werr.Wrapf(mpc.ErrSuiteUnsupported, "public key: suite %q has no key profile", suite)
 	}
 
 	err = profile.ValidatePublicKey(key)
 	if err != nil {
 		return nil, werr.Wrapf(
 			errors.Join(ErrInvalidBlob, err),
-			"cbmpc: public key: not a well-formed key of suite %q",
+			"public key: not a well-formed key of suite %q",
 			suite,
 		)
 	}
@@ -400,7 +400,7 @@ func publicKeySEC1(keyBlob []byte) ([]byte, error) {
 	// is not on the curve.
 	point, err := secp256k1.ParsePubKey(compressed)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "cbmpc: public key: not a point on secp256k1")
+		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "public key: not a point on secp256k1")
 	}
 
 	return point.SerializeUncompressed(), nil
@@ -492,12 +492,12 @@ func (s *transportShim) Send(ctx context.Context, toParty int, msg []byte) error
 
 	err = ctx.Err()
 	if err != nil {
-		return werr.Wrapf(err, "cbmpc: send to %s", id)
+		return werr.Wrapf(err, "send to %s", id)
 	}
 
 	err = s.inner.Send(id, msg)
 	if err != nil {
-		return werr.Wrapf(err, "cbmpc: send to %s", id)
+		return werr.Wrapf(err, "send to %s", id)
 	}
 
 	return nil
@@ -511,12 +511,12 @@ func (s *transportShim) Receive(ctx context.Context, fromParty int) ([]byte, err
 
 	err = ctx.Err()
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: receive from %s", id)
+		return nil, werr.Wrapf(err, "receive from %s", id)
 	}
 
 	msg, err := s.inner.Receive(id)
 	if err != nil {
-		return nil, werr.Wrapf(err, "cbmpc: receive from %s", id)
+		return nil, werr.Wrapf(err, "receive from %s", id)
 	}
 
 	return msg, nil

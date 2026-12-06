@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -277,7 +278,7 @@ func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgre
 		}
 
 		locked.State = vault.StateAccepted
-		locked.DecidedAt = &decided
+		locked.DecidedAt = null.From(decided)
 		locked.Acceptance = &vault.StoredAcceptance{
 			Source:        vault.DecisionSourceManager,
 			ArtifactBytes: acceptanceBytes,

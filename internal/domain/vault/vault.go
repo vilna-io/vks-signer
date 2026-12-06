@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -60,7 +61,7 @@ type Vault struct {
 	Manifest   artifacts.VaultManifest
 	ReceivedAt time.Time
 	ExpiresAt  time.Time
-	DecidedAt  *time.Time
+	DecidedAt  null.Null[time.Time]
 	Acceptance *StoredAcceptance
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
@@ -80,7 +81,7 @@ func New(id ids.VaultID, manifest artifacts.VaultManifest, receivedAt, expiresAt
 		Manifest:   manifest,
 		ReceivedAt: receivedAt,
 		ExpiresAt:  expiresAt,
-		DecidedAt:  nil,
+		DecidedAt:  null.Null[time.Time]{},
 		Acceptance: nil,
 		CreatedAt:  now,
 		UpdatedAt:  now,
@@ -98,7 +99,6 @@ func (v *Vault) Clone() *Vault {
 	// the copy, so the roster is cloned by hand: a caller appending to one
 	// copy's roster must not rewrite the other's.
 	result.Manifest.Participants = append([]artifacts.Participant(nil), v.Manifest.Participants...)
-	result.DecidedAt = cloneTime(v.DecidedAt)
 	if v.Acceptance != nil {
 		acceptance := *v.Acceptance
 		acceptance.ArtifactBytes = bytes.Clone(v.Acceptance.ArtifactBytes)
@@ -134,13 +134,4 @@ func (v *Vault) SameImmutableInput(other *Vault) bool {
 		v.SameManifest(other) &&
 		v.ReceivedAt.Equal(other.ReceivedAt) &&
 		v.ExpiresAt.Equal(other.ExpiresAt)
-}
-
-func cloneTime(value *time.Time) *time.Time {
-	if value == nil {
-		return nil
-	}
-	result := *value
-
-	return &result
 }

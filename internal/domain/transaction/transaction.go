@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
@@ -176,8 +177,8 @@ type Transaction struct {
 	Decision         *StoredDecision
 	SigningAttemptID ids.AttemptID
 	Result           *StoredResult
-	FailureCode      *string
-	FailureDetail    *string
+	FailureCode      null.Null[string]
+	FailureDetail    null.Null[string]
 	ReceivedAt       time.Time
 	ExpiresAt        time.Time
 	CreatedAt        time.Time
@@ -194,8 +195,6 @@ func (t *Transaction) Clone() *Transaction {
 	result := *t
 	result.IntentBytes = bytes.Clone(t.IntentBytes)
 	result.View = t.View.Clone()
-	result.FailureCode = clonePtr(t.FailureCode)
-	result.FailureDetail = clonePtr(t.FailureDetail)
 	if t.Decision != nil {
 		decision := *t.Decision
 		decision.ArtifactBytes = bytes.Clone(t.Decision.ArtifactBytes)
@@ -222,13 +221,4 @@ func (t *Transaction) SameImmutableInput(other *Transaction) bool {
 
 	return t.IntentHash == other.IntentHash && t.IntentID == other.IntentID && t.AccountID == other.AccountID &&
 		t.KeyEpoch == other.KeyEpoch && bytes.Equal(t.IntentBytes, other.IntentBytes)
-}
-
-func clonePtr[T any](value *T) *T {
-	if value == nil {
-		return nil
-	}
-	result := *value
-
-	return &result
 }

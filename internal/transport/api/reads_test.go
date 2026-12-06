@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -435,7 +436,7 @@ func refusedFixtureTransaction(t *testing.T, transactionID uuid.UUID) *transacti
 	value.State = transactiondomain.StateFailed
 
 	code := transactiondomain.ReasonIntentInvalid
-	value.FailureCode = &code
+	value.FailureCode = null.From(code)
 
 	return value
 }

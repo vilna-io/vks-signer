@@ -89,7 +89,7 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 	// An approval commits a decision and nothing else: no attempt is adopted
 	// and no result exists yet. API success is not a claim that anything was
 	// signed with the account key.
-	require.Nil(t, result.Item.SigningAttemptID)
+	require.False(t, result.Item.SigningAttemptID.Valid)
 	require.Empty(t, result.Item.TransactionHash)
 	require.Empty(t, result.Item.ResultPayloadHash)
 }

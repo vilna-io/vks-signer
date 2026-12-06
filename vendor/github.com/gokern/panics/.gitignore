@@ -6,11 +6,6 @@
 !/.golangci.yaml
 !/.github/
 
-# Agent state, at any depth. The rules above only deny dotdirs at the top of
-# the tree, so one under a subdirectory stays untracked-but-committable —
-# which is how agent state ends up inside a published module.
-**/.omc/
-
 # Go build / test artifacts
 *.exe
 *.test
@@ -26,3 +21,6 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Local mise overrides: user-specific tool/task tweaks, never part of the module
+/mise.local.toml

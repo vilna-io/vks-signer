@@ -59,8 +59,8 @@ func NewVault(value *vault.Vault) Vault {
 		DecidedAt:    time.Time{},
 	}
 
-	if value.DecidedAt != nil {
-		projection.DecidedAt = *value.DecidedAt
+	if value.DecidedAt.Valid {
+		projection.DecidedAt = value.DecidedAt.Val
 	}
 
 	return projection

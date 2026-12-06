@@ -1,6 +1,7 @@
 package authservice
 
 import (
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -15,7 +16,7 @@ type SetupProof struct {
 	Code    string
 }
 type ActivateDTO struct {
-	Login    *string
+	Login    null.Null[string]
 	Password []byte
 	TOTP     *SetupProof
 }

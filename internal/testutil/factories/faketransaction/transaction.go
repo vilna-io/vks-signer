@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain/evm"
@@ -67,8 +68,8 @@ func Transaction() *transactiondomain.Transaction {
 		Decision:         nil,
 		SigningAttemptID: ids.AttemptID{},
 		Result:           nil,
-		FailureCode:      nil,
-		FailureDetail:    nil,
+		FailureCode:      null.Null[string]{},
+		FailureDetail:    null.Null[string]{},
 		ReceivedAt:       now,
 		ExpiresAt:        time.UnixMilli(intent.ExpiresAtUnixMs).UTC(),
 		CreatedAt:        now,

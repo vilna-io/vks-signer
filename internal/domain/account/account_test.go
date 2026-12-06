@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -38,8 +39,8 @@ func TestNewAdoptsManifestAsProvisioning(t *testing.T) {
 	require.Equal(t, int64(manifest.KeyEpoch), got.KeyEpoch)
 	require.Equal(t, account.StateProvisioning, got.State)
 	require.Empty(t, got.PublicKey)
-	require.Nil(t, got.Address)
-	require.Nil(t, got.ActiveCertificateHash)
+	require.False(t, got.Address.Valid)
+	require.False(t, got.ActiveCertificateHash.Valid)
 	require.Equal(t, now, got.CreatedAt)
 	require.Equal(t, now, got.UpdatedAt)
 }
@@ -83,18 +84,18 @@ func TestAccountCloneIsolatesTheProjection(t *testing.T) {
 	address := "0x9f26"
 	certificate := "sha256:cc"
 	base.State = account.StateActive
-	base.Address = &address
-	base.ActiveCertificateHash = &certificate
+	base.Address = null.From(address)
+	base.ActiveCertificateHash = null.From(certificate)
 	base.PublicKey = []byte{0x01, 0x02}
 
 	clone := base.Clone()
-	*clone.Address = "0x0000"
-	clone.ActiveCertificateHash = nil
+	clone.Address.Val = "0x0000"
+	clone.ActiveCertificateHash = null.Null[string]{}
 	clone.PublicKey[0] = 0xff
 
-	require.Equal(t, "0x9f26", *base.Address)
-	require.NotNil(t, base.ActiveCertificateHash)
-	require.Equal(t, "sha256:cc", *base.ActiveCertificateHash)
+	require.Equal(t, "0x9f26", base.Address.Val)
+	require.True(t, base.ActiveCertificateHash.Valid)
+	require.Equal(t, "sha256:cc", base.ActiveCertificateHash.Val)
 	require.Equal(t, []byte{0x01, 0x02}, base.PublicKey)
 
 	require.Nil(t, (*account.Account)(nil).Clone())
@@ -131,15 +132,15 @@ func TestEpochCloneAndImmutableInput(t *testing.T) {
 		AccountID:     ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:      0,
 		State:         account.EpochStateFailed,
-		FailureCode:   &code,
-		FailureDetail: &detail,
+		FailureCode:   null.From(code),
+		FailureDetail: null.From(detail),
 	}
 
 	clone := base.Clone()
-	*clone.FailureCode = "other"
-	clone.FailureDetail = nil
-	require.Equal(t, "dkg_failed", *base.FailureCode)
-	require.NotNil(t, base.FailureDetail)
+	clone.FailureCode.Val = "other"
+	clone.FailureDetail = null.Null[string]{}
+	require.Equal(t, "dkg_failed", base.FailureCode.Val)
+	require.True(t, base.FailureDetail.Valid)
 
 	same := base.Clone()
 	require.True(t, base.SameImmutableInput(same))

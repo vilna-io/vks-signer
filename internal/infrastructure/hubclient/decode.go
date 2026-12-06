@@ -179,7 +179,7 @@ func foldComplaints(errs ...error) error {
 
 	for _, err := range errs {
 		if err != nil {
-			complaints = append(complaints, undecodable("%s", err))
+			complaints = append(complaints, undecodable("%s", werr.OneLine(err)))
 		}
 	}
 
@@ -303,7 +303,7 @@ func decodeEnvelope(wire *relayv1.RelayEnvelope) (pairing.Envelope, error) {
 	// same failure IS process-terminal, and inside an envelope it must not be.
 	keep := func(err error) {
 		if err != nil {
-			complaints = append(complaints, undecodable("%s", err))
+			complaints = append(complaints, undecodable("%s", werr.OneLine(err)))
 		}
 	}
 

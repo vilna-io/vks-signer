@@ -218,20 +218,20 @@ func (o mpcOperation) passesKeyMaterial() bool {
 func backendError(operation mpcOperation, err error) error {
 	switch {
 	case errors.Is(err, cbmpc.ErrNetworkFailure), errors.Is(err, cbmpc.ErrTransportClosed):
-		return werr.Wrapf(errors.Join(ErrTransport, err), "cbmpc: %s", operation)
+		return werr.Wrapf(errors.Join(ErrTransport, err), "%s", operation)
 	case errors.Is(err, cbmpc.ErrInvalidKeyShare), errors.Is(err, cbmpc.ErrInvalidData):
-		return werr.Wrapf(errors.Join(ErrInvalidBlob, err), "cbmpc: %s", operation)
+		return werr.Wrapf(errors.Join(ErrInvalidBlob, err), "%s", operation)
 	case errors.Is(err, cbmpc.ErrProtocolFailure):
 		// Expose E_INSUFFICIENT through the domain tag so workers can classify an
 		// access refusal without importing the concrete native adapter.
-		return werr.Wrapf(errors.Join(ErrRefusedByBackend, mpc.ErrForbiddenQuorum, err), "cbmpc: %s", operation)
+		return werr.Wrapf(errors.Join(ErrRefusedByBackend, mpc.ErrForbiddenQuorum, err), "%s", operation)
 	case errors.Is(err, cbmpc.ErrInvalidParameter) && operation.passesKeyMaterial():
 		return werr.Wrapf(
 			errors.Join(ErrKeyMaterialMismatch, errorz.CeremonyPublicKeyMismatch, err),
-			"cbmpc: %s",
+			"%s",
 			operation,
 		)
 	default:
-		return werr.Wrapf(errors.Join(ErrBackendUnclassified, err), "cbmpc: %s", operation)
+		return werr.Wrapf(errors.Join(ErrBackendUnclassified, err), "%s", operation)
 	}
 }

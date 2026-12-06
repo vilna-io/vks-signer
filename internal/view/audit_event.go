@@ -3,6 +3,7 @@ package view
 import (
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -11,8 +12,8 @@ import (
 // AuditActor is unsigned attribution visible only through the owner audit projection.
 type AuditActor struct {
 	Kind          string
-	UserID        *uuid.UUID
-	LoginSnapshot *string
+	UserID        null.Null[uuid.UUID]
+	LoginSnapshot null.Null[string]
 }
 
 // AuditEvent is one link of the append-only chain as a manager sees it. The
@@ -23,8 +24,8 @@ type AuditEvent struct {
 	Actor             AuditActor
 	AuditEventID      uuid.UUID
 	SignerID          uuid.UUID
-	VaultID           *uuid.UUID
-	AccountID         *uuid.UUID
+	VaultID           null.Null[uuid.UUID]
+	AccountID         null.Null[uuid.UUID]
 	Sequence          int64
 	EventType         string
 	EventPayloadHash  string
@@ -40,19 +41,19 @@ func NewAuditEvent(value *audit.Event) AuditEvent {
 	if kind == "" {
 		kind = audit.ActorHistoricalUnknown
 	}
-	actor := AuditActor{Kind: string(kind), UserID: nil, LoginSnapshot: nil}
+	actor := AuditActor{Kind: string(kind), UserID: null.Null[uuid.UUID]{}, LoginSnapshot: null.Null[string]{}}
 	if value.Actor != nil {
 		userID := value.Actor.UserID.UUID()
 		login := value.Actor.LoginSnapshot
-		actor.UserID = &userID
-		actor.LoginSnapshot = &login
+		actor.UserID = null.From(userID)
+		actor.LoginSnapshot = null.From(login)
 	}
 	projection := AuditEvent{
 		Actor:             actor,
 		AuditEventID:      value.EventID.UUID(),
 		SignerID:          value.SignerID.UUID(),
-		VaultID:           uuidPtrFrom(value.VaultID),
-		AccountID:         uuidPtrFrom(value.AccountID),
+		VaultID:           uuidFrom(value.VaultID),
+		AccountID:         uuidFrom(value.AccountID),
 		Sequence:          value.Sequence,
 		EventType:         value.EventType,
 		EventPayloadHash:  value.EventPayloadHash,
@@ -61,24 +62,22 @@ func NewAuditEvent(value *audit.Event) AuditEvent {
 		CreatedAt:         value.CreatedAt,
 	}
 
-	if value.PreviousEventHash != nil {
-		projection.PreviousEventHash = *value.PreviousEventHash
+	if value.PreviousEventHash.Valid {
+		projection.PreviousEventHash = value.PreviousEventHash.Val
 	}
 
 	return projection
 }
 
-// uuidPtrFrom lifts an optional typed identifier into an optional plain UUID.
-// A nil in is a nil out: the projection keeps "not about a vault" and "about
+// uuidFrom lifts an optional typed identifier into an optional plain UUID.
+// Absent in is absent out: the projection keeps "not about a vault" and "about
 // an unknown vault" distinguishable exactly as the stored event does.
-func uuidPtrFrom[T interface{ UUID() uuid.UUID }](value *T) *uuid.UUID {
-	if value == nil {
-		return nil
+func uuidFrom[T interface{ UUID() uuid.UUID }](value null.Null[T]) null.Null[uuid.UUID] {
+	if !value.Valid {
+		return null.Null[uuid.UUID]{}
 	}
 
-	result := (*value).UUID()
-
-	return &result
+	return null.From(value.Val.UUID())
 }
 
 // NewAuditEvents projects a page of audit events in storage order.

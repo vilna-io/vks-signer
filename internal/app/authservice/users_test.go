@@ -29,7 +29,7 @@ func TestUserLifecycle(t *testing.T) {
 	require.Equal(t, "pending", first.User.Status)
 	require.Equal(t, "Alice", first.User.Login)
 	require.NotEmpty(t, first.TemporaryPassword)
-	require.NotNil(t, first.User.ActivationExpiresAt)
+	require.True(t, first.User.ActivationExpiresAt.Valid)
 	_, err = fixture.service.CreateUser(
 		t.Context(),
 		p,
@@ -62,7 +62,7 @@ func TestUserLifecycle(t *testing.T) {
 	deleted, err := fixture.service.GetUser(t.Context(), p, id)
 	require.NoError(t, err)
 	require.Equal(t, "deleted", deleted.Status)
-	require.Nil(t, deleted.ActivationExpiresAt)
+	require.False(t, deleted.ActivationExpiresAt.Valid)
 	replacement, err := fixture.service.CreateUser(
 		t.Context(),
 		p,
@@ -206,7 +206,7 @@ func TestUserResetRemovesActiveFactor(t *testing.T) {
 	before, err := fixture.service.GetUser(t.Context(), owner, id)
 	require.NoError(t, err)
 	require.True(t, before.TOTPEnabled)
-	require.Nil(t, before.ActivationExpiresAt)
+	require.False(t, before.ActivationExpiresAt.Valid)
 	reset, err := fixture.service.ResetUser(t.Context(), owner, id, confirmation)
 	require.NoError(t, err)
 	require.False(t, reset.User.TOTPEnabled)

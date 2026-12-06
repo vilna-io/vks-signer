@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -125,7 +126,7 @@ func TestRemintableIsExactlyTheThreeReasons(t *testing.T) {
 	// two identifiers are two control keys, and one intent must not sign twice.
 	live := baseAttempt()
 	reason := account.ReasonNativeStateLost
-	live.ErrorCode = &reason
+	live.ErrorCode = null.From(reason)
 	require.False(t, live.Remintable())
 
 	// code is the recorded reason; "" means none was recorded.
@@ -153,7 +154,7 @@ func TestRemintableIsExactlyTheThreeReasons(t *testing.T) {
 		attempt.State = testCase.state
 		if testCase.code != "" {
 			code := testCase.code
-			attempt.ErrorCode = &code
+			attempt.ErrorCode = null.From(code)
 		}
 
 		require.Equal(t, testCase.want, attempt.Remintable(), "state %q code %q", testCase.state, testCase.code)
@@ -179,7 +180,7 @@ func TestRepointableWidensRemintableForTheNonResultParticipant(t *testing.T) {
 	resultParty := nonResult.Clone()
 	resultParty.ResponseBytes = []byte{0x01}
 	responseHash := "sha256:aa"
-	resultParty.ResponseHash = &responseHash
+	resultParty.ResponseHash = null.From(responseHash)
 	require.False(t, resultParty.Repointable(), "a succeeded attempt that holds response bytes refuses a replacement")
 
 	// The widening is signing-only: a DKG or activation attempt that succeeded
@@ -193,7 +194,7 @@ func TestRepointableWidensRemintableForTheNonResultParticipant(t *testing.T) {
 	expired := baseAttempt()
 	expired.State = account.AttemptStateExpired
 	expiredReason := account.ReasonAttemptExpired
-	expired.ErrorCode = &expiredReason
+	expired.ErrorCode = null.From(expiredReason)
 	require.True(t, expired.Repointable())
 }
 

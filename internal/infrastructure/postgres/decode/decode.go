@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -64,7 +65,7 @@ func (*Decoder) Vault(row sqlc.Vault) (*vault.Vault, error) {
 		VaultID: ids.VaultID(row.VaultID), State: vault.State(row.State),
 		VaultHash: row.VaultHash, Manifest: *manifest,
 		ReceivedAt: row.ReceivedAt.Time, ExpiresAt: row.ExpiresAt.Time,
-		DecidedAt: timestampPointer(row.DecidedAt), Acceptance: nil,
+		DecidedAt: timestampNull(row.DecidedAt), Acceptance: nil,
 		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 	}
 	if row.Decision.Valid {
@@ -109,9 +110,9 @@ func (*Decoder) Account(row sqlc.Account) (*account.Account, error) {
 		Manifest:              *manifest,
 		AccountManifestHash:   row.AccountManifestHash,
 		PublicKey:             bytes.Clone(row.PublicKey),
-		Address:               textPointer(row.Address),
-		ActiveCertificateHash: textPointer(row.ActiveCertificateHash),
-		FailureCode:           textPointer(row.FailureCode),
+		Address:               textNull(row.Address),
+		ActiveCertificateHash: textNull(row.ActiveCertificateHash),
+		FailureCode:           textNull(row.FailureCode),
 		CreatedAt:             row.CreatedAt.Time,
 		UpdatedAt:             row.UpdatedAt.Time,
 	}, nil
@@ -133,8 +134,8 @@ func (d *Decoder) Accounts(rows []sqlc.Account) ([]*account.Account, error) {
 func (*Decoder) Epoch(row sqlc.AccountEpoch) *account.Epoch {
 	return &account.Epoch{
 		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch,
-		State: account.EpochState(row.State), FailureCode: textPointer(row.FailureCode),
-		FailureDetail: textPointer(row.FailureDetail), CreatedAt: row.CreatedAt.Time,
+		State: account.EpochState(row.State), FailureCode: textNull(row.FailureCode),
+		FailureDetail: textNull(row.FailureDetail), CreatedAt: row.CreatedAt.Time,
 		UpdatedAt: row.UpdatedAt.Time,
 	}
 }
@@ -158,12 +159,12 @@ func (*Decoder) Attempt(row sqlc.CeremonyAttempt) *account.Attempt {
 		RequestBytes:  bytes.Clone(row.RequestBytes),
 		RequestHash:   row.RequestHash,
 		ResponseBytes: bytes.Clone(row.ResponseBytes),
-		ResponseHash:  textPointer(row.ResponseHash),
-		ErrorCode:     textPointer(row.ErrorCode),
-		ErrorDetail:   textPointer(row.ErrorDetail),
+		ResponseHash:  textNull(row.ResponseHash),
+		ErrorCode:     textNull(row.ErrorCode),
+		ErrorDetail:   textNull(row.ErrorDetail),
 		ExpiresAt:     row.ExpiresAt.Time,
-		StartedAt:     timestampPointer(row.StartedAt),
-		EndedAt:       timestampPointer(row.EndedAt),
+		StartedAt:     timestampNull(row.StartedAt),
+		EndedAt:       timestampNull(row.EndedAt),
 		CreatedAt:     row.CreatedAt.Time,
 		UpdatedAt:     row.UpdatedAt.Time,
 	}
@@ -225,7 +226,7 @@ func (*Decoder) Transaction(row sqlc.Transaction) (*transactiondomain.Transactio
 			Digests: stored.Digests, Body: stored.Body,
 		},
 		SigningAttemptID: attemptIDValue(row.SigningAttemptID), Result: nil,
-		FailureCode: textPointer(row.FailureCode), FailureDetail: textPointer(row.FailureDetail),
+		FailureCode: textNull(row.FailureCode), FailureDetail: textNull(row.FailureDetail),
 		ReceivedAt: row.ReceivedAt.Time, ExpiresAt: row.ExpiresAt.Time,
 		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
 	}
@@ -274,8 +275,8 @@ func (*Decoder) AuditEvent(row sqlc.AuditEvent) *audit.Event {
 	return &audit.Event{
 		ActorKind: audit.ActorKind(row.ActorKind), Actor: actor,
 		EventID: ids.EventID(row.EventID), SignerID: ids.SignerID(row.SignerID),
-		VaultID: vaultIDPointer(row.VaultID), AccountID: accountIDPointer(row.AccountID),
-		Sequence: row.Sequence, PreviousEventHash: textPointer(row.PreviousEventHash),
+		VaultID: vaultIDNull(row.VaultID), AccountID: accountIDNull(row.AccountID),
+		Sequence: row.Sequence, PreviousEventHash: textNull(row.PreviousEventHash),
 		EventType: row.EventType, EventPayloadHash: row.EventPayloadHash,
 		CanonicalBytes: bytes.Clone(row.CanonicalBytes), CanonicalHash: row.CanonicalHash,
 		IdentitySignature: bytes.Clone(row.IdentitySignature),
@@ -292,22 +293,20 @@ func (d *Decoder) AuditEvents(rows []sqlc.AuditEvent) []*audit.Event {
 	return result
 }
 
-func textPointer(value pgtype.Text) *string {
+func textNull(value pgtype.Text) null.Null[string] {
 	if !value.Valid {
-		return nil
+		return null.Null[string]{}
 	}
-	result := value.String
 
-	return &result
+	return null.From(value.String)
 }
 
-func timestampPointer(value pgtype.Timestamptz) *time.Time {
+func timestampNull(value pgtype.Timestamptz) null.Null[time.Time] {
 	if !value.Valid {
-		return nil
+		return null.Null[time.Time]{}
 	}
-	result := value.Time
 
-	return &result
+	return null.From(value.Time)
 }
 
 func attemptIDValue(value pgtype.UUID) ids.AttemptID {
@@ -318,20 +317,18 @@ func attemptIDValue(value pgtype.UUID) ids.AttemptID {
 	return ids.AttemptID(value.Bytes)
 }
 
-func vaultIDPointer(value pgtype.UUID) *ids.VaultID {
+func vaultIDNull(value pgtype.UUID) null.Null[ids.VaultID] {
 	if !value.Valid {
-		return nil
+		return null.Null[ids.VaultID]{}
 	}
-	result := ids.VaultID(value.Bytes)
 
-	return &result
+	return null.From(ids.VaultID(value.Bytes))
 }
 
-func accountIDPointer(value pgtype.UUID) *ids.AccountID {
+func accountIDNull(value pgtype.UUID) null.Null[ids.AccountID] {
 	if !value.Valid {
-		return nil
+		return null.Null[ids.AccountID]{}
 	}
-	result := ids.AccountID(value.Bytes)
 
-	return &result
+	return null.From(ids.AccountID(value.Bytes))
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 )
 
@@ -130,10 +131,10 @@ func (a *Account) Activate(
 
 	a.State = StateActive
 	a.KeyEpoch = keyEpoch
-	a.ActiveCertificateHash = &certificateHash
+	a.ActiveCertificateHash = null.From(certificateHash)
 	a.PublicKey = publicKey
-	a.Address = &address
-	a.FailureCode = nil
+	a.Address = null.From(address)
+	a.FailureCode = null.Null[string]{}
 	a.UpdatedAt = now
 
 	return nil
@@ -151,7 +152,7 @@ func (a *Account) Close(reason string, now time.Time) error {
 	}
 
 	a.State = StateFailed
-	a.FailureCode = &reason
+	a.FailureCode = null.From(reason)
 	a.UpdatedAt = now
 
 	return nil
@@ -171,7 +172,7 @@ func (a *Attempt) Run(now time.Time) error {
 	}
 
 	a.State = AttemptStateRunning
-	a.StartedAt = &now
+	a.StartedAt = null.From(now)
 	a.UpdatedAt = now
 
 	return nil
@@ -191,11 +192,11 @@ func (a *Attempt) Succeed(response []byte, responseHash string, now time.Time) e
 
 	if response != nil {
 		a.ResponseBytes = response
-		a.ResponseHash = &responseHash
+		a.ResponseHash = null.From(responseHash)
 	}
 	a.State = AttemptStateSucceeded
 	a.backfillStartedAt(now)
-	a.EndedAt = &now
+	a.EndedAt = null.From(now)
 	a.UpdatedAt = now
 
 	return nil
@@ -213,9 +214,9 @@ func (a *Attempt) Fail(code string, now time.Time) error {
 	}
 
 	a.State = AttemptStateFailed
-	a.ErrorCode = &code
+	a.ErrorCode = null.From(code)
 	a.backfillStartedAt(now)
-	a.EndedAt = &now
+	a.EndedAt = null.From(now)
 	a.UpdatedAt = now
 
 	return nil
@@ -236,8 +237,8 @@ func (a *Attempt) Expire(now time.Time) error {
 
 	code := ReasonAttemptExpired
 	a.State = AttemptStateExpired
-	a.ErrorCode = &code
-	a.EndedAt = &now
+	a.ErrorCode = null.From(code)
+	a.EndedAt = null.From(now)
 	a.UpdatedAt = now
 
 	return nil
@@ -259,9 +260,9 @@ func (a *Attempt) LoseNativeState(now time.Time) error {
 
 	code := ReasonNativeStateLost
 	a.State = AttemptStateNativeStateLost
-	a.ErrorCode = &code
+	a.ErrorCode = null.From(code)
 	a.backfillStartedAt(now)
-	a.EndedAt = &now
+	a.EndedAt = null.From(now)
 	a.UpdatedAt = now
 
 	return nil
@@ -321,8 +322,8 @@ func mismatchedReason(state AttemptState, given, pinned string) error {
 // end without one being recorded. Expire is the one command that never calls
 // it.
 func (a *Attempt) backfillStartedAt(now time.Time) {
-	if a.StartedAt == nil {
-		a.StartedAt = &now
+	if !a.StartedAt.Valid {
+		a.StartedAt = null.From(now)
 	}
 }
 

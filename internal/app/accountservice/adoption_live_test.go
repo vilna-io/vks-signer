@@ -478,7 +478,7 @@ func TestAFreshIdentifierExpiresASiblingWhoseDeadlineHasPassed(t *testing.T) {
 	stale, err := live.ceremonies.Attempt(t.Context(), overdue)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State, "the overdue sibling was left live")
-	require.Equal(t, account.ReasonAttemptExpired, *stale.ErrorCode)
+	require.Equal(t, account.ReasonAttemptExpired, stale.ErrorCode.Val)
 
 	// One event for the expiry, one for the adoption.
 	require.Equal(t, before+2, live.auditEvents(t),
@@ -547,7 +547,7 @@ func TestAFreshIdentifierLeavesASiblingTheRuntimeStillHoldsOpen(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, held.State,
 		"a sibling running under an extension was expired from its stale row")
-	require.Nil(t, held.ErrorCode)
+	require.False(t, held.ErrorCode.Valid)
 }
 
 // A live deadline BEYOND the immutable parent does not save an overdue
@@ -583,7 +583,7 @@ func TestAFreshIdentifierExpiresASiblingHeldOpenPastItsParentWindow(t *testing.T
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State,
 		"an extension past the parent window kept an overdue sibling alive")
-	require.Equal(t, account.ReasonAttemptExpired, *stale.ErrorCode)
+	require.Equal(t, account.ReasonAttemptExpired, stale.ErrorCode.Val)
 }
 
 // An adoption that announces a deadline with NO parent window is refused

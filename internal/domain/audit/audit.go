@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"time"
 
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
@@ -78,8 +80,8 @@ const (
 // bytes and the storage row alike, so an event on the chain names its own
 // subject itself rather than leaving it to the reader to infer.
 type Subject struct {
-	VaultID   *ids.VaultID
-	AccountID *ids.AccountID
+	VaultID   null.Null[ids.VaultID]
+	AccountID null.Null[ids.AccountID]
 }
 
 // The constructors spell the four shapes a Subject legitimately takes. The
@@ -98,21 +100,21 @@ func NoSubject() Subject {
 // VaultSubject names the vault lifecycle's own events: an invitation, a
 // manager's decision. They happen before any account exists inside the vault.
 func VaultSubject(vaultID ids.VaultID) Subject {
-	return Subject{VaultID: &vaultID, AccountID: nil}
+	return Subject{VaultID: null.From(vaultID), AccountID: null.Null[ids.AccountID]{}}
 }
 
 // AccountSubject names a ceremony or a transaction. The account is the join
 // to its vault, so the account id alone identifies the subject without a
 // second read the path has no other reason to make.
 func AccountSubject(accountID ids.AccountID) Subject {
-	return Subject{VaultID: nil, AccountID: &accountID}
+	return Subject{VaultID: null.Null[ids.VaultID]{}, AccountID: null.From(accountID)}
 }
 
 // AccountInVault names an event whose path holds both identifiers already,
 // because both halves belong in the chain — a certificate activating an
 // account inside its vault.
 func AccountInVault(vaultID ids.VaultID, accountID ids.AccountID) Subject {
-	return Subject{VaultID: &vaultID, AccountID: &accountID}
+	return Subject{VaultID: null.From(vaultID), AccountID: null.From(accountID)}
 }
 
 // EventTypes lists every EventType, in declaration order. It exists so a
@@ -178,10 +180,10 @@ type Event struct {
 	Actor             *Actor
 	EventID           ids.EventID
 	SignerID          ids.SignerID
-	VaultID           *ids.VaultID
-	AccountID         *ids.AccountID
+	VaultID           null.Null[ids.VaultID]
+	AccountID         null.Null[ids.AccountID]
 	Sequence          int64
-	PreviousEventHash *string
+	PreviousEventHash null.Null[string]
 	EventType         string
 	// EventPayloadHash is deliberately empty when an event has no payload.
 	EventPayloadHash  string
@@ -203,17 +205,17 @@ func (e *Event) Clone() *Event {
 	}
 	result.CanonicalBytes = bytes.Clone(e.CanonicalBytes)
 	result.IdentitySignature = bytes.Clone(e.IdentitySignature)
-	if e.PreviousEventHash != nil {
-		previous := *e.PreviousEventHash
-		result.PreviousEventHash = &previous
+	if e.PreviousEventHash.Valid {
+		previous := e.PreviousEventHash.Val
+		result.PreviousEventHash = null.From(previous)
 	}
-	if e.VaultID != nil {
-		vaultID := *e.VaultID
-		result.VaultID = &vaultID
+	if e.VaultID.Valid {
+		vaultID := e.VaultID.Val
+		result.VaultID = null.From(vaultID)
 	}
-	if e.AccountID != nil {
-		accountID := *e.AccountID
-		result.AccountID = &accountID
+	if e.AccountID.Valid {
+		accountID := e.AccountID.Val
+		result.AccountID = null.From(accountID)
 	}
 
 	return &result

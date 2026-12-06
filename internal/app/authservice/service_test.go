@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
@@ -82,7 +83,7 @@ func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
 	}
 	if state == auth.UserPending {
 		expiry := fixture.now.Add(24 * time.Hour)
-		fixture.user.TemporaryExpiresAt = &expiry
+		fixture.user.TemporaryExpiresAt = null.From(expiry)
 	}
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 		inputErr1 := repo.InsertUser(ctx, fixture.user)
@@ -161,7 +162,7 @@ func TestSessionFlows(t *testing.T) {
 		activated, err := fixture.service.Activate(
 			t.Context(),
 			p,
-			authservice.ActivateDTO{Login: &login, Password: []byte("new permanent password")},
+			authservice.ActivateDTO{Login: null.From(login), Password: []byte("new permanent password")},
 		)
 		require.NoError(t, err)
 		require.Equal(t, "authenticated", activated.Session.Flow.State)
@@ -454,7 +455,7 @@ func TestPendingExpiryAtEveryStep(t *testing.T) {
 			fixture := setup(t, auth.UserPending, auth.PolicyOptional)
 			v := fixture.login(t)
 			p := fixture.principal(t, v.Token)
-			fixture.now = *fixture.user.TemporaryExpiresAt
+			fixture.now = fixture.user.TemporaryExpiresAt.Val
 			var err error
 			switch operation {
 			case "login":
@@ -495,7 +496,7 @@ func TestOperatorCannotRenameOnActivation(t *testing.T) {
 	_, err := fixture.service.Activate(
 		t.Context(),
 		p,
-		authservice.ActivateDTO{Login: &login, Password: []byte("new permanent password")},
+		authservice.ActivateDTO{Login: null.From(login), Password: []byte("new permanent password")},
 	)
 	require.ErrorIs(t, err, auth.ErrForbidden)
 }

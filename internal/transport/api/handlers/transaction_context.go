@@ -30,8 +30,8 @@ func (h *Handler) GetTransactionContext(
 	for i, item := range found.Items {
 		var source oas.NilUUID
 		source.Null = true
-		if item.SourceID != nil {
-			source = oas.NewNilUUID(item.SourceID.UUID())
+		if item.SourceID.Valid {
+			source = oas.NewNilUUID(item.SourceID.Val.UUID())
 		}
 		var result oas.BitcoinPrevoutResult
 		switch item.Result.Status {

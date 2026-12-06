@@ -3,6 +3,8 @@ package transactioncontext
 import (
 	"time"
 
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
@@ -30,7 +32,7 @@ type Result struct {
 }
 type Item struct {
 	InputIndex int
-	SourceID   *ids.RPCSourceID
+	SourceID   null.Null[ids.RPCSourceID]
 	ObservedAt time.Time
 	Result     Result
 }

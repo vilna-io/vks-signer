@@ -32,7 +32,7 @@ func TestAccount(t *testing.T) {
 			strings.TrimPrefix(row.Manifest.Hash(), "sha256:"), row.AccountManifestHash,
 			"the row's hash is the manifest's own identity, not a second opinion")
 		require.Nil(t, row.PublicKey, "a provisioning account carries no projection yet")
-		require.Nil(t, row.Address, "a provisioning account carries no address yet")
+		require.False(t, row.Address.Valid, "a provisioning account carries no address yet")
 	})
 
 	t.Run("produces unique accounts", func(t *testing.T) {

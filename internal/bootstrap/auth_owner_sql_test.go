@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/argon2"
@@ -178,7 +179,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	activated, err := service.Activate(
 		t.Context(),
 		principal,
-		authservice.ActivateDTO{Login: &renamed, Password: []byte("permanent recovery input")},
+		authservice.ActivateDTO{Login: null.From(renamed), Password: []byte("permanent recovery input")},
 	)
 	require.NoError(t, err)
 	// Best-effort local cleanup failure cannot reactivate a password after activation.

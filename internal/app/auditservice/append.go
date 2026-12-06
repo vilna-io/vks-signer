@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -174,11 +175,11 @@ func (s *Service) latestDuplicateAccountEvent(
 	eventType audit.EventType,
 	payloadHash string,
 ) (*audit.Event, error) {
-	if subject.AccountID == nil {
+	if !subject.AccountID.Valid {
 		return nil, nil //nolint:nilnil // nil means no duplicate, not a failed lookup.
 	}
 
-	latest, err := s.repo.GetLatestByAccountID(ctx, *subject.AccountID)
+	latest, err := s.repo.GetLatestByAccountID(ctx, subject.AccountID.Val)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account audit head")
 	}
@@ -203,13 +204,13 @@ func (*Service) link(
 ) *audit.Event {
 	var (
 		sequence int64
-		previous *string
+		previous null.Null[string]
 	)
 
 	if head != nil {
 		sequence = head.Sequence + 1
 		hash := head.CanonicalHash
-		previous = &hash
+		previous = null.From(hash)
 	}
 
 	artifact := artifacts.AuditEvent{
@@ -219,7 +220,7 @@ func (*Service) link(
 		VaultID:           subjectUUID(subject.VaultID),
 		AccountID:         subjectUUID(subject.AccountID),
 		Sequence:          uint64(sequence),
-		PreviousEventHash: previousOrEmpty(previous),
+		PreviousEventHash: previous.Or(""),
 		EventType:         artifacts.EventType(eventType),
 		EventPayloadHash:  payloadHash,
 		CreatedAtUnixMs:   occurredAt.UnixMilli(),
@@ -230,8 +231,8 @@ func (*Service) link(
 		ActorKind: audit.ActorSystem, Actor: nil,
 		EventID:           eventID,
 		SignerID:          metadata.SignerID,
-		VaultID:           subjectPointer(subject.VaultID),
-		AccountID:         subjectPointer(subject.AccountID),
+		VaultID:           subject.VaultID,
+		AccountID:         subject.AccountID,
 		Sequence:          sequence,
 		PreviousEventHash: previous,
 		EventType:         string(eventType),
@@ -250,33 +251,12 @@ type uuidValuer interface{ UUID() uuid.UUID }
 
 // subjectUUID maps an optional subject onto the artifact's non-optional
 // identifier, which is zero when the event is about no such subject.
-func subjectUUID[T uuidValuer](value *T) uuid.UUID {
-	if value == nil {
+func subjectUUID[T uuidValuer](value null.Null[T]) uuid.UUID {
+	if !value.Valid {
 		return uuid.UUID{}
 	}
 
-	return (*value).UUID()
-}
-
-// subjectPointer copies the subject identifier rather than aliasing the
-// caller's, the same discipline Event.Clone keeps for every pointer it
-// copies.
-func subjectPointer[T any](value *T) *T {
-	if value == nil {
-		return nil
-	}
-
-	copied := *value
-
-	return &copied
-}
-
-func previousOrEmpty(value *string) string {
-	if value == nil {
-		return ""
-	}
-
-	return *value
+	return value.Val.UUID()
 }
 
 // validPayloadHash accepts an empty hash — an event with no payload — or the

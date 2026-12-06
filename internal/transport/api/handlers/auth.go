@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
@@ -75,10 +76,10 @@ func (h *Handler) ActivateCurrentSession(
 	req *oas.ActivateCurrentSessionRequest,
 	_ oas.ActivateCurrentSessionParams,
 ) (oas.ActivateCurrentSessionRes, error) {
-	dto := authservice.ActivateDTO{Password: []byte(req.Password), Login: nil, TOTP: nil}
+	dto := authservice.ActivateDTO{Password: []byte(req.Password), Login: null.Null[string]{}, TOTP: nil}
 	if req.Login.Set {
 		login := string(req.Login.Value)
-		dto.Login = &login
+		dto.Login = null.From(login)
 	}
 	if req.Totp.Set {
 		dto.TOTP = &authservice.SetupProof{

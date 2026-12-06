@@ -22,6 +22,7 @@ import (
 
 	dcrsecp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	dcrecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
@@ -308,9 +309,9 @@ func (f *fixture) activeAccountRow(certificateHash string) *account.Account {
 	row := f.accountRow(account.StateActive)
 	row.PublicKey = f.publicKey
 	address := f.address
-	row.Address = &address
+	row.Address = null.From(address)
 	hash := certificateHash
-	row.ActiveCertificateHash = &hash
+	row.ActiveCertificateHash = null.From(hash)
 
 	return row
 }
@@ -508,7 +509,7 @@ func (f *fixture) dkgAttemptRow(t *testing.T) *account.Attempt {
 	row := f.attemptRow(ids.AttemptID(f.dkgAttemptID()), account.AttemptKindDKG, account.AttemptStateSucceeded)
 	row.ResponseBytes = response.Encode()
 	hash := artifact.Hash(row.ResponseBytes)
-	row.ResponseHash = &hash
+	row.ResponseHash = null.From(hash)
 
 	return row
 }

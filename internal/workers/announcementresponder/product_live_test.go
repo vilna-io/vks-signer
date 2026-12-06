@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -730,8 +731,8 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 	attempt, err := victim.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateFailed, attempt.State, "the refused attempt was left running")
-	require.NotNil(t, attempt.ErrorCode)
-	require.Equal(t, "PUBLIC_KEY_MISMATCH", *attempt.ErrorCode)
+	require.True(t, attempt.ErrorCode.Valid)
+	require.Equal(t, "PUBLIC_KEY_MISMATCH", attempt.ErrorCode.Val)
 
 	material, err := victim.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
 	require.NoError(t, err)
@@ -789,8 +790,8 @@ func TestAShutdownMidKeyGenerationEndsTheAttemptAndQuarantinesTheShare(t *testin
 	attempt, err := stopping.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateNativeStateLost, attempt.State)
-	require.NotNil(t, attempt.ErrorCode)
-	require.Equal(t, account.ReasonNativeStateLost, *attempt.ErrorCode)
+	require.True(t, attempt.ErrorCode.Valid)
+	require.Equal(t, account.ReasonNativeStateLost, attempt.ErrorCode.Val)
 
 	material, err := stopping.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
 	require.NoError(t, err)
@@ -902,8 +903,8 @@ func (l *liveVault) activate(t *testing.T) {
 
 			projection.State = account.StateActive
 			projection.PublicKey = material.PublicKey
-			projection.Address = &address
-			projection.ActiveCertificateHash = &certificate
+			projection.Address = null.From(address)
+			projection.ActiveCertificateHash = null.From(certificate)
 			projection.UpdatedAt = productNow()
 
 			affected, err = accounts.UpdateProjection(ctx, projection)
@@ -1027,7 +1028,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 	require.Nil(t, unsigned.Result, "a participant stored a result it did not assemble")
 
 	require.Equal(t, transactiondomain.StateParticipationCompleted, unsigned.State)
-	require.Nil(t, unsigned.FailureCode, "a participation that succeeded was recorded as a failure")
+	require.False(t, unsigned.FailureCode.Valid, "a participation that succeeded was recorded as a failure")
 	require.Equal(t, transactiondomain.StateSigned, signed.State)
 
 	require.Empty(t, live.hub.Refused(), "a successful signature told the Hub to close an attempt")

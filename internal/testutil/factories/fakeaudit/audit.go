@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 
@@ -36,12 +37,12 @@ func EventAfter(prev *audit.Event) *audit.Event {
 func link(prev *audit.Event, eventID, signerID uuid.UUID, occurredAt time.Time) *audit.Event {
 	var (
 		sequence int64
-		previous *string
+		previous null.Null[string]
 	)
 	if prev != nil {
 		sequence = prev.Sequence + 1
 		hash := prev.CanonicalHash
-		previous = &hash
+		previous = null.From(hash)
 	}
 
 	artifact := artifacts.AuditEvent{
@@ -49,7 +50,7 @@ func link(prev *audit.Event, eventID, signerID uuid.UUID, occurredAt time.Time) 
 		EventID:           eventID,
 		SignerID:          signerID,
 		Sequence:          uint64(sequence),
-		PreviousEventHash: previousOrEmpty(previous),
+		PreviousEventHash: previous.Or(""),
 		EventType:         artifacts.EventType(audit.EventSignerInitialized),
 		EventPayloadHash:  "",
 		CreatedAtUnixMs:   occurredAt.UnixMilli(),
@@ -63,8 +64,8 @@ func link(prev *audit.Event, eventID, signerID uuid.UUID, occurredAt time.Time) 
 		Actor:             nil,
 		EventID:           ids.EventID(eventID),
 		SignerID:          ids.SignerID(signerID),
-		VaultID:           nil,
-		AccountID:         nil,
+		VaultID:           null.Null[ids.VaultID]{},
+		AccountID:         null.Null[ids.AccountID]{},
 		Sequence:          sequence,
 		PreviousEventHash: previous,
 		EventType:         string(audit.EventSignerInitialized),
@@ -86,14 +87,4 @@ func placeholderSignature(canonicalBytes []byte) []byte {
 	digest := sha256.Sum256(canonicalBytes)
 
 	return digest[:]
-}
-
-// previousOrEmpty maps the row's nil predecessor onto the artifact's empty
-// string, whose emptiness is what makes a chain's head identifiable.
-func previousOrEmpty(previous *string) string {
-	if previous == nil {
-		return ""
-	}
-
-	return *previous
 }

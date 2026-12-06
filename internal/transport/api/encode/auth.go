@@ -17,7 +17,7 @@ func ToAuthSession(v view.AuthSession) (oas.Session, error) {
 	policy := oas.TOTPPolicy(v.Flow.Policy)
 	switch v.Flow.State {
 	case "activation_required":
-		if v.Flow.ActivationExpiresAt == nil {
+		if !v.Flow.ActivationExpiresAt.Valid {
 			return oas.Session{}, werr.Wrap(errInvalidAuthProjection)
 		}
 		flow = oas.NewActivationRequiredSessionFlowSessionFlow(
@@ -25,7 +25,7 @@ func ToAuthSession(v view.AuthSession) (oas.Session, error) {
 				State:               oas.ActivationRequiredSessionFlowStateActivationRequired,
 				TotpPolicy:          policy,
 				CanChangeLogin:      v.Flow.CanChangeLogin,
-				ActivationExpiresAt: *v.Flow.ActivationExpiresAt,
+				ActivationExpiresAt: v.Flow.ActivationExpiresAt.Val,
 			},
 		)
 	case "totp_required":
@@ -76,8 +76,8 @@ func ToAuthIssued(v view.AuthIssuedSession) (*oas.SessionIssuedResponseHeaders, 
 }
 func ToAuthUser(v view.AuthUser) oas.User {
 	var expiry oas.OptDateTime
-	if v.ActivationExpiresAt != nil {
-		expiry = oas.NewOptDateTime(*v.ActivationExpiresAt)
+	if v.ActivationExpiresAt.Valid {
+		expiry = oas.NewOptDateTime(v.ActivationExpiresAt.Val)
 	}
 
 	return oas.User{

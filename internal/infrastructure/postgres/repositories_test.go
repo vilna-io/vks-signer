@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -203,7 +204,7 @@ func TestVaultRepo_PreservesExactDecisionArtifactBytes(t *testing.T) {
 		ArtifactHash:  repositoryTestHash('4'),
 		DecidedAt:     decidedAt,
 	}
-	want.DecidedAt = &decidedAt
+	want.DecidedAt = null.From(decidedAt)
 	want.UpdatedAt = decidedAt
 
 	err = manager.Do(t.Context(), func(ctx context.Context) error {
@@ -349,8 +350,8 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 	address := "0x9f26238F0e11D91603d3c1a0A11aDB8a3Bd3b2f6"
 	value.State = account.StateActive
 	value.PublicKey = []byte{0x04, 0x00, 0xff, 0x7f}
-	value.Address = &address
-	value.ActiveCertificateHash = &certificate.CertificateHash
+	value.Address = null.From(address)
+	value.ActiveCertificateHash = null.From(certificate.CertificateHash)
 	value.UpdatedAt = repositoryTestTime().Add(time.Minute)
 
 	affected := int64(0)
@@ -420,8 +421,8 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	failureCode := "DKG_QUORUM_LOST"
 	failureDetail := "a required party went silent mid-round"
 	epochs[0].State = account.EpochStateFailed
-	epochs[0].FailureCode = &failureCode
-	epochs[0].FailureDetail = &failureDetail
+	epochs[0].FailureCode = null.From(failureCode)
+	epochs[0].FailureDetail = null.From(failureDetail)
 	epochs[0].UpdatedAt = now.Add(time.Minute)
 	affected := int64(0)
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
@@ -500,10 +501,10 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	attempt.State = account.AttemptStateSucceeded
 	attempt.ResponseBytes = []byte{0x00, 0x7f, 0x80}
 	responseHash := repositoryTestHash('9')
-	attempt.ResponseHash = &responseHash
-	attempt.StartedAt = &startedAt
+	attempt.ResponseHash = null.From(responseHash)
+	attempt.StartedAt = null.From(startedAt)
 	endedAt := now.Add(3 * time.Minute)
-	attempt.EndedAt = &endedAt
+	attempt.EndedAt = null.From(endedAt)
 	attempt.UpdatedAt = endedAt
 	affected = int64(0)
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
@@ -916,8 +917,8 @@ func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StateExpired, found.State)
 	require.Equal(t, sweptAt, found.UpdatedAt)
-	require.NotNil(t, found.FailureCode, "the sweep's failure word is the database's own")
-	require.Equal(t, "expired", *found.FailureCode)
+	require.True(t, found.FailureCode.Valid, "the sweep's failure word is the database's own")
+	require.Equal(t, "expired", found.FailureCode.Val)
 	require.Nil(t, found.Decision, "expiry is not a decision and must not mint one")
 
 	found, err = repo.GetByIntentID(t.Context(), open.IntentID)
@@ -944,8 +945,8 @@ func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 		ActorKind: audit.ActorSystem, Actor: nil,
 		EventID:           ids.EventID(uuid.MustParse("01993c3c-0000-7000-8000-000000000071")),
 		SignerID:          signerID,
-		VaultID:           &subjectVault,
-		AccountID:         &subjectAccount,
+		VaultID:           null.From(subjectVault),
+		AccountID:         null.From(subjectAccount),
 		Sequence:          0,
 		EventType:         string(audit.EventAccountCreated),
 		EventPayloadHash:  "",

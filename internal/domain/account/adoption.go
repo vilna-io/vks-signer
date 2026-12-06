@@ -121,12 +121,12 @@ func (a *Attempt) Remintable() bool {
 		return false
 	}
 
-	if a.ErrorCode == nil || !a.State.Terminal() {
+	if !a.ErrorCode.Valid || !a.State.Terminal() {
 		return false
 	}
 
-	return *a.ErrorCode == ReasonNativeStateLost || *a.ErrorCode == ReasonAttemptExpired ||
-		*a.ErrorCode == ReasonHubAborted
+	return a.ErrorCode.Val == ReasonNativeStateLost || a.ErrorCode.Val == ReasonAttemptExpired ||
+		a.ErrorCode.Val == ReasonHubAborted
 }
 
 // Repointable also permits replacement after successful signing participation

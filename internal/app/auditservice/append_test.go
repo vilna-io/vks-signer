@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -35,7 +36,7 @@ func TestAppendOpensTheChainWithoutAPredecessor(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, int64(0), event.Sequence)
-	require.Nil(t, event.PreviousEventHash)
+	require.False(t, event.PreviousEventHash.Valid)
 	require.Equal(t, string(audit.EventHubPaired), event.EventType)
 	require.Equal(t, appendix.identity.metadata.SignerID, event.SignerID)
 	require.Equal(t, appendix.now, event.CreatedAt)
@@ -59,8 +60,8 @@ func TestAppendLinksEachEventToTheStoredHead(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, int64(1), next.Sequence)
-	require.NotNil(t, next.PreviousEventHash)
-	require.Equal(t, head.CanonicalHash, *next.PreviousEventHash)
+	require.True(t, next.PreviousEventHash.Valid)
+	require.Equal(t, head.CanonicalHash, next.PreviousEventHash.Val)
 }
 
 // The stored bytes are the artifact's own canonical encoding and the stored
@@ -157,17 +158,17 @@ func TestAppendNamesItsSubjectInEventAndArtifact(t *testing.T) {
 
 	event, err := appendix.service.Append(
 		t.Context(),
-		audit.Subject{VaultID: &vaultID, AccountID: &accountID},
+		audit.Subject{VaultID: null.From(vaultID), AccountID: null.From(accountID)},
 		audit.EventAccountCreated,
 		"",
 		appendix.now,
 	)
 	require.NoError(t, err)
 
-	require.NotNil(t, event.VaultID)
-	require.Equal(t, vaultID, *event.VaultID)
-	require.NotNil(t, event.AccountID)
-	require.Equal(t, accountID, *event.AccountID)
+	require.True(t, event.VaultID.Valid)
+	require.Equal(t, vaultID, event.VaultID.Val)
+	require.True(t, event.AccountID.Valid)
+	require.Equal(t, accountID, event.AccountID.Val)
 
 	rebuilt := artifacts.AuditEvent{
 		Version:           artifacts.AuditEventVersion,

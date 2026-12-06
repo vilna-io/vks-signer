@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -179,7 +180,7 @@ func TestControlTransactionDecisionRefusesAnIntentWhoseChainIDDisagreesWithItsPa
 
 	require.NotNil(t, self.store.txn, "a chain-id-lying intent left no record")
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State)
-	require.Equal(t, transactiondomain.ReasonIntentInvalid, *self.store.txn.FailureCode)
+	require.Equal(t, transactiondomain.ReasonIntentInvalid, self.store.txn.FailureCode.Val)
 	require.Nil(t, self.store.txn.Decision, "a refused intent carries a manager decision")
 	require.Equal(t, []audit.EventType{audit.EventTransactionRefused}, self.audit.appended,
 		"a chain-id-lying intent recorded a reception rather than a refusal")
@@ -204,7 +205,7 @@ func TestControlTransactionDecisionRefusesForeignBitcoinInputWithTerminalFrame(t
 
 	require.NotNil(t, self.store.txn, "a foreign Bitcoin input left no record")
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State)
-	require.Equal(t, transactiondomain.ReasonIntentInvalid, *self.store.txn.FailureCode)
+	require.Equal(t, transactiondomain.ReasonIntentInvalid, self.store.txn.FailureCode.Val)
 	require.Equal(t, []audit.EventType{audit.EventTransactionRefused}, self.audit.appended)
 
 	// A legitimate offer for the account's own script, under its OWN
@@ -406,7 +407,7 @@ func TestAForeignInputIsRefusedOnceAndNeverRedelivered(t *testing.T) {
 	failedRow := pendingSigningAttempt(minted, approved)
 	failedRow.State = account.AttemptStateFailed
 	code := pairing.ErrorIntentInvalid.String()
-	failedRow.ErrorCode = &code
+	failedRow.ErrorCode = null.From(code)
 	self.willGet(t, approved)
 	self.adoptSigning(t, failedRow, nil)
 

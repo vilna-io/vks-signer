@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -394,8 +395,8 @@ func fixtureAccount(t *testing.T, accountID uuid.UUID) *account.Account {
 		KeyEpoch:              1,
 		State:                 account.StateActive,
 		PublicKey:             []byte{0x02, 0xaa, 0xbb},
-		Address:               &address,
-		ActiveCertificateHash: &certificate,
+		Address:               null.From(address),
+		ActiveCertificateHash: null.From(certificate),
 		CreatedAt:             time.Unix(1_700_000_100, 0).UTC(),
 		UpdatedAt:             time.Unix(1_700_000_200, 0).UTC(),
 	}
@@ -410,7 +411,7 @@ func fixtureAuditEvent(t *testing.T, eventID uuid.UUID) *audit.Event {
 		EventID:           ids.EventID(eventID),
 		SignerID:          signerID,
 		Sequence:          0,
-		PreviousEventHash: nil,
+		PreviousEventHash: null.Null[string]{},
 		EventType:         string(audit.EventHubPaired),
 		EventPayloadHash:  "",
 		CanonicalBytes:    []byte("CANONICAL-AUDIT-BYTES-MUST-NOT-REACH-A-RESPONSE"),

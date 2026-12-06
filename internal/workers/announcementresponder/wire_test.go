@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/taskgroup"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
@@ -374,7 +375,7 @@ func (w *wireSigner) expiredRow() *account.Attempt {
 	row := w.sample.attemptRow(
 		w.binding.AttemptID, account.AttemptKindDKG, account.AttemptStateExpired)
 	reason := account.ReasonAttemptExpired
-	row.ErrorCode = &reason
+	row.ErrorCode = null.From(reason)
 
 	return row
 }

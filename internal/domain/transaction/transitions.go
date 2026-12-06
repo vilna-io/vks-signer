@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -152,7 +153,7 @@ func (t *Transaction) Fail(code string, now time.Time) error {
 	}
 
 	t.State = StateFailed
-	t.FailureCode = &code
+	t.FailureCode = null.From(code)
 	t.UpdatedAt = now
 
 	return nil
@@ -174,7 +175,7 @@ func (t *Transaction) Fail(code string, now time.Time) error {
 // double that yields such a row is answered here instead of dereferencing a
 // nil pointer on the Hub-facing ingress.
 func (t *Transaction) RefusedAtIngress() bool {
-	return t != nil && t.State == StateFailed && t.Decision == nil && t.FailureCode != nil
+	return t != nil && t.State == StateFailed && t.Decision == nil && t.FailureCode.Valid
 }
 
 // AwaitingDecision reports whether the manager may still decide this

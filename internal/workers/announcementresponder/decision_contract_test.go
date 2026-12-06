@@ -6,6 +6,7 @@ import (
 	"time"
 
 	dcrsecp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/mock"
@@ -635,7 +636,7 @@ func (s *seam) bitcoinAccount(t *testing.T) chain.Account {
 	address, err := bitcoin.DeriveAddress(chainAccount)
 	require.NoError(t, err)
 
-	owner.Address = &address
+	owner.Address = null.From(address)
 	s.accounts.value = owner.Clone()
 
 	return chainAccount

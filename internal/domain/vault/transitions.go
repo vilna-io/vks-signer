@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 )
 
@@ -63,7 +64,7 @@ func (v *Vault) decide(to State, stored *StoredAcceptance, now time.Time) error 
 
 	v.State = to
 	v.Acceptance = stored
-	v.DecidedAt = &now
+	v.DecidedAt = null.From(now)
 	v.UpdatedAt = now
 
 	return nil

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -550,7 +551,7 @@ func TestALocalRefusalLeavesTheAttemptRemintable(t *testing.T) {
 	recorded := &account.Attempt{
 		AttemptID: written.ceremonies[0].attemptID,
 		State:     written.ceremonies[0].state,
-		ErrorCode: &written.ceremonies[0].code,
+		ErrorCode: null.From(written.ceremonies[0].code),
 	}
 	require.True(t, recorded.Remintable(),
 		"one bent header ended this account epoch's key generation for good")

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -79,7 +80,7 @@ func TestAccountRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 		if index%2 == 0 {
 			failureCode := "SELF_TEST_FAILED"
 			value.State = account.StateFailed
-			value.FailureCode = &failureCode
+			value.FailureCode = null.From(failureCode)
 			require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 				_, updateErr := repo.UpdateProjection(ctx, value)
 
@@ -115,7 +116,7 @@ func TestTransactionRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T
 		if index%2 == 0 {
 			failureCode := "INTENT_EXPIRED"
 			item.State = transactiondomain.StateExpired
-			item.FailureCode = &failureCode
+			item.FailureCode = null.From(failureCode)
 		}
 		inserted, err := repo.Insert(t.Context(), item)
 		require.NoError(t, err)
@@ -139,7 +140,7 @@ func TestAuditRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	signerID := ids.SignerID(rawSignerID)
 	repositoryTestSignerIdentity(t, testDB.owner, rawSignerID, base)
 	rows := make([]*audit.Event, 0, 4)
-	var previousHash *string
+	var previousHash null.Null[string]
 	for index := range 4 {
 		canonicalHash := repositoryTestHash(byte('a' + index))
 		item := &audit.Event{
@@ -150,7 +151,7 @@ func TestAuditRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 		}
 		require.NoError(t, repo.Insert(t.Context(), item))
 		rows = append(rows, item)
-		previousHash = &canonicalHash
+		previousHash = null.From(canonicalHash)
 	}
 
 	for _, orderBy := range audit.OrderByValues() {

@@ -39,12 +39,12 @@ func ToAuditEvents(values []view.AuditEvent) []oas.AuditEvent {
 func toAuditActor(value view.AuditActor) oas.AuditActor {
 	switch value.Kind {
 	case "human":
-		if value.UserID != nil && value.LoginSnapshot != nil {
+		if value.UserID.Valid && value.LoginSnapshot.Valid {
 			return oas.NewHumanAuditActorAuditActor(
 				oas.HumanAuditActor{
 					Kind:          oas.HumanAuditActorKindHuman,
-					UserID:        *value.UserID,
-					LoginSnapshot: oas.Login(*value.LoginSnapshot),
+					UserID:        value.UserID.Val,
+					LoginSnapshot: oas.Login(value.LoginSnapshot.Val),
 				},
 			)
 		}

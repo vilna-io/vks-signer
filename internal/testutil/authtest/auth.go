@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 
@@ -40,7 +41,7 @@ func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func()
 		CredentialsVersion: 1,
 		HasTOTP:            false,
 		PasswordPHC:        "",
-		TemporaryExpiresAt: nil,
+		TemporaryExpiresAt: null.Null[time.Time]{},
 		CreatedAt:          instant,
 		UpdatedAt:          instant,
 	}
@@ -66,7 +67,7 @@ func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func()
 			Policy:              auth.PolicyOptional,
 			InitializationState: auth.InitializationProvisioned,
 			InitialOwnerID:      user.ID,
-			ProvisionedAt:       &instant,
+			ProvisionedAt:       null.From(instant),
 			PolicyVersion:       1,
 		},
 	}
@@ -117,7 +118,7 @@ func SeedPostgres(
 		CreatedAt:          instant,
 		UpdatedAt:          instant,
 		HasTOTP:            false,
-		TemporaryExpiresAt: nil,
+		TemporaryExpiresAt: null.Null[time.Time]{},
 	}
 	session := auth.Session{
 		ID:                 ids.SessionID(uuid.New()),

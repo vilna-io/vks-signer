@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -198,7 +199,7 @@ func TestFailRecordsItsReasonAndRefusesNone(t *testing.T) {
 
 	require.NoError(t, value.Fail(transaction.ReasonIntentInvalid, signingInstant()))
 	require.Equal(t, transaction.StateFailed, value.State)
-	require.Equal(t, transaction.ReasonIntentInvalid, *value.FailureCode)
+	require.Equal(t, transaction.ReasonIntentInvalid, value.FailureCode.Val)
 	require.Equal(t, signingInstant(), value.UpdatedAt)
 	require.Nil(t, value.Decision, "a refusal invented a manager decision")
 }
@@ -224,7 +225,7 @@ func TestRefusedAtIngressRequiresTheRecordedReason(t *testing.T) {
 	// the manager's approval. It is terminal too, and it is not this.
 	code := transaction.ReasonIntentInvalid
 	decided := transactionIn(transaction.StateFailed)
-	decided.FailureCode = &code
+	decided.FailureCode = null.From(code)
 	decided.Decision = &transaction.StoredDecision{Decision: transaction.DecisionApproved}
 	require.False(t, decided.RefusedAtIngress())
 }

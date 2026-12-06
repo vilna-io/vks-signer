@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -75,8 +76,8 @@ func TestTheSubjectOfARefusalNamesOnlyWhatThisSignerHolds(t *testing.T) {
 			require.NoError(t, err)
 
 			wantVault, wantAccount := testCase.want()
-			require.Equal(t, wantVault, subject.VaultID)
-			require.Equal(t, wantAccount, subject.AccountID)
+			require.Equal(t, null.FromPtr(wantVault), subject.VaultID)
+			require.Equal(t, null.FromPtr(wantAccount), subject.AccountID)
 		})
 	}
 }

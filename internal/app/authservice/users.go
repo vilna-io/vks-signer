@@ -2,7 +2,9 @@ package authservice
 
 import (
 	"context"
+	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
 
@@ -63,7 +65,7 @@ func userView(user auth.User) view.AuthUser {
 		TOTPEnabled:         user.HasTOTP,
 		CreatedAt:           user.CreatedAt,
 		UpdatedAt:           user.UpdatedAt,
-		ActivationExpiresAt: nil,
+		ActivationExpiresAt: null.Null[time.Time]{},
 	}
 	if user.State == auth.UserPending {
 		result.ActivationExpiresAt = user.TemporaryExpiresAt
@@ -280,7 +282,7 @@ func (s *Service) DeleteUser(
 		}
 		user.State = auth.UserDeleted
 		user.PasswordPHC = ""
-		user.TemporaryExpiresAt = nil
+		user.TemporaryExpiresAt = null.Null[time.Time]{}
 		user.CredentialsVersion++
 		user.UpdatedAt = s.now()
 
@@ -310,7 +312,7 @@ func (s *Service) createUserLocked(
 		Role:               auth.RoleOperator,
 		State:              auth.UserPending,
 		PasswordPHC:        candidate.PasswordHash,
-		TemporaryExpiresAt: &candidate.ExpiresAt,
+		TemporaryExpiresAt: null.From(candidate.ExpiresAt),
 		CredentialsVersion: 1,
 		CreatedAt:          s.now(),
 		UpdatedAt:          s.now(),
@@ -346,7 +348,7 @@ func (s *Service) resetUserLocked(
 	user.HasTOTP = false
 	user.State = auth.UserPending
 	user.PasswordPHC = candidate.PasswordHash
-	user.TemporaryExpiresAt = &candidate.ExpiresAt
+	user.TemporaryExpiresAt = null.From(candidate.ExpiresAt)
 	user.CredentialsVersion++
 	user.UpdatedAt = s.now()
 	err = s.replaceUserAccess(ctx, *user)

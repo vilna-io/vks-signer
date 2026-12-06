@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -78,10 +79,10 @@ func (s *Service) Get(ctx context.Context, principal auth.Principal, intentID id
 	}
 	result.Items = make([]tc.Item, len(captured.inputs))
 	for i, observation := range observed {
-		var sourceID *ids.RPCSourceID
+		var sourceID null.Null[ids.RPCSourceID]
 		if captured.configured {
 			selectedID := captured.source.SourceID
-			sourceID = &selectedID
+			sourceID = null.From(selectedID)
 		}
 		result.Items[i] = tc.Item{InputIndex: i, SourceID: sourceID, ObservedAt: s.now(), Result: observation}
 	}

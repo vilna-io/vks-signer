@@ -124,7 +124,7 @@ func (a *Announcements) Announce(
 			transactiondomain.ErrIntentInvalid,
 			"the announced intent %s is recorded refused under %s",
 			value.IntentID,
-			*value.FailureCode,
+			value.FailureCode.Val,
 		)
 	}
 
@@ -330,7 +330,7 @@ func (a *Announcements) storeParticipationOnLockedRows(
 	if !participationBound(parent, attempt) || !participationResultless(parent, attempt) {
 		return refusedSuperseded(attempt.AttemptID)
 	}
-	if parent.State == transactiondomain.StateParticipationCompleted && attempt.EndedAt != nil &&
+	if parent.State == transactiondomain.StateParticipationCompleted && attempt.EndedAt.Valid &&
 		attempt.State.Succeeded() {
 		return nil
 	}
@@ -360,12 +360,12 @@ func (a *Announcements) participationInstant(
 	attempt *account.Attempt,
 ) (time.Time, error) {
 	if attempt.State.Succeeded() {
-		if attempt.EndedAt == nil {
+		if !attempt.EndedAt.Valid {
 			return time.Time{}, refusedSuperseded(attempt.AttemptID)
 		}
 		// Historical resultless successes retain the attempt's exact timestamps.
-		if attempt.EndedAt.After(parent.UpdatedAt) {
-			return *attempt.EndedAt, nil
+		if attempt.EndedAt.Val.After(parent.UpdatedAt) {
+			return attempt.EndedAt.Val, nil
 		}
 
 		return parent.UpdatedAt, nil
@@ -398,8 +398,8 @@ func participationBound(parent *transactiondomain.Transaction, attempt *account.
 }
 
 func participationResultless(parent *transactiondomain.Transaction, attempt *account.Attempt) bool {
-	return parent.Result == nil && parent.FailureCode == nil && parent.FailureDetail == nil &&
-		attempt.ResponseBytes == nil && attempt.ResponseHash == nil && attempt.ErrorCode == nil && attempt.ErrorDetail == nil
+	return parent.Result == nil && !parent.FailureCode.Valid && !parent.FailureDetail.Valid &&
+		attempt.ResponseBytes == nil && !attempt.ResponseHash.Valid && !attempt.ErrorCode.Valid && !attempt.ErrorDetail.Valid
 }
 
 // receive is the transaction body of one announced intent: reconcile, answer

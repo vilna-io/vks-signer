@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -120,7 +121,7 @@ func (s *Service) provisionOwnerLocked(ctx context.Context, candidate PendingOwn
 		Role:               auth.RoleOwner,
 		State:              auth.UserPending,
 		PasswordPHC:        candidate.PasswordHash,
-		TemporaryExpiresAt: &candidate.ExpiresAt,
+		TemporaryExpiresAt: null.From(candidate.ExpiresAt),
 		CredentialsVersion: 1,
 		CreatedAt:          now,
 		UpdatedAt:          now,
@@ -131,7 +132,7 @@ func (s *Service) provisionOwnerLocked(ctx context.Context, candidate PendingOwn
 	}
 	settings.InitializationState = auth.InitializationProvisioned
 	settings.InitialOwnerID = candidate.UserID
-	settings.ProvisionedAt = &now
+	settings.ProvisionedAt = null.From(now)
 	err = s.repo.UpdateSettings(ctx, settings)
 	if err != nil {
 		return false, operationError("mark owner provisioned", err)
@@ -150,7 +151,7 @@ func validatePendingOwner(candidate PendingOwner, now time.Time) error {
 }
 
 func (s *Service) verifyProvisionedOwner(ctx context.Context, settings auth.Settings) error {
-	if settings.ProvisionedAt == nil || settings.InitialOwnerID.IsZero() {
+	if !settings.ProvisionedAt.Valid || settings.InitialOwnerID.IsZero() {
 		return auth.ErrStateConflict
 	}
 	users, err := s.repo.LockUsers(ctx, []auth.UserID{settings.InitialOwnerID})

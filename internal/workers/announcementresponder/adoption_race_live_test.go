@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -332,7 +333,7 @@ func (r *raceStage) seedVault(t *testing.T, sample *fixture) {
 
 		row.State = vault.StateAccepted
 		row.Acceptance = storedVaultAcceptance([]byte("the race stage's stored acceptance"), nil)
-		row.DecidedAt = &row.Acceptance.DecidedAt
+		row.DecidedAt = null.From(row.Acceptance.DecidedAt)
 		row.UpdatedAt = row.Acceptance.DecidedAt
 
 		affected, err := vaults.UpdateDecision(ctx, row)

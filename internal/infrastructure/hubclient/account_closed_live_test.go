@@ -141,5 +141,5 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 	stored, err := accounts.GetByAccountID(t.Context(), accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateFailed, stored.State)
-	require.Equal(t, "aborted", *stored.FailureCode)
+	require.Equal(t, "aborted", stored.FailureCode.Val)
 }

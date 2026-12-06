@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"time"
 
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
@@ -46,12 +48,12 @@ type Attempt struct {
 	RequestBytes  []byte
 	RequestHash   string
 	ResponseBytes []byte
-	ResponseHash  *string
-	ErrorCode     *string
-	ErrorDetail   *string
+	ResponseHash  null.Null[string]
+	ErrorCode     null.Null[string]
+	ErrorDetail   null.Null[string]
 	ExpiresAt     time.Time
-	StartedAt     *time.Time
-	EndedAt       *time.Time
+	StartedAt     null.Null[time.Time]
+	EndedAt       null.Null[time.Time]
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -65,11 +67,6 @@ func (a *Attempt) Clone() *Attempt {
 	result := *a
 	result.RequestBytes = bytes.Clone(a.RequestBytes)
 	result.ResponseBytes = bytes.Clone(a.ResponseBytes)
-	result.ResponseHash = clonePtr(a.ResponseHash)
-	result.ErrorCode = clonePtr(a.ErrorCode)
-	result.ErrorDetail = clonePtr(a.ErrorDetail)
-	result.StartedAt = clonePtr(a.StartedAt)
-	result.EndedAt = clonePtr(a.EndedAt)
 
 	return &result
 }

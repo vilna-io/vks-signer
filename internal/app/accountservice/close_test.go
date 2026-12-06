@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -118,7 +119,7 @@ func TestCloseIsIdempotentOnFailed(t *testing.T) {
 	stored := closeableAccount(t)
 	reason := "attempt_expired"
 	stored.State = account.StateFailed
-	stored.FailureCode = &reason
+	stored.FailureCode = null.From(reason)
 	harness := newCloseHarness(stored)
 
 	closed, err := harness.service.Close(
@@ -221,6 +222,6 @@ func TestCloseAcceptsAndPreservesA256ByteReason(t *testing.T) {
 		t.Context(), stored.AccountID, account.PrefixedHash(stored.AccountManifestHash), reason)
 	require.NoError(t, err)
 	require.Equal(t, accountservice.ClosureRetired, closed.Outcome)
-	require.Equal(t, reason, *harness.accounts.stored.FailureCode)
+	require.Equal(t, reason, harness.accounts.stored.FailureCode.Val)
 	require.Equal(t, reason, harness.epochs.reason)
 }

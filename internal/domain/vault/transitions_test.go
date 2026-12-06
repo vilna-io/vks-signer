@@ -68,8 +68,8 @@ func TestAcceptCarriesTheStoredArtifact(t *testing.T) {
 
 	require.Equal(t, vault.StateAccepted, value.State)
 	require.Equal(t, acceptance, value.Acceptance)
-	require.NotNil(t, value.DecidedAt)
-	require.Equal(t, decisionInstant(), *value.DecidedAt)
+	require.True(t, value.DecidedAt.Valid)
+	require.Equal(t, decisionInstant(), value.DecidedAt.Val)
 	require.Equal(t, decisionInstant(), value.UpdatedAt)
 }
 

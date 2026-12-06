@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
@@ -28,20 +29,19 @@ type AuthRepo struct {
 var _ auth.Repository = (*AuthRepo)(nil)
 
 func NewAuthRepo(database *Database) *AuthRepo { return &AuthRepo{database: database, sql: sqlc.New()} }
-func authTime(t *time.Time) pgtype.Timestamptz {
-	if t == nil {
+func authTime(t null.Null[time.Time]) pgtype.Timestamptz {
+	if !t.Valid {
 		return pgtype.Timestamptz{}
 	}
 
-	return encodeTimestamp(*t)
+	return encodeTimestamp(t.Val)
 }
-func authTimePtr(t pgtype.Timestamptz) *time.Time {
+func authTimeNull(t pgtype.Timestamptz) null.Null[time.Time] {
 	if !t.Valid {
-		return nil
+		return null.Null[time.Time]{}
 	}
-	u := t.Time.UTC()
 
-	return &u
+	return null.From(t.Time.UTC())
 }
 func authUUID(id uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: id, Valid: id != uuid.Nil} }
 func authResult(rowsAffected int64, err error) error {
@@ -74,7 +74,7 @@ func authUser(row sqlc.AuthUser) auth.User {
 		Role:               auth.Role(row.Role),
 		State:              auth.UserState(row.State),
 		PasswordPHC:        row.PasswordPhc.String,
-		TemporaryExpiresAt: authTimePtr(row.TemporaryExpiresAt),
+		TemporaryExpiresAt: authTimeNull(row.TemporaryExpiresAt),
 		CredentialsVersion: row.CredentialsVersion,
 		CreatedAt:          row.CreatedAt.Time.UTC(),
 		UpdatedAt:          row.UpdatedAt.Time.UTC(),
@@ -110,9 +110,9 @@ func authTOTP(row sqlc.AuthTotp, err error) (*auth.TOTP, error) {
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth TOTP")
 	}
-	var step *int64
+	var step null.Null[int64]
 	if row.LastAcceptedStep.Valid {
-		step = new(row.LastAcceptedStep.Int64)
+		step = null.From(row.LastAcceptedStep.Int64)
 	}
 
 	return &auth.TOTP{
@@ -120,7 +120,7 @@ func authTOTP(row sqlc.AuthTotp, err error) (*auth.TOTP, error) {
 		UserID:           ids.UserID(row.UserID),
 		SessionID:        ids.SessionID(row.SessionID.Bytes),
 		Ciphertext:       row.Ciphertext,
-		ExpiresAt:        authTimePtr(row.ExpiresAt),
+		ExpiresAt:        authTimeNull(row.ExpiresAt),
 		LastAcceptedStep: step,
 	}, nil
 }
@@ -134,7 +134,7 @@ func authSettings(row sqlc.AuthSetting, err error) (auth.Settings, error) {
 		PolicyVersion:       row.PolicyVersion,
 		InitializationState: auth.InitializationState(row.InitializationState),
 		InitialOwnerID:      ids.UserID(row.InitialOwnerID.Bytes),
-		ProvisionedAt:       authTimePtr(row.ProvisionedAt),
+		ProvisionedAt:       authTimeNull(row.ProvisionedAt),
 	}, nil
 }
 func (r *AuthRepo) GetSettings(ctx context.Context) (auth.Settings, error) {
@@ -380,8 +380,8 @@ func (r *AuthRepo) ReplaceDraft(ctx context.Context, v auth.TOTP) error {
 		return authWriteError(queryErr)
 	}
 	step := pgtype.Int8{Int64: 0, Valid: false}
-	if v.LastAcceptedStep != nil {
-		step = pgtype.Int8{Int64: *v.LastAcceptedStep, Valid: true}
+	if v.LastAcceptedStep.Valid {
+		step = pgtype.Int8{Int64: v.LastAcceptedStep.Val, Valid: true}
 	}
 
 	return authWriteError(
@@ -413,8 +413,8 @@ func (r *AuthRepo) PutActiveTOTP(ctx context.Context, v auth.TOTP) error {
 		return authWriteError(queryErr)
 	}
 	step := pgtype.Int8{Int64: 0, Valid: false}
-	if v.LastAcceptedStep != nil {
-		step = pgtype.Int8{Int64: *v.LastAcceptedStep, Valid: true}
+	if v.LastAcceptedStep.Valid {
+		step = pgtype.Int8{Int64: v.LastAcceptedStep.Val, Valid: true}
 	}
 	rowsAffected, promotionErr := r.sql.AuthPromoteDraft(
 		ctx,

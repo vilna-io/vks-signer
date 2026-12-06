@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/view"
@@ -106,7 +108,7 @@ func (s *Service) match(ctx context.Context, generation auth.TOTP, code string, 
 	if err != nil {
 		return 0, auth.ErrUnauthorized
 	}
-	if generation.LastAcceptedStep != nil && step <= *generation.LastAcceptedStep {
+	if generation.LastAcceptedStep.Valid && step <= generation.LastAcceptedStep.Val {
 		return 0, auth.ErrUnauthorized
 	}
 
@@ -126,14 +128,14 @@ func (s *Service) draft(ctx context.Context, rows currentRows, proof SetupProof)
 		return auth.TOTP{}, operationError("GetDraft", err)
 	}
 	now := s.now()
-	if draft == nil || draft.UserID != rows.user.ID || draft.ExpiresAt == nil || !now.Before(*draft.ExpiresAt) {
+	if draft == nil || draft.UserID != rows.user.ID || !draft.ExpiresAt.Valid || !now.Before(draft.ExpiresAt.Val) {
 		return auth.TOTP{}, auth.ErrStateConflict
 	}
 	step, err := s.match(ctx, *draft, proof.Code, now)
 	if err != nil {
 		return auth.TOTP{}, err
 	}
-	draft.LastAcceptedStep = &step
+	draft.LastAcceptedStep = null.From(step)
 
 	return *draft, nil
 }
@@ -153,8 +155,8 @@ func (s *Service) Activate(ctx context.Context, p auth.Principal, dto ActivateDT
 	if validationErr != nil {
 		return view.AuthIssuedSession{}, operationError("ValidateNewPassword", validationErr)
 	}
-	if dto.Login != nil {
-		_, loginErr := auth.NormalizeLogin(*dto.Login)
+	if dto.Login.Valid {
+		_, loginErr := auth.NormalizeLogin(dto.Login.Val)
 		if loginErr != nil {
 			return view.AuthIssuedSession{}, operationError("NormalizeLogin", loginErr)
 		}
@@ -281,11 +283,11 @@ func (s *Service) activateLocked(
 	}
 	rows.user.State = auth.UserActive
 	rows.user.PasswordPHC = phc
-	rows.user.TemporaryExpiresAt = nil
+	rows.user.TemporaryExpiresAt = null.Null[time.Time]{}
 	rows.user.CredentialsVersion++
 	rows.user.UpdatedAt = s.now()
-	if dto.Login != nil {
-		rows.user.Login = *dto.Login
+	if dto.Login.Valid {
+		rows.user.Login = dto.Login.Val
 	}
 	err = s.repo.UpdateUser(ctx, rows.user)
 	if err != nil {
@@ -327,7 +329,7 @@ func (s *Service) confirmSetupLocked(
 		return nil, err
 	}
 	draft.SessionID = auth.SessionID{}
-	draft.ExpiresAt = nil
+	draft.ExpiresAt = null.Null[time.Time]{}
 	err = s.repo.PutActiveTOTP(ctx, draft)
 	if err != nil {
 		return nil, operationError("PutActiveTOTP", err)
@@ -379,8 +381,8 @@ func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view
 		return view.AuthTOTPSetup{}, operationError("EnrollmentURI", err)
 	}
 	expiry := minTime(s.now().Add(s.config.TOTPDraftTTL), rows.session.ExpiresAt)
-	if rows.user.TemporaryExpiresAt != nil {
-		expiry = minTime(expiry, *rows.user.TemporaryExpiresAt)
+	if rows.user.TemporaryExpiresAt.Valid {
+		expiry = minTime(expiry, rows.user.TemporaryExpiresAt.Val)
 	}
 	err = s.repo.ReplaceDraft(
 		ctx,
@@ -389,8 +391,8 @@ func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view
 			UserID:           rows.user.ID,
 			SessionID:        rows.session.ID,
 			Ciphertext:       ciphertext,
-			ExpiresAt:        &expiry,
-			LastAcceptedStep: nil,
+			ExpiresAt:        null.From(expiry),
+			LastAcceptedStep: null.Null[int64]{},
 		},
 	)
 	if err != nil {
@@ -468,7 +470,7 @@ func (s *Service) disableTOTPLocked(
 }
 
 func (s *Service) activationFactor(ctx context.Context, rows currentRows, dto ActivateDTO) (*auth.TOTP, error) {
-	if dto.Login != nil && rows.user.Role != auth.RoleOwner {
+	if dto.Login.Valid && rows.user.Role != auth.RoleOwner {
 		return nil, auth.ErrForbidden
 	}
 	if rows.settings.Policy == auth.PolicyRequired && dto.TOTP == nil ||
@@ -482,7 +484,7 @@ func (s *Service) activationFactor(ctx context.Context, rows currentRows, dto Ac
 			return nil, draftErr
 		}
 		draft.SessionID = auth.SessionID{}
-		draft.ExpiresAt = nil
+		draft.ExpiresAt = null.Null[time.Time]{}
 		active = &draft
 	}
 

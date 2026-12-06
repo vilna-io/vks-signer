@@ -44,7 +44,7 @@ func TestToListAndCountRespProjectsThePublicShadowOnly(t *testing.T) {
 	require.Equal(t, accountID.UUID(), resp.Items[0].AccountID)
 	require.Equal(t, vaultID.UUID(), resp.Items[0].VaultID)
 	require.Equal(t, []byte("public"), resp.Items[0].PublicKey)
-	require.Nil(t, resp.Items[0].Address, "an unprovisioned account has no address yet")
+	require.False(t, resp.Items[0].Address.Valid, "an unprovisioned account has no address yet")
 	require.Equal(t, int64(3), resp.Pager.Total)
 	require.Equal(t, int64(1), resp.Pager.TotalPages)
 }

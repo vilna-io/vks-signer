@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -29,7 +30,7 @@ func TestNewAdoptsManifestAsInvited(t *testing.T) {
 	require.Equal(t, manifest.Hash(), got.VaultHash, "the vault hash is the manifest's own hash")
 	require.Equal(t, receivedAt, got.ReceivedAt)
 	require.Equal(t, expiresAt, got.ExpiresAt)
-	require.Nil(t, got.DecidedAt, "a fresh invitation carries no decision")
+	require.False(t, got.DecidedAt.Valid, "a fresh invitation carries no decision")
 	require.Nil(t, got.Acceptance)
 }
 
@@ -40,7 +41,7 @@ func TestCloneIsolatesRosterAndAcceptance(t *testing.T) {
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 	decidedAt := time.UnixMilli(3).UTC()
 	original.State = vault.StateAccepted
-	original.DecidedAt = &decidedAt
+	original.DecidedAt = null.From(decidedAt)
 	original.Acceptance = &vault.StoredAcceptance{
 		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte{0x01, 0x02},
@@ -64,7 +65,7 @@ func TestCloneIsolatesRosterAndAcceptance(t *testing.T) {
 
 	// And the pointer fields are separate values, not aliases.
 	require.Equal(t, original.DecidedAt, clone.DecidedAt)
-	require.NotNil(t, original.DecidedAt)
+	require.True(t, original.DecidedAt.Valid)
 }
 
 func TestSameManifestJudgesByCanonicalBytes(t *testing.T) {

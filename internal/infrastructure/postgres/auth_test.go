@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -231,7 +232,7 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 		Role:               auth.RoleOwner,
 		State:              auth.UserPending,
 		PasswordPHC:        "phc",
-		TemporaryExpiresAt: new(now.Add(time.Hour)),
+		TemporaryExpiresAt: null.From(now.Add(time.Hour)),
 		CredentialsVersion: 1,
 		CreatedAt:          now,
 		UpdatedAt:          now,
@@ -385,7 +386,12 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 	require.Error(t, otherConstraint)
 	require.NotErrorIs(t, otherConstraint, auth.ErrLoginConflict)
 
-	active := auth.TOTP{UserID: uid, GenerationID: gid, Ciphertext: []byte("sealed"), LastAcceptedStep: new(int64(-1))}
+	active := auth.TOTP{
+		UserID:           uid,
+		GenerationID:     gid,
+		Ciphertext:       []byte("sealed"),
+		LastAcceptedStep: null.From(int64(-1)),
+	}
 	require.NoError(
 		t,
 		manager.Do(ctx, func(txContext context.Context) error { return repo.PutActiveTOTP(txContext, active) }),
@@ -400,7 +406,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 	}), auth.ErrForbidden)
 	got, queryErr := repo.GetActiveTOTP(ctx, uid)
 	require.NoError(t, queryErr)
-	require.Equal(t, int64(-1), *got.LastAcceptedStep)
+	require.Equal(t, int64(-1), got.LastAcceptedStep.Val)
 	require.NoError(
 		t,
 		manager.Do(ctx, func(txContext context.Context) error { return repo.AdvanceTOTPStep(txContext, gid, 10) }),
@@ -434,7 +440,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 		UserID:       uid,
 		SessionID:    sid,
 		Ciphertext:   []byte("draft"),
-		ExpiresAt:    new(now.Add(time.Minute)),
+		ExpiresAt:    null.From(now.Add(time.Minute)),
 	}
 	require.NoError(
 		t,
@@ -454,7 +460,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 				GenerationID:     replacement,
 				UserID:           uid,
 				Ciphertext:       draft.Ciphertext,
-				LastAcceptedStep: new(int64(11)),
+				LastAcceptedStep: null.From(int64(11)),
 			},
 		)
 	}))

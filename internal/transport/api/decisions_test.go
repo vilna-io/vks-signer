@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -434,7 +435,7 @@ func decidedVault(
 		value.State = vault.StateRejected
 	}
 
-	value.DecidedAt = &decidedAt
+	value.DecidedAt = null.From(decidedAt)
 	value.Acceptance = &vault.StoredAcceptance{
 		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte("DECISION-ARTIFACT-BYTES-MUST-NOT-REACH-A-RESPONSE"),

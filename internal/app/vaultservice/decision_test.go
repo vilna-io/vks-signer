@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -83,8 +84,8 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 	require.Equal(t, vault.StateAccepted, committed.State)
 	require.Equal(t, vault.DecisionSourceManager, committed.Acceptance.Source)
 	require.Equal(t, testNow(), committed.Acceptance.DecidedAt)
-	require.NotNil(t, committed.DecidedAt)
-	require.Equal(t, testNow(), *committed.DecidedAt, "the row's own decision time moved")
+	require.True(t, committed.DecidedAt.Valid)
+	require.Equal(t, testNow(), committed.DecidedAt.Val, "the row's own decision time moved")
 	requireHashShape(t, committed.Acceptance.ArtifactHash)
 	require.Equal(t, artifact.Hash(committed.Acceptance.ArtifactBytes), committed.Acceptance.ArtifactHash)
 
@@ -328,7 +329,7 @@ func TestDecideDiscardsTheUnusedSignatureWhenTheRowWasDecidedFirst(t *testing.T)
 	winner := repo.item.Clone()
 	winnerAt := testNow().Add(-time.Minute)
 	winner.State = vault.StateAccepted
-	winner.DecidedAt = &winnerAt
+	winner.DecidedAt = null.From(winnerAt)
 	winner.Acceptance = &vault.StoredAcceptance{
 		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte("THE-FIRST-COMMITTED-ARTIFACT"),
@@ -366,7 +367,7 @@ func TestDecideDiscardsTheUnusedSignatureWhenTheRowWasDecidedTheOtherWay(t *test
 	winner := repo.item.Clone()
 	winnerAt := testNow().Add(-time.Minute)
 	winner.State = vault.StateRejected
-	winner.DecidedAt = &winnerAt
+	winner.DecidedAt = null.From(winnerAt)
 	winner.Acceptance = &vault.StoredAcceptance{
 		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte("THE-FIRST-COMMITTED-ARTIFACT"),
