@@ -1,6 +1,6 @@
 # First launch
 
-The [deployment bundle](../deploy/compose.yaml) runs one node on Linux amd64 or arm64 with Docker Engine and the Compose plugin. It includes PostgreSQL, the signing worker and the management API. The host does not need Go, native build tools or mise.
+The [deployment bundle](https://github.com/vilna-io/vks-signer/blob/main/deploy/compose.yaml) runs one node on Linux amd64 or arm64 with Docker Engine and the Compose plugin. It includes PostgreSQL, the signing worker and the management API. The host does not need Go, native build tools or mise.
 
 The default image is `ghcr.io/vilna-io/vks-signer:latest`. Download its matching deployment files into a new directory:
 
@@ -24,7 +24,7 @@ chmod 0600 .env
 - Set `SIGNER_DOMAIN` to your API hostname, point DNS to this server and allow inbound TCP ports 80 and 443 for the bundled HTTPS proxy.
 - Create `data` with UID/GID `65532` and mode `0700`, or set `SIGNER_DATA_PATH` to an existing protected directory with that ownership.
 
-The bundled PostgreSQL server is not published on a host port. On an **empty volume only**, its [initialization SQL](../deploy/postgres-init.sql) creates separate migrator, API and worker logins and stable NOLOGIN capabilities. The migrator owns the schema; neither runtime owns objects or inherits the other runtime's privileges. Changing passwords in `.env` does not rotate passwords in an initialized database.
+The bundled PostgreSQL server is not published on a host port. On an **empty volume only**, its [initialization SQL](https://github.com/vilna-io/vks-signer/blob/main/deploy/postgres-init.sql) creates separate migrator, API and worker logins and stable NOLOGIN capabilities. The migrator owns the schema; neither runtime owns objects or inherits the other runtime's privileges. Changing passwords in `.env` does not rotate passwords in an initialized database.
 
 The Compose bundle targets its own PostgreSQL instance. For an existing or external database, use the provisioning, direct migration connection and role requirements in [PostgreSQL](postgres.md), and provide separate connection URLs to your deployment. Do not apply the bundled initialization SQL to an existing custody database or combine runtime privileges through a pooler's forced backend user.
 
@@ -47,7 +47,7 @@ The API and probe ports are bound to host loopback. Metrics and PostgreSQL have 
 
 ## Browser access and optional UI
 
-The bundled [Caddyfile](../deploy/Caddyfile) provides HTTPS for `SIGNER_DOMAIN`. If you already operate an HTTPS reverse proxy, omit `--profile https` when starting the node and configure your proxy to reach its API.
+The bundled [Caddyfile](https://github.com/vilna-io/vks-signer/blob/main/deploy/Caddyfile) provides HTTPS for `SIGNER_DOMAIN`. If you already operate an HTTPS reverse proxy, omit `--profile https` when starting the node and configure your proxy to reach its API.
 
 Keep the probe ports private and restrict access to the management endpoint to the operators who need it.
 

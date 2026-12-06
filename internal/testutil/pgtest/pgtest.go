@@ -8,7 +8,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,73 +18,83 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgserver"
 )
 
-// resolveAdminDSN reads the one variable this package's tests are gated on:
-// a set value promises the infrastructure is there, so
-// New treats it as the DSN outright and lets a connection failure past this
-// point be fatal, not a second skip. An unset value is never defaulted here
-// -- mise.toml's own [env] carries this developer platform's default DSN
-// (the value New used to fall back to silently), so `mise run test` reads it
-// unchanged; a bare `go test` outside mise, or any environment that truly
-// has no admin DSN, gets the skip New reports, with the variable named in
-// the message.
-func resolveAdminDSN() (string, bool) {
-	dsn := os.Getenv("VKS_TEST_POSTGRES_ADMIN_URL")
+// serverStartTimeout bounds starting the package's PostgreSQL container: an
+// image pull on a slow link is the longest legitimate wait, and a Docker
+// daemon that never answers must become a failure rather than a hang.
+const serverStartTimeout = 3 * time.Minute
 
-	return dsn, dsn != ""
+// serverStopTimeout bounds removing the container at the end of the run.
+const serverStopTimeout = 30 * time.Second
+
+// sessionVariable is the variable testcontainers-go reads its session identity
+// from. It is named here as a string so this package reads no configuration of
+// its own: it only writes.
+const sessionVariable = "TESTCONTAINERS_SESSION_ID"
+
+// shared is the one PostgreSQL server a test binary uses. It starts on the
+// first test that needs a database, so a package whose selected tests need none
+// starts no container, and Stop removes it when the binary ends.
+//
+//nolint:gochecknoglobals // one server per test binary is the unit of isolation; there is no narrower owner.
+var shared struct {
+	once   sync.Once
+	server *pgserver.Server
+	err    error
 }
 
-// adminDSNOutcome is what RequireAdminDSN acts on, kept separate from the
-// t.Fatal/t.Skip call itself: both end the calling goroutine, so the
-// decision has to be a plain value to stay unit-testable without a
-// subprocess.
-type adminDSNOutcome int
-
-const (
-	adminDSNUse adminDSNOutcome = iota
-	adminDSNSkip
-	adminDSNFail
-)
-
-// decideAdminDSN uses an explicitly configured admin connection. A missing DSN
-// fails when PostgreSQL is required; otherwise database-dependent tests skip.
-func decideAdminDSN() (string, adminDSNOutcome) {
-	dsn, ok := resolveAdminDSN()
-	if ok {
-		return dsn, adminDSNUse
+// startShared starts this binary's server. It takes no *testing.T: the server
+// outlives the test that happens to ask for it first.
+func startShared() {
+	// Each test binary is its own testcontainers session and owns its reaper.
+	// Binaries of one `go test ./...` run otherwise share one session derived
+	// from the parent process, and racing to create or find that reaper fails
+	// packages for reasons that look like flakes.
+	shared.err = os.Setenv(sessionVariable, "pgtest-"+uuid.NewString())
+	if shared.err != nil {
+		return
 	}
 
-	if os.Getenv("VKS_TEST_REQUIRE_POSTGRES") != "" {
-		return "", adminDSNFail
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), serverStartTimeout)
+	defer cancel()
 
-	return "", adminDSNSkip
+	shared.server, shared.err = pgserver.Start(ctx)
 }
 
-// RequireAdminDSN resolves the admin connection or skips/fails according to the
-// test environment. Every disposable-database caller shares this policy.
-func RequireAdminDSN(t *testing.T) string {
+// serverDSN returns the administrator connection of this binary's server,
+// starting the server on first use. A server that cannot start fails the test:
+// a package that needs a database and cannot have one is red, never skipped.
+func serverDSN(t *testing.T) string {
 	t.Helper()
 
-	dsn, outcome := decideAdminDSN()
+	shared.once.Do(startShared)
 
-	switch outcome {
-	case adminDSNUse:
-		return dsn
-	case adminDSNFail:
-		t.Fatal("VKS_TEST_REQUIRE_POSTGRES is set but VKS_TEST_POSTGRES_ADMIN_URL is not -- " +
-			"this environment promises Postgres and must not silently skip its own tests")
-	case adminDSNSkip:
-		t.Skip("VKS_TEST_POSTGRES_ADMIN_URL not set")
-	default:
-		// Every adminDSNOutcome is a real, declared value; reaching here
-		// means one was added to decideAdminDSN without a case here
+	require.NoError(t, shared.err, "starting the PostgreSQL container for this package's tests")
 
-		panic(fmt.Sprintf("unsupported adminDSNOutcome: %v", outcome))
+	return shared.server.AdminURL()
+}
+
+// Stop removes the server this binary started, if any. It is the cleanup a
+// test package passes to testinfra.Main in its TestMain:
+//
+//	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
+//
+// testinfra.Main runs it after the tests and before its leak inspection, which is when
+// the container's client connections have to be closed.
+func Stop() {
+	if shared.server == nil {
+		return
 	}
 
-	return "" // unreachable: both non-Use branches above end the goroutine
+	ctx, cancel := context.WithTimeout(context.Background(), serverStopTimeout)
+	defer cancel()
+
+	err := shared.server.Stop(ctx)
+	if err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, "pgtest:", err)
+	}
 }
 
 // Database is one throwaway database and an open connection to it as its
@@ -103,9 +115,9 @@ type Database struct {
 func New(t *testing.T, migrationsFromHere string) *Database {
 	t.Helper()
 
-	// Resolve the connection before acquiring a database slot; skipped or failed
-	// tests must not consume concurrency capacity.
-	adminDSN := RequireAdminDSN(t)
+	// Resolve the connection before acquiring a database slot; failed tests
+	// must not consume concurrency capacity.
+	adminDSN := serverDSN(t)
 
 	acquire(t)
 

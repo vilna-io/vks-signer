@@ -1,214 +1,236 @@
+min_version = "2026.12.2"
+
+# Names, not whole files. `redact = true` on a file marks every value a secret and
+# mise replaces those strings anywhere in a task's output, so a benign LOG_LEVEL=info
+# would render the package internal/appinfo as internal/app[redacted]. A secret whose
+# key matches none of these globs is not redacted at all, so treat this list as a
+# floor and add this project's own names to it.
+redactions = ["*_PASSWORD", "*_SECRET", "*_TOKEN", "*_URL", "*_DSN", "*_KEY"]
+
 [tools]
 go = "1.27.4"
+
+# Standalone binaries. Pinned releases resolved from the registry — none of
+# these touch the module's own dependency graph, and vendoring one anyway would add
+# tens of megabytes to the vendor tree for a tool that never ships with the service.
 golangci-lint = "2.15.0"
-cmake = "4.5.1"
+sqlc = "1.31.1"
+mockery = "3.9.2"
 gomigrate = "4.20.1"
-sqlc = { version = "1.31.1", platforms = { "linux-arm64" = { asset_pattern = "sqlc_1.31.1_linux_arm64.tar.gz" }, "linux-arm64-musl" = { asset_pattern = "sqlc_1.31.1_linux_arm64.tar.gz" }, "linux-x64" = { asset_pattern = "sqlc_1.31.1_linux_amd64.tar.gz" }, "linux-x64-musl" = { asset_pattern = "sqlc_1.31.1_linux_amd64.tar.gz" }, "macos-arm64" = { asset_pattern = "sqlc_1.31.1_darwin_arm64.tar.gz" }, "macos-x64" = { asset_pattern = "sqlc_1.31.1_darwin_amd64.tar.gz" }, "windows-x64" = { asset_pattern = "sqlc_1.31.1_windows_amd64.tar.gz" } } }
+"aqua:fe3dback/go-arch-lint" = "1.19.3" # not in the registry: the backend prefix is required
+"aqua:rhysd/actionlint" = "1.7.12"
+# actionlint shells out to shellcheck for every `run:` block and silently stops
+# checking the shell inside them when it is absent — so the linter reports green
+# over unchecked script. The standalone actionlint package does not carry it,
+# which is why it is named here rather than assumed.
+shellcheck = "0.11.0"
+# Builds the native cb-mpc library (`mise run cbmpc`).
+cmake = "4.5.1"
+
+# Go-native tools with no registry entry. The `go:` backend builds them
+# from source at the pinned version, so they still stay out of go.mod.
+# envdoc only reads this module's source to emit generated documentation
+# (.env.example, docs/environments.md) — it never links against the module's
+# own code, unlike go-enum.
+"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+"go:github.com/g4s8/envdoc" = "1.12.0"
+
+# The one non-Go toolchain in this file, and it earns its place narrowly:
+# db2dbml (@dbml/cli) is the only implementation of DBML generation there is —
+# no Go port, no registry entry — and `mise run schema:dbml` is its only
+# consumer. Like every tool above it, it never ships with the service. Node is
+# here to run that one CLI and nothing else.
+#
+# mise.lock records the npm tool's transitive lock under .mise/locks/ with a
+# digest; commit both so the toolchain is reproducible (`mise run lint:locks`
+# fails when a sidecar is not tracked). The pinned @dbml/cli
+# version is what `schema:check` rests on — its output
+# format is the thing being compared — so a bump means regenerating schema.dbml
+# and reviewing the result, not just editing a number.
 node = "26.14.0"
 "npm:@dbml/cli" = "13.1.0"
-"aqua:fe3dback/go-arch-lint" = "1.19.3"
-"go:golang.org/x/vuln/cmd/govulncheck" = "1.10.0"
+
+# Tools that generate code from this module's own source (go-enum, wire,
+# probez/health) stay out of this table entirely — they are declared as go.mod
+# `tool` directives and vendored like any other dependency.
 
 [settings]
+# Record resolved versions and checksums in mise.lock so every machine and CI
+# runner installs byte-identical tools.
 lockfile = true
+# A tool missing from the lockfile is an error instead of a silent re-resolution.
+locked = true
+# The platforms somebody installs on: CI and dev VM (linux), laptops (macOS on
+# Apple silicon). Every other entry is a checksum nobody uses; add a platform here
+# the day a developer needs it, and run `mise lock`.
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64"]
 
 [env]
-GOWORK = "off"
-_.file = "build/versions.env"
+# The native build's pinned inputs come first: they define CBMPC_PREFIX and
+# CBMPC_OPENSSL_ROOT, which the cgo flags below read.
+#
+# Every task then overlays dotenv files onto the process environment, in order —
+# each later file's keys win over the same key in an earlier one: the
+# always-loaded `.env`, then `.env.<ENV>` (default `local` when ENV is unset),
+# then a gitignored `.env.<ENV>.local` (dotenv-flow's own convention) layered
+# last as the one place a per-machine override reliably wins.
+#
+# A plain shell-exported override does NOT survive this overlay (mise re-applies
+# `_.file` on every nested `mise run <task>`, clobbering an exported var with
+# whatever the checked-in files say). `mise run check` reads nothing from it,
+# since the static gate touches no database. The tests take no address from
+# these files either: every database a test uses is started by the test itself
+# and its address handed to the test as a Go value, never through the
+# environment. `migrate` reads POSTGRES_MIGRATE_URL through this overlay:
+# `ENV=<env> mise run migrate -- up`; `schema:dbml` starts a database of its own.
+#
+# None of the files is required to exist — a missing overlay is silently
+# skipped, not an error — so a bare `mise run build` never fails just because
+# `.env.local`/`.env.<ENV>.local` haven't been created.
+_.file = [
+  "build/versions.env",
+  ".env",
+  ".env.{{ env.ENV | default(value='local') }}",
+  ".env.{{ env.ENV | default(value='local') }}.local",
+]
+# The worker links the native cb-mpc library through cgo.
+CGO_ENABLED = "1"
 CGO_CFLAGS = "-I{{config_root}}/{{env.CBMPC_PREFIX}}/{{vars.native_target}}/include"
 CGO_CXXFLAGS = "-I{{config_root}}/{{env.CBMPC_PREFIX}}/{{vars.native_target}}/include"
 CGO_LDFLAGS = "-L{{config_root}}/{{env.CBMPC_PREFIX}}/{{vars.native_target}}/lib -L{{config_root}}/{{env.CBMPC_OPENSSL_ROOT}}/{{vars.native_target}}/lib -L{{config_root}}/{{env.CBMPC_OPENSSL_ROOT}}/{{vars.native_target}}/lib64"
+# `git describe` and `git status` take .git/index.lock to refresh the index unless
+# told not to, and the `version` variable below runs on every mise invocation.
+GIT_OPTIONAL_LOCKS = "0"
+# A workspace disables vendor mode; this service builds from vendor/.
+GOWORK = "off"
 # Use go-ethereum's pure-Go secp256k1 to avoid duplicate native symbols.
 GOFLAGS = "-tags=gofuzz"
-POSTGRES_MIGRATE_URL = "{{ env.POSTGRES_MIGRATE_URL | default(value='postgres://signer_dev_ddl:signer_dev_ddl@127.0.0.1:5432/vks_signer?sslmode=disable') }}"
-API_DATABASE_URL = "postgres://signer_dev_api:signer_dev_api@127.0.0.1:5432/vks_signer?sslmode=disable&default_query_exec_mode=exec"
-SIGNER_DATABASE_URL = "postgres://signer_dev_worker:signer_dev_worker@127.0.0.1:5432/vks_signer?sslmode=disable&default_query_exec_mode=exec"
-VKS_TEST_POSTGRES_ADMIN_URL = "{{ env.VKS_TEST_POSTGRES_ADMIN_URL | default(value='postgres://app:app@127.0.0.1:5432/postgres?sslmode=disable') }}"
-VKS_TEST_REQUIRE_POSTGRES = "1"
 
 [vars]
+appinfo = "github.com/vilna-io/vks-signer/internal/appinfo"
 native_target = "{{ exec(command='uname -s') }}-{{ exec(command='uname -m | sed -e s/aarch64/arm64/ -e s/x86_64/amd64/') }}"
-version = "{{ exec(command='v=$(git describe --tags --always --dirty 2>/dev/null | tr -cd \"A-Za-z0-9._-\"); [ -n \"$v\" ] || v=dev; printf %s \"$v\"') }}"
+
+# The fallbacks are load-bearing: git describe fails in a source tarball and
+# rev-parse fails in a container built without .git. Without them the whole
+# config fails to render instead of the build merely losing its stamp.
+#
+# The `tr` in version is load-bearing too. This value is interpolated into a
+# command line, and git allows `$`, backticks and parentheses in tag names, so a
+# tag called `v1.0.0$(rm -rf /)` would execute during `build` and
+# `docker:build`. Stripping to [A-Za-z0-9._-] can also empty the value out —
+# `!!!` is a legal tag name — hence the second fallback to dev.
+# The dirty suffix comes from `git status`, not `git describe --dirty`: describe
+# takes .git/index.lock to refresh the index even under GIT_OPTIONAL_LOCKS=0, and
+# this line runs on every mise invocation, so it collided with concurrent commits
+# and left the lock behind when killed.
+version = "{{ exec(command='v=$(git describe --tags --always 2>/dev/null | tr -cd \"A-Za-z0-9._-\"); [ -n \"$v\" ] || v=dev; [ -z \"$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=no 2>/dev/null)\" ] || v=\"$v-dirty\"; printf %s \"$v\"') }}"
 commit = "{{ exec(command='git rev-parse HEAD 2>/dev/null || echo none') }}"
 build_time = "{{ exec(command='date -u +%Y-%m-%dT%H:%M:%SZ') }}"
-ldflags = "-X github.com/vilna-io/vks-signer/internal/appinfo.version={{vars.version}} -X github.com/vilna-io/vks-signer/internal/appinfo.commit={{vars.commit}} -X github.com/vilna-io/vks-signer/internal/appinfo.buildTime={{vars.build_time}}"
+ldflags = "-X {{vars.appinfo}}.version={{vars.version}} -X {{vars.appinfo}}.commit={{vars.commit}} -X {{vars.appinfo}}.buildTime={{vars.build_time}}"
 
-[tasks.install]
-description = "Prepare the pinned native dependencies for this platform"
-depends = ["cbmpc:acquire"]
-run = ["./build/cbmpc.sh", "./build/cbmpc.sh --check"]
-
-[tasks."cbmpc:acquire"]
-description = "Acquire immutable native source without compiling it"
-run = "./build/cbmpc.sh --acquire"
-
-[tasks."cbmpc:build"]
-description = "Build and install the pinned cb-mpc native library (see build/versions.env)"
-run = "./build/cbmpc.sh"
-
-[tasks."cbmpc:check"]
-description = "Verify the native cb-mpc library is built before compiling code that links it"
-hide = true
-run = "./build/cbmpc.sh --check"
-
-[tasks."test:native-provenance"]
-description = "Reject a changed public header through the actual consumer verifier"
-depends = ["cbmpc:check"]
-run = "bash build/tests/provenance.sh"
+# ─────────────────────────────────────────────────────────────
+# core
+# ─────────────────────────────────────────────────────────────
+#
+# A task name has one meaning in every repository, and a task whose body is a
+# program lives in mise-tasks/<group>/<name> instead of here. What stays below
+# is calls, aggregates, and the tasks that read this file's own values — a file
+# task receives no {{ }} templating at all. A Go program behind a task keeps a
+# one-line entry here, since mise runs a file task only when it is itself
+# executable.
+#
+# Left out on purpose, because a native command is the same command:
+# `mise install`, `mise x -- go run ./cmd/<name>`, `go tool cover -func=coverage.txt`,
+# `mise x -- golangci-lint fmt`, `mise x -- golangci-lint run --fix`.
+#
+# Every task that compiles or type-checks code linking the native library lists
+# `cbmpc` in `depends`; it is a no-op once the library is built.
 
 [tasks.build]
-description = "Build every cmd/* into ./bin, or just one: mise run build api"
-depends = ["cbmpc:check"]
+description = "Build ./cmd/<name> into ./bin (all commands if no name given)"
+depends = ["cbmpc"]
+usage = 'arg "[name]" help="command to build; default all"'
 run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-
-if [ "$#" -eq 0 ]; then
-  go build -trimpath -ldflags="{{vars.ldflags}}" -o ./bin/ ./cmd/...
-  exit 0
+set -eu
+names="${usage_name:-}"
+if [ -z "$names" ]; then
+  # An empty result must not fall through to a zero-iteration loop: that exits 0
+  # having built nothing, which reads as a successful build forever.
+  names=$(find ./cmd -mindepth 1 -maxdepth 1 -type d -exec basename {} \;)
+  [ -n "$names" ] || { echo "nothing to build: ./cmd contains no command directories (expected ./cmd/<name>/)" >&2; exit 1; }
 fi
-
-if [ "$#" -gt 1 ]; then
-  echo "usage: mise run build [name]" >&2
-  exit 1
-fi
-
-if [ ! -d "cmd/$1" ]; then
-  echo "no such binary: cmd/$1 (have: $(ls cmd | tr '\n' ' '))" >&2
-  exit 1
-fi
-
-go build -trimpath -ldflags="{{vars.ldflags}}" -o ./bin/ "./cmd/$1"
+for n in $names; do
+  go build -trimpath -ldflags="{{vars.ldflags}}" -o "./bin/$n" "./cmd/$n"
+done
 '''
 
 [tasks.test]
-description = "Run tests"
-depends = ["cbmpc:check"]
-wait_for = ["lint", "lint:arch", "lint:catalog", "lint:goleak", "lint:handlers", "lint:pins", "lint:structure", "lint:tags", "lint:tidy", "vuln"]
-run = "go test -parallel 1024 -timeout 10m ./..."
+description = "Run the suite, plain and fast; packages that need PostgreSQL start their own container, so Docker must be running"
+depends = ["cbmpc"]
+tags = ["docker"]
+# The local loop: no race detector, no coverage. CI runs `test:cover` instead,
+# which is this run under both. Per-repository parallelism or a timeout goes in
+# the committed .env as GO_TEST_FLAGS, never in the task.
+#
+# -count=1 in every task that runs container-backed packages: their result
+# depends on what the go test cache key leaves out, namely the migrations a
+# test reads at run time, the image a tag resolves to and the Docker daemon, so
+# a cached pass would report a run that did not happen.
+run = "go test -count=1 $GO_TEST_FLAGS ./..."
 
-[tasks."test:race"]
-description = "Run the concurrent packages under the race detector"
-depends = ["cbmpc:check"]
-wait_for = [
-  "lint",
-  "lint:arch",
-  "lint:catalog",
-  "lint:goleak",
-  "lint:handlers",
-  "lint:pins",
-  "lint:structure",
-  "lint:tags",
-  "lint:tidy",
-  "vuln",
-  "test",
-]
-run = """
-go test -race -count=1 \
-  ./internal/transport/announcement_responder/... \
-  ./internal/workers/announcement_responder/... \
-  ./internal/bootstrap/... \
-  ./internal/infrastructure/postgres/... \
-  ./internal/transport/api/... \
-  ./internal/app/auth_service/... \
-  ./internal/app/transaction_service/... \
-  ./internal/app/vault_service/... \
-  ./internal/app/pairing_service/... \
-  ./internal/app/settings_service/...
-"""
+# `test:cover` is the file task mise-tasks/test/cover: the same suite once under
+# the race detector with a coverage profile, the one pass CI makes.
+[tasks."test:cover"]
+description = "Run the suite once under the race detector with a coverage profile; the one suite pass CI makes. Re-enables cgo, which -race needs"
+depends = ["cbmpc"]
+file = "mise-tasks/test/cover"
+
+[tasks."test:native-provenance"]
+description = "Reject a changed public header through the actual consumer verifier"
+depends = ["cbmpc"]
+run = "bash build/tests/provenance.sh"
 
 [tasks."test:quorum"]
 description = "Verify authorized and forbidden quorums across ten native protocol runs"
-depends = ["cbmpc:check"]
-run = '''
-#!/usr/bin/env bash
-set -uo pipefail
-
-pattern='^(TestForbiddenQuorumCannotSign|TestAuthorizedQuorumsSign)$'
-out="$(go test ./internal/infrastructure/cbmpc/ -run "$pattern" -count=10 -timeout 30m -v)"
-status=$?
-printf '%s\n' "$out"
-
-fail=0
-if [ "$status" -ne 0 ]; then
-  echo "test:quorum: go test exited $status" >&2
-  fail=1
-fi
-
-for name in TestForbiddenQuorumCannotSign TestAuthorizedQuorumsSign; do
-  got=$(printf '%s\n' "$out" | grep -c "^--- PASS: ${name} (")
-  if [ "$got" -ne 10 ]; then
-    echo "test:quorum: ${name} passed ${got}/10 times; expected exactly 10" >&2
-    fail=1
-  fi
-done
-
-failed=$(printf '%s\n' "$out" | grep -c "^--- FAIL")
-if [ "$failed" -ne 0 ]; then
-  echo "test:quorum: ${failed} subtest(s) reported FAIL" >&2
-  fail=1
-fi
-
-exit "$fail"
-'''
+depends = ["cbmpc"]
+file = "mise-tasks/test/quorum"
 
 [tasks.lint]
 description = "Run golangci-lint"
-depends = ["cbmpc:check"]
+depends = ["cbmpc"]
 run = "golangci-lint run ./..."
-
-[tasks."lint:fix"]
-description = "Run golangci-lint and apply the fixes it can make itself"
-depends = ["cbmpc:check"]
-run = "golangci-lint run --fix ./..."
-
-[tasks."lint:goleak"]
-description = "Require a goroutine-leak barrier in each test package"
-run = '''
-#!/usr/bin/env bash
-set -euo pipefail
-missing=0
-for d in $(find . -name '*_test.go' -not -path './vendor/*' -not -path './build/*' -not -path './.worktrees/*' | xargs -n1 dirname | sort -u); do
-  grep -sq 'goleak\.VerifyTestMain' "$d"/*_test.go || { echo "missing goleak barrier: $d"; missing=1; }
-done
-exit $missing
-'''
-
-[tasks."lint:arch"]
-description = "Check the layer dependency direction"
-run = "go-arch-lint check --project-path ."
 
 [tasks.vuln]
 description = "Scan dependencies with govulncheck"
-depends = ["cbmpc:check"]
+depends = ["cbmpc"]
 run = "govulncheck ./..."
+
+[tasks."lint:actions"]
+description = "Lint the workflow files themselves"
+# Schema, `${{ }}` expression types, `uses:` references, and — because
+# actionlint shells out to shellcheck for every `run:` block — the shell inside
+# them.
+run = "actionlint .github/workflows/*.yml"
 
 [tasks."lint:tidy"]
 description = "Fail when go.mod/go.sum are not what `go mod tidy` would write"
-run = '''
-set -eu
-go mod tidy -diff
-'''
-
-[tasks."lint:tags"]
-description = "Keep serialization tags out of domain and view models"
-run = '''
-for dir in internal/domain internal/view; do
-  if [ ! -d "$dir" ]; then
-    echo "lint:tags has nothing to check: $dir does not exist"
-    exit 1
-  fi
-done
-hits=$(grep -rEn '`[^`]*(json|yaml|xml|db|sql|bson):' internal/domain internal/view --include='*.go' || true)
-if [ -n "$hits" ]; then
-  echo "$hits"
-  echo "serialization tags are banned in internal/domain and internal/view"
-  exit 1
-fi
-'''
+# The Docker build compares vendor/ against go.mod and passes whenever those two
+# agree — which they do while go.mod is merely stale. This is the other half: it
+# fails when the requirements themselves are not a fixed point, the shape a bump
+# leaves behind when a tool-only dependency moved and nothing re-tidied.
+run = "go mod tidy -diff"
 
 [tasks."lint:pins"]
-description = "Require matching application Go and mise toolchain pins"
+description = "go.mod and this file pin the same Go, and go.mod carries no toolchain line"
+# Two files name the toolchain and one of them names it twice over: [tools]
+# installs it locally, and `docker:build` passes the same value as the tag of
+# the image the service is compiled in. The official golang images set
+# GOTOOLCHAIN=local, so a tag older than go.mod's directive fails the build
+# outright, and a newer one compiles the service with a toolchain no test ran
+# against. The version is rendered here rather than read back out of `mise ls`,
+# so this needs no JSON tooling. `go get` and `go mod tidy` add a `toolchain`
+# line when they raise the `go` directive, which is a third statement of the same
+# fact that nothing else compares, so its presence fails here too.
 run = '''
 set -eu
 mod=$(awk '/^go /{print $2; exit}' go.mod)
@@ -217,10 +239,80 @@ if [ "$mod" != "$pinned" ]; then
   echo "go.mod requires Go $mod but mise.toml pins $pinned" >&2
   exit 1
 fi
+if grep -q '^toolchain ' go.mod; then
+  echo "go.mod carries a toolchain line; remove it" >&2
+  exit 1
+fi
 '''
+
+[tasks."lint:goleak"]
+description = "Every test package carries the goroutine-leak barrier"
+# A Go program, not a grep: it parses the test files `go test` would compile
+# here and accepts only a canonical TestMain(m *testing.M), whose last
+# statement is goleak.VerifyTestMain(m, ...), with nothing before it that uses
+# m or names a way to leave. It lives beside the other program-shaped tasks
+# in mise-tasks/, as a package of this module so its tests run with the suite.
+run = "go run ./mise-tasks/lint/goleak"
+
+[tasks."lint:testinfra"]
+description = "Tests and shared fixtures take no address from the environment"
+# A Go program for the reason lint:goleak is one: the call it rejects is found in
+# the syntax tree, where a grep cannot tell `os.Getenv` from a word in a comment.
+run = "go run ./mise-tasks/lint/testinfra"
+
+[tasks.check]
+description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
+depends = ["lint", "lint:actions", "lint:arch", "lint:catalog", "lint:docs", "lint:goleak", "lint:handlers", "lint:locks", "lint:pins", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
+
+# `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
+# first time and is skipped while its inputs are older than the installed library.
+#
+# `generate` and `verify` are file tasks (mise-tasks/generate, mise-tasks/verify).
+# `verify` is deliberately not one of `check`'s dependencies: it rewrites tracked
+# files, and `check` rewrites none.
+[tasks.generate]
+description = "Run code generation and refresh vendor"
+depends = ["cbmpc"]
+file = "mise-tasks/generate"
+
+# ─────────────────────────────────────────────────────────────
+# database
+#
+# `migrate` is a file task that reads only POSTGRES_MIGRATE_URL — the
+# tooling credential, a clean URL with no parameters only pgx understands
+# (a `.env.<ENV>` file). `schema:dbml` is a Go program that starts a database of its own,
+# and `schema:check` a file task around it. None of them is a dependency of
+# `check`: a workstation runs them by hand against a database that persists,
+# while a runner starts from an empty cluster every time.
+# ─────────────────────────────────────────────────────────────
+
+[tasks."migrate:up"]
+description = "Apply every pending migration — the name a pipeline can pass as a task"
+# The one alias kept: the shared workflow runs each db-task value as a single
+# task name, so `migrate -- up` cannot be written there.
+run = "mise run migrate -- up"
+
+[tasks."schema:dbml"]
+description = "Regenerate database/postgres/schema.dbml from a disposable database built by every migration, round-tripped up/down/up"
+tags = ["docker"]
+# A Go program: it owns a container (or, with POSTGRES_ADMIN_URL, a scratch
+# database on a server you name), the migration round trip and the atomic write
+# of the map. It lives beside the other program-shaped tasks, as a package of
+# this module so its tests run with the suite.
+run = "go run ./mise-tasks/schema/dbml"
+
+# ─────────────────────────────────────────────────────────────
+# docker
+#
+# GO_VERSION and MIGRATE_VERSION are threaded from `{{ tools.* }}` — the very
+# versions [tools] pins at the top of this file — so the image's build stages
+# compile with the same toolchain as `mise run build`, and the `migrate` the
+# image ships is the one `mise run migrate` runs on a workstation.
+# ─────────────────────────────────────────────────────────────
 
 [tasks."docker:build"]
 description = "Build one Linux runtime image; optionally export its exact Docker archive"
+tags = ["docker"]
 dir = "{{config_root}}"
 usage = '''
 flag "--tag <tag>" help="image tag" default="local"
@@ -248,6 +340,7 @@ if [ -n "${usage_archive:-}" ]; then docker save -o "$usage_archive" "vks-signer
 
 [tasks."docker:test"]
 description = "Execute target-platform native adapter, provenance and quorum qualification"
+tags = ["docker"]
 dir = "{{config_root}}"
 usage = '''
 flag "--platform <platform>" help="linux/amd64 or linux/arm64"
@@ -271,60 +364,9 @@ docker buildx build -f build/Dockerfile --target qualification "${args[@]}" \
 
 [tasks."docker:smoke"]
 description = "Qualify an existing runtime image against disposable PostgreSQL"
+tags = ["docker"]
 usage = '''
 flag "--tag <tag>" help="existing local image tag" default="local"
 flag "--platform <platform>" help="Linux execution platform" default="linux/amd64"
 '''
 run = 'bash build/image-smoke.sh "vks-signer:${usage_tag}" "$usage_platform"'
-
-[tasks.generate]
-description = "Generate Go enums and SQL code"
-run = "./mise-tasks/generate"
-
-[tasks.verify]
-description = "Verify generated outputs in an isolated temporary copy"
-run = "bash scripts/verify-generated.sh"
-
-[tasks."db:create"]
-description = "Create the clean signer developer database (idempotent)"
-run = "./build/db-create.sh"
-
-[tasks.migrate]
-description = "Apply clean signer migrations; defaults to up and accepts migrate commands"
-run = "./mise-tasks/migrate"
-
-[tasks.fmt]
-description = "Format using the formatters configured in .golangci.yaml"
-run = "golangci-lint fmt"
-
-[tasks.check]
-description = "Source validation and isolated generated-output verification"
-depends = [
-  "lint",
-  "lint:arch",
-  "lint:catalog",
-  "lint:docs",
-  "lint:goleak",
-  "lint:handlers",
-  "lint:pins",
-  "lint:providers",
-  "lint:structure",
-  "lint:tags",
-  "lint:tidy",
-  "verify",
-  "vuln",
-]
-
-[tasks."check:database"]
-description = "Run schema and database-backed tests against disposable PostgreSQL"
-run = "bash scripts/check-database.sh"
-
-[tasks.mockery]
-description = "Build exact mockery with Go-compatible package tooling, then generate test mocks"
-run = '''
-go -C tools/mockery build -mod=readonly -o "{{config_root}}/bin/tools/mockery" github.com/vektra/mockery/v3
-"{{config_root}}/bin/tools/mockery" --config configs/mockery.yaml
-'''
-
-[tool_alias]
-sqlc = "github:sqlc-dev/sqlc"

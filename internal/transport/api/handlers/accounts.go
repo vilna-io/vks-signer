@@ -2,7 +2,6 @@
 // account is born from a vault this signer accepted and moves through
 // provisioning on its own; there is nothing a manager does TO one from here.
 
-//nolint:dupl // accounts and vaults are separate contract resources whose read halves are deliberately the same list/get shape; folding them behind one generic handler would trade two named projections for an indirect one.
 package handlers
 
 import (

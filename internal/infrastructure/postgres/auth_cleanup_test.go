@@ -65,7 +65,7 @@ func TestAuthCleanupDefersCredentialWriters(t *testing.T) {
 				require.NoError(t, err)
 				tx, err := testDB.owner.Begin(ctx)
 				require.NoError(t, err)
-				defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck // committed below on success
+				defer tx.Rollback(context.WithoutCancel(ctx))
 				_, err = tx.Exec(ctx, `SELECT user_id FROM auth_users WHERE user_id=$1 FOR UPDATE`, uid)
 				require.NoError(t, err)
 				switch mode {

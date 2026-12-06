@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#MISE description="Verify authorized and forbidden quorums across ten native protocol runs"
+set -uo pipefail
+
+pattern='^(TestForbiddenQuorumCannotSign|TestAuthorizedQuorumsSign)$'
+out="$(go test ./internal/infrastructure/cbmpc/ -run "$pattern" -count=10 -timeout 30m -v)"
+status=$?
+printf '%s\n' "$out"
+
+fail=0
+if [ "$status" -ne 0 ]; then
+  echo "test:quorum: go test exited $status" >&2
+  fail=1
+fi
+
+for name in TestForbiddenQuorumCannotSign TestAuthorizedQuorumsSign; do
+  got=$(printf '%s\n' "$out" | grep -c "^--- PASS: ${name} (")
+  if [ "$got" -ne 10 ]; then
+    echo "test:quorum: ${name} passed ${got}/10 times; expected exactly 10" >&2
+    fail=1
+  fi
+done
+
+failed=$(printf '%s\n' "$out" | grep -c "^--- FAIL")
+if [ "$failed" -ne 0 ]; then
+  echo "test:quorum: ${failed} subtest(s) reported FAIL" >&2
+  fail=1
+fi
+
+exit "$fail"

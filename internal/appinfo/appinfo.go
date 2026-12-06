@@ -8,9 +8,9 @@ import (
 	"os"
 )
 
-const (
-	name = "vks-signer"
-)
+// Name identifies this service in its binaries' telemetry and in the
+// service catalog.
+const Name = "vks-signer"
 
 // Set by -ldflags at build time; the zero values are what a `go run` sees.
 var (
@@ -30,7 +30,7 @@ type Info struct {
 }
 
 // Current returns this build's identity.
-func Current() Info { return Info{Name: name, Version: version, Commit: commit, BuildTime: buildTime} }
+func Current() Info { return Info{Name: Name, Version: version, Commit: commit, BuildTime: buildTime} }
 
 // String returns a human-readable summary of this build's identity.
 func String() string {

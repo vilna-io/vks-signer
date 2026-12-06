@@ -541,7 +541,7 @@ func waitOut(ctx context.Context, park time.Duration, gate chan struct{}) error 
 	case <-timer.C:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err() //nolint:wrapcheck // a double answering what a cut-off database call answers.
+		return ctx.Err()
 	}
 }
 

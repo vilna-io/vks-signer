@@ -1,25 +1,41 @@
 #!/usr/bin/env bash
-#MISE description="Validate documentation files, local links and reachability from README"
+#MISE description="The required document set exists, its links resolve, nothing under docs/ is orphaned"
 
 set -eu
 root=$(pwd -P)
 fail=0
 
-for f in README.md docs/index.md docs/overview.md docs/development.md docs/environments.md; do
+# TechDocs publishes docs_dir and nothing else, so a link from a page in it to
+# a file outside it resolves in the repository and breaks on the site.
+site_dir=
+if [ -f mkdocs.yml ]; then
+  site_dir=$(awk '/^docs_dir:/ { $1 = ""; sub(/[ \t]+#.*$/, ""); print; exit }' mkdocs.yml | tr -d " \"'" | sed -e 's|^\./||' -e 's|/*$||')
+  site_dir=${site_dir:-docs}
+fi
+
+for f in README.md docs/overview.md docs/development.md docs/decisions.md docs/environments.md; do
   [ -f "$f" ] || { echo "missing required document: $f"; fail=1; }
 done
 
-# Check owned Markdown, excluding vendored sources and ignored build output.
-pages=$(git ls-files --cached --others --exclude-standard '*.md' ':(exclude)vendor/**' |
-  while IFS= read -r page; do
-    [ ! -f "$page" ] || printf '%s\n' "$page"
-  done | sort -u)
+# Pages come from git, not from the working tree: tracked files plus untracked
+# files that are not ignored, so a new page is read before it is added to the
+# index and scratch directories that .gitignore names (editor and agent state)
+# are not. A tracked page deleted from the working tree but not yet staged is
+# dropped, since there is nothing to read.
+listing=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard '*.md') || {
+  echo "git could not list the documents (not a repository, or git refused it); nothing was checked"
+  exit 1
+}
+pages=$(echo "$listing" | grep -v -e '^vendor/' -e '^docs/superpowers/' | sort -u |
+  while IFS= read -r page; do [ -f "$page" ] && echo "$page"; done) || true
 
 case $pages in
   *\ *) echo "a documentation path contains a space, which this gate cannot follow:"; echo "$pages" | grep ' '; exit 1 ;;
 esac
 
-# Ignore code examples rather than interpreting their syntax as Markdown links.
+# Links inside a code fence or an inline code span are not links: Go generics
+# alone put `[ids.CategoryID](row.CategoryID)` in a README, and a gate that
+# reads that as a broken link teaches people to stop reading it.
 links_of() {
   awk '
     /^[ \t]*```/ { fence = !fence; next }
@@ -39,7 +55,13 @@ links_of() {
   ' "$1"
 }
 
-# Preserve Unicode letters when deriving heading anchors.
+# Anchor derivation follows what the forges do: lower-case the heading, drop
+# punctuation, hyphenate the spaces. It is perl and not awk for one reason —
+# `tolower` in awk is ASCII, so a Cyrillic heading lower-cased there keeps its
+# capitals and every all-non-Latin heading in a file collapses to the same
+# empty anchor. A gate that cannot tell two headings apart is worse than none
+# (translations put non-Latin headings in a corpus; before them the flaw was
+# unreachable, which is why it survived).
 anchors_of() {
   perl -CSD -ne '
     if (/^[ \t]*```/) { $fence = !$fence; next }
@@ -76,12 +98,28 @@ for page in $pages; do
       continue
     fi
 
+    if [ -n "$site_dir" ]; then
+      case $page in
+        "$site_dir"/*)
+          case $resolved in
+            "$site_dir"/*) ;;
+            *) echo "$page: link -> $link leaves $site_dir/, which the site publishes alone; use an absolute URL"; fail=1 ;;
+          esac
+          ;;
+      esac
+    fi
+
     case $frag in
       "") continue ;;
     esac
     case $resolved in *.md) ;; *) continue ;; esac
 
-    # Decode URL fragments and compare them literally, not as regular expressions.
+    # Two things a fragment is not. It is not a pattern: `grep -qx` without `-F`
+    # read `…-fil.s` as a basic regexp and passed it against the heading
+    # `…-files`, and an unbalanced `[` made grep itself error out mid-run. And it
+    # is not always literal text — a fragment copied from a forge arrives
+    # percent-encoded, which is the only form a non-Latin heading's anchor takes
+    # there, so it is decoded before the compare rather than reported broken.
     case $frag in
       *%[0-9A-Fa-f][0-9A-Fa-f]*) frag=$(printf '%b' "${frag//%/\\x}") ;;
     esac
@@ -109,7 +147,7 @@ while [ -n "$queue" ]; do
     [ -n "$target" ] || continue
     resolved=$(resolve "$dir" "$target") || continue
     case $seen in *" $resolved "*) continue ;; esac
-    queue="$queue $resolved"
+    queue="${queue:+$queue }$resolved"
   done
 done
 
@@ -121,4 +159,75 @@ for page in $pages; do
   esac
 done
 
+awk '
+  /^## / {
+    if (entry != "" && !status) { printf "decisions.md: entry %s carries no **Status:** line\n", entry; bad = 1 }
+    entry = ""; status = 0
+    if (match($0, /^## [0-9]+\./)) {
+      n = substr($0, 4, RLENGTH - 4)
+      if (n in seen) { printf "decisions.md: number %s is reused — numbers are never reused\n", n; bad = 1 }
+      seen[n] = 1
+      if (n + 0 > max) max = n + 0
+      count++
+      entry = n
+    } else {
+      printf "decisions.md: %s is not a numbered entry\n", $0
+      bad = 1
+    }
+  }
+  /\*\*Status:\*\*/ {
+    status = 1
+    if ($0 !~ /\*\*Status:\*\* (accepted|proposed|deprecated|superseded by [0-9]+)[[:space:]]*$/) {
+      printf "decisions.md: entry %s carries a malformed **Status:** line\n", entry; bad = 1
+    } else if (match($0, /superseded by [0-9]+/)) {
+      by = substr($0, RSTART + 14, RLENGTH - 14)
+      if (by + 0 <= entry + 0) { printf "decisions.md: entry %s is superseded by %s, which is not a newer entry\n", entry, by; bad = 1 }
+      superseder[entry] = by
+    }
+  }
+  END {
+    for (e in superseder) {
+      if (!(superseder[e] in seen)) { printf "decisions.md: entry %s is superseded by %s, which does not exist\n", e, superseder[e]; bad = 1 }
+    }
+    if (entry != "" && !status) { printf "decisions.md: entry %s carries no **Status:** line\n", entry; bad = 1 }
+    if (count > 0 && count != max) { printf "decisions.md: %d entries but the highest number is %d — numbering has a gap\n", count, max; bad = 1 }
+    exit bad ? 1 : 0
+  }
+' docs/decisions.md || fail=1
+
+
+# Translations. A file named <base>.<xx>.md is a
+# reading of <base>.md, and everything below is empty work in a repository that
+# has none — which is the point: the checks ship whether or not a service ever
+# adds a second language.
+generated="docs/environments.md"
+
+for page in $pages; do
+  case $page in *.[a-z][a-z].md) ;; *) continue ;; esac
+
+  base=$(printf '%s\n' "$page" | sed 's/\.[a-z][a-z]\.md$/.md/')
+  page_name=$(basename "$page")
+  base_name=$(basename "$base")
+
+  if [ ! -f "$base" ]; then
+    echo "$page: a translation whose source $base does not exist — nothing exists only in a translation"
+    fail=1
+    continue
+  fi
+
+  if [ "$base" = "$generated" ]; then
+    echo "$page: $base is generated, and a generated document takes no translation"
+    fail=1
+  fi
+
+  if ! links_of "$base" | sed 's|^\./||' | grep -qxF "$page_name"; then
+    echo "$base: names no link to its translation $page_name"
+    fail=1
+  fi
+
+  if ! links_of "$page" | sed 's|^\./||' | grep -qxF "$base_name"; then
+    echo "$page: names no link to its source $base_name"
+    fail=1
+  fi
+done
 exit $fail

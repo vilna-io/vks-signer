@@ -17,8 +17,8 @@ package config
 // matches nothing and emits two empty documents without failing anything,
 // and a bare `*.go` is worse -- it pulls an `env`-tagged fixture out of a
 // _test.go file into .env.example, where it reads as a real variable.
-//go:generate go tool envdoc -format dotenv -output ../../.env.example -types *Config -files *{config,service}.go
-//go:generate go tool envdoc -format markdown -output ../../docs/environments.md -types *Env -files *{config,service}.go
+//go:generate envdoc -format dotenv -output ../../.env.example -types *Config -files *{config,service}.go
+//go:generate envdoc -format markdown -output ../../docs/environments.md -types *Env -files *{config,service}.go
 
 import (
 	"errors"

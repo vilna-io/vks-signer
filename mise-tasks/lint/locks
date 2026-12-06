@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="mise.lock is current (offline) and every dependency sidecar it references is tracked by git"
+set -eu
+# `mise lock --check` fails when a pinned tool has no lock entry or a platform
+# entry lacks its checksum, and it verifies the dependency graphs the lockfile
+# points at. It cannot see whether those graphs are committed: a sidecar the
+# .gitignore swallows passes here and leaves every clean clone unable to replay
+# the locked install, so the second half asks git.
+if ! report=$(mise lock --check 2>&1); then
+  printf '%s\n' "$report" >&2
+  exit 1
+fi
+# One line per sidecar: "<tool>@<version> <kind> <directory>".
+missing=0
+for dir in $(mise lock --sidecars | awk 'NF == 3 && $1 ~ /@/ { print $3 }' | sort -u); do
+  if [ -z "$(git ls-files -- "$dir")" ]; then
+    echo "lockfile sidecar $dir is not tracked by git; commit it (check .gitignore)" >&2
+    missing=1
+  fi
+done
+exit "$missing"

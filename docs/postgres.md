@@ -13,7 +13,7 @@ one-shot migrator before starting the worker and API.
 | Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state and signing results. Cannot insert or update manager verdicts. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
-The [owning migrations](../database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
+The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
 and subsequent per-table migrations own schema usage and precise table/column grants. In particular, the
 API owns the manager verdict columns, local name and admission limit; the signer
 owns Hub response fields and pairing session generation. Shared lifecycle columns
@@ -115,8 +115,8 @@ contains `/app/migrate` and `/app/db/migrations`. Capability and LOGIN provision
 belongs to infrastructure, using the example above or its equivalent; then invoke
 `/app/migrate` separately. Executable provisioning SQL is not shipped in the image.
 
-The [Docker Compose bundle](../deploy/compose.yaml) supplies
-[initialization SQL](../deploy/postgres-init.sql) outside the runtime image for a
+The [Docker Compose bundle](https://github.com/vilna-io/vks-signer/blob/main/deploy/compose.yaml) supplies
+[initialization SQL](https://github.com/vilna-io/vks-signer/blob/main/deploy/postgres-init.sql) outside the runtime image for a
 new, dedicated PostgreSQL volume. Its `migrate` service is still an explicit
 one-off operation; see [first launch](first-launch.md).
 
@@ -182,8 +182,8 @@ upgrade command. The stable capabilities stay NOLOGIN. `mise run migrate` is a
 separate step. No shared-library `pg` dependency is needed: the existing pgx
 client deadline hooks remain local.
 
-SQL tests create and remove their own `test_sgn_*` databases through
-`VKS_TEST_POSTGRES_ADMIN_URL`. They verify allowed writes and actual permission
+SQL tests start a PostgreSQL container for their package, then create and
+remove their own `test_sgn_*` databases in it. They verify allowed writes and actual permission
 errors, including key-material access and forged manager decisions. Structural
 baseline and up/down/up checks remain. They never reset the persistent signer
 custody database.

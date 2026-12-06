@@ -8,7 +8,9 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"go.uber.org/goleak"
+
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
 // capturedLog is everything this suite's code under test wrote to the global
@@ -43,7 +45,6 @@ func (c *capturedLog) contains(needle string) bool {
 	return strings.Contains(c.String(), needle)
 }
 
-//nolint:gochecknoglobals // the destination of the global logger, installed once by TestMain.
 var logged = &capturedLog{mu: sync.Mutex{}, buffer: bytes.Buffer{}}
 
 // goleak is one package-level concern this suite keeps: every announcing
@@ -57,5 +58,5 @@ var logged = &capturedLog{mu: sync.Mutex{}, buffer: bytes.Buffer{}}
 func TestMain(m *testing.M) {
 	log.Logger = zerolog.New(logged).Level(zerolog.DebugLevel)
 
-	goleak.VerifyTestMain(m)
+	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
 }

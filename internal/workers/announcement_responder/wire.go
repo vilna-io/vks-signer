@@ -21,8 +21,6 @@ import "github.com/google/wire"
 // AttemptExecution and the chain set are not in it. Both are statements about
 // what this build links — a native MPC backend and the chain families it
 // serves — so the composition root supplies them.
-//
-//nolint:gochecknoglobals // wire resolves provider sets from package-level values.
 var ProviderSet = wire.NewSet(
 	ProvideVaultDecisionIdentity,
 	ProvideTransactionDecisionIdentity,

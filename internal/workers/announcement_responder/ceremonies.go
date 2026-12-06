@@ -420,7 +420,7 @@ func checkActivationChallenge(
 
 	err := challenge.Validate(profile)
 	if err != nil {
-		//nolint:nilerr // Validate does no I/O; any error is a fact about the untrusted
+		// Validate does no I/O; any error is a fact about the untrusted
 		// challenge bytes, never a storage fault this signer should leave due for a retry.
 		return refuse(pairing.ErrorStaleAttempt,
 			"the announced activation challenge is malformed", control)

@@ -4,6 +4,7 @@ nav:
   - Home: index.md
   - Overview: overview.md
   - Development: development.md
+  - Decision log: decisions.md
   - PostgreSQL: postgres.md
   - Owner provisioning and recovery: local-auth-operations.md
   - Environment reference: environments.md

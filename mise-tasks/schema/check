@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-#MISE description="Verify DBML in an isolated copy against disposable PostgreSQL"
-set -euo pipefail
-if [ "${VKS_SIGNER_SCHEMA_DISPOSABLE:-}" != 1 ]; then
-  exec bash scripts/check-database.sh --schema-only
+#MISE description="Rebuild the schema map and fail if the committed one moved"
+#MISE tags=["docker"]
+set -eu
+# The drift half of `schema:dbml`, kept as a task rather than two lines in a
+# pipeline so the gate names a task and never carries a command. Outside `check`
+# because it starts a database.
+#
+# Before/after rather than "the file is clean afterwards": on a fresh checkout the
+# two are the same question, and on a workstation only this one distinguishes a
+# stale map from a regenerated one that has not been committed yet.
+map=database/postgres/schema.dbml
+before=$(git status --porcelain "$map"; git diff -- "$map")
+mise run schema:dbml
+after=$(git status --porcelain "$map"; git diff -- "$map")
+if [ "$before" != "$after" ]; then
+  echo "$map is out of date — a migration changed the schema and the map was not rebuilt." >&2
+  echo "Run \`mise run schema:dbml\` and commit the result alongside the migration." >&2
+  exit 1
 fi
-root="$(pwd -P)"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-while IFS= read -r -d '' path; do
-  if [ -f "$path" ] || [ -L "$path" ]; then printf '%s\0' "$path"; fi
-done < <(git ls-files --cached --others --exclude-standard -z) > "$work/paths"
-mkdir "$work/source"
-tar --null -T "$work/paths" -cf - | tar -xf - -C "$work/source"
-(cd "$work/source"; mise run schema:dbml)
-diff -u "$root/database/postgres/schema.dbml" "$work/source/database/postgres/schema.dbml"

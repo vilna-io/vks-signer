@@ -14,11 +14,13 @@ import (
 	"github.com/gokern/panics"
 	"github.com/gokern/taskgroup"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/goleak"
+
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(reporterTestMain{M: m})
+	testinfra.Main(m, testinfra.Teardown(closeReporter), testinfra.Teardown(pgtest.Stop))
 }
 
 func TestRecoverIntoReturnsAPanicAsAnError(t *testing.T) {
@@ -115,14 +117,10 @@ func runUntilSignal(t *testing.T, task taskgroup.ExecuteFunc, defers ...taskgrou
 
 const signalRetry = 20 * time.Millisecond
 
-// reporterTestMain closes the stock worker after tests and before leak inspection.
-type reporterTestMain struct{ *testing.M }
-
-func (m reporterTestMain) Run() int {
-	code := m.M.Run()
+// closeReporter closes the stock error-reporting worker after the tests and
+// before leak inspection.
+func closeReporter() {
 	if client := sentry.CurrentHub().Client(); client != nil {
 		client.Close()
 	}
-
-	return code
 }

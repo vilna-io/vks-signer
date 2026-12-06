@@ -98,8 +98,6 @@ func TestWarnIfDrainCutsRequestsWarnsWhenTheDrainIsShorterThanTheLongestRequest(
 }
 
 // The shipped request budget must fit within the shipped drain window.
-//
-//nolint:paralleltest // t.Setenv changes process-wide state.
 func TestTheShippedRequestBudgetFitsInsideTheDrainWindow(t *testing.T) {
 	t.Setenv("API_AUTH_ALLOWED_ORIGINS", "https://signer.example")
 	t.Setenv("API_DATABASE_URL", "postgres://api@localhost/vks")

@@ -1,15 +1,42 @@
 /bin/
+
+# `.env` and `.env.test` are committed defaults without secrets, and `.env.example`
+# is the generated reference. Every other `.env.*` file — `.env.local`,
+# `.env.<ENV>`, `.env.<ENV>.local` — is per environment or per machine and may hold
+# credentials, so it is ignored.
+.env.*
+!.env.example
+!.env.test
+
+# Written by `mise run test:cover`; deleted by it when the run fails.
+coverage.txt
+
+# db2dbml writes this into its working directory on every `mise run schema:dbml`.
+# The task removes it after a clean run and leaves it behind after a failed one,
+# where it is diagnostics — either way it is never part of the repository.
+dbml-error.log
+
+# mise keeps local state under .mise/ and the lockfile's native dependency graphs
+# (the sidecars `mise lock --sidecars` lists) under .mise/locks/. The graphs are
+# committed: a clean clone replays the locked install from them, so a rule that
+# names a tool version here would stop tracking the day the pin moves.
+# `mise run lint:locks` fails when one is left untracked.
+/.mise/*
+!/.mise/locks/
+/.mise/locks/mise.local/
+
+# ─── Project-specific ────────────────────────────────────────────────────────
+# Entries only this repository needs go below this line, and the block above is
+# copied unchanged, so a canon change is one diff.
+
 /data/
 /deploy/data/
 # Default custody directory: never commit master keys or owner credentials.
 /.signer/
 *.out
-.env
-.env.local
 # Native source, OpenSSL builds and public install artifacts.
 /build/.work/
 /.worktrees/
-/dbml-error.log
 
 # Upstream assistant instructions are not dependency source.
 vendor/**/AGENTS.md

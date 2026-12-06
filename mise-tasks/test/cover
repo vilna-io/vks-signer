@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Run the suite once under the race detector with a coverage profile; the one suite pass CI makes. Re-enables cgo, which -race needs"
+#MISE tags=["docker"]
+#MISE env={CGO_ENABLED = "1"}
+set -eu
+# -coverpkg is what makes the number mean anything. Without it a package is
+# credited only for its own tests, so everything the integration suite drives
+# reads as zero. -race accepts no -covermode but atomic, which is also what it
+# defaults to; it is written out so the profile's mode is visible here.
+# -count=1 for the reason `test` gives: the suite includes container-backed
+# packages. GO_TEST_FLAGS comes from the committed .env.
+#
+# A profile left behind by a failed run reads as a result, so it is deleted on
+# any failure and before the run starts.
+rm -f coverage.txt
+status=0
+# shellcheck disable=SC2086 # GO_TEST_FLAGS is a list of flags, split on purpose
+go test -count=1 ${GO_TEST_FLAGS:-} -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.txt ./... || status=$?
+if [ "$status" -ne 0 ]; then
+  rm -f coverage.txt
+fi
+exit "$status"

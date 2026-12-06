@@ -36,8 +36,6 @@ var ceremonySeams = wire.NewSet(
 // the Hub's terminal statement about an account. BackendDescriptors is not in
 // it — which suites a process admits is that process's own fact, so its
 // composition root binds it (providers.go).
-//
-//nolint:gochecknoglobals // wire resolves provider sets from package-level values.
 var ProviderSet = wire.NewSet(
 	sharedSeams,
 
@@ -56,16 +54,12 @@ var ProviderSet = wire.NewSet(
 // writes a Hub control announcement commits. It is a set of its own because
 // the startup reconciliation composes exactly this much and no more — no
 // crypto backend, no settings singleton, no vault.
-//
-//nolint:gochecknoglobals // wire resolves provider sets from package-level values.
 var CeremoniesProviderSet = wire.NewSet(sharedSeams, ceremonySeams)
 
 // AdmissionsProviderSet composes both halves with the admission door between
 // them, which is what makes an account-manifest announcement one transaction
 // rather than two: the account, its first epoch and the Hub's attempt over
 // them commit together or not at all.
-//
-//nolint:gochecknoglobals // wire resolves provider sets from package-level values.
 var AdmissionsProviderSet = wire.NewSet(
 	ProviderSet,
 	ceremonySeams,

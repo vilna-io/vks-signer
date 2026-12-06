@@ -3,9 +3,10 @@ package account_service_test
 import (
 	"testing"
 
-	"go.uber.org/goleak"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
 )
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m)
+	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
 }

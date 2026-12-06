@@ -1,10 +1,22 @@
 #!/usr/bin/env bash
-#MISE description="Apply clean signer migrations; defaults to up and accepts migrate commands"
-
-set -euo pipefail
-
-if [ "$#" -eq 0 ]; then
-  set -- up
-fi
-
-migrate -path database/postgres/migrations -database "$POSTGRES_MIGRATE_URL" "$@"
+#MISE description="Apply, roll back or inspect migrations against POSTGRES_MIGRATE_URL: up, down or version (ENV-scoped, e.g. ENV=test mise run migrate -- up)"
+set -eu
+# Migrations need DDL and role-creation privileges the runtime roles do not have.
+# POSTGRES_MIGRATE_URL carries the schema owner's credential and is the only
+# address this task reads: there is no fallback to the application's own URL, so
+# a runtime credential is never promoted to a migration one. It is a plain
+# libpq URL with no parameters only pgx understands (pool sizing, exec mode), which
+# the migrate CLI would send to the server as unknown settings. The tasks that
+# read it are this one, `seed` and `seed:check`; tests do not, they start their
+# own containers, and `schema:check` starts a database of its own.
+url=${POSTGRES_MIGRATE_URL:?POSTGRES_MIGRATE_URL is not set: check .env.<ENV>}
+# force, drop and goto rewrite or discard migration history, so they are not
+# offered here; run the CLI by hand when a database really needs them.
+case "${1:-}" in
+  up | down | version) ;;
+  *)
+    echo "usage: mise run migrate -- up|down|version" >&2
+    exit 2
+    ;;
+esac
+migrate -database "$url" -path ./database/postgres/migrations "$@"
