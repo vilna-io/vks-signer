@@ -13,12 +13,17 @@ import (
 const Name = "vks-signer"
 
 // Set by -ldflags at build time; the zero values are what a `go run` sees.
+//
+//nolint:gochecknoglobals // -ldflags -X can only target package-level string variables
 var (
-	version = "dev"
-	//nolint:gochecknoglobals // -ldflags -X can only target package-level string variables
-	commit = "none"
-	//nolint:gochecknoglobals // -ldflags -X can only target package-level string variables
-	buildTime = "unknown"
+	// Version is the release version of this build.
+	Version = "dev"
+
+	// Commit is the full git commit of this build.
+	Commit = "none"
+
+	// BuildTime is the build timestamp in UTC, RFC 3339.
+	BuildTime = "unknown"
 )
 
 // Info is build-time identity, read only on the composition path.
@@ -30,7 +35,7 @@ type Info struct {
 }
 
 // Current returns this build's identity.
-func Current() Info { return Info{Name: Name, Version: version, Commit: commit, BuildTime: buildTime} }
+func Current() Info { return Info{Name: Name, Version: Version, Commit: Commit, BuildTime: BuildTime} }
 
 // String returns a human-readable summary of this build's identity.
 func String() string {

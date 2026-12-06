@@ -46,7 +46,8 @@ A few tasks have no name because the native command is the same command:
 | `lint:fix` | `mise x -- golangci-lint run --fix ./...` |
 | `test:race` | `mise run test:cover` |
 | `check:database` | `mise run test` and `mise run schema:check` |
-| `cbmpc:acquire`, `cbmpc:build`, `cbmpc:check` | `mise run cbmpc` |
+| `cbmpc:acquire`, `cbmpc:build` | `mise run cbmpc` |
+| `cbmpc:check` | `./build/cbmpc.sh --check` |
 
 Per-repository `go test` flags live in the committed `.env` as `GO_TEST_FLAGS`; per-machine overrides go in `.env.local`.
 

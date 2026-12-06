@@ -10,8 +10,8 @@ handlers_dir="internal/transport/api/handlers"
 [ -d "$handlers_dir" ] || { echo "no $handlers_dir — nothing to check"; exit 0; }
 
 # The generated package, located through the module graph rather than by path:
-# the template consumes the contract through a `replace`, a scaffolded service
-# through its own module path, and neither spelling is knowable from here.
+# a service may consume the contract through a `replace` or through its own
+# module path, and neither spelling is knowable from here.
 oas_import=$(go list -f '{{range .Imports}}{{println .}}{{end}}' ./"$handlers_dir" | grep '/oas$' | head -1)
 [ -n "$oas_import" ] || { echo "$handlers_dir imports no generated oas package" >&2; exit 1; }
 

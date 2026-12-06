@@ -5,7 +5,8 @@
 // resource released in a goleak cleanup hook is released after the barrier has
 // looked, or not at all when a hook is skipped. Main orders the three steps
 // explicitly: run the tests, release every resource, then look for leaks, and
-// it exits with the first failing result.
+// it exits with the first failing result. A release step that fails turns a
+// green run red, as a failed stop does in the shared gokit harness.
 package testinfra
 
 import (
@@ -23,8 +24,11 @@ type Option func(*harness)
 
 // Teardown registers a release step. Steps run after the tests and before the
 // leak check, in reverse order of registration, so a resource declared first
-// is released last. A step runs whether or not the tests passed.
-func Teardown(step func()) Option {
+// is released last. A step runs whether or not the tests passed, and a step
+// that fails does not stop the others: every error is printed, and on a green
+// run the first failure makes the exit code 1 before the leak check, which
+// would only report what the failed release left behind.
+func Teardown(step func() error) Option {
 	return func(h *harness) { h.teardowns = append(h.teardowns, step) }
 }
 
@@ -35,7 +39,7 @@ func IgnoreLeaks(options ...goleak.Option) Option {
 }
 
 type harness struct {
-	teardowns   []func()
+	teardowns   []func() error
 	leakOptions []goleak.Option
 }
 
@@ -59,13 +63,23 @@ func Main(m *testing.M, options ...Option) {
 // which would only report what the failure left behind.
 func (h *harness) run(runTests func() int, stderr io.Writer) int {
 	code := runTests()
+	released := true
 
 	for _, step := range slices.Backward(h.teardowns) {
-		step()
+		err := step()
+		if err != nil {
+			released = false
+
+			_, _ = fmt.Fprintln(stderr, "teardown:", err)
+		}
 	}
 
 	if code != 0 {
 		return code
+	}
+
+	if !released {
+		return 1
 	}
 
 	err := goleak.Find(h.leakOptions...)
