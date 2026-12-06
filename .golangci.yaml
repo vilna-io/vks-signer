@@ -368,8 +368,8 @@ linters:
         - werr/v2.Wrapf
         - werr/v2.Wrap2
         - werr/v2.Wrap3
-        # --- service-specific ---
-        # reason: ignore-sigs replaces wrapcheck's defaults; this module wraps with fmt.Errorf and sentinels
+        # --- temporary ---
+        # reason: errors are wrapped with fmt.Errorf and sentinels until a common error wrapper replaces them
         - .Errorf(
         - errors.New(
         - errors.Join(
