@@ -8,11 +8,16 @@ import (
 	"os"
 )
 
+const (
+	name = "vks-signer"
+)
+
 // Set by -ldflags at build time; the zero values are what a `go run` sees.
 var (
-	name      = "vks-signer"
-	version   = "dev"
-	commit    = "none"
+	version = "dev"
+	//nolint:gochecknoglobals // -ldflags -X can only target package-level string variables
+	commit = "none"
+	//nolint:gochecknoglobals // -ldflags -X can only target package-level string variables
 	buildTime = "unknown"
 )
 

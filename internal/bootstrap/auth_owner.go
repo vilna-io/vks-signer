@@ -44,6 +44,7 @@ type ownerFiles struct {
 }
 
 func defaultOwnerFiles() ownerFiles {
+	//nolint:forbidigo // delivery links and removes only the dedicated 0600 owner credential file
 	return ownerFiles{syncFile: (*os.File).Sync, syncDir: (*os.File).Sync, link: os.Link, remove: os.Remove}
 }
 
@@ -191,6 +192,7 @@ func writeOwnerCandidate(
 	files ownerFiles,
 ) error {
 	// #nosec G304 -- path is an internally constructed UUID candidate in the configured private directory; O_EXCL refuses symlinks.
+	//nolint:forbidigo // exclusive creation of the owner credential file
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, ownerFileMode)
 	if err != nil {
 		return fmt.Errorf("creating owner candidate: %w", err)
@@ -242,6 +244,7 @@ func RemoveInitialOwnerCredentials(dataDir string, userID auth.UserID, credentia
 		return nil
 	}
 
+	//nolint:forbidigo // cleanup of the delivered 0600 owner credential file for this generation
 	err = os.Remove(path)
 	if err != nil {
 		return fmt.Errorf("owner credential operation: %w", err)

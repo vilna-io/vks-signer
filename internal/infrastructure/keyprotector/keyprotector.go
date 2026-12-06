@@ -85,6 +85,7 @@ func Create(path string) error {
 		return err
 	}
 
+	//nolint:forbidigo,gosec // O_EXCL creation prevents key replacement; G304: the path is operator configuration
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, masterKeyFileMode)
 	if err != nil {
 		return fmt.Errorf("creating the master key file: %w: %w", errorz.StorageFailure, err)
@@ -123,6 +124,7 @@ func Create(path string) error {
 // someone else set, and Open is where a too-wide one is refused -- silently
 // narrowing it here would hide that refusal rather than earn it.
 func ensureDir(dir string) error {
+	//nolint:forbidigo // private custody directory; Mkdir so no parents are built
 	err := os.Mkdir(dir, masterKeyDirMode)
 	if err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("creating the master key directory: %w: %w", errorz.StorageFailure, err)
@@ -134,6 +136,7 @@ func ensureDir(dir string) error {
 // syncDir persists the directory entry naming a newly created master key.
 // Syncing file contents alone does not make that entry durable across a crash.
 func syncDir(dir string) error {
+	//nolint:gosec // G304: the custody directory is operator configuration
 	handle, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("opening the master key directory: %w: %w", errorz.StorageFailure, err)
@@ -184,6 +187,7 @@ func Open(path string) (*Protector, error) {
 		return nil, err
 	}
 
+	//nolint:gosec // G304: the master-key path is operator configuration
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading the master key file: %w: %w", errorz.StorageFailure, err)
