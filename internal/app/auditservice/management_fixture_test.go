@@ -9,7 +9,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
 type managementFixture struct {
@@ -27,7 +27,7 @@ func testNew(
 	respMapper auditservice.RespMapper,
 ) *managementFixture {
 	tb.Helper()
-	rows, principal, clock := authfixture.NewRows(tb, time.Now)
+	rows, principal, clock := authtest.NewRows(tb, time.Now)
 	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
 	configure := func(authorizer auditservice.Authorizer) (*auditservice.Service, error) {
 		return auditservice.NewAuthenticated(authorizer, manager, repo, identity, respMapper)

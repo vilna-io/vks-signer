@@ -1,5 +1,5 @@
-// Package authfixture supplies current rows to the production authorizer for business unit tests.
-package authfixture
+// Package authtest supplies current rows to the production authorizer for business unit tests.
+package authtest
 
 import (
 	"context"

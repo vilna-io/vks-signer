@@ -19,9 +19,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/testutil/hubsession"
-	"github.com/vilna-io/vks-signer/internal/testutil/relayhub"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/relayhubtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -130,8 +130,8 @@ func (h *haltedWireEnvelopes) awaitEntered(t *testing.T) {
 type wireSigner struct {
 	self    wireParty
 	peer    wireParty
-	hub     *relayhub.Hub
-	channel *hubsession.Channel
+	hub     *relayhubtest.Hub
+	channel *sessiontest.Channel
 	relay   *workersannouncementresponder.Relay
 	worker  *workersannouncementresponder.Worker
 	halted  *haltedWireEnvelopes
@@ -172,7 +172,7 @@ func newWireSignerWith(t *testing.T, attemptID ids.AttemptID, deliveries deliver
 	t.Helper()
 
 	self, peer := newWireParty(t), newWireParty(t)
-	hub := relayhub.New()
+	hub := relayhubtest.New()
 	sample := newFixture(t)
 	harness := newHarness(t)
 
@@ -202,21 +202,21 @@ func newWireSignerWith(t *testing.T, attemptID ids.AttemptID, deliveries deliver
 		Now:            testNow,
 	})
 
-	channel := hubsession.NewChannel(
-		hubsession.Pinned(t), hub, self.signerID, self.public, []byte(self.encPublic))
+	channel := sessiontest.NewChannel(
+		sessiontest.Pinned(t), hub, self.signerID, self.public, []byte(self.encPublic))
 
 	supervisor := announcementresponder.NewSupervisor(announcementresponder.Dependencies{
-		Dialer:       hubsession.Dialer{Stream: channel},
-		Pairings:     hubsession.NewPairings(hubsession.Pinned(t)),
-		Transactions: hubsession.Transactions{},
-		Identity: hubsession.Identity{
+		Dialer:       sessiontest.Dialer{Stream: channel},
+		Pairings:     sessiontest.NewPairings(sessiontest.Pinned(t)),
+		Transactions: sessiontest.Transactions{},
+		Identity: sessiontest.Identity{
 			SignerID: self.signerID, Public: self.public, Private: self.identity,
 		},
 		Control:  worker,
 		MPC:      worker,
-		Drain:    hubsession.NoDrain{},
-		Settings: hubsession.NewSettings(),
-		Config:   hubsession.Config(),
+		Drain:    sessiontest.NoDrain{},
+		Settings: sessiontest.NewSettings(),
+		Config:   sessiontest.Config(),
 	}, nil)
 
 	runContext, cancel := context.WithCancel(t.Context())
@@ -425,8 +425,8 @@ func TestOneAttemptEarnsOneTerminalFrameWhenTheNativeFailureWins(t *testing.T) {
 	first := live.awaitRefusals(t, 1)
 	require.Equal(t, pairing.ErrorNativeStateLost, first[0].Code)
 	require.Equal(t, attempt, first[0].AttemptID)
-	wait.Within(t, native, recordWait, "the native failure was never recorded")
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
+	waittest.Within(t, native, recordWait, "the native failure was never recorded")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 
 	// And only now does an envelope for that same attempt arrive. The attempt
 	// is still registered — the execution double owns no release — so this is
@@ -437,7 +437,7 @@ func TestOneAttemptEarnsOneTerminalFrameWhenTheNativeFailureWins(t *testing.T) {
 		time.Second, 10*time.Millisecond,
 		"the Hub was told twice about one attempt")
 
-	wait.Within(t, loser, recordWait,
+	waittest.Within(t, loser, recordWait,
 		"the loser did not attempt its own write, so this proves nothing about the winner")
 }
 
@@ -463,7 +463,7 @@ func TestATransientWriteFailureLeavesTheAttemptForTheNextAnnouncement(t *testing
 	// The refusal cannot record its terminal transition.
 	live.channel.Deliver(live.bentEnvelope(t))
 
-	wait.Within(t, refused, recordWait, "the refusal never attempted its write")
+	waittest.Within(t, refused, recordWait, "the refusal never attempted its write")
 
 	require.Never(t, func() bool { return len(live.hub.Refused()) > 0 },
 		time.Second, 10*time.Millisecond,
@@ -482,8 +482,8 @@ func TestATransientWriteFailureLeavesTheAttemptForTheNextAnnouncement(t *testing
 	refusals := live.awaitRefusals(t, 1)
 	require.Equal(t, pairing.ErrorNativeStateLost, refusals[0].Code)
 	require.Equal(t, attempt, refusals[0].AttemptID)
-	wait.Within(t, native, recordWait, "the native failure was never recorded")
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
+	waittest.Within(t, native, recordWait, "the native failure was never recorded")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 }
 
 // The registry race, on the wire: the native failure takes the attempt while a
@@ -524,8 +524,8 @@ func TestOneTerminalFrameWhenTheRegistryIsTakenMidDelivery(t *testing.T) {
 	first := live.awaitRefusals(t, 1)
 	require.Equal(t, pairing.ErrorNativeStateLost, first[0].Code)
 	require.Equal(t, attempt, first[0].AttemptID)
-	wait.Within(t, native, recordWait, "the native failure was never recorded")
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
+	waittest.Within(t, native, recordWait, "the native failure was never recorded")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
 
 	// Standing in for releaseAttempt's own call in refuseExecution, timed the
 	// same way: after the write above is confirmed recorded, not before.

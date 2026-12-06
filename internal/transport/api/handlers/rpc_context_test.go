@@ -24,7 +24,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
 const handlerBitcoinChain = "bip122:000000000019d6689c085ae165831e93"
@@ -128,7 +128,7 @@ func rpcHandlerPrincipal(t *testing.T, role auth.Role, now time.Time) (*authserv
 		CredentialsVersion: 1, ExpiresAt: now.Add(time.Hour), IdleExpiresAt: now.Add(time.Hour)}
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
-	rows := &authfixture.Rows{User: user, Session: &session, Settings: auth.Settings{
+	rows := &authtest.Rows{User: user, Session: &session, Settings: auth.Settings{
 		Policy: auth.PolicyOptional, InitializationState: auth.InitializationProvisioned,
 	}}
 	service := authservice.New(

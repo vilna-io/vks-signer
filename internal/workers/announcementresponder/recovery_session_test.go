@@ -20,7 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/testutil/hubsession"
+	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	transport "github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -61,7 +61,7 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 	}, selfID)
 	require.NoError(t, err)
 	t.Cleanup(func() { opened.Quiesce(); opened.Release() })
-	peer := newRecoverySessionPeer(hubsession.NewHub(t))
+	peer := newRecoverySessionPeer(sessiontest.NewHub(t))
 	peer.overload = overload
 	worker := &recoveryWorker{
 		Worker: workersannouncementresponder.New(
@@ -71,12 +71,12 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 		stored:   make(chan pairing.RelayReceipt, 8),
 	}
 	supervisor := transport.NewSupervisor(transport.Dependencies{
-		Dialer: peer, Pairings: hubsession.NewPairings(peer.hub), Transactions: hubsession.Transactions{},
-		Identity: hubsession.Identity{
+		Dialer: peer, Pairings: sessiontest.NewPairings(peer.hub), Transactions: sessiontest.Transactions{},
+		Identity: sessiontest.Identity{
 			SignerID: selfID, Public: public, Private: private,
 		},
-		Control: hubsession.Silent{}, MPC: worker, Drain: hubsession.NoDrain{},
-		Settings: hubsession.NewSettings(), Config: hubsession.Config(),
+		Control: sessiontest.Silent{}, MPC: worker, Drain: sessiontest.NoDrain{},
+		Settings: sessiontest.NewSettings(), Config: sessiontest.Config(),
 	}, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	group := taskgroup.New()
@@ -205,7 +205,7 @@ func recoveryEnvelopeWithin(t *testing.T, offered <-chan pairing.Envelope) pairi
 // recoverySessionPeer controls only the remote failure boundary; Relay,
 // Worker, signed handshake, session dispatch and serialized writer stay real.
 type recoverySessionPeer struct {
-	hub         *hubsession.Hub
+	hub         *sessiontest.Hub
 	inbound     chan pairing.HubFrame
 	offered     chan pairing.Envelope
 	refusalRead chan struct{}
@@ -219,7 +219,7 @@ type recoverySessionPeer struct {
 	overload    bool
 }
 
-func newRecoverySessionPeer(hub *hubsession.Hub) *recoverySessionPeer {
+func newRecoverySessionPeer(hub *sessiontest.Hub) *recoverySessionPeer {
 	return &recoverySessionPeer{
 		hub: hub, inbound: make(chan pairing.HubFrame, 64), offered: make(chan pairing.Envelope, 64),
 		refusalRead: make(chan struct{}), done: make(chan struct{}),

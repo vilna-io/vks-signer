@@ -41,9 +41,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
-	"github.com/vilna-io/vks-signer/internal/testutil/relayhub"
+	"github.com/vilna-io/vks-signer/internal/testutil/relayhubtest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
@@ -259,7 +259,7 @@ func (d liveDescriptors) Descriptors() []mpc.Descriptor {
 // newLiveSigner builds one signer over its own database: every service the
 // worker runs against in production, over the real repositories, with only
 // the transport replaced by the Hub double.
-func newLiveSigner(t *testing.T, hub *relayhub.Hub, name string) *liveSigner {
+func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner {
 	t.Helper()
 
 	public, private, err := coreidentity.Generate(rand.Reader)
@@ -297,7 +297,7 @@ func newLiveSigner(t *testing.T, hub *relayhub.Hub, name string) *liveSigner {
 		productNow,
 	)
 
-	repo, principal := authfixture.SeedPostgres(t, handle, manager, productNow)
+	repo, principal := authtest.SeedPostgres(t, handle, manager, productNow)
 	authorizer := authservice.New(repo, manager, nil, nil, nil, ids.SignerID{}, productNow, authservice.Config{})
 	self.principal = principal
 	self.vaults, err = vaultservice.NewAuthenticated(
@@ -422,7 +422,7 @@ func seedSettingsRow(t *testing.T, self *liveSigner, name string) {
 // liveVault is three signers, one relay, the vault they accepted and the one
 // account they generate a key for.
 type liveVault struct {
-	hub           *relayhub.Hub
+	hub           *relayhubtest.Hub
 	signers       []*liveSigner
 	vaultID       ids.VaultID
 	vaultManifest artifacts.VaultManifest
@@ -443,7 +443,7 @@ func newLiveVault(t *testing.T) *liveVault {
 func newLiveVaultWithRule(t *testing.T, rule func([]*liveSigner) accessrule.Rule) *liveVault {
 	t.Helper()
 
-	hub := relayhub.New()
+	hub := relayhubtest.New()
 
 	signers := make([]*liveSigner, 3)
 	for index := range signers {

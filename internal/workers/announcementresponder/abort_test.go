@@ -16,7 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 )
 
 // abort_test.go pins Worker.Abort (relayplane.go): the signer side of the
@@ -75,7 +75,7 @@ func TestCeremonyAbortEndsTheRunUnderTheNodesOwnReason(t *testing.T) {
 		AccountManifestHash: binding.AccountManifestHash,
 	}))
 
-	row := wait.Within(t, failed, recordWait, "the failure was never recorded")
+	row := waittest.Within(t, failed, recordWait, "the failure was never recorded")
 	require.Equal(t, account.AttemptStateFailed, row.state)
 	require.Equal(t, account.ReasonHubAborted, row.code)
 
@@ -218,7 +218,7 @@ func TestCeremonyAbortIsIdempotent(t *testing.T) {
 
 	failed := h.fail(t, true, nil)
 	require.NoError(t, h.worker.Abort(t.Context(), abort))
-	wait.Within(t, failed, recordWait, "the failure was never recorded")
+	waittest.Within(t, failed, recordWait, "the failure was never recorded")
 
 	require.NoError(t, h.worker.Abort(t.Context(), abort), "a repeated abort must not fail")
 
@@ -268,7 +268,7 @@ func TestALateCeremonyAbortDoesNotOverwriteAnAlreadyRecordedReason(t *testing.T)
 		AccountManifestHash: binding.AccountManifestHash,
 	}))
 
-	wait.Within(t, failed, recordWait, "the failure was never recorded")
+	waittest.Within(t, failed, recordWait, "the failure was never recorded")
 
 	_, live := h.relay.DeadlineUnixMsForTest(attempt)
 	require.False(t, live, "the registry still held an attempt Abort had already told to close")

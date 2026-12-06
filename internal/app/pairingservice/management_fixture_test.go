@@ -9,7 +9,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
 type managementFixture struct {
@@ -31,7 +31,7 @@ func testNew(tb testing.TB,
 	now pairingservice.Clock,
 ) *managementFixture {
 	tb.Helper()
-	rows, principal, clock := authfixture.NewRows(tb, now)
+	rows, principal, clock := authtest.NewRows(tb, now)
 	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
 	configure := func(authorizer pairingservice.Authorizer) (*pairingservice.Service, error) {
 		return pairingservice.New(

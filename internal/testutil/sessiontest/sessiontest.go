@@ -1,4 +1,4 @@
-// Package hubsession composes a signer's Hub session the way the entrypoint
+// Package sessiontest composes a signer's Hub session the way the entrypoint
 // does, around a Hub double, so a test can drive the WHOLE transport as one
 // piece: the supervisor, the fence, the handshake, the reader, the serialized
 // writer, the two control strands and the MPC strand.
@@ -8,7 +8,7 @@
 // session's tests answer from a double, and the ceremony proofs call the
 // registry directly — so the composition production runs was, until this
 // package, never run at all.
-package hubsession
+package sessiontest
 
 import (
 	"context"
@@ -29,7 +29,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
-	"github.com/vilna-io/vks-signer/internal/testutil/relayhub"
+	"github.com/vilna-io/vks-signer/internal/testutil/relayhubtest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -267,7 +267,7 @@ const inboundCapacity = 512
 // frame the wire would carry.
 type Channel struct {
 	hub   *Hub
-	relay *relayhub.Hub
+	relay *relayhubtest.Hub
 	self  ids.SignerID
 
 	inbound   chan pairing.HubFrame
@@ -279,7 +279,7 @@ type Channel struct {
 // so the double delivers to this signer by pushing frames at its session.
 func NewChannel(
 	hub *Hub,
-	relay *relayhub.Hub,
+	relay *relayhubtest.Hub,
 	self ids.SignerID,
 	identityKey identity.PublicKey,
 	encryptionKey []byte,

@@ -1,10 +1,10 @@
-// Package relayhub is a Hub relay test double carrying the V1 semantics the
+// Package relayhubtest is a Hub relay test double carrying the V1 semantics the
 // signer's relay plane depends on, and only those.
 //
 // It is shared because more than one suite drives it: the crypto adapter's
 // three-runtime ceremony proof, and the product-path tests that run the same
 // ceremony through the worker and a real database.
-package relayhub
+package relayhubtest
 
 import (
 	"context"

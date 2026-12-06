@@ -29,8 +29,8 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 	"github.com/vilna-io/vks-signer/pkg/paging"
 )
@@ -549,7 +549,7 @@ func newSeam(t *testing.T) *seam {
 		vaultservice.NewRespMapper(),
 		seamNow,
 	)
-	rows, principal, clock := authfixture.NewRows(t, seamNow)
+	rows, principal, clock := authtest.NewRows(t, seamNow)
 	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
 	managementVaults, err := vaultservice.NewAuthenticated(
 		authorizer,
@@ -919,7 +919,7 @@ func TestACompletedSignatureIsAnsweredFromTheStoredResultPayload(t *testing.T) {
 
 	require.Equal(t, []byte("transaction-result"),
 		requireResponse(t, signed, pairing.ResponseTransactionResult).Artifact.Canonical)
-	wait.Within(t, self.signingRequests, recordWait, "the attempt did not run exactly once")
+	waittest.Within(t, self.signingRequests, recordWait, "the attempt did not run exactly once")
 
 	stored := self.store.txn
 	require.Equal(t, transactiondomain.StateSigned, stored.State)

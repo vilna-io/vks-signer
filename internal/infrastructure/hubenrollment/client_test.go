@@ -17,7 +17,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubenrollment"
-	"github.com/vilna-io/vks-signer/internal/testutil/fakehub"
+	"github.com/vilna-io/vks-signer/internal/testutil/hubtest"
 )
 
 const hostileToken = "vksenroll:v1:HOSTILE-TOKEN-THAT-MUST-NEVER-ESCAPE"
@@ -26,7 +26,7 @@ const thisPackage = modulePath + "/internal/infrastructure/hubenrollment"
 
 func TestBeginMapsTheHubsAnswerAndForwardsTheWholeToken(t *testing.T) {
 	t.Parallel()
-	hub := fakehub.Start(t, fakehub.Usable(t))
+	hub := hubtest.Start(t, hubtest.Usable(t))
 	got, err := hubenrollment.NewWithTransport(hub.Credentials()).Begin(t.Context(), hub.URL, hostileToken)
 	require.NoError(t, err)
 	require.Equal(t, ids.HubIDFromUUID(hub.HubID), got.HubID)
@@ -40,7 +40,7 @@ func TestBeginMapsTheHubsAnswerAndForwardsTheWholeToken(t *testing.T) {
 }
 func TestCompleteMapsTheHubsAnswerAndSubmitsTheSignedBundle(t *testing.T) {
 	t.Parallel()
-	hub := fakehub.Start(t, fakehub.Usable(t))
+	hub := hubtest.Start(t, hubtest.Usable(t))
 	submission := pairing.EnrollmentSubmission{
 		Token:               hostileToken,
 		SignerID:            ids.SignerIDFromUUID(uuid.New()),
@@ -69,10 +69,10 @@ func TestHubRefusalsBecomeTheirOwnClasses(t *testing.T) {
 	} {
 		t.Run(test.code.String(), func(t *testing.T) {
 			t.Parallel()
-			hub := fakehub.Usable(t)
+			hub := hubtest.Usable(t)
 			hub.Status = test.code
 			hub.Message = hostileToken
-			fakehub.Start(t, hub)
+			hubtest.Start(t, hub)
 			client := hubenrollment.NewWithTransport(hub.Credentials())
 			_, err := client.Begin(t.Context(), hub.URL, hostileToken)
 			require.ErrorIs(t, err, test.sentinel)
@@ -87,9 +87,9 @@ func TestHubRefusalsBecomeTheirOwnClasses(t *testing.T) {
 }
 func TestMalformedAnswersAreFinalAndNeverCarryTheToken(t *testing.T) {
 	t.Parallel()
-	hub := fakehub.Usable(t)
+	hub := hubtest.Usable(t)
 	hub.IdentityKey = []byte(hostileToken)
-	fakehub.Start(t, hub)
+	hubtest.Start(t, hub)
 	_, err := hubenrollment.NewWithTransport(hub.Credentials()).Begin(t.Context(), hub.URL, hostileToken)
 	require.ErrorIs(t, err, pairing.ErrHubUnavailable)
 	require.NotErrorIs(t, err, pairing.ErrEnrollmentTransient)
@@ -97,9 +97,9 @@ func TestMalformedAnswersAreFinalAndNeverCarryTheToken(t *testing.T) {
 }
 func TestAHubThatNeverAnswersIsReportedAsUnavailable(t *testing.T) {
 	t.Parallel()
-	hub := fakehub.Usable(t)
+	hub := hubtest.Usable(t)
 	hub.Delay = time.Second
-	fakehub.Start(t, hub)
+	hubtest.Start(t, hub)
 	client := hubenrollment.NewWithTransport(hub.Credentials())
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
@@ -117,8 +117,8 @@ func TestOnlyAdaptersAndTestDoublesImportTheProtoContract(t *testing.T) {
 			[]string{
 				thisPackage,
 				modulePath + "/internal/infrastructure/hubclient",
-				modulePath + "/internal/testutil/fakehub",
-				modulePath + "/internal/testutil/fakerelay",
+				modulePath + "/internal/testutil/hubtest",
+				modulePath + "/internal/testutil/relaytest",
 			},
 			pkg,
 		)

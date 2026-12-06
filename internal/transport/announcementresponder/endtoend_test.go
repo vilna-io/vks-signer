@@ -15,7 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
-	"github.com/vilna-io/vks-signer/internal/testutil/fakerelay"
+	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -30,7 +30,7 @@ import (
 func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	t.Parallel()
 
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 
 	self := newHarness(t, nil, nil)
 	self.pairings.endpoint = relay.Address()
@@ -115,7 +115,7 @@ func signerNameStatusOnTheWire(status pairing.SignerNameStatus) relayv1.SignerNa
 	return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_UNSPECIFIED
 }
 
-func receiveHeartbeat(t *testing.T, relay *fakerelay.Relay) *relayv1.Heartbeat {
+func receiveHeartbeat(t *testing.T, relay *relaytest.Relay) *relayv1.Heartbeat {
 	t.Helper()
 
 	for range 32 {
@@ -153,7 +153,7 @@ func endToEndBackends() []pairing.BackendDescriptor {
 
 func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testing.T) {
 	t.Parallel()
-	relay := fakerelay.Start(t)
+	relay := relaytest.Start(t)
 	self := newHarness(t, nil, nil)
 	self.controls.block = make(chan struct{})
 	self.pairings.endpoint = relay.Address()

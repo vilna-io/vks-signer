@@ -8,7 +8,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
 type managementFixture struct {
@@ -32,7 +32,7 @@ func testNew(tb testing.TB,
 	if configuredAuditor == nil {
 		configuredAuditor = &testAuditor{}
 	}
-	rows, principal, clock := authfixture.NewRows(tb, now)
+	rows, principal, clock := authtest.NewRows(tb, now)
 	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
 	configure := func(authorizer transactionservice.Authorizer) (*transactionservice.Service, error) {
 		return transactionservice.NewAuthenticated(

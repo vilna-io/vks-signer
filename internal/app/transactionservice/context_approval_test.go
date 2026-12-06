@@ -15,7 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
 type contextSources struct{ source *rpcsource.Source }
@@ -74,7 +74,7 @@ func TestMissingOrUnreachableContextDoesNotChangeApprovalEligibility(t *testing.
 			sources.source = &rpcsource.Source{Metadata: metadata, ConfigCiphertext: []byte{1}}
 			expected = tc.Unreachable
 		}
-		rows, principal, clock := authfixture.NewRows(t, testNow)
+		rows, principal, clock := authtest.NewRows(t, testNow)
 		authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
 		lookup := contextservice.New(
 			manager,

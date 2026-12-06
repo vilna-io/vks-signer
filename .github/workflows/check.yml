@@ -38,7 +38,7 @@ jobs:
               case "$path" in
                 docs/environments.md) source=true ;;
                 README.md|docs/*.md) ;;
-                database/*|internal/infrastructure/postgres/*|internal/testutil/pgtest/*|internal/testutil/pgserver/*)
+                database/*|internal/infrastructure/postgres/*|internal/testutil/pgtest/*|internal/testutil/pgservertest/*)
                   source=true; database=true ;;
                 internal/app/*|internal/domain/*|internal/transport/api/*|internal/workers/*)
                   source=true; database=true ;;

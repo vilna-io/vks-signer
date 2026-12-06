@@ -21,7 +21,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
@@ -58,7 +58,7 @@ func TestDKGRunsUnderTheAccountBinding(t *testing.T) {
 
 	self.announce(t, sample.accountManifestControl(attempt))
 
-	request := wait.Within(t, dkgRequests, recordWait, "the execution seam was not asked to run the DKG")
+	request := waittest.Within(t, dkgRequests, recordWait, "the execution seam was not asked to run the DKG")
 	require.Equal(t, sample.accountID, request.Attempt.AccountID.UUID())
 	require.Equal(t, int64(0), request.Attempt.KeyEpoch)
 	require.Equal(t, account.AttemptKindDKG, request.Attempt.Kind)
@@ -72,7 +72,7 @@ func TestDKGRunsUnderTheAccountBinding(t *testing.T) {
 	require.Equal(t, attempt, self.admissions.adopted[0].AttemptID)
 	require.Equal(t, int64(0), self.admissions.adopted[0].KeyEpoch)
 
-	require.Equal(t, attempt, wait.Within(t, begin, recordWait, "the attempt was never begun"))
+	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
 }
 
 // The whole DKG round trip: admission, adoption, execution, and the wire
@@ -103,8 +103,8 @@ func TestControlAccountManifestAdmitsAndAnswersTheDKGAttestation(t *testing.T) {
 	require.Equal(t, []byte("the attestation"), response.Artifact.Canonical)
 	require.Equal(t, []byte("the signature"), response.Artifact.IdentitySignature)
 
-	require.Equal(t, attempt, wait.Within(t, begin, recordWait, "the attempt was never begun"))
-	outcome := wait.Within(t, succeededRow, recordWait, "the outcome was never committed")
+	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
+	outcome := waittest.Within(t, succeededRow, recordWait, "the outcome was never committed")
 	require.Equal(t, audit.EventDKGAttestationEmitted, outcome.AuditEvent)
 	require.Equal(t, account.EpochStateAttested, outcome.EpochState)
 }
@@ -181,7 +181,7 @@ func TestControlAccountManifestExpiresAnAttemptWhoseDeadlineHasPassed(t *testing
 	frame := self.announce(t, control)
 
 	requireRefusal(t, frame, pairing.ErrorAttemptExpired)
-	row := wait.Within(t, failed, recordWait, "the expiry was never recorded")
+	row := waittest.Within(t, failed, recordWait, "the expiry was never recorded")
 	require.Equal(t, account.AttemptStateExpired, row.state)
 	require.Equal(t, account.ReasonAttemptExpired, row.code)
 }
@@ -241,8 +241,8 @@ func TestALiveRunsRowIsNotExpiredByAReAnnouncementAndNoReplacementIsAdmitted(t *
 	require.ErrorIs(t, announceErr, workersannouncementresponder.ErrJobBusy,
 		"the re-announcement reached the native call instead of settling as still running")
 
-	wait.Within(t, begin, recordWait, "the re-announcement never re-ran Begin")
-	wait.Within(t, requests, recordWait, "the re-announcement never reached RunDKG")
+	waittest.Within(t, begin, recordWait, "the re-announcement never re-ran Begin")
+	waittest.Within(t, requests, recordWait, "the re-announcement never reached RunDKG")
 
 	// The registry still holds the ORIGINAL attempt: nothing in this test,
 	// including the fix, ever released it.
@@ -339,8 +339,8 @@ func TestAReAnnouncementLandingBetweenRunDKGsReturnAndItsCommitStaysRefused(t *t
 
 	self.announce(t, sample.accountManifestControl(attempt))
 
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
-	wait.Within(t, committed, recordWait, "the key generation outcome was never committed")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
+	waittest.Within(t, committed, recordWait, "the key generation outcome was never committed")
 
 	require.ErrorIs(t, probeErr, workersannouncementresponder.ErrJobBusy,
 		"a re-announcement landing between the finished computation and its commit opened a second native run")
@@ -487,8 +487,8 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 		self.announce(t, sample.accountManifestControl(attempt))
 	}, "the release a finished write still holds must not panic on a slot shutdown already swept")
 
-	wait.Within(t, begin, recordWait, "the attempt was never begun")
-	wait.Within(t, committed, recordWait, "the key generation outcome was never committed")
+	waittest.Within(t, begin, recordWait, "the attempt was never begun")
+	waittest.Within(t, committed, recordWait, "the key generation outcome was never committed")
 
 	require.Len(t, aborted, 1,
 		"shutdown found nothing to sweep -- the registry slot had already been freed before the commit")
@@ -651,10 +651,10 @@ func TestControlActivationRequestRunsSelfTestAndAnswers(t *testing.T) {
 	require.Equal(t, []byte("activation attestation"), response.Artifact.Canonical)
 	require.Equal(t, []byte("quorum sig"), response.QuorumSignature)
 
-	request := wait.Within(t, activationReqs, recordWait, "the self-test was never adopted")
+	request := waittest.Within(t, activationReqs, recordWait, "the self-test was never adopted")
 	require.Equal(t, sample.accountID, request.Attempt.AccountID.UUID())
-	require.Equal(t, attempt, wait.Within(t, begin, recordWait, "the attempt was never begun"))
-	committed := wait.Within(t, committedRow, recordWait, "the outcome was never committed")
+	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
+	committed := waittest.Within(t, committedRow, recordWait, "the outcome was never committed")
 	require.Equal(t, attempt, committed.AttemptID)
 }
 
@@ -680,7 +680,7 @@ func TestControlActivationRequestAdoptsUnderTheAnnouncedDeadlineOrTheParentWindo
 	require.Error(t, err, "the stub Adopt error is what stops Announce right after the capture")
 	require.Nil(t, frame)
 
-	withDeadline := wait.Within(t, announced, recordWait, "the announced deadline never reached Adopt")
+	withDeadline := waittest.Within(t, announced, recordWait, "the announced deadline never reached Adopt")
 	require.Equal(t, time.UnixMilli(announcedControl.DeadlineUnixMs).UTC(), withDeadline.ExpiresAt,
 		"an announced deadline inside the parent window must bound the adopted attempt")
 	require.NotEqual(t, parentExpiry, withDeadline.ExpiresAt,
@@ -695,7 +695,7 @@ func TestControlActivationRequestAdoptsUnderTheAnnouncedDeadlineOrTheParentWindo
 	require.Error(t, err)
 	require.Nil(t, frame)
 
-	fallback := wait.Within(t, fallbackChan, recordWait, "the fallback to the parent window never reached Adopt")
+	fallback := waittest.Within(t, fallbackChan, recordWait, "the fallback to the parent window never reached Adopt")
 	require.Equal(t, parentExpiry, fallback.ExpiresAt,
 		"a zero deadline (an older Hub) must still fall back to the account manifest's own window")
 }
@@ -919,7 +919,7 @@ func TestControlAccountManifestSaysNothingWhenAnotherPathAlreadyEndedTheAttempt(
 
 	require.NoError(t, err)
 	require.Nil(t, frame, "the loser of a terminal race answered the Hub as well")
-	wait.Within(t, failed, recordWait, "the expiry was never attempted")
+	waittest.Within(t, failed, recordWait, "the expiry was never attempted")
 	// No RunDKG expectation is armed: an unexpected call fails the test by
 	// name — "an expired attempt ran the key generation".
 }

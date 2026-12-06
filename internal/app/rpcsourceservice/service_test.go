@@ -14,7 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
 type sourceFixture struct {
@@ -131,7 +131,7 @@ func TestProductionAuthorizerRestrictsSourceManagementToOwner(t *testing.T) {
 		}
 		principal, err := auth.NewPrincipal(session, user)
 		require.NoError(t, err)
-		rows := &authfixture.Rows{User: user, Session: &session,
+		rows := &authtest.Rows{User: user, Session: &session,
 			Settings: auth.Settings{Policy: auth.PolicyOptional, InitializationState: auth.InitializationProvisioned}}
 		authorizer := authservice.New(
 			rows,

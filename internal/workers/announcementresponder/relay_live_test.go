@@ -30,8 +30,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
-	"github.com/vilna-io/vks-signer/internal/testutil/hubsession"
-	"github.com/vilna-io/vks-signer/internal/testutil/relayhub"
+	"github.com/vilna-io/vks-signer/internal/testutil/relayhubtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -233,7 +233,7 @@ func (b *relayBindings) Material(
 // relayVault is three parties, one Hub double, the vault manifest they all
 // accepted and the one account inside it these ceremonies run for.
 type relayVault struct {
-	hub           *relayhub.Hub
+	hub           *relayhubtest.Hub
 	parties       []*relayParty
 	vaultManifest artifacts.VaultManifest
 	vaultID       ids.VaultID
@@ -248,7 +248,7 @@ type relayVault struct {
 func newRelayVault(t *testing.T, how relayWiring) *relayVault {
 	t.Helper()
 
-	hub := relayhub.New()
+	hub := relayhubtest.New()
 	clock := productNow
 
 	parties := []*relayParty{
@@ -322,7 +322,7 @@ func newRelayVault(t *testing.T, how relayWiring) *relayVault {
 	return live
 }
 
-func newRelayParty(t *testing.T, hub *relayhub.Hub, now func() time.Time, how relayWiring) *relayParty {
+func newRelayParty(t *testing.T, hub *relayhubtest.Hub, now func() time.Time, how relayWiring) *relayParty {
 	t.Helper()
 
 	public, private, err := coreidentity.Generate(rand.Reader)
@@ -387,27 +387,27 @@ func newRelayParty(t *testing.T, hub *relayhub.Hub, now func() time.Time, how re
 // A completed handshake alone does not make the peer directory available.
 func (p *relayParty) connect(
 	t *testing.T,
-	hub *relayhub.Hub,
+	hub *relayhubtest.Hub,
 	public coreidentity.PublicKey,
 	private coreidentity.PrivateKey,
 	encPublic envelope.EncryptionPublicKey,
 ) {
 	t.Helper()
 
-	channel := hubsession.NewChannel(hubsession.Pinned(t), hub, p.signerID, public, encPublic)
+	channel := sessiontest.NewChannel(sessiontest.Pinned(t), hub, p.signerID, public, encPublic)
 
 	supervisor := announcementresponder.NewSupervisor(announcementresponder.Dependencies{
-		Dialer:       hubsession.Dialer{Stream: channel},
-		Pairings:     hubsession.NewPairings(hubsession.Pinned(t)),
-		Transactions: hubsession.Transactions{},
-		Identity: hubsession.Identity{
+		Dialer:       sessiontest.Dialer{Stream: channel},
+		Pairings:     sessiontest.NewPairings(sessiontest.Pinned(t)),
+		Transactions: sessiontest.Transactions{},
+		Identity: sessiontest.Identity{
 			SignerID: p.signerID, Public: public, Private: private,
 		},
-		Control:  hubsession.Silent{},
+		Control:  sessiontest.Silent{},
 		MPC:      p.worker,
-		Drain:    hubsession.NoDrain{},
-		Settings: hubsession.NewSettings(),
-		Config:   hubsession.Config(),
+		Drain:    sessiontest.NoDrain{},
+		Settings: sessiontest.NewSettings(),
+		Config:   sessiontest.Config(),
 	}, nil)
 
 	runContext, cancel := context.WithCancel(t.Context())
@@ -797,7 +797,7 @@ func TestALateRuntimeStillReachesTheSameKey(t *testing.T) {
 	relayRun(t, len(live.parties), func(index int) {
 		if index == 2 {
 			messageID, waited := awaitHeldEnvelope(
-				func() []relayhub.Spool { return live.hub.SpooledTo(late.signerID) },
+				func() []relayhubtest.Spool { return live.hub.SpooledTo(late.signerID) },
 				10*time.Second, 5*time.Millisecond)
 			if waited {
 				held.Store(&messageID)
@@ -853,7 +853,7 @@ func TestALateRuntimeStillReachesTheSameKey(t *testing.T) {
 // could no longer finish. The answer travels back to the test goroutine,
 // which asserts it.
 func awaitHeldEnvelope(
-	pending func() []relayhub.Spool, within, every time.Duration,
+	pending func() []relayhubtest.Spool, within, every time.Duration,
 ) (ids.MessageID, bool) {
 	deadline := time.NewTimer(within)
 	defer deadline.Stop()
@@ -880,7 +880,7 @@ func awaitHeldEnvelope(
 // admitted. The hub marks a row accepted only on the recipient's own receipt,
 // so this is the redelivery half of the late-runtime proof read from the wire
 // rather than from the computation's result.
-func admittedMessage(rows []relayhub.Spool, messageID ids.MessageID) bool {
+func admittedMessage(rows []relayhubtest.Spool, messageID ids.MessageID) bool {
 	for _, row := range rows {
 		if row.Envelope().MessageID == messageID {
 			return row.Accepted()

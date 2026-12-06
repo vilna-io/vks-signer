@@ -1,5 +1,5 @@
-// Package fakehub serves the generated short enrollment RPCs over trusted test TLS.
-package fakehub
+// Package hubtest serves the generated short enrollment RPCs over trusted test TLS.
+package hubtest
 
 import (
 	"context"

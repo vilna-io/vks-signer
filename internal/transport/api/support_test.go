@@ -35,7 +35,7 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	transportapi "github.com/vilna-io/vks-signer/internal/transport/api"
 	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
@@ -703,7 +703,7 @@ func (a boundaryAuth) Authenticate(_ context.Context, token string, _ bool) (aut
 	if token != "boundary-fixture" {
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
-	_, p, _ := authfixture.NewRows(a.t, time.Now)
+	_, p, _ := authtest.NewRows(a.t, time.Now)
 
 	return p, nil
 }

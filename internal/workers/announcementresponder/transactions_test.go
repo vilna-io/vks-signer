@@ -17,7 +17,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/testutil/wait"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
@@ -50,7 +50,7 @@ func TestControlTransactionDecisionPersistsTheAnnouncedIntentAndAnswersNothing(t
 	frame := self.announce(t, sample.decisionControl())
 
 	require.Nil(t, frame, "an undecided transaction was answered")
-	require.NotNil(t, wait.Within(t, announced, recordWait, "the announced intent never reached the service"))
+	require.NotNil(t, waittest.Within(t, announced, recordWait, "the announced intent never reached the service"))
 	require.Empty(t, self.evidence.recorded)
 }
 
@@ -392,8 +392,8 @@ func TestAForeignInputIsRefusedOnceAndNeverRedelivered(t *testing.T) {
 	// One armed RunSigning is the pin: a second call would be unexpected, and
 	// the mock refuses it by name — "the refused attempt reached the native
 	// seam more than once".
-	require.Equal(t, minted, wait.Within(t, begun, recordWait, "the attempt was never begun"))
-	row := wait.Within(t, failed, recordWait, "the refusal was never recorded")
+	require.Equal(t, minted, waittest.Within(t, begun, recordWait, "the attempt was never begun"))
+	row := waittest.Within(t, failed, recordWait, "the refusal was never recorded")
 	require.Equal(t, account.AttemptStateFailed, row.state)
 	require.Equal(t, pairing.ErrorIntentInvalid.String(), row.code,
 		"the refusal did not record the attempt terminal under the code's own spelling")
@@ -468,8 +468,8 @@ func TestControlSigningAttemptCompletesAndAnswersTheResult(t *testing.T) {
 	require.Equal(t, []byte("the raw result"), response.Artifact.Canonical)
 	require.Nil(t, response.Artifact.IdentitySignature, "the transaction result is not a signed decision artifact")
 
-	require.Equal(t, attempt, wait.Within(t, begun, recordWait, "the attempt was never begun"))
-	outcome := wait.Within(t, completed, recordWait, "the result was never recorded")
+	require.Equal(t, attempt, waittest.Within(t, begun, recordWait, "the attempt was never begun"))
+	outcome := waittest.Within(t, completed, recordWait, "the result was never recorded")
 	require.Equal(t, "0xhash", outcome.TransactionHash)
 	require.Equal(t, chain.FormIngredient, outcome.Form,
 		"the form the execution reported did not reach the service that stores it")
@@ -498,8 +498,8 @@ func TestControlSigningAttemptRecordsParticipationWithoutAResult(t *testing.T) {
 	frame := self.announce(t, sample.signingControl(attempt))
 
 	require.Nil(t, frame, "a participant with no result was answered")
-	require.Equal(t, attempt, wait.Within(t, begun, recordWait, "the attempt was never begun"))
-	require.Equal(t, attempt, wait.Within(t, participated, recordWait, "the participation was never recorded"))
+	require.Equal(t, attempt, waittest.Within(t, begun, recordWait, "the attempt was never begun"))
+	require.Equal(t, attempt, waittest.Within(t, participated, recordWait, "the participation was never recorded"))
 	// No CompleteSigning expectation is armed: an unexpected call fails the
 	// test by name.
 }
@@ -525,8 +525,8 @@ func TestControlSigningAttemptIgnoresSupersededParticipation(t *testing.T) {
 	frame := self.announce(t, sample.signingControl(attempt))
 
 	require.Nil(t, frame, "a participant with no result was answered")
-	require.Equal(t, attempt, wait.Within(t, begun, recordWait, "the attempt was never begun"))
-	require.Equal(t, attempt, wait.Within(t, participated, recordWait, "the participation was never recorded"))
+	require.Equal(t, attempt, waittest.Within(t, begun, recordWait, "the attempt was never begun"))
+	require.Equal(t, attempt, waittest.Within(t, participated, recordWait, "the participation was never recorded"))
 	// No CompleteSigning expectation is armed: an unexpected call fails the
 	// test by name.
 }
@@ -722,7 +722,7 @@ func TestControlSigningAttemptSaysNothingWhenAnotherPathAlreadyEndedIt(t *testin
 
 	require.NoError(t, err)
 	require.Nil(t, frame, "the loser of a terminal race answered the Hub as well")
-	wait.Within(t, failed, recordWait, "the expiry was never attempted")
+	waittest.Within(t, failed, recordWait, "the expiry was never attempted")
 	// No RunSigning expectation is armed: an unexpected call fails the test
 	// by name — "an expired attempt reached the signature".
 }
