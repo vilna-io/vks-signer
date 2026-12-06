@@ -86,9 +86,9 @@ RUN set -eu; \
       name=$(basename "$dir"); \
       go build -mod=vendor -trimpath \
         -ldflags="-s -w \
-        -X github.com/vilna-io/vks-signer/internal/appinfo.version=${VERSION} \
-        -X github.com/vilna-io/vks-signer/internal/appinfo.commit=${COMMIT} \
-        -X github.com/vilna-io/vks-signer/internal/appinfo.buildTime=${BUILD_TIME}" \
+        -X github.com/vilna-io/vks-signer/internal/appinfo.Version=${VERSION} \
+        -X github.com/vilna-io/vks-signer/internal/appinfo.Commit=${COMMIT} \
+        -X github.com/vilna-io/vks-signer/internal/appinfo.BuildTime=${BUILD_TIME}" \
         -o "/out/$name" "$dir"; \
     done; \
     go build -mod=vendor -trimpath -ldflags="-s -w" \

@@ -16,8 +16,10 @@ func TestMain(m *testing.M) {
 
 // closeReporter closes the stock error-reporting worker after the tests and
 // before leak inspection.
-func closeReporter() {
+func closeReporter() error {
 	if client := sentry.CurrentHub().Client(); client != nil {
 		client.Close()
 	}
+
+	return nil
 }

@@ -126,7 +126,7 @@ native_target = "{{ exec(command='uname -s') }}-{{ exec(command='uname -m | sed 
 version = "{{ exec(command='v=$(git describe --tags --always 2>/dev/null | tr -cd \"A-Za-z0-9._-\"); [ -n \"$v\" ] || v=dev; [ -z \"$(GIT_OPTIONAL_LOCKS=0 git status --porcelain --untracked-files=no 2>/dev/null)\" ] || v=\"$v-dirty\"; printf %s \"$v\"') }}"
 commit = "{{ exec(command='git rev-parse HEAD 2>/dev/null || echo none') }}"
 build_time = "{{ exec(command='date -u +%Y-%m-%dT%H:%M:%SZ') }}"
-ldflags = "-X {{vars.appinfo}}.version={{vars.version}} -X {{vars.appinfo}}.commit={{vars.commit}} -X {{vars.appinfo}}.buildTime={{vars.build_time}}"
+ldflags = "-X {{vars.appinfo}}.Version={{vars.version}} -X {{vars.appinfo}}.Commit={{vars.commit}} -X {{vars.appinfo}}.BuildTime={{vars.build_time}}"
 
 # ─────────────────────────────────────────────────────────────
 # core
@@ -183,6 +183,7 @@ run = "go test -count=1 $GO_TEST_FLAGS ./..."
 [tasks."test:cover"]
 description = "Run the suite once under the race detector with a coverage profile; the one suite pass CI makes. Re-enables cgo, which -race needs"
 depends = ["cbmpc"]
+tags = ["docker"]
 file = "mise-tasks/test/cover"
 
 [tasks."test:native-provenance"]

@@ -82,10 +82,11 @@ func serverDSN(t *testing.T) string {
 //	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
 //
 // testinfra.Main runs it after the tests and before its leak inspection, which is when
-// the container's client connections have to be closed.
-func Stop() {
+// the container's client connections have to be closed. A stop that fails is
+// returned, and testinfra.Main turns it into a failed run.
+func Stop() error {
 	if shared.server == nil {
-		return
+		return nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), serverStopTimeout)
@@ -93,8 +94,10 @@ func Stop() {
 
 	err := shared.server.Stop(ctx)
 	if err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "pgtest:", err)
+		return fmt.Errorf("stopping the PostgreSQL container: %w", err)
 	}
+
+	return nil
 }
 
 // Database is one throwaway database and an open connection to it as its

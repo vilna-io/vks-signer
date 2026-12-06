@@ -41,7 +41,7 @@ const (
 	Forbidden       Kind = "Forbidden"       // 403
 	InvalidArgument Kind = "InvalidArgument" // 400
 	NotFound        Kind = "NotFound"        // 404
-	Precondition    Kind = "Precondition"    // 422, as in vilna-api
+	Precondition    Kind = "Precondition"    // 422
 	Conflict        Kind = "Conflict"        // 409
 	Unavailable     Kind = "Unavailable"     // 503
 	Internal        Kind = "Internal"        // 500
