@@ -4,7 +4,7 @@ allow:
   depOnAnyVendor: true # vendor/3rd-party allow-listing is out of scope for this lint; it only enforces internal layering
   # A service need not have every optional component below (contracts, domain/ids,
   # ...): without this, go-arch-lint rejects a component whose directory is absent,
-  # and the only way left to lint such a service would be to delete canon lines.
+  # and the only way left to lint such a service would be to delete shared lines.
   ignoreNotFoundComponents: true
 
 # workdir is the module root rather than internal/, so the top-level directories
@@ -12,15 +12,15 @@ allow:
 # excluded below rather than linted.
 exclude:
   - internal/testutil # test-support code (factories/helpers), analogous to the _test.go exclusion below
-  - internal/infrastructure/postgres/fabrix # database-backed test factory (postgres-testing.md) — test-support code co-located with the repos it exercises, same rationale as testutil above
+  - internal/infrastructure/postgres/fabrix # database-backed test factory — test-support code co-located with the repos it exercises, same rationale as testutil above
   - vendor # vendored third-party source — workdir is the module root (see comment above), so vendor/ is now in scope unless excluded; it was never meant to be linted as this project's own layering
-  - mise-tasks # programs behind mise tasks (the foundation standard's mise.md R5), e.g. lint:goleak's checker: a main package of the standard library alone that imports nothing from this module, plus its parser fixtures under testdata/
-  - configs # codegen tool config (generators.md R1: sqlc.yaml, mockery.yaml, generate.go) — not part of the layered architecture
+  - mise-tasks # programs behind mise tasks, e.g. lint:goleak's checker: a main package of the standard library alone that imports nothing from this module, plus its parser fixtures under testdata/
+  - configs # codegen tool config (sqlc.yaml, mockery.yaml, generate.go) — not part of the layered architecture
+  - openapi # the API contract: a module of its own with its own gate, reachable from here only as a dependency — arch-lint scans the working directory, so a service whose contract has not moved out yet would otherwise be asked to place another module's generated code in its own layering
   # --- service-specific ---
   # reason: the native cb-mpc checkout and nested worktrees are build inputs, not packages of this module
   - build/.work
   - .worktrees
-  - openapi # the API contract: a module of its own with its own gate (the contract standard's repository.md R1), reachable from here only as a dependency — arch-lint scans the working directory, so a service whose contract has not moved out yet would otherwise be asked to place another module's generated code in its own layering
 
 excludeFiles:
   - "^.*_test\\.go$"
@@ -30,11 +30,11 @@ excludeFiles:
 components:
   domain:         { in: internal/domain/** }
   # reusable leaf domains are carved out of "domain" (most-specific path wins),
-  # which is what makes the cross-domain import ban (domain-layer.md R1)
+  # which is what makes the cross-domain import ban
   # checkable: "domain" itself is granted only these leaves below. A future
   # internal/domain/shared/ gets the identical treatment (domain_shared
   # component + commonComponents entry). domain_filters is the inverse
-  # carve-out: the query-specification vocabulary (domain-layer.md R8) is the
+  # carve-out: the query-specification vocabulary is the
   # one domain package sanctioned to import aggregates, so it cannot sit
   # inside "domain" (which never self-lists) and gets its own component with
   # an explicit domain grant below.
@@ -89,8 +89,8 @@ components:
 # appinfo is deliberately NOT common: build metadata is read only on the
 # composition path — cmd (below), entrypoints, bootstrap (both anyProjectDeps)
 # — and everything else receives identity as a value built at the composition
-# root (project-layout.md R3, e.g. transport's middleware.Identity).
-# Shared packages (gokit, pg, natskit) are modules now and fall under
+# root (e.g. transport's middleware.Identity).
+# Shared packages are modules now and fall under
 # depOnAnyVendor; this file governs only this module's own layering.
 commonComponents:
   - errorz
@@ -107,7 +107,7 @@ deps:
   # own component, a domain package has nothing legitimate left to import
   # from "domain" — so a sibling-domain import (invoice → customer) resolves
   # to the disallowed "domain" component and fails the check
-  # (domain-layer.md R1's cross-domain ban, machine-enforced). The
+  # (the cross-domain ban, machine-enforced). The
   # self-listing need still applies to every other component with more than
   # one subpackage (app, infrastructure, transport, workers) — each lists
   # itself below because go-arch-lint checks cross-subpackage imports against
@@ -126,7 +126,7 @@ deps:
   # No self grant either, for the reason domain has none: a service's DTOs and
   # mappers live inside its own package, so a sibling import would only ever
   # be one app service reaching into another's — the shape the
-  # interface-per-consumer design (app-service-patterns.md) rules out.
+  # interface-per-consumer design rules out.
   app:
     mayDependOn:
       - domain
@@ -137,9 +137,9 @@ deps:
       - domain_mpc
 
   # domain_filters (internal/domain/filters) is the domain layer's
-  # query-specification vocabulary (domain-layer.md R8): app's DomainMapper
+  # query-specification vocabulary: app's DomainMapper
   # produces it, the postgres package's SelectAll/Count consume it, transport reads
-  # only its OrderBy enums (pagination.md R4). It is the one domain package
+  # only its OrderBy enums. It is the one domain package
   # sanctioned to import aggregates (a single filter composes several
   # domains), which is why it lives outside the "domain" component's
   # no-self-import regime and carries this explicit one-way grant: filters
@@ -149,13 +149,13 @@ deps:
       - domain
 
   # domain_filters is listed here for the identical reason app already
-  # lists it: pagination.md R4's decode-side sort-map translates
+  # lists it: the decode-side sort-map translates
   # an oas-generated client enum into paging.SortField(filters.InvoiceOrderByXxx)
   # — a typed reference into the domain's own sortable-field allowlist, not a
   # raw string, so a typo doesn't compile.
   #
-  # workers is listed here starting with Task 9: a worker's thin entrypoint
-  # wrapper (transport/<worker>/worker.go, workers-overview.md R1) imports
+  # workers is listed here: a worker's thin entrypoint
+  # wrapper (transport/<worker>/worker.go) imports
   # its own workers/<worker> business-logic package by design — that's the
   # whole point of the split (poll cadence and heartbeat here, the actual
   # unit of work there).
@@ -178,7 +178,7 @@ deps:
   # infrastructure is only imported by bootstrap/entrypoints/provider-wiring
   # (the excluded files above) — including each worker's own providers.go,
   # which is where a worker's repositories are bound (a plain manager,
-  # worker-role DB access, RLS bypass — rls-multitenancy.md R4). No linted
+  # worker-role DB access, RLS bypass). No linted
   # file of either layer imports it, so neither the app grant here nor the
   # infrastructure grant under workers is listed: both were dead, and a dead
   # grant is the worst state for a permission — it licenses a shape nothing
@@ -193,24 +193,26 @@ deps:
   # workers has NO app grant, and the omission is the rule: a worker owns
   # narrow service and repository methods shaped by what its job needs, and
   # never reaches a transport-facing app service for reference data
-  # (app-resolver.md R4). The grant was present and dead — no worker has ever
+  # The grant was present and dead — no worker has ever
   # imported internal/app — which is the worst state for a permission: it
-  # licensed the shape the standards forbid and nothing would have reported
+  # licensed the shape the design forbids and nothing would have reported
   # the first import. Its absence is now what machine-enforces the rule.
   #
   # The infrastructure and self grants went the same way and for the same
   # reason: every workers→infrastructure import lives in an excluded
   # providers.go, and no worker imports a sibling worker — the interfaces
-  # each one declares for itself are what the standards ask for, and a
+  # each one declares for itself are what the design asks for, and a
   # sibling grant would license sharing them instead.
   workers:
     mayDependOn:
       - domain
       - contracts
       # --- service-specific ---
-      # reason: signer workers call application services and the MPC vocabulary
-      - app
+      # reason: workers call the MPC vocabulary
       - domain_mpc
+      # --- temporary ---
+      # reason: workers still call application services directly
+      - app
 
   bootstrap:
     anyProjectDeps: true # composition root: wires every layer together
@@ -218,10 +220,9 @@ deps:
   entrypoints:
     anyProjectDeps: true # binary main(): starts bootstrap
 
-  # cmd/<binary>/main.go is the thinnest possible wrapper (project-layout.md
-  # R4): it calls its matching entrypoints/<binary>.Run(ctx) and hands the
+  # cmd/<binary>/main.go is the thinnest possible wrapper: it calls its matching entrypoints/<binary>.Run(ctx) and hands the
   # returned error to bootstrap.Exit — the single process-exit funnel
-  # (graceful-shutdown.md R3, bootstrap-composition.md R3). Those two are its
+  # (bootstrap.Exit). Those two are its
   # only intended edges; naming them explicitly documents that instead of
   # leaving cmd as wide as bootstrap/entrypoints themselves.
   cmd:
@@ -230,10 +231,10 @@ deps:
       - bootstrap
       - appinfo # the --version fast-path reads build metadata directly
 
-  # --- service-specific ---
-  # reason: MPC contracts combine domain types without importing their implementations
+  # --- temporary ---
+  # reason: the MPC vocabulary still imports sibling domain packages
   domain_mpc:
-    mayDependOn: [domain, domain_ids]
+    mayDependOn: [domain]
   # --- service-specific ---
   # reason: the relay supervisor drives reactions using domain pairing state and its worker
   transport_announcement_responder:

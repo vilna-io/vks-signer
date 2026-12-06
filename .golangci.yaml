@@ -50,10 +50,8 @@ linters:
     gomoddirectives:
       # One local replacement is legitimate and no more: a scaffolded service's
       # own API contract at `./openapi`, while it still lives beside the service
-      # instead of in a repository of its own (the contract standard's
-      # `repository.md` R2, R4). This reference carries none — its contract left
-      # for a repository of its own — so the exemption is documented form here and
-      # load-bearing there.
+      # instead of in a repository of its own. A service whose contract already
+      # lives in a repository of its own carries none.
       # The linter cannot tell that one from any other, so what it enforces is
       # the narrower half — every other directive it polices stays on.
       replace-local: true
@@ -61,6 +59,7 @@ linters:
       # reason: the native cb-mpc fork is pinned remotely under the upstream import path
       replace-allow-list:
         - github.com/coinbase/cb-mpc-go
+
     varnamelen:
       ignore-names:
         # ── Production vocabulary ──────────────────────────────────────────
@@ -76,8 +75,8 @@ linters:
         - p # problems
         - to
         - v # view.*
-        # ── Test vocabulary (testing.md R5) ────────────────────────────────
-        # varnamelen runs in _test.go files too; these are the canonical
+        # ── Test vocabulary ────────────────────────────────
+        # varnamelen runs in _test.go files too; these are the
         # short names tests may use.
         - tc # table-driven case
         - li # line item
@@ -103,7 +102,7 @@ linters:
         - u url.URL
         - f *os.File
         - r rune
-        # ── Test vocabulary (testing.md R5) ────────────────────────────────
+        # ── Test vocabulary ────────────────────────────────
         - t testing.T
         - m *testing.M
         - f *fabrix.Fabrix
@@ -121,7 +120,7 @@ linters:
             - go.opentelemetry.io/otel/semconv/v1.43.0
           deny:
             - pkg: go.opentelemetry.io/otel/semconv
-              desc: one semconv version per binary — resource.Merge fails across versions (opentelemetry.md R2)
+              desc: one semconv version per binary — resource.Merge fails across versions
             - pkg: github.com/goccy/go-json
             - pkg: github.com/pkg/errors
             - pkg: github.com/jackc/pgtype
@@ -132,26 +131,26 @@ linters:
         # this module's own components; third-party infrastructure is outside
         # its reach (depOnAnyVendor), so a driver, broker client or HTTP type
         # reaching a domain package would otherwise be caught only in review
-        # (domain-layer.md R1). Deny the roots — subpackages inherit.
+        # Deny the roots — subpackages inherit.
         domain-purity:
           list-mode: lax
           files:
             - "**/internal/domain/**"
           deny:
             - pkg: github.com/jackc
-              desc: the domain layer holds no database types (domain-layer.md R1)
+              desc: the domain layer holds no database types
             - pkg: github.com/Masterminds/squirrel
-              desc: the domain layer builds no SQL (domain-layer.md R1)
+              desc: the domain layer builds no SQL
             - pkg: github.com/nats-io
-              desc: the domain layer holds no broker types (domain-layer.md R1)
+              desc: the domain layer holds no broker types
             - pkg: net/http
-              desc: the domain layer holds no transport types (domain-layer.md R1)
+              desc: the domain layer holds no transport types
             - pkg: github.com/ogen-go
-              desc: the domain layer holds no transport types (domain-layer.md R1)
+              desc: the domain layer holds no transport types
             - pkg: google.golang.org/grpc
-              desc: the domain layer holds no transport types (domain-layer.md R1)
+              desc: the domain layer holds no transport types
             - pkg: github.com/avito-tech/go-transaction-manager
-              desc: the domain layer knows nothing of transactions (domain-layer.md R1)
+              desc: the domain layer knows nothing of transactions
             # --- service-specific ---
             # reason: generated relay and API contract types stay in transport adapters
             - pkg: github.com/vilna-io/vks-proto
@@ -208,7 +207,7 @@ linters:
         - "^os/exec.Cmd$"
         - "^reflect.StructField$"
         # pkg
-        # the zero value IS null (nullable-values.md R1)
+        # the zero value IS null
         - "^github.com/gokern/null.Null$"
         - "^github.com/google/uuid.NullUUID$"
         - "^github.com/prometheus/client_golang/prometheus.CounterOpts$"
@@ -217,7 +216,7 @@ linters:
         - "^github.com/prometheus/client_golang/prometheus.SummaryOpts$"
         - "^github.com/jackc/pgx/v5/pgtype.Timestamptz$"
         # Third-party option bags only — a type this repository owns is filled
-        # or suppressed at the call site, never excluded here (lint-config.md R3).
+        # or suppressed at the call site, never excluded here.
         - "^github.com/nats-io/nats.go/jetstream.StreamConfig$"
         - "^github.com/nats-io/nats.go/jetstream.ConsumerConfig$"
         - "^github.com/nats-io/nats.go/micro.Config$"
@@ -232,20 +231,20 @@ linters:
       # which defaults to true.
       forbid:
         - pattern: '^(fmt\.Print(|f|ln)|print|println)$'
-        # specs.md R24: the binary writes nothing to its own root filesystem, so
+        # The binary writes nothing to its own root filesystem, so
         # turning on a hardened manifest is a configuration change rather than an
         # incident. Reading is untouched — these are the calls that create or
         # modify. A service that genuinely writes to a mounted volume says so
         # with a nolint naming the path at the call site.
         - pattern: '^os\.(Create|CreateTemp|WriteFile|Mkdir|MkdirAll|MkdirTemp|OpenFile|Rename|Remove|RemoveAll|Truncate|Symlink|Link)$'
-          msg: writes to the container filesystem (specs.md R24) — a mounted path is the exception and says so with a justified nolint
-        # logging.md R2: zerolog's Fatal and Panic end the process from a log
+          msg: writes to the container filesystem — a mounted path is the exception and says so with a justified nolint
+        # zerolog's Fatal and Panic end the process from a log
         # line — os.Exit(1) and panic() once the event is sent — which takes
         # process death away from the single exit funnel in cmd/main
-        # (graceful-shutdown.md R3). The level an operator sets is their floor
+        # The level an operator sets is their floor
         # to choose; how the process dies is not.
         - pattern: '^log\.(Fatal|Panic)$'
-          msg: ends the process from a log line — return the error to the exit funnel instead (logging.md R2, graceful-shutdown.md R3)
+          msg: ends the process from a log line — return the error to the exit funnel instead
 
     funlen:
       # Checks the number of lines in a function.
@@ -269,26 +268,26 @@ linters:
       # Form first — the `basic` set is `pkg-doc`, `single-pkg-doc`,
       # `start-with-name` and `deprecated`. Not one of them asks for a comment
       # that is not already there: they check what is written. `require-doc`, which
-      # demands one per exported symbol, stays absent — measured on this template it
-      # asks for 480, and 48 of those sit in one package whose own doc already
-      # states the family contract each of them would restate.
+      # demands one per exported symbol, stays absent: it
+      # would ask for a comment on every exported symbol, including ones whose
+      # package doc already states the contract each of them would restate.
       default: basic
       # The one addition: a package anything outside this module could import has to
       # say what it is for. Aimed at `pkg/` by the exclusion further down, because
-      # the rule carries no path scope of its own (code-comments.md R1, R3).
+      # the rule carries no path scope of its own.
       enable:
         - require-pkg-doc
 
     godot:
       # A `go-enum` ENUM(...) block is generator input that has to sit inside the
       # declaration's doc comment, because that is where go-enum reads it
-      # (generators.md R3). Go's own definition of a directive comment —
+      # Go's own definition of a directive comment —
       # `//(line |extern |export |[a-z0-9]+:[a-z0-9])` — does not cover it, so a
       # prose check reads the block as the end of the sentence. Excluded by shape
       # rather than by file, and in two patterns because matching is per comment
       # line and the shapes fail on different ones: the single-line form on the
       # ENUM line itself, the `/* */` form on its closing paren. Anchoring the
-      # first was tried and does not match — measured, not assumed.
+      # first was tried and does not match.
       exclude:
         - "ENUM\\("
         - "^\\)$"
@@ -355,7 +354,7 @@ linters:
 
     usetesting:
       # Off by default upstream; without these two, the t.Context mandate
-      # (testing.md R2) has no mechanical teeth.
+      # has no mechanical teeth.
       context-background: true
       context-todo: true
 
@@ -373,10 +372,11 @@ linters:
         - .Errorf(
         - errors.New(
         - errors.Join(
+
       ignore-package-globs:
         - google.golang.org/grpc/*
-      # --- service-specific ---
-      # reason: paging.Spec.Build already names the collection and wraps the service sentinel
+      # --- temporary ---
+      # reason: paging.Spec.Build errors are returned as they are until error wrapping converges
       ignore-sig-regexps:
         - '\(github\.com/vilna-io/vks-signer/pkg/gokit/paging\.Spec\[.*\]\)\.Build\('
 
@@ -446,7 +446,7 @@ linters:
     rules:
       # `require-pkg-doc` (above) has no path scope of its own: `pkg/` is promised to
       # extraction and read through `go doc` from outside, while nothing can import
-      # `internal/`, so only the first owes a package doc (code-comments.md R1).
+      # `internal/`, so only the first owes a package doc.
       - path: '^(internal|cmd|configs)/'
         linters: [godoclint]
         text: 'should have a godoc'
@@ -461,10 +461,9 @@ linters:
       - path: "cmd"
         linters: [funlen]
       # An entrypoint's Run is a flat sequence of composition steps in a fixed
-      # order (bootstrap-composition.md R1), whose own text says a helper
-      # performing several of them "hides the order the whole layout exists to
-      # make visible". A length check therefore argues against a rule this
-      # standard states, so both of them are off here — revive's, and funlen's
+      # order, and a helper
+      # performing several of them hides the order the whole layout exists to
+      # make visible. A length check therefore argues against that layout, so both of them are off here — revive's, and funlen's
       # statement count, which cmd/ is already excluded from for the same reason.
       #
       # The complexity checks go with them, and for the same reason rather than
@@ -472,7 +471,7 @@ linters:
       # nil { return }`, so the count measures how many dependencies this binary
       # has, not how tangled its assembly is. There is no branching here to
       # simplify — the only way to move the number is to hide a step in a
-      # helper, which is the thing R1 forbids.
+      # helper, which is the thing the layout forbids.
       - path: "internal/entrypoints"
         linters: [revive]
         text: "^(function-length|cognitive-complexity|cyclomatic)"
@@ -528,7 +527,7 @@ linters:
       # by wire.Build's dependency graph — their bodies are always a single
       # `panic(wire.Build(...))` call, so every parameter is genuinely
       # "unused" from revive's perspective even though wire_gen.go (generated
-      # from this same signature) does use each one (wire-di.md R4/R6).
+      # from this same signature) does use each one.
       - path: "wire.go"
         linters: [revive]
         text: "^(unused-parameter)"
@@ -545,25 +544,6 @@ linters:
         linters: [mnd, govet, gochecknoglobals]
       - path: "internal/errorz"
         linters: [errname, gochecknoglobals]
-      # --- service-specific ---
-      # reason: owner credential delivery uses exclusive creation, no-replace hard-link publication and cleanup of its 0600 file
-      - path: "internal/bootstrap/auth_owner\\.go"
-        linters: [forbidigo]
-        text: "^use of `os\\.(OpenFile|Link|Remove)`"
-      # --- service-specific ---
-      # reason: custody creation uses O_EXCL to prevent key replacement and creates private key directories
-      - path: "internal/infrastructure/keyprotector"
-        linters: [forbidigo]
-        text: "^use of `os\\.(OpenFile|Mkdir|MkdirAll)`"
-      # --- service-specific ---
-      # reason: the master-key path is operator configuration, not request input
-      - path: "internal/infrastructure/keyprotector"
-        linters: [gosec]
-        text: "G304"
-      # --- service-specific ---
-      # reason: appinfo variables are written by the linker through -ldflags -X and cannot be constants
-      - path: "internal/appinfo"
-        linters: [gochecknoglobals]
       # --- service-specific ---
       # reason: wire numbers its own collision aliases in generated wire_gen.go on every regeneration
       - path: "internal/entrypoints/signer/wire_gen\\.go"
