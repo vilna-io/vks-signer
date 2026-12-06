@@ -2,7 +2,14 @@
 #MISE description="domain/ and view/ structs carry no serialization tags"
 set -eu
 # shellcheck disable=SC2016 # backticks describe Go tags literally.
-hits=$(grep -rEn '`[^`]*(json|yaml|xml|db|sql|bson):' internal/domain internal/view --include='*.go' || true)
+# A directory the repository does not have is skipped, not reported.
+dirs=""
+for dir in internal/domain internal/view; do
+  [ -d "$dir" ] && dirs="$dirs $dir"
+done
+[ -n "$dirs" ] || { echo "no internal/domain or internal/view — nothing to check"; exit 0; }
+# shellcheck disable=SC2086 # a list of directories without spaces
+hits=$(grep -rEn '`[^`]*(json|yaml|xml|db|sql|bson):' $dirs --include='*.go' || true)
 if [ -n "$hits" ]; then
   echo "$hits"
   echo "serialization tags are banned in domain/ and view/"

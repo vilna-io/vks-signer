@@ -1,3 +1,5 @@
+# Canonical configuration. Add only marked service-specific or temporary blocks.
+# workdir is the repository root, which is where this file lives.
 version: "2"
 
 run:
@@ -72,6 +74,7 @@ linters:
         - tx # transaction
         - t # types
         - p # problems
+        - r # router or request
         - to
         - tp # OpenTelemetry TracerProvider
         - mp # OpenTelemetry MeterProvider

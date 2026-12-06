@@ -226,7 +226,7 @@ func runTool(ctx context.Context, tool command, dir, secret, name string, args .
 	}
 
 	if ctx.Err() != nil {
-		return ctx.Err() //nolint:wrapcheck // a cancellation names itself
+		return werr.Wrap(ctx.Err())
 	}
 
 	detail := strings.TrimSpace(mask(string(out), secret))
@@ -264,7 +264,7 @@ func execute(ctx context.Context, dir, name string, args ...string) ([]byte, err
 
 	out, err := cmd.CombinedOutput()
 
-	return out, err //nolint:wrapcheck // the caller wraps it with the tool's name
+	return out, werr.Wrap(err)
 }
 
 // cleanURL drops the parameters only pgx understands: golang-migrate's driver
@@ -400,12 +400,12 @@ func (disposable) open(ctx context.Context) (string, func(context.Context) error
 
 	stop, err := provider.Start(ctx)
 	if err != nil {
-		return "", stop, err //nolint:wrapcheck // the provider names the phase that failed
+		return "", stop, werr.Wrap(err)
 	}
 
 	dsn, err := provider.DSN(superuserName)
 	if err != nil {
-		return "", stop, err //nolint:wrapcheck // the provider names the user it does not know
+		return "", stop, werr.Wrap(err)
 	}
 
 	cleaned, err := cleanURL(dsn)
@@ -466,5 +466,5 @@ func adminExec(ctx context.Context, adminURL, statement string) (err error) {
 
 	_, err = conn.Exec(ctx, statement)
 
-	return err //nolint:wrapcheck // the caller names the statement's purpose
+	return werr.Wrap(err)
 }

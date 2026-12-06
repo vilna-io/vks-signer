@@ -27,7 +27,7 @@ dbml-error.log
 
 # ─── Project-specific ────────────────────────────────────────────────────────
 # Entries only this repository needs go below this line, and the block above is
-# kept identical across repositories, so a change to it is one diff.
+# copied unchanged, so a canon change is one diff.
 
 /data/
 /deploy/data/

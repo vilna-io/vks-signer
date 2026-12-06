@@ -1,3 +1,5 @@
+# Canonical configuration. Add only marked service-specific or temporary blocks.
+# workdir is the repository root, which is where this file lives.
 version: 3
 workdir: .
 allow:
