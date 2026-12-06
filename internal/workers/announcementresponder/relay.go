@@ -1,0 +1,589 @@
+package announcementresponder
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/rs/zerolog/log"
+	"github.com/vilna-io/vks-core/envelope"
+	"github.com/vilna-io/vks-core/identity"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+)
+
+// Envelopes is the identity capability the relay plane needs and no more: seal
+// one envelope to a peer, open one from a peer. It cannot sign an artifact and
+// cannot reach key material.
+type Envelopes interface {
+	SealEnvelope(
+		ctx context.Context,
+		header envelope.Header,
+		recipient envelope.EncryptionPublicKey,
+		plaintext []byte,
+	) (*envelope.Envelope, error)
+	OpenEnvelope(ctx context.Context, value *envelope.Envelope, sender identity.PublicKey) ([]byte, error)
+}
+
+// AdoptedAttempts answers for an attempt this process is NOT running, which is
+// the only question the relay plane asks storage: a Hub relaying into an
+// attempt no live registry knows is either talking about work that finished,
+// or about work a restart destroyed, and those are two different answers.
+type AdoptedAttempts interface {
+	Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error)
+}
+
+// Relay is the process-owned registry of live native attempts and the one
+// path an outbound envelope takes.
+//
+// It outlives any single session on purpose: an
+// ordinary disconnect does not destroy a running computation, so the registry
+// survives the reconnect and its retained envelopes are resent when the next
+// session attaches. What it never survives is the PROCESS -- there is no
+// persistence here at all, and that absence is what NATIVE_STATE_LOST reports.
+type Relay struct {
+	envelopes Envelopes
+	adopted   AdoptedAttempts
+	now       Clock
+
+	mu             sync.Mutex
+	attempts       map[ids.AttemptID]*liveAttempt
+	link           *pairing.Link
+	attachmentMu   sync.Mutex
+	attachment     *relayAttachment
+	retryCursor    *liveAttempt
+	retryAfter     time.Time
+	retryNow       Clock
+	retryPreferred *retryPreference
+
+	// stopped is set once by Stop before the shutdown sweep. Open checks it
+	// under the same lock, preventing a call that resolved earlier from registering
+	// after the sweep and retaining decrypted material until its lease expires.
+	stopped bool
+
+	// early counts the envelopes that arrived for an attempt this process is
+	// not running, so the log line each one produces can be throttled.
+	early atomic.Int64
+}
+
+// NewRelay builds the registry. It holds no session: one is published by the
+// runtime for the life of each connection.
+func NewRelay(envelopes Envelopes, adopted AdoptedAttempts, now Clock) *Relay {
+	return &Relay{
+		envelopes: envelopes, adopted: adopted, now: now,
+		mu:           sync.Mutex{},
+		attempts:     make(map[ids.AttemptID]*liveAttempt),
+		link:         nil,
+		stopped:      false,
+		early:        atomic.Int64{},
+		attachmentMu: sync.Mutex{}, attachment: nil, retryCursor: nil,
+		retryAfter: time.Time{}, retryNow: time.Now, retryPreferred: nil,
+	}
+}
+
+// Attach publishes a session and offers a bounded retransmission pass for
+// still-live attempts. Retransmission uses the original sealed envelope bytes.
+// The returned function withdraws the session.
+func (r *Relay) Attach(link pairing.Link) func() {
+	r.attachmentMu.Lock()
+	defer r.attachmentMu.Unlock()
+	r.withdrawAttachment(nil)
+	r.mu.Lock()
+	if r.stopped {
+		r.mu.Unlock()
+
+		return func() {}
+	}
+	attached := newRelayAttachment(link)
+	r.attachment = attached
+	r.link = &attached.link
+	r.mu.Unlock()
+	r.retryPass(attached)
+	go r.retryLoop(attached)
+
+	return func() {
+		r.attachmentMu.Lock()
+		defer r.attachmentMu.Unlock()
+		r.withdrawAttachment(attached)
+	}
+}
+
+// relayPath names which half of the relay plane produced an answer, and the
+// three are not bookkeeping: they can carry the same code and mean different
+// things, so what the worker may do with an answer depends on where it came
+// from.
+type relayPath uint8
+
+const (
+	// relayPathUnset is the zero value and is never a valid answer. It exists
+	// so that a relayAnswer nobody built through a constructor below cannot
+	// pass for the safest-looking path by accident: a mislabelled answer is
+	// how a live attempt gets ended by something that never authenticated.
+	relayPathUnset relayPath = iota
+	// relayShape is a frame refused on bytes nobody's key stands behind:
+	// before the header decoded, before its projections agreed, or before the
+	// signature over it verified. Its answer never names an attempt and never
+	// ends one.
+	relayShape
+	// relayRow is an answer derived from the durable row of an attempt this
+	// process is NOT running. It is a report about work already over, and it
+	// is what stops the Hub redelivering.
+	relayRow
+	// relayLive answers authenticated input for a running attempt. Terminal
+	// refusals use the persisted reason and are emitted once per attempt.
+	relayLive
+)
+
+// relayAnswer is what the relay plane produced for one inbound envelope: the
+// frame to send, and which path produced it.
+//
+// It is built through the three constructors below and nowhere else. The two
+// fields are independently assignable, and the whole safety of the plane rests
+// on them agreeing.
+type relayAnswer struct {
+	Frame *pairing.SignerFrame
+	Path  relayPath
+}
+
+// shapeAnswer is a refusal of bytes this signer could not authenticate.
+func shapeAnswer(frame *pairing.SignerFrame) relayAnswer {
+	return relayAnswer{Frame: frame, Path: relayShape}
+}
+
+// rowAnswer is what the durable row of an attempt this process is not running
+// earns. The frame may be nil: an attempt that has not begun here yet is
+// answered with silence.
+func rowAnswer(frame *pairing.SignerFrame) relayAnswer {
+	return relayAnswer{Frame: frame, Path: relayRow}
+}
+
+// liveAnswer is what the attempt this process is running answered about an
+// envelope it authenticated. The frame may be nil: a saturated queue, a hole
+// in the sender's sequence and an attempt closed underneath the delivery are
+// all answered with silence.
+func liveAnswer(frame *pairing.SignerFrame) relayAnswer {
+	return relayAnswer{Frame: frame, Path: relayLive}
+}
+
+// Stored releases the retained copy of an envelope the Hub confirms it holds.
+// A receipt naming an attempt or a message this process is not holding changes
+// nothing: it is a repeat, or it belongs to an attempt already over.
+func (r *Relay) Stored(_ context.Context, receipt pairing.RelayReceipt) error {
+	attempt, live := r.attemptFor(receipt.AttemptID)
+	if !live {
+		return nil
+	}
+
+	attempt.stored(receipt.MessageID)
+
+	return nil
+}
+
+// Extend moves one live attempt's lease forward. It does nothing for an
+// attempt this process is not, or not yet, running: an early control for an
+// attempt that has not opened here yet and a late one for an attempt already
+// gone both need no lease to move, and neither is an error -- the Hub's own
+// deadline for either is still what the row or the next Open will honour.
+func (r *Relay) Extend(attemptID ids.AttemptID, deadlineUnixMs int64) {
+	attempt, live := r.attemptFor(attemptID)
+	if !live {
+		return
+	}
+
+	attempt.extend(deadlineUnixMs)
+}
+
+// Stop marks the registry itself as shutting down, refusing every Open from
+// here on. It is separate from AbortNativeAttempts on purpose:
+// that sweep is called repeatedly in this package's own tests, as a
+// synchronous "has the attempt I am waiting for registered yet" probe
+// (relay_live_test.go, product_live_test.go), and folding stopped into it
+// would make the FIRST such probe — routinely issued before the attempt
+// under test has opened at all — refuse every Open after it for the rest of
+// the process, not just the ones a real shutdown means to refuse. Worker's
+// own AbortNativeAttempts (service.go), the one this registry's caller
+// actually reaches from the shutdown sequence, calls both; nothing here
+// requires them to run together.
+//
+// Safe to call more than once and concurrently with Open: both take r.mu, and
+// stopped only ever goes false-to-true, never back.
+func (r *Relay) Stop() {
+	r.attachmentMu.Lock()
+	defer r.attachmentMu.Unlock()
+	r.mu.Lock()
+	r.stopped = true
+	r.mu.Unlock()
+	r.withdrawAttachment(nil)
+}
+
+// AbortNativeAttempts ends every live computation and reports which attempts
+// were running, so their rows can be moved to a terminal state.
+//
+// It is the native half of shutdown step 6. The database work
+// belongs to the caller: this registry owns no transaction and no attempt
+// row.
+func (r *Relay) AbortNativeAttempts() []*account.Attempt {
+	r.mu.Lock()
+
+	live := r.live()
+
+	// Closed BEFORE they leave the registry, and under the lock a delivery
+	// takes to find one. That order is the whole guarantee: a delivery holding
+	// a pointer it looked up a moment ago finds the attempt already closed and
+	// answers nothing, where removing first would leave a window in which it
+	// acknowledged a message to a computation that no longer exists — and the
+	// Hub, holding that acknowledgement, would never redeliver it.
+	for _, attempt := range live {
+		attempt.close()
+	}
+
+	r.attempts = make(map[ids.AttemptID]*liveAttempt)
+	r.retryCursor = nil
+	r.retryPreferred = nil
+	r.mu.Unlock()
+
+	aborted := make([]*account.Attempt, 0, len(live))
+
+	for _, attempt := range live {
+		// Stopped and cancelled AFTER close, outside the lock: close is what
+		// the registry's own race with a concurrent delivery needs under the
+		// lock (above), but the run itself -- whatever is still inside
+		// Send/Receive under opened.Context -- has been waiting on THIS,
+		// not on close, all along. Without it, a session no goroutine is
+		// waiting on any more would sit through its own
+		// lease before this shutdown step's effect ever reached it. Stop
+		// before cancel, matching Open's own release, so goleak never
+		// observes an armed timer this attempt no longer owns.
+		attempt.lease.Stop()
+		attempt.cancel()
+
+		aborted = append(aborted, &account.Attempt{ //nolint:exhaustruct_v5 // the two axes the caller acts on.
+			AttemptID: attempt.binding.AttemptID,
+			Kind:      attempt.binding.Kind,
+		})
+	}
+
+	return aborted
+}
+
+// Abort ends ONE live attempt: the native computation stops, every Receive
+// still waiting is released, and the registry forgets it. What comes back is
+// the attempt the caller must move terminal, or nil when this process was not
+// running it at all.
+func (r *Relay) Abort(attemptID ids.AttemptID) *account.Attempt {
+	r.mu.Lock()
+	attempt, live := r.attempts[attemptID]
+
+	if live {
+		// Closed under the same lock and before the removal, for the reason
+		// AbortNativeAttempts states: once this returns, nothing can still
+		// acknowledge a message into the attempt it ended.
+		attempt.close()
+		delete(r.attempts, attemptID)
+		r.removeRetryAttempt(attempt)
+	}
+
+	r.mu.Unlock()
+
+	if !live {
+		return nil
+	}
+
+	// Same reason as AbortNativeAttempts' own pair, and the same order:
+	// close under the lock above is the registry's own guarantee, and
+	// stop-then-cancel here is what actually ends the native call using
+	// opened.Context, which nothing else does for a run no session is
+	// waiting on any more.
+	attempt.lease.Stop()
+	attempt.cancel()
+
+	//nolint:exhaustruct_v5 // the two axes the caller acts on.
+	return &account.Attempt{AttemptID: attempt.binding.AttemptID, Kind: attempt.binding.Kind}
+}
+
+// Open registers an attempt over a verified roster after a fresh persisted-state
+// check. Duplicate registrations are refused, including while results commit.
+//
+// Quiesce ends native transport activity; Release frees the registry slot after
+// outcome handling. Keeping these separate prevents both duplicate execution
+// during commit and decryption after the native computation has finished.
+//
+// The returned context survives session disconnects and ends through the attempt
+// lease or Quiesce. Native calls must use it rather than the announcement context.
+func (r *Relay) Open(
+	ctx context.Context, binding mpc.AttemptBinding, roster pairing.Roster, self ids.SignerID,
+) (mpc.OpenedAttempt, error) {
+	// Read outside r.mu; repository I/O must not hold the registry lock.
+	refusal := r.refuseSettledRow(ctx, binding.AttemptID)
+	if refusal != nil {
+		return mpc.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil}, refusal
+	}
+
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	attempt := newLiveAttempt(runCtx, cancel, r, binding, roster, self, r.envelopes, r.now)
+
+	r.mu.Lock()
+
+	// Checked before the registration it guards, under the same lock
+	// AbortNativeAttempts sets it under: a caller that resolved before the
+	// shutdown sweep ran and reaches here after it finished would otherwise
+	// register anyway, WithoutCancel having already stripped the one
+	// cancellation that could have ended it, and run to its own lease rather
+	// than this shutdown's bound -- for a signing attempt, holding its
+	// already-decrypted share in memory the whole time.
+	if r.stopped {
+		r.mu.Unlock()
+		attempt.lease.Stop()
+		cancel()
+
+		return mpc.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
+			fmt.Errorf("%w: this process is shutting down and refuses to start attempt %s",
+				ErrRelayStopped, binding.AttemptID)
+	}
+
+	if _, running := r.attempts[binding.AttemptID]; running {
+		r.mu.Unlock()
+		attempt.lease.Stop()
+		cancel()
+
+		// Context: ctx, not the zero value: a caller that used this without
+		// checking the error would otherwise carry a nil context into cb-mpc
+		// and fail deep inside it instead of at the call site it ignored.
+		return mpc.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
+			fmt.Errorf("%w: attempt %s is already running in this process", ErrJobBusy, binding.AttemptID)
+	}
+
+	r.attempts[binding.AttemptID] = attempt
+	r.addRetryAttempt(attempt)
+	r.mu.Unlock()
+
+	// Stop transport, lease and context when native execution returns, without
+	// releasing its registry slot during the caller's outcome handling.
+	quiesce := sync.OnceFunc(func() {
+		attempt.close()
+
+		// Stop before cancel, so goleak never observes an armed timer this
+		// attempt no longer owns.
+		attempt.lease.Stop()
+		cancel()
+	})
+
+	// Remove only this registration. A late release must not delete another
+	// run that reopened the same attempt ID after an abort.
+	release := sync.OnceFunc(func() { r.forgetAttempt(attempt) })
+
+	return mpc.OpenedAttempt{Transport: attempt, Context: runCtx, Quiesce: quiesce, Release: release}, nil
+}
+
+// Directory is the live session's discovery half. Resolving without a session
+// is not a failure to retry around: there is no Hub to ask, and the control
+// that started this attempt is still due there.
+func (r *Relay) Directory() (pairing.Directory, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.link == nil {
+		return nil, fmt.Errorf("%w: %w", ErrNoHubSession, errorz.BackendFailure)
+	}
+
+	return r.link.Directory, nil
+}
+
+// refuseSettledRow checks for an outcome committed since admission. The registry
+// membership check cannot detect a completed run whose slot was already freed.
+// Keep database IO outside the relay lock so it cannot block envelope delivery.
+// A missing row is not treated as a terminal outcome.
+func (r *Relay) refuseSettledRow(ctx context.Context, attemptID ids.AttemptID) error {
+	fresh, err := r.adopted.Attempt(ctx, attemptID)
+	if err != nil {
+		return fmt.Errorf("reading the attempt row before opening it: %w", err)
+	}
+
+	if fresh != nil && fresh.State.Terminal() {
+		return fmt.Errorf("%w: attempt %s is now %s", ErrAttemptRowSettled, attemptID, fresh.State)
+	}
+
+	return nil
+}
+
+// deliver validates one inbound envelope against the live attempt it names and
+// admits it, answering with the frame the outcome earns.
+//
+// A nil frame means "say nothing": a saturated queue, a hole in the sender's
+// sequence, an attempt that has not begun here yet or one that closed
+// underneath the delivery. The Hub retries all four by redelivering while the
+// attempt is inside its deadline.
+//
+// The two SHAPE refusals below come first, and they answer without naming an
+// attempt. Both are reachable by anything that can write bytes:
+// the header is not yet known to decode, and the routing fields beside it are
+// projections nobody signed. An answer naming an attempt would hand the Hub an
+// attempt-terminal code it may not mint a replacement under, for work this
+// signer is still running — one flipped byte, one dead epoch. Named as
+// STALE_ATTEMPT with no attempt id, the same frame is the informational form
+// this signer itself accepts from the Hub: the peer learns its
+// bytes were refused, and no attempt is closed by an unsigned claim.
+func (r *Relay) deliver(ctx context.Context, env pairing.Envelope) (relayAnswer, error) {
+	var none relayAnswer
+
+	header, err := envelope.DecodeHeader(env.HeaderCanonical)
+	if err != nil {
+		//nolint:nilerr // the refusal IS the answer; a frame-scoped refusal never ends the session.
+		return shapeAnswer(refuseShape(
+			"the relay envelope header did not decode", pairing.ClaimedCorrelation(env))), nil
+	}
+
+	if !projectionsAgree(env, header) {
+		return shapeAnswer(refuseShape(
+			"the relay envelope's routing fields disagree with its signed header",
+			signedCorrelation(header))), nil
+	}
+
+	attempt, live := r.attemptFor(ids.AttemptIDFromUUID(header.AttemptID))
+	if !live {
+		frame, unknownErr := r.answerForUnknownAttempt(ctx, header)
+		if unknownErr != nil {
+			return none, unknownErr
+		}
+
+		return rowAnswer(frame), nil
+	}
+
+	// The path is the attempt's OWN answer: what it produced before it could
+	// authenticate the envelope is a shape refusal, and only what it produced
+	// afterwards is a live one.
+	return attempt.admit(env, header, r.now()), nil
+}
+
+func (r *Relay) attemptFor(attemptID ids.AttemptID) (*liveAttempt, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	attempt, live := r.attempts[attemptID]
+
+	return attempt, live
+}
+
+// live snapshots the registry. The caller holds r.mu.
+func (r *Relay) live() []*liveAttempt {
+	live := make([]*liveAttempt, 0, len(r.attempts))
+	for _, attempt := range r.attempts {
+		live = append(live, attempt)
+	}
+
+	return live
+}
+
+// answerForUnknownAttempt uses durable state, not absence from memory, to
+// choose a terminal refusal. Native-state-lost, expired, and failed rows retain
+// their recorded terminal meaning.
+//
+// Missing, pending, or running rows receive no acknowledgement: envelopes may
+// arrive before local control admission, and redelivery must remain possible.
+// Succeeded rows also stay silent so a terminal refusal cannot invalidate a
+// successful result whose response is still in flight.
+func (r *Relay) answerForUnknownAttempt(
+	ctx context.Context, header envelope.Header,
+) (*pairing.SignerFrame, error) {
+	about := signedCorrelation(header)
+
+	adopted, err := r.adopted.Attempt(ctx, about.AttemptID)
+	if err != nil {
+		return nil, fmt.Errorf("reading the attempt a relay envelope names: %w", err)
+	}
+
+	if adopted == nil {
+		r.logEarlyEnvelope(about, "no attempt row")
+
+		return nil, nil //nolint:nilnil // the attempt has not started here yet; the Hub redelivers.
+	}
+
+	//nolint:exhaustive // the silent states are the default arm, and are named there.
+	switch adopted.State {
+	case account.AttemptStateNativeStateLost:
+		return refuseRelay(pairing.ErrorNativeStateLost,
+			"this attempt's native state is gone and no process can resume it", about), nil
+	case account.AttemptStateExpired:
+		return refuseRelay(pairing.ErrorAttemptExpired, "this attempt's deadline has passed", about), nil
+	case account.AttemptStateFailed:
+		return refuseRelay(pairing.ErrorStaleAttempt, "this attempt has already failed", about), nil
+	default:
+		r.logEarlyEnvelope(about, string(adopted.State))
+
+		return nil, nil //nolint:nilnil // the deliberate silence explained above.
+	}
+}
+
+// earlyEnvelopeBudget is how many unmatched envelopes one process describes in
+// full before it starts counting instead. The line is one an untrusted Hub can
+// ask for as fast as the socket allows, and the first few are the ones an
+// operator actually needs.
+const earlyEnvelopeBudget = 8
+
+// logEarlyEnvelope records an envelope that arrived for an attempt this
+// process is not running and was answered with silence. It is a debug line
+// because it is ORDINARY: on a healthy stand every ceremony produces a few.
+func (r *Relay) logEarlyEnvelope(about pairing.EnvelopeCorrelation, state string) {
+	count := r.early.Add(1)
+	if count > earlyEnvelopeBudget && count%earlyEnvelopeLogInterval != 0 {
+		return
+	}
+
+	log.Debug().Str("attempt_id", about.AttemptID.String()).
+		Str("message_id", about.MessageID.String()).
+		Str("account_id", about.AccountID.String()).
+		Str("attempt_state", state).Int64("seen_so_far", count).
+		Msg("holding a relay envelope for an attempt this process is not running yet")
+}
+
+// earlyEnvelopeLogInterval is how often the counted ones are reported past the
+// budget.
+const earlyEnvelopeLogInterval = 1024
+
+// projectionsAgree compares the routing fields the frame carries beside the
+// signed header against the header itself.
+//
+// The header is the only thing this signer acts on, so the comparison is not
+// how it learns where an envelope belongs -- it is how it refuses a Hub that
+// routed one envelope while its recipient would have verified another.
+func projectionsAgree(env pairing.Envelope, header envelope.Header) bool {
+	return identifiersAgree(env, header) && bindingsAgree(env, header) && orderingAgrees(env, header)
+}
+
+func identifiersAgree(env pairing.Envelope, header envelope.Header) bool {
+	return env.MessageID == ids.MessageIDFromUUID(header.MessageID) &&
+		env.AccountID == ids.AccountIDFromUUID(header.AccountID) &&
+		env.AttemptID == ids.AttemptIDFromUUID(header.AttemptID) &&
+		env.SenderSignerID == ids.SignerIDFromUUID(header.SenderSignerID) &&
+		env.RecipientSignerID == ids.SignerIDFromUUID(header.RecipientSignerID)
+}
+
+func bindingsAgree(env pairing.Envelope, header envelope.Header) bool {
+	return env.Suite == header.Suite &&
+		env.ProtocolVersion == header.ProtocolVersion &&
+		env.KeyEpoch == header.KeyEpoch &&
+		bytes.Equal(env.AccountManifestHash, []byte(header.AccountManifestHash))
+}
+
+func orderingAgrees(env pairing.Envelope, header envelope.Header) bool {
+	return env.Round == header.Round &&
+		env.Sequence == header.Sequence &&
+		env.IssuedAtUnixMs == header.CreatedAtUnixMs &&
+		env.ExpiresAtUnixMs == header.ExpiresAtUnixMs
+}
+
+func (r *Relay) forgetAttempt(attempt *liveAttempt) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.attempts[attempt.binding.AttemptID] == attempt {
+		delete(r.attempts, attempt.binding.AttemptID)
+		r.removeRetryAttempt(attempt)
+	}
+}

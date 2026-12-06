@@ -23,9 +23,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/testutil/factories/fake_account"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakeaccount"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/gokit/paging"
+	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 const (
@@ -123,7 +123,7 @@ func TestAccountLeavesUnprovisionedAxesAbsent(t *testing.T) {
 	// The factory's provisioning row is exactly the shape this case is
 	// about: the domain's own constructor has filled the axes adoption
 	// fills, and no axis DKG has not produced yet exists.
-	value := fake_account.Account()
+	value := fakeaccount.Account()
 
 	got := view.NewAccount(value)
 

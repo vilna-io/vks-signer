@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
-	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -35,7 +35,7 @@ import (
 
 type authHTTPFixture struct {
 	server    *httptest.Server
-	service   *auth_service.Service
+	service   *authservice.Service
 	repo      *postgres.AuthRepo
 	now       atomic.Int64
 	temporary string
@@ -64,7 +64,7 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 	require.NoError(t, err)
 	fixture := &authHTTPFixture{repo: postgres.NewAuthRepo(database)}
 	fixture.now.Store(time.Now().UTC().Truncate(30 * time.Second).Add(time.Second).Unix())
-	fixture.service = auth_service.New(
+	fixture.service = authservice.New(
 		fixture.repo,
 		postgres.NewManager(database),
 		authcrypto.NewPasswordHasher(),
@@ -72,7 +72,7 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 		custody.TOTPProtector(),
 		metadata.SignerID,
 		func() time.Time { return time.Unix(fixture.now.Load(), 0) },
-		auth_service.Config{
+		authservice.Config{
 			TempPasswordTTL:   24 * time.Hour,
 			SessionTTL:        12 * time.Hour,
 			SessionIdleTTL:    30 * time.Minute,
@@ -110,7 +110,7 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 	return fixture
 }
 
-func (fixture *authHTTPFixture) call(
+func (a *authHTTPFixture) call(
 	t *testing.T,
 	method, path, token string,
 	input any,
@@ -124,17 +124,17 @@ func (fixture *authHTTPFixture) call(
 		body = bytes.NewReader(encoded)
 	}
 
-	return fixture.raw(t, method, path, token, body, activity...)
+	return a.raw(t, method, path, token, body, activity...)
 }
 
-func (fixture *authHTTPFixture) raw(
+func (a *authHTTPFixture) raw(
 	t *testing.T,
 	method, path, token string,
 	body io.Reader,
 	activity ...string,
 ) authHTTPReply {
 	t.Helper()
-	request, err := http.NewRequestWithContext(t.Context(), method, fixture.server.URL+"/v1"+path, body)
+	request, err := http.NewRequestWithContext(t.Context(), method, a.server.URL+"/v1"+path, body)
 	require.NoError(t, err)
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
@@ -145,7 +145,7 @@ func (fixture *authHTTPFixture) raw(
 	for _, value := range activity {
 		request.Header.Add("X-Signer-Activity", value)
 	}
-	response, err := fixture.server.Client().Do(request)
+	response, err := a.server.Client().Do(request)
 	require.NoError(t, err)
 	defer response.Body.Close()
 	result := authHTTPReply{status: response.StatusCode, header: response.Header}
@@ -187,13 +187,13 @@ func (r authHTTPReply) flow(t *testing.T) string {
 
 const ownerPassword = "permanent-owner-password"
 
-func (fixture *authHTTPFixture) owner(t *testing.T) string {
+func (a *authHTTPFixture) owner(t *testing.T) string {
 	t.Helper()
-	login := fixture.call(t, "POST", "/sessions", "", map[string]any{"login": "owner", "password": fixture.temporary})
+	login := a.call(t, "POST", "/sessions", "", map[string]any{"login": "owner", "password": a.temporary})
 	require.Equal(t, 201, login.status)
 	require.Equal(t, "activation_required", login.flow(t))
 	old := login.token(t)
-	activated := fixture.call(
+	activated := a.call(
 		t,
 		"POST",
 		"/sessions/current/actions/activate",
@@ -202,18 +202,18 @@ func (fixture *authHTTPFixture) owner(t *testing.T) string {
 	)
 	require.Equal(t, 200, activated.status)
 	require.Equal(t, "authenticated", activated.flow(t))
-	require.Equal(t, 401, fixture.call(t, "GET", "/sessions/current", old, nil).status)
+	require.Equal(t, 401, a.call(t, "GET", "/sessions/current", old, nil).status)
 
 	return activated.token(t)
 }
 func passwordConfirmation(password string) map[string]any {
 	return map[string]any{"kind": "password", "password": password}
 }
-func (fixture *authHTTPFixture) code(t *testing.T, uri string) string {
+func (a *authHTTPFixture) code(t *testing.T, uri string) string {
 	t.Helper()
 	parsed, err := url.Parse(uri)
 	require.NoError(t, err)
-	code, err := totp.GenerateCode(parsed.Query().Get("secret"), time.Unix(fixture.now.Load(), 0))
+	code, err := totp.GenerateCode(parsed.Query().Get("secret"), time.Unix(a.now.Load(), 0))
 	require.NoError(t, err)
 
 	return code

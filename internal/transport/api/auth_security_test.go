@@ -14,7 +14,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 )
 
 func TestRealHTTPActivityAndBodyLimits(t *testing.T) {
@@ -320,7 +320,7 @@ func TestCanceledAuthenticationCannotCommitLater(t *testing.T) {
 	cancel()
 	_, err := fixture.service.CreateSession(
 		ctx,
-		auth_service.CreateSessionDTO{Login: "owner", Password: []byte(fixture.temporary)},
+		authservice.CreateSessionDTO{Login: "owner", Password: []byte(fixture.temporary)},
 	)
 	require.ErrorIs(t, err, context.Canceled)
 }

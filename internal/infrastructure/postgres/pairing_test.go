@@ -14,7 +14,7 @@ import (
 )
 
 // POST /v1/hub-pairing/actions/confirm runs as vks_signer_api, and its commit
-// path (internal/app/pairing_service.insert) takes the singleton's advisory
+// path (internal/app/pairingservice.insert) takes the singleton's advisory
 // lock and then calls HubPairingRepo.GetLock — a plain SELECT ... FOR UPDATE —
 // before ever inserting. Migration 000002 granted this role only SELECT and
 // INSERT on hub_pairing; FOR UPDATE additionally requires UPDATE privilege on

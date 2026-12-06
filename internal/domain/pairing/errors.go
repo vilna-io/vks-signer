@@ -74,7 +74,7 @@ var (
 	// ErrDirectoryUnreachable reports a resolve call that never reached the
 	// Hub to ask: the connection was down, or the call was cancelled or
 	// timed out before an answer arrived. It is the sibling of
-	// workers/announcement_responder's ErrNoHubSession -- same seam, same
+	// workers/announcementresponder's ErrNoHubSession -- same seam, same
 	// reconnect window, same "nothing native has started yet" reasoning --
 	// for the one condition only the outbound Hub adapter can tell apart
 	// from a genuine Hub answer: gRPC's own status code, which is why it is

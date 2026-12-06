@@ -97,7 +97,7 @@ func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(co
 // storageError attaches the StorageFailure classification to every
 // repository error. The execution seam (mpcattempt.Bindings reads through
 // these repositories) reads it back via errors.Is to decide leave-attempt-live
-// in workers/announcement_responder's classifyExecution.
+// in workers/announcementresponder's classifyExecution.
 func storageError(err error, operation string) error {
 	return fmt.Errorf("%s: %w: %w", operation, errorz.StorageFailure, err)
 }

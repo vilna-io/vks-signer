@@ -46,7 +46,7 @@ func TestForbiddenQuorumCannotSign(t *testing.T) {
 	// Guarded rather than indexed blind: a routing regression that returned a
 	// nil error with no signatures would otherwise panic the test binary on
 	// an out-of-range index, which under -count=10 discards the remaining
-	// runs and turns the gate's output into a panic trace instead of one red
+	// runs and turns the test output into a panic trace instead of one red
 	// test. ErrSignatureRouting makes this unreachable today; the check is
 	// for the evidence's robustness, not today's correctness.
 	if len(control.sigs[0]) != 1 {
@@ -64,11 +64,11 @@ func TestForbiddenQuorumCannotSign(t *testing.T) {
 	}
 
 	// The counter's liveness has to be a fact of THIS test, not borrowed from
-	// one outside the gate's -run filter: TestSignDigestsAnswersEveryDigestOnceUnderAMinimalQuorum
+	// one outside the test:quorum -run filter: TestSignDigestsAnswersEveryDigestOnceUnderAMinimalQuorum
 	// pins run.sent > 0 too, but it is not part of what mise run
 	// test:quorum runs. Without this, deleting mesh.Send's counter
 	// entirely would leave "the forbidden set exchanged 0 messages" trivially
-	// true for the wrong reason, and the gate would stay green.
+	// true for the wrong reason, and the suite would stay green.
 	if control.sent == 0 {
 		require.FailNow(
 			t,

@@ -4,7 +4,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	transactionservice "github.com/vilna-io/vks-signer/internal/app/transaction_service"
+	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 )
 

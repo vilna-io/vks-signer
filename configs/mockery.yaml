@@ -11,11 +11,11 @@ template: testify
 # Generate interaction mocks for these ports. Keep stateful protocol doubles and
 # scheduling-sensitive behavior in their owning test fixtures.
 packages:
-  github.com/vilna-io/vks-signer/internal/transport/announcement_responder:
+  github.com/vilna-io/vks-signer/internal/transport/announcementresponder:
     config: {}
     interfaces:
       MPCReactions:
-  github.com/vilna-io/vks-signer/internal/workers/announcement_responder:
+  github.com/vilna-io/vks-signer/internal/workers/announcementresponder:
     config: {}
     interfaces:
       Ceremonies:

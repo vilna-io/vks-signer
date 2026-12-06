@@ -12,7 +12,7 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 	"google.golang.org/grpc/credentials"
 
-	accountservice "github.com/vilna-io/vks-signer/internal/app/account_service"
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
@@ -20,8 +20,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/internal/transport/announcement_responder"
-	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcement_responder"
+	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // ProvideDatabase adapts the pool to the repository handle. The pool itself is
@@ -94,13 +94,13 @@ func ProvideDialer(
 //
 // The three the architecture fixes -- the one-second unpaired poll, the
 // control queue capacity of 64 and the control concurrency of 2 -- are read
-// from transport/announcement_responder's own constants and cannot be reached from any
+// from transport/announcementresponder's own constants and cannot be reached from any
 // environment variable. That is the whole difference between a bound an
 // operator may tune and a protocol constant an operator may break: a signer
 // polling once a minute is slow, but a signer with one control strand or a
 // queue of one is a signer that behaves differently on the wire.
-func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcement_responder.Config {
-	runtime := announcement_responder.NormativeConfig()
+func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.Config {
+	runtime := announcementresponder.NormativeConfig()
 
 	runtime.HandshakeTimeout = cfg.HandshakeTimeout
 	runtime.HeartbeatInterval = cfg.HeartbeatInterval

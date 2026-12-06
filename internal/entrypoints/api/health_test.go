@@ -21,7 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
-	pairingservice "github.com/vilna-io/vks-signer/internal/app/pairing_service"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
@@ -34,7 +34,7 @@ const (
 
 	// routingDelayForTest is the drain window this test observes from the
 	// outside: readiness has to be seen withdrawn AND the API has to be seen
-	// still answering inside it, on a machine running the rest of the gate.
+	// still answering inside it, on a machine running the rest of the test run.
 	routingDelayForTest = 2 * time.Second
 )
 

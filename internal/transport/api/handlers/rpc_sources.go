@@ -7,7 +7,7 @@ import (
 
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	rpcsourceservice "github.com/vilna-io/vks-signer/internal/app/rpcsource_service"
+	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
 )
 

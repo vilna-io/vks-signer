@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	auditservice "github.com/vilna-io/vks-signer/internal/app/audit_service"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	"github.com/vilna-io/vks-signer/internal/view"

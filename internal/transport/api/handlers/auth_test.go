@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	"github.com/vilna-io/vks-signer/internal/app/auth_service"
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/testutil/authfixture"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
@@ -268,7 +268,7 @@ func (s *authProjectionService) Authenticate(context.Context, string, bool) (aut
 
 func (s *authProjectionService) CreateSession(
 	_ context.Context,
-	dto auth_service.CreateSessionDTO,
+	dto authservice.CreateSessionDTO,
 ) (view.AuthIssuedSession, error) {
 	require.Equal(s.t, "Owner", dto.Login)
 	require.Equal(s.t, []byte("password"), dto.Password)
@@ -302,7 +302,7 @@ func (s *authProjectionService) VerifyTOTP(
 func (s *authProjectionService) Activate(
 	_ context.Context,
 	p auth.Principal,
-	dto auth_service.ActivateDTO,
+	dto authservice.ActivateDTO,
 ) (view.AuthIssuedSession, error) {
 	s.check(p)
 	require.Equal(s.t, []byte("new-password"), dto.Password)
@@ -323,7 +323,7 @@ func (s *authProjectionService) CreateTOTPSetup(_ context.Context, p auth.Princi
 func (s *authProjectionService) ConfirmTOTPSetup(
 	_ context.Context,
 	p auth.Principal,
-	dto auth_service.ConfirmSetupDTO,
+	dto authservice.ConfirmSetupDTO,
 ) (*view.AuthIssuedSession, error) {
 	s.check(p)
 	require.Equal(s.t, "123456", dto.Code)
@@ -335,7 +335,7 @@ func (s *authProjectionService) ConfirmTOTPSetup(
 func (s *authProjectionService) ChangePassword(
 	_ context.Context,
 	p auth.Principal,
-	dto auth_service.ChangePasswordDTO,
+	dto authservice.ChangePasswordDTO,
 ) error {
 	s.check(p)
 	require.Equal(s.t, []byte("new-password"), dto.Password)
@@ -354,7 +354,7 @@ func (s *authProjectionService) DisableTOTP(_ context.Context, p auth.Principal,
 func (s *authProjectionService) ListUsers(
 	_ context.Context,
 	p auth.Principal,
-	_ auth_service.ListUsersDTO,
+	_ authservice.ListUsersDTO,
 ) (view.AuthUsers, error) {
 	s.check(p)
 
@@ -370,7 +370,7 @@ func (s *authProjectionService) GetUser(_ context.Context, p auth.Principal, _ a
 func (s *authProjectionService) CreateUser(
 	_ context.Context,
 	p auth.Principal,
-	dto auth_service.CreateUserDTO,
+	dto authservice.CreateUserDTO,
 ) (view.AuthCredentialsIssued, error) {
 	s.check(p)
 	require.Equal(s.t, "Operator", dto.Login)

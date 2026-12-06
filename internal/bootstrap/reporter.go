@@ -63,14 +63,14 @@ func prepareReport(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 // It never forwards SDK payloads, URLs or credentials to logs.
 type reporterDiagnostics struct{ logger zerolog.Logger }
 
-func (diagnostics reporterDiagnostics) Write(data []byte) (int, error) {
+func (r reporterDiagnostics) Write(data []byte) (int, error) {
 	text := string(data)
 	if strings.Contains(text, "issue with sending") || strings.Contains(text, "Failed to") ||
 		strings.Contains(text, "Could not encode") || strings.Contains(text, "buffer being full") ||
 		strings.Contains(text, "Too many requests") || strings.Contains(text, "failed with") ||
 		strings.Contains(text, "failed because") ||
 		strings.Contains(text, "Unexpected status code") || strings.Contains(text, "HTTP request failed") {
-		diagnostics.logger.Warn().Msg("error reporter delivery failed or queue full")
+		r.logger.Warn().Msg("error reporter delivery failed or queue full")
 	}
 
 	return len(data), nil

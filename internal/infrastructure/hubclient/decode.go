@@ -258,7 +258,7 @@ func decodeAccountClosed(wire *relayv1.AccountClosed) (pairing.HubFrame, error) 
 // It is decoded here, inside decodeSessionFrame's own switch, rather than
 // through decodeControlAnnouncement: an abort must reach a run that can be
 // holding the control strand for the whole of a multi-round ceremony, so it
-// travels the MPC lane (route(), transport/announcement_responder) the way
+// travels the MPC lane (route(), transport/announcementresponder) the way
 // an attempt-terminal protocol error already does, not the control lane
 // every class decodeControlAnnouncement builds for.
 //

@@ -23,7 +23,7 @@ const (
 	HubFrameError
 	// HubFrameCeremonyAbort is the Hub's own statement that one ceremony
 	// attempt is over. It travels the MPC lane rather than the control one
-	// (route(), transport/announcement_responder): an abort must reach a run
+	// (route(), transport/announcementresponder): an abort must reach a run
 	// that can hold the control strand for the whole of a multi-round
 	// ceremony, and the MPC lane is the path already built to carry an
 	// attempt-scoped instruction past that.

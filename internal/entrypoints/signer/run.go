@@ -14,7 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	"github.com/vilna-io/vks-signer/internal/transport/announcement_responder"
+	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
 const binaryName = "signer"
@@ -37,7 +37,7 @@ func Run(ctx context.Context) (err error) {
 // optional.
 type observers struct {
 	listening  func(string)
-	supervisor func(*announcement_responder.Supervisor)
+	supervisor func(*announcementresponder.Supervisor)
 	custody    func(*keyprotector.SignerCustodian)
 }
 
@@ -60,7 +60,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Track the supervisor's pairing-poll progress before starting probes.
 	// Session-scoped strands have separate deadlines; see LoopLivenessWindow.
 	supervisorConfig := ProvideSupervisorConfig(cfg.HubSession)
-	livenessWindow := announcement_responder.LoopLivenessWindow(supervisorConfig)
+	livenessWindow := announcementresponder.LoopLivenessWindow(supervisorConfig)
 
 	dog := watchdog.New()
 	// reproduced with `golangci-lint run --enable-only staticcheck
@@ -130,7 +130,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Each strand may hold a connection for an entire unit of work.
 	bootstrap.WarnIfPoolUndersized(
 		pool,
-		announcement_responder.NormativeControlConcurrency+announcement_responder.NormativeMPCConcurrency,
+		announcementresponder.NormativeControlConcurrency+announcementresponder.NormativeMPCConcurrency,
 		"signer_session",
 	)
 
