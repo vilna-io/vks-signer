@@ -70,7 +70,7 @@ func (Sealed) MarshalJSON() ([]byte, error) {
 // keys.
 //
 // The field ORDER here is the storage format. Changing it makes every row
-// already written unreadable, and there is no recovery in this PoC.
+// already written unreadable, and there is no recovery path.
 func (s Sealed) Encode() []byte {
 	return canonical.New().
 		Uint64(s.KDFVersion).

@@ -234,7 +234,7 @@ func binaryImportersOf(t *testing.T, target string) []string {
 }
 
 // goList runs the real build graph query. GOWORK=off is explicit for the same
-// reason every gate command spells it: this module resolves through published
+// reason every repository command spells it: this module resolves through published
 // versions and a stray workspace file must not change what is measured.
 func goList(t *testing.T, format, pattern string) string {
 	t.Helper()

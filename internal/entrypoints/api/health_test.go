@@ -34,7 +34,7 @@ const (
 
 	// routingDelayForTest is the drain window this test observes from the
 	// outside: readiness has to be seen withdrawn AND the API has to be seen
-	// still answering inside it, on a machine running the rest of the gate.
+	// still answering inside it, on a machine running the rest of the test run.
 	routingDelayForTest = 2 * time.Second
 )
 
