@@ -9,6 +9,39 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 6. The application layer is split by audience and answers lookups with a found flag
+
+**Date:** 2026-12-07 · **Status:** accepted
+
+**Context.** The account, audit, vault and transaction services served two callers with
+different rights: an operator acting through the manager, and the signer process acting on
+its own. One type carried both, so the authorizer and the human-attributing auditor were
+optional, and the automatic path ran with them unset behind type assertions and nil
+branches. The auth service's repository was one wide port. Lookups reported a miss as a nil
+result, which the `nilnil` linter had to be silenced for. Worker packages imported the
+application services' request and result types.
+
+**Decision.**
+- Each service type serves one audience. The manager-facing type requires its authorizer and
+  its auditor; the signer process calls types of its own (account lifecycle, audit chain,
+  vault and transaction announcements). There is no mode in which a check is skipped.
+- The auth service's repository is four ports: settings, users, sessions and TOTP factors.
+  A method that needs several rows to be consistent (the session sweep) stays on the port
+  that owns the rows it deletes.
+- A lookup answers `(value, found, error)`; an absent row is `found == false` and callers
+  branch on the flag, never on nil. An operation that can settle or stay pending returns a
+  typed outcome instead of a nil result. The `nilnil` suppressions are removed.
+- A constructor with more than six dependencies takes a `Params` struct, and only the
+  application layer is exempt from the six-argument limit.
+- Workers own their announcement request and result types. Plain-field adapters in
+  `internal/bootstrap` translate them to the application services, so the workers package
+  does not import the application layer.
+- The transaction manager rolls a unit back when its callback panics and when its request is
+  cancelled, and reports a unit that ended with its request as a storage failure.
+
+**Consequences.** Client-visible behaviour does not change. A new service states its
+audience in its type, and a new lookup returns a found flag.
+
 ## 5. Domain packages declare a kind, and a refused transition keeps its table error
 
 **Date:** 2026-12-07 · **Status:** accepted
