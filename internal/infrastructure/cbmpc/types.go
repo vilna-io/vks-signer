@@ -1,6 +1,7 @@
 package cbmpc
 
 import (
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 )
 
@@ -23,6 +24,17 @@ type (
 	CreateShareResult = mpc.CreateShareResult
 	// SignDigestsRequest is one signer's side of a signing ceremony.
 	SignDigestsRequest = mpc.SignDigestsRequest
-	// Transport carries protocol messages between parties.
-	Transport = mpc.Transport
 )
+
+// Transport carries protocol messages between parties.
+//
+// Implementations buffer by sender and end a blocked call at the attempt's
+// lease, not at a deadline of their own: the deadline is one, shared with the
+// Hub, which extends it as the attempt makes progress, and a native MPC call
+// invokes these methods from work that cannot be interrupted and passes them
+// no context of its own, so the lease is the only bound a Receive waits on.
+// Payload bytes must never be logged.
+type Transport interface {
+	Send(to ids.SignerID, payload []byte) error
+	Receive(from ids.SignerID) ([]byte, error)
+}

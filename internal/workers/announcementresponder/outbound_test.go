@@ -38,8 +38,8 @@ func (*collectingSession) ResolveSigners(
 	return nil, nil
 }
 
-func (s *collectingSession) link() pairing.Link {
-	return pairing.Link{Send: s.send, Directory: s}
+func (s *collectingSession) link() Link {
+	return Link{Send: s.send, Directory: s}
 }
 
 func (s *collectingSession) send(frame pairing.SignerFrame) bool {

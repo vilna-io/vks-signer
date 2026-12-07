@@ -735,7 +735,7 @@ func (f *fakeStream) push(t *testing.T, frame pairing.HubFrame) {
 // connect" without racing the supervisor's own pace.
 type fakeDialer struct {
 	mu        sync.Mutex
-	outcomes  []func() (pairing.Stream, error)
+	outcomes  []func() (announcementresponder.Stream, error)
 	calls     int
 	endpoints []string
 	opened    []*fakeStream
@@ -752,7 +752,7 @@ func (f *fakeStream) resolvedIdentities() [][]ids.SignerID {
 	return append([][]ids.SignerID(nil), f.resolved...)
 }
 
-func newFakeDialer(outcomes ...func() (pairing.Stream, error)) *fakeDialer {
+func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fakeDialer {
 	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: nil}
 }
 
@@ -764,7 +764,7 @@ func newFakeDialer(outcomes ...func() (pairing.Stream, error)) *fakeDialer {
 // which `go test -race` reports and an ordinary run does not.
 func alwaysOpens() *fakeDialer {
 	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
-	dialer.outcomes = []func() (pairing.Stream, error){func() (pairing.Stream, error) {
+	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 
 		dialer.mu.Lock()
@@ -783,13 +783,13 @@ func alwaysOpens() *fakeDialer {
 func refusesThenOpens(refusals int) *fakeDialer {
 	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
 
-	outcomes := make([]func() (pairing.Stream, error), 0, refusals+1)
+	outcomes := make([]func() (announcementresponder.Stream, error), 0, refusals+1)
 	for range refusals {
 		outcomes = append(outcomes, refusingDial())
 	}
 
 	// The last outcome is the one the dialer repeats forever.
-	outcomes = append(outcomes, func() (pairing.Stream, error) {
+	outcomes = append(outcomes, func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 
 		dialer.mu.Lock()
@@ -812,7 +812,7 @@ func refusesThenOpens(refusals int) *fakeDialer {
 // stream's first moment so the HANDSHAKE's own send meets it.
 func alwaysOpensUnread() *fakeDialer {
 	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
-	dialer.outcomes = []func() (pairing.Stream, error){func() (pairing.Stream, error) {
+	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 		stream.blockSends()
 
@@ -826,7 +826,7 @@ func alwaysOpensUnread() *fakeDialer {
 	return dialer
 }
 
-func (d *fakeDialer) Connect(ctx context.Context, endpoint string) (pairing.Stream, error) {
+func (d *fakeDialer) Connect(ctx context.Context, endpoint string) (announcementresponder.Stream, error) {
 	d.mu.Lock()
 
 	d.calls++
@@ -880,8 +880,8 @@ func (d *fakeDialer) stream(t *testing.T, index int) *fakeStream {
 
 var errDialRefused = errors.New("connection refused")
 
-func refusingDial() func() (pairing.Stream, error) {
-	return func() (pairing.Stream, error) { return nil, errDialRefused }
+func refusingDial() func() (announcementresponder.Stream, error) {
+	return func() (announcementresponder.Stream, error) { return nil, errDialRefused }
 }
 
 // recorder collects the shutdown steps in the order they ran, which is the
@@ -1148,7 +1148,7 @@ func (h *harness) failure(t *testing.T) error {
 // useDialer replaces the supervisor with one built on a real dialer. It is
 // used by the end-to-end test alone: everything else runs on the in-memory
 // stream, which is what makes the classification tests deterministic.
-func (h *harness) useDialer(t *testing.T, dialer pairing.Dialer) {
+func (h *harness) useDialer(t *testing.T, dialer announcementresponder.Dialer) {
 	t.Helper()
 
 	require.Nil(t, h.dialer, "useDialer replaces the fake dialer and must be called on a harness without one")
@@ -1281,8 +1281,8 @@ func (h *harness) blockDial(t *testing.T, entered chan struct{}) {
 
 // openingDial hands back a stream nobody drives: it is enough for a test that
 // only needs the dial to succeed.
-func openingDial() func() (pairing.Stream, error) {
-	return func() (pairing.Stream, error) { return newFakeStream(), nil }
+func openingDial() func() (announcementresponder.Stream, error) {
+	return func() (announcementresponder.Stream, error) { return newFakeStream(), nil }
 }
 
 // expectSession pins the Attach call every served session's MPC strand makes:

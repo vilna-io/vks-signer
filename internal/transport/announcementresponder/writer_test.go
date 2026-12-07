@@ -16,7 +16,7 @@ import (
 // leasedSession is the session the writer's send path needs, built through the
 // same constructor every other test uses so the lease is never missing, with
 // the stream it writes to.
-func leasedSession(stream pairing.Stream) *session {
+func leasedSession(stream Stream) *session {
 	sess := newTestSession(1, 1, 1)
 	sess.stream = stream
 	sess.config.DrainTimeout = 5 * time.Second

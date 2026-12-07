@@ -131,7 +131,7 @@ func TestAStopDuringTheDialIsPrompt(t *testing.T) {
 
 	dialing := make(chan struct{})
 
-	dialer := newFakeDialer(func() (pairing.Stream, error) {
+	dialer := newFakeDialer(func() (announcementresponder.Stream, error) {
 		close(dialing)
 
 		return nil, errDialRefused

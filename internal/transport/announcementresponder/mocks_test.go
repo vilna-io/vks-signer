@@ -10,6 +10,7 @@ import (
 	mock "github.com/stretchr/testify/mock"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // NewMockMPCReactions creates a new instance of MockMPCReactions. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
@@ -106,7 +107,7 @@ func (_c *MockMPCReactions_Abort_Call) RunAndReturn(run func(ctx context.Context
 }
 
 // Attach provides a mock function for the type MockMPCReactions
-func (_mock *MockMPCReactions) Attach(link pairing.Link) func() {
+func (_mock *MockMPCReactions) Attach(link announcementresponder.Link) func() {
 	ret := _mock.Called(link)
 
 	if len(ret) == 0 {
@@ -114,7 +115,7 @@ func (_mock *MockMPCReactions) Attach(link pairing.Link) func() {
 	}
 
 	var r0 func()
-	if returnFunc, ok := ret.Get(0).(func(pairing.Link) func()); ok {
+	if returnFunc, ok := ret.Get(0).(func(announcementresponder.Link) func()); ok {
 		r0 = returnFunc(link)
 	} else {
 		if ret.Get(0) != nil {
@@ -130,16 +131,16 @@ type MockMPCReactions_Attach_Call struct {
 }
 
 // Attach is a helper method to define mock.On call
-//   - link pairing.Link
+//   - link announcementresponder.Link
 func (_e *MockMPCReactions_Expecter) Attach(link any) *MockMPCReactions_Attach_Call {
 	return &MockMPCReactions_Attach_Call{Call: _e.mock.On("Attach", link)}
 }
 
-func (_c *MockMPCReactions_Attach_Call) Run(run func(link pairing.Link)) *MockMPCReactions_Attach_Call {
+func (_c *MockMPCReactions_Attach_Call) Run(run func(link announcementresponder.Link)) *MockMPCReactions_Attach_Call {
 	_c.Call.Run(func(args mock.Arguments) {
-		var arg0 pairing.Link
+		var arg0 announcementresponder.Link
 		if args[0] != nil {
-			arg0 = args[0].(pairing.Link)
+			arg0 = args[0].(announcementresponder.Link)
 		}
 		run(
 			arg0,
@@ -153,7 +154,7 @@ func (_c *MockMPCReactions_Attach_Call) Return(fn func()) *MockMPCReactions_Atta
 	return _c
 }
 
-func (_c *MockMPCReactions_Attach_Call) RunAndReturn(run func(link pairing.Link) func()) *MockMPCReactions_Attach_Call {
+func (_c *MockMPCReactions_Attach_Call) RunAndReturn(run func(link announcementresponder.Link) func()) *MockMPCReactions_Attach_Call {
 	_c.Call.Return(run)
 	return _c
 }

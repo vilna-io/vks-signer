@@ -19,15 +19,15 @@ import (
 
 const totpPurpose = "vks-signer/auth-totp/v1"
 
-// totpProtector retains only a domain-separated authentication key. Construct
+// TOTPProtector retains only a domain-separated authentication key. Construct
 // the cipher per operation so Close destroys the only retained key buffer.
-type totpProtector struct {
+type TOTPProtector struct {
 	mu       sync.Mutex
 	key      *secretbuf.Buf
 	signerID ids.SignerID
 }
 
-func (p *Protector) deriveTOTP(signerID ids.SignerID) (*totpProtector, error) {
+func (p *Protector) deriveTOTP(signerID ids.SignerID) (*TOTPProtector, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	err := p.usableMaster()
@@ -45,7 +45,7 @@ func (p *Protector) deriveTOTP(signerID ids.SignerID) (*totpProtector, error) {
 		return nil, werr.Wrapf(err, "TOTP custody")
 	}
 
-	return &totpProtector{mu: sync.Mutex{}, key: key, signerID: signerID}, nil
+	return &TOTPProtector{mu: sync.Mutex{}, key: key, signerID: signerID}, nil
 }
 
 // Encoding is fixed: five UTF-8 fields, each prefixed by its uint32 big-endian
@@ -67,7 +67,7 @@ func totpAAD(binding auth.TOTPBinding) []byte {
 	return aad
 }
 
-func (p *totpProtector) SealTOTP(ctx context.Context, binding auth.TOTPBinding, plaintext []byte) ([]byte, error) {
+func (p *TOTPProtector) SealTOTP(ctx context.Context, binding auth.TOTPBinding, plaintext []byte) ([]byte, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	err := p.valid(ctx, binding)
@@ -89,7 +89,7 @@ func (p *totpProtector) SealTOTP(ctx context.Context, binding auth.TOTPBinding, 
 	return cipher.Seal(sealed, sealed[1:], plaintext, totpAAD(binding)), nil
 }
 
-func (p *totpProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, sealed []byte) (*secretbuf.Buf, error) {
+func (p *TOTPProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, sealed []byte) (*secretbuf.Buf, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	err := p.valid(ctx, binding)
@@ -112,7 +112,7 @@ func (p *totpProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, 
 	return secretbuf.Wrap(plaintext), nil
 }
 
-func (p *totpProtector) valid(ctx context.Context, binding auth.TOTPBinding) error {
+func (p *TOTPProtector) valid(ctx context.Context, binding auth.TOTPBinding) error {
 	err := ctx.Err()
 	if err != nil {
 		return werr.Wrapf(err, "TOTP custody")
@@ -127,7 +127,7 @@ func (p *totpProtector) valid(ctx context.Context, binding auth.TOTPBinding) err
 	return nil
 }
 
-func (p *totpProtector) close() {
+func (p *TOTPProtector) close() {
 	if p == nil {
 		return
 	}
@@ -137,4 +137,4 @@ func (p *totpProtector) close() {
 	p.key = nil
 }
 
-func (c *APICustodian) TOTPProtector() auth.TOTPProtector { return c.totp }
+func (c *APICustodian) TOTPProtector() *TOTPProtector { return c.totp }

@@ -11,6 +11,7 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -19,7 +20,7 @@ import (
 // Rows embeds only the unsupported portion of the repository. Unsupported calls panic;
 // the four authorization reads below select explicit fixture identifiers.
 type Rows struct {
-	auth.Repository
+	authservice.Repository
 
 	User     auth.User
 	Session  *auth.Session

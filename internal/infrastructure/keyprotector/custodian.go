@@ -28,7 +28,7 @@ const masterKeyFilename = "master.key"
 // APICustodian retains identity signing and distinct narrow TOTP/RPC-purpose keys.
 // Root and encryption-private capabilities are destroyed before OpenAPI returns.
 type APICustodian struct {
-	totp      *totpProtector
+	totp      *TOTPProtector
 	rpcSource *rpcSourceProtector
 	metadata  domainsigner.Identity
 	keys      *identityKeys

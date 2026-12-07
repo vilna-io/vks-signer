@@ -1,0 +1,88 @@
+package signer
+
+import (
+	"context"
+
+	"github.com/vilna-io/vks-core/chain"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
+	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
+)
+
+// The runtime, the executor and the adapters each declare the narrow port they
+// call, in their own vocabulary, so none of them names another's package. The
+// three adapters below join the two sides at the one place allowed to see both.
+
+// hubDialer is the gRPC adapter as the supervisor's dialer: the adapter returns
+// its concrete stream, and the supervisor names it by the methods it calls.
+type hubDialer struct{ client *hubclient.Client }
+
+// NewHubDialer presents the gRPC adapter as the supervisor's dialer.
+func NewHubDialer(client *hubclient.Client) announcementresponder.Dialer {
+	return hubDialer{client: client}
+}
+
+func (d hubDialer) Connect(ctx context.Context, endpoint string) (announcementresponder.Stream, error) {
+	stream, err := d.client.Connect(ctx, endpoint)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the adapter's own wrapped error, passed through unchanged.
+	}
+
+	return stream, nil
+}
+
+// mpcBackend is the cb-mpc adapter as the executor's backend: both name the
+// transport a native call talks through, each as its own interface.
+type mpcBackend struct{ backend *cbmpc.Backend }
+
+// NewMPCBackend presents the cb-mpc adapter as the executor's backend.
+func NewMPCBackend(backend *cbmpc.Backend) mpcattempt.MPC { return mpcBackend{backend: backend} }
+
+func (b mpcBackend) Descriptors() []mpc.Descriptor { return b.backend.Descriptors() }
+
+func (b mpcBackend) CreateShare(
+	ctx context.Context, req mpc.CreateShareRequest, transport mpcattempt.Transport,
+) (mpc.CreateShareResult, error) {
+	return b.backend.CreateShare(ctx, req, transport) //nolint:wrapcheck // the adapter's own wrapped error.
+}
+
+func (b mpcBackend) SignDigests(
+	ctx context.Context, req mpc.SignDigestsRequest, material mpc.Material, transport mpcattempt.Transport,
+) ([]chain.Signature, error) {
+	return b.backend.SignDigests(ctx, req, material, transport) //nolint:wrapcheck // the adapter's own wrapped error.
+}
+
+// nativeAttempts is the runtime's registry of live attempts as the executor's
+// registry: the executor asks for an opened attempt and the runtime answers in
+// its own type.
+type nativeAttempts struct {
+	relay *workersannouncementresponder.Relay
+}
+
+func (a nativeAttempts) Directory() (mpcattempt.Directory, error) {
+	directory, err := a.relay.Directory()
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the registry's own wrapped error, passed through unchanged.
+	}
+
+	return directory, nil
+}
+
+func (a nativeAttempts) Open(
+	ctx context.Context, binding mpc.AttemptBinding, roster pairing.Roster, self ids.SignerID,
+) (mpcattempt.OpenedAttempt, error) {
+	opened, err := a.relay.Open(ctx, binding, roster, self)
+
+	return mpcattempt.OpenedAttempt{
+		Transport: opened.Transport,
+		Context:   opened.Context,
+		Quiesce:   opened.Quiesce,
+		Release:   opened.Release,
+	}, err //nolint:wrapcheck // the registry's own wrapped error, passed through unchanged.
+}

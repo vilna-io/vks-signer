@@ -8,6 +8,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // Every port below is declared by its consumer and satisfied by an adapter
@@ -129,7 +130,7 @@ type ControlReactions interface {
 type MPCReactions interface {
 	Deliver(ctx context.Context, envelope pairing.Envelope) (*pairing.SignerFrame, error)
 	Stored(ctx context.Context, receipt pairing.RelayReceipt) error
-	Attach(link pairing.Link) func()
+	Attach(link workersannouncementresponder.Link) func()
 	Terminate(ctx context.Context, reported pairing.ProtocolError) error
 	ExtendLease(ctx context.Context, attemptID ids.AttemptID, announcedUnixMs int64) error
 	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
@@ -146,4 +147,42 @@ type MPCReactions interface {
 type SessionDrain interface {
 	AbortNativeAttempts(ctx context.Context) error
 	QuarantinePendingMaterial(ctx context.Context) error
+}
+
+// Stream is one open Hub session as everything above the gRPC adapter sees
+// it: frames in, frames out, directory lookup on the same stream, and a
+// close that is safe to call more than once.
+//
+// Send and Recv may each be called from one goroutine at a time -- the session
+// runs exactly one reader and one serialized writer, which is what the
+// underlying bidirectional stream allows -- and Close may be called from any
+// goroutine at any time, including while a Recv is blocked, because closing is
+// how a blocked Recv is unblocked.
+//
+// ResolveSigners is the untrusted discovery half of the channel: correlated
+// requests on this authenticated stream, answered with public keys and nothing
+// else, and cancelled when the caller or this session ends. Every bundle it
+// returns is checked against the accepted vault manifest's own fingerprints by
+// pairing.VerifyRoster before a single byte is sealed to it.
+//
+// Implemented in internal/infrastructure/hubclient.
+type Stream interface {
+	Send(frame pairing.SignerFrame) error
+	Recv() (pairing.HubFrame, error)
+	Close() error
+	ResolveSigners(ctx context.Context, signerIDs []ids.SignerID) ([]pairing.SignerBundle, error)
+}
+
+// Dialer opens a stream to the pinned relay endpoint. The endpoint is the raw
+// relay address persisted at pairing time; no scheme, no path.
+//
+// Implemented in internal/infrastructure/hubclient.
+type Dialer interface {
+	Connect(ctx context.Context, endpoint string) (Stream, error)
+}
+
+// DirectoryRequestSource exposes requests to the session's existing single writer.
+// Replies are consumed by the adapter's same reader before business dispatch.
+type DirectoryRequestSource interface {
+	DirectoryRequests() <-chan pairing.SignerFrame
 }

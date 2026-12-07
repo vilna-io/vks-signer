@@ -44,7 +44,7 @@ type commitment struct {
 // refusal there is attempt-terminal and carries PUBLIC_KEY_MISMATCH, which the
 // Worker turns into the frame the Hub acts on.
 //
-// The mpc.OpenedAttempt it returns carries the RUN's own context, not the one
+// The OpenedAttempt it returns carries the RUN's own context, not the one
 // this method was called with: the caller's native call and the writes that
 // follow it must use that one, so a session that ends while the native job is
 // still going does not reach it (Open's own doc explains why).
@@ -54,8 +54,8 @@ func (e *Execution) attempt(
 	committed commitment,
 	participants []ids.SignerID,
 	kind account.AttemptKind,
-) (mpc.OpenedAttempt, error) {
-	var none mpc.OpenedAttempt
+) (OpenedAttempt, error) {
+	var none OpenedAttempt
 
 	self, err := e.identity.Metadata(ctx)
 	if err != nil {

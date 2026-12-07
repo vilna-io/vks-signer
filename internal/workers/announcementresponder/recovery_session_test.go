@@ -146,7 +146,7 @@ type recoveryWorker struct {
 	stored   chan pairing.RelayReceipt
 }
 
-func (w *recoveryWorker) Attach(link pairing.Link) func() {
+func (w *recoveryWorker) Attach(link workersannouncementresponder.Link) func() {
 	detach := w.Worker.Attach(link)
 	close(w.attached)
 
@@ -226,7 +226,7 @@ func newRecoverySessionPeer(hub *sessiontest.Hub) *recoverySessionPeer {
 	}
 }
 
-func (p *recoverySessionPeer) Connect(context.Context, string) (pairing.Stream, error) {
+func (p *recoverySessionPeer) Connect(context.Context, string) (transport.Stream, error) {
 	p.connections.Add(1)
 
 	return p, nil

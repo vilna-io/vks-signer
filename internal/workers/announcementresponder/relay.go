@@ -56,7 +56,7 @@ type Relay struct {
 
 	mu             sync.Mutex
 	attempts       map[ids.AttemptID]*liveAttempt
-	link           *pairing.Link
+	link           *Link
 	attachmentMu   sync.Mutex
 	attachment     *relayAttachment
 	retryCursor    *liveAttempt
@@ -92,7 +92,7 @@ func NewRelay(envelopes Envelopes, adopted AdoptedAttempts, now func() time.Time
 // Attach publishes a session and offers a bounded retransmission pass for
 // still-live attempts. Retransmission uses the original sealed envelope bytes.
 // The returned function withdraws the session.
-func (r *Relay) Attach(link pairing.Link) func() {
+func (r *Relay) Attach(link Link) func() {
 	r.attachmentMu.Lock()
 	defer r.attachmentMu.Unlock()
 	r.withdrawAttachment(nil)
@@ -327,11 +327,11 @@ func (r *Relay) Abort(attemptID ids.AttemptID) *AbortedAttempt {
 // lease or Quiesce. Native calls must use it rather than the announcement context.
 func (r *Relay) Open(
 	ctx context.Context, binding mpc.AttemptBinding, roster pairing.Roster, self ids.SignerID,
-) (mpc.OpenedAttempt, error) {
+) (OpenedAttempt, error) {
 	// Read outside r.mu; repository I/O must not hold the registry lock.
 	refusal := r.refuseSettledRow(ctx, binding.AttemptID)
 	if refusal != nil {
-		return mpc.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil}, refusal
+		return OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil}, refusal
 	}
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -351,7 +351,7 @@ func (r *Relay) Open(
 		attempt.lease.Stop()
 		cancel()
 
-		return mpc.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
+		return OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
 			werr.Wrapf(
 				ErrRelayStopped,
 				"this process is shutting down and refuses to start attempt %s",
@@ -367,7 +367,7 @@ func (r *Relay) Open(
 		// Context: ctx, not the zero value: a caller that used this without
 		// checking the error would otherwise carry a nil context into cb-mpc
 		// and fail deep inside it instead of at the call site it ignored.
-		return mpc.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
+		return OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
 			werr.Wrapf(ErrJobBusy, "attempt %s is already running in this process", binding.AttemptID)
 	}
 
@@ -390,13 +390,13 @@ func (r *Relay) Open(
 	// run that reopened the same attempt ID after an abort.
 	release := sync.OnceFunc(func() { r.forgetAttempt(attempt) })
 
-	return mpc.OpenedAttempt{Transport: attempt, Context: runCtx, Quiesce: quiesce, Release: release}, nil
+	return OpenedAttempt{Transport: attempt, Context: runCtx, Quiesce: quiesce, Release: release}, nil
 }
 
 // Directory is the live session's discovery half. Resolving without a session
 // is not a failure to retry around: there is no Hub to ask, and the control
 // that started this attempt is still due there.
-func (r *Relay) Directory() (pairing.Directory, error) {
+func (r *Relay) Directory() (Directory, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 

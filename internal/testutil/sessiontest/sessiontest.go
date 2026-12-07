@@ -220,9 +220,11 @@ func (Settings) SetHubName(
 }
 
 // Dialer hands the supervisor the one channel this harness built for it.
-type Dialer struct{ Stream pairing.Stream }
+type Dialer struct{ Stream announcementresponder.Stream }
 
-func (d Dialer) Connect(context.Context, string) (pairing.Stream, error) { return d.Stream, nil }
+func (d Dialer) Connect(context.Context, string) (announcementresponder.Stream, error) {
+	return d.Stream, nil
+}
 
 // Config is the session configuration a harness runs under: normative where
 // the architecture fixes a value, and generous where a test would otherwise
@@ -257,7 +259,7 @@ const (
 // on its own tick, so a full lane costs a retry rather than a message.
 const inboundCapacity = 512
 
-// Channel is one signer's end of the Hub relay as a pairing.Stream.
+// Channel is one signer's end of the Hub relay as a announcementresponder.Stream.
 //
 // Outbound: the handshake and the heartbeat are answered by the Hub double
 // itself; everything else — envelopes, acknowledgements, refusals — is handed

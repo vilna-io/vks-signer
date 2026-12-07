@@ -26,8 +26,6 @@ type AuthRepo struct {
 	sql      *sqlc.Queries
 }
 
-var _ auth.Repository = (*AuthRepo)(nil)
-
 func NewAuthRepo(database *Database) *AuthRepo { return &AuthRepo{database: database, sql: sqlc.New()} }
 func authTime(t null.Null[time.Time]) pgtype.Timestamptz {
 	if !t.Valid {

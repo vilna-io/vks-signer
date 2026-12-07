@@ -9,7 +9,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
-	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/bitcoinrpc"
@@ -66,7 +65,7 @@ func ProvideAuthConfig(cfg config.AuthConfig) authservice.Config {
 		TOTPDraftTTL:      cfg.TOTPDraftTTL,
 	}
 }
-func ProvideAuthProtector(custodian *keyprotector.APICustodian) auth.TOTPProtector {
+func ProvideAuthProtector(custodian *keyprotector.APICustodian) authservice.TOTPProtector {
 	return custodian.TOTPProtector()
 }
 func ProvideAuthSignerID(custodian *keyprotector.APICustodian) (ids.SignerID, error) {

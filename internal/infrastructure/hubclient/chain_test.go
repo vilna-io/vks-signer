@@ -22,6 +22,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // The chain a refusal actually travels: protobuf in, this package's decoder,
@@ -260,7 +261,7 @@ func (unusedRelayPlane) Stored(context.Context, pairing.RelayReceipt) error {
 	panic("an undecodable frame reached the relay plane")
 }
 
-func (unusedRelayPlane) Attach(pairing.Link) func() { return func() {} }
+func (unusedRelayPlane) Attach(workersannouncementresponder.Link) func() { return func() {} }
 
 func (unusedRelayPlane) Terminate(context.Context, pairing.ProtocolError) error {
 	panic("an undecodable frame reached the relay plane")

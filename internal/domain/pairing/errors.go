@@ -84,3 +84,15 @@ var (
 	// failure this signer has always treated as attempt-terminal.
 	ErrDirectoryUnreachable = errors.New("the Hub could not be reached to resolve this attempt's participants")
 )
+
+// Unknown frame classes and malformed session-plane fields are process-terminal:
+// the signer cannot safely continue an unsupported session contract.
+//
+// Malformed payloads in known attempt-frame classes are different: they refuse
+// a frame or attempt without ending the process. Separate sentinels preserve
+// this distinction across the adapter and session layers, preventing malformed
+// peer input from forcing a signer restart.
+var (
+	ErrUnmappableFrame  = errors.New("frame is not in the V1 contract")
+	ErrUndecodableFrame = errors.New("frame payload does not decode")
+)

@@ -15,7 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
-	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
@@ -86,8 +85,8 @@ func ProvideDialer(
 	cfg config.HubSessionConfig,
 	backend *cbmpc.Backend,
 	transport credentials.TransportCredentials,
-) pairing.Dialer {
-	return hubclient.NewWithTransport(cfg.DialTimeout, descriptorsForPairing(backend), transport)
+) announcementresponder.Dialer {
+	return NewHubDialer(hubclient.NewWithTransport(cfg.DialTimeout, descriptorsForPairing(backend), transport))
 }
 
 // ProvideSupervisorConfig builds the runtime's bounds: the tunable ones from
@@ -137,13 +136,13 @@ func ProvideMaterialCustody(custodian *keyprotector.SignerCustodian) mpcattempt.
 func ProvideAttestor(custodian *keyprotector.SignerCustodian) mpcattempt.Attestor { return custodian }
 
 // ProvideMPCBackend hands the cb-mpc adapter to the native executor.
-func ProvideMPCBackend(backend *cbmpc.Backend) mpcattempt.MPC { return backend }
+func ProvideMPCBackend(backend *cbmpc.Backend) mpcattempt.MPC { return NewMPCBackend(backend) }
 
 // ProvideNativeAttempts hands the runtime's own registry of live attempts to
 // the adapter that computes them. The registry outlives every session; the
 // adapter borrows it for the length of one attempt.
 func ProvideNativeAttempts(relay *workersannouncementresponder.Relay) mpcattempt.Attempts {
-	return relay
+	return NewNativeAttempts(relay)
 }
 
 // ProvideClock hands the process's one UTC clock to every service and worker of the graph.

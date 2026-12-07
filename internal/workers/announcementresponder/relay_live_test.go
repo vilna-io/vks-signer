@@ -27,6 +27,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
@@ -361,8 +362,8 @@ func newRelayParty(t *testing.T, hub *relayhubtest.Hub, now func() time.Time, ho
 	})
 
 	party.execution = mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
-		Backend:  cbmpc.New(),
-		Attempts: party.relay,
+		Backend:  entrypoint.NewMPCBackend(cbmpc.New()),
+		Attempts: entrypoint.NewNativeAttempts(party.relay),
 		Bindings: party.bindings,
 		Custody:  custody,
 		Identity: party,

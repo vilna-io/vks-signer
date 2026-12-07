@@ -217,7 +217,7 @@ func TestAuthorizeUsesCurrentRows(t *testing.T) {
 type scheduledManager struct {
 	authservice.Manager
 
-	repo            auth.Repository
+	repo            authservice.Repository
 	nth, calls      int
 	exclusive       bool
 	locked, release chan struct{}

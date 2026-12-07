@@ -122,7 +122,7 @@ type liveAttempts struct {
 	directory *fakeDirectory
 
 	mu        sync.Mutex
-	transport mpc.Transport
+	transport mpcattempt.Transport
 	bindings  []mpc.AttemptBinding
 	opened    atomic.Int64
 	// Count both Release and Quiesce calls so tests can observe premature or
@@ -138,7 +138,7 @@ type liveAttempts struct {
 // in this package's own tests before this method could return anything but
 // nil -- which is exactly why defect A's classification went untested from
 // this side of the layer boundary.
-func (a *liveAttempts) Directory() (pairing.Directory, error) {
+func (a *liveAttempts) Directory() (mpcattempt.Directory, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -151,7 +151,7 @@ func (a *liveAttempts) Directory() (pairing.Directory, error) {
 
 func (a *liveAttempts) Open(
 	_ context.Context, binding mpc.AttemptBinding, _ pairing.Roster, _ ids.SignerID,
-) (mpc.OpenedAttempt, error) {
+) (mpcattempt.OpenedAttempt, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -159,7 +159,7 @@ func (a *liveAttempts) Open(
 	a.opened.Add(1)
 
 	// Keep attempt lifetime independent of the announcement caller.
-	return mpc.OpenedAttempt{
+	return mpcattempt.OpenedAttempt{
 		Transport: a.transport,
 		Context:   context.Background(),
 		Quiesce:   func() { a.quiesced.Add(1) },
@@ -177,7 +177,7 @@ func (a *liveAttempts) failDirectory(err error) {
 	a.directoryErr = err
 }
 
-func (a *liveAttempts) use(transport mpc.Transport) {
+func (a *liveAttempts) use(transport mpcattempt.Transport) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -509,11 +509,30 @@ var executionChains = chain.Set{
 	protocol.FamilyBitcoin: bitcoin.Family{},
 }
 
+// nativeBackend presents the cb-mpc adapter as the executor's backend. Each side
+// names the transport it talks through as its own interface, and the process's
+// composition root joins them the same way.
+type nativeBackend struct{ backend *cbmpc.Backend }
+
+func (b nativeBackend) Descriptors() []mpc.Descriptor { return b.backend.Descriptors() }
+
+func (b nativeBackend) CreateShare(
+	ctx context.Context, req mpc.CreateShareRequest, transport mpcattempt.Transport,
+) (mpc.CreateShareResult, error) {
+	return b.backend.CreateShare(ctx, req, transport)
+}
+
+func (b nativeBackend) SignDigests(
+	ctx context.Context, req mpc.SignDigestsRequest, material mpc.Material, transport mpcattempt.Transport,
+) ([]chain.Signature, error) {
+	return b.backend.SignDigests(ctx, req, material, transport)
+}
+
 // execution builds the adapter under test for one party, over the real cb-mpc
 // backend and this party's real custodian.
 func (v *mpcVault) execution(party *mpcParty) *mpcattempt.Execution {
 	return mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
-		Backend:  cbmpc.New(),
+		Backend:  nativeBackend{backend: cbmpc.New()},
 		Attempts: party.attempts,
 		Bindings: party.bindings,
 		Custody:  party.custody,
@@ -551,7 +570,7 @@ func run(t *testing.T, parties int, fn func(index int)) {
 }
 
 // mesh wires N in-process parties together. It is addressed by signer id
-// because mpc.Transport is.
+// because Transport is.
 type mesh struct {
 	self  ids.SignerID
 	inbox map[ids.SignerID]chan []byte

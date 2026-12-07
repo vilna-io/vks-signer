@@ -16,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -64,8 +65,8 @@ func TestAShutdownRaceBetweenResolveAndOpenZeroesTheShare(t *testing.T) {
 	recorder := &recordingCustody{inner: subject.custody, last: nil}
 
 	execution := mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
-		Backend:  cbmpc.New(),
-		Attempts: stopBeforeOpen{Relay: subject.relay},
+		Backend:  entrypoint.NewMPCBackend(cbmpc.New()),
+		Attempts: stopBeforeOpen{Attempts: entrypoint.NewNativeAttempts(subject.relay), relay: subject.relay},
 		Bindings: subject.bindings,
 		Custody:  recorder,
 		Identity: subject,
@@ -114,13 +115,15 @@ func TestAShutdownRaceBetweenResolveAndOpenZeroesTheShare(t *testing.T) {
 
 // Only the shutdown instant is controlled; registration uses the real relay.
 type stopBeforeOpen struct {
-	*workersannouncementresponder.Relay
+	mpcattempt.Attempts
+
+	relay *workersannouncementresponder.Relay
 }
 
 func (s stopBeforeOpen) Open(
 	ctx context.Context, binding mpc.AttemptBinding, roster pairing.Roster, self ids.SignerID,
-) (mpc.OpenedAttempt, error) {
-	s.Stop()
+) (mpcattempt.OpenedAttempt, error) {
+	s.relay.Stop()
 
-	return s.Relay.Open(ctx, binding, roster, self)
+	return s.Attempts.Open(ctx, binding, roster, self)
 }

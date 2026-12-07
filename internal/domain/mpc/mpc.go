@@ -10,8 +10,6 @@
 package mpc
 
 import (
-	"context"
-
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -99,42 +97,6 @@ type SignDigestsRequest struct {
 	// suite with the material row's authenticated suite and refuse a mismatch.
 	MaterialSuite protocol.Suite
 	Requests      []chain.SigningRequest
-}
-
-// Transport carries protocol messages between parties.
-//
-// Implementations buffer by sender and end a blocked call at the attempt's
-// lease, not at a deadline of their own: the deadline is one, shared with the
-// Hub, which extends it as the attempt makes progress, and a native MPC call
-// invokes these methods from work that cannot be interrupted and passes them
-// no context of its own, so the lease is the only bound a Receive waits on.
-// Payload bytes must never be logged.
-type Transport interface {
-	Send(to ids.SignerID, payload []byte) error
-	Receive(from ids.SignerID) ([]byte, error)
-}
-
-// OpenedAttempt binds native transport to the attempt's lifetime and registry slot.
-// Context follows the lease and process drain, not the requesting session.
-//
-// Quiesce must run when the native call returns, even on failure. It stops the
-// transport, lease and context so completed computations cannot accept envelopes.
-// Release only frees the registry slot and waits until outcome handling finishes,
-// preventing a competing run while the caller is still recording the result.
-type OpenedAttempt struct {
-	Transport Transport
-	// Context is the run's own, not a request-scoped value passed through by
-	// convention — this is exactly the field a native attempt execution
-	// needs a context.Context struct field for.
-	Context context.Context //nolint:containedctx // the run's own lifetime; see the type doc above.
-	// Quiesce ends this run's own live shape -- unblocks anything still
-	// waiting on it, stops its lease timer, cancels Context -- the instant
-	// the native call that used them returns. The caller runs it under its
-	// own defer, at that exact point, win or lose; it is never held open
-	// past it.
-	Quiesce func()
-	// Release frees the registry slot after the caller finishes outcome handling.
-	Release func()
 }
 
 // AttemptBinding is everything an inbound envelope must agree with to belong

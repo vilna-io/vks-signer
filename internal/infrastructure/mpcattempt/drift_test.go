@@ -156,13 +156,13 @@ type forgingBackend struct {
 func (forgingBackend) Descriptors() []mpc.Descriptor { return recordingBackend{}.Descriptors() }
 
 func (forgingBackend) CreateShare(
-	context.Context, mpc.CreateShareRequest, mpc.Transport,
+	context.Context, mpc.CreateShareRequest, mpcattempt.Transport,
 ) (mpc.CreateShareResult, error) {
 	return mpc.CreateShareResult{Material: nil, PublicKey: nil}, nil
 }
 
 func (b forgingBackend) SignDigests(
-	context.Context, mpc.SignDigestsRequest, mpc.Material, mpc.Transport,
+	context.Context, mpc.SignDigestsRequest, mpc.Material, mpcattempt.Transport,
 ) ([]chain.Signature, error) {
 	return []chain.Signature{{Index: 0, Value: b.value}}, nil
 }
