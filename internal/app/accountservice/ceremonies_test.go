@@ -207,13 +207,13 @@ func (*liveAttempts) Insert(context.Context, *account.Attempt) (bool, error) {
 }
 
 func (a *liveAttempts) GetByAttemptID(_ context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
-	return a.attempts[attemptID], true, nil
+	return a.attempts[attemptID], a.attempts[attemptID] != nil, nil
 }
 
 func (a *liveAttempts) GetLockByAttemptID(
 	_ context.Context, attemptID ids.AttemptID,
 ) (*account.Attempt, bool, error) {
-	return a.attempts[attemptID], true, nil
+	return a.attempts[attemptID], a.attempts[attemptID] != nil, nil
 }
 
 func (a *liveAttempts) UpdateOutcome(context.Context, *account.Attempt) (int64, error) {

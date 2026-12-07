@@ -754,7 +754,7 @@ func (f *fakeAcceptedVaults) GetByVaultHash(_ context.Context, hash string) (*va
 		return nil, false, f.err
 	}
 
-	return f.byHash[hash], true, nil
+	return f.byHash[hash], f.byHash[hash] != nil, nil
 }
 
 // fakeAccounts is the account PROJECTION only. Admission is not here and

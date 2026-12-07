@@ -211,7 +211,7 @@ func (s *seamStore) Insert(_ context.Context, value *vault.Vault) (bool, error) 
 }
 
 func (s *seamStore) GetByVaultID(context.Context, ids.VaultID) (*vault.Vault, bool, error) {
-	return s.vault.Clone(), true, nil
+	return s.vault.Clone(), s.vault.Clone() != nil, nil
 }
 
 func (s *seamStore) GetByVaultHash(
@@ -221,7 +221,7 @@ func (s *seamStore) GetByVaultHash(
 		return nil, false, nil
 	}
 
-	return s.vault.Clone(), true, nil
+	return s.vault.Clone(), s.vault.Clone() != nil, nil
 }
 
 func (s *seamStore) GetLockByVaultID(
@@ -285,7 +285,7 @@ func (s seamTransactions) GetByIntentID(
 		return nil, false, nil
 	}
 
-	return s.store.txn.Clone(), true, nil
+	return s.store.txn.Clone(), s.store.txn.Clone() != nil, nil
 }
 
 func (s seamTransactions) GetLockByIntentID(
@@ -368,7 +368,7 @@ func (s seamAttempts) GetByAttemptID(
 		return nil, false, nil
 	}
 
-	return s.store.attempt.Clone(), true, nil
+	return s.store.attempt.Clone(), s.store.attempt.Clone() != nil, nil
 }
 
 func (s seamAttempts) GetLockByAttemptID(
@@ -398,7 +398,7 @@ type seamAccounts struct{ store *seamStore }
 func (s seamAccounts) GetByAccountID(
 	context.Context, ids.AccountID,
 ) (*account.Account, bool, error) {
-	return s.store.described.Clone(), true, nil
+	return s.store.described.Clone(), s.store.described.Clone() != nil, nil
 }
 
 // ── the audit chain ──────────────────────────────────────────────────────

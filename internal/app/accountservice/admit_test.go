@@ -125,14 +125,14 @@ func (a *admitAccounts) GetByAccountID(
 	_ context.Context,
 	accountID ids.AccountID,
 ) (*account.Account, bool, error) {
-	return a.stored[accountID], true, nil
+	return a.stored[accountID], a.stored[accountID] != nil, nil
 }
 
 func (a *admitAccounts) GetLockByAccountID(
 	_ context.Context,
 	accountID ids.AccountID,
 ) (*account.Account, bool, error) {
-	return a.stored[accountID], true, nil
+	return a.stored[accountID], a.stored[accountID] != nil, nil
 }
 
 func (a *admitAccounts) UpdateProjection(_ context.Context, value *account.Account) (int64, error) {

@@ -162,7 +162,7 @@ func (r *testRepository) GetByIntentID(
 		return nil, false, nil
 	}
 
-	return r.item.Clone(), true, nil
+	return r.item.Clone(), r.item.Clone() != nil, nil
 }
 
 func (r *testRepository) GetLockByIntentID(
@@ -174,10 +174,10 @@ func (r *testRepository) GetLockByIntentID(
 	}
 
 	if r.locked != nil {
-		return r.locked.Clone(), true, nil
+		return r.locked.Clone(), r.locked.Clone() != nil, nil
 	}
 
-	return r.item.Clone(), true, nil
+	return r.item.Clone(), r.item.Clone() != nil, nil
 }
 
 func (r *testRepository) UpdateDecision(

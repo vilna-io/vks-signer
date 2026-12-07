@@ -214,7 +214,7 @@ func (r *testRepository) Insert(_ context.Context, value *vault.Vault) (bool, er
 }
 
 func (r *testRepository) GetByVaultID(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
-	return r.item.Clone(), true, nil
+	return r.item.Clone(), r.item.Clone() != nil, nil
 }
 
 func (r *testRepository) GetByVaultHash(
@@ -229,7 +229,7 @@ func (r *testRepository) GetByVaultHash(
 		return nil, false, nil
 	}
 
-	return r.item.Clone(), true, nil
+	return r.item.Clone(), r.item.Clone() != nil, nil
 }
 
 func (r *testRepository) GetLockByVaultID(
@@ -245,10 +245,10 @@ func (r *testRepository) GetLockByVaultID(
 	}
 
 	if r.locked != nil {
-		return r.locked.Clone(), true, nil
+		return r.locked.Clone(), r.locked.Clone() != nil, nil
 	}
 
-	return r.item.Clone(), true, nil
+	return r.item.Clone(), r.item.Clone() != nil, nil
 }
 
 func (r *testRepository) UpdateDecision(_ context.Context, value *vault.Vault) (int64, error) {

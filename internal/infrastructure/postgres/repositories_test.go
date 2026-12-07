@@ -248,11 +248,11 @@ func TestVaultRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), affected)
 
-	found, present, err := repo.GetByVaultID(t.Context(), stale.VaultID)
+	found, _, err := repo.GetByVaultID(t.Context(), stale.VaultID)
 	require.NoError(t, err)
 	require.Equal(t, vault.StateExpired, found.State)
 	require.Equal(t, sweptAt, found.UpdatedAt)
-	require.False(t, present)
+	require.Nil(t, found.Acceptance, "expiry is not a decision and must not mint one")
 
 	found, _, err = repo.GetByVaultID(t.Context(), open.VaultID)
 	require.NoError(t, err)
@@ -826,10 +826,10 @@ func TestTransactionRepo_StoresAResultOnlyForTheAttemptTheRowHolds(t *testing.T)
 	require.Equal(t, int64(0), updateResult(t, manager, repo, row, replaced),
 		"a result was stored for an attempt the transaction no longer points at")
 
-	stored, found, err := repo.GetByIntentID(t.Context(), row.IntentID)
+	stored, _, err := repo.GetByIntentID(t.Context(), row.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StateSigning, stored.State)
-	require.False(t, found)
+	require.Nil(t, stored.Result, "a refused result was written anyway")
 
 	// The attempt the row holds succeeds.
 	require.Equal(t, int64(1), updateResult(t, manager, repo, row, held),
@@ -915,13 +915,13 @@ func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), affected)
 
-	found, present, err := repo.GetByIntentID(t.Context(), stale.IntentID)
+	found, _, err := repo.GetByIntentID(t.Context(), stale.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StateExpired, found.State)
 	require.Equal(t, sweptAt, found.UpdatedAt)
 	require.True(t, found.FailureCode.Valid, "the sweep's failure word is the database's own")
 	require.Equal(t, "expired", found.FailureCode.Val)
-	require.False(t, present)
+	require.Nil(t, found.Decision, "expiry is not a decision and must not mint one")
 
 	found, _, err = repo.GetByIntentID(t.Context(), open.IntentID)
 	require.NoError(t, err)

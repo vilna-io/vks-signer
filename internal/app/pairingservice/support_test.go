@@ -178,7 +178,7 @@ func (r *stubRepository) Lock(context.Context) error {
 func (r *stubRepository) GetLock(context.Context) (*pairing.HubPairing, bool, error) {
 	r.lockedBeforeRead = r.locks > 0
 
-	return r.current.Clone(), true, nil
+	return r.current.Clone(), r.current.Clone() != nil, nil
 }
 
 func (r *stubRepository) Insert(_ context.Context, value *pairing.HubPairing) (bool, error) {

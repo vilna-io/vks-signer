@@ -1255,10 +1255,10 @@ func TestParticipationIsAtomicAndTerminalFailuresStayTerminal(t *testing.T) {
 				require.Nil(t, after.Result)
 				require.False(t, after.FailureCode.Valid)
 				require.Equal(t, before.View, after.View)
-				ended, found, readErr := attempts.GetByAttemptID(t.Context(), attemptID)
+				ended, _, readErr := attempts.GetByAttemptID(t.Context(), attemptID)
 				require.NoError(t, readErr)
 				require.Equal(t, account.AttemptStateSucceeded, ended.State)
-				require.False(t, found)
+				require.Nil(t, ended.ResponseBytes)
 				require.False(t, ended.ResponseHash.Valid)
 				require.Equal(t, ended.EndedAt.Val, after.UpdatedAt)
 				if outcome == "historical" {
