@@ -72,6 +72,10 @@ func (m *Manager) DoConsistentRead(ctx context.Context, fn func(context.Context)
 	}, fn)
 }
 
+// rollbackTimeout bounds the rollback that releases a unit after its request
+// context is gone.
+const rollbackTimeout = 5 * time.Second
+
 func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(context.Context) error) error {
 	if _, ok := ctx.Value(transactionContextKey{}).(pgx.Tx); ok {
 		return fn(ctx)
@@ -82,10 +86,23 @@ func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(co
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "beginning postgres transaction")
 	}
 
+	// A callback that panics never reaches the return below; the deferred
+	// rollback releases the transaction and the panic continues to the caller.
+	settled := false
+
+	defer func() {
+		if !settled {
+			_ = rollback(ctx, tx)
+		}
+	}()
+
 	txContext := context.WithValue(ctx, transactionContextKey{}, tx)
 	err = fn(txContext)
+
+	settled = true
+
 	if err != nil {
-		rollbackErr := tx.Rollback(ctx)
+		rollbackErr := rollback(ctx, tx)
 		if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
 			return werr.Wrapf(
 				errors.Join(errorz.StorageFailure, errors.Join(err, rollbackErr)),
@@ -102,6 +119,16 @@ func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(co
 	}
 
 	return nil
+}
+
+// rollback runs under a context detached from the request's cancellation and
+// bounded by rollbackTimeout: a cancelled request must still release its
+// transaction, and a rollback that could wait forever would hold the caller.
+func rollback(ctx context.Context, tx pgx.Tx) error {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+	defer cancel()
+
+	return tx.Rollback(cleanup)
 }
 
 func encodeTimestamp(value time.Time) pgtype.Timestamptz {
