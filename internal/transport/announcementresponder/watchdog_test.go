@@ -21,10 +21,10 @@ import (
 // production code under test has no such out; only this stub does.
 type wedgedPairings struct{}
 
-func (wedgedPairings) Get(ctx context.Context) (*pairing.HubPairing, error) {
+func (wedgedPairings) Get(ctx context.Context) (*pairing.HubPairing, bool, error) {
 	<-ctx.Done()
 
-	return nil, ctx.Err()
+	return nil, false, ctx.Err()
 }
 
 func (wedgedPairings) AdvanceSessionGeneration(context.Context, time.Time) (*pairing.HubPairing, error) {

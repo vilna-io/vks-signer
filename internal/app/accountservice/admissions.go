@@ -16,7 +16,7 @@ import (
 // The split is what keeps a refused admission's evidence. AdmitInTransaction
 // writes the account and records nothing about a refusal; RecordAdmissionRefusal
 // appends that evidence afterwards, outside the transaction the refusal rolled
-// back. *Service implements both, and Service.Admit is the same two halves
+// back. *Lifecycle implements both, and Lifecycle.Admit is the same two halves
 // composed for a caller that holds no transaction of its own.
 type Admission interface {
 	AdmitInTransaction(
@@ -38,6 +38,8 @@ type Admission interface {
 // the vault the manifest names and the backend descriptors this build
 // announces. Folding those into Ceremonies would drag the crypto backend into
 // a graph that exists to be small.
+//
+// Kind: worker-facing surface.
 type Admissions struct {
 	manager    Manager
 	admission  Admission

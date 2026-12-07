@@ -146,6 +146,34 @@ linters:
             - pkg: go.uber.org/multierr
               desc: aggregate independent failures with errors.Join
 
+        # The application layer names no driver, transport or broker type:
+        # a use case states an intent and the composition seam supplies the driver, so
+        # `pgx.Tx`, `*sql.DB`, an HTTP request, a gRPC status, a protobuf message or a
+        # broker client in an `internal/app` signature is a port that cannot be satisfied
+        # without the adapter's own import. Composition files are the seam and are
+        # exempt by name: `providers.go` binds a concrete adapter to the package's own
+        # port and `wire.go` lists the providers. Tests are not read.
+        app-purity:
+          list-mode: lax
+          files:
+            - "**/internal/app/**"
+            - "!$test"
+            - "!**/providers.go"
+            - "!**/wire.go"
+          deny:
+            - pkg: github.com/jackc/pgx
+              desc: a port speaks domain types; the transaction rides the context
+            - pkg: database/sql
+              desc: a port speaks domain types; the transaction rides the context
+            - pkg: net/http
+              desc: the application layer names no transport type; a handler decodes into a DTO
+            - pkg: google.golang.org/grpc
+              desc: the application layer names no transport type; a handler decodes into a DTO
+            - pkg: google.golang.org/protobuf
+              desc: the application layer names no wire type; the transport maps it to a DTO
+            - pkg: github.com/nats-io
+              desc: the application layer names no broker type; a worker or an adapter owns it
+
         # The domain layer's purity, machine-checked, as an allow-list
         # go-arch-lint governs this module's own components;
         # third-party infrastructure is outside its reach (depOnAnyVendor), so the
@@ -554,7 +582,11 @@ linters:
           # a package owes it. revive's rule demands one from every package.
           disabled: true
         - name: argument-limit
-          disabled: true
+          # Six, and for `internal/app/` only: the exclusion below drops it
+          # everywhere else. More than six dependencies is a call site where two
+          # same-shaped ports sit side by side and a swap compiles, so the service
+          # takes one `Params` struct, every field named.
+          arguments: [6]
         - name: max-public-structs
           arguments: [30]
         - name: receiver-naming
@@ -668,6 +700,12 @@ linters:
           - wrapcheck
           - gocognit
           - maintidx
+      # The argument limit is the application layer's:
+      # a transport handler, a worker constructor or a repository method has its own
+      # shape and is judged by the rules of its layer, not by a count.
+      - path-except: '^internal/app/'
+        linters: [revive]
+        text: '^argument-limit'
       # The scoped forbidigo patterns above bind only where their message says:
       # `path` exempts the places allowed to do the thing, `path-except` every
       # path but the one it is forbidden in.

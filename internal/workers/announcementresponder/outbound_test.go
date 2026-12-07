@@ -793,7 +793,7 @@ func TestARefusalWhoseRowCouldNotBeWrittenEmitsNothingAndLeavesTheRowLive(t *tes
 
 	// Read the row back: nothing moved it, so the attempt this signer owes
 	// work on is still live as far as any later pass is concerned.
-	stored, err := fixture.relay.adopted.Attempt(t.Context(), fixture.binding.AttemptID)
+	stored, _, err := fixture.relay.adopted.Attempt(t.Context(), fixture.binding.AttemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, stored.State, "the failed write moved the row anyway")
 

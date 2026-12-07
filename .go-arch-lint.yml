@@ -118,11 +118,13 @@ deps:
   # from "domain" — so a sibling-domain import (invoice → customer) resolves
   # to the disallowed "domain" component and fails the check
   # (the cross-domain ban, machine-enforced). The
-  # self-listing need still applies to every other component with more than
-  # one subpackage (app, infrastructure, transport, workers) — each lists
-  # itself below because go-arch-lint checks cross-subpackage imports against
-  # the component's own mayDependOn (e.g. app/customerservice importing
-  # app/dto).
+  # self-listing need applies to a component whose own subpackages import one
+  # another: infrastructure and transport list themselves below, because
+  # go-arch-lint checks a cross-subpackage import against the component's own
+  # mayDependOn. app and workers deliberately do not (measured on go-arch-lint
+  # 1.19.3: a sibling import inside either is refused with "Component app
+  # shouldn't depend on ..."), which is what keeps one service from reaching
+  # into another and a worker from reaching into a sibling worker.
   domain:
     mayDependOn:
       - domain_ids
@@ -140,6 +142,25 @@ deps:
   # mappers live inside its own package, so a sibling import would only ever
   # be one app service reaching into another's — the shape the
   # interface-per-consumer design rules out.
+  #
+  # Two shapes extend this, each a marked `# --- service-specific ---` block
+  # with its reason line, never a canon grant:
+  #   - a protocol leaf (it declares no service, imports only domain, view and
+  #     errorz, and at least two services import it) is a component `app_<suffix>`
+  #     that `app` lists. It is not a service, so "no service imports a sibling
+  #     service" still holds for every package of the `app` component; a package
+  #     with one consumer merges into that consumer instead;
+  #   - a collaborator a service reaches (membership, references) is bound in that
+  #     service's providers.go and appears in no grant at all.
+  #
+  # The edge providers.go carries is typed, not exempt. A Provide function returns
+  # the app's own port type, and any wiring code outside providers.go passes a
+  # value that already has that type: go-arch-lint's deep scan resolves the type
+  # of an argument at the call, so a bootstrap or entrypoint struct handed to an
+  # app constructor under its own name is reported as the import it is (measured:
+  # a value typed as the port at the call site passes with no change to the
+  # adapter). `deepScan: false` under app is therefore never the way to make that
+  # report go away.
   app:
     mayDependOn:
       - domain
@@ -223,9 +244,6 @@ deps:
       # --- service-specific ---
       # reason: workers call the MPC vocabulary
       - domain_mpc
-      # --- temporary ---
-      # reason: workers still call application services directly
-      - app
 
   bootstrap:
     anyProjectDeps: true # composition root: wires every layer together

@@ -85,11 +85,11 @@ func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsers
 	var result view.AuthUsers
 	result.Items = []view.AuthUser{}
 	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
-		total, readErr := s.repo.CountUsers(ctx)
+		total, readErr := s.users.CountUsers(ctx)
 		if readErr != nil {
 			return operationError("CountUsers", readErr)
 		}
-		users, readErr := s.repo.ListUsers(ctx, pager)
+		users, readErr := s.users.ListUsers(ctx, pager)
 		if readErr != nil {
 			return operationError("ListUsers", readErr)
 		}
@@ -113,11 +113,11 @@ func (s *Service) GetUser(ctx context.Context, p auth.Principal, id auth.UserID)
 		if err != nil {
 			return err
 		}
-		user, err := s.repo.GetUser(ctx, id)
+		user, found, err := s.users.GetUser(ctx, id)
 		if err != nil {
 			return operationError("GetUser", err)
 		}
-		if user == nil {
+		if !found {
 			return auth.ErrNotFound
 		}
 		result = userView(*user)
@@ -223,11 +223,11 @@ func (s *Service) ResetUser(
 	return result, nil
 }
 func (s *Service) mutableOperator(ctx context.Context, id auth.UserID) (*auth.User, error) {
-	user, err := s.repo.GetUser(ctx, id)
+	user, found, err := s.users.GetUser(ctx, id)
 	if err != nil {
 		return nil, operationError("GetUser", err)
 	}
-	if user == nil {
+	if !found {
 		return nil, auth.ErrNotFound
 	}
 	if user.Role == auth.RoleOwner {
@@ -240,16 +240,16 @@ func (s *Service) mutableOperator(ctx context.Context, id auth.UserID) (*auth.Us
 	return user, nil
 }
 func (s *Service) replaceUserAccess(ctx context.Context, user auth.User) error {
-	err := s.repo.UpdateUser(ctx, user)
+	err := s.users.UpdateUser(ctx, user)
 	if err != nil {
 		return operationError("UpdateUser", err)
 	}
-	err = s.repo.DeleteUserSessions(ctx, user.ID)
+	err = s.sessions.DeleteUserSessions(ctx, user.ID)
 	if err != nil {
 		return operationError("DeleteUserSessions", err)
 	}
 
-	return operationError("DeleteUserTOTP", s.repo.DeleteUserTOTP(ctx, user.ID))
+	return operationError("DeleteUserTOTP", s.totp.DeleteUserTOTP(ctx, user.ID))
 }
 
 func (s *Service) DeleteUser(
@@ -308,7 +308,7 @@ func (s *Service) createUserLocked(
 	if err != nil {
 		return view.AuthCredentialsIssued{}, err
 	}
-	err = s.repo.InsertUser(ctx, user)
+	err = s.users.InsertUser(ctx, user)
 	if err != nil {
 		return view.AuthCredentialsIssued{}, operationError("InsertUser", err)
 	}

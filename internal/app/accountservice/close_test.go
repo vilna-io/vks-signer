@@ -19,7 +19,7 @@ import (
 )
 
 type closeHarness struct {
-	service   *accountservice.Service
+	service   *accountservice.Lifecycle
 	accounts  *closeAccounts
 	materials *closeMaterials
 	epochs    *closeEpochs
@@ -33,7 +33,7 @@ func newCloseHarness(stored *account.Account) *closeHarness {
 		epochs:    &closeEpochs{},
 		auditor:   &admitAuditor{},
 	}
-	harness.service = accountservice.New(accountservice.Dependencies{
+	harness.service = accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   admitTestManager{},
 		Accounts:  harness.accounts,
 		Materials: harness.materials,
@@ -64,12 +64,12 @@ func (*closeAccounts) Create(context.Context, *account.Account, *account.Epoch) 
 	panic("close admits nothing")
 }
 
-func (a *closeAccounts) GetByAccountID(context.Context, ids.AccountID) (*account.Account, error) {
-	return a.stored, nil
+func (a *closeAccounts) GetByAccountID(context.Context, ids.AccountID) (*account.Account, bool, error) {
+	return a.stored, a.stored != nil, nil
 }
 
-func (a *closeAccounts) GetLockByAccountID(context.Context, ids.AccountID) (*account.Account, error) {
-	return a.stored, nil
+func (a *closeAccounts) GetLockByAccountID(context.Context, ids.AccountID) (*account.Account, bool, error) {
+	return a.stored, a.stored != nil, nil
 }
 
 func (a *closeAccounts) UpdateProjection(_ context.Context, value *account.Account) (int64, error) {

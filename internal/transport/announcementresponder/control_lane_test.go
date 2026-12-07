@@ -237,9 +237,8 @@ func TestRelayLaneRefusesRatherThanBlocking(t *testing.T) {
 // instead of panicking on a dependency it did not know it needed.
 type unnamedSettings struct{}
 
-func (unnamedSettings) Get(context.Context) (*domainsettings.Settings, error) {
-	//nolint:nilnil // the repository contract represents a never-named signer as (nil, nil).
-	return nil, nil
+func (unnamedSettings) Get(context.Context) (*domainsettings.Settings, bool, error) {
+	return nil, false, nil
 }
 
 func (unnamedSettings) SetHubName(

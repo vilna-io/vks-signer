@@ -22,9 +22,9 @@ func TestSettingsRepo_GetWithoutARowReportsAbsence(t *testing.T) {
 	testDB := newRepositoryTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewDatabase(testDB.owner))
 
-	found, err := repo.Get(t.Context())
+	_, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
-	require.Nil(t, found, "an unnamed signer is a state, not a failure")
+	require.False(t, present)
 }
 
 func TestSettingsRepo_SetNameUpsertsTheSingleton(t *testing.T) {
@@ -37,9 +37,9 @@ func TestSettingsRepo_SetNameUpsertsTheSingleton(t *testing.T) {
 	require.NoError(t, repo.SetName(t.Context(), "signer-01", now))
 	require.NoError(t, repo.SetName(t.Context(), "renamed-02", now.Add(time.Second)))
 
-	found, err := repo.Get(t.Context())
+	found, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
-	require.NotNil(t, found)
+	require.True(t, present)
 	require.Equal(t, domainsettings.Name("renamed-02"), found.Name)
 	require.Equal(t, now.Add(time.Second), found.UpdatedAt, "a rename must advance the row's timestamp")
 
@@ -61,7 +61,7 @@ func TestSettingsRepo_SetHubNameDoesNotTouchTheManagerHalf(t *testing.T) {
 	err := repo.SetHubName(t.Context(), "signer-01", domainsettings.HubNameStatusAccepted, now.Add(time.Second))
 	require.NoError(t, err)
 
-	found, err := repo.Get(t.Context())
+	found, _, err := repo.Get(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, domainsettings.Name("signer-01"), found.Name, "the Hub's answer must not rename")
 	require.Equal(t, "signer-01", found.HubName)
@@ -80,7 +80,7 @@ func TestSettingsRepo_FreshRowCarriesTheNeutralHubHalf(t *testing.T) {
 
 	require.NoError(t, repo.SetName(t.Context(), "signer-01", repositoryTestTime()))
 
-	found, err := repo.Get(t.Context())
+	found, _, err := repo.Get(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, found.HubName)
 	require.Equal(t, domainsettings.HubNameStatusUnknown, found.HubNameStatus)
@@ -98,9 +98,9 @@ func TestSettingsRepo_SetHubNameWithoutARowIsANoop(t *testing.T) {
 	err := repo.SetHubName(t.Context(), "anything", domainsettings.HubNameStatusAccepted, repositoryTestTime())
 	require.NoError(t, err)
 
-	found, err := repo.Get(t.Context())
+	_, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
-	require.Nil(t, found)
+	require.False(t, present)
 }
 
 // A status outside the closed vocabulary is refused here rather than by the
@@ -130,13 +130,13 @@ func TestSettingsRepo_SetMaxAccountsMovesTheCeiling(t *testing.T) {
 	require.NoError(t, repo.SetName(t.Context(), "signer-01", now))
 
 	require.NoError(t, repo.SetMaxAccounts(t.Context(), domainsettings.MinMaxAccounts, now.Add(time.Second)))
-	found, err := repo.Get(t.Context())
+	found, _, err := repo.Get(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, domainsettings.MinMaxAccounts, found.MaxAccounts)
 	require.Equal(t, now.Add(time.Second), found.UpdatedAt)
 
 	require.NoError(t, repo.SetMaxAccounts(t.Context(), domainsettings.MaxMaxAccounts, now.Add(2*time.Second)))
-	found, err = repo.Get(t.Context())
+	found, _, err = repo.Get(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, domainsettings.MaxMaxAccounts, found.MaxAccounts)
 
@@ -160,7 +160,7 @@ func TestSettingsRepo_SetMaxAccountsCheckBacksTheSeam(t *testing.T) {
 	require.ErrorContains(t, err, "settings_max_accounts_check")
 	require.ErrorIs(t, err, errorz.StorageFailure)
 
-	found, err := repo.Get(t.Context())
+	found, _, err := repo.Get(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, domainsettings.DefaultMaxAccounts, found.MaxAccounts, "the refused write must not land")
 }
@@ -177,7 +177,7 @@ func TestSettingsRepo_SetMaxAccountsRefusesAnUnnamedSigner(t *testing.T) {
 	err := repo.SetMaxAccounts(t.Context(), 5, repositoryTestTime())
 	require.ErrorIs(t, err, errorz.SignerNotFound)
 
-	found, err := repo.Get(t.Context())
+	_, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
-	require.Nil(t, found, "the refusal must not mint the settings row")
+	require.False(t, present)
 }

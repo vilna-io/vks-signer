@@ -55,7 +55,7 @@ func TestAcceptingCertificateAfterCloseRefusesNewAndStoredAcceptances(t *testing
 		require.ErrorIs(t, err, errorz.AccountStateInvalid)
 		require.Zero(t, live.identity.acceptanceSignatures.Load())
 
-		stored, readErr := live.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
+		stored, _, readErr := live.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
 		require.NoError(t, readErr)
 		require.Nil(t, stored)
 	})
@@ -78,7 +78,7 @@ func TestAcceptingCertificateAfterCloseRefusesNewAndStoredAcceptances(t *testing
 		require.ErrorIs(t, err, errorz.AccountStateInvalid)
 		require.Equal(t, int64(1), live.identity.acceptanceSignatures.Load())
 
-		stored, readErr := live.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
+		stored, _, readErr := live.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
 		require.NoError(t, readErr)
 		require.Equal(t, accepted.AcceptanceBytes, stored.AcceptanceBytes)
 	})
@@ -98,7 +98,7 @@ func TestASecondDifferentCertificateForOneEpochIsRefused(t *testing.T) {
 	_, err = live.ceremonies.Accept(t.Context(), live.certification(seeded, []byte("another certificate")))
 	require.ErrorIs(t, err, account.ErrCertificateConflict)
 
-	after, err := live.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
+	after, _, err := live.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, stored.CertificateBytes, after.CertificateBytes,
 		"a refused certificate overwrote the stored one")
@@ -130,15 +130,15 @@ func TestActivatingACertifiedAccountPublishesItOnce(t *testing.T) {
 	require.NoError(t, live.ceremonies.Activate(t.Context(), activation))
 	require.NoError(t, live.ceremonies.Activate(t.Context(), activation))
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateActive, material.State)
 
-	epoch, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
+	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateActive, epoch.State)
 
-	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
+	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateActive, stored.State)
 	require.Equal(t, activation.Address, stored.Address.Val)
@@ -168,7 +168,7 @@ func TestActivationRefusesAShareCarryingAnotherPublicKey(t *testing.T) {
 	})
 	require.ErrorIs(t, err, account.ErrMaterialUnusable)
 
-	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
+	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateProvisioning, stored.State, "a refused activation published the account")
 }
@@ -192,7 +192,7 @@ func TestPublishActivationRefusesTerminatedAccount(t *testing.T) {
 	})
 	require.ErrorIs(t, err, errorz.AccountStateInvalid)
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateAbandoned, material.State)
 }
@@ -209,7 +209,7 @@ func TestPublishClearsFailureCode(t *testing.T) {
 	require.NoError(t, err)
 
 	err = live.manager.Do(t.Context(), func(ctx context.Context) error {
-		locked, lockErr := accounts.GetLockByAccountID(ctx, seeded.accountID)
+		locked, _, lockErr := accounts.GetLockByAccountID(ctx, seeded.accountID)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -231,7 +231,7 @@ func TestPublishClearsFailureCode(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	stored, err := accounts.GetByAccountID(t.Context(), seeded.accountID)
+	stored, _, err := accounts.GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateActive, stored.State)
 	require.False(t, stored.FailureCode.Valid, "activation retained a stale failure code")

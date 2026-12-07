@@ -39,7 +39,7 @@ func openLeaseTestAttempt(
 
 	// Consume only the initial Open lookup. Later expectations must answer the
 	// renewal's own row read rather than being shadowed by a catch-all.
-	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, nil).Once()
+	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, false, nil).Once()
 
 	opened, err := h.relay.Open(t.Context(), binding, pairing.Roster{}, ids.SignerID(uuid.New()))
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func TestExtendLeaseMovesTheLeaseToTheAnnouncedTermWithinTheParentWindow(t *test
 
 	row := sample.attemptRow(attemptID, account.AttemptKindDKG, account.AttemptStateRunning)
 	row.ExpiresAt = time.UnixMilli(originalMs).UTC()
-	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(row, nil).Once()
+	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(row, true, nil).Once()
 
 	acct := sample.accountRow(account.StateProvisioning)
 	acct.Manifest.ExpiresAtUnixMs = parentMs
@@ -95,7 +95,7 @@ func TestExtendLeaseCapsAnAnnouncedTermAtTheParentWindow(t *testing.T) {
 
 	row := sample.attemptRow(attemptID, account.AttemptKindDKG, account.AttemptStateRunning)
 	row.ExpiresAt = time.UnixMilli(originalMs).UTC()
-	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(row, nil).Once()
+	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(row, true, nil).Once()
 
 	acct := sample.accountRow(account.StateProvisioning)
 	acct.Manifest.ExpiresAtUnixMs = parentMs
@@ -136,7 +136,7 @@ func TestExtendLeaseReadsTheParentWindowFromTheSigningAttemptsOwnStoredIntent(t 
 	row := sample.attemptRow(attemptID, account.AttemptKindSigning, account.AttemptStateRunning)
 	row.ExpiresAt = time.UnixMilli(originalMs).UTC()
 	row.RequestBytes = intent.Canonical()
-	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(row, nil).Once()
+	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(row, true, nil).Once()
 
 	require.NoError(t, h.worker.ExtendLease(t.Context(), attemptID, announcedMs))
 
@@ -165,7 +165,7 @@ func TestAnnounceExtendsALiveAttemptsLeaseOnFreshAdmission(t *testing.T) {
 
 	row := sample.attemptRow(attemptID, account.AttemptKindDKG, account.AttemptStateRunning)
 	row.ExpiresAt = time.UnixMilli(originalMs).UTC()
-	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(row, nil).Once()
+	h.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(row, true, nil).Once()
 
 	acct := sample.accountRow(account.StateProvisioning)
 	acct.Manifest.ExpiresAtUnixMs = parentMs

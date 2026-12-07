@@ -5,12 +5,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
-	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
+
+// auditing is the chain as the tests use it: the plain append and the
+// attributed append.
+type auditing interface {
+	pairingservice.AuditAppender
+	pairingservice.HumanAuditAppender
+}
 
 type managementFixture struct {
 	*pairingservice.Service
@@ -19,33 +24,38 @@ type managementFixture struct {
 	configure func(pairingservice.Authorizer) (*pairingservice.Service, error)
 }
 
-func testNew(tb testing.TB,
-	attempt *pairingservice.Attempt,
-	auditor pairingservice.AuditAppender,
-	enrollment pairingservice.Enrollment,
-	identity pairingservice.Identity,
-	manager pairingservice.Manager,
-	repo pairingservice.HubPairingRepository,
-	respMapper pairingservice.RespMapper,
-	ttl time.Duration,
-	now func() time.Time,
-) *managementFixture {
+// testDeps names the dependencies a test hands the service under test.
+type testDeps struct {
+	attempt    *pairingservice.Attempt
+	auditor    auditing
+	enrollment pairingservice.Enrollment
+	identity   pairingservice.Identity
+	manager    pairingservice.Manager
+	repo       pairingservice.HubPairingRepository
+	respMapper pairingservice.RespMapper
+	ttl        time.Duration
+	now        func() time.Time
+}
+
+func testNew(tb testing.TB, deps testDeps) *managementFixture {
 	tb.Helper()
+	attempt, auditor, enrollment, identity, manager, repo, respMapper, ttl, now := deps.attempt, deps.auditor, deps.enrollment, deps.identity, deps.manager, deps.repo, deps.respMapper, deps.ttl, deps.now
 	rows, principal, clock := authtest.NewRows(tb, now)
-	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
+	authorizer := authtest.NewAuthorizer(rows, nil, clock)
 	configure := func(authorizer pairingservice.Authorizer) (*pairingservice.Service, error) {
-		return pairingservice.New(
-			authorizer,
-			attempt,
-			auditor,
-			enrollment,
-			identity,
-			manager,
-			repo,
-			respMapper,
-			ttl,
-			now,
-		)
+		return pairingservice.New(pairingservice.Params{
+			Authorizer:   authorizer,
+			Attempt:      attempt,
+			Auditor:      auditor,
+			HumanAuditor: auditor,
+			Enrollment:   enrollment,
+			Identity:     identity,
+			Manager:      manager,
+			Repo:         repo,
+			RespMapper:   respMapper,
+			TTL:          ttl,
+			Now:          now,
+		})
 	}
 	service, err := configure(authorizer)
 	if err != nil {

@@ -31,11 +31,25 @@ func TestAReannouncedTransactionHandsBackTheCommittedApprovalUnchanged(t *testin
 	repo := &testRepository{manager: manager, item: pendingTransaction(t)}
 	identity := newTestIdentity(t, manager)
 	auditor := &testAuditor{manager: manager}
-	service := testNew(t,
-		auditor, transactionservice.NewDomainMapper(), identity,
-		manager, repo, transactionservice.NewRespMapper(), testNow)
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()}, viewSet, identity, auditor, testNow)
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          testNow,
+	})
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   viewSet,
+		Identity: identity,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	decided, err := service.Decide(t.Context(), transactionservice.DecideDTO{
 		TransactionID: repo.item.IntentID.UUID(), Decision: string(transactiondomain.DecisionApproved),
@@ -85,11 +99,25 @@ func TestAnAnnouncementContradictingTheStoredIntentOverwritesNothing(t *testing.
 	repo := &testRepository{manager: manager, item: pendingTransaction(t)}
 	identity := newTestIdentity(t, manager)
 	auditor := &testAuditor{manager: manager}
-	service := testNew(t,
-		auditor, transactionservice.NewDomainMapper(), identity,
-		manager, repo, transactionservice.NewRespMapper(), testNow)
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()}, viewSet, identity, auditor, testNow)
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          testNow,
+	})
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   viewSet,
+		Identity: identity,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	decided, err := service.Decide(t.Context(), transactionservice.DecideDTO{
 		TransactionID: repo.item.IntentID.UUID(), Decision: string(transactiondomain.DecisionApproved),

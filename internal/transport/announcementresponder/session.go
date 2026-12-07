@@ -264,12 +264,12 @@ func (s *Supervisor) runSession(ctx context.Context, pinned *pairing.HubPairing)
 // about the manager's intent that a failed read does not support, and the Hub
 // would read that as "nothing to say" and keep a name that may be stale.
 func (s *Supervisor) readAnnouncedName(ctx context.Context) (string, error) {
-	settings, err := s.deps.Settings.Get(ctx)
+	settings, found, err := s.deps.Settings.Get(ctx)
 	if err != nil {
 		return "", werr.Wrapf(err, "reading this signer's settings")
 	}
 
-	if settings == nil {
+	if !found {
 		return "", nil
 	}
 

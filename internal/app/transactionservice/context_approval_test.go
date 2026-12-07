@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain/bitcoin"
 
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
@@ -75,17 +74,17 @@ func TestMissingOrUnreachableContextDoesNotChangeApprovalEligibility(t *testing.
 			expected = tc.ReasonUnreachable
 		}
 		rows, principal, clock := authtest.NewRows(t, testNow)
-		authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
-		lookup := contextservice.New(
-			manager,
-			authorizer,
-			repo,
-			sources,
-			sources,
-			unavailableContextLookup{manager: manager, t: t},
-			ids.SignerID(uuid.New()),
-			testNow,
-		)
+		authorizer := authtest.NewAuthorizer(rows, nil, clock)
+		lookup := contextservice.New(contextservice.Params{
+			Manager:      manager,
+			Authorizer:   authorizer,
+			Transactions: repo,
+			Sources:      sources,
+			Protector:    sources,
+			Lookup:       unavailableContextLookup{manager: manager, t: t},
+			SignerID:     ids.SignerID(uuid.New()),
+			Now:          testNow,
+		})
 		before := string(repo.item.IntentBytes)
 		observed, err := lookup.Get(t.Context(), principal, repo.item.IntentID)
 		require.NoError(t, err)

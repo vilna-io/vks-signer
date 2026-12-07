@@ -87,7 +87,7 @@ func seedVaultAt(
 			return nil
 		}
 
-		locked, lockErr := live.repo.GetLockByVaultID(ctx, row.VaultID)
+		locked, _, lockErr := live.repo.GetLockByVaultID(ctx, row.VaultID)
 		if lockErr != nil {
 			return lockErr
 		}

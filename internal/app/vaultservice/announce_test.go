@@ -34,17 +34,7 @@ func newAnnouncements(
 		now = clock.Now
 	}
 
-	return vaultservice.NewAnnouncements(
-		vaultservice.New(
-			auditor,
-			vaultservice.NewDomainMapper(),
-			identity,
-			manager,
-			repo,
-			vaultservice.NewRespMapper(),
-			now,
-		),
-	)
+	return vaultservice.NewAnnouncements(manager, repo, auditor, identity, now)
 }
 
 // manifestOver re-bases the fixture onto its own roster and rule: the gates

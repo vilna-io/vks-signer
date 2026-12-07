@@ -37,7 +37,7 @@ func TestAnActivationResponseReplaysByteForByteIncludingItsQuorumSignature(t *te
 	})
 	require.NoError(t, err)
 
-	replay, err := live.ceremonies.Attempt(t.Context(), id)
+	replay, _, err := live.ceremonies.Attempt(t.Context(), id)
 	require.NoError(t, err)
 
 	require.Equal(t, committed.ResponseBytes, replay.ResponseBytes,
@@ -73,7 +73,7 @@ func TestFailingAnAlreadyTerminalAttemptRecordsNothingAndSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, second, "the second terminal condition claimed it recorded the attempt")
 
-	stored, err := live.ceremonies.Attempt(t.Context(), id)
+	stored, _, err := live.ceremonies.Attempt(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateNativeStateLost, stored.State)
 	require.Equal(t, account.ReasonNativeStateLost, stored.ErrorCode.Val, "the loser overwrote the winner")
@@ -125,11 +125,11 @@ func TestRecordOutcomeRefusesTerminatedAccount(t *testing.T) {
 	require.Equal(t, account.ReasonAccountClosed, committed.ErrorCode.Val)
 	require.Empty(t, committed.ResponseBytes)
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Nil(t, material, "a late outcome persisted material")
 
-	epoch, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
+	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateFailed, epoch.State)
 	require.Equal(t, "aborted", epoch.FailureCode.Val)

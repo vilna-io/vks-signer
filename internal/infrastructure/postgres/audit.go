@@ -80,34 +80,32 @@ func (r *AuditEventRepo) GetByEventID(ctx context.Context, eventID ids.EventID) 
 	return r.decoder.AuditEvent(row), nil
 }
 
-func (r *AuditEventRepo) GetLatestBySignerID(ctx context.Context, signerID ids.SignerID) (*audit.Event, error) {
+func (r *AuditEventRepo) GetLatestBySignerID(ctx context.Context, signerID ids.SignerID) (*audit.Event, bool, error) {
 	row, err := r.sql.AuditEventFindLatestBySignerID(ctx, r.database.client(ctx), signerID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting latest audit event")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting latest audit event")
 	}
 
-	return r.decoder.AuditEvent(row), nil
+	return r.decoder.AuditEvent(row), true, nil
 }
 
 func (r *AuditEventRepo) GetLatestByAccountID(
 	ctx context.Context, accountID ids.AccountID,
-) (*audit.Event, error) {
+) (*audit.Event, bool, error) {
 	row, err := r.sql.AuditEventFindLatestByAccountID(ctx, r.database.client(ctx), pgtype.UUID{
 		Bytes: accountID.UUID(), Valid: true,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting latest account audit event")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting latest account audit event")
 	}
 
-	return r.decoder.AuditEvent(row), nil
+	return r.decoder.AuditEvent(row), true, nil
 }
 
 // SelectAll lists the node's audit chain. Authentication and role checks

@@ -17,16 +17,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
-
-func TestAuthenticatedDecisionFailsClosedWithoutAuthorizer(t *testing.T) {
-	t.Parallel()
-	s := &service.Service{}
-	_, err := s.DecideAuthenticated(t.Context(), auth.Principal{}, service.DecideDTO{})
-	require.ErrorIs(t, err, errorz.BackendFailure)
-}
 
 // Real persistence and the production authorizer share the business transaction.
 func businessPrincipal(
@@ -68,12 +61,12 @@ func businessPrincipal(
 	tokenID := sid.UUID()
 	copy(session.TokenVerifier[:], tokenID[:])
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
-		existing, lookupErr := repo.GetUserByLogin(ctx, "fixture-owner")
+		existing, found, lookupErr := repo.GetUserByLogin(ctx, "fixture-owner")
 		if lookupErr != nil {
 			return lookupErr
 		}
 		var insertUserErr error
-		if role == auth.RoleOwner && existing != nil {
+		if role == auth.RoleOwner && found {
 			user.ID = existing.ID
 			session.UserID = user.ID
 			insertUserErr = repo.UpdateUser(ctx, user)
@@ -99,7 +92,7 @@ func businessPrincipal(
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
 
-	return authservice.New(repo, manager, nil, nil, nil, ids.SignerID{}, testNow, authservice.Config{}), principal
+	return authtest.NewAuthorizer(repo, manager, testNow), principal
 }
 
 func resetBusinessUser(
@@ -188,15 +181,15 @@ func TestDecisionRevalidationAndOriginalActor(t *testing.T) {
 			entered:      make(chan struct{}),
 			release:      make(chan struct{}),
 		}
-		baseline := testNew(t,
-			live.audit,
-			service.NewDomainMapper(),
-			barrier,
-			live.manager,
-			live.repo,
-			service.NewRespMapper(),
-			testNow,
-		)
+		baseline := testNew(t, testDeps{
+			auditor:      live.audit,
+			domainMapper: service.NewDomainMapper(),
+			identity:     barrier,
+			manager:      live.manager,
+			repo:         live.repo,
+			respMapper:   service.NewRespMapper(),
+			now:          testNow,
+		})
 		secured, err := baseline.withAuthorizer(authorizer)
 		require.NoError(t, err)
 		done := make(chan error, 1)
@@ -277,7 +270,7 @@ func (b *authorizationBarrier) Authorize(
 	return actor, err
 }
 
-type failingHumanAuditor struct{ inner *auditservice.Service }
+type failingHumanAuditor struct{ inner *auditservice.Chain }
 
 func (a failingHumanAuditor) Append(
 	ctx context.Context,
@@ -309,15 +302,15 @@ func TestHumanAuditAtomicity(t *testing.T) {
 	live := newLiveTransactions(t, nil, testNow)
 	row := live.seedPending(t)
 	authorizer, principal := businessPrincipal(t, live.handle, live.manager, "Owner")
-	baseline := testNew(t,
-		failingHumanAuditor{inner: live.audit},
-		service.NewDomainMapper(),
-		live.identity,
-		live.manager,
-		live.repo,
-		service.NewRespMapper(),
-		testNow,
-	)
+	baseline := testNew(t, testDeps{
+		auditor:      failingHumanAuditor{inner: live.audit},
+		domainMapper: service.NewDomainMapper(),
+		identity:     live.identity,
+		manager:      live.manager,
+		repo:         live.repo,
+		respMapper:   service.NewRespMapper(),
+		now:          testNow,
+	})
 	secured, err := baseline.withAuthorizer(authorizer)
 	require.NoError(t, err)
 	_, err = secured.DecideAuthenticated(

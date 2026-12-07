@@ -20,13 +20,13 @@ import (
 )
 
 // HubPairingRepository is the singleton's storage seam. Get reports an absent
-// pairing as (nil, nil) — under the local naming standard Find would mean
+// pairing as found == false — under the local naming standard Find would mean
 // absence is an error, which it is not.
 type HubPairingRepository interface {
-	Get(ctx context.Context) (*pairing.HubPairing, error)
+	Get(ctx context.Context) (*pairing.HubPairing, bool, error)
 	// Lock serializes the singleton for the rest of the caller's transaction.
 	Lock(ctx context.Context) error
-	GetLock(ctx context.Context) (*pairing.HubPairing, error)
+	GetLock(ctx context.Context) (*pairing.HubPairing, bool, error)
 	// Insert reports false when the singleton already exists.
 	Insert(ctx context.Context, value *pairing.HubPairing) (bool, error)
 }
@@ -76,6 +76,9 @@ type Authorizer interface {
 		targets []auth.UserID,
 	) (auth.Actor, error)
 }
+
+// HumanAuditAppender writes one link of the append-only chain inside the
+// caller's transaction, attributed to the human who confirmed.
 type HumanAuditAppender interface {
 	AppendWithActor(
 		ctx context.Context,
@@ -108,37 +111,47 @@ const (
 	completionBackoff    = 100 * time.Millisecond
 )
 
-func New(authorizer Authorizer,
-	attempt *Attempt,
-	auditor AuditAppender,
-	enrollment Enrollment,
-	identity Identity,
-	manager Manager,
-	repo HubPairingRepository,
-	respMapper RespMapper,
-	ttl time.Duration,
-	now func() time.Time,
-) (*Service, error) {
-	if authorizer == nil || manager == nil {
+// Params is New's argument. It is a struct because eleven positional
+// parameters of port types is a call nobody can read, and a transposed pair of
+// them would compile.
+type Params struct {
+	Authorizer   Authorizer
+	Attempt      *Attempt
+	Auditor      AuditAppender
+	HumanAuditor HumanAuditAppender
+	Enrollment   Enrollment
+	Identity     Identity
+	Manager      Manager
+	Repo         HubPairingRepository
+	RespMapper   RespMapper
+	TTL          time.Duration
+	Now          func() time.Time
+}
+
+// New composes management access. The authorizer and the manager are required,
+// and so is the auditor that attributes a human: a pairing with no one to ask
+// is refused at composition rather than at the first request.
+func New(params Params) (*Service, error) {
+	if params.Authorizer == nil || params.Manager == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "management authorizer and manager are required")
 	}
 
-	human, ok := auditor.(HumanAuditAppender)
-	if !ok {
+	if params.HumanAuditor == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "human audit appender is required")
 	}
 
 	return &Service{
-		attempt:    attempt,
-		authorizer: authorizer, humanAuditor: human,
-		auditor:    auditor,
-		enrollment: enrollment,
-		identity:   identity,
-		manager:    manager,
-		repo:       repo,
-		respMapper: respMapper,
-		ttl:        ttl,
-		now:        now,
+		attempt:      params.Attempt,
+		authorizer:   params.Authorizer,
+		humanAuditor: params.HumanAuditor,
+		auditor:      params.Auditor,
+		enrollment:   params.Enrollment,
+		identity:     params.Identity,
+		manager:      params.Manager,
+		repo:         params.Repo,
+		respMapper:   params.RespMapper,
+		ttl:          params.TTL,
+		now:          params.Now,
 	}, nil
 }
 
@@ -289,9 +302,6 @@ func (s *Service) BeginAuthenticated(
 // and commits the singleton and human audit actor together. The detached token
 // is zeroized on every exit, including a failed authorization commit.
 func (s *Service) ConfirmAuthenticated(ctx context.Context, principal auth.Principal) (ConfirmResp, error) {
-	if s.authorizer == nil {
-		return ConfirmResp{}, werr.Wrapf(errorz.BackendFailure, "authenticated pairing requires configuration")
-	}
 	now := s.now()
 	attempt, err := s.takeAuthenticated(ctx, principal, now)
 	if err != nil {
@@ -354,10 +364,6 @@ func (s *Service) ConfirmAuthenticated(ctx context.Context, principal auth.Princ
 // CancelAuthenticated authorizes before discarding and zeroizing the pending
 // attempt. Canceling an absent attempt is idempotent for an authorized owner.
 func (s *Service) CancelAuthenticated(ctx context.Context, principal auth.Principal) error {
-	if s.authorizer == nil {
-		return werr.Wrapf(errorz.BackendFailure, "authenticated pairing requires configuration")
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorize(ctx, principal)
 		if authorizeErr != nil {
@@ -429,12 +435,12 @@ func (s *Service) insertWithActor(
 		return werr.Wrapf(err, "serializing the Hub pairing")
 	}
 
-	existing, err := s.repo.GetLock(ctx)
+	_, found, err := s.repo.GetLock(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "locking the Hub pairing")
 	}
 
-	if existing != nil {
+	if found {
 		return alreadyPaired()
 	}
 
@@ -459,12 +465,12 @@ func (s *Service) insertWithActor(
 // requireUnpaired refuses before the token is ever spent against a Hub. A
 // signer that already has a Hub has nothing to enroll.
 func (s *Service) requireUnpaired(ctx context.Context) error {
-	existing, err := s.repo.Get(ctx)
+	_, found, err := s.repo.Get(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "reading the Hub pairing")
 	}
 
-	if existing != nil {
+	if found {
 		return alreadyPaired()
 	}
 
@@ -524,10 +530,6 @@ func (s *Service) complete(
 }
 
 func (s *Service) authorizePreflight(ctx context.Context, principal auth.Principal) error {
-	if s.authorizer == nil {
-		return werr.Wrapf(errorz.BackendFailure, "authenticated pairing requires configuration")
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, err := s.authorize(ctx, principal)
 
@@ -600,12 +602,12 @@ func (s *Service) prepareEnrollment(
 	// token is answered from the attempt this process already holds, and a
 	// different token while one is live is a conflict — neither is worth an
 	// outbound exchange the manager did not ask for.
-	held, err := s.attempt.inspect(now, token.raw)
+	held, isHeld, err := s.attempt.inspect(now, token.raw)
 	if err != nil {
 		return BeginResp{}, err
 	}
 
-	if held != nil {
+	if isHeld {
 		return s.respMapper.ToBeginResp(held), nil
 	}
 
@@ -678,12 +680,12 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 	if authorizationErr != nil {
 		return GetResp{}, authorizationErr
 	}
-	value, err := s.repo.Get(ctx)
+	value, found, err := s.repo.Get(ctx)
 	if err != nil {
 		return GetResp{}, werr.Wrapf(err, "getting Hub pairing")
 	}
 
-	if value == nil {
+	if !found {
 		return s.respMapper.ToGetResp(pairing.StateUnpaired, nil), nil
 	}
 
@@ -691,10 +693,6 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 }
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal, action auth.Action) error {
-	if s.authorizer == nil {
-		return werr.Wrap(errorz.BackendFailure)
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, action, nil)
 

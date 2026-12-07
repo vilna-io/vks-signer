@@ -64,22 +64,25 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 	require.NoError(t, err)
 	fixture := &authHTTPFixture{repo: postgres.NewAuthRepo(database)}
 	fixture.now.Store(time.Now().UTC().Truncate(30 * time.Second).Add(time.Second).Unix())
-	fixture.service = authservice.New(
-		fixture.repo,
-		postgres.NewManager(database),
-		authcrypto.NewPasswordHasher(),
-		authcrypto.NewTOTPCodes(),
-		custody.TOTPProtector(),
-		metadata.SignerID,
-		func() time.Time { return time.Unix(fixture.now.Load(), 0) },
-		authservice.Config{
+	fixture.service = authservice.New(authservice.Params{
+		Settings:  fixture.repo,
+		Users:     fixture.repo,
+		Sessions:  fixture.repo,
+		TOTP:      fixture.repo,
+		Manager:   postgres.NewManager(database),
+		Hasher:    authcrypto.NewPasswordHasher(),
+		Codes:     authcrypto.NewTOTPCodes(),
+		Protector: custody.TOTPProtector(),
+		SignerID:  metadata.SignerID,
+		Now:       func() time.Time { return time.Unix(fixture.now.Load(), 0) },
+		Config: authservice.Config{
 			TempPasswordTTL:   24 * time.Hour,
 			SessionTTL:        12 * time.Hour,
 			SessionIdleTTL:    30 * time.Minute,
 			LimitedSessionTTL: 10 * time.Minute,
 			TOTPDraftTTL:      5 * time.Minute,
 		},
-	)
+	})
 	require.NoError(t, bootstrap.EnsureInitialOwner(t.Context(), fixture.service, dir))
 	content, err := os.ReadFile(filepath.Join(dir, "owner-credentials.txt"))
 	require.NoError(t, err)

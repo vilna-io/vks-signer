@@ -24,22 +24,25 @@ func TestProvisionFreshOwnerIsOneDurableTransition(t *testing.T) {
 	manager := postgres.NewManager(database)
 	now := time.Now().UTC()
 	signer := ids.NewSignerID()
-	service := authservice.New(
-		repo,
-		manager,
-		&passwordHasher{},
-		nil,
-		nil,
-		signer,
-		func() time.Time { return now },
-		authservice.Config{
+	service := authservice.New(authservice.Params{
+		Settings:  repo,
+		Users:     repo,
+		Sessions:  repo,
+		TOTP:      repo,
+		Manager:   manager,
+		Hasher:    &passwordHasher{},
+		Codes:     nil,
+		Protector: nil,
+		SignerID:  signer,
+		Now:       func() time.Time { return now },
+		Config: authservice.Config{
 			TempPasswordTTL:   24 * time.Hour,
 			SessionTTL:        12 * time.Hour,
 			SessionIdleTTL:    30 * time.Minute,
 			LimitedSessionTTL: 10 * time.Minute,
 			TOTPDraftTTL:      5 * time.Minute,
 		},
-	)
+	})
 	needed, err := service.InitialOwnerNeeded(t.Context())
 	require.NoError(t, err)
 	require.True(t, needed)
@@ -100,16 +103,19 @@ func TestProvisionRejectsLegacyMissingAndExpired(t *testing.T) {
 	database := postgres.NewDatabase(pool)
 	repo := postgres.NewAuthRepo(database)
 	now := time.Now().UTC()
-	service := authservice.New(
-		repo,
-		postgres.NewManager(database),
-		&passwordHasher{},
-		nil,
-		nil,
-		ids.SignerID{},
-		func() time.Time { return now },
-		authservice.Config{TempPasswordTTL: 24 * time.Hour},
-	)
+	service := authservice.New(authservice.Params{
+		Settings:  repo,
+		Users:     repo,
+		Sessions:  repo,
+		TOTP:      repo,
+		Manager:   postgres.NewManager(database),
+		Hasher:    &passwordHasher{},
+		Codes:     nil,
+		Protector: nil,
+		SignerID:  ids.SignerID{},
+		Now:       func() time.Time { return now },
+		Config:    authservice.Config{TempPasswordTTL: 24 * time.Hour},
+	})
 	user := ids.NewUserID()
 	_, err := service.ProvisionFreshOwner(
 		t.Context(),

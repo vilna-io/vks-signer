@@ -63,7 +63,7 @@ func TestPolicyTransitionMatrix(t *testing.T) {
 				}
 				before, err := fixture.repo.GetSettings(t.Context())
 				require.NoError(t, err)
-				activeBefore, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
+				activeBefore, _, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
 				require.NoError(t, err)
 				confirmationPtr := &confirmation
 				if source == target {
@@ -84,12 +84,12 @@ func TestPolicyTransitionMatrix(t *testing.T) {
 				} else {
 					require.Equal(t, before.PolicyVersion+1, after.PolicyVersion)
 				}
-				active, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
+				active, found, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
 				require.NoError(t, err)
 				if target == auth.PolicyDisabled || source == auth.PolicyDisabled {
-					require.Nil(t, active)
+					require.False(t, found)
 				} else {
-					require.NotNil(t, active)
+					require.True(t, found)
 					if source == target {
 						require.Equal(t, activeBefore, active)
 					}
@@ -120,22 +120,22 @@ func TestPolicyNoOpPreservesDraftAndCredentials(t *testing.T) {
 	p, _, token := ownerFactor(t, fixture)
 	draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
 	require.NoError(t, err)
-	user, err := fixture.repo.GetUser(t.Context(), p.UserID())
+	user, _, err := fixture.repo.GetUser(t.Context(), p.UserID())
 	require.NoError(t, err)
-	active, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
+	active, _, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
 	require.NoError(t, err)
 	wrong := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("wrong")}
 	_, err = fixture.service.UpdatePolicy(t.Context(), p, auth.PolicyOptional, &wrong)
 	require.NoError(t, err)
-	after, err := fixture.repo.GetUser(t.Context(), p.UserID())
+	after, _, err := fixture.repo.GetUser(t.Context(), p.UserID())
 	require.NoError(t, err)
 	require.Equal(t, user, after)
-	factor, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
+	factor, _, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
 	require.NoError(t, err)
 	require.Equal(t, active, factor)
-	retained, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationID(draft.SetupID))
+	_, found, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationID(draft.SetupID))
 	require.NoError(t, err)
-	require.NotNil(t, retained)
+	require.True(t, found)
 	_, err = fixture.service.Authenticate(t.Context(), token, false)
 	require.NoError(t, err)
 	settings, err := fixture.service.GetSettings(t.Context(), p)

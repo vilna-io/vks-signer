@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -71,7 +72,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 		return err
 	}))
 
-	accountService := accountservice.New(accountservice.Dependencies{
+	accountService := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   manager,
 		Accounts:  accounts,
 		Materials: postgres.NewMaterialRepo(handle),
@@ -79,7 +80,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 		Auditor:   auditor,
 		Now:       testNow,
 	})
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      manager,
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(handle),
@@ -93,8 +94,8 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
 		AcceptedVaults: vaults,
 		Accounts:       ceremonies,
-		Ceremonies:     ceremonies,
-		Closer:         accountService,
+		Ceremonies:     responder.ProvideCeremonies(ceremonies),
+		Closer:         responder.ProvideCloser(accountService),
 		Chains:         testChains,
 		Now:            testNow,
 	})
@@ -109,8 +110,8 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	requireRefusal(t, frame, pairing.ErrorAccountStateInvalid)
 	require.Zero(t, identity.signCalls, "the closed account's draft was signed")
 
-	stored, err := certificates.GetByAccountIDAndKeyEpoch(
+	_, found, err := certificates.GetByAccountIDAndKeyEpoch(
 		t.Context(), ids.AccountID(sample.accountID), 0)
 	require.NoError(t, err)
-	require.Nil(t, stored, "the closed account gained an acceptance row")
+	require.False(t, found)
 }

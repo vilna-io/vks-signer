@@ -29,7 +29,7 @@ import (
 // admitHarness is the admission path over fakes: the ladder's decisions do
 // not depend on storage, only on what each port answers.
 type admitHarness struct {
-	service  *accountservice.Service
+	service  *accountservice.Lifecycle
 	vaults   *admitVaults
 	settings *admitSettings
 	accounts *admitAccounts
@@ -57,7 +57,7 @@ func newAdmitHarness(vaultState vault.State, ceiling int64, descriptors ...mpc.D
 
 	harness.vaults.vault = admittedVault(statelessVaultHash(vaultState), vaultState)
 
-	harness.service = accountservice.New(accountservice.Dependencies{
+	harness.service = accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     admitTestManager{},
 		Accounts:    harness.accounts,
 		Vaults:      harness.vaults,
@@ -83,21 +83,21 @@ type admitVaults struct {
 	vault *vault.Vault
 }
 
-func (v *admitVaults) GetByVaultHash(context.Context, string) (*vault.Vault, error) {
-	return v.vault, nil
+func (v *admitVaults) GetByVaultHash(context.Context, string) (*vault.Vault, bool, error) {
+	return v.vault, v.vault != nil, nil
 }
 
 type admitSettings struct{ settings *domainsettings.Settings }
 
-func (s *admitSettings) Get(context.Context) (*domainsettings.Settings, error) {
-	return s.settings, nil
+func (s *admitSettings) Get(context.Context) (*domainsettings.Settings, bool, error) {
+	return s.settings, s.settings != nil, nil
 }
 
 // GetForUpdate answers what Get does: the lock is a storage property, and the
 // serialization it buys is proved against a real database in
 // admit_live_test.go rather than pretended at here.
-func (s *admitSettings) GetForUpdate(context.Context) (*domainsettings.Settings, error) {
-	return s.settings, nil
+func (s *admitSettings) GetForUpdate(context.Context) (*domainsettings.Settings, bool, error) {
+	return s.settings, s.settings != nil, nil
 }
 
 type admitAccounts struct {
@@ -124,15 +124,15 @@ func (a *admitAccounts) Create(
 func (a *admitAccounts) GetByAccountID(
 	_ context.Context,
 	accountID ids.AccountID,
-) (*account.Account, error) {
-	return a.stored[accountID], nil
+) (*account.Account, bool, error) {
+	return a.stored[accountID], a.stored[accountID] != nil, nil
 }
 
 func (a *admitAccounts) GetLockByAccountID(
 	_ context.Context,
 	accountID ids.AccountID,
-) (*account.Account, error) {
-	return a.stored[accountID], nil
+) (*account.Account, bool, error) {
+	return a.stored[accountID], a.stored[accountID] != nil, nil
 }
 
 func (a *admitAccounts) UpdateProjection(_ context.Context, value *account.Account) (int64, error) {

@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -208,7 +207,7 @@ func TestALiveRunsRowIsNotExpiredByAReAnnouncementAndNoReplacementIsAdmitted(t *
 	self.admissions.blockedBy = live
 
 	// Permit registration while testing in-memory lease authority.
-	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	// Standing in for the native round still executing between Open and
 	// Release: registered in the SAME process-owned relay Worker.Announce
@@ -302,7 +301,7 @@ func TestAReAnnouncementLandingBetweenRunDKGsReturnAndItsCommitStaysRefused(t *t
 	}
 
 	// Permit fresh-row checks; this case isolates the occupied registry slot.
-	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	// Standing in for the real Open call mpcattempt.Execution.RunDKG makes
 	// before it ever reaches CreateShare -- the fixture opens it directly
@@ -326,9 +325,9 @@ func TestAReAnnouncementLandingBetweenRunDKGsReturnAndItsCommitStaysRefused(t *t
 
 	var probeErr error
 
-	committed := make(chan accountservice.Outcome, 1)
+	committed := make(chan workersannouncementresponder.Outcome, 1)
 	self.ceremonies.EXPECT().Succeed(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, outcome accountservice.Outcome) {
+		Run(func(_ context.Context, outcome workersannouncementresponder.Outcome) {
 			// The window itself: RunDKG has returned (this call is what
 			// runDKGAttempt makes AFTER it did), and the commit has not
 			// happened yet (this call has not returned). A re-announcement
@@ -393,12 +392,12 @@ func TestAReAnnouncementWhoseReadPredatesItsSiblingsCommitIsRefusedWhenItReaches
 	var settled atomic.Bool
 
 	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).
-		RunAndReturn(func(context.Context, ids.AttemptID) (*account.Attempt, error) {
+		RunAndReturn(func(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
 			if settled.Load() {
-				return succeeded, nil
+				return succeeded, true, nil
 			}
 
-			return running, nil
+			return running, true, nil
 		}).Maybe()
 
 	// The winner: reads a RUNNING row, same as every real reaction's own
@@ -459,7 +458,7 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 	}
 
 	// Permit admission; this case exercises shutdown during the commit window.
-	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 	require.NoError(t, err, "the fixture's own registration must succeed")
@@ -475,9 +474,9 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 
 	var aborted []*workersannouncementresponder.AbortedAttempt
 
-	committed := make(chan accountservice.Outcome, 1)
+	committed := make(chan workersannouncementresponder.Outcome, 1)
 	self.ceremonies.EXPECT().Succeed(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, outcome accountservice.Outcome) {
+		Run(func(_ context.Context, outcome workersannouncementresponder.Outcome) {
 			// Native work is finished while the outcome write is still in flight.
 			aborted = self.relay.AbortNativeAttempts()
 			committed <- outcome
@@ -708,13 +707,13 @@ func TestControlActivationRequestAdoptsUnderTheAnnouncedDeadlineOrTheParentWindo
 // handed and refuses with a sentinel error, so Announce stops right there
 // without needing runActivation, begin or succeed armed downstream: what
 // this test reads is the argument, not the outcome.
-func adoptCapturing(t *testing.T, h *harness) <-chan accountservice.Adoption {
+func adoptCapturing(t *testing.T, h *harness) <-chan workersannouncementresponder.Adoption {
 	t.Helper()
 
-	captured := make(chan accountservice.Adoption, 1)
+	captured := make(chan workersannouncementresponder.Adoption, 1)
 	sentinel := errors.New("adoptCapturing: no further reaction is armed")
 	h.ceremonies.EXPECT().Adopt(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, adoption accountservice.Adoption) { captured <- adoption }).
+		Run(func(_ context.Context, adoption workersannouncementresponder.Adoption) { captured <- adoption }).
 		Return(nil, sentinel).Once()
 
 	return captured

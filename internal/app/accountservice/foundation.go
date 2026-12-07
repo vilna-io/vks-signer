@@ -30,12 +30,12 @@ type Foundation struct {
 // one transaction — so an account whose epoch is missing is storage drift
 // rather than a state to repair here, and it is answered as one.
 func (c *Ceremonies) verifyFoundation(ctx context.Context, foundation Foundation) error {
-	existing, err := c.accounts.GetByAccountID(ctx, foundation.AccountID)
+	existing, found, err := c.accounts.GetByAccountID(ctx, foundation.AccountID)
 	if err != nil {
 		return werr.Wrapf(err, "reading the account projection")
 	}
 
-	if existing == nil {
+	if !found {
 		return werr.Wrapf(errorz.AccountNotFound, "this signer never admitted account %s", foundation.AccountID)
 	}
 
@@ -63,12 +63,12 @@ func (c *Ceremonies) verifyFoundation(ctx context.Context, foundation Foundation
 		)
 	}
 
-	epoch, err := c.epochs.GetByAccountIDAndKeyEpoch(ctx, foundation.AccountID, int64(foundation.Manifest.KeyEpoch))
+	_, found, err = c.epochs.GetByAccountIDAndKeyEpoch(ctx, foundation.AccountID, int64(foundation.Manifest.KeyEpoch))
 	if err != nil {
 		return werr.Wrapf(err, "reading the account epoch")
 	}
 
-	if epoch == nil {
+	if !found {
 		return werr.Wrapf(
 			errorz.StorageFailure,
 			"account %s has no epoch %d: admission writes them together",

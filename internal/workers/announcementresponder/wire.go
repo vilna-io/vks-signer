@@ -13,25 +13,13 @@ import "github.com/google/wire"
 // the constructor: one registry for the whole process, so the envelopes a
 // running computation still holds outlive the session that was carrying them.
 //
-// The two decision-identity bindings are in it because they are this
-// PROCESS's statement about the two application services it drives: their
-// manager-decision halves belong to the API process, and this one binds them
-// to a value that refuses (identity.go).
-//
 // AttemptExecution and the chain set are not in it. Both are statements about
 // what this build links — a native MPC backend and the chain families it
 // serves — so the composition root supplies them.
 var ProviderSet = wire.NewSet(
-	ProvideVaultDecisionIdentity,
-	ProvideTransactionDecisionIdentity,
-
 	ProvideVaults,
 	ProvideAcceptedVaults,
 	ProvideAccounts,
-	ProvideAdmissions,
-	ProvideCeremonies,
-	ProvideTransactions,
-	ProvideCloser,
 	ProvideEvidence,
 	ProvideEnvelopes,
 	ProvideAdoptedAttempts,

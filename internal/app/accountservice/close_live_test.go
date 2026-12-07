@@ -15,21 +15,16 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
-func closeLiveService(live *liveCeremonies) *accountservice.Service {
+func closeLiveService(live *liveCeremonies) *accountservice.Lifecycle {
 	manager := live.manager
 
-	return accountservice.New(accountservice.Dependencies{
+	return accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   manager,
 		Accounts:  postgres.NewAccountRepo(live.handle),
 		Materials: postgres.NewMaterialRepo(live.handle),
 		Epochs:    postgres.NewEpochRepo(live.handle),
-		Auditor: auditservice.New(
-			manager,
-			postgres.NewAuditEventRepo(live.handle),
-			live.identity,
-			auditservice.NewRespMapper(),
-		),
-		Now: liveNow,
+		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity),
+		Now:       liveNow,
 	})
 }
 
@@ -47,17 +42,17 @@ func TestCloseRetiresProvisioningAccount(t *testing.T) {
 	require.Equal(t, account.StateFailed, closed.Account.State)
 	require.Equal(t, reason, closed.Account.FailureCode.Val)
 
-	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
+	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateFailed, stored.State)
 	require.Equal(t, reason, stored.FailureCode.Val)
 
-	epoch, err := postgres.NewEpochRepo(live.handle).GetByAccountIDAndKeyEpoch(t.Context(), seeded.accountID, 0)
+	epoch, _, err := postgres.NewEpochRepo(live.handle).GetByAccountIDAndKeyEpoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateFailed, epoch.State)
 	require.Equal(t, reason, epoch.FailureCode.Val)
 
-	event, err := postgres.NewAuditEventRepo(live.handle).GetLatestBySignerID(
+	event, _, err := postgres.NewAuditEventRepo(live.handle).GetLatestBySignerID(
 		t.Context(), live.identity.metadata.SignerID)
 	require.NoError(t, err)
 	require.Equal(t, audit.EventTypeAccountClosed, event.EventType)
@@ -70,7 +65,7 @@ func TestCloseAbandonsPendingShare(t *testing.T) {
 	live := newLiveCeremonies(t)
 	seeded := live.seedAccount(t)
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Nil(t, material, "a provisioning account unexpectedly held active material")
 
@@ -79,7 +74,7 @@ func TestCloseAbandonsPendingShare(t *testing.T) {
 		t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
 	require.NoError(t, err)
 
-	material, err = live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err = live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateAbandoned, material.State)
 }
@@ -95,11 +90,11 @@ func TestCloseWithLiveAttemptRetiresAccountAndLeavesAttemptToItsDoor(t *testing.
 		t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
 	require.NoError(t, err)
 
-	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
+	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateFailed, stored.State)
 
-	attempt, err := live.ceremonies.Attempt(t.Context(), attemptID)
+	attempt, _, err := live.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, attempt.State)
 	require.False(t, attempt.ErrorCode.Valid)
@@ -162,7 +157,7 @@ func TestCloseRefusalsCommitTrustedAuditEvidence(t *testing.T) {
 			require.ErrorIs(t, err, errorz.AccountStateInvalid)
 			require.ErrorContains(t, err, test.refusalReason)
 
-			stored, readErr := postgres.NewAccountRepo(live.handle).GetByAccountID(
+			stored, _, readErr := postgres.NewAccountRepo(live.handle).GetByAccountID(
 				t.Context(), seeded.accountID)
 			require.NoError(t, readErr)
 			if test.activate {
@@ -171,7 +166,7 @@ func TestCloseRefusalsCommitTrustedAuditEvidence(t *testing.T) {
 				require.Equal(t, account.StateProvisioning, stored.State)
 			}
 
-			event, readErr := postgres.NewAuditEventRepo(live.handle).GetLatestBySignerID(
+			event, _, readErr := postgres.NewAuditEventRepo(live.handle).GetLatestBySignerID(
 				t.Context(), live.identity.metadata.SignerID)
 			require.NoError(t, readErr)
 			require.Equal(t, audit.EventTypeAccountCloseRefused, event.EventType)

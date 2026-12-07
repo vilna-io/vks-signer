@@ -40,12 +40,12 @@ func (w *Worker) ExtendLease(ctx context.Context, attemptID ids.AttemptID, annou
 		return nil
 	}
 
-	attempt, err := w.ceremonies.Attempt(ctx, attemptID)
+	attempt, held, err := w.ceremonies.Attempt(ctx, attemptID)
 	if err != nil {
 		return werr.Wrapf(err, "reading the attempt a lease extension names")
 	}
 
-	if attempt == nil {
+	if !held {
 		return nil
 	}
 
@@ -89,12 +89,12 @@ func (w *Worker) parentWindow(ctx context.Context, attempt *account.Attempt) (ti
 		return time.UnixMilli(intent.ExpiresAtUnixMs).UTC(), nil
 	}
 
-	existing, err := w.accounts.Account(ctx, attempt.AccountID)
+	existing, admitted, err := w.accounts.Account(ctx, attempt.AccountID)
 	if err != nil {
 		return time.Time{}, werr.Wrapf(err, "reading the account a lease extension is capped by")
 	}
 
-	if existing == nil {
+	if !admitted {
 		return time.Time{}, werr.Wrapf(
 			errorz.BackendFailure,
 			"this signer holds no account for a lease extension to be capped by",

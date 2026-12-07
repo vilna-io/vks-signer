@@ -258,7 +258,7 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 			return queryErr
 		},
 		func(txContext context.Context) error {
-			_, queryErr := repo.LockSession(txContext, sid)
+			_, _, queryErr := repo.LockSession(txContext, sid)
 
 			return queryErr
 		},
@@ -309,7 +309,7 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 			},
 		),
 	)
-	before, queryErr := repo.GetSessionByVerifier(ctx, session.TokenVerifier)
+	before, _, queryErr := repo.GetSessionByVerifier(ctx, session.TokenVerifier)
 	require.NoError(t, queryErr)
 	require.Equal(t, session.ExpiresAt, before.IdleExpiresAt)
 	require.ErrorIs(
@@ -336,9 +336,9 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 		),
 		auth.ErrStateConflict,
 	)
-	got, queryErr := repo.GetSessionByVerifier(ctx, session.TokenVerifier)
+	_, found, queryErr := repo.GetSessionByVerifier(ctx, session.TokenVerifier)
 	require.NoError(t, queryErr)
-	require.Nil(t, got)
+	require.False(t, found)
 	_, queryErr = testDB.owner.Exec(ctx, "DELETE FROM auth_settings")
 	require.NoError(t, queryErr)
 	_, queryErr = repo.GetSettings(ctx)
@@ -404,7 +404,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 
 		return auth.ErrForbidden
 	}), auth.ErrForbidden)
-	got, queryErr := repo.GetActiveTOTP(ctx, uid)
+	got, _, queryErr := repo.GetActiveTOTP(ctx, uid)
 	require.NoError(t, queryErr)
 	require.Equal(t, int64(-1), got.LastAcceptedStep.Val)
 	require.NoError(
@@ -464,7 +464,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 			},
 		)
 	}))
-	promoted, promotionErr := repo.GetActiveTOTP(ctx, uid)
+	promoted, _, promotionErr := repo.GetActiveTOTP(ctx, uid)
 	require.NoError(t, promotionErr)
 	require.Equal(t, replacement, promoted.GenerationID)
 	// Restore a draft for expiry cleanup independently of the active generation.
@@ -474,23 +474,23 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 		t,
 		manager.Do(ctx, func(txContext context.Context) error { return repo.ReplaceDraft(txContext, draft) }),
 	)
-	old, queryErr := repo.GetDraft(ctx, sid, draftID)
+	_, found, queryErr := repo.GetDraft(ctx, sid, draftID)
 	require.NoError(t, queryErr)
-	require.Nil(t, old)
+	require.False(t, found)
 	otherSid := ids.NewSessionID()
-	wrong, queryErr := repo.GetDraft(ctx, otherSid, replacement)
+	_, found, queryErr = repo.GetDraft(ctx, otherSid, replacement)
 	require.NoError(t, queryErr)
-	require.Nil(t, wrong)
+	require.False(t, found)
 	require.NoError(
 		t,
 		manager.Do(ctx, func(txContext context.Context) error {
 			return repo.CleanupExpired(txContext, now.Add(time.Minute), 100)
 		}),
 	)
-	expired, queryErr := repo.GetDraft(ctx, sid, replacement)
+	_, found, queryErr = repo.GetDraft(ctx, sid, replacement)
 	require.NoError(t, queryErr)
-	require.Nil(t, expired)
-	still, queryErr := repo.GetActiveTOTP(ctx, uid)
+	require.False(t, found)
+	still, _, queryErr := repo.GetActiveTOTP(ctx, uid)
 	require.NoError(t, queryErr)
 	require.Equal(t, promoted.GenerationID, still.GenerationID)
 	// A request cannot turn cleanup into an unbounded delete.
@@ -584,12 +584,12 @@ func TestAuthUserPagesIncludeDeletedAndStableTies(t *testing.T) {
 			require.Equal(t, expected, result)
 		}
 	}
-	found, err := repo.GetUserByLogin(t.Context(), "aLpHa")
+	found, _, err := repo.GetUserByLogin(t.Context(), "aLpHa")
 	require.NoError(t, err)
 	require.Equal(t, users[1].ID, found.ID)
-	deleted, err := repo.GetUserByLogin(t.Context(), "Bravo")
+	_, present, err := repo.GetUserByLogin(t.Context(), "Bravo")
 	require.NoError(t, err)
-	require.Nil(t, deleted)
+	require.False(t, present)
 	require.ErrorIs(
 		t,
 		manager.Do(t.Context(), func(ctx context.Context) error { return repo.UpdateUser(ctx, users[2]) }),

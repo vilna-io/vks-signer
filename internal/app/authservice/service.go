@@ -30,7 +30,10 @@ func (c Config) Validate() error {
 }
 
 type Service struct {
-	repo      Repository
+	settings  SettingsRepository
+	users     UserRepository
+	sessions  SessionRepository
+	totp      TOTPRepository
 	manager   Manager
 	hasher    PasswordHasher
 	codes     TOTPCodes
@@ -40,25 +43,36 @@ type Service struct {
 	config    Config
 }
 
-func New(
-	repo Repository,
-	manager Manager,
-	hasher PasswordHasher,
-	codes TOTPCodes,
-	protector TOTPProtector,
-	signerID ids.SignerID,
-	now func() time.Time,
-	config Config,
-) *Service {
+// Params is New's argument. It is a struct because eleven positional parameters
+// of port types is a call nobody can read, and a transposed pair of them would
+// compile.
+type Params struct {
+	Settings  SettingsRepository
+	Users     UserRepository
+	Sessions  SessionRepository
+	TOTP      TOTPRepository
+	Manager   Manager
+	Hasher    PasswordHasher
+	Codes     TOTPCodes
+	Protector TOTPProtector
+	SignerID  ids.SignerID
+	Now       func() time.Time
+	Config    Config
+}
+
+func New(params Params) *Service {
 	return &Service{
-		repo:      repo,
-		manager:   manager,
-		hasher:    hasher,
-		codes:     codes,
-		protector: protector,
-		signerID:  signerID,
-		now:       now,
-		config:    config,
+		settings:  params.Settings,
+		users:     params.Users,
+		sessions:  params.Sessions,
+		totp:      params.TOTP,
+		manager:   params.Manager,
+		hasher:    params.Hasher,
+		codes:     params.Codes,
+		protector: params.Protector,
+		signerID:  params.SignerID,
+		now:       params.Now,
+		config:    params.Config,
 	}
 }
 

@@ -26,7 +26,7 @@ func withDKGAttempt(t *testing.T, self *harness, sample *fixture, deliveries int
 
 	row := sample.dkgAttemptRow(t)
 	self.ceremonies.EXPECT().Attempt(mock.Anything, ids.AttemptID(sample.dkgAttemptID())).
-		Return(row, nil).Times(deliveries)
+		Return(row, true, nil).Times(deliveries)
 }
 
 func withAcceptedCertificateFixture(t *testing.T, deliveries int) (*harness, *fixture) {

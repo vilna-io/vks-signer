@@ -6,7 +6,6 @@ import (
 
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
-	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -16,11 +15,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
+// Repository is the vaults table as the management service uses it: by id, under
+// lock for a decision, and paged.
 type Repository interface {
-	Insert(ctx context.Context, value *vault.Vault) (bool, error)
-	GetByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error)
-	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, error)
-	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error)
+	GetByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
+	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
 	UpdateDecision(ctx context.Context, value *vault.Vault) (int64, error)
 	SelectAll(ctx context.Context, pager paging.PagerSQL, states ...vault.State) ([]*vault.Vault, error)
 	Count(ctx context.Context, states ...vault.State) (int64, error)
@@ -29,19 +28,6 @@ type Repository interface {
 type Manager interface {
 	Do(ctx context.Context, fn func(ctx context.Context) error) error
 	DoConsistentRead(ctx context.Context, fn func(ctx context.Context) error) error
-}
-
-// AuditAppender writes one link of the append-only chain inside the caller's
-// transaction. It opens no transaction of its own, which is what lets a
-// decision and its evidence commit or roll back together.
-type AuditAppender interface {
-	Append(
-		ctx context.Context,
-		subject audit.Subject,
-		eventType audit.EventType,
-		payloadHash string,
-		occurredAt time.Time,
-	) (*audit.Event, error)
 }
 
 // Identity is the whole identity surface a manager's vault decision needs:
@@ -72,6 +58,10 @@ type Authorizer interface {
 	) (auth.Actor, error)
 }
 
+// HumanAuditAppender writes one link of the append-only chain inside the
+// caller's transaction, attributed to the human who decided. It opens no
+// transaction of its own, which is what lets a decision and its evidence commit
+// or roll back together.
 type HumanAuditAppender interface {
 	AppendWithActor(
 		ctx context.Context,
@@ -83,10 +73,12 @@ type HumanAuditAppender interface {
 	) (*audit.Event, error)
 }
 
+// Service is the manager-facing surface over vaults: the reads and the
+// decision. The Hub's announcements are the signer process's own half
+// (Announcements).
 type Service struct {
 	authorizer   Authorizer
-	humanAuditor HumanAuditAppender
-	auditor      AuditAppender
+	auditor      HumanAuditAppender
 	domainMapper DomainMapper
 	identity     Identity
 	manager      Manager
@@ -95,49 +87,41 @@ type Service struct {
 	now          func() time.Time
 }
 
-func New(
-	auditor AuditAppender,
-	domainMapper DomainMapper,
-	identity Identity,
-	manager Manager,
-	repo Repository,
-	respMapper RespMapper,
-	now func() time.Time,
-) *Service {
-	return &Service{
-		auditor:    auditor,
-		authorizer: nil, humanAuditor: nil,
-		domainMapper: domainMapper,
-		identity:     identity,
-		manager:      manager,
-		repo:         repo,
-		respMapper:   respMapper,
-		now:          now,
-	}
+// Params is New's argument. It is a struct because eight positional parameters
+// of port types is a call nobody can read, and a transposed pair of them would
+// compile.
+type Params struct {
+	Authorizer   Authorizer
+	Auditor      HumanAuditAppender
+	DomainMapper DomainMapper
+	Identity     Identity
+	Manager      Manager
+	Repo         Repository
+	RespMapper   RespMapper
+	Now          func() time.Time
 }
 
-// NewAuthenticated composes management access; New remains the worker's automatic-business constructor.
-func NewAuthenticated(authorizer Authorizer,
-	auditor AuditAppender,
-	domainMapper DomainMapper,
-	identity Identity,
-	manager Manager,
-	repo Repository,
-	respMapper RespMapper,
-	now func() time.Time,
-) (*Service, error) {
-	if authorizer == nil {
+// New composes management access. The authorizer and the human-attributing
+// auditor are required: a decision with no one to ask or no one to name is
+// refused at composition rather than at the first request.
+func New(params Params) (*Service, error) {
+	if params.Authorizer == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "authorizer is required")
 	}
-	human, ok := auditor.(HumanAuditAppender)
-	if !ok {
+	if params.Auditor == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "human audit appender is required")
 	}
-	value := New(auditor, domainMapper, identity, manager, repo, respMapper, now)
-	value.authorizer = authorizer
-	value.humanAuditor = human
 
-	return value, nil
+	return &Service{
+		authorizer:   params.Authorizer,
+		auditor:      params.Auditor,
+		domainMapper: params.DomainMapper,
+		identity:     params.Identity,
+		manager:      params.Manager,
+		repo:         params.Repo,
+		respMapper:   params.RespMapper,
+		now:          params.Now,
+	}, nil
 }
 
 // Find returns a vault or the public NotFound sentinel when no row exists.
@@ -146,12 +130,12 @@ func (s *Service) Find(ctx context.Context, principal auth.Principal, vaultID id
 	if authorizationErr != nil {
 		return FindResp{}, authorizationErr
 	}
-	value, err := s.repo.GetByVaultID(ctx, vaultID)
+	value, found, err := s.repo.GetByVaultID(ctx, vaultID)
 	if err != nil {
 		return FindResp{}, werr.Wrapf(err, "getting vault")
 	}
 
-	if value == nil {
+	if !found {
 		return FindResp{}, werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
 	}
 
@@ -242,83 +226,6 @@ func (s *Service) page(
 	return items, total, nil
 }
 
-// persistManifest adopts one Hub-announced manifest, idempotently.
-//
-// A manifest this signer already holds is answered by the stored row before
-// any gate runs: a Hub reconciliation pass re-announces every due vault, and
-// a vault whose window has since closed is still this signer's vault — the
-// row is the fact, and convergence is what the resend path reads.
-//
-// The gates below the find apply only to a manifest this signer has never
-// stored, which is also the only path that can write.
-func (s *Service) persistManifest(
-	ctx context.Context,
-	manifest artifacts.VaultManifest,
-) (*vault.Vault, bool, error) {
-	existing, err := s.findMatchingManifest(ctx, manifest)
-	if err != nil || existing != nil {
-		return existing, false, err
-	}
-
-	gateErr := s.gateManifest(ctx, manifest)
-	if gateErr != nil {
-		return nil, false, gateErr
-	}
-
-	now := s.now()
-	candidate, err := vault.NewVault(vault.Params{
-		VaultID:   ids.VaultID(manifest.VaultID),
-		Manifest:  manifest,
-		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(),
-	}, now)
-	if err != nil {
-		return nil, false, werr.Wrapf(err, "adopting the announced vault")
-	}
-
-	inserted, err := s.repo.Insert(ctx, candidate)
-	if err != nil {
-		return nil, false, werr.Wrapf(err, "inserting vault")
-	}
-	if inserted {
-		return candidate.Clone(), true, nil
-	}
-
-	existing, err = s.findMatchingManifest(ctx, manifest)
-	if err != nil {
-		return nil, false, werr.Wrapf(err, "finding concurrently inserted vault manifest")
-	}
-	if existing == nil {
-		return nil, false, werr.Wrapf(errorz.StorageFailure, "vault insert did not return a persisted manifest")
-	}
-
-	return existing, false, nil
-}
-
-// findMatchingManifest answers the vault a manifest's hash names, or nil.
-// SameManifest is compared rather than trusted: the find is by hash, so a
-// row that matches the hash but not the bytes would be a collision survivor
-// rather than this vault, and the announce path classifies it as a conflict.
-func (s *Service) findMatchingManifest(
-	ctx context.Context,
-	manifest artifacts.VaultManifest,
-) (*vault.Vault, error) {
-	existing, err := s.repo.GetByVaultHash(ctx, manifest.Hash())
-	if err != nil {
-		return nil, werr.Wrapf(err, "finding vault manifest")
-	}
-	if existing != nil && !existing.HoldsManifest(manifest) {
-		// workers/announcementresponder's Announce escape path (conflicting()) classifies
-		// this refusal via errors.Is against errorz.VaultImmutableMismatch
-		// to separate a conflict from a retryable fault.
-		return nil, werr.Wrapf(
-			errorz.VaultImmutableMismatch,
-			"vault manifest hash conflicts with persisted immutable input",
-		)
-	}
-
-	return existing.Clone(), nil
-}
-
 func (s *Service) authorize(ctx context.Context, principal auth.Principal) (audit.Actor, error) {
 	actor, err := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 	if err != nil {
@@ -329,10 +236,6 @@ func (s *Service) authorize(ctx context.Context, principal auth.Principal) (audi
 }
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
-	if s.authorizer == nil {
-		return werr.Wrap(errorz.BackendFailure)
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionReadWork, nil)
 
@@ -350,10 +253,6 @@ func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
 }
 
 func (s *Service) authorizeInvitationRead(ctx context.Context, p auth.Principal) error {
-	if s.authorizer == nil {
-		return werr.Wrap(errorz.BackendFailure)
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionManageNode, nil)
 

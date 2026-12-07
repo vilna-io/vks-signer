@@ -23,8 +23,16 @@ func TestAnnounceInsertsInsideTheApplicationTransaction(t *testing.T) {
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()}, viewSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   viewSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	_, err := announcements.Announce(t.Context(), pendingTransaction(t))
 	require.NoError(t, err)
@@ -48,9 +56,16 @@ func TestAnnouncingAStoredLiveIntentIsAnsweredFromTheRowNotRefused(t *testing.T)
 	stored := pendingTransaction(t)
 	repo := &testRepository{manager: manager, item: stored}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()},
-		refusingSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   refusingSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	value, err := announcements.Announce(t.Context(), pendingTransaction(t))
 	require.NoError(t, err, "a stored live intent was refused")
@@ -74,12 +89,11 @@ type racingRepository struct {
 
 func (r *racingRepository) GetByIntentID(
 	ctx context.Context, intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	if !r.looked {
 		r.looked = true
 
-		//nolint:nilnil // the lookup runs before the other writer commits.
-		return nil, nil
+		return nil, false, nil
 	}
 
 	return r.testRepository.GetByIntentID(ctx, intentID)
@@ -104,9 +118,16 @@ func TestARefusalThatRecordedNothingIsAnsweredAsStorageNotAsAnInvalidIntent(t *t
 		looked:         false,
 	}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()},
-		refusingSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   refusingSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	_, err := announcements.Announce(t.Context(), pendingTransaction(t))
 

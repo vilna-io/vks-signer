@@ -39,8 +39,9 @@ func TestHubPairingRepo_Get(t *testing.T) {
 	testDB := newRepositoryTestDatabase(t)
 	repo := postgres.NewHubPairingRepo(postgres.NewDatabase(testDB.owner))
 
-	found, err := repo.Get(t.Context())
+	found, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
+	require.False(t, present)
 	require.Nil(t, found)
 
 	now := repositoryTestTime()
@@ -58,7 +59,7 @@ func TestHubPairingRepo_Get(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	found, err = repo.Get(t.Context())
+	found, _, err = repo.Get(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, want, found)
 }
@@ -95,7 +96,7 @@ func TestHubPairingRepo_InsertReportsTheSingletonRatherThanFailing(t *testing.T)
 	require.NoError(t, err, "a second pairing must not be a storage failure")
 	require.False(t, inserted)
 
-	found, err := repo.Get(t.Context())
+	found, _, err := repo.Get(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, first.HubID, found.HubID, "the first pairing must survive")
 }
@@ -177,10 +178,10 @@ func TestVaultRepo_InsertIsIdempotentOnlyForIdenticalManifest(t *testing.T) {
 	require.False(t, inserted)
 	require.ErrorIs(t, err, errorz.VaultImmutableMismatch)
 
-	found, err := repo.GetByVaultID(t.Context(), want.VaultID)
+	found, _, err := repo.GetByVaultID(t.Context(), want.VaultID)
 	require.NoError(t, err)
 	require.Equal(t, want, found)
-	foundByHash, err := repo.GetByVaultHash(t.Context(), want.VaultHash)
+	foundByHash, _, err := repo.GetByVaultHash(t.Context(), want.VaultHash)
 	require.NoError(t, err)
 	require.Equal(t, want.VaultID, foundByHash.VaultID)
 }
@@ -216,7 +217,7 @@ func TestVaultRepo_PreservesExactDecisionArtifactBytes(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	found, err := repo.GetByVaultID(t.Context(), want.VaultID)
+	found, _, err := repo.GetByVaultID(t.Context(), want.VaultID)
 	require.NoError(t, err)
 	require.Equal(t, want, found)
 	require.Equal(t, []byte{0x00, 0xff, 0x00, 0x7f, 0x80}, found.Acceptance.ArtifactBytes)
@@ -247,13 +248,13 @@ func TestVaultRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), affected)
 
-	found, err := repo.GetByVaultID(t.Context(), stale.VaultID)
+	found, _, err := repo.GetByVaultID(t.Context(), stale.VaultID)
 	require.NoError(t, err)
 	require.Equal(t, vault.StateExpired, found.State)
 	require.Equal(t, sweptAt, found.UpdatedAt)
 	require.Nil(t, found.Acceptance, "expiry is not a decision and must not mint one")
 
-	found, err = repo.GetByVaultID(t.Context(), open.VaultID)
+	found, _, err = repo.GetByVaultID(t.Context(), open.VaultID)
 	require.NoError(t, err)
 	require.Equal(t, vault.StateInvited, found.State)
 }
@@ -287,11 +288,11 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 	}))
 	require.True(t, created)
 
-	found, err := repo.GetByAccountID(t.Context(), value.AccountID)
+	found, _, err := repo.GetByAccountID(t.Context(), value.AccountID)
 	require.NoError(t, err)
 	require.Equal(t, value, found)
 
-	firstEpoch, err := epochRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
+	firstEpoch, _, err := epochRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
 	require.NoError(t, err)
 	require.Equal(t, epoch, firstEpoch)
 
@@ -364,7 +365,7 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 	}))
 	require.Equal(t, int64(1), affected)
 
-	found, err := repo.GetByAccountID(t.Context(), value.AccountID)
+	found, _, err := repo.GetByAccountID(t.Context(), value.AccountID)
 	require.NoError(t, err)
 	require.Equal(t, value, found)
 
@@ -409,7 +410,7 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	require.NoError(t, err)
 	require.False(t, inserted)
 
-	found, err := epochRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, laterEpoch.KeyEpoch)
+	found, _, err := epochRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, laterEpoch.KeyEpoch)
 	require.NoError(t, err)
 	require.Equal(t, laterEpoch, found)
 
@@ -433,7 +434,7 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 		return updateErr
 	}))
 	require.Equal(t, int64(1), affected)
-	found, err = epochRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
+	found, _, err = epochRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
 	require.NoError(t, err)
 	require.Equal(t, epochs[0], found)
 
@@ -453,7 +454,7 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	require.False(t, inserted)
 	require.ErrorIs(t, err, errorz.AccountMaterialConflict)
 
-	foundMaterial, err := materialRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
+	foundMaterial, _, err := materialRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
 	require.NoError(t, err)
 	require.Equal(t, material, foundMaterial)
 	require.Equal(t, []byte{0x00, 0x80, 0xff}, foundMaterial.SealedBytes)
@@ -474,7 +475,7 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	require.False(t, inserted)
 	require.ErrorIs(t, err, errorz.AccountCertificateConflict)
 
-	foundCertificate, err := certificateRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
+	foundCertificate, _, err := certificateRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
 	require.NoError(t, err)
 	require.Equal(t, certificate, foundCertificate)
 	foundCertificate, err = certificateRepo.GetByHash(t.Context(), certificate.CertificateHash)
@@ -516,7 +517,7 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	}))
 	require.Equal(t, int64(1), affected)
 
-	foundAttempt, err := attemptRepo.GetByAttemptID(t.Context(), attempt.AttemptID)
+	foundAttempt, _, err := attemptRepo.GetByAttemptID(t.Context(), attempt.AttemptID)
 	require.NoError(t, err)
 	require.Equal(t, attempt, foundAttempt)
 	require.Equal(t, []byte{0x00, 0x7f, 0x80}, foundAttempt.ResponseBytes)
@@ -614,7 +615,7 @@ func TestTransactionRepo_PreservesExactIntentArtifactAndResultBytes(t *testing.T
 	})
 	require.NoError(t, err)
 
-	found, err := repo.GetByIntentID(t.Context(), want.IntentID)
+	found, _, err := repo.GetByIntentID(t.Context(), want.IntentID)
 	require.NoError(t, err)
 	// The view is the one column of this row that is a DOCUMENT rather than
 	// bytes: JSONB stores a parsed value, so what comes back is the same JSON
@@ -663,9 +664,9 @@ func TestTransactionRoundTripsTheView(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	found, err := repo.GetByIntentID(t.Context(), want.IntentID)
+	found, present, err := repo.GetByIntentID(t.Context(), want.IntentID)
 	require.NoError(t, err)
-	require.NotNil(t, found)
+	require.True(t, present)
 
 	require.Equal(t, want.View.Kind, found.View.Kind)
 	require.Equal(t, want.View.Form, found.View.Form)
@@ -708,9 +709,9 @@ func TestARefusedTransactionRoundTripsWithNoView(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	found, err := repo.GetByIntentID(t.Context(), want.IntentID)
+	found, present, err := repo.GetByIntentID(t.Context(), want.IntentID)
 	require.NoError(t, err)
-	require.NotNil(t, found)
+	require.True(t, present)
 
 	require.Equal(t, transactiondomain.StoredView{}, found.View,
 		"a row stored with no view came back carrying one")
@@ -825,7 +826,7 @@ func TestTransactionRepo_StoresAResultOnlyForTheAttemptTheRowHolds(t *testing.T)
 	require.Equal(t, int64(0), updateResult(t, manager, repo, row, replaced),
 		"a result was stored for an attempt the transaction no longer points at")
 
-	stored, err := repo.GetByIntentID(t.Context(), row.IntentID)
+	stored, _, err := repo.GetByIntentID(t.Context(), row.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StateSigning, stored.State)
 	require.Nil(t, stored.Result, "a refused result was written anyway")
@@ -834,7 +835,7 @@ func TestTransactionRepo_StoresAResultOnlyForTheAttemptTheRowHolds(t *testing.T)
 	require.Equal(t, int64(1), updateResult(t, manager, repo, row, held),
 		"the attempt the transaction points at could not store its own result")
 
-	stored, err = repo.GetByIntentID(t.Context(), row.IntentID)
+	stored, _, err = repo.GetByIntentID(t.Context(), row.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StateSigned, stored.State)
 	require.Equal(t, result.PayloadBytes, stored.Result.PayloadBytes)
@@ -855,7 +856,7 @@ func TestTransactionRepo_StoresAResultOnlyForTheAttemptTheRowHolds(t *testing.T)
 	require.Equal(t, int64(0), updateResult(t, manager, repo, overwrite, held),
 		"a second result overwrote the one this transaction already stores")
 
-	stored, err = repo.GetByIntentID(t.Context(), row.IntentID)
+	stored, _, err = repo.GetByIntentID(t.Context(), row.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, result.PayloadBytes, stored.Result.PayloadBytes,
 		"the stored payload is not the bytes the signature produced")
@@ -914,7 +915,7 @@ func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(1), affected)
 
-	found, err := repo.GetByIntentID(t.Context(), stale.IntentID)
+	found, _, err := repo.GetByIntentID(t.Context(), stale.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StateExpired, found.State)
 	require.Equal(t, sweptAt, found.UpdatedAt)
@@ -922,7 +923,7 @@ func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.Equal(t, "expired", found.FailureCode.Val)
 	require.Nil(t, found.Decision, "expiry is not a decision and must not mint one")
 
-	found, err = repo.GetByIntentID(t.Context(), open.IntentID)
+	found, _, err = repo.GetByIntentID(t.Context(), open.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StatePendingDecision, found.State)
 }
@@ -964,7 +965,7 @@ func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 	require.Equal(t, want, found)
 	require.Empty(t, found.EventPayloadHash)
 
-	latest, err := repo.GetLatestBySignerID(t.Context(), signerID)
+	latest, _, err := repo.GetLatestBySignerID(t.Context(), signerID)
 	require.NoError(t, err)
 	require.Equal(t, want.EventID, latest.EventID)
 
@@ -1037,9 +1038,9 @@ func TestManager_OwnsWriteAndConsistentReadBoundaries(t *testing.T) {
 		return errAbort
 	})
 	require.ErrorIs(t, err, errAbort)
-	found, err := repo.GetByVaultID(t.Context(), ids.VaultID(rolledBackID))
+	_, present, err := repo.GetByVaultID(t.Context(), ids.VaultID(rolledBackID))
 	require.NoError(t, err)
-	require.Nil(t, found, "application write transaction must roll back as one unit")
+	require.False(t, present)
 
 	err = manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
 		_, insertErr := repo.Insert(ctx, repositoryTestVault(
@@ -1048,10 +1049,10 @@ func TestManager_OwnsWriteAndConsistentReadBoundaries(t *testing.T) {
 		return insertErr
 	})
 	require.Error(t, err, "consistent list-plus-count snapshots must be read-only")
-	found, err = repo.GetByVaultID(t.Context(), ids.VaultID(
+	_, present, err = repo.GetByVaultID(t.Context(), ids.VaultID(
 		uuid.MustParse("01993c3c-0000-7000-8000-000000000092")))
 	require.NoError(t, err)
-	require.Nil(t, found)
+	require.False(t, present)
 }
 
 // repositoryTestVault builds a vault around a real manifest: two participants,

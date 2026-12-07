@@ -72,13 +72,12 @@ func (e realEnvelopes) OpenEnvelope(
 // running. It holds one row, which is what every case here drives.
 type storedAttempts struct{ row *account.Attempt }
 
-func (s storedAttempts) Attempt(_ context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
+func (s storedAttempts) Attempt(_ context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
 	if s.row == nil || s.row.AttemptID != attemptID {
-		//nolint:nilnil // "no such attempt"; the caller branches on it.
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return s.row, nil
+	return s.row, true, nil
 }
 
 // relayFixture is one live attempt between two real parties.

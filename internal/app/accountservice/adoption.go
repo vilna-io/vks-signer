@@ -102,8 +102,8 @@ func attemptOf(adoption Adoption, now time.Time) (*account.Attempt, error) {
 // re-announced while this signer was already working it.
 func (c *Ceremonies) Begin(ctx context.Context, attemptID ids.AttemptID) error {
 	err := c.manager.Do(ctx, func(ctx context.Context) error {
-		locked, lockErr := c.lockLiveAttempt(ctx, attemptID)
-		if lockErr != nil || locked == nil {
+		locked, live, lockErr := c.lockLiveAttempt(ctx, attemptID)
+		if lockErr != nil || !live {
 			return lockErr
 		}
 
@@ -140,12 +140,12 @@ func (c *Ceremonies) Begin(ctx context.Context, attemptID ids.AttemptID) error {
 func (c *Ceremonies) settleConflict(
 	ctx context.Context, candidate *account.Attempt, live pairing.Deadline, parent time.Time,
 ) error {
-	existing, err := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
+	existing, found, err := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if err != nil {
 		return werr.Wrapf(err, "reading the ceremony attempt")
 	}
 
-	if existing != nil {
+	if found {
 		if !existing.SameAdoption(candidate) {
 			return werr.Wrapf(
 				errors.Join(errorz.AccountAttemptConflict, account.ErrAttemptConflict),
@@ -161,12 +161,12 @@ func (c *Ceremonies) settleConflict(
 }
 
 func (c *Ceremonies) adoptAttempt(ctx context.Context, candidate *account.Attempt) (*account.Attempt, error) {
-	existing, err := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
+	existing, found, err := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the ceremony attempt")
 	}
 
-	if existing != nil {
+	if found {
 		return c.adoptExisting(ctx, existing, candidate)
 	}
 
@@ -234,7 +234,7 @@ func (c *Ceremonies) explainRefusedInsert(
 	candidate *account.Attempt,
 	cause error,
 ) error {
-	_, readErr := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
+	_, _, readErr := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
 	if readErr != nil {
 		// Neither answer has been established, so neither may be given.
 		return werr.Wrapf(readErr, "reading back the refused ceremony attempt")
@@ -337,12 +337,12 @@ func (c *Ceremonies) overdue(
 		return nil, err
 	}
 
-	expired, err := c.attempts.GetByAttemptID(ctx, sibling.AttemptID)
+	expired, found, err := c.attempts.GetByAttemptID(ctx, sibling.AttemptID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading back the expired sibling attempt")
 	}
 
-	if expired == nil {
+	if !found {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the expired sibling attempt vanished")
 	}
 

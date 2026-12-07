@@ -10,7 +10,6 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 
-	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -92,12 +91,12 @@ func (w *Worker) signingAttempt(
 	control := frame.forAccount(intent.AccountID, intent.AccountManifestHash, intent.KeyEpoch).
 		forResource(intent.IntentID)
 
-	value, err := w.transactions.Get(ctx, ids.IntentID(intent.IntentID))
+	value, present, err := w.transactions.Get(ctx, ids.IntentID(intent.IntentID))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the transaction this attempt signs")
 	}
 
-	if value == nil {
+	if !present {
 		// The decision request is due on the Hub too and will arrive; nothing
 		// local has been approved yet, so there is nothing to sign or say.
 		return nil, nil //nolint:nilnil // no local intent yet; the control stays due.
@@ -121,7 +120,7 @@ func (w *Worker) signingAttempt(
 			"the transaction this attempt signs has expired", control), nil
 	}
 
-	attempt, err := w.transactions.AdoptSigning(ctx, transactionservice.AdoptionDTO{
+	attempt, err := w.transactions.AdoptSigning(ctx, SigningAdoption{
 		IntentID:     value.IntentID,
 		AttemptID:    control.AttemptID,
 		RequestBytes: value.IntentBytes,
@@ -209,7 +208,7 @@ func (w *Worker) runSigning(
 		return w.completeParticipation(writeCtx, value.IntentID, attempt.AttemptID)
 	}
 
-	err = w.transactions.CompleteSigning(writeCtx, transactionservice.ResultDTO{
+	err = w.transactions.CompleteSigning(writeCtx, SigningCompletion{
 		IntentID:        value.IntentID,
 		AttemptID:       attempt.AttemptID,
 		Result:          result.Result,
@@ -437,12 +436,12 @@ func (w *Worker) receivedIntent(
 
 	accountID := ids.AccountID(intent.AccountID)
 
-	existing, err := w.accounts.Account(ctx, accountID)
+	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
 		return nil, nil, werr.Wrapf(err, "reading the account this intent names")
 	}
 
-	if existing == nil {
+	if !admitted {
 		return nil, refuse(pairing.ErrorStaleAttempt,
 			"this signer never admitted the account this intent names", control), nil
 	}

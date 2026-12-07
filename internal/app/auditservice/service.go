@@ -13,12 +13,18 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-type Repository interface {
+// ChainRepository is the append-only chain's storage seam: the lock that
+// serializes it, the head reads that continue it and the insert that extends it.
+type ChainRepository interface {
 	// LockChain serializes this signer's chain for the caller's transaction.
 	LockChain(ctx context.Context) error
 	Insert(ctx context.Context, value *audit.Event) error
-	GetLatestBySignerID(ctx context.Context, signerID ids.SignerID) (*audit.Event, error)
-	GetLatestByAccountID(ctx context.Context, accountID ids.AccountID) (*audit.Event, error)
+	GetLatestBySignerID(ctx context.Context, signerID ids.SignerID) (*audit.Event, bool, error)
+	GetLatestByAccountID(ctx context.Context, accountID ids.AccountID) (*audit.Event, bool, error)
+}
+
+// EventReader is the page read the management listing makes.
+type EventReader interface {
 	SelectAll(ctx context.Context, pager paging.PagerSQL) ([]*audit.Event, error)
 	Count(ctx context.Context) (int64, error)
 }
@@ -35,11 +41,12 @@ type Identity interface {
 	SignAuditEvent(ctx context.Context, value domainsigner.AuditEventCanonical) ([]byte, error)
 }
 
+// Service is the management listing of the chain: an authorized, consistent
+// read of one page. The chain itself is extended by Chain.
 type Service struct {
 	authorizer Authorizer
 	manager    Manager
-	repo       Repository
-	identity   Identity
+	events     EventReader
 	respMapper RespMapper
 }
 
@@ -52,25 +59,14 @@ type Authorizer interface {
 	) (auth.Actor, error)
 }
 
-func New(manager Manager, repo Repository, identity Identity, respMapper RespMapper) *Service {
-	return &Service{authorizer: nil, manager: manager, repo: repo, identity: identity, respMapper: respMapper}
-}
-
-// NewAuthenticated composes management access; New remains the worker's automatic-business constructor.
-func NewAuthenticated(
-	authorizer Authorizer,
-	manager Manager,
-	repo Repository,
-	identity Identity,
-	respMapper RespMapper,
-) (*Service, error) {
+// New composes management access. The authorizer is required: a listing with
+// no one to ask is refused at composition rather than at the first request.
+func New(authorizer Authorizer, manager Manager, events EventReader, respMapper RespMapper) (*Service, error) {
 	if authorizer == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "authorizer is required")
 	}
-	value := New(manager, repo, identity, respMapper)
-	value.authorizer = authorizer
 
-	return value, nil
+	return &Service{authorizer: authorizer, manager: manager, events: events, respMapper: respMapper}, nil
 }
 
 // ListAndCount serves one page of the append-only chain together with the
@@ -92,12 +88,12 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	)
 
 	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
-		items, err = s.repo.SelectAll(ctx, pager.ToPagerSQL())
+		items, err = s.events.SelectAll(ctx, pager.ToPagerSQL())
 		if err != nil {
 			return werr.Wrapf(err, "listing audit events")
 		}
 
-		total, err = s.repo.Count(ctx)
+		total, err = s.events.Count(ctx)
 		if err != nil {
 			return werr.Wrapf(err, "counting audit events")
 		}
@@ -112,10 +108,6 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 }
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
-	if s.authorizer == nil {
-		return werr.Wrap(errorz.BackendFailure)
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionReadAudit, nil)
 

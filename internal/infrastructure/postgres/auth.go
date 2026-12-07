@@ -78,13 +78,12 @@ func authUser(row sqlc.AuthUser) auth.User {
 		UpdatedAt:          row.UpdatedAt.Time.UTC(),
 	}
 }
-func authSession(row sqlc.AuthSession, err error) (*auth.Session, error) {
+func authSession(row sqlc.AuthSession, err error) (*auth.Session, bool, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Optional auth state is represented by absence.
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth session")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth session")
 	}
 	var verifier [32]byte
 	copy(verifier[:], row.TokenVerifier)
@@ -98,15 +97,14 @@ func authSession(row sqlc.AuthSession, err error) (*auth.Session, error) {
 		CreatedAt:          row.CreatedAt.Time.UTC(),
 		ExpiresAt:          row.ExpiresAt.Time.UTC(),
 		IdleExpiresAt:      row.IdleExpiresAt.Time.UTC(),
-	}, nil
+	}, true, nil
 }
-func authTOTP(row sqlc.AuthTotp, err error) (*auth.TOTP, error) {
+func authTOTP(row sqlc.AuthTotp, err error) (*auth.TOTP, bool, error) {
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Optional auth state is represented by absence.
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth TOTP")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth TOTP")
 	}
 	var step null.Null[int64]
 	if row.LastAcceptedStep.Valid {
@@ -120,7 +118,7 @@ func authTOTP(row sqlc.AuthTotp, err error) (*auth.TOTP, error) {
 		Ciphertext:       row.Ciphertext,
 		ExpiresAt:        authTimeNull(row.ExpiresAt),
 		LastAcceptedStep: step,
-	}, nil
+	}, true, nil
 }
 func authSettings(row sqlc.AuthSetting, err error) (auth.Settings, error) {
 	if err != nil {
@@ -156,32 +154,30 @@ func (r *AuthRepo) LockSettings(ctx context.Context, exclusive bool) (auth.Setti
 
 	return authSettings(row, queryErr)
 }
-func (r *AuthRepo) GetUser(ctx context.Context, id auth.UserID) (*auth.User, error) {
+func (r *AuthRepo) GetUser(ctx context.Context, id auth.UserID) (*auth.User, bool, error) {
 	row, err := r.sql.AuthUser(ctx, r.database.client(ctx), id.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Optional auth state is represented by absence.
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth user")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth user")
 	}
 	u := authUser(row.AuthUser)
 	u.HasTOTP = row.HasTotp
 
-	return &u, nil
+	return &u, true, nil
 }
-func (r *AuthRepo) GetUserByLogin(ctx context.Context, id string) (*auth.User, error) {
+func (r *AuthRepo) GetUserByLogin(ctx context.Context, id string) (*auth.User, bool, error) {
 	row, err := r.sql.AuthUserLogin(ctx, r.database.client(ctx), id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Optional auth state is represented by absence.
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth user")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading auth user")
 	}
 	u := authUser(row)
 
-	return &u, nil
+	return &u, true, nil
 }
 func (r *AuthRepo) LockUsers(ctx context.Context, users []auth.UserID) ([]auth.User, error) {
 	client, err := r.database.transactionClient(ctx)
@@ -203,26 +199,31 @@ func (r *AuthRepo) LockUsers(ctx context.Context, users []auth.UserID) ([]auth.U
 
 	return result, nil
 }
-func (r *AuthRepo) GetSessionByVerifier(ctx context.Context, v [32]byte) (*auth.Session, error) {
+func (r *AuthRepo) GetSessionByVerifier(ctx context.Context, v [32]byte) (*auth.Session, bool, error) {
 	row, err := r.sql.AuthSession(ctx, r.database.client(ctx), v[:])
 
 	return authSession(row, err)
 }
-func (r *AuthRepo) LockSession(ctx context.Context, id auth.SessionID) (*auth.Session, error) {
+func (r *AuthRepo) LockSession(ctx context.Context, id auth.SessionID) (*auth.Session, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	row, err := r.sql.AuthLockSession(ctx, client, id.UUID())
 
 	return authSession(row, err)
 }
-func (r *AuthRepo) GetActiveTOTP(ctx context.Context, id auth.UserID) (*auth.TOTP, error) {
+func (r *AuthRepo) GetActiveTOTP(ctx context.Context, id auth.UserID) (*auth.TOTP, bool, error) {
 	row, err := r.sql.AuthActiveTOTP(ctx, r.database.client(ctx), id.UUID())
 
 	return authTOTP(row, err)
 }
-func (r *AuthRepo) GetDraft(ctx context.Context, id auth.SessionID, generation auth.GenerationID) (*auth.TOTP, error) {
+
+func (r *AuthRepo) GetDraft(
+	ctx context.Context,
+	id auth.SessionID,
+	generation auth.GenerationID,
+) (*auth.TOTP, bool, error) {
 	row, err := r.sql.AuthDraft(
 		ctx,
 		r.database.client(ctx),

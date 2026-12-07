@@ -9,4 +9,4 @@ import (
 func ProvideManager(m *postgres.Manager) Manager             { return m }
 func ProvideAuthorizer(a *authservice.Service) Authorizer    { return a }
 func ProvideRepository(r *postgres.RPCSourceRepo) Repository { return r }
-func ProvideAuditor(a *auditservice.Service) Auditor         { return a }
+func ProvideAuditor(a *auditservice.Chain) Auditor           { return a }

@@ -12,10 +12,10 @@ import (
 )
 
 // SettingsRepository is the settings singleton's storage seam. Get reports the
-// never-named state as (nil, nil), matching the pairing repository's own
+// never-named state as found == false, matching the pairing repository's own
 // convention: an unnamed signer is a state, not a failure.
 type SettingsRepository interface {
-	Get(ctx context.Context) (*domainsettings.Settings, error)
+	Get(ctx context.Context) (*domainsettings.Settings, bool, error)
 	SetName(ctx context.Context, name domainsettings.Name, now time.Time) error
 	SetMaxAccounts(ctx context.Context, maxAccounts int, now time.Time) error
 }
@@ -164,16 +164,16 @@ func (s *Service) setMaxAccounts(ctx context.Context, maxAccounts int) (SetMaxAc
 // storedRow re-reads the singleton after a write. A missing row contradicts the
 // successful write and is reported as a storage failure, not an empty response.
 func (s *Service) storedRow(ctx context.Context) (OneResp, error) {
-	found, err := s.repo.Get(ctx)
+	stored, found, err := s.repo.Get(ctx)
 	if err != nil {
 		return OneResp{}, werr.Wrapf(err, "getting signer settings")
 	}
 
-	if found == nil {
+	if !found {
 		return OneResp{}, werr.Wrapf(errorz.StorageFailure, "the settings row vanished after the write")
 	}
 
-	return s.respMapper.ToOneResp(found), nil
+	return s.respMapper.ToOneResp(stored), nil
 }
 
 func (s *Service) mutateAuthenticated(
@@ -181,10 +181,6 @@ func (s *Service) mutateAuthenticated(
 	principal auth.Principal,
 	mutate func(context.Context) error,
 ) error {
-	if s.authorizer == nil || s.manager == nil {
-		return werr.Wrapf(errorz.BackendFailure, "authenticated settings require configuration")
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 		if authorizeErr != nil {
@@ -205,19 +201,19 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 	if authorizationErr != nil {
 		return GetResp{}, authorizationErr
 	}
-	found, err := s.repo.Get(ctx)
+	stored, found, err := s.repo.Get(ctx)
 	if err != nil {
 		return GetResp{}, werr.Wrapf(err, "getting signer settings")
 	}
 
-	return s.respMapper.ToGetResp(found), nil
+	if !found {
+		return s.respMapper.ToGetResp(nil), nil
+	}
+
+	return s.respMapper.ToGetResp(stored), nil
 }
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal, action auth.Action) error {
-	if s.authorizer == nil {
-		return werr.Wrap(errorz.BackendFailure)
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, action, nil)
 

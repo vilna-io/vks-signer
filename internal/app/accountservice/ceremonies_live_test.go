@@ -60,11 +60,11 @@ func newLiveCeremonies(t *testing.T) *liveCeremonies {
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)
-	auditor := auditservice.New(manager, postgres.NewAuditEventRepo(handle), identity, auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity)
 
 	accounts := postgres.NewAccountRepo(handle)
 
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      manager,
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(handle),
@@ -81,7 +81,7 @@ func newLiveCeremonies(t *testing.T) *liveCeremonies {
 	// the door converges on the stored row and its own gates — the ceiling and
 	// the vault — are never the subject here; accountservice's admission tests
 	// are where those live.
-	admission := accountservice.New(accountservice.Dependencies{
+	admission := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     manager,
 		Accounts:    accounts,
 		Vaults:      postgres.NewVaultRepo(handle),
@@ -191,7 +191,7 @@ func (l *liveCeremonies) seedAccount(t *testing.T) seededAccount {
 		l.adoption(seeded, seedAttemptID, account.AttemptKindSigning))
 	require.NoError(t, err)
 
-	stored, err := l.ceremonies.Epoch(t.Context(), accountID, 0)
+	stored, _, err := l.ceremonies.Epoch(t.Context(), accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStatePreparing, stored.State,
 		"Start moved the epoch of the foundation it only verifies")

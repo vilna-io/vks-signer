@@ -18,9 +18,9 @@ import (
 	coreidentity "github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -210,24 +210,23 @@ func (s *seamStore) Insert(_ context.Context, value *vault.Vault) (bool, error) 
 	return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault hash was reused by a different manifest")
 }
 
-func (s *seamStore) GetByVaultID(context.Context, ids.VaultID) (*vault.Vault, error) {
-	return s.vault.Clone(), nil
+func (s *seamStore) GetByVaultID(context.Context, ids.VaultID) (*vault.Vault, bool, error) {
+	return s.vault.Clone(), s.vault.Clone() != nil, nil
 }
 
 func (s *seamStore) GetByVaultHash(
 	_ context.Context, vaultHash string,
-) (*vault.Vault, error) {
+) (*vault.Vault, bool, error) {
 	if s.vault == nil || s.vault.VaultHash != vaultHash {
-		//nolint:nilnil // the repository Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return s.vault.Clone(), nil
+	return s.vault.Clone(), s.vault.Clone() != nil, nil
 }
 
 func (s *seamStore) GetLockByVaultID(
 	ctx context.Context, vaultID ids.VaultID,
-) (*vault.Vault, error) {
+) (*vault.Vault, bool, error) {
 	return s.GetByVaultID(ctx, vaultID)
 }
 
@@ -281,18 +280,17 @@ func (s seamTransactions) Insert(
 // another -- which is exactly what the announce path's record lookup does.
 func (s seamTransactions) GetByIntentID(
 	_ context.Context, intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	if s.store.txn == nil || s.store.txn.IntentID != intentID {
-		//nolint:nilnil // absence, as the adapter reports it.
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return s.store.txn.Clone(), nil
+	return s.store.txn.Clone(), s.store.txn.Clone() != nil, nil
 }
 
 func (s seamTransactions) GetLockByIntentID(
 	ctx context.Context, intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	return s.GetByIntentID(ctx, intentID)
 }
 
@@ -365,18 +363,17 @@ func (s seamAttempts) Insert(_ context.Context, value *account.Attempt) (bool, e
 
 func (s seamAttempts) GetByAttemptID(
 	_ context.Context, attemptID ids.AttemptID,
-) (*account.Attempt, error) {
+) (*account.Attempt, bool, error) {
 	if s.store.attempt == nil || s.store.attempt.AttemptID != attemptID {
-		//nolint:nilnil // absence, as above.
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return s.store.attempt.Clone(), nil
+	return s.store.attempt.Clone(), s.store.attempt.Clone() != nil, nil
 }
 
 func (s seamAttempts) GetLockByAttemptID(
 	ctx context.Context, attemptID ids.AttemptID,
-) (*account.Attempt, error) {
+) (*account.Attempt, bool, error) {
 	return s.GetByAttemptID(ctx, attemptID)
 }
 
@@ -400,8 +397,8 @@ type seamAccounts struct{ store *seamStore }
 
 func (s seamAccounts) GetByAccountID(
 	context.Context, ids.AccountID,
-) (*account.Account, error) {
-	return s.store.described.Clone(), nil
+) (*account.Account, bool, error) {
+	return s.store.described.Clone(), s.store.described.Clone() != nil, nil
 }
 
 // ── the audit chain ──────────────────────────────────────────────────────
@@ -543,31 +540,29 @@ func newSeam(t *testing.T) *seam {
 	calls := &familyCalls{view: 0, prepare: 0, newIntent: 0}
 	chains := countedChains(calls)
 
-	vaults := vaultservice.New(
-		auditor,
-		vaultservice.NewDomainMapper(),
-		identity,
-		manager,
-		store,
-		vaultservice.NewRespMapper(),
-		seamNow,
-	)
 	rows, principal, clock := authtest.NewRows(t, seamNow)
-	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
-	managementVaults, err := vaultservice.NewAuthenticated(
-		authorizer,
-		auditor,
-		vaultservice.NewDomainMapper(),
-		identity,
-		manager,
-		store,
-		vaultservice.NewRespMapper(),
-		seamNow,
-	)
+	authorizer := authtest.NewAuthorizer(rows, nil, clock)
+	managementVaults, err := vaultservice.New(vaultservice.Params{
+		Authorizer:   authorizer,
+		Auditor:      auditor,
+		DomainMapper: vaultservice.NewDomainMapper(),
+		Identity:     identity,
+		Manager:      manager,
+		Repo:         store,
+		RespMapper:   vaultservice.NewRespMapper(),
+		Now:          seamNow,
+	})
 	require.NoError(t, err)
-	transactions, err := transactionservice.NewAuthenticated(authorizer,
-		auditor, transactionservice.NewDomainMapper(), identity,
-		manager, seamTransactions{store: store}, transactionservice.NewRespMapper(), seamNow)
+	transactions, err := transactionservice.New(transactionservice.Params{
+		Authorizer:   authorizer,
+		Auditor:      auditor,
+		DomainMapper: transactionservice.NewDomainMapper(),
+		Identity:     identity,
+		Manager:      manager,
+		Repo:         seamTransactions{store: store},
+		RespMapper:   transactionservice.NewRespMapper(),
+		Now:          seamNow,
+	})
 	require.NoError(t, err)
 
 	accounts := &fakeAccounts{
@@ -592,14 +587,23 @@ func newSeam(t *testing.T) *seam {
 	}
 
 	self.worker = workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		Vaults:         vaultservice.NewAnnouncements(vaults),
+		Vaults:         vaultservice.NewAnnouncements(manager, store, auditor, identity, seamNow),
 		AcceptedVaults: &fakeAcceptedVaults{byHash: nil, err: nil},
 		Accounts:       accounts,
 		Admissions:     new(stubAdmissions),
 		Ceremonies:     ceremonies,
-		Transactions: transactionservice.NewAnnouncements(
-			manager, seamTransactions{store: store}, seamAttempts{store: store},
-			seamAccounts{store: store}, chains, identity, auditor, seamNow),
+		Transactions: responder.ProvideTransactions(
+			transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+				Manager:  manager,
+				Repo:     seamTransactions{store: store},
+				Attempts: seamAttempts{store: store},
+				Accounts: seamAccounts{store: store},
+				Chains:   chains,
+				Identity: identity,
+				Auditor:  auditor,
+				Now:      seamNow,
+			}),
+		),
 		Evidence:  evidence,
 		Execution: execution,
 		Relay:     workersannouncementresponder.NewRelay(fakeEnvelopes{}, ceremonies, seamNow),

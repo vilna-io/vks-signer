@@ -29,31 +29,31 @@ type attemptBindings struct {
 
 func (b attemptBindings) Account(
 	ctx context.Context, accountID ids.AccountID,
-) (*account.Account, error) {
-	stored, err := b.accounts.GetByAccountID(ctx, accountID)
+) (*account.Account, bool, error) {
+	stored, found, err := b.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account an attempt is bound to")
+		return nil, false, werr.Wrapf(err, "reading the account an attempt is bound to")
 	}
 
-	return stored, nil
+	return stored, found, nil
 }
 
-func (b attemptBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error) {
-	stored, err := b.vaults.GetByVaultID(ctx, vaultID)
+func (b attemptBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	stored, found, err := b.vaults.GetByVaultID(ctx, vaultID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the vault that authorised an attempt's account")
+		return nil, false, werr.Wrapf(err, "reading the vault that authorised an attempt's account")
 	}
 
-	return stored, nil
+	return stored, found, nil
 }
 
 func (b attemptBindings) Material(
 	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
-) (*account.Material, error) {
-	stored, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+) (*account.Material, bool, error) {
+	stored, found, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the sealed share an attempt reuses")
+		return nil, false, werr.Wrapf(err, "reading the sealed share an attempt reuses")
 	}
 
-	return stored, nil
+	return stored, found, nil
 }

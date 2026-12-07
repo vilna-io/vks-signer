@@ -6,9 +6,7 @@ import (
 	"time"
 
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
-	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
@@ -22,15 +20,14 @@ type managementFixture struct {
 func testNew(
 	tb testing.TB,
 	manager auditservice.Manager,
-	repo auditservice.Repository,
-	identity auditservice.Identity,
+	repo auditservice.EventReader,
 	respMapper auditservice.RespMapper,
 ) *managementFixture {
 	tb.Helper()
 	rows, principal, clock := authtest.NewRows(tb, time.Now)
-	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
+	authorizer := authtest.NewAuthorizer(rows, nil, clock)
 	configure := func(authorizer auditservice.Authorizer) (*auditservice.Service, error) {
-		return auditservice.NewAuthenticated(authorizer, manager, repo, identity, respMapper)
+		return auditservice.New(authorizer, manager, repo, respMapper)
 	}
 	service, err := configure(authorizer)
 	if err != nil {

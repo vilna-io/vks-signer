@@ -52,34 +52,32 @@ func (r *HubPairingRepo) Lock(ctx context.Context) error {
 	return nil
 }
 
-func (r *HubPairingRepo) Get(ctx context.Context) (*pairing.HubPairing, error) {
+func (r *HubPairingRepo) Get(ctx context.Context) (*pairing.HubPairing, bool, error) {
 	row, err := r.sql.HubPairingFind(ctx, r.database.client(ctx))
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents an absent singleton as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting Hub pairing")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting Hub pairing")
 	}
 
-	return r.decoder.HubPairing(row), nil
+	return r.decoder.HubPairing(row), true, nil
 }
 
-func (r *HubPairingRepo) GetLock(ctx context.Context) (*pairing.HubPairing, error) {
+func (r *HubPairingRepo) GetLock(ctx context.Context) (*pairing.HubPairing, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	row, err := r.sql.HubPairingGetLock(ctx, client)
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents an absent singleton as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking Hub pairing")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking Hub pairing")
 	}
 
-	return r.decoder.HubPairing(row), nil
+	return r.decoder.HubPairing(row), true, nil
 }
 
 // Insert stores the singleton, reporting false when one already exists. The

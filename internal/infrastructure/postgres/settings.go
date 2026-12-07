@@ -26,45 +26,53 @@ func NewSettingsRepo(database *Database) *SettingsRepo {
 	return &SettingsRepo{database: database, sql: sqlc.New()}
 }
 
-// Get reports the settings singleton, or (nil, nil) while this signer has
+// Get reports the settings singleton, or false while this signer has
 // never been named — the state the pairing precondition refuses.
-func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, error) {
+func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, bool, error) {
 	row, err := r.sql.SettingsFind(ctx, r.database.client(ctx))
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // the row's absence is the never-named state.
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting signer settings")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting signer settings")
 	}
 
-	return decodeSettings(row)
+	stored, err := decodeSettings(row)
+	if err != nil {
+		return nil, false, err
+	}
+
+	return stored, true, nil
 }
 
-// GetForUpdate reports the settings singleton under its row lock, or
-// (nil, nil) while this signer has never been named.
+// GetForUpdate reports the settings singleton under its row lock, or false
+// while this signer has never been named.
 //
 // It exists for account admission and for nothing else: the ceiling and the
 // one-unfinished-account-per-vault rule are both read-then-insert decisions,
 // and this lock is what makes the pair a serialization rather than two
 // snapshots that both said yes. It must be called inside a transaction; the
 // client seam refuses otherwise.
-func (r *SettingsRepo) GetForUpdate(ctx context.Context) (*domainsettings.Settings, error) {
+func (r *SettingsRepo) GetForUpdate(ctx context.Context) (*domainsettings.Settings, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	row, err := r.sql.SettingsLock(ctx, client)
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // the row's absence is the never-named state.
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking signer settings")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking signer settings")
 	}
 
-	return decodeSettings(row)
+	stored, err := decodeSettings(row)
+	if err != nil {
+		return nil, false, err
+	}
+
+	return stored, true, nil
 }
 
 // SetName upserts the name half: the first call creates the row, every later

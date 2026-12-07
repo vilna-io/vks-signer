@@ -95,18 +95,18 @@ func (s *Service) updatePolicyLocked(
 
 func (s *Service) applyPolicy(ctx context.Context, settings auth.Settings, policy auth.Policy) error {
 	settings.ApplyPolicy(policy)
-	err := s.repo.UpdateSettings(ctx, settings)
+	err := s.settings.UpdateSettings(ctx, settings)
 	if err != nil {
 		return operationError("UpdateSettings", err)
 	}
 	if policy == auth.PolicyDisabled {
-		err = s.repo.DeleteAllTOTP(ctx)
+		err = s.totp.DeleteAllTOTP(ctx)
 		if err != nil {
 			return operationError("DeleteAllTOTP", err)
 		}
 	}
 	if policy == auth.PolicyDisabled || policy == auth.PolicyRequired {
-		err = s.repo.DeleteAllSessions(ctx)
+		err = s.sessions.DeleteAllSessions(ctx)
 		if err != nil {
 			return operationError("DeleteAllSessions", err)
 		}

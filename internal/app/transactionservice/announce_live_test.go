@@ -43,9 +43,16 @@ func (l *liveTransactions) announcementsAt(
 ) *transactionservice.Announcements {
 	t.Helper()
 
-	return transactionservice.NewAnnouncements(
-		l.manager, l.repo, postgres.NewCeremonyAttemptRepo(l.handle),
-		postgres.NewAccountRepo(l.handle), viewSet, l.identity, l.audit, now)
+	return transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  l.manager,
+		Repo:     l.repo,
+		Attempts: postgres.NewCeremonyAttemptRepo(l.handle),
+		Accounts: postgres.NewAccountRepo(l.handle),
+		Chains:   viewSet,
+		Identity: l.identity,
+		Auditor:  l.audit,
+		Now:      now,
+	})
 }
 
 func TestAnnouncingOneIntentTwiceWritesOneRowAndOneEvent(t *testing.T) {
@@ -92,12 +99,17 @@ func TestARefusedIntentIsStoredTerminallyAndAnsweredFromTheRow(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveTransactions(t, nil, testNow)
-	announcements := transactionservice.NewAnnouncements(
-		live.manager, live.repo, postgres.NewCeremonyAttemptRepo(live.handle),
-		postgres.NewAccountRepo(live.handle),
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  live.manager,
+		Repo:     live.repo,
+		Attempts: postgres.NewCeremonyAttemptRepo(live.handle),
+		Accounts: postgres.NewAccountRepo(live.handle),
 		//nolint:exhaustive // the fixture account's format resolves to EVM alone.
-		chain.Set{protocol.FamilyEVM: refusingView{}},
-		live.identity, live.audit, testNow)
+		Chains:   chain.Set{protocol.FamilyEVM: refusingView{}},
+		Identity: live.identity,
+		Auditor:  live.audit,
+		Now:      testNow,
+	})
 
 	candidate := pendingTransaction(t)
 
@@ -155,12 +167,17 @@ func TestARefusalLogsItsClassAndNeverThePayload(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveTransactions(t, nil, testNow)
-	announcements := transactionservice.NewAnnouncements(
-		live.manager, live.repo, postgres.NewCeremonyAttemptRepo(live.handle),
-		postgres.NewAccountRepo(live.handle),
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  live.manager,
+		Repo:     live.repo,
+		Attempts: postgres.NewCeremonyAttemptRepo(live.handle),
+		Accounts: postgres.NewAccountRepo(live.handle),
 		//nolint:exhaustive // the fixture account's format resolves to EVM alone.
-		chain.Set{protocol.FamilyEVM: quotingRefusal{}},
-		live.identity, live.audit, testNow)
+		Chains:   chain.Set{protocol.FamilyEVM: quotingRefusal{}},
+		Identity: live.identity,
+		Auditor:  live.audit,
+		Now:      testNow,
+	})
 
 	// The premise: the family really does put the canary in its refusal, so
 	// every absence below is this signer's doing rather than the fixture's.
@@ -252,7 +269,7 @@ func TestASignedTransactionKeepsItsExactResult(t *testing.T) {
 	require.Equal(t, chain.FormIngredient, stored.Result.Form,
 		"the form the family produced is not the one the row stores")
 
-	attempt, err := postgres.NewCeremonyAttemptRepo(live.handle).GetByAttemptID(t.Context(), attemptID)
+	attempt, _, err := postgres.NewCeremonyAttemptRepo(live.handle).GetByAttemptID(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateSucceeded, attempt.State)
 
@@ -395,7 +412,7 @@ func TestAParticipantThatProducedNoResultIsNotReportedLostAfterARestart(t *testi
 	require.NoError(t, announcements.BeginSigning(t.Context(), attemptID))
 	require.NoError(t, announcements.CompleteParticipation(t.Context(), approved.IntentID, attemptID))
 
-	participated, err := attempts.GetByAttemptID(t.Context(), attemptID)
+	participated, _, err := attempts.GetByAttemptID(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateSucceeded, participated.State)
 	require.Empty(t, participated.ResponseBytes, "a participant stored a result it did not assemble")
@@ -408,7 +425,7 @@ func TestAParticipantThatProducedNoResultIsNotReportedLostAfterARestart(t *testi
 	})
 	require.NoError(t, err)
 
-	after, err := attempts.GetByAttemptID(t.Context(), attemptID)
+	after, _, err := attempts.GetByAttemptID(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateSucceeded, after.State,
 		"a finished participation was reported as native state lost")
@@ -513,7 +530,7 @@ func TestAFreshSigningIdentifierExpiresAnAttemptWhoseDeadlineHasPassed(t *testin
 
 	attempts := postgres.NewCeremonyAttemptRepo(live.handle)
 
-	stale, err := attempts.GetByAttemptID(t.Context(), overdue)
+	stale, _, err := attempts.GetByAttemptID(t.Context(), overdue)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State, "the overdue attempt was left live")
 	require.Equal(t, account.ReasonAttemptExpired, stale.ErrorCode.Val)
@@ -551,7 +568,7 @@ func TestBothExpiryPathsRecordTheSameRow(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, recorded)
 
-	byDeadline, err := attempts.GetByAttemptID(t.Context(), first)
+	byDeadline, _, err := attempts.GetByAttemptID(t.Context(), first)
 	require.NoError(t, err)
 
 	// The other path, on its own transaction: a fresh identifier over an
@@ -573,7 +590,7 @@ func TestBothExpiryPathsRecordTheSameRow(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	byLazyExpiry, err := attempts.GetByAttemptID(t.Context(), overdue)
+	byLazyExpiry, _, err := attempts.GetByAttemptID(t.Context(), overdue)
 	require.NoError(t, err)
 
 	require.Equal(t, byDeadline.State, byLazyExpiry.State)
@@ -627,7 +644,7 @@ func TestAFreshSigningIdentifierLeavesAnAttemptTheRuntimeStillHoldsOpen(t *testi
 
 	attempts := postgres.NewCeremonyAttemptRepo(live.handle)
 
-	held, err := attempts.GetByAttemptID(t.Context(), extended)
+	held, _, err := attempts.GetByAttemptID(t.Context(), extended)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, held.State,
 		"an attempt running under an extension was expired from its stale row")
@@ -688,7 +705,7 @@ func TestAFreshSigningIdentifierExpiresAnAttemptHeldOpenPastTheIntentsWindow(t *
 
 	attempts := postgres.NewCeremonyAttemptRepo(live.handle)
 
-	stale, err := attempts.GetByAttemptID(t.Context(), overdue)
+	stale, _, err := attempts.GetByAttemptID(t.Context(), overdue)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State,
 		"an extension past the intent's window kept an overdue attempt alive")
@@ -766,7 +783,7 @@ func TestCompleteSigningRefusesResultOfAReplacedAttempt(t *testing.T) {
 		"the replaced attempt's result repointed the transaction")
 	require.Nil(t, stored.Result, "a raw transaction nobody is holding was stored")
 
-	replacedRow, err := postgres.NewCeremonyAttemptRepo(live.handle).GetByAttemptID(t.Context(), replaced)
+	replacedRow, _, err := postgres.NewCeremonyAttemptRepo(live.handle).GetByAttemptID(t.Context(), replaced)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, replacedRow.State,
 		"a terminal attempt was moved to SUCCEEDED by its own late result")
@@ -1182,7 +1199,7 @@ func TestParticipationIsAtomicAndTerminalFailuresStayTerminal(t *testing.T) {
 				require.NoError(t, err)
 			case "historical", "response":
 				err = live.manager.Do(t.Context(), func(ctx context.Context) error {
-					attempt, readErr := attempts.GetLockByAttemptID(ctx, attemptID)
+					attempt, _, readErr := attempts.GetLockByAttemptID(ctx, attemptID)
 					if readErr != nil {
 						return readErr
 					}
@@ -1221,14 +1238,14 @@ func TestParticipationIsAtomicAndTerminalFailuresStayTerminal(t *testing.T) {
 				// Ordinary live success needs no injected outcome.
 			}
 			before := live.read(t, approved.IntentID)
-			attemptBefore, err := attempts.GetByAttemptID(t.Context(), attemptID)
+			attemptBefore, _, err := attempts.GetByAttemptID(t.Context(), attemptID)
 			require.NoError(t, err)
 			events := live.auditEvents(t)
 			err = announcements.CompleteParticipation(t.Context(), approved.IntentID, attemptID)
 			if outcome != "success" && outcome != "historical" {
 				require.Error(t, err)
 				require.Equal(t, before, live.read(t, approved.IntentID))
-				after, readErr := attempts.GetByAttemptID(t.Context(), attemptID)
+				after, _, readErr := attempts.GetByAttemptID(t.Context(), attemptID)
 				require.NoError(t, readErr)
 				require.Equal(t, attemptBefore, after)
 			} else {
@@ -1238,7 +1255,7 @@ func TestParticipationIsAtomicAndTerminalFailuresStayTerminal(t *testing.T) {
 				require.Nil(t, after.Result)
 				require.False(t, after.FailureCode.Valid)
 				require.Equal(t, before.View, after.View)
-				ended, readErr := attempts.GetByAttemptID(t.Context(), attemptID)
+				ended, _, readErr := attempts.GetByAttemptID(t.Context(), attemptID)
 				require.NoError(t, readErr)
 				require.Equal(t, account.AttemptStateSucceeded, ended.State)
 				require.Nil(t, ended.ResponseBytes)
@@ -1282,13 +1299,13 @@ type participationAttemptRead struct {
 func (r participationAttemptRead) GetLockByAttemptID(
 	ctx context.Context,
 	attemptID ids.AttemptID,
-) (*account.Attempt, error) {
-	value, err := r.AttemptRepository.GetLockByAttemptID(ctx, attemptID)
-	if value != nil {
+) (*account.Attempt, bool, error) {
+	value, found, err := r.AttemptRepository.GetLockByAttemptID(ctx, attemptID)
+	if found {
 		r.change(value)
 	}
 
-	return value, err
+	return value, found, err
 }
 
 func TestParticipationValidatesEveryAttemptIdentityAxis(t *testing.T) {
@@ -1315,25 +1332,25 @@ func TestParticipationValidatesEveryAttemptIdentityAxis(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, announcements.BeginSigning(t.Context(), attemptID))
 			attempts := postgres.NewCeremonyAttemptRepo(live.handle)
-			before, err := attempts.GetByAttemptID(t.Context(), attemptID)
+			before, _, err := attempts.GetByAttemptID(t.Context(), attemptID)
 			require.NoError(t, err)
 			parentBefore := live.read(t, approved.IntentID)
-			guarded := transactionservice.NewAnnouncements(
-				live.manager,
-				live.repo,
-				participationAttemptRead{AttemptRepository: attempts, change: change},
-				postgres.NewAccountRepo(live.handle),
-				viewSet,
-				live.identity,
-				live.audit,
-				testNow,
-			)
+			guarded := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+				Manager:  live.manager,
+				Repo:     live.repo,
+				Attempts: participationAttemptRead{AttemptRepository: attempts, change: change},
+				Accounts: postgres.NewAccountRepo(live.handle),
+				Chains:   viewSet,
+				Identity: live.identity,
+				Auditor:  live.audit,
+				Now:      testNow,
+			})
 			require.ErrorIs(
 				t,
 				guarded.CompleteParticipation(t.Context(), approved.IntentID, attemptID),
 				transactiondomain.ErrResultSuperseded,
 			)
-			after, err := attempts.GetByAttemptID(t.Context(), attemptID)
+			after, _, err := attempts.GetByAttemptID(t.Context(), attemptID)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 			require.Equal(t, parentBefore, live.read(t, approved.IntentID))

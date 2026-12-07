@@ -36,9 +36,9 @@ func TestConfirmCommitsThePairingAndItsAuditInOneTransaction(t *testing.T) {
 	committed, err := live.service.Confirm(t.Context())
 	require.NoError(t, err)
 
-	stored, err := live.pairings.Get(t.Context())
+	stored, found, err := live.pairings.Get(t.Context())
 	require.NoError(t, err)
-	require.NotNil(t, stored)
+	require.True(t, found)
 	require.Equal(t, committed.Item.HubID, stored.HubID.UUID())
 	require.Equal(t, testRelayAddress, stored.Endpoint)
 
@@ -63,9 +63,9 @@ func TestConfirmLeavesNoPairingRowWhenTheAuditAppendFails(t *testing.T) {
 	_, err = live.service.Confirm(t.Context())
 	require.Error(t, err)
 
-	stored, err := live.pairings.Get(t.Context())
+	_, found, err := live.pairings.Get(t.Context())
 	require.NoError(t, err)
-	require.Nil(t, stored, "a pairing survived an audit failure")
+	require.False(t, found)
 
 	require.Zero(t, live.count(t, "SELECT count(*) FROM hub_pairing"))
 	require.Zero(t, live.count(t, "SELECT count(*) FROM audit_events"))
@@ -213,9 +213,7 @@ func (l *liveFixture) compose(t *testing.T, token string) *liveFixture {
 	t.Helper()
 
 	l.pairings = postgres.NewHubPairingRepo(l.handle)
-	auditor := auditservice.New(
-		postgres.NewManager(l.handle), postgres.NewAuditEventRepo(l.handle), l.identity,
-		auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(l.handle), l.identity)
 
 	l.clock = &stubClock{now: time.Unix(1_700_000_000, 0).UTC()}
 	hubPublic, _, err := coreidentity.Generate(nil)
@@ -230,11 +228,17 @@ func (l *liveFixture) compose(t *testing.T, token string) *liveFixture {
 		relay:     testRelayAddress,
 	}
 
-	l.service = testNew(t,
-		pairingservice.NewAttempt(), auditor, l.enrollment, l.identity,
-		postgres.NewManager(l.handle), l.pairings, pairingservice.NewRespMapper(),
-		attemptTTL, l.clock.Now,
-	)
+	l.service = testNew(t, testDeps{
+		attempt:    pairingservice.NewAttempt(),
+		auditor:    auditor,
+		enrollment: l.enrollment,
+		identity:   l.identity,
+		manager:    postgres.NewManager(l.handle),
+		repo:       l.pairings,
+		respMapper: pairingservice.NewRespMapper(),
+		ttl:        attemptTTL,
+		now:        l.clock.Now,
+	})
 	authorizer, principal := businessPrincipal(t, l.handle, postgres.NewManager(l.handle), "fixture-owner")
 	secured, authErr := l.service.withAuthorizer(authorizer)
 	require.NoError(t, authErr)

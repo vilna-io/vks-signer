@@ -191,16 +191,15 @@ type memoryAttempts struct {
 	attempt *account.Attempt
 }
 
-func (m *memoryAttempts) Attempt(_ context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
+func (m *memoryAttempts) Attempt(_ context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if m.attempt == nil || m.attempt.AttemptID != attemptID {
-		//nolint:nilnil // "no such attempt"; the caller branches on it.
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return m.attempt, nil
+	return m.attempt, true, nil
 }
 
 func (m *memoryAttempts) hold(attempt *account.Attempt) {
@@ -218,18 +217,18 @@ type relayBindings struct {
 	material *account.Material
 }
 
-func (b *relayBindings) Account(_ context.Context, _ ids.AccountID) (*account.Account, error) {
-	return b.account, nil
+func (b *relayBindings) Account(_ context.Context, _ ids.AccountID) (*account.Account, bool, error) {
+	return b.account, b.account != nil, nil
 }
 
-func (b *relayBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, error) {
-	return b.vault, nil
+func (b *relayBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
+	return b.vault, b.vault != nil, nil
 }
 
 func (b *relayBindings) Material(
 	_ context.Context, _ ids.AccountID, _ int64,
-) (*account.Material, error) {
-	return b.material, nil
+) (*account.Material, bool, error) {
+	return b.material, b.material != nil, nil
 }
 
 // relayVault is three parties, one Hub double, the vault manifest they all

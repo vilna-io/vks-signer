@@ -111,8 +111,8 @@ type withheldAccounts struct{ value *account.Account }
 func (a *withheldAccounts) GetByAccountID(
 	context.Context,
 	ids.AccountID,
-) (*account.Account, error) {
-	return a.value, nil
+) (*account.Account, bool, error) {
+	return a.value, a.value != nil, nil
 }
 
 // withheldAccount is the active EVM account the intent names, carrying the

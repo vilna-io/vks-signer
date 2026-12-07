@@ -25,11 +25,11 @@ func (s *Service) CreateSession(ctx context.Context, dto CreateSessionDTO) (view
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("ValidatePasswordInput", err)
 	}
-	snapshot, err := s.repo.GetUserByLogin(ctx, login)
+	snapshot, found, err := s.users.GetUserByLogin(ctx, login)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("GetUserByLogin", err)
 	}
-	if snapshot == nil || snapshot.State == auth.UserStateDeleted {
+	if !found || snapshot.State == auth.UserStateDeleted {
 		err = s.hasher.VerifyDummy(ctx, dto.Password)
 		if err != nil {
 			return view.AuthIssuedSession{}, operationError("VerifyDummy", err)
@@ -94,7 +94,7 @@ func (s *Service) issue(
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("NewSession", err)
 	}
-	err = s.repo.InsertSession(ctx, rows.session)
+	err = s.sessions.InsertSession(ctx, rows.session)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("InsertSession", err)
 	}
@@ -116,18 +116,18 @@ func (s *Service) Authenticate(ctx context.Context, token string, activity bool)
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
 	clear(raw)
-	session, err := s.repo.GetSessionByVerifier(ctx, sha256.Sum256([]byte(token)))
+	session, found, err := s.sessions.GetSessionByVerifier(ctx, sha256.Sum256([]byte(token)))
 	if err != nil {
 		return auth.Principal{}, operationError("GetSessionByVerifier", err)
 	}
-	if session == nil {
+	if !found {
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
-	user, err := s.repo.GetUser(ctx, session.UserID)
+	user, found, err := s.users.GetUser(ctx, session.UserID)
 	if err != nil {
 		return auth.Principal{}, operationError("GetUser", err)
 	}
-	if user == nil {
+	if !found {
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
 	p, err := auth.NewPrincipal(*session, *user)
@@ -169,7 +169,7 @@ func (s *Service) Logout(ctx context.Context, p auth.Principal) error {
 			return err
 		}
 
-		return operationError("DeleteSession", s.repo.DeleteSession(ctx, p.SessionID()))
+		return operationError("DeleteSession", s.sessions.DeleteSession(ctx, p.SessionID()))
 	}))
 }
 func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string) (view.AuthIssuedSession, error) {
@@ -189,7 +189,7 @@ func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string)
 		if err != nil {
 			return err
 		}
-		err = s.repo.DeleteSession(ctx, rows.session.ID)
+		err = s.sessions.DeleteSession(ctx, rows.session.ID)
 		if err != nil {
 			return operationError("DeleteSession", err)
 		}
@@ -202,11 +202,11 @@ func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string)
 }
 
 func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.AuthIssuedSession, error) {
-	settings, err := s.repo.LockSettings(ctx, false)
+	settings, err := s.settings.LockSettings(ctx, false)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("LockSettings", err)
 	}
-	users, err := s.repo.LockUsers(ctx, []auth.UserID{snapshot.ID})
+	users, err := s.users.LockUsers(ctx, []auth.UserID{snapshot.ID})
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("LockUsers", err)
 	}
@@ -218,9 +218,9 @@ func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.A
 	if !loginAllowed(user, now) {
 		return view.AuthIssuedSession{}, auth.ErrUnauthorized
 	}
-	active, err := s.repo.GetActiveTOTP(ctx, user.ID)
+	active, err := s.activeFactor(ctx, user.ID)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("GetActiveTOTP", err)
+		return view.AuthIssuedSession{}, err
 	}
 	state := loginState(user, active, settings.Policy)
 	var emptySession auth.Session
@@ -234,7 +234,7 @@ func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.A
 		return view.AuthIssuedSession{}, err
 	}
 
-	err = s.repo.CleanupExpired(ctx, now, cleanupBatchSize)
+	err = s.sessions.CleanupExpired(ctx, now, cleanupBatchSize)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("CleanupExpired", err)
 	}
@@ -254,7 +254,7 @@ func (s *Service) authenticateLocked(
 	now := s.now()
 	if idleExtension > 0 && rows.session.State == auth.SessionStateAuthenticated {
 		idle := minTime(now.Add(idleExtension), rows.session.ExpiresAt)
-		err = s.repo.TouchSession(ctx, rows.session.ID, rows.user.CredentialsVersion, now, idle)
+		err = s.sessions.TouchSession(ctx, rows.session.ID, rows.user.CredentialsVersion, now, idle)
 		if err != nil {
 			return auth.Principal{}, operationError("TouchSession", err)
 		}
@@ -264,7 +264,7 @@ func (s *Service) authenticateLocked(
 		return auth.Principal{}, operationError("NewPrincipal", err)
 	}
 
-	err = s.repo.CleanupExpired(ctx, now, cleanupBatchSize)
+	err = s.sessions.CleanupExpired(ctx, now, cleanupBatchSize)
 	if err != nil {
 		return auth.Principal{}, operationError("CleanupExpired", err)
 	}
@@ -296,4 +296,18 @@ func loginAllowed(user auth.User, now time.Time) bool {
 	}
 
 	return user.State == auth.UserStateActive
+}
+
+// activeFactor is the user's active TOTP factor, or nil when none is enrolled.
+func (s *Service) activeFactor(ctx context.Context, userID auth.UserID) (*auth.TOTP, error) {
+	active, found, err := s.totp.GetActiveTOTP(ctx, userID)
+	if err != nil {
+		return nil, operationError("GetActiveTOTP", err)
+	}
+
+	if !found {
+		active = nil
+	}
+
+	return active, nil
 }

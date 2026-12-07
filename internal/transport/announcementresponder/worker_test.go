@@ -10,8 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -488,23 +486,23 @@ type unusedPorts struct{}
 
 func (unusedPorts) Start(
 	context.Context,
-	accountservice.Foundation,
-	accountservice.Adoption,
+	workersannouncementresponder.Foundation,
+	workersannouncementresponder.Adoption,
 ) (*account.Attempt, error) {
 	panic("unused")
 }
 
-func (unusedPorts) Adopt(context.Context, accountservice.Adoption) (*account.Attempt, error) {
+func (unusedPorts) Adopt(context.Context, workersannouncementresponder.Adoption) (*account.Attempt, error) {
 	panic("unused")
 }
 
-func (unusedPorts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, error) {
+func (unusedPorts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
 	panic("unused")
 }
 
 func (unusedPorts) Begin(context.Context, ids.AttemptID) error { panic("unused") }
 
-func (unusedPorts) Succeed(context.Context, accountservice.Outcome) (*account.Attempt, error) {
+func (unusedPorts) Succeed(context.Context, workersannouncementresponder.Outcome) (*account.Attempt, error) {
 	panic("unused")
 }
 
@@ -514,14 +512,16 @@ func (unusedPorts) Fail(context.Context, ids.AttemptID, account.AttemptState, st
 
 func (unusedPorts) Accept(
 	context.Context,
-	accountservice.Certification,
+	workersannouncementresponder.CertificateAcceptance,
 ) (*account.Certificate, error) {
 	panic("unused")
 }
 
-func (unusedPorts) Activate(context.Context, accountservice.Activation) error { panic("unused") }
+func (unusedPorts) Activate(context.Context, workersannouncementresponder.Activation) error {
+	panic("unused")
+}
 
-func (unusedPorts) Epoch(context.Context, ids.AccountID, int64) (*account.Epoch, error) {
+func (unusedPorts) Epoch(context.Context, ids.AccountID, int64) (*account.Epoch, bool, error) {
 	panic("unused")
 }
 
@@ -534,13 +534,13 @@ func (unusedPorts) Announce(
 	panic("unused")
 }
 
-func (unusedPorts) Get(context.Context, ids.IntentID) (*transactiondomain.Transaction, error) {
+func (unusedPorts) Get(context.Context, ids.IntentID) (*transactiondomain.Transaction, bool, error) {
 	panic("unused")
 }
 
 func (unusedPorts) AdoptSigning(
 	context.Context,
-	transactionservice.AdoptionDTO,
+	workersannouncementresponder.SigningAdoption,
 ) (*account.Attempt, error) {
 	panic("unused")
 }
@@ -551,7 +551,7 @@ func (unusedPorts) CompleteParticipation(context.Context, ids.IntentID, ids.Atte
 	panic("unused")
 }
 
-func (unusedPorts) CompleteSigning(context.Context, transactionservice.ResultDTO) error {
+func (unusedPorts) CompleteSigning(context.Context, workersannouncementresponder.SigningCompletion) error {
 	panic("unused")
 }
 

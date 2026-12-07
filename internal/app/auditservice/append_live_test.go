@@ -92,7 +92,7 @@ func TestAnAppendRolledBackLeavesNoLink(t *testing.T) {
 // ── the live fixture ──────────────────────────────────────────────────────
 
 type liveAudit struct {
-	service  *auditservice.Service
+	service  *auditservice.Chain
 	manager  *postgres.Manager
 	database *pgtest.Database
 }
@@ -107,7 +107,7 @@ func newLiveAudit(t *testing.T) *liveAudit {
 	manager := postgres.NewManager(handle)
 
 	return &liveAudit{
-		service:  auditservice.New(manager, postgres.NewAuditEventRepo(handle), identity, auditservice.NewRespMapper()),
+		service:  auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity),
 		manager:  manager,
 		database: database,
 	}

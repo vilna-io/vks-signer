@@ -52,8 +52,8 @@ func (c *contextFixture) Authorize(
 
 	return auth.Actor{}, nil
 }
-func (c *contextFixture) GetByIntentID(context.Context, ids.IntentID) (*tx.Transaction, error) {
-	return c.transaction, nil
+func (c *contextFixture) GetByIntentID(context.Context, ids.IntentID) (*tx.Transaction, bool, error) {
+	return c.transaction, c.transaction != nil, nil
 }
 func (c *contextFixture) Get(context.Context, string) (rpcsource.Source, bool, error) {
 	if c.source == nil {
@@ -136,16 +136,16 @@ func TestAcceptedInputsBothKindsAndReleasedLocks(t *testing.T) {
 		sourceID := ids.RPCSourceID(uuid.New())
 		metadata := rpcsource.Metadata{ChainGID: fixture.transaction.ChainGID, SourceID: sourceID}
 		fixture.source = &rpcsource.Source{Metadata: metadata, ConfigCiphertext: []byte{1}}
-		consumer := service.New(
-			fixture,
-			fixture,
-			fixture,
-			fixture,
-			fixture,
-			fixture,
-			ids.SignerID(uuid.New()),
-			time.Now,
-		)
+		consumer := service.New(service.Params{
+			Manager:      fixture,
+			Authorizer:   fixture,
+			Transactions: fixture,
+			Sources:      fixture,
+			Protector:    fixture,
+			Lookup:       fixture,
+			SignerID:     ids.SignerID(uuid.New()),
+			Now:          time.Now,
+		})
 		before := string(fixture.transaction.IntentBytes)
 		got, err := consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
 		require.NoError(t, err)
@@ -178,16 +178,16 @@ func TestUnsupportedConsumerEmptyAndLocalStorageErrorRemainsError(t *testing.T) 
 		transaction: fixtureTransaction(t, bitcoin.ActionTransfer.Kind()),
 		storageErr:  errorz.StorageFailure,
 	}
-	consumer := service.New(
-		fixture,
-		fixture,
-		fixture,
-		fixture,
-		fixture,
-		fixture,
-		ids.SignerID(uuid.New()),
-		time.Now,
-	)
+	consumer := service.New(service.Params{
+		Manager:      fixture,
+		Authorizer:   fixture,
+		Transactions: fixture,
+		Sources:      fixture,
+		Protector:    fixture,
+		Lookup:       fixture,
+		SignerID:     ids.SignerID(uuid.New()),
+		Now:          time.Now,
+	})
 	_, err := consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
 	require.ErrorIs(t, err, errorz.StorageFailure)
 	fixture.transaction.ChainGID = "eip155:1"

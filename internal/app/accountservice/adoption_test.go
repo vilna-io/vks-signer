@@ -38,7 +38,7 @@ func TestAConflictWhoseRowCannotBeReadIsNotIdentifierReuse(t *testing.T) {
 		inserted: false,
 	}
 
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      &accountListTestManager{},
 		Accounts:     &liveAccountsStub{},
 		Epochs:       nil,
@@ -76,7 +76,7 @@ func TestAdoptionTakesAccountRowLockBeforeInsert(t *testing.T) {
 	events := make([]string, 0, 3)
 	accounts := &orderedAccounts{events: &events}
 	attempts := &orderedAttempts{events: &events}
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:  &accountListTestManager{},
 		Accounts: accounts,
 		Attempts: attempts,

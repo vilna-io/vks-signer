@@ -257,7 +257,7 @@ func newWireSignerWith(t *testing.T, attemptID ids.AttemptID, deliveries deliver
 
 	// Consume only Open's initial lookup; later row expectations must not be
 	// shadowed by a permissive catch-all.
-	harness.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, nil).Once()
+	harness.ceremonies.EXPECT().Attempt(mock.Anything, attemptID).Return(nil, false, nil).Once()
 
 	opened, err := relay.Open(t.Context(), binding, pairing.Roster{
 		peer.signerID: {IdentityPublicKey: peer.public, EncryptionPublicKey: peer.encPublic},
@@ -300,7 +300,7 @@ func (w *wireSigner) armLeaseExtension(t *testing.T) {
 	t.Helper()
 
 	w.harness.ceremonies.EXPECT().Attempt(mock.Anything, w.binding.AttemptID).
-		Return(w.sample.attemptRow(w.binding.AttemptID, account.AttemptKindDKG, account.AttemptStateRunning), nil).
+		Return(w.sample.attemptRow(w.binding.AttemptID, account.AttemptKindDKG, account.AttemptStateRunning), true, nil).
 		Once()
 }
 
@@ -366,7 +366,7 @@ func (w *wireSigner) holdRow(t *testing.T, row *account.Attempt) {
 	t.Helper()
 
 	w.harness.ceremonies.EXPECT().Attempt(mock.Anything, row.AttemptID).
-		Return(row, nil).Once()
+		Return(row, true, nil).Once()
 }
 
 // expiredRow is the terminal row whose own reason a redelivery is answered

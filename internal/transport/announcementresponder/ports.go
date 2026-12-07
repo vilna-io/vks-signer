@@ -23,7 +23,7 @@ import (
 // AdvanceSessionGeneration is transaction-scoped: it must be called inside a
 // TransactionManager.Do, which is why both ports are injected rather than one.
 type PairingRepository interface {
-	Get(ctx context.Context) (*pairing.HubPairing, error)
+	Get(ctx context.Context) (*pairing.HubPairing, bool, error)
 	AdvanceSessionGeneration(ctx context.Context, updatedAt time.Time) (*pairing.HubPairing, error)
 }
 
@@ -31,10 +31,10 @@ type PairingRepository interface {
 // The API and worker communicate name changes through the shared database;
 // the session rereads settings on its heartbeat tick.
 //
-// Get returns (nil, nil) before naming. SetHubName updates only worker-owned
+// Get reports found == false before naming. SetHubName updates only worker-owned
 // columns; separate database grants prevent it from overwriting the API's name.
 type SettingsRepository interface {
-	Get(ctx context.Context) (*domainsettings.Settings, error)
+	Get(ctx context.Context) (*domainsettings.Settings, bool, error)
 	SetHubName(ctx context.Context, name string, status domainsettings.HubNameStatus, now time.Time) error
 }
 

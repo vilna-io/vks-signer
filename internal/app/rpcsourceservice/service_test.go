@@ -8,7 +8,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	service "github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -87,7 +86,15 @@ func (s *sourceFixture) AppendWithActor(_ context.Context, _ audit.Subject, even
 func TestOwnerReplacementRotatesIdentityAndDeleteIsIdempotent(t *testing.T) {
 	t.Parallel()
 	fixture := &sourceFixture{t: t}
-	manager := service.New(fixture, fixture, fixture, fixture, fixture, ids.SignerID(uuid.New()), time.Now)
+	manager := service.New(service.Params{
+		Manager:    fixture,
+		Authorizer: fixture,
+		Repo:       fixture,
+		Protector:  fixture,
+		Auditor:    fixture,
+		SignerID:   ids.SignerID(uuid.New()),
+		Now:        time.Now,
+	})
 	first, err := manager.Replace(t.Context(), auth.Principal{}, service.ReplaceDTO{
 		ChainGID: "custom:network",
 		Config: rpcsource.Config{
@@ -139,26 +146,17 @@ func TestProductionAuthorizerRestrictsSourceManagementToOwner(t *testing.T) {
 				InitializationState: auth.InitializationStateProvisioned,
 			},
 		}
-		authorizer := authservice.New(
-			rows,
-			nil,
-			nil,
-			nil,
-			nil,
-			ids.SignerID{},
-			func() time.Time { return now },
-			authservice.Config{},
-		)
+		authorizer := authtest.NewAuthorizer(rows, nil, func() time.Time { return now })
 		fixture := &sourceFixture{t: t}
-		manager := service.New(
-			fixture,
-			authorizer,
-			fixture,
-			fixture,
-			fixture,
-			ids.SignerID(uuid.New()),
-			time.Now,
-		)
+		manager := service.New(service.Params{
+			Manager:    fixture,
+			Authorizer: authorizer,
+			Repo:       fixture,
+			Protector:  fixture,
+			Auditor:    fixture,
+			SignerID:   ids.SignerID(uuid.New()),
+			Now:        time.Now,
+		})
 		_, listErr := manager.List(t.Context(), principal)
 		_, replaceErr := manager.Replace(t.Context(), principal, service.ReplaceDTO{ChainGID: "custom:network",
 			Config: rpcsource.Config{Endpoint: "https://example.test"}})

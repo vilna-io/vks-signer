@@ -27,7 +27,7 @@ func TestStoredUserRowAfterEachCredentialOperation(t *testing.T) {
 	require.NoError(t, err)
 
 	id := ids.UserID(issued.User.UserID)
-	created, err := fixture.repo.GetUser(t.Context(), id)
+	created, _, err := fixture.repo.GetUser(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, auth.UserStatePending, created.State)
 	require.Equal(t, auth.RoleOperator, created.Role)
@@ -42,7 +42,7 @@ func TestStoredUserRowAfterEachCredentialOperation(t *testing.T) {
 	reset, err := fixture.service.ResetUser(t.Context(), owner, id, confirmation)
 	require.NoError(t, err)
 
-	afterReset, err := fixture.repo.GetUser(t.Context(), id)
+	afterReset, _, err := fixture.repo.GetUser(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, auth.UserStatePending, afterReset.State)
 	require.Equal(t, int64(2), afterReset.CredentialsVersion)
@@ -62,7 +62,7 @@ func TestStoredUserRowAfterEachCredentialOperation(t *testing.T) {
 		t.Context(), limited, authservice.ActivateDTO{Password: []byte("permanent operator password")})
 	require.NoError(t, err)
 
-	afterActivate, err := fixture.repo.GetUser(t.Context(), id)
+	afterActivate, _, err := fixture.repo.GetUser(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, auth.UserStateActive, afterActivate.State)
 	require.Equal(t, int64(3), afterActivate.CredentialsVersion)
@@ -75,7 +75,7 @@ func TestStoredUserRowAfterEachCredentialOperation(t *testing.T) {
 
 	require.NoError(t, fixture.service.DeleteUser(t.Context(), owner, id, confirmation))
 
-	afterDelete, err := fixture.repo.GetUser(t.Context(), id)
+	afterDelete, _, err := fixture.repo.GetUser(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, auth.UserStateDeleted, afterDelete.State)
 	require.Equal(t, int64(4), afterDelete.CredentialsVersion)
@@ -91,7 +91,7 @@ func TestPasswordChangeMovesOnlyTheCredentials(t *testing.T) {
 	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	p := fixture.principal(t, fixture.login(t).Token)
 
-	before, err := fixture.repo.GetUser(t.Context(), fixture.user.ID)
+	before, _, err := fixture.repo.GetUser(t.Context(), fixture.user.ID)
 	require.NoError(t, err)
 
 	fixture.now = fixture.now.Add(time.Minute)
@@ -101,7 +101,7 @@ func TestPasswordChangeMovesOnlyTheCredentials(t *testing.T) {
 		Confirmation: auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")},
 	}))
 
-	after, err := fixture.repo.GetUser(t.Context(), fixture.user.ID)
+	after, _, err := fixture.repo.GetUser(t.Context(), fixture.user.ID)
 	require.NoError(t, err)
 	require.Equal(t, auth.UserStateActive, after.State)
 	require.Equal(t, before.CredentialsVersion+1, after.CredentialsVersion)

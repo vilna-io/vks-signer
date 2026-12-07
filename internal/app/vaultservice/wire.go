@@ -4,35 +4,29 @@ package vaultservice
 
 import "github.com/google/wire"
 
-// CoreProviderSet is everything both processes compose alike. The identity is
-// not in it: only the API process can sign a manager decision, and the signer
-// process binds the same port to a value that refuses loudly
-// (internal/workers/announcementresponder).
-var CoreProviderSet = wire.NewSet(
+// ProviderSet is the manager-facing API process's graph: the reads and the
+// decision, with the custodian that can sign a decision.
+var ProviderSet = wire.NewSet(
 	New,
+	wire.Struct(new(Params), "*"),
 	NewDomainMapper,
 	NewRespMapper,
 
+	ProvideAuthorizer,
 	ProvideRepository,
 	ProvideManager,
-	ProvideAuditAppender,
+	ProvideHumanAuditAppender,
+	ProvideIdentity,
 )
 
-// ProviderSet is the manager-facing API process's graph: the core plus the
-// custodian that can sign a decision.
-var ProviderSet = wire.NewSet(CoreProviderSet, ProvideIdentity)
+// AnnouncementsProviderSet is the signer process's graph: the Hub-announcement
+// ingress that is this package's other half, over the public half of the
+// signer's identity.
+var AnnouncementsProviderSet = wire.NewSet(
+	NewAnnouncements,
 
-// AnnouncementsProviderSet is the signer process's graph: the same core, plus
-// the Hub-announcement ingress that is this package's other half. The identity
-// comes from that process's own binder.
-var AnnouncementsProviderSet = wire.NewSet(CoreProviderSet, NewAnnouncements)
-
-var AuthenticatedProviderSet = wire.NewSet(ProvideAuthorizer,
-	NewAuthenticated,
-	NewDomainMapper,
-	NewRespMapper,
-
-	ProvideRepository,
+	ProvideAnnouncementRepository,
 	ProvideManager,
 	ProvideAuditAppender,
-	ProvideIdentity)
+	ProvideAnnouncementIdentity,
+)

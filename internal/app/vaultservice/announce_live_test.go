@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
-	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
@@ -26,7 +25,7 @@ func TestAnnouncingOneManifestTwiceWritesOneRowAndOneEvent(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveVaults(t, nil, testNow)
-	announcements := vaultservice.NewAnnouncements(live.service.Service)
+	announcements := live.service.announcements
 	manifest := live.manifest()
 
 	first, err := announcements.Announce(t.Context(), manifest)
@@ -46,7 +45,7 @@ func TestAnnouncingOneVaultIdentityWithDifferentBytesIsRefused(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveVaults(t, nil, testNow)
-	announcements := vaultservice.NewAnnouncements(live.service.Service)
+	announcements := live.service.announcements
 	manifest := live.manifest()
 
 	stored, err := announcements.Announce(t.Context(), manifest)
@@ -73,7 +72,7 @@ func TestAFirstAnnouncementRecordsTheReception(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveVaults(t, nil, testNow)
-	announcements := vaultservice.NewAnnouncements(live.service.Service)
+	announcements := live.service.announcements
 
 	_, err := announcements.Announce(t.Context(), live.manifest())
 	require.NoError(t, err)

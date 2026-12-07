@@ -124,7 +124,11 @@ func NewPairings(hub *Hub) *Pairings {
 	return &Pairings{hub: hub, mu: sync.Mutex{}, generation: 1}
 }
 
-func (p *Pairings) Get(context.Context) (*pairing.HubPairing, error) { return p.snapshot(), nil }
+func (p *Pairings) Get(context.Context) (*pairing.HubPairing, bool, error) {
+	snapshot := p.snapshot()
+
+	return snapshot, snapshot != nil, nil
+}
 
 func (p *Pairings) AdvanceSessionGeneration(
 	context.Context, time.Time,
@@ -203,14 +207,14 @@ type Settings struct{ Name string }
 // NewSettings is the double every harness here uses.
 func NewSettings() Settings { return Settings{Name: "harness-signer"} }
 
-func (s Settings) Get(context.Context) (*domainsettings.Settings, error) {
+func (s Settings) Get(context.Context) (*domainsettings.Settings, bool, error) {
 	return &domainsettings.Settings{
 		Name:          domainsettings.Name(s.Name),
 		MaxAccounts:   domainsettings.DefaultMaxAccounts,
 		HubName:       "",
 		HubNameStatus: domainsettings.HubNameStatusUnknown,
 		UpdatedAt:     time.Now(),
-	}, nil
+	}, true, nil
 }
 
 func (Settings) SetHubName(

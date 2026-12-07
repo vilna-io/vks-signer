@@ -18,6 +18,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -79,7 +80,7 @@ func TestTheLoserOfAnAdoptionRaceIsRefusedAndRecorded(t *testing.T) {
 		"the identifier the Hub reused for different bytes left no evidence")
 
 	// The winner's row is what stands, untouched by the refusal beside it.
-	stored, err := stage.ceremonies.Attempt(t.Context(), shared)
+	stored, _, err := stage.ceremonies.Attempt(t.Context(), shared)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.Equal(t, raced.winner.node.account.AccountID, stored.AccountID)
@@ -125,11 +126,11 @@ func TestTheLoserOfARemintRaceIsRefusedWithoutRecordingReuse(t *testing.T) {
 		"a fresh identifier that lost a race was recorded as identifier reuse")
 
 	// The winner kept the slot, and it is the only attempt row there is.
-	stored, err := stage.ceremonies.Attempt(t.Context(), raced.winner.node.control.AttemptID)
+	stored, _, err := stage.ceremonies.Attempt(t.Context(), raced.winner.node.control.AttemptID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 
-	lost, err := stage.ceremonies.Attempt(t.Context(), raced.loser.node.control.AttemptID)
+	lost, _, err := stage.ceremonies.Attempt(t.Context(), raced.loser.node.control.AttemptID)
 	require.NoError(t, err)
 	require.Nil(t, lost, "the refused announcement left a row behind")
 }
@@ -162,7 +163,7 @@ func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
 	_, err := first.worker.Announce(t.Context(), first.control, nil)
 	require.NoError(t, err)
 
-	bound, err := stage.ceremonies.Attempt(t.Context(), shared)
+	bound, _, err := stage.ceremonies.Attempt(t.Context(), shared)
 	require.NoError(t, err)
 	require.NotNil(t, bound, "the first announcement never adopted the identifier it was given")
 
@@ -182,12 +183,12 @@ func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
 	require.Contains(t, frame.Error.Message, "already adopted for different input")
 
 	// Nothing was born: no account, no epoch, and no MPC work started.
-	admitted, err := postgres.NewAccountRepo(stage.handle).GetByAccountID(
+	admitted, _, err := postgres.NewAccountRepo(stage.handle).GetByAccountID(
 		t.Context(), ids.AccountID(fresh.accountID))
 	require.NoError(t, err)
 	require.Nil(t, admitted, "a refused attempt left an admitted account behind")
 
-	epoch, err := postgres.NewEpochRepo(stage.handle).GetByAccountIDAndKeyEpoch(
+	epoch, _, err := postgres.NewEpochRepo(stage.handle).GetByAccountIDAndKeyEpoch(
 		t.Context(), ids.AccountID(fresh.accountID), 0)
 	require.NoError(t, err)
 	require.Nil(t, epoch, "a refused attempt left an account epoch behind")
@@ -214,7 +215,7 @@ type raceStage struct {
 	handle     *postgres.Database
 	manager    *postgres.Manager
 	self       *liveSigner
-	accounts   *accountservice.Service
+	accounts   *accountservice.Lifecycle
 	ceremonies *accountservice.Ceremonies
 	admissions *accountservice.Admissions
 	evidence   *auditservice.Records
@@ -230,14 +231,14 @@ func newRaceStage(t *testing.T) *raceStage {
 	seedSettingsRow(t, self, "race-stage")
 
 	manager := postgres.NewManager(handle)
-	auditor := auditservice.New(manager, postgres.NewAuditEventRepo(handle), self, auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(handle), self)
 	accountRepo := postgres.NewAccountRepo(handle)
 	vaultRepo := postgres.NewVaultRepo(handle)
 
 	// The admission door is REAL here, and it has to be: the property these
 	// tests pin is that a refused attempt leaves no account behind, and a faked
 	// admission cannot show it either way.
-	accounts := accountservice.New(accountservice.Dependencies{
+	accounts := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     manager,
 		Accounts:    accountRepo,
 		Vaults:      vaultRepo,
@@ -249,7 +250,7 @@ func newRaceStage(t *testing.T) *raceStage {
 		Now:         testNow,
 	})
 
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      manager,
 		Accounts:     accountRepo,
 		Epochs:       postgres.NewEpochRepo(handle),
@@ -326,7 +327,7 @@ func (r *raceStage) seedVault(t *testing.T, sample *fixture) {
 
 		require.True(t, inserted)
 
-		row, err := vaults.GetLockByVaultID(ctx, ids.VaultID(sample.vaultID))
+		row, _, err := vaults.GetLockByVaultID(ctx, ids.VaultID(sample.vaultID))
 		if err != nil {
 			return err
 		}
@@ -412,8 +413,8 @@ func (r *raceStage) node(t *testing.T, sample *fixture, attempt ids.AttemptID) *
 		Vaults:         nil,
 		AcceptedVaults: r.vaults,
 		Accounts:       r.ceremonies,
-		Admissions:     r.admissions,
-		Ceremonies:     r.ceremonies,
+		Admissions:     responder.ProvideAdmissions(r.admissions),
+		Ceremonies:     responder.ProvideCeremonies(r.ceremonies),
 		Transactions:   nil,
 		Evidence:       r.evidence,
 		Execution:      execution,
@@ -579,14 +580,14 @@ func assertAdmissionRetriesAfterVaultRelease(t *testing.T, stage *raceStage, fre
 	require.ErrorIs(t, err, errorz.VaultAccountInProgress)
 	require.Nil(t, frame, "a transient local slot closed the Hub's attempt")
 	accounts := postgres.NewAccountRepo(stage.handle)
-	stored, err := accounts.GetByAccountID(t.Context(), pending.account.AccountID)
+	_, found, err := accounts.GetByAccountID(t.Context(), pending.account.AccountID)
 	require.NoError(t, err)
-	require.Nil(t, stored, "the blocked control admitted an account")
-	epoch, err := postgres.NewEpochRepo(stage.handle).
+	require.False(t, found)
+	epoch, _, err := postgres.NewEpochRepo(stage.handle).
 		GetByAccountIDAndKeyEpoch(t.Context(), pending.account.AccountID, 0)
 	require.NoError(t, err)
 	require.Nil(t, epoch, "the blocked control admitted an epoch")
-	attempt, err := stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
+	attempt, _, err := stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
 	require.NoError(t, err)
 	require.Nil(t, attempt, "the blocked control adopted an attempt")
 	require.Empty(t, pending.execution.Calls, "the blocked control started native work")
@@ -595,10 +596,10 @@ func assertAdmissionRetriesAfterVaultRelease(t *testing.T, stage *raceStage, fre
 	// Retry the exact original control; the existing execution seam ends this test's run.
 	_, err = pending.worker.Announce(t.Context(), pending.control, nil)
 	require.NoError(t, err)
-	stored, err = accounts.GetByAccountID(t.Context(), pending.account.AccountID)
+	_, found, err = accounts.GetByAccountID(t.Context(), pending.account.AccountID)
 	require.NoError(t, err)
-	require.NotNil(t, stored)
-	attempt, err = stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
+	require.True(t, found)
+	attempt, _, err = stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
 	require.NoError(t, err)
 	require.NotNil(t, attempt)
 	pending.execution.AssertNumberOfCalls(t, "RunDKG", 1)

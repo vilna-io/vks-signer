@@ -20,7 +20,7 @@ func TestListAndCountValidatesAccountPaginationBeforeManager(t *testing.T) {
 
 	manager := &accountListTestManager{}
 	repo := &accountListTestRepository{}
-	service := testNew(t, accountservice.Dependencies{
+	service := testNew(t, managementDependencies{
 		Manager: manager, Accounts: repo, RespMapper: accountservice.NewRespMapper(),
 	})
 
@@ -39,7 +39,7 @@ func TestListAndCountValidatesAccountPaginationBeforeManager(t *testing.T) {
 func TestFindReportsAnUnknownAccountAsTheNotFoundSentinel(t *testing.T) {
 	t.Parallel()
 
-	service := testNew(t, accountservice.Dependencies{
+	service := testNew(t, managementDependencies{
 		Manager:    &accountListTestManager{},
 		Accounts:   &accountListTestRepository{absent: true},
 		RespMapper: accountservice.NewRespMapper(),
@@ -78,21 +78,20 @@ func (*accountListTestRepository) Create(
 
 func (r *accountListTestRepository) GetByAccountID(
 	context.Context, ids.AccountID,
-) (*account.Account, error) {
+) (*account.Account, bool, error) {
 	if r.absent {
-		//nolint:nilnil // the repository contract represents a missing row as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 
 	// A factory row, not a zero value: what this double answers is a real
 	// provisioning account, the only shape the contract lets a repository
 	// answer with.
-	return fakeaccount.Account(), nil
+	return fakeaccount.Account(), true, nil
 }
 
 func (*accountListTestRepository) GetLockByAccountID(
 	context.Context, ids.AccountID,
-) (*account.Account, error) {
+) (*account.Account, bool, error) {
 	panic("listing locks nothing")
 }
 

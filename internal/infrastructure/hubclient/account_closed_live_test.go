@@ -13,6 +13,7 @@ import (
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -110,7 +111,7 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 		return insertErr
 	}))
 
-	closer := accountservice.New(accountservice.Dependencies{
+	closer := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   manager,
 		Accounts:  accounts,
 		Materials: postgres.NewMaterialRepo(handle),
@@ -118,7 +119,9 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 		Auditor:   closureAudit{},
 		Now:       accountClosedTestNow,
 	})
-	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{Closer: closer})
+	worker := workersannouncementresponder.New(
+		workersannouncementresponder.Dependencies{Closer: responder.ProvideCloser(closer)},
+	)
 
 	wire := &relayv1.HubFrame{}
 	wireAccountID := accountID.UUID()
@@ -138,7 +141,7 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 		require.Nil(t, answer)
 	}
 
-	stored, err := accounts.GetByAccountID(t.Context(), accountID)
+	stored, _, err := accounts.GetByAccountID(t.Context(), accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateFailed, stored.State)
 	require.Equal(t, "aborted", stored.FailureCode.Val)

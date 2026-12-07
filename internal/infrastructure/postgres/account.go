@@ -64,47 +64,45 @@ func (r *AccountRepo) Create(ctx context.Context, value *account.Account, epoch 
 	return true, nil
 }
 
-func (r *AccountRepo) GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, error) {
+func (r *AccountRepo) GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
 	row, err := r.sql.AccountFindByAccountID(ctx, r.database.client(ctx), accountID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account")
 	}
 
 	stored, err := r.decoder.Account(row)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
 	}
 
-	return stored, nil
+	return stored, true, nil
 }
 
 func (r *AccountRepo) GetLockByAccountID(
 	ctx context.Context,
 	accountID ids.AccountID,
-) (*account.Account, error) {
+) (*account.Account, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	row, err := r.sql.AccountGetLockByAccountID(ctx, client, accountID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account")
 	}
 
 	stored, err := r.decoder.Account(row)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account")
 	}
 
-	return stored, nil
+	return stored, true, nil
 }
 
 // UpdateProjection writes the active half the signer process owns. The zero-
@@ -214,14 +212,14 @@ func (r *AccountRepo) classifyInsert(
 // identity the admission path classifies by. A nil answer is convergence on
 // the row that is already there.
 func (r *AccountRepo) resolveInsertConflict(ctx context.Context, value *account.Account) error {
-	existing, findErr := r.GetByAccountID(ctx, value.AccountID)
+	existing, found, findErr := r.GetByAccountID(ctx, value.AccountID)
 	if findErr != nil {
 		return findErr
 	}
-	if existing != nil && existing.SameImmutableInput(value) {
+	if found && existing.SameImmutableInput(value) {
 		return nil
 	}
-	if existing != nil {
+	if found {
 		return werr.Wrapf(errorz.AccountImmutableMismatch, "account id was reused with different immutable input")
 	}
 

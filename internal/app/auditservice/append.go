@@ -23,24 +23,37 @@ const (
 	hashHexLen = sha256.Size * 2
 )
 
+// Chain extends this signer's append-only audit chain. Every method joins the
+// caller's transaction and opens none of its own, which is what lets a
+// decision and its evidence commit or roll back together.
+type Chain struct {
+	repo     ChainRepository
+	identity Identity
+}
+
+// NewChain composes the chain's writer over its storage and its signing identity.
+func NewChain(repo ChainRepository, identity Identity) *Chain {
+	return &Chain{repo: repo, identity: identity}
+}
+
 // Append adds a signed link to this signer's append-only audit chain.
 //
 // It uses the caller's Manager.Do transaction so the decision and its evidence
 // commit together. Opening a separate transaction here would break atomicity.
 // The custodian signs canonical bytes without exposing the identity key.
-func (s *Service) Append(
+func (c *Chain) Append(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
 	payloadHash string,
 	occurredAt time.Time,
 ) (*audit.Event, error) {
-	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, nil, appendAlways)
+	return c.appendEvent(ctx, appendEntry{subject, eventType, payloadHash, occurredAt, nil}, appendAlways)
 }
 
 // AppendWithActor records human attribution inside the caller's transaction.
 // The actor is local metadata and leaves the signed chain unchanged.
-func (s *Service) AppendWithActor(
+func (c *Chain) AppendWithActor(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
@@ -52,40 +65,36 @@ func (s *Service) AppendWithActor(
 		return nil, werr.Wrapf(errorz.BackendFailure, "invalid audit actor")
 	}
 
-	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, &actor, appendAlways)
+	return c.appendEvent(ctx, appendEntry{subject, eventType, payloadHash, occurredAt, &actor}, appendAlways)
 }
 
 // AppendIfLatestDiffers appends unless this account's latest event already
 // has the same type and payload hash. The caller must serialize changes to the
 // account state; the audit-chain lock makes the latest-event check and append
 // atomic with every other chain writer.
-func (s *Service) AppendIfLatestDiffers(
+func (c *Chain) AppendIfLatestDiffers(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
 	payloadHash string,
 	occurredAt time.Time,
 ) (*audit.Event, error) {
-	return s.appendEvent(
+	return c.appendEvent(
 		ctx,
-		subject,
-		eventType,
-		payloadHash,
-		occurredAt,
-		nil,
-		s.latestDuplicateAccountEvent,
+		appendEntry{subject, eventType, payloadHash, occurredAt, nil},
+		c.latestDuplicateAccountEvent,
 	)
 }
 
 // duplicateCheck is one deduplication policy of an append. It runs under the
 // chain lock, before the new link is built, and names the event whose presence
-// already answers the call — or returns nil, meaning the append must proceed.
+// already answers the call — or reports false, meaning the append must proceed.
 type duplicateCheck func(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
 	payloadHash string,
-) (*audit.Event, error)
+) (*audit.Event, bool, error)
 
 // appendAlways is the policy of a plain append: every call adds a link.
 func appendAlways(
@@ -93,20 +102,26 @@ func appendAlways(
 	audit.Subject,
 	audit.EventType,
 	string,
-) (*audit.Event, error) {
-	return nil, nil //nolint:nilnil // nil means the append must proceed.
+) (*audit.Event, bool, error) {
+	return nil, false, nil
 }
 
-func (s *Service) appendEvent(
+// appendEntry is what one append records: the subject, the event type and
+// payload, the instant, and the human actor when the append is attributed.
+type appendEntry struct {
+	subject     audit.Subject
+	eventType   audit.EventType
+	payloadHash string
+	occurredAt  time.Time
+	actor       *audit.Actor
+}
+
+func (c *Chain) appendEvent(
 	ctx context.Context,
-	subject audit.Subject,
-	eventType audit.EventType,
-	payloadHash string,
-	occurredAt time.Time,
-	actor *audit.Actor,
+	entry appendEntry,
 	duplicateOf duplicateCheck,
 ) (*audit.Event, error) {
-	if !validPayloadHash(payloadHash) {
+	if !validPayloadHash(entry.payloadHash) {
 		return nil, werr.Wrapf(
 			errorz.AuditPayloadHashInvalid,
 			"audit event payload hash is neither empty nor %q followed by %d lowercase hex characters",
@@ -115,7 +130,7 @@ func (s *Service) appendEvent(
 		)
 	}
 
-	metadata, err := s.identity.Metadata(ctx)
+	metadata, err := c.identity.Metadata(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading signer identity for the audit chain")
 	}
@@ -124,19 +139,19 @@ func (s *Service) appendEvent(
 	// same head compute the same next sequence, and one of them then dies on
 	// the chain's own uniqueness. A second manager decision is not a storage
 	// failure, so the loser waits here instead.
-	err = s.repo.LockChain(ctx)
+	err = c.repo.LockChain(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "serializing the audit chain")
 	}
 
-	duplicate, err := duplicateOf(ctx, subject, eventType, payloadHash)
-	if err != nil || duplicate != nil {
+	duplicate, isDuplicate, err := duplicateOf(ctx, entry.subject, entry.eventType, entry.payloadHash)
+	if err != nil || isDuplicate {
 		return duplicate, err
 	}
 
-	head, err := s.repo.GetLatestBySignerID(ctx, metadata.SignerID)
+	head, err := c.chainHead(ctx, metadata.SignerID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the audit chain head")
+		return nil, err
 	}
 
 	eventID := ids.NewEventID()
@@ -144,23 +159,23 @@ func (s *Service) appendEvent(
 	event, err := audit.NewEvent(head, audit.EventParams{
 		EventID:     eventID,
 		SignerID:    metadata.SignerID,
-		Subject:     subject,
-		EventType:   eventType,
-		PayloadHash: payloadHash,
-		Actor:       actor,
-	}, occurredAt)
+		Subject:     entry.subject,
+		EventType:   entry.eventType,
+		PayloadHash: entry.payloadHash,
+		Actor:       entry.actor,
+	}, entry.occurredAt)
 	if err != nil {
 		return nil, werr.Wrapf(err, "building an audit event")
 	}
 
-	signature, err := s.identity.SignAuditEvent(ctx, domainsigner.AuditEventCanonical(event.CanonicalBytes))
+	signature, err := c.identity.SignAuditEvent(ctx, domainsigner.AuditEventCanonical(event.CanonicalBytes))
 	if err != nil {
 		return nil, werr.Wrapf(err, "signing an audit event")
 	}
 
 	event.IdentitySignature = signature
 
-	err = s.repo.Insert(ctx, event)
+	err = c.repo.Insert(ctx, event)
 	if err != nil {
 		return nil, werr.Wrapf(err, "appending an audit event")
 	}
@@ -168,29 +183,44 @@ func (s *Service) appendEvent(
 	return event, nil
 }
 
+// chainHead is the signer's latest link, or nil before the first one: the
+// genesis link has no predecessor.
+func (c *Chain) chainHead(ctx context.Context, signerID ids.SignerID) (*audit.Event, error) {
+	head, found, err := c.repo.GetLatestBySignerID(ctx, signerID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the audit chain head")
+	}
+
+	if !found {
+		head = nil
+	}
+
+	return head, nil
+}
+
 // latestDuplicateAccountEvent is the account-scoped deduplication policy: it
 // names this account's latest event when that event already carries the same
-// type and payload hash, and nil when the append must proceed. An event about
-// no account has no head to compare against and is never a duplicate.
-func (s *Service) latestDuplicateAccountEvent(
+// type and payload hash, and reports false when the append must proceed. An
+// event about no account has no head to compare against and is never a duplicate.
+func (c *Chain) latestDuplicateAccountEvent(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
 	payloadHash string,
-) (*audit.Event, error) {
+) (*audit.Event, bool, error) {
 	if !subject.AccountID.Valid {
-		return nil, nil //nolint:nilnil // nil means no duplicate, not a failed lookup.
+		return nil, false, nil
 	}
 
-	latest, err := s.repo.GetLatestByAccountID(ctx, subject.AccountID.Val)
+	latest, found, err := c.repo.GetLatestByAccountID(ctx, subject.AccountID.Val)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account audit head")
+		return nil, false, werr.Wrapf(err, "reading the account audit head")
 	}
-	if latest != nil && latest.EventPayloadHash == payloadHash && latest.EventType == eventType {
-		return latest, nil
+	if found && latest.EventPayloadHash == payloadHash && latest.EventType == eventType {
+		return latest, true, nil
 	}
 
-	return nil, nil //nolint:nilnil // nil means the append must proceed.
+	return nil, false, nil
 }
 
 // validPayloadHash accepts an empty hash — an event with no payload — or the

@@ -27,7 +27,7 @@ type Authorizer interface {
 	) (auth.Actor, error)
 }
 type Transactions interface {
-	GetByIntentID(ctx context.Context, intentID ids.IntentID) (*tx.Transaction, error)
+	GetByIntentID(ctx context.Context, intentID ids.IntentID) (*tx.Transaction, bool, error)
 }
 type Sources interface {
 	Get(ctx context.Context, chain string) (rpcsource.Source, bool, error)
@@ -53,10 +53,31 @@ type Protector interface {
 	OpenRPCSource(ctx context.Context, binding rpcsource.Binding, ciphertext []byte) (rpcsource.Config, error)
 }
 
-func New(manager Manager, authorizer Authorizer, transactions Transactions, sources Sources,
-	protector Protector, lookup Lookup, signerID ids.SignerID, now func() time.Time) *Service {
-	return &Service{manager: manager, authorizer: authorizer, transactions: transactions, sources: sources,
-		protector: protector, lookup: lookup, signerID: signerID, now: now}
+// Params is New's argument. It is a struct because eight positional parameters
+// of port types is a call nobody can read, and a transposed pair of them would
+// compile.
+type Params struct {
+	Manager      Manager
+	Authorizer   Authorizer
+	Transactions Transactions
+	Sources      Sources
+	Protector    Protector
+	Lookup       Lookup
+	SignerID     ids.SignerID
+	Now          func() time.Time
+}
+
+func New(params Params) *Service {
+	return &Service{
+		manager:      params.Manager,
+		authorizer:   params.Authorizer,
+		transactions: params.Transactions,
+		sources:      params.Sources,
+		protector:    params.Protector,
+		lookup:       params.Lookup,
+		signerID:     params.SignerID,
+		now:          params.Now,
+	}
 }
 
 type capturedRead struct {
@@ -121,11 +142,11 @@ func (s *Service) readAuthorized(
 	if authorizeErr != nil {
 		return capturedRead{}, werr.Wrapf(authorizeErr, "authorizing transaction context")
 	}
-	stored, readErr := s.transactions.GetByIntentID(ctx, intentID)
+	stored, found, readErr := s.transactions.GetByIntentID(ctx, intentID)
 	if readErr != nil {
 		return capturedRead{}, werr.Wrapf(readErr, "reading context intent")
 	}
-	if stored == nil {
+	if !found {
 		return capturedRead{}, werr.Wrap(errorz.TransactionNotFound)
 	}
 	var captured capturedRead

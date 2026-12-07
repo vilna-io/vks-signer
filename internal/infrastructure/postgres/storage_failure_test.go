@@ -25,7 +25,7 @@ func TestStorageFailureCarriesItsCallSite(t *testing.T) {
 
 	repo := postgres.NewSettingsRepo(postgres.NewDatabase(pool))
 
-	_, err = repo.Get(t.Context())
+	_, _, err = repo.Get(t.Context())
 
 	require.ErrorIs(t, err, errorz.StorageFailure)
 	require.NotEmpty(t, werr.Callers(err), "the failure carries no call-site frames")

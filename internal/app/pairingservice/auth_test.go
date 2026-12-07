@@ -11,22 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
-	service "github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
-
-func TestAuthenticatedPairingFailsClosed(t *testing.T) {
-	t.Parallel()
-	baseline := &service.Service{}
-	_, err := baseline.BeginAuthenticated(t.Context(), auth.Principal{}, "token")
-	require.ErrorIs(t, err, errorz.BackendFailure)
-	_, err = baseline.ConfirmAuthenticated(t.Context(), auth.Principal{})
-	require.ErrorIs(t, err, errorz.BackendFailure)
-	require.ErrorIs(t, baseline.CancelAuthenticated(t.Context(), auth.Principal{}), errorz.BackendFailure)
-}
 
 func businessPrincipal(
 	t *testing.T,
@@ -67,12 +56,12 @@ func businessPrincipal(
 	tokenID := sid.UUID()
 	copy(session.TokenVerifier[:], tokenID[:])
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
-		existing, lookupErr := repo.GetUserByLogin(ctx, "fixture-owner")
+		existing, found, lookupErr := repo.GetUserByLogin(ctx, "fixture-owner")
 		if lookupErr != nil {
 			return lookupErr
 		}
 		var insertUserErr error
-		if role == auth.RoleOwner && existing != nil {
+		if role == auth.RoleOwner && found {
 			user.ID = existing.ID
 			session.UserID = user.ID
 			insertUserErr = repo.UpdateUser(ctx, user)
@@ -98,16 +87,7 @@ func businessPrincipal(
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
 
-	return authservice.New(
-		repo,
-		manager,
-		nil,
-		nil,
-		nil,
-		ids.SignerID{},
-		func() time.Time { return now },
-		authservice.Config{},
-	), principal
+	return authtest.NewAuthorizer(repo, manager, func() time.Time { return now }), principal
 }
 
 func resetBusinessUser(

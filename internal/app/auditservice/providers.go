@@ -7,14 +7,17 @@ import (
 )
 
 var (
-	_ Repository    = (*postgres.AuditEventRepo)(nil)
-	_ Manager       = (*postgres.Manager)(nil)
-	_ RecordManager = (*postgres.Manager)(nil)
-	_ Identity      = (*keyprotector.APICustodian)(nil)
-	_ Identity      = (*keyprotector.SignerCustodian)(nil)
+	_ ChainRepository = (*postgres.AuditEventRepo)(nil)
+	_ EventReader     = (*postgres.AuditEventRepo)(nil)
+	_ Manager         = (*postgres.Manager)(nil)
+	_ RecordManager   = (*postgres.Manager)(nil)
+	_ Identity        = (*keyprotector.APICustodian)(nil)
+	_ Identity        = (*keyprotector.SignerCustodian)(nil)
 )
 
-func ProvideRepository(repo *postgres.AuditEventRepo) Repository { return repo }
+func ProvideChainRepository(repo *postgres.AuditEventRepo) ChainRepository { return repo }
+
+func ProvideEventReader(repo *postgres.AuditEventRepo) EventReader { return repo }
 
 func ProvideManager(manager *postgres.Manager) Manager { return manager }
 

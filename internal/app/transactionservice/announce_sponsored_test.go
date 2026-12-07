@@ -183,12 +183,17 @@ func sponsoredAnnouncements(
 ) *transactionservice.Announcements {
 	t.Helper()
 
-	return transactionservice.NewAnnouncements(
-		live.manager, live.repo, postgres.NewCeremonyAttemptRepo(live.handle),
-		postgres.NewAccountRepo(live.handle),
+	return transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  live.manager,
+		Repo:     live.repo,
+		Attempts: postgres.NewCeremonyAttemptRepo(live.handle),
+		Accounts: postgres.NewAccountRepo(live.handle),
 		//nolint:exhaustive // the fixture account's format resolves to EVM alone.
-		chain.Set{protocol.FamilyEVM: countingEVM{Family: evm.Family{}, views: views}},
-		live.identity, live.audit, testNow)
+		Chains:   chain.Set{protocol.FamilyEVM: countingEVM{Family: evm.Family{}, views: views}},
+		Identity: live.identity,
+		Auditor:  live.audit,
+		Now:      testNow,
+	})
 }
 
 // envelopeCandidate composes the announcement the way the hub does: a

@@ -62,7 +62,7 @@ func TestAdoptingOneIdentifierForDifferentWorkIsRefused(t *testing.T) {
 	_, err = live.ceremonies.Adopt(t.Context(), drifted)
 	require.ErrorIs(t, err, account.ErrAttemptConflict)
 
-	stored, err := live.ceremonies.Attempt(t.Context(), id)
+	stored, _, err := live.ceremonies.Attempt(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, adoption.RequestBytes, stored.RequestBytes,
 		"the conflicting adoption overwrote the stored request")
@@ -178,7 +178,7 @@ func TestAFreshIdentifierFollowsOnlyAReplaceableAttempt(t *testing.T) {
 					"a permanent refusal was reported as one the Hub may retry")
 			}
 
-			stored, readErr := live.ceremonies.Attempt(t.Context(), fresh)
+			stored, _, readErr := live.ceremonies.Attempt(t.Context(), fresh)
 			require.NoError(t, readErr)
 			require.Nil(t, stored, "a refused replacement was adopted anyway")
 		})
@@ -262,13 +262,13 @@ type lockOrderAccounts struct {
 func (a *lockOrderAccounts) GetLockByAccountID(
 	ctx context.Context,
 	accountID ids.AccountID,
-) (*account.Account, error) {
-	locked, err := a.AccountRepo.GetLockByAccountID(ctx, accountID)
+) (*account.Account, bool, error) {
+	locked, found, err := a.AccountRepo.GetLockByAccountID(ctx, accountID)
 	if err == nil && ctx.Value(lockOrderKey{}) == lockOrderAdopt {
 		a.adoptionOnce.Do(func() { close(a.adoptionLocked) })
 	}
 
-	return locked, err
+	return locked, found, err
 }
 
 type lockOrderAttempts struct {
@@ -282,14 +282,14 @@ type lockOrderAttempts struct {
 func (a *lockOrderAttempts) GetLockByAttemptID(
 	ctx context.Context,
 	attemptID ids.AttemptID,
-) (*account.Attempt, error) {
-	locked, err := a.CeremonyAttemptRepo.GetLockByAttemptID(ctx, attemptID)
+) (*account.Attempt, bool, error) {
+	locked, found, err := a.CeremonyAttemptRepo.GetLockByAttemptID(ctx, attemptID)
 	if err == nil && ctx.Value(lockOrderKey{}) == lockOrderOutcome {
 		a.outcomeOnce.Do(func() { close(a.outcomeLocked) })
 		<-a.release
 	}
 
-	return locked, err
+	return locked, found, err
 }
 
 // Two real transactions are deliberately released from opposite doors. The
@@ -315,10 +315,8 @@ func TestReplacementAdoptionAndLateOutcomeUseAccountThenAttemptOrder(t *testing.
 		outcomeLocked:       attemptLocked,
 		release:             releaseOutcome,
 	}
-	auditor := auditservice.New(
-		live.manager, postgres.NewAuditEventRepo(live.handle), live.identity,
-		auditservice.NewRespMapper())
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity)
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      live.manager,
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(live.handle),
@@ -417,7 +415,7 @@ func TestTheDatabaseAdmitsOneLiveAttemptPerEpochAndKind(t *testing.T) {
 	})
 	require.Error(t, insertErr, "the database admitted a second live attempt for one account epoch")
 
-	stored, err := live.ceremonies.Attempt(t.Context(), first)
+	stored, _, err := live.ceremonies.Attempt(t.Context(), first)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, stored.State, "the refused insert moved the live attempt")
 }
@@ -446,7 +444,7 @@ func TestAConflictingStartPreparesNothing(t *testing.T) {
 		live.adoption(seededAccount{accountID: stranger}, attemptID, account.AttemptKindDKG))
 	require.ErrorIs(t, err, account.ErrAttemptConflict)
 
-	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), stranger)
+	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), stranger)
 	require.NoError(t, err)
 	require.Nil(t, stored, "a refused ceremony admitted this signer's account anyway")
 }
@@ -475,7 +473,7 @@ func TestAFreshIdentifierExpiresASiblingWhoseDeadlineHasPassed(t *testing.T) {
 	require.NoError(t, err, "the Hub's own replacement for an overdue attempt was refused")
 	require.Equal(t, fresh, adopted.AttemptID)
 
-	stale, err := live.ceremonies.Attempt(t.Context(), overdue)
+	stale, _, err := live.ceremonies.Attempt(t.Context(), overdue)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State, "the overdue sibling was left live")
 	require.Equal(t, account.ReasonAttemptExpired, stale.ErrorCode.Val)
@@ -499,12 +497,12 @@ func TestAFreshIdentifierStillRefusesASiblingInsideItsWindow(t *testing.T) {
 	_, err := live.ceremonies.Adopt(t.Context(), live.adoption(seeded, fresh, account.AttemptKindDKG))
 	require.ErrorIs(t, err, account.ErrAttemptNotRemintable)
 
-	stale, err := live.ceremonies.Attempt(t.Context(), running)
+	stale, _, err := live.ceremonies.Attempt(t.Context(), running)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, stale.State,
 		"a sibling inside its own window was expired anyway")
 
-	adopted, err := live.ceremonies.Attempt(t.Context(), fresh)
+	adopted, _, err := live.ceremonies.Attempt(t.Context(), fresh)
 	require.NoError(t, err)
 	require.Nil(t, adopted, "a refused replacement was adopted")
 }
@@ -543,7 +541,7 @@ func TestAFreshIdentifierLeavesASiblingTheRuntimeStillHoldsOpen(t *testing.T) {
 	require.ErrorIs(t, err, account.ErrAttemptNotRemintable,
 		"a replacement was adopted beside a sibling the runtime still holds open")
 
-	held, err := live.ceremonies.Attempt(t.Context(), extended)
+	held, _, err := live.ceremonies.Attempt(t.Context(), extended)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, held.State,
 		"a sibling running under an extension was expired from its stale row")
@@ -579,7 +577,7 @@ func TestAFreshIdentifierExpiresASiblingHeldOpenPastItsParentWindow(t *testing.T
 	require.NoError(t, err, "a replacement was refused under an extension the parent window forbids")
 	require.Equal(t, fresh, adopted.AttemptID)
 
-	stale, err := live.ceremonies.Attempt(t.Context(), overdue)
+	stale, _, err := live.ceremonies.Attempt(t.Context(), overdue)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateExpired, stale.State,
 		"an extension past the parent window kept an overdue sibling alive")
@@ -613,7 +611,7 @@ func TestAnAnnouncedDeadlineWithNoParentWindowIsRefused(t *testing.T) {
 	require.ErrorIs(t, err, account.ErrUncappedDeadline,
 		"an announcement with nothing to cap it was honoured")
 
-	stale, err := live.ceremonies.Attempt(t.Context(), sibling)
+	stale, _, err := live.ceremonies.Attempt(t.Context(), sibling)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, stale.State,
 		"the refused adoption moved a row on its way out")
@@ -635,7 +633,7 @@ func TestAdoptRefusesTerminatedAccount(t *testing.T) {
 		_, err = live.ceremonies.Adopt(t.Context(), live.adoption(seeded, attemptID, account.AttemptKindDKG))
 		require.ErrorIs(t, err, errorz.AccountStateInvalid)
 
-		stored, readErr := live.ceremonies.Attempt(t.Context(), attemptID)
+		stored, _, readErr := live.ceremonies.Attempt(t.Context(), attemptID)
 		require.NoError(t, readErr)
 		require.Nil(t, stored, "a terminated account adopted a new attempt")
 	})
@@ -672,7 +670,7 @@ func TestAdoptRefusesTerminatedAccount(t *testing.T) {
 		)
 		require.ErrorIs(t, err, errorz.AccountStateInvalid)
 
-		stored, readErr := live.ceremonies.Attempt(t.Context(), attemptID)
+		stored, _, readErr := live.ceremonies.Attempt(t.Context(), attemptID)
 		require.NoError(t, readErr)
 		require.Nil(t, stored, "a terminated foundation adopted an attempt")
 	})

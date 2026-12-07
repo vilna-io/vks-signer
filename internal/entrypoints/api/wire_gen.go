@@ -42,33 +42,41 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	handlersAuthService := handlers.ProvideAuthService(authService)
 	identityReader := handlers.ProvideIdentityReader(custodian)
 	authorizer := pairingservice.ProvideAuthorizer(authService)
-	auditserviceAuthorizer := auditservice.ProvideAuthorizer(authService)
 	database := ProvideDatabase(pool)
-	manager := postgres.NewManager(database)
-	auditserviceManager := auditservice.ProvideManager(manager)
 	auditEventRepo := postgres.NewAuditEventRepo(database)
-	repository := auditservice.ProvideRepository(auditEventRepo)
+	chainRepository := auditservice.ProvideChainRepository(auditEventRepo)
 	identity := auditservice.ProvideAPIIdentity(custodian)
-	respMapper := auditservice.NewRespMapper()
-	service, err := auditservice.NewAuthenticated(auditserviceAuthorizer, auditserviceManager, repository, identity, respMapper)
-	if err != nil {
-		return nil, err
-	}
-	auditAppender := pairingservice.ProvideAuditAppender(service)
+	chain := auditservice.NewChain(chainRepository, identity)
+	auditAppender := pairingservice.ProvideAuditAppender(chain)
+	humanAuditAppender := pairingservice.ProvideHumanAuditAppender(chain)
 	client := hubenrollment.NewWithTransport(hubTransport)
 	enrollment := pairingservice.ProvideEnrollment(client)
 	pairingserviceIdentity := pairingservice.ProvideIdentity(custodian)
+	manager := postgres.NewManager(database)
 	pairingserviceManager := pairingservice.ProvideManager(manager)
 	hubPairingRepo := postgres.NewHubPairingRepo(database)
 	hubPairingRepository := pairingservice.ProvideHubPairingRepository(hubPairingRepo)
-	pairingserviceRespMapper := pairingservice.NewRespMapper()
+	respMapper := pairingservice.NewRespMapper()
 	duration := pairingservice.ProvideAttemptTTL(pairing)
 	v := ProvideClock()
-	pairingserviceService, err := pairingservice.New(authorizer, attempt, auditAppender, enrollment, pairingserviceIdentity, pairingserviceManager, hubPairingRepository, pairingserviceRespMapper, duration, v)
+	params := pairingservice.Params{
+		Authorizer:   authorizer,
+		Attempt:      attempt,
+		Auditor:      auditAppender,
+		HumanAuditor: humanAuditAppender,
+		Enrollment:   enrollment,
+		Identity:     pairingserviceIdentity,
+		Manager:      pairingserviceManager,
+		Repo:         hubPairingRepository,
+		RespMapper:   respMapper,
+		TTL:          duration,
+		Now:          v,
+	}
+	service, err := pairingservice.New(params)
 	if err != nil {
 		return nil, err
 	}
-	pairingService := handlers.ProvidePairingService(pairingserviceService)
+	pairingService := handlers.ProvidePairingService(service)
 	settingsserviceAuthorizer := settingsservice.ProvideAuthorizer(authService)
 	settingsserviceManager := settingsservice.ProvideManager(manager)
 	settingsRepo := postgres.NewSettingsRepo(database)
@@ -80,14 +88,24 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	}
 	settingsService := handlers.ProvideSettingsService(settingsserviceService)
 	vaultserviceAuthorizer := vaultservice.ProvideAuthorizer(authService)
-	vaultserviceAuditAppender := vaultservice.ProvideAuditAppender(service)
+	vaultserviceHumanAuditAppender := vaultservice.ProvideHumanAuditAppender(chain)
 	domainMapper := vaultservice.NewDomainMapper()
 	vaultserviceIdentity := vaultservice.ProvideIdentity(custodian)
 	vaultserviceManager := vaultservice.ProvideManager(manager)
 	vaultRepo := postgres.NewVaultRepo(database)
-	vaultserviceRepository := vaultservice.ProvideRepository(vaultRepo)
+	repository := vaultservice.ProvideRepository(vaultRepo)
 	vaultserviceRespMapper := vaultservice.NewRespMapper()
-	vaultserviceService, err := vaultservice.NewAuthenticated(vaultserviceAuthorizer, vaultserviceAuditAppender, domainMapper, vaultserviceIdentity, vaultserviceManager, vaultserviceRepository, vaultserviceRespMapper, v)
+	vaultserviceParams := vaultservice.Params{
+		Authorizer:   vaultserviceAuthorizer,
+		Auditor:      vaultserviceHumanAuditAppender,
+		DomainMapper: domainMapper,
+		Identity:     vaultserviceIdentity,
+		Manager:      vaultserviceManager,
+		Repo:         repository,
+		RespMapper:   vaultserviceRespMapper,
+		Now:          v,
+	}
+	vaultserviceService, err := vaultservice.New(vaultserviceParams)
 	if err != nil {
 		return nil, err
 	}
@@ -95,58 +113,65 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	accountserviceAuthorizer := accountservice.ProvideAuthorizer(authService)
 	accountserviceManager := accountservice.ProvideManager(manager)
 	accountRepo := postgres.NewAccountRepo(database)
-	accountRepository := accountservice.ProvideAccountRepository(accountRepo)
-	vaultReader := accountservice.ProvideVaultReader(vaultRepo)
-	settingsReader := accountservice.ProvideSettingsReader(settingsRepo)
-	accountserviceAuditAppender := accountservice.ProvideAuditAppender(service)
-	materialRepo := postgres.NewMaterialRepo(database)
-	closeMaterials := accountservice.ProvideCloseMaterials(materialRepo)
-	epochRepo := postgres.NewEpochRepo(database)
-	closeEpochs := accountservice.ProvideCloseEpochs(epochRepo)
-	backendDescriptors := ProvideBackendDescriptors()
+	accountReader := accountservice.ProvideAccountReader(accountRepo)
 	accountserviceRespMapper := accountservice.NewRespMapper()
-	dependencies := accountservice.Dependencies{
-		Manager:     accountserviceManager,
-		Accounts:    accountRepository,
-		Vaults:      vaultReader,
-		Settings:    settingsReader,
-		Auditor:     accountserviceAuditAppender,
-		Materials:   closeMaterials,
-		Epochs:      closeEpochs,
-		Descriptors: backendDescriptors,
-		RespMapper:  accountserviceRespMapper,
-		Now:         v,
-	}
-	accountserviceService, err := accountservice.NewAuthenticated(accountserviceAuthorizer, dependencies)
+	accountserviceService, err := accountservice.New(accountserviceAuthorizer, accountserviceManager, accountReader, accountserviceRespMapper)
 	if err != nil {
 		return nil, err
 	}
-	accountReader := handlers.ProvideAccountReader(accountserviceService)
+	handlersAccountReader := handlers.ProvideAccountReader(accountserviceService)
 	transactionserviceAuthorizer := transactionservice.ProvideAuthorizer(authService)
-	transactionserviceAuditAppender := transactionservice.ProvideAuditAppender(service)
+	transactionserviceHumanAuditAppender := transactionservice.ProvideHumanAuditAppender(chain)
 	transactionserviceDomainMapper := transactionservice.NewDomainMapper()
 	transactionserviceIdentity := transactionservice.ProvideIdentity(custodian)
 	transactionserviceManager := transactionservice.ProvideManager(manager)
 	transactionRepo := postgres.NewTransactionRepo(database)
 	transactionserviceRepository := transactionservice.ProvideRepository(transactionRepo)
 	transactionserviceRespMapper := transactionservice.NewRespMapper()
-	transactionserviceService, err := transactionservice.NewAuthenticated(transactionserviceAuthorizer, transactionserviceAuditAppender, transactionserviceDomainMapper, transactionserviceIdentity, transactionserviceManager, transactionserviceRepository, transactionserviceRespMapper, v)
+	transactionserviceParams := transactionservice.Params{
+		Authorizer:   transactionserviceAuthorizer,
+		Auditor:      transactionserviceHumanAuditAppender,
+		DomainMapper: transactionserviceDomainMapper,
+		Identity:     transactionserviceIdentity,
+		Manager:      transactionserviceManager,
+		Repo:         transactionserviceRepository,
+		RespMapper:   transactionserviceRespMapper,
+		Now:          v,
+	}
+	transactionserviceService, err := transactionservice.New(transactionserviceParams)
 	if err != nil {
 		return nil, err
 	}
 	transactionService := handlers.ProvideTransactionService(transactionserviceService)
-	auditEventReader := handlers.ProvideAuditEventReader(service)
+	auditserviceAuthorizer := auditservice.ProvideAuthorizer(authService)
+	auditserviceManager := auditservice.ProvideManager(manager)
+	eventReader := auditservice.ProvideEventReader(auditEventRepo)
+	auditserviceRespMapper := auditservice.NewRespMapper()
+	auditserviceService, err := auditservice.New(auditserviceAuthorizer, auditserviceManager, eventReader, auditserviceRespMapper)
+	if err != nil {
+		return nil, err
+	}
+	auditEventReader := handlers.ProvideAuditEventReader(auditserviceService)
 	rpcsourceserviceManager := rpcsourceservice.ProvideManager(manager)
 	rpcsourceserviceAuthorizer := rpcsourceservice.ProvideAuthorizer(authService)
 	rpcSourceRepo := postgres.NewRPCSourceRepo(database)
 	rpcsourceserviceRepository := rpcsourceservice.ProvideRepository(rpcSourceRepo)
 	protector := ProvideRPCSourceProtector(custodian)
-	auditor := rpcsourceservice.ProvideAuditor(service)
+	auditor := rpcsourceservice.ProvideAuditor(chain)
 	v2, err := ProvideAuthSignerID(custodian)
 	if err != nil {
 		return nil, err
 	}
-	rpcsourceserviceService := rpcsourceservice.New(rpcsourceserviceManager, rpcsourceserviceAuthorizer, rpcsourceserviceRepository, protector, auditor, v2, v)
+	rpcsourceserviceParams := rpcsourceservice.Params{
+		Manager:    rpcsourceserviceManager,
+		Authorizer: rpcsourceserviceAuthorizer,
+		Repo:       rpcsourceserviceRepository,
+		Protector:  protector,
+		Auditor:    auditor,
+		SignerID:   v2,
+		Now:        v,
+	}
+	rpcsourceserviceService := rpcsourceservice.New(rpcsourceserviceParams)
 	rpcSourceService := handlers.ProvideRPCSourceService(rpcsourceserviceService)
 	transactioncontextserviceManager := transactioncontextservice.ProvideManager(manager)
 	transactioncontextserviceAuthorizer := transactioncontextservice.ProvideAuthorizer(authService)
@@ -155,23 +180,33 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	transactioncontextserviceProtector := ProvideTransactionContextProtector(custodian)
 	bitcoinrpcClient := ProvideBitcoinRPC(httpCfg)
 	lookup := transactioncontextservice.ProvideLookup(bitcoinrpcClient)
-	transactioncontextserviceService := transactioncontextservice.New(transactioncontextserviceManager, transactioncontextserviceAuthorizer, transactions, sources, transactioncontextserviceProtector, lookup, v2, v)
+	transactioncontextserviceParams := transactioncontextservice.Params{
+		Manager:      transactioncontextserviceManager,
+		Authorizer:   transactioncontextserviceAuthorizer,
+		Transactions: transactions,
+		Sources:      sources,
+		Protector:    transactioncontextserviceProtector,
+		Lookup:       lookup,
+		SignerID:     v2,
+		Now:          v,
+	}
+	transactioncontextserviceService := transactioncontextservice.New(transactioncontextserviceParams)
 	transactionContextService := handlers.ProvideTransactionContextService(transactioncontextserviceService)
-	handlersDependencies := handlers.Dependencies{
+	dependencies := handlers.Dependencies{
 		Auth:               handlersAuthService,
 		OwnerActivated:     onActivated,
 		Identity:           identityReader,
 		Pairing:            pairingService,
 		Settings:           settingsService,
 		Vaults:             vaultService,
-		Accounts:           accountReader,
+		Accounts:           handlersAccountReader,
 		Transactions:       transactionService,
 		AuditEvents:        auditEventReader,
 		RPCSources:         rpcSourceService,
 		TransactionContext: transactionContextService,
 		Lifecycle:          lifecycle,
 	}
-	handler := handlers.NewHandler(handlersDependencies)
+	handler := handlers.NewHandler(dependencies)
 	requestTimeout := ProvideRequestTimeout(httpCfg)
 	maxInFlight := ProvideMaxInFlight(httpCfg)
 	httpHandler, err := api.NewServer(handler, requestTimeout, maxInFlight, meterProvider, origins)
@@ -185,7 +220,10 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg config.AuthConfig) (*authservice.Service, error) {
 	database := ProvideDatabase(pool)
 	authRepo := postgres.NewAuthRepo(database)
-	repository := authservice.ProvideRepository(authRepo)
+	settingsRepository := authservice.ProvideSettingsRepository(authRepo)
+	userRepository := authservice.ProvideUserRepository(authRepo)
+	sessionRepository := authservice.ProvideSessionRepository(authRepo)
+	totpRepository := authservice.ProvideTOTPRepository(authRepo)
 	manager := postgres.NewManager(database)
 	authserviceManager := authservice.ProvideManager(manager)
 	passwordHasher := authcrypto.NewPasswordHasher()
@@ -199,6 +237,19 @@ func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg conf
 	}
 	v2 := ProvideClock()
 	authserviceConfig := ProvideAuthConfig(cfg)
-	service := authservice.New(repository, authserviceManager, authservicePasswordHasher, authserviceTOTPCodes, totpProtector, v, v2, authserviceConfig)
+	params := authservice.Params{
+		Settings:  settingsRepository,
+		Users:     userRepository,
+		Sessions:  sessionRepository,
+		TOTP:      totpRepository,
+		Manager:   authserviceManager,
+		Hasher:    authservicePasswordHasher,
+		Codes:     authserviceTOTPCodes,
+		Protector: totpProtector,
+		SignerID:  v,
+		Now:       v2,
+		Config:    authserviceConfig,
+	}
+	service := authservice.New(params)
 	return service, nil
 }

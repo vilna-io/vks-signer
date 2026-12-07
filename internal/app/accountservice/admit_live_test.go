@@ -43,7 +43,7 @@ import (
 
 // admitLive is the admission service over real repositories.
 type admitLive struct {
-	service  *accountservice.Service
+	service  *accountservice.Lifecycle
 	handle   *postgres.Database
 	manager  *postgres.Manager
 	identity *liveIdentity
@@ -101,7 +101,7 @@ func (m *meetingAccounts) CountNonterminal(ctx context.Context) (int64, error) {
 
 func (m *meetingAccounts) GetByAccountID(
 	ctx context.Context, accountID ids.AccountID,
-) (*account.Account, error) {
+) (*account.Account, bool, error) {
 	meet(m.gates().lookups, m.deadline)
 
 	return m.AccountRepository.GetByAccountID(ctx, accountID)
@@ -176,17 +176,12 @@ func newAdmitLive(t *testing.T, ceiling int) *admitLive {
 	require.NoError(t, settings.SetMaxAccounts(t.Context(), ceiling, liveNow()))
 
 	live := &admitLive{
-		service: accountservice.New(accountservice.Dependencies{
-			Manager:  manager,
-			Accounts: barrier,
-			Vaults:   postgres.NewVaultRepo(handle),
-			Settings: settings,
-			Auditor: auditservice.New(
-				manager,
-				postgres.NewAuditEventRepo(handle),
-				identity,
-				auditservice.NewRespMapper(),
-			),
+		service: accountservice.NewLifecycle(accountservice.LifecycleParams{
+			Manager:     manager,
+			Accounts:    barrier,
+			Vaults:      postgres.NewVaultRepo(handle),
+			Settings:    settings,
+			Auditor:     auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity),
 			Descriptors: admitDescriptors(liveDescriptors()),
 			Now:         liveNow,
 		}),
@@ -273,7 +268,7 @@ func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgre
 	require.NoError(t, err)
 
 	err = manager.Do(t.Context(), func(ctx context.Context) error {
-		locked, lockErr := vaults.GetLockByVaultID(ctx, vaultID)
+		locked, _, lockErr := vaults.GetLockByVaultID(ctx, vaultID)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -460,13 +455,11 @@ func TestClosedAccountReleasesItsCeilingSlotForASuccessor(t *testing.T) {
 	require.ErrorIs(t, err, errorz.SignerMaxAccountsReached,
 		"a second live account crossed max_accounts")
 
-	closer := accountservice.New(accountservice.Dependencies{
+	closer := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager: live.manager, Accounts: postgres.NewAccountRepo(live.handle),
 		Materials: postgres.NewMaterialRepo(live.handle), Epochs: postgres.NewEpochRepo(live.handle),
-		Auditor: auditservice.New(
-			live.manager, postgres.NewAuditEventRepo(live.handle), live.identity,
-			auditservice.NewRespMapper()),
-		Now: liveNow,
+		Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity),
+		Now:     liveNow,
 	})
 	closed, err := closer.Close(
 		t.Context(), ids.AccountID(predecessor.AccountID), predecessor.Hash(), "account_closed")

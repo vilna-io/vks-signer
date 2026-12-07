@@ -28,7 +28,7 @@ func TestReconcileMarksLiveAttemptsLostAndQuarantinesPendingMaterial(t *testing.
 	require.NoError(t, live.ceremonies.ReconcileNativeState(t.Context()))
 
 	for _, attemptID := range []ids.AttemptID{pending, running} {
-		after, err := live.ceremonies.Attempt(t.Context(), attemptID)
+		after, _, err := live.ceremonies.Attempt(t.Context(), attemptID)
 		require.NoError(t, err)
 		require.Equal(t, account.AttemptStateNativeStateLost, after.State,
 			"a live attempt survived the restart")
@@ -37,12 +37,12 @@ func TestReconcileMarksLiveAttemptsLostAndQuarantinesPendingMaterial(t *testing.
 		require.Equal(t, account.ReasonNativeStateLost, after.ErrorCode.Val)
 	}
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateQuarantined, material.State,
 		"uncertain material survived the restart as PENDING")
 
-	epoch, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
+	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateQuarantined, epoch.State,
 		"the epoch of quarantined material was left live")
@@ -69,12 +69,12 @@ func TestReconcileLeavesTerminalAttemptsAlone(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	before, err := live.ceremonies.Attempt(t.Context(), done)
+	before, _, err := live.ceremonies.Attempt(t.Context(), done)
 	require.NoError(t, err)
 
 	require.NoError(t, live.ceremonies.ReconcileNativeState(t.Context()))
 
-	after, err := live.ceremonies.Attempt(t.Context(), done)
+	after, _, err := live.ceremonies.Attempt(t.Context(), done)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateSucceeded, after.State)
 	require.Equal(t, before.ResponseBytes, after.ResponseBytes,
@@ -94,11 +94,11 @@ func TestQuarantinePendingMaterialLeavesAttemptsAlone(t *testing.T) {
 
 	require.NoError(t, live.ceremonies.QuarantinePendingMaterial(t.Context()))
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateQuarantined, material.State)
 
-	attempt, err := live.ceremonies.Attempt(t.Context(), running)
+	attempt, _, err := live.ceremonies.Attempt(t.Context(), running)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, attempt.State,
 		"the material quarantine moved an attempt the abort step owns")
@@ -130,12 +130,12 @@ func TestAnAttestedShareSurvivesARestart(t *testing.T) {
 	require.NoError(t, live.ceremonies.ReconcileNativeState(t.Context()))
 	require.NoError(t, live.ceremonies.QuarantinePendingMaterial(t.Context()))
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStatePending, material.State,
 		"a committed post-DKG share was quarantined by an ordinary restart")
 
-	epoch, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
+	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateAttested, epoch.State, "the epoch of a committed share was quarantined")
 }
@@ -153,11 +153,11 @@ func TestAShareWhoseKeyGenerationNeverFinishedIsQuarantined(t *testing.T) {
 
 	require.NoError(t, live.ceremonies.ReconcileNativeState(t.Context()))
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateQuarantined, material.State)
 
-	epoch, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
+	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateQuarantined, epoch.State)
 }

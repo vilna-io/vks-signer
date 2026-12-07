@@ -94,10 +94,17 @@ func newFixtureOver(t *testing.T, repo *stubRepository, ttl time.Duration) *fixt
 	attempt := pairingservice.NewAttempt()
 
 	return &fixture{
-		service: testNew(t,
-			attempt, auditor, enrollment, identity,
-			manager, repo, pairingservice.NewRespMapper(), ttl, clock.Now,
-		),
+		service: testNew(t, testDeps{
+			attempt:    attempt,
+			auditor:    auditor,
+			enrollment: enrollment,
+			identity:   identity,
+			manager:    manager,
+			repo:       repo,
+			respMapper: pairingservice.NewRespMapper(),
+			ttl:        ttl,
+			now:        clock.Now,
+		}),
 		attempt:    attempt,
 		repo:       repo,
 		enrollment: enrollment,
@@ -158,8 +165,8 @@ type stubRepository struct {
 	refuseInsert bool
 }
 
-func (r *stubRepository) Get(context.Context) (*pairing.HubPairing, error) {
-	return r.current.Clone(), r.getErr
+func (r *stubRepository) Get(context.Context) (*pairing.HubPairing, bool, error) {
+	return r.current.Clone(), r.current != nil, r.getErr
 }
 
 func (r *stubRepository) Lock(context.Context) error {
@@ -168,10 +175,10 @@ func (r *stubRepository) Lock(context.Context) error {
 	return r.lockErr
 }
 
-func (r *stubRepository) GetLock(context.Context) (*pairing.HubPairing, error) {
+func (r *stubRepository) GetLock(context.Context) (*pairing.HubPairing, bool, error) {
 	r.lockedBeforeRead = r.locks > 0
 
-	return r.current.Clone(), nil
+	return r.current.Clone(), r.current.Clone() != nil, nil
 }
 
 func (r *stubRepository) Insert(_ context.Context, value *pairing.HubPairing) (bool, error) {

@@ -28,31 +28,31 @@ func (s *Service) lockRowsWithSettings(
 	targets []auth.UserID,
 	exclusive bool,
 ) (currentRows, error) {
-	settings, err := s.repo.LockSettings(ctx, exclusive)
+	settings, err := s.settings.LockSettings(ctx, exclusive)
 	if err != nil {
 		return currentRows{}, operationError("LockSettings", err)
 	}
 	userIDs := sortedUserIDs(p.UserID(), targets)
-	users, err := s.repo.LockUsers(ctx, userIDs)
+	users, err := s.users.LockUsers(ctx, userIDs)
 	if err != nil {
 		return currentRows{}, operationError("LockUsers", err)
 	}
 	user := findUser(users, p.UserID())
-	session, err := s.repo.LockSession(ctx, p.SessionID())
+	session, found, err := s.sessions.LockSession(ctx, p.SessionID())
 	if err != nil {
 		return currentRows{}, operationError("LockSession", err)
 	}
-	if session == nil {
+	if !found {
 		return currentRows{}, auth.ErrUnauthorized
 	}
 	if !principalMatches(p, *session) || !validSession(*session, user, s.now()) {
 		return currentRows{}, auth.ErrUnauthorized
 	}
-	active, err := s.repo.GetActiveTOTP(ctx, user.ID)
+	active, found, err := s.totp.GetActiveTOTP(ctx, user.ID)
 	if err != nil {
 		return currentRows{}, operationError("GetActiveTOTP", err)
 	}
-	if active == nil && requiresFactor(session.State, settings.Policy) {
+	if !found && requiresFactor(session.State, settings.Policy) {
 		return currentRows{}, auth.ErrUnauthorized
 	}
 

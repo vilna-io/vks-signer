@@ -10,8 +10,6 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -38,7 +36,7 @@ type Vaults interface {
 // hash rather than by vault id because that is the one thing an
 // AccountManifest or an AccountCertificate ever names.
 type AcceptedVaults interface {
-	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, error)
+	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, bool, error)
 }
 
 // Accounts is the local account projection every control reads to settle what
@@ -48,7 +46,7 @@ type AcceptedVaults interface {
 // one commitment, and splitting them across two calls would let a refused
 // attempt leave an admitted account behind. Admissions.Start owns both.
 type Accounts interface {
-	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
+	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 }
 
 // Ceremonies is the account-epoch half: the attempts adopted against one
@@ -57,7 +55,7 @@ type Ceremonies interface {
 	Attempts
 	Certification
 
-	Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, error)
+	Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, bool, error)
 	QuarantinePendingMaterial(ctx context.Context) error
 }
 
@@ -74,18 +72,18 @@ type Admissions interface {
 	// no account, no epoch and no attempt row behind.
 	Start(
 		ctx context.Context,
-		foundation accountservice.Foundation,
-		adoption accountservice.Adoption,
+		foundation Foundation,
+		adoption Adoption,
 	) (*account.Attempt, error)
 }
 
 // Attempts is one adopted attempt's life, from the Hub's identifier to the
 // terminal row a reannouncement is answered from.
 type Attempts interface {
-	Adopt(ctx context.Context, adoption accountservice.Adoption) (*account.Attempt, error)
-	Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error)
+	Adopt(ctx context.Context, adoption Adoption) (*account.Attempt, error)
+	Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
 	Begin(ctx context.Context, attemptID ids.AttemptID) error
-	Succeed(ctx context.Context, outcome accountservice.Outcome) (*account.Attempt, error)
+	Succeed(ctx context.Context, outcome Outcome) (*account.Attempt, error)
 	// Fail reports whether THIS call recorded the terminal transition. False
 	// with a nil error means the row was already terminal and its own reason
 	// stands, so the caller has nothing left to tell the Hub about it; an
@@ -99,8 +97,8 @@ type Attempts interface {
 // Certification is the two rounds that turn a verified certificate into an
 // active account.
 type Certification interface {
-	Accept(ctx context.Context, certification accountservice.Certification) (*account.Certificate, error)
-	Activate(ctx context.Context, activation accountservice.Activation) error
+	Accept(ctx context.Context, certification CertificateAcceptance) (*account.Certificate, error)
+	Activate(ctx context.Context, activation Activation) error
 }
 
 // Closer applies the Hub's own terminal statement about one account.
@@ -114,7 +112,7 @@ type Closer interface {
 		accountID ids.AccountID,
 		manifestHash string,
 		reason string,
-	) (accountservice.Closure, error)
+	) (Closure, error)
 }
 
 // Transactions is the intent half: what the manager decided, and what this
@@ -126,16 +124,16 @@ type Transactions interface {
 		ctx context.Context,
 		candidate *transactiondomain.Transaction,
 	) (*transactiondomain.Transaction, error)
-	Get(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, error)
+	Get(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, bool, error)
 }
 
 // Signings is the signing half: the adopted attempt and its outcome. It is a
 // separate port because the two halves answer to two different announcements —
 // a decision request never signs, and a signing attempt never decides.
 type Signings interface {
-	AdoptSigning(ctx context.Context, adoption transactionservice.AdoptionDTO) (*account.Attempt, error)
+	AdoptSigning(ctx context.Context, adoption SigningAdoption) (*account.Attempt, error)
 	BeginSigning(ctx context.Context, attemptID ids.AttemptID) error
-	CompleteSigning(ctx context.Context, outcome transactionservice.ResultDTO) error
+	CompleteSigning(ctx context.Context, outcome SigningCompletion) error
 	CompleteParticipation(ctx context.Context, intentID ids.IntentID, attemptID ids.AttemptID) error
 	// FailSigning reports whether THIS call recorded the terminal transition,
 	// exactly as Attempts.Fail does for a ceremony — including that an
@@ -457,9 +455,13 @@ func announcedDeadline(control announcement, live pairing.Deadline) int64 {
 // never heard of, or has not accepted, resolves to the zero VaultManifest,
 // which fails every comparison it is put to closed rather than open.
 func (w *Worker) vaultManifestOf(ctx context.Context, vaultHash string) (*vault.Vault, error) {
-	accepted, err := w.acceptedVaults.GetByVaultHash(ctx, vaultHash)
+	accepted, found, err := w.acceptedVaults.GetByVaultHash(ctx, vaultHash)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the accepted vault an announcement names")
+	}
+
+	if !found {
+		accepted = nil // callers read nil as "this signer never accepted that vault"
 	}
 
 	return accepted, nil

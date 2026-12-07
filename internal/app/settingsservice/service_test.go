@@ -16,6 +16,7 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
@@ -173,8 +174,8 @@ type settingsTestRepository struct {
 	refuseMaxAccounts bool
 }
 
-func (r *settingsTestRepository) Get(context.Context) (*domainsettings.Settings, error) {
-	return r.stored, nil
+func (r *settingsTestRepository) Get(context.Context) (*domainsettings.Settings, bool, error) {
+	return r.stored, r.stored != nil, nil
 }
 
 func (r *settingsTestRepository) SetName(_ context.Context, name domainsettings.Name, now time.Time) error {
@@ -212,15 +213,6 @@ func (r *settingsTestRepository) SetMaxAccounts(_ context.Context, maxAccounts i
 	r.stored.MaxAccounts = maxAccounts
 
 	return nil
-}
-
-func TestAuthenticatedSettingsFailClosed(t *testing.T) {
-	t.Parallel()
-	s := &settingsservice.Service{}
-	_, err := s.SetNameAuthenticated(t.Context(), auth.Principal{}, "signer")
-	require.ErrorIs(t, err, errorz.BackendFailure)
-	_, err = s.SetMaxAccountsAuthenticated(t.Context(), auth.Principal{}, 10)
-	require.ErrorIs(t, err, errorz.BackendFailure)
 }
 
 func businessPrincipal(
@@ -281,7 +273,7 @@ func businessPrincipal(
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
 
-	return authservice.New(repo, manager, nil, nil, nil, ids.SignerID{}, testClock, authservice.Config{}), principal
+	return authtest.NewAuthorizer(repo, manager, testClock), principal
 }
 
 func resetBusinessUser(

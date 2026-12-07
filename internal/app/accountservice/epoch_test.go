@@ -37,7 +37,7 @@ func TestAMoveTheEpochAlreadySatisfiesWritesNothing(t *testing.T) {
 			Kind: account.AttemptKindDKG, State: account.AttemptStateRunning},
 	)
 
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      &accountListTestManager{},
 		Accounts:     &liveAccountsStub{},
 		Epochs:       epochs,

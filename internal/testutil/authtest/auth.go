@@ -17,14 +17,50 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
-// Rows embeds only the unsupported portion of the repository. Unsupported calls panic;
-// the four authorization reads below select explicit fixture identifiers.
+// Rows embeds only the unsupported portion of the four auth repositories.
+// Unsupported calls panic; the four authorization reads below select explicit
+// fixture identifiers.
 type Rows struct {
-	authservice.Repository
+	authservice.SettingsRepository
+	authservice.UserRepository
+	authservice.SessionRepository
+	authservice.TOTPRepository
 
 	User     auth.User
 	Session  *auth.Session
 	Settings auth.Settings
+}
+
+// Repository is the four auth ports one test value serves.
+type Repository interface {
+	authservice.SettingsRepository
+	authservice.UserRepository
+	authservice.SessionRepository
+	authservice.TOTPRepository
+}
+
+// NewAuthorizer composes the production authorizer over one repository value
+// that serves the four auth ports.
+func NewAuthorizer(repo Repository, manager authservice.Manager, now func() time.Time) *authservice.Service {
+	return authservice.New(authservice.Params{
+		Settings:  repo,
+		Users:     repo,
+		Sessions:  repo,
+		TOTP:      repo,
+		Manager:   manager,
+		Hasher:    nil,
+		Codes:     nil,
+		Protector: nil,
+		SignerID:  ids.SignerID{},
+		Now:       now,
+		Config: authservice.Config{
+			TempPasswordTTL:   0,
+			SessionTTL:        0,
+			SessionIdleTTL:    0,
+			LimitedSessionTTL: 0,
+			TOTPDraftTTL:      0,
+		},
+	})
 }
 
 func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func() time.Time) {
@@ -61,9 +97,12 @@ func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func()
 		tb.Fatal(err)
 	}
 	rows := &Rows{
-		Repository: nil,
-		User:       user,
-		Session:    &session,
+		SettingsRepository: nil,
+		UserRepository:     nil,
+		SessionRepository:  nil,
+		TOTPRepository:     nil,
+		User:               user,
+		Session:            &session,
 		Settings: auth.Settings{
 			Policy:              auth.PolicyOptional,
 			InitializationState: auth.InitializationStateProvisioned,
@@ -87,17 +126,19 @@ func (r *Rows) LockUsers(_ context.Context, userIDs []auth.UserID) ([]auth.User,
 
 	return result, nil
 }
-func (r *Rows) LockSession(_ context.Context, id auth.SessionID) (*auth.Session, error) {
+func (r *Rows) LockSession(_ context.Context, id auth.SessionID) (*auth.Session, bool, error) {
 	if r.Session == nil || r.Session.ID != id {
-		return nil, nil //nolint:nilnil // Missing current session is the repository contract.
+		return nil, false, nil
 	}
 	copied := *r.Session
 
-	return &copied, nil
+	return &copied, true, nil
 }
 
-//nolint:nilnil // The fixture has no configured active second factor.
-func (*Rows) GetActiveTOTP(context.Context, auth.UserID) (*auth.TOTP, error) { return nil, nil }
+// GetActiveTOTP answers that the fixture has no configured active second factor.
+func (*Rows) GetActiveTOTP(context.Context, auth.UserID) (*auth.TOTP, bool, error) {
+	return nil, false, nil
+}
 
 // SeedPostgres seeds authentication rows and creates a principal using the live
 // fixture's transaction manager. It does not create bearer credentials or alter worker wiring.

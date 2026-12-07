@@ -24,9 +24,9 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -89,7 +89,7 @@ type liveSigner struct {
 	ceremonies   *accountservice.Ceremonies
 	transactions *transactionservice.Announcements
 	decisions    *transactionservice.Service
-	accounts     *accountservice.Service
+	accounts     *accountservice.Lifecycle
 	worker       *workersannouncementresponder.Worker
 	relay        *workersannouncementresponder.Relay
 }
@@ -218,33 +218,33 @@ type liveBindings struct {
 
 func (b liveBindings) Account(
 	ctx context.Context, accountID ids.AccountID,
-) (*account.Account, error) {
-	stored, err := b.accounts.GetByAccountID(ctx, accountID)
+) (*account.Account, bool, error) {
+	stored, found, err := b.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	return stored, nil
+	return stored, found, nil
 }
 
-func (b liveBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error) {
-	stored, err := b.vaults.GetByVaultID(ctx, vaultID)
+func (b liveBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	stored, found, err := b.vaults.GetByVaultID(ctx, vaultID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	return stored, nil
+	return stored, found, nil
 }
 
 func (b liveBindings) Material(
 	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
-) (*account.Material, error) {
-	stored, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+) (*account.Material, bool, error) {
+	stored, found, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	return stored, nil
+	return stored, found, nil
 }
 
 // liveDescriptors is the admission gate's view of the linked backend's own
@@ -282,38 +282,28 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	seedSettingsRow(t, self, name)
 
 	manager := postgres.NewManager(handle)
-	auditor := auditservice.New(manager, postgres.NewAuditEventRepo(handle), self, auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(handle), self)
 
 	accounts := postgres.NewAccountRepo(handle)
 	vaultRepo := postgres.NewVaultRepo(handle)
 	attemptRepo := postgres.NewCeremonyAttemptRepo(handle)
 
-	workerVaults := vaultservice.New(
-		auditor,
-		vaultservice.NewDomainMapper(),
-		self,
-		manager,
-		vaultRepo,
-		vaultservice.NewRespMapper(),
-		productNow,
-	)
-
 	repo, principal := authtest.SeedPostgres(t, handle, manager, productNow)
-	authorizer := authservice.New(repo, manager, nil, nil, nil, ids.SignerID{}, productNow, authservice.Config{})
+	authorizer := authtest.NewAuthorizer(repo, manager, productNow)
 	self.principal = principal
-	self.vaults, err = vaultservice.NewAuthenticated(
-		authorizer,
-		auditor,
-		vaultservice.NewDomainMapper(),
-		self,
-		manager,
-		vaultRepo,
-		vaultservice.NewRespMapper(),
-		productNow,
-	)
+	self.vaults, err = vaultservice.New(vaultservice.Params{
+		Authorizer:   authorizer,
+		Auditor:      auditor,
+		DomainMapper: vaultservice.NewDomainMapper(),
+		Identity:     self,
+		Manager:      manager,
+		Repo:         vaultRepo,
+		RespMapper:   vaultservice.NewRespMapper(),
+		Now:          productNow,
+	})
 	require.NoError(t, err)
 
-	self.accounts = accountservice.New(accountservice.Dependencies{
+	self.accounts = accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     manager,
 		Accounts:    accounts,
 		Vaults:      vaultRepo,
@@ -323,7 +313,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Now:         productNow,
 	})
 
-	self.ceremonies = accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	self.ceremonies = accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      manager,
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(handle),
@@ -337,13 +327,27 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 
 	transactionRepo := postgres.NewTransactionRepo(handle)
 
-	self.transactions = transactionservice.NewAnnouncements(
-		manager, transactionRepo, attemptRepo,
-		transactionservice.ProvideAnnouncementAccounts(accounts), testChains, self, auditor, productNow)
+	self.transactions = transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     transactionRepo,
+		Attempts: attemptRepo,
+		Accounts: transactionservice.ProvideAnnouncementAccounts(accounts),
+		Chains:   testChains,
+		Identity: self,
+		Auditor:  auditor,
+		Now:      productNow,
+	})
 
-	self.decisions, err = transactionservice.NewAuthenticated(authorizer,
-		auditor, transactionservice.NewDomainMapper(), self,
-		manager, transactionRepo, transactionservice.NewRespMapper(), productNow)
+	self.decisions, err = transactionservice.New(transactionservice.Params{
+		Authorizer:   authorizer,
+		Auditor:      auditor,
+		DomainMapper: transactionservice.NewDomainMapper(),
+		Identity:     self,
+		Manager:      manager,
+		Repo:         transactionRepo,
+		RespMapper:   transactionservice.NewRespMapper(),
+		Now:          productNow,
+	})
 	require.NoError(t, err)
 
 	self.relay = workersannouncementresponder.NewRelay(self, self.ceremonies, productNow)
@@ -360,17 +364,19 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	})
 
 	self.worker = workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		Vaults:         vaultservice.NewAnnouncements(workerVaults),
+		Vaults:         vaultservice.NewAnnouncements(manager, vaultRepo, auditor, self, productNow),
 		AcceptedVaults: vaultRepo,
 		Accounts:       self.ceremonies,
-		Admissions:     accountservice.NewAdmissions(manager, self.accounts, self.ceremonies),
-		Ceremonies:     self.ceremonies,
-		Transactions:   self.transactions,
-		Evidence:       auditservice.NewRecords(manager, auditor),
-		Execution:      execution,
-		Relay:          self.relay,
-		Chains:         testChains,
-		Now:            productNow,
+		Admissions: responder.ProvideAdmissions(
+			accountservice.NewAdmissions(manager, self.accounts, self.ceremonies),
+		),
+		Ceremonies:   responder.ProvideCeremonies(self.ceremonies),
+		Transactions: responder.ProvideTransactions(self.transactions),
+		Evidence:     auditservice.NewRecords(manager, auditor),
+		Execution:    execution,
+		Relay:        self.relay,
+		Chains:       testChains,
+		Now:          productNow,
 	})
 
 	// The COMPOSED plane, exactly as the runtime reaches it: an inbound
@@ -647,13 +653,13 @@ func TestAKeyGenerationCommitsItsShareAndAnswersNoTerminalCode(t *testing.T) {
 
 		signer := live.signers[index]
 
-		attempt, err := signer.ceremonies.Attempt(t.Context(), attemptID)
+		attempt, _, err := signer.ceremonies.Attempt(t.Context(), attemptID)
 		require.NoError(t, err)
 		require.Equal(t, account.AttemptStateSucceeded, attempt.State,
 			"signer %d left its attempt live", index)
 		require.NotEmpty(t, attempt.ResponseBytes)
 
-		material, err := signer.ceremonies.Material(t.Context(),
+		material, _, err := signer.ceremonies.Material(t.Context(),
 			ids.AccountID(live.accountID), 0)
 		require.NoError(t, err)
 		require.NotNil(t, material, "signer %d committed no share", index)
@@ -728,13 +734,13 @@ func TestASwappedEncryptionKeyIsRefusedOnTheWireAndEndsTheAttempt(t *testing.T) 
 	require.Equal(t, attemptID, answer.Error.AttemptID)
 	require.Equal(t, ids.AccountID(live.accountID), answer.Error.AccountID)
 
-	attempt, err := victim.ceremonies.Attempt(t.Context(), attemptID)
+	attempt, _, err := victim.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateFailed, attempt.State, "the refused attempt was left running")
 	require.True(t, attempt.ErrorCode.Valid)
 	require.Equal(t, "PUBLIC_KEY_MISMATCH", attempt.ErrorCode.Val)
 
-	material, err := victim.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
+	material, _, err := victim.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
 	require.NoError(t, err)
 	require.Nil(t, material, "a share was committed under a key the vault manifest never pinned")
 
@@ -787,13 +793,13 @@ func TestAShutdownMidKeyGenerationEndsTheAttemptAndQuarantinesTheShare(t *testin
 	require.NoError(t, stopping.worker.AbortNativeAttempts(t.Context()))
 	require.NoError(t, stopping.worker.QuarantinePendingMaterial(t.Context()))
 
-	attempt, err := stopping.ceremonies.Attempt(t.Context(), attemptID)
+	attempt, _, err := stopping.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateNativeStateLost, attempt.State)
 	require.True(t, attempt.ErrorCode.Valid)
 	require.Equal(t, account.ReasonNativeStateLost, attempt.ErrorCode.Val)
 
-	material, err := stopping.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
+	material, _, err := stopping.ceremonies.Material(t.Context(), ids.AccountID(live.accountID), 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateQuarantined, material.State,
 		"an uncommitted share survived the shutdown as usable")
@@ -847,9 +853,9 @@ func (l *liveVault) activate(t *testing.T) {
 		require.NoError(t, postgres.NewManager(signer.handle).Do(t.Context(), func(ctx context.Context) error {
 			materials := postgres.NewMaterialRepo(signer.handle)
 
-			material, err := materials.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
+			material, found, err := materials.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
 			require.NoError(t, err)
-			require.NotNil(t, material, "a ceremony committed no share to activate")
+			require.True(t, found)
 
 			material.State = account.MaterialStateActive
 			material.UpdatedAt = productNow()
@@ -860,9 +866,9 @@ func (l *liveVault) activate(t *testing.T) {
 
 			epochs := postgres.NewEpochRepo(signer.handle)
 
-			epoch, err := epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
+			epoch, found, err := epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
 			require.NoError(t, err)
-			require.NotNil(t, epoch, "a ceremony committed no epoch to activate")
+			require.True(t, found)
 
 			epoch.State = account.EpochStateActive
 			epoch.UpdatedAt = productNow()
@@ -879,9 +885,9 @@ func (l *liveVault) activate(t *testing.T) {
 
 			accounts := postgres.NewAccountRepo(signer.handle)
 
-			projection, err := accounts.GetLockByAccountID(ctx, accountID)
+			projection, found, err := accounts.GetLockByAccountID(ctx, accountID)
 			require.NoError(t, err)
-			require.NotNil(t, projection, "an admission committed no account to activate")
+			require.True(t, found)
 
 			// The certificate the projection names must exist: the schema
 			// binds active_certificate_hash to account_certificates by a
@@ -1004,26 +1010,26 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 	require.NotNil(t, answers[0], "the result party answered nothing")
 	require.Equal(t, pairing.ResponseTransactionResult, answers[0].Response.Class)
 
-	signed, err := live.signers[0].transactions.Get(t.Context(), ids.IntentID(intent.IntentID))
+	signed, _, err := live.signers[0].transactions.Get(t.Context(), ids.IntentID(intent.IntentID))
 	require.NoError(t, err)
 	require.NotNil(t, signed.Result, "the result party stored no result")
 	require.NotEmpty(t, signed.Result.RawTransaction)
 	require.Equal(t, answers[0].Response.Artifact.Canonical, signed.Result.PayloadBytes)
 
-	resultAttempt, err := live.signers[0].ceremonies.Attempt(t.Context(), attemptID)
+	resultAttempt, _, err := live.signers[0].ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateSucceeded, resultAttempt.State)
 
 	// Every other member took part, published nothing, and still finished.
 	require.Nil(t, answers[1], "a participant answered a result it did not assemble")
 
-	participation, err := live.signers[1].ceremonies.Attempt(t.Context(), attemptID)
+	participation, _, err := live.signers[1].ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateSucceeded, participation.State,
 		"a participant's attempt was left running")
 	require.Empty(t, participation.ResponseBytes)
 
-	unsigned, err := live.signers[1].transactions.Get(t.Context(), ids.IntentID(intent.IntentID))
+	unsigned, _, err := live.signers[1].transactions.Get(t.Context(), ids.IntentID(intent.IntentID))
 	require.NoError(t, err)
 	require.Nil(t, unsigned.Result, "a participant stored a result it did not assemble")
 
@@ -1039,7 +1045,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 	replay, err := members[1].worker.Announce(t.Context(), control, nil)
 	require.NoError(t, err)
 	require.Nil(t, replay)
-	replayed, err := members[1].transactions.Get(t.Context(), unsigned.IntentID)
+	replayed, _, err := members[1].transactions.Get(t.Context(), unsigned.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, unsigned, replayed)
 
@@ -1048,7 +1054,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 	reminted := runSigningMembers(t, live.signers[1:], control)
 	require.NotNil(t, reminted[0])
 	require.Nil(t, reminted[1])
-	completed, err := live.signers[1].transactions.Get(t.Context(), unsigned.IntentID)
+	completed, _, err := live.signers[1].transactions.Get(t.Context(), unsigned.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StateSigned, completed.State)
 	require.Equal(t, control.AttemptID, completed.SigningAttemptID)
@@ -1060,7 +1066,7 @@ func TestASignatureCommitsItsResultOnTheResultPartyOnly(t *testing.T) {
 		live.signers[1].transactions.CompleteParticipation(t.Context(), unsigned.IntentID, attemptID),
 		transactiondomain.ErrResultSuperseded,
 	)
-	unchanged, err := live.signers[1].transactions.Get(t.Context(), unsigned.IntentID)
+	unchanged, _, err := live.signers[1].transactions.Get(t.Context(), unsigned.IntentID)
 	require.NoError(t, err)
 	require.Equal(t, completed, unchanged)
 	require.Empty(t, live.hub.Refused())

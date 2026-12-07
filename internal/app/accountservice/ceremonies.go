@@ -25,8 +25,8 @@ import (
 // Accounts is the account projection, read and written.
 type Accounts interface {
 	Create(ctx context.Context, value *account.Account, epoch *account.Epoch) (bool, error)
-	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
-	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
+	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
+	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	UpdateProjection(ctx context.Context, value *account.Account) (int64, error)
 }
 
@@ -37,12 +37,12 @@ type Epochs interface {
 		ctx context.Context,
 		accountID ids.AccountID,
 		keyEpoch int64,
-	) (*account.Epoch, error)
+	) (*account.Epoch, bool, error)
 	GetLockByAccountIDAndKeyEpoch(
 		ctx context.Context,
 		accountID ids.AccountID,
 		keyEpoch int64,
-	) (*account.Epoch, error)
+	) (*account.Epoch, bool, error)
 	UpdateState(ctx context.Context, value *account.Epoch) (int64, error)
 	QuarantineWithQuarantinedMaterial(ctx context.Context, updatedAt time.Time) (int64, error)
 }
@@ -50,8 +50,8 @@ type Epochs interface {
 // Attempts is the adopted-attempt table.
 type Attempts interface {
 	Insert(ctx context.Context, value *account.Attempt) (bool, error)
-	GetByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error)
-	GetLockByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error)
+	GetByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
+	GetLockByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
 	UpdateOutcome(ctx context.Context, value *account.Attempt) (int64, error)
 	MarkNonTerminalNativeStateLost(ctx context.Context, endedAt time.Time) (int64, error)
 	SelectOthersForKind(
@@ -70,12 +70,12 @@ type Materials interface {
 		ctx context.Context,
 		accountID ids.AccountID,
 		keyEpoch int64,
-	) (*account.Material, error)
+	) (*account.Material, bool, error)
 	GetLockByAccountIDAndKeyEpoch(
 		ctx context.Context,
 		accountID ids.AccountID,
 		keyEpoch int64,
-	) (*account.Material, error)
+	) (*account.Material, bool, error)
 	UpdateState(ctx context.Context, value *account.Material) (int64, error)
 	QuarantinePending(ctx context.Context, updatedAt time.Time) (int64, error)
 }
@@ -88,7 +88,7 @@ type Certificates interface {
 		ctx context.Context,
 		accountID ids.AccountID,
 		keyEpoch int64,
-	) (*account.Certificate, error)
+	) (*account.Certificate, bool, error)
 }
 
 // CertificateIdentity is the narrowest identity capability accepting a
@@ -103,6 +103,8 @@ type CertificateIdentity interface {
 }
 
 // Ceremonies owns the signer-side account ceremony writes.
+//
+// Kind: worker-facing surface.
 type Ceremonies struct {
 	manager      Manager
 	accounts     Accounts
@@ -115,10 +117,10 @@ type Ceremonies struct {
 	now          func() time.Time
 }
 
-// CeremoniesDependencies is Ceremonies' constructor argument. It is a struct
+// CeremoniesParams is Ceremonies' constructor argument. It is a struct
 // because eight positional parameters of five repository types is a call
 // nobody can read, and a transposed pair of them would compile.
-type CeremoniesDependencies struct {
+type CeremoniesParams struct {
 	Manager      Manager
 	Accounts     Accounts
 	Epochs       Epochs
@@ -130,17 +132,17 @@ type CeremoniesDependencies struct {
 	Now          func() time.Time
 }
 
-func NewCeremonies(deps CeremoniesDependencies) *Ceremonies {
+func NewCeremonies(params CeremoniesParams) *Ceremonies {
 	return &Ceremonies{
-		manager:      deps.Manager,
-		accounts:     deps.Accounts,
-		epochs:       deps.Epochs,
-		attempts:     deps.Attempts,
-		materials:    deps.Materials,
-		certificates: deps.Certificates,
-		auditor:      deps.Auditor,
-		identity:     deps.Identity,
-		now:          deps.Now,
+		manager:      params.Manager,
+		accounts:     params.Accounts,
+		epochs:       params.Epochs,
+		attempts:     params.Attempts,
+		materials:    params.Materials,
+		certificates: params.Certificates,
+		auditor:      params.Auditor,
+		identity:     params.Identity,
+		now:          params.Now,
 	}
 }
 
@@ -152,33 +154,33 @@ func NewCeremonies(deps CeremoniesDependencies) *Ceremonies {
 // still act on, the manifest axes to compare — not the projection a manager
 // receives. The manager's own read is Service.Find, which answers with a view
 // and turns absence into the public NotFound sentinel.
-func (c *Ceremonies) Account(ctx context.Context, accountID ids.AccountID) (*account.Account, error) {
-	value, err := c.accounts.GetByAccountID(ctx, accountID)
+func (c *Ceremonies) Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
+	value, found, err := c.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account projection")
+		return nil, false, werr.Wrapf(err, "reading the account projection")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // Attempt reads one adopted attempt.
-func (c *Ceremonies) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
-	value, err := c.attempts.GetByAttemptID(ctx, attemptID)
+func (c *Ceremonies) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
+	value, found, err := c.attempts.GetByAttemptID(ctx, attemptID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the ceremony attempt")
+		return nil, false, werr.Wrapf(err, "reading the ceremony attempt")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // Epoch reads one account epoch.
-func (c *Ceremonies) Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, error) {
-	value, err := c.epochs.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+func (c *Ceremonies) Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, bool, error) {
+	value, found, err := c.epochs.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account epoch")
+		return nil, false, werr.Wrapf(err, "reading the account epoch")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // Material reads the sealed local share of one account epoch.
@@ -186,13 +188,13 @@ func (c *Ceremonies) Material(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Material, error) {
-	value, err := c.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+) (*account.Material, bool, error) {
+	value, found, err := c.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the key material")
+		return nil, false, werr.Wrapf(err, "reading the key material")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // Certificate reads the stored certificate of one account epoch, together with
@@ -201,11 +203,11 @@ func (c *Ceremonies) Certificate(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Certificate, error) {
-	value, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+) (*account.Certificate, bool, error) {
+	value, found, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account certificate")
+		return nil, false, werr.Wrapf(err, "reading the account certificate")
 	}
 
-	return value, nil
+	return value, found, nil
 }

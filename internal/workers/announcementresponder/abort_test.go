@@ -33,7 +33,7 @@ func openAbortTestAttempt(t *testing.T, h *harness, binding mpc.AttemptBinding) 
 	t.Helper()
 
 	// Permit registration; these cases exercise abort handling, not row admission.
-	h.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	h.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	opened, err := h.relay.Open(t.Context(), binding, pairing.Roster{}, ids.SignerID(uuid.New()))
 	require.NoError(t, err)

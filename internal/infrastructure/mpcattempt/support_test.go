@@ -244,18 +244,18 @@ func newMemoryBindings() *memoryBindings {
 	return &memoryBindings{account: nil, vault: nil, material: nil}
 }
 
-func (b *memoryBindings) Account(_ context.Context, _ ids.AccountID) (*account.Account, error) {
-	return b.account, nil
+func (b *memoryBindings) Account(_ context.Context, _ ids.AccountID) (*account.Account, bool, error) {
+	return b.account, b.account != nil, nil
 }
 
-func (b *memoryBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, error) {
-	return b.vault, nil
+func (b *memoryBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
+	return b.vault, b.vault != nil, nil
 }
 
 func (b *memoryBindings) Material(
 	_ context.Context, _ ids.AccountID, _ int64,
-) (*account.Material, error) {
-	return b.material, nil
+) (*account.Material, bool, error) {
+	return b.material, b.material != nil, nil
 }
 
 // fileCustody is the REAL material custodian over a real master key file: what

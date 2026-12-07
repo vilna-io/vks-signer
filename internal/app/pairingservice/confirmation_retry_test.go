@@ -45,17 +45,17 @@ func TestCompleteRetriesLostResponseInCurrentConfirmation(t *testing.T) {
 	t.Parallel()
 	fixture := newFixture(t)
 	remote := &lostCompletion{delegate: fixture.enrollment}
-	service := testNew(t,
-		fixture.attempt,
-		fixture.auditor,
-		remote,
-		fixture.identity,
-		fixture.manager,
-		fixture.repo,
-		pairingservice.NewRespMapper(),
-		attemptTTL,
-		fixture.clock.Now,
-	)
+	service := testNew(t, testDeps{
+		attempt:    fixture.attempt,
+		auditor:    fixture.auditor,
+		enrollment: remote,
+		identity:   fixture.identity,
+		manager:    fixture.manager,
+		repo:       fixture.repo,
+		respMapper: pairingservice.NewRespMapper(),
+		ttl:        attemptTTL,
+		now:        fixture.clock.Now,
+	})
 	_, err := service.Begin(t.Context(), fixture.token)
 	require.NoError(t, err)
 	_, err = service.Confirm(t.Context())

@@ -208,12 +208,12 @@ func rosterOrder(participants []artifacts.Participant) []ids.SignerID {
 func (e *Execution) committed(ctx context.Context, adopted *account.Attempt) (commitment, error) {
 	var none commitment
 
-	stored, err := e.bindings.Account(ctx, adopted.AccountID)
+	stored, held, err := e.bindings.Account(ctx, adopted.AccountID)
 	if err != nil {
 		return none, werr.Wrapf(err, "reading the account this attempt runs under")
 	}
 
-	if stored == nil {
+	if !held {
 		return none, werr.Wrapf(mpc.ErrManifestMismatch, "this signer holds no account %s", adopted.AccountID)
 	}
 
@@ -260,12 +260,12 @@ func (e *Execution) acceptedVault(
 ) (artifacts.VaultManifest, error) {
 	var none artifacts.VaultManifest
 
-	holder, err := e.bindings.Vault(ctx, stored.VaultID)
+	holder, held, err := e.bindings.Vault(ctx, stored.VaultID)
 	if err != nil {
 		return none, werr.Wrapf(err, "reading the vault this account belongs to")
 	}
 
-	if holder == nil {
+	if !held {
 		return none, werr.Wrapf(
 			mpc.ErrManifestMismatch,
 			"this signer holds no vault %s for account %s",
@@ -322,12 +322,12 @@ func (e *Execution) acceptedVault(
 func (e *Execution) share(
 	ctx context.Context, adopted *account.Attempt, kind account.AttemptKind,
 ) (*account.Material, *secret.Buf, error) {
-	material, err := e.bindings.Material(ctx, adopted.AccountID, adopted.KeyEpoch)
+	material, held, err := e.bindings.Material(ctx, adopted.AccountID, adopted.KeyEpoch)
 	if err != nil {
 		return nil, nil, werr.Wrapf(err, "reading this signer's share")
 	}
 
-	if material == nil {
+	if !held {
 		return nil, nil, werr.Wrapf(
 			mpc.ErrMaterialUnusable,
 			"this signer holds no key material for account %s epoch %d",
