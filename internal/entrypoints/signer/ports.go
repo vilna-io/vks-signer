@@ -65,6 +65,11 @@ type nativeAttempts struct {
 	relay *workersannouncementresponder.Relay
 }
 
+// NewNativeAttempts presents the runtime's registry as the executor's registry.
+func NewNativeAttempts(relay *workersannouncementresponder.Relay) mpcattempt.Attempts {
+	return nativeAttempts{relay: relay}
+}
+
 func (a nativeAttempts) Directory() (mpcattempt.Directory, error) {
 	directory, err := a.relay.Directory()
 	if err != nil {
