@@ -38,7 +38,7 @@ func TestLoadAPIEnvUsesOnlyAPIConfiguration(t *testing.T) {
 	got, err := config.Load[config.APIEnv]()
 
 	require.NoError(t, err)
-	require.Equal(t, "postgres://api@localhost/vks", got.Database.URL)
+	require.Equal(t, "postgres://api@localhost/vks", got.Database.URL.Reveal())
 	require.Equal(t, "127.0.0.1:8080", got.SignerAPI.Address)
 	require.Equal(t, "/var/lib/vks-signer", got.SignerData.Dir)
 	require.Equal(t, 5*time.Second, got.SignerData.ShutdownTimeout)
@@ -142,7 +142,7 @@ func TestLoadSignerEnvUsesOnlySignerConfiguration(t *testing.T) {
 	got, err := config.Load[config.SignerEnv]()
 
 	require.NoError(t, err)
-	require.Equal(t, "postgres://signer@localhost/vks", got.Database.URL)
+	require.Equal(t, "postgres://signer@localhost/vks", got.Database.URL.Reveal())
 	require.Equal(t, "/var/lib/vks-signer", got.SignerData.Dir)
 	require.Equal(t, 5*time.Second, got.SignerData.ShutdownTimeout)
 	require.Equal(t, 5*time.Second, got.Postgres.ConnectTimeout)
@@ -164,8 +164,8 @@ func TestLoadKeepsProcessDatabaseURLsIndependent(t *testing.T) {
 	signerEnv, err := config.Load[config.SignerEnv]()
 	require.NoError(t, err)
 
-	require.Equal(t, "postgres://api@localhost/vks", apiEnv.Database.URL)
-	require.Equal(t, "postgres://signer@localhost/vks", signerEnv.Database.URL)
+	require.Equal(t, "postgres://api@localhost/vks", apiEnv.Database.URL.Reveal())
+	require.Equal(t, "postgres://signer@localhost/vks", signerEnv.Database.URL.Reveal())
 }
 
 func TestLoadRejectsMalformedProcessConfiguration(t *testing.T) {

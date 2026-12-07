@@ -19,6 +19,7 @@ require (
 	github.com/gokern/paging v0.0.0-20261206234616-e98ac9f74829
 	github.com/gokern/panics v1.0.1-0.20261206234146-ec7806089eef
 	github.com/gokern/probez v0.2.0
+	github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892
 	github.com/gokern/taskgroup v1.3.0
 	github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
 	github.com/gokern/watchdog v0.1.0

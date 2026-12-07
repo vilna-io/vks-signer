@@ -2,19 +2,22 @@ package ids
 
 import "github.com/gokern/uid"
 
+// Tags name the entity behind each identifier. They are exported so a decode
+// boundary or a test names the entity at the call, as in
+// uid.From[ids.Account](raw), where Go infers no type parameter from a result.
 type (
-	signerKind     struct{}
-	hubKind        struct{}
-	vaultKind      struct{}
-	accountKind    struct{}
-	attemptKind    struct{}
-	intentKind     struct{}
-	eventKind      struct{}
-	messageKind    struct{}
-	userKind       struct{}
-	sessionKind    struct{}
-	generationKind struct{}
-	rpcSourceKind  struct{}
+	Signer     struct{}
+	Hub        struct{}
+	Vault      struct{}
+	Account    struct{}
+	Attempt    struct{}
+	Intent     struct{}
+	Event      struct{}
+	Message    struct{}
+	User       struct{}
+	Session    struct{}
+	Generation struct{}
+	RPCSource  struct{}
 )
 
 // Product-defined identifiers. The phantom marker makes every alias a
@@ -23,40 +26,40 @@ type (
 // uuid.UUID at a storage, protocol or transport boundary is adopted with a
 // conversion such as AccountID(value); UUID() converts back.
 type (
-	SignerID     = uid.UUID[signerKind]
-	HubID        = uid.UUID[hubKind]
-	VaultID      = uid.UUID[vaultKind]
-	AccountID    = uid.UUID[accountKind]
-	AttemptID    = uid.UUID[attemptKind]
-	IntentID     = uid.UUID[intentKind]
-	EventID      = uid.UUID[eventKind]
-	MessageID    = uid.UUID[messageKind]
-	UserID       = uid.UUID[userKind]
-	SessionID    = uid.UUID[sessionKind]
-	GenerationID = uid.UUID[generationKind]
-	RPCSourceID  = uid.UUID[rpcSourceKind]
+	SignerID     = uid.UUID[Signer]
+	HubID        = uid.UUID[Hub]
+	VaultID      = uid.UUID[Vault]
+	AccountID    = uid.UUID[Account]
+	AttemptID    = uid.UUID[Attempt]
+	IntentID     = uid.UUID[Intent]
+	EventID      = uid.UUID[Event]
+	MessageID    = uid.UUID[Message]
+	UserID       = uid.UUID[User]
+	SessionID    = uid.UUID[Session]
+	GenerationID = uid.UUID[Generation]
+	RPCSourceID  = uid.UUID[RPCSource]
 )
 
 // NewSignerID returns a signer-owned UUIDv7 identity.
-func NewSignerID() SignerID { return uid.New[signerKind]() }
+func NewSignerID() SignerID { return uid.New[Signer]() }
 
 // NewEventID returns a signer-owned UUIDv7 audit-event identity.
-func NewEventID() EventID { return uid.New[eventKind]() }
+func NewEventID() EventID { return uid.New[Event]() }
 
 // NewMessageID returns a signer-owned UUIDv7 outbound relay-message identity.
-func NewMessageID() MessageID { return uid.New[messageKind]() }
+func NewMessageID() MessageID { return uid.New[Message]() }
 
 // NewRPCSourceID returns a signer-owned UUIDv7 RPC-source identity.
-func NewRPCSourceID() RPCSourceID { return uid.New[rpcSourceKind]() }
+func NewRPCSourceID() RPCSourceID { return uid.New[RPCSource]() }
 
 // NewUserID returns a signer-owned UUIDv7 local-user identity.
-func NewUserID() UserID { return uid.New[userKind]() }
+func NewUserID() UserID { return uid.New[User]() }
 
 // NewSessionID returns a signer-owned UUIDv7 session identity.
-func NewSessionID() SessionID { return uid.New[sessionKind]() }
+func NewSessionID() SessionID { return uid.New[Session]() }
 
 // NewGenerationID returns a signer-owned UUIDv7 TOTP-generation identity.
-func NewGenerationID() GenerationID { return uid.New[generationKind]() }
+func NewGenerationID() GenerationID { return uid.New[Generation]() }
 
 // There is deliberately no NewVaultID or NewAccountID: both identifiers are
 // minted inside vks-core artifacts (a VaultManifest names its own vault, an

@@ -164,6 +164,8 @@ github.com/gokern/panics v1.0.1-0.20261206234146-ec7806089eef h1:/8SHBcTdsDMNxFr
 github.com/gokern/panics v1.0.1-0.20261206234146-ec7806089eef/go.mod h1:G+8GMHJ/m6X4um/dMklDGTmgQV91tVFnlunJQzSOV5c=
 github.com/gokern/probez v0.2.0 h1:ANpkZC+4myPwXH7LiKE/exQsQQz5Lczy8bIZ3XtbZXg=
 github.com/gokern/probez v0.2.0/go.mod h1:PVAPL10woF30JyYaOC6SzOpQLXMgUy1HSjRp59ChOBo=
+github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892 h1:SKm7FwzafhI6oX+ZIYgJtiIjsw6DhHJYMl6sMDSiDBc=
+github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892/go.mod h1:V9QKu6IcxRKFwHupgAG0qY3qQm8Ty1u/QgiSSuszTcI=
 github.com/gokern/taskgroup v1.3.0 h1:kSJqTuJLLCaPJNBTVOLdSq/tOtGeqeM2GAmuQ692bhg=
 github.com/gokern/taskgroup v1.3.0/go.mod h1:/BXs8CMt24hxDAcZmDSPBDlITWUTVYBpAzYXoeGIGVo=
 github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b h1:wxeK3ap5PjiZDCx5r3KGdNDG62Rk6c6W6MJPTJAcdbA=
