@@ -107,11 +107,12 @@ func (s *Service) DecideAuthenticated(
 // often than not, and the artifact must stay readable.
 func (s *Service) settle(
 	value *transactiondomain.Transaction,
+	present bool,
 	decision transactiondomain.Decision,
 	now time.Time,
 ) (*transactiondomain.Transaction, bool, error) {
 	switch {
-	case value == nil:
+	case !present:
 		return nil, false, werr.Wrapf(
 			transactiondomain.ErrNotFound,
 			"this signer has no transaction with that identifier",
@@ -200,7 +201,7 @@ func (s *Service) commit(
 	stored *transactiondomain.StoredDecision,
 	actor audit.Actor,
 ) (*transactiondomain.Transaction, error) {
-	locked, _, err := s.repo.GetLockByIntentID(ctx, proposed.IntentID)
+	locked, present, err := s.repo.GetLockByIntentID(ctx, proposed.IntentID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "locking the transaction")
 	}
@@ -212,7 +213,7 @@ func (s *Service) commit(
 	// is one the Hub refuses after this signer has told its manager it holds.
 	now := decisionInstant(s.now())
 
-	settled, isSettled, err := s.settle(locked, proposed.Decision, now)
+	settled, isSettled, err := s.settle(locked, present, proposed.Decision, now)
 	if err != nil || isSettled {
 		return settled, err
 	}
@@ -433,7 +434,7 @@ func (s *Service) readAuthenticated(
 ) (*transactiondomain.Transaction, bool, error) {
 	var current, settled *transactiondomain.Transaction
 
-	var isSettled bool
+	var present, isSettled bool
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authErr := s.authorize(ctx, principal)
@@ -441,11 +442,11 @@ func (s *Service) readAuthenticated(
 			return authErr
 		}
 		var readErr error
-		current, _, readErr = s.repo.GetLockByIntentID(ctx, intentID)
+		current, present, readErr = s.repo.GetLockByIntentID(ctx, intentID)
 		if readErr != nil {
 			return werr.Wrapf(readErr, "reading decision under authorization")
 		}
-		settled, isSettled, readErr = s.settle(current, decision, signedAt)
+		settled, isSettled, readErr = s.settle(current, present, decision, signedAt)
 
 		return readErr
 	})

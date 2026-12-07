@@ -501,7 +501,7 @@ func (_c *MockCeremonies_Adopt_Call) RunAndReturn(run func(ctx context.Context, 
 }
 
 // Attempt provides a mock function for the type MockCeremonies
-func (_mock *MockCeremonies) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
+func (_mock *MockCeremonies) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
 	ret := _mock.Called(ctx, attemptID)
 
 	if len(ret) == 0 {
@@ -509,8 +509,9 @@ func (_mock *MockCeremonies) Attempt(ctx context.Context, attemptID ids.AttemptI
 	}
 
 	var r0 *account.Attempt
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID) (*account.Attempt, error)); ok {
+	var r1 bool
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID) (*account.Attempt, bool, error)); ok {
 		return returnFunc(ctx, attemptID)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AttemptID) *account.Attempt); ok {
@@ -520,12 +521,17 @@ func (_mock *MockCeremonies) Attempt(ctx context.Context, attemptID ids.AttemptI
 			r0 = ret.Get(0).(*account.Attempt)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.AttemptID) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.AttemptID) bool); ok {
 		r1 = returnFunc(ctx, attemptID)
 	} else {
-		r1 = ret.Error(1)
+		r1 = ret.Get(1).(bool)
 	}
-	return r0, r1
+	if returnFunc, ok := ret.Get(2).(func(context.Context, ids.AttemptID) error); ok {
+		r2 = returnFunc(ctx, attemptID)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
 }
 
 // MockCeremonies_Attempt_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Attempt'
@@ -558,12 +564,12 @@ func (_c *MockCeremonies_Attempt_Call) Run(run func(ctx context.Context, attempt
 	return _c
 }
 
-func (_c *MockCeremonies_Attempt_Call) Return(attempt *account.Attempt, err error) *MockCeremonies_Attempt_Call {
-	_c.Call.Return(attempt, err)
+func (_c *MockCeremonies_Attempt_Call) Return(attempt *account.Attempt, b bool, err error) *MockCeremonies_Attempt_Call {
+	_c.Call.Return(attempt, b, err)
 	return _c
 }
 
-func (_c *MockCeremonies_Attempt_Call) RunAndReturn(run func(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error)) *MockCeremonies_Attempt_Call {
+func (_c *MockCeremonies_Attempt_Call) RunAndReturn(run func(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)) *MockCeremonies_Attempt_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -626,7 +632,7 @@ func (_c *MockCeremonies_Begin_Call) RunAndReturn(run func(ctx context.Context, 
 }
 
 // Epoch provides a mock function for the type MockCeremonies
-func (_mock *MockCeremonies) Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, error) {
+func (_mock *MockCeremonies) Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, bool, error) {
 	ret := _mock.Called(ctx, accountID, keyEpoch)
 
 	if len(ret) == 0 {
@@ -634,8 +640,9 @@ func (_mock *MockCeremonies) Epoch(ctx context.Context, accountID ids.AccountID,
 	}
 
 	var r0 *account.Epoch
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AccountID, int64) (*account.Epoch, error)); ok {
+	var r1 bool
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AccountID, int64) (*account.Epoch, bool, error)); ok {
 		return returnFunc(ctx, accountID, keyEpoch)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.AccountID, int64) *account.Epoch); ok {
@@ -645,12 +652,17 @@ func (_mock *MockCeremonies) Epoch(ctx context.Context, accountID ids.AccountID,
 			r0 = ret.Get(0).(*account.Epoch)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.AccountID, int64) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.AccountID, int64) bool); ok {
 		r1 = returnFunc(ctx, accountID, keyEpoch)
 	} else {
-		r1 = ret.Error(1)
+		r1 = ret.Get(1).(bool)
 	}
-	return r0, r1
+	if returnFunc, ok := ret.Get(2).(func(context.Context, ids.AccountID, int64) error); ok {
+		r2 = returnFunc(ctx, accountID, keyEpoch)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
 }
 
 // MockCeremonies_Epoch_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Epoch'
@@ -689,12 +701,12 @@ func (_c *MockCeremonies_Epoch_Call) Run(run func(ctx context.Context, accountID
 	return _c
 }
 
-func (_c *MockCeremonies_Epoch_Call) Return(epoch *account.Epoch, err error) *MockCeremonies_Epoch_Call {
-	_c.Call.Return(epoch, err)
+func (_c *MockCeremonies_Epoch_Call) Return(epoch *account.Epoch, b bool, err error) *MockCeremonies_Epoch_Call {
+	_c.Call.Return(epoch, b, err)
 	return _c
 }
 
-func (_c *MockCeremonies_Epoch_Call) RunAndReturn(run func(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, error)) *MockCeremonies_Epoch_Call {
+func (_c *MockCeremonies_Epoch_Call) RunAndReturn(run func(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, bool, error)) *MockCeremonies_Epoch_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1324,7 +1336,7 @@ func (_c *MockTransactions_FailSigning_Call) RunAndReturn(run func(ctx context.C
 }
 
 // Get provides a mock function for the type MockTransactions
-func (_mock *MockTransactions) Get(ctx context.Context, intentID ids.IntentID) (*transaction.Transaction, error) {
+func (_mock *MockTransactions) Get(ctx context.Context, intentID ids.IntentID) (*transaction.Transaction, bool, error) {
 	ret := _mock.Called(ctx, intentID)
 
 	if len(ret) == 0 {
@@ -1332,8 +1344,9 @@ func (_mock *MockTransactions) Get(ctx context.Context, intentID ids.IntentID) (
 	}
 
 	var r0 *transaction.Transaction
-	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.IntentID) (*transaction.Transaction, error)); ok {
+	var r1 bool
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.IntentID) (*transaction.Transaction, bool, error)); ok {
 		return returnFunc(ctx, intentID)
 	}
 	if returnFunc, ok := ret.Get(0).(func(context.Context, ids.IntentID) *transaction.Transaction); ok {
@@ -1343,12 +1356,17 @@ func (_mock *MockTransactions) Get(ctx context.Context, intentID ids.IntentID) (
 			r0 = ret.Get(0).(*transaction.Transaction)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.IntentID) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, ids.IntentID) bool); ok {
 		r1 = returnFunc(ctx, intentID)
 	} else {
-		r1 = ret.Error(1)
+		r1 = ret.Get(1).(bool)
 	}
-	return r0, r1
+	if returnFunc, ok := ret.Get(2).(func(context.Context, ids.IntentID) error); ok {
+		r2 = returnFunc(ctx, intentID)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
 }
 
 // MockTransactions_Get_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'Get'
@@ -1381,12 +1399,12 @@ func (_c *MockTransactions_Get_Call) Run(run func(ctx context.Context, intentID 
 	return _c
 }
 
-func (_c *MockTransactions_Get_Call) Return(transaction1 *transaction.Transaction, err error) *MockTransactions_Get_Call {
-	_c.Call.Return(transaction1, err)
+func (_c *MockTransactions_Get_Call) Return(transaction1 *transaction.Transaction, b bool, err error) *MockTransactions_Get_Call {
+	_c.Call.Return(transaction1, b, err)
 	return _c
 }
 
-func (_c *MockTransactions_Get_Call) RunAndReturn(run func(ctx context.Context, intentID ids.IntentID) (*transaction.Transaction, error)) *MockTransactions_Get_Call {
+func (_c *MockTransactions_Get_Call) RunAndReturn(run func(ctx context.Context, intentID ids.IntentID) (*transaction.Transaction, bool, error)) *MockTransactions_Get_Call {
 	_c.Call.Return(run)
 	return _c
 }

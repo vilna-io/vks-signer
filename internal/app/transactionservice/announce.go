@@ -171,13 +171,13 @@ func (a *Announcements) Announce(
 func (a *Announcements) Get(
 	ctx context.Context,
 	intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
-	value, _, err := a.repo.GetByIntentID(ctx, intentID)
+) (*transactiondomain.Transaction, bool, error) {
+	value, found, err := a.repo.GetByIntentID(ctx, intentID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "getting the announced transaction")
+		return nil, false, werr.Wrapf(err, "getting the announced transaction")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // AdoptionDTO is one Hub-minted signing attempt this signer takes as its own,
@@ -500,9 +500,13 @@ func (a *Announcements) store(
 		}
 	}
 
-	persisted, _, readErr := a.repo.GetByIntentID(ctx, candidate.IntentID)
+	persisted, found, readErr := a.repo.GetByIntentID(ctx, candidate.IntentID)
 	if readErr != nil {
 		return nil, werr.Wrapf(readErr, "reading back the transaction intent")
+	}
+
+	if !found {
+		return nil, werr.Wrapf(errorz.StorageFailure, "the announced transaction intent stored no row")
 	}
 
 	return persisted, nil
@@ -612,9 +616,13 @@ func (a *Announcements) recordRefusal(
 		return nil, werr.Wrapf(appendErr, "recording the refusal of the transaction")
 	}
 
-	persisted, _, readErr := a.repo.GetByIntentID(ctx, candidate.IntentID)
+	persisted, found, readErr := a.repo.GetByIntentID(ctx, candidate.IntentID)
 	if readErr != nil {
 		return nil, werr.Wrapf(readErr, "reading back the refused transaction intent")
+	}
+
+	if !found {
+		return nil, werr.Wrapf(errorz.StorageFailure, "the refused transaction intent stored no row")
 	}
 
 	return persisted, nil

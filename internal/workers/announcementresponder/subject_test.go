@@ -86,6 +86,6 @@ func TestTheSubjectOfARefusalNamesOnlyWhatThisSignerHolds(t *testing.T) {
 // absent, and nothing else.
 type heldAccount struct{ value *account.Account }
 
-func (h heldAccount) Account(context.Context, ids.AccountID) (*account.Account, error) {
-	return h.value, nil
+func (h heldAccount) Account(context.Context, ids.AccountID) (*account.Account, bool, error) {
+	return h.value, h.value != nil, nil
 }

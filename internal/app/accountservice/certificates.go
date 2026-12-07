@@ -53,14 +53,14 @@ func (c *Ceremonies) Accept(ctx context.Context, certification Certification) (*
 			return liveErr
 		}
 
-		stored, readErr := c.Certificate(ctx, certification.AccountID, certification.KeyEpoch)
+		stored, present, readErr := c.Certificate(ctx, certification.AccountID, certification.KeyEpoch)
 		if readErr != nil {
 			return readErr
 		}
 
-		settled, done, settleErr := settleCertificate(stored, certification)
-		if settleErr != nil || done {
-			accepted = settled
+		if present {
+			var settleErr error
+			accepted, settleErr = settleCertificate(stored, certification)
 
 			return settleErr
 		}
@@ -83,22 +83,18 @@ func (c *Ceremonies) Accept(ctx context.Context, certification Certification) (*
 }
 
 // settleCertificate answers every situation in which nothing new is signed:
-// the same certificate already accepted, or a different one for this epoch. The
-// bool says whether the question is settled; false means go on and accept.
+// the same certificate already accepted, or a different one for this epoch.
+// It is called only when a certificate is stored for the epoch.
 func settleCertificate(
 	stored *account.Certificate,
 	certification Certification,
-) (*account.Certificate, bool, error) {
-	if stored == nil {
-		return nil, false, nil
-	}
-
+) (*account.Certificate, error) {
 	if stored.CertificateHash == certification.CertificateHash &&
 		bytes.Equal(stored.CertificateBytes, certification.CertificateBytes) {
-		return stored, true, nil
+		return stored, nil
 	}
 
-	return nil, false, werr.Wrapf(
+	return nil, werr.Wrapf(
 		errors.Join(errorz.AccountCertificateConflict, account.ErrCertificateConflict),
 		"account %s epoch %d already carries a different certificate",
 		certification.AccountID,

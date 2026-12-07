@@ -496,7 +496,7 @@ func (unusedPorts) Adopt(context.Context, workersannouncementresponder.Adoption)
 	panic("unused")
 }
 
-func (unusedPorts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, error) {
+func (unusedPorts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
 	panic("unused")
 }
 
@@ -521,7 +521,7 @@ func (unusedPorts) Activate(context.Context, workersannouncementresponder.Activa
 	panic("unused")
 }
 
-func (unusedPorts) Epoch(context.Context, ids.AccountID, int64) (*account.Epoch, error) {
+func (unusedPorts) Epoch(context.Context, ids.AccountID, int64) (*account.Epoch, bool, error) {
 	panic("unused")
 }
 
@@ -534,7 +534,7 @@ func (unusedPorts) Announce(
 	panic("unused")
 }
 
-func (unusedPorts) Get(context.Context, ids.IntentID) (*transactiondomain.Transaction, error) {
+func (unusedPorts) Get(context.Context, ids.IntentID) (*transactiondomain.Transaction, bool, error) {
 	panic("unused")
 }
 

@@ -38,7 +38,7 @@ type Envelopes interface {
 // attempt no live registry knows is either talking about work that finished,
 // or about work a restart destroyed, and those are two different answers.
 type AdoptedAttempts interface {
-	Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error)
+	Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
 }
 
 // Relay is the process-owned registry of live native attempts and the one
@@ -412,12 +412,12 @@ func (r *Relay) Directory() (Directory, error) {
 // Keep database IO outside the relay lock so it cannot block envelope delivery.
 // A missing row is not treated as a terminal outcome.
 func (r *Relay) refuseSettledRow(ctx context.Context, attemptID ids.AttemptID) error {
-	fresh, err := r.adopted.Attempt(ctx, attemptID)
+	fresh, present, err := r.adopted.Attempt(ctx, attemptID)
 	if err != nil {
 		return werr.Wrapf(err, "reading the attempt row before opening it")
 	}
 
-	if fresh != nil && fresh.State.Terminal() {
+	if present && fresh.State.Terminal() {
 		return werr.Wrapf(ErrAttemptRowSettled, "attempt %s is now %s", attemptID, fresh.State)
 	}
 
@@ -505,12 +505,12 @@ func (r *Relay) answerForUnknownAttempt(
 ) (*pairing.SignerFrame, error) {
 	about := signedCorrelation(header)
 
-	adopted, err := r.adopted.Attempt(ctx, about.AttemptID)
+	adopted, present, err := r.adopted.Attempt(ctx, about.AttemptID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the attempt a relay envelope names")
 	}
 
-	if adopted == nil {
+	if !present {
 		r.logEarlyEnvelope(about, "no attempt row")
 
 		return nil, nil //nolint:nilnil // the attempt has not started here yet; the Hub redelivers.

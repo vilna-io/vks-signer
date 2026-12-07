@@ -185,7 +185,7 @@ func TestAnAttemptRowSettledDuringExecutionLeavesTheControlDueAndFreesTheSlot(t 
 	}
 
 	// Exercise the execution refusal while allowing the registry's row read.
-	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 	require.NoError(t, err, "the fixture's own registration must succeed")
@@ -246,7 +246,7 @@ func TestARepeatableExecutionFailureFreesWhateverRegistrationItCarries(t *testin
 			}
 
 			// Allow the row read needed to create the reservation under test.
-			self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+			self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 			opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 			require.NoError(t, err, "the fixture's own registration must succeed")
@@ -292,7 +292,7 @@ func TestAClassifiedExecutionFailureFreesARealRegistration(t *testing.T) {
 	}
 
 	// Allow the row read needed to create the reservation under test.
-	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 	require.NoError(t, err, "the fixture's own registration must succeed")

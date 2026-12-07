@@ -13,13 +13,13 @@
 // reach it, through their own ports. A type whose doc comment says
 // `Kind: worker-facing surface` is exempt, and so is every type of a package whose package
 // comment does: such a surface is called by a
-// worker of the same process, which owns the aggregate. So is the Refs container of the resolver: its accessors hand the
+// worker of the same process, which owns the aggregate. So is the Refs container of the
+// resolver: its accessors hand the
 // mapper in the same package the entities it reads, and the response built from
 // them is a view. Interface methods are not read: a port speaks domain types by
 // design.
 //
-// (b) A StateChange, or a null.Null[StateChange], is not dropped
-// . A result of that type assigned to the blank identifier, or
+// (b) A StateChange, or a null.Null[StateChange], is not dropped. A result of that type assigned to the blank identifier, or
 // a call statement that discards it, is a finding unless a comment on the statement
 // or on the line above says `//lint:receipt <reason>`: the receipt is consumed by
 // whoever needs the edge, and a drop is the rarer, visible case. The reason is

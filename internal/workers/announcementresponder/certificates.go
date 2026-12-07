@@ -96,12 +96,12 @@ func (w *Worker) resolveCertificateLocal(
 ) (artifact.Local, *pairing.SignerFrame, error) {
 	var none artifact.Local
 
-	existing, err := w.accounts.Account(ctx, accountID)
+	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
 		return none, nil, werr.Wrapf(err, "reading the account this certificate names")
 	}
 
-	if existing == nil {
+	if !admitted {
 		return none, refuse(pairing.ErrorStaleAttempt,
 			"this signer never admitted the account this certificate names", control), nil
 	}
@@ -134,12 +134,12 @@ func (w *Worker) localCertificate(
 		return none, err
 	}
 
-	dkgAttempt, err := w.ceremonies.Attempt(ctx, ids.AttemptID(certificate.DKGAttemptID))
+	dkgAttempt, hasDKG, err := w.ceremonies.Attempt(ctx, ids.AttemptID(certificate.DKGAttemptID))
 	if err != nil {
 		return none, werr.Wrapf(err, "reading this signer's own DKG attempt")
 	}
 
-	if dkgAttempt == nil || len(dkgAttempt.ResponseBytes) == 0 {
+	if !hasDKG || len(dkgAttempt.ResponseBytes) == 0 {
 		return none, werr.Wrapf(
 			artifact.ErrLocalIncomplete,
 			"this signer holds no DKG result for the attempt this certificate names",

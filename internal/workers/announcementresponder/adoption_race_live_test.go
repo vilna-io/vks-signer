@@ -80,7 +80,7 @@ func TestTheLoserOfAnAdoptionRaceIsRefusedAndRecorded(t *testing.T) {
 		"the identifier the Hub reused for different bytes left no evidence")
 
 	// The winner's row is what stands, untouched by the refusal beside it.
-	stored, err := stage.ceremonies.Attempt(t.Context(), shared)
+	stored, _, err := stage.ceremonies.Attempt(t.Context(), shared)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 	require.Equal(t, raced.winner.node.account.AccountID, stored.AccountID)
@@ -126,11 +126,11 @@ func TestTheLoserOfARemintRaceIsRefusedWithoutRecordingReuse(t *testing.T) {
 		"a fresh identifier that lost a race was recorded as identifier reuse")
 
 	// The winner kept the slot, and it is the only attempt row there is.
-	stored, err := stage.ceremonies.Attempt(t.Context(), raced.winner.node.control.AttemptID)
+	stored, _, err := stage.ceremonies.Attempt(t.Context(), raced.winner.node.control.AttemptID)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
 
-	lost, err := stage.ceremonies.Attempt(t.Context(), raced.loser.node.control.AttemptID)
+	lost, _, err := stage.ceremonies.Attempt(t.Context(), raced.loser.node.control.AttemptID)
 	require.NoError(t, err)
 	require.Nil(t, lost, "the refused announcement left a row behind")
 }
@@ -163,7 +163,7 @@ func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
 	_, err := first.worker.Announce(t.Context(), first.control, nil)
 	require.NoError(t, err)
 
-	bound, err := stage.ceremonies.Attempt(t.Context(), shared)
+	bound, _, err := stage.ceremonies.Attempt(t.Context(), shared)
 	require.NoError(t, err)
 	require.NotNil(t, bound, "the first announcement never adopted the identifier it was given")
 
@@ -587,7 +587,7 @@ func assertAdmissionRetriesAfterVaultRelease(t *testing.T, stage *raceStage, fre
 		GetByAccountIDAndKeyEpoch(t.Context(), pending.account.AccountID, 0)
 	require.NoError(t, err)
 	require.Nil(t, epoch, "the blocked control admitted an epoch")
-	attempt, err := stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
+	attempt, _, err := stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
 	require.NoError(t, err)
 	require.Nil(t, attempt, "the blocked control adopted an attempt")
 	require.Empty(t, pending.execution.Calls, "the blocked control started native work")
@@ -599,7 +599,7 @@ func assertAdmissionRetriesAfterVaultRelease(t *testing.T, stage *raceStage, fre
 	_, found, err = accounts.GetByAccountID(t.Context(), pending.account.AccountID)
 	require.NoError(t, err)
 	require.True(t, found)
-	attempt, err = stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
+	attempt, _, err = stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
 	require.NoError(t, err)
 	require.NotNil(t, attempt)
 	pending.execution.AssertNumberOfCalls(t, "RunDKG", 1)

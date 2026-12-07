@@ -149,9 +149,9 @@ func (c *Chain) appendEvent(
 		return duplicate, err
 	}
 
-	head, _, err := c.repo.GetLatestBySignerID(ctx, metadata.SignerID)
+	head, err := c.chainHead(ctx, metadata.SignerID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the audit chain head")
+		return nil, err
 	}
 
 	eventID := ids.NewEventID()
@@ -181,6 +181,21 @@ func (c *Chain) appendEvent(
 	}
 
 	return event, nil
+}
+
+// chainHead is the signer's latest link, or nil before the first one: the
+// genesis link has no predecessor.
+func (c *Chain) chainHead(ctx context.Context, signerID ids.SignerID) (*audit.Event, error) {
+	head, found, err := c.repo.GetLatestBySignerID(ctx, signerID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the audit chain head")
+	}
+
+	if !found {
+		head = nil
+	}
+
+	return head, nil
 }
 
 // latestDuplicateAccountEvent is the account-scoped deduplication policy: it

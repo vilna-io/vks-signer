@@ -46,7 +46,7 @@ type AcceptedVaults interface {
 // one commitment, and splitting them across two calls would let a refused
 // attempt leave an admitted account behind. Admissions.Start owns both.
 type Accounts interface {
-	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
+	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 }
 
 // Ceremonies is the account-epoch half: the attempts adopted against one
@@ -55,7 +55,7 @@ type Ceremonies interface {
 	Attempts
 	Certification
 
-	Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, error)
+	Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, bool, error)
 	QuarantinePendingMaterial(ctx context.Context) error
 }
 
@@ -81,7 +81,7 @@ type Admissions interface {
 // terminal row a reannouncement is answered from.
 type Attempts interface {
 	Adopt(ctx context.Context, adoption Adoption) (*account.Attempt, error)
-	Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error)
+	Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
 	Begin(ctx context.Context, attemptID ids.AttemptID) error
 	Succeed(ctx context.Context, outcome Outcome) (*account.Attempt, error)
 	// Fail reports whether THIS call recorded the terminal transition. False
@@ -124,7 +124,7 @@ type Transactions interface {
 		ctx context.Context,
 		candidate *transactiondomain.Transaction,
 	) (*transactiondomain.Transaction, error)
-	Get(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, error)
+	Get(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, bool, error)
 }
 
 // Signings is the signing half: the adopted attempt and its outcome. It is a
@@ -455,9 +455,13 @@ func announcedDeadline(control announcement, live pairing.Deadline) int64 {
 // never heard of, or has not accepted, resolves to the zero VaultManifest,
 // which fails every comparison it is put to closed rather than open.
 func (w *Worker) vaultManifestOf(ctx context.Context, vaultHash string) (*vault.Vault, error) {
-	accepted, _, err := w.acceptedVaults.GetByVaultHash(ctx, vaultHash)
+	accepted, found, err := w.acceptedVaults.GetByVaultHash(ctx, vaultHash)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the accepted vault an announcement names")
+	}
+
+	if !found {
+		accepted = nil // callers read nil as "this signer never accepted that vault"
 	}
 
 	return accepted, nil

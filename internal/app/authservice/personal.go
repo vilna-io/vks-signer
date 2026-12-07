@@ -32,9 +32,9 @@ func (s *Service) snapshot(ctx context.Context, p auth.Principal) (credentialSna
 		if err != nil {
 			return operationError("GetSettings", err)
 		}
-		active, _, err := s.totp.GetActiveTOTP(ctx, user.ID)
+		active, err := s.activeFactor(ctx, user.ID)
 		if err != nil {
-			return operationError("GetActiveTOTP", err)
+			return err
 		}
 		result = credentialSnapshot{user: *user, settings: settings, active: active}
 

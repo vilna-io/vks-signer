@@ -11,7 +11,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -290,7 +289,7 @@ func (s *Lifecycle) admitLocked(
 	admitted *account.Account,
 	epoch *account.Epoch,
 ) (*account.Account, error) {
-	settings, _, err := s.settings.GetForUpdate(ctx)
+	settings, hasSettings, err := s.settings.GetForUpdate(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the signer settings")
 	}
@@ -304,7 +303,14 @@ func (s *Lifecycle) admitLocked(
 		return converge(existing, manifest)
 	}
 
-	err = s.underCeiling(ctx, settings)
+	if !hasSettings {
+		// The manager has never named this signer, so no ceiling exists to
+		// admit against. Refused rather than defaulted: a ceiling nobody set
+		// is not a ceiling of any particular size.
+		return nil, werr.Wrapf(errorz.SignerNotFound, "this signer has no settings row to admit an account under")
+	}
+
+	err = s.underCeiling(ctx, settings.MaxAccounts)
 	if err != nil {
 		return nil, err
 	}
@@ -369,27 +375,20 @@ func (s *Lifecycle) write(
 // makes the lock the serialisation point for the whole body: the ceiling, the
 // convergence read and the count all come from one view, or two admissions
 // racing for the last slot both find room.
-func (s *Lifecycle) underCeiling(ctx context.Context, settings *domainsettings.Settings) error {
-	if settings == nil {
-		// The manager has never named this signer, so no ceiling exists to
-		// admit against. Refused rather than defaulted: a ceiling nobody set
-		// is not a ceiling of any particular size.
-		return werr.Wrapf(errorz.SignerNotFound, "this signer has no settings row to admit an account under")
-	}
-
+func (s *Lifecycle) underCeiling(ctx context.Context, maxAccounts int) error {
 	count, err := s.accounts.CountNonterminal(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "counting the nonterminal accounts")
 	}
 
-	if count < int64(settings.MaxAccounts) {
+	if count < int64(maxAccounts) {
 		return nil
 	}
 
 	return werr.Wrapf(
 		errorz.SignerMaxAccountsReached,
 		"ceiling %d reached at %d accounts",
-		settings.MaxAccounts,
+		maxAccounts,
 		count,
 	)
 }

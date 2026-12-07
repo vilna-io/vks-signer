@@ -191,7 +191,7 @@ func (l *liveCeremonies) seedAccount(t *testing.T) seededAccount {
 		l.adoption(seeded, seedAttemptID, account.AttemptKindSigning))
 	require.NoError(t, err)
 
-	stored, err := l.ceremonies.Epoch(t.Context(), accountID, 0)
+	stored, _, err := l.ceremonies.Epoch(t.Context(), accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStatePreparing, stored.State,
 		"Start moved the epoch of the foundation it only verifies")

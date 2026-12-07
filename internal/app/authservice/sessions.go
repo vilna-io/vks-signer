@@ -218,9 +218,9 @@ func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.A
 	if !loginAllowed(user, now) {
 		return view.AuthIssuedSession{}, auth.ErrUnauthorized
 	}
-	active, _, err := s.totp.GetActiveTOTP(ctx, user.ID)
+	active, err := s.activeFactor(ctx, user.ID)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("GetActiveTOTP", err)
+		return view.AuthIssuedSession{}, err
 	}
 	state := loginState(user, active, settings.Policy)
 	var emptySession auth.Session
@@ -296,4 +296,18 @@ func loginAllowed(user auth.User, now time.Time) bool {
 	}
 
 	return user.State == auth.UserStateActive
+}
+
+// activeFactor is the user's active TOTP factor, or nil when none is enrolled.
+func (s *Service) activeFactor(ctx context.Context, userID auth.UserID) (*auth.TOTP, error) {
+	active, found, err := s.totp.GetActiveTOTP(ctx, userID)
+	if err != nil {
+		return nil, operationError("GetActiveTOTP", err)
+	}
+
+	if !found {
+		active = nil
+	}
+
+	return active, nil
 }

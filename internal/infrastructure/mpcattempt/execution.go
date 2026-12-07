@@ -126,9 +126,9 @@ type MPC interface {
 // address format. An attempt needs the roster and the access rule from the
 // first and the suite, epoch and address format from the second.
 type Bindings interface {
-	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
-	Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error)
-	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, error)
+	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
+	Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
+	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
 }
 
 // MaterialCustody is the dedicated account-share capability: it seals and

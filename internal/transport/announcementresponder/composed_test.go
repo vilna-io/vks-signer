@@ -77,8 +77,8 @@ func (e realEnvelopes) OpenEnvelope(
 // it is not running. This test only drives one it IS running.
 type noAdoptedAttempts struct{}
 
-func (noAdoptedAttempts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, error) {
-	return nil, nil //nolint:nilnil // "no such attempt"; the caller branches on it.
+func (noAdoptedAttempts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
+	return nil, false, nil
 }
 
 // endedByRefusal records every attempt a local refusal ended, which is the one

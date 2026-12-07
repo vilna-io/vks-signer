@@ -207,7 +207,7 @@ func TestALiveRunsRowIsNotExpiredByAReAnnouncementAndNoReplacementIsAdmitted(t *
 	self.admissions.blockedBy = live
 
 	// Permit registration while testing in-memory lease authority.
-	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	// Standing in for the native round still executing between Open and
 	// Release: registered in the SAME process-owned relay Worker.Announce
@@ -301,7 +301,7 @@ func TestAReAnnouncementLandingBetweenRunDKGsReturnAndItsCommitStaysRefused(t *t
 	}
 
 	// Permit fresh-row checks; this case isolates the occupied registry slot.
-	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	// Standing in for the real Open call mpcattempt.Execution.RunDKG makes
 	// before it ever reaches CreateShare -- the fixture opens it directly
@@ -392,12 +392,12 @@ func TestAReAnnouncementWhoseReadPredatesItsSiblingsCommitIsRefusedWhenItReaches
 	var settled atomic.Bool
 
 	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).
-		RunAndReturn(func(context.Context, ids.AttemptID) (*account.Attempt, error) {
+		RunAndReturn(func(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
 			if settled.Load() {
-				return succeeded, nil
+				return succeeded, true, nil
 			}
 
-			return running, nil
+			return running, true, nil
 		}).Maybe()
 
 	// The winner: reads a RUNNING row, same as every real reaction's own
@@ -458,7 +458,7 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 	}
 
 	// Permit admission; this case exercises shutdown during the commit window.
-	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
+	self.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, false, nil).Maybe()
 
 	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 	require.NoError(t, err, "the fixture's own registration must succeed")

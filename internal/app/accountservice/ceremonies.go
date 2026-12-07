@@ -154,33 +154,33 @@ func NewCeremonies(params CeremoniesParams) *Ceremonies {
 // still act on, the manifest axes to compare — not the projection a manager
 // receives. The manager's own read is Service.Find, which answers with a view
 // and turns absence into the public NotFound sentinel.
-func (c *Ceremonies) Account(ctx context.Context, accountID ids.AccountID) (*account.Account, error) {
-	value, _, err := c.accounts.GetByAccountID(ctx, accountID)
+func (c *Ceremonies) Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
+	value, found, err := c.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account projection")
+		return nil, false, werr.Wrapf(err, "reading the account projection")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // Attempt reads one adopted attempt.
-func (c *Ceremonies) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
-	value, _, err := c.attempts.GetByAttemptID(ctx, attemptID)
+func (c *Ceremonies) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
+	value, found, err := c.attempts.GetByAttemptID(ctx, attemptID)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the ceremony attempt")
+		return nil, false, werr.Wrapf(err, "reading the ceremony attempt")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // Epoch reads one account epoch.
-func (c *Ceremonies) Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, error) {
-	value, _, err := c.epochs.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+func (c *Ceremonies) Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, bool, error) {
+	value, found, err := c.epochs.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account epoch")
+		return nil, false, werr.Wrapf(err, "reading the account epoch")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // Material reads the sealed local share of one account epoch.
@@ -188,13 +188,13 @@ func (c *Ceremonies) Material(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Material, error) {
-	value, _, err := c.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+) (*account.Material, bool, error) {
+	value, found, err := c.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the key material")
+		return nil, false, werr.Wrapf(err, "reading the key material")
 	}
 
-	return value, nil
+	return value, found, nil
 }
 
 // Certificate reads the stored certificate of one account epoch, together with
@@ -203,11 +203,11 @@ func (c *Ceremonies) Certificate(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Certificate, error) {
-	value, _, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+) (*account.Certificate, bool, error) {
+	value, found, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account certificate")
+		return nil, false, werr.Wrapf(err, "reading the account certificate")
 	}
 
-	return value, nil
+	return value, found, nil
 }

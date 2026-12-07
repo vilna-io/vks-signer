@@ -128,8 +128,8 @@ func (a *Attempt) pending(now time.Time) *pairing.PendingEnrollment {
 }
 
 // inspect answers what the holder already knows about token, BEFORE any Hub is
-// contacted (false: nothing is held): the same token's own projection, or the conflict a different one
-// is. Doing this first is what keeps a second credential from costing an
+// contacted (false: nothing is held): the same token's own projection, or the
+// conflict a different one is. Doing this first is what keeps a second credential from costing an
 // outbound exchange the manager never asked for.
 //
 // The comparison is constant time. It compares a secret against a caller's

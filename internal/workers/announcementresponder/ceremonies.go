@@ -218,17 +218,17 @@ func (w *Worker) manifestSubject(
 ) (audit.Subject, error) {
 	accountID := ids.AccountID(manifest.AccountID)
 
-	existing, err := w.accounts.Account(ctx, accountID)
+	_, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
 		return audit.NoSubject(), werr.Wrapf(err, "reading the account a refusal is evidence about")
 	}
 
 	switch {
-	case accepted == nil && existing == nil:
+	case accepted == nil && !admitted:
 		return audit.NoSubject(), nil
 	case accepted == nil:
 		return audit.AccountSubject(accountID), nil
-	case existing == nil:
+	case !admitted:
 		return audit.VaultSubject(accepted.VaultID), nil
 	default:
 		return audit.AccountInVault(accepted.VaultID, accountID), nil
@@ -353,12 +353,12 @@ func (w *Worker) activationRequest(
 
 	accountID := ids.AccountID(challenge.AccountID)
 
-	existing, err := w.accounts.Account(ctx, accountID)
+	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account this activation names")
 	}
 
-	if existing == nil {
+	if !admitted {
 		return refuse(pairing.ErrorStaleAttempt,
 			"this signer never admitted the account this activation names", control), nil
 	}
@@ -368,12 +368,12 @@ func (w *Worker) activationRequest(
 		return refusal, nil
 	}
 
-	epoch, err := w.ceremonies.Epoch(ctx, accountID, existing.KeyEpoch)
+	_, hasEpoch, err := w.ceremonies.Epoch(ctx, accountID, existing.KeyEpoch)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account epoch this activation runs under")
 	}
 
-	if epoch == nil {
+	if !hasEpoch {
 		return refuse(pairing.ErrorStaleAttempt,
 			"this signer holds no epoch to activate for this account", control), nil
 	}

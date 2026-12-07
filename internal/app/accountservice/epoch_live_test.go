@@ -53,7 +53,7 @@ func TestMoveEpochRefusesBackwardTransition(t *testing.T) {
 	})
 	require.Error(t, err, "an activated epoch was moved back to SELF_TESTED")
 
-	epoch, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
+	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateActive, epoch.State, "the epoch regressed anyway")
 }
@@ -77,7 +77,7 @@ func TestMoveEpochStillAdvancesForward(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	epoch, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
+	epoch, _, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateSelfTested, epoch.State)
 }

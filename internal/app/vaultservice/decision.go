@@ -111,8 +111,9 @@ func (s *Service) DecideAuthenticated(
 
 // settle answers every situation in which no new decision is written.
 //
-// It returns (value, nil) when the answer is the stored decision, (nil, err)
-// when it is a refusal, and (nil, nil) when the caller should go on and decide.
+// It returns (value, true, nil) when the answer is the stored decision,
+// (nil, false, err) when it is a refusal, and (nil, false, nil) when the caller
+// should go on and decide; present says whether the row exists at all.
 // It runs twice per decision — once on the unlocked read, once on the locked
 // row — because those are two different questions: the first avoids spending a
 // signature, the second is the authoritative one.
@@ -127,11 +128,12 @@ func (s *Service) DecideAuthenticated(
 // contract and no second, weaker equality rides beside it.
 func settle(
 	value *vault.Vault,
+	present bool,
 	decision vault.Decision,
 	now time.Time,
 ) (*vault.Vault, bool, error) {
 	switch {
-	case value == nil:
+	case !present:
 		return nil, false, werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
 
 	case value.Acceptance != nil && verdictOf(value.State) == decision:
@@ -191,7 +193,7 @@ func (s *Service) commit(
 	stored *vault.StoredAcceptance,
 	actor audit.Actor,
 ) (*vault.Vault, error) {
-	locked, _, err := s.repo.GetLockByVaultID(ctx, proposed.VaultID)
+	locked, present, err := s.repo.GetLockByVaultID(ctx, proposed.VaultID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "locking the vault")
 	}
@@ -212,7 +214,7 @@ func (s *Service) commit(
 	// from. Settling again against the locked row is what discards that
 	// signature unused instead of writing it over somebody else's committed
 	// decision.
-	settled, isSettled, err := settle(locked, proposed.Decision, now)
+	settled, isSettled, err := settle(locked, present, proposed.Decision, now)
 	if err != nil || isSettled {
 		return settled, err
 	}
@@ -409,7 +411,7 @@ func (s *Service) readAuthenticated(
 ) (*vault.Vault, bool, error) {
 	var current, settled *vault.Vault
 
-	var isSettled bool
+	var present, isSettled bool
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authErr := s.authorize(ctx, principal)
@@ -417,11 +419,11 @@ func (s *Service) readAuthenticated(
 			return authErr
 		}
 		var readErr error
-		current, _, readErr = s.repo.GetLockByVaultID(ctx, vaultID)
+		current, present, readErr = s.repo.GetLockByVaultID(ctx, vaultID)
 		if readErr != nil {
 			return werr.Wrapf(readErr, "reading decision under authorization")
 		}
-		settled, isSettled, readErr = settle(current, decision, signedAt)
+		settled, isSettled, readErr = settle(current, present, decision, signedAt)
 
 		return readErr
 	})

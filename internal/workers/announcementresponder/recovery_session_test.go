@@ -165,9 +165,8 @@ func (w *recoveryWorker) Stored(ctx context.Context, receipt pairing.RelayReceip
 
 type recoveryNoAttempts struct{}
 
-func (recoveryNoAttempts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, error) {
-	//nolint:nilnil // no persisted attempt is the owning lookup's ordinary absence result.
-	return nil, nil
+func (recoveryNoAttempts) Attempt(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
+	return nil, false, nil
 }
 
 type recoverySealer struct {

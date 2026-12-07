@@ -20,7 +20,7 @@ import (
 )
 
 // HubPairingRepository is the singleton's storage seam. Get reports an absent
-// pairing as (nil, nil) — under the local naming standard Find would mean
+// pairing as found == false — under the local naming standard Find would mean
 // absence is an error, which it is not.
 type HubPairingRepository interface {
 	Get(ctx context.Context) (*pairing.HubPairing, bool, error)

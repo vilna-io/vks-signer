@@ -767,15 +767,15 @@ type fakeAccounts struct {
 	getErr error
 }
 
-func (f *fakeAccounts) Account(_ context.Context, _ ids.AccountID) (*account.Account, error) {
+func (f *fakeAccounts) Account(_ context.Context, _ ids.AccountID) (*account.Account, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	if f.getErr != nil {
-		return nil, f.getErr
+		return nil, false, f.getErr
 	}
 
-	return f.value, nil
+	return f.value, f.value != nil, nil
 }
 
 // fakeEvidence records every append-only chain entry a test can assert on,
@@ -987,7 +987,7 @@ func (h *harness) epochOf(t *testing.T, epoch *account.Epoch) {
 	t.Helper()
 
 	h.ceremonies.EXPECT().Epoch(mock.Anything, mock.Anything, mock.Anything).
-		Return(epoch, nil).Once()
+		Return(epoch, true, nil).Once()
 }
 
 // acceptCertificate arms one Accept call, answering with the canned
@@ -1042,7 +1042,7 @@ func (h *harness) announceIntent(
 func (h *harness) willGet(t *testing.T, stored *transactiondomain.Transaction) {
 	t.Helper()
 
-	h.transactions.EXPECT().Get(mock.Anything, mock.Anything).Return(stored, nil).Once()
+	h.transactions.EXPECT().Get(mock.Anything, mock.Anything).Return(stored, true, nil).Once()
 }
 
 // completeParticipation arms one CompleteParticipation call.

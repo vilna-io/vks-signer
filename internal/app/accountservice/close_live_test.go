@@ -65,7 +65,7 @@ func TestCloseAbandonsPendingShare(t *testing.T) {
 	live := newLiveCeremonies(t)
 	seeded := live.seedAccount(t)
 
-	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Nil(t, material, "a provisioning account unexpectedly held active material")
 
@@ -74,7 +74,7 @@ func TestCloseAbandonsPendingShare(t *testing.T) {
 		t.Context(), seeded.accountID, seeded.manifest.Hash(), "aborted")
 	require.NoError(t, err)
 
-	material, err = live.ceremonies.Material(t.Context(), seeded.accountID, 0)
+	material, _, err = live.ceremonies.Material(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.MaterialStateAbandoned, material.State)
 }
@@ -94,7 +94,7 @@ func TestCloseWithLiveAttemptRetiresAccountAndLeavesAttemptToItsDoor(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, account.StateFailed, stored.State)
 
-	attempt, err := live.ceremonies.Attempt(t.Context(), attemptID)
+	attempt, _, err := live.ceremonies.Attempt(t.Context(), attemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateRunning, attempt.State)
 	require.False(t, attempt.ErrorCode.Valid)

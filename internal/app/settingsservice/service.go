@@ -12,7 +12,7 @@ import (
 )
 
 // SettingsRepository is the settings singleton's storage seam. Get reports the
-// never-named state as (nil, nil), matching the pairing repository's own
+// never-named state as found == false, matching the pairing repository's own
 // convention: an unnamed signer is a state, not a failure.
 type SettingsRepository interface {
 	Get(ctx context.Context) (*domainsettings.Settings, bool, error)
@@ -201,12 +201,16 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 	if authorizationErr != nil {
 		return GetResp{}, authorizationErr
 	}
-	found, _, err := s.repo.Get(ctx)
+	stored, found, err := s.repo.Get(ctx)
 	if err != nil {
 		return GetResp{}, werr.Wrapf(err, "getting signer settings")
 	}
 
-	return s.respMapper.ToGetResp(found), nil
+	if !found {
+		return s.respMapper.ToGetResp(nil), nil
+	}
+
+	return s.respMapper.ToGetResp(stored), nil
 }
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal, action auth.Action) error {

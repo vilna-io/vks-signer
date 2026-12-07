@@ -50,7 +50,9 @@ type UserRepository interface {
 	CountUsers(ctx context.Context) (int64, error)
 }
 
-// SessionRepository is the auth_sessions table.
+// SessionRepository is the auth_sessions table. CleanupExpired is its one
+// wider method: one sweep also locks the owning users without waiting and
+// deletes their expired TOTP drafts.
 type SessionRepository interface {
 	GetSessionByVerifier(ctx context.Context, verifier [32]byte) (*auth.Session, bool, error)
 	LockSession(ctx context.Context, sessionID auth.SessionID) (*auth.Session, bool, error)
