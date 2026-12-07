@@ -103,6 +103,14 @@ func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(co
 
 	if err != nil {
 		rollbackErr := rollback(ctx, tx)
+		if rollbackErr == nil {
+			// A unit whose request ended while it ran stays a storage failure
+			// that carries the context's own error, as it was when the rollback
+			// itself failed under the dead context: callers classify it as
+			// transient, never as the callback's permanent verdict.
+			rollbackErr = ctx.Err()
+		}
+
 		if rollbackErr != nil && !errors.Is(rollbackErr, pgx.ErrTxClosed) {
 			return werr.Wrapf(
 				errors.Join(errorz.StorageFailure, errors.Join(err, rollbackErr)),

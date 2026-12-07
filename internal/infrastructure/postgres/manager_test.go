@@ -47,8 +47,9 @@ func TestManagerRollsBackAConsistentReadWhenTheCallbackPanics(t *testing.T) {
 }
 
 // A request cancelled inside the unit still rolls the unit back, and the
-// caller still receives the callback's own error: the cancelled context is
-// not the context the rollback runs under.
+// caller still receives a storage failure that carries both the callback's own
+// error and the cancellation: the cancelled context is not the context the
+// rollback runs under.
 func TestManagerRollsBackAfterTheRequestIsCancelled(t *testing.T) {
 	t.Parallel()
 
@@ -65,7 +66,8 @@ func TestManagerRollsBackAfterTheRequestIsCancelled(t *testing.T) {
 	})
 
 	require.ErrorIs(t, err, failure)
-	require.NotErrorIs(t, err, errorz.StorageFailure)
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, testDB.owner.IsClosed())
 	require.Equal(t, idleTransactionStatus, testDB.owner.PgConn().TxStatus())
 	require.NoError(t, manager.Do(t.Context(), func(context.Context) error { return nil }))
