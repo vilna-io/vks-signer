@@ -1,5 +1,7 @@
 // Package mpc defines the shared contracts for native attempt execution.
 //
+// Kind: composition package.
+//
 // Workers own attempt identity, persistence, and outcomes; adapters own native
 // computation and relay traffic. These domain types connect them without coupling
 // either implementation to the other.

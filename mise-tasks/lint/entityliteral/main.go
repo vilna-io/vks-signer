@@ -8,7 +8,8 @@
 //
 //   - is declared in a package under internal/domain,
 //   - is exported, and
-//   - has a New<Type> or Parse<Type> function in its own package,
+//   - has a constructor in its own package: New<Type> or Parse<Type>, or a bare New or
+//     Parse whose first result is the type or a pointer to it,
 //
 // when it names at least one field. An empty literal is the zero value, which
 // `var x T` builds as well and which a failure return uses, so it is not read.
@@ -290,13 +291,48 @@ func bypass(pkg *packages.Package, literal *ast.CompositeLit, cfg config) (strin
 		return "", false
 	}
 
-	for _, prefix := range constructorPrefixes {
-		if _, isFunc := home.Scope().Lookup(prefix + object.Name()).(*types.Func); isFunc {
-			return home.Name() + "." + object.Name(), true
-		}
+	if hasConstructor(home, object) {
+		return home.Name() + "." + object.Name(), true
 	}
 
 	return "", false
+}
+
+// hasConstructor reports whether the type's own package declares a constructor for
+// it: New<Type> or Parse<Type>, or a bare New or Parse whose first result is the type
+// or a pointer to it. A bare name is read by its result, since in a package of one
+// entity it is that entity's constructor and in another it may be something else.
+func hasConstructor(home *types.Package, object *types.TypeName) bool {
+	for _, prefix := range constructorPrefixes {
+		if _, isFunc := home.Scope().Lookup(prefix + object.Name()).(*types.Func); isFunc {
+			return true
+		}
+
+		function, isFunc := home.Scope().Lookup(prefix).(*types.Func)
+		if isFunc && firstResultIs(function, object) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// firstResultIs reports whether the function's first result is the type or a pointer
+// to it.
+func firstResultIs(function *types.Func, object *types.TypeName) bool {
+	signature, ok := function.Type().(*types.Signature)
+	if !ok || signature.Results().Len() == 0 {
+		return false
+	}
+
+	result := types.Unalias(signature.Results().At(0).Type())
+	if pointer, isPointer := result.(*types.Pointer); isPointer {
+		result = types.Unalias(pointer.Elem())
+	}
+
+	named, ok := result.(*types.Named)
+
+	return ok && named.Origin().Obj() == object
 }
 
 // underDomain reports whether path is a package of the module's domain directory.
