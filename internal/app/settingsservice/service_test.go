@@ -2,6 +2,7 @@ package settingsservice_test
 
 import (
 	"context"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"testing"
 	"time"
 
@@ -281,7 +282,7 @@ func businessPrincipal(
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
 
-	return authservice.New(repo, manager, nil, nil, nil, ids.SignerID{}, testClock, authservice.Config{}), principal
+	return authtest.NewAuthorizer(repo, manager, testClock), principal
 }
 
 func resetBusinessUser(

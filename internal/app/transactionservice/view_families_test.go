@@ -126,9 +126,16 @@ func TestAnnounceRefusesABitcoinSpendingAnotherAccountsInput(t *testing.T) {
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: familyAccount(protocol.AddressFormatP2WPKHTestnet)},
-		realFamilySet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: familyAccount(protocol.AddressFormatP2WPKHTestnet)},
+		Chains:   realFamilySet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	candidate := familyCandidate(t, "bip122:00000000da84f2bafbbc53dee25a72ae",
 		bitcoin.ActionTransfer.Kind(), payload)
@@ -191,16 +198,16 @@ func TestAnnounceRefusesMalformedTronActions(t *testing.T) {
 			manager := &testManager{}
 			repo := &testRepository{manager: manager}
 			auditor := &testAuditor{manager: manager}
-			announcements := transactionservice.NewAnnouncements(
-				manager,
-				repo,
-				nil,
-				&testAccounts{value: familyAccount(protocol.AddressFormatTron)},
-				realFamilySet,
-				nil,
-				auditor,
-				testNow,
-			)
+			announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+				Manager:  manager,
+				Repo:     repo,
+				Attempts: nil,
+				Accounts: &testAccounts{value: familyAccount(protocol.AddressFormatTron)},
+				Chains:   realFamilySet,
+				Identity: nil,
+				Auditor:  auditor,
+				Now:      testNow,
+			})
 			candidate := familyCandidate(t, intent.ChainGID, intent.Kind, intent.Payload)
 			_, err = announcements.Announce(t.Context(), candidate)
 			require.ErrorIs(t, err, transactiondomain.ErrIntentInvalid)

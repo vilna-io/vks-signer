@@ -143,22 +143,25 @@ func TestParallelTOTP(t *testing.T) {
 	principalA := fixture.principal(t, a.Token)
 	principalB := fixture.principal(t, b.Token)
 	manager := barrierManager{Manager: fixture.manager, entered: make(chan struct{}, 2), release: make(chan struct{})}
-	service := authservice.New(
-		fixture.repo,
-		manager,
-		fixture.hash,
-		authcrypto.NewTOTPCodes(),
-		protector{},
-		fixture.signerID,
-		func() time.Time { return fixture.now },
-		authservice.Config{
+	service := authservice.New(authservice.Params{
+		Settings:  fixture.repo,
+		Users:     fixture.repo,
+		Sessions:  fixture.repo,
+		TOTP:      fixture.repo,
+		Manager:   manager,
+		Hasher:    fixture.hash,
+		Codes:     authcrypto.NewTOTPCodes(),
+		Protector: protector{},
+		SignerID:  fixture.signerID,
+		Now:       func() time.Time { return fixture.now },
+		Config: authservice.Config{
 			TempPasswordTTL:   24 * time.Hour,
 			SessionTTL:        12 * time.Hour,
 			SessionIdleTTL:    30 * time.Minute,
 			LimitedSessionTTL: 10 * time.Minute,
 			TOTPDraftTTL:      5 * time.Minute,
 		},
-	)
+	})
 	code := setupCode(t, draft, fixture.now)
 	results := make(chan error, 2)
 	for _, principal := range []auth.Principal{principalA, principalB} {
@@ -217,7 +220,7 @@ func TestAuthorizeUsesCurrentRows(t *testing.T) {
 type scheduledManager struct {
 	authservice.Manager
 
-	repo            authservice.Repository
+	repo            authservice.SettingsRepository
 	nth, calls      int
 	exclusive       bool
 	locked, release chan struct{}
@@ -245,22 +248,25 @@ func (m *scheduledManager) Do(ctx context.Context, fn func(context.Context) erro
 	})
 }
 func serviceWithManager(fixture *fixture, m authservice.Manager) *authservice.Service {
-	return authservice.New(
-		fixture.repo,
-		m,
-		fixture.hash,
-		authcrypto.NewTOTPCodes(),
-		protector{},
-		fixture.signerID,
-		func() time.Time { return fixture.now },
-		authservice.Config{
+	return authservice.New(authservice.Params{
+		Settings:  fixture.repo,
+		Users:     fixture.repo,
+		Sessions:  fixture.repo,
+		TOTP:      fixture.repo,
+		Manager:   m,
+		Hasher:    fixture.hash,
+		Codes:     authcrypto.NewTOTPCodes(),
+		Protector: protector{},
+		SignerID:  fixture.signerID,
+		Now:       func() time.Time { return fixture.now },
+		Config: authservice.Config{
 			TempPasswordTTL:   24 * time.Hour,
 			SessionTTL:        12 * time.Hour,
 			SessionIdleTTL:    30 * time.Minute,
 			LimitedSessionTTL: 10 * time.Minute,
 			TOTPDraftTTL:      5 * time.Minute,
 		},
-	)
+	})
 }
 
 // Policy and setup/login/reset must resolve in the settings-lock order. A
@@ -459,14 +465,17 @@ func TestAuthenticateConcurrentExpiryCleanup(t *testing.T) {
 			})
 		}))
 		calls := 0
-		service := authservice.New(
-			fixture.repo,
-			fixture.manager,
-			fixture.hash,
-			authcrypto.NewTOTPCodes(),
-			protector{},
-			fixture.signerID,
-			func() time.Time {
+		service := authservice.New(authservice.Params{
+			Settings:  fixture.repo,
+			Users:     fixture.repo,
+			Sessions:  fixture.repo,
+			TOTP:      fixture.repo,
+			Manager:   fixture.manager,
+			Hasher:    fixture.hash,
+			Codes:     authcrypto.NewTOTPCodes(),
+			Protector: protector{},
+			SignerID:  fixture.signerID,
+			Now: func() time.Time {
 				calls++
 				if calls == 1 {
 					return fixture.now
@@ -476,8 +485,8 @@ func TestAuthenticateConcurrentExpiryCleanup(t *testing.T) {
 
 				return fixture.now.Add(time.Second)
 			},
-			authservice.Config{},
-		)
+			Config: authservice.Config{},
+		})
 		go func() {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()

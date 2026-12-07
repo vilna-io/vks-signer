@@ -2,6 +2,7 @@ package transactionservice_test
 
 import (
 	"context"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"testing"
 	"time"
 
@@ -99,7 +100,7 @@ func businessPrincipal(
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
 
-	return authservice.New(repo, manager, nil, nil, nil, ids.SignerID{}, testNow, authservice.Config{}), principal
+	return authtest.NewAuthorizer(repo, manager, testNow), principal
 }
 
 func resetBusinessUser(
@@ -277,7 +278,7 @@ func (b *authorizationBarrier) Authorize(
 	return actor, err
 }
 
-type failingHumanAuditor struct{ inner *auditservice.Service }
+type failingHumanAuditor struct{ inner *auditservice.Chain }
 
 func (a failingHumanAuditor) Append(
 	ctx context.Context,

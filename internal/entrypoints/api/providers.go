@@ -5,7 +5,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
@@ -33,17 +32,6 @@ func ProvideDatabase(pool *pgxpool.Pool) *postgres.Database {
 // Signing and family View construction remain in the worker. The API's optional
 // context consumer only decodes accepted Bitcoin parameters; it does not prepare
 // plans, select a signing registry or admit any new network for signing.
-
-// noCeremonyDescriptors, this process's answer to the account service's
-// admission seam, lives in descriptors.go: a method cannot stand in a
-// providers.go, which lint:providers holds to wiring and nothing else
-
-// ProvideBackendDescriptors hands the account service this process's own
-// answer to the admission seam: the empty list of descriptors.go, which is the
-// honest one for a process that runs no ceremony at all.
-func ProvideBackendDescriptors() accountservice.BackendDescriptors {
-	return noCeremonyDescriptors{}
-}
 
 // ProvideRequestTimeout and ProvideMaxInFlight hand transport the two chain
 // bounds as the plain typed values it declares, read from this

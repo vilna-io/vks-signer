@@ -178,8 +178,16 @@ func TestAnnounceStoresTheFamilyView(t *testing.T) {
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()}, viewSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   viewSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	stored, err := announcements.Announce(t.Context(), pendingTransaction(t))
 	require.NoError(t, err)
@@ -206,8 +214,16 @@ func TestAnnounceRefusesWhenViewRefuses(t *testing.T) {
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()}, refusingViewSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   refusingViewSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	_, err := announcements.Announce(t.Context(), pendingTransaction(t))
 	require.ErrorIs(t, err, transactiondomain.ErrIntentInvalid,
@@ -236,8 +252,16 @@ func TestAnnounceRefusesAnIntentForAnAccountThisSignerNeverHeld(t *testing.T) {
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{}, viewSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{},
+		Chains:   viewSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	_, err := announcements.Announce(t.Context(), pendingTransaction(t))
 	require.ErrorIs(t, err, errorz.TransactionIntentRefused)
@@ -287,8 +311,16 @@ func TestAnnounceRefusesAChainIDNoFamilyServes(t *testing.T) {
 				tc.bend(owner)
 			}
 
-			announcements := transactionservice.NewAnnouncements(
-				manager, repo, nil, &testAccounts{value: owner}, viewSet, nil, auditor, testNow)
+			announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+				Manager:  manager,
+				Repo:     repo,
+				Attempts: nil,
+				Accounts: &testAccounts{value: owner},
+				Chains:   viewSet,
+				Identity: nil,
+				Auditor:  auditor,
+				Now:      testNow,
+			})
 
 			candidate := pendingTransaction(t)
 			candidate.ChainGID = tc.chainGID
@@ -370,8 +402,16 @@ func TestAnnounceRefusesAChainOutsideTheAccountsNetworkSet(t *testing.T) {
 				owner = tc.owner(t)
 			}
 
-			announcements := transactionservice.NewAnnouncements(
-				manager, repo, nil, &testAccounts{value: owner}, viewSet, nil, auditor, testNow)
+			announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+				Manager:  manager,
+				Repo:     repo,
+				Attempts: nil,
+				Accounts: &testAccounts{value: owner},
+				Chains:   viewSet,
+				Identity: nil,
+				Auditor:  auditor,
+				Now:      testNow,
+			})
 
 			candidate := pendingTransaction(t)
 			if tc.chain != nil {
@@ -390,8 +430,16 @@ func TestAnnounceRefusesAChainOutsideTheAccountsNetworkSet(t *testing.T) {
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()}, viewSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   viewSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	_, err := announcements.Announce(t.Context(), pendingTransaction(t))
 	require.NoError(t, err, "an intent on a network the account admits was refused")
@@ -432,8 +480,16 @@ func TestAnnounceRefusesARowThatContradictsItsSignedIntent(t *testing.T) {
 			manager := &testManager{}
 			repo := &testRepository{manager: manager}
 			auditor := &testAuditor{manager: manager}
-			announcements := transactionservice.NewAnnouncements(
-				manager, repo, nil, &testAccounts{value: describedAccount()}, viewSet, nil, auditor, testNow)
+			announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+				Manager:  manager,
+				Repo:     repo,
+				Attempts: nil,
+				Accounts: &testAccounts{value: describedAccount()},
+				Chains:   viewSet,
+				Identity: nil,
+				Auditor:  auditor,
+				Now:      testNow,
+			})
 
 			candidate := pendingTransaction(t)
 			drift(candidate)
@@ -457,8 +513,16 @@ func TestAnnounceRefusesAKindLongerThanTheColumnThatStoresIt(t *testing.T) {
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()}, viewSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   viewSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	oversized := protocol.IntentKind(strings.Repeat("w", transactiondomain.MaxKindLength+1))
 
@@ -524,8 +588,16 @@ func TestAnnounceRefusesAMalformedCanonicalIntent(t *testing.T) {
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := transactionservice.NewAnnouncements(
-		manager, repo, nil, &testAccounts{value: describedAccount()}, viewSet, nil, auditor, testNow)
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     repo,
+		Attempts: nil,
+		Accounts: &testAccounts{value: describedAccount()},
+		Chains:   viewSet,
+		Identity: nil,
+		Auditor:  auditor,
+		Now:      testNow,
+	})
 
 	intent := pendingIntent(t)
 	intent.ExpiresAtUnixMs = intent.CreatedAtUnixMs // the window inverts

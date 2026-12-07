@@ -109,13 +109,8 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 		startLocked:         make(chan struct{}),
 		resumeStart:         make(chan struct{}),
 	}
-	auditor := auditservice.New(
-		live.manager,
-		postgres.NewAuditEventRepo(live.handle),
-		live.identity,
-		auditservice.NewRespMapper(),
-	)
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity)
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      live.manager,
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(live.handle),
@@ -126,7 +121,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 		Identity:     live.identity,
 		Now:          liveNow,
 	})
-	admission := accountservice.New(accountservice.Dependencies{
+	admission := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     live.manager,
 		Accounts:    accounts,
 		Vaults:      postgres.NewVaultRepo(live.handle),

@@ -11,6 +11,7 @@ import "github.com/google/wire"
 var ProviderSet = wire.NewSet(
 	ProvideAuthorizer,
 	New,
+	wire.Struct(new(Params), "*"),
 	NewRespMapper,
 
 	ProvideHubPairingRepository,
@@ -18,5 +19,6 @@ var ProviderSet = wire.NewSet(
 	ProvideIdentity,
 	ProvideEnrollment,
 	ProvideAuditAppender,
+	ProvideHumanAuditAppender,
 	ProvideAttemptTTL,
 )

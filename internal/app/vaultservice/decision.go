@@ -45,9 +45,6 @@ func (s *Service) DecideAuthenticated(
 	principal auth.Principal,
 	dto DecideDTO,
 ) (DecideResp, error) {
-	if s.authorizer == nil {
-		return DecideResp{}, werr.Wrapf(errorz.BackendFailure, "authenticated decisions require configuration")
-	}
 	// Before the vault is even read: an unknown verdict compared against a
 	// stored one would read as "different", and a manager's typo would come
 	// back as a conflict on a decision nobody made.
@@ -247,7 +244,7 @@ func (s *Service) commit(
 	// hash — the chain records that a decision happened, never what was in it.
 	// proposed.DecidedAt, not committedAt: the chain records the decision that
 	// was signed, at the instant its artifact says it was made.
-	_, err = s.humanAuditor.AppendWithActor(
+	_, err = s.auditor.AppendWithActor(
 		ctx,
 		audit.VaultSubject(locked.VaultID),
 		effects.auditEvent,

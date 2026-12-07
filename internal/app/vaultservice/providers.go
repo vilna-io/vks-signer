@@ -8,26 +8,39 @@ import (
 )
 
 var (
-	_ Repository    = (*postgres.VaultRepo)(nil)
-	_ Manager       = (*postgres.Manager)(nil)
-	_ AuditAppender = (*auditservice.Service)(nil)
-	_ Identity      = (*keyprotector.APICustodian)(nil)
+	_ Repository             = (*postgres.VaultRepo)(nil)
+	_ AnnouncementRepository = (*postgres.VaultRepo)(nil)
+	_ Manager                = (*postgres.Manager)(nil)
+	_ AuditAppender          = (*auditservice.Chain)(nil)
+	_ HumanAuditAppender     = (*auditservice.Chain)(nil)
+	_ Identity               = (*keyprotector.APICustodian)(nil)
+	_ AnnouncementIdentity   = (*keyprotector.SignerCustodian)(nil)
+	_ Authorizer             = (*authservice.Service)(nil)
 )
 
 func ProvideRepository(repo *postgres.VaultRepo) Repository { return repo }
+
+func ProvideAnnouncementRepository(repo *postgres.VaultRepo) AnnouncementRepository { return repo }
 
 func ProvideManager(manager *postgres.Manager) Manager { return manager }
 
 // ProvideIdentity narrows the custodian to the one signing domain a vault
 // decision may use. Only the API process holds a custodian that can sign one
-// at all: the signer process binds this port to a value that refuses
-// (internal/workers/announcementresponder).
+// at all; the signer process's announcements see its public metadata only.
 func ProvideIdentity(custodian *keyprotector.APICustodian) Identity { return custodian }
 
-// ProvideAuditAppender binds the append-only chain. The decision transaction
-// is the caller: auditservice opens none of its own.
-func ProvideAuditAppender(service *auditservice.Service) AuditAppender { return service }
+// ProvideAnnouncementIdentity narrows the signer process's custodian to the
+// public half of its identity, which is all an announcement reads.
+func ProvideAnnouncementIdentity(custodian *keyprotector.SignerCustodian) AnnouncementIdentity {
+	return custodian
+}
 
-var _ Authorizer = (*authservice.Service)(nil)
+// ProvideAuditAppender binds the append-only chain. The adopting transaction
+// is the caller: auditservice opens none of its own.
+func ProvideAuditAppender(chain *auditservice.Chain) AuditAppender { return chain }
+
+// ProvideHumanAuditAppender binds the same chain's attributed append. The
+// decision transaction is the caller.
+func ProvideHumanAuditAppender(chain *auditservice.Chain) HumanAuditAppender { return chain }
 
 func ProvideAuthorizer(service *authservice.Service) Authorizer { return service }

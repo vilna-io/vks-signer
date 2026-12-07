@@ -87,22 +87,25 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	// Existing auth service verifies salt32 and enters pending activation.
 	database := postgres.NewDatabase(pool)
 	signer := ids.NewSignerID()
-	service := authservice.New(
-		postgres.NewAuthRepo(database),
-		postgres.NewManager(database),
-		authcrypto.NewPasswordHasher(),
-		authcrypto.NewTOTPCodes(),
-		nil,
-		signer,
-		time.Now,
-		authservice.Config{
+	service := authservice.New(authservice.Params{
+		Settings:  postgres.NewAuthRepo(database),
+		Users:     postgres.NewAuthRepo(database),
+		Sessions:  postgres.NewAuthRepo(database),
+		TOTP:      postgres.NewAuthRepo(database),
+		Manager:   postgres.NewManager(database),
+		Hasher:    authcrypto.NewPasswordHasher(),
+		Codes:     authcrypto.NewTOTPCodes(),
+		Protector: nil,
+		SignerID:  signer,
+		Now:       time.Now,
+		Config: authservice.Config{
 			TempPasswordTTL:   24 * time.Hour,
 			SessionTTL:        12 * time.Hour,
 			SessionIdleTTL:    30 * time.Minute,
 			LimitedSessionTTL: 10 * time.Minute,
 			TOTPDraftTTL:      5 * time.Minute,
 		},
-	)
+	})
 	issued, err := service.CreateSession(
 		t.Context(),
 		authservice.CreateSessionDTO{Login: "owner", Password: []byte("temporary recovery input")},

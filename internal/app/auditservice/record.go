@@ -16,7 +16,7 @@ import (
 // transaction for evidence that must survive rejection of the incoming claim.
 type Records struct {
 	manager RecordManager
-	service *Service
+	chain   *Chain
 }
 
 // RecordManager is the transaction boundary one standalone append needs. It is
@@ -26,8 +26,8 @@ type RecordManager interface {
 	Do(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
-func NewRecords(manager RecordManager, service *Service) *Records {
-	return &Records{manager: manager, service: service}
+func NewRecords(manager RecordManager, chain *Chain) *Records {
+	return &Records{manager: manager, chain: chain}
 }
 
 // Record appends one link of the append-only chain in a transaction of its
@@ -40,7 +40,7 @@ func (r *Records) Record(
 	occurredAt time.Time,
 ) error {
 	err := r.manager.Do(ctx, func(ctx context.Context) error {
-		_, appendErr := r.service.Append(ctx, subject, eventType, payloadHash, occurredAt)
+		_, appendErr := r.chain.Append(ctx, subject, eventType, payloadHash, occurredAt)
 
 		return appendErr
 	})

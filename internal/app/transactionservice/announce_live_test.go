@@ -43,9 +43,16 @@ func (l *liveTransactions) announcementsAt(
 ) *transactionservice.Announcements {
 	t.Helper()
 
-	return transactionservice.NewAnnouncements(
-		l.manager, l.repo, postgres.NewCeremonyAttemptRepo(l.handle),
-		postgres.NewAccountRepo(l.handle), viewSet, l.identity, l.audit, now)
+	return transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  l.manager,
+		Repo:     l.repo,
+		Attempts: postgres.NewCeremonyAttemptRepo(l.handle),
+		Accounts: postgres.NewAccountRepo(l.handle),
+		Chains:   viewSet,
+		Identity: l.identity,
+		Auditor:  l.audit,
+		Now:      now,
+	})
 }
 
 func TestAnnouncingOneIntentTwiceWritesOneRowAndOneEvent(t *testing.T) {
@@ -92,12 +99,17 @@ func TestARefusedIntentIsStoredTerminallyAndAnsweredFromTheRow(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveTransactions(t, nil, testNow)
-	announcements := transactionservice.NewAnnouncements(
-		live.manager, live.repo, postgres.NewCeremonyAttemptRepo(live.handle),
-		postgres.NewAccountRepo(live.handle),
-		//nolint:exhaustive // the fixture account's format resolves to EVM alone.
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  live.manager,
+		Repo:     live.repo,
+		Attempts: postgres.NewCeremonyAttemptRepo(live.handle),
+		Accounts: postgres.NewAccountRepo(live.handle),
+		Chains://nolint:exhaustive // the fixture account's format resolves to EVM alone.
 		chain.Set{protocol.FamilyEVM: refusingView{}},
-		live.identity, live.audit, testNow)
+		Identity: live.identity,
+		Auditor:  live.audit,
+		Now:      testNow,
+	})
 
 	candidate := pendingTransaction(t)
 
@@ -155,12 +167,17 @@ func TestARefusalLogsItsClassAndNeverThePayload(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveTransactions(t, nil, testNow)
-	announcements := transactionservice.NewAnnouncements(
-		live.manager, live.repo, postgres.NewCeremonyAttemptRepo(live.handle),
-		postgres.NewAccountRepo(live.handle),
-		//nolint:exhaustive // the fixture account's format resolves to EVM alone.
+	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  live.manager,
+		Repo:     live.repo,
+		Attempts: postgres.NewCeremonyAttemptRepo(live.handle),
+		Accounts: postgres.NewAccountRepo(live.handle),
+		Chains://nolint:exhaustive // the fixture account's format resolves to EVM alone.
 		chain.Set{protocol.FamilyEVM: quotingRefusal{}},
-		live.identity, live.audit, testNow)
+		Identity: live.identity,
+		Auditor:  live.audit,
+		Now:      testNow,
+	})
 
 	// The premise: the family really does put the canary in its refusal, so
 	// every absence below is this signer's doing rather than the fixture's.
@@ -1318,16 +1335,16 @@ func TestParticipationValidatesEveryAttemptIdentityAxis(t *testing.T) {
 			before, err := attempts.GetByAttemptID(t.Context(), attemptID)
 			require.NoError(t, err)
 			parentBefore := live.read(t, approved.IntentID)
-			guarded := transactionservice.NewAnnouncements(
-				live.manager,
-				live.repo,
-				participationAttemptRead{AttemptRepository: attempts, change: change},
-				postgres.NewAccountRepo(live.handle),
-				viewSet,
-				live.identity,
-				live.audit,
-				testNow,
-			)
+			guarded := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+				Manager:  live.manager,
+				Repo:     live.repo,
+				Attempts: participationAttemptRead{AttemptRepository: attempts, change: change},
+				Accounts: postgres.NewAccountRepo(live.handle),
+				Chains:   viewSet,
+				Identity: live.identity,
+				Auditor:  live.audit,
+				Now:      testNow,
+			})
 			require.ErrorIs(
 				t,
 				guarded.CompleteParticipation(t.Context(), approved.IntentID, attemptID),

@@ -19,7 +19,7 @@ import (
 )
 
 type closeHarness struct {
-	service   *accountservice.Service
+	service   *accountservice.Lifecycle
 	accounts  *closeAccounts
 	materials *closeMaterials
 	epochs    *closeEpochs
@@ -33,7 +33,7 @@ func newCloseHarness(stored *account.Account) *closeHarness {
 		epochs:    &closeEpochs{},
 		auditor:   &admitAuditor{},
 	}
-	harness.service = accountservice.New(accountservice.Dependencies{
+	harness.service = accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   admitTestManager{},
 		Accounts:  harness.accounts,
 		Materials: harness.materials,

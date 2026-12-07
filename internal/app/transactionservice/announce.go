@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -29,15 +30,51 @@ import (
 // be one transaction. Splitting it across two services would leave a window in
 // which a SIGNING transaction names no attempt, which the database refuses
 // outright.
+//
+// Kind: worker-facing surface.
 type Announcements struct {
 	manager  Manager
 	repo     AnnouncementRepository
 	attempts AttemptRepository
 	accounts AnnouncementAccounts
 	chains   chain.Set
-	identity Identity
+	identity AnnouncementIdentity
 	auditor  AuditAppender
 	now      func() time.Time
+}
+
+// AnnouncementsParams is NewAnnouncements' argument. It is a struct because
+// eight positional parameters of port types is a call nobody can read, and a
+// transposed pair of them would compile.
+type AnnouncementsParams struct {
+	Manager  Manager
+	Repo     AnnouncementRepository
+	Attempts AttemptRepository
+	Accounts AnnouncementAccounts
+	Chains   chain.Set
+	Identity AnnouncementIdentity
+	Auditor  AuditAppender
+	Now      func() time.Time
+}
+
+// AuditAppender writes one link of the append-only chain inside the caller's
+// transaction. It opens no transaction of its own, which is what lets an
+// announcement and its evidence commit or roll back together.
+type AuditAppender interface {
+	Append(
+		ctx context.Context,
+		subject audit.Subject,
+		eventType audit.EventType,
+		payloadHash string,
+		occurredAt time.Time,
+	) (*audit.Event, error)
+}
+
+// AnnouncementIdentity is the public half of this signer's identity: who it
+// is, and nothing it can sign with. Verifying a stored approval reads it and
+// signs nothing.
+type AnnouncementIdentity interface {
+	Metadata(ctx context.Context) (domainsigner.Identity, error)
 }
 
 // AttemptRepository is the adopted-attempt table, as this package needs it.
@@ -53,6 +90,7 @@ type AttemptRepository interface {
 // already declares.
 type AnnouncementRepository interface {
 	Repository
+	Insert(ctx context.Context, value *transactiondomain.Transaction) (bool, error)
 	UpdateSigningAttempt(
 		ctx context.Context,
 		value *transactiondomain.Transaction,
@@ -75,19 +113,16 @@ type AnnouncementRepository interface {
 	) (int64, error)
 }
 
-func NewAnnouncements(
-	manager Manager,
-	repo AnnouncementRepository,
-	attempts AttemptRepository,
-	accounts AnnouncementAccounts,
-	chains chain.Set,
-	identity Identity,
-	auditor AuditAppender,
-	now func() time.Time,
-) *Announcements {
+func NewAnnouncements(params AnnouncementsParams) *Announcements {
 	return &Announcements{
-		manager: manager, repo: repo, attempts: attempts, accounts: accounts,
-		chains: chains, identity: identity, auditor: auditor, now: now,
+		manager:  params.Manager,
+		repo:     params.Repo,
+		attempts: params.Attempts,
+		accounts: params.Accounts,
+		chains:   params.Chains,
+		identity: params.Identity,
+		auditor:  params.Auditor,
+		now:      params.Now,
 	}
 }
 

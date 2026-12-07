@@ -18,7 +18,7 @@ func TestListAndCountValidatesAuditPaginationBeforeManager(t *testing.T) {
 
 	manager := &auditListTestManager{}
 	repo := &auditListTestRepository{}
-	service := testNew(t, manager, repo, &appendIdentity{}, auditservice.NewRespMapper())
+	service := testNew(t, manager, repo, auditservice.NewRespMapper())
 
 	_, err := service.ListAndCount(t.Context(), auditservice.ListDTO{Pagination: auditservice.Pagination{SortBy: "-"}})
 	require.Error(t, err)

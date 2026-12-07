@@ -3,7 +3,6 @@ package announcementresponder
 import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -14,10 +13,6 @@ import (
 // adapters on the other side never import this package.
 
 var (
-	_ IdentityMetadata            = (*keyprotector.SignerCustodian)(nil)
-	_ vaultservice.Identity       = noDecisionIdentity{identity: nil}
-	_ transactionservice.Identity = noDecisionIdentity{identity: nil}
-
 	_ Vaults          = (*vaultservice.Announcements)(nil)
 	_ AcceptedVaults  = (*postgres.VaultRepo)(nil)
 	_ Accounts        = (*accountservice.Ceremonies)(nil)
@@ -25,20 +20,6 @@ var (
 	_ Envelopes       = (*keyprotector.SignerCustodian)(nil)
 	_ AdoptedAttempts = (*accountservice.Ceremonies)(nil)
 )
-
-// The worker exposes its public identity but cannot sign manager decisions.
-// It signs session hellos, certificate acceptances and audit links through
-// separate custody capabilities; both decision bindings use noDecisionIdentity.
-
-func ProvideVaultDecisionIdentity(custodian *keyprotector.SignerCustodian) vaultservice.Identity {
-	return noDecisionIdentity{identity: custodian}
-}
-
-func ProvideTransactionDecisionIdentity(
-	custodian *keyprotector.SignerCustodian,
-) transactionservice.Identity {
-	return noDecisionIdentity{identity: custodian}
-}
 
 // The application seams this worker reacts through.
 

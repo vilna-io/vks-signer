@@ -1,4 +1,4 @@
-package bootstrap
+package responder
 
 import (
 	"context"
@@ -56,7 +56,7 @@ func (a ceremoniesAdapter) Activate(ctx context.Context, activation announcement
 }
 
 // closerAdapter translates the closure the account service answers.
-type closerAdapter struct{ service *accountservice.Service }
+type closerAdapter struct{ service *accountservice.Lifecycle }
 
 func (a closerAdapter) Close(
 	ctx context.Context,

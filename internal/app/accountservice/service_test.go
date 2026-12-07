@@ -20,7 +20,7 @@ func TestListAndCountValidatesAccountPaginationBeforeManager(t *testing.T) {
 
 	manager := &accountListTestManager{}
 	repo := &accountListTestRepository{}
-	service := testNew(t, accountservice.Dependencies{
+	service := testNew(t, managementDependencies{
 		Manager: manager, Accounts: repo, RespMapper: accountservice.NewRespMapper(),
 	})
 
@@ -39,7 +39,7 @@ func TestListAndCountValidatesAccountPaginationBeforeManager(t *testing.T) {
 func TestFindReportsAnUnknownAccountAsTheNotFoundSentinel(t *testing.T) {
 	t.Parallel()
 
-	service := testNew(t, accountservice.Dependencies{
+	service := testNew(t, managementDependencies{
 		Manager:    &accountListTestManager{},
 		Accounts:   &accountListTestRepository{absent: true},
 		RespMapper: accountservice.NewRespMapper(),

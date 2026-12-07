@@ -15,21 +15,16 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
-func closeLiveService(live *liveCeremonies) *accountservice.Service {
+func closeLiveService(live *liveCeremonies) *accountservice.Lifecycle {
 	manager := live.manager
 
-	return accountservice.New(accountservice.Dependencies{
+	return accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:   manager,
 		Accounts:  postgres.NewAccountRepo(live.handle),
 		Materials: postgres.NewMaterialRepo(live.handle),
 		Epochs:    postgres.NewEpochRepo(live.handle),
-		Auditor: auditservice.New(
-			manager,
-			postgres.NewAuditEventRepo(live.handle),
-			live.identity,
-			auditservice.NewRespMapper(),
-		),
-		Now: liveNow,
+		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity),
+		Now:       liveNow,
 	})
 }
 

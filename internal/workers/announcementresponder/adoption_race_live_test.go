@@ -18,7 +18,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -215,7 +215,7 @@ type raceStage struct {
 	handle     *postgres.Database
 	manager    *postgres.Manager
 	self       *liveSigner
-	accounts   *accountservice.Service
+	accounts   *accountservice.Lifecycle
 	ceremonies *accountservice.Ceremonies
 	admissions *accountservice.Admissions
 	evidence   *auditservice.Records
@@ -231,14 +231,14 @@ func newRaceStage(t *testing.T) *raceStage {
 	seedSettingsRow(t, self, "race-stage")
 
 	manager := postgres.NewManager(handle)
-	auditor := auditservice.New(manager, postgres.NewAuditEventRepo(handle), self, auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(handle), self)
 	accountRepo := postgres.NewAccountRepo(handle)
 	vaultRepo := postgres.NewVaultRepo(handle)
 
 	// The admission door is REAL here, and it has to be: the property these
 	// tests pin is that a refused attempt leaves no account behind, and a faked
 	// admission cannot show it either way.
-	accounts := accountservice.New(accountservice.Dependencies{
+	accounts := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     manager,
 		Accounts:    accountRepo,
 		Vaults:      vaultRepo,
@@ -250,7 +250,7 @@ func newRaceStage(t *testing.T) *raceStage {
 		Now:         testNow,
 	})
 
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      manager,
 		Accounts:     accountRepo,
 		Epochs:       postgres.NewEpochRepo(handle),
@@ -413,8 +413,8 @@ func (r *raceStage) node(t *testing.T, sample *fixture, attempt ids.AttemptID) *
 		Vaults:         nil,
 		AcceptedVaults: r.vaults,
 		Accounts:       r.ceremonies,
-		Admissions:     bootstrap.ProvideAdmissions(r.admissions),
-		Ceremonies:     bootstrap.ProvideCeremonies(r.ceremonies),
+		Admissions:     responder.ProvideAdmissions(r.admissions),
+		Ceremonies:     responder.ProvideCeremonies(r.ceremonies),
 		Transactions:   nil,
 		Evidence:       r.evidence,
 		Execution:      execution,

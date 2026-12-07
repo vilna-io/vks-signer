@@ -55,7 +55,7 @@ import (
 // key-generation slot forever — so it composes the same two halves itself
 // (Admissions.Start). This method is the composition, not a second
 // implementation of either half.
-func (s *Service) Admit(ctx context.Context, manifest artifacts.AccountManifest) (*account.Account, error) {
+func (s *Lifecycle) Admit(ctx context.Context, manifest artifacts.AccountManifest) (*account.Account, error) {
 	admitted, owner, err := s.AdmitInTransaction(ctx, manifest)
 	if err != nil {
 		return nil, s.RecordAdmissionRefusal(ctx, owner, manifest, err)
@@ -76,7 +76,7 @@ func (s *Service) Admit(ctx context.Context, manifest artifacts.AccountManifest)
 // subject the evidence is filed under — no account exists to name, the refusal
 // being what stopped one being born. It is nil for a refusal taken before the
 // vault was resolved, and for a repeat that converged on the stored account.
-func (s *Service) AdmitInTransaction(
+func (s *Lifecycle) AdmitInTransaction(
 	ctx context.Context, manifest artifacts.AccountManifest,
 ) (*account.Account, *vault.Vault, error) {
 	err := manifest.Validate()
@@ -163,7 +163,7 @@ func converge(
 // manager accepted. The consent is the whole point of the door: a vault that
 // is merely invited, or one the manager rejected or let expire, is not a
 // foundation for an account, whatever its roster promises.
-func (s *Service) admittedVault(
+func (s *Lifecycle) admittedVault(
 	ctx context.Context,
 	manifest artifacts.AccountManifest,
 ) (*vault.Vault, error) {
@@ -192,7 +192,7 @@ func (s *Service) admittedVault(
 // The manifest's own Validate has already pinned the suite to its scheme and
 // curve, so the suite alone names the protocol; matching more would let an
 // adapter's backend string veto a manifest the suite itself covers.
-func (s *Service) supportedSuite(manifest artifacts.AccountManifest) error {
+func (s *Lifecycle) supportedSuite(manifest artifacts.AccountManifest) error {
 	for _, descriptor := range s.descriptors.Descriptors() {
 		if descriptor.Suite == manifest.Protocol.Suite {
 			return nil
@@ -225,7 +225,7 @@ func (s *Service) supportedSuite(manifest artifacts.AccountManifest) error {
 // record of the refusal to a transaction that never commits. That append is
 // the caller's step (RecordAdmissionRefusal), because the transaction this
 // function joins may be a wider one the caller opened.
-func (s *Service) commit(
+func (s *Lifecycle) commit(
 	ctx context.Context,
 	owner *vault.Vault,
 	manifest artifacts.AccountManifest,
@@ -283,7 +283,7 @@ func (s *Service) commit(
 // on the stored row).
 //
 // The gates decide whether a NEW account may exist. This one already does.
-func (s *Service) admitLocked(
+func (s *Lifecycle) admitLocked(
 	ctx context.Context,
 	owner *vault.Vault,
 	manifest artifacts.AccountManifest,
@@ -325,7 +325,7 @@ func (s *Service) admitLocked(
 // repository catches the one it cannot -- a duplicate that committed between
 // the two -- by converging on the stored row; either way the chain grows once
 // per account, not once per announcement.
-func (s *Service) write(
+func (s *Lifecycle) write(
 	ctx context.Context,
 	manifest artifacts.AccountManifest,
 	admitted *account.Account,
@@ -369,7 +369,7 @@ func (s *Service) write(
 // makes the lock the serialisation point for the whole body: the ceiling, the
 // convergence read and the count all come from one view, or two admissions
 // racing for the last slot both find room.
-func (s *Service) underCeiling(ctx context.Context, settings *domainsettings.Settings) error {
+func (s *Lifecycle) underCeiling(ctx context.Context, settings *domainsettings.Settings) error {
 	if settings == nil {
 		// The manager has never named this signer, so no ceiling exists to
 		// admit against. Refused rather than defaulted: a ceiling nobody set
@@ -397,7 +397,7 @@ func (s *Service) underCeiling(ctx context.Context, settings *domainsettings.Set
 // vaultIsFree enforces one key generation per vault at a time.
 // An account that reached ACTIVE or FAILED is finished with the roster
 // and does not hold it; only an unfinished one does.
-func (s *Service) vaultIsFree(ctx context.Context, owner *vault.Vault) error {
+func (s *Lifecycle) vaultIsFree(ctx context.Context, owner *vault.Vault) error {
 	unfinished, err := s.accounts.CountUnfinishedByVault(ctx, owner.VaultID)
 	if err != nil {
 		return werr.Wrapf(err, "counting the vault's unfinished accounts")
@@ -429,7 +429,7 @@ func (s *Service) vaultIsFree(ctx context.Context, owner *vault.Vault) error {
 // remint the Hub is not entitled to is not a decision the ADMISSION made, and
 // has nothing to record here. owner is nil for a refusal taken before the
 // vault was resolved, and there is then no subject to file evidence under.
-func (s *Service) RecordAdmissionRefusal(
+func (s *Lifecycle) RecordAdmissionRefusal(
 	ctx context.Context,
 	owner *vault.Vault,
 	manifest artifacts.AccountManifest,

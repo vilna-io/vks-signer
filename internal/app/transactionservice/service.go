@@ -15,7 +15,6 @@ import (
 )
 
 type Repository interface {
-	Insert(ctx context.Context, value *transactiondomain.Transaction) (bool, error)
 	GetByIntentID(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, error)
 	GetLockByIntentID(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, error)
 	UpdateDecision(ctx context.Context, value *transactiondomain.Transaction) (int64, error)
@@ -32,19 +31,6 @@ type Manager interface {
 	DoConsistentRead(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
-// AuditAppender writes one link of the append-only chain inside the caller's
-// transaction. It opens no transaction of its own, which is what lets a
-// decision and its evidence commit or roll back together.
-type AuditAppender interface {
-	Append(
-		ctx context.Context,
-		subject audit.Subject,
-		eventType audit.EventType,
-		payloadHash string,
-		occurredAt time.Time,
-	) (*audit.Event, error)
-}
-
 type Authorizer interface {
 	Authorize(
 		ctx context.Context,
@@ -54,6 +40,10 @@ type Authorizer interface {
 	) (auth.Actor, error)
 }
 
+// HumanAuditAppender writes one link of the append-only chain inside the
+// caller's transaction, attributed to the human who decided. It opens no
+// transaction of its own, which is what lets a decision and its evidence commit
+// or roll back together.
 type HumanAuditAppender interface {
 	AppendWithActor(
 		ctx context.Context,
@@ -65,10 +55,12 @@ type HumanAuditAppender interface {
 	) (*audit.Event, error)
 }
 
+// Service is the manager-facing surface over transaction intents: the reads and
+// the decision. The Hub's announcements are the signer process's own half
+// (Announcements).
 type Service struct {
 	authorizer   Authorizer
-	humanAuditor HumanAuditAppender
-	auditor      AuditAppender
+	auditor      HumanAuditAppender
 	domainMapper DomainMapper
 	identity     Identity
 	manager      Manager
@@ -77,49 +69,41 @@ type Service struct {
 	now          func() time.Time
 }
 
-func New(
-	auditor AuditAppender,
-	domainMapper DomainMapper,
-	identity Identity,
-	manager Manager,
-	repo Repository,
-	respMapper RespMapper,
-	now func() time.Time,
-) *Service {
-	return &Service{
-		auditor:    auditor,
-		authorizer: nil, humanAuditor: nil,
-		domainMapper: domainMapper,
-		identity:     identity,
-		manager:      manager,
-		repo:         repo,
-		respMapper:   respMapper,
-		now:          now,
-	}
+// Params is New's argument. It is a struct because eight positional parameters
+// of port types is a call nobody can read, and a transposed pair of them would
+// compile.
+type Params struct {
+	Authorizer   Authorizer
+	Auditor      HumanAuditAppender
+	DomainMapper DomainMapper
+	Identity     Identity
+	Manager      Manager
+	Repo         Repository
+	RespMapper   RespMapper
+	Now          func() time.Time
 }
 
-// NewAuthenticated composes management access; New remains the worker's automatic-business constructor.
-func NewAuthenticated(authorizer Authorizer,
-	auditor AuditAppender,
-	domainMapper DomainMapper,
-	identity Identity,
-	manager Manager,
-	repo Repository,
-	respMapper RespMapper,
-	now func() time.Time,
-) (*Service, error) {
-	if authorizer == nil {
+// New composes management access. The authorizer and the human-attributing
+// auditor are required: a decision with no one to ask or no one to name is
+// refused at composition rather than at the first request.
+func New(params Params) (*Service, error) {
+	if params.Authorizer == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "authorizer is required")
 	}
-	human, ok := auditor.(HumanAuditAppender)
-	if !ok {
+	if params.Auditor == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "human audit appender is required")
 	}
-	value := New(auditor, domainMapper, identity, manager, repo, respMapper, now)
-	value.authorizer = authorizer
-	value.humanAuditor = human
 
-	return value, nil
+	return &Service{
+		authorizer:   params.Authorizer,
+		auditor:      params.Auditor,
+		domainMapper: params.DomainMapper,
+		identity:     params.Identity,
+		manager:      params.Manager,
+		repo:         params.Repo,
+		respMapper:   params.RespMapper,
+		now:          params.Now,
+	}, nil
 }
 
 // Find returns a transaction or the public NotFound sentinel when no row exists.
@@ -191,10 +175,6 @@ func (s *Service) authorize(ctx context.Context, principal auth.Principal) (audi
 }
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
-	if s.authorizer == nil {
-		return werr.Wrap(errorz.BackendFailure)
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionReadWork, nil)
 

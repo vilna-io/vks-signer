@@ -1,4 +1,4 @@
-package bootstrap_test
+package responder_test
 
 import (
 	"testing"

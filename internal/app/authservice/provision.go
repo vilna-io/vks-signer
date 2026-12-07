@@ -25,7 +25,7 @@ type PendingOwner struct {
 func (s *Service) InitialOwnerNeeded(ctx context.Context) (bool, error) {
 	var needed bool
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
-		settings, err := s.repo.LockSettings(ctx, false)
+		settings, err := s.settings.LockSettings(ctx, false)
 		if err != nil {
 			return operationError("owner provisioning", err)
 		}
@@ -100,7 +100,7 @@ func (s *Service) ProvisionFreshOwner(ctx context.Context, candidate PendingOwne
 }
 
 func (s *Service) provisionOwnerLocked(ctx context.Context, candidate PendingOwner) (bool, error) {
-	settings, err := s.repo.LockSettings(ctx, true)
+	settings, err := s.settings.LockSettings(ctx, true)
 	if err != nil {
 		return false, operationError("lock owner settings", err)
 	}
@@ -113,12 +113,12 @@ func (s *Service) provisionOwnerLocked(ctx context.Context, candidate PendingOwn
 	if err != nil {
 		return false, err
 	}
-	err = s.repo.InsertUser(ctx, user)
+	err = s.users.InsertUser(ctx, user)
 	if err != nil {
 		return false, operationError("insert initial owner", err)
 	}
 	settings.MarkProvisioned(candidate.UserID, now)
-	err = s.repo.UpdateSettings(ctx, settings)
+	err = s.settings.UpdateSettings(ctx, settings)
 	if err != nil {
 		return false, operationError("mark owner provisioned", err)
 	}
@@ -145,7 +145,7 @@ func (s *Service) verifyProvisionedOwner(ctx context.Context, settings auth.Sett
 	if !settings.ProvisionedAt.Valid || settings.InitialOwnerID.IsZero() {
 		return auth.ErrStateConflict
 	}
-	users, err := s.repo.LockUsers(ctx, []auth.UserID{settings.InitialOwnerID})
+	users, err := s.users.LockUsers(ctx, []auth.UserID{settings.InitialOwnerID})
 	if err != nil {
 		return operationError("owner state", err)
 	}

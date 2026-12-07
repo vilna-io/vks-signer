@@ -30,9 +30,6 @@ func (s *Service) DecideAuthenticated(
 	principal auth.Principal,
 	dto DecideDTO,
 ) (DecideResp, error) {
-	if s.authorizer == nil {
-		return DecideResp{}, werr.Wrapf(errorz.BackendFailure, "authenticated decisions require configuration")
-	}
 	decision, err := s.domainMapper.ToDecision(dto)
 	if err != nil {
 		return DecideResp{}, werr.Wrapf(err, "reading the manager's verdict")
@@ -245,7 +242,7 @@ func (s *Service) commit(
 
 	// proposed.DecidedAt, not committedAt: the chain records the decision that
 	// was signed, at the instant its artifact says it was made.
-	_, err = s.humanAuditor.AppendWithActor(
+	_, err = s.auditor.AppendWithActor(
 		ctx,
 		audit.AccountSubject(locked.AccountID),
 		effects.auditEvent,

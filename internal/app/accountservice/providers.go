@@ -13,6 +13,7 @@ import (
 // binding belongs to that process's composition root.
 
 var (
+	_ AccountReader     = (*postgres.AccountRepo)(nil)
 	_ AccountRepository = (*postgres.AccountRepo)(nil)
 	_ Accounts          = (*postgres.AccountRepo)(nil)
 	_ CloseMaterials    = (*postgres.MaterialRepo)(nil)
@@ -24,10 +25,14 @@ var (
 	_ VaultReader       = (*postgres.VaultRepo)(nil)
 	_ SettingsReader    = (*postgres.SettingsRepo)(nil)
 	_ Manager           = (*postgres.Manager)(nil)
-	_ AuditAppender     = (*auditservice.Service)(nil)
+	_ AuditAppender     = (*auditservice.Chain)(nil)
 )
 
-// The manager-facing service's own ports.
+// The manager-facing service's own port.
+
+func ProvideAccountReader(repo *postgres.AccountRepo) AccountReader { return repo }
+
+// The lifecycle's own ports.
 
 func ProvideAccountRepository(repo *postgres.AccountRepo) AccountRepository { return repo }
 
@@ -65,14 +70,12 @@ func ProvideCertificateIdentity(custodian *keyprotector.SignerCustodian) Certifi
 
 func ProvideManager(manager *postgres.Manager) Manager { return manager }
 
-func ProvideAuditAppender(service *auditservice.Service) AuditAppender { return service }
+func ProvideAuditAppender(service *auditservice.Chain) AuditAppender { return service }
 
-var _ Admission = (*Service)(nil)
+var _ Admission = (*Lifecycle)(nil)
 
 // ProvideAdmission binds the admission door to the service that implements
-// both of its halves. It is the one app-to-app binding inside this package:
-// the two types are the manager's use case and the signer's, and the composite
-// that commits an announcement in one transaction needs both.
-func ProvideAdmission(service *Service) Admission { return service }
+// both of its halves.
+func ProvideAdmission(lifecycle *Lifecycle) Admission { return lifecycle }
 
 func ProvideAuthorizer(service *authservice.Service) Authorizer { return service }

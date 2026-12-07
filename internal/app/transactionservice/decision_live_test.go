@@ -65,7 +65,7 @@ func TestTransactionDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 func TestAFailingAuditAppendLeavesTheTransactionUndecided(t *testing.T) {
 	t.Parallel()
 
-	live := newLiveTransactions(t, func(inner transactionservice.AuditAppender) transactionservice.AuditAppender {
+	live := newLiveTransactions(t, func(inner auditing) auditing {
 		return poisonedAuditor{inner: inner}
 	}, testNow)
 	pending := live.seedPending(t)
@@ -199,13 +199,13 @@ type liveTransactions struct {
 	repo     *postgres.TransactionRepo
 	handle   *postgres.Database
 	pool     *pgxpool.Pool
-	audit    *auditservice.Service
+	audit    *auditservice.Chain
 	identity *liveIdentity
 }
 
 func newLiveTransactions(
 	t *testing.T,
-	wrap func(transactionservice.AuditAppender) transactionservice.AuditAppender,
+	wrap func(auditing) auditing,
 	now func() time.Time,
 ) *liveTransactions {
 	t.Helper()
@@ -216,10 +216,10 @@ func newLiveTransactions(
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)
-	auditor := auditservice.New(manager, postgres.NewAuditEventRepo(handle), identity, auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity)
 	repo := postgres.NewTransactionRepo(handle)
 
-	var appender transactionservice.AuditAppender = auditor
+	var appender auditing = auditor
 	if wrap != nil {
 		appender = wrap(appender)
 	}
@@ -376,7 +376,7 @@ func (l *liveTransactions) auditEvents(t *testing.T) []view.AuditEvent {
 // test proves is that BOTH writes disappear rather than that the second never
 // happened.
 type poisonedAuditor struct {
-	inner transactionservice.AuditAppender
+	inner auditing
 }
 
 func (p poisonedAuditor) Append(

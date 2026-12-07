@@ -3,6 +3,7 @@ package pairingservice_test
 import (
 	"context"
 	"errors"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"strconv"
 	"testing"
 	"time"
@@ -98,16 +99,7 @@ func businessPrincipal(
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
 
-	return authservice.New(
-		repo,
-		manager,
-		nil,
-		nil,
-		nil,
-		ids.SignerID{},
-		func() time.Time { return now },
-		authservice.Config{},
-	), principal
+	return authtest.NewAuthorizer(repo, manager, func() time.Time { return now }), principal
 }
 
 func resetBusinessUser(

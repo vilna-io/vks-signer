@@ -49,7 +49,7 @@ func TestAReannouncedVaultHandsBackTheCommittedDecisionUnchanged(t *testing.T) {
 		vaultservice.NewRespMapper(),
 		testNow,
 	)
-	announcements := vaultservice.NewAnnouncements(service.Service)
+	announcements := service.announcements
 
 	_, err := service.Decide(t.Context(), vaultservice.DecideDTO{
 		VaultID: repo.item.VaultID.UUID(), Decision: string(vault.DecisionAccepted),
@@ -108,7 +108,7 @@ func TestAnAnnouncementContradictingTheStoredVaultOverwritesNothing(t *testing.T
 		vaultservice.NewRespMapper(),
 		testNow,
 	)
-	announcements := vaultservice.NewAnnouncements(service.Service)
+	announcements := service.announcements
 
 	_, err := service.Decide(t.Context(), vaultservice.DecideDTO{
 		VaultID: repo.item.VaultID.UUID(), Decision: string(vault.DecisionAccepted),

@@ -44,7 +44,7 @@ type Closure struct {
 // Close applies the Hub's explicit terminal statement under the account row
 // lock. A live ceremony may finish native work, but every persistence door
 // rechecks this state before committing its outcome.
-func (s *Service) Close(
+func (s *Lifecycle) Close(
 	ctx context.Context,
 	accountID ids.AccountID,
 	manifestHash string,
@@ -79,7 +79,7 @@ func (s *Service) Close(
 	return result, nil
 }
 
-func (s *Service) closeLocked(
+func (s *Lifecycle) closeLocked(
 	ctx context.Context,
 	accountID ids.AccountID,
 	manifestHash string,
@@ -123,7 +123,7 @@ func (s *Service) closeLocked(
 	return Closure{Outcome: ClosureRetired, Account: locked}, nil
 }
 
-func (s *Service) retire(ctx context.Context, locked *account.Account, reason string) error {
+func (s *Lifecycle) retire(ctx context.Context, locked *account.Account, reason string) error {
 	now := s.now()
 	closeErr := locked.Close(reason, now)
 	if closeErr != nil {
@@ -162,7 +162,7 @@ func (s *Service) retire(ctx context.Context, locked *account.Account, reason st
 	return nil
 }
 
-func (s *Service) refuseClose(
+func (s *Lifecycle) refuseClose(
 	ctx context.Context,
 	locked *account.Account,
 	reason string,

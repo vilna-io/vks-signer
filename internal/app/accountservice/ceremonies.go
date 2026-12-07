@@ -103,6 +103,8 @@ type CertificateIdentity interface {
 }
 
 // Ceremonies owns the signer-side account ceremony writes.
+//
+// Kind: worker-facing surface.
 type Ceremonies struct {
 	manager      Manager
 	accounts     Accounts
@@ -115,10 +117,10 @@ type Ceremonies struct {
 	now          func() time.Time
 }
 
-// CeremoniesDependencies is Ceremonies' constructor argument. It is a struct
+// CeremoniesParams is Ceremonies' constructor argument. It is a struct
 // because eight positional parameters of five repository types is a call
 // nobody can read, and a transposed pair of them would compile.
-type CeremoniesDependencies struct {
+type CeremoniesParams struct {
 	Manager      Manager
 	Accounts     Accounts
 	Epochs       Epochs
@@ -130,17 +132,17 @@ type CeremoniesDependencies struct {
 	Now          func() time.Time
 }
 
-func NewCeremonies(deps CeremoniesDependencies) *Ceremonies {
+func NewCeremonies(params CeremoniesParams) *Ceremonies {
 	return &Ceremonies{
-		manager:      deps.Manager,
-		accounts:     deps.Accounts,
-		epochs:       deps.Epochs,
-		attempts:     deps.Attempts,
-		materials:    deps.Materials,
-		certificates: deps.Certificates,
-		auditor:      deps.Auditor,
-		identity:     deps.Identity,
-		now:          deps.Now,
+		manager:      params.Manager,
+		accounts:     params.Accounts,
+		epochs:       params.Epochs,
+		attempts:     params.Attempts,
+		materials:    params.Materials,
+		certificates: params.Certificates,
+		auditor:      params.Auditor,
+		identity:     params.Identity,
+		now:          params.Now,
 	}
 }
 

@@ -67,7 +67,7 @@ func TestDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 func TestAFailingAuditAppendLeavesTheVaultUndecided(t *testing.T) {
 	t.Parallel()
 
-	live := newLiveVaults(t, func(inner vaultservice.AuditAppender) vaultservice.AuditAppender {
+	live := newLiveVaults(t, func(inner auditing) auditing {
 		return poisonedAuditor{inner: inner}
 	}, testNow)
 	invited := live.seedInvited(t)
@@ -218,7 +218,7 @@ type liveVaults struct {
 	service  *managementFixture
 	manager  *postgres.Manager
 	repo     *postgres.VaultRepo
-	audit    *auditservice.Service
+	audit    *auditservice.Chain
 	identity *liveIdentity
 }
 
@@ -226,7 +226,7 @@ type liveVaults struct {
 // given, sits between the service and the real audit chain.
 func newLiveVaults(
 	t *testing.T,
-	wrap func(vaultservice.AuditAppender) vaultservice.AuditAppender,
+	wrap func(auditing) auditing,
 	now func() time.Time,
 ) *liveVaults {
 	t.Helper()
@@ -236,10 +236,10 @@ func newLiveVaults(
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)
-	auditor := auditservice.New(manager, postgres.NewAuditEventRepo(handle), identity, auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity)
 	repo := postgres.NewVaultRepo(handle)
 
-	var appender vaultservice.AuditAppender = auditor
+	var appender auditing = auditor
 	if wrap != nil {
 		appender = wrap(appender)
 	}

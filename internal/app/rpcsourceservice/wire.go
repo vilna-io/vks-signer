@@ -4,4 +4,4 @@ package rpcsourceservice
 
 import "github.com/google/wire"
 
-var ProviderSet = wire.NewSet(New, ProvideManager, ProvideAuthorizer, ProvideRepository, ProvideAuditor)
+var ProviderSet = wire.NewSet(New, wire.Struct(new(Params), "*"), ProvideManager, ProvideAuthorizer, ProvideRepository, ProvideAuditor)

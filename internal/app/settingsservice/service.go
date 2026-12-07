@@ -181,10 +181,6 @@ func (s *Service) mutateAuthenticated(
 	principal auth.Principal,
 	mutate func(context.Context) error,
 ) error {
-	if s.authorizer == nil || s.manager == nil {
-		return werr.Wrapf(errorz.BackendFailure, "authenticated settings require configuration")
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 		if authorizeErr != nil {
@@ -214,10 +210,6 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 }
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal, action auth.Action) error {
-	if s.authorizer == nil {
-		return werr.Wrap(errorz.BackendFailure)
-	}
-
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, action, nil)
 

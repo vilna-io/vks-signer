@@ -6,25 +6,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// The management surface is built only with an authorizer.
+// The management listing is built only with an authorizer; the chain's writer
+// is a type of its own that asks no one.
 func TestManagementServiceNeedsAnAuthorizer(t *testing.T) {
 	t.Parallel()
 
-	_, err := auditservice.NewAuthenticated(nil, nil, nil, nil, auditservice.NewRespMapper())
-	require.ErrorIs(t, err, errorz.BackendFailure)
-}
-
-// The service the signer process builds appends links and has no authorizer;
-// the listing on it fails closed before it touches anything.
-func TestServiceWithoutAnAuthorizerRefusesTheManagementListing(t *testing.T) {
-	t.Parallel()
-
-	automatic := auditservice.New(nil, nil, nil, auditservice.NewRespMapper())
-
-	_, err := automatic.ListAndCount(t.Context(), auth.Principal{}, auditservice.ListDTO{})
+	_, err := auditservice.New(nil, nil, nil, auditservice.NewRespMapper())
 	require.ErrorIs(t, err, errorz.BackendFailure)
 }

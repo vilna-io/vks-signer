@@ -23,24 +23,37 @@ const (
 	hashHexLen = sha256.Size * 2
 )
 
+// Chain extends this signer's append-only audit chain. Every method joins the
+// caller's transaction and opens none of its own, which is what lets a
+// decision and its evidence commit or roll back together.
+type Chain struct {
+	repo     ChainRepository
+	identity Identity
+}
+
+// NewChain composes the chain's writer over its storage and its signing identity.
+func NewChain(repo ChainRepository, identity Identity) *Chain {
+	return &Chain{repo: repo, identity: identity}
+}
+
 // Append adds a signed link to this signer's append-only audit chain.
 //
 // It uses the caller's Manager.Do transaction so the decision and its evidence
 // commit together. Opening a separate transaction here would break atomicity.
 // The custodian signs canonical bytes without exposing the identity key.
-func (s *Service) Append(
+func (c *Chain) Append(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
 	payloadHash string,
 	occurredAt time.Time,
 ) (*audit.Event, error) {
-	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, nil, appendAlways)
+	return c.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, nil, appendAlways)
 }
 
 // AppendWithActor records human attribution inside the caller's transaction.
 // The actor is local metadata and leaves the signed chain unchanged.
-func (s *Service) AppendWithActor(
+func (c *Chain) AppendWithActor(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
@@ -52,28 +65,28 @@ func (s *Service) AppendWithActor(
 		return nil, werr.Wrapf(errorz.BackendFailure, "invalid audit actor")
 	}
 
-	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, &actor, appendAlways)
+	return c.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, &actor, appendAlways)
 }
 
 // AppendIfLatestDiffers appends unless this account's latest event already
 // has the same type and payload hash. The caller must serialize changes to the
 // account state; the audit-chain lock makes the latest-event check and append
 // atomic with every other chain writer.
-func (s *Service) AppendIfLatestDiffers(
+func (c *Chain) AppendIfLatestDiffers(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
 	payloadHash string,
 	occurredAt time.Time,
 ) (*audit.Event, error) {
-	return s.appendEvent(
+	return c.appendEvent(
 		ctx,
 		subject,
 		eventType,
 		payloadHash,
 		occurredAt,
 		nil,
-		s.latestDuplicateAccountEvent,
+		c.latestDuplicateAccountEvent,
 	)
 }
 
@@ -97,7 +110,7 @@ func appendAlways(
 	return nil, nil //nolint:nilnil // nil means the append must proceed.
 }
 
-func (s *Service) appendEvent(
+func (c *Chain) appendEvent(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
@@ -115,7 +128,7 @@ func (s *Service) appendEvent(
 		)
 	}
 
-	metadata, err := s.identity.Metadata(ctx)
+	metadata, err := c.identity.Metadata(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading signer identity for the audit chain")
 	}
@@ -124,7 +137,7 @@ func (s *Service) appendEvent(
 	// same head compute the same next sequence, and one of them then dies on
 	// the chain's own uniqueness. A second manager decision is not a storage
 	// failure, so the loser waits here instead.
-	err = s.repo.LockChain(ctx)
+	err = c.repo.LockChain(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "serializing the audit chain")
 	}
@@ -134,7 +147,7 @@ func (s *Service) appendEvent(
 		return duplicate, err
 	}
 
-	head, err := s.repo.GetLatestBySignerID(ctx, metadata.SignerID)
+	head, err := c.repo.GetLatestBySignerID(ctx, metadata.SignerID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the audit chain head")
 	}
@@ -153,14 +166,14 @@ func (s *Service) appendEvent(
 		return nil, werr.Wrapf(err, "building an audit event")
 	}
 
-	signature, err := s.identity.SignAuditEvent(ctx, domainsigner.AuditEventCanonical(event.CanonicalBytes))
+	signature, err := c.identity.SignAuditEvent(ctx, domainsigner.AuditEventCanonical(event.CanonicalBytes))
 	if err != nil {
 		return nil, werr.Wrapf(err, "signing an audit event")
 	}
 
 	event.IdentitySignature = signature
 
-	err = s.repo.Insert(ctx, event)
+	err = c.repo.Insert(ctx, event)
 	if err != nil {
 		return nil, werr.Wrapf(err, "appending an audit event")
 	}
@@ -172,7 +185,7 @@ func (s *Service) appendEvent(
 // names this account's latest event when that event already carries the same
 // type and payload hash, and nil when the append must proceed. An event about
 // no account has no head to compare against and is never a duplicate.
-func (s *Service) latestDuplicateAccountEvent(
+func (c *Chain) latestDuplicateAccountEvent(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
@@ -182,7 +195,7 @@ func (s *Service) latestDuplicateAccountEvent(
 		return nil, nil //nolint:nilnil // nil means no duplicate, not a failed lookup.
 	}
 
-	latest, err := s.repo.GetLatestByAccountID(ctx, subject.AccountID.Val)
+	latest, err := c.repo.GetLatestByAccountID(ctx, subject.AccountID.Val)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account audit head")
 	}

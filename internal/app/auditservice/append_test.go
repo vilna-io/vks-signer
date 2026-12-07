@@ -191,7 +191,7 @@ func TestAppendNamesItsSubjectInEventAndArtifact(t *testing.T) {
 // ── fixture ───────────────────────────────────────────────────────────────
 
 type appendFixture struct {
-	service  *auditservice.Service
+	service  *auditservice.Chain
 	repo     *appendRepository
 	identity *appendIdentity
 	manager  *appendManager
@@ -219,7 +219,7 @@ func newAppendFixture(t *testing.T) *appendFixture {
 	manager := &appendManager{}
 
 	return &appendFixture{
-		service:  auditservice.New(manager, repo, identity, auditservice.NewRespMapper()),
+		service:  auditservice.NewChain(repo, identity),
 		repo:     repo,
 		identity: identity,
 		manager:  manager,

@@ -16,7 +16,8 @@ var (
 	_ Manager              = (*postgres.Manager)(nil)
 	_ Identity             = (*keyprotector.APICustodian)(nil)
 	_ Enrollment           = (*hubenrollment.Client)(nil)
-	_ AuditAppender        = (*auditservice.Service)(nil)
+	_ AuditAppender        = (*auditservice.Chain)(nil)
+	_ HumanAuditAppender   = (*auditservice.Chain)(nil)
 )
 
 func ProvideHubPairingRepository(repo *postgres.HubPairingRepo) HubPairingRepository { return repo }
@@ -27,7 +28,9 @@ func ProvideIdentity(custodian *keyprotector.APICustodian) Identity { return cus
 
 func ProvideEnrollment(client *hubenrollment.Client) Enrollment { return client }
 
-func ProvideAuditAppender(service *auditservice.Service) AuditAppender { return service }
+func ProvideAuditAppender(chain *auditservice.Chain) AuditAppender { return chain }
+
+func ProvideHumanAuditAppender(chain *auditservice.Chain) HumanAuditAppender { return chain }
 
 // ProvideAttemptTTL is the cap this process puts on how long a manager's
 // enrollment token may sit in its memory, independently of the window the Hub

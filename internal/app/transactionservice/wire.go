@@ -4,43 +4,32 @@ package transactionservice
 
 import "github.com/google/wire"
 
-// CoreProviderSet is this package's own binders and constructor, so a
-// composition root composes one set rather than repeating them.
-//
-// It carries the API process's decision identity, because that is the only
-// process whose custodian can sign a manager decision at all; the signer
-// process binds the same port to a value that refuses (internal/workers/announcementresponder).
-var CoreProviderSet = wire.NewSet(
+// ProviderSet is the manager-facing API process's graph: the reads and the
+// decision, with the custodian that can sign a decision.
+var ProviderSet = wire.NewSet(
 	New,
+	wire.Struct(new(Params), "*"),
 	NewDomainMapper,
 	NewRespMapper,
 
+	ProvideAuthorizer,
 	ProvideRepository,
 	ProvideManager,
-	ProvideAuditAppender,
+	ProvideHumanAuditAppender,
+	ProvideIdentity,
 )
 
-// ProviderSet is the manager-facing API process's graph.
-var ProviderSet = wire.NewSet(CoreProviderSet, ProvideIdentity)
-
 // AnnouncementsProviderSet is the signer process's half: the intent ingress
-// and the two account reads it stands on. The identity comes from that
-// process's own binder.
+// and the two account reads it stands on, over the public half of the signer's
+// identity.
 var AnnouncementsProviderSet = wire.NewSet(
+	NewAnnouncements,
+	wire.Struct(new(AnnouncementsParams), "*"),
+
 	ProvideManager,
 	ProvideAuditAppender,
 	ProvideAnnouncementAccounts,
 	ProvideAnnouncementRepository,
 	ProvideAttemptRepository,
-	NewAnnouncements,
+	ProvideAnnouncementIdentity,
 )
-
-var AuthenticatedProviderSet = wire.NewSet(ProvideAuthorizer,
-	NewAuthenticated,
-	NewDomainMapper,
-	NewRespMapper,
-
-	ProvideRepository,
-	ProvideManager,
-	ProvideAuditAppender,
-	ProvideIdentity)

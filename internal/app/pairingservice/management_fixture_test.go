@@ -5,12 +5,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
-	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
+
+// auditing is the chain as the tests use it: the plain append and the
+// attributed append.
+type auditing interface {
+	pairingservice.AuditAppender
+	pairingservice.HumanAuditAppender
+}
 
 type managementFixture struct {
 	*pairingservice.Service
@@ -21,7 +26,7 @@ type managementFixture struct {
 
 func testNew(tb testing.TB,
 	attempt *pairingservice.Attempt,
-	auditor pairingservice.AuditAppender,
+	auditor auditing,
 	enrollment pairingservice.Enrollment,
 	identity pairingservice.Identity,
 	manager pairingservice.Manager,
@@ -32,20 +37,21 @@ func testNew(tb testing.TB,
 ) *managementFixture {
 	tb.Helper()
 	rows, principal, clock := authtest.NewRows(tb, now)
-	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
+	authorizer := authtest.NewAuthorizer(rows, nil, clock)
 	configure := func(authorizer pairingservice.Authorizer) (*pairingservice.Service, error) {
-		return pairingservice.New(
-			authorizer,
-			attempt,
-			auditor,
-			enrollment,
-			identity,
-			manager,
-			repo,
-			respMapper,
-			ttl,
-			now,
-		)
+		return pairingservice.New(pairingservice.Params{
+			Authorizer:   authorizer,
+			Attempt:      attempt,
+			Auditor:      auditor,
+			HumanAuditor: auditor,
+			Enrollment:   enrollment,
+			Identity:     identity,
+			Manager:      manager,
+			Repo:         repo,
+			RespMapper:   respMapper,
+			TTL:          ttl,
+			Now:          now,
+		})
 	}
 	service, err := configure(authorizer)
 	if err != nil {

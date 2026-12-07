@@ -131,16 +131,7 @@ func rpcHandlerPrincipal(t *testing.T, role auth.Role, now time.Time) (*authserv
 	rows := &authtest.Rows{User: user, Session: &session, Settings: auth.Settings{
 		Policy: auth.PolicyOptional, InitializationState: auth.InitializationStateProvisioned,
 	}}
-	service := authservice.New(
-		rows,
-		nil,
-		nil,
-		nil,
-		nil,
-		ids.SignerID{},
-		func() time.Time { return now },
-		authservice.Config{},
-	)
+	service := authtest.NewAuthorizer(rows, nil, func() time.Time { return now })
 
 	return service, context.WithValue(t.Context(), principalKey{}, principal)
 }
@@ -154,25 +145,25 @@ func rpcHandler(
 	now := time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC)
 	authorizer, ctx := rpcHandlerPrincipal(t, role, now)
 	signerID := ids.SignerID(uuid.New())
-	sources := sourceservice.New(
-		storage,
-		authorizer,
-		storage,
-		storage,
-		storage,
-		signerID,
-		func() time.Time { return now },
-	)
-	consumer := contextservice.New(
-		storage,
-		authorizer,
-		storage,
-		storage,
-		storage,
-		storage,
-		signerID,
-		func() time.Time { return now },
-	)
+	sources := sourceservice.New(sourceservice.Params{
+Manager: storage,
+Authorizer: authorizer,
+Repo: storage,
+Protector: storage,
+Auditor: storage,
+SignerID: signerID,
+Now: func() time.Time { return now },
+})
+	consumer := contextservice.New(contextservice.Params{
+Manager: storage,
+Authorizer: authorizer,
+Transactions: storage,
+Sources: storage,
+Protector: storage,
+Lookup: storage,
+SignerID: signerID,
+Now: func() time.Time { return now },
+})
 
 	return NewHandler(Dependencies{RPCSources: sources, TransactionContext: consumer}), ctx, sources
 }

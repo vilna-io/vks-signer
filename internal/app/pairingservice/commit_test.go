@@ -213,9 +213,7 @@ func (l *liveFixture) compose(t *testing.T, token string) *liveFixture {
 	t.Helper()
 
 	l.pairings = postgres.NewHubPairingRepo(l.handle)
-	auditor := auditservice.New(
-		postgres.NewManager(l.handle), postgres.NewAuditEventRepo(l.handle), l.identity,
-		auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(l.handle), l.identity)
 
 	l.clock = &stubClock{now: time.Unix(1_700_000_000, 0).UTC()}
 	hubPublic, _, err := coreidentity.Generate(nil)

@@ -1,4 +1,4 @@
-package bootstrap
+package responder
 
 import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -20,8 +20,8 @@ func ProvideCeremonies(ceremonies *accountservice.Ceremonies) announcementrespon
 
 // ProvideCloser narrows the account service to the one method the control
 // plane may call on the Hub's word: the terminal statement about an account.
-func ProvideCloser(service *accountservice.Service) announcementresponder.Closer {
-	return closerAdapter{service: service}
+func ProvideCloser(lifecycle *accountservice.Lifecycle) announcementresponder.Closer {
+	return closerAdapter{service: lifecycle}
 }
 
 // ProvideTransactions binds the transaction announcements to the announcement

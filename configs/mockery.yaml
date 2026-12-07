@@ -21,7 +21,3 @@ packages:
       Ceremonies:
       Transactions:
       AttemptExecution:
-  github.com/vilna-io/vks-signer/internal/app/authservice:
-    config: {}
-    interfaces:
-      Repository:

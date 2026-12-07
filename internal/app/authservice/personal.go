@@ -21,18 +21,18 @@ type credentialSnapshot struct {
 func (s *Service) snapshot(ctx context.Context, p auth.Principal) (credentialSnapshot, error) {
 	var result credentialSnapshot
 	err := s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
-		user, err := s.repo.GetUser(ctx, p.UserID())
+		user, err := s.users.GetUser(ctx, p.UserID())
 		if err != nil {
 			return operationError("GetUser", err)
 		}
 		if user == nil || user.State == auth.UserStateDeleted || user.CredentialsVersion != p.CredentialsVersion() {
 			return auth.ErrUnauthorized
 		}
-		settings, err := s.repo.GetSettings(ctx)
+		settings, err := s.settings.GetSettings(ctx)
 		if err != nil {
 			return operationError("GetSettings", err)
 		}
-		active, err := s.repo.GetActiveTOTP(ctx, user.ID)
+		active, err := s.totp.GetActiveTOTP(ctx, user.ID)
 		if err != nil {
 			return operationError("GetActiveTOTP", err)
 		}
@@ -120,10 +120,10 @@ func (s *Service) consume(ctx context.Context, generation auth.TOTP, code string
 		return err
 	}
 
-	return operationError("AdvanceTOTPStep", s.repo.AdvanceTOTPStep(ctx, generation.GenerationID, step))
+	return operationError("AdvanceTOTPStep", s.totp.AdvanceTOTPStep(ctx, generation.GenerationID, step))
 }
 func (s *Service) draft(ctx context.Context, rows currentRows, proof SetupProof) (auth.TOTP, error) {
-	draft, err := s.repo.GetDraft(ctx, rows.session.ID, proof.SetupID)
+	draft, err := s.totp.GetDraft(ctx, rows.session.ID, proof.SetupID)
 	if err != nil {
 		return auth.TOTP{}, operationError("GetDraft", err)
 	}
@@ -285,16 +285,16 @@ func (s *Service) activateLocked(
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("Activate", err)
 	}
-	err = s.repo.UpdateUser(ctx, rows.user)
+	err = s.users.UpdateUser(ctx, rows.user)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("UpdateUser", err)
 	}
-	err = s.repo.DeleteUserSessions(ctx, rows.user.ID)
+	err = s.sessions.DeleteUserSessions(ctx, rows.user.ID)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("DeleteUserSessions", err)
 	}
 	if active != nil {
-		err = s.repo.PutActiveTOTP(ctx, *active)
+		err = s.totp.PutActiveTOTP(ctx, *active)
 		if err != nil {
 			return view.AuthIssuedSession{}, operationError("PutActiveTOTP", err)
 		}
@@ -325,11 +325,11 @@ func (s *Service) confirmSetupLocked(
 		return nil, err
 	}
 	draft.Activate()
-	err = s.repo.PutActiveTOTP(ctx, draft)
+	err = s.totp.PutActiveTOTP(ctx, draft)
 	if err != nil {
 		return nil, operationError("PutActiveTOTP", err)
 	}
-	err = s.repo.DeleteUserSessions(ctx, rows.user.ID)
+	err = s.sessions.DeleteUserSessions(ctx, rows.user.ID)
 	if err != nil {
 		return nil, operationError("DeleteUserSessions", err)
 	}
@@ -379,7 +379,7 @@ func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view
 	if rows.user.TemporaryExpiresAt.Valid {
 		expiry = minTime(expiry, rows.user.TemporaryExpiresAt.Val)
 	}
-	err = s.repo.ReplaceDraft(
+	err = s.totp.ReplaceDraft(
 		ctx,
 		auth.TOTP{
 			GenerationID:     id,
@@ -420,12 +420,12 @@ func (s *Service) changePasswordLocked(
 		return err
 	}
 	rows.user.ChangePassword(phc, s.now())
-	err = s.repo.UpdateUser(ctx, rows.user)
+	err = s.users.UpdateUser(ctx, rows.user)
 	if err != nil {
 		return operationError("UpdateUser", err)
 	}
 
-	return operationError("DeleteUserSessions", s.repo.DeleteUserSessions(ctx, rows.user.ID))
+	return operationError("DeleteUserSessions", s.sessions.DeleteUserSessions(ctx, rows.user.ID))
 }
 
 func (s *Service) disableTOTPLocked(
@@ -454,12 +454,12 @@ func (s *Service) disableTOTPLocked(
 	if err != nil {
 		return err
 	}
-	err = s.repo.DeleteUserTOTP(ctx, rows.user.ID)
+	err = s.totp.DeleteUserTOTP(ctx, rows.user.ID)
 	if err != nil {
 		return operationError("DeleteUserTOTP", err)
 	}
 
-	return operationError("DeleteUserSessions", s.repo.DeleteUserSessions(ctx, rows.user.ID))
+	return operationError("DeleteUserSessions", s.sessions.DeleteUserSessions(ctx, rows.user.ID))
 }
 
 func (s *Service) activationFactor(ctx context.Context, rows currentRows, dto ActivateDTO) (*auth.TOTP, error) {

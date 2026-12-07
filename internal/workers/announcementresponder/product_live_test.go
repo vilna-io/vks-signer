@@ -24,10 +24,9 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -90,7 +89,7 @@ type liveSigner struct {
 	ceremonies   *accountservice.Ceremonies
 	transactions *transactionservice.Announcements
 	decisions    *transactionservice.Service
-	accounts     *accountservice.Service
+	accounts     *accountservice.Lifecycle
 	worker       *workersannouncementresponder.Worker
 	relay        *workersannouncementresponder.Relay
 }
@@ -283,38 +282,28 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	seedSettingsRow(t, self, name)
 
 	manager := postgres.NewManager(handle)
-	auditor := auditservice.New(manager, postgres.NewAuditEventRepo(handle), self, auditservice.NewRespMapper())
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(handle), self)
 
 	accounts := postgres.NewAccountRepo(handle)
 	vaultRepo := postgres.NewVaultRepo(handle)
 	attemptRepo := postgres.NewCeremonyAttemptRepo(handle)
 
-	workerVaults := vaultservice.New(
-		auditor,
-		vaultservice.NewDomainMapper(),
-		self,
-		manager,
-		vaultRepo,
-		vaultservice.NewRespMapper(),
-		productNow,
-	)
-
 	repo, principal := authtest.SeedPostgres(t, handle, manager, productNow)
-	authorizer := authservice.New(repo, manager, nil, nil, nil, ids.SignerID{}, productNow, authservice.Config{})
+	authorizer := authtest.NewAuthorizer(repo, manager, productNow)
 	self.principal = principal
-	self.vaults, err = vaultservice.NewAuthenticated(
-		authorizer,
-		auditor,
-		vaultservice.NewDomainMapper(),
-		self,
-		manager,
-		vaultRepo,
-		vaultservice.NewRespMapper(),
-		productNow,
-	)
+	self.vaults, err = vaultservice.New(vaultservice.Params{
+		Authorizer:   authorizer,
+		Auditor:      auditor,
+		DomainMapper: vaultservice.NewDomainMapper(),
+		Identity:     self,
+		Manager:      manager,
+		Repo:         vaultRepo,
+		RespMapper:   vaultservice.NewRespMapper(),
+		Now:          productNow,
+	})
 	require.NoError(t, err)
 
-	self.accounts = accountservice.New(accountservice.Dependencies{
+	self.accounts = accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     manager,
 		Accounts:    accounts,
 		Vaults:      vaultRepo,
@@ -324,7 +313,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Now:         productNow,
 	})
 
-	self.ceremonies = accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	self.ceremonies = accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      manager,
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(handle),
@@ -338,13 +327,27 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 
 	transactionRepo := postgres.NewTransactionRepo(handle)
 
-	self.transactions = transactionservice.NewAnnouncements(
-		manager, transactionRepo, attemptRepo,
-		transactionservice.ProvideAnnouncementAccounts(accounts), testChains, self, auditor, productNow)
+	self.transactions = transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+		Manager:  manager,
+		Repo:     transactionRepo,
+		Attempts: attemptRepo,
+		Accounts: transactionservice.ProvideAnnouncementAccounts(accounts),
+		Chains:   testChains,
+		Identity: self,
+		Auditor:  auditor,
+		Now:      productNow,
+	})
 
-	self.decisions, err = transactionservice.NewAuthenticated(authorizer,
-		auditor, transactionservice.NewDomainMapper(), self,
-		manager, transactionRepo, transactionservice.NewRespMapper(), productNow)
+	self.decisions, err = transactionservice.New(transactionservice.Params{
+		Authorizer:   authorizer,
+		Auditor:      auditor,
+		DomainMapper: transactionservice.NewDomainMapper(),
+		Identity:     self,
+		Manager:      manager,
+		Repo:         transactionRepo,
+		RespMapper:   transactionservice.NewRespMapper(),
+		Now:          productNow,
+	})
 	require.NoError(t, err)
 
 	self.relay = workersannouncementresponder.NewRelay(self, self.ceremonies, productNow)
@@ -361,12 +364,12 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	})
 
 	self.worker = workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		Vaults:         vaultservice.NewAnnouncements(workerVaults),
+		Vaults:         vaultservice.NewAnnouncements(manager, vaultRepo, auditor, self, productNow),
 		AcceptedVaults: vaultRepo,
 		Accounts:       self.ceremonies,
-		Admissions:     bootstrap.ProvideAdmissions(accountservice.NewAdmissions(manager, self.accounts, self.ceremonies)),
-		Ceremonies:     bootstrap.ProvideCeremonies(self.ceremonies),
-		Transactions:   bootstrap.ProvideTransactions(self.transactions),
+		Admissions:     responder.ProvideAdmissions(accountservice.NewAdmissions(manager, self.accounts, self.ceremonies)),
+		Ceremonies:     responder.ProvideCeremonies(self.ceremonies),
+		Transactions:   responder.ProvideTransactions(self.transactions),
 		Evidence:       auditservice.NewRecords(manager, auditor),
 		Execution:      execution,
 		Relay:          self.relay,

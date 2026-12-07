@@ -29,7 +29,7 @@ import (
 // admitHarness is the admission path over fakes: the ladder's decisions do
 // not depend on storage, only on what each port answers.
 type admitHarness struct {
-	service  *accountservice.Service
+	service  *accountservice.Lifecycle
 	vaults   *admitVaults
 	settings *admitSettings
 	accounts *admitAccounts
@@ -57,7 +57,7 @@ func newAdmitHarness(vaultState vault.State, ceiling int64, descriptors ...mpc.D
 
 	harness.vaults.vault = admittedVault(statelessVaultHash(vaultState), vaultState)
 
-	harness.service = accountservice.New(accountservice.Dependencies{
+	harness.service = accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     admitTestManager{},
 		Accounts:    harness.accounts,
 		Vaults:      harness.vaults,

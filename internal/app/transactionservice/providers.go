@@ -13,7 +13,7 @@ var (
 	_ AttemptRepository      = (*postgres.CeremonyAttemptRepo)(nil)
 	_ AnnouncementAccounts   = (*postgres.AccountRepo)(nil)
 	_ Manager                = (*postgres.Manager)(nil)
-	_ AuditAppender          = (*auditservice.Service)(nil)
+	_ AuditAppender          = (*auditservice.Chain)(nil)
 	_ Identity               = (*keyprotector.APICustodian)(nil)
 )
 
@@ -31,9 +31,19 @@ func ProvideAnnouncementAccounts(repo *postgres.AccountRepo) AnnouncementAccount
 // transaction decision may use.
 func ProvideIdentity(custodian *keyprotector.APICustodian) Identity { return custodian }
 
-// ProvideAuditAppender binds the append-only chain. The decision transaction
+// ProvideAnnouncementIdentity narrows the signer process's custodian to the
+// public half of its identity, which is all an announcement reads.
+func ProvideAnnouncementIdentity(custodian *keyprotector.SignerCustodian) AnnouncementIdentity {
+	return custodian
+}
+
+// ProvideAuditAppender binds the append-only chain. The announcing transaction
 // is the caller: auditservice opens none of its own.
-func ProvideAuditAppender(service *auditservice.Service) AuditAppender { return service }
+func ProvideAuditAppender(chain *auditservice.Chain) AuditAppender { return chain }
+
+// ProvideHumanAuditAppender binds the same chain's attributed append. The
+// decision transaction is the caller.
+func ProvideHumanAuditAppender(chain *auditservice.Chain) HumanAuditAppender { return chain }
 
 // Bind the announcement ports beside their owning application service.
 

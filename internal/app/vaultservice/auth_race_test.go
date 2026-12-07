@@ -2,6 +2,7 @@ package vaultservice_test
 
 import (
 	"context"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"testing"
 	"time"
 
@@ -17,16 +18,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
-
-func TestAuthenticatedDecisionFailsClosedWithoutAuthorizer(t *testing.T) {
-	t.Parallel()
-	s := &service.Service{}
-	_, err := s.DecideAuthenticated(t.Context(), auth.Principal{}, service.DecideDTO{})
-	require.ErrorIs(t, err, errorz.BackendFailure)
-}
 
 // Real persistence and the production authorizer share the business transaction.
 func businessPrincipal(
@@ -99,7 +92,7 @@ func businessPrincipal(
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
 
-	return authservice.New(repo, manager, nil, nil, nil, ids.SignerID{}, testNow, authservice.Config{}), principal
+	return authtest.NewAuthorizer(repo, manager, testNow), principal
 }
 
 func resetBusinessUser(
@@ -306,7 +299,7 @@ func (b *authorizationBarrier) Authorize(
 	return actor, err
 }
 
-type failingHumanAuditor struct{ inner *auditservice.Service }
+type failingHumanAuditor struct{ inner *auditservice.Chain }
 
 func (a failingHumanAuditor) Append(
 	ctx context.Context,

@@ -315,10 +315,8 @@ func TestReplacementAdoptionAndLateOutcomeUseAccountThenAttemptOrder(t *testing.
 		outcomeLocked:       attemptLocked,
 		release:             releaseOutcome,
 	}
-	auditor := auditservice.New(
-		live.manager, postgres.NewAuditEventRepo(live.handle), live.identity,
-		auditservice.NewRespMapper())
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesDependencies{
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(live.handle), live.identity)
+	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      live.manager,
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(live.handle),

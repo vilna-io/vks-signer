@@ -98,22 +98,25 @@ func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
 
 		return repo.UpdateSettings(ctx, settings)
 	}))
-	fixture.service = authservice.New(
-		repo,
-		manager,
-		fixture.hash,
-		authcrypto.NewTOTPCodes(),
-		protector{},
-		signer,
-		func() time.Time { return fixture.now },
-		authservice.Config{
+	fixture.service = authservice.New(authservice.Params{
+		Settings:  repo,
+		Users:     repo,
+		Sessions:  repo,
+		TOTP:      repo,
+		Manager:   manager,
+		Hasher:    fixture.hash,
+		Codes:     authcrypto.NewTOTPCodes(),
+		Protector: protector{},
+		SignerID:  signer,
+		Now:       func() time.Time { return fixture.now },
+		Config: authservice.Config{
 			TempPasswordTTL:   24 * time.Hour,
 			SessionTTL:        12 * time.Hour,
 			SessionIdleTTL:    30 * time.Minute,
 			LimitedSessionTTL: 10 * time.Minute,
 			TOTPDraftTTL:      5 * time.Minute,
 		},
-	)
+	})
 
 	return fixture
 }

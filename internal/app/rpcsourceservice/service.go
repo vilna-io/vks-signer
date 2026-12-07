@@ -50,11 +50,31 @@ type Protector interface {
 	OpenRPCSource(ctx context.Context, binding rpcsource.Binding, ciphertext []byte) (rpcsource.Config, error)
 }
 
-func New(manager Manager, authorizer Authorizer, repo Repository, protector Protector,
-	auditor Auditor, signerID ids.SignerID, now func() time.Time) *Service {
-	return &Service{manager: manager, authorizer: authorizer, repo: repo, protector: protector,
-		auditor: auditor, signerID: signerID, now: now}
+// Params is New's argument. It is a struct because seven positional parameters
+// of port types is a call nobody can read, and a transposed pair of them would
+// compile.
+type Params struct {
+	Manager    Manager
+	Authorizer Authorizer
+	Repo       Repository
+	Protector  Protector
+	Auditor    Auditor
+	SignerID   ids.SignerID
+	Now        func() time.Time
 }
+
+func New(params Params) *Service {
+	return &Service{
+		manager:    params.Manager,
+		authorizer: params.Authorizer,
+		repo:       params.Repo,
+		protector:  params.Protector,
+		auditor:    params.Auditor,
+		signerID:   params.SignerID,
+		now:        params.Now,
+	}
+}
+
 func (s *Service) List(ctx context.Context, principal auth.Principal) ([]rpcsource.Metadata, error) {
 	var out []rpcsource.Metadata
 	err := s.manager.Do(ctx, func(ctx context.Context) error {

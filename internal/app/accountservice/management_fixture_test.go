@@ -3,9 +3,9 @@ package accountservice_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
@@ -18,12 +18,20 @@ type managementFixture struct {
 	configure func(accountservice.Authorizer) (*accountservice.Service, error)
 }
 
-func testNew(tb testing.TB, deps accountservice.Dependencies) *managementFixture {
+// managementDependencies are what the management service reads from.
+type managementDependencies struct {
+	Manager    accountservice.Manager
+	Accounts   accountservice.AccountReader
+	RespMapper accountservice.RespMapper
+	Now        func() time.Time
+}
+
+func testNew(tb testing.TB, deps managementDependencies) *managementFixture {
 	tb.Helper()
 	rows, principal, clock := authtest.NewRows(tb, deps.Now)
-	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
+	authorizer := authtest.NewAuthorizer(rows, nil, clock)
 	configure := func(authorizer accountservice.Authorizer) (*accountservice.Service, error) {
-		return accountservice.NewAuthenticated(authorizer, deps)
+		return accountservice.New(authorizer, deps.Manager, deps.Accounts, deps.RespMapper)
 	}
 	service, err := configure(authorizer)
 	if err != nil {

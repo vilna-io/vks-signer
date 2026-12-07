@@ -25,7 +25,7 @@ func (s *Service) CreateSession(ctx context.Context, dto CreateSessionDTO) (view
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("ValidatePasswordInput", err)
 	}
-	snapshot, err := s.repo.GetUserByLogin(ctx, login)
+	snapshot, err := s.users.GetUserByLogin(ctx, login)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("GetUserByLogin", err)
 	}
@@ -94,7 +94,7 @@ func (s *Service) issue(
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("NewSession", err)
 	}
-	err = s.repo.InsertSession(ctx, rows.session)
+	err = s.sessions.InsertSession(ctx, rows.session)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("InsertSession", err)
 	}
@@ -116,14 +116,14 @@ func (s *Service) Authenticate(ctx context.Context, token string, activity bool)
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
 	clear(raw)
-	session, err := s.repo.GetSessionByVerifier(ctx, sha256.Sum256([]byte(token)))
+	session, err := s.sessions.GetSessionByVerifier(ctx, sha256.Sum256([]byte(token)))
 	if err != nil {
 		return auth.Principal{}, operationError("GetSessionByVerifier", err)
 	}
 	if session == nil {
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
-	user, err := s.repo.GetUser(ctx, session.UserID)
+	user, err := s.users.GetUser(ctx, session.UserID)
 	if err != nil {
 		return auth.Principal{}, operationError("GetUser", err)
 	}
@@ -169,7 +169,7 @@ func (s *Service) Logout(ctx context.Context, p auth.Principal) error {
 			return err
 		}
 
-		return operationError("DeleteSession", s.repo.DeleteSession(ctx, p.SessionID()))
+		return operationError("DeleteSession", s.sessions.DeleteSession(ctx, p.SessionID()))
 	}))
 }
 func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string) (view.AuthIssuedSession, error) {
@@ -189,7 +189,7 @@ func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string)
 		if err != nil {
 			return err
 		}
-		err = s.repo.DeleteSession(ctx, rows.session.ID)
+		err = s.sessions.DeleteSession(ctx, rows.session.ID)
 		if err != nil {
 			return operationError("DeleteSession", err)
 		}
@@ -202,11 +202,11 @@ func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string)
 }
 
 func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.AuthIssuedSession, error) {
-	settings, err := s.repo.LockSettings(ctx, false)
+	settings, err := s.settings.LockSettings(ctx, false)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("LockSettings", err)
 	}
-	users, err := s.repo.LockUsers(ctx, []auth.UserID{snapshot.ID})
+	users, err := s.users.LockUsers(ctx, []auth.UserID{snapshot.ID})
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("LockUsers", err)
 	}
@@ -218,7 +218,7 @@ func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.A
 	if !loginAllowed(user, now) {
 		return view.AuthIssuedSession{}, auth.ErrUnauthorized
 	}
-	active, err := s.repo.GetActiveTOTP(ctx, user.ID)
+	active, err := s.totp.GetActiveTOTP(ctx, user.ID)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("GetActiveTOTP", err)
 	}
@@ -234,7 +234,7 @@ func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.A
 		return view.AuthIssuedSession{}, err
 	}
 
-	err = s.repo.CleanupExpired(ctx, now, cleanupBatchSize)
+	err = s.sessions.CleanupExpired(ctx, now, cleanupBatchSize)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("CleanupExpired", err)
 	}
@@ -254,7 +254,7 @@ func (s *Service) authenticateLocked(
 	now := s.now()
 	if idleExtension > 0 && rows.session.State == auth.SessionStateAuthenticated {
 		idle := minTime(now.Add(idleExtension), rows.session.ExpiresAt)
-		err = s.repo.TouchSession(ctx, rows.session.ID, rows.user.CredentialsVersion, now, idle)
+		err = s.sessions.TouchSession(ctx, rows.session.ID, rows.user.CredentialsVersion, now, idle)
 		if err != nil {
 			return auth.Principal{}, operationError("TouchSession", err)
 		}
@@ -264,7 +264,7 @@ func (s *Service) authenticateLocked(
 		return auth.Principal{}, operationError("NewPrincipal", err)
 	}
 
-	err = s.repo.CleanupExpired(ctx, now, cleanupBatchSize)
+	err = s.sessions.CleanupExpired(ctx, now, cleanupBatchSize)
 	if err != nil {
 		return auth.Principal{}, operationError("CleanupExpired", err)
 	}

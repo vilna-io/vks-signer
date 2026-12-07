@@ -5,26 +5,40 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
+// auditing is the chain as the tests use it: the plain append the
+// announcements make and the attributed append a decision makes.
+type auditing interface {
+	vaultservice.AuditAppender
+	vaultservice.HumanAuditAppender
+}
+
+// repository is the vaults table as the tests use it: the management reads and
+// the announcement ingress's insert and hash lookup.
+type repository interface {
+	vaultservice.Repository
+	vaultservice.AnnouncementRepository
+}
+
 type managementFixture struct {
 	*vaultservice.Service
 
-	principal auth.Principal
-	configure func(vaultservice.Authorizer) (*vaultservice.Service, error)
+	announcements *vaultservice.Announcements
+	principal     auth.Principal
+	configure     func(vaultservice.Authorizer) (*vaultservice.Service, error)
 }
 
 func testNew(tb testing.TB,
-	auditor vaultservice.AuditAppender,
+	auditor auditing,
 	domainMapper vaultservice.DomainMapper,
 	identity vaultservice.Identity,
 	manager vaultservice.Manager,
-	repo vaultservice.Repository,
+	repo repository,
 	respMapper vaultservice.RespMapper,
 	now func() time.Time,
 ) *managementFixture {
@@ -34,25 +48,30 @@ func testNew(tb testing.TB,
 		configuredAuditor = &testAuditor{}
 	}
 	rows, principal, clock := authtest.NewRows(tb, now)
-	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
+	authorizer := authtest.NewAuthorizer(rows, nil, clock)
 	configure := func(authorizer vaultservice.Authorizer) (*vaultservice.Service, error) {
-		return vaultservice.NewAuthenticated(
-			authorizer,
-			configuredAuditor,
-			domainMapper,
-			identity,
-			manager,
-			repo,
-			respMapper,
-			now,
-		)
+		return vaultservice.New(vaultservice.Params{
+			Authorizer:   authorizer,
+			Auditor:      configuredAuditor,
+			DomainMapper: domainMapper,
+			Identity:     identity,
+			Manager:      manager,
+			Repo:         repo,
+			RespMapper:   respMapper,
+			Now:          now,
+		})
 	}
 	service, err := configure(authorizer)
 	if err != nil {
 		tb.Fatal(err)
 	}
 
-	return &managementFixture{Service: service, principal: principal, configure: configure}
+	return &managementFixture{
+		Service:       service,
+		announcements: vaultservice.NewAnnouncements(manager, repo, configuredAuditor, identity, now),
+		principal:     principal,
+		configure:     configure,
+	}
 }
 
 func (f *managementFixture) Find(ctx context.Context, vaultID ids.VaultID) (vaultservice.FindResp, error) {

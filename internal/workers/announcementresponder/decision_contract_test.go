@@ -18,10 +18,9 @@ import (
 	coreidentity "github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 
-	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -544,31 +543,29 @@ func newSeam(t *testing.T) *seam {
 	calls := &familyCalls{view: 0, prepare: 0, newIntent: 0}
 	chains := countedChains(calls)
 
-	vaults := vaultservice.New(
-		auditor,
-		vaultservice.NewDomainMapper(),
-		identity,
-		manager,
-		store,
-		vaultservice.NewRespMapper(),
-		seamNow,
-	)
 	rows, principal, clock := authtest.NewRows(t, seamNow)
-	authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})
-	managementVaults, err := vaultservice.NewAuthenticated(
-		authorizer,
-		auditor,
-		vaultservice.NewDomainMapper(),
-		identity,
-		manager,
-		store,
-		vaultservice.NewRespMapper(),
-		seamNow,
-	)
+	authorizer := authtest.NewAuthorizer(rows, nil, clock)
+	managementVaults, err := vaultservice.New(vaultservice.Params{
+		Authorizer:   authorizer,
+		Auditor:      auditor,
+		DomainMapper: vaultservice.NewDomainMapper(),
+		Identity:     identity,
+		Manager:      manager,
+		Repo:         store,
+		RespMapper:   vaultservice.NewRespMapper(),
+		Now:          seamNow,
+	})
 	require.NoError(t, err)
-	transactions, err := transactionservice.NewAuthenticated(authorizer,
-		auditor, transactionservice.NewDomainMapper(), identity,
-		manager, seamTransactions{store: store}, transactionservice.NewRespMapper(), seamNow)
+	transactions, err := transactionservice.New(transactionservice.Params{
+		Authorizer:   authorizer,
+		Auditor:      auditor,
+		DomainMapper: transactionservice.NewDomainMapper(),
+		Identity:     identity,
+		Manager:      manager,
+		Repo:         seamTransactions{store: store},
+		RespMapper:   transactionservice.NewRespMapper(),
+		Now:          seamNow,
+	})
 	require.NoError(t, err)
 
 	accounts := &fakeAccounts{
@@ -593,14 +590,21 @@ func newSeam(t *testing.T) *seam {
 	}
 
 	self.worker = workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		Vaults:         vaultservice.NewAnnouncements(vaults),
+		Vaults:         vaultservice.NewAnnouncements(manager, store, auditor, identity, seamNow),
 		AcceptedVaults: &fakeAcceptedVaults{byHash: nil, err: nil},
 		Accounts:       accounts,
 		Admissions:     new(stubAdmissions),
 		Ceremonies:     ceremonies,
-		Transactions: bootstrap.ProvideTransactions(transactionservice.NewAnnouncements(
-			manager, seamTransactions{store: store}, seamAttempts{store: store},
-			seamAccounts{store: store}, chains, identity, auditor, seamNow)),
+		Transactions: responder.ProvideTransactions(transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
+			Manager:  manager,
+			Repo:     seamTransactions{store: store},
+			Attempts: seamAttempts{store: store},
+			Accounts: seamAccounts{store: store},
+			Chains:   chains,
+			Identity: identity,
+			Auditor:  auditor,
+			Now:      seamNow,
+		})),
 		Evidence:  evidence,
 		Execution: execution,
 		Relay:     workersannouncementresponder.NewRelay(fakeEnvelopes{}, ceremonies, seamNow),
