@@ -1,9 +1,10 @@
 // Package secret owns the stable sealed storage value and authenticated-data
 // vocabulary used at the signer's domain boundary.
 //
-// Errors: class 1 sentinels are the ones a caller outside this package branches
-// on with errors.Is to choose its answer: ErrSealedShapeInvalid. Class 2
-// sentinels name which rule a value broke and are not branched on:
-// ErrInvalidKind (a generated enum parse refusal). The refusal to serialize a
-// Buf is package-local and never branched on.
+// Errors: three classes. Class 1 is a refusal a client sees, carried by a public
+// code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
+// consumer classifies with errors.Is; class 3 is an internal contract violation,
+// never public. Class 2 here: ErrSealedShapeInvalid. Class 3 here:
+// ErrInvalidKind (a generated enum parse refusal) and the package-local refusal
+// to serialize a Buf.
 package secret

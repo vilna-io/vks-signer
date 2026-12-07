@@ -8,10 +8,11 @@
 // Requests identify their protocol suite explicitly rather than relying on a
 // backend default.
 //
-// Errors: class 1 sentinels are the ones a caller outside this package branches
-// on with errors.Is to choose its answer: ErrForbiddenQuorum,
-// ErrManifestMismatch, ErrAccessRuleInvalid, ErrSuiteUnsupported,
-// ErrMaterialUnusable.
+// Errors: three classes. Class 1 is a refusal a client sees, carried by a public
+// code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
+// consumer classifies with errors.Is; class 3 is an internal contract violation,
+// never public. Class 2 here: ErrForbiddenQuorum, ErrManifestMismatch,
+// ErrAccessRuleInvalid, ErrSuiteUnsupported, ErrMaterialUnusable.
 package mpc
 
 import (

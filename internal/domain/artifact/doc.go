@@ -28,8 +28,9 @@
 // and the worker that later sends it to reach the domain, and nothing else
 // they both may reach.
 //
-// Errors: class 1 sentinels are the ones a caller outside this package branches
-// on with errors.Is to choose its answer: ErrManifestExpired,
-// ErrLocalIncomplete. Class 2 sentinels name which rule a value broke and are
-// not branched on: ErrManifestMismatch, ErrCertificateInvalid.
+// Errors: three classes. Class 1 is a refusal a client sees, carried by a public
+// code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
+// consumer classifies with errors.Is; class 3 is an internal contract violation,
+// never public. Class 2 here: ErrManifestExpired, ErrLocalIncomplete. Class 3
+// here: ErrManifestMismatch, ErrCertificateInvalid.
 package artifact

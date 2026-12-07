@@ -4,12 +4,13 @@
 // Transport owns session cadence and dispatch; infrastructure maps this domain
 // vocabulary to the gRPC channel. This package does not depend on protobuf.
 //
-// Errors: class 1 sentinels are the ones a caller outside this package branches
-// on with errors.Is to choose its answer: ErrEnrollmentTransient,
-// ErrTokenMalformed, ErrTokenRefused, ErrIdentityRejected, ErrHubUnavailable,
-// ErrHubSubstitution, ErrAlreadyPaired, ErrEnrollmentPending,
-// ErrNoPendingEnrollment, ErrEnrollmentExpired, ErrRosterUntrusted,
-// ErrDirectoryUnreachable, ErrUnmappableFrame, ErrUndecodableFrame. Class 2
-// sentinels name which rule a value broke and are not branched on: the
-// ErrInvalid<Type> parse refusals of the generated enums.
+// Errors: three classes. Class 1 is a refusal a client sees, carried by a public
+// code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
+// consumer classifies with errors.Is; class 3 is an internal contract violation,
+// never public. Class 2 here: ErrEnrollmentTransient, ErrTokenMalformed,
+// ErrTokenRefused, ErrIdentityRejected, ErrHubUnavailable, ErrHubSubstitution,
+// ErrAlreadyPaired, ErrEnrollmentPending, ErrNoPendingEnrollment,
+// ErrEnrollmentExpired, ErrRosterUntrusted, ErrDirectoryUnreachable,
+// ErrUnmappableFrame, ErrUndecodableFrame. Class 3 here: the ErrInvalid<Type>
+// parse refusals of the generated enums.
 package pairing

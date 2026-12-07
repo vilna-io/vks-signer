@@ -1,11 +1,13 @@
 // Package account owns signer account state and its immutable epoch axis.
 //
-// Errors: class 1 sentinels are the ones a caller outside this package branches
-// on with errors.Is to choose its answer: ErrManifestFamilyUnknown,
-// ErrAttemptNotFound, ErrAttemptConflict, ErrAttemptNotRemintable,
-// ErrAttemptStillLive, ErrCertificateConflict, ErrMaterialUnusable. Class 2
-// sentinels name which rule a value broke and are not branched on:
-// ErrInvalidAttempt, ErrInvalidEpoch, ErrInvalidMaterial (a constructor refused
-// its input), ErrCertificateInvalid, ErrUncappedDeadline, ErrReasonMismatch, and
-// the ErrInvalid<Type> parse refusals of the generated enums.
+// Errors: three classes. Class 1 is a refusal a client sees, carried by a public
+// code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
+// consumer classifies with errors.Is; class 3 is an internal contract violation,
+// never public. Class 2 here: ErrManifestFamilyUnknown, ErrAttemptNotFound,
+// ErrAttemptConflict, ErrAttemptNotRemintable, ErrAttemptStillLive,
+// ErrCertificateConflict, ErrMaterialUnusable. Class 3 here: ErrInvalidAttempt,
+// ErrInvalidEpoch, ErrInvalidMaterial (a constructor refused data the database
+// or transport already validated), ErrCertificateInvalid, ErrUncappedDeadline,
+// ErrReasonMismatch, and the ErrInvalid<Type> parse refusals of the generated
+// enums.
 package account

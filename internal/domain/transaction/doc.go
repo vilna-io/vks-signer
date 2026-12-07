@@ -1,11 +1,12 @@
 // Package transaction owns signing-intent state and exact decision/result bytes.
 //
-// Errors: class 1 sentinels are the ones a caller outside this package branches
-// on with errors.Is to choose its answer: ErrUnsupportedProtocol,
-// ErrIntentInvalid. Class 2 sentinels name which rule a value broke and are not
-// branched on: ErrInvalidTransaction (the constructor refused its input),
-// ErrNotFound, ErrDecisionConflict, ErrExpired, ErrNotPending,
-// ErrImmutableMismatch, ErrUnstorableKind, ErrResultSuperseded, ErrNotApproved,
-// ErrApprovalUnverified, ErrReasonMissing, and the ErrInvalid<Type> parse
-// refusals of the generated enums.
+// Errors: three classes. Class 1 is a refusal a client sees, carried by a public
+// code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
+// consumer classifies with errors.Is; class 3 is an internal contract violation,
+// never public. Class 2 here: ErrUnsupportedProtocol, ErrIntentInvalid. Class 3
+// here: ErrInvalidTransaction (the constructor refused its input), ErrNotFound,
+// ErrDecisionConflict, ErrExpired, ErrNotPending, ErrImmutableMismatch,
+// ErrUnstorableKind, ErrResultSuperseded, ErrNotApproved, ErrApprovalUnverified,
+// ErrReasonMissing, and the ErrInvalid<Type> parse refusals of the generated
+// enums.
 package transaction
