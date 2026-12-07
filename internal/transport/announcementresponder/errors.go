@@ -2,9 +2,9 @@ package announcementresponder
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/gokern/panics"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -28,8 +28,11 @@ func (e processTerminalError) Unwrap() error { return e.cause }
 // carries no errorz classification -- there is no public code for it to keep
 // in step with.
 func terminal(format string, args ...any) error {
-	return processTerminalError{cause: fmt.Errorf(format, args...)} //nolint:err113 // one process-terminal marker.
+	return processTerminalError{cause: werr.Wrapf(errTerminal, format, args...)}
 }
+
+// errTerminal is the leaf every terminal failure built by terminal carries.
+var errTerminal = errors.New("process-terminal failure")
 
 // terminalWrap marks an existing error as process-terminal.
 func terminalWrap(cause error) error {
@@ -105,32 +108,32 @@ func errorFromRelayCode(code pairing.ErrorCode) error {
 	case pairing.ErrorControlOverload:
 		return nil
 	case pairing.ErrorStaleAttempt:
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyStaleAttempt)
+		return werr.Wrapf(errorz.CeremonyStaleAttempt, "%s", code)
 	case pairing.ErrorAttemptExpired:
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyExpired)
+		return werr.Wrapf(errorz.CeremonyExpired, "%s", code)
 	case pairing.ErrorEnvelopeReplay:
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyEnvelopeReplay)
+		return werr.Wrapf(errorz.CeremonyEnvelopeReplay, "%s", code)
 	case pairing.ErrorInvalidEnvelope:
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyInvalidEnvelope)
+		return werr.Wrapf(errorz.CeremonyInvalidEnvelope, "%s", code)
 	case pairing.ErrorNativeStateLost:
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyNativeStateLost)
+		return werr.Wrapf(errorz.CeremonyNativeStateLost, "%s", code)
 	case pairing.ErrorPublicKeyMismatch:
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyPublicKeyMismatch)
+		return werr.Wrapf(errorz.CeremonyPublicKeyMismatch, "%s", code)
 	case pairing.ErrorSessionPreempted:
-		return fmt.Errorf("%s: %w", code, errSessionSuperseded)
+		return werr.Wrapf(errSessionSuperseded, "%s", code)
 	case pairing.ErrorUnsupportedProtocol:
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyUnsupportedProtocol)
+		return werr.Wrapf(errorz.CeremonyUnsupportedProtocol, "%s", code)
 	case pairing.ErrorIdentityMismatch:
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyIdentityMismatch)
+		return werr.Wrapf(errorz.CeremonyIdentityMismatch, "%s", code)
 	case pairing.ErrorAccountStateInvalid:
-		return fmt.Errorf("%s: %w", code, errorz.AccountStateInvalid)
+		return werr.Wrapf(errorz.AccountStateInvalid, "%s", code)
 	case pairing.ErrorIntentInvalid:
 		// Invalid intent bytes are permanent, not retryable or lost computation;
 		// classify them as a stale attempt locally.
-		return fmt.Errorf("%s: %w", code, errorz.CeremonyStaleAttempt)
+		return werr.Wrapf(errorz.CeremonyStaleAttempt, "%s", code)
 	case pairing.ErrorUnspecified:
 		fallthrough
 	default:
-		return fmt.Errorf("relay code %s is outside the V1 contract: %w", code, errorz.BackendFailure)
+		return werr.Wrapf(errorz.BackendFailure, "relay code %s is outside the V1 contract", code)
 	}
 }

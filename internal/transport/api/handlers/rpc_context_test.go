@@ -118,13 +118,13 @@ func (f *rpcHandlerStorage) Lookup(context.Context, rpcsource.Config, string, []
 func rpcHandlerPrincipal(t *testing.T, role auth.Role, now time.Time) (*authservice.Service, context.Context) {
 	t.Helper()
 	user := auth.User{
-		ID:                 ids.UserIDFromUUID(uuid.New()),
+		ID:                 ids.UserID(uuid.New()),
 		Login:              "rpc-handler-user",
 		Role:               role,
 		State:              auth.UserActive,
 		CredentialsVersion: 1,
 	}
-	session := auth.Session{ID: ids.SessionIDFromUUID(uuid.New()), UserID: user.ID, State: auth.SessionAuthenticated,
+	session := auth.Session{ID: ids.SessionID(uuid.New()), UserID: user.ID, State: auth.SessionAuthenticated,
 		CredentialsVersion: 1, ExpiresAt: now.Add(time.Hour), IdleExpiresAt: now.Add(time.Hour)}
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
@@ -153,7 +153,7 @@ func rpcHandler(
 	t.Helper()
 	now := time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC)
 	authorizer, ctx := rpcHandlerPrincipal(t, role, now)
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 	sources := sourceservice.New(
 		storage,
 		authorizer,
@@ -300,7 +300,7 @@ func handlerBitcoinTransaction(t *testing.T) *transactiondomain.Transaction {
 	}
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intent.IntentID),
+		IntentID:    ids.IntentID(intent.IntentID),
 		IntentHash:  intent.Hash(),
 		IntentBytes: intent.Canonical(),
 		ChainGID:    intent.ChainGID,

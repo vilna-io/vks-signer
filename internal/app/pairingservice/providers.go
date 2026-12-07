@@ -34,10 +34,6 @@ func ProvideAuditAppender(service *auditservice.Service) AuditAppender { return 
 // offered.
 func ProvideAttemptTTL(cfg config.PairingConfig) time.Duration { return cfg.AttemptTTL }
 
-// ProvideClock is the wall clock in production. Tests hand the service their
-// own so an expiry is a decision rather than a sleep.
-func ProvideClock() Clock { return time.Now }
-
 var _ Authorizer = (*authservice.Service)(nil)
 
 func ProvideAuthorizer(service *authservice.Service) Authorizer { return service }

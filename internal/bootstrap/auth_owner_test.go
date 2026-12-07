@@ -40,7 +40,7 @@ func (s *ownerState) PrepareFreshOwner(context.Context) (authservice.PendingOwne
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prepareCount++
-	id, _ := ids.NewUserID()
+	id := ids.NewUserID()
 
 	return authservice.PendingOwner{
 		UserID:       id,
@@ -236,7 +236,7 @@ func TestOwnerCredentialRemovalChecksGeneration(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0700))
 	state := &ownerState{}
 	require.NoError(t, ensureOwnerDelivery(t.Context(), state, dir, defaultOwnerFiles()))
-	other, _ := ids.NewUserID()
+	other := ids.NewUserID()
 	require.NoError(t, RemoveInitialOwnerCredentials(dir, other, 1))
 	require.FileExists(t, filepath.Join(dir, ownerCredentialsFilename))
 	require.NoError(t, RemoveInitialOwnerCredentials(dir, state.candidate.UserID, 2))

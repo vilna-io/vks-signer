@@ -2,11 +2,12 @@ package transaction
 
 import (
 	"bytes"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
 
@@ -134,18 +135,22 @@ const MaxKindLength = 64
 // Empty kinds are rejected earlier by TransactionIntent.Validate.
 func CheckKind(kind protocol.IntentKind) error {
 	if !utf8.ValidString(string(kind)) {
-		return fmt.Errorf("%w: it is not valid UTF-8", ErrUnstorableKind)
+		return werr.Wrapf(ErrUnstorableKind, "it is not valid UTF-8")
 	}
 
 	// Only U+0000 encodes to a 0x00 byte in UTF-8, so after the check above
 	// this is the byte-level rule as well as the rune-level one.
 	if strings.ContainsRune(string(kind), 0) {
-		return fmt.Errorf("%w: it carries a NUL", ErrUnstorableKind)
+		return werr.Wrapf(ErrUnstorableKind, "it carries a NUL")
 	}
 
 	if len(kind) > MaxKindLength {
-		return fmt.Errorf("%w: it is %d bytes, past the %d this signer stores",
-			ErrUnstorableKind, len(kind), MaxKindLength)
+		return werr.Wrapf(
+			ErrUnstorableKind,
+			"it is %d bytes, past the %d this signer stores",
+			len(kind),
+			MaxKindLength,
+		)
 	}
 
 	return nil
@@ -172,8 +177,8 @@ type Transaction struct {
 	Decision         *StoredDecision
 	SigningAttemptID ids.AttemptID
 	Result           *StoredResult
-	FailureCode      *string
-	FailureDetail    *string
+	FailureCode      null.Null[string]
+	FailureDetail    null.Null[string]
 	ReceivedAt       time.Time
 	ExpiresAt        time.Time
 	CreatedAt        time.Time
@@ -190,8 +195,6 @@ func (t *Transaction) Clone() *Transaction {
 	result := *t
 	result.IntentBytes = bytes.Clone(t.IntentBytes)
 	result.View = t.View.Clone()
-	result.FailureCode = clonePtr(t.FailureCode)
-	result.FailureDetail = clonePtr(t.FailureDetail)
 	if t.Decision != nil {
 		decision := *t.Decision
 		decision.ArtifactBytes = bytes.Clone(t.Decision.ArtifactBytes)
@@ -218,13 +221,4 @@ func (t *Transaction) SameImmutableInput(other *Transaction) bool {
 
 	return t.IntentHash == other.IntentHash && t.IntentID == other.IntentID && t.AccountID == other.AccountID &&
 		t.KeyEpoch == other.KeyEpoch && bytes.Equal(t.IntentBytes, other.IntentBytes)
-}
-
-func clonePtr[T any](value *T) *T {
-	if value == nil {
-		return nil
-	}
-	result := *value
-
-	return &result
 }

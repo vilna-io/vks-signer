@@ -7,8 +7,8 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -33,7 +33,7 @@ func (h *Handler) ListAccounts(
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reading the account page: %w", err)
+		return nil, werr.Wrapf(err, "reading the account page")
 	}
 
 	return &oas.ListAccountsResponse{
@@ -49,13 +49,13 @@ func (h *Handler) GetAccount(
 	ctx context.Context,
 	params oas.GetAccountParams,
 ) (oas.GetAccountRes, error) {
-	found, err := h.accounts.Find(ctx, principal(ctx), ids.AccountIDFromUUID(params.AccountID))
+	found, err := h.accounts.Find(ctx, principal(ctx), ids.AccountID(params.AccountID))
 	if err != nil {
 		if errors.Is(err, errorz.AccountNotFound) {
 			return problem.NotFound(), nil
 		}
 
-		return nil, fmt.Errorf("reading the account: %w", err)
+		return nil, werr.Wrapf(err, "reading the account")
 	}
 
 	return &oas.AccountResponse{Item: encode.ToAccount(found.Item)}, nil

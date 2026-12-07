@@ -2,10 +2,10 @@ package settingsservice_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -199,7 +199,7 @@ func (r *settingsTestRepository) SetMaxAccounts(_ context.Context, maxAccounts i
 	r.setMaxAccountsCalls++
 
 	if r.refuseMaxAccounts {
-		return fmt.Errorf("no settings row to set max_accounts on: %w", errorz.SignerNotFound)
+		return werr.Wrapf(errorz.SignerNotFound, "no settings row to set max_accounts on")
 	}
 
 	r.writtenMaxAccounts = maxAccounts
@@ -232,8 +232,8 @@ func businessPrincipal(
 	t.Helper()
 	repo := postgres.NewAuthRepo(handle)
 	now := testClock()
-	uid := ids.UserIDFromUUID(uuid.New())
-	sid := ids.SessionIDFromUUID(uuid.New())
+	uid := ids.UserID(uuid.New())
+	sid := ids.SessionID(uuid.New())
 	role := auth.RoleOwner
 	if login == "Second" {
 		role = auth.RoleOperator

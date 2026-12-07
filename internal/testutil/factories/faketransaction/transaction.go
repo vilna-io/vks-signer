@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain/evm"
@@ -47,8 +48,8 @@ func Transaction() *transactiondomain.Transaction {
 	now := time.Now()
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intent.IntentID),
-		AccountID:   ids.AccountIDFromUUID(intent.AccountID),
+		IntentID:    ids.IntentID(intent.IntentID),
+		AccountID:   ids.AccountID(intent.AccountID),
 		KeyEpoch:    int64(intent.KeyEpoch),
 		Kind:        intent.Kind,
 		ChainGID:    intent.ChainGID,
@@ -67,8 +68,8 @@ func Transaction() *transactiondomain.Transaction {
 		Decision:         nil,
 		SigningAttemptID: ids.AttemptID{},
 		Result:           nil,
-		FailureCode:      nil,
-		FailureDetail:    nil,
+		FailureCode:      null.Null[string]{},
+		FailureDetail:    null.Null[string]{},
 		ReceivedAt:       now,
 		ExpiresAt:        time.UnixMilli(intent.ExpiresAtUnixMs).UTC(),
 		CreatedAt:        now,

@@ -3,6 +3,7 @@ package hubclient
 import (
 	"errors"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/protocol"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
@@ -115,7 +116,7 @@ func decodeHubHello(wire *relayv1.HubHello) (pairing.HubFrame, error) {
 
 	return frameOf(pairing.HubFrameHello, func(f *pairing.HubFrame) {
 		f.Hello = &pairing.HubHello{
-			HubID:                ids.HubIDFromUUID(hubID),
+			HubID:                ids.HubID(hubID),
 			SignerID:             signerID,
 			HubIdentityPublicKey: wire.GetHubIdentityPublicKey(),
 			Nonce:                wire.GetNonce(),
@@ -161,8 +162,8 @@ func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, err
 	return controlFrame(pairing.Control{
 		Class:          pairing.ControlAccountManifest,
 		Canonical:      wire.GetManifestCanonical(),
-		AccountID:      ids.AccountIDFromUUID(accountID),
-		AttemptID:      ids.AttemptIDFromUUID(attemptID),
+		AccountID:      ids.AccountID(accountID),
+		AttemptID:      ids.AttemptID(attemptID),
 		KeyEpoch:       wire.GetKeyEpoch(),
 		StartsAtUnixMs: wire.GetStartsAtUnixMs(),
 		DeadlineUnixMs: wire.GetAttemptDeadlineUnixMs(),
@@ -178,11 +179,11 @@ func foldComplaints(errs ...error) error {
 
 	for _, err := range errs {
 		if err != nil {
-			complaints = append(complaints, undecodable("%s", err))
+			complaints = append(complaints, undecodable("%s", werr.OneLine(err)))
 		}
 	}
 
-	return errors.Join(complaints...)
+	return werr.Wrap(errors.Join(complaints...))
 }
 
 func decodeActivationRequest(wire *relayv1.ActivationRequest) (pairing.HubFrame, error) {
@@ -193,7 +194,7 @@ func decodeActivationRequest(wire *relayv1.ActivationRequest) (pairing.HubFrame,
 	return controlFrame(pairing.Control{
 		Class:           pairing.ControlActivationRequest,
 		Canonical:       wire.GetChallengeCanonical(),
-		AttemptID:       ids.AttemptIDFromUUID(attemptID),
+		AttemptID:       ids.AttemptID(attemptID),
 		QuorumSignerIDs: quorum,
 		// Preserve the announced attempt deadline. Zero leaves deadline selection
 		// to the immutable parent window rather than inventing a deadline here.
@@ -226,7 +227,7 @@ func decodeSigningAttempt(wire *relayv1.SigningAttemptRequest) (pairing.HubFrame
 	return controlFrame(pairing.Control{
 		Class:           pairing.ControlSigningAttempt,
 		Canonical:       wire.GetIntentCanonical(),
-		AttemptID:       ids.AttemptIDFromUUID(attemptID),
+		AttemptID:       ids.AttemptID(attemptID),
 		QuorumSignerIDs: quorum,
 		DeadlineUnixMs:  wire.GetAttemptDeadlineUnixMs(),
 	}), foldComplaints(attemptErr, quorumErr)
@@ -246,7 +247,7 @@ func decodeAccountClosed(wire *relayv1.AccountClosed) (pairing.HubFrame, error) 
 	//nolint:exhaustruct_v5 // a closure names an account and no artifact, attempt, epoch or window.
 	return controlFrame(pairing.Control{
 		Class:               pairing.ControlAccountClosed,
-		AccountID:           ids.AccountIDFromUUID(accountID),
+		AccountID:           ids.AccountID(accountID),
 		AccountManifestHash: string(wire.GetAccountManifestHash()),
 		Reason:              wire.GetReason(),
 	}), foldComplaints(accountErr)
@@ -271,8 +272,8 @@ func decodeCeremonyAbort(wire *relayv1.CeremonyAbort) (pairing.HubFrame, error) 
 
 	return frameOf(pairing.HubFrameCeremonyAbort, func(f *pairing.HubFrame) {
 		f.CeremonyAbort = &pairing.CeremonyAbort{
-			AttemptID:           ids.AttemptIDFromUUID(attemptID),
-			AccountID:           ids.AccountIDFromUUID(accountID),
+			AttemptID:           ids.AttemptID(attemptID),
+			AccountID:           ids.AccountID(accountID),
 			AccountManifestHash: string(wire.GetAccountManifestHash()),
 		}
 	}), foldComplaints(attemptErr, accountErr)
@@ -302,7 +303,7 @@ func decodeEnvelope(wire *relayv1.RelayEnvelope) (pairing.Envelope, error) {
 	// same failure IS process-terminal, and inside an envelope it must not be.
 	keep := func(err error) {
 		if err != nil {
-			complaints = append(complaints, undecodable("%s", err))
+			complaints = append(complaints, undecodable("%s", werr.OneLine(err)))
 		}
 	}
 
@@ -333,11 +334,11 @@ func decodeEnvelope(wire *relayv1.RelayEnvelope) (pairing.Envelope, error) {
 		Ciphertext:          wire.GetCiphertext(),
 		SenderSignature:     wire.GetSenderSignature(),
 		ProtocolVersion:     decodeProtocolVersion(wire.GetProtocolVersion()),
-		MessageID:           ids.MessageIDFromUUID(messageID),
-		AccountID:           ids.AccountIDFromUUID(accountID),
+		MessageID:           ids.MessageID(messageID),
+		AccountID:           ids.AccountID(accountID),
 		AccountManifestHash: wire.GetAccountManifestHash(),
 		KeyEpoch:            wire.GetKeyEpoch(),
-		AttemptID:           ids.AttemptIDFromUUID(attemptID),
+		AttemptID:           ids.AttemptID(attemptID),
 		Suite:               protocol.Suite(wire.GetSuite()),
 		SenderSignerID:      sender,
 		RecipientSignerID:   recipient,
@@ -345,7 +346,7 @@ func decodeEnvelope(wire *relayv1.RelayEnvelope) (pairing.Envelope, error) {
 		Sequence:            wire.GetSequence(),
 		IssuedAtUnixMs:      wire.GetIssuedAtUnixMs(),
 		ExpiresAtUnixMs:     wire.GetExpiresAtUnixMs(),
-	}, errors.Join(complaints...)
+	}, werr.Wrap(errors.Join(complaints...))
 }
 
 // decodableHeader reports whether the signed routing header parses at all.
@@ -372,8 +373,8 @@ func decodeReceipt(rawMessage, rawAttempt []byte) (pairing.RelayReceipt, error) 
 	attemptID, attemptErr := decodeUUID(rawAttempt, "attempt_id")
 
 	return pairing.RelayReceipt{
-		MessageID: ids.MessageIDFromUUID(messageID),
-		AttemptID: ids.AttemptIDFromUUID(attemptID),
+		MessageID: ids.MessageID(messageID),
+		AttemptID: ids.AttemptID(attemptID),
 	}, foldComplaints(messageErr, attemptErr)
 }
 
@@ -400,13 +401,13 @@ func decodeErrorFrame(wire *relayv1.ProtocolError) (pairing.HubFrame, error) {
 			// enters the process cannot later be logged by accident.
 			Message:             "",
 			ControlResourceID:   wire.GetControlResourceId(),
-			AccountID:           ids.AccountIDFromUUID(accountID),
+			AccountID:           ids.AccountID(accountID),
 			AccountManifestHash: wire.GetAccountManifestHash(),
 			// Absence is preserved: the Hub may refuse something that names no
 			// epoch, and epoch zero is a real one.
 			KeyEpoch:          reportedEpoch(wire),
-			AttemptID:         ids.AttemptIDFromUUID(attemptID),
-			MessageID:         ids.MessageIDFromUUID(messageID),
+			AttemptID:         ids.AttemptID(attemptID),
+			MessageID:         ids.MessageID(messageID),
 			SignerID:          signerID,
 			SessionGeneration: wire.GetSessionGeneration(),
 		}

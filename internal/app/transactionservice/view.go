@@ -2,8 +2,9 @@ package transactionservice
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -38,12 +39,15 @@ func (a *Announcements) viewIntent(
 ) error {
 	owner, err := a.accounts.GetByAccountID(ctx, candidate.AccountID)
 	if err != nil {
-		return fmt.Errorf("reading the account the intent names: %w", err)
+		return werr.Wrapf(err, "reading the account the intent names")
 	}
 
 	if owner == nil {
-		return fmt.Errorf("the intent names account %s this signer never admitted: %w",
-			candidate.AccountID, errorz.TransactionIntentRefused)
+		return werr.Wrapf(
+			errorz.TransactionIntentRefused,
+			"the intent names account %s this signer never admitted",
+			candidate.AccountID,
+		)
 	}
 
 	family, chainAccount, err := usableChain(a.chains, owner, intent.ChainGID)
@@ -60,8 +64,11 @@ func (a *Announcements) viewIntent(
 		// quotes the payload it refused, and an unclassified path would render
 		// those Hub-chosen bytes wherever this chain is logged --
 		// the class inside the wrapper is what a renderer may show.
-		return fmt.Errorf("the %s family refused to view the intent: %w: %w",
-			family.ID(), errorz.TransactionIntentRefused, &transactiondomain.WithheldCauseError{Cause: err})
+		return werr.Wrapf(
+			errors.Join(errorz.TransactionIntentRefused, &transactiondomain.WithheldCauseError{Cause: err}),
+			"the %s family refused to view the intent",
+			family.ID(),
+		)
 	}
 
 	candidate.View = transactiondomain.StoredView{
@@ -102,14 +109,18 @@ func (a *Announcements) viewIntent(
 func reconcile(candidate *transactiondomain.Transaction) (*artifacts.TransactionIntent, error) {
 	intent, err := artifacts.DecodeTransactionIntent(candidate.IntentBytes)
 	if err != nil {
-		return nil, fmt.Errorf("decoding the intent bytes the announcement carries: %w: %w",
-			errorz.TransactionIntentRefused, err)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionIntentRefused, err),
+			"decoding the intent bytes the announcement carries",
+		)
 	}
 
 	err = intent.Validate()
 	if err != nil {
-		return nil, fmt.Errorf("the announced transaction intent is malformed: %w: %w",
-			errorz.TransactionIntentRefused, err)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionIntentRefused, err),
+			"the announced transaction intent is malformed",
+		)
 	}
 
 	// Refused HERE rather than by the family or the column: a kind the
@@ -123,13 +134,17 @@ func reconcile(candidate *transactiondomain.Transaction) (*artifacts.Transaction
 	// family call, and the same answer on every redelivery.
 	err = transactiondomain.CheckKind(intent.Kind)
 	if err != nil {
-		return nil, fmt.Errorf("the announced intent kind is not one this signer stores: %w: %w",
-			errorz.TransactionIntentRefused, err)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionIntentRefused, err),
+			"the announced intent kind is not one this signer stores",
+		)
 	}
 
 	if intent.Hash() != candidate.IntentHash {
-		return nil, fmt.Errorf("the announced intent hash does not cover the intent bytes it came with: %w: %w",
-			errorz.TransactionIntentRefused, transactiondomain.ErrImmutableMismatch)
+		return nil, werr.Wrapf(
+			errors.Join(errorz.TransactionIntentRefused, transactiondomain.ErrImmutableMismatch),
+			"the announced intent hash does not cover the intent bytes it came with",
+		)
 	}
 
 	// Every axis the row duplicates, named so a refusal says WHICH one
@@ -142,8 +157,8 @@ func reconcile(candidate *transactiondomain.Transaction) (*artifacts.Transaction
 	// covers it. The attempt execution then checks it against the manifest
 	// this signer committed (mpcattempt.planFor).
 	mismatches := map[string]bool{
-		"intent id": ids.IntentIDFromUUID(intent.IntentID) != candidate.IntentID,
-		"account":   ids.AccountIDFromUUID(intent.AccountID) != candidate.AccountID,
+		"intent id": ids.IntentID(intent.IntentID) != candidate.IntentID,
+		"account":   ids.AccountID(intent.AccountID) != candidate.AccountID,
 		"key epoch": intent.KeyEpoch != uint64(candidate.KeyEpoch),
 		"kind":      intent.Kind != candidate.Kind,
 		"chain id":  intent.ChainGID != candidate.ChainGID,
@@ -152,9 +167,11 @@ func reconcile(candidate *transactiondomain.Transaction) (*artifacts.Transaction
 
 	for axis, drifted := range mismatches {
 		if drifted {
-			return nil, fmt.Errorf(
-				"the announcement's %s is not the one the signed intent carries: %w: %w",
-				axis, errorz.TransactionIntentRefused, transactiondomain.ErrImmutableMismatch)
+			return nil, werr.Wrapf(
+				errors.Join(errorz.TransactionIntentRefused, transactiondomain.ErrImmutableMismatch),
+				"the announcement's %s is not the one the signed intent carries",
+				axis,
+			)
 		}
 	}
 
@@ -181,16 +198,22 @@ func usableChain(
 ) (chain.Family, chain.Account, error) {
 	chainAccount, err := chain.NewAccount(owner.AddressFormat, owner.PublicKey)
 	if err != nil {
-		return nil, chain.Account{}, fmt.Errorf(
-			"building the account the intent names: %s at format %s: %w: %w",
-			owner.AccountID, owner.AddressFormat, errorz.TransactionIntentRefused, err)
+		return nil, chain.Account{}, werr.Wrapf(
+			errors.Join(errorz.TransactionIntentRefused, err),
+			"building the account the intent names: %s at format %s",
+			owner.AccountID,
+			owner.AddressFormat,
+		)
 	}
 
 	family, err := chains.Resolve(chainAccount, chainGID)
 	if err != nil {
-		return nil, chain.Account{}, fmt.Errorf(
-			"chain %s is not one the %s account may be used on: %w: %w",
-			chainGID, owner.AddressFormat, errorz.TransactionChainGIDUnsupported, err)
+		return nil, chain.Account{}, werr.Wrapf(
+			errors.Join(errorz.TransactionChainGIDUnsupported, err),
+			"chain %s is not one the %s account may be used on",
+			chainGID,
+			owner.AddressFormat,
+		)
 	}
 
 	return family, chainAccount, nil

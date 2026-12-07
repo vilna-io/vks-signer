@@ -3,10 +3,10 @@ package authcrypto
 import (
 	"context"
 	"encoding/base64"
-	"fmt"
 	"strings"
 
 	"github.com/alexedwards/argon2id"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 )
@@ -26,11 +26,11 @@ func NewPasswordHasher() *PasswordHasher {
 func (*PasswordHasher) Hash(ctx context.Context, password []byte) (string, error) {
 	contextErr := ctx.Err()
 	if contextErr != nil {
-		return "", fmt.Errorf("hashing password: %w", contextErr)
+		return "", werr.Wrapf(contextErr, "hashing password")
 	}
 	validationErr := auth.ValidateNewPassword(password)
 	if validationErr != nil {
-		return "", fmt.Errorf("hashing password: %w", validationErr)
+		return "", werr.Wrapf(validationErr, "hashing password")
 	}
 	encoded, err := argon2id.CreateHash(
 		string(password),
@@ -43,11 +43,11 @@ func (*PasswordHasher) Hash(ctx context.Context, password []byte) (string, error
 		},
 	)
 	if err != nil {
-		return "", fmt.Errorf("hashing password: %w", err)
+		return "", werr.Wrapf(err, "hashing password")
 	}
 	err = ctx.Err()
 	if err != nil {
-		return "", fmt.Errorf("hashing password: %w", err)
+		return "", werr.Wrapf(err, "hashing password")
 	}
 
 	return encoded, nil
@@ -55,11 +55,11 @@ func (*PasswordHasher) Hash(ctx context.Context, password []byte) (string, error
 func (h *PasswordHasher) Verify(ctx context.Context, phc string, password []byte) (bool, error) {
 	contextErr := ctx.Err()
 	if contextErr != nil {
-		return false, fmt.Errorf("verifying password: %w", contextErr)
+		return false, werr.Wrapf(contextErr, "verifying password")
 	}
 	validationErr := auth.ValidatePasswordInput(password)
 	if validationErr != nil {
-		return false, fmt.Errorf("verifying password: %w", validationErr)
+		return false, werr.Wrapf(validationErr, "verifying password")
 	}
 	if !validPHC(phc) {
 		return false, auth.ErrUnauthorized
@@ -70,7 +70,7 @@ func (h *PasswordHasher) Verify(ctx context.Context, phc string, password []byte
 	}
 	err = ctx.Err()
 	if err != nil {
-		return false, fmt.Errorf("verifying password: %w", err)
+		return false, werr.Wrapf(err, "verifying password")
 	}
 
 	return ok, nil

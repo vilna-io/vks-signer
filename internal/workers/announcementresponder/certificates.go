@@ -3,8 +3,8 @@ package announcementresponder
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -33,10 +33,10 @@ import (
 func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
 	if err != nil {
-		return nil, fmt.Errorf("decoding the announced certificate: %w", err)
+		return nil, werr.Wrapf(err, "decoding the announced certificate")
 	}
 
-	accountID := ids.AccountIDFromUUID(certificate.AccountID)
+	accountID := ids.AccountID(certificate.AccountID)
 
 	// The certificate frame carries no correlation axis of its own; the
 	// artifact names all four, the DKG attempt included. session.proto states
@@ -47,7 +47,7 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	// its reason to close it and mint a replacement.
 	control := frame.
 		forAccount(certificate.AccountID, certificate.AccountManifestHash, certificate.KeyEpoch).
-		forAttempt(ids.AttemptIDFromUUID(certificate.DKGAttemptID))
+		forAttempt(ids.AttemptID(certificate.DKGAttemptID))
 
 	local, refusal, err := w.resolveCertificateLocal(ctx, accountID, certificate, control)
 	if err != nil || refusal != nil {
@@ -68,7 +68,7 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	})
 	if err != nil {
 		return w.refuseCertificate(
-			ctx, control, audit.AccountSubject(ids.AccountIDFromUUID(certificate.AccountID)), certificate.Hash(), err)
+			ctx, control, audit.AccountSubject(ids.AccountID(certificate.AccountID)), certificate.Hash(), err)
 	}
 
 	if final {
@@ -99,7 +99,7 @@ func (w *Worker) resolveCertificateLocal(
 
 	existing, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
-		return none, nil, fmt.Errorf("reading the account this certificate names: %w", err)
+		return none, nil, werr.Wrapf(err, "reading the account this certificate names")
 	}
 
 	if existing == nil {
@@ -114,7 +114,7 @@ func (w *Worker) resolveCertificateLocal(
 				"this signer cannot build a local view of the account this certificate names", control), nil
 		}
 
-		return none, nil, fmt.Errorf("building the local view of the account this certificate names: %w", err)
+		return none, nil, werr.Wrapf(err, "building the local view of the account this certificate names")
 	}
 
 	return local, nil, nil
@@ -135,24 +135,26 @@ func (w *Worker) localCertificate(
 		return none, err
 	}
 
-	dkgAttempt, err := w.ceremonies.Attempt(ctx, ids.AttemptIDFromUUID(certificate.DKGAttemptID))
+	dkgAttempt, err := w.ceremonies.Attempt(ctx, ids.AttemptID(certificate.DKGAttemptID))
 	if err != nil {
-		return none, fmt.Errorf("reading this signer's own DKG attempt: %w", err)
+		return none, werr.Wrapf(err, "reading this signer's own DKG attempt")
 	}
 
 	if dkgAttempt == nil || len(dkgAttempt.ResponseBytes) == 0 {
-		return none, fmt.Errorf("this signer holds no DKG result for the attempt this certificate names: %w",
-			artifact.ErrLocalIncomplete)
+		return none, werr.Wrapf(
+			artifact.ErrLocalIncomplete,
+			"this signer holds no DKG result for the attempt this certificate names",
+		)
 	}
 
 	response, err := artifact.DecodeResponse(dkgAttempt.ResponseBytes)
 	if err != nil {
-		return none, fmt.Errorf("decoding this signer's own DKG attestation: %w", err)
+		return none, werr.Wrapf(err, "decoding this signer's own DKG attestation")
 	}
 
 	attestation, err := artifacts.DecodeDKGAttestation(response.Canonical)
 	if err != nil {
-		return none, fmt.Errorf("decoding this signer's own DKG attestation: %w", err)
+		return none, werr.Wrapf(err, "decoding this signer's own DKG attestation")
 	}
 
 	var vaultManifest artifacts.VaultManifest
@@ -245,9 +247,9 @@ func (w *Worker) refuseCertificate(
 		return nil, cause
 	}
 
-	err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, certificateHash, w.now().UTC())
+	err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, certificateHash, w.now())
 	if err != nil {
-		return nil, fmt.Errorf("recording the certificate conflict: %w", err)
+		return nil, werr.Wrapf(err, "recording the certificate conflict")
 	}
 
 	// Resolve the matched certificate-conflict sentinel to STALE_ATTEMPT rather
@@ -259,14 +261,14 @@ func (w *Worker) refuseCertificate(
 // activate makes the verified certificate this signer's active epoch.
 func (w *Worker) activate(ctx context.Context, certificate *artifacts.AccountCertificate) error {
 	err := w.ceremonies.Activate(ctx, accountservice.Activation{
-		AccountID:       ids.AccountIDFromUUID(certificate.AccountID),
+		AccountID:       ids.AccountID(certificate.AccountID),
 		KeyEpoch:        int64(certificate.KeyEpoch),
 		CertificateHash: certificate.Hash(),
 		PublicKey:       certificate.PublicKey,
 		Address:         certificate.Address,
 	})
 	if err != nil {
-		return fmt.Errorf("activating the certified account: %w", err)
+		return werr.Wrapf(err, "activating the certified account")
 	}
 
 	return nil

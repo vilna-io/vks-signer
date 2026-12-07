@@ -3,6 +3,7 @@ package view
 import (
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 )
 
@@ -18,7 +19,7 @@ type AuthSessionUser struct {
 type AuthSessionFlow struct {
 	State, Policy               string
 	CanChangeLogin, TOTPEnabled bool
-	ActivationExpiresAt         *time.Time
+	ActivationExpiresAt         null.Null[time.Time]
 }
 type AuthIssuedSession struct {
 	Token   string
@@ -35,7 +36,7 @@ type AuthUser struct {
 	Login, Role, Status  string
 	TOTPEnabled          bool
 	CreatedAt, UpdatedAt time.Time
-	ActivationExpiresAt  *time.Time
+	ActivationExpiresAt  null.Null[time.Time]
 }
 type AuthSettings struct{ TOTPPolicy string }
 type AuthUsers struct {

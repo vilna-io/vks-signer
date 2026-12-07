@@ -273,7 +273,7 @@ func newRelayVault(t *testing.T, how relayWiring) *relayVault {
 		participants[index] = party.participant()
 	}
 
-	vaultID := ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
 
 	vaultManifest := artifacts.VaultManifest{
 		Version:      artifacts.VaultManifestVersion,
@@ -331,7 +331,7 @@ func newRelayParty(t *testing.T, hub *relayhubtest.Hub, now func() time.Time, ho
 	encPublic, encPrivate, err := envelope.GenerateEncryptionKey(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.Must(uuid.NewV7()))
+	signerID := ids.SignerID(uuid.Must(uuid.NewV7()))
 
 	custody := newLiveCustody(t, signerID)
 
@@ -463,8 +463,8 @@ func (v *relayVault) storedAccount(t *testing.T) *account.Account {
 // Every fixture in this file uses DKG attempts.
 func (v *relayVault) attempt() *account.Attempt {
 	adopted := &account.Attempt{
-		AttemptID: ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID: ids.AccountIDFromUUID(v.accountID),
+		AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
+		AccountID: ids.AccountID(v.accountID),
 		KeyEpoch:  0,
 		Kind:      account.AttemptKindDKG,
 		State:     account.AttemptStateRunning,
@@ -741,7 +741,7 @@ func TestARealRefusalAtOpenSurvivesTheMpcattemptWrapper(t *testing.T) {
 
 		binding := mpc.AttemptBinding{
 			AttemptID:           attempt.AttemptID,
-			AccountID:           ids.AccountIDFromUUID(live.accountID),
+			AccountID:           ids.AccountID(live.accountID),
 			AccountManifestHash: manifest.Hash(),
 			KeyEpoch:            0,
 			Suite:               manifest.Protocol.Suite,

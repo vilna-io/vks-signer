@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -95,7 +96,7 @@ func TestAnUndecodableAnnouncedIntentAnswersTerminalRefusal(t *testing.T) {
 		},
 	}
 
-	attempt := ids.AttemptIDFromUUID(uuid.MustParse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"))
+	attempt := ids.AttemptID(uuid.MustParse("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"))
 
 	callers := []struct {
 		name string
@@ -224,22 +225,28 @@ func TestAnUndecodableAnnouncedIntentAnswersTerminalRefusal(t *testing.T) {
 func TestTheDecodeClassifierNamesTheSentinelTheFailureCarries(t *testing.T) {
 	t.Parallel()
 
-	parse := fmt.Errorf("decoding the announced intent: %w: bad length prefix",
-		fmt.Errorf("%w: reading key_epoch", artifacts.ErrInvalid))
+	parse := werr.Wrapf(
+		werr.Wrapf(artifacts.ErrInvalid, "reading key_epoch"),
+		"decoding the announced intent: bad length prefix",
+	)
 	require.Equal(t, "transaction.canonical_undecodable", intentDecodeClass(parse),
 		"a parse failure was not named as the undecodable residual")
 
-	foreignVersion := fmt.Errorf("decoding the announced intent: %w: transaction intent version 9",
-		fmt.Errorf("%w: transaction intent version 9, want 1", artifacts.ErrUnsupported))
+	foreignVersion := werr.Wrapf(
+		werr.Wrapf(artifacts.ErrUnsupported, "transaction intent version 9, want 1"),
+		"decoding the announced intent: transaction intent version 9",
+	)
 	require.Equal(t, "transaction.canonical_undecodable", intentDecodeClass(foreignVersion),
 		"the parser's version refusal is a parse failure, not a validate one")
 
-	validate := fmt.Errorf("validating the announced intent: %w: kind is required",
-		fmt.Errorf("%w: kind is required", artifacts.ErrIntentInvalid))
+	validate := werr.Wrapf(
+		werr.Wrapf(artifacts.ErrIntentInvalid, "kind is required"),
+		"validating the announced intent: kind is required",
+	)
 	require.Equal(t, "transaction.intent_invalid", intentDecodeClass(validate),
 		"the artifact validate class did not reach the invalid-intent vocabulary")
 
-	family := fmt.Errorf("preparing the transaction for signing: %w", chain.ErrInputForeign)
+	family := werr.Wrapf(chain.ErrInputForeign, "preparing the transaction for signing")
 	require.Equal(t, "chain.input_foreign", intentDecodeClass(family),
 		"a family refusal was not named by its own class")
 }

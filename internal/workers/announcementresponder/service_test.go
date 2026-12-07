@@ -22,6 +22,8 @@ import (
 
 	dcrsecp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	dcrecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -114,9 +116,9 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 
 	roster := []ids.SignerID{
-		ids.SignerIDFromUUID(uuid.MustParse("11111111-1111-4111-8111-111111111111")),
-		ids.SignerIDFromUUID(uuid.MustParse("22222222-2222-4222-8222-222222222222")),
-		ids.SignerIDFromUUID(uuid.MustParse("33333333-3333-4333-8333-333333333333")),
+		ids.SignerID(uuid.MustParse("11111111-1111-4111-8111-111111111111")),
+		ids.SignerID(uuid.MustParse("22222222-2222-4222-8222-222222222222")),
+		ids.SignerID(uuid.MustParse("33333333-3333-4333-8333-333333333333")),
 	}
 
 	vaultID := uuid.MustParse("44444444-4444-4444-8444-444444444444")
@@ -242,7 +244,7 @@ func (f *fixture) withAccessRule(t *testing.T, rule accessrule.Rule) {
 
 func (f *fixture) vaultRow(state vault.State) *vault.Vault {
 	return &vault.Vault{
-		VaultID:    ids.VaultIDFromUUID(f.vaultID),
+		VaultID:    ids.VaultID(f.vaultID),
 		State:      state,
 		VaultHash:  f.vaultManifest.Hash(),
 		Manifest:   f.vaultManifest,
@@ -274,7 +276,7 @@ func (f *fixture) accountManifestControl(attemptID ids.AttemptID) pairing.Contro
 	return pairing.Control{
 		Class:          pairing.ControlAccountManifest,
 		Canonical:      f.accountM.Canonical(),
-		AccountID:      ids.AccountIDFromUUID(f.accountID),
+		AccountID:      ids.AccountID(f.accountID),
 		AttemptID:      attemptID,
 		KeyEpoch:       0,
 		StartsAtUnixMs: testNow().UnixMilli(),
@@ -287,8 +289,8 @@ func (f *fixture) accountManifestControl(attemptID ids.AttemptID) pairing.Contro
 // is the one that does.
 func (f *fixture) accountRow(state account.State) *account.Account {
 	return &account.Account{
-		AccountID:           ids.AccountIDFromUUID(f.accountID),
-		VaultID:             ids.VaultIDFromUUID(f.vaultID),
+		AccountID:           ids.AccountID(f.accountID),
+		VaultID:             ids.VaultID(f.vaultID),
 		AddressFormat:       f.addressFormat,
 		Family:              protocol.FamilyEVM,
 		Suite:               f.suite,
@@ -307,16 +309,16 @@ func (f *fixture) activeAccountRow(certificateHash string) *account.Account {
 	row := f.accountRow(account.StateActive)
 	row.PublicKey = f.publicKey
 	address := f.address
-	row.Address = &address
+	row.Address = null.From(address)
 	hash := certificateHash
-	row.ActiveCertificateHash = &hash
+	row.ActiveCertificateHash = null.From(hash)
 
 	return row
 }
 
 func (f *fixture) epochRow() *account.Epoch {
 	return &account.Epoch{
-		AccountID: ids.AccountIDFromUUID(f.accountID),
+		AccountID: ids.AccountID(f.accountID),
 		KeyEpoch:  0,
 		State:     account.EpochStatePreparing,
 		CreatedAt: testNow(),
@@ -331,7 +333,7 @@ func (f *fixture) attemptRow(
 ) *account.Attempt {
 	return &account.Attempt{
 		AttemptID:    attemptID,
-		AccountID:    ids.AccountIDFromUUID(f.accountID),
+		AccountID:    ids.AccountID(f.accountID),
 		KeyEpoch:     0,
 		Kind:         kind,
 		State:        state,
@@ -442,8 +444,8 @@ func (f *fixture) transactionRow(state transactiondomain.State) *transactiondoma
 	intent := f.intent()
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intent.IntentID),
-		AccountID:   ids.AccountIDFromUUID(f.accountID),
+		IntentID:    ids.IntentID(intent.IntentID),
+		AccountID:   ids.AccountID(f.accountID),
 		KeyEpoch:    0,
 		Kind:        intent.Kind,
 		ChainGID:    intent.ChainGID,
@@ -504,10 +506,10 @@ func (f *fixture) dkgAttemptRow(t *testing.T) *account.Attempt {
 	attestation := f.dkgAttestation(t)
 	response := artifact.Response{Canonical: attestation.Canonical(), IdentitySignature: attestation.IdentitySignature}
 
-	row := f.attemptRow(ids.AttemptIDFromUUID(f.dkgAttemptID()), account.AttemptKindDKG, account.AttemptStateSucceeded)
+	row := f.attemptRow(ids.AttemptID(f.dkgAttemptID()), account.AttemptKindDKG, account.AttemptStateSucceeded)
 	row.ResponseBytes = response.Encode()
 	hash := artifact.Hash(row.ResponseBytes)
-	row.ResponseHash = &hash
+	row.ResponseHash = null.From(hash)
 
 	return row
 }
@@ -584,7 +586,7 @@ func (f *fixture) activationTest(t *testing.T, index int, quorum []uuid.UUID) *a
 	attestations := make([]*artifacts.ActivationAttestation, 0, len(quorum))
 
 	for _, member := range quorum {
-		signerID := ids.SignerIDFromUUID(member)
+		signerID := ids.SignerID(member)
 
 		attestation, err := artifacts.NewActivationAttestation(
 			f.identities[signerID], artifacts.ActivationAttestation{
@@ -694,13 +696,19 @@ func (s *stubAdmissions) Start(
 	// conflict.
 	if s.blockedBy != nil && s.blockedBy.AttemptID != adoption.AttemptID {
 		if !s.blockedBy.State.Terminal() {
-			return nil, fmt.Errorf("attempt %s is still live for this account epoch: %w: %w",
-				s.blockedBy.AttemptID, account.ErrAttemptStillLive, account.ErrAttemptNotRemintable)
+			return nil, werr.Wrapf(
+				errors.Join(account.ErrAttemptStillLive, account.ErrAttemptNotRemintable),
+				"attempt %s is still live for this account epoch",
+				s.blockedBy.AttemptID,
+			)
 		}
 
 		if adoption.Kind == account.AttemptKindDKG && !s.blockedBy.Remintable() {
-			return nil, fmt.Errorf("attempt %s ended in a state this account epoch cannot replace: %w",
-				s.blockedBy.AttemptID, account.ErrAttemptNotRemintable)
+			return nil, werr.Wrapf(
+				account.ErrAttemptNotRemintable,
+				"attempt %s ended in a state this account epoch cannot replace",
+				s.blockedBy.AttemptID,
+			)
 		}
 	}
 

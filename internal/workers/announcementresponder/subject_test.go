@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -26,13 +27,13 @@ func TestTheSubjectOfARefusalNamesOnlyWhatThisSignerHolds(t *testing.T) {
 	t.Parallel()
 
 	accountID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000e1")
-	vaultID := ids.VaultIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000e2"))
+	vaultID := ids.VaultID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000e2"))
 
 	// Only the fields manifestSubject reads: the manifest's account id, the
 	// vault's own id, and the presence of an account row.
 	manifest := &artifacts.AccountManifest{AccountID: accountID}
 	held := &vault.Vault{VaultID: vaultID}
-	stored := &account.Account{AccountID: ids.AccountIDFromUUID(accountID)}
+	stored := &account.Account{AccountID: ids.AccountID(accountID)}
 
 	cases := map[string]struct {
 		accepted *vault.Vault
@@ -46,7 +47,7 @@ func TestTheSubjectOfARefusalNamesOnlyWhatThisSignerHolds(t *testing.T) {
 		"the account alone": {
 			accepted: nil, existing: stored,
 			want: func() (*ids.VaultID, *ids.AccountID) {
-				id := ids.AccountIDFromUUID(accountID)
+				id := ids.AccountID(accountID)
 
 				return nil, &id
 			},
@@ -58,7 +59,7 @@ func TestTheSubjectOfARefusalNamesOnlyWhatThisSignerHolds(t *testing.T) {
 		"both": {
 			accepted: held, existing: stored,
 			want: func() (*ids.VaultID, *ids.AccountID) {
-				id := ids.AccountIDFromUUID(accountID)
+				id := ids.AccountID(accountID)
 
 				return &vaultID, &id
 			},
@@ -75,8 +76,8 @@ func TestTheSubjectOfARefusalNamesOnlyWhatThisSignerHolds(t *testing.T) {
 			require.NoError(t, err)
 
 			wantVault, wantAccount := testCase.want()
-			require.Equal(t, wantVault, subject.VaultID)
-			require.Equal(t, wantAccount, subject.AccountID)
+			require.Equal(t, null.FromPtr(wantVault), subject.VaultID)
+			require.Equal(t, null.FromPtr(wantAccount), subject.AccountID)
 		})
 	}
 }

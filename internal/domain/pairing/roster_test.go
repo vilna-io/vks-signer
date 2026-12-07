@@ -33,7 +33,7 @@ func newParty(t *testing.T) party {
 	require.NoError(t, err)
 
 	raw := uuid.New()
-	signerID := ids.SignerIDFromUUID(raw)
+	signerID := ids.SignerID(raw)
 
 	return party{
 		signerID: signerID,

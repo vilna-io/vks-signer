@@ -5,12 +5,13 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -25,7 +26,6 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 const (
@@ -139,8 +139,10 @@ func (r *testRepository) Insert(_ context.Context, value *transactiondomain.Tran
 		// (postgres/transaction.go's Insert), which workers/announcementresponder's
 		// conflicting() now classifies via errors.Is against
 		// errorz.TransactionImmutableMismatch.
-		return false, fmt.Errorf("transaction intent conflicts with persisted input: %w",
-			errorz.TransactionImmutableMismatch)
+		return false, werr.Wrapf(
+			errorz.TransactionImmutableMismatch,
+			"transaction intent conflicts with persisted input",
+		)
 	}
 
 	r.item = value.Clone()
@@ -273,7 +275,7 @@ func newTestIdentity(t *testing.T, manager *testManager) *testIdentity {
 
 	return &testIdentity{
 		manager:  manager,
-		signerID: ids.SignerIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000a1")),
+		signerID: ids.SignerID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000a1")),
 		public:   coreidentity.PublicKey(public),
 		private:  coreidentity.PrivateKey(private),
 	}
@@ -362,7 +364,7 @@ func (a *testAuditor) Append(
 // testAccountID is the account axis every fixture shares: the intent names it,
 // the row stores it and the account the describe step reads carries it.
 func testAccountID() ids.AccountID {
-	return ids.AccountIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000202"))
+	return ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-000000000202"))
 }
 
 // pendingIntent supplies canonical bytes that reach the chain-family view.
@@ -392,7 +394,7 @@ func pendingTransaction(t *testing.T) *transactiondomain.Transaction {
 	intent := pendingIntent(t)
 
 	return &transactiondomain.Transaction{
-		IntentID:  ids.IntentIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000201")),
+		IntentID:  ids.IntentID(uuid.MustParse("01993c3c-0000-7000-8000-000000000201")),
 		AccountID: testAccountID(),
 		// Deliberately not 1 and not 0: the epoch is signed into the approval
 		// and checked under the commit's lock, and a fixture that seeded the

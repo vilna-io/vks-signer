@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -86,6 +88,9 @@ type meetingAccounts struct {
 	lookups chan struct{}
 	counts  chan struct{}
 }
+
+// errSeedRows is the leaf of a seeding step that did not touch exactly one row.
+var errSeedRows = errors.New("seeding the accepted vault touched an unexpected number of rows")
 
 func (m *meetingAccounts) CountNonterminal(ctx context.Context) (int64, error) {
 	meet(m.gates().counts, m.deadline)
@@ -257,7 +262,7 @@ func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgre
 	decided := now.Add(time.Minute)
 	acceptanceBytes := []byte("the manager's signed acceptance")
 	vaults := postgres.NewVaultRepo(handle)
-	vaultID := ids.VaultIDFromUUID(manifest.VaultID)
+	vaultID := ids.VaultID(manifest.VaultID)
 
 	err := manager.Do(t.Context(), func(ctx context.Context) error {
 		_, insertErr := vaults.Insert(ctx, vault.New(vaultID, manifest, now, now.Add(time.Hour)))
@@ -273,7 +278,7 @@ func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgre
 		}
 
 		locked.State = vault.StateAccepted
-		locked.DecidedAt = &decided
+		locked.DecidedAt = null.From(decided)
 		locked.Acceptance = &vault.StoredAcceptance{
 			Source:        vault.DecisionSourceManager,
 			ArtifactBytes: acceptanceBytes,
@@ -288,7 +293,7 @@ func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgre
 		}
 
 		if affected != 1 {
-			return fmt.Errorf("seeding the accepted vault touched %d rows", affected)
+			return werr.Wrapf(errSeedRows, "%d rows", affected)
 		}
 
 		return nil
@@ -302,7 +307,7 @@ func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgre
 func (*admitLive) manifestFor(t *testing.T, vaultHash string) artifacts.AccountManifest {
 	t.Helper()
 
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	manifest.VaultHash = vaultHash
 	require.NoError(t, manifest.Validate())
 
@@ -463,13 +468,13 @@ func TestClosedAccountReleasesItsCeilingSlotForASuccessor(t *testing.T) {
 		Now: liveNow,
 	})
 	closed, err := closer.Close(
-		t.Context(), ids.AccountIDFromUUID(predecessor.AccountID), predecessor.Hash(), "account_closed")
+		t.Context(), ids.AccountID(predecessor.AccountID), predecessor.Hash(), "account_closed")
 	require.NoError(t, err)
 	require.Equal(t, accountservice.ClosureRetired, closed.Outcome)
 
 	admitted, err := live.service.Admit(t.Context(), successor)
 	require.NoError(t, err)
-	require.Equal(t, ids.AccountIDFromUUID(successor.AccountID), admitted.AccountID)
+	require.Equal(t, ids.AccountID(successor.AccountID), admitted.AccountID)
 	require.Equal(t, account.StateProvisioning, admitted.State)
 	require.Equal(t, int64(2), live.count(t), "the failed predecessor was not retained in listing totals")
 }
@@ -512,7 +517,7 @@ func TestTwoConcurrentAnnouncementsOfOneManifestConvergeOnOneAccount(t *testing.
 
 			require.Equal(t, outcomes[0].value.AccountID, outcomes[1].value.AccountID,
 				"one manifest produced two accounts")
-			require.Equal(t, ids.AccountIDFromUUID(manifest.AccountID), outcomes[0].value.AccountID)
+			require.Equal(t, ids.AccountID(manifest.AccountID), outcomes[0].value.AccountID)
 			require.Equal(t, account.StateProvisioning, outcomes[0].value.State)
 
 			require.Equal(t, int64(1), live.count(t), "one manifest stored two accounts")

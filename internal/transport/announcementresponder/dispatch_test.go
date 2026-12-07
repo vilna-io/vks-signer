@@ -2,10 +2,10 @@ package announcementresponder_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -27,7 +27,7 @@ func envelopeFrame(sequence uint64) pairing.HubFrame {
 	return pairing.HubFrame{
 		Kind: pairing.HubFrameEnvelope,
 		Envelope: &pairing.Envelope{
-			MessageID: ids.MessageIDFromUUID(uuid.New()),
+			MessageID: ids.MessageID(uuid.New()),
 			Sequence:  sequence,
 		},
 	}
@@ -44,7 +44,7 @@ func TestTheReaderKeepsReadingWhileEveryControlStrandIsBusy(t *testing.T) {
 	self.controls.block = make(chan struct{})
 	self.pairings.appear()
 
-	envelope := pairing.Envelope{MessageID: ids.MessageIDFromUUID(uuid.New()), Sequence: 1}
+	envelope := pairing.Envelope{MessageID: ids.MessageID(uuid.New()), Sequence: 1}
 	delivered := self.relayDeliveries(t, envelope, nil)
 	self.expectSession(t)
 
@@ -55,8 +55,8 @@ func TestTheReaderKeepsReadingWhileEveryControlStrandIsBusy(t *testing.T) {
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
 	// Two announcements occupy both strands.
-	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New())))
-	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New())))
+	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
+	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
 
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 2 },
 		patience, tick/2, "the control strands never picked their work up")
@@ -89,8 +89,8 @@ func TestTwoControlStrandsWorkConcurrently(t *testing.T) {
 
 	// Two announcements, neither of which can finish: both strands have to be
 	// inside a reaction at the same time for both to be seen.
-	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New())))
-	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New())))
+	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
+	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
 
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 2 },
 		patience, tick/2, "only %d announcement(s) were being worked at once", len(self.controls.announced()))
@@ -202,7 +202,7 @@ func TestASaturatedRelayLaneNeitherBlocksNorEndsTheSession(t *testing.T) {
 	// the two pinned deliveries. The control lane keeps its normative capacity
 	// and nothing else is announced in this test, so the sentinel is admitted
 	// and is the only control the double records.
-	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New())))
+	stream.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
 		patience, tick/2, "the sentinel control never reached the worker seam")
 
@@ -239,7 +239,7 @@ func TestAnOverloadedControlLaneAnswersOnTheWire(t *testing.T) {
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
 	for range 8 {
-		stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptIDFromUUID(uuid.New())))
+		stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New())))
 	}
 
 	require.Eventually(t, func() bool {
@@ -273,7 +273,7 @@ func TestEveryControlClassReachesTheWorkerSeam(t *testing.T) {
 
 	classes := pairing.ControlClasses()
 	for _, class := range classes {
-		stream.push(t, controlFrame(class, ids.AttemptIDFromUUID(uuid.New())))
+		stream.push(t, controlFrame(class, ids.AttemptID(uuid.New())))
 	}
 
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == len(classes) },
@@ -337,13 +337,13 @@ func TestAnUndecodableEnvelopeIsRefusedByAttemptAndTheSessionLives(t *testing.T)
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
-	account := ids.AccountIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
+	account := ids.AccountID(uuid.New())
 
 	stream.failNextRead(pairing.HubFrame{
 		Kind:     pairing.HubFrameEnvelope,
 		Envelope: &pairing.Envelope{AttemptID: attempt, AccountID: account, KeyEpoch: 4},
-	}, fmt.Errorf("decoding message_id: %w", pairing.ErrUndecodableFrame))
+	}, werr.Wrapf(pairing.ErrUndecodableFrame, "decoding message_id"))
 
 	require.Eventually(t, func() bool {
 		for _, frame := range stream.written() {
@@ -392,8 +392,8 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
-	accountID := ids.AccountIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
+	accountID := ids.AccountID(uuid.New())
 
 	// An ACCOUNT MANIFEST announcement, because it is the one control class the
 	// V1 contract gives an account id and a key epoch of its own: the refusal
@@ -469,7 +469,7 @@ func TestARefusalAboutAControlThatDeclaresNoEpochLeavesItAbsent(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	first := controlFrame(pairing.ControlSigningAttempt, attempt)
 	first.Control.Canonical = []byte("the intent this attempt was announced with")
@@ -517,7 +517,7 @@ func TestARepeatOfAnInFlightAnnouncementIsNotWorkedTwice(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	announcement := controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New()))
+	announcement := controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New()))
 	stream.push(t, announcement)
 
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
@@ -553,7 +553,7 @@ func TestARepeatIsWorkedAgainOnceTheReactionHasFinished(t *testing.T) {
 
 	// Nothing blocks the reactions here, so each announcement is finished
 	// before the next arrives.
-	announcement := controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New()))
+	announcement := controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New()))
 
 	stream.push(t, announcement)
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
@@ -585,7 +585,7 @@ func TestARestampedReAnnouncementOfAnInFlightControlIsSilent(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	first := controlFrame(pairing.ControlAccountManifest, attempt)
 	first.Control.StartsAtUnixMs = 10
@@ -639,7 +639,7 @@ func TestARestampedReAnnouncementOfAnInFlightControlExtendsTheLease(t *testing.T
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	first := controlFrame(pairing.ControlAccountManifest, attempt)
 	first.Control.DeadlineUnixMs = 1000
@@ -694,10 +694,10 @@ func TestAnUndecodableControlNeverReachesTheWorkerSeam(t *testing.T) {
 		Kind: pairing.HubFrameControl,
 		Control: &pairing.Control{
 			Class:     pairing.ControlAccountManifest,
-			AttemptID: ids.AttemptIDFromUUID(uuid.New()),
-			AccountID: ids.AccountIDFromUUID(uuid.New()),
+			AttemptID: ids.AttemptID(uuid.New()),
+			AccountID: ids.AccountID(uuid.New()),
 		},
-	}, fmt.Errorf("decoding account_id: %w", pairing.ErrUndecodableFrame))
+	}, werr.Wrapf(pairing.ErrUndecodableFrame, "decoding account_id"))
 
 	require.Never(t, func() bool { return len(self.controls.announced()) > 0 },
 		20*tick, tick, "an undecodable control was handed to a strand")
@@ -731,8 +731,8 @@ func TestAnUndecodableRelayReceiptLeavesTheSessionAlive(t *testing.T) {
 	// The shape the adapter produces: the class survived, the payload did not.
 	stream.failNextRead(pairing.HubFrame{
 		Kind:        pairing.HubFrameRelayStored,
-		RelayStored: &pairing.RelayReceipt{AttemptID: ids.AttemptIDFromUUID(uuid.New())},
-	}, fmt.Errorf("decoding message_id: %w", pairing.ErrUndecodableFrame))
+		RelayStored: &pairing.RelayReceipt{AttemptID: ids.AttemptID(uuid.New())},
+	}, werr.Wrapf(pairing.ErrUndecodableFrame, "decoding message_id"))
 
 	require.Never(t, func() bool { return self.supervisor.Status() != announcementresponder.StatusConnected },
 		20*tick, tick, "one malformed receipt ended the session")

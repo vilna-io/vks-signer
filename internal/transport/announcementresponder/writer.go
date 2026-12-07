@@ -3,10 +3,10 @@ package announcementresponder
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/gokern/panics"
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -61,7 +61,7 @@ func (s *session) awaitWrite(ctx context.Context, pump *writePump, ticker *time.
 		pump.settle()
 
 		if err != nil {
-			return fmt.Errorf("writing to the Hub: %w", err)
+			return werr.Wrapf(err, "writing to the Hub")
 		}
 
 		return nil
@@ -170,8 +170,12 @@ func (s *session) checkRenamed(ctx context.Context) error {
 	// Both names are in the reason, and they belong there: the supervisor logs
 	// this cause when it reconnects, a name is not a secret, and an operator
 	// watching session churn wants to know which edit caused it.
-	return fmt.Errorf("%w: this session announced %q, its manager now holds %q",
-		errSettingsChanged, s.announcedName, settings.Name)
+	return werr.Wrapf(
+		errSettingsChanged,
+		"this session announced %q, its manager now holds %q",
+		s.announcedName,
+		settings.Name,
+	)
 }
 
 // writePump owns one blocking-write goroutine per session, never per frame.
@@ -255,7 +259,7 @@ func (p *writePump) stop() {
 func (s *session) checkLiveness() error {
 	silence := s.clock().Sub(time.Unix(0, s.lastInbound.Load()))
 	if silence > s.config.HeartbeatTimeout {
-		return fmt.Errorf("%w: nothing arrived for %s", errHeartbeatTimeout, silence)
+		return werr.Wrapf(errHeartbeatTimeout, "nothing arrived for %s", silence)
 	}
 
 	return nil

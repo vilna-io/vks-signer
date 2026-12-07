@@ -4,8 +4,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/gokern/paging"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 

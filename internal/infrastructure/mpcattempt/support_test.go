@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -342,8 +342,8 @@ func newMPCVault(t *testing.T) *mpcVault {
 		party.attempts.directory = directory
 	}
 
-	vaultID := ids.VaultIDFromUUID(uuid.New())
-	accountID := ids.AccountIDFromUUID(uuid.New())
+	vaultID := ids.VaultID(uuid.New())
+	accountID := ids.AccountID(uuid.New())
 
 	vaultManifest := artifacts.VaultManifest{
 		Version:      artifacts.VaultManifestVersion,
@@ -405,7 +405,7 @@ func newMPCParty(t *testing.T) *mpcParty {
 	encPublic, encPrivate, err := envelope.GenerateEncryptionKey(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 
 	return &mpcParty{
 		signerID: signerID, identity: private, public: public,
@@ -443,7 +443,7 @@ func (v *mpcVault) storedAccount(t *testing.T) *account.Account {
 // committed it before the native half runs.
 func (v *mpcVault) attempt(kind account.AttemptKind) *account.Attempt {
 	return &account.Attempt{
-		AttemptID: ids.AttemptIDFromUUID(uuid.New()),
+		AttemptID: ids.AttemptID(uuid.New()),
 		AccountID: v.accountID,
 		KeyEpoch:  0,
 		Kind:      kind,
@@ -557,36 +557,39 @@ type mesh struct {
 	peers map[ids.SignerID]*mesh
 }
 
+// errMesh is the leaf of every failure the in-memory mesh reports.
+var errMesh = errors.New("mesh transport")
+
 func (m *mesh) Send(to ids.SignerID, payload []byte) error {
 	peer, ok := m.peers[to]
 	if !ok {
-		return fmt.Errorf("mesh %s: unknown peer %s", m.self, to)
+		return werr.Wrapf(errMesh, "%s: unknown peer %s", m.self, to)
 	}
 
 	inbox, ok := peer.inbox[m.self]
 	if !ok {
-		return fmt.Errorf("mesh %s: peer %s has no inbox for us", m.self, to)
+		return werr.Wrapf(errMesh, "%s: peer %s has no inbox for us", m.self, to)
 	}
 
 	select {
 	case inbox <- payload:
 		return nil
 	case <-time.After(meshTimeout):
-		return fmt.Errorf("mesh %s: send to %s blocked for %s", m.self, to, meshTimeout)
+		return werr.Wrapf(errMesh, "%s: send to %s blocked for %s", m.self, to, meshTimeout)
 	}
 }
 
 func (m *mesh) Receive(from ids.SignerID) ([]byte, error) {
 	inbox, ok := m.inbox[from]
 	if !ok {
-		return nil, fmt.Errorf("mesh %s: no inbox for %s", m.self, from)
+		return nil, werr.Wrapf(errMesh, "%s: no inbox for %s", m.self, from)
 	}
 
 	select {
 	case payload := <-inbox:
 		return payload, nil
 	case <-time.After(meshTimeout):
-		return nil, fmt.Errorf("mesh %s: receive from %s blocked for %s", m.self, from, meshTimeout)
+		return nil, werr.Wrapf(errMesh, "%s: receive from %s blocked for %s", m.self, from, meshTimeout)
 	}
 }
 

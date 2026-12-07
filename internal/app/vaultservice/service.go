@@ -2,9 +2,10 @@ package vaultservice
 
 import (
 	"context"
-	"fmt"
 	"time"
 
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -13,7 +14,6 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type Repository interface {
@@ -43,11 +43,6 @@ type AuditAppender interface {
 		occurredAt time.Time,
 	) (*audit.Event, error)
 }
-
-// Clock is the wall clock this service reads. A decision's time is signed
-// into the artifact and compared against the vault's own window, so it is a
-// seam rather than a call to time.Now buried in a branch no test can reach.
-type Clock func() time.Time
 
 // Identity is the whole identity surface a manager's vault decision needs:
 // who this signer is, and the ONE signature a vault acceptance carries.
@@ -97,7 +92,7 @@ type Service struct {
 	manager      Manager
 	repo         Repository
 	respMapper   RespMapper
-	now          Clock
+	now          func() time.Time
 }
 
 func New(
@@ -107,7 +102,7 @@ func New(
 	manager Manager,
 	repo Repository,
 	respMapper RespMapper,
-	now Clock,
+	now func() time.Time,
 ) *Service {
 	return &Service{
 		auditor:    auditor,
@@ -134,14 +129,14 @@ func NewAuthenticated(authorizer Authorizer,
 	manager Manager,
 	repo Repository,
 	respMapper RespMapper,
-	now Clock,
+	now func() time.Time,
 ) (*Service, error) {
 	if authorizer == nil {
-		return nil, fmt.Errorf("authorizer is required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "authorizer is required")
 	}
 	human, ok := auditor.(HumanAuditAppender)
 	if !ok {
-		return nil, fmt.Errorf("human audit appender is required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "human audit appender is required")
 	}
 	value := New(auditor, domainMapper, identity, manager, repo, respMapper, now)
 	value.authorizer = authorizer
@@ -158,12 +153,11 @@ func (s *Service) Find(ctx context.Context, principal auth.Principal, vaultID id
 	}
 	value, err := s.repo.GetByVaultID(ctx, vaultID)
 	if err != nil {
-		return FindResp{}, fmt.Errorf("getting vault: %w", err)
+		return FindResp{}, werr.Wrapf(err, "getting vault")
 	}
 
 	if value == nil {
-		return FindResp{}, fmt.Errorf(
-			"this signer has no vault with that identifier: %w", errorz.VaultNotFound)
+		return FindResp{}, werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
 	}
 
 	return s.respMapper.ToOneResp(value), nil
@@ -186,12 +180,12 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	}
 	state, err := s.domainMapper.ToFilter(dto.Filter)
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("reading the vault filter: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "reading the vault filter")
 	}
 
 	pager, err := dto.Pagination.Build()
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("validating vault pagination: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "validating vault pagination")
 	}
 
 	var (
@@ -205,7 +199,7 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 		return err
 	})
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("reading vault page: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "reading vault page")
 	}
 
 	return s.respMapper.ToListAndCountResp(items, pager.ToPagerParams(), total), nil
@@ -243,11 +237,11 @@ func (s *Service) page(
 ) ([]*vault.Vault, int64, error) {
 	items, err := s.repo.SelectAll(ctx, pager.ToPagerSQL(), states...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("listing vaults: %w", err)
+		return nil, 0, werr.Wrapf(err, "listing vaults")
 	}
 	total, err := s.repo.Count(ctx, states...)
 	if err != nil {
-		return nil, 0, fmt.Errorf("counting vaults: %w", err)
+		return nil, 0, werr.Wrapf(err, "counting vaults")
 	}
 
 	return items, total, nil
@@ -276,16 +270,16 @@ func (s *Service) persistManifest(
 		return nil, false, gateErr
 	}
 
-	now := s.now().UTC()
+	now := s.now()
 	candidate := vault.New(
-		ids.VaultIDFromUUID(manifest.VaultID),
+		ids.VaultID(manifest.VaultID),
 		manifest,
 		now,
 		time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(),
 	)
 	inserted, err := s.repo.Insert(ctx, candidate)
 	if err != nil {
-		return nil, false, fmt.Errorf("inserting vault: %w", err)
+		return nil, false, werr.Wrapf(err, "inserting vault")
 	}
 	if inserted {
 		return candidate.Clone(), true, nil
@@ -293,11 +287,10 @@ func (s *Service) persistManifest(
 
 	existing, err = s.findMatchingManifest(ctx, manifest)
 	if err != nil {
-		return nil, false, fmt.Errorf("finding concurrently inserted vault manifest: %w", err)
+		return nil, false, werr.Wrapf(err, "finding concurrently inserted vault manifest")
 	}
 	if existing == nil {
-		return nil, false, fmt.Errorf(
-			"vault insert did not return a persisted manifest: %w", errorz.StorageFailure)
+		return nil, false, werr.Wrapf(errorz.StorageFailure, "vault insert did not return a persisted manifest")
 	}
 
 	return existing, false, nil
@@ -313,14 +306,16 @@ func (s *Service) findMatchingManifest(
 ) (*vault.Vault, error) {
 	existing, err := s.repo.GetByVaultHash(ctx, manifest.Hash())
 	if err != nil {
-		return nil, fmt.Errorf("finding vault manifest: %w", err)
+		return nil, werr.Wrapf(err, "finding vault manifest")
 	}
 	if existing != nil && !existing.SameManifest(vaultOf(manifest)) {
 		// workers/announcementresponder's Announce escape path (conflicting()) classifies
 		// this refusal via errors.Is against errorz.VaultImmutableMismatch
 		// to separate a conflict from a retryable fault.
-		return nil, fmt.Errorf("vault manifest hash conflicts with persisted immutable input: %w",
-			errorz.VaultImmutableMismatch)
+		return nil, werr.Wrapf(
+			errorz.VaultImmutableMismatch,
+			"vault manifest hash conflicts with persisted immutable input",
+		)
 	}
 
 	return existing.Clone(), nil
@@ -329,7 +324,7 @@ func (s *Service) findMatchingManifest(
 func (s *Service) authorize(ctx context.Context, principal auth.Principal) (audit.Actor, error) {
 	actor, err := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 	if err != nil {
-		return audit.Actor{}, fmt.Errorf("authorizing business mutation: %w", err)
+		return audit.Actor{}, werr.Wrapf(err, "authorizing business mutation")
 	}
 
 	return audit.Actor{UserID: actor.UserID, LoginSnapshot: actor.LoginSnapshot}, nil
@@ -337,20 +332,20 @@ func (s *Service) authorize(ctx context.Context, principal auth.Principal) (audi
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
 	if s.authorizer == nil {
-		return errorz.BackendFailure
+		return werr.Wrap(errorz.BackendFailure)
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionReadWork, nil)
 
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing management read: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing management read")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("checking current management access: %w", err)
+		return werr.Wrapf(err, "checking current management access")
 	}
 
 	return nil
@@ -358,20 +353,20 @@ func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
 
 func (s *Service) authorizeInvitationRead(ctx context.Context, p auth.Principal) error {
 	if s.authorizer == nil {
-		return errorz.BackendFailure
+		return werr.Wrap(errorz.BackendFailure)
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionManageNode, nil)
 
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing management read: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing management read")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("checking current management access: %w", err)
+		return werr.Wrapf(err, "checking current management access")
 	}
 
 	return nil

@@ -3,12 +3,12 @@ package accountservice_test
 import (
 	"testing"
 
+	"github.com/gokern/paging"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func TestAccountPaginationBuild(t *testing.T) {

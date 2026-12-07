@@ -3,6 +3,7 @@ package encode
 import (
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 )
@@ -21,20 +22,20 @@ func optHash(value string) oas.OptHash {
 	return oas.NewOptHash(oas.Hash(value))
 }
 
-func optHashPtr(value *string) oas.OptHash {
-	if value == nil {
+func optHashNull(value null.Null[string]) oas.OptHash {
+	if !value.Valid {
 		return oas.OptHash{Value: "", Set: false}
 	}
 
-	return oas.NewOptHash(oas.Hash(*value))
+	return oas.NewOptHash(oas.Hash(value.Val))
 }
 
-func optStringPtr(value *string) oas.OptString {
-	if value == nil {
+func optStringNull(value null.Null[string]) oas.OptString {
+	if !value.Valid {
 		return oas.OptString{Value: "", Set: false}
 	}
 
-	return oas.NewOptString(*value)
+	return oas.NewOptString(value.Val)
 }
 
 func optDateTime(value time.Time) oas.OptDateTime {
@@ -69,12 +70,12 @@ func optTransactionHash(value string) oas.OptTransactionHash {
 	return oas.NewOptTransactionHash(oas.TransactionHash(value))
 }
 
-func optUUID(value *uuid.UUID) oas.OptUUID {
-	if value == nil {
+func optUUID(value null.Null[uuid.UUID]) oas.OptUUID {
+	if !value.Valid {
 		return oas.OptUUID{Value: uuid.Nil, Set: false}
 	}
 
-	return oas.NewOptUUID(*value)
+	return oas.NewOptUUID(value.Val)
 }
 
 // uuidsFrom copies an id slice so a projection never aliases the view's own

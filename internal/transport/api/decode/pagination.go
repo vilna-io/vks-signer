@@ -1,9 +1,8 @@
 package decode
 
 import (
+	"github.com/gokern/paging"
 	"github.com/vilna-io/vks-openapi/signer/oas"
-
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // PageQuery is the shared shape of every list query. The three parameters are

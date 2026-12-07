@@ -2,8 +2,10 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -26,11 +28,11 @@ func (c *Ceremonies) moveEpoch(
 
 	locked, err := c.epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return fmt.Errorf("locking the account epoch: %w", err)
+		return werr.Wrapf(err, "locking the account epoch")
 	}
 
 	if locked == nil {
-		return fmt.Errorf("the account epoch this attempt names does not exist: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "the account epoch this attempt names does not exist")
 	}
 
 	// Advance owns the walk and its refusals; the AccountStateInvalid wrap is
@@ -41,7 +43,7 @@ func (c *Ceremonies) moveEpoch(
 	// first write already did.
 	moved, err := locked.Advance(state, now)
 	if err != nil {
-		return fmt.Errorf("the account epoch refuses the move: %w: %w", errorz.AccountStateInvalid, err)
+		return werr.Wrapf(errors.Join(errorz.AccountStateInvalid, err), "the account epoch refuses the move")
 	}
 	if !moved {
 		return nil
@@ -49,11 +51,11 @@ func (c *Ceremonies) moveEpoch(
 
 	affected, err := c.epochs.UpdateState(ctx, locked)
 	if err != nil {
-		return fmt.Errorf("updating the account epoch: %w", err)
+		return werr.Wrapf(err, "updating the account epoch")
 	}
 
 	if affected != 1 {
-		return fmt.Errorf("the account epoch update matched no row: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "the account epoch update matched no row")
 	}
 
 	return nil

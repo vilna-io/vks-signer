@@ -2,11 +2,11 @@ package announcementresponder
 
 import (
 	"context"
-	"fmt"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -295,7 +295,7 @@ func (o *sendOrder) taken() []string {
 func TestTheRenameSentinelDoesNotEndTheProcess(t *testing.T) {
 	t.Parallel()
 
-	wrapped := fmt.Errorf("running the Hub session: %w", errSettingsChanged)
+	wrapped := werr.Wrapf(errSettingsChanged, "running the Hub session")
 
 	require.False(t, endsProcess(wrapped))
 	require.ErrorIs(t, wrapped, errSettingsChanged)

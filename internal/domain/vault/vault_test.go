@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -23,24 +24,24 @@ func TestNewAdoptsManifestAsInvited(t *testing.T) {
 	receivedAt := time.Date(2026, time.September, 6, 8, 0, 0, 0, time.UTC)
 	expiresAt := time.Date(2026, time.September, 6, 9, 0, 0, 0, time.UTC)
 
-	got := vault.New(ids.VaultIDFromUUID(manifest.VaultID), manifest, receivedAt, expiresAt)
+	got := vault.New(ids.VaultID(manifest.VaultID), manifest, receivedAt, expiresAt)
 
 	require.Equal(t, vault.StateInvited, got.State)
 	require.Equal(t, manifest.Hash(), got.VaultHash, "the vault hash is the manifest's own hash")
 	require.Equal(t, receivedAt, got.ReceivedAt)
 	require.Equal(t, expiresAt, got.ExpiresAt)
-	require.Nil(t, got.DecidedAt, "a fresh invitation carries no decision")
+	require.False(t, got.DecidedAt.Valid, "a fresh invitation carries no decision")
 	require.Nil(t, got.Acceptance)
 }
 
 func TestCloneIsolatesRosterAndAcceptance(t *testing.T) {
 	t.Parallel()
 
-	original := vault.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), validManifest(),
+	original := vault.New(ids.VaultID(uuid.Must(uuid.NewV7())), validManifest(),
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 	decidedAt := time.UnixMilli(3).UTC()
 	original.State = vault.StateAccepted
-	original.DecidedAt = &decidedAt
+	original.DecidedAt = null.From(decidedAt)
 	original.Acceptance = &vault.StoredAcceptance{
 		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte{0x01, 0x02},
@@ -64,14 +65,14 @@ func TestCloneIsolatesRosterAndAcceptance(t *testing.T) {
 
 	// And the pointer fields are separate values, not aliases.
 	require.Equal(t, original.DecidedAt, clone.DecidedAt)
-	require.NotNil(t, original.DecidedAt)
+	require.True(t, original.DecidedAt.Valid)
 }
 
 func TestSameManifestJudgesByCanonicalBytes(t *testing.T) {
 	t.Parallel()
 
 	manifest := validManifest()
-	left := vault.New(ids.VaultIDFromUUID(manifest.VaultID), manifest,
+	left := vault.New(ids.VaultID(manifest.VaultID), manifest,
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 
 	// A row carrying an independent copy of the same roster judges as the same
@@ -82,7 +83,7 @@ func TestSameManifestJudgesByCanonicalBytes(t *testing.T) {
 
 	other := validManifest()
 	other.ExpiresAtUnixMs++
-	right := vault.New(ids.VaultIDFromUUID(other.VaultID), other,
+	right := vault.New(ids.VaultID(other.VaultID), other,
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 	require.False(t, left.SameManifest(right))
 }
@@ -90,7 +91,7 @@ func TestSameManifestJudgesByCanonicalBytes(t *testing.T) {
 func TestSameImmutableInput(t *testing.T) {
 	t.Parallel()
 
-	base := vault.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), validManifest(),
+	base := vault.New(ids.VaultID(uuid.Must(uuid.NewV7())), validManifest(),
 		time.UnixMilli(1).UTC(), time.UnixMilli(2).UTC())
 
 	same := *base

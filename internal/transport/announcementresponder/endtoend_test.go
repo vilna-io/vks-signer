@@ -181,7 +181,7 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 		relay.Send(t, frame)
 	}
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 2 }, patience, tick/2)
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 	raw := signerID.UUID()
 	relay.Answer(
 		[]*relayv1.SignerBundle{

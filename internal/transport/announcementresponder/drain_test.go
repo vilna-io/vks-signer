@@ -279,7 +279,7 @@ func supervisorWithLiveSession(t *testing.T, steps *orderRecorder, budget time.D
 		control:          newControlQueue(config.ControlQueueCapacity),
 		mpc:              newMPCQueue(config.MPCQueueCapacity),
 		outbound:         make(chan outbound, 1),
-		signerID:         ids.SignerIDFromUUID(uuid.New()),
+		signerID:         ids.SignerID(uuid.New()),
 		controlReactions: nil,
 		mpcReactions:     nil,
 		generation:       1,

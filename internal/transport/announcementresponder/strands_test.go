@@ -100,7 +100,7 @@ func TestARedeliveredControlIsAnsweredFromMemory(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	control := controlFrame(pairing.ControlSigningAttempt, ids.AttemptIDFromUUID(uuid.New()))
+	control := controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New()))
 
 	stream.push(t, control)
 	awaitErrorAnswers(t, stream, 1, pairing.ErrorIntentInvalid, "the first refusal never reached the Hub")
@@ -155,7 +155,7 @@ func TestControlOverloadIsNotRemembered(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	control := controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New()))
+	control := controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New()))
 
 	stream.push(t, control)
 	awaitErrorAnswers(t, stream, 1, pairing.ErrorControlOverload, "the first overload never reached the Hub")
@@ -202,7 +202,7 @@ func TestAStateDependentRefusalReachesTheReactionAgainOnceTheStateMoved(t *testi
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	control := controlFrame(pairing.ControlTransactionDecision, ids.AttemptIDFromUUID(uuid.New()))
+	control := controlFrame(pairing.ControlTransactionDecision, ids.AttemptID(uuid.New()))
 
 	stream.push(t, control)
 	awaitErrorAnswers(t, stream, 1, pairing.ErrorStaleAttempt, "the stale refusal never reached the Hub")

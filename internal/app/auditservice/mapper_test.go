@@ -19,10 +19,9 @@ import (
 func TestToListAndCountRespProjectsTheChainAndItsEnvelope(t *testing.T) {
 	t.Parallel()
 
-	eventID := ids.EventIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000101"))
+	eventID := ids.EventID(uuid.MustParse("01993c3c-0000-7000-8000-000000000101"))
 
-	signerID, err := ids.ParseSignerID("01993c3c-0000-7000-8000-0000000000a1")
-	require.NoError(t, err)
+	signerID := ids.SignerID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000a1"))
 
 	created := time.Date(2026, time.September, 10, 12, 0, 0, 0, time.UTC)
 

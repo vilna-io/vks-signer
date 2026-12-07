@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 )
 
 // ErrTransitionForbidden wraps every refused state move this package
@@ -31,7 +34,7 @@ func edgeAdmitted(from, to State) bool {
 }
 
 func forbidden(from, to fmt.Stringer) error {
-	return fmt.Errorf("%w: from %s to %s", ErrTransitionForbidden, from, to)
+	return werr.Wrapf(ErrTransitionForbidden, "from %s to %s", from, to)
 }
 
 // Accept commits the manager's acceptance: the state moves and the signed
@@ -61,7 +64,7 @@ func (v *Vault) decide(to State, stored *StoredAcceptance, now time.Time) error 
 
 	v.State = to
 	v.Acceptance = stored
-	v.DecidedAt = &now
+	v.DecidedAt = null.From(now)
 	v.UpdatedAt = now
 
 	return nil

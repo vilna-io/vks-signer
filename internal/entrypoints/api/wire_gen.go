@@ -63,8 +63,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	hubPairingRepository := pairingservice.ProvideHubPairingRepository(hubPairingRepo)
 	pairingserviceRespMapper := pairingservice.NewRespMapper()
 	duration := pairingservice.ProvideAttemptTTL(pairing)
-	clock := pairingservice.ProvideClock()
-	pairingserviceService, err := pairingservice.New(authorizer, attempt, auditAppender, enrollment, pairingserviceIdentity, pairingserviceManager, hubPairingRepository, pairingserviceRespMapper, duration, clock)
+	v := ProvideClock()
+	pairingserviceService, err := pairingservice.New(authorizer, attempt, auditAppender, enrollment, pairingserviceIdentity, pairingserviceManager, hubPairingRepository, pairingserviceRespMapper, duration, v)
 	if err != nil {
 		return nil, err
 	}
@@ -74,8 +74,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	settingsRepo := postgres.NewSettingsRepo(database)
 	settingsRepository := settingsservice.ProvideSettingsRepository(settingsRepo)
 	settingsserviceRespMapper := settingsservice.NewRespMapper()
-	settingsserviceClock := settingsservice.ProvideClock()
-	settingsserviceService, err := settingsservice.New(settingsserviceAuthorizer, settingsserviceManager, settingsRepository, settingsserviceRespMapper, settingsserviceClock)
+	settingsserviceService, err := settingsservice.New(settingsserviceAuthorizer, settingsserviceManager, settingsRepository, settingsserviceRespMapper, v)
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +87,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	vaultRepo := postgres.NewVaultRepo(database)
 	vaultserviceRepository := vaultservice.ProvideRepository(vaultRepo)
 	vaultserviceRespMapper := vaultservice.NewRespMapper()
-	vaultserviceClock := vaultservice.ProvideClock()
-	vaultserviceService, err := vaultservice.NewAuthenticated(vaultserviceAuthorizer, vaultserviceAuditAppender, domainMapper, vaultserviceIdentity, vaultserviceManager, vaultserviceRepository, vaultserviceRespMapper, vaultserviceClock)
+	vaultserviceService, err := vaultservice.NewAuthenticated(vaultserviceAuthorizer, vaultserviceAuditAppender, domainMapper, vaultserviceIdentity, vaultserviceManager, vaultserviceRepository, vaultserviceRespMapper, v)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +105,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	closeEpochs := accountservice.ProvideCloseEpochs(epochRepo)
 	backendDescriptors := ProvideBackendDescriptors()
 	accountserviceRespMapper := accountservice.NewRespMapper()
-	accountserviceClock := accountservice.ProvideClock()
 	dependencies := accountservice.Dependencies{
 		Manager:     accountserviceManager,
 		Accounts:    accountRepository,
@@ -118,7 +115,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 		Epochs:      closeEpochs,
 		Descriptors: backendDescriptors,
 		RespMapper:  accountserviceRespMapper,
-		Now:         accountserviceClock,
+		Now:         v,
 	}
 	accountserviceService, err := accountservice.NewAuthenticated(accountserviceAuthorizer, dependencies)
 	if err != nil {
@@ -133,8 +130,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	transactionRepo := postgres.NewTransactionRepo(database)
 	transactionserviceRepository := transactionservice.ProvideRepository(transactionRepo)
 	transactionserviceRespMapper := transactionservice.NewRespMapper()
-	transactionserviceClock := transactionservice.ProvideClock()
-	transactionserviceService, err := transactionservice.NewAuthenticated(transactionserviceAuthorizer, transactionserviceAuditAppender, transactionserviceDomainMapper, transactionserviceIdentity, transactionserviceManager, transactionserviceRepository, transactionserviceRespMapper, transactionserviceClock)
+	transactionserviceService, err := transactionservice.NewAuthenticated(transactionserviceAuthorizer, transactionserviceAuditAppender, transactionserviceDomainMapper, transactionserviceIdentity, transactionserviceManager, transactionserviceRepository, transactionserviceRespMapper, v)
 	if err != nil {
 		return nil, err
 	}
@@ -146,12 +142,11 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	rpcsourceserviceRepository := rpcsourceservice.ProvideRepository(rpcSourceRepo)
 	protector := ProvideRPCSourceProtector(custodian)
 	auditor := rpcsourceservice.ProvideAuditor(service)
-	v, err := ProvideAuthSignerID(custodian)
+	v2, err := ProvideAuthSignerID(custodian)
 	if err != nil {
 		return nil, err
 	}
-	rpcsourceserviceClock := rpcsourceservice.ProvideClock()
-	rpcsourceserviceService := rpcsourceservice.New(rpcsourceserviceManager, rpcsourceserviceAuthorizer, rpcsourceserviceRepository, protector, auditor, v, rpcsourceserviceClock)
+	rpcsourceserviceService := rpcsourceservice.New(rpcsourceserviceManager, rpcsourceserviceAuthorizer, rpcsourceserviceRepository, protector, auditor, v2, v)
 	rpcSourceService := handlers.ProvideRPCSourceService(rpcsourceserviceService)
 	transactioncontextserviceManager := transactioncontextservice.ProvideManager(manager)
 	transactioncontextserviceAuthorizer := transactioncontextservice.ProvideAuthorizer(authService)
@@ -159,8 +154,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	sources := transactioncontextservice.ProvideSources(rpcSourceRepo)
 	bitcoinrpcClient := ProvideBitcoinRPC(httpCfg)
 	lookup := transactioncontextservice.ProvideLookup(bitcoinrpcClient)
-	transactioncontextserviceClock := transactioncontextservice.ProvideClock()
-	transactioncontextserviceService := transactioncontextservice.New(transactioncontextserviceManager, transactioncontextserviceAuthorizer, transactions, sources, protector, lookup, v, transactioncontextserviceClock)
+	transactioncontextserviceService := transactioncontextservice.New(transactioncontextserviceManager, transactioncontextserviceAuthorizer, transactions, sources, protector, lookup, v2, v)
 	transactionContextService := handlers.ProvideTransactionContextService(transactioncontextserviceService)
 	handlersDependencies := handlers.Dependencies{
 		Auth:               handlersAuthService,
@@ -202,7 +196,7 @@ func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg conf
 	if err != nil {
 		return nil, err
 	}
-	v2 := ProvideAuthClock()
+	v2 := ProvideClock()
 	authserviceConfig := ProvideAuthConfig(cfg)
 	service := authservice.New(repository, authserviceManager, authPasswordHasher, authTOTPCodes, totpProtector, v, v2, authserviceConfig)
 	return service, nil

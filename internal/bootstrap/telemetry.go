@@ -2,9 +2,9 @@ package bootstrap
 
 import (
 	"context"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -52,7 +52,7 @@ func NewMeterProvider(reg prometheus.Registerer, binaryName string) (*sdkmetric.
 		otelprom.WithoutTargetInfo(),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("building the meter provider's prometheus bridge: %w", err)
+		return nil, werr.Wrapf(err, "building the meter provider's prometheus bridge")
 	}
 
 	return sdkmetric.NewMeterProvider(sdkmetric.WithReader(exporter), sdkmetric.WithResource(res)), nil
@@ -72,7 +72,7 @@ func telemetryResource(binaryName string) (*resource.Resource, error) {
 		semconv.ServiceVersion(info.Version),
 	))
 	if err != nil {
-		return nil, fmt.Errorf("building the telemetry resource: %w", err)
+		return nil, werr.Wrapf(err, "building the telemetry resource")
 	}
 
 	return res, nil
@@ -86,7 +86,7 @@ func ShutdownMeterProvider(ctx context.Context, mp *sdkmetric.MeterProvider) err
 
 	err := mp.Shutdown(shutdownCtx)
 	if err != nil {
-		return fmt.Errorf("shutting down the meter provider: %w", err)
+		return werr.Wrapf(err, "shutting down the meter provider")
 	}
 
 	return nil

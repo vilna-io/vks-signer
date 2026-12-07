@@ -2,8 +2,8 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -74,7 +74,7 @@ func (a *Admissions) Start(
 	foundation Foundation,
 	adoption Adoption,
 ) (*account.Attempt, error) {
-	candidate := attemptOf(adoption, a.ceremonies.now().UTC())
+	candidate := attemptOf(adoption, a.ceremonies.now())
 
 	var (
 		adopted *account.Attempt
@@ -95,7 +95,7 @@ func (a *Admissions) Start(
 		var admitErr error
 		_, owner, admitErr = a.admission.AdmitInTransaction(ctx, foundation.Manifest)
 		if admitErr != nil {
-			return fmt.Errorf("admitting the announced account: %w", admitErr)
+			return werr.Wrapf(admitErr, "admitting the announced account")
 		}
 
 		prepareErr := a.ceremonies.verifyFoundation(ctx, foundation)
@@ -109,8 +109,10 @@ func (a *Admissions) Start(
 		return adoptErr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("starting the ceremony: %w",
-			a.admission.RecordAdmissionRefusal(ctx, owner, foundation.Manifest, err))
+		return nil, werr.Wrapf(
+			a.admission.RecordAdmissionRefusal(ctx, owner, foundation.Manifest, err),
+			"starting the ceremony",
+		)
 	}
 
 	return adopted, nil

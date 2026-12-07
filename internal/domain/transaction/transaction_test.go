@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
@@ -15,8 +16,8 @@ import (
 
 func baseTransaction() *transaction.Transaction {
 	return &transaction.Transaction{
-		IntentID:    ids.IntentIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID:   ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID:    ids.IntentID(uuid.Must(uuid.NewV7())),
+		AccountID:   ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:    0,
 		Kind:        evm.ActionTransfer.Kind(),
 		ChainGID:    "eip155:11155111",
@@ -49,7 +50,7 @@ func TestCloneIsolatesEveryMutableField(t *testing.T) {
 		ArtifactHash:  "sha256:bb",
 		DecidedAt:     decidedAt,
 	}
-	base.SigningAttemptID = ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	base.SigningAttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
 	base.State = transaction.StateSigned
 	base.Result = &transaction.StoredResult{
 		RawTransaction:  []byte{0x04},
@@ -58,20 +59,20 @@ func TestCloneIsolatesEveryMutableField(t *testing.T) {
 		PayloadHash:     "sha256:cc",
 	}
 	failure := "signing_failed"
-	base.FailureCode = &failure
+	base.FailureCode = null.From(failure)
 
 	clone := base.Clone()
 	clone.View.Body[0] = 'X'
 	clone.View.Digests[0][0] = 0xff
 	clone.IntentBytes[0] = 0xff
-	*clone.FailureCode = "other"
+	clone.FailureCode.Val = "other"
 	clone.Decision.ArtifactBytes[0] = 0xff
 	clone.Result.RawTransaction[0] = 0xff
 
 	require.JSONEq(t, `{"family":"evm"}`, string(base.View.Body))
 	require.Equal(t, [][]byte{{0x0a}, {0x0b}}, base.View.Digests)
 	require.Equal(t, []byte{0x01, 0x02}, base.IntentBytes)
-	require.Equal(t, "signing_failed", *base.FailureCode)
+	require.Equal(t, "signing_failed", base.FailureCode.Val)
 	require.Equal(t, []byte{0x03}, base.Decision.ArtifactBytes)
 	require.Equal(t, []byte{0x04}, base.Result.RawTransaction)
 
@@ -90,10 +91,10 @@ func TestSameImmutableInput(t *testing.T) {
 
 	cases := map[string]func(*transaction.Transaction){
 		"different intent id": func(tx *transaction.Transaction) {
-			tx.IntentID = ids.IntentIDFromUUID(uuid.Must(uuid.NewV7()))
+			tx.IntentID = ids.IntentID(uuid.Must(uuid.NewV7()))
 		},
 		"different account": func(tx *transaction.Transaction) {
-			tx.AccountID = ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+			tx.AccountID = ids.AccountID(uuid.Must(uuid.NewV7()))
 		},
 		"different key epoch": func(tx *transaction.Transaction) { tx.KeyEpoch = 2 },
 		"different intent hash": func(tx *transaction.Transaction) {

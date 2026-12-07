@@ -19,5 +19,4 @@ var ProviderSet = wire.NewSet(
 	ProvideEnrollment,
 	ProvideAuditAppender,
 	ProvideAttemptTTL,
-	ProvideClock,
 )

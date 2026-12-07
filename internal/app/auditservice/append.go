@@ -3,10 +3,11 @@ package auditservice
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"strings"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 
@@ -51,7 +52,7 @@ func (s *Service) AppendWithActor(
 	actor audit.Actor,
 ) (*audit.Event, error) {
 	if actor.LoginSnapshot == "" || actor.UserID.IsZero() {
-		return nil, fmt.Errorf("invalid audit actor: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "invalid audit actor")
 	}
 
 	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, audit.ActorHuman, &actor, appendAlways)
@@ -111,14 +112,17 @@ func (s *Service) appendEvent(
 	duplicateOf duplicateCheck,
 ) (*audit.Event, error) {
 	if !validPayloadHash(payloadHash) {
-		return nil, fmt.Errorf(
-			"audit event payload hash is neither empty nor %q followed by %d lowercase hex characters: %w",
-			hashPrefix, hashHexLen, errorz.AuditPayloadHashInvalid)
+		return nil, werr.Wrapf(
+			errorz.AuditPayloadHashInvalid,
+			"audit event payload hash is neither empty nor %q followed by %d lowercase hex characters",
+			hashPrefix,
+			hashHexLen,
+		)
 	}
 
 	metadata, err := s.identity.Metadata(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("reading signer identity for the audit chain: %w", err)
+		return nil, werr.Wrapf(err, "reading signer identity for the audit chain")
 	}
 
 	// Serialized before the head is read, not after: two appends that read the
@@ -127,7 +131,7 @@ func (s *Service) appendEvent(
 	// failure, so the loser waits here instead.
 	err = s.repo.LockChain(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("serializing the audit chain: %w", err)
+		return nil, werr.Wrapf(err, "serializing the audit chain")
 	}
 
 	duplicate, err := duplicateOf(ctx, subject, eventType, payloadHash)
@@ -137,13 +141,10 @@ func (s *Service) appendEvent(
 
 	head, err := s.repo.GetLatestBySignerID(ctx, metadata.SignerID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the audit chain head: %w", err)
+		return nil, werr.Wrapf(err, "reading the audit chain head")
 	}
 
-	eventID, err := ids.NewEventID()
-	if err != nil {
-		return nil, fmt.Errorf("minting an audit event id: %w", err)
-	}
+	eventID := ids.NewEventID()
 
 	event := s.link(head, metadata, eventID, subject, eventType, payloadHash, occurredAt)
 	event.ActorKind = actorKind
@@ -151,14 +152,14 @@ func (s *Service) appendEvent(
 
 	signature, err := s.identity.SignAuditEvent(ctx, domainsigner.AuditEventCanonical(event.CanonicalBytes))
 	if err != nil {
-		return nil, fmt.Errorf("signing an audit event: %w", err)
+		return nil, werr.Wrapf(err, "signing an audit event")
 	}
 
 	event.IdentitySignature = signature
 
 	err = s.repo.Insert(ctx, event)
 	if err != nil {
-		return nil, fmt.Errorf("appending an audit event: %w", err)
+		return nil, werr.Wrapf(err, "appending an audit event")
 	}
 
 	return event, nil
@@ -174,13 +175,13 @@ func (s *Service) latestDuplicateAccountEvent(
 	eventType audit.EventType,
 	payloadHash string,
 ) (*audit.Event, error) {
-	if subject.AccountID == nil {
+	if !subject.AccountID.Valid {
 		return nil, nil //nolint:nilnil // nil means no duplicate, not a failed lookup.
 	}
 
-	latest, err := s.repo.GetLatestByAccountID(ctx, *subject.AccountID)
+	latest, err := s.repo.GetLatestByAccountID(ctx, subject.AccountID.Val)
 	if err != nil {
-		return nil, fmt.Errorf("reading the account audit head: %w", err)
+		return nil, werr.Wrapf(err, "reading the account audit head")
 	}
 	if latest != nil && latest.EventPayloadHash == payloadHash && latest.EventType == string(eventType) {
 		return latest, nil
@@ -203,13 +204,13 @@ func (*Service) link(
 ) *audit.Event {
 	var (
 		sequence int64
-		previous *string
+		previous null.Null[string]
 	)
 
 	if head != nil {
 		sequence = head.Sequence + 1
 		hash := head.CanonicalHash
-		previous = &hash
+		previous = null.From(hash)
 	}
 
 	artifact := artifacts.AuditEvent{
@@ -219,7 +220,7 @@ func (*Service) link(
 		VaultID:           subjectUUID(subject.VaultID),
 		AccountID:         subjectUUID(subject.AccountID),
 		Sequence:          uint64(sequence),
-		PreviousEventHash: previousOrEmpty(previous),
+		PreviousEventHash: previous.Or(""),
 		EventType:         artifacts.EventType(eventType),
 		EventPayloadHash:  payloadHash,
 		CreatedAtUnixMs:   occurredAt.UnixMilli(),
@@ -230,8 +231,8 @@ func (*Service) link(
 		ActorKind: audit.ActorSystem, Actor: nil,
 		EventID:           eventID,
 		SignerID:          metadata.SignerID,
-		VaultID:           subjectPointer(subject.VaultID),
-		AccountID:         subjectPointer(subject.AccountID),
+		VaultID:           subject.VaultID,
+		AccountID:         subject.AccountID,
 		Sequence:          sequence,
 		PreviousEventHash: previous,
 		EventType:         string(eventType),
@@ -250,33 +251,12 @@ type uuidValuer interface{ UUID() uuid.UUID }
 
 // subjectUUID maps an optional subject onto the artifact's non-optional
 // identifier, which is zero when the event is about no such subject.
-func subjectUUID[T uuidValuer](value *T) uuid.UUID {
-	if value == nil {
+func subjectUUID[T uuidValuer](value null.Null[T]) uuid.UUID {
+	if !value.Valid {
 		return uuid.UUID{}
 	}
 
-	return (*value).UUID()
-}
-
-// subjectPointer copies the subject identifier rather than aliasing the
-// caller's, the same discipline Event.Clone keeps for every pointer it
-// copies.
-func subjectPointer[T any](value *T) *T {
-	if value == nil {
-		return nil
-	}
-
-	copied := *value
-
-	return &copied
-}
-
-func previousOrEmpty(value *string) string {
-	if value == nil {
-		return ""
-	}
-
-	return *value
+	return value.Val.UUID()
 }
 
 // validPayloadHash accepts an empty hash — an event with no payload — or the

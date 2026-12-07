@@ -3,9 +3,9 @@ package bootstrap
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"fmt"
 	"os"
 
+	"github.com/gokern/werr/v2"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 
@@ -18,10 +18,7 @@ import (
 func HubTransportCredentials(cfg config.HubTransportConfig) (credentials.TransportCredentials, error) {
 	if cfg.Plaintext {
 		if cfg.CAFile != "" {
-			return nil, fmt.Errorf(
-				"SIGNER_HUB_CA_FILE cannot be used with SIGNER_HUB_PLAINTEXT: %w",
-				errorz.BackendFailure,
-			)
+			return nil, werr.Wrapf(errorz.BackendFailure, "SIGNER_HUB_CA_FILE cannot be used with SIGNER_HUB_PLAINTEXT")
 		}
 
 		return insecure.NewCredentials(), nil
@@ -31,14 +28,14 @@ func HubTransportCredentials(cfg config.HubTransportConfig) (credentials.Transpo
 	if cfg.CAFile != "" {
 		roots, err := x509.SystemCertPool()
 		if err != nil {
-			return nil, fmt.Errorf("loading system Hub TLS trust roots: %w", errorz.BackendFailure)
+			return nil, werr.Wrapf(errorz.BackendFailure, "loading system Hub TLS trust roots")
 		}
 		pem, err := os.ReadFile(cfg.CAFile)
 		if err != nil {
-			return nil, fmt.Errorf("reading SIGNER_HUB_CA_FILE: %w", errorz.BackendFailure)
+			return nil, werr.Wrapf(errorz.BackendFailure, "reading SIGNER_HUB_CA_FILE")
 		}
 		if !roots.AppendCertsFromPEM(pem) {
-			return nil, fmt.Errorf("SIGNER_HUB_CA_FILE contains no usable certificates: %w", errorz.BackendFailure)
+			return nil, werr.Wrapf(errorz.BackendFailure, "SIGNER_HUB_CA_FILE contains no usable certificates")
 		}
 		tlsConfig.RootCAs = roots
 	}

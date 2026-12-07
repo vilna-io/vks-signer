@@ -2,8 +2,8 @@ package pgservertest
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 )
@@ -48,14 +48,14 @@ func Start(ctx context.Context) (*Server, error) {
 		// no-op on nil and removes whatever exists otherwise.
 		_ = testcontainers.TerminateContainer(container)
 
-		return nil, fmt.Errorf("start the PostgreSQL container: %w", err)
+		return nil, werr.Wrapf(err, "start the PostgreSQL container")
 	}
 
 	adminURL, err := container.ConnectionString(ctx, "sslmode=disable")
 	if err != nil {
 		_ = testcontainers.TerminateContainer(container)
 
-		return nil, fmt.Errorf("read the PostgreSQL container address: %w", err)
+		return nil, werr.Wrapf(err, "read the PostgreSQL container address")
 	}
 
 	return &Server{container: container, adminURL: adminURL}, nil
@@ -72,7 +72,7 @@ func (s *Server) AdminURL() string {
 func (s *Server) Stop(ctx context.Context) error {
 	err := s.container.Terminate(ctx)
 	if err != nil {
-		return fmt.Errorf("remove the PostgreSQL container: %w", err)
+		return werr.Wrapf(err, "remove the PostgreSQL container")
 	}
 
 	return nil

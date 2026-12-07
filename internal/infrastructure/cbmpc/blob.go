@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/accessrule"
 )
 
@@ -20,7 +21,7 @@ import (
 // The Format and MarshalJSON guards below come from the spike unchanged, and
 // they cover every position fmt and encoding/json can reach: a bare Blob, a
 // field of an exported struct, an element of a slice or map, behind a
-// pointer, an argument to fmt.Errorf. They cannot cover a Blob held in an
+// pointer, an argument to a formatted message. They cannot cover a Blob held in an
 // UNEXPORTED struct field, because fmt will not call a method on a value it
 // may not read: printing such a struct with %v yields the raw byte numbers.
 // Hold key material in an exported field, or keep it out of anything printed.
@@ -103,17 +104,17 @@ func decodeBlob(material []byte) (accessStructure, []byte, error) {
 
 	parts := bytes.SplitN(material, []byte(blobSeparator), blobHeaderLines+1)
 	if len(parts) != blobHeaderLines+1 {
-		return empty, nil, fmt.Errorf("%w: truncated header", ErrInvalidBlob)
+		return empty, nil, werr.Wrapf(ErrInvalidBlob, "truncated header")
 	}
 
 	if string(parts[0]) != blobMagic {
-		return empty, nil, fmt.Errorf("%w: not a %s blob", ErrInvalidBlob, blobMagic)
+		return empty, nil, werr.Wrapf(ErrInvalidBlob, "not a %s blob", blobMagic)
 	}
 
 	threshold, err := strconv.Atoi(string(parts[1]))
 	if err != nil {
 		// Do not echo untrusted text from disk: strconv errors include their input.
-		return empty, nil, fmt.Errorf("%w: unreadable threshold", ErrInvalidBlob)
+		return empty, nil, werr.Wrapf(ErrInvalidBlob, "unreadable threshold")
 	}
 
 	// Canonicalised on the way in as well as on the way out: the header is
@@ -126,7 +127,7 @@ func decodeBlob(material []byte) (accessStructure, []byte, error) {
 	})
 
 	if len(parts[blobHeaderLines]) == 0 {
-		return empty, nil, fmt.Errorf("%w: no key material", ErrInvalidBlob)
+		return empty, nil, werr.Wrapf(ErrInvalidBlob, "no key material")
 	}
 
 	// Whether the header describes a POSSIBLE party set is deliberately not

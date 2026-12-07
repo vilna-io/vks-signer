@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
 
@@ -67,9 +68,9 @@ type Account struct {
 	Manifest              artifacts.AccountManifest
 	AccountManifestHash   string
 	PublicKey             []byte
-	Address               *string
-	ActiveCertificateHash *string
-	FailureCode           *string
+	Address               null.Null[string]
+	ActiveCertificateHash null.Null[string]
+	FailureCode           null.Null[string]
 	CreatedAt             time.Time
 	UpdatedAt             time.Time
 }
@@ -91,7 +92,7 @@ func New(vaultID ids.VaultID, manifest artifacts.AccountManifest, now time.Time)
 	}
 
 	return &Account{
-		AccountID:             ids.AccountIDFromUUID(manifest.AccountID),
+		AccountID:             ids.AccountID(manifest.AccountID),
 		VaultID:               vaultID,
 		AddressFormat:         manifest.AddressFormat,
 		Family:                family,
@@ -101,9 +102,9 @@ func New(vaultID ids.VaultID, manifest artifacts.AccountManifest, now time.Time)
 		Manifest:              manifest,
 		AccountManifestHash:   ManifestHash(manifest),
 		PublicKey:             nil,
-		Address:               nil,
-		ActiveCertificateHash: nil,
-		FailureCode:           nil,
+		Address:               null.Null[string]{},
+		ActiveCertificateHash: null.Null[string]{},
+		FailureCode:           null.Null[string]{},
 		CreatedAt:             now,
 		UpdatedAt:             now,
 	}, nil
@@ -118,9 +119,6 @@ func (a *Account) Clone() *Account {
 	}
 	result := *a
 	result.PublicKey = bytes.Clone(a.PublicKey)
-	result.Address = cloneString(a.Address)
-	result.ActiveCertificateHash = cloneString(a.ActiveCertificateHash)
-	result.FailureCode = cloneString(a.FailureCode)
 
 	return &result
 }
@@ -136,13 +134,4 @@ func (a *Account) SameImmutableInput(other *Account) bool {
 	return a.AccountID == other.AccountID &&
 		a.AccountManifestHash == other.AccountManifestHash &&
 		bytes.Equal(a.Manifest.Canonical(), other.Manifest.Canonical())
-}
-
-func cloneString(value *string) *string {
-	if value == nil {
-		return nil
-	}
-	result := *value
-
-	return &result
 }

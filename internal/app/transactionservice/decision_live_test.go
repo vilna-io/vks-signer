@@ -206,7 +206,7 @@ type liveTransactions struct {
 func newLiveTransactions(
 	t *testing.T,
 	wrap func(transactionservice.AuditAppender) transactionservice.AuditAppender,
-	now transactionservice.Clock,
+	now func() time.Time,
 ) *liveTransactions {
 	t.Helper()
 
@@ -279,7 +279,7 @@ func (l *liveTransactions) seedAccountAxis(t *testing.T) {
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 	}
 
-	record, err := account.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), manifest, now)
+	record, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, now)
 	require.NoError(t, err)
 
 	epoch := &account.Epoch{
@@ -429,7 +429,7 @@ func seedLiveIdentity(t *testing.T, handle *postgres.Database) *liveIdentity {
 	encryption, err := ecdh.X25519().GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.Must(uuid.NewV7()))
+	signerID := ids.SignerID(uuid.Must(uuid.NewV7()))
 	sealed := secret.Sealed{
 		KDFVersion: 1,
 		WrappedDEK: []byte{0x01},

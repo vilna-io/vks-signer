@@ -11,6 +11,7 @@ import (
 
 	"github.com/gokern/watchdog"
 	"github.com/gokern/watchdog/watchdogprom"
+	"github.com/gokern/werr/v2"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -97,7 +98,7 @@ func StartMetrics(port int) (*Metrics, error) {
 
 	listener, err := listenConfig.Listen(context.Background(), "tcp", metricsAddress(port))
 	if err != nil {
-		return nil, fmt.Errorf("starting the metrics server: %w", err)
+		return nil, werr.Wrapf(err, "starting the metrics server")
 	}
 
 	metrics := &Metrics{
@@ -130,7 +131,7 @@ func StartMetrics(port int) (*Metrics, error) {
 func RegisterWatchdog(reg prometheus.Registerer, dog *watchdog.Watchdog) error {
 	collector, err := watchdogprom.New(dog)
 	if err != nil {
-		return fmt.Errorf("building the watchdog collector: %w", err)
+		return werr.Wrapf(err, "building the watchdog collector")
 	}
 
 	reg.MustRegister(collector)

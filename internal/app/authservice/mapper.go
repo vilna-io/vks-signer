@@ -1,6 +1,10 @@
 package authservice
 
 import (
+	"time"
+
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
@@ -11,7 +15,7 @@ func projection(rows currentRows) view.AuthSession {
 		TOTPEnabled:         rows.active != nil,
 		Policy:              string(rows.settings.Policy),
 		CanChangeLogin:      false,
-		ActivationExpiresAt: nil,
+		ActivationExpiresAt: null.Null[time.Time]{},
 	}
 	if rows.session.State == auth.SessionActivationRequired {
 		flow.CanChangeLogin = rows.user.Role == auth.RoleOwner

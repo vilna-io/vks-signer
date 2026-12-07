@@ -2,9 +2,9 @@ package announcementresponder
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/gokern/panics"
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -68,7 +68,7 @@ func (s *session) announce(ctx context.Context, control pairing.Control) error {
 			return nil
 		})
 		if caught != nil {
-			return fmt.Errorf("reacting to a control announcement: %w", caught)
+			return werr.Wrapf(caught, "reacting to a control announcement")
 		}
 
 		return nil
@@ -102,7 +102,7 @@ func (s *session) announce(ctx context.Context, control pairing.Control) error {
 // directly is the only thing that changed.
 func (s *session) settleAnnounce(ctx context.Context, control pairing.Control, result runnerOutcome) error {
 	if result.caught != nil {
-		return fmt.Errorf("reacting to a control announcement: %w", result.caught)
+		return werr.Wrapf(result.caught, "reacting to a control announcement")
 	}
 
 	if result.err != nil {

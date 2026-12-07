@@ -2,9 +2,10 @@ package bootstrap
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog/log"
@@ -24,7 +25,7 @@ func NewPool(
 ) (*pgxpool.Pool, error) {
 	poolConfig, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return nil, fmt.Errorf("invalid PostgreSQL connection configuration: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "invalid PostgreSQL connection configuration")
 	}
 	poolConfig.AfterConnect = postgres.AfterConnect()
 	poolConfig.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
@@ -37,13 +38,13 @@ func NewPool(
 	defer cancel()
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
-		return nil, fmt.Errorf("opening postgres pool: %w: %w", errorz.StorageFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "opening postgres pool")
 	}
 	err = pool.Ping(ctx)
 	if err != nil {
 		pool.Close()
 
-		return nil, fmt.Errorf("connecting to postgres: %w: %w", errorz.StorageFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "connecting to postgres")
 	}
 	reg.MustRegister(newPoolCollector(pool))
 	effective := pool.Config()

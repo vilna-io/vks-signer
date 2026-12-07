@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -18,14 +19,14 @@ func TestNewAdoptsManifestAsProvisioning(t *testing.T) {
 	t.Parallel()
 
 	manifest := validManifest()
-	vaultID := ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
 	now := time.Date(2026, time.September, 6, 10, 0, 0, 0, time.UTC)
 
 	require.NoError(t, manifest.Validate(), "the fixture stays a manifest vks-core accepts")
 	got, err := account.New(vaultID, manifest, now)
 	require.NoError(t, err)
 
-	require.Equal(t, ids.AccountIDFromUUID(manifest.AccountID), got.AccountID)
+	require.Equal(t, ids.AccountID(manifest.AccountID), got.AccountID)
 	require.Equal(
 		t,
 		vaultID,
@@ -38,8 +39,8 @@ func TestNewAdoptsManifestAsProvisioning(t *testing.T) {
 	require.Equal(t, int64(manifest.KeyEpoch), got.KeyEpoch)
 	require.Equal(t, account.StateProvisioning, got.State)
 	require.Empty(t, got.PublicKey)
-	require.Nil(t, got.Address)
-	require.Nil(t, got.ActiveCertificateHash)
+	require.False(t, got.Address.Valid)
+	require.False(t, got.ActiveCertificateHash.Valid)
 	require.Equal(t, now, got.CreatedAt)
 	require.Equal(t, now, got.UpdatedAt)
 }
@@ -69,7 +70,7 @@ func TestNewRefusesAnUndeclaredFamily(t *testing.T) {
 	manifest := validManifest()
 	manifest.AddressFormat = "not-a-format"
 
-	got, err := account.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(1).UTC())
+	got, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(1).UTC())
 	require.Nil(t, got)
 	require.ErrorIs(t, err, account.ErrManifestFamilyUnknown)
 }
@@ -77,24 +78,24 @@ func TestNewRefusesAnUndeclaredFamily(t *testing.T) {
 func TestAccountCloneIsolatesTheProjection(t *testing.T) {
 	t.Parallel()
 
-	base, err := account.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), validManifest(),
+	base, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), validManifest(),
 		time.UnixMilli(1).UTC())
 	require.NoError(t, err)
 	address := "0x9f26"
 	certificate := "sha256:cc"
 	base.State = account.StateActive
-	base.Address = &address
-	base.ActiveCertificateHash = &certificate
+	base.Address = null.From(address)
+	base.ActiveCertificateHash = null.From(certificate)
 	base.PublicKey = []byte{0x01, 0x02}
 
 	clone := base.Clone()
-	*clone.Address = "0x0000"
-	clone.ActiveCertificateHash = nil
+	clone.Address.Val = "0x0000"
+	clone.ActiveCertificateHash = null.Null[string]{}
 	clone.PublicKey[0] = 0xff
 
-	require.Equal(t, "0x9f26", *base.Address)
-	require.NotNil(t, base.ActiveCertificateHash)
-	require.Equal(t, "sha256:cc", *base.ActiveCertificateHash)
+	require.Equal(t, "0x9f26", base.Address.Val)
+	require.True(t, base.ActiveCertificateHash.Valid)
+	require.Equal(t, "sha256:cc", base.ActiveCertificateHash.Val)
 	require.Equal(t, []byte{0x01, 0x02}, base.PublicKey)
 
 	require.Nil(t, (*account.Account)(nil).Clone())
@@ -104,17 +105,17 @@ func TestAccountSameImmutableInput(t *testing.T) {
 	t.Parallel()
 
 	manifest := validManifest()
-	base, err := account.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(1).UTC())
+	base, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(1).UTC())
 	require.NoError(t, err)
 
-	same, err := account.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(9).UTC())
+	same, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(9).UTC())
 	require.NoError(t, err)
 	require.True(t, base.SameImmutableInput(same),
 		"a different vault row or timestamp does not change which admission this is")
 
 	revised := validManifest()
 	revised.ExpiresAtUnixMs++
-	other, err := account.New(ids.VaultIDFromUUID(revised.AccountID), revised, time.UnixMilli(1).UTC())
+	other, err := account.New(ids.VaultID(revised.AccountID), revised, time.UnixMilli(1).UTC())
 	require.NoError(t, err)
 	require.False(t, base.SameImmutableInput(other))
 
@@ -128,18 +129,18 @@ func TestEpochCloneAndImmutableInput(t *testing.T) {
 	code := "dkg_failed"
 	detail := "round two timed out"
 	base := &account.Epoch{
-		AccountID:     ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		AccountID:     ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:      0,
 		State:         account.EpochStateFailed,
-		FailureCode:   &code,
-		FailureDetail: &detail,
+		FailureCode:   null.From(code),
+		FailureDetail: null.From(detail),
 	}
 
 	clone := base.Clone()
-	*clone.FailureCode = "other"
-	clone.FailureDetail = nil
-	require.Equal(t, "dkg_failed", *base.FailureCode)
-	require.NotNil(t, base.FailureDetail)
+	clone.FailureCode.Val = "other"
+	clone.FailureDetail = null.Null[string]{}
+	require.Equal(t, "dkg_failed", base.FailureCode.Val)
+	require.True(t, base.FailureDetail.Valid)
 
 	same := base.Clone()
 	require.True(t, base.SameImmutableInput(same))
@@ -156,7 +157,7 @@ func TestMaterialCloneAndImmutableInput(t *testing.T) {
 	t.Parallel()
 
 	base := &account.Material{
-		AccountID:      ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		AccountID:      ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:       0,
 		State:          account.MaterialStatePending,
 		SealedBytes:    []byte{0x01},
@@ -188,7 +189,7 @@ func TestCertificateCloneAndImmutableInput(t *testing.T) {
 	t.Parallel()
 
 	base := &account.Certificate{
-		AccountID:        ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		AccountID:        ids.AccountID(uuid.Must(uuid.NewV7())),
 		KeyEpoch:         1,
 		CertificateBytes: []byte{0x01},
 		CertificateHash:  "sha256:aa",

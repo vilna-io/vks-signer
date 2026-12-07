@@ -45,7 +45,7 @@ func TestCompletedBeginPreservesLocalApprovalWindow(t *testing.T) {
 	now := time.Now()
 	begin := pairing.EnrollmentBegin{
 		IsCompleted:       true,
-		HubID:             ids.HubIDFromUUID(uuid.New()),
+		HubID:             ids.HubID(uuid.New()),
 		IdentityPublicKey: public,
 		Challenge:         make([]byte, 32),
 		RelayAddress:      "hub.internal:9443",

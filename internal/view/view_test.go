@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -25,7 +27,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakeaccount"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 const (
@@ -87,7 +88,7 @@ func TestVaultLeavesTheDecisionTimeEmptyWhileInvited(t *testing.T) {
 
 	value := testVault(t)
 	value.State = vault.StateInvited
-	value.DecidedAt = nil
+	value.DecidedAt = null.Null[time.Time]{}
 	value.Acceptance = nil
 
 	got := view.NewVault(value)
@@ -113,8 +114,8 @@ func TestAccountMapsTheProvisionedAxes(t *testing.T) {
 	require.Equal(t, "active", got.State)
 	require.Equal(t, int64(1), got.KeyEpoch)
 	require.Equal(t, value.PublicKey, got.PublicKey)
-	require.Equal(t, "0x1111111111111111111111111111111111111111", *got.Address)
-	require.Equal(t, certificateHash, *got.CertificateHash)
+	require.Equal(t, "0x1111111111111111111111111111111111111111", got.Address.Val)
+	require.Equal(t, certificateHash, got.CertificateHash.Val)
 }
 
 func TestAccountLeavesUnprovisionedAxesAbsent(t *testing.T) {
@@ -128,9 +129,9 @@ func TestAccountLeavesUnprovisionedAxesAbsent(t *testing.T) {
 	got := view.NewAccount(value)
 
 	require.Equal(t, "provisioning", got.State)
-	require.Nil(t, got.Address)
-	require.Nil(t, got.CertificateHash)
-	require.Nil(t, got.FailureCode)
+	require.False(t, got.Address.Valid)
+	require.False(t, got.CertificateHash.Valid)
+	require.False(t, got.FailureCode.Valid)
 	require.Empty(t, got.PublicKey)
 }
 
@@ -239,18 +240,18 @@ func TestTransactionOfAParticipantWithNoResultClaimsNothingItCannotShow(t *testi
 
 	value := testTransaction(t)
 	value.State = transactiondomain.StateParticipationCompleted
-	value.SigningAttemptID = ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	value.SigningAttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	got := view.NewTransaction(value)
 
 	require.Equal(t, string(transactiondomain.StateParticipationCompleted), got.State)
-	require.NotNil(t, got.SigningAttemptID, "the attempt the participation belongs to is not named")
-	require.Equal(t, value.SigningAttemptID.UUID(), *got.SigningAttemptID)
+	require.True(t, got.SigningAttemptID.Valid, "the attempt the participation belongs to is not named")
+	require.Equal(t, value.SigningAttemptID.UUID(), got.SigningAttemptID.Val)
 
 	require.Empty(t, got.TransactionHash, "a participant claimed a hash it never assembled")
 	require.Empty(t, got.ResultPayloadHash, "a participant claimed a result it never assembled")
-	require.Nil(t, got.FailureCode, "a participation that succeeded was rendered as a failure")
-	require.Nil(t, got.FailureDetail)
+	require.False(t, got.FailureCode.Valid, "a participation that succeeded was rendered as a failure")
+	require.False(t, got.FailureDetail.Valid)
 }
 
 // An audit event's public identifier is its EventID; the optional vault and
@@ -266,8 +267,8 @@ func TestAuditEventProjectsHashesAndNotTheSignedBytes(t *testing.T) {
 
 	require.Equal(t, value.EventID.UUID(), got.AuditEventID)
 	require.Equal(t, value.SignerID.UUID(), got.SignerID)
-	require.Equal(t, value.VaultID.UUID(), *got.VaultID)
-	require.Equal(t, value.AccountID.UUID(), *got.AccountID)
+	require.Equal(t, value.VaultID.Val.UUID(), got.VaultID.Val)
+	require.Equal(t, value.AccountID.Val.UUID(), got.AccountID.Val)
 	require.Equal(t, int64(7), got.Sequence)
 	require.Equal(t, "hub_paired", got.EventType)
 	require.Equal(t, canonicalHash, got.CanonicalHash)
@@ -283,7 +284,7 @@ func TestAuditEventLeavesTheChainHeadWithoutAPredecessor(t *testing.T) {
 
 	value := testAuditEvent(t)
 	value.Sequence = 0
-	value.PreviousEventHash = nil
+	value.PreviousEventHash = null.Null[string]{}
 
 	got := view.NewAuditEvent(value)
 
@@ -296,7 +297,7 @@ func TestHubPairingProjectsTheCommittedSingleton(t *testing.T) {
 	t.Parallel()
 
 	value := &pairing.HubPairing{
-		HubID:               ids.HubIDFromUUID(uuid.Must(uuid.NewV7())),
+		HubID:               ids.HubID(uuid.Must(uuid.NewV7())),
 		IdentityPublicKey:   []byte{0x01, 0x02, 0x03},
 		IdentityFingerprint: fingerprint,
 		Endpoint:            "127.0.0.1:9443",
@@ -400,7 +401,7 @@ func testVault(t *testing.T) *vault.Vault {
 	}
 
 	return &vault.Vault{
-		VaultID:   ids.VaultIDFromUUID(manifest.VaultID),
+		VaultID:   ids.VaultID(manifest.VaultID),
 		State:     vault.StateAccepted,
 		VaultHash: manifest.Hash(),
 		Manifest:  manifest,
@@ -412,7 +413,7 @@ func testVault(t *testing.T) *vault.Vault {
 		},
 		ReceivedAt: time.Unix(100, 0).UTC(),
 		ExpiresAt:  time.Unix(400, 0).UTC(),
-		DecidedAt:  &decidedAt,
+		DecidedAt:  null.From(decidedAt),
 		CreatedAt:  time.Unix(100, 0).UTC(),
 		UpdatedAt:  decidedAt,
 	}
@@ -425,16 +426,16 @@ func testAccount(t *testing.T) *account.Account {
 	certificate := certificateHash
 
 	return &account.Account{
-		AccountID:             ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
-		VaultID:               ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())),
+		AccountID:             ids.AccountID(uuid.Must(uuid.NewV7())),
+		VaultID:               ids.VaultID(uuid.Must(uuid.NewV7())),
 		AddressFormat:         protocol.AddressFormatEVM,
 		Family:                protocol.FamilyEVM,
 		Suite:                 protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:              1,
 		State:                 account.StateActive,
 		PublicKey:             []byte{0x02, 0xaa, 0xbb},
-		Address:               &address,
-		ActiveCertificateHash: &certificate,
+		Address:               null.From(address),
+		ActiveCertificateHash: null.From(certificate),
 		CreatedAt:             time.Unix(1, 0).UTC(),
 		UpdatedAt:             time.Unix(2, 0).UTC(),
 	}
@@ -453,8 +454,8 @@ func testTransaction(t *testing.T) *transactiondomain.Transaction {
 	t.Helper()
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID:   ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		IntentID:    ids.IntentID(uuid.Must(uuid.NewV7())),
+		AccountID:   ids.AccountID(uuid.Must(uuid.NewV7())),
 		Kind:        evm.ActionTransfer.Kind(),
 		ChainGID:    "eip155:11155111",
 		State:       transactiondomain.StatePendingDecision,
@@ -477,16 +478,16 @@ func testAuditEvent(t *testing.T) *audit.Event {
 	t.Helper()
 
 	previous := previousHash
-	vaultID := ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
-	accountID := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 
 	return &audit.Event{
-		EventID:           ids.EventIDFromUUID(uuid.Must(uuid.NewV7())),
-		SignerID:          ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
-		VaultID:           &vaultID,
-		AccountID:         &accountID,
+		EventID:           ids.EventID(uuid.Must(uuid.NewV7())),
+		SignerID:          ids.SignerID(uuid.Must(uuid.NewV7())),
+		VaultID:           null.From(vaultID),
+		AccountID:         null.From(accountID),
 		Sequence:          7,
-		PreviousEventHash: &previous,
+		PreviousEventHash: null.From(previous),
 		EventType:         string(audit.EventHubPaired),
 		EventPayloadHash:  "",
 		CanonicalBytes:    []byte("CANONICAL-AUDIT-BYTES-MUST-NOT-BE-PROJECTED"),
@@ -575,12 +576,12 @@ func TestAuditActorProjectionIsLocalToAudit(t *testing.T) {
 	event.ActorKind = audit.ActorSystem
 	require.Equal(t, view.AuditActor{Kind: "system"}, view.NewAuditEvent(event).Actor)
 	event.ActorKind = audit.ActorHuman
-	event.Actor = &audit.Actor{UserID: ids.UserIDFromUUID(uuid.New()), LoginSnapshot: "Owner"}
+	event.Actor = &audit.Actor{UserID: ids.UserID(uuid.New()), LoginSnapshot: "Owner"}
 	projected := view.NewAuditEvent(event)
 	require.Equal(t, "human", projected.Actor.Kind)
-	require.Equal(t, event.Actor.UserID.UUID(), *projected.Actor.UserID)
-	require.Equal(t, "Owner", *projected.Actor.LoginSnapshot)
-	*projected.Actor.LoginSnapshot = "changed"
+	require.Equal(t, event.Actor.UserID.UUID(), projected.Actor.UserID.Val)
+	require.Equal(t, "Owner", projected.Actor.LoginSnapshot.Val)
+	projected.Actor.LoginSnapshot.Val = "changed"
 	require.Equal(t, "Owner", event.Actor.LoginSnapshot)
 	for _, shared := range []reflect.Type{reflect.TypeFor[view.Vault](), reflect.TypeFor[view.Transaction]()} {
 		for field := range shared.Fields() {

@@ -2,8 +2,10 @@ package transactioncontextservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -33,7 +35,6 @@ type Sources interface {
 type Lookup interface {
 	Lookup(ctx context.Context, config rpcsource.Config, chain string, inputs []tc.Outpoint) []tc.Result
 }
-type Clock func() time.Time
 type Service struct {
 	manager      Manager
 	authorizer   Authorizer
@@ -42,11 +43,11 @@ type Service struct {
 	protector    rpcsource.Protector
 	lookup       Lookup
 	signerID     ids.SignerID
-	now          Clock
+	now          func() time.Time
 }
 
 func New(manager Manager, authorizer Authorizer, transactions Transactions, sources Sources,
-	protector rpcsource.Protector, lookup Lookup, signerID ids.SignerID, now Clock) *Service {
+	protector rpcsource.Protector, lookup Lookup, signerID ids.SignerID, now func() time.Time) *Service {
 	return &Service{manager: manager, authorizer: authorizer, transactions: transactions, sources: sources,
 		protector: protector, lookup: lookup, signerID: signerID, now: now}
 }
@@ -74,14 +75,14 @@ func (s *Service) Get(ctx context.Context, principal auth.Principal, intentID id
 		return GetResp{}, err
 	}
 	if len(observed) != len(captured.inputs) {
-		return GetResp{}, fmt.Errorf("invalid local observation count: %w", errorz.BackendFailure)
+		return GetResp{}, werr.Wrapf(errorz.BackendFailure, "invalid local observation count")
 	}
 	result.Items = make([]tc.Item, len(captured.inputs))
 	for i, observation := range observed {
-		var sourceID *ids.RPCSourceID
+		var sourceID null.Null[ids.RPCSourceID]
 		if captured.configured {
 			selectedID := captured.source.SourceID
-			sourceID = &selectedID
+			sourceID = null.From(selectedID)
 		}
 		result.Items[i] = tc.Item{InputIndex: i, SourceID: sourceID, ObservedAt: s.now(), Result: observation}
 	}
@@ -97,7 +98,7 @@ func (s *Service) capture(ctx context.Context, principal auth.Principal, intentI
 		return readErr
 	})
 	if err != nil {
-		return capturedRead{}, fmt.Errorf("capturing local transaction context: %w", err)
+		return capturedRead{}, werr.Wrapf(err, "capturing local transaction context")
 	}
 
 	return captured, nil
@@ -111,14 +112,14 @@ func (s *Service) readAuthorized(
 ) (capturedRead, error) {
 	_, authorizeErr := s.authorizer.Authorize(ctx, principal, auth.ActionReadWork, nil)
 	if authorizeErr != nil {
-		return capturedRead{}, fmt.Errorf("authorizing transaction context: %w", authorizeErr)
+		return capturedRead{}, werr.Wrapf(authorizeErr, "authorizing transaction context")
 	}
 	stored, readErr := s.transactions.GetByIntentID(ctx, intentID)
 	if readErr != nil {
-		return capturedRead{}, fmt.Errorf("reading context intent: %w", readErr)
+		return capturedRead{}, werr.Wrapf(readErr, "reading context intent")
 	}
 	if stored == nil {
-		return capturedRead{}, errorz.TransactionNotFound
+		return capturedRead{}, werr.Wrap(errorz.TransactionNotFound)
 	}
 	var captured capturedRead
 	captured.intentHash = stored.IntentHash
@@ -129,7 +130,7 @@ func (s *Service) readAuthorized(
 	}
 	captured.source, captured.configured, readErr = s.sources.Get(ctx, captured.chain)
 	if readErr != nil {
-		return capturedRead{}, fmt.Errorf("reading context source: %w", readErr)
+		return capturedRead{}, werr.Wrapf(readErr, "reading context source")
 	}
 
 	return captured, nil
@@ -148,14 +149,14 @@ func (s *Service) observe(ctx context.Context, captured capturedRead) ([]tc.Resu
 		SignerID: s.signerID, ChainGID: captured.chain, SourceID: captured.source.SourceID,
 	}, captured.source.ConfigCiphertext)
 	if openErr != nil {
-		return nil, fmt.Errorf("opening stored RPC configuration: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "opening stored RPC configuration")
 	}
 	if captured.source.ChainGID != captured.chain {
-		return nil, fmt.Errorf("invalid stored RPC configuration: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "invalid stored RPC configuration")
 	}
 	validationErr := rpcsource.Validate(captured.chain, config)
 	if validationErr != nil {
-		return nil, fmt.Errorf("invalid stored RPC configuration: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "invalid stored RPC configuration")
 	}
 
 	return s.lookup.Lookup(ctx, config, captured.source.ChainGID, captured.inputs), nil

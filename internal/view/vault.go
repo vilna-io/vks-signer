@@ -59,8 +59,8 @@ func NewVault(value *vault.Vault) Vault {
 		DecidedAt:    time.Time{},
 	}
 
-	if value.DecidedAt != nil {
-		projection.DecidedAt = *value.DecidedAt
+	if value.DecidedAt.Valid {
+		projection.DecidedAt = value.DecidedAt.Val
 	}
 
 	return projection
@@ -104,4 +104,14 @@ func uuidsFrom(values []uuid.UUID) []uuid.UUID {
 	copy(result, values)
 
 	return result
+}
+
+// NewVaults projects a page of vaults in storage order.
+func NewVaults(values []*vault.Vault) []Vault {
+	projections := make([]Vault, len(values))
+	for index, value := range values {
+		projections[index] = NewVault(value)
+	}
+
+	return projections
 }

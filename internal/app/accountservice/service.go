@@ -2,8 +2,10 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -12,7 +14,6 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // AccountRepository is the accounts table, read and admitted.
@@ -85,11 +86,6 @@ type AuditAppender interface {
 	) (*audit.Event, error)
 }
 
-// Clock is the wall clock this service reads. An admitted account's created
-// instant is timed by it, so it is a seam rather than a call to time.Now
-// buried in a branch no test can reach.
-type Clock func() time.Time
-
 type Manager interface {
 	Do(ctx context.Context, fn func(ctx context.Context) error) error
 	DoConsistentRead(ctx context.Context, fn func(ctx context.Context) error) error
@@ -106,7 +102,7 @@ type Service struct {
 	epochs      CloseEpochs
 	descriptors BackendDescriptors
 	respMapper  RespMapper
-	now         Clock
+	now         func() time.Time
 }
 
 // Dependencies is Service's constructor argument. It is a struct because seven
@@ -122,7 +118,7 @@ type Dependencies struct {
 	Epochs      CloseEpochs
 	Descriptors BackendDescriptors
 	RespMapper  RespMapper
-	Now         Clock
+	Now         func() time.Time
 }
 
 type Authorizer interface {
@@ -153,7 +149,7 @@ func New(deps Dependencies) *Service {
 // NewAuthenticated composes management access; New remains the worker's automatic-business constructor.
 func NewAuthenticated(authorizer Authorizer, deps Dependencies) (*Service, error) {
 	if authorizer == nil {
-		return nil, fmt.Errorf("authorizer is required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "authorizer is required")
 	}
 	value := New(deps)
 	value.authorizer = authorizer
@@ -169,12 +165,11 @@ func (s *Service) Find(ctx context.Context, principal auth.Principal, accountID 
 	}
 	value, err := s.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
-		return FindResp{}, fmt.Errorf("getting account: %w", err)
+		return FindResp{}, werr.Wrapf(err, "getting account")
 	}
 
 	if value == nil {
-		return FindResp{}, fmt.Errorf(
-			"this signer has no account with that identifier: %w", errorz.AccountNotFound)
+		return FindResp{}, werr.Wrapf(errorz.AccountNotFound, "this signer has no account with that identifier")
 	}
 
 	return s.respMapper.ToOneResp(value), nil
@@ -189,7 +184,7 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	}
 	pager, err := dto.Pagination.Build()
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("validating account pagination: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "validating account pagination")
 	}
 
 	var (
@@ -200,18 +195,18 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
 		items, err = s.accounts.SelectAll(ctx, pager.ToPagerSQL())
 		if err != nil {
-			return fmt.Errorf("listing accounts: %w", err)
+			return werr.Wrapf(err, "listing accounts")
 		}
 
 		total, err = s.accounts.Count(ctx)
 		if err != nil {
-			return fmt.Errorf("counting accounts: %w", err)
+			return werr.Wrapf(err, "counting accounts")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("reading account page: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "reading account page")
 	}
 
 	return s.respMapper.ToListAndCountResp(items, pager.ToPagerParams(), total), nil
@@ -219,20 +214,20 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
 	if s.authorizer == nil {
-		return errorz.BackendFailure
+		return werr.Wrap(errorz.BackendFailure)
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionReadWork, nil)
 
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing management read: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing management read")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("checking current management access: %w", err)
+		return werr.Wrapf(err, "checking current management access")
 	}
 
 	return nil

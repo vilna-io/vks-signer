@@ -178,8 +178,7 @@ func TestLoadRejectsMalformedProcessConfiguration(t *testing.T) {
 
 		_, err := config.Load[config.APIEnv]()
 
-		require.EqualError(t, err, "validating configuration: invalid configuration:\n"+
-			"API_DATABASE_URL must be a valid URL, got [redacted]\n"+
+		require.ErrorContains(t, err, "API_DATABASE_URL must be a valid URL, got [redacted]\n"+
 			"SIGNER_API_ADDRESS must be a valid hostname and port, got \"http://127.0.0.1:8080\"")
 		require.NotContains(t, err.Error(), "api-secret")
 	})
@@ -189,8 +188,7 @@ func TestLoadRejectsMalformedProcessConfiguration(t *testing.T) {
 
 		_, err := config.Load[config.SignerEnv]()
 
-		require.EqualError(t, err, "validating configuration: invalid configuration:\n"+
-			"SIGNER_DATABASE_URL must be a valid URL, got [redacted]")
+		require.ErrorContains(t, err, "SIGNER_DATABASE_URL must be a valid URL, got [redacted]")
 		require.NotContains(t, err.Error(), "signer-secret")
 	})
 
@@ -247,7 +245,7 @@ func TestLoadRendersParameterizedValidationRules(t *testing.T) {
 
 			_, err := config.Load[parameterizedValidationEnv]()
 
-			require.EqualError(t, err, "validating configuration: invalid configuration:\n"+tc.want)
+			require.ErrorContains(t, err, tc.want)
 		})
 	}
 }

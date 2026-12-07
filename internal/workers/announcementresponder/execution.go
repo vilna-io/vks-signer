@@ -2,7 +2,8 @@ package announcementresponder
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -77,5 +78,5 @@ func (UnimplementedExecution) RunSigning(
 }
 
 func notComposed(work string) error {
-	return fmt.Errorf("no MPC backend is composed to run %s in this process: %w", work, errorz.BackendFailure)
+	return werr.Wrapf(errorz.BackendFailure, "no MPC backend is composed to run %s in this process", work)
 }

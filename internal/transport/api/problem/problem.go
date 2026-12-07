@@ -64,7 +64,7 @@ func ResolveDefault(err error) *oas.ProblemStatusCode {
 		resolved = errorz.Resolve(errorz.BackendFailure)
 	}
 
-	return newProblem(resolved.Kind.Status(), resolved.Code, resolved.Detail)
+	return newProblem(kindStatus(resolved.Kind), resolved.Code, resolved.Detail)
 }
 
 // ResolveOr returns classified public metadata or the named fallback.
@@ -119,7 +119,7 @@ func unavailableFromContext(err error) *oas.ProblemStatusCode {
 func ErrorHandler(_ context.Context, w http.ResponseWriter, _ *http.Request, err error) {
 	status := ogenerrors.ErrorCode(err)
 	if resolved := errorz.Resolve(err); resolved != nil {
-		writeProblem(w, newProblem(resolved.Kind.Status(), resolved.Code, resolved.Detail))
+		writeProblem(w, newProblem(kindStatus(resolved.Kind), resolved.Code, resolved.Detail))
 
 		return
 	}

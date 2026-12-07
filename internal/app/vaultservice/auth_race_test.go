@@ -2,10 +2,10 @@ package vaultservice_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -38,8 +38,8 @@ func businessPrincipal(
 	t.Helper()
 	repo := postgres.NewAuthRepo(handle)
 	now := testNow()
-	uid := ids.UserIDFromUUID(uuid.New())
-	sid := ids.SessionIDFromUUID(uuid.New())
+	uid := ids.UserID(uuid.New())
+	sid := ids.SessionID(uuid.New())
 	role := auth.RoleOwner
 	if login == "Second" {
 		role = auth.RoleOperator
@@ -180,7 +180,7 @@ func TestDecisionRevalidationAndOriginalActor(t *testing.T) {
 			if updateUserErr != nil {
 				return updateUserErr
 			}
-			sessionID := ids.SessionIDFromUUID(uuid.New())
+			sessionID := ids.SessionID(uuid.New())
 			session := auth.Session{
 				ID:                 sessionID,
 				UserID:             owner.ID,
@@ -206,8 +206,8 @@ func TestDecisionRevalidationAndOriginalActor(t *testing.T) {
 		events := live.auditEvents(t)
 		require.Len(t, events, 1)
 		require.Equal(t, string(audit.ActorHuman), events[0].Actor.Kind)
-		require.Equal(t, first.UserID().UUID(), *events[0].Actor.UserID)
-		require.Equal(t, "First", *events[0].Actor.LoginSnapshot)
+		require.Equal(t, first.UserID().UUID(), events[0].Actor.UserID.Val)
+		require.Equal(t, "First", events[0].Actor.LoginSnapshot.Val)
 		require.NoError(t, resetBusinessUser(t.Context(), live.handle, live.manager, first))
 		_, err = secured.DecideAuthenticated(t.Context(), first, request)
 		require.ErrorIs(t, err, auth.ErrUnauthorized)
@@ -331,7 +331,7 @@ func (a failingHumanAuditor) AppendWithActor(
 		return nil, appendWithActorErr
 	}
 
-	return nil, fmt.Errorf("fail after real human audit insert: %w", errTestDouble)
+	return nil, werr.Wrapf(errTestDouble, "fail after real human audit insert")
 }
 func TestHumanAuditAtomicity(t *testing.T) {
 	t.Parallel()

@@ -35,7 +35,7 @@ func openAbortTestAttempt(t *testing.T, h *harness, binding mpc.AttemptBinding) 
 	// Permit registration; these cases exercise abort handling, not row admission.
 	h.ceremonies.EXPECT().Attempt(mock.Anything, mock.Anything).Return(nil, nil).Maybe()
 
-	opened, err := h.relay.Open(t.Context(), binding, pairing.Roster{}, ids.SignerIDFromUUID(uuid.New()))
+	opened, err := h.relay.Open(t.Context(), binding, pairing.Roster{}, ids.SignerID(uuid.New()))
 	require.NoError(t, err)
 	t.Cleanup(opened.Release)
 }
@@ -46,7 +46,7 @@ func openAbortTestAttempt(t *testing.T, h *harness, binding mpc.AttemptBinding) 
 func abortTestBinding(attemptID ids.AttemptID) mpc.AttemptBinding {
 	return mpc.AttemptBinding{
 		AttemptID:           attemptID,
-		AccountID:           ids.AccountIDFromUUID(uuid.New()),
+		AccountID:           ids.AccountID(uuid.New()),
 		AccountManifestHash: "sha256:" + strings.Repeat("a", 64),
 		KeyEpoch:            0,
 		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
@@ -98,7 +98,7 @@ func TestCeremonyAbortForAnotherAccountIsIgnored(t *testing.T) {
 	binding := abortTestBinding(attempt)
 	openAbortTestAttempt(t, h, binding)
 
-	bogusAccount := ids.AccountIDFromUUID(uuid.New())
+	bogusAccount := ids.AccountID(uuid.New())
 	require.NotEqual(t, binding.AccountID, bogusAccount)
 
 	require.NoError(t, h.worker.Abort(t.Context(), pairing.CeremonyAbort{
@@ -181,7 +181,7 @@ func TestARepeatedMismatchedAbortRecordsEvidenceOnlyOnce(t *testing.T) {
 	for i := range flood {
 		require.NoError(t, h.worker.Abort(t.Context(), pairing.CeremonyAbort{
 			AttemptID:           attempt,
-			AccountID:           ids.AccountIDFromUUID(uuid.New()),
+			AccountID:           ids.AccountID(uuid.New()),
 			AccountManifestHash: fmt.Sprintf("sha256:%064x", i+1),
 		}))
 	}
@@ -237,7 +237,7 @@ func TestCeremonyAbortForAnUnknownAttemptIsANoOp(t *testing.T) {
 
 	require.NoError(t, h.worker.Abort(t.Context(), pairing.CeremonyAbort{
 		AttemptID:           attemptID(t),
-		AccountID:           ids.AccountIDFromUUID(uuid.New()),
+		AccountID:           ids.AccountID(uuid.New()),
 		AccountManifestHash: "sha256:" + strings.Repeat("c", 64),
 	}))
 

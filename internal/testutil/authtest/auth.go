@@ -4,10 +4,11 @@ package authtest
 import (
 	"context"
 	"crypto/sha256"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -33,20 +34,20 @@ func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func()
 	}
 	instant := clock()
 	user := auth.User{
-		ID:                 ids.UserIDFromUUID(uuid.New()),
+		ID:                 ids.UserID(uuid.New()),
 		Login:              "fixture-owner",
 		Role:               auth.RoleOwner,
 		State:              auth.UserActive,
 		CredentialsVersion: 1,
 		HasTOTP:            false,
 		PasswordPHC:        "",
-		TemporaryExpiresAt: nil,
+		TemporaryExpiresAt: null.Null[time.Time]{},
 		CreatedAt:          instant,
 		UpdatedAt:          instant,
 	}
 	session := auth.Session{
 		TokenVerifier:      [32]byte{},
-		ID:                 ids.SessionIDFromUUID(uuid.New()),
+		ID:                 ids.SessionID(uuid.New()),
 		UserID:             user.ID,
 		State:              auth.SessionAuthenticated,
 		CredentialsVersion: 1,
@@ -66,7 +67,7 @@ func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func()
 			Policy:              auth.PolicyOptional,
 			InitializationState: auth.InitializationProvisioned,
 			InitialOwnerID:      user.ID,
-			ProvisionedAt:       &instant,
+			ProvisionedAt:       null.From(instant),
 			PolicyVersion:       1,
 		},
 	}
@@ -108,7 +109,7 @@ func SeedPostgres(
 	tb.Helper()
 	instant := now()
 	user := auth.User{
-		ID:                 ids.UserIDFromUUID(uuid.New()),
+		ID:                 ids.UserID(uuid.New()),
 		Login:              "fixture-owner",
 		Role:               auth.RoleOwner,
 		State:              auth.UserActive,
@@ -117,10 +118,10 @@ func SeedPostgres(
 		CreatedAt:          instant,
 		UpdatedAt:          instant,
 		HasTOTP:            false,
-		TemporaryExpiresAt: nil,
+		TemporaryExpiresAt: null.Null[time.Time]{},
 	}
 	session := auth.Session{
-		ID:                 ids.SessionIDFromUUID(uuid.New()),
+		ID:                 ids.SessionID(uuid.New()),
 		UserID:             user.ID,
 		State:              auth.SessionAuthenticated,
 		CredentialsVersion: 1,
@@ -133,11 +134,11 @@ func SeedPostgres(
 	err := manager.Do(tb.Context(), func(ctx context.Context) error {
 		_, lockErr := repo.LockSettings(ctx, false)
 		if lockErr != nil {
-			return fmt.Errorf("locking fixture authentication settings: %w", lockErr)
+			return werr.Wrapf(lockErr, "locking fixture authentication settings")
 		}
 		insertErr := repo.InsertUser(ctx, user)
 		if insertErr != nil {
-			return fmt.Errorf("inserting fixture auth user: %w", insertErr)
+			return werr.Wrapf(insertErr, "inserting fixture auth user")
 		}
 
 		return repo.InsertSession(ctx, session)

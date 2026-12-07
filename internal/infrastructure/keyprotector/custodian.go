@@ -7,11 +7,11 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"io/fs"
 	"path/filepath"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/identity"
@@ -79,15 +79,15 @@ func OpenAPI(
 ) (*APICustodian, error) {
 	bundle, err := store.Get(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("loading signer identity: %w", err)
+		return nil, werr.Wrapf(err, "loading signer identity")
 	}
 	if bundle == nil {
-		return nil, fmt.Errorf("loading signer identity: %w", domainsigner.ErrIdentityNotInitialized)
+		return nil, werr.Wrapf(domainsigner.ErrIdentityNotInitialized, "loading signer identity")
 	}
 
 	protector, err := Open(filepath.Join(dataDir, masterKeyFilename))
 	if err != nil {
-		return nil, fmt.Errorf("opening signer identity protector: %w", err)
+		return nil, werr.Wrapf(err, "opening signer identity protector")
 	}
 
 	metadata, keys, err := openIdentity(protector, bundle)
@@ -135,7 +135,7 @@ func restrictAPICustody(
 		totp.close()
 		rpcSource.close()
 
-		return nil, fmt.Errorf("closing API identity protector: %w", err)
+		return nil, werr.Wrapf(err, "closing API identity protector")
 	}
 
 	return &APICustodian{metadata: metadata, keys: keys, totp: totp, rpcSource: rpcSource}, nil
@@ -151,7 +151,7 @@ func OpenSigner(
 ) (*SignerCustodian, error) {
 	bundle, err := store.Get(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("loading signer identity: %w", err)
+		return nil, werr.Wrapf(err, "loading signer identity")
 	}
 
 	masterPath := filepath.Join(dataDir, masterKeyFilename)
@@ -161,7 +161,7 @@ func OpenSigner(
 
 	protector, err := openOrCreate(masterPath)
 	if err != nil {
-		return nil, fmt.Errorf("preparing signer identity protector: %w", err)
+		return nil, werr.Wrapf(err, "preparing signer identity protector")
 	}
 
 	candidate, err := createIdentity(protector)
@@ -175,7 +175,7 @@ func OpenSigner(
 	if err != nil {
 		_ = protector.Close()
 
-		return nil, fmt.Errorf("storing signer identity: %w", err)
+		return nil, werr.Wrapf(err, "storing signer identity")
 	}
 	if inserted {
 		return openSignerWithProtector(protector, candidate)
@@ -187,12 +187,12 @@ func OpenSigner(
 	if err != nil {
 		_ = protector.Close()
 
-		return nil, fmt.Errorf("loading concurrently installed signer identity: %w", err)
+		return nil, werr.Wrapf(err, "loading concurrently installed signer identity")
 	}
 	if winner == nil {
 		_ = protector.Close()
 
-		return nil, fmt.Errorf("identity insert lost its race but no winner exists: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "identity insert lost its race but no winner exists")
 	}
 
 	return openSignerWithProtector(protector, winner)
@@ -201,7 +201,7 @@ func OpenSigner(
 func openSignerBundle(masterPath string, bundle *domainsigner.Bundle) (*SignerCustodian, error) {
 	protector, err := Open(masterPath)
 	if err != nil {
-		return nil, fmt.Errorf("opening signer identity protector: %w", err)
+		return nil, werr.Wrapf(err, "opening signer identity protector")
 	}
 
 	return openSignerWithProtector(protector, bundle)
@@ -240,32 +240,29 @@ func openOrCreate(path string) (*Protector, error) {
 }
 
 func createIdentity(protector *Protector) (*domainsigner.Bundle, error) {
-	signerID, err := ids.NewSignerID()
-	if err != nil {
-		return nil, fmt.Errorf("generating signer identity: %w", err)
-	}
+	signerID := ids.NewSignerID()
 
 	identityPublic, identityPrivate, err := identity.Generate(rand.Reader)
 	if err != nil {
-		return nil, fmt.Errorf("generating identity signing key: %w", err)
+		return nil, werr.Wrapf(err, "generating identity signing key")
 	}
 	identitySecret := secretbuf.Wrap(identityPrivate)
 	defer identitySecret.Zero()
 
 	encryptionPublic, encryptionPrivate, err := envelope.GenerateEncryptionKey(rand.Reader)
 	if err != nil {
-		return nil, fmt.Errorf("generating identity encryption key: %w", err)
+		return nil, werr.Wrapf(err, "generating identity encryption key")
 	}
 	encryptionSecret := secretbuf.Wrap(encryptionPrivate)
 	defer encryptionSecret.Zero()
 
 	sealedIdentity, err := protector.Seal(identitySecret, secret.KeyAAD(secret.KindIdentity, signerID))
 	if err != nil {
-		return nil, fmt.Errorf("sealing identity signing key: %w", err)
+		return nil, werr.Wrapf(err, "sealing identity signing key")
 	}
 	sealedEncryption, err := protector.Seal(encryptionSecret, secret.KeyAAD(secret.KindEncryption, signerID))
 	if err != nil {
-		return nil, fmt.Errorf("sealing identity encryption key: %w", err)
+		return nil, werr.Wrapf(err, "sealing identity encryption key")
 	}
 
 	return &domainsigner.Bundle{
@@ -284,21 +281,18 @@ func openIdentity(
 	bundle *domainsigner.Bundle,
 ) (domainsigner.Identity, *identityKeys, error) {
 	if bundle == nil {
-		return domainsigner.Identity{}, nil, fmt.Errorf("stored identity is absent: %w", errorz.StorageFailure)
+		return domainsigner.Identity{}, nil, werr.Wrapf(errorz.StorageFailure, "stored identity is absent")
 	}
 	if bundle.PartyName != ids.PartyName(bundle.SignerID) {
-		return domainsigner.Identity{}, nil, fmt.Errorf(
-			"stored identity party name is invalid: %w",
-			errorz.StorageFailure,
-		)
+		return domainsigner.Identity{}, nil, werr.Wrapf(errorz.StorageFailure, "stored identity party name is invalid")
 	}
 	err := bundle.IdentityPublicKey.Valid()
 	if err != nil {
-		return domainsigner.Identity{}, nil, fmt.Errorf("validating stored identity public key: %w", err)
+		return domainsigner.Identity{}, nil, werr.Wrapf(err, "validating stored identity public key")
 	}
 	_, err = ecdh.X25519().NewPublicKey(bundle.EncryptionPublicKey)
 	if err != nil {
-		return domainsigner.Identity{}, nil, fmt.Errorf("validating stored encryption public key: %w", err)
+		return domainsigner.Identity{}, nil, werr.Wrapf(err, "validating stored encryption public key")
 	}
 
 	identityKey, err := protector.Unseal(
@@ -306,7 +300,7 @@ func openIdentity(
 		secret.KeyAAD(secret.KindIdentity, bundle.SignerID),
 	)
 	if err != nil {
-		return domainsigner.Identity{}, nil, fmt.Errorf("decrypting signer identity key: %w", err)
+		return domainsigner.Identity{}, nil, werr.Wrapf(err, "decrypting signer identity key")
 	}
 
 	encryptionKey, err := protector.Unseal(
@@ -316,7 +310,7 @@ func openIdentity(
 	if err != nil {
 		identityKey.Zero()
 
-		return domainsigner.Identity{}, nil, fmt.Errorf("decrypting signer encryption key: %w", err)
+		return domainsigner.Identity{}, nil, werr.Wrapf(err, "decrypting signer encryption key")
 	}
 
 	err = validatePrivateKeys(identityKey, encryptionKey, bundle)
@@ -342,23 +336,23 @@ func openIdentity(
 
 func validatePrivateKeys(identityKey, encryptionKey *secretbuf.Buf, bundle *domainsigner.Bundle) error {
 	if len(identityKey.Bytes()) != ed25519.PrivateKeySize {
-		return fmt.Errorf("decrypted identity key has an invalid length: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "decrypted identity key has an invalid length")
 	}
 	derivedPublic := ed25519.PrivateKey(identityKey.Bytes()).Public()
 	derivedIdentity, ok := derivedPublic.(ed25519.PublicKey)
 	if !ok {
-		return fmt.Errorf("decrypted identity key has an invalid public key type: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "decrypted identity key has an invalid public key type")
 	}
 	if !bytes.Equal(derivedIdentity, bundle.IdentityPublicKey) {
-		return fmt.Errorf("decrypted identity key does not match its public key: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "decrypted identity key does not match its public key")
 	}
 
 	private, err := ecdh.X25519().NewPrivateKey(encryptionKey.Bytes())
 	if err != nil {
-		return fmt.Errorf("validating decrypted encryption key: %w: %w", errorz.StorageFailure, err)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "validating decrypted encryption key")
 	}
 	if !bytes.Equal(private.PublicKey().Bytes(), bundle.EncryptionPublicKey) {
-		return fmt.Errorf("decrypted encryption key does not match its public key: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "decrypted encryption key does not match its public key")
 	}
 
 	return nil
@@ -533,7 +527,7 @@ func (c *SignerCustodian) SealEnvelope(
 		var sealErr error
 		result, sealErr = envelope.Seal(rand.Reader, header, private, recipient, plaintext)
 		if sealErr != nil {
-			return fmt.Errorf("sealing relay envelope: %w", sealErr)
+			return werr.Wrapf(sealErr, "sealing relay envelope")
 		}
 
 		return nil
@@ -559,7 +553,7 @@ func (c *SignerCustodian) OpenEnvelope(
 		var openErr error
 		plaintext, openErr = envelope.Open(value, sender, private)
 		if openErr != nil {
-			return fmt.Errorf("opening relay envelope: %w", openErr)
+			return werr.Wrapf(openErr, "opening relay envelope")
 		}
 
 		return nil
@@ -596,7 +590,7 @@ func signIdentity(
 		var signErr error
 		signature, signErr = identity.Sign(private, domain, value)
 		if signErr != nil {
-			return fmt.Errorf("signing identity artifact: %w", signErr)
+			return werr.Wrapf(signErr, "signing identity artifact")
 		}
 
 		return nil
@@ -628,7 +622,7 @@ func (k *identityKeys) withGate(ctx context.Context, fn func() error) error {
 
 	select {
 	case <-ctx.Done():
-		return fmt.Errorf("acquiring identity custody: %w", ctx.Err())
+		return werr.Wrapf(ctx.Err(), "acquiring identity custody")
 	case <-k.gate:
 	}
 	defer func() { k.gate <- struct{}{} }()
@@ -685,7 +679,7 @@ func (m *MaterialCustodian) withProtector(ctx context.Context, fn func(*Protecto
 
 	select {
 	case <-ctx.Done():
-		return fmt.Errorf("acquiring material custody: %w", ctx.Err())
+		return werr.Wrapf(ctx.Err(), "acquiring material custody")
 	case <-m.gate:
 	}
 	defer func() { m.gate <- struct{}{} }()
@@ -746,7 +740,7 @@ func (k *identityKeys) close(ctx context.Context) error {
 func (m *MaterialCustodian) close(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
-		return fmt.Errorf("closing material custody: %w", ctx.Err())
+		return werr.Wrapf(ctx.Err(), "closing material custody")
 	case <-m.gate:
 	}
 	defer func() { m.gate <- struct{}{} }()
@@ -761,5 +755,5 @@ func (m *MaterialCustodian) close(ctx context.Context) error {
 }
 
 func closedError() error {
-	return fmt.Errorf("identity custodian is closed: %w", errorz.StorageFailure)
+	return werr.Wrapf(errorz.StorageFailure, "identity custodian is closed")
 }

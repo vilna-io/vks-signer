@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
@@ -34,11 +35,11 @@ type Transaction struct {
 	Decision             string
 	DecisionSource       string
 	DecisionArtifactHash string
-	SigningAttemptID     *uuid.UUID
+	SigningAttemptID     null.Null[uuid.UUID]
 	TransactionHash      string
 	ResultPayloadHash    string
-	FailureCode          *string
-	FailureDetail        *string
+	FailureCode          null.Null[string]
+	FailureDetail        null.Null[string]
 	ReceivedAt           time.Time
 	ExpiresAt            time.Time
 	DecidedAt            time.Time
@@ -90,11 +91,11 @@ func NewTransaction(value *transactiondomain.Transaction) Transaction {
 		Decision:             "",
 		DecisionSource:       "",
 		DecisionArtifactHash: "",
-		SigningAttemptID:     nil,
+		SigningAttemptID:     null.Null[uuid.UUID]{},
 		TransactionHash:      "",
 		ResultPayloadHash:    "",
-		FailureCode:          clonePtr(value.FailureCode),
-		FailureDetail:        clonePtr(value.FailureDetail),
+		FailureCode:          value.FailureCode,
+		FailureDetail:        value.FailureDetail,
 		ReceivedAt:           value.ReceivedAt,
 		ExpiresAt:            value.ExpiresAt,
 		DecidedAt:            time.Time{},
@@ -111,7 +112,7 @@ func NewTransaction(value *transactiondomain.Transaction) Transaction {
 
 	if !value.SigningAttemptID.IsZero() {
 		attemptID := value.SigningAttemptID.UUID()
-		projection.SigningAttemptID = &attemptID
+		projection.SigningAttemptID = null.From(attemptID)
 	}
 
 	if value.Result != nil {

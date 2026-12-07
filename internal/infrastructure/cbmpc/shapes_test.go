@@ -263,7 +263,7 @@ func assertCreateShareRefusesTheRule(t *testing.T, roster []ids.SignerID, rule a
 func freshRoster(count int) []ids.SignerID {
 	roster := make([]ids.SignerID, count)
 	for i := range roster {
-		roster[i] = ids.SignerIDFromUUID(uuid.New())
+		roster[i] = ids.SignerID(uuid.New())
 	}
 
 	return roster

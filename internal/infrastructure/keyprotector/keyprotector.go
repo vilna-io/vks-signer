@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/gokern/werr/v2"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/hkdf"
 
@@ -77,7 +78,7 @@ func Create(path string) error {
 
 	_, err := rand.Read(key.Bytes())
 	if err != nil {
-		return fmt.Errorf("reading randomness for a master key: %w: %w", errorz.BackendFailure, err)
+		return werr.Wrapf(errors.Join(errorz.BackendFailure, err), "reading randomness for a master key")
 	}
 
 	err = ensureDir(filepath.Dir(path))
@@ -88,7 +89,7 @@ func Create(path string) error {
 	//nolint:forbidigo,gosec // O_EXCL creation prevents key replacement; G304: the path is operator configuration
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, masterKeyFileMode)
 	if err != nil {
-		return fmt.Errorf("creating the master key file: %w: %w", errorz.StorageFailure, err)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "creating the master key file")
 	}
 
 	writeErr := writeMasterKey(file, key)
@@ -99,7 +100,7 @@ func Create(path string) error {
 	}
 
 	if closeErr != nil {
-		return fmt.Errorf("closing the master key file: %w: %w", errorz.StorageFailure, closeErr)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, closeErr), "closing the master key file")
 	}
 
 	return syncDir(filepath.Dir(path))
@@ -127,7 +128,7 @@ func ensureDir(dir string) error {
 	//nolint:forbidigo // private custody directory; Mkdir so no parents are built
 	err := os.Mkdir(dir, masterKeyDirMode)
 	if err != nil && !errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("creating the master key directory: %w: %w", errorz.StorageFailure, err)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "creating the master key directory")
 	}
 
 	return nil
@@ -139,14 +140,14 @@ func syncDir(dir string) error {
 	//nolint:gosec // G304: the custody directory is operator configuration
 	handle, err := os.Open(dir)
 	if err != nil {
-		return fmt.Errorf("opening the master key directory: %w: %w", errorz.StorageFailure, err)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "opening the master key directory")
 	}
 
 	defer func() { _ = handle.Close() }()
 
 	err = handle.Sync()
 	if err != nil {
-		return fmt.Errorf("flushing the master key directory: %w: %w", errorz.StorageFailure, err)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "flushing the master key directory")
 	}
 
 	return nil
@@ -158,17 +159,17 @@ func syncDir(dir string) error {
 func writeMasterKey(file *os.File, key *secretbuf.Buf) error {
 	_, err := file.Write(binary.AppendUvarint(nil, currentKDFVersion))
 	if err != nil {
-		return fmt.Errorf("writing the master key version: %w: %w", errorz.StorageFailure, err)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "writing the master key version")
 	}
 
 	_, err = file.Write(key.Bytes())
 	if err != nil {
-		return fmt.Errorf("writing the master key: %w: %w", errorz.StorageFailure, err)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "writing the master key")
 	}
 
 	err = file.Sync()
 	if err != nil {
-		return fmt.Errorf("flushing the master key file: %w: %w", errorz.StorageFailure, err)
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "flushing the master key file")
 	}
 
 	return nil
@@ -190,21 +191,25 @@ func Open(path string) (*Protector, error) {
 	//nolint:gosec // G304: the master-key path is operator configuration
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("reading the master key file: %w: %w", errorz.StorageFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the master key file")
 	}
 
 	version, prefix := binary.Uvarint(raw)
 	if prefix <= 0 {
-		return nil, fmt.Errorf("master key file carries no readable KDF version: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "master key file carries no readable KDF version")
 	}
 
 	if version != currentKDFVersion {
-		return nil, fmt.Errorf("master key file declares KDF version %d; this build implements %d: %w",
-			version, currentKDFVersion, errorz.StorageFailure)
+		return nil, werr.Wrapf(
+			errorz.StorageFailure,
+			"master key file declares KDF version %d; this build implements %d",
+			version,
+			currentKDFVersion,
+		)
 	}
 
 	if got := len(raw) - prefix; got != masterKeySize {
-		return nil, fmt.Errorf("master key is %d bytes, want %d: %w", got, masterKeySize, errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "master key is %d bytes, want %d", got, masterKeySize)
 	}
 
 	return newProtector(secretbuf.Wrap(raw[prefix:]), version), nil
@@ -222,7 +227,7 @@ type masterKeyStat struct {
 func statMasterKey(path string) (masterKeyStat, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return masterKeyStat{}, fmt.Errorf("stat on the master key file: %w: %w", errorz.StorageFailure, err)
+		return masterKeyStat{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "stat on the master key file")
 	}
 
 	// This guard buys a better ERROR MESSAGE, not a different outcome:
@@ -232,12 +237,12 @@ func statMasterKey(path string) (masterKeyStat, error) {
 	// failed. Do not "simplify" it away believing it is load-bearing, and do
 	// not add a test pinning an error string to prove that it is.
 	if !info.Mode().IsRegular() {
-		return masterKeyStat{}, fmt.Errorf("master key path is not a regular file: %w", errorz.StorageFailure)
+		return masterKeyStat{}, werr.Wrapf(errorz.StorageFailure, "master key path is not a regular file")
 	}
 
 	dirInfo, err := os.Stat(filepath.Dir(path))
 	if err != nil {
-		return masterKeyStat{}, fmt.Errorf("stat on the master key directory: %w: %w", errorz.StorageFailure, err)
+		return masterKeyStat{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "stat on the master key directory")
 	}
 
 	return masterKeyStat{file: info, dir: dirInfo}, nil
@@ -248,13 +253,21 @@ func statMasterKey(path string) (masterKeyStat, error) {
 // parent directory.
 func (m masterKeyStat) checkPermissions() error {
 	if perm := m.file.Mode().Perm(); perm&^masterKeyFileMode != 0 {
-		return fmt.Errorf("master key file mode is %#o, wider than %#o: %w",
-			perm, masterKeyFileMode, errorz.StorageFailure)
+		return werr.Wrapf(
+			errorz.StorageFailure,
+			"master key file mode is %#o, wider than %#o",
+			perm,
+			masterKeyFileMode,
+		)
 	}
 
 	if perm := m.dir.Mode().Perm(); perm&^masterKeyDirMode != 0 {
-		return fmt.Errorf("master key directory mode is %#o, wider than %#o: %w",
-			perm, masterKeyDirMode, errorz.StorageFailure)
+		return werr.Wrapf(
+			errorz.StorageFailure,
+			"master key directory mode is %#o, wider than %#o",
+			perm,
+			masterKeyDirMode,
+		)
 	}
 
 	return nil
@@ -264,7 +277,7 @@ func (m masterKeyStat) checkPermissions() error {
 // derivation. Both encryption layers authenticate the supplied AAD.
 func (p *Protector) Seal(plaintext *secretbuf.Buf, aad secret.AAD) (secret.Sealed, error) {
 	if p == nil {
-		return secret.Sealed{}, fmt.Errorf("key protector is closed: %w", errorz.StorageFailure)
+		return secret.Sealed{}, werr.Wrapf(errorz.StorageFailure, "key protector is closed")
 	}
 
 	// Held for the whole function: the master key is read inside wrapKey,
@@ -279,7 +292,7 @@ func (p *Protector) Seal(plaintext *secretbuf.Buf, aad secret.AAD) (secret.Seale
 	}
 
 	if plaintext == nil {
-		return secret.Sealed{}, fmt.Errorf("nothing to seal: %w", errorz.BackendFailure)
+		return secret.Sealed{}, werr.Wrapf(errorz.BackendFailure, "nothing to seal")
 	}
 
 	binding := aad.Canonical()
@@ -289,10 +302,9 @@ func (p *Protector) Seal(plaintext *secretbuf.Buf, aad secret.AAD) (secret.Seale
 
 	_, err = rand.Read(dek.Bytes())
 	if err != nil {
-		return secret.Sealed{}, fmt.Errorf(
-			"reading randomness for a data encryption key: %w: %w",
-			errorz.BackendFailure,
-			err,
+		return secret.Sealed{}, werr.Wrapf(
+			errors.Join(errorz.BackendFailure, err),
+			"reading randomness for a data encryption key",
 		)
 	}
 
@@ -330,7 +342,7 @@ func (p *Protector) Seal(plaintext *secretbuf.Buf, aad secret.AAD) (secret.Seale
 // row was rejected.
 func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secretbuf.Buf, error) {
 	if p == nil {
-		return nil, fmt.Errorf("key protector is closed: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "key protector is closed")
 	}
 
 	p.mu.RLock()
@@ -347,9 +359,12 @@ func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secretbuf.Buf
 	}
 
 	if sealed.KDFVersion != p.kdfVersion {
-		return nil, fmt.Errorf(
-			"sealed object was written under KDF version %d; this master key is version %d: %w",
-			sealed.KDFVersion, p.kdfVersion, errorz.StorageFailure)
+		return nil, werr.Wrapf(
+			errorz.StorageFailure,
+			"sealed object was written under KDF version %d; this master key is version %d",
+			sealed.KDFVersion,
+			p.kdfVersion,
+		)
 	}
 
 	binding := aad.Canonical()
@@ -365,12 +380,12 @@ func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secretbuf.Buf
 
 	wrapAEAD, err := chacha20poly1305.NewX(wrapKey.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("constructing the DEK wrapping cipher: %w: %w", errorz.BackendFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "constructing the DEK wrapping cipher")
 	}
 
 	dekBytes, err := wrapAEAD.Open(nil, sealed.DEKNonce, sealed.WrappedDEK, binding)
 	if err != nil {
-		return nil, fmt.Errorf("unsealing: %w: %w", errorz.BackendFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "unsealing")
 	}
 
 	dek := secretbuf.Wrap(dekBytes)
@@ -378,12 +393,12 @@ func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secretbuf.Buf
 
 	aead, err := chacha20poly1305.NewX(dek.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("constructing the object cipher: %w: %w", errorz.BackendFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "constructing the object cipher")
 	}
 
 	plaintext, err := aead.Open(nil, sealed.Nonce, sealed.Ciphertext, binding)
 	if err != nil {
-		return nil, fmt.Errorf("unsealing: %w: %w", errorz.BackendFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "unsealing")
 	}
 
 	return secretbuf.Wrap(plaintext), nil
@@ -415,11 +430,11 @@ func (p *Protector) Close() error {
 // must hold at least the read lock.
 func (p *Protector) usableMaster() error {
 	if p.master == nil {
-		return fmt.Errorf("key protector is closed: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "key protector is closed")
 	}
 
 	if isAllZero(p.master.Bytes()) {
-		return fmt.Errorf("master key is zeroized; the key protector is closed: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "master key is zeroized; the key protector is closed")
 	}
 
 	return nil
@@ -445,17 +460,25 @@ func isAllZero(b []byte) bool {
 // unseal.
 func validateSealed(sealed secret.Sealed) error {
 	if len(sealed.Nonce) != chacha20poly1305.NonceSizeX {
-		return fmt.Errorf("sealed object has a %d-byte nonce, want %d: %w",
-			len(sealed.Nonce), chacha20poly1305.NonceSizeX, secret.ErrSealedShapeInvalid)
+		return werr.Wrapf(
+			secret.ErrSealedShapeInvalid,
+			"sealed object has a %d-byte nonce, want %d",
+			len(sealed.Nonce),
+			chacha20poly1305.NonceSizeX,
+		)
 	}
 
 	if len(sealed.DEKNonce) != chacha20poly1305.NonceSizeX {
-		return fmt.Errorf("sealed object has a %d-byte DEK nonce, want %d: %w",
-			len(sealed.DEKNonce), chacha20poly1305.NonceSizeX, secret.ErrSealedShapeInvalid)
+		return werr.Wrapf(
+			secret.ErrSealedShapeInvalid,
+			"sealed object has a %d-byte DEK nonce, want %d",
+			len(sealed.DEKNonce),
+			chacha20poly1305.NonceSizeX,
+		)
 	}
 
 	if len(sealed.WrappedDEK) == 0 || len(sealed.Ciphertext) == 0 {
-		return fmt.Errorf("sealed object is missing a ciphertext: %w", secret.ErrSealedShapeInvalid)
+		return werr.Wrapf(secret.ErrSealedShapeInvalid, "sealed object is missing a ciphertext")
 	}
 
 	return nil
@@ -475,14 +498,14 @@ type layer struct {
 func sealUnder(key *secretbuf.Buf, plaintext, binding []byte) (layer, error) {
 	aead, err := chacha20poly1305.NewX(key.Bytes())
 	if err != nil {
-		return layer{}, fmt.Errorf("constructing the cipher: %w: %w", errorz.BackendFailure, err)
+		return layer{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "constructing the cipher")
 	}
 
 	nonce := make([]byte, chacha20poly1305.NonceSizeX)
 
 	_, err = rand.Read(nonce)
 	if err != nil {
-		return layer{}, fmt.Errorf("reading randomness for a nonce: %w: %w", errorz.BackendFailure, err)
+		return layer{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "reading randomness for a nonce")
 	}
 
 	return layer{ciphertext: aead.Seal(nil, nonce, plaintext, binding), nonce: nonce}, nil
@@ -500,7 +523,7 @@ func (p *Protector) wrapKey(version uint64) (*secretbuf.Buf, error) {
 	if err != nil {
 		key.Zero()
 
-		return nil, fmt.Errorf("deriving the DEK wrapping key: %w: %w", errorz.BackendFailure, err)
+		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "deriving the DEK wrapping key")
 	}
 
 	return key, nil

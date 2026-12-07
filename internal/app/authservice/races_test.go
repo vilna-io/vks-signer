@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
@@ -34,7 +35,7 @@ func reset(t *testing.T, fixture *fixture) {
 		user.PasswordPHC = "test:reset"
 		user.State = auth.UserPending
 		expiry := fixture.now.Add(time.Hour)
-		user.TemporaryExpiresAt = &expiry
+		user.TemporaryExpiresAt = null.From(expiry)
 		err = fixture.repo.UpdateUser(ctx, user)
 		if err != nil {
 			return err
@@ -92,7 +93,7 @@ func TestActivationResetAndExpiry(t *testing.T) {
 			if mode == "reset" {
 				reset(t, fixture)
 			} else {
-				fixture.now = *fixture.user.TemporaryExpiresAt
+				fixture.now = fixture.user.TemporaryExpiresAt.Val
 			}
 			close(fixture.hash.release)
 			require.ErrorIs(t, <-done, auth.ErrUnauthorized)
@@ -274,8 +275,7 @@ func TestPolicyForcedSchedules(t *testing.T) {
 				p, draft, token := ownerFactor(t, fixture)
 				confirmation := auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: setupCode(t, draft, fixture.now)}
 				// Reset's target is distinct from the owner; login races the same target.
-				uid, err := ids.NewUserID()
-				require.NoError(t, err)
+				uid := ids.NewUserID()
 				target := auth.User{
 					ID:                 uid,
 					Login:              "Alice",
@@ -433,12 +433,11 @@ func TestAuthenticateConcurrentExpiryCleanup(t *testing.T) {
 	done := make(chan error, 2)
 	for i := range 2 {
 		user := fixture.user
-		user.ID, _ = ids.NewUserID()
+		user.ID = ids.NewUserID()
 		user.Login = fmt.Sprintf("operator%d", i)
 		user.Role = auth.RoleOperator
 		token := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{byte(i + 1)}, 32))
-		sid, err := ids.NewSessionID()
-		require.NoError(t, err)
+		sid := ids.NewSessionID()
 		require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
 			err := fixture.repo.InsertUser(ctx, user)
 			if err != nil {

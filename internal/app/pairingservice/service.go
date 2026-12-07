@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	coreidentity "github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
@@ -61,12 +61,6 @@ type AuditAppender interface {
 	) (*audit.Event, error)
 }
 
-// Clock is the wall clock this service reads. Pairing is the one use case here
-// whose refusals depend on real elapsed time — an attempt expires — so the
-// clock is a seam rather than a call to time.Now buried in a branch no test
-// can reach.
-type Clock func() time.Time
-
 // Identity is the complete identity surface manager-side pairing needs: public
 // metadata and the enrollment challenge signature only.
 type Identity interface {
@@ -104,7 +98,7 @@ type Service struct {
 	repo         HubPairingRepository
 	respMapper   RespMapper
 	ttl          time.Duration
-	now          Clock
+	now          func() time.Time
 }
 
 const (
@@ -123,15 +117,15 @@ func New(authorizer Authorizer,
 	repo HubPairingRepository,
 	respMapper RespMapper,
 	ttl time.Duration,
-	now Clock,
+	now func() time.Time,
 ) (*Service, error) {
 	if authorizer == nil || manager == nil {
-		return nil, fmt.Errorf("management authorizer and manager are required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "management authorizer and manager are required")
 	}
 
 	human, ok := auditor.(HumanAuditAppender)
 	if !ok {
-		return nil, fmt.Errorf("human audit appender is required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "human audit appender is required")
 	}
 
 	return &Service{
@@ -153,29 +147,39 @@ func New(authorizer Authorizer,
 // the identity and challenge must be usable at all.
 func verifyBegin(begin pairing.EnrollmentBegin, token enrollmentToken, now time.Time) (string, error) {
 	if !begin.IsCompleted && !begin.ExpiresAt.After(now) {
-		return "", fmt.Errorf("the Hub answered with an enrollment window that has already closed: %w: %w",
-			errorz.PairingExpired, pairing.ErrEnrollmentExpired)
+		return "", werr.Wrapf(
+			errors.Join(errorz.PairingExpired, pairing.ErrEnrollmentExpired),
+			"the Hub answered with an enrollment window that has already closed",
+		)
 	}
 
 	if begin.RelayAddress != token.endpoint {
-		return "", fmt.Errorf("the Hub answered with a relay address the enrollment token does not name: %w: %w",
-			errorz.PairingHubRelayMismatch, pairing.ErrHubSubstitution)
+		return "", werr.Wrapf(
+			errors.Join(errorz.PairingHubRelayMismatch, pairing.ErrHubSubstitution),
+			"the Hub answered with a relay address the enrollment token does not name",
+		)
 	}
 
 	err := coreidentity.PublicKey(begin.IdentityPublicKey).Valid()
 	if err != nil {
-		return "", fmt.Errorf("the Hub answered with an identity public key this signer cannot use: %w: %w",
-			errorz.PairingHubUnavailable, pairing.ErrHubUnavailable)
+		return "", werr.Wrapf(
+			errors.Join(errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
+			"the Hub answered with an identity public key this signer cannot use",
+		)
 	}
 
 	if len(begin.Challenge) == 0 {
-		return "", fmt.Errorf("the Hub answered with an empty enrollment challenge: %w: %w",
-			errorz.PairingHubUnavailable, pairing.ErrHubUnavailable)
+		return "", werr.Wrapf(
+			errors.Join(errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
+			"the Hub answered with an empty enrollment challenge",
+		)
 	}
 
 	if begin.HubID.IsZero() {
-		return "", fmt.Errorf("the Hub answered without naming itself: %w: %w",
-			errorz.PairingHubUnavailable, pairing.ErrHubUnavailable)
+		return "", werr.Wrapf(
+			errors.Join(errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
+			"the Hub answered without naming itself",
+		)
 	}
 
 	return string(coreidentity.PublicKey(begin.IdentityPublicKey).Fingerprint()), nil
@@ -186,26 +190,34 @@ func verifyBegin(begin pairing.EnrollmentBegin, token enrollmentToken, now time.
 // identify which binding failed.
 func verifyCompletion(begin pairing.EnrollmentBegin, completion pairing.EnrollmentCompletion) error {
 	if completion.HubID != begin.HubID {
-		return fmt.Errorf("the Hub completed the enrollment under a different Hub identifier: %w: %w",
-			errorz.PairingHubIdentityMismatch, pairing.ErrHubSubstitution)
+		return werr.Wrapf(
+			errors.Join(errorz.PairingHubIdentityMismatch, pairing.ErrHubSubstitution),
+			"the Hub completed the enrollment under a different Hub identifier",
+		)
 	}
 
 	if !bytes.Equal(completion.IdentityPublicKey, begin.IdentityPublicKey) {
-		return fmt.Errorf("the Hub completed the enrollment with a different identity public key: %w: %w",
-			errorz.PairingHubKeyMismatch, pairing.ErrHubSubstitution)
+		return werr.Wrapf(
+			errors.Join(errorz.PairingHubKeyMismatch, pairing.ErrHubSubstitution),
+			"the Hub completed the enrollment with a different identity public key",
+		)
 	}
 
 	if completion.RelayAddress != begin.RelayAddress {
-		return fmt.Errorf("the Hub completed the enrollment with a different relay address: %w: %w",
-			errorz.PairingHubRelayMismatch, pairing.ErrHubSubstitution)
+		return werr.Wrapf(
+			errors.Join(errorz.PairingHubRelayMismatch, pairing.ErrHubSubstitution),
+			"the Hub completed the enrollment with a different relay address",
+		)
 	}
 
 	return nil
 }
 
 func alreadyPaired() error {
-	return fmt.Errorf("this signer is already paired with a Hub: %w: %w",
-		errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired)
+	return werr.Wrapf(
+		errors.Join(errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
+		"this signer is already paired with a Hub",
+	)
 }
 
 func waitCompletionRetry(ctx context.Context, index int) bool {
@@ -278,7 +290,7 @@ func (s *Service) BeginAuthenticated(
 // is zeroized on every exit, including a failed authorization commit.
 func (s *Service) ConfirmAuthenticated(ctx context.Context, principal auth.Principal) (ConfirmResp, error) {
 	if s.authorizer == nil {
-		return ConfirmResp{}, fmt.Errorf("authenticated pairing requires configuration: %w", errorz.BackendFailure)
+		return ConfirmResp{}, werr.Wrapf(errorz.BackendFailure, "authenticated pairing requires configuration")
 	}
 	now := s.now()
 	attempt, err := s.takeAuthenticated(ctx, principal, now)
@@ -295,22 +307,22 @@ func (s *Service) ConfirmAuthenticated(ctx context.Context, principal auth.Princ
 	// this preflight exists to prevent.
 	err = s.requireUnpaired(ctx)
 	if err != nil {
-		return ConfirmResp{}, fmt.Errorf("confirming authorized pairing: %w", err)
+		return ConfirmResp{}, werr.Wrapf(err, "confirming authorized pairing")
 	}
 
 	submission, err := s.sign(ctx, attempt, now)
 	if err != nil {
-		return ConfirmResp{}, fmt.Errorf("confirming authorized pairing: %w", err)
+		return ConfirmResp{}, werr.Wrapf(err, "confirming authorized pairing")
 	}
 
 	completion, err := s.complete(ctx, attempt, submission)
 	if err != nil {
-		return ConfirmResp{}, fmt.Errorf("completing Hub enrollment: %w", err)
+		return ConfirmResp{}, werr.Wrapf(err, "completing Hub enrollment")
 	}
 
 	err = verifyCompletion(attempt.begin, completion)
 	if err != nil {
-		return ConfirmResp{}, fmt.Errorf("confirming authorized pairing: %w", err)
+		return ConfirmResp{}, werr.Wrapf(err, "confirming authorized pairing")
 	}
 
 	committed := &pairing.HubPairing{
@@ -333,7 +345,7 @@ func (s *Service) ConfirmAuthenticated(ctx context.Context, principal auth.Princ
 		return s.insertWithActor(ctx, committed, now, actor)
 	})
 	if err != nil {
-		return ConfirmResp{}, fmt.Errorf("confirming authorized pairing: %w", err)
+		return ConfirmResp{}, werr.Wrapf(err, "confirming authorized pairing")
 	}
 
 	return s.respMapper.ToConfirmResp(committed), nil
@@ -343,7 +355,7 @@ func (s *Service) ConfirmAuthenticated(ctx context.Context, principal auth.Princ
 // attempt. Canceling an absent attempt is idempotent for an authorized owner.
 func (s *Service) CancelAuthenticated(ctx context.Context, principal auth.Principal) error {
 	if s.authorizer == nil {
-		return fmt.Errorf("authenticated pairing requires configuration: %w", errorz.BackendFailure)
+		return werr.Wrapf(errorz.BackendFailure, "authenticated pairing requires configuration")
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
@@ -356,7 +368,7 @@ func (s *Service) CancelAuthenticated(ctx context.Context, principal auth.Princi
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("authorizing pairing mutation: %w", err)
+		return werr.Wrapf(err, "authorizing pairing mutation")
 	}
 
 	return nil
@@ -372,7 +384,7 @@ func (s *Service) sign(
 ) (pairing.EnrollmentSubmission, error) {
 	metadata, err := s.identity.Metadata(ctx)
 	if err != nil {
-		return pairing.EnrollmentSubmission{}, fmt.Errorf("reading signer identity: %w", err)
+		return pairing.EnrollmentSubmission{}, werr.Wrapf(err, "reading signer identity")
 	}
 
 	challenge := artifacts.EnrollmentChallenge{
@@ -390,7 +402,7 @@ func (s *Service) sign(
 	signature, err := s.identity.SignEnrollmentChallenge(
 		ctx, domainsigner.EnrollmentChallengeCanonical(challenge.Canonical()))
 	if err != nil {
-		return pairing.EnrollmentSubmission{}, fmt.Errorf("signing the enrollment challenge: %w", err)
+		return pairing.EnrollmentSubmission{}, werr.Wrapf(err, "signing the enrollment challenge")
 	}
 
 	return pairing.EnrollmentSubmission{
@@ -414,12 +426,12 @@ func (s *Service) insertWithActor(
 ) error {
 	err := s.repo.Lock(ctx)
 	if err != nil {
-		return fmt.Errorf("serializing the Hub pairing: %w", err)
+		return werr.Wrapf(err, "serializing the Hub pairing")
 	}
 
 	existing, err := s.repo.GetLock(ctx)
 	if err != nil {
-		return fmt.Errorf("locking the Hub pairing: %w", err)
+		return werr.Wrapf(err, "locking the Hub pairing")
 	}
 
 	if existing != nil {
@@ -428,7 +440,7 @@ func (s *Service) insertWithActor(
 
 	inserted, err := s.repo.Insert(ctx, committed)
 	if err != nil {
-		return fmt.Errorf("inserting the Hub pairing: %w", err)
+		return werr.Wrapf(err, "inserting the Hub pairing")
 	}
 
 	if !inserted {
@@ -438,7 +450,7 @@ func (s *Service) insertWithActor(
 	// A Hub pairing is about no vault and no account — the signer itself.
 	_, err = s.humanAuditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventHubPaired, "", now, actor)
 	if err != nil {
-		return fmt.Errorf("recording the pairing audit event: %w", err)
+		return werr.Wrapf(err, "recording the pairing audit event")
 	}
 
 	return nil
@@ -449,7 +461,7 @@ func (s *Service) insertWithActor(
 func (s *Service) requireUnpaired(ctx context.Context) error {
 	existing, err := s.repo.Get(ctx)
 	if err != nil {
-		return fmt.Errorf("reading the Hub pairing: %w", err)
+		return werr.Wrapf(err, "reading the Hub pairing")
 	}
 
 	if existing != nil {
@@ -480,10 +492,9 @@ func (s *Service) complete(
 ) (pairing.EnrollmentCompletion, error) {
 	remaining := attempt.deadline.Sub(s.now())
 	if remaining <= 0 {
-		return pairing.EnrollmentCompletion{}, fmt.Errorf(
-			"the local approval expired before Complete: %w: %w",
-			errorz.PairingExpired,
-			pairing.ErrEnrollmentExpired,
+		return pairing.EnrollmentCompletion{}, werr.Wrapf(
+			errors.Join(errorz.PairingExpired, pairing.ErrEnrollmentExpired),
+			"the local approval expired before Complete",
 		)
 	}
 	budget := min(confirmationBudget, remaining)
@@ -492,10 +503,7 @@ func (s *Service) complete(
 	var last error
 	for index := range completionAttempts {
 		if bounded.Err() != nil {
-			return pairing.EnrollmentCompletion{}, fmt.Errorf(
-				"confirmation was cancelled: %w",
-				pairing.ErrHubUnavailable,
-			)
+			return pairing.EnrollmentCompletion{}, werr.Wrapf(pairing.ErrHubUnavailable, "confirmation was cancelled")
 		}
 		call, release := context.WithTimeout(bounded, completionCallBudget)
 		answer, err := s.enrollment.Complete(call, attempt.endpoint, submission)
@@ -505,7 +513,7 @@ func (s *Service) complete(
 		}
 		last = err
 		if !retryCompletion(bounded, index, err) {
-			return pairing.EnrollmentCompletion{}, fmt.Errorf("completing enrollment: %w", err)
+			return pairing.EnrollmentCompletion{}, werr.Wrapf(err, "completing enrollment")
 		}
 		if !waitCompletionRetry(bounded, index) {
 			return pairing.EnrollmentCompletion{}, last
@@ -517,7 +525,7 @@ func (s *Service) complete(
 
 func (s *Service) authorizePreflight(ctx context.Context, principal auth.Principal) error {
 	if s.authorizer == nil {
-		return fmt.Errorf("authenticated pairing requires configuration: %w", errorz.BackendFailure)
+		return werr.Wrapf(errorz.BackendFailure, "authenticated pairing requires configuration")
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
@@ -526,7 +534,7 @@ func (s *Service) authorizePreflight(ctx context.Context, principal auth.Princip
 		return err
 	})
 	if err != nil {
-		return fmt.Errorf("authorizing pairing mutation: %w", err)
+		return werr.Wrapf(err, "authorizing pairing mutation")
 	}
 
 	return nil
@@ -535,7 +543,7 @@ func (s *Service) authorizePreflight(ctx context.Context, principal auth.Princip
 func (s *Service) authorize(ctx context.Context, principal auth.Principal) (audit.Actor, error) {
 	actor, err := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 	if err != nil {
-		return audit.Actor{}, fmt.Errorf("authorizing business mutation: %w", err)
+		return audit.Actor{}, werr.Wrapf(err, "authorizing business mutation")
 	}
 
 	return audit.Actor{UserID: actor.UserID, LoginSnapshot: actor.LoginSnapshot}, nil
@@ -561,7 +569,7 @@ func (s *Service) storeAuthenticated(
 	if err != nil {
 		candidate.zero()
 
-		return nil, fmt.Errorf("publishing authorized pairing attempt: %w", err)
+		return nil, werr.Wrapf(err, "publishing authorized pairing attempt")
 	}
 
 	return pending, nil
@@ -603,7 +611,7 @@ func (s *Service) prepareEnrollment(
 
 	begin, err := s.enrollment.Begin(ctx, token.endpoint, token.raw)
 	if err != nil {
-		return BeginResp{}, fmt.Errorf("beginning Hub enrollment: %w", err)
+		return BeginResp{}, werr.Wrapf(err, "beginning Hub enrollment")
 	}
 
 	observed := s.now()
@@ -618,10 +626,9 @@ func (s *Service) prepareEnrollment(
 	}
 
 	if !deadline.After(observed) {
-		return BeginResp{}, fmt.Errorf(
-			"the local pairing window closed during Begin: %w: %w",
-			errorz.PairingExpired,
-			pairing.ErrEnrollmentExpired,
+		return BeginResp{}, werr.Wrapf(
+			errors.Join(errorz.PairingExpired, pairing.ErrEnrollmentExpired),
+			"the local pairing window closed during Begin",
 		)
 	}
 
@@ -660,7 +667,7 @@ func (s *Service) takeAuthenticated(
 	if err != nil {
 		attempt.zero()
 
-		return nil, fmt.Errorf("confirming authorized pairing: %w", err)
+		return nil, werr.Wrapf(err, "confirming authorized pairing")
 	}
 
 	return attempt, nil
@@ -673,7 +680,7 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 	}
 	value, err := s.repo.Get(ctx)
 	if err != nil {
-		return GetResp{}, fmt.Errorf("getting Hub pairing: %w", err)
+		return GetResp{}, werr.Wrapf(err, "getting Hub pairing")
 	}
 
 	if value == nil {
@@ -685,20 +692,20 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal, action auth.Action) error {
 	if s.authorizer == nil {
-		return errorz.BackendFailure
+		return werr.Wrap(errorz.BackendFailure)
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, action, nil)
 
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing management read: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing management read")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("checking current management access: %w", err)
+		return werr.Wrapf(err, "checking current management access")
 	}
 
 	return nil

@@ -2,10 +2,10 @@ package transactionservice
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -26,7 +26,7 @@ const withheldHostilePayload = "HOSTILE-PAYLOAD-CHOSEN-BY-THE-HUB"
 
 // withheldAccountID is the account the withheld fixtures are about.
 func withheldAccountID() ids.AccountID {
-	return ids.AccountIDFromUUID(uuid.MustParse("77777777-7777-4777-8777-777777777777"))
+	return ids.AccountID(uuid.MustParse("77777777-7777-4777-8777-777777777777"))
 }
 
 // TestFamilyRefusalCauseIsWithheld: errors.Is keeps every sentinel while the
@@ -78,8 +78,11 @@ func (withheldFamily) Networks(protocol.AddressFormat) (chain.NetworkSet, bool) 
 }
 
 func (withheldFamily) View(chain.Account, chain.Intent) (chain.View, error) {
-	return chain.View{}, fmt.Errorf("%w: the input paying %q is not this account's",
-		chain.ErrInputForeign, withheldHostilePayload)
+	return chain.View{}, werr.Wrapf(
+		chain.ErrInputForeign,
+		"the input paying %q is not this account's",
+		withheldHostilePayload,
+	)
 }
 
 func (withheldFamily) DeriveAddress(chain.Account) (string, error) {

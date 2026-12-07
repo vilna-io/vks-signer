@@ -1,9 +1,9 @@
 package api
 
 import (
-	"fmt"
 	"net/http"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 	"go.opentelemetry.io/otel/metric"
 
@@ -42,7 +42,7 @@ func NewServer(
 		oas.WithMeterProvider(meterProvider),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("building the signer API server: %w", err)
+		return nil, werr.Wrapf(err, "building the signer API server")
 	}
 
 	// RequestLogger is outermost, then Admission — a request

@@ -5,10 +5,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
-	"fmt"
 	"io"
 	"sync"
 
+	"github.com/gokern/werr/v2"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/crypto/hkdf"
 
@@ -32,7 +32,7 @@ func (p *Protector) deriveTOTP(signerID ids.SignerID) (*totpProtector, error) {
 	defer p.mu.RUnlock()
 	err := p.usableMaster()
 	if err != nil {
-		return nil, fmt.Errorf("TOTP custody: %w", err)
+		return nil, werr.Wrapf(err, "TOTP custody")
 	}
 	key := secretbuf.New(chacha20poly1305.KeySize)
 	_, err = io.ReadFull(
@@ -42,7 +42,7 @@ func (p *Protector) deriveTOTP(signerID ids.SignerID) (*totpProtector, error) {
 	if err != nil {
 		key.Zero()
 
-		return nil, fmt.Errorf("TOTP custody: %w", err)
+		return nil, werr.Wrapf(err, "TOTP custody")
 	}
 
 	return &totpProtector{mu: sync.Mutex{}, key: key, signerID: signerID}, nil
@@ -72,18 +72,18 @@ func (p *totpProtector) SealTOTP(ctx context.Context, binding auth.TOTPBinding, 
 	defer p.mu.Unlock()
 	err := p.valid(ctx, binding)
 	if err != nil {
-		return nil, fmt.Errorf("TOTP custody: %w", err)
+		return nil, werr.Wrapf(err, "TOTP custody")
 	}
 	cipher, err := chacha20poly1305.NewX(p.key.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("TOTP custody: %w", err)
+		return nil, werr.Wrapf(err, "TOTP custody")
 	}
 	// version | nonce | ciphertext with authentication tag.
 	sealed := make([]byte, 1+chacha20poly1305.NonceSizeX)
 	sealed[0] = 1
 	_, err = rand.Read(sealed[1:])
 	if err != nil {
-		return nil, fmt.Errorf("TOTP custody: %w", err)
+		return nil, werr.Wrapf(err, "TOTP custody")
 	}
 
 	return cipher.Seal(sealed, sealed[1:], plaintext, totpAAD(binding)), nil
@@ -94,7 +94,7 @@ func (p *totpProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, 
 	defer p.mu.Unlock()
 	err := p.valid(ctx, binding)
 	if err != nil {
-		return nil, fmt.Errorf("TOTP custody: %w", err)
+		return nil, werr.Wrapf(err, "TOTP custody")
 	}
 	const prefix = 1 + chacha20poly1305.NonceSizeX
 	if len(sealed) < prefix+chacha20poly1305.Overhead || sealed[0] != 1 {
@@ -102,7 +102,7 @@ func (p *totpProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, 
 	}
 	cipher, err := chacha20poly1305.NewX(p.key.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("TOTP custody: %w", err)
+		return nil, werr.Wrapf(err, "TOTP custody")
 	}
 	plaintext, err := cipher.Open(nil, sealed[1:prefix], sealed[prefix:], totpAAD(binding))
 	if err != nil {
@@ -115,7 +115,7 @@ func (p *totpProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, 
 func (p *totpProtector) valid(ctx context.Context, binding auth.TOTPBinding) error {
 	err := ctx.Err()
 	if err != nil {
-		return fmt.Errorf("TOTP custody: %w", err)
+		return werr.Wrapf(err, "TOTP custody")
 	}
 	if p.key == nil {
 		return closedError()

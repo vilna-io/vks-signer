@@ -76,7 +76,7 @@ func TestFailingAnAlreadyTerminalAttemptRecordsNothingAndSaysSo(t *testing.T) {
 	stored, err := live.ceremonies.Attempt(t.Context(), id)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateNativeStateLost, stored.State)
-	require.Equal(t, account.ReasonNativeStateLost, *stored.ErrorCode, "the loser overwrote the winner")
+	require.Equal(t, account.ReasonNativeStateLost, stored.ErrorCode.Val, "the loser overwrote the winner")
 	require.Equal(t, events, live.auditEvents(t), "the loser appended an audit event of its own")
 }
 
@@ -92,7 +92,7 @@ func TestFailingAnAttemptThisSignerNeverAdoptedIsAnError(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveCeremonies(t)
-	stranger := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	stranger := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	recorded, err := live.ceremonies.Fail(
 		t.Context(), stranger, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
@@ -122,7 +122,7 @@ func TestRecordOutcomeRefusesTerminatedAccount(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateFailed, committed.State)
-	require.Equal(t, account.ReasonAccountClosed, *committed.ErrorCode)
+	require.Equal(t, account.ReasonAccountClosed, committed.ErrorCode.Val)
 	require.Empty(t, committed.ResponseBytes)
 
 	material, err := live.ceremonies.Material(t.Context(), seeded.accountID, 0)
@@ -132,5 +132,5 @@ func TestRecordOutcomeRefusesTerminatedAccount(t *testing.T) {
 	epoch, err := live.ceremonies.Epoch(t.Context(), seeded.accountID, 0)
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateFailed, epoch.State)
-	require.Equal(t, "aborted", *epoch.FailureCode)
+	require.Equal(t, "aborted", epoch.FailureCode.Val)
 }

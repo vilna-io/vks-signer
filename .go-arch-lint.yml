@@ -89,8 +89,6 @@ components:
   # --- service-specific ---
   # reason: one component per pkg/<name>, with no grant on internal/
   pkg_secretbuf:    { in: pkg/secretbuf/** }
-  pkg_paging:    { in: pkg/paging/** }
-  pkg_mix:       { in: pkg/mix/** }
 
 # domain imports nothing internal except public error sentinels (errorz) and
 # the ids and shared leaf domains; domain_ids and domain_shared are common
@@ -118,8 +116,6 @@ commonComponents:
   # --- temporary ---
   # reason: the domain layer still imports these shared packages directly
   - pkg_secretbuf
-  - pkg_paging
-  - pkg_mix
 
 deps:
   # domain deliberately does NOT list itself: with ids carved out into its

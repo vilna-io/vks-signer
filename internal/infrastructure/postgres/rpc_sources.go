@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
@@ -22,11 +24,11 @@ func NewRPCSourceRepo(database *Database) *RPCSourceRepo {
 func (r *RPCSourceRepo) List(ctx context.Context) ([]rpcsource.Metadata, error) {
 	rows, err := r.sql.RPCSourceList(ctx, r.database.client(ctx))
 	if err != nil {
-		return nil, storageError(err, "listing RPC sources")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing RPC sources")
 	}
 	out := make([]rpcsource.Metadata, len(rows))
 	for i, row := range rows {
-		out[i] = rpcsource.Metadata{ChainGID: row.ChainGid, SourceID: ids.RPCSourceIDFromUUID(row.SourceID)}
+		out[i] = rpcsource.Metadata{ChainGID: row.ChainGid, SourceID: ids.RPCSourceID(row.SourceID)}
 	}
 
 	return out, nil
@@ -39,9 +41,9 @@ func (r *RPCSourceRepo) Get(ctx context.Context, chain string) (rpcsource.Source
 		return rpcsource.Source{Metadata: metadata, ConfigCiphertext: nil}, false, nil
 	}
 	if err != nil {
-		return rpcsource.Source{}, false, storageError(err, "reading RPC source")
+		return rpcsource.Source{}, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading RPC source")
 	}
-	metadata := rpcsource.Metadata{ChainGID: row.ChainGid, SourceID: ids.RPCSourceIDFromUUID(row.SourceID)}
+	metadata := rpcsource.Metadata{ChainGID: row.ChainGid, SourceID: ids.RPCSourceID(row.SourceID)}
 
 	return rpcsource.Source{Metadata: metadata, ConfigCiphertext: row.ConfigCiphertext}, true, nil
 }
@@ -51,7 +53,7 @@ func (r *RPCSourceRepo) Replace(ctx context.Context, source rpcsource.Source) er
 		ChainGid: source.ChainGID, SourceID: source.SourceID.UUID(), ConfigCiphertext: source.ConfigCiphertext,
 	})
 	if err != nil {
-		return storageError(err, "replacing RPC source")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "replacing RPC source")
 	}
 
 	return nil
@@ -60,7 +62,7 @@ func (r *RPCSourceRepo) Replace(ctx context.Context, source rpcsource.Source) er
 func (r *RPCSourceRepo) Delete(ctx context.Context, chain string) error {
 	err := r.sql.RPCSourceDelete(ctx, r.database.client(ctx), chain)
 	if err != nil {
-		return storageError(err, "deleting RPC source")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting RPC source")
 	}
 
 	return nil

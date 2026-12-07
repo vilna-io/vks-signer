@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -263,7 +264,7 @@ func TestMigrationRejectsABitcoinViewWithoutItsVsize(t *testing.T) {
 	insertRefused := func() error {
 		refused := storedRow(accountID, bip122Testnet4, transactiondomain.StoredView{}, now)
 		refused.State = transactiondomain.StateFailed
-		refused.FailureCode = ptrReasonIntentInvalid()
+		refused.FailureCode = nullReasonIntentInvalid()
 		params, err := encode.New().TransactionInsert(refused)
 		require.NoError(t, err)
 
@@ -323,8 +324,8 @@ func storedRow(
 	accountID uuid.UUID, chainGID string, view transactiondomain.StoredView, now time.Time,
 ) *transactiondomain.Transaction {
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(uuid.Must(uuid.NewV7())),
-		AccountID:   ids.AccountIDFromUUID(accountID),
+		IntentID:    ids.IntentID(uuid.Must(uuid.NewV7())),
+		AccountID:   ids.AccountID(accountID),
 		Kind:        protocol.IntentKind("transfer"),
 		ChainGID:    chainGID,
 		State:       transactiondomain.StatePendingDecision,
@@ -376,12 +377,10 @@ func bitcoinViewBodyWithVsize() string {
 	return bitcoinViewBody(`"vsize":209,`)
 }
 
-// ptrReasonIntentInvalid hands the row the ingress refusal's own failure code
+// nullReasonIntentInvalid hands the row the ingress refusal's own failure code
 // -- the one transactions_kind_check exempts a terminal row under.
-func ptrReasonIntentInvalid() *string {
-	code := transactiondomain.ReasonIntentInvalid
-
-	return &code
+func nullReasonIntentInvalid() null.Null[string] {
+	return null.From(transactiondomain.ReasonIntentInvalid)
 }
 
 //nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only database connection.
@@ -2663,11 +2662,11 @@ func TestTronActionViewMigrationPreservesHistory(t *testing.T) {
 	btc := insertTronHistory(t, testDB, accountID, now, bip122Testnet4, bitcoinViewBodyWithVsize())
 	refused := storedRow(accountID, "tron:3448148188", transactiondomain.StoredView{}, now)
 	refused.State = transactiondomain.StateFailed
-	refused.FailureCode = ptrReasonIntentInvalid()
+	refused.FailureCode = nullReasonIntentInvalid()
 	repo := postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner))
 	foreignRefused := storedRow(accountID, "eip155:1", transactiondomain.StoredView{}, now)
 	foreignRefused.State = transactiondomain.StateFailed
-	foreignRefused.FailureCode = ptrReasonIntentInvalid()
+	foreignRefused.FailureCode = nullReasonIntentInvalid()
 	foreignRefused.Kind = protocol.IntentKind("stake")
 	_, err := repo.Insert(t.Context(), foreignRefused)
 	require.NoError(t, err)
@@ -2808,7 +2807,7 @@ func TestTronActionKindsAndRefusalException(t *testing.T) {
 				var failure *string
 				if refused {
 					state = "failed"
-					failure = ptrReasonIntentInvalid()
+					failure = nullReasonIntentInvalid().Ptr()
 				}
 				_, execErr := tx.Exec(
 					t.Context(),
@@ -3001,7 +3000,7 @@ func TestSponsorProjectionMigrationPreservesHistory(t *testing.T) {
 	insertTronHistory(t, testDB, account, now, bip122Testnet4, bitcoinViewBodyWithVsize())
 	refused := storedRow(account, "eip155:1", transactiondomain.StoredView{}, now)
 	refused.State = transactiondomain.StateFailed
-	refused.FailureCode = ptrReasonIntentInvalid()
+	refused.FailureCode = nullReasonIntentInvalid()
 	_, err = postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner)).Insert(t.Context(), refused)
 	require.NoError(t, err)
 	// Compare the complete history, excluding precisely the removed member.
@@ -3016,7 +3015,7 @@ func TestSponsorProjectionMigrationPreservesHistory(t *testing.T) {
 	)
 	require.False(t, hasInner)
 	loaded, err := postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner)).
-		GetByIntentID(t.Context(), ids.IntentIDFromUUID(id))
+		GetByIntentID(t.Context(), ids.IntentID(id))
 	require.NoError(t, err)
 	_, err = apiencode.ToTransaction(transactionview.NewTransaction(loaded))
 	require.NoError(t, err)

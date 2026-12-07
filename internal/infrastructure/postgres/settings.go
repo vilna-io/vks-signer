@@ -3,9 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
@@ -35,7 +35,7 @@ func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, error
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting signer settings")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting signer settings")
 	}
 
 	return decodeSettings(row)
@@ -61,7 +61,7 @@ func (r *SettingsRepo) GetForUpdate(ctx context.Context) (*domainsettings.Settin
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "locking signer settings")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking signer settings")
 	}
 
 	return decodeSettings(row)
@@ -76,7 +76,7 @@ func (r *SettingsRepo) SetName(ctx context.Context, name domainsettings.Name, no
 		Now:  encodeTimestamp(now),
 	})
 	if err != nil {
-		return storageError(err, "setting the signer name")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "setting the signer name")
 	}
 
 	return nil
@@ -94,11 +94,11 @@ func (r *SettingsRepo) SetMaxAccounts(ctx context.Context, maxAccounts int, now 
 		Now:         encodeTimestamp(now),
 	})
 	if err != nil {
-		return storageError(err, "setting max_accounts")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "setting max_accounts")
 	}
 
 	if rows == 0 {
-		return fmt.Errorf("no settings row to set max_accounts on: %w", errorz.SignerNotFound)
+		return werr.Wrapf(errorz.SignerNotFound, "no settings row to set max_accounts on")
 	}
 
 	return nil
@@ -120,7 +120,7 @@ func (r *SettingsRepo) SetHubName(
 		// relay session's own mapping of the Hub's answer, which only
 		// produces known values, so an unknown one here is a programming
 		// error rather than a client's argument.
-		return fmt.Errorf("unknown Hub name status %q: %w", string(status), errorz.BackendFailure)
+		return werr.Wrapf(errorz.BackendFailure, "unknown Hub name status %q", string(status))
 	}
 
 	_, err := r.sql.SettingsSetHubName(ctx, r.database.client(ctx), sqlc.SettingsSetHubNameParams{
@@ -129,7 +129,7 @@ func (r *SettingsRepo) SetHubName(
 		Now:           encodeTimestamp(now),
 	})
 	if err != nil {
-		return storageError(err, "recording the Hub's name answer")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording the Hub's name answer")
 	}
 
 	return nil
@@ -137,8 +137,7 @@ func (r *SettingsRepo) SetHubName(
 
 func decodeSettings(row sqlc.Setting) (*domainsettings.Settings, error) {
 	if !row.UpdatedAt.Valid {
-		return nil, fmt.Errorf(
-			"stored signer settings have no update timestamp: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "stored signer settings have no update timestamp")
 	}
 
 	status, err := parseHubNameStatus(row.HubNameStatus)
@@ -161,8 +160,7 @@ func decodeSettings(row sqlc.Setting) (*domainsettings.Settings, error) {
 func parseHubNameStatus(value string) (domainsettings.HubNameStatus, error) {
 	status := domainsettings.HubNameStatus(value)
 	if !knownHubNameStatus(status) {
-		return "", fmt.Errorf(
-			"stored Hub name status %q is not a known value: %w", value, errorz.StorageFailure)
+		return "", werr.Wrapf(errorz.StorageFailure, "stored Hub name status %q is not a known value", value)
 	}
 
 	return status, nil

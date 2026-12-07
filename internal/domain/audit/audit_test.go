@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -37,21 +38,19 @@ func TestEventTypesAreUniqueAndLowercase(t *testing.T) {
 func TestCloneIsolatesEveryMutableField(t *testing.T) {
 	t.Parallel()
 
-	vaultID := ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
-	accountID := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 	previous := "sha256:aa"
-	signerID, err := ids.NewSignerID()
-	require.NoError(t, err)
-	eventID, err := ids.NewEventID()
-	require.NoError(t, err)
+	signerID := ids.NewSignerID()
+	eventID := ids.NewEventID()
 
 	base := &audit.Event{
 		EventID:           eventID,
 		SignerID:          signerID,
-		VaultID:           &vaultID,
-		AccountID:         &accountID,
+		VaultID:           null.From(vaultID),
+		AccountID:         null.From(accountID),
 		Sequence:          4,
-		PreviousEventHash: &previous,
+		PreviousEventHash: null.From(previous),
 		EventType:         string(audit.EventVaultAccepted),
 		EventPayloadHash:  "sha256:bb",
 		CanonicalBytes:    []byte{0x01},
@@ -62,15 +61,15 @@ func TestCloneIsolatesEveryMutableField(t *testing.T) {
 	}
 
 	clone := base.Clone()
-	*clone.PreviousEventHash = "sha256:zz"
-	*clone.VaultID = ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
-	*clone.AccountID = ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	clone.PreviousEventHash.Val = "sha256:zz"
+	clone.VaultID.Val = ids.VaultID(uuid.Must(uuid.NewV7()))
+	clone.AccountID.Val = ids.AccountID(uuid.Must(uuid.NewV7()))
 	clone.CanonicalBytes[0] = 0xff
 	clone.IdentitySignature[0] = 0xff
 
-	require.Equal(t, "sha256:aa", *base.PreviousEventHash)
-	require.Equal(t, vaultID, *base.VaultID)
-	require.Equal(t, accountID, *base.AccountID)
+	require.Equal(t, "sha256:aa", base.PreviousEventHash.Val)
+	require.Equal(t, vaultID, base.VaultID.Val)
+	require.Equal(t, accountID, base.AccountID.Val)
 	require.Equal(t, []byte{0x01}, base.CanonicalBytes)
 	require.Equal(t, []byte{0x02}, base.IdentitySignature)
 

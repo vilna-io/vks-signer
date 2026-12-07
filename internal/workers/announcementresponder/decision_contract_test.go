@@ -2,11 +2,13 @@ package announcementresponder_test
 
 import (
 	"context"
-	"fmt"
 	"testing"
 	"time"
 
 	dcrsecp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/gokern/null"
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -32,7 +34,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // The seam between the two processes, with nothing faked across it.
@@ -84,8 +85,10 @@ type seamIdentity struct {
 	sealed    bool
 }
 
-var errSealedIdentity = fmt.Errorf(
-	"the signer process asked the API process's custodian for a signature: %w", errorz.BackendFailure)
+var errSealedIdentity = werr.Wrapf(
+	errorz.BackendFailure,
+	"the signer process asked the API process's custodian for a signature",
+)
 
 func newSeamIdentity(t *testing.T, sample *fixture) *seamIdentity {
 	t.Helper()
@@ -197,16 +200,14 @@ func (s *seamStore) Insert(_ context.Context, value *vault.Vault) (bool, error) 
 			return false, nil
 		}
 
-		return false, fmt.Errorf("vault id was reused with different immutable input: %w",
-			errorz.VaultImmutableMismatch)
+		return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault id was reused with different immutable input")
 	}
 
 	if s.vault.SameManifest(value) {
 		return false, nil
 	}
 
-	return false, fmt.Errorf("vault hash was reused by a different manifest: %w",
-		errorz.VaultImmutableMismatch)
+	return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault hash was reused by a different manifest")
 }
 
 func (s *seamStore) GetByVaultID(context.Context, ids.VaultID) (*vault.Vault, error) {
@@ -262,8 +263,10 @@ func (s seamTransactions) Insert(
 			return false, nil
 		}
 
-		return false, fmt.Errorf("transaction intent conflicts with persisted input: %w",
-			errorz.TransactionImmutableMismatch)
+		return false, werr.Wrapf(
+			errorz.TransactionImmutableMismatch,
+			"transaction intent conflicts with persisted input",
+		)
 	}
 
 	s.store.txn = value.Clone()
@@ -633,7 +636,7 @@ func (s *seam) bitcoinAccount(t *testing.T) chain.Account {
 	address, err := bitcoin.DeriveAddress(chainAccount)
 	require.NoError(t, err)
 
-	owner.Address = &address
+	owner.Address = null.From(address)
 	s.accounts.value = owner.Clone()
 
 	return chainAccount

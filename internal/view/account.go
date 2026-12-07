@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -22,9 +23,9 @@ type Account struct {
 	KeyEpoch        int64
 	State           string
 	PublicKey       []byte
-	Address         *string
-	CertificateHash *string
-	FailureCode     *string
+	Address         null.Null[string]
+	CertificateHash null.Null[string]
+	FailureCode     null.Null[string]
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 }
@@ -42,20 +43,20 @@ func NewAccount(value *account.Account) Account {
 		KeyEpoch:        value.KeyEpoch,
 		State:           string(value.State),
 		PublicKey:       bytes.Clone(value.PublicKey),
-		Address:         clonePtr(value.Address),
-		CertificateHash: clonePtr(value.ActiveCertificateHash),
-		FailureCode:     clonePtr(value.FailureCode),
+		Address:         value.Address,
+		CertificateHash: value.ActiveCertificateHash,
+		FailureCode:     value.FailureCode,
 		CreatedAt:       value.CreatedAt,
 		UpdatedAt:       value.UpdatedAt,
 	}
 }
 
-func clonePtr[T any](value *T) *T {
-	if value == nil {
-		return nil
+// NewAccounts projects a page of accounts in storage order.
+func NewAccounts(values []*account.Account) []Account {
+	projections := make([]Account, len(values))
+	for index, value := range values {
+		projections[index] = NewAccount(value)
 	}
 
-	result := *value
-
-	return &result
+	return projections
 }

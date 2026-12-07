@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -70,7 +71,7 @@ func seedVaultAt(
 	require.NoError(t, manifest.Validate())
 
 	row := vault.New(
-		ids.VaultIDFromUUID(vaultID), manifest, received,
+		ids.VaultID(vaultID), manifest, received,
 		time.UnixMilli(manifest.ExpiresAtUnixMs).UTC())
 
 	require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {
@@ -98,7 +99,7 @@ func seedVaultAt(
 			ArtifactHash:  "sha256:" + zeroHash(),
 			DecidedAt:     decided,
 		}
-		locked.DecidedAt = &decided
+		locked.DecidedAt = null.From(decided)
 		locked.UpdatedAt = decided
 
 		affected, updateErr := live.repo.UpdateDecision(ctx, locked)

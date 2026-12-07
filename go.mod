@@ -14,12 +14,16 @@ require (
 	github.com/getsentry/sentry-go v0.50.0
 	github.com/go-faster/jx v1.2.0
 	github.com/go-playground/validator/v10 v10.30.6
-	github.com/gokern/panics v1.0.0
+	github.com/gokern/errorz v0.0.0-20261206234611-6aeaa48b2fe7
+	github.com/gokern/null v1.0.1-0.20261206234138-6ffc35c1002a
+	github.com/gokern/paging v0.0.0-20261206234616-e98ac9f74829
+	github.com/gokern/panics v1.0.1-0.20261206234146-ec7806089eef
 	github.com/gokern/probez v0.2.0
 	github.com/gokern/taskgroup v1.3.0
+	github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
 	github.com/gokern/watchdog v0.1.0
 	github.com/gokern/watchdog/watchdogprom v0.1.0
-	github.com/gokern/werr/v2 v2.0.0
+	github.com/gokern/werr/v2 v2.0.1-0.20261206234202-91114087b161
 	github.com/google/uuid v1.6.0
 	github.com/google/wire v0.7.0
 	github.com/jackc/pgx/v5 v5.13.0
@@ -46,6 +50,7 @@ require (
 	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sys v0.50.0
+	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
 	google.golang.org/grpc v1.85.0
 )
 
@@ -166,7 +171,6 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/telemetry v0.0.0-20261124234621-1402bdb29cb5 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
 	golang.org/x/tools/cmd/cover v0.1.0-deprecated // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect

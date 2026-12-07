@@ -35,7 +35,7 @@ func newRecordingIdentity(t *testing.T) *recordingIdentity {
 	public, private, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 
 	return &recordingIdentity{
 		meta: domainsigner.Identity{
@@ -81,7 +81,7 @@ func TestTwoHellosDifferingOnlyInNameSignTheSameBytes(t *testing.T) {
 	supervisor.clock = func() time.Time { return frozen }
 
 	pinned := &pairing.HubPairing{
-		HubID:             ids.HubIDFromUUID(uuid.New()),
+		HubID:             ids.HubID(uuid.New()),
 		SessionGeneration: 41,
 	}
 	challenge := make([]byte, challengeBytes)

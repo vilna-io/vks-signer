@@ -57,8 +57,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	vaultRepo := postgres.NewVaultRepo(database)
 	vaultserviceRepository := vaultservice.ProvideRepository(vaultRepo)
 	vaultserviceRespMapper := vaultservice.NewRespMapper()
-	clock := vaultservice.ProvideClock()
-	vaultserviceService := vaultservice.New(auditAppender, domainMapper, vaultserviceIdentity, vaultserviceManager, vaultserviceRepository, vaultserviceRespMapper, clock)
+	v := ProvideClock()
+	vaultserviceService := vaultservice.New(auditAppender, domainMapper, vaultserviceIdentity, vaultserviceManager, vaultserviceRepository, vaultserviceRespMapper, v)
 	announcements := vaultservice.NewAnnouncements(vaultserviceService)
 	vaults := announcementresponder2.ProvideVaults(announcements)
 	acceptedVaults := announcementresponder2.ProvideAcceptedVaults(vaultRepo)
@@ -75,7 +75,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	certificates := accountservice.ProvideCertificates(certificateRepo)
 	accountserviceAuditAppender := accountservice.ProvideAuditAppender(service)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
-	accountserviceClock := accountservice.ProvideClock()
 	ceremoniesDependencies := accountservice.CeremoniesDependencies{
 		Manager:      accountserviceManager,
 		Accounts:     accounts,
@@ -85,7 +84,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Certificates: certificates,
 		Auditor:      accountserviceAuditAppender,
 		Identity:     certificateIdentity,
-		Now:          accountserviceClock,
+		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesDependencies)
 	announcementresponderAccounts := announcementresponder2.ProvideAccounts(ceremonies)
@@ -107,7 +106,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Epochs:      closeEpochs,
 		Descriptors: backendDescriptors,
 		RespMapper:  accountserviceRespMapper,
-		Now:         accountserviceClock,
+		Now:         v,
 	}
 	accountserviceService := accountservice.New(dependencies)
 	admission := accountservice.ProvideAdmission(accountserviceService)
@@ -122,8 +121,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	set := ProvideChainSet()
 	transactionserviceIdentity := announcementresponder2.ProvideTransactionDecisionIdentity(custodian)
 	transactionserviceAuditAppender := transactionservice.ProvideAuditAppender(service)
-	transactionserviceClock := transactionservice.ProvideClock()
-	transactionserviceAnnouncements := transactionservice.NewAnnouncements(transactionserviceManager, announcementRepository, attemptRepository, announcementAccounts, set, transactionserviceIdentity, transactionserviceAuditAppender, transactionserviceClock)
+	transactionserviceAnnouncements := transactionservice.NewAnnouncements(transactionserviceManager, announcementRepository, attemptRepository, announcementAccounts, set, transactionserviceIdentity, transactionserviceAuditAppender, v)
 	transactions := announcementresponder2.ProvideTransactions(transactionserviceAnnouncements)
 	recordManager := auditservice.ProvideRecordManager(manager)
 	records := auditservice.NewRecords(recordManager, service)
@@ -131,14 +129,12 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	mpc := ProvideMPCBackend(backend)
 	envelopes := announcementresponder2.ProvideEnvelopes(custodian)
 	adoptedAttempts := announcementresponder2.ProvideAdoptedAttempts(ceremonies)
-	announcementresponderClock := announcementresponder2.ProvideClock()
-	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, announcementresponderClock)
+	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
 	bindings := ProvideAttemptBindings(accountRepo, vaultRepo, materialRepo)
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
-	mpcattemptClock := ProvideExecutionClock()
-	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, set, mpcattemptClock)
+	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, set, v)
 	closer := announcementresponder2.ProvideCloser(accountserviceService)
 	announcementresponderDependencies := announcementresponder2.Dependencies{
 		Vaults:         vaults,
@@ -152,7 +148,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Closer:         closer,
 		Relay:          relay,
 		Chains:         set,
-		Now:            announcementresponderClock,
+		Now:            v,
 	}
 	worker := announcementresponder2.New(announcementresponderDependencies)
 	controlReactions := announcementresponder.ProvideControlReactions(worker)
@@ -204,7 +200,7 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	service := auditservice.New(auditserviceManager, repository, identity, respMapper)
 	auditAppender := accountservice.ProvideAuditAppender(service)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
-	clock := accountservice.ProvideClock()
+	v := ProvideClock()
 	ceremoniesDependencies := accountservice.CeremoniesDependencies{
 		Manager:      accountserviceManager,
 		Accounts:     accounts,
@@ -214,7 +210,7 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 		Certificates: certificates,
 		Auditor:      auditAppender,
 		Identity:     certificateIdentity,
-		Now:          clock,
+		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesDependencies)
 	return ceremonies

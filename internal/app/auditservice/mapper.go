@@ -1,10 +1,10 @@
 package auditservice
 
 import (
+	"github.com/gokern/paging"
+
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/mix"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // RespMapper is the domain→view direction : pure projection,
@@ -28,7 +28,7 @@ func (*respMapper) ToListAndCountResp(
 	total int64,
 ) ListAndCountResp {
 	return ListAndCountResp{
-		Items: mix.SliceConvert(events, view.NewAuditEvent),
+		Items: view.NewAuditEvents(events),
 		Pager: view.NewPager(pager, total),
 	}
 }

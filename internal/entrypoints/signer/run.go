@@ -3,11 +3,11 @@ package signer
 import (
 	"context"
 	"errors"
-	"fmt"
 
 	"github.com/gokern/probez"
 	"github.com/gokern/taskgroup"
 	"github.com/gokern/watchdog"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -54,7 +54,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Step 2: configuration.
 	cfg, err := config.Load[config.SignerEnv]()
 	if err != nil {
-		return fmt.Errorf("loading signer configuration: %w", err)
+		return werr.Wrapf(err, "loading signer configuration")
 	}
 
 	// Track the supervisor's pairing-poll progress before starting probes.
@@ -86,7 +86,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// the watchdog, which covers only the supervisor's process-lifetime loop.
 	err = bootstrap.InitProbez(cfg.Health.Port, probez.WithAutoLive(), probez.WithLivenessCheck("watchdog", dog.Live))
 	if err != nil {
-		return fmt.Errorf("starting signer health probes: %w", err)
+		return werr.Wrapf(err, "starting signer health probes")
 	}
 	defer bootstrap.ShutdownProbez()
 
@@ -99,13 +99,13 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// than the aggregate liveness result.
 	metrics, err := bootstrap.StartMetrics(cfg.Metrics.Port)
 	if err != nil {
-		return fmt.Errorf("starting signer metrics: %w", err)
+		return werr.Wrapf(err, "starting signer metrics")
 	}
 	defer metrics.Shutdown()
 
 	err = bootstrap.RegisterWatchdog(metrics.Registry(), dog)
 	if err != nil {
-		return fmt.Errorf("registering the supervisor watchdog: %w", err)
+		return werr.Wrapf(err, "registering the supervisor watchdog")
 	}
 
 	// Step 4: logger, reporter, and tracing.
@@ -114,7 +114,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Configure reporting after the logger so initialization has the same log destination.
 	err = bootstrap.InitReporter(cfg.Reporter, binaryName)
 	if err != nil {
-		return fmt.Errorf("initializing error reporter: %w", err)
+		return werr.Wrapf(err, "initializing error reporter")
 	}
 
 	// tracing: not configured in this delivery.
@@ -122,7 +122,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Step 5: connect to PostgreSQL before opening application infrastructure.
 	pool, err := bootstrap.NewPool(ctx, cfg.Database.URL, cfg.Postgres, metrics.Registry())
 	if err != nil {
-		return fmt.Errorf("bootstrapping signer database: %w", err)
+		return werr.Wrapf(err, "bootstrapping signer database")
 	}
 	defer bootstrap.ShutdownPostgres(pool)
 
@@ -141,7 +141,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 
 	custodian, err := bootstrap.OpenSignerCustody(ctx, cfg.SignerData.Dir, repo)
 	if err != nil {
-		return fmt.Errorf("opening signer identity custody: %w", err)
+		return werr.Wrapf(err, "opening signer identity custody")
 	}
 
 	if observe.custody != nil {
@@ -157,13 +157,13 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 
 		closeErr := custodian.Close(closeContext)
 		if closeErr != nil {
-			err = errors.Join(err, fmt.Errorf("closing signer identity custody: %w", closeErr))
+			err = errors.Join(err, werr.Wrapf(closeErr, "closing signer identity custody"))
 		}
 	}()
 
 	err = bootstrap.CheckCryptoBackend(cbmpc.New().Descriptors())
 	if err != nil {
-		return fmt.Errorf("checking the crypto backend: %w", err)
+		return werr.Wrapf(err, "checking the crypto backend")
 	}
 
 	// Native MPC state cannot survive restart. Mark unfinished attempts lost and
@@ -173,7 +173,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	if err != nil {
 		// The frame names the step, because the step is composed here; the
 		// ceremony service's own error says what inside it failed.
-		return fmt.Errorf("the startup reconciler: %w", err)
+		return werr.Wrapf(err, "the startup reconciler")
 	}
 
 	// Step 6: probez.MarkStarted().
@@ -182,7 +182,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Step 7: Wire/composition of application and transport dependencies.
 	hubTransport, transportErr := bootstrap.HubTransportCredentials(cfg.HubTransport)
 	if transportErr != nil {
-		return fmt.Errorf("configuring Hub transport: %w", transportErr)
+		return werr.Wrapf(transportErr, "configuring Hub transport")
 	}
 
 	supervisor := Wire(pool, custodian, cfg.HubSession, loopTrack, hubTransport)
@@ -206,7 +206,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 
 	err = tasks.Run(ctx)
 	if err != nil {
-		return fmt.Errorf("running signer: %w", err)
+		return werr.Wrapf(err, "running signer")
 	}
 
 	return nil

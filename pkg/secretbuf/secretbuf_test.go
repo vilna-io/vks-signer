@@ -2,11 +2,13 @@ package secretbuf_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/pkg/secretbuf"
@@ -28,7 +30,7 @@ func TestBufDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 		fmt.Sprintf("%v", *buf),
 		fmt.Sprintf("%v", struct{ Key *secretbuf.Buf }{buf}),
 		fmt.Sprintf("%v", []*secretbuf.Buf{buf}),
-		fmt.Errorf("wrapping %v", buf).Error(),
+		werr.Wrapf(errors.New("wrapping"), "%v", buf).Error(),
 	}
 
 	for i, got := range rendered {

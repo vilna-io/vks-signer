@@ -23,7 +23,7 @@ func TestProvisionFreshOwnerIsOneDurableTransition(t *testing.T) {
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
 	now := time.Now().UTC()
-	signer, _ := ids.NewSignerID()
+	signer := ids.NewSignerID()
 	service := authservice.New(
 		repo,
 		manager,
@@ -83,7 +83,7 @@ func TestProvisionFreshOwnerIsOneDurableTransition(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, auth.InitializationProvisioned, settings.InitializationState)
 	require.Error(t, manager.Do(t.Context(), func(ctx context.Context) error {
-		settings.InitialOwnerID = ids.UserIDFromUUID(signer.UUID())
+		settings.InitialOwnerID = ids.UserID(signer.UUID())
 
 		return repo.UpdateSettings(ctx, settings)
 	})) // FK must reject corruption.
@@ -110,7 +110,7 @@ func TestProvisionRejectsLegacyMissingAndExpired(t *testing.T) {
 		func() time.Time { return now },
 		authservice.Config{TempPasswordTTL: 24 * time.Hour},
 	)
-	user, _ := ids.NewUserID()
+	user := ids.NewUserID()
 	_, err := service.ProvisionFreshOwner(
 		t.Context(),
 		authservice.PendingOwner{UserID: user, PasswordHash: "test:hash", ExpiresAt: now},

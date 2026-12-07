@@ -3,9 +3,11 @@ package encode
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -73,8 +75,8 @@ func (*Encoder) AccountInsert(value *account.Account) sqlc.AccountInsertParams {
 func (*Encoder) AccountProjection(value *account.Account) sqlc.AccountUpdateProjectionParams {
 	return sqlc.AccountUpdateProjectionParams{
 		State: string(value.State), KeyEpoch: value.KeyEpoch, PublicKey: value.PublicKey,
-		Address: textPointer(value.Address), ActiveCertificateHash: textPointer(value.ActiveCertificateHash),
-		FailureCode: textPointer(value.FailureCode),
+		Address: textNull(value.Address), ActiveCertificateHash: textNull(value.ActiveCertificateHash),
+		FailureCode: textNull(value.FailureCode),
 		UpdatedAt:   timestamp(value.UpdatedAt), AccountID: value.AccountID.UUID(),
 	}
 }
@@ -88,8 +90,8 @@ func (*Encoder) EpochInsert(value *account.Epoch) sqlc.AccountEpochInsertParams 
 
 func (*Encoder) EpochState(value *account.Epoch) sqlc.AccountEpochUpdateStateParams {
 	return sqlc.AccountEpochUpdateStateParams{
-		State: string(value.State), FailureCode: textPointer(value.FailureCode),
-		FailureDetail: textPointer(value.FailureDetail), UpdatedAt: timestamp(value.UpdatedAt),
+		State: string(value.State), FailureCode: textNull(value.FailureCode),
+		FailureDetail: textNull(value.FailureDetail), UpdatedAt: timestamp(value.UpdatedAt),
 		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch,
 	}
 }
@@ -132,9 +134,9 @@ func (*Encoder) AttemptInsert(value *account.Attempt) sqlc.CeremonyAttemptInsert
 func (*Encoder) AttemptOutcome(value *account.Attempt) sqlc.CeremonyAttemptUpdateOutcomeParams {
 	return sqlc.CeremonyAttemptUpdateOutcomeParams{
 		State: string(value.State), ResponseBytes: value.ResponseBytes,
-		ResponseHash: textPointer(value.ResponseHash), ErrorCode: textPointer(value.ErrorCode),
-		ErrorDetail: textPointer(value.ErrorDetail), StartedAt: timestampPointer(value.StartedAt),
-		EndedAt: timestampPointer(value.EndedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		ResponseHash: textNull(value.ResponseHash), ErrorCode: textNull(value.ErrorCode),
+		ErrorDetail: textNull(value.ErrorDetail), StartedAt: timestampNull(value.StartedAt),
+		EndedAt: timestampNull(value.EndedAt), UpdatedAt: timestamp(value.UpdatedAt),
 		AttemptID: value.AttemptID.UUID(),
 	}
 }
@@ -149,15 +151,17 @@ func (*Encoder) TransactionInsert(
 		Body:    value.View.Body,
 	})
 	if err != nil {
-		return sqlc.TransactionInsertParams{}, fmt.Errorf(
-			"encoding transaction view: %w: %w", errorz.StorageFailure, err)
+		return sqlc.TransactionInsertParams{}, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"encoding transaction view",
+		)
 	}
 
 	return sqlc.TransactionInsertParams{
 		IntentID: value.IntentID.UUID(), AccountID: value.AccountID.UUID(),
 		KeyEpoch: value.KeyEpoch, Kind: string(value.Kind), ChainGid: value.ChainGID,
 		State: string(value.State), IntentBytes: value.IntentBytes, IntentHash: value.IntentHash,
-		View: json.RawMessage(stored), FailureCode: textPointer(value.FailureCode),
+		View: json.RawMessage(stored), FailureCode: textNull(value.FailureCode),
 		ReceivedAt: timestamp(value.ReceivedAt), ExpiresAt: timestamp(value.ExpiresAt),
 		CreatedAt: timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
 	}, nil
@@ -273,8 +277,8 @@ func (*Encoder) AuditInsert(value *audit.Event) sqlc.AuditEventInsertParams {
 	return sqlc.AuditEventInsertParams{
 		ActorKind: string(kind), ActorUserID: userID, ActorLoginSnapshot: login,
 		EventID: value.EventID.UUID(), SignerID: value.SignerID.UUID(),
-		VaultID: uuidPointer(value.VaultID), AccountID: uuidPointer(value.AccountID),
-		Sequence: value.Sequence, PreviousEventHash: textPointer(value.PreviousEventHash),
+		VaultID: uuidNull(value.VaultID), AccountID: uuidNull(value.AccountID),
+		Sequence: value.Sequence, PreviousEventHash: textNull(value.PreviousEventHash),
 		EventType: value.EventType, EventPayloadHash: value.EventPayloadHash,
 		CanonicalBytes: value.CanonicalBytes, CanonicalHash: value.CanonicalHash,
 		IdentitySignature: value.IdentitySignature,
@@ -286,24 +290,24 @@ func timestamp(value time.Time) pgtype.Timestamptz {
 	return pgtype.Timestamptz{Time: value, InfinityModifier: pgtype.Finite, Valid: true}
 }
 
-func timestampPointer(value *time.Time) pgtype.Timestamptz {
-	if value == nil {
+func timestampNull(value null.Null[time.Time]) pgtype.Timestamptz {
+	if !value.Valid {
 		return nullTimestamp()
 	}
 
-	return timestamp(*value)
+	return timestamp(value.Val)
 }
 
 func text(value string) pgtype.Text {
 	return pgtype.Text{String: value, Valid: true}
 }
 
-func textPointer(value *string) pgtype.Text {
-	if value == nil {
+func textNull(value null.Null[string]) pgtype.Text {
+	if !value.Valid {
 		return nullText()
 	}
 
-	return text(*value)
+	return text(value.Val)
 }
 
 func nullTimestamp() pgtype.Timestamptz {
@@ -314,15 +318,15 @@ func nullText() pgtype.Text {
 	return pgtype.Text{String: "", Valid: false}
 }
 
-// uuidPointer maps an optional domain identifier to its sqlc form; the audit
+// uuidNull maps an optional domain identifier to its sqlc form; the audit
 // event's two optional subjects are the only nullable identifiers the encoder
 // carries.
 type uuidValuer interface{ UUID() uuid.UUID }
 
-func uuidPointer[T uuidValuer](value *T) pgtype.UUID {
-	if value == nil {
+func uuidNull[T uuidValuer](value null.Null[T]) pgtype.UUID {
+	if !value.Valid {
 		return pgtype.UUID{Bytes: [16]byte{}, Valid: false}
 	}
 
-	return pgtype.UUID{Bytes: (*value).UUID(), Valid: true}
+	return pgtype.UUID{Bytes: value.Val.UUID(), Valid: true}
 }

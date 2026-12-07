@@ -3,9 +3,10 @@ package accountservice
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -75,7 +76,7 @@ func (c *Ceremonies) Accept(ctx context.Context, certification Certification) (*
 		return acceptErr
 	})
 	if err != nil {
-		return nil, fmt.Errorf("accepting the account certificate: %w", err)
+		return nil, werr.Wrapf(err, "accepting the account certificate")
 	}
 
 	return accepted, nil
@@ -97,9 +98,12 @@ func settleCertificate(
 		return stored, nil
 	}
 
-	return nil, fmt.Errorf("account %s epoch %d already carries a different certificate: %w: %w",
-		certification.AccountID, certification.KeyEpoch,
-		errorz.AccountCertificateConflict, account.ErrCertificateConflict)
+	return nil, werr.Wrapf(
+		errors.Join(errorz.AccountCertificateConflict, account.ErrCertificateConflict),
+		"account %s epoch %d already carries a different certificate",
+		certification.AccountID,
+		certification.KeyEpoch,
+	)
 }
 
 func (c *Ceremonies) signAcceptance(
@@ -108,7 +112,7 @@ func (c *Ceremonies) signAcceptance(
 ) (artifact.Signed, error) {
 	metadata, err := c.identity.Metadata(ctx)
 	if err != nil {
-		return artifact.Signed{}, fmt.Errorf("reading signer identity for the certificate acceptance: %w", err)
+		return artifact.Signed{}, werr.Wrapf(err, "reading signer identity for the certificate acceptance")
 	}
 
 	acceptance := artifacts.CertificateAcceptance{
@@ -118,7 +122,7 @@ func (c *Ceremonies) signAcceptance(
 		AccountManifestHash: certification.AccountManifestHash,
 		KeyEpoch:            keyEpochOf(certification.KeyEpoch),
 		CertificateHash:     certification.CertificateHash,
-		CreatedAtUnixMs:     c.now().UTC().UnixMilli(),
+		CreatedAtUnixMs:     c.now().UnixMilli(),
 		IdentitySignature:   nil,
 	}
 
@@ -127,15 +131,17 @@ func (c *Ceremonies) signAcceptance(
 	signature, err := c.identity.SignCertificateAcceptance(
 		ctx, domainsigner.CertificateAcceptanceCanonical(canonicalBytes))
 	if err != nil {
-		return artifact.Signed{}, fmt.Errorf("signing the certificate acceptance: %w", err)
+		return artifact.Signed{}, werr.Wrapf(err, "signing the certificate acceptance")
 	}
 
 	// A container is non-empty whatever it holds, so the schema's own length
 	// check would accept a pair with no signature in it. The refusal belongs
 	// here, where the missing half is still visible as one.
 	if len(signature) == 0 {
-		return artifact.Signed{}, fmt.Errorf(
-			"the identity custodian returned no signature for the certificate acceptance: %w", errorz.BackendFailure)
+		return artifact.Signed{}, werr.Wrapf(
+			errorz.BackendFailure,
+			"the identity custodian returned no signature for the certificate acceptance",
+		)
 	}
 
 	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}, nil
@@ -146,7 +152,7 @@ func (c *Ceremonies) commitAcceptance(
 	certification Certification,
 	acceptance artifact.Signed,
 ) (*account.Certificate, error) {
-	now := c.now().UTC()
+	now := c.now()
 	stored := acceptance.Encode()
 
 	candidate := &account.Certificate{
@@ -162,7 +168,7 @@ func (c *Ceremonies) commitAcceptance(
 
 	_, err := c.certificates.Insert(ctx, candidate)
 	if err != nil {
-		return nil, fmt.Errorf("inserting the account certificate: %w", err)
+		return nil, werr.Wrapf(err, "inserting the account certificate")
 	}
 
 	// The row may already have existed with a DIFFERENT acceptance — this
@@ -170,17 +176,17 @@ func (c *Ceremonies) commitAcceptance(
 	// What comes back is what is on disk, never what was just built.
 	persisted, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, candidate.AccountID, candidate.KeyEpoch)
 	if err != nil {
-		return nil, fmt.Errorf("reading back the account certificate: %w", err)
+		return nil, werr.Wrapf(err, "reading back the account certificate")
 	}
 
 	if persisted == nil {
-		return nil, fmt.Errorf("the account certificate insert stored no row: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "the account certificate insert stored no row")
 	}
 
 	subject := audit.AccountSubject(certification.AccountID)
 	_, err = c.auditor.Append(ctx, subject, audit.EventCertificateAccepted, persisted.AcceptanceHash, now)
 	if err != nil {
-		return nil, fmt.Errorf("recording the certificate acceptance: %w", err)
+		return nil, werr.Wrapf(err, "recording the certificate acceptance")
 	}
 
 	return persisted, nil
@@ -206,7 +212,7 @@ type Activation struct {
 func (c *Ceremonies) Activate(ctx context.Context, activation Activation) error {
 	err := c.manager.Do(ctx, func(ctx context.Context) error { return c.publishActivation(ctx, activation) })
 	if err != nil {
-		return fmt.Errorf("activating the account: %w", err)
+		return werr.Wrapf(err, "activating the account")
 	}
 
 	return nil
@@ -215,23 +221,26 @@ func (c *Ceremonies) Activate(ctx context.Context, activation Activation) error 
 func (c *Ceremonies) publishActivation(ctx context.Context, activation Activation) error {
 	locked, err := c.accounts.GetLockByAccountID(ctx, activation.AccountID)
 	if err != nil {
-		return fmt.Errorf("locking the account projection: %w", err)
+		return werr.Wrapf(err, "locking the account projection")
 	}
 
 	if locked == nil {
-		return fmt.Errorf("the account this certificate names does not exist: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "the account this certificate names does not exist")
 	}
 
 	if locked.Terminated() {
-		return fmt.Errorf("account %s is terminal and is never activated: %w",
-			locked.AccountID, errorz.AccountStateInvalid)
+		return werr.Wrapf(
+			errorz.AccountStateInvalid,
+			"account %s is terminal and is never activated",
+			locked.AccountID,
+		)
 	}
 
 	if locked.State.Active() {
 		return nil
 	}
 
-	now := c.now().UTC()
+	now := c.now()
 
 	err = c.activateMaterial(ctx, activation, now)
 	if err != nil {
@@ -249,13 +258,16 @@ func (c *Ceremonies) publishActivation(ctx context.Context, activation Activatio
 func (c *Ceremonies) activateMaterial(ctx context.Context, activation Activation, now time.Time) error {
 	material, err := c.materials.GetLockByAccountIDAndKeyEpoch(ctx, activation.AccountID, activation.KeyEpoch)
 	if err != nil {
-		return fmt.Errorf("locking the key material: %w", err)
+		return werr.Wrapf(err, "locking the key material")
 	}
 
 	if material == nil {
-		return fmt.Errorf("account %s epoch %d has no local share to activate: %w: %w",
-			activation.AccountID, activation.KeyEpoch,
-			errorz.AccountMaterialUnusable, account.ErrMaterialUnusable)
+		return werr.Wrapf(
+			errors.Join(errorz.AccountMaterialUnusable, account.ErrMaterialUnusable),
+			"account %s epoch %d has no local share to activate",
+			activation.AccountID,
+			activation.KeyEpoch,
+		)
 	}
 
 	if material.State.Active() {
@@ -263,37 +275,44 @@ func (c *Ceremonies) activateMaterial(ctx context.Context, activation Activation
 	}
 
 	if !material.State.Activatable() {
-		return fmt.Errorf("account %s epoch %d holds %s material, which is never activated: %w: %w",
-			activation.AccountID, activation.KeyEpoch, material.State,
-			errorz.AccountMaterialUnusable, account.ErrMaterialUnusable)
+		return werr.Wrapf(
+			errors.Join(errorz.AccountMaterialUnusable, account.ErrMaterialUnusable),
+			"account %s epoch %d holds %s material, which is never activated",
+			activation.AccountID,
+			activation.KeyEpoch,
+			material.State,
+		)
 	}
 
 	// The certificate is a statement about a public key; activating a share
 	// that does not carry that key would make the projection a lie.
 	if !bytes.Equal(material.PublicKey, activation.PublicKey) {
-		return fmt.Errorf("the local share of account %s epoch %d carries another public key: %w: %w",
-			activation.AccountID, activation.KeyEpoch,
-			errorz.AccountMaterialKeyMismatch, account.ErrMaterialUnusable)
+		return werr.Wrapf(
+			errors.Join(errorz.AccountMaterialKeyMismatch, account.ErrMaterialUnusable),
+			"the local share of account %s epoch %d carries another public key",
+			activation.AccountID,
+			activation.KeyEpoch,
+		)
 	}
 
 	err = material.Activate(now)
 	if err != nil {
-		return fmt.Errorf("activating the key material: %w", err)
+		return werr.Wrapf(err, "activating the key material")
 	}
 
 	affected, err := c.materials.UpdateState(ctx, material)
 	if err != nil {
-		return fmt.Errorf("activating the key material: %w", err)
+		return werr.Wrapf(err, "activating the key material")
 	}
 
 	if affected != 1 {
-		return fmt.Errorf("the key material update matched no row: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "the key material update matched no row")
 	}
 
 	materialSubject := audit.AccountSubject(material.AccountID)
 	_, err = c.auditor.Append(ctx, materialSubject, audit.EventMaterialActivated, material.SealedHash, now)
 	if err != nil {
-		return fmt.Errorf("recording the activated material: %w", err)
+		return werr.Wrapf(err, "recording the activated material")
 	}
 
 	return nil
@@ -308,22 +327,22 @@ func (c *Ceremonies) publish(
 	err := locked.Activate(
 		activation.KeyEpoch, activation.CertificateHash, activation.Address, activation.PublicKey, now)
 	if err != nil {
-		return fmt.Errorf("publishing the account projection: %w", err)
+		return werr.Wrapf(err, "publishing the account projection")
 	}
 
 	affected, err := c.accounts.UpdateProjection(ctx, locked)
 	if err != nil {
-		return fmt.Errorf("publishing the account projection: %w", err)
+		return werr.Wrapf(err, "publishing the account projection")
 	}
 
 	if affected != 1 {
-		return fmt.Errorf("the account projection update matched no row: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "the account projection update matched no row")
 	}
 
 	publishSubject := audit.AccountInVault(locked.VaultID, locked.AccountID)
 	_, err = c.auditor.Append(ctx, publishSubject, audit.EventCeremonySucceeded, activation.CertificateHash, now)
 	if err != nil {
-		return fmt.Errorf("recording the activated account: %w", err)
+		return werr.Wrapf(err, "recording the activated account")
 	}
 
 	return nil

@@ -2,10 +2,10 @@ package handlers
 
 import (
 	"context"
-	"fmt"
 	"sync/atomic"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
@@ -54,17 +54,17 @@ func (h *Handler) GetStatus(ctx context.Context,
 ) (oas.GetStatusRes, error) {
 	found, err := h.pairing.Status(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("reading Hub pairing: %w", err)
+		return nil, werr.Wrapf(err, "reading Hub pairing")
 	}
 
 	metadata, err := h.identity.Metadata(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("reading signer identity: %w", err)
+		return nil, werr.Wrapf(err, "reading signer identity")
 	}
 
 	settings, err := h.settings.Status(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("reading signer settings: %w", err)
+		return nil, werr.Wrapf(err, "reading signer settings")
 	}
 
 	return &oas.StatusResponse{

@@ -3,9 +3,9 @@ package announcementresponder
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/keyprofile"
 
@@ -30,7 +30,7 @@ func (w *Worker) accountManifest(
 ) (*pairing.SignerFrame, error) {
 	manifest, err := artifacts.DecodeAccountManifest(frame.Canonical)
 	if err != nil {
-		return nil, fmt.Errorf("decoding the announced account manifest: %w", err)
+		return nil, werr.Wrapf(err, "decoding the announced account manifest")
 	}
 
 	refusal := checkAnnouncedBinding(*manifest, frame)
@@ -48,7 +48,7 @@ func (w *Worker) accountManifest(
 		return nil, err
 	}
 
-	refusal = checkAccountManifest(*manifest, accepted, control, w.now().UTC())
+	refusal = checkAccountManifest(*manifest, accepted, control, w.now())
 	if refusal != nil {
 		return refusal, nil
 	}
@@ -83,7 +83,7 @@ func checkAnnouncedBinding(
 ) *pairing.SignerFrame {
 	about := frame.contradicted(manifest.Hash())
 
-	if frame.AccountID != ids.AccountIDFromUUID(manifest.AccountID) {
+	if frame.AccountID != ids.AccountID(manifest.AccountID) {
 		return refuse(pairing.ErrorStaleAttempt,
 			"this announcement names an account other than the manifest it carries", about)
 	}
@@ -157,9 +157,9 @@ func (w *Worker) refuseStart(
 			return nil, err
 		}
 
-		err = w.evidence.Record(ctx, subject, audit.EventMismatchDetected, manifest.Hash(), w.now().UTC())
+		err = w.evidence.Record(ctx, subject, audit.EventMismatchDetected, manifest.Hash(), w.now())
 		if err != nil {
-			return nil, fmt.Errorf("recording the account conflict: %w", err)
+			return nil, werr.Wrapf(err, "recording the account conflict")
 		}
 
 		// Resolve the matched Conflict sentinel, not an outer storage failure that
@@ -178,7 +178,7 @@ func (w *Worker) answerAdmissionFailure(
 	case errors.Is(cause, errorz.VaultAccountInProgress):
 		// A predecessor may still be applying its complete certificate on another
 		// control strand. Keep this control due with the admission guard in force.
-		return nil, fmt.Errorf("waiting for the vault's preceding account: %w", cause)
+		return nil, werr.Wrapf(cause, "waiting for the vault's preceding account")
 	case errors.Is(cause, errorz.AccountStateInvalid):
 		return refuse(pairing.ErrorAccountStateInvalid,
 			"this account is terminal and accepts no further ceremony work", control), nil
@@ -217,11 +217,11 @@ func (w *Worker) answerAdmissionFailure(
 func (w *Worker) manifestSubject(
 	ctx context.Context, accepted *vault.Vault, manifest *artifacts.AccountManifest,
 ) (audit.Subject, error) {
-	accountID := ids.AccountIDFromUUID(manifest.AccountID)
+	accountID := ids.AccountID(manifest.AccountID)
 
 	existing, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
-		return audit.NoSubject(), fmt.Errorf("reading the account a refusal is evidence about: %w", err)
+		return audit.NoSubject(), werr.Wrapf(err, "reading the account a refusal is evidence about")
 	}
 
 	switch {
@@ -246,7 +246,7 @@ func (w *Worker) runDKG(
 	live pairing.Deadline,
 ) (*pairing.SignerFrame, error) {
 	parentExpiry := time.UnixMilli(manifest.ExpiresAtUnixMs).UTC()
-	accountID := ids.AccountIDFromUUID(manifest.AccountID)
+	accountID := ids.AccountID(manifest.AccountID)
 
 	// Start admits and adopts in ONE transaction, and the conflict checks
 	// inside it run before anything is written: a Hub that reused an attempt
@@ -294,7 +294,7 @@ func (w *Worker) runDKGAttempt(
 
 	err = w.ceremonies.Begin(ctx, attempt.AttemptID)
 	if err != nil {
-		return nil, fmt.Errorf("starting the key generation attempt: %w", err)
+		return nil, werr.Wrapf(err, "starting the key generation attempt")
 	}
 
 	result, release, err := w.execution.RunDKG(ctx, DKGRequest{Attempt: attempt, Manifest: manifest})
@@ -320,7 +320,7 @@ func (w *Worker) runDKGAttempt(
 		AuditEvent: audit.EventDKGAttestationEmitted,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("recording the key generation outcome: %w", err)
+		return nil, werr.Wrapf(err, "recording the key generation outcome")
 	}
 
 	// From the row, not from the outcome: an attempt that had already gone
@@ -345,18 +345,18 @@ func (w *Worker) activationRequest(
 ) (*pairing.SignerFrame, error) {
 	challenge, err := artifacts.DecodeActivationChallenge(frame.Canonical)
 	if err != nil {
-		return nil, fmt.Errorf("decoding the announced activation challenge: %w", err)
+		return nil, werr.Wrapf(err, "decoding the announced activation challenge")
 	}
 
 	// The frame names the attempt and nothing else; the challenge names the
 	// account, the manifest it binds and the epoch it runs under.
 	control := frame.forAccount(challenge.AccountID, challenge.AccountManifestHash, challenge.KeyEpoch)
 
-	accountID := ids.AccountIDFromUUID(challenge.AccountID)
+	accountID := ids.AccountID(challenge.AccountID)
 
 	existing, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the account this activation names: %w", err)
+		return nil, werr.Wrapf(err, "reading the account this activation names")
 	}
 
 	if existing == nil {
@@ -371,7 +371,7 @@ func (w *Worker) activationRequest(
 
 	epoch, err := w.ceremonies.Epoch(ctx, accountID, existing.KeyEpoch)
 	if err != nil {
-		return nil, fmt.Errorf("reading the account epoch this activation runs under: %w", err)
+		return nil, werr.Wrapf(err, "reading the account epoch this activation runs under")
 	}
 
 	if epoch == nil {
@@ -381,7 +381,7 @@ func (w *Worker) activationRequest(
 
 	parentExpiry := time.UnixMilli(existing.Manifest.ExpiresAtUnixMs).UTC()
 
-	if !w.now().UTC().Before(parentExpiry) {
+	if !w.now().Before(parentExpiry) {
 		return refuse(pairing.ErrorAttemptExpired,
 			"the account manifest this activation runs under has expired", control), nil
 	}
@@ -455,7 +455,7 @@ func (w *Worker) runActivation(
 
 	err = w.ceremonies.Begin(ctx, attempt.AttemptID)
 	if err != nil {
-		return nil, fmt.Errorf("starting the activation attempt: %w", err)
+		return nil, werr.Wrapf(err, "starting the activation attempt")
 	}
 
 	result, release, err := w.execution.RunActivationSelfTest(ctx, ActivationRequest{
@@ -497,7 +497,7 @@ func (w *Worker) runActivation(
 		AuditEvent: audit.EventActivationSigned,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("recording the activation outcome: %w", err)
+		return nil, werr.Wrapf(err, "recording the activation outcome")
 	}
 
 	answered, _, err := settle(committed, pairing.ResponseActivationAttestation, control)
@@ -524,9 +524,9 @@ func (w *Worker) adoptionRefusal(
 		return refuse(pairing.ErrorAccountStateInvalid,
 			"this account is terminal and accepts no further attempt", control), nil
 	case errors.Is(cause, account.ErrAttemptConflict):
-		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, requestHash, w.now().UTC())
+		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, requestHash, w.now())
 		if err != nil {
-			return nil, fmt.Errorf("recording the attempt conflict: %w", err)
+			return nil, werr.Wrapf(err, "recording the attempt conflict")
 		}
 
 		// STALE_ATTEMPT stays explicit: the guard names a DOMAIN sentinel,
@@ -550,8 +550,7 @@ func (w *Worker) adoptionRefusal(
 		// Reported as a defect of this process rather than returned as the nil
 		// error it is, because a nil here would make the announcement silence
 		// the Hub reads as "nothing to say" and redelivers forever.
-		return nil, fmt.Errorf("adopting the attempt produced neither a row nor a reason: %w",
-			errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "adopting the attempt produced neither a row nor a reason")
 	default:
 		return nil, cause
 	}
@@ -591,7 +590,7 @@ func (w *Worker) settleLive(
 		return nil, true, nil
 	}
 
-	over, err := expired(attempt, announcedDeadline(control, live), parent, w.now().UTC())
+	over, err := expired(attempt, announcedDeadline(control, live), parent, w.now())
 	if err != nil {
 		return nil, false, err
 	}
@@ -603,7 +602,7 @@ func (w *Worker) settleLive(
 	recorded, err := w.ceremonies.Fail(
 		ctx, attempt.AttemptID, account.AttemptStateExpired, account.ReasonAttemptExpired)
 	if err != nil {
-		return nil, false, fmt.Errorf("expiring the attempt whose deadline passed: %w", err)
+		return nil, false, werr.Wrapf(err, "expiring the attempt whose deadline passed")
 	}
 
 	if !recorded {

@@ -35,7 +35,6 @@ var ProviderSet = wire.NewSet(
 	ProvideEvidence,
 	ProvideEnvelopes,
 	ProvideAdoptedAttempts,
-	ProvideClock,
 
 	NewRelay,
 	wire.Struct(new(Dependencies), "*"),

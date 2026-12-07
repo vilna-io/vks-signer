@@ -441,7 +441,7 @@ func TestCustodians_CloseZeroizesPrivateKeysWithinTheDeadline(t *testing.T) {
 		signature,
 	))
 	binding := domainsigner.MaterialBinding{
-		AccountID:      ids.AccountIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000301")),
+		AccountID:      ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-000000000301")),
 		KeyEpoch:       4,
 		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
 		BackendVersion: "cb-mpc/v1",

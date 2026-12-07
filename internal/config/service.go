@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/gokern/werr/v2"
 )
 
 // APIDatabaseConfig configures the API process database role.
@@ -178,17 +179,17 @@ func (c AuthConfig) Validate() error {
 		return validationError(err)
 	}
 	if c.LimitedSessionTTL > c.TempPasswordTTL || c.LimitedSessionTTL > c.SessionTTL {
-		return fmt.Errorf(
-			"API_AUTH_LIMITED_SESSION_TTL exceeds temporary-password or full-session lifetime: %w",
+		return werr.Wrapf(
 			errInvalidConfig,
+			"API_AUTH_LIMITED_SESSION_TTL exceeds temporary-password or full-session lifetime",
 		)
 	}
 	if len(c.AllowedOrigins) == 0 {
-		return fmt.Errorf("API_AUTH_ALLOWED_ORIGINS must contain explicit origins: %w", errInvalidConfig)
+		return werr.Wrapf(errInvalidConfig, "API_AUTH_ALLOWED_ORIGINS must contain explicit origins")
 	}
 	for _, origin := range c.AllowedOrigins {
 		if !validOrigin(origin) {
-			return fmt.Errorf("API_AUTH_ALLOWED_ORIGINS contains an invalid origin: %w", errInvalidConfig)
+			return werr.Wrapf(errInvalidConfig, "API_AUTH_ALLOWED_ORIGINS contains an invalid origin")
 		}
 	}
 

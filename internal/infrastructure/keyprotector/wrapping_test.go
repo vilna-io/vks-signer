@@ -54,7 +54,7 @@ func TestEachSealGetsItsOwnFreshDEK(t *testing.T) {
 	t.Parallel()
 
 	p := newInternalProtector(t)
-	aad := secret.KeyAAD(secret.KindMaterial, ids.SignerIDFromUUID(uuid.New()))
+	aad := secret.KeyAAD(secret.KindMaterial, ids.SignerID(uuid.New()))
 
 	first, err := p.Seal(secretbuf.Wrap([]byte("same plaintext")), aad)
 	if err != nil {
@@ -207,7 +207,7 @@ func TestSealAndUnsealRefuseAZeroizedMasterKey(t *testing.T) {
 	t.Parallel()
 
 	p := newInternalProtector(t)
-	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerIDFromUUID(uuid.New()))
+	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 
 	sealed, err := p.Seal(secretbuf.Wrap([]byte("identity key")), aad)
 	if err != nil {
@@ -240,7 +240,7 @@ func TestCloseIsAtomicAgainstConcurrentSeals(t *testing.T) {
 	const workers = 8
 
 	p := newInternalProtector(t)
-	aad := secret.KeyAAD(secret.KindMaterial, ids.SignerIDFromUUID(uuid.New()))
+	aad := secret.KeyAAD(secret.KindMaterial, ids.SignerID(uuid.New()))
 
 	// A second protector over a copy of the live master key, taken before
 	// Close. Every seal that SUCCEEDED must verify under it: one that landed

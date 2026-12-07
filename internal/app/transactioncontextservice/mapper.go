@@ -1,9 +1,9 @@
 package transactioncontextservice
 
 import (
-	"fmt"
 	"strings"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/chain/bitcoin"
@@ -34,7 +34,7 @@ func acceptedOutpoints(stored *tx.Transaction) ([]tc.Outpoint, error) {
 	case bitcoin.TransactionParams:
 		accepted = value.Inputs
 	default:
-		return nil, fmt.Errorf("unsupported decoded Bitcoin parameters: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "unsupported decoded Bitcoin parameters")
 	}
 	inputs := make([]tc.Outpoint, len(accepted))
 	for i, input := range accepted {
@@ -47,17 +47,17 @@ func acceptedOutpoints(stored *tx.Transaction) ([]tc.Outpoint, error) {
 func acceptedParams(stored *tx.Transaction) (chain.Params, error) {
 	intent, err := artifacts.DecodeTransactionIntent(stored.IntentBytes)
 	if err != nil {
-		return nil, fmt.Errorf("invalid stored context intent: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "invalid stored context intent")
 	}
 	if intent.Kind != stored.Kind || intent.ChainGID != stored.ChainGID {
-		return nil, fmt.Errorf("invalid stored context intent: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "invalid stored context intent")
 	}
 	if intent.Hash() != stored.IntentHash {
-		return nil, fmt.Errorf("invalid stored context intent: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "invalid stored context intent")
 	}
 	params, decodeErr := bitcoin.DecodeParams(intent.ChainIntent())
 	if decodeErr != nil {
-		return nil, fmt.Errorf("invalid stored Bitcoin parameters: %w", errorz.StorageFailure)
+		return nil, werr.Wrapf(errorz.StorageFailure, "invalid stored Bitcoin parameters")
 	}
 
 	return params, nil

@@ -132,11 +132,11 @@ func liveManifest(accountID ids.AccountID) artifacts.AccountManifest {
 func (l *liveCeremonies) seedAccount(t *testing.T) seededAccount {
 	t.Helper()
 
-	accountID := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 	manifest := liveManifest(accountID)
 	seeded := seededAccount{accountID: accountID, manifest: manifest}
 
-	record, err := account.New(ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())), manifest, liveNow())
+	record, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, liveNow())
 	require.NoError(t, err)
 
 	now := liveNow()
@@ -185,7 +185,7 @@ func (l *liveCeremonies) seedAccount(t *testing.T) seededAccount {
 	})
 	require.NoError(t, err)
 
-	seedAttemptID := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	seedAttemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	_, err = l.admissions.Start(t.Context(),
 		accountservice.Foundation{AccountID: accountID, Manifest: manifest},
 		l.adoption(seeded, seedAttemptID, account.AttemptKindSigning))
@@ -225,7 +225,7 @@ func (l *liveCeremonies) seedAttempt(
 ) ids.AttemptID {
 	t.Helper()
 
-	id := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	id := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	_, err := l.ceremonies.Adopt(t.Context(), l.adoption(seeded, id, kind))
 	require.NoError(t, err)
@@ -319,7 +319,7 @@ func seedLiveIdentity(t *testing.T, handle *postgres.Database) *liveIdentity {
 	encryption, err := ecdh.X25519().GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.Must(uuid.NewV7()))
+	signerID := ids.SignerID(uuid.Must(uuid.NewV7()))
 	sealed := secret.Sealed{
 		KDFVersion: 1,
 		WrappedDEK: []byte{0x01},
@@ -397,7 +397,7 @@ func (l *liveCeremonies) seedAttemptExpiring(
 ) ids.AttemptID {
 	t.Helper()
 
-	id := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	id := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	adoption := l.adoption(seeded, id, account.AttemptKindDKG)
 	adoption.ExpiresAt = expiresAt

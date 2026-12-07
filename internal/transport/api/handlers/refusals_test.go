@@ -1,10 +1,11 @@
 package handlers
 
 import (
-	"fmt"
+	"errors"
 	"net/http"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -34,11 +35,10 @@ func TestEveryDecisionConflictIsTypedRatherThanAHandlerError(t *testing.T) {
 		t.Parallel()
 
 		for name, err := range map[string]error{
-			"a different decision": fmt.Errorf("already decided: %w", errorz.VaultDecisionConflict),
-			"no longer invited":    fmt.Errorf("not invited: %w", errorz.VaultNotInvited),
-			"an account in progress": fmt.Errorf("account in progress: %w",
-				errorz.VaultAccountInProgress),
-			"the axes moved": fmt.Errorf("axes moved: %w", errorz.VaultImmutableMismatch),
+			"a different decision":   werr.Wrapf(errorz.VaultDecisionConflict, "already decided"),
+			"no longer invited":      werr.Wrapf(errorz.VaultNotInvited, "not invited"),
+			"an account in progress": werr.Wrapf(errorz.VaultAccountInProgress, "account in progress"),
+			"the axes moved":         werr.Wrapf(errorz.VaultImmutableMismatch, "axes moved"),
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -59,12 +59,18 @@ func TestEveryDecisionConflictIsTypedRatherThanAHandlerError(t *testing.T) {
 		t.Parallel()
 
 		for name, err := range map[string]error{
-			"a different decision": fmt.Errorf("already decided: %w: %w",
-				errorz.TransactionDecisionConflict, transactiondomain.ErrDecisionConflict),
-			"no longer pending": fmt.Errorf("not pending: %w: %w",
-				errorz.TransactionNotPending, transactiondomain.ErrNotPending),
-			"the axes moved": fmt.Errorf("axes moved: %w: %w",
-				errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch),
+			"a different decision": werr.Wrapf(
+				errors.Join(errorz.TransactionDecisionConflict, transactiondomain.ErrDecisionConflict),
+				"already decided",
+			),
+			"no longer pending": werr.Wrapf(
+				errors.Join(errorz.TransactionNotPending, transactiondomain.ErrNotPending),
+				"not pending",
+			),
+			"the axes moved": werr.Wrapf(
+				errors.Join(errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch),
+				"axes moved",
+			),
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -88,12 +94,12 @@ func TestAnUnclassifiedDecisionFailureTravelsAsAHandlerError(t *testing.T) {
 	t.Parallel()
 
 	invitationAnswer, err := vaultDecisionRefusal(
-		fmt.Errorf("the database is unreachable: %w", errorz.StorageFailure))
+		werr.Wrapf(errorz.StorageFailure, "the database is unreachable"))
 	require.Error(t, err)
 	require.Nil(t, invitationAnswer)
 
 	transactionAnswer, err := transactionDecisionRefusal(
-		fmt.Errorf("the database is unreachable: %w", errorz.StorageFailure))
+		werr.Wrapf(errorz.StorageFailure, "the database is unreachable"))
 	require.Error(t, err)
 	require.Nil(t, transactionAnswer)
 }

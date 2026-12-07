@@ -300,7 +300,7 @@ func TestTheAttemptIsBoundToTheAccountAxis(t *testing.T) {
 	t.Cleanup(opened.Zero)
 
 	elsewhere := materialBindingOf(stored)
-	elsewhere.AccountID = ids.AccountIDFromUUID(uuid.New())
+	elsewhere.AccountID = ids.AccountID(uuid.New())
 
 	_, err = self.custody.Open(t.Context(), elsewhere, sealed)
 	require.Error(t, err, "a share sealed for one account opened under another account's binding")

@@ -33,7 +33,7 @@ func testBackends() []pairing.BackendDescriptor {
 func TestEveryOutboundClassIsMapped(t *testing.T) {
 	t.Parallel()
 
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 	artifact := pairing.SignedArtifact{Canonical: []byte("canonical"), IdentitySignature: []byte("signature")}
 
 	cases := []struct {
@@ -132,8 +132,8 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 			frame: pairing.SignerFrame{
 				Kind: pairing.SignerFrameRelayAccepted,
 				RelayAccepted: &pairing.RelayReceipt{
-					MessageID: ids.MessageIDFromUUID(uuid.New()),
-					AttemptID: ids.AttemptIDFromUUID(uuid.New()),
+					MessageID: ids.MessageID(uuid.New()),
+					AttemptID: ids.AttemptID(uuid.New()),
 				},
 			},
 			want: relayv1.SignerFrame_RelayAccepted_case.String(),
@@ -726,7 +726,7 @@ func helloFrame() pairing.SignerFrame {
 	return pairing.SignerFrame{
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
-			SignerID: ids.SignerIDFromUUID(uuid.New()), SessionGeneration: 1,
+			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
 			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"),
 		},
 	}
@@ -818,7 +818,7 @@ func TestTheHelloCarriesTheAnnouncedNameBesideItsUntouchedSignature(t *testing.T
 	frame, err := encodeSignerFrame(pairing.SignerFrame{
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
-			SignerID: ids.SignerIDFromUUID(uuid.New()), SessionGeneration: 1,
+			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
 			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: signature,
 			Name: "owner-node",
 		},
@@ -840,7 +840,7 @@ func TestAnUnnamedSignerAnnouncesNoNameAtAll(t *testing.T) {
 	frame, err := encodeSignerFrame(pairing.SignerFrame{
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
-			SignerID: ids.SignerIDFromUUID(uuid.New()), SessionGeneration: 1,
+			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
 			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"),
 		},
 	}, testBackends())
@@ -1045,7 +1045,7 @@ func transactionResultBytes(f *relayv1.SignerFrame) wireArtifact {
 func roundTripSignerHello(t *testing.T) {
 	t.Helper()
 
-	signerID, hubID := ids.SignerIDFromUUID(uuid.New()), ids.HubIDFromUUID(uuid.New())
+	signerID, hubID := ids.SignerID(uuid.New()), ids.HubID(uuid.New())
 	hello := &pairing.SignerHello{
 		SignerID: signerID, HubID: hubID, HubNonce: []byte("32-byte-challenge"),
 		SessionGeneration: 42, SentAtUnixMs: 1_700_000_000_000,
@@ -1072,7 +1072,7 @@ func roundTripHeartbeatOut(t *testing.T) {
 	t.Helper()
 
 	beat := pairing.Heartbeat{
-		SignerID: ids.SignerIDFromUUID(uuid.New()), SessionGeneration: 7, SentAtUnixMs: 11,
+		SignerID: ids.SignerID(uuid.New()), SessionGeneration: 7, SentAtUnixMs: 11,
 	}
 
 	frame, err := encodeSignerFrame(
@@ -1139,7 +1139,7 @@ func roundTripRelayAccepted(t *testing.T) {
 	t.Helper()
 
 	receipt := pairing.RelayReceipt{
-		MessageID: ids.MessageIDFromUUID(uuid.New()), AttemptID: ids.AttemptIDFromUUID(uuid.New()),
+		MessageID: ids.MessageID(uuid.New()), AttemptID: ids.AttemptID(uuid.New()),
 	}
 
 	frame, err := encodeSignerFrame(
@@ -1156,11 +1156,11 @@ func roundTripErrorOut(t *testing.T) {
 	refusal := &pairing.ProtocolError{
 		Code: pairing.ErrorInvalidEnvelope, Message: "the relay envelope did not decode",
 		ControlResourceID: []byte("resource"),
-		AccountID:         ids.AccountIDFromUUID(uuid.New()),
+		AccountID:         ids.AccountID(uuid.New()),
 		KeyEpoch:          new(uint64(3)),
-		AttemptID:         ids.AttemptIDFromUUID(uuid.New()),
-		MessageID:         ids.MessageIDFromUUID(uuid.New()),
-		SignerID:          ids.SignerIDFromUUID(uuid.New()),
+		AttemptID:         ids.AttemptID(uuid.New()),
+		MessageID:         ids.MessageID(uuid.New()),
+		SignerID:          ids.SignerID(uuid.New()),
 		SessionGeneration: 5,
 	}
 
@@ -1278,7 +1278,7 @@ func roundTripActivationRequest(t *testing.T) {
 	control := decodedControl(t, withDeadline, pairing.ControlActivationRequest)
 	require.Equal(t, []byte("challenge"), control.Canonical)
 	require.Equal(t, attemptID, control.AttemptID.UUID())
-	require.Equal(t, []ids.SignerID{ids.SignerIDFromUUID(first), ids.SignerIDFromUUID(second)},
+	require.Equal(t, []ids.SignerID{ids.SignerID(first), ids.SignerID(second)},
 		control.QuorumSignerIDs, "the quorum travels in the Hub's own order")
 	require.Equal(t, int64(99), control.DeadlineUnixMs,
 		"the attempt's own deadline (relay 0.6.0, gate R) did not reach the same field DKG and signing use")
@@ -1339,7 +1339,7 @@ func roundTripSigningAttempt(t *testing.T) {
 	control := decodedControl(t, frame, pairing.ControlSigningAttempt)
 	require.Equal(t, []byte("intent"), control.Canonical)
 	require.Equal(t, attemptID, control.AttemptID.UUID())
-	require.Equal(t, []ids.SignerID{ids.SignerIDFromUUID(member)}, control.QuorumSignerIDs)
+	require.Equal(t, []ids.SignerID{ids.SignerID(member)}, control.QuorumSignerIDs)
 	require.Equal(t, int64(77), control.DeadlineUnixMs)
 }
 
@@ -1497,16 +1497,16 @@ func fullEnvelope(t *testing.T) pairing.Envelope {
 		Ciphertext:      []byte("opaque"),
 		SenderSignature: []byte("sender-signature"),
 		ProtocolVersion: protocol.SignerProtocolV1,
-		MessageID:       ids.MessageIDFromUUID(uuid.New()),
-		AccountID:       ids.AccountIDFromUUID(uuid.New()),
+		MessageID:       ids.MessageID(uuid.New()),
+		AccountID:       ids.AccountID(uuid.New()),
 		// The prefixed hash form, as bytes: this is a projection of the string
 		// inside the signed header, not a second encoding of it.
 		AccountManifestHash: []byte("sha256:0000"),
 		KeyEpoch:            4,
-		AttemptID:           ids.AttemptIDFromUUID(uuid.New()),
+		AttemptID:           ids.AttemptID(uuid.New()),
 		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
-		SenderSignerID:      ids.SignerIDFromUUID(uuid.New()),
-		RecipientSignerID:   ids.SignerIDFromUUID(uuid.New()),
+		SenderSignerID:      ids.SignerID(uuid.New()),
+		RecipientSignerID:   ids.SignerID(uuid.New()),
 		Round:               2,
 		Sequence:            3,
 		IssuedAtUnixMs:      1_700_000_000_000,

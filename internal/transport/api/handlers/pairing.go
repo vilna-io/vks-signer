@@ -3,9 +3,9 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
@@ -23,16 +23,16 @@ func (h *Handler) GetHubPairing(ctx context.Context,
 ) (oas.GetHubPairingRes, error) {
 	found, err := h.pairing.Get(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("reading the Hub pairing: %w", err)
+		return nil, werr.Wrapf(err, "reading the Hub pairing")
 	}
 
 	pending, err := h.pairing.Pending(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("reading management projection: %w", err)
+		return nil, werr.Wrapf(err, "reading management projection")
 	}
 	item, err := hubPairingItem(found, pending)
 	if err != nil {
-		return nil, fmt.Errorf("reading management projection: %w", err)
+		return nil, werr.Wrapf(err, "reading management projection")
 	}
 
 	return &oas.HubPairingResponse{Item: item}, nil
@@ -49,7 +49,7 @@ func (h *Handler) BeginHubPairing(
 ) (oas.BeginHubPairingRes, error) {
 	settings, err := h.settings.Get(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("reading signer settings: %w", err)
+		return nil, werr.Wrapf(err, "reading signer settings")
 	}
 
 	if settings.Item == nil {
@@ -88,7 +88,7 @@ func (h *Handler) CancelHubPairing(ctx context.Context,
 ) (oas.CancelHubPairingRes, error) {
 	err := h.pairing.CancelAuthenticated(ctx, principal(ctx))
 	if err != nil {
-		return nil, fmt.Errorf("reading management projection: %w", err)
+		return nil, werr.Wrapf(err, "reading management projection")
 	}
 
 	return &oas.CancelHubPairingNoContent{}, nil
@@ -112,9 +112,10 @@ func hubPairingItem(found pairingservice.GetResp, pending pairingservice.Pending
 	switch hubPairingState(pairingservice.StatusResp{State: found.State, Pending: pending.Item != nil}) {
 	case oas.HubPairingStatePaired:
 		if found.Committed == nil {
-			return oas.HubPairing{}, fmt.Errorf(
-				"the Hub pairing read reported paired with no committed projection: %w",
-				errorz.BackendFailure)
+			return oas.HubPairing{}, werr.Wrapf(
+				errorz.BackendFailure,
+				"the Hub pairing read reported paired with no committed projection",
+			)
 		}
 
 		return oas.NewPairedHubPairingHubPairing(encode.ToPairedHubPairing(*found.Committed)), nil
@@ -179,7 +180,7 @@ func beginRefusal(err error) (oas.BeginHubPairingRes, error) {
 		// The wrapped error, never its text on the wire: the default response
 		// renders what errorz resolves, and an unclassified failure answers
 		// as backend.failure with the sentinel's curated detail.
-		return nil, fmt.Errorf("beginning the Hub pairing: %w", err)
+		return nil, werr.Wrapf(err, "beginning the Hub pairing")
 	}
 }
 
@@ -206,7 +207,7 @@ func confirmRefusal(err error) (oas.ConfirmHubPairingRes, error) {
 	case errors.Is(err, pairing.ErrHubUnavailable):
 		return problem.Unavailable(problem.ResolveOr(err, errorz.PairingHubUnavailable)), nil
 	default:
-		return nil, fmt.Errorf("confirming the Hub pairing: %w", err)
+		return nil, werr.Wrapf(err, "confirming the Hub pairing")
 	}
 }
 

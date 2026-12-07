@@ -1,11 +1,11 @@
 package api_test
 
 import (
-	"fmt"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -298,8 +298,10 @@ func TestUpdateSettingsAnswersTheNameRuleRefusal(t *testing.T) {
 	// The domain's ParseName raises the sentinel the transport matches; the
 	// rule it broke travels as a WithParam reason, which no problem body
 	// renders — the detail is the sentinel's curated sentence.
-	refusal := fmt.Errorf("parsing the signer name: %w",
-		errorz.SignerNameInvalid.WithParam(errorz.ParamReason, "control characters"))
+	refusal := werr.Wrapf(
+		errorz.SignerNameInvalid.WithParam(errorz.ParamReason, "control characters"),
+		"parsing the signer name",
+	)
 	settings := &stubSettings{writeErr: refusal}
 
 	_, client := newServerAndClient(t, &deps{settings: settings})
@@ -322,7 +324,7 @@ func TestUpdateSettingsAnswersTheNameRuleRefusal(t *testing.T) {
 func TestUpdateSettingsAnswersTheRangeRefusalWithTheFieldNamed(t *testing.T) {
 	t.Parallel()
 
-	refusal := fmt.Errorf("writing the ceiling: %w", errorz.SignerSettingsInvalid)
+	refusal := werr.Wrapf(errorz.SignerSettingsInvalid, "writing the ceiling")
 	settings := &stubSettings{maxErr: refusal, value: &domainsettings.Settings{MaxAccounts: 1000}}
 
 	_, client := newServerAndClient(t, &deps{settings: settings})

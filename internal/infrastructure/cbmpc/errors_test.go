@@ -7,11 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -166,7 +166,7 @@ func TestACancelledCeremonyKeepsItsCancellation(t *testing.T) {
 				cancel()
 			} else {
 				transport = failingTransport{
-					err: fmt.Errorf("the hub connection went away: %w", context.Canceled),
+					err: werr.Wrapf(context.Canceled, "the hub connection went away"),
 				}
 			}
 
@@ -316,7 +316,7 @@ func everyErrorPathThisPackageCanProduce(
 	// A rule the material's header cannot match, and a roster the rule cannot
 	// describe. Both are built once here rather than inline, because each is
 	// used by more than one path below.
-	stranger := ids.SignerIDFromUUID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
+	stranger := ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
 	otherRule := accessrule.Rule{
 		Required:  []uuid.UUID{roster[owner].UUID()},
 		Optional:  []uuid.UUID{roster[limits].UUID(), stranger.UUID()},

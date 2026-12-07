@@ -143,7 +143,7 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 	public, private, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.New())
+	signerID := ids.SignerID(uuid.New())
 
 	connection, err := grpc.NewClient(
 		"passthrough:///unused", grpc.WithTransportCredentials(insecure.NewCredentials()))

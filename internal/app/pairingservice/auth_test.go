@@ -37,8 +37,8 @@ func businessPrincipal(
 	t.Helper()
 	repo := postgres.NewAuthRepo(handle)
 	now := time.Unix(1_700_000_000, 0).UTC()
-	uid := ids.UserIDFromUUID(uuid.New())
-	sid := ids.SessionIDFromUUID(uuid.New())
+	uid := ids.UserID(uuid.New())
+	sid := ids.SessionID(uuid.New())
 	role := auth.RoleOwner
 	if login == "Second" {
 		role = auth.RoleOperator

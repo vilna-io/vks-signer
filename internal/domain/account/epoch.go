@@ -3,6 +3,8 @@ package account
 import (
 	"time"
 
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
@@ -23,8 +25,8 @@ type Epoch struct {
 	AccountID     ids.AccountID
 	KeyEpoch      int64
 	State         EpochState
-	FailureCode   *string
-	FailureDetail *string
+	FailureCode   null.Null[string]
+	FailureDetail null.Null[string]
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
@@ -36,8 +38,6 @@ func (e *Epoch) Clone() *Epoch {
 		return nil
 	}
 	result := *e
-	result.FailureCode = clonePtr(e.FailureCode)
-	result.FailureDetail = clonePtr(e.FailureDetail)
 
 	return &result
 }
@@ -47,13 +47,4 @@ func (e *Epoch) Clone() *Epoch {
 // epoch.
 func (e *Epoch) SameImmutableInput(other *Epoch) bool {
 	return e != nil && other != nil && e.AccountID == other.AccountID && e.KeyEpoch == other.KeyEpoch
-}
-
-func clonePtr[T any](value *T) *T {
-	if value == nil {
-		return nil
-	}
-	result := *value
-
-	return &result
 }

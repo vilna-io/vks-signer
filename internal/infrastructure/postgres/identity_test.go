@@ -69,8 +69,7 @@ func TestIdentityRepo_RejectsAStoredFingerprintMismatch(t *testing.T) {
 func repositoryIdentityBundle(t *testing.T) *domainsigner.Bundle {
 	t.Helper()
 
-	signerID, err := ids.NewSignerID()
-	require.NoError(t, err)
+	signerID := ids.NewSignerID()
 	identityPublic, identityPrivate, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
 	defer func() {

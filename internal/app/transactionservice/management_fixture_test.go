@@ -3,6 +3,7 @@ package transactionservice_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
@@ -25,7 +26,7 @@ func testNew(tb testing.TB,
 	manager transactionservice.Manager,
 	repo transactionservice.Repository,
 	respMapper transactionservice.RespMapper,
-	now transactionservice.Clock,
+	now func() time.Time,
 ) *managementFixture {
 	tb.Helper()
 	configuredAuditor := auditor

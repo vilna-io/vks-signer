@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -25,7 +26,7 @@ func transactionIn(state transaction.State) *transaction.Transaction {
 func TestTransactionCommandsWalkTheWholeTable(t *testing.T) {
 	t.Parallel()
 
-	attempt := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attempt := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	moves := []struct {
 		name   string
@@ -101,8 +102,8 @@ func TestStartSigningFromSigningIsTheRemintRepoint(t *testing.T) {
 	// The one self-edge in the table: a transaction already signing under a
 	// terminal attempt is repointed at the Hub's replacement. Refusing here
 	// would strand every restarted signature until the intent expired.
-	first := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
-	second := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	first := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	second := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	value := transactionIn(transaction.StateSigning)
 	value.SigningAttemptID = first
@@ -174,7 +175,7 @@ func TestTheTwoRefusalStatesHaveNoWriter(t *testing.T) {
 			transaction.ErrTransitionForbidden)
 		require.ErrorIs(t, value.Reject(&transaction.StoredDecision{}, signingInstant()),
 			transaction.ErrTransitionForbidden)
-		require.ErrorIs(t, value.StartSigning(ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())), signingInstant()),
+		require.ErrorIs(t, value.StartSigning(ids.AttemptID(uuid.Must(uuid.NewV7())), signingInstant()),
 			transaction.ErrTransitionForbidden)
 		require.ErrorIs(t, value.MarkSigned(&transaction.StoredResult{}, signingInstant()),
 			transaction.ErrTransitionForbidden)
@@ -198,7 +199,7 @@ func TestFailRecordsItsReasonAndRefusesNone(t *testing.T) {
 
 	require.NoError(t, value.Fail(transaction.ReasonIntentInvalid, signingInstant()))
 	require.Equal(t, transaction.StateFailed, value.State)
-	require.Equal(t, transaction.ReasonIntentInvalid, *value.FailureCode)
+	require.Equal(t, transaction.ReasonIntentInvalid, value.FailureCode.Val)
 	require.Equal(t, signingInstant(), value.UpdatedAt)
 	require.Nil(t, value.Decision, "a refusal invented a manager decision")
 }
@@ -224,7 +225,7 @@ func TestRefusedAtIngressRequiresTheRecordedReason(t *testing.T) {
 	// the manager's approval. It is terminal too, and it is not this.
 	code := transaction.ReasonIntentInvalid
 	decided := transactionIn(transaction.StateFailed)
-	decided.FailureCode = &code
+	decided.FailureCode = null.From(code)
 	decided.Decision = &transaction.StoredDecision{Decision: transaction.DecisionApproved}
 	require.False(t, decided.RefusedAtIngress())
 }
@@ -233,7 +234,7 @@ func TestParticipationCompletesOnlyTheLocalWork(t *testing.T) {
 	t.Parallel()
 	value := transactionIn(transaction.StateSigning)
 	value.Decision = &transaction.StoredDecision{ArtifactHash: "approval"}
-	attempt := ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7()))
+	attempt := ids.AttemptID(uuid.Must(uuid.NewV7()))
 	value.SigningAttemptID = attempt
 	require.NoError(t, value.MarkParticipationCompleted(signingInstant()))
 	require.Equal(t, transaction.StateParticipationCompleted, value.State)
@@ -243,5 +244,5 @@ func TestParticipationCompletesOnlyTheLocalWork(t *testing.T) {
 	require.Equal(t, "approval", value.Decision.ArtifactHash)
 	require.Equal(t, attempt, value.SigningAttemptID)
 	require.Equal(t, signingInstant(), value.UpdatedAt)
-	require.NoError(t, value.StartSigning(ids.AttemptIDFromUUID(uuid.Must(uuid.NewV7())), signingInstant()))
+	require.NoError(t, value.StartSigning(ids.AttemptID(uuid.Must(uuid.NewV7())), signingInstant()))
 }

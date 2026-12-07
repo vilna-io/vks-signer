@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -109,9 +110,9 @@ func TestTheLoserOfARemintRaceIsRefusedWithoutRecordingReuse(t *testing.T) {
 	stage.seedAccount(t, sample)
 
 	left := stage.node(t, sample,
-		ids.AttemptIDFromUUID(uuid.MustParse("7e111111-0000-4000-8000-000000000001")))
+		ids.AttemptID(uuid.MustParse("7e111111-0000-4000-8000-000000000001")))
 	right := stage.node(t, sample,
-		ids.AttemptIDFromUUID(uuid.MustParse("7e222222-0000-4000-8000-000000000002")))
+		ids.AttemptID(uuid.MustParse("7e222222-0000-4000-8000-000000000002")))
 
 	raced := stage.race(t, left, right, pairing.ErrorControlOverload, 1)
 
@@ -182,12 +183,12 @@ func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
 
 	// Nothing was born: no account, no epoch, and no MPC work started.
 	admitted, err := postgres.NewAccountRepo(stage.handle).GetByAccountID(
-		t.Context(), ids.AccountIDFromUUID(fresh.accountID))
+		t.Context(), ids.AccountID(fresh.accountID))
 	require.NoError(t, err)
 	require.Nil(t, admitted, "a refused attempt left an admitted account behind")
 
 	epoch, err := postgres.NewEpochRepo(stage.handle).GetByAccountIDAndKeyEpoch(
-		t.Context(), ids.AccountIDFromUUID(fresh.accountID), 0)
+		t.Context(), ids.AccountID(fresh.accountID), 0)
 	require.NoError(t, err)
 	require.Nil(t, epoch, "a refused attempt left an account epoch behind")
 
@@ -197,7 +198,7 @@ func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
 	// And the vault is free: nothing holds its one key-generation slot, so the
 	// operator can create the account again.
 	unfinished, err := postgres.NewAccountRepo(stage.handle).CountUnfinishedByVault(
-		t.Context(), ids.VaultIDFromUUID(fresh.vaultID))
+		t.Context(), ids.VaultID(fresh.vaultID))
 	require.NoError(t, err)
 	require.Zero(t, unfinished, "a refused attempt left the vault holding a provisioning account")
 
@@ -325,14 +326,14 @@ func (r *raceStage) seedVault(t *testing.T, sample *fixture) {
 
 		require.True(t, inserted)
 
-		row, err := vaults.GetLockByVaultID(ctx, ids.VaultIDFromUUID(sample.vaultID))
+		row, err := vaults.GetLockByVaultID(ctx, ids.VaultID(sample.vaultID))
 		if err != nil {
 			return err
 		}
 
 		row.State = vault.StateAccepted
 		row.Acceptance = storedVaultAcceptance([]byte("the race stage's stored acceptance"), nil)
-		row.DecidedAt = &row.Acceptance.DecidedAt
+		row.DecidedAt = null.From(row.Acceptance.DecidedAt)
 		row.UpdatedAt = row.Acceptance.DecidedAt
 
 		affected, err := vaults.UpdateDecision(ctx, row)
@@ -357,7 +358,7 @@ func (r *raceStage) seedAccount(t *testing.T, sample *fixture) {
 
 	r.seedVault(t, sample)
 
-	created, err := account.New(ids.VaultIDFromUUID(sample.vaultID), sample.accountM, testNow())
+	created, err := account.New(ids.VaultID(sample.vaultID), sample.accountM, testNow())
 	require.NoError(t, err)
 
 	require.NoError(t, r.manager.Do(t.Context(), func(ctx context.Context) error {
@@ -519,7 +520,7 @@ func newRaceSigner(t *testing.T, handle *postgres.Database) *liveSigner {
 	require.NoError(t, err)
 
 	self := &liveSigner{
-		signerID: ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
+		signerID: ids.SignerID(uuid.Must(uuid.NewV7())),
 		identity: private, public: public, encPublic: encPublic, encPrivate: encPrivate,
 		handle: handle, vaults: nil, ceremonies: nil, transactions: nil, decisions: nil,
 		accounts: nil, worker: nil, relay: nil,

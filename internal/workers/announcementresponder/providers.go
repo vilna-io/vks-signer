@@ -1,8 +1,6 @@
 package announcementresponder
 
 import (
-	"time"
-
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
@@ -84,5 +82,3 @@ func ProvideEnvelopes(custodian *keyprotector.SignerCustodian) Envelopes { retur
 func ProvideAdoptedAttempts(ceremonies *accountservice.Ceremonies) AdoptedAttempts {
 	return ceremonies
 }
-
-func ProvideClock() Clock { return time.Now }

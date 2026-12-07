@@ -89,7 +89,7 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 	// An approval commits a decision and nothing else: no attempt is adopted
 	// and no result exists yet. API success is not a claim that anything was
 	// signed with the account key.
-	require.Nil(t, result.Item.SigningAttemptID)
+	require.False(t, result.Item.SigningAttemptID.Valid)
 	require.Empty(t, result.Item.TransactionHash)
 	require.Empty(t, result.Item.ResultPayloadHash)
 }
@@ -329,11 +329,11 @@ func TestDecideRefusesALockedRowWhoseImmutableAxesMovedByOneByte(t *testing.T) {
 			value.IntentHash = testOtherIntentHash
 		},
 		"the account": func(value *transactiondomain.Transaction) {
-			value.AccountID = ids.AccountIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000299"))
+			value.AccountID = ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-000000000299"))
 		},
 		"the key epoch": func(value *transactiondomain.Transaction) { value.KeyEpoch++ },
 		"the intent identifier": func(value *transactiondomain.Transaction) {
-			value.IntentID = ids.IntentIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000298"))
+			value.IntentID = ids.IntentID(uuid.MustParse("01993c3c-0000-7000-8000-000000000298"))
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

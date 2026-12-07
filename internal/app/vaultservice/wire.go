@@ -16,7 +16,6 @@ var CoreProviderSet = wire.NewSet(
 	ProvideRepository,
 	ProvideManager,
 	ProvideAuditAppender,
-	ProvideClock,
 )
 
 // ProviderSet is the manager-facing API process's graph: the core plus the
@@ -36,4 +35,4 @@ var AuthenticatedProviderSet = wire.NewSet(ProvideAuthorizer,
 	ProvideRepository,
 	ProvideManager,
 	ProvideAuditAppender,
-	ProvideClock, ProvideIdentity)
+	ProvideIdentity)

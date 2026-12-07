@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
@@ -42,7 +43,7 @@ func InitReporter(cfg config.ReporterConfig, binaryName string) error {
 	})
 	if err != nil {
 		// SDK parse errors can contain the supplied destination credential.
-		return errReporterDestination
+		return werr.Wrap(errReporterDestination)
 	}
 	log.Info().Str("environment", cfg.Environment).Msg("error reporting enabled")
 

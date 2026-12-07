@@ -6,6 +6,9 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
@@ -36,7 +39,7 @@ func edgeAdmitted(from, to State) bool {
 }
 
 func forbidden(from, to fmt.Stringer) error {
-	return fmt.Errorf("%w: from %s to %s", ErrTransitionForbidden, from, to)
+	return werr.Wrapf(ErrTransitionForbidden, "from %s to %s", from, to)
 }
 
 // Approve commits the manager's approval: the state moves and the signed
@@ -142,7 +145,7 @@ var ErrReasonMissing = errors.New("a terminal failure records no reason")
 // lets the Hub remint).
 func (t *Transaction) Fail(code string, now time.Time) error {
 	if code == "" {
-		return ErrReasonMissing
+		return werr.Wrap(ErrReasonMissing)
 	}
 
 	if !edgeAdmitted(t.State, StateFailed) {
@@ -150,7 +153,7 @@ func (t *Transaction) Fail(code string, now time.Time) error {
 	}
 
 	t.State = StateFailed
-	t.FailureCode = &code
+	t.FailureCode = null.From(code)
 	t.UpdatedAt = now
 
 	return nil
@@ -172,7 +175,7 @@ func (t *Transaction) Fail(code string, now time.Time) error {
 // double that yields such a row is answered here instead of dereferencing a
 // nil pointer on the Hub-facing ingress.
 func (t *Transaction) RefusedAtIngress() bool {
-	return t != nil && t.State == StateFailed && t.Decision == nil && t.FailureCode != nil
+	return t != nil && t.State == StateFailed && t.Decision == nil && t.FailureCode.Valid
 }
 
 // AwaitingDecision reports whether the manager may still decide this

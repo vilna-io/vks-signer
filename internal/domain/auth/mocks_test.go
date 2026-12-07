@@ -8,8 +8,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/gokern/paging"
 	mock "github.com/stretchr/testify/mock"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // NewMockRepository creates a new instance of MockRepository. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.

@@ -3,13 +3,13 @@ package bootstrap
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/gokern/taskgroup"
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -112,7 +112,7 @@ func HTTPServerTask(
 
 	listener, err := listenConfig.Listen(context.Background(), "tcp", server.Addr)
 	if err != nil {
-		return taskgroup.Task{}, nil, fmt.Errorf("listening for %s on %s: %w", name, server.Addr, err)
+		return taskgroup.Task{}, nil, werr.Wrapf(err, "listening for %s on %s", name, server.Addr)
 	}
 
 	// Every request runs under handlerContext and inside handlers: the first
@@ -153,7 +153,7 @@ func HTTPServerTask(
 		// and the drain below is an Interrupt. A second synchronisation would
 		// duplicate that guarantee and no test could tell it apart.
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			return fmt.Errorf("serving %s: %w", name, serveErr)
+			return werr.Wrapf(serveErr, "serving %s", name)
 		}
 
 		return nil

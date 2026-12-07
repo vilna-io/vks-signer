@@ -156,7 +156,7 @@ func (h *Hub) CompleteEnrollment(
 	h.CompleteRequests++
 	h.CompletedWith = pairing.EnrollmentSubmission{
 		Token:               request.GetToken(),
-		SignerID:            ids.SignerIDFromUUID(id),
+		SignerID:            ids.SignerID(id),
 		IdentityPublicKey:   request.GetIdentityPublicKey(),
 		EncryptionPublicKey: request.GetEncryptionPublicKey(),
 		SignedAtUnixMs:      request.GetSignedAtUnixMs(),

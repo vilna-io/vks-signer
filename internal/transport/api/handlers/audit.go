@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
@@ -26,7 +26,7 @@ func (h *Handler) ListAuditEvents(
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reading the audit-event page: %w", err)
+		return nil, werr.Wrapf(err, "reading the audit-event page")
 	}
 
 	return &oas.ListAuditEventsResponse{

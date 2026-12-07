@@ -44,7 +44,7 @@ func newRelayParty(t *testing.T) relayParty {
 	require.NoError(t, err)
 
 	return relayParty{
-		signerID:   ids.SignerIDFromUUID(uuid.New()),
+		signerID:   ids.SignerID(uuid.New()),
 		identity:   private,
 		public:     public,
 		encryption: encPrivate,
@@ -136,8 +136,8 @@ func newUnopenedFixtureWith(
 	relay := NewRelay(envelopes, adopted, func() time.Time { return now })
 
 	binding := mpc.AttemptBinding{
-		AttemptID:           ids.AttemptIDFromUUID(uuid.New()),
-		AccountID:           ids.AccountIDFromUUID(uuid.New()),
+		AttemptID:           ids.AttemptID(uuid.New()),
+		AccountID:           ids.AccountID(uuid.New()),
 		AccountManifestHash: hash32(0x00),
 		KeyEpoch:            0,
 		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
@@ -667,7 +667,7 @@ func TestARelayRefusalIsCorrelatedFromTheSignedHeader(t *testing.T) {
 	header := fixture.header(1)
 	env := fixture.sealed(t, header, []byte("relabelled"))
 
-	stranger := ids.AttemptIDFromUUID(uuid.New())
+	stranger := ids.AttemptID(uuid.New())
 	env.AttemptID = stranger
 
 	answer := fixture.fromShape(t, env)
@@ -683,8 +683,8 @@ func TestARelayRefusalIsCorrelatedFromTheSignedHeader(t *testing.T) {
 
 	// Everything else still comes from the SIGNED header rather than from the
 	// projections beside it.
-	require.Equal(t, ids.MessageIDFromUUID(header.MessageID), answer.Error.MessageID)
-	require.Equal(t, ids.AccountIDFromUUID(header.AccountID), answer.Error.AccountID)
+	require.Equal(t, ids.MessageID(header.MessageID), answer.Error.MessageID)
+	require.Equal(t, ids.AccountID(header.AccountID), answer.Error.AccountID)
 	require.Equal(t, []byte(header.AccountManifestHash), answer.Error.AccountManifestHash)
 
 	require.NotNil(t, answer.Error.KeyEpoch, "a signed header names an epoch, and this refusal dropped it")
@@ -828,7 +828,7 @@ func TestASequenceGapIsHeldUntilTheMissingEnvelopeArrives(t *testing.T) {
 func TestAnEnvelopeForARestartedAttemptSaysTheNativeStateIsLost(t *testing.T) {
 	t.Parallel()
 
-	lost := ids.AttemptIDFromUUID(uuid.New())
+	lost := ids.AttemptID(uuid.New())
 	fixture := newRelayFixtureWith(t, storedAttempts{row: &account.Attempt{
 		AttemptID: lost, State: account.AttemptStateNativeStateLost,
 	}})
@@ -957,7 +957,7 @@ func TestWhatAnUnknownAttemptIsAnsweredComesFromItsRow(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			elsewhere := ids.AttemptIDFromUUID(uuid.New())
+			elsewhere := ids.AttemptID(uuid.New())
 
 			row := &account.Attempt{AttemptID: elsewhere, State: tc.state}
 			if tc.state == "" {
@@ -1236,8 +1236,8 @@ func TestExtendedLeaseAdmitsAnEnvelopePastTheOriginalDeadline(t *testing.T) {
 	relay := NewRelay(realEnvelopes{party: self}, storedAttempts{row: nil}, clock)
 
 	binding := mpc.AttemptBinding{
-		AttemptID:           ids.AttemptIDFromUUID(uuid.New()),
-		AccountID:           ids.AccountIDFromUUID(uuid.New()),
+		AttemptID:           ids.AttemptID(uuid.New()),
+		AccountID:           ids.AccountID(uuid.New()),
 		AccountManifestHash: hash32(0x00),
 		KeyEpoch:            0,
 		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,

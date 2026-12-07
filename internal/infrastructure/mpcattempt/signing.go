@@ -3,8 +3,8 @@ package mpcattempt
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -30,7 +30,7 @@ func (e *Execution) RunSigning(ctx context.Context, request mpc.SigningRequest) 
 
 	self, err := e.identity.Metadata(ctx)
 	if err != nil {
-		return none, nil, fmt.Errorf("reading this signer's identity: %w", err)
+		return none, nil, werr.Wrapf(err, "reading this signer's identity")
 	}
 
 	committed, err := e.committed(ctx, request.Attempt)
@@ -72,7 +72,7 @@ func (e *Execution) RunSigning(ctx context.Context, request mpc.SigningRequest) 
 		signRequest(self.SignerID, request.Quorum, committed, material, signing.plan.Requests),
 		share, opened.Transport)
 	if err != nil {
-		return none, release, fmt.Errorf("running the transaction signature: %w", err)
+		return none, release, werr.Wrapf(err, "running the transaction signature")
 	}
 
 	if len(signatures) == 0 {
@@ -100,7 +100,7 @@ func (e *Execution) planFor(
 
 	intent := request.Intent
 	if intent == nil {
-		return none, fmt.Errorf("%w: this signing attempt carries no intent", transaction.ErrIntentInvalid)
+		return none, werr.Wrapf(transaction.ErrIntentInvalid, "this signing attempt carries no intent")
 	}
 
 	// The intent is checked against the account this attempt actually holds
@@ -110,27 +110,40 @@ func (e *Execution) planFor(
 	if intent.AccountManifestHash != committed.accountManifestHash ||
 		intent.AccountID != request.Attempt.AccountID.UUID() ||
 		intent.KeyEpoch != uint64(request.Attempt.KeyEpoch) {
-		return none, fmt.Errorf("%w: this intent does not name account %s at epoch %d",
-			mpc.ErrManifestMismatch, request.Attempt.AccountID, request.Attempt.KeyEpoch)
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"this intent does not name account %s at epoch %d",
+			request.Attempt.AccountID,
+			request.Attempt.KeyEpoch,
+		)
 	}
 
 	// The account is one format and one key; the set resolves the family off
 	// the format and the network off the set that format admits.
 	chainAccount, err := chain.NewAccount(committed.account.AddressFormat, material.PublicKey)
 	if err != nil {
-		return none, fmt.Errorf("building the account this attempt runs under: %w: %w",
-			transaction.ErrIntentInvalid, err)
+		return none, werr.Wrapf(
+			errors.Join(transaction.ErrIntentInvalid, err),
+			"building the account this attempt runs under",
+		)
 	}
 
 	family, err := e.chains.Resolve(chainAccount, intent.ChainGID)
 	if err != nil {
 		if errors.Is(err, chain.ErrChainGIDUnsupported) {
-			return none, fmt.Errorf("%w: chain %q is not one an %s account may be used on: %w",
-				transaction.ErrIntentInvalid, intent.ChainGID, committed.account.AddressFormat, err)
+			return none, werr.Wrapf(
+				errors.Join(transaction.ErrIntentInvalid, err),
+				"chain %q is not one an %s account may be used on",
+				intent.ChainGID,
+				committed.account.AddressFormat,
+			)
 		}
 
-		return none, fmt.Errorf("%w: chain %q resolves to no family this process serves: %w",
-			transaction.ErrUnsupportedProtocol, intent.ChainGID, err)
+		return none, werr.Wrapf(
+			errors.Join(transaction.ErrUnsupportedProtocol, err),
+			"chain %q resolves to no family this process serves",
+			intent.ChainGID,
+		)
 	}
 
 	prepared := intent.ChainIntent()
@@ -146,8 +159,10 @@ func (e *Execution) planFor(
 	// the wrapper is what a renderer may show.
 	plan, err := family.Prepare(chainAccount, prepared)
 	if err != nil {
-		return none, fmt.Errorf("preparing the transaction for signing: %w: %w",
-			transaction.ErrIntentInvalid, &transaction.WithheldCauseError{Cause: err})
+		return none, werr.Wrapf(
+			errors.Join(transaction.ErrIntentInvalid, &transaction.WithheldCauseError{Cause: err}),
+			"preparing the transaction for signing",
+		)
 	}
 
 	return signingPlan{family: family, intent: prepared, plan: plan}, nil
@@ -181,7 +196,7 @@ func assembleResult(
 
 	assembled, err := signing.family.Assemble(signing.intent, signing.plan, signatures)
 	if err != nil {
-		return none, fmt.Errorf("assembling the signed transaction: %w", err)
+		return none, werr.Wrapf(err, "assembling the signed transaction")
 	}
 
 	result := artifacts.TransactionResult{
@@ -198,7 +213,7 @@ func assembleResult(
 
 	err = result.Validate()
 	if err != nil {
-		return none, fmt.Errorf("validating the transaction result this attempt produced: %w", err)
+		return none, werr.Wrapf(err, "validating the transaction result this attempt produced")
 	}
 
 	return mpc.SigningResult{

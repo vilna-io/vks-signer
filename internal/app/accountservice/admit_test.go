@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/protocol"
@@ -18,7 +19,6 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // The admission ladder, in the order the brief states it: the vault hash must
@@ -214,7 +214,7 @@ func (admitTestManager) DoConsistentRead(ctx context.Context, fn func(context.Co
 // admittedVault is one vault row behind the manifest's own hash.
 func admittedVault(manifestVaultHash string, state vault.State) *vault.Vault {
 	return &vault.Vault{
-		VaultID:   ids.VaultIDFromUUID(uuid.Must(uuid.NewV7())),
+		VaultID:   ids.VaultID(uuid.Must(uuid.NewV7())),
 		State:     state,
 		VaultHash: manifestVaultHash,
 	}
@@ -227,7 +227,7 @@ func TestAdmitRefusesForeignVaultHash(t *testing.T) {
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
 	harness.vaults.vault = nil
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 
 	_, err := harness.service.Admit(t.Context(), manifest)
 	require.ErrorIs(t, err, errorz.VaultNotFound)
@@ -244,7 +244,7 @@ func TestAdmitRefusesUnacceptedVault(t *testing.T) {
 
 	for _, state := range []vault.State{vault.StateInvited, vault.StateRejected, vault.StateExpired} {
 		harness := newAdmitHarness(state, 1000)
-		manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+		manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 		harness.vaults.vault = admittedVault(manifest.VaultHash, state)
 
 		_, err := harness.service.Admit(t.Context(), manifest)
@@ -268,7 +268,7 @@ func TestAdmitRefusesUnknownSuite(t *testing.T) {
 			Backend: "cb-mpc-go",
 			Version: "cb-mpc/v0.2.1+cb-mpc-go/v0.1.0-beta",
 		})
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
 
 	_, err := harness.service.Admit(t.Context(), manifest)
@@ -286,7 +286,7 @@ func TestAdmitRefusesBeyondMaxAccounts(t *testing.T) {
 
 	harness := newAdmitHarness(vault.StateAccepted, 2)
 	harness.accounts.count = 2
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
 
 	_, err := harness.service.Admit(t.Context(), manifest)
@@ -306,7 +306,7 @@ func TestAdmitWritesAccountCreatedAudit(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
 
 	admitted, err := harness.service.Admit(t.Context(), manifest)
@@ -329,7 +329,7 @@ func TestAdmitConvergesOnTheAccountItAlreadyHolds(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1)
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
 
 	first, err := harness.service.Admit(t.Context(), manifest)
@@ -351,7 +351,7 @@ func TestAdmitRefusesAManifestThatContradictsTheStoredAccount(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
 
 	_, err := harness.service.Admit(t.Context(), manifest)
@@ -372,7 +372,7 @@ func TestAdmitRefusesAMalformedManifest(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	manifest.ExpiresAtUnixMs = manifest.CreatedAtUnixMs // the window inverts
 
 	_, err := harness.service.Admit(t.Context(), manifest)
@@ -388,7 +388,7 @@ func TestAdmitRefusesAKeyEpochItCannotStore(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	manifest.KeyEpoch = math.MaxInt64 + 1
 	require.NoError(t, manifest.Validate(), "the bound is this door's own, not vks-core's")
 
@@ -406,14 +406,14 @@ func TestAdmitRefusesASecondAccountWhileTheVaultIsStillProvisioning(t *testing.T
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
-	first := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	first := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(first.VaultHash, vault.StateAccepted)
 
 	admitted, err := harness.service.Admit(t.Context(), first)
 	require.NoError(t, err)
 	require.Equal(t, account.StateProvisioning, admitted.State)
 
-	second := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	second := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	second.VaultHash = first.VaultHash
 
 	_, err = harness.service.Admit(t.Context(), second)
@@ -433,7 +433,7 @@ func TestAdmitAdmitsTheNextAccountOnceTheVaultIsFree(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
-	first := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	first := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(first.VaultHash, vault.StateAccepted)
 
 	admitted, err := harness.service.Admit(t.Context(), first)
@@ -442,7 +442,7 @@ func TestAdmitAdmitsTheNextAccountOnceTheVaultIsFree(t *testing.T) {
 	// The ceremony finished: the account left PROVISIONING.
 	harness.accounts.stored[admitted.AccountID].State = account.StateActive
 
-	second := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	second := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	second.VaultHash = first.VaultHash
 
 	_, err = harness.service.Admit(t.Context(), second)
@@ -462,7 +462,7 @@ func TestAdmitRefusesAMalformedManifestReusingAStoredAccountID(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
-	manifest := liveManifest(ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())))
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
 
 	stored, err := harness.service.Admit(t.Context(), manifest)

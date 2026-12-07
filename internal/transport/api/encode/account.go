@@ -17,9 +17,9 @@ func ToAccount(value view.Account) oas.Account {
 		KeyEpoch:        value.KeyEpoch,
 		State:           oas.AccountState(value.State),
 		PublicKey:       value.PublicKey,
-		Address:         optStringPtr(value.Address),
-		CertificateHash: optHashPtr(value.CertificateHash),
-		FailureCode:     optStringPtr(value.FailureCode),
+		Address:         optStringNull(value.Address),
+		CertificateHash: optHashNull(value.CertificateHash),
+		FailureCode:     optStringNull(value.FailureCode),
 		// failure_detail is declared by the contract but owned by the key
 		// epoch, not the account row — the domain's account carries only the
 		// code. The field stays absent here until the account aggregate itself

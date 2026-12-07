@@ -2,12 +2,12 @@ package api_test
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -226,33 +226,44 @@ func TestPairingRefusalsBecomeTheirContractResponses(t *testing.T) {
 		code    string
 	}{
 		"a malformed token": {
-			failure: fmt.Errorf("parsing the enrollment token: %w: %w",
-				errorz.PairingTokenMalformed, pairing.ErrTokenMalformed),
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingTokenMalformed, pairing.ErrTokenMalformed),
+				"parsing the enrollment token",
+			),
 			status: http.StatusBadRequest, code: "pairing.token_malformed",
 		},
 		"a token the Hub refused": {
-			failure: fmt.Errorf("refused: %w", pairing.ErrTokenRefused),
+			failure: werr.Wrapf(pairing.ErrTokenRefused, "refused"),
 			status:  http.StatusBadRequest, code: "pairing.token_refused",
 		},
 		"a signer that is already paired": {
-			failure: fmt.Errorf("this signer is already paired with a Hub: %w: %w",
-				errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
+				"this signer is already paired with a Hub",
+			),
 			status: http.StatusConflict, code: "pairing.already_paired",
 		},
 		"a different attempt already pending": {
-			failure: fmt.Errorf("a different Hub pairing is already pending confirmation: %w: %w",
-				errorz.PairingAlreadyPending, pairing.ErrEnrollmentPending),
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingAlreadyPending, pairing.ErrEnrollmentPending),
+				"a different Hub pairing is already pending confirmation",
+			),
 			status: http.StatusConflict, code: "pairing.already_pending",
 		},
 		"a Hub answering another relay address": {
-			failure: fmt.Errorf("the Hub answered from a relay the token does not name: %w: %w",
-				errorz.PairingHubRelayMismatch, pairing.ErrHubSubstitution),
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingHubRelayMismatch, pairing.ErrHubSubstitution),
+				"the Hub answered from a relay the token does not name",
+			),
 			status: http.StatusConflict, code: "pairing.hub_relay_mismatch",
 		},
 		"a Hub that cannot be reached": {
-			failure: fmt.Errorf("dialing the Hub: %w: %w",
-				errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
-			status: http.StatusServiceUnavailable, code: "pairing.hub_unavailable",
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
+				"dialing the Hub",
+			),
+			status: http.StatusServiceUnavailable,
+			code:   "pairing.hub_unavailable",
 		},
 	}
 
@@ -281,37 +292,48 @@ func TestPairingRefusalsBecomeTheirContractResponses(t *testing.T) {
 		code    string
 	}{
 		"nothing pending": {
-			failure: fmt.Errorf("no Hub pairing is pending confirmation: %w: %w",
-				errorz.PairingNotPending, pairing.ErrNoPendingEnrollment),
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingNotPending, pairing.ErrNoPendingEnrollment),
+				"no Hub pairing is pending confirmation",
+			),
 			status: http.StatusUnprocessableEntity, code: "pairing.not_pending",
 		},
 		"an expired attempt": {
-			failure: fmt.Errorf("the pending Hub pairing has expired: %w: %w",
-				errorz.PairingExpired, pairing.ErrEnrollmentExpired),
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingExpired, pairing.ErrEnrollmentExpired),
+				"the pending Hub pairing has expired",
+			),
 			status: http.StatusUnprocessableEntity, code: "pairing.expired",
 		},
 		"a substituted identity": {
-			failure: fmt.Errorf("the Hub completed the enrollment with a different identity public key: %w: %w",
-				errorz.PairingHubKeyMismatch, pairing.ErrHubSubstitution),
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingHubKeyMismatch, pairing.ErrHubSubstitution),
+				"the Hub completed the enrollment with a different identity public key",
+			),
 			status: http.StatusConflict, code: "pairing.hub_key_mismatch",
 		},
 		"a rejected signer identity": {
-			failure: fmt.Errorf("rejected: %w", pairing.ErrIdentityRejected),
+			failure: werr.Wrapf(pairing.ErrIdentityRejected, "rejected"),
 			status:  http.StatusConflict, code: "pairing.identity_rejected",
 		},
 		"a pairing committed meanwhile": {
-			failure: fmt.Errorf("this signer is already paired with a Hub: %w: %w",
-				errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
+				"this signer is already paired with a Hub",
+			),
 			status: http.StatusConflict, code: "pairing.already_paired",
 		},
 		"a token the Hub disowned before confirm": {
-			failure: fmt.Errorf("refused: %w", pairing.ErrTokenRefused),
+			failure: werr.Wrapf(pairing.ErrTokenRefused, "refused"),
 			status:  http.StatusUnprocessableEntity, code: "pairing.token_refused",
 		},
 		"a Hub that cannot be reached": {
-			failure: fmt.Errorf("dialing the Hub: %w: %w",
-				errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
-			status: http.StatusServiceUnavailable, code: "pairing.hub_unavailable",
+			failure: werr.Wrapf(
+				errors.Join(errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
+				"dialing the Hub",
+			),
+			status: http.StatusServiceUnavailable,
+			code:   "pairing.hub_unavailable",
 		},
 	}
 
@@ -359,36 +381,52 @@ func TestEveryPairingRefusalUsesADeclaredStatus(t *testing.T) {
 		{
 			path: "/v1/hub-pairing/actions/begin", statuses: beginStatuses,
 			failures: []error{
-				fmt.Errorf("parsing the enrollment token: %w: %w",
-					errorz.PairingTokenMalformed, pairing.ErrTokenMalformed),
-				fmt.Errorf("refused: %w", pairing.ErrTokenRefused),
-				fmt.Errorf("this signer is already paired with a Hub: %w: %w",
-					errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
-				fmt.Errorf("a different Hub pairing is already pending confirmation: %w: %w",
-					errorz.PairingAlreadyPending, pairing.ErrEnrollmentPending),
-				fmt.Errorf("the pending Hub pairing has expired: %w: %w",
-					errorz.PairingExpired, pairing.ErrEnrollmentExpired),
-				fmt.Errorf("the Hub answered from a relay the token does not name: %w: %w",
-					errorz.PairingHubRelayMismatch, pairing.ErrHubSubstitution),
-				fmt.Errorf("dialing the Hub: %w: %w",
-					errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
+				werr.Wrapf(
+					errors.Join(errorz.PairingTokenMalformed, pairing.ErrTokenMalformed),
+					"parsing the enrollment token",
+				),
+				werr.Wrapf(pairing.ErrTokenRefused, "refused"),
+				werr.Wrapf(
+					errors.Join(errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
+					"this signer is already paired with a Hub",
+				),
+				werr.Wrapf(
+					errors.Join(errorz.PairingAlreadyPending, pairing.ErrEnrollmentPending),
+					"a different Hub pairing is already pending confirmation",
+				),
+				werr.Wrapf(
+					errors.Join(errorz.PairingExpired, pairing.ErrEnrollmentExpired),
+					"the pending Hub pairing has expired",
+				),
+				werr.Wrapf(
+					errors.Join(errorz.PairingHubRelayMismatch, pairing.ErrHubSubstitution),
+					"the Hub answered from a relay the token does not name",
+				),
+				werr.Wrapf(errors.Join(errorz.PairingHubUnavailable, pairing.ErrHubUnavailable), "dialing the Hub"),
 			},
 		},
 		{
 			path: "/v1/hub-pairing/actions/confirm", statuses: confirmStatuses,
 			failures: []error{
-				fmt.Errorf("no Hub pairing is pending confirmation: %w: %w",
-					errorz.PairingNotPending, pairing.ErrNoPendingEnrollment),
-				fmt.Errorf("the pending Hub pairing has expired: %w: %w",
-					errorz.PairingExpired, pairing.ErrEnrollmentExpired),
-				fmt.Errorf("the Hub completed the enrollment with a different identity public key: %w: %w",
-					errorz.PairingHubKeyMismatch, pairing.ErrHubSubstitution),
-				fmt.Errorf("rejected: %w", pairing.ErrIdentityRejected),
-				fmt.Errorf("this signer is already paired with a Hub: %w: %w",
-					errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
-				fmt.Errorf("refused: %w", pairing.ErrTokenRefused),
-				fmt.Errorf("dialing the Hub: %w: %w",
-					errorz.PairingHubUnavailable, pairing.ErrHubUnavailable),
+				werr.Wrapf(
+					errors.Join(errorz.PairingNotPending, pairing.ErrNoPendingEnrollment),
+					"no Hub pairing is pending confirmation",
+				),
+				werr.Wrapf(
+					errors.Join(errorz.PairingExpired, pairing.ErrEnrollmentExpired),
+					"the pending Hub pairing has expired",
+				),
+				werr.Wrapf(
+					errors.Join(errorz.PairingHubKeyMismatch, pairing.ErrHubSubstitution),
+					"the Hub completed the enrollment with a different identity public key",
+				),
+				werr.Wrapf(pairing.ErrIdentityRejected, "rejected"),
+				werr.Wrapf(
+					errors.Join(errorz.PairingAlreadyPaired, pairing.ErrAlreadyPaired),
+					"this signer is already paired with a Hub",
+				),
+				werr.Wrapf(pairing.ErrTokenRefused, "refused"),
+				werr.Wrapf(errors.Join(errorz.PairingHubUnavailable, pairing.ErrHubUnavailable), "dialing the Hub"),
 			},
 		},
 	}
@@ -434,8 +472,7 @@ func TestNoPairingResponseEverCarriesTheToken(t *testing.T) {
 	// service builds — the pairing service is tested for exactly that — but
 	// the error chain is hostile here on purpose, so the pin holds whatever
 	// a raise site does with its message.
-	hostile := fmt.Errorf("the token %s is malformed: %w",
-		token, errorz.PairingTokenMalformed)
+	hostile := werr.Wrapf(errorz.PairingTokenMalformed, "the token %s is malformed", token)
 
 	cases := map[string]struct {
 		method string
@@ -460,8 +497,11 @@ func TestNoPairingResponseEverCarriesTheToken(t *testing.T) {
 			method: http.MethodPost, path: "/v1/hub-pairing/actions/begin",
 			body: `{"enrollment_token":"` + token + `"}`,
 			deps: &deps{pairing: &stubPairing{
-				beginErr: fmt.Errorf("the body %s is malformed: %w",
-					strings.TrimPrefix(token, "vksenroll:v1:"), errorz.PairingTokenMalformed),
+				beginErr: werr.Wrapf(
+					errorz.PairingTokenMalformed,
+					"the body %s is malformed",
+					strings.TrimPrefix(token, "vksenroll:v1:"),
+				),
 			}, settings: testNamedSettings()},
 		},
 		"begin succeeding": {
@@ -498,16 +538,16 @@ func TestNoPairingResponseEverCarriesTheToken(t *testing.T) {
 			method: http.MethodPost, path: "/v1/hub-pairing/actions/begin",
 			body: `{"enrollment_token":"` + token + `"}`,
 			deps: &deps{pairing: &stubPairing{
-				beginErr: fmt.Errorf("reading the singleton while redeeming %s: %w",
-					token, errors.New("unreachable")),
+				beginErr: werr.Wrapf(errors.New("unreachable"), "reading the singleton while redeeming %s", token),
 			}, settings: testNamedSettings()},
 		},
 		"confirm refusing": {
 			method: http.MethodPost, path: "/v1/hub-pairing/actions/confirm",
 			deps: &deps{pairing: &stubPairing{
-				confirmErr: fmt.Errorf(
-					"the Hub completed the enrollment with a different identity public key: %w: %w",
-					errorz.PairingHubKeyMismatch, pairing.ErrHubSubstitution),
+				confirmErr: werr.Wrapf(
+					errors.Join(errorz.PairingHubKeyMismatch, pairing.ErrHubSubstitution),
+					"the Hub completed the enrollment with a different identity public key",
+				),
 			}},
 		},
 	}

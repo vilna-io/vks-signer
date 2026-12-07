@@ -3,12 +3,12 @@ package auditservice_test
 import (
 	"testing"
 
+	"github.com/gokern/paging"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func TestAuditPaginationBuild(t *testing.T) {

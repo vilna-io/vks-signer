@@ -91,7 +91,7 @@ func TestTheAnnouncedDeadlineFollowsTheHeldValue(t *testing.T) {
 	t.Parallel()
 
 	control := pairing.Control{
-		AttemptID:      ids.AttemptIDFromUUID(uuid.New()),
+		AttemptID:      ids.AttemptID(uuid.New()),
 		DeadlineUnixMs: moment().Add(time.Minute).UnixMilli(),
 	}
 

@@ -3,11 +3,12 @@ package announcementresponder
 import (
 	"bytes"
 	"context"
-	"fmt"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/identity"
@@ -51,7 +52,7 @@ type AdoptedAttempts interface {
 type Relay struct {
 	envelopes Envelopes
 	adopted   AdoptedAttempts
-	now       Clock
+	now       func() time.Time
 
 	mu             sync.Mutex
 	attempts       map[ids.AttemptID]*liveAttempt
@@ -60,7 +61,7 @@ type Relay struct {
 	attachment     *relayAttachment
 	retryCursor    *liveAttempt
 	retryAfter     time.Time
-	retryNow       Clock
+	retryNow       func() time.Time
 	retryPreferred *retryPreference
 
 	// stopped is set once by Stop before the shutdown sweep. Open checks it
@@ -75,7 +76,7 @@ type Relay struct {
 
 // NewRelay builds the registry. It holds no session: one is published by the
 // runtime for the life of each connection.
-func NewRelay(envelopes Envelopes, adopted AdoptedAttempts, now Clock) *Relay {
+func NewRelay(envelopes Envelopes, adopted AdoptedAttempts, now func() time.Time) *Relay {
 	return &Relay{
 		envelopes: envelopes, adopted: adopted, now: now,
 		mu:           sync.Mutex{},
@@ -344,8 +345,11 @@ func (r *Relay) Open(
 		cancel()
 
 		return mpc.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
-			fmt.Errorf("%w: this process is shutting down and refuses to start attempt %s",
-				ErrRelayStopped, binding.AttemptID)
+			werr.Wrapf(
+				ErrRelayStopped,
+				"this process is shutting down and refuses to start attempt %s",
+				binding.AttemptID,
+			)
 	}
 
 	if _, running := r.attempts[binding.AttemptID]; running {
@@ -357,7 +361,7 @@ func (r *Relay) Open(
 		// checking the error would otherwise carry a nil context into cb-mpc
 		// and fail deep inside it instead of at the call site it ignored.
 		return mpc.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
-			fmt.Errorf("%w: attempt %s is already running in this process", ErrJobBusy, binding.AttemptID)
+			werr.Wrapf(ErrJobBusy, "attempt %s is already running in this process", binding.AttemptID)
 	}
 
 	r.attempts[binding.AttemptID] = attempt
@@ -390,7 +394,7 @@ func (r *Relay) Directory() (pairing.Directory, error) {
 	defer r.mu.Unlock()
 
 	if r.link == nil {
-		return nil, fmt.Errorf("%w: %w", ErrNoHubSession, errorz.BackendFailure)
+		return nil, werr.Wrap(errors.Join(ErrNoHubSession, errorz.BackendFailure))
 	}
 
 	return r.link.Directory, nil
@@ -403,11 +407,11 @@ func (r *Relay) Directory() (pairing.Directory, error) {
 func (r *Relay) refuseSettledRow(ctx context.Context, attemptID ids.AttemptID) error {
 	fresh, err := r.adopted.Attempt(ctx, attemptID)
 	if err != nil {
-		return fmt.Errorf("reading the attempt row before opening it: %w", err)
+		return werr.Wrapf(err, "reading the attempt row before opening it")
 	}
 
 	if fresh != nil && fresh.State.Terminal() {
-		return fmt.Errorf("%w: attempt %s is now %s", ErrAttemptRowSettled, attemptID, fresh.State)
+		return werr.Wrapf(ErrAttemptRowSettled, "attempt %s is now %s", attemptID, fresh.State)
 	}
 
 	return nil
@@ -446,7 +450,7 @@ func (r *Relay) deliver(ctx context.Context, env pairing.Envelope) (relayAnswer,
 			signedCorrelation(header))), nil
 	}
 
-	attempt, live := r.attemptFor(ids.AttemptIDFromUUID(header.AttemptID))
+	attempt, live := r.attemptFor(ids.AttemptID(header.AttemptID))
 	if !live {
 		frame, unknownErr := r.answerForUnknownAttempt(ctx, header)
 		if unknownErr != nil {
@@ -496,7 +500,7 @@ func (r *Relay) answerForUnknownAttempt(
 
 	adopted, err := r.adopted.Attempt(ctx, about.AttemptID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the attempt a relay envelope names: %w", err)
+		return nil, werr.Wrapf(err, "reading the attempt a relay envelope names")
 	}
 
 	if adopted == nil {
@@ -558,11 +562,11 @@ func projectionsAgree(env pairing.Envelope, header envelope.Header) bool {
 }
 
 func identifiersAgree(env pairing.Envelope, header envelope.Header) bool {
-	return env.MessageID == ids.MessageIDFromUUID(header.MessageID) &&
-		env.AccountID == ids.AccountIDFromUUID(header.AccountID) &&
-		env.AttemptID == ids.AttemptIDFromUUID(header.AttemptID) &&
-		env.SenderSignerID == ids.SignerIDFromUUID(header.SenderSignerID) &&
-		env.RecipientSignerID == ids.SignerIDFromUUID(header.RecipientSignerID)
+	return env.MessageID == ids.MessageID(header.MessageID) &&
+		env.AccountID == ids.AccountID(header.AccountID) &&
+		env.AttemptID == ids.AttemptID(header.AttemptID) &&
+		env.SenderSignerID == ids.SignerID(header.SenderSignerID) &&
+		env.RecipientSignerID == ids.SignerID(header.RecipientSignerID)
 }
 
 func bindingsAgree(env pairing.Envelope, header envelope.Header) bool {

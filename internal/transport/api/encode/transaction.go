@@ -2,8 +2,9 @@ package encode
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -38,8 +39,8 @@ func ToTransaction(value view.Transaction) (oas.Transaction, error) {
 		SigningAttemptID:     optUUID(value.SigningAttemptID),
 		TransactionHash:      optTransactionHash(value.TransactionHash),
 		ResultPayloadHash:    optHash(value.ResultPayloadHash),
-		FailureCode:          optStringPtr(value.FailureCode),
-		FailureDetail:        optStringPtr(value.FailureDetail),
+		FailureCode:          optStringNull(value.FailureCode),
+		FailureDetail:        optStringNull(value.FailureDetail),
 		ReceivedAt:           value.ReceivedAt,
 		ExpiresAt:            value.ExpiresAt,
 		DecidedAt:            optDateTime(value.DecidedAt),
@@ -121,8 +122,10 @@ func decodeTransactionMember(body []byte) (oas.TransactionView, error) {
 
 	err := json.Unmarshal(body, &discriminator)
 	if err != nil {
-		return oas.TransactionView{}, fmt.Errorf(
-			"reading the family of the stored transaction view: %w: %w", errorz.BackendFailure, err)
+		return oas.TransactionView{}, werr.Wrapf(
+			errors.Join(errorz.BackendFailure, err),
+			"reading the family of the stored transaction view",
+		)
 	}
 
 	switch oas.TransactionViewType(discriminator.Family) {
@@ -133,8 +136,10 @@ func decodeTransactionMember(body []byte) (oas.TransactionView, error) {
 	case oas.BitcoinTransactionViewTransactionView:
 		return decodeTransactionView(body, oas.NewBitcoinTransactionViewTransactionView)
 	default:
-		return oas.TransactionView{}, fmt.Errorf(
-			"the stored transaction view names no family this contract declares: %w", errorz.BackendFailure)
+		return oas.TransactionView{}, werr.Wrapf(
+			errorz.BackendFailure,
+			"the stored transaction view names no family this contract declares",
+		)
 	}
 }
 
@@ -158,8 +163,10 @@ func decodeTransactionView[T any](body []byte, wrap func(T) oas.TransactionView)
 
 	err := json.Unmarshal(body, &member)
 	if err != nil {
-		return oas.TransactionView{}, fmt.Errorf(
-			"decoding the stored transaction view: %w: %w", errorz.BackendFailure, err)
+		return oas.TransactionView{}, werr.Wrapf(
+			errors.Join(errorz.BackendFailure, err),
+			"decoding the stored transaction view",
+		)
 	}
 
 	return wrap(member), nil

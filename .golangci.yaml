@@ -133,6 +133,19 @@ linters:
             - pkg: github.com/jackc/pgconn
             - pkg: github.com/jackc/pgproto3
 
+        # Independent failures aggregate with errors.Join, not go.uber.org/multierr.
+        # The module stays in the graph through the
+        # transaction manager, whose aggregate exactly one package reads: a
+        # transaction-manager adapter named txmanager, which is exempt by path.
+        multierr:
+          list-mode: lax
+          files:
+            - "$all"
+            - "!**/txmanager/**"
+          deny:
+            - pkg: go.uber.org/multierr
+              desc: aggregate independent failures with errors.Join
+
         # The domain layer's purity, machine-checked. go-arch-lint governs
         # this module's own components; third-party infrastructure is outside
         # its reach (depOnAnyVendor), so a driver, broker client or HTTP type
@@ -257,6 +270,27 @@ linters:
         # their floor to choose; how the process dies is not.
         - pattern: '^log\.(Fatal|Panic)$'
           msg: ends the process from a log line — return the error to the exit funnel instead
+        # An error is built with the werr/errors vocabulary, never fmt.Errorf: a
+        # `%w` wrapper hides the werr chain from the frame walkers, so the frames
+        # the report needs are lost. Single %w is
+        # werr.Wrapf, double %w is werr.Wrap(errors.Join(...)), no %w is a
+        # sentinel. Generated code and tests are excluded below.
+        - pattern: '^fmt\.Errorf$'
+          msg: an error is built with werr.Wrap/Wrapf, errors.Join or a package-level sentinel
+        # An identifier is minted by a typed constructor of the entity's own
+        # package (gokern/uid through domain/ids), not by the UUID library at the
+        # call site. Exempted below: the ids package,
+        # adapters and shared test fixtures.
+        - pattern: '^uuid\.(New[A-Za-z0-9]*|Must)$'
+          msg: raw UUID generation outside domain/ids, infrastructure and testutil
+        # A database null carrier lives in the postgres adapter; the domain, the
+        # app and the views hold null.Null[T].
+        - pattern: '^(uuid\.NullUUID|sql\.Null[A-Za-z0-9]*)$'
+          msg: database null carrier outside infrastructure/postgres
+        # Domain and app code never read the wall clock: they receive the instant.
+        # Exempted for every other path below.
+        - pattern: '^time\.Now$'
+          msg: reads the clock — domain and app code take the instant as a parameter
 
     funlen:
       # Checks the number of lines in a function.
@@ -387,17 +421,8 @@ linters:
         - werr/v2.Wrapf
         - werr/v2.Wrap2
         - werr/v2.Wrap3
-        # --- temporary ---
-        # reason: errors are wrapped with fmt.Errorf and sentinels until a common error wrapper replaces them
-        - .Errorf(
-        - errors.New(
-        - errors.Join(
       ignore-package-globs:
         - google.golang.org/grpc/*
-      # --- temporary ---
-      # reason: paging.Spec.Build errors are returned as they are until error wrapping converges
-      ignore-sig-regexps:
-        - '\(github\.com/vilna-io/vks-signer/pkg/paging\.Spec\[.*\]\)\.Build\('
 
     tagalign:
       order:
@@ -511,8 +536,6 @@ linters:
       # reason: these packages keep in-package white-box suites (no export_test.go, no reasoned nolint) until their tests are rewritten against the exported surface
       - path: "^internal/(app/(pairingservice|transactionservice)|infrastructure/(bitcoinrpc|hubclient|hubenrollment|keyprotector|mpcattempt|postgres)|transport/(announcementresponder|api/(handlers|problem))|workers/announcementresponder)/[^/]+_test\\.go$"
         linters: [testpackage]
-      - path: "pkg"
-        linters: [wrapcheck]
       - path: "_test\\.go"
         linters:
           - revive
@@ -544,6 +567,18 @@ linters:
           - wrapcheck
           - gocognit
           - maintidx
+      # The scoped forbidigo patterns above bind only where their message says:
+      # `path` exempts the places allowed to do the thing, `path-except` every
+      # path but the one it is forbidden in.
+      - path-except: '^internal/(domain|app)/'
+        text: 'reads the clock'
+        linters: [forbidigo]
+      - path: '^internal/(domain/ids|infrastructure|testutil)/'
+        text: 'raw UUID generation'
+        linters: [forbidigo]
+      - path: '^internal/infrastructure/postgres'
+        text: 'database null carrier'
+        linters: [forbidigo]
       # Shared test fixtures live in non-_test.go files (exported for cross-package
       # reuse). Repeated literals there are test data, not magic constants.
       - path: "_fixtures(_[a-z]+)?\\.go"
@@ -572,7 +607,7 @@ linters:
         text: "^(unused-parameter)"
       - source: "ProviderSet"
         linters: ["gochecknoglobals"]
-      - source: "paging.Rules"
+      - source: "paging.NewSpec"
         linters: ["gochecknoglobals"]
       - path: "internal/infrastructure/postgres"
         text: "^columns"
@@ -587,10 +622,6 @@ linters:
       # reason: wire numbers its own collision aliases in generated wire_gen.go on every regeneration
       - path: "internal/entrypoints/signer/wire_gen\\.go"
         linters: [importas]
-      # --- temporary ---
-      # reason: package-level list specs are still declared as globals
-      - source: "paging.NewSpec"
-        linters: ["gochecknoglobals"]
       # A TestMain bootstrap declares its providers as package variables; the
       # exclusion covers that one file and no other test file.
       - path: '(^|/)main_test\.go$'

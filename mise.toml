@@ -255,6 +255,15 @@ description = "Every test package carries the goroutine-leak barrier"
 # in mise-tasks/, as a package of this module so its tests run with the suite.
 run = "go run ./mise-tasks/lint/goleak"
 
+[tasks."lint:errwrap"]
+description = "A public error is never returned bare: werr.Wrap at every return"
+# A Go program for the reason lint:goleak is one, with one difference: it reads types, not
+# only syntax. wrapcheck flags a bare return of an error that came out of a call but not of
+# a package-level sentinel, and `return errorz.X` is the second shape. The program loads the
+# module's packages and reports a return whose operand is a *errorz.Error or the result of
+# its WithParam/WithParams. A module that does not import github.com/gokern/errorz passes.
+run = "go run ./mise-tasks/lint/errwrap"
+
 [tasks."lint:testinfra"]
 description = "Tests and shared fixtures take no address from the environment"
 # A Go program for the reason lint:goleak is one: the call it rejects is found in
@@ -263,7 +272,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:arch", "lint:catalog", "lint:docs", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
+depends = ["lint", "lint:actions", "lint:arch", "lint:catalog", "lint:docs", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.

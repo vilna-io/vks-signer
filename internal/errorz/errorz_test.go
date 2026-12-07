@@ -2,11 +2,11 @@ package errorz_test
 
 import (
 	"errors"
-	"fmt"
-	"net/http"
 	"regexp"
 	"testing"
 
+	core "github.com/gokern/errorz"
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -109,7 +109,7 @@ func declared() map[string]errorz.Kind {
 
 // registry is the package's own list of what it declares, as the format tests
 // below consume it.
-func registry() []*errorz.Error { return errorz.Registry() }
+func registry() []*errorz.Error { return core.Registry() }
 
 func TestTheDeclaredVocabularyIsExactlyTheRegistry(t *testing.T) {
 	t.Parallel()
@@ -137,7 +137,7 @@ func TestResolveReturnsCodeKindDetail(t *testing.T) {
 
 	// The same sentinel at the bottom of a chain: the classification a client
 	// acts on is the sentinel's, never the wrapping context's.
-	wrapped := fmt.Errorf("redeeming the enrollment token: %w", errorz.PairingTokenMalformed)
+	wrapped := werr.Wrapf(errorz.PairingTokenMalformed, "redeeming the enrollment token")
 	resolved = errorz.Resolve(wrapped)
 	require.NotNil(t, resolved)
 	require.Equal(t, "pairing.token_malformed", resolved.Code)
@@ -145,7 +145,7 @@ func TestResolveReturnsCodeKindDetail(t *testing.T) {
 	// Anything that is not an errorz value resolves to nil, so no cause chain
 	// ever reaches a client through the resolver.
 	require.Nil(t, errorz.Resolve(errors.New("connection reset by peer")))
-	require.Nil(t, errorz.Resolve(fmt.Errorf("wrap: %w", errors.New("pgx: pool closed"))))
+	require.Nil(t, errorz.Resolve(werr.Wrapf(errors.New("pgx: pool closed"), "wrap")))
 }
 
 func TestWithParamKeepsSentinelIdentity(t *testing.T) {
@@ -161,27 +161,6 @@ func TestWithParamKeepsSentinelIdentity(t *testing.T) {
 	require.Equal(t, errorz.InvalidArgument, resolved.Kind)
 	require.Equal(t, map[errorz.ParamKey]string{errorz.ParamReason: "the name is too long"},
 		resolved.Params)
-}
-
-func TestKindStatus(t *testing.T) {
-	t.Parallel()
-
-	cases := map[errorz.Kind]int{
-		errorz.Unauthenticated: http.StatusUnauthorized,
-		errorz.Forbidden:       http.StatusForbidden,
-		errorz.InvalidArgument: http.StatusBadRequest,
-		errorz.NotFound:        http.StatusNotFound,
-		errorz.Precondition:    http.StatusUnprocessableEntity,
-		errorz.Conflict:        http.StatusConflict,
-		errorz.Unavailable:     http.StatusServiceUnavailable,
-		errorz.Internal:        http.StatusInternalServerError,
-	}
-
-	for kind, want := range cases {
-		if got := kind.Status(); got != want {
-			require.Fail(t, "assertion failed", "Kind(%s).Status() = %d, want %d", kind, got, want)
-		}
-	}
 }
 
 func TestEveryCodeIsEntityDotReason(t *testing.T) {

@@ -2,14 +2,15 @@ package auditservice
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type Repository interface {
@@ -64,7 +65,7 @@ func NewAuthenticated(
 	respMapper RespMapper,
 ) (*Service, error) {
 	if authorizer == nil {
-		return nil, fmt.Errorf("authorizer is required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "authorizer is required")
 	}
 	value := New(manager, repo, identity, respMapper)
 	value.authorizer = authorizer
@@ -82,7 +83,7 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	}
 	pager, err := dto.Pagination.Build()
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("validating audit pagination: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "validating audit pagination")
 	}
 
 	var (
@@ -93,18 +94,18 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
 		items, err = s.repo.SelectAll(ctx, pager.ToPagerSQL())
 		if err != nil {
-			return fmt.Errorf("listing audit events: %w", err)
+			return werr.Wrapf(err, "listing audit events")
 		}
 
 		total, err = s.repo.Count(ctx)
 		if err != nil {
-			return fmt.Errorf("counting audit events: %w", err)
+			return werr.Wrapf(err, "counting audit events")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("reading audit-event page: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "reading audit-event page")
 	}
 
 	return s.respMapper.ToListAndCountResp(items, pager.ToPagerParams(), total), nil
@@ -112,20 +113,20 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
 	if s.authorizer == nil {
-		return errorz.BackendFailure
+		return werr.Wrap(errorz.BackendFailure)
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionReadAudit, nil)
 
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing management read: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing management read")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("checking current management access: %w", err)
+		return werr.Wrapf(err, "checking current management access")
 	}
 
 	return nil

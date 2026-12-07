@@ -87,7 +87,7 @@ func (s *sourceFixture) AppendWithActor(_ context.Context, _ audit.Subject, even
 func TestOwnerReplacementRotatesIdentityAndDeleteIsIdempotent(t *testing.T) {
 	t.Parallel()
 	fixture := &sourceFixture{t: t}
-	manager := service.New(fixture, fixture, fixture, fixture, fixture, ids.SignerIDFromUUID(uuid.New()), time.Now)
+	manager := service.New(fixture, fixture, fixture, fixture, fixture, ids.SignerID(uuid.New()), time.Now)
 	first, err := manager.Replace(t.Context(), auth.Principal{}, service.ReplaceDTO{
 		ChainGID: "custom:network",
 		Config: rpcsource.Config{
@@ -119,10 +119,10 @@ func TestProductionAuthorizerRestrictsSourceManagementToOwner(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	for _, role := range []auth.Role{auth.RoleOwner, auth.RoleOperator} {
-		user := auth.User{ID: ids.UserIDFromUUID(uuid.New()), Login: "source-manager", Role: role,
+		user := auth.User{ID: ids.UserID(uuid.New()), Login: "source-manager", Role: role,
 			State: auth.UserActive, CredentialsVersion: 1}
 		session := auth.Session{
-			ID:                 ids.SessionIDFromUUID(uuid.New()),
+			ID:                 ids.SessionID(uuid.New()),
 			UserID:             user.ID,
 			State:              auth.SessionAuthenticated,
 			CredentialsVersion: 1,
@@ -150,7 +150,7 @@ func TestProductionAuthorizerRestrictsSourceManagementToOwner(t *testing.T) {
 			fixture,
 			fixture,
 			fixture,
-			ids.SignerIDFromUUID(uuid.New()),
+			ids.SignerID(uuid.New()),
 			time.Now,
 		)
 		_, listErr := manager.List(t.Context(), principal)

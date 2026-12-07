@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gokern/null"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -55,7 +56,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 		}
 
 		pending := sample.attemptRow(
-			ids.AttemptIDFromUUID(sample.dkgAttemptID()), account.AttemptKindDKG, account.AttemptStatePending)
+			ids.AttemptID(sample.dkgAttemptID()), account.AttemptKindDKG, account.AttemptStatePending)
 		_, err = attempts.Insert(ctx, pending)
 		if err != nil {
 			return err
@@ -63,8 +64,8 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 
 		succeeded := sample.dkgAttemptRow(t)
 		started, ended := testNow(), testNow()
-		succeeded.StartedAt = &started
-		succeeded.EndedAt = &ended
+		succeeded.StartedAt = null.From(started)
+		succeeded.EndedAt = null.From(ended)
 		_, err = attempts.UpdateOutcome(ctx, succeeded)
 
 		return err
@@ -99,7 +100,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	})
 
 	_, err := accountService.Close(
-		t.Context(), ids.AccountIDFromUUID(sample.accountID), sample.accountM.Hash(), "aborted")
+		t.Context(), ids.AccountID(sample.accountID), sample.accountM.Hash(), "aborted")
 	require.NoError(t, err)
 
 	frame, err := worker.Announce(
@@ -109,7 +110,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	require.Zero(t, identity.signCalls, "the closed account's draft was signed")
 
 	stored, err := certificates.GetByAccountIDAndKeyEpoch(
-		t.Context(), ids.AccountIDFromUUID(sample.accountID), 0)
+		t.Context(), ids.AccountID(sample.accountID), 0)
 	require.NoError(t, err)
 	require.Nil(t, stored, "the closed account gained an acceptance row")
 }

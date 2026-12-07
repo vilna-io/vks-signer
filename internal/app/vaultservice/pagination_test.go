@@ -3,12 +3,12 @@ package vaultservice_test
 import (
 	"testing"
 
+	"github.com/gokern/paging"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func TestVaultPaginationBuild(t *testing.T) {

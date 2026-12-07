@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -19,7 +20,7 @@ func transitionInstant() time.Time {
 
 func accountIn(state account.State) *account.Account {
 	return &account.Account{
-		AccountID: ids.AccountIDFromUUID(uuid.Must(uuid.NewV7())),
+		AccountID: ids.AccountID(uuid.Must(uuid.NewV7())),
 		State:     state,
 	}
 }
@@ -85,7 +86,7 @@ func TestActivatePublishesTheCertificateProjection(t *testing.T) {
 
 	value := accountIn(account.StateProvisioning)
 	stale := "stale"
-	value.FailureCode = &stale
+	value.FailureCode = null.From(stale)
 	publicKey := []byte{0x04, 0x01, 0x02}
 
 	err := value.Activate(3, "cert-hash", "0xaddr", publicKey, transitionInstant())
@@ -93,10 +94,10 @@ func TestActivatePublishesTheCertificateProjection(t *testing.T) {
 
 	require.Equal(t, account.StateActive, value.State)
 	require.Equal(t, int64(3), value.KeyEpoch)
-	require.Equal(t, "cert-hash", *value.ActiveCertificateHash)
+	require.Equal(t, "cert-hash", value.ActiveCertificateHash.Val)
 	require.Equal(t, publicKey, value.PublicKey)
-	require.Equal(t, "0xaddr", *value.Address)
-	require.Nil(t, value.FailureCode, "activation clears a stale failure code")
+	require.Equal(t, "0xaddr", value.Address.Val)
+	require.False(t, value.FailureCode.Valid, "activation clears a stale failure code")
 	require.Equal(t, transitionInstant(), value.UpdatedAt)
 }
 
@@ -109,8 +110,8 @@ func TestCloseRecordsTheClosureReason(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, account.StateFailed, value.State)
-	require.NotNil(t, value.FailureCode)
-	require.Equal(t, "the hub closed this account", *value.FailureCode)
+	require.True(t, value.FailureCode.Valid)
+	require.Equal(t, "the hub closed this account", value.FailureCode.Val)
 	require.Equal(t, transitionInstant(), value.UpdatedAt)
 }
 
@@ -205,12 +206,12 @@ func TestP57ExpiredIsRecordedOnlyByExpireUnderItsOwnReason(t *testing.T) {
 		require.NoError(t, value.Expire(transitionInstant()))
 
 		require.Equal(t, account.AttemptStateExpired, value.State)
-		require.NotNil(t, value.ErrorCode)
-		require.Equal(t, account.ReasonAttemptExpired, *value.ErrorCode,
+		require.True(t, value.ErrorCode.Valid)
+		require.Equal(t, account.ReasonAttemptExpired, value.ErrorCode.Val,
 			"expired is recorded under the one reason the remint rule reads")
-		require.Nil(t, value.StartedAt,
+		require.False(t, value.StartedAt.Valid,
 			"an attempt that expired before it ever started has no start instant to invent")
-		require.NotNil(t, value.EndedAt)
+		require.True(t, value.EndedAt.Valid)
 
 		require.ErrorIs(t, value.Run(transitionInstant()), account.ErrTransitionForbidden,
 			"an expired attempt is terminal and is answered from what it recorded")
@@ -225,11 +226,11 @@ func TestRunRestampsARunningAttempt(t *testing.T) {
 	// instant rather than refusing the reconciliation.
 	started := transitionInstant().Add(-time.Minute)
 	value := attemptIn(account.AttemptStateRunning)
-	value.StartedAt = &started
+	value.StartedAt = null.From(started)
 
 	require.NoError(t, value.Run(transitionInstant()))
 	require.Equal(t, account.AttemptStateRunning, value.State)
-	require.Equal(t, transitionInstant(), *value.StartedAt)
+	require.Equal(t, transitionInstant(), value.StartedAt.Val)
 	require.Equal(t, transitionInstant(), value.UpdatedAt)
 }
 
@@ -240,8 +241,8 @@ func TestRunStampsAStartingAttempt(t *testing.T) {
 
 	require.NoError(t, value.Run(transitionInstant()))
 	require.Equal(t, account.AttemptStateRunning, value.State)
-	require.NotNil(t, value.StartedAt)
-	require.Equal(t, transitionInstant(), *value.StartedAt)
+	require.True(t, value.StartedAt.Valid)
+	require.Equal(t, transitionInstant(), value.StartedAt.Val)
 }
 
 func TestSucceedStoresTheResponseOnlyWhenItHasOne(t *testing.T) {
@@ -250,13 +251,13 @@ func TestSucceedStoresTheResponseOnlyWhenItHasOne(t *testing.T) {
 	withResponse := attemptIn(account.AttemptStateRunning)
 	require.NoError(t, withResponse.Succeed([]byte("the response"), "resp-hash", transitionInstant()))
 	require.Equal(t, []byte("the response"), withResponse.ResponseBytes)
-	require.NotNil(t, withResponse.ResponseHash)
-	require.Equal(t, "resp-hash", *withResponse.ResponseHash)
+	require.True(t, withResponse.ResponseHash.Valid)
+	require.Equal(t, "resp-hash", withResponse.ResponseHash.Val)
 
 	participation := attemptIn(account.AttemptStatePending)
 	require.NoError(t, participation.Succeed(nil, "", transitionInstant()))
 	require.Nil(t, participation.ResponseBytes, "a participation stores no response")
-	require.Nil(t, participation.ResponseHash)
+	require.False(t, participation.ResponseHash.Valid)
 }
 
 func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
@@ -269,16 +270,16 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 
 		value := attemptIn(account.AttemptStatePending)
 		require.NoError(t, value.Fail("INVALID_ENVELOPE", transitionInstant()))
-		require.Equal(t, transitionInstant(), *value.StartedAt)
+		require.Equal(t, transitionInstant(), value.StartedAt.Val)
 	})
 
 	t.Run("Fail keeps an existing start instant", func(t *testing.T) {
 		t.Parallel()
 
 		value := attemptIn(account.AttemptStateRunning)
-		value.StartedAt = &started
+		value.StartedAt = null.From(started)
 		require.NoError(t, value.Fail("INVALID_ENVELOPE", transitionInstant()))
-		require.Equal(t, started, *value.StartedAt)
+		require.Equal(t, started, value.StartedAt.Val)
 	})
 
 	t.Run("Fail records the given code", func(t *testing.T) {
@@ -286,7 +287,7 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 
 		value := attemptIn(account.AttemptStatePending)
 		require.NoError(t, value.Fail("INVALID_ENVELOPE", transitionInstant()))
-		require.Equal(t, "INVALID_ENVELOPE", *value.ErrorCode)
+		require.Equal(t, "INVALID_ENVELOPE", value.ErrorCode.Val)
 	})
 
 	t.Run("LoseNativeState records its own reason", func(t *testing.T) {
@@ -294,17 +295,17 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 
 		value := attemptIn(account.AttemptStatePending)
 		require.NoError(t, value.LoseNativeState(transitionInstant()))
-		require.Equal(t, account.ReasonNativeStateLost, *value.ErrorCode)
-		require.Equal(t, transitionInstant(), *value.StartedAt)
+		require.Equal(t, account.ReasonNativeStateLost, value.ErrorCode.Val)
+		require.Equal(t, transitionInstant(), value.StartedAt.Val)
 	})
 
 	t.Run("Expire never invents a start instant", func(t *testing.T) {
 		t.Parallel()
 
 		value := attemptIn(account.AttemptStateRunning)
-		value.StartedAt = &started
+		value.StartedAt = null.From(started)
 		require.NoError(t, value.Expire(transitionInstant()))
-		require.Equal(t, started, *value.StartedAt)
+		require.Equal(t, started, value.StartedAt.Val)
 	})
 
 	for _, code := range []string{"Fail", "Expire", "LoseNativeState"} {
@@ -321,8 +322,8 @@ func TestAttemptTerminalShapesCarryTheirReasonsAndInstants(t *testing.T) {
 				require.NoError(t, value.LoseNativeState(transitionInstant()))
 			}
 
-			require.NotNil(t, value.EndedAt)
-			require.Equal(t, transitionInstant(), *value.EndedAt)
+			require.True(t, value.EndedAt.Valid)
+			require.Equal(t, transitionInstant(), value.EndedAt.Val)
 			require.Equal(t, transitionInstant(), value.UpdatedAt)
 		})
 	}
@@ -354,12 +355,12 @@ func TestTerminateDispatchesToTheCommandThatOwnsEachShape(t *testing.T) {
 
 			require.NoError(t, value.Terminate(want.state, want.reason, transitionInstant()))
 			require.Equal(t, want.state, value.State)
-			require.Equal(t, want.reason, *value.ErrorCode)
+			require.Equal(t, want.reason, value.ErrorCode.Val)
 
 			if want.starts {
-				require.Equal(t, transitionInstant(), *value.StartedAt)
+				require.Equal(t, transitionInstant(), value.StartedAt.Val)
 			} else {
-				require.Nil(t, value.StartedAt)
+				require.False(t, value.StartedAt.Valid)
 			}
 		})
 	}
@@ -395,7 +396,7 @@ func TestTerminateRefusesAReasonThatIsNotTheStatesOwn(t *testing.T) {
 				"the refusal does not name the reason this state does record")
 			require.Equal(t, account.AttemptStatePending, value.State,
 				"a refused terminal reason moved the row anyway")
-			require.Nil(t, value.ErrorCode)
+			require.False(t, value.ErrorCode.Valid)
 		})
 	}
 }

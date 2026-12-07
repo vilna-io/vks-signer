@@ -25,8 +25,8 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -49,7 +49,7 @@ func (h *Handler) ListInvitations(
 ) (oas.ListInvitationsRes, error) {
 	resp, err := h.vaults.ListInvitations(ctx, principal(ctx), decode.ToInvitationListDTO(params))
 	if err != nil {
-		return nil, fmt.Errorf("reading the invitation page: %w", err)
+		return nil, werr.Wrapf(err, "reading the invitation page")
 	}
 
 	return &oas.ListInvitationsResponse{
@@ -69,13 +69,13 @@ func (h *Handler) GetInvitation(
 	ctx context.Context,
 	params oas.GetInvitationParams,
 ) (oas.GetInvitationRes, error) {
-	found, err := h.vaults.FindInvitation(ctx, principal(ctx), ids.VaultIDFromUUID(params.InvitationID))
+	found, err := h.vaults.FindInvitation(ctx, principal(ctx), ids.VaultID(params.InvitationID))
 	if err != nil {
 		if errors.Is(err, errorz.VaultNotFound) {
 			return problem.NotFound(), nil
 		}
 
-		return nil, fmt.Errorf("reading the invitation: %w", err)
+		return nil, werr.Wrapf(err, "reading the invitation")
 	}
 
 	// The projection carries the state as the word the contract spells; the
@@ -167,6 +167,6 @@ func vaultDecisionRefusal(err error) (invitationDecisionRes, error) {
 	case errors.Is(err, errorz.VaultImmutableMismatch):
 		return problem.Conflict(errorz.Resolve(errorz.VaultImmutableMismatch)), nil
 	default:
-		return nil, fmt.Errorf("deciding the vault: %w", err)
+		return nil, werr.Wrapf(err, "deciding the vault")
 	}
 }

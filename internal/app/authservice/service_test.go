@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 
@@ -67,10 +68,8 @@ func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
 		now:     time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC),
 		hash:    &passwordHasher{},
 	}
-	uid, err := ids.NewUserID()
-	require.NoError(t, err)
-	signer, err := ids.NewSignerID()
-	require.NoError(t, err)
+	uid := ids.NewUserID()
+	signer := ids.NewSignerID()
 	fixture.signerID = signer
 	fixture.user = auth.User{
 		ID:                 uid,
@@ -84,7 +83,7 @@ func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
 	}
 	if state == auth.UserPending {
 		expiry := fixture.now.Add(24 * time.Hour)
-		fixture.user.TemporaryExpiresAt = &expiry
+		fixture.user.TemporaryExpiresAt = null.From(expiry)
 	}
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 		inputErr1 := repo.InsertUser(ctx, fixture.user)
@@ -145,7 +144,7 @@ func setupCode(t *testing.T, v view.AuthTOTPSetup, now time.Time) string {
 	return code
 }
 func proof(v view.AuthTOTPSetup, code string) *authservice.SetupProof {
-	return &authservice.SetupProof{SetupID: ids.GenerationIDFromUUID(v.SetupID), Code: code}
+	return &authservice.SetupProof{SetupID: ids.GenerationID(v.SetupID), Code: code}
 }
 
 // Removing transition-specific expiry or revocation must break these flows.
@@ -163,7 +162,7 @@ func TestSessionFlows(t *testing.T) {
 		activated, err := fixture.service.Activate(
 			t.Context(),
 			p,
-			authservice.ActivateDTO{Login: &login, Password: []byte("new permanent password")},
+			authservice.ActivateDTO{Login: null.From(login), Password: []byte("new permanent password")},
 		)
 		require.NoError(t, err)
 		require.Equal(t, "authenticated", activated.Session.Flow.State)
@@ -288,7 +287,7 @@ func TestTOTPGenerationIsolation(t *testing.T) {
 	preservedB, err := fixture.repo.GetDraft(
 		t.Context(),
 		principalB.SessionID(),
-		ids.GenerationIDFromUUID(draftB.SetupID),
+		ids.GenerationID(draftB.SetupID),
 	)
 	require.NoError(t, err)
 	require.NotNil(t, preservedB)
@@ -397,7 +396,7 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 		_, err = fixture.service.Authenticate(t.Context(), token, false)
 		require.ErrorIs(t, err, auth.ErrUnauthorized)
 	}
-	draft, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationIDFromUUID(replacement.SetupID))
+	draft, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationID(replacement.SetupID))
 	require.NoError(t, err)
 	require.Nil(t, draft)
 	fixture.now = fixture.now.Add(30 * time.Second)
@@ -456,7 +455,7 @@ func TestPendingExpiryAtEveryStep(t *testing.T) {
 			fixture := setup(t, auth.UserPending, auth.PolicyOptional)
 			v := fixture.login(t)
 			p := fixture.principal(t, v.Token)
-			fixture.now = *fixture.user.TemporaryExpiresAt
+			fixture.now = fixture.user.TemporaryExpiresAt.Val
 			var err error
 			switch operation {
 			case "login":
@@ -497,7 +496,7 @@ func TestOperatorCannotRenameOnActivation(t *testing.T) {
 	_, err := fixture.service.Activate(
 		t.Context(),
 		p,
-		authservice.ActivateDTO{Login: &login, Password: []byte("new permanent password")},
+		authservice.ActivateDTO{Login: null.From(login), Password: []byte("new permanent password")},
 	)
 	require.ErrorIs(t, err, auth.ErrForbidden)
 }

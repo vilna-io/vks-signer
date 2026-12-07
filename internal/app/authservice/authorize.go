@@ -64,7 +64,7 @@ func validSession(session auth.Session, user auth.User, now time.Time) bool {
 		return false
 	}
 	if user.State == auth.UserPending {
-		return user.TemporaryExpiresAt != nil && now.Before(*user.TemporaryExpiresAt)
+		return user.TemporaryExpiresAt.Valid && now.Before(user.TemporaryExpiresAt.Val)
 	}
 
 	return true

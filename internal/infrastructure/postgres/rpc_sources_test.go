@@ -29,8 +29,7 @@ func TestRPCSourcePersistenceAPIOnlyAndRestartBinding(t *testing.T) {
 	apiIdentity := postgres.NewIdentityRepo(postgres.NewDatabase(apiPool))
 	custody, err := keyprotector.OpenAPI(t.Context(), dir, apiIdentity)
 	require.NoError(t, err)
-	id, err := ids.NewRPCSourceID()
-	require.NoError(t, err)
+	id := ids.NewRPCSourceID()
 	binding := rpcsource.Binding{SignerID: identity.SignerID, ChainGID: "custom:Network", SourceID: id}
 	plain := rpcsource.Config{
 		Endpoint: "https://user:secret@example.test/key?token=secret",

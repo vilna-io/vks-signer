@@ -2,10 +2,11 @@ package announcementresponder_test
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
@@ -111,10 +112,11 @@ func TestAConflictWrappedInAFailedRollbackStaysStaleAttempt(t *testing.T) {
 	self := newHarness(t)
 	sample := newFixture(t)
 	withActiveAccount(self, sample)
-	announceErr := fmt.Errorf("receiving the announced transaction: %w: %w",
-		errorz.StorageFailure,
-		errors.Join(errWrap(errorz.TransactionImmutableMismatch),
-			fmt.Errorf("rolling back: %w", errors.New("connection reset"))))
+	announceErr := werr.Wrapf(
+		errors.Join(errorz.StorageFailure, errors.Join(errWrap(errorz.TransactionImmutableMismatch),
+			werr.Wrapf(errors.New("connection reset"), "rolling back"))),
+		"receiving the announced transaction",
+	)
 	self.announceIntent(t, nil, announceErr)
 
 	// The premise the test rests on: resolving the CHAIN answers the storage
@@ -178,7 +180,7 @@ func TestControlTransactionDecisionRefusesAnIntentWhoseChainIDDisagreesWithItsPa
 
 	require.NotNil(t, self.store.txn, "a chain-id-lying intent left no record")
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State)
-	require.Equal(t, transactiondomain.ReasonIntentInvalid, *self.store.txn.FailureCode)
+	require.Equal(t, transactiondomain.ReasonIntentInvalid, self.store.txn.FailureCode.Val)
 	require.Nil(t, self.store.txn.Decision, "a refused intent carries a manager decision")
 	require.Equal(t, []audit.EventType{audit.EventTransactionRefused}, self.audit.appended,
 		"a chain-id-lying intent recorded a reception rather than a refusal")
@@ -203,7 +205,7 @@ func TestControlTransactionDecisionRefusesForeignBitcoinInputWithTerminalFrame(t
 
 	require.NotNil(t, self.store.txn, "a foreign Bitcoin input left no record")
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State)
-	require.Equal(t, transactiondomain.ReasonIntentInvalid, *self.store.txn.FailureCode)
+	require.Equal(t, transactiondomain.ReasonIntentInvalid, self.store.txn.FailureCode.Val)
 	require.Equal(t, []audit.EventType{audit.EventTransactionRefused}, self.audit.appended)
 
 	// A legitimate offer for the account's own script, under its OWN
@@ -214,7 +216,7 @@ func TestControlTransactionDecisionRefusesForeignBitcoinInputWithTerminalFrame(t
 	ownIntent.Payload = self.ownBitcoinPayload(t)
 	require.NoError(t, ownIntent.Validate())
 	require.Nil(t, self.announce(t, self.sample.decisionControlFor(ownIntent)))
-	require.Equal(t, ids.IntentIDFromUUID(ownIntent.IntentID), self.store.txn.IntentID,
+	require.Equal(t, ids.IntentID(ownIntent.IntentID), self.store.txn.IntentID,
 		"the account's own Bitcoin input was not stored")
 }
 
@@ -377,9 +379,10 @@ func TestAForeignInputIsRefusedOnceAndNeverRedelivered(t *testing.T) {
 
 	// What the real planFor wraps around a family refusal of the payload:
 	// the product classification with the seam's sentinel inside it.
-	signingErr := fmt.Errorf(
-		"preparing the transaction for signing: %w: %w",
-		transactiondomain.ErrIntentInvalid, chain.ErrInputForeign)
+	signingErr := werr.Wrapf(
+		errors.Join(transactiondomain.ErrIntentInvalid, chain.ErrInputForeign),
+		"preparing the transaction for signing",
+	)
 	self.runSigning(t, workersannouncementresponder.SigningResult{}, signingErr)
 	begun := self.beginSigning(t)
 	failed := self.failSigning(t, true, nil)
@@ -404,7 +407,7 @@ func TestAForeignInputIsRefusedOnceAndNeverRedelivered(t *testing.T) {
 	failedRow := pendingSigningAttempt(minted, approved)
 	failedRow.State = account.AttemptStateFailed
 	code := pairing.ErrorIntentInvalid.String()
-	failedRow.ErrorCode = &code
+	failedRow.ErrorCode = null.From(code)
 	self.willGet(t, approved)
 	self.adoptSigning(t, failedRow, nil)
 

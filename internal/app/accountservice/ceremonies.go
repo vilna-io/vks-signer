@@ -2,8 +2,9 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -111,7 +112,7 @@ type Ceremonies struct {
 	certificates Certificates
 	auditor      AuditAppender
 	identity     CertificateIdentity
-	now          Clock
+	now          func() time.Time
 }
 
 // CeremoniesDependencies is Ceremonies' constructor argument. It is a struct
@@ -126,7 +127,7 @@ type CeremoniesDependencies struct {
 	Certificates Certificates
 	Auditor      AuditAppender
 	Identity     CertificateIdentity
-	Now          Clock
+	Now          func() time.Time
 }
 
 func NewCeremonies(deps CeremoniesDependencies) *Ceremonies {
@@ -154,7 +155,7 @@ func NewCeremonies(deps CeremoniesDependencies) *Ceremonies {
 func (c *Ceremonies) Account(ctx context.Context, accountID ids.AccountID) (*account.Account, error) {
 	value, err := c.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the account projection: %w", err)
+		return nil, werr.Wrapf(err, "reading the account projection")
 	}
 
 	return value, nil
@@ -164,7 +165,7 @@ func (c *Ceremonies) Account(ctx context.Context, accountID ids.AccountID) (*acc
 func (c *Ceremonies) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
 	value, err := c.attempts.GetByAttemptID(ctx, attemptID)
 	if err != nil {
-		return nil, fmt.Errorf("reading the ceremony attempt: %w", err)
+		return nil, werr.Wrapf(err, "reading the ceremony attempt")
 	}
 
 	return value, nil
@@ -174,7 +175,7 @@ func (c *Ceremonies) Attempt(ctx context.Context, attemptID ids.AttemptID) (*acc
 func (c *Ceremonies) Epoch(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Epoch, error) {
 	value, err := c.epochs.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, fmt.Errorf("reading the account epoch: %w", err)
+		return nil, werr.Wrapf(err, "reading the account epoch")
 	}
 
 	return value, nil
@@ -188,7 +189,7 @@ func (c *Ceremonies) Material(
 ) (*account.Material, error) {
 	value, err := c.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, fmt.Errorf("reading the key material: %w", err)
+		return nil, werr.Wrapf(err, "reading the key material")
 	}
 
 	return value, nil
@@ -203,7 +204,7 @@ func (c *Ceremonies) Certificate(
 ) (*account.Certificate, error) {
 	value, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
-		return nil, fmt.Errorf("reading the account certificate: %w", err)
+		return nil, werr.Wrapf(err, "reading the account certificate")
 	}
 
 	return value, nil

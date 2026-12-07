@@ -13,6 +13,5 @@ var ProviderSet = wire.NewSet(
 	NewRespMapper,
 
 	ProvideSettingsRepository,
-	ProvideClock,
 	ProvideManager,
 )

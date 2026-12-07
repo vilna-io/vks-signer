@@ -9,8 +9,8 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -27,7 +27,7 @@ func (h *Handler) ListVaults(
 ) (oas.ListVaultsRes, error) {
 	resp, err := h.vaults.ListAndCount(ctx, principal(ctx), decode.ToVaultListDTO(params))
 	if err != nil {
-		return nil, fmt.Errorf("reading the vault page: %w", err)
+		return nil, werr.Wrapf(err, "reading the vault page")
 	}
 
 	return &oas.ListVaultsResponse{
@@ -43,13 +43,13 @@ func (h *Handler) GetVault(
 	ctx context.Context,
 	params oas.GetVaultParams,
 ) (oas.GetVaultRes, error) {
-	found, err := h.vaults.Find(ctx, principal(ctx), ids.VaultIDFromUUID(params.VaultID))
+	found, err := h.vaults.Find(ctx, principal(ctx), ids.VaultID(params.VaultID))
 	if err != nil {
 		if errors.Is(err, errorz.VaultNotFound) {
 			return problem.NotFound(), nil
 		}
 
-		return nil, fmt.Errorf("reading the vault: %w", err)
+		return nil, werr.Wrapf(err, "reading the vault")
 	}
 
 	return &oas.VaultResponse{Item: encode.ToVault(found.Item)}, nil

@@ -2,11 +2,12 @@ package cbmpc
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"slices"
 
 	cbmpc "github.com/coinbase/cb-mpc-go/pkg/mpc"
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/keyprofile"
@@ -64,7 +65,7 @@ func (*Backend) CreateShare(
 
 	_, err := descriptorFor(req.Suite)
 	if err != nil {
-		return empty, fmt.Errorf("cbmpc: keygen: %w", err)
+		return empty, werr.Wrapf(err, "keygen")
 	}
 
 	// The access rule's own vks-core classification is left to propagate
@@ -72,12 +73,12 @@ func (*Backend) CreateShare(
 	// the library's own check), and nothing here relabels it.
 	err = req.Access.Validate(coreSignerIDs(req.Roster))
 	if err != nil {
-		return empty, fmt.Errorf("cbmpc: keygen: checking the access rule against the roster: %w", err)
+		return empty, werr.Wrapf(err, "keygen: checking the access rule against the roster")
 	}
 
 	// The domain error comes FIRST and the sentinel second, because that is
-	// what an errors.Is search visits first: a two-verb fmt.Errorf is
-	// traversed in the order the verbs were written, so
+	// what an errors.Is search visits first: errors.Join is traversed in
+	// argument order, so
 	// errors.Is(err, mpc.ErrAccessRuleInvalid) answers true for a rule that
 	// really was supplied and refused -- the count that refused it is in that
 	// error's own message. Written the other way round the pair still
@@ -85,19 +86,19 @@ func (*Backend) CreateShare(
 	// visits first would change.
 	err = mpc.ValidateSignable(req.Access)
 	if err != nil {
-		return empty, fmt.Errorf("cbmpc: keygen: %w: %w", err, ErrInvalidAccess)
+		return empty, werr.Wrapf(errors.Join(err, ErrInvalidAccess), "keygen")
 	}
 
 	job, err := newJob(req.Self, req.Roster, transport)
 	if err != nil {
-		return empty, fmt.Errorf("cbmpc: keygen: %w", err)
+		return empty, werr.Wrapf(err, "keygen")
 	}
 
 	access := accessFrom(req.Access)
 
 	tree, err := accessTree(access)
 	if err != nil {
-		return empty, fmt.Errorf("cbmpc: keygen: %w", err)
+		return empty, werr.Wrapf(err, "keygen")
 	}
 
 	// The DKG quorum is the whole roster: every party contributes randomness to
@@ -147,7 +148,7 @@ func (*Backend) SignDigests(
 ) ([]chain.Signature, error) {
 	descriptor, err := descriptorFor(req.Suite)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: sign: %w", err)
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	err = sameSuite(req.MaterialSuite, req.Suite)
@@ -157,7 +158,7 @@ func (*Backend) SignDigests(
 
 	header, keyBlob, err := decodeBlob(material.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: sign: %w", err)
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	access := accessFrom(req.Access)
@@ -168,29 +169,29 @@ func (*Backend) SignDigests(
 	}
 
 	if len(req.Requests) == 0 {
-		return nil, fmt.Errorf("%w: signer %s was asked to sign nothing", ErrNoRequests, req.Self)
+		return nil, werr.Wrapf(ErrNoRequests, "signer %s was asked to sign nothing", req.Self)
 	}
 
 	err = checkSigningRequests(descriptor, req.Requests)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: sign: %w", err)
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	job, err := newJob(req.Self, req.Quorum, transport)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: sign: %w", err)
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	err = validateQuorum(req.Quorum, req.Access)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: sign: %w", err)
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	// The tree still names every party, not just the online quorum: the
 	// backend matches its leaves against the party set inside the key blob.
 	tree, err := accessTree(access)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: sign: %w", err)
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	return runSigning(ctx, job, keyBlob, tree, req.Requests)
@@ -213,9 +214,12 @@ func sameSuite(material, declared protocol.Suite) error {
 		return nil
 	}
 
-	return fmt.Errorf(
-		"%w: the key material was sealed under suite %q and this ceremony runs suite %q",
-		mpc.ErrManifestMismatch, material, declared)
+	return werr.Wrapf(
+		mpc.ErrManifestMismatch,
+		"the key material was sealed under suite %q and this ceremony runs suite %q",
+		material,
+		declared,
+	)
 }
 
 // sameCeremony compares what the material's header claims about the access
@@ -234,12 +238,17 @@ func sameCeremony(header, want accessStructure) error {
 	// unbounded input, and an error message is a channel out of this process.
 	// The shape of the disagreement is enough for an operator to act on and is
 	// composed of numbers this adapter computed.
-	return fmt.Errorf(
-		"%w: the key material's access header does not name the access rule this ceremony was given: "+
-			"the header has %d required and %d optional parties at threshold %d, "+
-			"the rule has %d and %d at threshold %d",
-		mpc.ErrManifestMismatch, len(header.required), len(header.optional), header.threshold,
-		len(want.required), len(want.optional), want.threshold)
+	return werr.Wrapf(
+		mpc.ErrManifestMismatch,
+		"the key material's access header does not name the access rule this ceremony was given: "+
+			"the header has %d required and %d optional parties at threshold %d, the rule has %d and %d at threshold %d",
+		len(header.required),
+		len(header.optional),
+		header.threshold,
+		len(want.required),
+		len(want.optional),
+		want.threshold,
+	)
 }
 
 // runSigning executes one protocol run per request over an already-built job.
@@ -278,13 +287,21 @@ func runSigning(
 	}
 
 	if job.Self == signatureReceiver && len(signatures) != len(requests) {
-		return nil, fmt.Errorf("%w: the party the signatures are addressed to got %d of %d",
-			ErrSignatureRouting, len(signatures), len(requests))
+		return nil, werr.Wrapf(
+			ErrSignatureRouting,
+			"the party the signatures are addressed to got %d of %d",
+			len(signatures),
+			len(requests),
+		)
 	}
 
 	if job.Self != signatureReceiver && len(signatures) != 0 {
-		return nil, fmt.Errorf("%w: quorum position %d got %d signatures and should have got none",
-			ErrSignatureRouting, job.Self, len(signatures))
+		return nil, werr.Wrapf(
+			ErrSignatureRouting,
+			"quorum position %d got %d signatures and should have got none",
+			job.Self,
+			len(signatures),
+		)
 	}
 
 	return signatures, nil
@@ -314,12 +331,12 @@ func runSigning(
 func (*Backend) PublicKey(_ context.Context, suite protocol.Suite, material Material) ([]byte, error) {
 	_, err := descriptorFor(suite)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: public key: %w", err)
+		return nil, werr.Wrapf(err, "public key")
 	}
 
 	header, keyBlob, err := decodeBlob(material.Bytes())
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: public key: %w", err)
+		return nil, werr.Wrapf(err, "public key")
 	}
 
 	// The key blob would answer perfectly well without this, which is exactly
@@ -329,7 +346,7 @@ func (*Backend) PublicKey(_ context.Context, suite protocol.Suite, material Mate
 	// trust.
 	err = validateThreshold(header)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: public key: %w: %w", ErrInvalidBlob, err)
+		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "public key")
 	}
 
 	return publicKeyOfSuite(suite, keyBlob)
@@ -355,14 +372,16 @@ func publicKeyOfSuite(suite protocol.Suite, keyBlob []byte) ([]byte, error) {
 		// descriptorFor first -- and refused rather than skipped so that a
 		// suite this build links but vks-core has no profile for cannot
 		// silently produce an unchecked key.
-		return nil, fmt.Errorf("cbmpc: public key: %w: suite %q has no key profile",
-			mpc.ErrSuiteUnsupported, suite)
+		return nil, werr.Wrapf(mpc.ErrSuiteUnsupported, "public key: suite %q has no key profile", suite)
 	}
 
 	err = profile.ValidatePublicKey(key)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: public key: %w: not a well-formed key of suite %q: %w",
-			ErrInvalidBlob, suite, err)
+		return nil, werr.Wrapf(
+			errors.Join(ErrInvalidBlob, err),
+			"public key: not a well-formed key of suite %q",
+			suite,
+		)
 	}
 
 	return key, nil
@@ -381,7 +400,7 @@ func publicKeySEC1(keyBlob []byte) ([]byte, error) {
 	// is not on the curve.
 	point, err := secp256k1.ParsePubKey(compressed)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: public key: %w: not a point on secp256k1: %w", ErrInvalidBlob, err)
+		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "public key: not a point on secp256k1")
 	}
 
 	return point.SerializeUncompressed(), nil
@@ -401,11 +420,11 @@ func newJob(
 
 	selfIndex := slices.Index(roster, self)
 	if selfIndex < 0 {
-		return empty, fmt.Errorf("%w: signer %s is not one of the %d parties", ErrInvalidRoster, self, len(roster))
+		return empty, werr.Wrapf(ErrInvalidRoster, "signer %s is not one of the %d parties", self, len(roster))
 	}
 
 	if transport == nil {
-		return empty, fmt.Errorf("%w: no transport", ErrInvalidRoster)
+		return empty, werr.Wrapf(ErrInvalidRoster, "no transport")
 	}
 
 	names := make([]string, len(roster))
@@ -425,18 +444,18 @@ func newJob(
 // duplicate or the nil id is caught here rather than inside the protocol.
 func validateRoster(roster []ids.SignerID) error {
 	if len(roster) == 0 {
-		return fmt.Errorf("%w: no parties", ErrInvalidRoster)
+		return werr.Wrapf(ErrInvalidRoster, "no parties")
 	}
 
 	seen := make(map[ids.SignerID]struct{}, len(roster))
 
 	for _, party := range roster {
 		if party.IsZero() {
-			return fmt.Errorf("%w: the nil signer id is not a party", ErrInvalidRoster)
+			return werr.Wrapf(ErrInvalidRoster, "the nil signer id is not a party")
 		}
 
 		if _, duplicate := seen[party]; duplicate {
-			return fmt.Errorf("%w: signer %s listed twice", ErrInvalidRoster, party)
+			return werr.Wrapf(ErrInvalidRoster, "signer %s listed twice", party)
 		}
 
 		seen[party] = struct{}{}
@@ -450,7 +469,7 @@ func validateRoster(roster []ids.SignerID) error {
 func validateQuorum(quorum []ids.SignerID, rule accessrule.Rule) error {
 	for _, party := range quorum {
 		if !slices.Contains(rule.Required, party.UUID()) && !slices.Contains(rule.Optional, party.UUID()) {
-			return fmt.Errorf("%w: signer %s", ErrNotAParty, party)
+			return werr.Wrapf(ErrNotAParty, "signer %s", party)
 		}
 	}
 
@@ -473,12 +492,12 @@ func (s *transportShim) Send(ctx context.Context, toParty int, msg []byte) error
 
 	err = ctx.Err()
 	if err != nil {
-		return fmt.Errorf("cbmpc: send to %s: %w", id, err)
+		return werr.Wrapf(err, "send to %s", id)
 	}
 
 	err = s.inner.Send(id, msg)
 	if err != nil {
-		return fmt.Errorf("cbmpc: send to %s: %w", id, err)
+		return werr.Wrapf(err, "send to %s", id)
 	}
 
 	return nil
@@ -492,12 +511,12 @@ func (s *transportShim) Receive(ctx context.Context, fromParty int) ([]byte, err
 
 	err = ctx.Err()
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: receive from %s: %w", id, err)
+		return nil, werr.Wrapf(err, "receive from %s", id)
 	}
 
 	msg, err := s.inner.Receive(id)
 	if err != nil {
-		return nil, fmt.Errorf("cbmpc: receive from %s: %w", id, err)
+		return nil, werr.Wrapf(err, "receive from %s", id)
 	}
 
 	return msg, nil
@@ -527,7 +546,7 @@ func (*transportShim) Close() error {
 
 func (s *transportShim) id(index int) (ids.SignerID, error) {
 	if index < 0 || index >= len(s.roster) {
-		return ids.SignerID{}, fmt.Errorf("%w: party index %d outside [0, %d)", ErrInvalidRoster, index, len(s.roster))
+		return ids.SignerID{}, werr.Wrapf(ErrInvalidRoster, "party index %d outside [0, %d)", index, len(s.roster))
 	}
 
 	return s.roster[index], nil

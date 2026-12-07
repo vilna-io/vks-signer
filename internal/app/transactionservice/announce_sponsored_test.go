@@ -240,7 +240,7 @@ func envelopeCandidate(
 	require.NoError(t, intent.Validate())
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intentID),
+		IntentID:    ids.IntentID(intentID),
 		AccountID:   testAccountID(),
 		KeyEpoch:    5,
 		Kind:        action.Kind(),
@@ -474,8 +474,8 @@ func TestAnnounceRefusesHostileSponsoredEnvelopes(t *testing.T) {
 			stored := live.read(t, candidate.IntentID)
 			require.Equal(t, transactiondomain.StateFailed, stored.State,
 				"a hostile envelope was left decidable")
-			require.Equal(t, transactiondomain.ReasonIntentInvalid, *stored.FailureCode)
-			require.Nil(t, stored.FailureDetail, "the refusal echoed the family's cause into stored state")
+			require.Equal(t, transactiondomain.ReasonIntentInvalid, stored.FailureCode.Val)
+			require.False(t, stored.FailureDetail.Valid, "the refusal echoed the family's cause into stored state")
 			require.Nil(t, stored.Decision)
 			require.True(t, stored.SigningAttemptID.IsZero())
 			require.Empty(t, stored.View.Digests, "a refused envelope stored messages to sign")
@@ -537,7 +537,7 @@ func unknownKindCandidate(t *testing.T, kind protocol.IntentKind, intentID uuid.
 	require.NoError(t, intent.Validate())
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intentID),
+		IntentID:    ids.IntentID(intentID),
 		AccountID:   testAccountID(),
 		KeyEpoch:    5,
 		Kind:        kind,
@@ -574,7 +574,7 @@ func TestAnnounceRecordsAnIntentWhoseKindNoFamilyBuilds(t *testing.T) {
 	stored := live.read(t, candidate.IntentID)
 	require.Equal(t, transactiondomain.StateFailed, stored.State,
 		"an intent no family builds was left decidable")
-	require.Equal(t, transactiondomain.ReasonIntentInvalid, *stored.FailureCode)
+	require.Equal(t, transactiondomain.ReasonIntentInvalid, stored.FailureCode.Val)
 	require.Equal(t, announcedKind, stored.Kind, "the record renamed the kind the hub announced")
 	require.True(t, stored.RefusedAtIngress())
 	require.Nil(t, stored.Decision)

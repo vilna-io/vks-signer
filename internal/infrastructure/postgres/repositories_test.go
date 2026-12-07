@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
@@ -43,7 +44,7 @@ func TestHubPairingRepo_Get(t *testing.T) {
 
 	now := repositoryTestTime()
 	want := &pairing.HubPairing{
-		HubID:               ids.HubIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000001")),
+		HubID:               ids.HubID(uuid.MustParse("01993c3c-0000-7000-8000-000000000001")),
 		IdentityPublicKey:   []byte{0x01, 0x02, 0x03},
 		IdentityFingerprint: repositoryTestHash('1'),
 		Endpoint:            "https://hub.example",
@@ -72,7 +73,7 @@ func TestHubPairingRepo_InsertReportsTheSingletonRatherThanFailing(t *testing.T)
 	now := repositoryTestTime()
 
 	first := &pairing.HubPairing{
-		HubID:               ids.HubIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000101")),
+		HubID:               ids.HubID(uuid.MustParse("01993c3c-0000-7000-8000-000000000101")),
 		IdentityPublicKey:   []byte{0x01, 0x02, 0x03},
 		IdentityFingerprint: repositoryTestHash('1'),
 		Endpoint:            "hub.example:9443",
@@ -87,7 +88,7 @@ func TestHubPairingRepo_InsertReportsTheSingletonRatherThanFailing(t *testing.T)
 	require.True(t, inserted)
 
 	second := *first
-	second.HubID = ids.HubIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000102"))
+	second.HubID = ids.HubID(uuid.MustParse("01993c3c-0000-7000-8000-000000000102"))
 
 	inserted, err = repo.Insert(t.Context(), &second)
 	require.NoError(t, err, "a second pairing must not be a storage failure")
@@ -151,7 +152,7 @@ func TestVaultRepo_InsertIsIdempotentOnlyForIdenticalManifest(t *testing.T) {
 	// the announce path resolved this manifest to the row that already
 	// holds it, which is the id the caller must use from now on.
 	sameManifestDifferentID := vault.New(
-		ids.VaultIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000012")),
+		ids.VaultID(uuid.MustParse("01993c3c-0000-7000-8000-000000000012")),
 		want.Manifest,
 		want.ReceivedAt,
 		want.ExpiresAt,
@@ -203,7 +204,7 @@ func TestVaultRepo_PreservesExactDecisionArtifactBytes(t *testing.T) {
 		ArtifactHash:  repositoryTestHash('4'),
 		DecidedAt:     decidedAt,
 	}
-	want.DecidedAt = &decidedAt
+	want.DecidedAt = null.From(decidedAt)
 	want.UpdatedAt = decidedAt
 
 	err = manager.Do(t.Context(), func(ctx context.Context) error {
@@ -349,8 +350,8 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 	address := "0x9f26238F0e11D91603d3c1a0A11aDB8a3Bd3b2f6"
 	value.State = account.StateActive
 	value.PublicKey = []byte{0x04, 0x00, 0xff, 0x7f}
-	value.Address = &address
-	value.ActiveCertificateHash = &certificate.CertificateHash
+	value.Address = null.From(address)
+	value.ActiveCertificateHash = null.From(certificate.CertificateHash)
 	value.UpdatedAt = repositoryTestTime().Add(time.Minute)
 
 	affected := int64(0)
@@ -367,7 +368,7 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 	require.Equal(t, value, found)
 
 	unknown := value.Clone()
-	unknown.AccountID = ids.AccountIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000039"))
+	unknown.AccountID = ids.AccountID(uuid.MustParse("01993c3c-0000-7000-8000-000000000039"))
 	affected = int64(1)
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 		var updateErr error
@@ -420,8 +421,8 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	failureCode := "DKG_QUORUM_LOST"
 	failureDetail := "a required party went silent mid-round"
 	epochs[0].State = account.EpochStateFailed
-	epochs[0].FailureCode = &failureCode
-	epochs[0].FailureDetail = &failureDetail
+	epochs[0].FailureCode = null.From(failureCode)
+	epochs[0].FailureDetail = null.From(failureDetail)
 	epochs[0].UpdatedAt = now.Add(time.Minute)
 	affected := int64(0)
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
@@ -500,10 +501,10 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	attempt.State = account.AttemptStateSucceeded
 	attempt.ResponseBytes = []byte{0x00, 0x7f, 0x80}
 	responseHash := repositoryTestHash('9')
-	attempt.ResponseHash = &responseHash
-	attempt.StartedAt = &startedAt
+	attempt.ResponseHash = null.From(responseHash)
+	attempt.StartedAt = null.From(startedAt)
 	endedAt := now.Add(3 * time.Minute)
-	attempt.EndedAt = &endedAt
+	attempt.EndedAt = null.From(endedAt)
 	attempt.UpdatedAt = endedAt
 	affected = int64(0)
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
@@ -540,7 +541,7 @@ func TestTransactionRepo_PreservesExactIntentArtifactAndResultBytes(t *testing.T
 	now := repositoryTestTime()
 
 	_, value := repositoryTestSeededAccount(t, database)
-	attemptID := ids.AttemptIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000041"))
+	attemptID := ids.AttemptID(uuid.MustParse("01993c3c-0000-7000-8000-000000000041"))
 	attempt := repositoryTestAttempt(attemptID.UUID(), value, []byte{0x00, 0xff, 0x01})
 	inserted, err := postgres.NewCeremonyAttemptRepo(database).Insert(t.Context(), attempt)
 	require.NoError(t, err)
@@ -754,8 +755,8 @@ func TestTransactionRepo_StoresAResultOnlyForTheAttemptTheRowHolds(t *testing.T)
 	now := repositoryTestTime()
 
 	_, value := repositoryTestSeededAccount(t, database)
-	held := ids.AttemptIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000051"))
-	replaced := ids.AttemptIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000052"))
+	held := ids.AttemptID(uuid.MustParse("01993c3c-0000-7000-8000-000000000051"))
+	replaced := ids.AttemptID(uuid.MustParse("01993c3c-0000-7000-8000-000000000052"))
 	attemptRepo := postgres.NewCeremonyAttemptRepo(database)
 	for index, attemptID := range []ids.AttemptID{held, replaced} {
 		attempt := repositoryTestAttempt(attemptID.UUID(), value, []byte{byte(index + 1)})
@@ -916,8 +917,8 @@ func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, transactiondomain.StateExpired, found.State)
 	require.Equal(t, sweptAt, found.UpdatedAt)
-	require.NotNil(t, found.FailureCode, "the sweep's failure word is the database's own")
-	require.Equal(t, "expired", *found.FailureCode)
+	require.True(t, found.FailureCode.Valid, "the sweep's failure word is the database's own")
+	require.Equal(t, "expired", found.FailureCode.Val)
 	require.Nil(t, found.Decision, "expiry is not a decision and must not mint one")
 
 	found, err = repo.GetByIntentID(t.Context(), open.IntentID)
@@ -933,19 +934,19 @@ func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 	repo := postgres.NewAuditEventRepo(database)
 	now := repositoryTestTime()
 	rawSignerID := uuid.MustParse("01993c3c-0000-7000-8000-000000000070")
-	signerID := ids.SignerIDFromUUID(rawSignerID)
+	signerID := ids.SignerID(rawSignerID)
 	repositoryTestSignerIdentity(t, testDB.owner, rawSignerID, now)
 
 	parent, value := repositoryTestSeededAccount(t, database)
-	subjectVault := ids.VaultIDFromUUID(parent.VaultID.UUID())
-	subjectAccount := ids.AccountIDFromUUID(value.AccountID.UUID())
+	subjectVault := ids.VaultID(parent.VaultID.UUID())
+	subjectAccount := ids.AccountID(value.AccountID.UUID())
 
 	want := &audit.Event{
 		ActorKind: audit.ActorSystem, Actor: nil,
-		EventID:           ids.EventIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000071")),
+		EventID:           ids.EventID(uuid.MustParse("01993c3c-0000-7000-8000-000000000071")),
 		SignerID:          signerID,
-		VaultID:           &subjectVault,
-		AccountID:         &subjectAccount,
+		VaultID:           null.From(subjectVault),
+		AccountID:         null.From(subjectAccount),
 		Sequence:          0,
 		EventType:         string(audit.EventAccountCreated),
 		EventPayloadHash:  "",
@@ -967,7 +968,7 @@ func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 	require.Equal(t, want.EventID, latest.EventID)
 
 	conflict := want.Clone()
-	conflict.EventID = ids.EventIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-000000000072"))
+	conflict.EventID = ids.EventID(uuid.MustParse("01993c3c-0000-7000-8000-000000000072"))
 	conflict.CanonicalHash = repositoryTestHash('e')
 	require.Error(t, repo.Insert(t.Context(), conflict), "the signer sequence is append-only")
 }
@@ -1010,10 +1011,10 @@ func TestVaultRepo_PaginationIsDeterministicAcrossTiedSortKeys(t *testing.T) {
 	// page -- in the page's own direction, which is what a stable partition
 	// across two reads of the same page needs.
 	require.Equal(t, []ids.VaultID{
-		ids.VaultIDFromUUID(idsFixed[3]), ids.VaultIDFromUUID(idsFixed[2]),
+		ids.VaultID(idsFixed[3]), ids.VaultID(idsFixed[2]),
 	}, vaultIDs(first))
 	require.Equal(t, []ids.VaultID{
-		ids.VaultIDFromUUID(idsFixed[1]), ids.VaultIDFromUUID(idsFixed[0]),
+		ids.VaultID(idsFixed[1]), ids.VaultID(idsFixed[0]),
 	}, vaultIDs(second))
 	require.Equal(t, vaultIDs(first), vaultIDs(repeated))
 }
@@ -1035,7 +1036,7 @@ func TestManager_OwnsWriteAndConsistentReadBoundaries(t *testing.T) {
 		return errAbort
 	})
 	require.ErrorIs(t, err, errAbort)
-	found, err := repo.GetByVaultID(t.Context(), ids.VaultIDFromUUID(rolledBackID))
+	found, err := repo.GetByVaultID(t.Context(), ids.VaultID(rolledBackID))
 	require.NoError(t, err)
 	require.Nil(t, found, "application write transaction must roll back as one unit")
 
@@ -1046,7 +1047,7 @@ func TestManager_OwnsWriteAndConsistentReadBoundaries(t *testing.T) {
 		return insertErr
 	})
 	require.Error(t, err, "consistent list-plus-count snapshots must be read-only")
-	found, err = repo.GetByVaultID(t.Context(), ids.VaultIDFromUUID(
+	found, err = repo.GetByVaultID(t.Context(), ids.VaultID(
 		uuid.MustParse("01993c3c-0000-7000-8000-000000000092")))
 	require.NoError(t, err)
 	require.Nil(t, found)
@@ -1060,7 +1061,7 @@ func repositoryTestVault(vaultID uuid.UUID) *vault.Vault {
 	now := repositoryTestTime()
 
 	return vault.New(
-		ids.VaultIDFromUUID(vaultID),
+		ids.VaultID(vaultID),
 		repositoryTestVaultManifest(vaultID),
 		now,
 		now.Add(time.Hour),
@@ -1185,7 +1186,7 @@ func repositoryTestAttempt(attemptID uuid.UUID, value *account.Account, requestB
 	now := repositoryTestTime()
 
 	return &account.Attempt{
-		AttemptID: ids.AttemptIDFromUUID(attemptID), AccountID: value.AccountID, KeyEpoch: value.KeyEpoch,
+		AttemptID: ids.AttemptID(attemptID), AccountID: value.AccountID, KeyEpoch: value.KeyEpoch,
 		Kind: account.AttemptKindSigning, State: account.AttemptStatePending,
 		RequestBytes: requestBytes, RequestHash: repositoryTestHash('2'),
 		ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now,
@@ -1200,7 +1201,7 @@ func repositoryTestTransaction(
 	now := repositoryTestTime()
 
 	return &transactiondomain.Transaction{
-		IntentID: ids.IntentIDFromUUID(intentID), AccountID: accountID, KeyEpoch: 0,
+		IntentID: ids.IntentID(intentID), AccountID: accountID, KeyEpoch: 0,
 		Kind: evm.ActionTransfer.Kind(), ChainGID: "eip155:11155111",
 		State:       transactiondomain.StatePendingDecision,
 		IntentBytes: intentBytes, IntentHash: repositoryTestHash('1'),

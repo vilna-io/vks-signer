@@ -2,9 +2,10 @@ package vaultservice
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -54,13 +55,13 @@ func (a *Announcements) Announce(
 		_, appendErr := a.service.auditor.Append(
 			ctx, audit.VaultSubject(persisted.VaultID), audit.EventVaultInvited, persisted.VaultHash, a.service.now())
 		if appendErr != nil {
-			return fmt.Errorf("recording the received vault: %w", appendErr)
+			return werr.Wrapf(appendErr, "recording the received vault")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("receiving the announced vault: %w", err)
+		return nil, werr.Wrapf(err, "receiving the announced vault")
 	}
 
 	return value, nil
@@ -75,19 +76,20 @@ func (a *Announcements) Announce(
 func (s *Service) gateManifest(ctx context.Context, manifest artifacts.VaultManifest) error {
 	err := manifest.Validate()
 	if err != nil {
-		return fmt.Errorf("the announced vault manifest is malformed: %w: %w",
-			errorz.VaultManifestInvalid, err)
+		return werr.Wrapf(
+			errors.Join(errorz.VaultManifestInvalid, err),
+			"the announced vault manifest is malformed",
+		)
 	}
 
 	rule := manifest.AccessRule
 	if len(rule.Required)+rule.Threshold < mpc.MinSigningQuorum {
-		return fmt.Errorf(
-			"the announced vault's access rule cannot sign: %w", errorz.VaultAccessRuleInvalid)
+		return werr.Wrapf(errorz.VaultAccessRuleInvalid, "the announced vault's access rule cannot sign")
 	}
 
 	metadata, err := s.identity.Metadata(ctx)
 	if err != nil {
-		return fmt.Errorf("reading signer identity for the announced vault: %w", err)
+		return werr.Wrapf(err, "reading signer identity for the announced vault")
 	}
 
 	err = enrolled(manifest.Participants, metadata)
@@ -97,7 +99,7 @@ func (s *Service) gateManifest(ctx context.Context, manifest artifacts.VaultMani
 
 	windowEnd := time.UnixMilli(manifest.ExpiresAtUnixMs).UTC()
 	if !s.now().Before(windowEnd) {
-		return fmt.Errorf("the announced vault's window has closed: %w", errorz.VaultExpired)
+		return werr.Wrapf(errorz.VaultExpired, "the announced vault's window has closed")
 	}
 
 	return nil
@@ -131,20 +133,21 @@ func enrolled(participants []artifacts.Participant, metadata domainsigner.Identi
 		// secrecy: the manifest's half is unbounded input from an untrusted
 		// hub, and an operator acts on WHICH key disagreed, not on its digest.
 		if participant.IdentityKeyFingerprint != metadata.IdentityFingerprint {
-			return fmt.Errorf(
-				"the announced vault enrols this signer under another identity key: %w",
-				errorz.VaultNotParticipant)
+			return werr.Wrapf(
+				errorz.VaultNotParticipant,
+				"the announced vault enrols this signer under another identity key",
+			)
 		}
 
 		if participant.EncryptionKeyFingerprint != metadata.EncryptionFingerprint {
-			return fmt.Errorf(
-				"the announced vault enrols this signer under another encryption key: %w",
-				errorz.VaultNotParticipant)
+			return werr.Wrapf(
+				errorz.VaultNotParticipant,
+				"the announced vault enrols this signer under another encryption key",
+			)
 		}
 
 		return nil
 	}
 
-	return fmt.Errorf(
-		"this signer is not in the announced vault's roster: %w", errorz.VaultNotParticipant)
+	return werr.Wrapf(errorz.VaultNotParticipant, "this signer is not in the announced vault's roster")
 }

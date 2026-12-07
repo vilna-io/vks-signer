@@ -3,12 +3,12 @@ package transactionservice_test
 import (
 	"testing"
 
+	"github.com/gokern/paging"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 func TestTransactionPaginationBuild(t *testing.T) {

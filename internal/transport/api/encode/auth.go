@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/view"
@@ -16,15 +17,15 @@ func ToAuthSession(v view.AuthSession) (oas.Session, error) {
 	policy := oas.TOTPPolicy(v.Flow.Policy)
 	switch v.Flow.State {
 	case "activation_required":
-		if v.Flow.ActivationExpiresAt == nil {
-			return oas.Session{}, errInvalidAuthProjection
+		if !v.Flow.ActivationExpiresAt.Valid {
+			return oas.Session{}, werr.Wrap(errInvalidAuthProjection)
 		}
 		flow = oas.NewActivationRequiredSessionFlowSessionFlow(
 			oas.ActivationRequiredSessionFlow{
 				State:               oas.ActivationRequiredSessionFlowStateActivationRequired,
 				TotpPolicy:          policy,
 				CanChangeLogin:      v.Flow.CanChangeLogin,
-				ActivationExpiresAt: *v.Flow.ActivationExpiresAt,
+				ActivationExpiresAt: v.Flow.ActivationExpiresAt.Val,
 			},
 		)
 	case "totp_required":
@@ -47,7 +48,7 @@ func ToAuthSession(v view.AuthSession) (oas.Session, error) {
 			},
 		)
 	default:
-		return oas.Session{}, errInvalidAuthProjection
+		return oas.Session{}, werr.Wrap(errInvalidAuthProjection)
 	}
 
 	return oas.Session{
@@ -75,8 +76,8 @@ func ToAuthIssued(v view.AuthIssuedSession) (*oas.SessionIssuedResponseHeaders, 
 }
 func ToAuthUser(v view.AuthUser) oas.User {
 	var expiry oas.OptDateTime
-	if v.ActivationExpiresAt != nil {
-		expiry = oas.NewOptDateTime(*v.ActivationExpiresAt)
+	if v.ActivationExpiresAt.Valid {
+		expiry = oas.NewOptDateTime(v.ActivationExpiresAt.Val)
 	}
 
 	return oas.User{
@@ -104,7 +105,7 @@ func ToAuthCredentials(v view.AuthCredentialsIssued) *oas.UserCredentialsIssuedR
 func ToAuthSetup(v view.AuthTOTPSetup) (*oas.TOTPSetupResponseHeaders, error) {
 	uri, err := url.Parse(v.URI)
 	if err != nil {
-		return nil, errInvalidAuthProjection
+		return nil, werr.Wrap(errInvalidAuthProjection)
 	}
 
 	return &oas.TOTPSetupResponseHeaders{

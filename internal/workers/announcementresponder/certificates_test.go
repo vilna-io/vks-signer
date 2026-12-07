@@ -25,7 +25,7 @@ func withDKGAttempt(t *testing.T, self *harness, sample *fixture, deliveries int
 	t.Helper()
 
 	row := sample.dkgAttemptRow(t)
-	self.ceremonies.EXPECT().Attempt(mock.Anything, ids.AttemptIDFromUUID(sample.dkgAttemptID())).
+	self.ceremonies.EXPECT().Attempt(mock.Anything, ids.AttemptID(sample.dkgAttemptID())).
 		Return(row, nil).Times(deliveries)
 }
 
@@ -61,7 +61,7 @@ func TestControlAccountCertificateAcceptsADraftAndAnswersTheAcceptance(t *testin
 	accepted := self.acceptCertificate(
 		t,
 		&account.Certificate{
-			AccountID:       ids.AccountIDFromUUID(sample.accountID),
+			AccountID:       ids.AccountID(sample.accountID),
 			KeyEpoch:        0,
 			AcceptanceBytes: signed.Encode(),
 			AcceptanceHash:  artifact.Hash(signed.Encode()),
@@ -176,7 +176,7 @@ func TestControlAccountCertificateRefusesAConflictingCertificate(t *testing.T) {
 	// generation, so a Hub still holding it open has exactly this refusal as
 	// its reason to close it; on one already terminal, naming it is a no-op.
 	requireCorrelation(t, refusal, sample.accountAxes().
-		withAttempt(ids.AttemptIDFromUUID(sample.dkgAttemptID())))
+		withAttempt(ids.AttemptID(sample.dkgAttemptID())))
 }
 
 // A complete certificate whose activation races AccountClosed receives the

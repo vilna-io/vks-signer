@@ -3,10 +3,10 @@ package announcementresponder_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -176,7 +176,7 @@ func TestAnAttemptRowSettledDuringExecutionLeavesTheControlDueAndFreesTheSlot(t 
 
 	binding := mpc.AttemptBinding{
 		AttemptID:           attempt,
-		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountID:           ids.AccountID(sample.accountID),
 		AccountManifestHash: sample.accountM.Hash(),
 		KeyEpoch:            0,
 		Suite:               sample.suite,
@@ -237,7 +237,7 @@ func TestARepeatableExecutionFailureFreesWhateverRegistrationItCarries(t *testin
 
 			binding := mpc.AttemptBinding{
 				AttemptID:           attempt,
-				AccountID:           ids.AccountIDFromUUID(sample.accountID),
+				AccountID:           ids.AccountID(sample.accountID),
 				AccountManifestHash: sample.accountM.Hash(),
 				KeyEpoch:            0,
 				Suite:               sample.suite,
@@ -283,7 +283,7 @@ func TestAClassifiedExecutionFailureFreesARealRegistration(t *testing.T) {
 
 	binding := mpc.AttemptBinding{
 		AttemptID:           attempt,
-		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountID:           ids.AccountID(sample.accountID),
 		AccountManifestHash: sample.accountM.Hash(),
 		KeyEpoch:            0,
 		Suite:               sample.suite,
@@ -338,12 +338,16 @@ func TestBackendFailuresBesideAnUnreachableDirectoryAreStillNativeStateLost(t *t
 	require.Error(t, unimplementedErr, "UnimplementedExecution.RunDKG answered success")
 
 	// Classification depends on the wrapped sentinel, not error text.
-	nilNilDefect := fmt.Errorf("a hostile value carrying only errorz.BackendFailure: %w", errorz.BackendFailure)
+	nilNilDefect := werr.Wrapf(errorz.BackendFailure, "a hostile value carrying only errorz.BackendFailure")
 
 	// A non-transport gRPC refusal is an answer, not an unreachable directory.
-	hubAnsweredOnResolve := fmt.Errorf("resolving this attempt's participants: %w",
-		fmt.Errorf("resolving 2 signer bundle(s) from the Hub: %w",
-			status.Error(codes.NotFound, "no such signer")))
+	hubAnsweredOnResolve := werr.Wrapf(
+		werr.Wrapf(
+			status.Error(codes.NotFound, "no such signer"),
+			"resolving 2 signer bundle(s) from the Hub",
+		),
+		"resolving this attempt's participants",
+	)
 
 	cases := map[string]error{
 		"no MPC backend is composed (UnimplementedExecution)":                       unimplementedErr,

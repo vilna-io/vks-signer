@@ -40,10 +40,10 @@ func TestEvent(t *testing.T) {
 		// predecessor -- the shape this factory once minted -- is a row the
 		// origin CHECK refuses.
 		require.Equal(t, int64(0), event.Sequence, "the chain opens at sequence zero")
-		require.Nil(t, event.PreviousEventHash, "the opening link has no predecessor")
+		require.False(t, event.PreviousEventHash.Valid, "the opening link has no predecessor")
 
-		require.Nil(t, event.VaultID, "a signer-shaped event names no vault")
-		require.Nil(t, event.AccountID, "a signer-shaped event names no account")
+		require.False(t, event.VaultID.Valid, "a signer-shaped event names no vault")
+		require.False(t, event.AccountID.Valid, "a signer-shaped event names no account")
 
 		known := false
 		for _, eventType := range audit.EventTypes() {
@@ -78,8 +78,8 @@ func TestEventAfter(t *testing.T) {
 		// VerifyChain both refuse a link that switches identity mid-chain.
 		require.Equal(t, first.SignerID, second.SignerID, "a chain that changed signer is not a chain")
 		require.Equal(t, first.Sequence+1, second.Sequence)
-		require.NotNil(t, second.PreviousEventHash, "a follower owes the origin CHECK a predecessor")
-		require.Equal(t, first.CanonicalHash, *second.PreviousEventHash)
+		require.True(t, second.PreviousEventHash.Valid, "a follower owes the origin CHECK a predecessor")
+		require.Equal(t, first.CanonicalHash, second.PreviousEventHash.Val)
 
 		requireCanonicalProjection(t, second)
 	})

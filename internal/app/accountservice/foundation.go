@@ -2,8 +2,8 @@ package accountservice
 
 import (
 	"context"
-	"fmt"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -32,17 +32,19 @@ type Foundation struct {
 func (c *Ceremonies) verifyFoundation(ctx context.Context, foundation Foundation) error {
 	existing, err := c.accounts.GetByAccountID(ctx, foundation.AccountID)
 	if err != nil {
-		return fmt.Errorf("reading the account projection: %w", err)
+		return werr.Wrapf(err, "reading the account projection")
 	}
 
 	if existing == nil {
-		return fmt.Errorf("this signer never admitted account %s: %w",
-			foundation.AccountID, errorz.AccountNotFound)
+		return werr.Wrapf(errorz.AccountNotFound, "this signer never admitted account %s", foundation.AccountID)
 	}
 
 	if existing.Terminated() {
-		return fmt.Errorf("account %s is terminal and founds no ceremony: %w",
-			foundation.AccountID, errorz.AccountStateInvalid)
+		return werr.Wrapf(
+			errorz.AccountStateInvalid,
+			"account %s is terminal and founds no ceremony",
+			foundation.AccountID,
+		)
 	}
 
 	// Built from the stored row's own vault and instants: SameImmutableInput
@@ -50,23 +52,29 @@ func (c *Ceremonies) verifyFoundation(ctx context.Context, foundation Foundation
 	// candidate is a comparison vehicle, not a second opinion about the row.
 	candidate, err := account.New(existing.VaultID, foundation.Manifest, existing.CreatedAt)
 	if err != nil {
-		return fmt.Errorf("deriving the announced account's chain family: %w", err)
+		return werr.Wrapf(err, "deriving the announced account's chain family")
 	}
 
 	if !existing.SameImmutableInput(candidate) {
-		return fmt.Errorf("the stored account %s disagrees with the manifest announcing it: %w",
-			foundation.AccountID, errorz.AccountImmutableMismatch)
+		return werr.Wrapf(
+			errorz.AccountImmutableMismatch,
+			"the stored account %s disagrees with the manifest announcing it",
+			foundation.AccountID,
+		)
 	}
 
 	epoch, err := c.epochs.GetByAccountIDAndKeyEpoch(ctx, foundation.AccountID, int64(foundation.Manifest.KeyEpoch))
 	if err != nil {
-		return fmt.Errorf("reading the account epoch: %w", err)
+		return werr.Wrapf(err, "reading the account epoch")
 	}
 
 	if epoch == nil {
-		return fmt.Errorf(
-			"account %s has no epoch %d: admission writes them together: %w",
-			foundation.AccountID, foundation.Manifest.KeyEpoch, errorz.StorageFailure)
+		return werr.Wrapf(
+			errorz.StorageFailure,
+			"account %s has no epoch %d: admission writes them together",
+			foundation.AccountID,
+			foundation.Manifest.KeyEpoch,
+		)
 	}
 
 	return nil

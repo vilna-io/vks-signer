@@ -3,9 +3,9 @@ package postgres
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -40,7 +40,7 @@ func (r *EpochRepo) Insert(ctx context.Context, value *account.Epoch) (bool, err
 		return true, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return false, storageError(err, "inserting account epoch")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting account epoch")
 	}
 
 	existing, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
@@ -51,8 +51,7 @@ func (r *EpochRepo) Insert(ctx context.Context, value *account.Epoch) (bool, err
 		return false, nil
 	}
 
-	return false, fmt.Errorf("account epoch was reused with different input: %w",
-		errorz.AccountImmutableMismatch)
+	return false, werr.Wrapf(errorz.AccountImmutableMismatch, "account epoch was reused with different input")
 }
 
 func (r *EpochRepo) GetByAccountIDAndKeyEpoch(
@@ -69,7 +68,7 @@ func (r *EpochRepo) GetByAccountIDAndKeyEpoch(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting account epoch")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account epoch")
 	}
 
 	return r.decoder.Epoch(row), nil
@@ -93,7 +92,7 @@ func (r *EpochRepo) GetLockByAccountIDAndKeyEpoch(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "locking account epoch")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account epoch")
 	}
 
 	return r.decoder.Epoch(row), nil
@@ -106,7 +105,7 @@ func (r *EpochRepo) UpdateState(ctx context.Context, value *account.Epoch) (int6
 	}
 	affected, err := r.sql.AccountEpochUpdateState(ctx, client, r.encoder.EpochState(value))
 	if err != nil {
-		return 0, storageError(err, "updating account epoch state")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "updating account epoch state")
 	}
 
 	return affected, nil
@@ -132,7 +131,7 @@ func (r *EpochRepo) Close(
 		UpdatedAt:   encodeTimestamp(updatedAt),
 	})
 	if err != nil {
-		return 0, storageError(err, "closing account epochs")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "closing account epochs")
 	}
 
 	return affected, nil
@@ -141,7 +140,7 @@ func (r *EpochRepo) Close(
 func (r *EpochRepo) ListByAccountID(ctx context.Context, accountID ids.AccountID) ([]*account.Epoch, error) {
 	rows, err := r.sql.AccountEpochListByAccountID(ctx, r.database.client(ctx), accountID.UUID())
 	if err != nil {
-		return nil, storageError(err, "listing account epochs")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing account epochs")
 	}
 
 	return r.decoder.Epochs(rows), nil
@@ -167,7 +166,7 @@ func (r *MaterialRepo) Insert(ctx context.Context, value *account.Material) (boo
 		return true, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return false, storageError(err, "inserting key material")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting key material")
 	}
 
 	existing, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
@@ -178,8 +177,7 @@ func (r *MaterialRepo) Insert(ctx context.Context, value *account.Material) (boo
 		return false, nil
 	}
 
-	return false, fmt.Errorf("key material was reused with different immutable input: %w",
-		errorz.AccountMaterialConflict)
+	return false, werr.Wrapf(errorz.AccountMaterialConflict, "key material was reused with different immutable input")
 }
 
 func (r *MaterialRepo) GetByAccountIDAndKeyEpoch(
@@ -196,7 +194,7 @@ func (r *MaterialRepo) GetByAccountIDAndKeyEpoch(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting key material")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting key material")
 	}
 
 	return r.decoder.Material(row), nil
@@ -220,7 +218,7 @@ func (r *MaterialRepo) GetLockByAccountIDAndKeyEpoch(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "locking key material")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking key material")
 	}
 
 	return r.decoder.Material(row), nil
@@ -233,7 +231,7 @@ func (r *MaterialRepo) UpdateState(ctx context.Context, value *account.Material)
 	}
 	affected, err := r.sql.KeyMaterialUpdateState(ctx, client, r.encoder.MaterialState(value))
 	if err != nil {
-		return 0, storageError(err, "updating key material state")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "updating key material state")
 	}
 
 	return affected, nil
@@ -256,7 +254,7 @@ func (r *MaterialRepo) Abandon(
 		AccountID: accountID.UUID(), UpdatedAt: encodeTimestamp(updatedAt),
 	})
 	if err != nil {
-		return 0, storageError(err, "abandoning pending key material")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "abandoning pending key material")
 	}
 
 	return affected, nil
@@ -286,7 +284,7 @@ func (r *CertificateRepo) Insert(ctx context.Context, value *account.Certificate
 		return true, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return false, storageError(err, "inserting account certificate")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting account certificate")
 	}
 
 	existing, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
@@ -297,8 +295,10 @@ func (r *CertificateRepo) Insert(ctx context.Context, value *account.Certificate
 		return false, nil
 	}
 
-	return false, fmt.Errorf("account certificate was reused with different immutable input: %w",
-		errorz.AccountCertificateConflict)
+	return false, werr.Wrapf(
+		errorz.AccountCertificateConflict,
+		"account certificate was reused with different immutable input",
+	)
 }
 
 func (r *CertificateRepo) GetByAccountIDAndKeyEpoch(
@@ -315,7 +315,7 @@ func (r *CertificateRepo) GetByAccountIDAndKeyEpoch(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting account certificate")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account certificate")
 	}
 
 	return r.decoder.Certificate(row), nil
@@ -328,7 +328,7 @@ func (r *CertificateRepo) GetByHash(ctx context.Context, certificateHash string)
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting account certificate by hash")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account certificate by hash")
 	}
 
 	return r.decoder.Certificate(row), nil
@@ -355,7 +355,7 @@ func (r *CeremonyAttemptRepo) Insert(ctx context.Context, value *account.Attempt
 		return true, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
-		return false, storageError(err, "inserting ceremony attempt")
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting ceremony attempt")
 	}
 
 	existing, findErr := r.GetByAttemptID(ctx, value.AttemptID)
@@ -367,9 +367,10 @@ func (r *CeremonyAttemptRepo) Insert(ctx context.Context, value *account.Attempt
 			return false, nil
 		}
 
-		return false, fmt.Errorf(
-			"ceremony attempt id was reused with different immutable input: %w: %w",
-			errorz.AccountImmutableMismatch, account.ErrAttemptConflict)
+		return false, werr.Wrapf(
+			errors.Join(errorz.AccountImmutableMismatch, account.ErrAttemptConflict),
+			"ceremony attempt id was reused with different immutable input",
+		)
 	}
 
 	// No row under this identifier, so the no-op insert was not this id's own
@@ -398,8 +399,10 @@ func (r *CeremonyAttemptRepo) Insert(ctx context.Context, value *account.Attempt
 	// Hub reads as "this work is over" — and the replacement it was entitled
 	// to mint would be closed because two fresh identifiers raced for one live
 	// slot.
-	return false, fmt.Errorf("another live attempt holds this account epoch: %w: %w: %w",
-		errorz.AccountAttemptNotRemintable, account.ErrAttemptStillLive, account.ErrAttemptNotRemintable)
+	return false, werr.Wrapf(
+		errors.Join(errorz.AccountAttemptNotRemintable, account.ErrAttemptStillLive, account.ErrAttemptNotRemintable),
+		"another live attempt holds this account epoch",
+	)
 }
 
 func (r *CeremonyAttemptRepo) GetByAttemptID(
@@ -412,7 +415,7 @@ func (r *CeremonyAttemptRepo) GetByAttemptID(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "getting ceremony attempt")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting ceremony attempt")
 	}
 
 	return r.decoder.Attempt(row), nil
@@ -432,7 +435,7 @@ func (r *CeremonyAttemptRepo) GetLockByAttemptID(
 		return nil, nil
 	}
 	if err != nil {
-		return nil, storageError(err, "locking ceremony attempt")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking ceremony attempt")
 	}
 
 	return r.decoder.Attempt(row), nil
@@ -445,7 +448,7 @@ func (r *CeremonyAttemptRepo) UpdateOutcome(ctx context.Context, value *account.
 	}
 	affected, err := r.sql.CeremonyAttemptUpdateOutcome(ctx, client, r.encoder.AttemptOutcome(value))
 	if err != nil {
-		return 0, storageError(err, "updating ceremony attempt outcome")
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "updating ceremony attempt outcome")
 	}
 
 	return affected, nil
@@ -467,7 +470,7 @@ func (r *CeremonyAttemptRepo) SelectOthersForKind(
 			Kind: string(kind), AttemptID: exclude.UUID(),
 		})
 	if err != nil {
-		return nil, storageError(err, "listing same-kind ceremony attempts")
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing same-kind ceremony attempts")
 	}
 
 	return r.decoder.Attempts(rows), nil

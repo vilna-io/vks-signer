@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gokern/werr/v2"
+
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
 )
@@ -55,7 +57,7 @@ func (r *response) UnmarshalJSON(raw []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	token, err := decoder.Token()
 	if err != nil || token != json.Delim('{') {
-		return errInvalidEnvelope
+		return werr.Wrap(errInvalidEnvelope)
 	}
 	err = r.readFields(decoder)
 	if err != nil {
@@ -63,7 +65,7 @@ func (r *response) UnmarshalJSON(raw []byte) error {
 	}
 	_, err = decoder.Token()
 	if err != nil {
-		return errInvalidEnvelope
+		return werr.Wrap(errInvalidEnvelope)
 	}
 
 	return nil
@@ -74,17 +76,17 @@ func (r *response) readFields(decoder *json.Decoder) error {
 	for decoder.More() {
 		token, err := decoder.Token()
 		if err != nil {
-			return errInvalidEnvelope
+			return werr.Wrap(errInvalidEnvelope)
 		}
 		key, ok := token.(string)
 		if !ok || seen[key] {
-			return errInvalidEnvelope
+			return werr.Wrap(errInvalidEnvelope)
 		}
 		seen[key] = true
 		var value json.RawMessage
 		err = decoder.Decode(&value)
 		if err != nil {
-			return errInvalidEnvelope
+			return werr.Wrap(errInvalidEnvelope)
 		}
 		switch key {
 		case "id":

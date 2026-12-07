@@ -19,9 +19,9 @@ func TestPartyNameMatchesCoreDerivation(t *testing.T) {
 	t.Parallel()
 
 	roster := []ids.SignerID{
-		ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
-		ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
-		ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
+		ids.SignerID(uuid.Must(uuid.NewV7())),
+		ids.SignerID(uuid.Must(uuid.NewV7())),
+		ids.SignerID(uuid.Must(uuid.NewV7())),
 	}
 
 	for _, id := range roster {
@@ -39,12 +39,12 @@ func TestPartyNamesAreGloballyUniqueAcrossVaults(t *testing.T) {
 	t.Parallel()
 
 	first := []ids.SignerID{
-		ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
-		ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
+		ids.SignerID(uuid.Must(uuid.NewV7())),
+		ids.SignerID(uuid.Must(uuid.NewV7())),
 	}
 	second := []ids.SignerID{
-		ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
-		ids.SignerIDFromUUID(uuid.Must(uuid.NewV7())),
+		ids.SignerID(uuid.Must(uuid.NewV7())),
+		ids.SignerID(uuid.Must(uuid.NewV7())),
 	}
 
 	seen := make(map[string]ids.SignerID, len(first)+len(second))

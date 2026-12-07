@@ -2,8 +2,9 @@ package settingsservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
@@ -18,11 +19,6 @@ type SettingsRepository interface {
 	SetName(ctx context.Context, name domainsettings.Name, now time.Time) error
 	SetMaxAccounts(ctx context.Context, maxAccounts int, now time.Time) error
 }
-
-// Clock is the wall clock this service reads. The row's updated_at comes from
-// it, which a test needs to control for the same reason production needs it
-// honest: a rename that did not advance the timestamp would read as a no-op.
-type Clock func() time.Time
 
 type Manager interface {
 	Do(ctx context.Context, fn func(context.Context) error) error
@@ -44,7 +40,7 @@ type Service struct {
 	authorizer Authorizer
 	repo       SettingsRepository
 	respMapper RespMapper
-	now        Clock
+	now        func() time.Time
 }
 
 func New(
@@ -52,10 +48,10 @@ func New(
 	manager Manager,
 	repo SettingsRepository,
 	respMapper RespMapper,
-	now Clock,
+	now func() time.Time,
 ) (*Service, error) {
 	if authorizer == nil || manager == nil {
-		return nil, fmt.Errorf("management authorizer and manager are required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "management authorizer and manager are required")
 	}
 
 	return &Service{manager: manager, authorizer: authorizer, repo: repo, respMapper: respMapper, now: now}, nil
@@ -127,12 +123,12 @@ func (s *Service) SetMaxAccountsAuthenticated(
 func (s *Service) setName(ctx context.Context, raw string) (SetNameResp, error) {
 	name, err := domainsettings.ParseName(raw)
 	if err != nil {
-		return SetNameResp{}, fmt.Errorf("parsing the signer name: %w", err)
+		return SetNameResp{}, werr.Wrapf(err, "parsing the signer name")
 	}
 
 	err = s.repo.SetName(ctx, name, s.now())
 	if err != nil {
-		return SetNameResp{}, fmt.Errorf("setting the signer name: %w", err)
+		return SetNameResp{}, werr.Wrapf(err, "setting the signer name")
 	}
 
 	return s.storedRow(ctx)
@@ -155,12 +151,12 @@ func (s *Service) setMaxAccounts(ctx context.Context, maxAccounts int) (SetMaxAc
 
 	err := candidate.Validate()
 	if err != nil {
-		return SetMaxAccountsResp{}, fmt.Errorf("validating max_accounts: %w", err)
+		return SetMaxAccountsResp{}, werr.Wrapf(err, "validating max_accounts")
 	}
 
 	err = s.repo.SetMaxAccounts(ctx, maxAccounts, s.now())
 	if err != nil {
-		return SetMaxAccountsResp{}, fmt.Errorf("setting max_accounts: %w", err)
+		return SetMaxAccountsResp{}, werr.Wrapf(err, "setting max_accounts")
 	}
 
 	return s.storedRow(ctx)
@@ -171,11 +167,11 @@ func (s *Service) setMaxAccounts(ctx context.Context, maxAccounts int) (SetMaxAc
 func (s *Service) storedRow(ctx context.Context) (OneResp, error) {
 	found, err := s.repo.Get(ctx)
 	if err != nil {
-		return OneResp{}, fmt.Errorf("getting signer settings: %w", err)
+		return OneResp{}, werr.Wrapf(err, "getting signer settings")
 	}
 
 	if found == nil {
-		return OneResp{}, fmt.Errorf("the settings row vanished after the write: %w", errorz.StorageFailure)
+		return OneResp{}, werr.Wrapf(errorz.StorageFailure, "the settings row vanished after the write")
 	}
 
 	return s.respMapper.ToOneResp(found), nil
@@ -187,19 +183,19 @@ func (s *Service) mutateAuthenticated(
 	mutate func(context.Context) error,
 ) error {
 	if s.authorizer == nil || s.manager == nil {
-		return fmt.Errorf("authenticated settings require configuration: %w", errorz.BackendFailure)
+		return werr.Wrapf(errorz.BackendFailure, "authenticated settings require configuration")
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing settings mutation: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing settings mutation")
 		}
 
 		return mutate(ctx)
 	})
 	if err != nil {
-		return fmt.Errorf("mutating authorized settings: %w", err)
+		return werr.Wrapf(err, "mutating authorized settings")
 	}
 
 	return nil
@@ -212,7 +208,7 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 	}
 	found, err := s.repo.Get(ctx)
 	if err != nil {
-		return GetResp{}, fmt.Errorf("getting signer settings: %w", err)
+		return GetResp{}, werr.Wrapf(err, "getting signer settings")
 	}
 
 	return s.respMapper.ToGetResp(found), nil
@@ -220,20 +216,20 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal, action auth.Action) error {
 	if s.authorizer == nil {
-		return errorz.BackendFailure
+		return werr.Wrap(errorz.BackendFailure)
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, action, nil)
 
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing management read: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing management read")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("checking current management access: %w", err)
+		return werr.Wrapf(err, "checking current management access")
 	}
 
 	return nil

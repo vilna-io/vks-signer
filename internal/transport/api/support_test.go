@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -40,7 +42,6 @@ import (
 	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 const (
@@ -209,8 +210,7 @@ type boundarySecurity struct{}
 func testIdentity(t *testing.T) domainsigner.Identity {
 	t.Helper()
 
-	signerID, err := ids.ParseSignerID(testSignerID)
-	require.NoError(t, err)
+	signerID := ids.SignerID(uuid.MustParse(testSignerID))
 
 	return domainsigner.Identity{
 		SignerID:              signerID,
@@ -307,7 +307,7 @@ func testPairing(t *testing.T) *pairing.HubPairing {
 	t.Helper()
 
 	return &pairing.HubPairing{
-		HubID:               ids.HubIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000b2")),
+		HubID:               ids.HubID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000b2")),
 		IdentityPublicKey:   []byte{0x01, 0x02, 0x03},
 		IdentityFingerprint: testIdentityFingerprint,
 		Endpoint:            "127.0.0.1:9443",
@@ -319,7 +319,7 @@ func testPendingPairing(t *testing.T) *pairing.PendingEnrollment {
 	t.Helper()
 
 	return &pairing.PendingEnrollment{
-		HubID:               ids.HubIDFromUUID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000b3")),
+		HubID:               ids.HubID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000b3")),
 		IdentityPublicKey:   []byte{0x04, 0x05, 0x06},
 		IdentityFingerprint: testEncryptionFingerprint,
 		Challenge:           []byte("hub-minted-challenge"),
@@ -368,7 +368,7 @@ func fixtureVault(t *testing.T, vaultID uuid.UUID) *vault.Vault {
 	}
 
 	return &vault.Vault{
-		VaultID:    ids.VaultIDFromUUID(vaultID),
+		VaultID:    ids.VaultID(vaultID),
 		State:      vault.StateInvited,
 		VaultHash:  manifest.Hash(),
 		Manifest:   manifest,
@@ -387,16 +387,16 @@ func fixtureAccount(t *testing.T, accountID uuid.UUID) *account.Account {
 	certificate := fixtureCertificateHash
 
 	return &account.Account{
-		AccountID:             ids.AccountIDFromUUID(accountID),
-		VaultID:               ids.VaultIDFromUUID(vaultID),
+		AccountID:             ids.AccountID(accountID),
+		VaultID:               ids.VaultID(vaultID),
 		AddressFormat:         protocol.AddressFormatEVM,
 		Family:                protocol.FamilyEVM,
 		Suite:                 protocol.SuiteCBMPCEcdsaMPACv1,
 		KeyEpoch:              1,
 		State:                 account.StateActive,
 		PublicKey:             []byte{0x02, 0xaa, 0xbb},
-		Address:               &address,
-		ActiveCertificateHash: &certificate,
+		Address:               null.From(address),
+		ActiveCertificateHash: null.From(certificate),
 		CreatedAt:             time.Unix(1_700_000_100, 0).UTC(),
 		UpdatedAt:             time.Unix(1_700_000_200, 0).UTC(),
 	}
@@ -405,14 +405,13 @@ func fixtureAccount(t *testing.T, accountID uuid.UUID) *account.Account {
 func fixtureAuditEvent(t *testing.T, eventID uuid.UUID) *audit.Event {
 	t.Helper()
 
-	signerID, err := ids.ParseSignerID(testSignerID)
-	require.NoError(t, err)
+	signerID := ids.SignerID(uuid.MustParse(testSignerID))
 
 	return &audit.Event{
-		EventID:           ids.EventIDFromUUID(eventID),
+		EventID:           ids.EventID(eventID),
 		SignerID:          signerID,
 		Sequence:          0,
-		PreviousEventHash: nil,
+		PreviousEventHash: null.Null[string]{},
 		EventType:         string(audit.EventHubPaired),
 		EventPayloadHash:  "",
 		CanonicalBytes:    []byte("CANONICAL-AUDIT-BYTES-MUST-NOT-REACH-A-RESPONSE"),

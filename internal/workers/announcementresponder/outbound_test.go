@@ -3,12 +3,13 @@ package announcementresponder
 import (
 	"context"
 	"crypto/rand"
-	"fmt"
 	"math"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/envelope"
@@ -122,11 +123,11 @@ func TestARelayStoredForSomethingUnknownChangesNothing(t *testing.T) {
 	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("round one")))
 
 	require.NoError(t, fixture.relay.Stored(t.Context(), pairing.RelayReceipt{
-		MessageID: ids.MessageIDFromUUID(uuid.New()), AttemptID: fixture.binding.AttemptID,
+		MessageID: ids.MessageID(uuid.New()), AttemptID: fixture.binding.AttemptID,
 	}), "an unknown message id was reported as a failure")
 
 	require.NoError(t, fixture.relay.Stored(t.Context(), pairing.RelayReceipt{
-		MessageID: session.sent()[0], AttemptID: ids.AttemptIDFromUUID(uuid.New()),
+		MessageID: session.sent()[0], AttemptID: ids.AttemptID(uuid.New()),
 	}), "a receipt for another attempt was reported as a failure")
 
 	next := &collectingSession{mu: sync.Mutex{}, frames: nil}
@@ -262,7 +263,7 @@ func TestAShutdownEndsASigningAttemptThroughItsOwnService(t *testing.T) {
 	written := &terminalAttempts{ceremonies: nil, signings: nil}
 
 	signing := fixture.binding
-	signing.AttemptID = ids.AttemptIDFromUUID(uuid.New())
+	signing.AttemptID = ids.AttemptID(uuid.New())
 	signing.Kind = account.AttemptKindSigning
 
 	opened, err := fixture.relay.Open(t.Context(), signing, pairing.Roster{}, fixture.self.signerID)
@@ -550,7 +551,7 @@ func TestALocalRefusalLeavesTheAttemptRemintable(t *testing.T) {
 	recorded := &account.Attempt{
 		AttemptID: written.ceremonies[0].attemptID,
 		State:     written.ceremonies[0].state,
-		ErrorCode: &written.ceremonies[0].code,
+		ErrorCode: null.From(written.ceremonies[0].code),
 	}
 	require.True(t, recorded.Remintable(),
 		"one bent header ended this account epoch's key generation for good")
@@ -774,7 +775,7 @@ func TestARefusalWhoseRowCouldNotBeWrittenEmitsNothingAndLeavesTheRowLive(t *tes
 	running.AttemptID = fixture.binding.AttemptID
 
 	written := &terminalAttempts{ceremonies: nil, signings: nil}
-	fault := fmt.Errorf("the connection reset: %w", errorz.StorageFailure)
+	fault := werr.Wrapf(errorz.StorageFailure, "the connection reset")
 
 	worker := New(Dependencies{
 		Ceremonies:   ceremonyFailures{into: written, lost: false, failing: fault},

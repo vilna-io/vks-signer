@@ -3,9 +3,9 @@ package hubclient
 import (
 	"context"
 	"crypto/tls"
-	"fmt"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"google.golang.org/grpc/credentials"
@@ -58,7 +58,7 @@ var _ pairing.Dialer = (*Client)(nil)
 func (c *Client) Connect(ctx context.Context, endpoint string) (pairing.Stream, error) {
 	connection, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(c.transport.Clone()))
 	if err != nil {
-		return nil, fmt.Errorf("opening a channel to the Hub relay: %w", err)
+		return nil, werr.Wrapf(err, "opening a channel to the Hub relay")
 	}
 
 	streamContext, cancel := context.WithCancel(ctx)
@@ -107,7 +107,7 @@ func (c *Client) openStream(
 	// session does.
 	stream, err := newRelayClient(connection).Connect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("opening the Hub relay stream: %w", err)
+		return nil, werr.Wrapf(err, "opening the Hub relay stream")
 	}
 
 	return stream, nil
@@ -124,11 +124,11 @@ func awaitReady(ctx context.Context, connection *grpc.ClientConn) error {
 		}
 
 		if state == connectivity.Shutdown {
-			return fmt.Errorf("the Hub relay channel was shut down while connecting: %w", errorz.BackendFailure)
+			return werr.Wrapf(errorz.BackendFailure, "the Hub relay channel was shut down while connecting")
 		}
 
 		if !connection.WaitForStateChange(ctx, state) {
-			return fmt.Errorf("connecting to the Hub relay: %w", ctx.Err())
+			return werr.Wrapf(ctx.Err(), "connecting to the Hub relay")
 		}
 	}
 }

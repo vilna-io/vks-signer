@@ -2,10 +2,10 @@ package announcementresponder_test
 
 import (
 	"bytes"
-	"fmt"
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -197,7 +197,7 @@ func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
 			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
 				t.Helper()
 
-				shape.signerID = ids.SignerIDFromUUID(uuid.New())
+				shape.signerID = ids.SignerID(uuid.New())
 			},
 			message: "is addressed to signer",
 		},
@@ -269,7 +269,7 @@ func oneByteOff(value ids.HubID) ids.HubID {
 	raw := value.UUID()
 	raw[len(raw)-1] ^= 0x01
 
-	return ids.HubIDFromUUID(raw)
+	return ids.HubID(raw)
 }
 
 // An ordinary network failure ends the session and nothing else: the
@@ -512,7 +512,7 @@ func TestAPanickingControlReactionEndsTheProcessRatherThanCrashingIt(t *testing.
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptIDFromUUID(uuid.New())))
+	stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New())))
 
 	err := self.failure(t)
 
@@ -565,7 +565,7 @@ func TestAnUnmappableFrameFromTheAdapterEndsTheProcess(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.failReads(fmt.Errorf("receiving from the Hub: %w", pairing.ErrUnmappableFrame))
+	stream.failReads(werr.Wrapf(pairing.ErrUnmappableFrame, "receiving from the Hub"))
 
 	err := self.failure(t)
 
@@ -768,7 +768,7 @@ func TestAHeartbeatForAnotherSignerEndsTheProcess(t *testing.T) {
 	stream.push(t, pairing.HubFrame{
 		Kind: pairing.HubFrameHeartbeat,
 		Heartbeat: &pairing.Heartbeat{
-			SignerID:          ids.SignerIDFromUUID(uuid.New()),
+			SignerID:          ids.SignerID(uuid.New()),
 			SessionGeneration: hello.SessionGeneration,
 			SentAtUnixMs:      time.Now().UnixMilli(),
 		},
@@ -874,7 +874,7 @@ func TestAnUnmappableFrameDuringTheHandshakeEndsTheProcess(t *testing.T) {
 	self.awaitHello(t, stream)
 
 	stream.failNextRead(pairing.HubFrame{},
-		fmt.Errorf("hub frame carries no payload: %w", pairing.ErrUnmappableFrame))
+		werr.Wrapf(pairing.ErrUnmappableFrame, "hub frame carries no payload"))
 
 	err := self.failure(t)
 
@@ -949,7 +949,7 @@ func TestAnAttemptTerminalCodeNamingAnAttemptIsRoutedToTheRelayPlane(t *testing.
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	attempt := ids.AttemptIDFromUUID(uuid.New())
+	attempt := ids.AttemptID(uuid.New())
 
 	stream.push(t, pairing.HubFrame{
 		Kind: pairing.HubFrameError,
@@ -1029,10 +1029,10 @@ func TestPreemptionStillDrainsUnderTheNewIDs(t *testing.T) {
 		Error: &pairing.ProtocolError{
 			Code:              pairing.ErrorSessionPreempted,
 			Message:           "a newer session is authoritative",
-			AccountID:         ids.AccountIDFromUUID(uuid.New()),
-			AttemptID:         ids.AttemptIDFromUUID(uuid.New()),
+			AccountID:         ids.AccountID(uuid.New()),
+			AttemptID:         ids.AttemptID(uuid.New()),
 			KeyEpoch:          &epoch,
-			MessageID:         ids.MessageIDFromUUID(uuid.New()),
+			MessageID:         ids.MessageID(uuid.New()),
 			SignerID:          self.identity.meta.SignerID,
 			SessionGeneration: first.SessionGeneration,
 		},
@@ -1079,7 +1079,7 @@ func TestARunOutlivesTheSessionThatSubmittedItAndAnswersAReconnect(t *testing.T)
 	self.handshake(t, first)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	first.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptIDFromUUID(uuid.New())))
+	first.push(t, controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New())))
 
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
 		patience, tick/2, "the reaction this test breaks the session under never started")

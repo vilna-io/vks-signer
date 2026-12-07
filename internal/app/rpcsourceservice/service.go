@@ -2,8 +2,9 @@ package rpcsourceservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -23,7 +24,6 @@ type Authorizer interface {
 		targets []auth.UserID,
 	) (auth.Actor, error)
 }
-type Clock func() time.Time
 type Repository interface {
 	List(ctx context.Context) ([]rpcsource.Metadata, error)
 	Replace(ctx context.Context, source rpcsource.Source) error
@@ -40,11 +40,11 @@ type Service struct {
 	protector  rpcsource.Protector
 	auditor    Auditor
 	signerID   ids.SignerID
-	now        Clock
+	now        func() time.Time
 }
 
 func New(manager Manager, authorizer Authorizer, repo Repository, protector rpcsource.Protector,
-	auditor Auditor, signerID ids.SignerID, now Clock) *Service {
+	auditor Auditor, signerID ids.SignerID, now func() time.Time) *Service {
 	return &Service{manager: manager, authorizer: authorizer, repo: repo, protector: protector,
 		auditor: auditor, signerID: signerID, now: now}
 }
@@ -53,18 +53,18 @@ func (s *Service) List(ctx context.Context, principal auth.Principal) ([]rpcsour
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing RPC metadata read: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing RPC metadata read")
 		}
 		var readErr error
 		out, readErr = s.repo.List(ctx)
 		if readErr != nil {
-			return fmt.Errorf("reading RPC metadata: %w", readErr)
+			return werr.Wrapf(readErr, "reading RPC metadata")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("listing RPC sources: %w", err)
+		return nil, werr.Wrapf(err, "listing RPC sources")
 	}
 
 	return out, nil
@@ -78,7 +78,7 @@ func (s *Service) Replace(ctx context.Context, principal auth.Principal, dto Rep
 		return replaceErr
 	})
 	if err != nil {
-		return rpcsource.Metadata{}, fmt.Errorf("replacing RPC source: %w", err)
+		return rpcsource.Metadata{}, werr.Wrapf(err, "replacing RPC source")
 	}
 
 	return result, nil
@@ -88,25 +88,25 @@ func (s *Service) Delete(ctx context.Context, principal auth.Principal, chain st
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		actor, authorizeErr := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing RPC deletion: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing RPC deletion")
 		}
 		if !rpcsource.ValidChain(chain) {
-			return fmt.Errorf("invalid chain identifier: %w", errorz.RequestInvalid)
+			return werr.Wrapf(errorz.RequestInvalid, "invalid chain identifier")
 		}
 		writeErr := s.repo.Delete(ctx, chain)
 		if writeErr != nil {
-			return fmt.Errorf("deleting RPC source: %w", writeErr)
+			return werr.Wrapf(writeErr, "deleting RPC source")
 		}
 		_, auditErr := s.auditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventRPCSourceDeleted, "", s.now(),
 			audit.Actor{UserID: actor.UserID, LoginSnapshot: actor.LoginSnapshot})
 		if auditErr != nil {
-			return fmt.Errorf("auditing RPC deletion: %w", auditErr)
+			return werr.Wrapf(auditErr, "auditing RPC deletion")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("deleting RPC source: %w", err)
+		return werr.Wrapf(err, "deleting RPC source")
 	}
 
 	return nil
@@ -120,31 +120,28 @@ func (s *Service) storeReplacement(
 ) (rpcsource.Metadata, error) {
 	actor, authorizeErr := s.authorizer.Authorize(ctx, principal, auth.ActionManageNode, nil)
 	if authorizeErr != nil {
-		return rpcsource.Metadata{}, fmt.Errorf("authorizing RPC replacement: %w", authorizeErr)
+		return rpcsource.Metadata{}, werr.Wrapf(authorizeErr, "authorizing RPC replacement")
 	}
 	config, mapErr := replacementConfig(dto)
 	if mapErr != nil {
 		return rpcsource.Metadata{}, mapErr
 	}
-	sourceID, idErr := ids.NewRPCSourceID()
-	if idErr != nil {
-		return rpcsource.Metadata{}, fmt.Errorf("creating RPC source identity: %w", idErr)
-	}
+	sourceID := ids.NewRPCSourceID()
 	sealed, sealErr := s.protector.SealRPCSource(ctx, rpcsource.Binding{
 		SignerID: s.signerID, ChainGID: dto.ChainGID, SourceID: sourceID,
 	}, config)
 	if sealErr != nil {
-		return rpcsource.Metadata{}, fmt.Errorf("sealing RPC configuration: %w", errorz.BackendFailure)
+		return rpcsource.Metadata{}, werr.Wrapf(errorz.BackendFailure, "sealing RPC configuration")
 	}
 	result := rpcsource.Metadata{ChainGID: dto.ChainGID, SourceID: sourceID}
 	writeErr := s.repo.Replace(ctx, rpcsource.Source{Metadata: result, ConfigCiphertext: sealed})
 	if writeErr != nil {
-		return rpcsource.Metadata{}, fmt.Errorf("storing RPC replacement: %w", writeErr)
+		return rpcsource.Metadata{}, werr.Wrapf(writeErr, "storing RPC replacement")
 	}
 	_, auditErr := s.auditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventRPCSourceReplaced, "", s.now(),
 		audit.Actor{UserID: actor.UserID, LoginSnapshot: actor.LoginSnapshot})
 	if auditErr != nil {
-		return rpcsource.Metadata{}, fmt.Errorf("auditing RPC replacement: %w", auditErr)
+		return rpcsource.Metadata{}, werr.Wrapf(auditErr, "auditing RPC replacement")
 	}
 
 	return result, nil

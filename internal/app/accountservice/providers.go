@@ -1,8 +1,6 @@
 package accountservice
 
 import (
-	"time"
-
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
@@ -68,8 +66,6 @@ func ProvideCertificateIdentity(custodian *keyprotector.SignerCustodian) Certifi
 func ProvideManager(manager *postgres.Manager) Manager { return manager }
 
 func ProvideAuditAppender(service *auditservice.Service) AuditAppender { return service }
-
-func ProvideClock() Clock { return time.Now }
 
 var _ Admission = (*Service)(nil)
 

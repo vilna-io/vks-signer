@@ -2,15 +2,16 @@ package transactionservice
 
 import (
 	"context"
-	"fmt"
 	"time"
+
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 type Repository interface {
@@ -44,11 +45,6 @@ type AuditAppender interface {
 	) (*audit.Event, error)
 }
 
-// Clock is the wall clock this service reads. A decision's time is signed into
-// the artifact and compared against the intent's own window, so it is a seam
-// rather than a call to time.Now buried in a branch no test can reach.
-type Clock func() time.Time
-
 type Authorizer interface {
 	Authorize(
 		ctx context.Context,
@@ -78,7 +74,7 @@ type Service struct {
 	manager      Manager
 	repo         Repository
 	respMapper   RespMapper
-	now          Clock
+	now          func() time.Time
 }
 
 func New(
@@ -88,7 +84,7 @@ func New(
 	manager Manager,
 	repo Repository,
 	respMapper RespMapper,
-	now Clock,
+	now func() time.Time,
 ) *Service {
 	return &Service{
 		auditor:    auditor,
@@ -110,14 +106,14 @@ func NewAuthenticated(authorizer Authorizer,
 	manager Manager,
 	repo Repository,
 	respMapper RespMapper,
-	now Clock,
+	now func() time.Time,
 ) (*Service, error) {
 	if authorizer == nil {
-		return nil, fmt.Errorf("authorizer is required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "authorizer is required")
 	}
 	human, ok := auditor.(HumanAuditAppender)
 	if !ok {
-		return nil, fmt.Errorf("human audit appender is required: %w", errorz.BackendFailure)
+		return nil, werr.Wrapf(errorz.BackendFailure, "human audit appender is required")
 	}
 	value := New(auditor, domainMapper, identity, manager, repo, respMapper, now)
 	value.authorizer = authorizer
@@ -134,12 +130,11 @@ func (s *Service) Find(ctx context.Context, principal auth.Principal, intentID i
 	}
 	value, err := s.repo.GetByIntentID(ctx, intentID)
 	if err != nil {
-		return FindResp{}, fmt.Errorf("getting transaction intent: %w", err)
+		return FindResp{}, werr.Wrapf(err, "getting transaction intent")
 	}
 
 	if value == nil {
-		return FindResp{}, fmt.Errorf(
-			"this signer has no transaction with that identifier: %w", errorz.TransactionNotFound)
+		return FindResp{}, werr.Wrapf(errorz.TransactionNotFound, "this signer has no transaction with that identifier")
 	}
 
 	return s.respMapper.ToOneResp(value), nil
@@ -154,11 +149,11 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	}
 	states, err := s.domainMapper.ToFilter(dto.Filter)
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("reading transaction filter: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "reading transaction filter")
 	}
 	pager, err := dto.Pagination.Build()
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("validating transaction pagination: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "validating transaction pagination")
 	}
 
 	var (
@@ -169,18 +164,18 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
 		items, err = s.repo.SelectAll(ctx, pager.ToPagerSQL(), states...)
 		if err != nil {
-			return fmt.Errorf("listing transaction intents: %w", err)
+			return werr.Wrapf(err, "listing transaction intents")
 		}
 
 		total, err = s.repo.Count(ctx, states...)
 		if err != nil {
-			return fmt.Errorf("counting transaction intents: %w", err)
+			return werr.Wrapf(err, "counting transaction intents")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return ListAndCountResp{}, fmt.Errorf("reading transaction page: %w", err)
+		return ListAndCountResp{}, werr.Wrapf(err, "reading transaction page")
 	}
 
 	return s.respMapper.ToListAndCountResp(items, pager.ToPagerParams(), total), nil
@@ -189,7 +184,7 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 func (s *Service) authorize(ctx context.Context, principal auth.Principal) (audit.Actor, error) {
 	actor, err := s.authorizer.Authorize(ctx, principal, auth.ActionDecideTransaction, nil)
 	if err != nil {
-		return audit.Actor{}, fmt.Errorf("authorizing business mutation: %w", err)
+		return audit.Actor{}, werr.Wrapf(err, "authorizing business mutation")
 	}
 
 	return audit.Actor{UserID: actor.UserID, LoginSnapshot: actor.LoginSnapshot}, nil
@@ -197,20 +192,20 @@ func (s *Service) authorize(ctx context.Context, principal auth.Principal) (audi
 
 func (s *Service) authorizeRead(ctx context.Context, p auth.Principal) error {
 	if s.authorizer == nil {
-		return errorz.BackendFailure
+		return werr.Wrap(errorz.BackendFailure)
 	}
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authorizeErr := s.authorizer.Authorize(ctx, p, auth.ActionReadWork, nil)
 
 		if authorizeErr != nil {
-			return fmt.Errorf("authorizing management read: %w", authorizeErr)
+			return werr.Wrapf(authorizeErr, "authorizing management read")
 		}
 
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("checking current management access: %w", err)
+		return werr.Wrapf(err, "checking current management access")
 	}
 
 	return nil

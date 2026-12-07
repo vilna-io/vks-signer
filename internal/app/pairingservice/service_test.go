@@ -357,7 +357,7 @@ func TestConfirmRollsBackThePairingWhenTheAuditFails(t *testing.T) {
 func TestConfirmPersistsNothingWhenTheHubSubstitutesWhatItAlreadyAnswered(t *testing.T) {
 	t.Parallel()
 
-	otherHubID := ids.HubIDFromUUID(uuid.Must(uuid.NewV7()))
+	otherHubID := ids.HubID(uuid.Must(uuid.NewV7()))
 	otherKey, _, err := coreidentity.Generate(nil)
 	require.NoError(t, err)
 
@@ -770,7 +770,7 @@ func committedPairing(t *testing.T) *pairing.HubPairing {
 	require.NoError(t, err)
 
 	return &pairing.HubPairing{
-		HubID:               ids.HubIDFromUUID(uuid.Must(uuid.NewV7())),
+		HubID:               ids.HubID(uuid.Must(uuid.NewV7())),
 		IdentityPublicKey:   public,
 		IdentityFingerprint: string(public.Fingerprint()),
 		Endpoint:            "already.paired:9443",

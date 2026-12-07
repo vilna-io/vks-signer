@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 
+	core "github.com/gokern/errorz"
+	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -66,7 +68,7 @@ func TestProtocolCodeResolvesEveryKind(t *testing.T) {
 				t,
 				row.want,
 				workersannouncementresponder.ProtocolCodeForTest(
-					fmt.Errorf("wrapped for the site's own context: %w", row.sentinel),
+					werr.Wrapf(row.sentinel, "wrapped for the site's own context"),
 				),
 			)
 		})
@@ -86,7 +88,7 @@ func TestTheKindTableSpansEveryKindTheRegistryDeclares(t *testing.T) {
 	}
 
 	declared := make(map[errorz.Kind]bool)
-	for _, sentinel := range errorz.Registry() {
+	for _, sentinel := range core.Registry() {
 		declared[sentinel.Kind()] = true
 	}
 
@@ -117,7 +119,7 @@ func TestProtocolCodeResolvesTheInvalidIntentClass(t *testing.T) {
 				t,
 				pairing.ErrorIntentInvalid,
 				workersannouncementresponder.ProtocolCodeForTest(
-					fmt.Errorf("preparing the announced intent: %w", sentinel),
+					werr.Wrapf(sentinel, "preparing the announced intent"),
 				),
 			)
 		})

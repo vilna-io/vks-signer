@@ -2,7 +2,8 @@ package bootstrap
 
 import (
 	"context"
-	"fmt"
+
+	"github.com/gokern/werr/v2"
 
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
@@ -20,7 +21,7 @@ func OpenAPICustody(
 ) (*keyprotector.APICustodian, error) {
 	custodian, err := keyprotector.OpenAPI(ctx, dataDir, reader)
 	if err != nil {
-		return nil, fmt.Errorf("opening API identity custodian: %w", err)
+		return nil, werr.Wrapf(err, "opening API identity custodian")
 	}
 
 	return custodian, nil
@@ -37,7 +38,7 @@ func OpenSignerCustody(
 ) (*keyprotector.SignerCustodian, error) {
 	custodian, err := keyprotector.OpenSigner(ctx, dataDir, store)
 	if err != nil {
-		return nil, fmt.Errorf("opening signer identity custodian: %w", err)
+		return nil, werr.Wrapf(err, "opening signer identity custodian")
 	}
 
 	return custodian, nil

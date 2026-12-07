@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"errors"
 
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/canonical"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -41,30 +42,38 @@ func (s Signed) Encode() []byte {
 func Decode(stored []byte) (Signed, error) {
 	decoder, err := canonical.NewDecoder(stored)
 	if err != nil {
-		return Signed{}, fmt.Errorf("decoding a stored signed artifact: %w: %w", errorz.StorageFailure, err)
+		return Signed{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding a stored signed artifact")
 	}
 
 	canonicalBytes, err := decoder.Bytes()
 	if err != nil {
-		return Signed{}, fmt.Errorf(
-			"reading the canonical half of a stored signed artifact: %w: %w", errorz.StorageFailure, err)
+		return Signed{}, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"reading the canonical half of a stored signed artifact",
+		)
 	}
 
 	signature, err := decoder.Bytes()
 	if err != nil {
-		return Signed{}, fmt.Errorf(
-			"reading the signature half of a stored signed artifact: %w: %w", errorz.StorageFailure, err)
+		return Signed{}, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"reading the signature half of a stored signed artifact",
+		)
 	}
 
 	err = decoder.Finish()
 	if err != nil {
-		return Signed{}, fmt.Errorf("finishing a stored signed artifact decode: %w: %w", errorz.StorageFailure, err)
+		return Signed{}, werr.Wrapf(
+			errors.Join(errorz.StorageFailure, err),
+			"finishing a stored signed artifact decode",
+		)
 	}
 
 	if len(canonicalBytes) == 0 || len(signature) == 0 {
-		return Signed{}, fmt.Errorf(
-			"a stored signed artifact carries both canonical bytes and a signature over them: %w",
-			errorz.StorageFailure)
+		return Signed{}, werr.Wrapf(
+			errorz.StorageFailure,
+			"a stored signed artifact carries both canonical bytes and a signature over them",
+		)
 	}
 
 	return Signed{Canonical: bytes.Clone(canonicalBytes), IdentitySignature: bytes.Clone(signature)}, nil

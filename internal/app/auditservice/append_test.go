@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -19,7 +21,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/paging"
 )
 
 // The first event of a signer's life opens the chain: sequence zero, no
@@ -35,7 +36,7 @@ func TestAppendOpensTheChainWithoutAPredecessor(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, int64(0), event.Sequence)
-	require.Nil(t, event.PreviousEventHash)
+	require.False(t, event.PreviousEventHash.Valid)
 	require.Equal(t, string(audit.EventHubPaired), event.EventType)
 	require.Equal(t, appendix.identity.metadata.SignerID, event.SignerID)
 	require.Equal(t, appendix.now, event.CreatedAt)
@@ -59,8 +60,8 @@ func TestAppendLinksEachEventToTheStoredHead(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, int64(1), next.Sequence)
-	require.NotNil(t, next.PreviousEventHash)
-	require.Equal(t, head.CanonicalHash, *next.PreviousEventHash)
+	require.True(t, next.PreviousEventHash.Valid)
+	require.Equal(t, head.CanonicalHash, next.PreviousEventHash.Val)
 }
 
 // The stored bytes are the artifact's own canonical encoding and the stored
@@ -152,22 +153,22 @@ func TestAppendNamesItsSubjectInEventAndArtifact(t *testing.T) {
 
 	appendix := newAppendFixture(t)
 
-	vaultID := ids.VaultIDFromUUID(uuid.Must(uuid.NewV7()))
-	accountID := ids.AccountIDFromUUID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 
 	event, err := appendix.service.Append(
 		t.Context(),
-		audit.Subject{VaultID: &vaultID, AccountID: &accountID},
+		audit.Subject{VaultID: null.From(vaultID), AccountID: null.From(accountID)},
 		audit.EventAccountCreated,
 		"",
 		appendix.now,
 	)
 	require.NoError(t, err)
 
-	require.NotNil(t, event.VaultID)
-	require.Equal(t, vaultID, *event.VaultID)
-	require.NotNil(t, event.AccountID)
-	require.Equal(t, accountID, *event.AccountID)
+	require.True(t, event.VaultID.Valid)
+	require.Equal(t, vaultID, event.VaultID.Val)
+	require.True(t, event.AccountID.Valid)
+	require.Equal(t, accountID, event.AccountID.Val)
 
 	rebuilt := artifacts.AuditEvent{
 		Version:           artifacts.AuditEventVersion,
@@ -203,7 +204,7 @@ func newAppendFixture(t *testing.T) *appendFixture {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.Must(uuid.NewV7()))
+	signerID := ids.SignerID(uuid.Must(uuid.NewV7()))
 
 	identity := &appendIdentity{
 		metadata: domainsigner.Identity{
@@ -304,7 +305,7 @@ func (m *appendManager) DoConsistentRead(ctx context.Context, fn func(context.Co
 func TestHumanActorIsUnsignedLocalMetadata(t *testing.T) {
 	t.Parallel()
 	appendix := newAppendFixture(t)
-	actor := audit.Actor{UserID: ids.UserIDFromUUID(uuid.New()), LoginSnapshot: "Owner"}
+	actor := audit.Actor{UserID: ids.UserID(uuid.New()), LoginSnapshot: "Owner"}
 	event, err := appendix.service.AppendWithActor(
 		t.Context(),
 		audit.NoSubject(),

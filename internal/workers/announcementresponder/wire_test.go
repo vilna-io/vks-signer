@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/taskgroup"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
@@ -55,7 +56,7 @@ func newWireParty(t *testing.T) wireParty {
 	require.NoError(t, err)
 
 	return wireParty{
-		signerID: ids.SignerIDFromUUID(uuid.New()), identity: private, public: public,
+		signerID: ids.SignerID(uuid.New()), identity: private, public: public,
 		encryption: encPrivate, encPublic: encPublic,
 	}
 }
@@ -246,7 +247,7 @@ func newWireSignerWith(t *testing.T, attemptID ids.AttemptID, deliveries deliver
 	// is the two answers, not the computation.
 	binding := mpc.AttemptBinding{
 		AttemptID:           attemptID,
-		AccountID:           ids.AccountIDFromUUID(sample.accountID),
+		AccountID:           ids.AccountID(sample.accountID),
 		AccountManifestHash: sample.accountM.Hash(),
 		KeyEpoch:            0,
 		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
@@ -342,14 +343,14 @@ func wireEnvelopeOf(sealed *envelope.Envelope) pairing.Envelope {
 		Ciphertext:          sealed.Ciphertext,
 		SenderSignature:     sealed.SenderSignature,
 		ProtocolVersion:     header.ProtocolVersion,
-		MessageID:           ids.MessageIDFromUUID(header.MessageID),
-		AccountID:           ids.AccountIDFromUUID(header.AccountID),
+		MessageID:           ids.MessageID(header.MessageID),
+		AccountID:           ids.AccountID(header.AccountID),
 		AccountManifestHash: []byte(header.AccountManifestHash),
 		KeyEpoch:            header.KeyEpoch,
-		AttemptID:           ids.AttemptIDFromUUID(header.AttemptID),
+		AttemptID:           ids.AttemptID(header.AttemptID),
 		Suite:               header.Suite,
-		SenderSignerID:      ids.SignerIDFromUUID(header.SenderSignerID),
-		RecipientSignerID:   ids.SignerIDFromUUID(header.RecipientSignerID),
+		SenderSignerID:      ids.SignerID(header.SenderSignerID),
+		RecipientSignerID:   ids.SignerID(header.RecipientSignerID),
 		Round:               header.Round,
 		Sequence:            header.Sequence,
 		IssuedAtUnixMs:      header.CreatedAtUnixMs,
@@ -374,7 +375,7 @@ func (w *wireSigner) expiredRow() *account.Attempt {
 	row := w.sample.attemptRow(
 		w.binding.AttemptID, account.AttemptKindDKG, account.AttemptStateExpired)
 	reason := account.ReasonAttemptExpired
-	row.ErrorCode = &reason
+	row.ErrorCode = null.From(reason)
 
 	return row
 }

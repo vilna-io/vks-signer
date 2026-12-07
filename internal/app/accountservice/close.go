@@ -4,10 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -17,9 +18,11 @@ import (
 
 const maxClosureReasonBytes = 256
 
-var (
-	errClosureManifestHashMalformed = errors.New("the manifest hash is malformed")
-	errClosureReasonMalformed       = errors.New("the closure reason is malformed")
+// The two refusal texts of a control that names no valid account closure. They
+// are recorded as the refusal reason, so they are plain text, not errors.
+const (
+	refusalManifestHashMalformed = "the manifest hash is malformed"
+	refusalReasonMalformed       = "the closure reason is malformed"
 )
 
 // ClosureOutcome is the local result of applying an AccountClosed control.
@@ -47,8 +50,8 @@ func (s *Service) Close(
 	manifestHash string,
 	reason string,
 ) (Closure, error) {
-	manifestHashErr := validateClosureManifestHash(manifestHash)
-	reasonErr := validateClosureReason(reason)
+	manifestHashRefusal := closureManifestHashRefusal(manifestHash)
+	reasonRefusal := closureReasonRefusal(reason)
 
 	var (
 		result     Closure
@@ -57,7 +60,7 @@ func (s *Service) Close(
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		var closeErr error
-		result, closeErr = s.closeLocked(ctx, accountID, manifestHash, manifestHashErr, reason, reasonErr)
+		result, closeErr = s.closeLocked(ctx, accountID, manifestHash, manifestHashRefusal, reason, reasonRefusal)
 		if errors.Is(closeErr, errorz.AccountStateInvalid) {
 			refusalErr = closeErr
 
@@ -67,10 +70,10 @@ func (s *Service) Close(
 		return closeErr
 	})
 	if err != nil {
-		return Closure{}, fmt.Errorf("closing the account: %w", err)
+		return Closure{}, werr.Wrapf(err, "closing the account")
 	}
 	if refusalErr != nil {
-		return Closure{}, fmt.Errorf("closing the account: %w", refusalErr)
+		return Closure{}, werr.Wrapf(refusalErr, "closing the account")
 	}
 
 	return result, nil
@@ -80,24 +83,24 @@ func (s *Service) closeLocked(
 	ctx context.Context,
 	accountID ids.AccountID,
 	manifestHash string,
-	manifestHashErr error,
+	manifestHashRefusal string,
 	reason string,
-	reasonErr error,
+	reasonRefusal string,
 ) (Closure, error) {
 	locked, err := s.accounts.GetLockByAccountID(ctx, accountID)
 	if err != nil {
-		return Closure{}, fmt.Errorf("locking the account projection: %w", err)
+		return Closure{}, werr.Wrapf(err, "locking the account projection")
 	}
 
 	if locked == nil {
 		return Closure{Outcome: ClosureUnknown, Account: nil}, nil
 	}
 
-	if manifestHashErr != nil {
-		return Closure{}, s.refuseClose(ctx, locked, manifestHashErr.Error())
+	if manifestHashRefusal != "" {
+		return Closure{}, s.refuseClose(ctx, locked, manifestHashRefusal)
 	}
-	if reasonErr != nil {
-		return Closure{}, s.refuseClose(ctx, locked, reasonErr.Error())
+	if reasonRefusal != "" {
+		return Closure{}, s.refuseClose(ctx, locked, reasonRefusal)
 	}
 
 	if locked.State.Active() {
@@ -121,28 +124,28 @@ func (s *Service) closeLocked(
 }
 
 func (s *Service) retire(ctx context.Context, locked *account.Account, reason string) error {
-	now := s.now().UTC()
+	now := s.now()
 	closeErr := locked.Close(reason, now)
 	if closeErr != nil {
-		return fmt.Errorf("retiring the account projection: %w", closeErr)
+		return werr.Wrapf(closeErr, "retiring the account projection")
 	}
 
 	affected, err := s.accounts.UpdateProjection(ctx, locked)
 	if err != nil {
-		return fmt.Errorf("retiring the account projection: %w", err)
+		return werr.Wrapf(err, "retiring the account projection")
 	}
 	if affected != 1 {
-		return fmt.Errorf("the account projection update matched no row: %w", errorz.StorageFailure)
+		return werr.Wrapf(errorz.StorageFailure, "the account projection update matched no row")
 	}
 
 	_, err = s.materials.Abandon(ctx, locked.AccountID, now)
 	if err != nil {
-		return fmt.Errorf("abandoning the account's pending material: %w", err)
+		return werr.Wrapf(err, "abandoning the account's pending material")
 	}
 
 	_, err = s.epochs.Close(ctx, locked.AccountID, reason, now)
 	if err != nil {
-		return fmt.Errorf("closing the account epoch: %w", err)
+		return werr.Wrapf(err, "closing the account epoch")
 	}
 
 	_, err = s.auditor.Append(
@@ -153,7 +156,7 @@ func (s *Service) retire(ctx context.Context, locked *account.Account, reason st
 		now,
 	)
 	if err != nil {
-		return fmt.Errorf("recording the account closure: %w", err)
+		return werr.Wrapf(err, "recording the account closure")
 	}
 
 	return nil
@@ -164,7 +167,7 @@ func (s *Service) refuseClose(
 	locked *account.Account,
 	reason string,
 ) error {
-	now := s.now().UTC()
+	now := s.now()
 	// The account row lock serializes the state this refusal observed. Every
 	// account state transition appends its own account event, so an identical
 	// latest event also means the state has not changed since that refusal.
@@ -176,14 +179,15 @@ func (s *Service) refuseClose(
 		now,
 	)
 	if err != nil {
-		return fmt.Errorf("recording the refused account closure: %w", err)
+		return werr.Wrapf(err, "recording the refused account closure")
 	}
 
-	return fmt.Errorf("account %s closure refused: %s: %w",
-		locked.AccountID, reason, errorz.AccountStateInvalid)
+	return werr.Wrapf(errorz.AccountStateInvalid, "account %s closure refused: %s", locked.AccountID, reason)
 }
 
-func validateClosureManifestHash(value string) error {
+// closureManifestHashRefusal is empty for a well-formed "sha256:<64 hex>" hash
+// and the refusal text otherwise.
+func closureManifestHashRefusal(value string) string {
 	const (
 		prefix              = "sha256:"
 		hexDigitsPerByte    = 2
@@ -191,32 +195,33 @@ func validateClosureManifestHash(value string) error {
 	)
 
 	if len(value) != len(prefix)+encodedDigestLength || !strings.HasPrefix(value, prefix) {
-		return errClosureManifestHashMalformed
+		return refusalManifestHashMalformed
 	}
 
 	for _, digit := range value[len(prefix):] {
 		if (digit < '0' || digit > '9') && (digit < 'a' || digit > 'f') {
-			return errClosureManifestHashMalformed
+			return refusalManifestHashMalformed
 		}
 	}
 
-	return nil
+	return ""
 }
 
-// validateClosureReason protects the SQL and API boundary from Hub-controlled
+// closureReasonRefusal protects the SQL and API boundary from Hub-controlled
 // free text. The 256-byte ceiling is intentionally small: this is a stable
 // failure code, not a diagnostic field, and valid values are preserved byte
-// for byte.
-func validateClosureReason(value string) error {
+// for byte. It is empty for an acceptable reason and the refusal text
+// otherwise.
+func closureReasonRefusal(value string) string {
 	if value == "" || len(value) > maxClosureReasonBytes || !utf8.ValidString(value) {
-		return errClosureReasonMalformed
+		return refusalReasonMalformed
 	}
 
 	for _, character := range value {
 		if unicode.IsControl(character) || unicode.In(character, unicode.Cf) {
-			return errClosureReasonMalformed
+			return refusalReasonMalformed
 		}
 	}
 
-	return nil
+	return ""
 }

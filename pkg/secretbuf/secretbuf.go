@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+
+	"github.com/gokern/werr/v2"
 )
 
 // errMustNotSerialize marks Buf.MarshalJSON's refusal. It is a package-local
@@ -101,5 +103,5 @@ func (Buf) Format(f fmt.State, _ rune) {
 // secret with no error at all. Failing here turns an accidental
 // json.Marshal into a loud error instead of a silent leak.
 func (Buf) MarshalJSON() ([]byte, error) {
-	return nil, errMustNotSerialize
+	return nil, werr.Wrap(errMustNotSerialize)
 }

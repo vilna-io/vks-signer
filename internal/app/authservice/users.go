@@ -2,17 +2,33 @@ package authservice
 
 import (
 	"context"
+	"time"
+
+	"github.com/gokern/null"
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/paging"
+)
+
+// The list defaults of the signer's collections: a request that names no page
+// size gets 30, and a larger one is clamped to 100.
+const (
+	defaultLimit = 30
+	maxLimit     = 100
 )
 
 var userListSpec = paging.NewSpec(
-	"user",
-	auth.UserOrderByCreatedAt,
-	[]auth.UserOrderBy{auth.UserOrderByCreatedAt, auth.UserOrderByLogin},
-	auth.ErrInvalidInput,
+	paging.Rules[auth.UserOrderBy]{
+		DefaultLimit: defaultLimit,
+		MaxLimit:     maxLimit,
+		DefaultOrder: auth.UserOrderByCreatedAt,
+		AllowedOrder: []auth.UserOrderBy{auth.UserOrderByCreatedAt, auth.UserOrderByLogin},
+	},
+	func(field, allowed string) error {
+		return werr.Wrapf(auth.ErrInvalidInput, "user sort field %q is invalid; allowed: %s", field, allowed)
+	},
 )
 
 func ownerRows(rows currentRows) error {
@@ -49,7 +65,7 @@ func userView(user auth.User) view.AuthUser {
 		TOTPEnabled:         user.HasTOTP,
 		CreatedAt:           user.CreatedAt,
 		UpdatedAt:           user.UpdatedAt,
-		ActivationExpiresAt: nil,
+		ActivationExpiresAt: null.Null[time.Time]{},
 	}
 	if user.State == auth.UserPending {
 		result.ActivationExpiresAt = user.TemporaryExpiresAt
@@ -62,7 +78,7 @@ func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsers
 	if err != nil {
 		return view.AuthUsers{}, err
 	}
-	pager, err := userListSpec.Build(dto.Pagination)
+	pager, err := werr.Wrap2(userListSpec.Build(dto.Pagination))
 	if err != nil {
 		return view.AuthUsers{}, err
 	}
@@ -266,7 +282,7 @@ func (s *Service) DeleteUser(
 		}
 		user.State = auth.UserDeleted
 		user.PasswordPHC = ""
-		user.TemporaryExpiresAt = nil
+		user.TemporaryExpiresAt = null.Null[time.Time]{}
 		user.CredentialsVersion++
 		user.UpdatedAt = s.now()
 
@@ -296,7 +312,7 @@ func (s *Service) createUserLocked(
 		Role:               auth.RoleOperator,
 		State:              auth.UserPending,
 		PasswordPHC:        candidate.PasswordHash,
-		TemporaryExpiresAt: &candidate.ExpiresAt,
+		TemporaryExpiresAt: null.From(candidate.ExpiresAt),
 		CredentialsVersion: 1,
 		CreatedAt:          s.now(),
 		UpdatedAt:          s.now(),
@@ -332,7 +348,7 @@ func (s *Service) resetUserLocked(
 	user.HasTOTP = false
 	user.State = auth.UserPending
 	user.PasswordPHC = candidate.PasswordHash
-	user.TemporaryExpiresAt = &candidate.ExpiresAt
+	user.TemporaryExpiresAt = null.From(candidate.ExpiresAt)
 	user.CredentialsVersion++
 	user.UpdatedAt = s.now()
 	err = s.replaceUserAccess(ctx, *user)

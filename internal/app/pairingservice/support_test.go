@@ -75,7 +75,7 @@ func newFixtureOver(t *testing.T, repo *stubRepository, ttl time.Duration) *fixt
 	require.NoError(t, err)
 
 	hub := hubIdentity{
-		id:      ids.HubIDFromUUID(uuid.Must(uuid.NewV7())),
+		id:      ids.HubID(uuid.Must(uuid.NewV7())),
 		public:  hubPublic,
 		private: hubPrivate,
 	}
@@ -310,7 +310,7 @@ func newStubIdentity(t *testing.T) *stubIdentity {
 	encryption, err := ecdh.X25519().GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
-	signerID := ids.SignerIDFromUUID(uuid.Must(uuid.NewV7()))
+	signerID := ids.SignerID(uuid.Must(uuid.NewV7()))
 
 	return &stubIdentity{
 		metadata: domainsigner.Identity{

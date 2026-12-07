@@ -5,6 +5,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
@@ -91,7 +93,7 @@ type User struct {
 	Role               Role
 	State              UserState
 	PasswordPHC        string
-	TemporaryExpiresAt *time.Time
+	TemporaryExpiresAt null.Null[time.Time]
 	CredentialsVersion int64
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
@@ -126,7 +128,7 @@ const (
 type Settings struct {
 	InitializationState InitializationState
 	InitialOwnerID      UserID
-	ProvisionedAt       *time.Time
+	ProvisionedAt       null.Null[time.Time]
 	Policy              Policy
 	PolicyVersion       int64
 }
@@ -138,8 +140,8 @@ type TOTP struct {
 	UserID           UserID
 	SessionID        SessionID
 	Ciphertext       []byte
-	ExpiresAt        *time.Time
-	LastAcceptedStep *int64
+	ExpiresAt        null.Null[time.Time]
+	LastAcceptedStep null.Null[int64]
 }
 
 type ConfirmationKind string

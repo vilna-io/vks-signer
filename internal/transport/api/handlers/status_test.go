@@ -42,7 +42,7 @@ func TestHandler_GetStatus(t *testing.T) {
 
 	signerID := uuid.MustParse("01993c3c-0000-7000-8000-000000000951")
 	service := &stubIdentity{identity: domainsigner.Identity{
-		SignerID:              ids.SignerIDFromUUID(signerID),
+		SignerID:              ids.SignerID(signerID),
 		IdentityFingerprint:   identity.Fingerprint("sha256:" + hex32(0xb1)),
 		EncryptionFingerprint: identity.Fingerprint("sha256:" + hex32(0xb2)),
 	}}

@@ -87,7 +87,7 @@ func familyCandidate(
 	}
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intent.IntentID),
+		IntentID:    ids.IntentID(intent.IntentID),
 		AccountID:   testAccountID(),
 		KeyEpoch:    7,
 		Kind:        kind,
@@ -140,7 +140,7 @@ func TestAnnounceRefusesABitcoinSpendingAnotherAccountsInput(t *testing.T) {
 	stored := repo.item
 	require.NotNil(t, stored, "a refused intent was not recorded")
 	require.Equal(t, transactiondomain.StateFailed, stored.State)
-	require.Equal(t, transactiondomain.ReasonIntentInvalid, *stored.FailureCode)
+	require.Equal(t, transactiondomain.ReasonIntentInvalid, stored.FailureCode.Val)
 	require.True(t, stored.RefusedAtIngress())
 	require.Nil(t, stored.Decision, "a refused intent carries a decision")
 	require.Empty(t, stored.View.Body, "a refused intent carries a view the family never produced")
@@ -208,7 +208,7 @@ func TestAnnounceRefusesMalformedTronActions(t *testing.T) {
 			require.NotNil(t, stored)
 			require.True(t, stored.RefusedAtIngress())
 			require.Equal(t, transactiondomain.StateFailed, stored.State)
-			require.Equal(t, transactiondomain.ReasonIntentInvalid, *stored.FailureCode)
+			require.Equal(t, transactiondomain.ReasonIntentInvalid, stored.FailureCode.Val)
 			require.Nil(t, stored.Decision)
 			require.Empty(t, stored.View.Body)
 			require.Empty(t, stored.View.Digests)

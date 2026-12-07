@@ -72,16 +72,13 @@ func (s *Service) issue(
 	}
 	defer clear(raw)
 	token := base64.RawURLEncoding.EncodeToString(raw)
-	id, err := ids.NewSessionID()
-	if err != nil {
-		return view.AuthIssuedSession{}, operationError("NewSessionID", err)
-	}
+	id := ids.NewSessionID()
 	expiry := now.Add(s.config.SessionTTL)
 	idle := minTime(now.Add(s.config.SessionIdleTTL), expiry)
 	if state != auth.SessionAuthenticated {
 		expiry = now.Add(s.config.LimitedSessionTTL)
-		if rows.user.State == auth.UserPending && rows.user.TemporaryExpiresAt != nil {
-			expiry = minTime(expiry, *rows.user.TemporaryExpiresAt)
+		if rows.user.State == auth.UserPending && rows.user.TemporaryExpiresAt.Valid {
+			expiry = minTime(expiry, rows.user.TemporaryExpiresAt.Val)
 		}
 		idle = expiry
 	}
@@ -293,7 +290,7 @@ func loginAllowed(user auth.User, now time.Time) bool {
 		return false
 	}
 	if user.State == auth.UserPending {
-		return user.TemporaryExpiresAt != nil && now.Before(*user.TemporaryExpiresAt)
+		return user.TemporaryExpiresAt.Valid && now.Before(user.TemporaryExpiresAt.Val)
 	}
 
 	return user.State == auth.UserActive

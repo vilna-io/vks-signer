@@ -179,7 +179,7 @@ func testAttempt(now time.Time, window time.Duration) (*pendingAttempt, *secretb
 		Token:    token,
 		endpoint: "http://hub.internal:8081",
 		begin: pairing.EnrollmentBegin{
-			HubID:             ids.HubIDFromUUID(uuid.Must(uuid.NewV7())),
+			HubID:             ids.HubID(uuid.Must(uuid.NewV7())),
 			IdentityPublicKey: []byte{0x01, 0x02},
 			Challenge:         []byte("challenge"),
 			RelayAddress:      "hub.internal:9443",

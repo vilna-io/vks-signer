@@ -180,7 +180,7 @@ func boundsCandidate(
 	require.NoError(t, intent.Validate())
 
 	return &transactiondomain.Transaction{
-		IntentID:    ids.IntentIDFromUUID(intentID),
+		IntentID:    ids.IntentID(intentID),
 		AccountID:   testAccountID(),
 		KeyEpoch:    5,
 		Kind:        action.Kind(),
@@ -272,7 +272,7 @@ func TestAnnounceRefusesANumberTheContractsCannotHold(t *testing.T) {
 			stored := live.read(t, candidate.IntentID)
 			require.Equal(t, transactiondomain.StateFailed, stored.State,
 				"an unrepresentable number was left decidable")
-			require.Equal(t, transactiondomain.ReasonIntentInvalid, *stored.FailureCode)
+			require.Equal(t, transactiondomain.ReasonIntentInvalid, stored.FailureCode.Val)
 			require.True(t, stored.RefusedAtIngress())
 			require.Nil(t, stored.Decision)
 			require.True(t, stored.SigningAttemptID.IsZero())

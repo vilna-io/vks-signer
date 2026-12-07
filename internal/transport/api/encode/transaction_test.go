@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-faster/jx"
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
@@ -190,7 +191,7 @@ func refusedTransaction() view.Transaction {
 	value.ResultForm = ""
 	value.Digests = nil
 	value.State = "failed"
-	value.FailureCode = &refusalCode
+	value.FailureCode = null.From(refusalCode)
 
 	return value
 }

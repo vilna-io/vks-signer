@@ -2,10 +2,10 @@ package bootstrap
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/gokern/probez"
+	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 )
 
@@ -23,7 +23,7 @@ const probezShutdownTimeout = 5 * time.Second
 func InitProbez(port int, opts ...probez.Option) error {
 	err := probez.Start(port, opts...)
 	if err != nil {
-		return fmt.Errorf("starting the health probe server: %w", err)
+		return werr.Wrapf(err, "starting the health probe server")
 	}
 
 	log.Info().Str("address", probez.Addr()).Msg("health probes listening")

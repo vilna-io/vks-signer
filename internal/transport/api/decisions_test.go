@@ -2,7 +2,7 @@ package api_test
 
 import (
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
@@ -152,31 +154,31 @@ func TestDecisionRefusalsBecomeTheirContractResponses(t *testing.T) {
 		code   string
 	}{
 		"unknown": {
-			err:    fmt.Errorf("deciding the vault: %w", errorz.VaultNotFound),
+			err:    werr.Wrapf(errorz.VaultNotFound, "deciding the vault"),
 			status: http.StatusNotFound,
 		},
 		"already decided the other way": {
-			err:    fmt.Errorf("the vault already carries a decision: %w", errorz.VaultDecisionConflict),
+			err:    werr.Wrapf(errorz.VaultDecisionConflict, "the vault already carries a decision"),
 			status: http.StatusConflict, code: "vault.decision_conflict",
 		},
 		"no longer invited": {
-			err:    fmt.Errorf("the vault is not waiting for a decision: %w", errorz.VaultNotInvited),
+			err:    werr.Wrapf(errorz.VaultNotInvited, "the vault is not waiting for a decision"),
 			status: http.StatusConflict, code: "vault.not_invited",
 		},
 		"an account is still being generated": {
-			err:    fmt.Errorf("this vault has an account in progress: %w", errorz.VaultAccountInProgress),
+			err:    werr.Wrapf(errorz.VaultAccountInProgress, "this vault has an account in progress"),
 			status: http.StatusConflict, code: "vault.account_in_progress",
 		},
 		"moved between reading and deciding": {
-			err:    fmt.Errorf("the vault changed since it was read: %w", errorz.VaultImmutableMismatch),
+			err:    werr.Wrapf(errorz.VaultImmutableMismatch, "the vault changed since it was read"),
 			status: http.StatusConflict, code: "vault.immutable_mismatch",
 		},
 		"expired": {
-			err:    fmt.Errorf("the vault's window has closed: %w", errorz.VaultExpired),
+			err:    werr.Wrapf(errorz.VaultExpired, "the vault's window has closed"),
 			status: http.StatusUnprocessableEntity, code: "vault.expired",
 		},
 		"a storage failure": {
-			err:    fmt.Errorf("reading the vault: %w", errorz.StorageFailure),
+			err:    werr.Wrapf(errorz.StorageFailure, "reading the vault"),
 			status: http.StatusInternalServerError, code: "storage.failure",
 		},
 	}
@@ -206,31 +208,39 @@ func TestDecisionRefusalsBecomeTheirContractResponses(t *testing.T) {
 		status int
 	}{
 		"unknown": {
-			err:    fmt.Errorf("deciding the transaction: %w", transactiondomain.ErrNotFound),
+			err:    werr.Wrapf(transactiondomain.ErrNotFound, "deciding the transaction"),
 			status: http.StatusNotFound,
 		},
 		"already decided the other way": {
-			err: fmt.Errorf("the transaction already carries a different decision: %w: %w",
-				errorz.TransactionDecisionConflict, transactiondomain.ErrDecisionConflict),
+			err: werr.Wrapf(
+				errors.Join(errorz.TransactionDecisionConflict, transactiondomain.ErrDecisionConflict),
+				"the transaction already carries a different decision",
+			),
 			status: http.StatusConflict,
 		},
 		"no longer pending": {
-			err: fmt.Errorf("the transaction is not pending a decision: %w: %w",
-				errorz.TransactionNotPending, transactiondomain.ErrNotPending),
+			err: werr.Wrapf(
+				errors.Join(errorz.TransactionNotPending, transactiondomain.ErrNotPending),
+				"the transaction is not pending a decision",
+			),
 			status: http.StatusConflict,
 		},
 		"moved between signing and committing": {
-			err: fmt.Errorf("the transaction's immutable axes moved: %w: %w",
-				errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch),
+			err: werr.Wrapf(
+				errors.Join(errorz.TransactionImmutableMismatch, transactiondomain.ErrImmutableMismatch),
+				"the transaction's immutable axes moved",
+			),
 			status: http.StatusConflict,
 		},
 		"expired": {
-			err: fmt.Errorf("the transaction's window has closed: %w: %w",
-				errorz.TransactionExpired, transactiondomain.ErrExpired),
+			err: werr.Wrapf(
+				errors.Join(errorz.TransactionExpired, transactiondomain.ErrExpired),
+				"the transaction's window has closed",
+			),
 			status: http.StatusUnprocessableEntity,
 		},
 		"a storage failure": {
-			err:    fmt.Errorf("reading the transaction: %w", errorz.StorageFailure),
+			err:    werr.Wrapf(errorz.StorageFailure, "reading the transaction"),
 			status: http.StatusInternalServerError,
 		},
 	}
@@ -425,7 +435,7 @@ func decidedVault(
 		value.State = vault.StateRejected
 	}
 
-	value.DecidedAt = &decidedAt
+	value.DecidedAt = null.From(decidedAt)
 	value.Acceptance = &vault.StoredAcceptance{
 		Source:        vault.DecisionSourceManager,
 		ArtifactBytes: []byte("DECISION-ARTIFACT-BYTES-MUST-NOT-REACH-A-RESPONSE"),
