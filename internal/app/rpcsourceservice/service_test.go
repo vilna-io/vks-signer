@@ -131,8 +131,14 @@ func TestProductionAuthorizerRestrictsSourceManagementToOwner(t *testing.T) {
 		}
 		principal, err := auth.NewPrincipal(session, user)
 		require.NoError(t, err)
-		rows := &authtest.Rows{User: user, Session: &session,
-			Settings: auth.Settings{Policy: auth.PolicyOptional, InitializationState: auth.InitializationStateProvisioned}}
+		rows := &authtest.Rows{
+			User:    user,
+			Session: &session,
+			Settings: auth.Settings{
+				Policy:              auth.PolicyOptional,
+				InitializationState: auth.InitializationStateProvisioned,
+			},
+		}
 		authorizer := authservice.New(
 			rows,
 			nil,

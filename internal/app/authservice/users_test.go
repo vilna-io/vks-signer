@@ -141,7 +141,10 @@ func TestUserConfirmationKindAndAbsent(t *testing.T) {
 			if factor {
 				var draft view.AuthTOTPSetup
 				p, draft, _ = ownerFactor(t, fixture)
-				confirmation = auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: setupCode(t, draft, fixture.now)}
+				confirmation = auth.Confirmation{
+					Kind: auth.ConfirmationKindTOTP,
+					Code: setupCode(t, draft, fixture.now),
+				}
 				wrong = auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 			} else {
 				p = fixture.principal(t, fixture.login(t).Token)

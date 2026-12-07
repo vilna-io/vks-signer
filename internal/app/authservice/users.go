@@ -282,7 +282,7 @@ func (s *Service) DeleteUser(
 		}
 		txErr = user.Delete(s.now())
 		if txErr != nil {
-			return txErr
+			return operationError("Delete", txErr)
 		}
 
 		return s.replaceUserAccess(ctx, *user)
@@ -338,7 +338,7 @@ func (s *Service) resetUserLocked(
 	}
 	err = user.ResetCredentials(candidate.PasswordHash, candidate.ExpiresAt, s.now())
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssued{}, operationError("ResetCredentials", err)
 	}
 	err = s.replaceUserAccess(ctx, *user)
 	if err != nil {

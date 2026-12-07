@@ -92,7 +92,7 @@ func (s *Service) issue(
 		IdleExpiresAt:      idle,
 	}, now)
 	if err != nil {
-		return view.AuthIssuedSession{}, err
+		return view.AuthIssuedSession{}, operationError("NewSession", err)
 	}
 	err = s.repo.InsertSession(ctx, rows.session)
 	if err != nil {

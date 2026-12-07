@@ -63,7 +63,7 @@ func newStream(
 func (s *Stream) Send(frame pairing.SignerFrame) error {
 	if frame.Kind == pairing.SignerFrameDirectoryRequest && frame.DirectoryRequest != nil {
 		s.lookupMu.Lock()
-		_, pending := s.pending[frame.DirectoryRequest.RequestID]
+		_, pending := s.pending[frame.DirectoryRequest.RequestID.UUID()]
 		s.lookupMu.Unlock()
 		if !pending {
 			return nil

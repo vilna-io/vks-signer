@@ -21,6 +21,7 @@ require (
 	github.com/gokern/probez v0.2.0
 	github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892
 	github.com/gokern/taskgroup v1.3.0
+	github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3
 	github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
 	github.com/gokern/watchdog v0.1.0
 	github.com/gokern/watchdog/watchdogprom v0.1.0
@@ -107,7 +108,6 @@ require (
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
-	github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3 // indirect
 	github.com/golang/mock v1.6.0 // indirect
 	github.com/google/subcommands v1.2.0 // indirect
 	github.com/holiman/uint256 v1.3.2 // indirect

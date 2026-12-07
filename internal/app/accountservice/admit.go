@@ -338,7 +338,13 @@ func (s *Service) write(
 
 	if inserted {
 		subject := audit.AccountInVault(admitted.VaultID, admitted.AccountID)
-		_, appendErr := s.auditor.Append(ctx, subject, audit.EventTypeAccountCreated, manifest.Hash(), admitted.CreatedAt)
+		_, appendErr := s.auditor.Append(
+			ctx,
+			subject,
+			audit.EventTypeAccountCreated,
+			manifest.Hash(),
+			admitted.CreatedAt,
+		)
 		if appendErr != nil {
 			return nil, werr.Wrapf(appendErr, "recording the admitted account")
 		}

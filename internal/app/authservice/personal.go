@@ -283,7 +283,7 @@ func (s *Service) activateLocked(
 	}
 	err = rows.user.Activate(phc, dto.Login, s.now())
 	if err != nil {
-		return view.AuthIssuedSession{}, err
+		return view.AuthIssuedSession{}, operationError("Activate", err)
 	}
 	err = s.repo.UpdateUser(ctx, rows.user)
 	if err != nil {
@@ -487,7 +487,8 @@ func (s *Service) confirmDraft(ctx context.Context, rows currentRows, dto Confir
 	if rows.settings.Policy == auth.PolicyDisabled {
 		return auth.TOTP{}, auth.ErrPolicyInvalid
 	}
-	if rows.session.State != auth.SessionStateAuthenticated && rows.session.State != auth.SessionStateTOTPSetupRequired {
+	if rows.session.State != auth.SessionStateAuthenticated &&
+		rows.session.State != auth.SessionStateTOTPSetupRequired {
 		return auth.TOTP{}, auth.ErrStateConflict
 	}
 	draft, err := s.draft(ctx, rows, dto.SetupProof)

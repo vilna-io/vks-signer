@@ -40,14 +40,21 @@ type Service struct {
 	authorizer   Authorizer
 	transactions Transactions
 	sources      Sources
-	protector    rpcsource.Protector
+	protector    Protector
 	lookup       Lookup
 	signerID     ids.SignerID
 	now          func() time.Time
 }
 
+// Protector is the local RPC configuration purpose of the key custodian, never
+// root custody.
+type Protector interface {
+	SealRPCSource(ctx context.Context, binding rpcsource.Binding, config rpcsource.Config) ([]byte, error)
+	OpenRPCSource(ctx context.Context, binding rpcsource.Binding, ciphertext []byte) (rpcsource.Config, error)
+}
+
 func New(manager Manager, authorizer Authorizer, transactions Transactions, sources Sources,
-	protector rpcsource.Protector, lookup Lookup, signerID ids.SignerID, now func() time.Time) *Service {
+	protector Protector, lookup Lookup, signerID ids.SignerID, now func() time.Time) *Service {
 	return &Service{manager: manager, authorizer: authorizer, transactions: transactions, sources: sources,
 		protector: protector, lookup: lookup, signerID: signerID, now: now}
 }

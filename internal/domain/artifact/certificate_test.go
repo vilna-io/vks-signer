@@ -8,6 +8,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
 // The happy path, in both rounds. It is asserted first and on its own because
@@ -145,7 +146,7 @@ func TestCertificateVerificationRefusesACertificateThatIsNotThisSignersOwn(t *te
 			moved.ExpiresAtUnixMs += 1000
 			local.Vault = moved
 		},
-		"another account":           func(local *artifact.Local) { local.AccountID = uuid.New() },
+		"another account":           func(local *artifact.Local) { local.AccountID = ids.AccountID(uuid.New()) },
 		"another account manifest":  func(local *artifact.Local) { local.AccountManifestHash = otherHash },
 		"another key epoch":         func(local *artifact.Local) { local.KeyEpoch = 7 },
 		"another key":               func(local *artifact.Local) { local.PublicKey = newCertFixture(t).publicKey },
@@ -180,7 +181,7 @@ func TestCertificateVerificationRefusesAnIncompleteLocalAccount(t *testing.T) {
 	certificate := fixture.complete(t)
 
 	cases := map[string]func(local *artifact.Local){
-		"no account id":     func(local *artifact.Local) { local.AccountID = uuid.Nil },
+		"no account id":     func(local *artifact.Local) { local.AccountID = ids.AccountID{} },
 		"no manifest hash":  func(local *artifact.Local) { local.AccountManifestHash = "" },
 		"no accepted vault": func(local *artifact.Local) { local.Vault = artifacts.VaultManifest{} },
 		"no public key":     func(local *artifact.Local) { local.PublicKey = nil },

@@ -164,7 +164,7 @@ func (w *Worker) localCertificate(
 
 	return artifact.Local{
 		Vault:               vaultManifest,
-		AccountID:           existing.AccountID.UUID(),
+		AccountID:           existing.AccountID,
 		AccountManifestHash: account.PrefixedHash(existing.AccountManifestHash),
 		KeyEpoch:            uint64(existing.KeyEpoch),
 		PublicKey:           attestation.PublicKey,

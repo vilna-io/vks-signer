@@ -229,7 +229,7 @@ func NewTransaction(params Params, now time.Time) (*Transaction, error) {
 		State:            StatePendingDecision,
 		IntentBytes:      params.IntentBytes,
 		IntentHash:       params.IntentHash,
-		View:             StoredView{},
+		View:             StoredView{Kind: "", Form: "", Digests: nil, Body: nil},
 		Decision:         nil,
 		SigningAttemptID: ids.AttemptID{},
 		Result:           nil,

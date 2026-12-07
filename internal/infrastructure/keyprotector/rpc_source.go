@@ -22,13 +22,13 @@ const rpcSourcePurpose = "vks-signer/rpc-source/v1"
 
 var errRPCSourceCustody = errors.New("RPC source custody unavailable")
 
-type rpcSourceProtector struct {
+type RPCSourceProtector struct {
 	mu       sync.Mutex
 	key      *secret.Buf
 	signerID ids.SignerID
 }
 
-func (p *Protector) deriveRPCSource(signerID ids.SignerID) (*rpcSourceProtector, error) {
+func (p *Protector) deriveRPCSource(signerID ids.SignerID) (*RPCSourceProtector, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	if p.usableMaster() != nil {
@@ -42,7 +42,7 @@ func (p *Protector) deriveRPCSource(signerID ids.SignerID) (*rpcSourceProtector,
 		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 
-	return &rpcSourceProtector{mu: sync.Mutex{}, key: key, signerID: signerID}, nil
+	return &RPCSourceProtector{mu: sync.Mutex{}, key: key, signerID: signerID}, nil
 }
 func rpcSourceAAD(b rpcsource.Binding) []byte {
 	var out []byte
@@ -53,11 +53,11 @@ func rpcSourceAAD(b rpcsource.Binding) []byte {
 
 	return out
 }
-func (p *rpcSourceProtector) valid(ctx context.Context, b rpcsource.Binding) bool {
+func (p *RPCSourceProtector) valid(ctx context.Context, b rpcsource.Binding) bool {
 	return b.SignerID == p.signerID && p.key != nil && !b.SourceID.IsZero() &&
 		ctx.Err() == nil && rpcsource.ValidChain(b.ChainGID)
 }
-func (p *rpcSourceProtector) sealConfigBytes(ctx context.Context, b rpcsource.Binding, plain []byte) ([]byte, error) {
+func (p *RPCSourceProtector) sealConfigBytes(ctx context.Context, b rpcsource.Binding, plain []byte) ([]byte, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.valid(ctx, b) {
@@ -77,7 +77,7 @@ func (p *rpcSourceProtector) sealConfigBytes(ctx context.Context, b rpcsource.Bi
 	return cipher.Seal(sealed, sealed[1:], plain, rpcSourceAAD(b)), nil
 }
 
-func (p *rpcSourceProtector) openConfigBytes(
+func (p *RPCSourceProtector) openConfigBytes(
 	ctx context.Context,
 	b rpcsource.Binding,
 	sealed []byte,
@@ -102,7 +102,7 @@ func (p *rpcSourceProtector) openConfigBytes(
 
 	return secret.WrapBuf(plain), nil
 }
-func (p *rpcSourceProtector) close() {
+func (p *RPCSourceProtector) close() {
 	if p == nil {
 		return
 	}
@@ -113,4 +113,4 @@ func (p *rpcSourceProtector) close() {
 		p.key = nil
 	}
 }
-func (c *APICustodian) RPCSourceProtector() rpcsource.Protector { return c.rpcSource }
+func (c *APICustodian) RPCSourceProtector() *RPCSourceProtector { return c.rpcSource }

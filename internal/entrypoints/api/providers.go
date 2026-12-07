@@ -7,10 +7,11 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
+	"github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/bitcoinrpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -75,7 +76,13 @@ func ProvideAuthSignerID(custodian *keyprotector.APICustodian) (ids.SignerID, er
 // ProvideClock hands the process's one UTC clock to every service of the graph.
 func ProvideClock() func() time.Time { return bootstrap.Clock }
 
-func ProvideRPCSourceProtector(c *keyprotector.APICustodian) rpcsource.Protector {
+func ProvideRPCSourceProtector(c *keyprotector.APICustodian) rpcsourceservice.Protector {
+	return c.RPCSourceProtector()
+}
+
+// ProvideTransactionContextProtector binds the same custody capability to the
+// port the transaction-context service calls.
+func ProvideTransactionContextProtector(c *keyprotector.APICustodian) transactioncontextservice.Protector {
 	return c.RPCSourceProtector()
 }
 

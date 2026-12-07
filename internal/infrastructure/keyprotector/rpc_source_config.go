@@ -14,7 +14,7 @@ type rpcSourceConfig struct {
 	Headers  map[string]string `json:"headers"`
 }
 
-func (p *rpcSourceProtector) SealRPCSource(
+func (p *RPCSourceProtector) SealRPCSource(
 	ctx context.Context,
 	binding rpcsource.Binding,
 	config rpcsource.Config,
@@ -29,7 +29,7 @@ func (p *rpcSourceProtector) SealRPCSource(
 	return p.sealConfigBytes(ctx, binding, plaintext)
 }
 
-func (p *rpcSourceProtector) OpenRPCSource(
+func (p *RPCSourceProtector) OpenRPCSource(
 	ctx context.Context,
 	binding rpcsource.Binding,
 	ciphertext []byte,

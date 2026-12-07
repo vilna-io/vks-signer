@@ -33,7 +33,7 @@ type Buf struct{ b []byte }
 // Bytes -- the shape a key derivation or a random read wants.
 func NewBuf(n int) *Buf { return &Buf{b: make([]byte, n)} }
 
-// Wrap takes ownership of b; the caller must not retain it.
+// WrapBuf takes ownership of b; the caller must not retain it.
 func WrapBuf(b []byte) *Buf { return &Buf{b: b} }
 
 // Bytes exposes the secret for the one operation that needs it. The result

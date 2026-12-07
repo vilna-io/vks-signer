@@ -1,7 +1,6 @@
 package rpcsource
 
 import (
-	"context"
 	"maps"
 	"net/url"
 	"regexp"
@@ -34,12 +33,6 @@ type Binding struct {
 	SignerID ids.SignerID
 	ChainGID string
 	SourceID ids.RPCSourceID
-}
-
-// Protector exposes only the local RPC configuration purpose, never root custody.
-type Protector interface {
-	SealRPCSource(ctx context.Context, binding Binding, config Config) ([]byte, error)
-	OpenRPCSource(ctx context.Context, binding Binding, ciphertext []byte) (Config, error)
 }
 
 // Clone returns an owned configuration, including an independent header map.

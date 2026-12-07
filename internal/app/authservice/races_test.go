@@ -273,7 +273,10 @@ func TestPolicyForcedSchedules(t *testing.T) {
 				t.Parallel()
 				fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 				p, draft, token := ownerFactor(t, fixture)
-				confirmation := auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: setupCode(t, draft, fixture.now)}
+				confirmation := auth.Confirmation{
+					Kind: auth.ConfirmationKindTOTP,
+					Code: setupCode(t, draft, fixture.now),
+				}
 				// Reset's target is distinct from the owner; login races the same target.
 				uid := ids.NewUserID()
 				target := auth.User{

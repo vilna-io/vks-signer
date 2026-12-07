@@ -16,7 +16,7 @@ func ToAuditEvent(value view.AuditEvent) oas.AuditEvent {
 		VaultID:           optUUID(value.VaultID),
 		AccountID:         optUUID(value.AccountID),
 		Sequence:          value.Sequence,
-		EventType:         string(value.EventType),
+		EventType:         value.EventType,
 		EventPayloadHash:  oas.AuditEventPayloadHash(value.EventPayloadHash),
 		PreviousEventHash: optHash(value.PreviousEventHash),
 		CanonicalHash:     oas.Hash(value.CanonicalHash),

@@ -130,13 +130,15 @@ func (s *Service) provisionOwnerLocked(ctx context.Context, candidate PendingOwn
 // An empty or oversized hash, a missing identifier and an expiry that is not
 // ahead of now are refused as invalid input.
 func (c PendingOwner) user(login string, role auth.Role, now time.Time) (auth.User, error) {
-	return auth.NewUser(auth.UserParams{
+	user, err := auth.NewUser(auth.UserParams{
 		ID:                 c.UserID,
 		Login:              login,
 		Role:               role,
 		PasswordPHC:        c.PasswordHash,
 		TemporaryExpiresAt: c.ExpiresAt,
 	}, now)
+
+	return user, operationError("NewUser", err)
 }
 
 func (s *Service) verifyProvisionedOwner(ctx context.Context, settings auth.Settings) error {

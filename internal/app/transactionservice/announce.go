@@ -198,7 +198,7 @@ func signingAttemptOf(
 	adoption AdoptionDTO,
 	now time.Time,
 ) (*account.Attempt, error) {
-	return account.NewAttempt(account.AttemptParams{
+	attempt, err := account.NewAttempt(account.AttemptParams{
 		AttemptID:    adoption.AttemptID,
 		AccountID:    locked.AccountID,
 		KeyEpoch:     locked.KeyEpoch,
@@ -207,6 +207,8 @@ func signingAttemptOf(
 		RequestHash:  adoption.RequestHash,
 		ExpiresAt:    adoption.ExpiresAt,
 	}, now)
+
+	return attempt, werr.Wrapf(err, "building the signing attempt")
 }
 
 // ResultDTO is what a finished signature produced: the immutable result
@@ -451,7 +453,13 @@ func (a *Announcements) store(
 
 	if inserted {
 		subject := audit.AccountSubject(candidate.AccountID)
-		_, appendErr := a.auditor.Append(ctx, subject, audit.EventTypeTransactionReceived, candidate.IntentHash, a.now())
+		_, appendErr := a.auditor.Append(
+			ctx,
+			subject,
+			audit.EventTypeTransactionReceived,
+			candidate.IntentHash,
+			a.now(),
+		)
 		if appendErr != nil {
 			return nil, werr.Wrapf(appendErr, "recording the received transaction")
 		}

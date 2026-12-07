@@ -19,8 +19,8 @@ type PasswordHasher interface {
 }
 type TOTPCodes interface {
 	GenerateSecret() ([]byte, error)
-	EnrollmentURI(secret []byte, signerID ids.SignerID, login string) (string, error)
-	MatchStep(secret []byte, code string, now time.Time) (int64, error)
+	EnrollmentURI(seed []byte, signerID ids.SignerID, login string) (string, error)
+	MatchStep(seed []byte, code string, now time.Time) (int64, error)
 }
 type TOTPProtector interface {
 	SealTOTP(ctx context.Context, binding auth.TOTPBinding, plaintext []byte) ([]byte, error)
@@ -42,7 +42,13 @@ type Repository interface {
 	InsertUser(ctx context.Context, user auth.User) error
 	UpdateUser(ctx context.Context, user auth.User) error
 	InsertSession(ctx context.Context, session auth.Session) error
-	TouchSession(ctx context.Context, sessionID auth.SessionID, version int64, now time.Time, idleExpiresAt time.Time) error
+	TouchSession(
+		ctx context.Context,
+		sessionID auth.SessionID,
+		version int64,
+		now time.Time,
+		idleExpiresAt time.Time,
+	) error
 	DeleteSession(ctx context.Context, sessionID auth.SessionID) error
 	DeleteUserSessions(ctx context.Context, userID auth.UserID) error
 	DeleteAllSessions(ctx context.Context) error

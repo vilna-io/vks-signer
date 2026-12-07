@@ -166,7 +166,11 @@ func NewSession(params SessionParams, now time.Time) (Session, error) {
 	case !params.State.IsValid():
 		return Session{}, werr.Wrapf(ErrInvalidInput, "session state %q is not a state", params.State)
 	case params.CredentialsVersion <= 0:
-		return Session{}, werr.Wrapf(ErrInvalidInput, "credentials version %d is not positive", params.CredentialsVersion)
+		return Session{}, werr.Wrapf(
+			ErrInvalidInput,
+			"credentials version %d is not positive",
+			params.CredentialsVersion,
+		)
 	case !params.ExpiresAt.After(now):
 		return Session{}, werr.Wrapf(ErrInvalidInput, "the session would already have ended")
 	case !params.IdleExpiresAt.After(now) || params.IdleExpiresAt.After(params.ExpiresAt):

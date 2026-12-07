@@ -23,11 +23,6 @@ import (
 //go:generate go tool go-enum --values
 type State string
 
-// Terminated reports whether the account has finished for good. Active is a
-// usable state, not a terminal one; failed is the only state no ceremony may
-// move out of.
-func (a Account) Terminated() bool { return a.State == StateFailed }
-
 // hashPrefix is what artifacts.Hash() values carry in front of the digest.
 // The accounts table stores the bare digest half (its CHECK pins exactly 64
 // lowercase hex characters), so this is the only place the seam is named.
@@ -118,6 +113,11 @@ func NewAccount(vaultID ids.VaultID, manifest artifacts.AccountManifest, now tim
 		UpdatedAt:             now,
 	}, nil
 }
+
+// Terminated reports whether the account has finished for good. Active is a
+// usable state, not a terminal one; failed is the only state no ceremony may
+// move out of.
+func (a Account) Terminated() bool { return a.State == StateFailed }
 
 // Clone returns a deep copy, safe to hand to a path that mutates the
 // projection without exposing the caller's copy to the change. The manifest

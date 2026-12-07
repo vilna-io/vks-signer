@@ -40,9 +40,17 @@ func (s *Stream) ResolveSigners(
 	}
 	defer s.removeLookup(requestID, call)
 	frame := pairing.SignerFrame{
-		Kind:  pairing.SignerFrameDirectoryRequest,
-		Hello: nil, Heartbeat: nil, Response: nil, Envelope: nil, RelayAccepted: nil, Error: nil,
-		DirectoryRequest: &pairing.SignerDirectoryRequest{RequestID: requestID, SignerIDs: requested},
+		Kind:          pairing.SignerFrameDirectoryRequest,
+		Hello:         nil,
+		Heartbeat:     nil,
+		Response:      nil,
+		Envelope:      nil,
+		RelayAccepted: nil,
+		Error:         nil,
+		DirectoryRequest: &pairing.SignerDirectoryRequest{
+			RequestID: ids.DirectoryRequestID(requestID),
+			SignerIDs: requested,
+		},
 	}
 	if !s.queueLookup(ctx, frame) {
 		return nil, directoryUnavailable()

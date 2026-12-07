@@ -38,7 +38,10 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	self.pairings.endpoint = relay.Address()
 	self.pairings.appear()
 	self.expectSession(t)
-	self.useDialer(t, entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())))
+	self.useDialer(
+		t,
+		entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
+	)
 
 	self.start(t)
 
@@ -161,8 +164,15 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 	self.pairings.endpoint = relay.Address()
 	self.pairings.appear()
 	attached := make(chan workersannouncementresponder.Link, 1)
-	self.mpc.EXPECT().Attach(mock.Anything).Run(func(link workersannouncementresponder.Link) { attached <- link }).Return(func() {}).Once()
-	self.useDialer(t, entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())))
+	self.mpc.EXPECT().
+		Attach(mock.Anything).
+		Run(func(link workersannouncementresponder.Link) { attached <- link }).
+		Return(func() {}).
+		Once()
+	self.useDialer(
+		t,
+		entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
+	)
 	self.start(t)
 	relay.AwaitConnection(t)
 	hello := relay.ReceiveHello(t)

@@ -282,7 +282,11 @@ func TestHandler_DeleteRPCSource(t *testing.T) {
 	require.Empty(t, storage.sources)
 	require.Equal(
 		t,
-		[]audit.EventType{audit.EventTypeRPCSourceReplaced, audit.EventTypeRPCSourceDeleted, audit.EventTypeRPCSourceDeleted},
+		[]audit.EventType{
+			audit.EventTypeRPCSourceReplaced,
+			audit.EventTypeRPCSourceDeleted,
+			audit.EventTypeRPCSourceDeleted,
+		},
 		storage.events,
 	)
 	require.Zero(t, storage.networkCalls)

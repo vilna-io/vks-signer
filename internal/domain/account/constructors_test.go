@@ -12,7 +12,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-var digest = "sha256:" + strings.Repeat("ab", 32)
+func digest() string { return "sha256:" + strings.Repeat("ab", 32) }
 
 func attemptParams() account.AttemptParams {
 	return account.AttemptParams{
@@ -21,7 +21,7 @@ func attemptParams() account.AttemptParams {
 		KeyEpoch:     3,
 		Kind:         account.AttemptKindActivation,
 		RequestBytes: []byte("request"),
-		RequestHash:  digest,
+		RequestHash:  digest(),
 		ExpiresAt:    time.UnixMilli(9_000).UTC(),
 	}
 }
@@ -108,7 +108,7 @@ func materialParams() account.MaterialParams {
 		Suite:          "suite",
 		BackendVersion: "backend-1",
 		SealedBytes:    []byte("sealed"),
-		SealedHash:     digest,
+		SealedHash:     digest(),
 	}
 }
 

@@ -24,11 +24,24 @@ import (
 
 const masterKeyFilename = "master.key"
 
+// IdentityReader is the load-only encrypted identity storage capability used
+// by the API process. Absence is represented by (nil, nil).
+type IdentityReader interface {
+	Get(ctx context.Context) (*domainsigner.Bundle, error)
+}
+
+// IdentityStore adds the signer's one-time singleton insert. Insert returns
+// false when another signer process installed the identity first.
+type IdentityStore interface {
+	IdentityReader
+	Insert(ctx context.Context, bundle *domainsigner.Bundle) (bool, error)
+}
+
 // APICustodian retains identity signing and distinct narrow TOTP/RPC-purpose keys.
 // Root and encryption-private capabilities are destroyed before OpenAPI returns.
 type APICustodian struct {
 	totp      *TOTPProtector
-	rpcSource *rpcSourceProtector
+	rpcSource *RPCSourceProtector
 	metadata  domainsigner.Identity
 	keys      *identityKeys
 }
@@ -74,7 +87,7 @@ func newMaterialCustodian(protector *Protector, signerID ids.SignerID) *Material
 func OpenAPI(
 	ctx context.Context,
 	dataDir string,
-	store domainsigner.IdentityReader,
+	store IdentityReader,
 ) (*APICustodian, error) {
 	bundle, err := store.Get(ctx)
 	if err != nil {
@@ -146,7 +159,7 @@ func restrictAPICustody(
 func OpenSigner(
 	ctx context.Context,
 	dataDir string,
-	store domainsigner.IdentityStore,
+	store IdentityStore,
 ) (*SignerCustodian, error) {
 	bundle, err := store.Get(ctx)
 	if err != nil {

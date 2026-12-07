@@ -313,9 +313,10 @@ func encodeDirectoryRequest(request *pairing.SignerDirectoryRequest) (*relayv1.S
 	if request == nil {
 		return nil, unmappable("directory request has no request")
 	}
+	requestID := request.RequestID.UUID()
 	wire := relayv1.SignerBundleRequest_builder{
 		SignerIds: encodeSignerIDs(request.SignerIDs),
-		RequestId: request.RequestID[:],
+		RequestId: requestID[:],
 	}.Build()
 	if protovalidate.Validate(wire) != nil {
 		return nil, unmappable("directory request has invalid correlation or participants")

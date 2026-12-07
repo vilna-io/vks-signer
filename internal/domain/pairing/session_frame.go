@@ -1,8 +1,6 @@
 package pairing
 
 import (
-	"github.com/google/uuid"
-
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
@@ -202,6 +200,6 @@ type SignerFrame struct {
 
 // SignerDirectoryRequest carries only correlation and crypto signer identities.
 type SignerDirectoryRequest struct {
-	RequestID uuid.UUID
+	RequestID ids.DirectoryRequestID
 	SignerIDs []ids.SignerID
 }

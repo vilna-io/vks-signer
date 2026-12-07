@@ -84,7 +84,7 @@ func (c *Ceremonies) Adopt(ctx context.Context, adoption Adoption) (*account.Att
 }
 
 func attemptOf(adoption Adoption, now time.Time) (*account.Attempt, error) {
-	return account.NewAttempt(account.AttemptParams{
+	attempt, err := account.NewAttempt(account.AttemptParams{
 		AttemptID:    adoption.AttemptID,
 		AccountID:    adoption.AccountID,
 		KeyEpoch:     adoption.KeyEpoch,
@@ -93,6 +93,8 @@ func attemptOf(adoption Adoption, now time.Time) (*account.Attempt, error) {
 		RequestHash:  adoption.RequestHash,
 		ExpiresAt:    adoption.ExpiresAt,
 	}, now)
+
+	return attempt, werr.Wrapf(err, "building the ceremony attempt")
 }
 
 // Begin moves an adopted attempt from PENDING to RUNNING, stamping the instant
@@ -180,7 +182,13 @@ func (c *Ceremonies) adoptAttempt(ctx context.Context, candidate *account.Attemp
 
 	if inserted {
 		subject := audit.AccountSubject(candidate.AccountID)
-		_, err = c.auditor.Append(ctx, subject, audit.EventTypeCeremonyStarted, candidate.RequestHash, candidate.CreatedAt)
+		_, err = c.auditor.Append(
+			ctx,
+			subject,
+			audit.EventTypeCeremonyStarted,
+			candidate.RequestHash,
+			candidate.CreatedAt,
+		)
 		if err != nil {
 			return nil, werr.Wrapf(err, "recording the adopted attempt")
 		}
