@@ -188,8 +188,8 @@ func sponsoredAnnouncements(
 		Repo:     live.repo,
 		Attempts: postgres.NewCeremonyAttemptRepo(live.handle),
 		Accounts: postgres.NewAccountRepo(live.handle),
-		Chains://nolint:exhaustive // the fixture account's format resolves to EVM alone.
-		chain.Set{protocol.FamilyEVM: countingEVM{Family: evm.Family{}, views: views}},
+		//nolint:exhaustive // the fixture account's format resolves to EVM alone.
+		Chains:   chain.Set{protocol.FamilyEVM: countingEVM{Family: evm.Family{}, views: views}},
 		Identity: live.identity,
 		Auditor:  live.audit,
 		Now:      testNow,

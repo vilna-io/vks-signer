@@ -31,9 +31,15 @@ func TestAReannouncedTransactionHandsBackTheCommittedApprovalUnchanged(t *testin
 	repo := &testRepository{manager: manager, item: pendingTransaction(t)}
 	identity := newTestIdentity(t, manager)
 	auditor := &testAuditor{manager: manager}
-	service := testNew(t,
-		auditor, transactionservice.NewDomainMapper(), identity,
-		manager, repo, transactionservice.NewRespMapper(), testNow)
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          testNow,
+	})
 	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
 		Manager:  manager,
 		Repo:     repo,
@@ -93,9 +99,15 @@ func TestAnAnnouncementContradictingTheStoredIntentOverwritesNothing(t *testing.
 	repo := &testRepository{manager: manager, item: pendingTransaction(t)}
 	identity := newTestIdentity(t, manager)
 	auditor := &testAuditor{manager: manager}
-	service := testNew(t,
-		auditor, transactionservice.NewDomainMapper(), identity,
-		manager, repo, transactionservice.NewRespMapper(), testNow)
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          testNow,
+	})
 	announcements := transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
 		Manager:  manager,
 		Repo:     repo,

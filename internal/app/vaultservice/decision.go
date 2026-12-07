@@ -138,7 +138,10 @@ func settle(
 		return value.Clone(), true, nil
 
 	case value.Acceptance != nil:
-		return nil, false, werr.Wrapf(errorz.VaultDecisionConflict, "this vault already carries a different manager decision")
+		return nil, false, werr.Wrapf(
+			errorz.VaultDecisionConflict,
+			"this vault already carries a different manager decision",
+		)
 
 	case value.State.Expired(), !now.Before(value.ExpiresAt):
 		return nil, false, werr.Wrapf(errorz.VaultExpired, "this vault's window has closed")

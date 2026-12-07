@@ -53,7 +53,13 @@ func NewAuthorizer(repo Repository, manager authservice.Manager, now func() time
 		Protector: nil,
 		SignerID:  ids.SignerID{},
 		Now:       now,
-		Config:    authservice.Config{},
+		Config: authservice.Config{
+			TempPasswordTTL:   0,
+			SessionTTL:        0,
+			SessionIdleTTL:    0,
+			LimitedSessionTTL: 0,
+			TOTPDraftTTL:      0,
+		},
 	})
 }
 

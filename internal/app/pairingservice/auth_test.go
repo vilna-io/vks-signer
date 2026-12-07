@@ -3,7 +3,6 @@ package pairingservice_test
 import (
 	"context"
 	"errors"
-	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"strconv"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
 func TestAuthenticatedPairingFailsClosed(t *testing.T) {

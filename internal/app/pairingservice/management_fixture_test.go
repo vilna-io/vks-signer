@@ -24,18 +24,22 @@ type managementFixture struct {
 	configure func(pairingservice.Authorizer) (*pairingservice.Service, error)
 }
 
-func testNew(tb testing.TB,
-	attempt *pairingservice.Attempt,
-	auditor auditing,
-	enrollment pairingservice.Enrollment,
-	identity pairingservice.Identity,
-	manager pairingservice.Manager,
-	repo pairingservice.HubPairingRepository,
-	respMapper pairingservice.RespMapper,
-	ttl time.Duration,
-	now func() time.Time,
-) *managementFixture {
+// testDeps names the dependencies a test hands the service under test.
+type testDeps struct {
+	attempt    *pairingservice.Attempt
+	auditor    auditing
+	enrollment pairingservice.Enrollment
+	identity   pairingservice.Identity
+	manager    pairingservice.Manager
+	repo       pairingservice.HubPairingRepository
+	respMapper pairingservice.RespMapper
+	ttl        time.Duration
+	now        func() time.Time
+}
+
+func testNew(tb testing.TB, deps testDeps) *managementFixture {
 	tb.Helper()
+	attempt, auditor, enrollment, identity, manager, repo, respMapper, ttl, now := deps.attempt, deps.auditor, deps.enrollment, deps.identity, deps.manager, deps.repo, deps.respMapper, deps.ttl, deps.now
 	rows, principal, clock := authtest.NewRows(tb, now)
 	authorizer := authtest.NewAuthorizer(rows, nil, clock)
 	configure := func(authorizer pairingservice.Authorizer) (*pairingservice.Service, error) {

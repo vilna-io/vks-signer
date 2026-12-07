@@ -25,9 +25,15 @@ func newDecisionService(
 ) *managementFixture {
 	t.Helper()
 
-	return testNew(t,
-		auditor, transactionservice.NewDomainMapper(), identity,
-		manager, repo, transactionservice.NewRespMapper(), testNow)
+	return testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          testNow,
+	})
 }
 
 // decideDTO is the request every test in this file makes: the fixture row's
@@ -51,9 +57,15 @@ func newDecisionServiceOn(
 ) *managementFixture {
 	t.Helper()
 
-	return testNew(t,
-		auditor, transactionservice.NewDomainMapper(), identity,
-		manager, repo, transactionservice.NewRespMapper(), clock.Now)
+	return testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          clock.Now,
+	})
 }
 
 // The whole of the committed decision, in one test, because the point is that

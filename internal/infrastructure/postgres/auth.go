@@ -218,7 +218,12 @@ func (r *AuthRepo) GetActiveTOTP(ctx context.Context, id auth.UserID) (*auth.TOT
 
 	return authTOTP(row, err)
 }
-func (r *AuthRepo) GetDraft(ctx context.Context, id auth.SessionID, generation auth.GenerationID) (*auth.TOTP, bool, error) {
+
+func (r *AuthRepo) GetDraft(
+	ctx context.Context,
+	id auth.SessionID,
+	generation auth.GenerationID,
+) (*auth.TOTP, bool, error) {
 	row, err := r.sql.AuthDraft(
 		ctx,
 		r.database.client(ctx),

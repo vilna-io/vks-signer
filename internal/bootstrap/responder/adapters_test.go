@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // The closure adapter converts one outcome type into the other by value, so
@@ -14,7 +14,7 @@ import (
 func TestClosureOutcomesKeepTheirNumbersAcrossTheAdapter(t *testing.T) {
 	t.Parallel()
 
-	require.EqualValues(t, accountservice.ClosureRetired, announcementresponder.ClosureRetired)
-	require.EqualValues(t, accountservice.ClosureAlreadyTerminal, announcementresponder.ClosureAlreadyTerminal)
-	require.EqualValues(t, accountservice.ClosureUnknown, announcementresponder.ClosureUnknown)
+	require.EqualValues(t, accountservice.ClosureRetired, workersannouncementresponder.ClosureRetired)
+	require.EqualValues(t, accountservice.ClosureAlreadyTerminal, workersannouncementresponder.ClosureAlreadyTerminal)
+	require.EqualValues(t, accountservice.ClosureUnknown, workersannouncementresponder.ClosureUnknown)
 }

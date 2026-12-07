@@ -247,13 +247,13 @@ func (m *scheduledManager) Do(ctx context.Context, fn func(context.Context) erro
 		return fn(ctx)
 	})
 }
-func serviceWithManager(fixture *fixture, m authservice.Manager) *authservice.Service {
+func serviceWithManager(fixture *fixture, manager authservice.Manager) *authservice.Service {
 	return authservice.New(authservice.Params{
 		Settings:  fixture.repo,
 		Users:     fixture.repo,
 		Sessions:  fixture.repo,
 		TOTP:      fixture.repo,
-		Manager:   m,
+		Manager:   manager,
 		Hasher:    fixture.hash,
 		Codes:     authcrypto.NewTOTPCodes(),
 		Protector: protector{},

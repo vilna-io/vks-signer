@@ -225,9 +225,15 @@ func newLiveTransactions(
 	}
 
 	live := &liveTransactions{
-		service: testNew(t,
-			appender, transactionservice.NewDomainMapper(), identity,
-			manager, repo, transactionservice.NewRespMapper(), now),
+		service: testNew(t, testDeps{
+			auditor:      appender,
+			domainMapper: transactionservice.NewDomainMapper(),
+			identity:     identity,
+			manager:      manager,
+			repo:         repo,
+			respMapper:   transactionservice.NewRespMapper(),
+			now:          now,
+		}),
 		manager:  manager,
 		repo:     repo,
 		handle:   handle,

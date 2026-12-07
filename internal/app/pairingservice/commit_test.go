@@ -228,11 +228,17 @@ func (l *liveFixture) compose(t *testing.T, token string) *liveFixture {
 		relay:     testRelayAddress,
 	}
 
-	l.service = testNew(t,
-		pairingservice.NewAttempt(), auditor, l.enrollment, l.identity,
-		postgres.NewManager(l.handle), l.pairings, pairingservice.NewRespMapper(),
-		attemptTTL, l.clock.Now,
-	)
+	l.service = testNew(t, testDeps{
+		attempt:    pairingservice.NewAttempt(),
+		auditor:    auditor,
+		enrollment: l.enrollment,
+		identity:   l.identity,
+		manager:    postgres.NewManager(l.handle),
+		repo:       l.pairings,
+		respMapper: pairingservice.NewRespMapper(),
+		ttl:        attemptTTL,
+		now:        l.clock.Now,
+	})
 	authorizer, principal := businessPrincipal(t, l.handle, postgres.NewManager(l.handle), "fixture-owner")
 	secured, authErr := l.service.withAuthorizer(authorizer)
 	require.NoError(t, authErr)

@@ -146,10 +146,17 @@ func newExchange(t *testing.T, tune ...func(*hubtest.Hub)) *exchangeFixture {
 	auditor := &stubAuditor{}
 
 	return &exchangeFixture{
-		service: testNew(t,
-			pairingservice.NewAttempt(), auditor, hubenrollment.NewWithTransport(hub.Credentials()), identity,
-			&stubManager{}, repo, pairingservice.NewRespMapper(), attemptTTL, time.Now,
-		),
+		service: testNew(t, testDeps{
+			attempt:    pairingservice.NewAttempt(),
+			auditor:    auditor,
+			enrollment: hubenrollment.NewWithTransport(hub.Credentials()),
+			identity:   identity,
+			manager:    &stubManager{},
+			repo:       repo,
+			respMapper: pairingservice.NewRespMapper(),
+			ttl:        attemptTTL,
+			now:        time.Now,
+		}),
 		hub:      hub,
 		identity: identity,
 		repo:     repo,

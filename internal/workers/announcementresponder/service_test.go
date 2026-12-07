@@ -682,7 +682,9 @@ type stubAdmissions struct {
 }
 
 func (s *stubAdmissions) Start(
-	_ context.Context, foundation workersannouncementresponder.Foundation, adoption workersannouncementresponder.Adoption,
+	_ context.Context,
+	foundation workersannouncementresponder.Foundation,
+	adoption workersannouncementresponder.Adoption,
 ) (*account.Attempt, error) {
 	s.started = append(s.started, foundation)
 	s.adopted = append(s.adopted, adoption)

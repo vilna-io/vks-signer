@@ -112,7 +112,10 @@ func (s *Service) settle(
 ) (*transactiondomain.Transaction, bool, error) {
 	switch {
 	case value == nil:
-		return nil, false, werr.Wrapf(transactiondomain.ErrNotFound, "this signer has no transaction with that identifier")
+		return nil, false, werr.Wrapf(
+			transactiondomain.ErrNotFound,
+			"this signer has no transaction with that identifier",
+		)
 
 	case value.Decision != nil && value.Decision.Decision == decision:
 		return value.Clone(), true, nil

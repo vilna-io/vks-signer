@@ -100,7 +100,11 @@ func (f *rpcHandlerStorage) AppendWithActor(
 
 	return &audit.Event{}, nil
 }
-func (f *rpcHandlerStorage) GetByIntentID(_ context.Context, id ids.IntentID) (*transactiondomain.Transaction, bool, error) {
+
+func (f *rpcHandlerStorage) GetByIntentID(
+	_ context.Context,
+	id ids.IntentID,
+) (*transactiondomain.Transaction, bool, error) {
 	var found *transactiondomain.Transaction
 	if f.transaction != nil && f.transaction.IntentID == id {
 		found = f.transaction

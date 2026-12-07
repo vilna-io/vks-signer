@@ -94,10 +94,17 @@ func newFixtureOver(t *testing.T, repo *stubRepository, ttl time.Duration) *fixt
 	attempt := pairingservice.NewAttempt()
 
 	return &fixture{
-		service: testNew(t,
-			attempt, auditor, enrollment, identity,
-			manager, repo, pairingservice.NewRespMapper(), ttl, clock.Now,
-		),
+		service: testNew(t, testDeps{
+			attempt:    attempt,
+			auditor:    auditor,
+			enrollment: enrollment,
+			identity:   identity,
+			manager:    manager,
+			repo:       repo,
+			respMapper: pairingservice.NewRespMapper(),
+			ttl:        ttl,
+			now:        clock.Now,
+		}),
 		attempt:    attempt,
 		repo:       repo,
 		enrollment: enrollment,

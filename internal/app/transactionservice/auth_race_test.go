@@ -2,7 +2,6 @@ package transactionservice_test
 
 import (
 	"context"
-	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
 func TestAuthenticatedDecisionFailsClosedWithoutAuthorizer(t *testing.T) {
@@ -189,15 +189,15 @@ func TestDecisionRevalidationAndOriginalActor(t *testing.T) {
 			entered:      make(chan struct{}),
 			release:      make(chan struct{}),
 		}
-		baseline := testNew(t,
-			live.audit,
-			service.NewDomainMapper(),
-			barrier,
-			live.manager,
-			live.repo,
-			service.NewRespMapper(),
-			testNow,
-		)
+		baseline := testNew(t, testDeps{
+			auditor:      live.audit,
+			domainMapper: service.NewDomainMapper(),
+			identity:     barrier,
+			manager:      live.manager,
+			repo:         live.repo,
+			respMapper:   service.NewRespMapper(),
+			now:          testNow,
+		})
 		secured, err := baseline.withAuthorizer(authorizer)
 		require.NoError(t, err)
 		done := make(chan error, 1)
@@ -310,15 +310,15 @@ func TestHumanAuditAtomicity(t *testing.T) {
 	live := newLiveTransactions(t, nil, testNow)
 	row := live.seedPending(t)
 	authorizer, principal := businessPrincipal(t, live.handle, live.manager, "Owner")
-	baseline := testNew(t,
-		failingHumanAuditor{inner: live.audit},
-		service.NewDomainMapper(),
-		live.identity,
-		live.manager,
-		live.repo,
-		service.NewRespMapper(),
-		testNow,
-	)
+	baseline := testNew(t, testDeps{
+		auditor:      failingHumanAuditor{inner: live.audit},
+		domainMapper: service.NewDomainMapper(),
+		identity:     live.identity,
+		manager:      live.manager,
+		repo:         live.repo,
+		respMapper:   service.NewRespMapper(),
+		now:          testNow,
+	})
 	secured, err := baseline.withAuthorizer(authorizer)
 	require.NoError(t, err)
 	_, err = secured.DecideAuthenticated(

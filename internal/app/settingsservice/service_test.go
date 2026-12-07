@@ -2,7 +2,6 @@ package settingsservice_test
 
 import (
 	"context"
-	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"testing"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 

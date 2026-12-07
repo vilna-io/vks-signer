@@ -16,9 +16,15 @@ func TestFindTurnsAMissingTransactionIntoTheNotFoundSentinel(t *testing.T) {
 
 	manager := &testManager{}
 	repo := &testRepository{}
-	service := testNew(t,
-		nil, transactionservice.NewDomainMapper(), nil,
-		manager, repo, transactionservice.NewRespMapper(), testNow)
+	service := testNew(t, testDeps{
+		auditor:      nil,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     nil,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          testNow,
+	})
 
 	_, err := service.Find(t.Context(), ids.IntentID(uuid.Must(uuid.NewV7())))
 	require.ErrorIs(t, err, errorz.TransactionNotFound,
@@ -30,9 +36,15 @@ func TestListAndCountValidatesPaginationBeforeTransactionRepositoryWork(t *testi
 
 	manager := &testManager{}
 	repo := &testRepository{}
-	service := testNew(t,
-		nil, transactionservice.NewDomainMapper(), nil,
-		manager, repo, transactionservice.NewRespMapper(), testNow)
+	service := testNew(t, testDeps{
+		auditor:      nil,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     nil,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          testNow,
+	})
 
 	_, err := service.ListAndCount(t.Context(), transactionservice.ListDTO{
 		Pagination: transactionservice.Pagination{SortBy: "-"},
@@ -48,9 +60,15 @@ func TestListAndCountReturnsValidatedPagerMetadata(t *testing.T) {
 
 	manager := &testManager{}
 	repo := &testRepository{total: 7}
-	service := testNew(t,
-		nil, transactionservice.NewDomainMapper(), nil,
-		manager, repo, transactionservice.NewRespMapper(), testNow)
+	service := testNew(t, testDeps{
+		auditor:      nil,
+		domainMapper: transactionservice.NewDomainMapper(),
+		identity:     nil,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   transactionservice.NewRespMapper(),
+		now:          testNow,
+	})
 
 	result, err := service.ListAndCount(t.Context(), transactionservice.ListDTO{
 		Pagination: transactionservice.Pagination{SortBy: "-state", Limit: 5, Page: 2},

@@ -16,15 +16,15 @@ func TestListAndCountValidatesBeforeOpeningAConsistentRead(t *testing.T) {
 
 	manager := &testManager{}
 	repo := &testRepository{}
-	service := testNew(t,
-		nil,
-		vaultservice.NewDomainMapper(),
-		nil,
-		manager,
-		repo,
-		vaultservice.NewRespMapper(),
-		testNow,
-	)
+	service := testNew(t, testDeps{
+		auditor:      nil,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     nil,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
 
 	_, err := service.ListAndCount(t.Context(), vaultservice.ListDTO{
 		Pagination: vaultservice.Pagination{SortBy: "-"},
@@ -40,15 +40,15 @@ func TestListAndCountReturnsValidatedPagerMetadata(t *testing.T) {
 
 	manager := &testManager{}
 	repo := &testRepository{total: 11}
-	service := testNew(t,
-		nil,
-		vaultservice.NewDomainMapper(),
-		nil,
-		manager,
-		repo,
-		vaultservice.NewRespMapper(),
-		testNow,
-	)
+	service := testNew(t, testDeps{
+		auditor:      nil,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     nil,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
 
 	result, err := service.ListAndCount(t.Context(), vaultservice.ListDTO{
 		Pagination: vaultservice.Pagination{SortBy: "-state", Limit: 5, Page: 2},
@@ -69,8 +69,15 @@ func TestListAndCountReturnsValidatedPagerMetadata(t *testing.T) {
 func TestFindReportsAnUnknownVaultAsTheNotFoundSentinel(t *testing.T) {
 	t.Parallel()
 
-	service := testNew(t, nil, vaultservice.NewDomainMapper(), nil, &testManager{},
-		&testRepository{}, vaultservice.NewRespMapper(), testNow)
+	service := testNew(t, testDeps{
+		auditor:      nil,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     nil,
+		manager:      &testManager{},
+		repo:         &testRepository{},
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
 
 	_, err := service.Find(t.Context(),
 		ids.VaultID(uuid.MustParse("01993c3c-0000-7000-8000-0000000000ff")))
@@ -86,8 +93,15 @@ func TestListAndCountRefusesAnUndeclaredStateBeforeReading(t *testing.T) {
 
 	manager := &testManager{}
 	repo := &testRepository{}
-	service := testNew(t, nil, vaultservice.NewDomainMapper(), nil, manager, repo,
-		vaultservice.NewRespMapper(), testNow)
+	service := testNew(t, testDeps{
+		auditor:      nil,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     nil,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
 
 	_, err := service.ListAndCount(t.Context(), vaultservice.ListDTO{
 		Filter: vaultservice.Filter{States: []string{"not_a_state"}},

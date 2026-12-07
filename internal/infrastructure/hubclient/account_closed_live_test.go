@@ -2,7 +2,6 @@ package hubclient
 
 import (
 	"context"
-	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"path/filepath"
 	"testing"
 	"time"
@@ -14,6 +13,7 @@ import (
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -119,7 +119,9 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 		Auditor:   closureAudit{},
 		Now:       accountClosedTestNow,
 	})
-	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{Closer: responder.ProvideCloser(closer)})
+	worker := workersannouncementresponder.New(
+		workersannouncementresponder.Dependencies{Closer: responder.ProvideCloser(closer)},
+	)
 
 	wire := &relayv1.HubFrame{}
 	wireAccountID := accountID.UUID()

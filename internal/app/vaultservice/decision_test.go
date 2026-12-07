@@ -27,15 +27,15 @@ func newDecisionService(
 ) *managementFixture {
 	t.Helper()
 
-	return testNew(t,
-		auditor,
-		vaultservice.NewDomainMapper(),
-		identity,
-		manager,
-		repo,
-		vaultservice.NewRespMapper(),
-		testNow,
-	)
+	return testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
 }
 
 // newDecisionServiceOn is newDecisionService over a clock the test can move.
@@ -49,15 +49,15 @@ func newDecisionServiceOn(
 ) *managementFixture {
 	t.Helper()
 
-	return testNew(t,
-		auditor,
-		vaultservice.NewDomainMapper(),
-		identity,
-		manager,
-		repo,
-		vaultservice.NewRespMapper(),
-		clock.Now,
-	)
+	return testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          clock.Now,
+	})
 }
 
 // The whole of the committed decision, in one test, because the point is that

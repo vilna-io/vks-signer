@@ -104,8 +104,8 @@ func TestARefusedIntentIsStoredTerminallyAndAnsweredFromTheRow(t *testing.T) {
 		Repo:     live.repo,
 		Attempts: postgres.NewCeremonyAttemptRepo(live.handle),
 		Accounts: postgres.NewAccountRepo(live.handle),
-		Chains://nolint:exhaustive // the fixture account's format resolves to EVM alone.
-		chain.Set{protocol.FamilyEVM: refusingView{}},
+		//nolint:exhaustive // the fixture account's format resolves to EVM alone.
+		Chains:   chain.Set{protocol.FamilyEVM: refusingView{}},
 		Identity: live.identity,
 		Auditor:  live.audit,
 		Now:      testNow,
@@ -172,8 +172,8 @@ func TestARefusalLogsItsClassAndNeverThePayload(t *testing.T) {
 		Repo:     live.repo,
 		Attempts: postgres.NewCeremonyAttemptRepo(live.handle),
 		Accounts: postgres.NewAccountRepo(live.handle),
-		Chains://nolint:exhaustive // the fixture account's format resolves to EVM alone.
-		chain.Set{protocol.FamilyEVM: quotingRefusal{}},
+		//nolint:exhaustive // the fixture account's format resolves to EVM alone.
+		Chains:   chain.Set{protocol.FamilyEVM: quotingRefusal{}},
 		Identity: live.identity,
 		Auditor:  live.audit,
 		Now:      testNow,

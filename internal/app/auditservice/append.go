@@ -48,7 +48,7 @@ func (c *Chain) Append(
 	payloadHash string,
 	occurredAt time.Time,
 ) (*audit.Event, error) {
-	return c.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, nil, appendAlways)
+	return c.appendEvent(ctx, appendEntry{subject, eventType, payloadHash, occurredAt, nil}, appendAlways)
 }
 
 // AppendWithActor records human attribution inside the caller's transaction.
@@ -65,7 +65,7 @@ func (c *Chain) AppendWithActor(
 		return nil, werr.Wrapf(errorz.BackendFailure, "invalid audit actor")
 	}
 
-	return c.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, &actor, appendAlways)
+	return c.appendEvent(ctx, appendEntry{subject, eventType, payloadHash, occurredAt, &actor}, appendAlways)
 }
 
 // AppendIfLatestDiffers appends unless this account's latest event already
@@ -81,11 +81,7 @@ func (c *Chain) AppendIfLatestDiffers(
 ) (*audit.Event, error) {
 	return c.appendEvent(
 		ctx,
-		subject,
-		eventType,
-		payloadHash,
-		occurredAt,
-		nil,
+		appendEntry{subject, eventType, payloadHash, occurredAt, nil},
 		c.latestDuplicateAccountEvent,
 	)
 }
@@ -110,16 +106,22 @@ func appendAlways(
 	return nil, false, nil
 }
 
+// appendEntry is what one append records: the subject, the event type and
+// payload, the instant, and the human actor when the append is attributed.
+type appendEntry struct {
+	subject     audit.Subject
+	eventType   audit.EventType
+	payloadHash string
+	occurredAt  time.Time
+	actor       *audit.Actor
+}
+
 func (c *Chain) appendEvent(
 	ctx context.Context,
-	subject audit.Subject,
-	eventType audit.EventType,
-	payloadHash string,
-	occurredAt time.Time,
-	actor *audit.Actor,
+	entry appendEntry,
 	duplicateOf duplicateCheck,
 ) (*audit.Event, error) {
-	if !validPayloadHash(payloadHash) {
+	if !validPayloadHash(entry.payloadHash) {
 		return nil, werr.Wrapf(
 			errorz.AuditPayloadHashInvalid,
 			"audit event payload hash is neither empty nor %q followed by %d lowercase hex characters",
@@ -142,7 +144,7 @@ func (c *Chain) appendEvent(
 		return nil, werr.Wrapf(err, "serializing the audit chain")
 	}
 
-	duplicate, isDuplicate, err := duplicateOf(ctx, subject, eventType, payloadHash)
+	duplicate, isDuplicate, err := duplicateOf(ctx, entry.subject, entry.eventType, entry.payloadHash)
 	if err != nil || isDuplicate {
 		return duplicate, err
 	}
@@ -157,11 +159,11 @@ func (c *Chain) appendEvent(
 	event, err := audit.NewEvent(head, audit.EventParams{
 		EventID:     eventID,
 		SignerID:    metadata.SignerID,
-		Subject:     subject,
-		EventType:   eventType,
-		PayloadHash: payloadHash,
-		Actor:       actor,
-	}, occurredAt)
+		Subject:     entry.subject,
+		EventType:   entry.eventType,
+		PayloadHash: entry.payloadHash,
+		Actor:       entry.actor,
+	}, entry.occurredAt)
 	if err != nil {
 		return nil, werr.Wrapf(err, "building an audit event")
 	}

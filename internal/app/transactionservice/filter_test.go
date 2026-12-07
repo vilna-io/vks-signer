@@ -15,7 +15,15 @@ func TestListValidatesRawStatesBeforeReading(t *testing.T) {
 	for _, state := range []string{"", "unknown"} {
 		manager := &testManager{}
 		repo := &testRepository{}
-		svc := testNew(t, nil, service.NewDomainMapper(), nil, manager, repo, service.NewRespMapper(), testNow)
+		svc := testNew(t, testDeps{
+			auditor:      nil,
+			domainMapper: service.NewDomainMapper(),
+			identity:     nil,
+			manager:      manager,
+			repo:         repo,
+			respMapper:   service.NewRespMapper(),
+			now:          testNow,
+		})
 		_, err := svc.ListAndCount(t.Context(), service.ListDTO{Filter: service.Filter{States: []string{state}}})
 		require.ErrorIs(t, err, errorz.TransactionStateInvalid)
 		require.Zero(t, manager.consistentReadCalls)
@@ -27,7 +35,15 @@ func TestListPassesIdenticalParsedStatesToPageAndCount(t *testing.T) {
 	t.Parallel()
 	manager := &testManager{}
 	repo := &testRepository{}
-	svc := testNew(t, nil, service.NewDomainMapper(), nil, manager, repo, service.NewRespMapper(), testNow)
+	svc := testNew(t, testDeps{
+		auditor:      nil,
+		domainMapper: service.NewDomainMapper(),
+		identity:     nil,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   service.NewRespMapper(),
+		now:          testNow,
+	})
 	for _, states := range [][]string{nil, {}, {"pending_decision", "expired"}, {"pending_decision", "pending_decision"}} {
 		got, err := svc.ListAndCount(t.Context(), service.ListDTO{Filter: service.Filter{States: states}})
 		require.NoError(t, err)

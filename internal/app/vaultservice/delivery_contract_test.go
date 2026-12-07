@@ -40,15 +40,15 @@ func TestAReannouncedVaultHandsBackTheCommittedDecisionUnchanged(t *testing.T) {
 	repo := &testRepository{manager: manager, item: invitedVault(t)}
 	identity := newTestIdentity(t, manager)
 	auditor := &testAuditor{manager: manager}
-	service := testNew(t,
-		auditor,
-		vaultservice.NewDomainMapper(),
-		identity,
-		manager,
-		repo,
-		vaultservice.NewRespMapper(),
-		testNow,
-	)
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
 	announcements := service.announcements
 
 	_, err := service.Decide(t.Context(), vaultservice.DecideDTO{
@@ -99,15 +99,15 @@ func TestAnAnnouncementContradictingTheStoredVaultOverwritesNothing(t *testing.T
 	repo := &testRepository{manager: manager, item: invitedVault(t)}
 	identity := newTestIdentity(t, manager)
 	auditor := &testAuditor{manager: manager}
-	service := testNew(t,
-		auditor,
-		vaultservice.NewDomainMapper(),
-		identity,
-		manager,
-		repo,
-		vaultservice.NewRespMapper(),
-		testNow,
-	)
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
 	announcements := service.announcements
 
 	_, err := service.Decide(t.Context(), vaultservice.DecideDTO{

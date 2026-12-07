@@ -367,14 +367,16 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Vaults:         vaultservice.NewAnnouncements(manager, vaultRepo, auditor, self, productNow),
 		AcceptedVaults: vaultRepo,
 		Accounts:       self.ceremonies,
-		Admissions:     responder.ProvideAdmissions(accountservice.NewAdmissions(manager, self.accounts, self.ceremonies)),
-		Ceremonies:     responder.ProvideCeremonies(self.ceremonies),
-		Transactions:   responder.ProvideTransactions(self.transactions),
-		Evidence:       auditservice.NewRecords(manager, auditor),
-		Execution:      execution,
-		Relay:          self.relay,
-		Chains:         testChains,
-		Now:            productNow,
+		Admissions: responder.ProvideAdmissions(
+			accountservice.NewAdmissions(manager, self.accounts, self.ceremonies),
+		),
+		Ceremonies:   responder.ProvideCeremonies(self.ceremonies),
+		Transactions: responder.ProvideTransactions(self.transactions),
+		Evidence:     auditservice.NewRecords(manager, auditor),
+		Execution:    execution,
+		Relay:        self.relay,
+		Chains:       testChains,
+		Now:          productNow,
 	})
 
 	// The COMPOSED plane, exactly as the runtime reaches it: an inbound

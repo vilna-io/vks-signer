@@ -33,16 +33,20 @@ type managementFixture struct {
 	configure     func(vaultservice.Authorizer) (*vaultservice.Service, error)
 }
 
-func testNew(tb testing.TB,
-	auditor auditing,
-	domainMapper vaultservice.DomainMapper,
-	identity vaultservice.Identity,
-	manager vaultservice.Manager,
-	repo repository,
-	respMapper vaultservice.RespMapper,
-	now func() time.Time,
-) *managementFixture {
+// testDeps names the dependencies a test hands the service under test.
+type testDeps struct {
+	auditor      auditing
+	domainMapper vaultservice.DomainMapper
+	identity     vaultservice.Identity
+	manager      vaultservice.Manager
+	repo         repository
+	respMapper   vaultservice.RespMapper
+	now          func() time.Time
+}
+
+func testNew(tb testing.TB, deps testDeps) *managementFixture {
 	tb.Helper()
+	auditor, domainMapper, identity, manager, repo, respMapper, now := deps.auditor, deps.domainMapper, deps.identity, deps.manager, deps.repo, deps.respMapper, deps.now
 	configuredAuditor := auditor
 	if configuredAuditor == nil {
 		configuredAuditor = &testAuditor{}

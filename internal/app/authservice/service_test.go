@@ -444,7 +444,7 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 			auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: setupCode(t, replacement, fixture.now)},
 		),
 	)
-	active, found, err = fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
+	_, found, err = fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
 	require.NoError(t, err)
 	require.False(t, found)
 	_, err = fixture.service.Authenticate(t.Context(), full.Token, false)

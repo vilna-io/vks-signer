@@ -42,6 +42,7 @@ func TestHubPairingRepo_Get(t *testing.T) {
 	found, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
 	require.False(t, present)
+	require.Nil(t, found)
 
 	now := repositoryTestTime()
 	want := &pairing.HubPairing{

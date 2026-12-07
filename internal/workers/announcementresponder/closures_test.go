@@ -2,7 +2,6 @@ package announcementresponder_test
 
 import (
 	"bytes"
-	"github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 	"testing"
 
 	"github.com/gokern/werr/v2"
@@ -14,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // AccountClosed delegates state changes to the account service. Successful
@@ -61,7 +61,7 @@ func TestARetiredClosureAnswersNothing(t *testing.T) {
 
 	closure := newFixture(t)
 	h := newHarness(t)
-	h.closer.outcome = announcementresponder.ClosureRetired
+	h.closer.outcome = workersannouncementresponder.ClosureRetired
 
 	frame := h.announce(t, closure.accountClosedControl(closure.accountM.Hash()))
 
@@ -76,7 +76,7 @@ func TestARetiredClosureAnswersNothing(t *testing.T) {
 func TestAnAlreadyTerminalClosureAnswersNothingAndSaysSoAtDebug(t *testing.T) {
 	closure := newFixture(t)
 	h := newHarness(t)
-	h.closer.outcome = announcementresponder.ClosureAlreadyTerminal
+	h.closer.outcome = workersannouncementresponder.ClosureAlreadyTerminal
 
 	out := captureWorkerLogs(t)
 
@@ -97,7 +97,7 @@ func TestAnAlreadyTerminalClosureAnswersNothingAndSaysSoAtDebug(t *testing.T) {
 func TestAnUnknownClosureAnswersNothingAndSaysSoAtDebug(t *testing.T) {
 	closure := newFixture(t)
 	h := newHarness(t)
-	h.closer.outcome = announcementresponder.ClosureUnknown
+	h.closer.outcome = workersannouncementresponder.ClosureUnknown
 
 	out := captureWorkerLogs(t)
 
