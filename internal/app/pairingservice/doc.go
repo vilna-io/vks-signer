@@ -5,4 +5,6 @@
 // This is the only use case in the API process that opens a call to the Hub at
 // all. The long-lived Hub session belongs to the
 // signer process; nothing here holds a connection.
+//
+// Kind: noun service.
 package pairingservice
