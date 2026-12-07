@@ -10,7 +10,6 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 
-	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -121,7 +120,7 @@ func (w *Worker) signingAttempt(
 			"the transaction this attempt signs has expired", control), nil
 	}
 
-	attempt, err := w.transactions.AdoptSigning(ctx, transactionservice.AdoptionDTO{
+	attempt, err := w.transactions.AdoptSigning(ctx, SigningAdoption{
 		IntentID:     value.IntentID,
 		AttemptID:    control.AttemptID,
 		RequestBytes: value.IntentBytes,
@@ -209,7 +208,7 @@ func (w *Worker) runSigning(
 		return w.completeParticipation(writeCtx, value.IntentID, attempt.AttemptID)
 	}
 
-	err = w.transactions.CompleteSigning(writeCtx, transactionservice.ResultDTO{
+	err = w.transactions.CompleteSigning(writeCtx, SigningCompletion{
 		IntentID:        value.IntentID,
 		AttemptID:       attempt.AttemptID,
 		Result:          result.Result,

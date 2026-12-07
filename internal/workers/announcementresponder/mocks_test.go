@@ -8,8 +8,6 @@ import (
 	"context"
 
 	mock "github.com/stretchr/testify/mock"
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transaction"
@@ -310,7 +308,7 @@ func (_m *MockCeremonies) EXPECT() *MockCeremonies_Expecter {
 }
 
 // Accept provides a mock function for the type MockCeremonies
-func (_mock *MockCeremonies) Accept(ctx context.Context, certification accountservice.Certification) (*account.Certificate, error) {
+func (_mock *MockCeremonies) Accept(ctx context.Context, certification CertificateAcceptance) (*account.Certificate, error) {
 	ret := _mock.Called(ctx, certification)
 
 	if len(ret) == 0 {
@@ -319,17 +317,17 @@ func (_mock *MockCeremonies) Accept(ctx context.Context, certification accountse
 
 	var r0 *account.Certificate
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, accountservice.Certification) (*account.Certificate, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, CertificateAcceptance) (*account.Certificate, error)); ok {
 		return returnFunc(ctx, certification)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, accountservice.Certification) *account.Certificate); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, CertificateAcceptance) *account.Certificate); ok {
 		r0 = returnFunc(ctx, certification)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*account.Certificate)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, accountservice.Certification) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, CertificateAcceptance) error); ok {
 		r1 = returnFunc(ctx, certification)
 	} else {
 		r1 = ret.Error(1)
@@ -344,20 +342,20 @@ type MockCeremonies_Accept_Call struct {
 
 // Accept is a helper method to define mock.On call
 //   - ctx context.Context
-//   - certification accountservice.Certification
+//   - certification CertificateAcceptance
 func (_e *MockCeremonies_Expecter) Accept(ctx any, certification any) *MockCeremonies_Accept_Call {
 	return &MockCeremonies_Accept_Call{Call: _e.mock.On("Accept", ctx, certification)}
 }
 
-func (_c *MockCeremonies_Accept_Call) Run(run func(ctx context.Context, certification accountservice.Certification)) *MockCeremonies_Accept_Call {
+func (_c *MockCeremonies_Accept_Call) Run(run func(ctx context.Context, certification CertificateAcceptance)) *MockCeremonies_Accept_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 accountservice.Certification
+		var arg1 CertificateAcceptance
 		if args[1] != nil {
-			arg1 = args[1].(accountservice.Certification)
+			arg1 = args[1].(CertificateAcceptance)
 		}
 		run(
 			arg0,
@@ -372,13 +370,13 @@ func (_c *MockCeremonies_Accept_Call) Return(certificate *account.Certificate, e
 	return _c
 }
 
-func (_c *MockCeremonies_Accept_Call) RunAndReturn(run func(ctx context.Context, certification accountservice.Certification) (*account.Certificate, error)) *MockCeremonies_Accept_Call {
+func (_c *MockCeremonies_Accept_Call) RunAndReturn(run func(ctx context.Context, certification CertificateAcceptance) (*account.Certificate, error)) *MockCeremonies_Accept_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Activate provides a mock function for the type MockCeremonies
-func (_mock *MockCeremonies) Activate(ctx context.Context, activation accountservice.Activation) error {
+func (_mock *MockCeremonies) Activate(ctx context.Context, activation Activation) error {
 	ret := _mock.Called(ctx, activation)
 
 	if len(ret) == 0 {
@@ -386,7 +384,7 @@ func (_mock *MockCeremonies) Activate(ctx context.Context, activation accountser
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, accountservice.Activation) error); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, Activation) error); ok {
 		r0 = returnFunc(ctx, activation)
 	} else {
 		r0 = ret.Error(0)
@@ -401,20 +399,20 @@ type MockCeremonies_Activate_Call struct {
 
 // Activate is a helper method to define mock.On call
 //   - ctx context.Context
-//   - activation accountservice.Activation
+//   - activation Activation
 func (_e *MockCeremonies_Expecter) Activate(ctx any, activation any) *MockCeremonies_Activate_Call {
 	return &MockCeremonies_Activate_Call{Call: _e.mock.On("Activate", ctx, activation)}
 }
 
-func (_c *MockCeremonies_Activate_Call) Run(run func(ctx context.Context, activation accountservice.Activation)) *MockCeremonies_Activate_Call {
+func (_c *MockCeremonies_Activate_Call) Run(run func(ctx context.Context, activation Activation)) *MockCeremonies_Activate_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 accountservice.Activation
+		var arg1 Activation
 		if args[1] != nil {
-			arg1 = args[1].(accountservice.Activation)
+			arg1 = args[1].(Activation)
 		}
 		run(
 			arg0,
@@ -429,13 +427,13 @@ func (_c *MockCeremonies_Activate_Call) Return(err error) *MockCeremonies_Activa
 	return _c
 }
 
-func (_c *MockCeremonies_Activate_Call) RunAndReturn(run func(ctx context.Context, activation accountservice.Activation) error) *MockCeremonies_Activate_Call {
+func (_c *MockCeremonies_Activate_Call) RunAndReturn(run func(ctx context.Context, activation Activation) error) *MockCeremonies_Activate_Call {
 	_c.Call.Return(run)
 	return _c
 }
 
 // Adopt provides a mock function for the type MockCeremonies
-func (_mock *MockCeremonies) Adopt(ctx context.Context, adoption accountservice.Adoption) (*account.Attempt, error) {
+func (_mock *MockCeremonies) Adopt(ctx context.Context, adoption Adoption) (*account.Attempt, error) {
 	ret := _mock.Called(ctx, adoption)
 
 	if len(ret) == 0 {
@@ -444,17 +442,17 @@ func (_mock *MockCeremonies) Adopt(ctx context.Context, adoption accountservice.
 
 	var r0 *account.Attempt
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, accountservice.Adoption) (*account.Attempt, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, Adoption) (*account.Attempt, error)); ok {
 		return returnFunc(ctx, adoption)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, accountservice.Adoption) *account.Attempt); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, Adoption) *account.Attempt); ok {
 		r0 = returnFunc(ctx, adoption)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*account.Attempt)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, accountservice.Adoption) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, Adoption) error); ok {
 		r1 = returnFunc(ctx, adoption)
 	} else {
 		r1 = ret.Error(1)
@@ -469,20 +467,20 @@ type MockCeremonies_Adopt_Call struct {
 
 // Adopt is a helper method to define mock.On call
 //   - ctx context.Context
-//   - adoption accountservice.Adoption
+//   - adoption Adoption
 func (_e *MockCeremonies_Expecter) Adopt(ctx any, adoption any) *MockCeremonies_Adopt_Call {
 	return &MockCeremonies_Adopt_Call{Call: _e.mock.On("Adopt", ctx, adoption)}
 }
 
-func (_c *MockCeremonies_Adopt_Call) Run(run func(ctx context.Context, adoption accountservice.Adoption)) *MockCeremonies_Adopt_Call {
+func (_c *MockCeremonies_Adopt_Call) Run(run func(ctx context.Context, adoption Adoption)) *MockCeremonies_Adopt_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 accountservice.Adoption
+		var arg1 Adoption
 		if args[1] != nil {
-			arg1 = args[1].(accountservice.Adoption)
+			arg1 = args[1].(Adoption)
 		}
 		run(
 			arg0,
@@ -497,7 +495,7 @@ func (_c *MockCeremonies_Adopt_Call) Return(attempt *account.Attempt, err error)
 	return _c
 }
 
-func (_c *MockCeremonies_Adopt_Call) RunAndReturn(run func(ctx context.Context, adoption accountservice.Adoption) (*account.Attempt, error)) *MockCeremonies_Adopt_Call {
+func (_c *MockCeremonies_Adopt_Call) RunAndReturn(run func(ctx context.Context, adoption Adoption) (*account.Attempt, error)) *MockCeremonies_Adopt_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -831,7 +829,7 @@ func (_c *MockCeremonies_QuarantinePendingMaterial_Call) RunAndReturn(run func(c
 }
 
 // Succeed provides a mock function for the type MockCeremonies
-func (_mock *MockCeremonies) Succeed(ctx context.Context, outcome accountservice.Outcome) (*account.Attempt, error) {
+func (_mock *MockCeremonies) Succeed(ctx context.Context, outcome Outcome) (*account.Attempt, error) {
 	ret := _mock.Called(ctx, outcome)
 
 	if len(ret) == 0 {
@@ -840,17 +838,17 @@ func (_mock *MockCeremonies) Succeed(ctx context.Context, outcome accountservice
 
 	var r0 *account.Attempt
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, accountservice.Outcome) (*account.Attempt, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, Outcome) (*account.Attempt, error)); ok {
 		return returnFunc(ctx, outcome)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, accountservice.Outcome) *account.Attempt); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, Outcome) *account.Attempt); ok {
 		r0 = returnFunc(ctx, outcome)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*account.Attempt)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, accountservice.Outcome) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, Outcome) error); ok {
 		r1 = returnFunc(ctx, outcome)
 	} else {
 		r1 = ret.Error(1)
@@ -865,20 +863,20 @@ type MockCeremonies_Succeed_Call struct {
 
 // Succeed is a helper method to define mock.On call
 //   - ctx context.Context
-//   - outcome accountservice.Outcome
+//   - outcome Outcome
 func (_e *MockCeremonies_Expecter) Succeed(ctx any, outcome any) *MockCeremonies_Succeed_Call {
 	return &MockCeremonies_Succeed_Call{Call: _e.mock.On("Succeed", ctx, outcome)}
 }
 
-func (_c *MockCeremonies_Succeed_Call) Run(run func(ctx context.Context, outcome accountservice.Outcome)) *MockCeremonies_Succeed_Call {
+func (_c *MockCeremonies_Succeed_Call) Run(run func(ctx context.Context, outcome Outcome)) *MockCeremonies_Succeed_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 accountservice.Outcome
+		var arg1 Outcome
 		if args[1] != nil {
-			arg1 = args[1].(accountservice.Outcome)
+			arg1 = args[1].(Outcome)
 		}
 		run(
 			arg0,
@@ -893,7 +891,7 @@ func (_c *MockCeremonies_Succeed_Call) Return(attempt *account.Attempt, err erro
 	return _c
 }
 
-func (_c *MockCeremonies_Succeed_Call) RunAndReturn(run func(ctx context.Context, outcome accountservice.Outcome) (*account.Attempt, error)) *MockCeremonies_Succeed_Call {
+func (_c *MockCeremonies_Succeed_Call) RunAndReturn(run func(ctx context.Context, outcome Outcome) (*account.Attempt, error)) *MockCeremonies_Succeed_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -935,7 +933,7 @@ func (_m *MockTransactions) EXPECT() *MockTransactions_Expecter {
 }
 
 // AdoptSigning provides a mock function for the type MockTransactions
-func (_mock *MockTransactions) AdoptSigning(ctx context.Context, adoption transactionservice.AdoptionDTO) (*account.Attempt, error) {
+func (_mock *MockTransactions) AdoptSigning(ctx context.Context, adoption SigningAdoption) (*account.Attempt, error) {
 	ret := _mock.Called(ctx, adoption)
 
 	if len(ret) == 0 {
@@ -944,17 +942,17 @@ func (_mock *MockTransactions) AdoptSigning(ctx context.Context, adoption transa
 
 	var r0 *account.Attempt
 	var r1 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, transactionservice.AdoptionDTO) (*account.Attempt, error)); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, SigningAdoption) (*account.Attempt, error)); ok {
 		return returnFunc(ctx, adoption)
 	}
-	if returnFunc, ok := ret.Get(0).(func(context.Context, transactionservice.AdoptionDTO) *account.Attempt); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, SigningAdoption) *account.Attempt); ok {
 		r0 = returnFunc(ctx, adoption)
 	} else {
 		if ret.Get(0) != nil {
 			r0 = ret.Get(0).(*account.Attempt)
 		}
 	}
-	if returnFunc, ok := ret.Get(1).(func(context.Context, transactionservice.AdoptionDTO) error); ok {
+	if returnFunc, ok := ret.Get(1).(func(context.Context, SigningAdoption) error); ok {
 		r1 = returnFunc(ctx, adoption)
 	} else {
 		r1 = ret.Error(1)
@@ -969,20 +967,20 @@ type MockTransactions_AdoptSigning_Call struct {
 
 // AdoptSigning is a helper method to define mock.On call
 //   - ctx context.Context
-//   - adoption transactionservice.AdoptionDTO
+//   - adoption SigningAdoption
 func (_e *MockTransactions_Expecter) AdoptSigning(ctx any, adoption any) *MockTransactions_AdoptSigning_Call {
 	return &MockTransactions_AdoptSigning_Call{Call: _e.mock.On("AdoptSigning", ctx, adoption)}
 }
 
-func (_c *MockTransactions_AdoptSigning_Call) Run(run func(ctx context.Context, adoption transactionservice.AdoptionDTO)) *MockTransactions_AdoptSigning_Call {
+func (_c *MockTransactions_AdoptSigning_Call) Run(run func(ctx context.Context, adoption SigningAdoption)) *MockTransactions_AdoptSigning_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 transactionservice.AdoptionDTO
+		var arg1 SigningAdoption
 		if args[1] != nil {
-			arg1 = args[1].(transactionservice.AdoptionDTO)
+			arg1 = args[1].(SigningAdoption)
 		}
 		run(
 			arg0,
@@ -997,7 +995,7 @@ func (_c *MockTransactions_AdoptSigning_Call) Return(attempt *account.Attempt, e
 	return _c
 }
 
-func (_c *MockTransactions_AdoptSigning_Call) RunAndReturn(run func(ctx context.Context, adoption transactionservice.AdoptionDTO) (*account.Attempt, error)) *MockTransactions_AdoptSigning_Call {
+func (_c *MockTransactions_AdoptSigning_Call) RunAndReturn(run func(ctx context.Context, adoption SigningAdoption) (*account.Attempt, error)) *MockTransactions_AdoptSigning_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1191,7 +1189,7 @@ func (_c *MockTransactions_CompleteParticipation_Call) RunAndReturn(run func(ctx
 }
 
 // CompleteSigning provides a mock function for the type MockTransactions
-func (_mock *MockTransactions) CompleteSigning(ctx context.Context, outcome transactionservice.ResultDTO) error {
+func (_mock *MockTransactions) CompleteSigning(ctx context.Context, outcome SigningCompletion) error {
 	ret := _mock.Called(ctx, outcome)
 
 	if len(ret) == 0 {
@@ -1199,7 +1197,7 @@ func (_mock *MockTransactions) CompleteSigning(ctx context.Context, outcome tran
 	}
 
 	var r0 error
-	if returnFunc, ok := ret.Get(0).(func(context.Context, transactionservice.ResultDTO) error); ok {
+	if returnFunc, ok := ret.Get(0).(func(context.Context, SigningCompletion) error); ok {
 		r0 = returnFunc(ctx, outcome)
 	} else {
 		r0 = ret.Error(0)
@@ -1214,20 +1212,20 @@ type MockTransactions_CompleteSigning_Call struct {
 
 // CompleteSigning is a helper method to define mock.On call
 //   - ctx context.Context
-//   - outcome transactionservice.ResultDTO
+//   - outcome SigningCompletion
 func (_e *MockTransactions_Expecter) CompleteSigning(ctx any, outcome any) *MockTransactions_CompleteSigning_Call {
 	return &MockTransactions_CompleteSigning_Call{Call: _e.mock.On("CompleteSigning", ctx, outcome)}
 }
 
-func (_c *MockTransactions_CompleteSigning_Call) Run(run func(ctx context.Context, outcome transactionservice.ResultDTO)) *MockTransactions_CompleteSigning_Call {
+func (_c *MockTransactions_CompleteSigning_Call) Run(run func(ctx context.Context, outcome SigningCompletion)) *MockTransactions_CompleteSigning_Call {
 	_c.Call.Run(func(args mock.Arguments) {
 		var arg0 context.Context
 		if args[0] != nil {
 			arg0 = args[0].(context.Context)
 		}
-		var arg1 transactionservice.ResultDTO
+		var arg1 SigningCompletion
 		if args[1] != nil {
-			arg1 = args[1].(transactionservice.ResultDTO)
+			arg1 = args[1].(SigningCompletion)
 		}
 		run(
 			arg0,
@@ -1242,7 +1240,7 @@ func (_c *MockTransactions_CompleteSigning_Call) Return(err error) *MockTransact
 	return _c
 }
 
-func (_c *MockTransactions_CompleteSigning_Call) RunAndReturn(run func(ctx context.Context, outcome transactionservice.ResultDTO) error) *MockTransactions_CompleteSigning_Call {
+func (_c *MockTransactions_CompleteSigning_Call) RunAndReturn(run func(ctx context.Context, outcome SigningCompletion) error) *MockTransactions_CompleteSigning_Call {
 	_c.Call.Return(run)
 	return _c
 }

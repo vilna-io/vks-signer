@@ -18,6 +18,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -412,8 +413,8 @@ func (r *raceStage) node(t *testing.T, sample *fixture, attempt ids.AttemptID) *
 		Vaults:         nil,
 		AcceptedVaults: r.vaults,
 		Accounts:       r.ceremonies,
-		Admissions:     r.admissions,
-		Ceremonies:     r.ceremonies,
+		Admissions:     bootstrap.ProvideAdmissions(r.admissions),
+		Ceremonies:     bootstrap.ProvideCeremonies(r.ceremonies),
 		Transactions:   nil,
 		Evidence:       r.evidence,
 		Execution:      execution,

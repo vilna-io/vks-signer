@@ -8,7 +8,6 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -59,7 +58,7 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 		return refusal, nil
 	}
 
-	stored, err := w.ceremonies.Accept(ctx, accountservice.Certification{
+	stored, err := w.ceremonies.Accept(ctx, CertificateAcceptance{
 		AccountID:           accountID,
 		KeyEpoch:            int64(certificate.KeyEpoch),
 		AccountManifestHash: certificate.AccountManifestHash,
@@ -260,7 +259,7 @@ func (w *Worker) refuseCertificate(
 
 // activate makes the verified certificate this signer's active epoch.
 func (w *Worker) activate(ctx context.Context, certificate *artifacts.AccountCertificate) error {
-	err := w.ceremonies.Activate(ctx, accountservice.Activation{
+	err := w.ceremonies.Activate(ctx, Activation{
 		AccountID:       ids.AccountID(certificate.AccountID),
 		KeyEpoch:        int64(certificate.KeyEpoch),
 		CertificateHash: certificate.Hash(),

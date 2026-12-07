@@ -9,7 +9,6 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/keyprofile"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -253,10 +252,10 @@ func (w *Worker) runDKG(
 	// identifier for different input leaves no account, no epoch and no
 	// attempt row behind on its way to being refused. The key epoch is bounded
 	// at the ingress above, so the cast is total.
-	attempt, err := w.admissions.Start(ctx, accountservice.Foundation{
+	attempt, err := w.admissions.Start(ctx, Foundation{
 		AccountID: accountID,
 		Manifest:  *manifest,
-	}, accountservice.Adoption{
+	}, Adoption{
 		AttemptID:    control.AttemptID,
 		AccountID:    accountID,
 		KeyEpoch:     int64(manifest.KeyEpoch),
@@ -312,7 +311,7 @@ func (w *Worker) runDKGAttempt(
 	writeCtx, cancel := terminalContext(ctx)
 	defer cancel()
 
-	committed, err := w.ceremonies.Succeed(writeCtx, accountservice.Outcome{
+	committed, err := w.ceremonies.Succeed(writeCtx, Outcome{
 		AttemptID:  attempt.AttemptID,
 		Response:   artifact.SignedResponse(result.Attestation),
 		Material:   result.Material,
@@ -386,7 +385,7 @@ func (w *Worker) activationRequest(
 			"the account manifest this activation runs under has expired", control), nil
 	}
 
-	attempt, err := w.ceremonies.Adopt(ctx, accountservice.Adoption{
+	attempt, err := w.ceremonies.Adopt(ctx, Adoption{
 		AttemptID:    control.AttemptID,
 		AccountID:    accountID,
 		KeyEpoch:     existing.KeyEpoch,
@@ -485,7 +484,7 @@ func (w *Worker) runActivation(
 	writeCtx, cancel := terminalContext(ctx)
 	defer cancel()
 
-	committed, err := w.ceremonies.Succeed(writeCtx, accountservice.Outcome{
+	committed, err := w.ceremonies.Succeed(writeCtx, Outcome{
 		AttemptID: attempt.AttemptID,
 		Response: artifact.Response{
 			Canonical:         result.Attestation.Canonical,

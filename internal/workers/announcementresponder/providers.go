@@ -21,10 +21,6 @@ var (
 	_ Vaults          = (*vaultservice.Announcements)(nil)
 	_ AcceptedVaults  = (*postgres.VaultRepo)(nil)
 	_ Accounts        = (*accountservice.Ceremonies)(nil)
-	_ Admissions      = (*accountservice.Admissions)(nil)
-	_ Ceremonies      = (*accountservice.Ceremonies)(nil)
-	_ Transactions    = (*transactionservice.Announcements)(nil)
-	_ Closer          = (*accountservice.Service)(nil)
 	_ Evidence        = (*auditservice.Records)(nil)
 	_ Envelopes       = (*keyprotector.SignerCustodian)(nil)
 	_ AdoptedAttempts = (*accountservice.Ceremonies)(nil)
@@ -58,18 +54,6 @@ func ProvideAcceptedVaults(repo *postgres.VaultRepo) AcceptedVaults { return rep
 // the account use case: what this worker needs is the aggregate a ceremony
 // runs against, not the projection a manager receives.
 func ProvideAccounts(ceremonies *accountservice.Ceremonies) Accounts { return ceremonies }
-
-func ProvideAdmissions(admissions *accountservice.Admissions) Admissions { return admissions }
-
-func ProvideCeremonies(ceremonies *accountservice.Ceremonies) Ceremonies { return ceremonies }
-
-func ProvideTransactions(announcements *transactionservice.Announcements) Transactions {
-	return announcements
-}
-
-// ProvideCloser narrows the account service to the one method the control
-// plane may call on the Hub's word: the terminal statement about an account.
-func ProvideCloser(service *accountservice.Service) Closer { return service }
 
 func ProvideEvidence(records *auditservice.Records) Evidence { return records }
 

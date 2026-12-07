@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -111,8 +112,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	accountserviceService := accountservice.New(dependencies)
 	admission := accountservice.ProvideAdmission(accountserviceService)
 	admissions := accountservice.NewAdmissions(accountserviceManager, admission, ceremonies)
-	announcementresponderAdmissions := announcementresponder2.ProvideAdmissions(admissions)
-	announcementresponderCeremonies := announcementresponder2.ProvideCeremonies(ceremonies)
+	announcementresponderAdmissions := bootstrap.ProvideAdmissions(admissions)
+	announcementresponderCeremonies := bootstrap.ProvideCeremonies(ceremonies)
 	transactionserviceManager := transactionservice.ProvideManager(manager)
 	transactionRepo := postgres.NewTransactionRepo(database)
 	announcementRepository := transactionservice.ProvideAnnouncementRepository(transactionRepo)
@@ -122,7 +123,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	transactionserviceIdentity := announcementresponder2.ProvideTransactionDecisionIdentity(custodian)
 	transactionserviceAuditAppender := transactionservice.ProvideAuditAppender(service)
 	transactionserviceAnnouncements := transactionservice.NewAnnouncements(transactionserviceManager, announcementRepository, attemptRepository, announcementAccounts, set, transactionserviceIdentity, transactionserviceAuditAppender, v)
-	transactions := announcementresponder2.ProvideTransactions(transactionserviceAnnouncements)
+	transactions := bootstrap.ProvideTransactions(transactionserviceAnnouncements)
 	recordManager := auditservice.ProvideRecordManager(manager)
 	records := auditservice.NewRecords(recordManager, service)
 	evidence := announcementresponder2.ProvideEvidence(records)
@@ -135,7 +136,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, set, v)
-	closer := announcementresponder2.ProvideCloser(accountserviceService)
+	closer := bootstrap.ProvideCloser(accountserviceService)
 	announcementresponderDependencies := announcementresponder2.Dependencies{
 		Vaults:         vaults,
 		AcceptedVaults: acceptedVaults,

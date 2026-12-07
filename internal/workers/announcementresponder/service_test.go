@@ -36,8 +36,6 @@ import (
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -672,8 +670,8 @@ func (*fixture) certificateControl(
 // plain: a test sets the knobs before the announcement and reads the recorded
 // calls after it, with no lock anywhere.
 type stubAdmissions struct {
-	started []accountservice.Foundation
-	adopted []accountservice.Adoption
+	started []workersannouncementresponder.Foundation
+	adopted []workersannouncementresponder.Adoption
 
 	attempt  *account.Attempt
 	startErr error
@@ -684,7 +682,7 @@ type stubAdmissions struct {
 }
 
 func (s *stubAdmissions) Start(
-	_ context.Context, foundation accountservice.Foundation, adoption accountservice.Adoption,
+	_ context.Context, foundation workersannouncementresponder.Foundation, adoption workersannouncementresponder.Adoption,
 ) (*account.Attempt, error) {
 	s.started = append(s.started, foundation)
 	s.adopted = append(s.adopted, adoption)
@@ -809,7 +807,7 @@ type fakeCloser struct {
 
 	calls []closureCall
 
-	outcome accountservice.ClosureOutcome
+	outcome workersannouncementresponder.ClosureOutcome
 	err     error
 }
 
@@ -823,17 +821,17 @@ type closureCall struct {
 
 func (f *fakeCloser) Close(
 	_ context.Context, accountID ids.AccountID, manifestHash, reason string,
-) (accountservice.Closure, error) {
+) (workersannouncementresponder.Closure, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.calls = append(f.calls, closureCall{accountID: accountID, manifestHash: manifestHash, reason: reason})
 
 	if f.err != nil {
-		return accountservice.Closure{}, f.err
+		return workersannouncementresponder.Closure{}, f.err
 	}
 
-	return accountservice.Closure{Outcome: f.outcome}, nil
+	return workersannouncementresponder.Closure{Outcome: f.outcome}, nil
 }
 
 // fakeEnvelopes backs Relay's Envelopes port with a deterministic, in-memory
@@ -954,12 +952,12 @@ func (h *harness) begin(t *testing.T) <-chan ids.AttemptID {
 // succeed arms one Succeed call, answering with the canned attempt or error.
 func (h *harness) succeed(
 	t *testing.T, attempt *account.Attempt, err error,
-) <-chan accountservice.Outcome {
+) <-chan workersannouncementresponder.Outcome {
 	t.Helper()
 
-	succeeded := make(chan accountservice.Outcome, 1)
+	succeeded := make(chan workersannouncementresponder.Outcome, 1)
 	h.ceremonies.EXPECT().Succeed(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, outcome accountservice.Outcome) { succeeded <- outcome }).
+		Run(func(_ context.Context, outcome workersannouncementresponder.Outcome) { succeeded <- outcome }).
 		Return(attempt, err).Once()
 
 	return succeeded
@@ -994,12 +992,12 @@ func (h *harness) epochOf(t *testing.T, epoch *account.Epoch) {
 // certificate or error.
 func (h *harness) acceptCertificate(
 	t *testing.T, certificate *account.Certificate, err error,
-) <-chan accountservice.Certification {
+) <-chan workersannouncementresponder.CertificateAcceptance {
 	t.Helper()
 
-	accepted := make(chan accountservice.Certification, 1)
+	accepted := make(chan workersannouncementresponder.CertificateAcceptance, 1)
 	h.ceremonies.EXPECT().Accept(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, certification accountservice.Certification) {
+		Run(func(_ context.Context, certification workersannouncementresponder.CertificateAcceptance) {
 			accepted <- certification
 		}).
 		Return(certificate, err).Once()
@@ -1008,12 +1006,12 @@ func (h *harness) acceptCertificate(
 }
 
 // activate arms one Activate call.
-func (h *harness) activate(t *testing.T, err error) <-chan accountservice.Activation {
+func (h *harness) activate(t *testing.T, err error) <-chan workersannouncementresponder.Activation {
 	t.Helper()
 
-	activated := make(chan accountservice.Activation, 1)
+	activated := make(chan workersannouncementresponder.Activation, 1)
 	h.ceremonies.EXPECT().Activate(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, activation accountservice.Activation) { activated <- activation }).
+		Run(func(_ context.Context, activation workersannouncementresponder.Activation) { activated <- activation }).
 		Return(err).Once()
 
 	return activated
@@ -1086,12 +1084,12 @@ func (h *harness) beginSigning(t *testing.T) <-chan ids.AttemptID {
 // completeSigning arms one CompleteSigning call.
 func (h *harness) completeSigning(
 	t *testing.T, err error,
-) <-chan transactionservice.ResultDTO {
+) <-chan workersannouncementresponder.SigningCompletion {
 	t.Helper()
 
-	completed := make(chan transactionservice.ResultDTO, 1)
+	completed := make(chan workersannouncementresponder.SigningCompletion, 1)
 	h.transactions.EXPECT().CompleteSigning(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, outcome transactionservice.ResultDTO) { completed <- outcome }).
+		Run(func(_ context.Context, outcome workersannouncementresponder.SigningCompletion) { completed <- outcome }).
 		Return(err).Once()
 
 	return completed

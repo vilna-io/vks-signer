@@ -2,6 +2,7 @@ package announcementresponder_test
 
 import (
 	"bytes"
+	"github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 	"testing"
 
 	"github.com/gokern/werr/v2"
@@ -10,7 +11,6 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -61,7 +61,7 @@ func TestARetiredClosureAnswersNothing(t *testing.T) {
 
 	closure := newFixture(t)
 	h := newHarness(t)
-	h.closer.outcome = accountservice.ClosureRetired
+	h.closer.outcome = announcementresponder.ClosureRetired
 
 	frame := h.announce(t, closure.accountClosedControl(closure.accountM.Hash()))
 
@@ -76,7 +76,7 @@ func TestARetiredClosureAnswersNothing(t *testing.T) {
 func TestAnAlreadyTerminalClosureAnswersNothingAndSaysSoAtDebug(t *testing.T) {
 	closure := newFixture(t)
 	h := newHarness(t)
-	h.closer.outcome = accountservice.ClosureAlreadyTerminal
+	h.closer.outcome = announcementresponder.ClosureAlreadyTerminal
 
 	out := captureWorkerLogs(t)
 
@@ -97,7 +97,7 @@ func TestAnAlreadyTerminalClosureAnswersNothingAndSaysSoAtDebug(t *testing.T) {
 func TestAnUnknownClosureAnswersNothingAndSaysSoAtDebug(t *testing.T) {
 	closure := newFixture(t)
 	h := newHarness(t)
-	h.closer.outcome = accountservice.ClosureUnknown
+	h.closer.outcome = announcementresponder.ClosureUnknown
 
 	out := captureWorkerLogs(t)
 

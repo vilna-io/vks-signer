@@ -21,6 +21,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -597,9 +598,9 @@ func newSeam(t *testing.T) *seam {
 		Accounts:       accounts,
 		Admissions:     new(stubAdmissions),
 		Ceremonies:     ceremonies,
-		Transactions: transactionservice.NewAnnouncements(
+		Transactions: bootstrap.ProvideTransactions(transactionservice.NewAnnouncements(
 			manager, seamTransactions{store: store}, seamAttempts{store: store},
-			seamAccounts{store: store}, chains, identity, auditor, seamNow),
+			seamAccounts{store: store}, chains, identity, auditor, seamNow)),
 		Evidence:  evidence,
 		Execution: execution,
 		Relay:     workersannouncementresponder.NewRelay(fakeEnvelopes{}, ceremonies, seamNow),

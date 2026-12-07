@@ -264,6 +264,16 @@ description = "A public error is never returned bare: werr.Wrap at every return"
 # its WithParam/WithParams. A module that does not import github.com/gokern/errorz passes.
 run = "go run ./mise-tasks/lint/errwrap"
 
+[tasks."lint:app"]
+description = "The application layer's three conventions: no entity returned, no StateChange dropped, no pointer lookup without a reason"
+# A Go program for the reason lint:errwrap is one: it reads types and the kind line of
+# the domain's package comments. It reports an exported method of internal/app that
+# returns a type of a `Kind: entity` domain package (a `Kind: worker-facing surface`
+# type is exempt), a StateChange assigned to _ or discarded without
+# `//lint:receipt <reason>`, and a Get*/Lock*/Lookup* port method answering
+# (*T, error) for a domain T without `//lint:absent-is-error <reason>`.
+run = "go run ./mise-tasks/lint/app"
+
 [tasks."lint:entityliteral"]
 description = "A domain type with a constructor is built by it, not by a literal outside the domain"
 # A Go program for the reason lint:errwrap is one: it reads types. It reports a composite
@@ -296,7 +306,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:arch", "lint:catalog", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:nullptr", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
+depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:nullptr", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.

@@ -7,7 +7,6 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -63,13 +62,13 @@ func (w *Worker) accountClosed(ctx context.Context, about announcement) (*pairin
 	}
 
 	switch closure.Outcome {
-	case accountservice.ClosureRetired:
+	case ClosureRetired:
 		log.Debug().Str("account_id", about.AccountID.String()).
 			Msg("the announced account is retired here")
-	case accountservice.ClosureAlreadyTerminal:
+	case ClosureAlreadyTerminal:
 		log.Debug().Str("account_id", about.AccountID.String()).
 			Msg("the announced account was already terminal here")
-	case accountservice.ClosureUnknown:
+	case ClosureUnknown:
 		log.Debug().Str("account_id", about.AccountID.String()).
 			Msg("the announced account is not one this signer holds")
 	default:

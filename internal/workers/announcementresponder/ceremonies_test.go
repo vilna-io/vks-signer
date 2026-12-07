@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -326,9 +325,9 @@ func TestAReAnnouncementLandingBetweenRunDKGsReturnAndItsCommitStaysRefused(t *t
 
 	var probeErr error
 
-	committed := make(chan accountservice.Outcome, 1)
+	committed := make(chan workersannouncementresponder.Outcome, 1)
 	self.ceremonies.EXPECT().Succeed(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, outcome accountservice.Outcome) {
+		Run(func(_ context.Context, outcome workersannouncementresponder.Outcome) {
 			// The window itself: RunDKG has returned (this call is what
 			// runDKGAttempt makes AFTER it did), and the commit has not
 			// happened yet (this call has not returned). A re-announcement
@@ -475,9 +474,9 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 
 	var aborted []*workersannouncementresponder.AbortedAttempt
 
-	committed := make(chan accountservice.Outcome, 1)
+	committed := make(chan workersannouncementresponder.Outcome, 1)
 	self.ceremonies.EXPECT().Succeed(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, outcome accountservice.Outcome) {
+		Run(func(_ context.Context, outcome workersannouncementresponder.Outcome) {
 			// Native work is finished while the outcome write is still in flight.
 			aborted = self.relay.AbortNativeAttempts()
 			committed <- outcome
@@ -708,13 +707,13 @@ func TestControlActivationRequestAdoptsUnderTheAnnouncedDeadlineOrTheParentWindo
 // handed and refuses with a sentinel error, so Announce stops right there
 // without needing runActivation, begin or succeed armed downstream: what
 // this test reads is the argument, not the outcome.
-func adoptCapturing(t *testing.T, h *harness) <-chan accountservice.Adoption {
+func adoptCapturing(t *testing.T, h *harness) <-chan workersannouncementresponder.Adoption {
 	t.Helper()
 
-	captured := make(chan accountservice.Adoption, 1)
+	captured := make(chan workersannouncementresponder.Adoption, 1)
 	sentinel := errors.New("adoptCapturing: no further reaction is armed")
 	h.ceremonies.EXPECT().Adopt(mock.Anything, mock.Anything).
-		Run(func(_ context.Context, adoption accountservice.Adoption) { captured <- adoption }).
+		Run(func(_ context.Context, adoption workersannouncementresponder.Adoption) { captured <- adoption }).
 		Return(nil, sentinel).Once()
 
 	return captured
