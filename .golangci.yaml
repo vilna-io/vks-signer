@@ -165,8 +165,6 @@ linters:
               desc: a port speaks domain types; the transaction rides the context
             - pkg: database/sql
               desc: a port speaks domain types; the transaction rides the context
-            - pkg: github.com/vilna-io/pg
-              desc: the application layer names no storage kit; providers.go binds it
             - pkg: net/http
               desc: the application layer names no transport type; a handler decodes into a DTO
             - pkg: google.golang.org/grpc
@@ -175,8 +173,6 @@ linters:
               desc: the application layer names no wire type; the transport maps it to a DTO
             - pkg: github.com/nats-io
               desc: the application layer names no broker type; a worker or an adapter owns it
-            - pkg: github.com/vilna-io/natskit
-              desc: the application layer names no broker kit; a worker or an adapter owns it
 
         # The domain layer's purity, machine-checked, as an allow-list
         # go-arch-lint governs this module's own components;
