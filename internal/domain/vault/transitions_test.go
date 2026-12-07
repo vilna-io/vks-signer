@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/transition"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -50,7 +51,7 @@ func TestVaultCommandsWalkTheWholeTable(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, move.target, value.State)
 				} else {
-					require.ErrorIs(t, err, vault.ErrTransitionForbidden)
+					require.ErrorIs(t, err, transition.ErrForbidden)
 					require.Equal(t, from, value.State, "a refused move left the row as it was")
 				}
 			})
@@ -95,8 +96,17 @@ func TestExpiredHasNoWriterAndNoWayBack(t *testing.T) {
 
 	require.True(t, expired.State.Expired())
 	require.ErrorIs(t, expired.Accept(&vault.StoredAcceptance{}, decisionInstant()),
-		vault.ErrTransitionForbidden)
+		transition.ErrForbidden)
 	require.ErrorIs(t, expired.Reject(&vault.StoredAcceptance{}, decisionInstant()),
-		vault.ErrTransitionForbidden)
+		transition.ErrForbidden)
 	require.Equal(t, vault.StateExpired, expired.State)
+}
+
+// A state no table declares allows nothing, so a row holding a value the code
+// does not know fails closed instead of walking out of it.
+func TestAnUndeclaredStateAllowsNoCommand(t *testing.T) {
+	t.Parallel()
+
+	require.ErrorIs(t, vaultIn("bogus").Accept(&vault.StoredAcceptance{}, decisionInstant()), transition.ErrForbidden)
+	require.ErrorIs(t, vaultIn("bogus").Reject(&vault.StoredAcceptance{}, decisionInstant()), transition.ErrForbidden)
 }

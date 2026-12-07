@@ -2,18 +2,12 @@ package account
 
 import (
 	"errors"
-	"fmt"
-	"slices"
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/transition"
 	"github.com/gokern/werr/v2"
 )
-
-// ErrTransitionForbidden wraps every refused state move this package
-// performs. The message names the state the row was in and the state the
-// command was asked for.
-var ErrTransitionForbidden = errors.New("state transition is not allowed")
 
 // Transition tables describe moves performed by entity commands. Bulk
 // repository transitions are documented separately because they change stored
@@ -26,13 +20,11 @@ var ErrTransitionForbidden = errors.New("state transition is not allowed")
 // closure path refuses an active account, and a terminal one is answered as
 // already terminal without moving. Every declared state is a key; nil means
 // no outgoing edges.
-//
-//nolint:gochecknoglobals // the transition contract itself: immutable after init, read-only at runtime.
-var stateTransitions = map[State][]State{
+var stateTransitions = transition.New(map[State][]State{
 	StateActive:       nil,
 	StateFailed:       nil,
 	StateProvisioning: {StateActive, StateFailed},
-}
+})
 
 // attemptStateTransitions is the attempt's table. Attempts are
 // monotonic-terminal: the four terminal states have no outgoing edges, and a
@@ -45,9 +37,7 @@ var stateTransitions = map[State][]State{
 // restart reconciliation writes the same two rows to native_state_lost in
 // bulk (CeremonyAttemptMarkNonTerminalNativeStateLost), mirroring what
 // LoseNativeState does one row at a time.
-//
-//nolint:gochecknoglobals // the transition contract itself: immutable after init, read-only at runtime.
-var attemptStateTransitions = map[AttemptState][]AttemptState{
+var attemptStateTransitions = transition.New(map[AttemptState][]AttemptState{
 	AttemptStatePending: {
 		AttemptStateRunning, AttemptStateSucceeded,
 		AttemptStateFailed, AttemptStateExpired, AttemptStateNativeStateLost,
@@ -60,7 +50,7 @@ var attemptStateTransitions = map[AttemptState][]AttemptState{
 	AttemptStateFailed:          nil,
 	AttemptStateExpired:         nil,
 	AttemptStateNativeStateLost: nil,
-}
+})
 
 // epochStateTransitions is the epoch's table, and it holds the ceremony walk
 // only: preparing -> material_pending -> attested -> self_tested -> active,
@@ -75,9 +65,7 @@ var attemptStateTransitions = map[AttemptState][]AttemptState{
 // moves them to quarantined after a restart destroyed the share's native
 // state. retired has no writer in this tree; the succession path that retires
 // a failed account's predecessor keeps its edge unmerged.
-//
-//nolint:gochecknoglobals // the transition contract itself: immutable after init, read-only at runtime.
-var epochStateTransitions = map[EpochState][]EpochState{
+var epochStateTransitions = transition.New(map[EpochState][]EpochState{
 	EpochStatePreparing: {
 		EpochStateMaterialPending, EpochStateAttested, EpochStateSelfTested, EpochStateActive,
 	},
@@ -88,28 +76,36 @@ var epochStateTransitions = map[EpochState][]EpochState{
 	EpochStateRetired:         nil,
 	EpochStateFailed:          nil,
 	EpochStateQuarantined:     nil,
-}
+})
 
 // materialStateTransitions defines allowed material states. Activate is an
 // entity command; repository bulk updates abandon material on account closure
 // or quarantine pending shares after lost native state. Abandoned material is
 // retained, not deleted, and retired currently has no writer.
-//
-//nolint:gochecknoglobals // the transition contract itself: immutable after init, read-only at runtime.
-var materialStateTransitions = map[MaterialState][]MaterialState{
+var materialStateTransitions = transition.New(map[MaterialState][]MaterialState{
 	MaterialStatePending:     {MaterialStateActive},
 	MaterialStateActive:      nil,
 	MaterialStateRetired:     nil,
 	MaterialStateQuarantined: nil,
 	MaterialStateAbandoned:   nil,
+})
+
+// allow asks the table whether the move is declared. The refusal carries both
+// states and matches transition.ErrForbidden.
+func (a *Account) allow(to State) error {
+	return werr.Wrap(stateTransitions.Check(a.State, to))
 }
 
-func edgeAdmitted[T comparable](table map[T][]T, from, to T) bool {
-	return slices.Contains(table[from], to)
+func (a *Attempt) allow(to AttemptState) error {
+	return werr.Wrap(attemptStateTransitions.Check(a.State, to))
 }
 
-func forbidden(from, to fmt.Stringer) error {
-	return werr.Wrapf(ErrTransitionForbidden, "from %s to %s", from, to)
+func (e *Epoch) allow(to EpochState) error {
+	return werr.Wrap(epochStateTransitions.Check(e.State, to))
+}
+
+func (m *Material) allow(to MaterialState) error {
+	return werr.Wrap(materialStateTransitions.Check(m.State, to))
 }
 
 // Activate publishes a certificate activation: the account leaves
@@ -125,8 +121,9 @@ func forbidden(from, to fmt.Stringer) error {
 func (a *Account) Activate(
 	keyEpoch int64, certificateHash, address string, publicKey []byte, now time.Time,
 ) error {
-	if !edgeAdmitted(stateTransitions, a.State, StateActive) {
-		return forbidden(a.State, StateActive)
+	err := a.allow(StateActive)
+	if err != nil {
+		return err
 	}
 
 	a.State = StateActive
@@ -147,8 +144,9 @@ func (a *Account) Activate(
 // one without writing -- so the method refuses what the service would have
 // refused.
 func (a *Account) Close(reason string, now time.Time) error {
-	if !edgeAdmitted(stateTransitions, a.State, StateFailed) {
-		return forbidden(a.State, StateFailed)
+	err := a.allow(StateFailed)
+	if err != nil {
+		return err
 	}
 
 	a.State = StateFailed
@@ -167,8 +165,9 @@ func (a *Account) Close(reason string, now time.Time) error {
 // restamping the start instant. The ceremony path no-ops on a running row
 // before asking, so each Begin path keeps the shape it has today.
 func (a *Attempt) Run(now time.Time) error {
-	if !edgeAdmitted(attemptStateTransitions, a.State, AttemptStateRunning) {
-		return forbidden(a.State, AttemptStateRunning)
+	err := a.allow(AttemptStateRunning)
+	if err != nil {
+		return err
 	}
 
 	a.State = AttemptStateRunning
@@ -186,8 +185,9 @@ func (a *Attempt) Run(now time.Time) error {
 // The start instant is backfilled when the row never got one; the schema's
 // lifecycle check requires a start for this terminal shape.
 func (a *Attempt) Succeed(response []byte, responseHash string, now time.Time) error {
-	if !edgeAdmitted(attemptStateTransitions, a.State, AttemptStateSucceeded) {
-		return forbidden(a.State, AttemptStateSucceeded)
+	err := a.allow(AttemptStateSucceeded)
+	if err != nil {
+		return err
 	}
 
 	if response != nil {
@@ -209,8 +209,9 @@ func (a *Attempt) Succeed(response []byte, responseHash string, now time.Time) e
 // The start instant is backfilled when the row never got one; the schema's
 // lifecycle check requires a start for this terminal shape.
 func (a *Attempt) Fail(code string, now time.Time) error {
-	if !edgeAdmitted(attemptStateTransitions, a.State, AttemptStateFailed) {
-		return forbidden(a.State, AttemptStateFailed)
+	err := a.allow(AttemptStateFailed)
+	if err != nil {
+		return err
 	}
 
 	a.State = AttemptStateFailed
@@ -231,8 +232,9 @@ func (a *Attempt) Fail(code string, now time.Time) error {
 // before it ever started has none, and the schema's lifecycle check does not
 // ask one for this shape.
 func (a *Attempt) Expire(now time.Time) error {
-	if !edgeAdmitted(attemptStateTransitions, a.State, AttemptStateExpired) {
-		return forbidden(a.State, AttemptStateExpired)
+	err := a.allow(AttemptStateExpired)
+	if err != nil {
+		return err
 	}
 
 	code := ReasonAttemptExpired
@@ -254,8 +256,9 @@ func (a *Attempt) Expire(now time.Time) error {
 // mirrors this command for every row the dying process left live: same two
 // states, same reason, same start-instant backfill.
 func (a *Attempt) LoseNativeState(now time.Time) error {
-	if !edgeAdmitted(attemptStateTransitions, a.State, AttemptStateNativeStateLost) {
-		return forbidden(a.State, AttemptStateNativeStateLost)
+	err := a.allow(AttemptStateNativeStateLost)
+	if err != nil {
+		return err
 	}
 
 	code := ReasonNativeStateLost
@@ -343,8 +346,9 @@ func (e *Epoch) Advance(to EpochState, now time.Time) (bool, error) {
 		return false, nil
 	}
 
-	if !edgeAdmitted(epochStateTransitions, e.State, to) {
-		return false, forbidden(e.State, to)
+	err := e.allow(to)
+	if err != nil {
+		return false, err
 	}
 
 	e.State = to
@@ -358,8 +362,9 @@ func (e *Epoch) Advance(to EpochState, now time.Time) (bool, error) {
 // material is quarantined and never activated, and an already active share is
 // answered as a no-op by the service rather than rewritten here.
 func (m *Material) Activate(now time.Time) error {
-	if !edgeAdmitted(materialStateTransitions, m.State, MaterialStateActive) {
-		return forbidden(m.State, MaterialStateActive)
+	err := m.allow(MaterialStateActive)
+	if err != nil {
+		return err
 	}
 
 	m.State = MaterialStateActive
