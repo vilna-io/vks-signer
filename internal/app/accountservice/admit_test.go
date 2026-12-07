@@ -295,7 +295,7 @@ func TestAdmitRefusesBeyondMaxAccounts(t *testing.T) {
 	require.Empty(t, harness.accounts.stored, "a refused admission created an account")
 
 	require.Len(t, harness.auditor.events, 1, "the refusal left no evidence")
-	require.Equal(t, audit.EventAccountRefusedMaxAccounts, harness.auditor.events[0].eventType)
+	require.Equal(t, audit.EventTypeAccountRefusedMaxAccounts, harness.auditor.events[0].eventType)
 	require.Equal(t, manifest.Hash(), harness.auditor.events[0].payloadHash,
 		"the refusal's payload is not the manifest it refused")
 }
@@ -318,7 +318,7 @@ func TestAdmitWritesAccountCreatedAudit(t *testing.T) {
 	require.Equal(t, 1, harness.accounts.epochs, "admission wrote no first epoch")
 
 	require.Len(t, harness.auditor.events, 1)
-	require.Equal(t, audit.EventAccountCreated, harness.auditor.events[0].eventType)
+	require.Equal(t, audit.EventTypeAccountCreated, harness.auditor.events[0].eventType)
 	require.Equal(t, manifest.Hash(), harness.auditor.events[0].payloadHash)
 }
 
@@ -421,7 +421,7 @@ func TestAdmitRefusesASecondAccountWhileTheVaultIsStillProvisioning(t *testing.T
 
 	require.Len(t, harness.accounts.stored, 1, "a refused admission created a second account")
 	require.Len(t, harness.auditor.events, 2, "the refusal left no evidence")
-	require.Equal(t, audit.EventAccountRefusedInProgress, harness.auditor.events[1].eventType)
+	require.Equal(t, audit.EventTypeAccountRefusedInProgress, harness.auditor.events[1].eventType)
 	require.Equal(t, second.Hash(), harness.auditor.events[1].payloadHash,
 		"the refusal's payload is not the manifest it refused")
 }

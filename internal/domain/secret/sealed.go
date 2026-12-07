@@ -28,7 +28,7 @@ var ErrSealedShapeInvalid = errors.New("secret: sealed object has a shape no AEA
 // log by shape (lengths), never by content.
 //
 // The global constraint names full ciphertext blobs alongside key material,
-// so Sealed redacts the same way secretbuf.Buf does: every fmt verb renders
+// so Sealed redacts the same way Buf does: every fmt verb renders
 // the shape, and MarshalJSON fails. Storage does not go through JSON --
 // Encode and DecodeSealed below render it through vks-core/canonical -- so a
 // json.Marshal of a Sealed is an accident, and failing is the right answer to
@@ -54,7 +54,7 @@ func (s Sealed) GoString() string { return s.String() }
 // Format implements fmt.Formatter so the shape-only rendering covers every
 // verb, not just the five that consult Stringer -- %d on a Sealed would
 // otherwise print the ciphertext as decimal bytes. Same mechanism, and same
-// reason, as secretbuf.Buf.
+// reason, as Buf.
 func (s Sealed) Format(f fmt.State, _ rune) {
 	_, _ = io.WriteString(f, s.String())
 }

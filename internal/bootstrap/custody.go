@@ -5,7 +5,6 @@ import (
 
 	"github.com/gokern/werr/v2"
 
-	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 )
 
@@ -17,7 +16,7 @@ import (
 func OpenAPICustody(
 	ctx context.Context,
 	dataDir string,
-	reader domainsigner.IdentityReader,
+	reader keyprotector.IdentityReader,
 ) (*keyprotector.APICustodian, error) {
 	custodian, err := keyprotector.OpenAPI(ctx, dataDir, reader)
 	if err != nil {
@@ -34,7 +33,7 @@ func OpenAPICustody(
 func OpenSignerCustody(
 	ctx context.Context,
 	dataDir string,
-	store domainsigner.IdentityStore,
+	store keyprotector.IdentityStore,
 ) (*keyprotector.SignerCustodian, error) {
 	custodian, err := keyprotector.OpenSigner(ctx, dataDir, store)
 	if err != nil {

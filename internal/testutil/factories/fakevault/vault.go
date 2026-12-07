@@ -69,16 +69,26 @@ func Manifest() *artifacts.VaultManifest {
 
 // Vault builds one invited vault row over a fresh manifest: the domain's own
 // constructor does the adopting, so the state, the hash and the timestamps
-// are what vault.New stores, never a second opinion. The row's expiry is the
+// are what vault.NewVault stores, never a second opinion. The row's expiry is the
 // window the manifest itself committed, not a second clock's opinion of it,
 // so the row and its manifest can never disagree.
 func Vault() *vault.Vault {
 	manifest := Manifest()
 	receivedAt := time.Now()
 
-	return vault.New(
-		ids.VaultID(manifest.VaultID), *manifest, receivedAt, time.UnixMilli(manifest.ExpiresAtUnixMs),
-	)
+	return New(ids.VaultID(manifest.VaultID), *manifest, receivedAt, time.UnixMilli(manifest.ExpiresAtUnixMs))
+}
+
+// New adopts a manifest through the domain constructor. A window that does not
+// close after receivedAt is the test's own mistake, so it panics like the rest
+// of this factory.
+func New(id ids.VaultID, manifest artifacts.VaultManifest, receivedAt, expiresAt time.Time) *vault.Vault {
+	built, err := vault.NewVault(vault.Params{VaultID: id, Manifest: manifest, ExpiresAt: expiresAt}, receivedAt)
+	if err != nil {
+		panic(err)
+	}
+
+	return built
 }
 
 // participant mints one roster entry: a fresh signer id with the two

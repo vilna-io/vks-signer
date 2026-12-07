@@ -157,7 +157,7 @@ func (w *Worker) refuseStart(
 			return nil, err
 		}
 
-		err = w.evidence.Record(ctx, subject, audit.EventMismatchDetected, manifest.Hash(), w.now())
+		err = w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, manifest.Hash(), w.now())
 		if err != nil {
 			return nil, werr.Wrapf(err, "recording the account conflict")
 		}
@@ -317,7 +317,7 @@ func (w *Worker) runDKGAttempt(
 		Response:   artifact.SignedResponse(result.Attestation),
 		Material:   result.Material,
 		EpochState: account.EpochStateAttested,
-		AuditEvent: audit.EventDKGAttestationEmitted,
+		AuditEvent: audit.EventTypeDKGAttestationEmitted,
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "recording the key generation outcome")
@@ -494,7 +494,7 @@ func (w *Worker) runActivation(
 		},
 		Material:   nil,
 		EpochState: account.EpochStateSelfTested,
-		AuditEvent: audit.EventActivationSigned,
+		AuditEvent: audit.EventTypeActivationSigned,
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "recording the activation outcome")
@@ -524,7 +524,7 @@ func (w *Worker) adoptionRefusal(
 		return refuse(pairing.ErrorAccountStateInvalid,
 			"this account is terminal and accepts no further attempt", control), nil
 	case errors.Is(cause, account.ErrAttemptConflict):
-		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, requestHash, w.now())
+		err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, requestHash, w.now())
 		if err != nil {
 			return nil, werr.Wrapf(err, "recording the attempt conflict")
 		}

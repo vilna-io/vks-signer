@@ -315,6 +315,9 @@ github.com/gokern/secret
 # github.com/gokern/taskgroup v1.3.0
 ## explicit; go 1.26
 github.com/gokern/taskgroup
+# github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3
+## explicit; go 1.26
+github.com/gokern/transition
 # github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
 ## explicit; go 1.26
 github.com/gokern/uid

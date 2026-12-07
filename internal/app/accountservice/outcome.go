@@ -161,7 +161,7 @@ func (c *Ceremonies) failClosedAttempt(
 	_, err = c.auditor.Append(
 		ctx,
 		audit.AccountSubject(locked.AccountID),
-		audit.EventCeremonyFailed,
+		audit.EventTypeCeremonyFailed,
 		locked.RequestHash,
 		ended,
 	)
@@ -177,8 +177,7 @@ func (c *Ceremonies) persistMaterial(ctx context.Context, material *account.Mate
 		return nil
 	}
 
-	material.CreatedAt = now
-	material.UpdatedAt = now
+	material.Persisted(now)
 
 	_, err := c.materials.Insert(ctx, material)
 	if err != nil {
@@ -186,7 +185,7 @@ func (c *Ceremonies) persistMaterial(ctx context.Context, material *account.Mate
 	}
 
 	materialSubject := audit.AccountSubject(material.AccountID)
-	_, err = c.auditor.Append(ctx, materialSubject, audit.EventMaterialPersisted, material.SealedHash, now)
+	_, err = c.auditor.Append(ctx, materialSubject, audit.EventTypeMaterialPersisted, material.SealedHash, now)
 	if err != nil {
 		return werr.Wrapf(err, "recording the persisted material")
 	}
@@ -221,7 +220,7 @@ func (c *Ceremonies) recordFailure(
 	}
 
 	failureSubject := audit.AccountSubject(locked.AccountID)
-	_, err = c.auditor.Append(ctx, failureSubject, audit.EventCeremonyFailed, locked.RequestHash, ended)
+	_, err = c.auditor.Append(ctx, failureSubject, audit.EventTypeCeremonyFailed, locked.RequestHash, ended)
 	if err != nil {
 		return false, werr.Wrapf(err, "recording the failed attempt")
 	}

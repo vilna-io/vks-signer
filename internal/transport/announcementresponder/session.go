@@ -27,7 +27,7 @@ import (
 // Nothing here survives a reconnect, which is the point — a session's lifetime
 // starts and ends independently of the process.
 type session struct {
-	stream   pairing.Stream
+	stream   Stream
 	config   Config
 	control  *controlQueue
 	mpc      *mpcQueue
@@ -327,7 +327,7 @@ func (s *Supervisor) fence(ctx context.Context, pinned *pairing.HubPairing) (*pa
 // them is something a reconnect could repair.
 func (s *Supervisor) handshake(
 	ctx context.Context,
-	stream pairing.Stream,
+	stream Stream,
 	pinned *pairing.HubPairing,
 	metadata domainsigner.Identity,
 	announced string,
@@ -597,7 +597,7 @@ func absSkew(left, right int64) time.Duration {
 // gRPC stream gives — so both the bound and the cancellation are enforced by
 // closing the stream, which is what unblocks it. The goroutine is joined
 // before returning, so a timed-out handshake leaves nothing running behind it.
-func recvWithin(ctx context.Context, stream pairing.Stream, bound time.Duration) (pairing.HubFrame, error) {
+func recvWithin(ctx context.Context, stream Stream, bound time.Duration) (pairing.HubFrame, error) {
 	type result struct {
 		frame pairing.HubFrame
 		err   error
@@ -644,7 +644,7 @@ func recvWithin(ctx context.Context, stream pairing.Stream, bound time.Duration)
 // unblocks it. The goroutine is joined before returning, so a timed-out
 // handshake leaves nothing running behind it.
 func sendWithin(
-	ctx context.Context, stream pairing.Stream, frame pairing.SignerFrame, bound time.Duration,
+	ctx context.Context, stream Stream, frame pairing.SignerFrame, bound time.Duration,
 ) error {
 	sent := make(chan error, 1)
 
@@ -687,7 +687,7 @@ var errHubHelloRepeated = errors.New("the Hub sent a second hello inside an esta
 func (s *Supervisor) serve(
 	ctx context.Context,
 	cancel context.CancelFunc,
-	stream pairing.Stream,
+	stream Stream,
 	pinned *pairing.HubPairing,
 	metadata domainsigner.Identity,
 	announced string,
@@ -725,7 +725,7 @@ func (s *Supervisor) serve(
 }
 
 func (s *Supervisor) newSession(
-	stream pairing.Stream,
+	stream Stream,
 	cancel context.CancelFunc,
 	pinned *pairing.HubPairing,
 	metadata domainsigner.Identity,

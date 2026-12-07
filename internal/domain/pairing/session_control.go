@@ -9,64 +9,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// unknownName is what every closed vocabulary here renders a value outside it
-// as. It is one constant because the alternative -- the same literal in four
-// String methods -- is four places to get a rename wrong.
-const unknownName = "unknown"
-
-// ControlClass names one Hub control announcement. The set is closed by the V1
-// contract; there is no "other" class, because a frame this signer cannot
-// classify is an unknown required frame and closes the session.
-type ControlClass uint8
-
-// The seven announcement classes of the control plane. Each names the wire
-// case it decodes, so a reader holding a frame and a class never has to
-// translate between two vocabularies for one announcement.
-const (
-	ControlVaultInvitation ControlClass = iota + 1
-	ControlAccountManifest
-	ControlActivationRequest
-	ControlAccountCertificate
-	ControlTransactionDecision
-	ControlSigningAttempt
-	ControlAccountClosed
-)
-
-// String names the class for the semantic key and for logs.
-func (c ControlClass) String() string {
-	switch c {
-	case ControlVaultInvitation:
-		return "vault_invitation"
-	case ControlAccountManifest:
-		return "account_manifest"
-	case ControlActivationRequest:
-		return "activation_request"
-	case ControlAccountCertificate:
-		return "account_certificate"
-	case ControlTransactionDecision:
-		return "transaction_decision"
-	case ControlSigningAttempt:
-		return "signing_attempt"
-	case ControlAccountClosed:
-		return "account_closed"
-	default:
-		return unknownName
-	}
-}
-
-// ControlClasses lists every declared class, so a completeness test can
-// enumerate the set instead of restating it.
-func ControlClasses() []ControlClass {
-	return []ControlClass{
-		ControlVaultInvitation,
-		ControlAccountManifest,
-		ControlActivationRequest,
-		ControlAccountCertificate,
-		ControlTransactionDecision,
-		ControlSigningAttempt,
-		ControlAccountClosed,
-	}
-}
+// unknownClass is how an announcement that carries no class renders.
+const unknownClass = "unknown"
 
 // Control is one Hub control announcement, flattened across the seven
 // classes. It is one struct rather than seven because every field below is
@@ -143,10 +87,7 @@ func (c Control) IdentityDigest() [sha256.Size]byte {
 
 	var scalars [8]byte
 
-	binary.BigEndian.PutUint64(scalars[:], uint64(c.Class))
-	_, _ = sum.Write(scalars[:])
-
-	write(c.Canonical)
+	write([]byte(c.Class), c.Canonical)
 
 	// Each list is counted before it is written, and the count is a second
 	// boundary the per-field prefixes do not supply: one acceptance writes two
@@ -204,7 +145,7 @@ func (c Control) IdentityDigest() [sha256.Size]byte {
 // unrelated controls sharing one queue slot is exactly the confusion the
 // bounded queue must not have.
 func (c Control) Key() ControlKey {
-	prefix := c.Class.String() + ":"
+	prefix := c.className() + ":"
 
 	if !c.AttemptID.IsZero() {
 		return ControlKey(prefix + "attempt:" + c.AttemptID.String())
@@ -219,7 +160,7 @@ func (c Control) Key() ControlKey {
 // carries signed artifacts and, for a certificate, a whole roster's acceptances;
 // a log line reproduces the identifiers and the shape, never the payload.
 func (c Control) String() string {
-	return "control{class=" + c.Class.String() +
+	return "control{class=" + c.className() +
 		" account=" + c.AccountID.String() +
 		" attempt=" + c.AttemptID.String() +
 		" epoch=" + strconv.FormatUint(c.KeyEpoch, 10) +
@@ -268,4 +209,14 @@ func (d Deadline) HeldFor(attemptID ids.AttemptID) int64 {
 	}
 
 	return held
+}
+
+// className is the class text for keys and logs; an announcement that carries
+// no class renders as "unknown" so it never shares a key with a real class.
+func (c Control) className() string {
+	if c.Class == "" {
+		return unknownClass
+	}
+
+	return c.Class.String()
 }

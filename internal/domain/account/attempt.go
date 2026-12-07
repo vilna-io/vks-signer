@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
@@ -13,21 +14,10 @@ import (
 // like every enum in the new canon, and they match ceremony_attempts_kind_check
 // in the baseline migration.
 //
+// ENUM(DKG=dkg, activation, signing)
+//
 //go:generate go tool go-enum --values
 type AttemptKind string
-
-const (
-	AttemptKindDKG        AttemptKind = "dkg"
-	AttemptKindActivation AttemptKind = "activation"
-	AttemptKindSigning    AttemptKind = "signing"
-)
-
-// AttemptKinds lists every declared AttemptKind; enum_check_test.go's
-// TestEnumCheckConstraints consumes it to pin ceremony_attempts_kind_check in
-// both directions.
-func AttemptKinds() []AttemptKind {
-	return []AttemptKind{AttemptKindDKG, AttemptKindActivation, AttemptKindSigning}
-}
 
 // AttemptState is an attempt's lifecycle. The values are lowercase and match
 // ceremony_attempts_state_check in the baseline migration.
@@ -56,6 +46,56 @@ type Attempt struct {
 	EndedAt       null.Null[time.Time]
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+}
+
+// AttemptParams is what a ceremony attempt is adopted from: the identifier the
+// Hub minted and the immutable input it runs over.
+type AttemptParams struct {
+	AttemptID    ids.AttemptID
+	AccountID    ids.AccountID
+	KeyEpoch     int64
+	Kind         AttemptKind
+	RequestBytes []byte
+	RequestHash  string
+	ExpiresAt    time.Time
+}
+
+// NewAttempt adopts one ceremony attempt as a pending row. A pending attempt
+// carries no outcome, no error and no instant of its own: it was created now
+// and has neither started nor ended. The input is held to what the
+// ceremony_attempts table already enforces (a declared kind, a non-negative
+// epoch, request bytes, a request digest), so an attempt that could never be
+// stored is refused here and not at the insert.
+func NewAttempt(params AttemptParams, now time.Time) (*Attempt, error) {
+	switch {
+	case !params.Kind.IsValid():
+		return nil, werr.Wrapf(ErrInvalidAttempt, "kind %q is not a ceremony kind", params.Kind)
+	case params.KeyEpoch < 0:
+		return nil, werr.Wrapf(ErrInvalidAttempt, "key epoch %d is negative", params.KeyEpoch)
+	case len(params.RequestBytes) == 0:
+		return nil, werr.Wrapf(ErrInvalidAttempt, "the request carries no bytes")
+	case !wellFormedHash(params.RequestHash):
+		return nil, werr.Wrapf(ErrInvalidAttempt, "the request digest is not a prefixed sha256 digest")
+	}
+
+	return &Attempt{
+		AttemptID:     params.AttemptID,
+		AccountID:     params.AccountID,
+		KeyEpoch:      params.KeyEpoch,
+		Kind:          params.Kind,
+		State:         AttemptStatePending,
+		RequestBytes:  params.RequestBytes,
+		RequestHash:   params.RequestHash,
+		ResponseBytes: nil,
+		ResponseHash:  null.Null[string]{},
+		ErrorCode:     null.Null[string]{},
+		ErrorDetail:   null.Null[string]{},
+		ExpiresAt:     params.ExpiresAt,
+		StartedAt:     null.Null[time.Time]{},
+		EndedAt:       null.Null[time.Time]{},
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}, nil
 }
 
 // Clone returns a deep copy, safe to hand to a path that mutates the outcome

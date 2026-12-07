@@ -413,7 +413,7 @@ func (a *seamAudit) Append(
 ) (*audit.Event, error) {
 	a.appended = append(a.appended, eventType)
 
-	return &audit.Event{EventType: string(eventType), EventPayloadHash: payloadHash}, nil
+	return &audit.Event{EventType: eventType, EventPayloadHash: payloadHash}, nil
 }
 
 func (a *seamAudit) AppendIfLatestDiffers(
@@ -851,7 +851,7 @@ func TestAVaultAnnouncementWithConflictingBytesIsRefusedAndOverwritesNothing(t *
 	})
 
 	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 
 	require.Equal(t, writes, self.store.writes, "a refused announcement wrote to the store")
 	require.Equal(t, vault.StateAccepted, self.store.vault.State)
@@ -955,7 +955,7 @@ func (a *seamAudit) AppendWithActor(
 ) (*audit.Event, error) {
 	value, err := a.Append(ctx, subject, event, hash, now)
 	if value != nil {
-		value.ActorKind = audit.ActorHuman
+		value.ActorKind = audit.ActorKindHuman
 		value.Actor = &actor
 	}
 

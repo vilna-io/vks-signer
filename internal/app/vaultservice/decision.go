@@ -384,13 +384,13 @@ func effectsOf(decision vault.Decision) (decisionEffects, error) {
 		return decisionEffects{
 			decide:     (*vault.Vault).Accept,
 			verdict:    artifacts.DecisionAccepted,
-			auditEvent: audit.EventVaultAccepted,
+			auditEvent: audit.EventTypeVaultAccepted,
 		}, nil
 	case vault.DecisionRejected:
 		return decisionEffects{
 			decide:     (*vault.Vault).Reject,
 			verdict:    artifacts.DecisionRejected,
-			auditEvent: audit.EventVaultRejected,
+			auditEvent: audit.EventTypeVaultRejected,
 		}, nil
 	default:
 		return decisionEffects{}, werr.Wrapf(

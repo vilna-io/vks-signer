@@ -46,8 +46,8 @@ func TestEvent(t *testing.T) {
 		require.False(t, event.AccountID.Valid, "a signer-shaped event names no account")
 
 		known := false
-		for _, eventType := range audit.EventTypes() {
-			if eventType == audit.EventType(event.EventType) {
+		for _, eventType := range audit.EventTypeValues() {
+			if eventType == event.EventType {
 				known = true
 			}
 		}

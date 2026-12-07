@@ -106,7 +106,7 @@ func TestControlAccountManifestAdmitsAndAnswersTheDKGAttestation(t *testing.T) {
 
 	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
 	outcome := waittest.Within(t, succeededRow, recordWait, "the outcome was never committed")
-	require.Equal(t, audit.EventDKGAttestationEmitted, outcome.AuditEvent)
+	require.Equal(t, audit.EventTypeDKGAttestationEmitted, outcome.AuditEvent)
 	require.Equal(t, account.EpochStateAttested, outcome.EpochState)
 }
 
@@ -473,7 +473,7 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
 	succeeded.ResponseBytes = artifact.SignedResponse(dkgResult.Attestation).Encode()
 
-	var aborted []*account.Attempt
+	var aborted []*workersannouncementresponder.AbortedAttempt
 
 	committed := make(chan accountservice.Outcome, 1)
 	self.ceremonies.EXPECT().Succeed(mock.Anything, mock.Anything).
@@ -524,7 +524,7 @@ func TestControlAccountManifestRefusesAReusedAttemptIdentifier(t *testing.T) {
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
 	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 }
 
 // accountservice.Admit's own refusals -- a vault not yet accepted, an

@@ -14,9 +14,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
+	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // Everything above runs on an in-memory stream, which is what makes the
@@ -36,7 +38,10 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	self.pairings.endpoint = relay.Address()
 	self.pairings.appear()
 	self.expectSession(t)
-	self.useDialer(t, hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials()))
+	self.useDialer(
+		t,
+		entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
+	)
 
 	self.start(t)
 
@@ -158,9 +163,16 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 	self.controls.block = make(chan struct{})
 	self.pairings.endpoint = relay.Address()
 	self.pairings.appear()
-	attached := make(chan pairing.Link, 1)
-	self.mpc.EXPECT().Attach(mock.Anything).Run(func(link pairing.Link) { attached <- link }).Return(func() {}).Once()
-	self.useDialer(t, hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials()))
+	attached := make(chan workersannouncementresponder.Link, 1)
+	self.mpc.EXPECT().
+		Attach(mock.Anything).
+		Run(func(link workersannouncementresponder.Link) { attached <- link }).
+		Return(func() {}).
+		Once()
+	self.useDialer(
+		t,
+		entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
+	)
 	self.start(t)
 	relay.AwaitConnection(t)
 	hello := relay.ReceiveHello(t)

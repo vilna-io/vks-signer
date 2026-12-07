@@ -11,6 +11,7 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 
+	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -19,7 +20,7 @@ import (
 // Rows embeds only the unsupported portion of the repository. Unsupported calls panic;
 // the four authorization reads below select explicit fixture identifiers.
 type Rows struct {
-	auth.Repository
+	authservice.Repository
 
 	User     auth.User
 	Session  *auth.Session
@@ -37,7 +38,7 @@ func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func()
 		ID:                 ids.UserID(uuid.New()),
 		Login:              "fixture-owner",
 		Role:               auth.RoleOwner,
-		State:              auth.UserActive,
+		State:              auth.UserStateActive,
 		CredentialsVersion: 1,
 		HasTOTP:            false,
 		PasswordPHC:        "",
@@ -49,7 +50,7 @@ func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func()
 		TokenVerifier:      [32]byte{},
 		ID:                 ids.SessionID(uuid.New()),
 		UserID:             user.ID,
-		State:              auth.SessionAuthenticated,
+		State:              auth.SessionStateAuthenticated,
 		CredentialsVersion: 1,
 		CreatedAt:          instant,
 		ExpiresAt:          instant.Add(365 * 24 * time.Hour),
@@ -65,7 +66,7 @@ func NewRows(tb testing.TB, now func() time.Time) (*Rows, auth.Principal, func()
 		Session:    &session,
 		Settings: auth.Settings{
 			Policy:              auth.PolicyOptional,
-			InitializationState: auth.InitializationProvisioned,
+			InitializationState: auth.InitializationStateProvisioned,
 			InitialOwnerID:      user.ID,
 			ProvisionedAt:       null.From(instant),
 			PolicyVersion:       1,
@@ -112,7 +113,7 @@ func SeedPostgres(
 		ID:                 ids.UserID(uuid.New()),
 		Login:              "fixture-owner",
 		Role:               auth.RoleOwner,
-		State:              auth.UserActive,
+		State:              auth.UserStateActive,
 		CredentialsVersion: 1,
 		PasswordPHC:        "fixture",
 		CreatedAt:          instant,
@@ -123,7 +124,7 @@ func SeedPostgres(
 	session := auth.Session{
 		ID:                 ids.SessionID(uuid.New()),
 		UserID:             user.ID,
-		State:              auth.SessionAuthenticated,
+		State:              auth.SessionStateAuthenticated,
 		CredentialsVersion: 1,
 		CreatedAt:          instant,
 		ExpiresAt:          instant.Add(time.Hour),

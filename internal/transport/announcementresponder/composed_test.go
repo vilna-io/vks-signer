@@ -137,7 +137,7 @@ type composed struct {
 	peer    composedParty
 	relay   *workersannouncementresponder.Relay
 	worker  *workersannouncementresponder.Worker
-	live    mpc.Transport
+	live    workersannouncementresponder.Transport
 	binding mpc.AttemptBinding
 	ended   *endedByRefusal
 	now     time.Time

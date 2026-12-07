@@ -13,13 +13,13 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 func TestTOTPCustodyBindingAndDestruction(t *testing.T) {
 	t.Parallel()
 	root := bytes.Repeat([]byte{42}, 32)
-	p := newProtector(secretbuf.Wrap(bytes.Clone(root)), 1)
+	p := newProtector(secret.WrapBuf(bytes.Clone(root)), 1)
 	signer := ids.NewSignerID()
 	user := ids.NewUserID()
 	generation := ids.NewGenerationID()
@@ -75,7 +75,7 @@ func TestTOTPCustodyBindingAndDestruction(t *testing.T) {
 
 func TestAPICustodyDestroysBroadCapabilitiesBeforeReturning(t *testing.T) {
 	t.Parallel()
-	p := newProtector(secretbuf.Wrap(bytes.Repeat([]byte{42}, 32)), 1)
+	p := newProtector(secret.WrapBuf(bytes.Repeat([]byte{42}, 32)), 1)
 	bundle, err := createIdentity(p)
 	require.NoError(t, err)
 	metadata, keys, err := openIdentity(p, bundle)

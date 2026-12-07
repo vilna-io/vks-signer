@@ -1,7 +1,6 @@
 package signer
 
 import (
-	"context"
 	"errors"
 	"slices"
 
@@ -15,19 +14,6 @@ import (
 // ErrIdentityNotInitialized reports that API started before signer completed
 // the one-time root-key and identity initialization.
 var ErrIdentityNotInitialized = errors.New("signer identity is not initialized")
-
-// IdentityReader is the load-only encrypted identity storage capability used
-// by the API process. Absence is represented by (nil, nil).
-type IdentityReader interface {
-	Get(ctx context.Context) (*Bundle, error)
-}
-
-// IdentityStore adds the signer's one-time singleton insert. Insert returns
-// false when another signer process installed the identity first.
-type IdentityStore interface {
-	IdentityReader
-	Insert(ctx context.Context, bundle *Bundle) (bool, error)
-}
 
 // Bundle is the signer's own identity as stored: public halves in the clear,
 // private halves sealed.

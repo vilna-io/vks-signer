@@ -277,7 +277,7 @@ func (*Decoder) AuditEvent(row sqlc.AuditEvent) *audit.Event {
 		EventID: ids.EventID(row.EventID), SignerID: ids.SignerID(row.SignerID),
 		VaultID: vaultIDNull(row.VaultID), AccountID: accountIDNull(row.AccountID),
 		Sequence: row.Sequence, PreviousEventHash: textNull(row.PreviousEventHash),
-		EventType: row.EventType, EventPayloadHash: row.EventPayloadHash,
+		EventType: audit.EventType(row.EventType), EventPayloadHash: row.EventPayloadHash,
 		CanonicalBytes: bytes.Clone(row.CanonicalBytes), CanonicalHash: row.CanonicalHash,
 		IdentitySignature: bytes.Clone(row.IdentitySignature),
 		CreatedAt:         row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,

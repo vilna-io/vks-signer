@@ -18,6 +18,9 @@ type (
 	Session    struct{}
 	Generation struct{}
 	RPCSource  struct{}
+
+	// DirectoryRequest correlates one Hub directory lookup with its reply.
+	DirectoryRequest struct{}
 )
 
 // Product-defined identifiers. The phantom marker makes every alias a
@@ -38,6 +41,8 @@ type (
 	SessionID    = uid.UUID[Session]
 	GenerationID = uid.UUID[Generation]
 	RPCSourceID  = uid.UUID[RPCSource]
+
+	DirectoryRequestID = uid.UUID[DirectoryRequest]
 )
 
 // NewSignerID returns a signer-owned UUIDv7 identity.

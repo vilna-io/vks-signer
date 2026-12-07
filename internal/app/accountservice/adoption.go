@@ -53,11 +53,14 @@ type Adoption struct {
 // recorded outcome intact) or the Hub contradicting itself, which is a
 // protocol failure rather than an update.
 func (c *Ceremonies) Adopt(ctx context.Context, adoption Adoption) (*account.Attempt, error) {
-	candidate := attemptOf(adoption, c.now())
+	candidate, err := attemptOf(adoption, c.now())
+	if err != nil {
+		return nil, werr.Wrapf(err, "adopting the ceremony attempt")
+	}
 
 	var adopted *account.Attempt
 
-	err := c.manager.Do(ctx, func(ctx context.Context) error {
+	err = c.manager.Do(ctx, func(ctx context.Context) error {
 		liveErr := c.accountIsLive(ctx, candidate.AccountID)
 		if liveErr != nil {
 			return liveErr
@@ -80,20 +83,18 @@ func (c *Ceremonies) Adopt(ctx context.Context, adoption Adoption) (*account.Att
 	return adopted, nil
 }
 
-func attemptOf(adoption Adoption, now time.Time) *account.Attempt {
-	//nolint:exhaustruct_v5 // a pending attempt carries no outcome, no error and no instants of its own.
-	return &account.Attempt{
+func attemptOf(adoption Adoption, now time.Time) (*account.Attempt, error) {
+	attempt, err := account.NewAttempt(account.AttemptParams{
 		AttemptID:    adoption.AttemptID,
 		AccountID:    adoption.AccountID,
 		KeyEpoch:     adoption.KeyEpoch,
 		Kind:         adoption.Kind,
-		State:        account.AttemptStatePending,
 		RequestBytes: adoption.RequestBytes,
 		RequestHash:  adoption.RequestHash,
 		ExpiresAt:    adoption.ExpiresAt,
-		CreatedAt:    now,
-		UpdatedAt:    now,
-	}
+	}, now)
+
+	return attempt, werr.Wrapf(err, "building the ceremony attempt")
 }
 
 // Begin moves an adopted attempt from PENDING to RUNNING, stamping the instant
@@ -181,7 +182,13 @@ func (c *Ceremonies) adoptAttempt(ctx context.Context, candidate *account.Attemp
 
 	if inserted {
 		subject := audit.AccountSubject(candidate.AccountID)
-		_, err = c.auditor.Append(ctx, subject, audit.EventCeremonyStarted, candidate.RequestHash, candidate.CreatedAt)
+		_, err = c.auditor.Append(
+			ctx,
+			subject,
+			audit.EventTypeCeremonyStarted,
+			candidate.RequestHash,
+			candidate.CreatedAt,
+		)
 		if err != nil {
 			return nil, werr.Wrapf(err, "recording the adopted attempt")
 		}

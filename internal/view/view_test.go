@@ -488,7 +488,7 @@ func testAuditEvent(t *testing.T) *audit.Event {
 		AccountID:         null.From(accountID),
 		Sequence:          7,
 		PreviousEventHash: null.From(previous),
-		EventType:         string(audit.EventHubPaired),
+		EventType:         audit.EventTypeHubPaired,
 		EventPayloadHash:  "",
 		CanonicalBytes:    []byte("CANONICAL-AUDIT-BYTES-MUST-NOT-BE-PROJECTED"),
 		CanonicalHash:     canonicalHash,
@@ -571,11 +571,11 @@ func walkSequence(v reflect.Value, builder *strings.Builder, walk func(reflect.V
 func TestAuditActorProjectionIsLocalToAudit(t *testing.T) {
 	t.Parallel()
 	event := testAuditEvent(t)
-	event.ActorKind = audit.ActorHistoricalUnknown
+	event.ActorKind = audit.ActorKindHistoricalUnknown
 	require.Equal(t, view.AuditActor{Kind: "historical_unknown"}, view.NewAuditEvent(event).Actor)
-	event.ActorKind = audit.ActorSystem
+	event.ActorKind = audit.ActorKindSystem
 	require.Equal(t, view.AuditActor{Kind: "system"}, view.NewAuditEvent(event).Actor)
-	event.ActorKind = audit.ActorHuman
+	event.ActorKind = audit.ActorKindHuman
 	event.Actor = &audit.Actor{UserID: ids.UserID(uuid.New()), LoginSnapshot: "Owner"}
 	projected := view.NewAuditEvent(event)
 	require.Equal(t, "human", projected.Actor.Kind)

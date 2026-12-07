@@ -33,10 +33,10 @@ func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T)
 	userID := uuid.MustParse("01993c3c-0000-7000-8000-000000000a01")
 	const loginSnapshot = "owner-at-first-decision"
 	values := make([]view.AuditEvent, 0, 3)
-	for _, kind := range []audit.ActorKind{audit.ActorHuman, audit.ActorSystem, audit.ActorHistoricalUnknown} {
+	for _, kind := range []audit.ActorKind{audit.ActorKindHuman, audit.ActorKindSystem, audit.ActorKindHistoricalUnknown} {
 		event := fixtureAuditEvent(t, uuid.New())
 		event.ActorKind = kind
-		if kind == audit.ActorHuman {
+		if kind == audit.ActorKindHuman {
 			event.Actor = &audit.Actor{UserID: ids.UserID(userID), LoginSnapshot: loginSnapshot}
 		}
 		values = append(values, view.NewAuditEvent(event))
@@ -151,13 +151,13 @@ func newOperatorPrivacyServer(t *testing.T, dependencies *deps) *httptest.Server
 		ID:                 ids.UserID(uuid.New()),
 		Login:              "privacy-operator",
 		Role:               auth.RoleOperator,
-		State:              auth.UserActive,
+		State:              auth.UserStateActive,
 		CredentialsVersion: 1,
 	}
 	session := auth.Session{
 		ID:                 ids.SessionID(uuid.New()),
 		UserID:             user.ID,
-		State:              auth.SessionAuthenticated,
+		State:              auth.SessionStateAuthenticated,
 		CredentialsVersion: 1,
 		CreatedAt:          now,
 		ExpiresAt:          now.Add(time.Hour),

@@ -17,7 +17,6 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // recorder is the order every step of one attempt happened in.
@@ -48,10 +47,10 @@ type runContextKey struct{}
 // recordingAttempts is the registry, recording when the attempt became live.
 type recordingAttempts struct {
 	into      *recorder
-	directory pairing.Directory
+	directory mpcattempt.Directory
 }
 
-func (a recordingAttempts) Directory() (pairing.Directory, error) {
+func (a recordingAttempts) Directory() (mpcattempt.Directory, error) {
 	a.into.step("resolve")
 
 	return a.directory, nil
@@ -59,10 +58,10 @@ func (a recordingAttempts) Directory() (pairing.Directory, error) {
 
 func (a recordingAttempts) Open(
 	_ context.Context, _ mpc.AttemptBinding, _ pairing.Roster, _ ids.SignerID,
-) (mpc.OpenedAttempt, error) {
+) (mpcattempt.OpenedAttempt, error) {
 	a.into.step("register")
 
-	return mpc.OpenedAttempt{
+	return mpcattempt.OpenedAttempt{
 		Transport: nil,
 		Context:   context.WithValue(context.Background(), runContextKey{}, true),
 		Quiesce:   func() {},
@@ -91,7 +90,7 @@ type recordingBackend struct {
 func (recordingBackend) Descriptors() []mpc.Descriptor { return cbmpc.New().Descriptors() }
 
 func (b recordingBackend) CreateShare(
-	ctx context.Context, _ mpc.CreateShareRequest, _ mpc.Transport,
+	ctx context.Context, _ mpc.CreateShareRequest, _ mpcattempt.Transport,
 ) (mpc.CreateShareResult, error) {
 	b.into.step("compute")
 
@@ -100,13 +99,13 @@ func (b recordingBackend) CreateShare(
 	}
 
 	return mpc.CreateShareResult{
-		Material:  secretbuf.Wrap([]byte("a share")),
+		Material:  secret.WrapBuf([]byte("a share")),
 		PublicKey: b.key,
 	}, nil
 }
 
 func (b recordingBackend) SignDigests(
-	ctx context.Context, _ mpc.SignDigestsRequest, _ mpc.Material, _ mpc.Transport,
+	ctx context.Context, _ mpc.SignDigestsRequest, _ mpc.Material, _ mpcattempt.Transport,
 ) ([]chain.Signature, error) {
 	b.into.step("sign")
 
@@ -122,15 +121,15 @@ func (b recordingBackend) SignDigests(
 type passthroughCustody struct{}
 
 func (passthroughCustody) Seal(
-	_ context.Context, _ domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+	_ context.Context, _ domainsigner.MaterialBinding, plaintext *secret.Buf,
 ) (secret.Sealed, error) {
 	return secret.Sealed{KDFVersion: 1, Ciphertext: append([]byte(nil), plaintext.Bytes()...)}, nil
 }
 
 func (passthroughCustody) Open(
 	context.Context, domainsigner.MaterialBinding, secret.Sealed,
-) (*secretbuf.Buf, error) {
-	return secretbuf.Wrap(nil), nil
+) (*secret.Buf, error) {
+	return secret.WrapBuf(nil), nil
 }
 
 // doubledExecution is one party wired to the recording backend, so a test can

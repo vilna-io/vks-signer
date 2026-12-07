@@ -51,7 +51,7 @@ func link(prev *audit.Event, eventID, signerID uuid.UUID, occurredAt time.Time) 
 		SignerID:          signerID,
 		Sequence:          uint64(sequence),
 		PreviousEventHash: previous.Or(""),
-		EventType:         artifacts.EventType(audit.EventSignerInitialized),
+		EventType:         artifacts.EventType(audit.EventTypeSignerInitialized),
 		EventPayloadHash:  "",
 		CreatedAtUnixMs:   occurredAt.UnixMilli(),
 		VaultID:           uuid.UUID{},
@@ -60,7 +60,7 @@ func link(prev *audit.Event, eventID, signerID uuid.UUID, occurredAt time.Time) 
 	}
 
 	return &audit.Event{
-		ActorKind:         audit.ActorSystem,
+		ActorKind:         audit.ActorKindSystem,
 		Actor:             nil,
 		EventID:           ids.EventID(eventID),
 		SignerID:          ids.SignerID(signerID),
@@ -68,7 +68,7 @@ func link(prev *audit.Event, eventID, signerID uuid.UUID, occurredAt time.Time) 
 		AccountID:         null.Null[ids.AccountID]{},
 		Sequence:          sequence,
 		PreviousEventHash: previous,
-		EventType:         string(audit.EventSignerInitialized),
+		EventType:         audit.EventTypeSignerInitialized,
 		EventPayloadHash:  "",
 		CanonicalBytes:    artifact.Canonical(),
 		CanonicalHash:     artifact.Hash(),

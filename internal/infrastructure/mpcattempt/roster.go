@@ -15,7 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // Resolution requests exactly the signer identities in the accepted vault
@@ -44,7 +43,7 @@ type commitment struct {
 // refusal there is attempt-terminal and carries PUBLIC_KEY_MISMATCH, which the
 // Worker turns into the frame the Hub acts on.
 //
-// The mpc.OpenedAttempt it returns carries the RUN's own context, not the one
+// The OpenedAttempt it returns carries the RUN's own context, not the one
 // this method was called with: the caller's native call and the writes that
 // follow it must use that one, so a session that ends while the native job is
 // still going does not reach it (Open's own doc explains why).
@@ -54,8 +53,8 @@ func (e *Execution) attempt(
 	committed commitment,
 	participants []ids.SignerID,
 	kind account.AttemptKind,
-) (mpc.OpenedAttempt, error) {
-	var none mpc.OpenedAttempt
+) (OpenedAttempt, error) {
+	var none OpenedAttempt
 
 	self, err := e.identity.Metadata(ctx)
 	if err != nil {
@@ -322,7 +321,7 @@ func (e *Execution) acceptedVault(
 // account impossible to activate at all.
 func (e *Execution) share(
 	ctx context.Context, adopted *account.Attempt, kind account.AttemptKind,
-) (*account.Material, *secretbuf.Buf, error) {
+) (*account.Material, *secret.Buf, error) {
 	material, err := e.bindings.Material(ctx, adopted.AccountID, adopted.KeyEpoch)
 	if err != nil {
 		return nil, nil, werr.Wrapf(err, "reading this signer's share")

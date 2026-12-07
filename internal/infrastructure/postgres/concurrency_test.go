@@ -243,12 +243,12 @@ func prepareAccountRace(t *testing.T, database *postgres.Database) immutableRace
 	differentID := uuid.Must(uuid.NewV7())
 	leftManifest := repositoryTestAccountManifest(second)
 	leftManifest.AccountID = differentID
-	differentLeft, err := account.New(second.VaultID, leftManifest, repositoryTestTime())
+	differentLeft, err := account.NewAccount(second.VaultID, leftManifest, repositoryTestTime())
 	require.NoError(t, err)
 	rightManifest := repositoryTestAccountManifest(second)
 	rightManifest.AccountID = differentID
 	rightManifest.Protocol.BackendVersion = "cb-mpc/2"
-	differentRight, err := account.New(second.VaultID, rightManifest, repositoryTestTime())
+	differentRight, err := account.NewAccount(second.VaultID, rightManifest, repositoryTestTime())
 	require.NoError(t, err)
 	// Each Create carries the epoch born with ITS account: the mismatched-epoch
 	// guard refuses a borrowed epoch before any SQL runs.

@@ -30,22 +30,22 @@ func (c Config) Validate() error {
 }
 
 type Service struct {
-	repo      auth.Repository
+	repo      Repository
 	manager   Manager
-	hasher    auth.PasswordHasher
-	codes     auth.TOTPCodes
-	protector auth.TOTPProtector
+	hasher    PasswordHasher
+	codes     TOTPCodes
+	protector TOTPProtector
 	signerID  ids.SignerID
 	now       func() time.Time
 	config    Config
 }
 
 func New(
-	repo auth.Repository,
+	repo Repository,
 	manager Manager,
-	hasher auth.PasswordHasher,
-	codes auth.TOTPCodes,
-	protector auth.TOTPProtector,
+	hasher PasswordHasher,
+	codes TOTPCodes,
+	protector TOTPProtector,
 	signerID ids.SignerID,
 	now func() time.Time,
 	config Config,

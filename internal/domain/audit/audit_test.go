@@ -21,7 +21,7 @@ import (
 func TestEventTypesAreUniqueAndLowercase(t *testing.T) {
 	t.Parallel()
 
-	declared := audit.EventTypes()
+	declared := audit.EventTypeValues()
 	require.NotEmpty(t, declared)
 
 	seen := make(map[audit.EventType]struct{}, len(declared))
@@ -51,7 +51,7 @@ func TestCloneIsolatesEveryMutableField(t *testing.T) {
 		AccountID:         null.From(accountID),
 		Sequence:          4,
 		PreviousEventHash: null.From(previous),
-		EventType:         string(audit.EventVaultAccepted),
+		EventType:         audit.EventTypeVaultAccepted,
 		EventPayloadHash:  "sha256:bb",
 		CanonicalBytes:    []byte{0x01},
 		CanonicalHash:     "sha256:cc",
@@ -74,4 +74,88 @@ func TestCloneIsolatesEveryMutableField(t *testing.T) {
 	require.Equal(t, []byte{0x02}, base.IdentitySignature)
 
 	require.Nil(t, (*audit.Event)(nil).Clone())
+}
+
+// The first link opens the chain at sequence zero with no predecessor; every
+// later one is the head's sequence plus one and carries the head's hash.
+func TestNewEventLinksOverTheHead(t *testing.T) {
+	t.Parallel()
+
+	signerID := ids.NewSignerID()
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	now := time.UnixMilli(1_000).UTC()
+
+	first, err := audit.NewEvent(nil, audit.EventParams{
+		EventID:     ids.NewEventID(),
+		SignerID:    signerID,
+		Subject:     audit.NoSubject(),
+		EventType:   audit.EventTypeSignerInitialized,
+		PayloadHash: "",
+		Actor:       nil,
+	}, now)
+	require.NoError(t, err)
+
+	require.Zero(t, first.Sequence)
+	require.False(t, first.PreviousEventHash.Valid)
+	require.Equal(t, audit.ActorKindSystem, first.ActorKind)
+	require.Nil(t, first.Actor)
+	require.False(t, first.VaultID.Valid)
+	require.False(t, first.AccountID.Valid)
+	require.NotEmpty(t, first.CanonicalBytes)
+	require.Equal(t, now, first.CreatedAt)
+	require.Equal(t, now, first.UpdatedAt)
+	require.Nil(t, first.IdentitySignature, "the identity custodian signs after the link is built")
+
+	second, err := audit.NewEvent(first, audit.EventParams{
+		EventID:     ids.NewEventID(),
+		SignerID:    signerID,
+		Subject:     audit.VaultSubject(vaultID),
+		EventType:   audit.EventTypeVaultInvited,
+		PayloadHash: "sha256:" + strings.Repeat("ab", 32),
+		Actor:       nil,
+	}, now.Add(time.Second))
+	require.NoError(t, err)
+
+	require.Equal(t, int64(1), second.Sequence)
+	require.Equal(t, first.CanonicalHash, second.PreviousEventHash.Val)
+	require.Equal(t, vaultID, second.VaultID.Val)
+	require.False(t, second.AccountID.Valid)
+	require.NotEqual(t, first.CanonicalHash, second.CanonicalHash)
+}
+
+// An attributed event is a human's, an unattributed one the system's: the
+// constructor is the one place the two are paired.
+func TestNewEventDerivesTheActorKind(t *testing.T) {
+	t.Parallel()
+
+	actor := &audit.Actor{UserID: ids.NewUserID(), LoginSnapshot: "owner"}
+
+	got, err := audit.NewEvent(nil, audit.EventParams{
+		EventID:     ids.NewEventID(),
+		SignerID:    ids.NewSignerID(),
+		Subject:     audit.NoSubject(),
+		EventType:   audit.EventTypeHubPaired,
+		PayloadHash: "",
+		Actor:       actor,
+	}, time.UnixMilli(1).UTC())
+	require.NoError(t, err)
+
+	require.Equal(t, audit.ActorKindHuman, got.ActorKind)
+	require.Equal(t, actor, got.Actor)
+}
+
+func TestNewEventRefusesATypeOutsideTheVocabulary(t *testing.T) {
+	t.Parallel()
+
+	got, err := audit.NewEvent(nil, audit.EventParams{
+		EventID:     ids.NewEventID(),
+		SignerID:    ids.NewSignerID(),
+		Subject:     audit.NoSubject(),
+		EventType:   "something_else",
+		PayloadHash: "",
+		Actor:       nil,
+	}, time.UnixMilli(1).UTC())
+
+	require.ErrorIs(t, err, audit.ErrInvalidEvent)
+	require.Nil(t, got)
 }

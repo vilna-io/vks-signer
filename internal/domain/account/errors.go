@@ -10,9 +10,17 @@ import "errors"
 var (
 	// ErrManifestFamilyUnknown reports an account manifest whose family this
 	// signer does not declare. It is unreachable for a manifest that passed
-	// vks-core's own Validate; carrying it keeps New's refusal a named error
+	// vks-core's own Validate; carrying it keeps NewAccount's refusal a named error
 	// rather than a panic on the family lookup.
 	ErrManifestFamilyUnknown = errors.New("account manifest names an unknown chain family")
+
+	// ErrInvalidAttempt, ErrInvalidEpoch and ErrInvalidMaterial report input a
+	// constructor will not turn into an entity: each names a rule the table's
+	// own constraints already hold, so a refused value could never have been
+	// stored.
+	ErrInvalidAttempt  = errors.New("a ceremony attempt cannot be built from this input")
+	ErrInvalidEpoch    = errors.New("an account epoch cannot be built from this input")
+	ErrInvalidMaterial = errors.New("key material cannot be built from this input")
 
 	// ErrAttemptNotFound reports an attempt identifier this signer never
 	// adopted.

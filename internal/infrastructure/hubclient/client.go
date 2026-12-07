@@ -45,8 +45,6 @@ func NewWithTransport(
 	return &Client{dialTimeout: dialTimeout, backends: backends, transport: transport}
 }
 
-var _ pairing.Dialer = (*Client)(nil)
-
 // Connect dials endpoint and opens the bidirectional relay stream.
 //
 // The process transport verifies the TLS certificate and endpoint name by
@@ -55,7 +53,7 @@ var _ pairing.Dialer = (*Client)(nil)
 //
 // The returned stream owns the channel: closing it closes both. Its lifetime
 // is ctx's, so a caller that cancels the session ends the stream with it.
-func (c *Client) Connect(ctx context.Context, endpoint string) (pairing.Stream, error) {
+func (c *Client) Connect(ctx context.Context, endpoint string) (*Stream, error) {
 	connection, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(c.transport.Clone()))
 	if err != nil {
 		return nil, werr.Wrapf(err, "opening a channel to the Hub relay")

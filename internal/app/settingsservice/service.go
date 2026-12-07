@@ -146,10 +146,9 @@ func (s *Service) setName(ctx context.Context, raw string) (SetNameResp, error) 
 // read "written nowhere" as success. Like SetName, what returns is the stored
 // row re-read after the write.
 func (s *Service) setMaxAccounts(ctx context.Context, maxAccounts int) (SetMaxAccountsResp, error) {
-	//nolint:exhaustruct_v5 // a validation shell: Validate reads the ceiling, and the ceiling is all this change carries.
-	candidate := domainsettings.Settings{MaxAccounts: maxAccounts}
-
-	err := candidate.Validate()
+	// The ceiling is all this change carries; the constructor refuses it as it
+	// refuses a stored row, and the rest of the candidate is discarded.
+	_, err := domainsettings.NewSettings("", "", domainsettings.HubNameStatusUnknown, maxAccounts, s.now())
 	if err != nil {
 		return SetMaxAccountsResp{}, werr.Wrapf(err, "validating max_accounts")
 	}

@@ -84,7 +84,7 @@ func LoopLivenessWindow(cfg Config) time.Duration {
 // Dependencies is the supervisor's constructor argument, filled by the
 // composition root.
 type Dependencies struct {
-	Dialer       pairing.Dialer
+	Dialer       Dialer
 	Pairings     PairingRepository
 	Transactions TransactionManager
 	Identity     SessionIdentity

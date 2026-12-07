@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -131,7 +130,7 @@ func TestAStopDuringTheDialIsPrompt(t *testing.T) {
 
 	dialing := make(chan struct{})
 
-	dialer := newFakeDialer(func() (pairing.Stream, error) {
+	dialer := newFakeDialer(func() (announcementresponder.Stream, error) {
 		close(dialing)
 
 		return nil, errDialRefused

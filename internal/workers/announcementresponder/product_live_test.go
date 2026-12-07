@@ -38,6 +38,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
@@ -46,7 +47,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/relayhubtest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // The product path, end to end and with nothing faked between the Hub's
@@ -191,14 +191,14 @@ func newLiveCustody(t *testing.T, signerID ids.SignerID) *liveCustody {
 }
 
 func (c *liveCustody) Seal(
-	_ context.Context, binding domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+	_ context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf,
 ) (secret.Sealed, error) {
 	return c.protector.Seal(plaintext, c.aad(binding))
 }
 
 func (c *liveCustody) Open(
 	_ context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
-) (*secretbuf.Buf, error) {
+) (*secret.Buf, error) {
 	return c.protector.Unseal(sealed, c.aad(binding))
 }
 
@@ -349,8 +349,8 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	self.relay = workersannouncementresponder.NewRelay(self, self.ceremonies, productNow)
 
 	execution := mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
-		Backend:  cbmpc.New(),
-		Attempts: self.relay,
+		Backend:  entrypoint.NewMPCBackend(cbmpc.New()),
+		Attempts: entrypoint.NewNativeAttempts(self.relay),
 		Bindings: liveBindings{accounts: accounts, vaults: vaultRepo,
 			materials: postgres.NewMaterialRepo(handle)},
 		Custody:  newLiveCustody(t, self.signerID),

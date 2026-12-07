@@ -5,73 +5,48 @@ import (
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
 // EventType is this signer's lowercase audit vocabulary. Canonical audit
 // artifacts carry these values as strings; the signer owns the allowed set.
+//
+// The members read as lifecycles. The vault events open with vault_invited
+// (the Hub's manifest arrived), are decided by the manager's acceptance or
+// rejection, and end in vault_expired when the window closed on an undecided
+// one. The account events open with account_created (an accepted vault's
+// manifest was admitted as an account), record every projection move as
+// account_state_changed, and refuse before any ceremony starts with
+// account_refused_max_accounts (the ceiling) or account_refused_in_progress
+// (the vault's previous account had not finished its key generation). The
+// ceremony, material, certificate and transaction events follow the same
+// shape over one account epoch; mismatch_detected and replay_detected are the
+// security findings, startup_integrity_failure the startup one, and
+// transaction_received records admission, with the related transaction events
+// preserving refusals, decisions and results across redelivery.
+//
+// ENUM(SignerInitialized=signer_initialized, HubPaired=hub_paired, HubUnpaired=hub_unpaired,
+// RPCSourceReplaced=rpc_source_replaced, RPCSourceDeleted=rpc_source_deleted,
+// VaultInvited=vault_invited, VaultAccepted=vault_accepted, VaultRejected=vault_rejected,
+// VaultExpired=vault_expired, AccountCreated=account_created,
+// AccountStateChanged=account_state_changed,
+// AccountRefusedMaxAccounts=account_refused_max_accounts,
+// AccountRefusedInProgress=account_refused_in_progress, AccountClosed=account_closed,
+// AccountCloseRefused=account_close_refused, CeremonyStarted=ceremony_started,
+// CeremonySucceeded=ceremony_succeeded, CeremonyFailed=ceremony_failed,
+// CeremonyAborted=ceremony_aborted, MismatchDetected=mismatch_detected,
+// ReplayDetected=replay_detected, MaterialPersisted=material_persisted,
+// MaterialQuarantined=material_quarantined, MaterialActivated=material_activated,
+// DKGAttestationEmitted=dkg_attestation_emitted, ActivationSigned=activation_signed,
+// CertificateAccepted=certificate_accepted, StartupIntegrityFailure=startup_integrity_failure,
+// TransactionReceived=transaction_received, TransactionRefused=transaction_refused,
+// TransactionDecided=transaction_decided, TransactionSigned=transaction_signed)
+//
+//go:generate go tool go-enum --values
 type EventType string
-
-const (
-	EventSignerInitialized EventType = "signer_initialized"
-	EventHubPaired         EventType = "hub_paired"
-	EventHubUnpaired       EventType = "hub_unpaired"
-	EventRPCSourceReplaced EventType = "rpc_source_replaced"
-	EventRPCSourceDeleted  EventType = "rpc_source_deleted"
-
-	// EventVaultInvited opens the vault lifecycle: invited when the Hub's
-	// manifest arrived, decided by the manager's acceptance or rejection,
-	// expired when the window closed on an undecided one.
-	EventVaultInvited  EventType = "vault_invited"
-	EventVaultAccepted EventType = "vault_accepted"
-	EventVaultRejected EventType = "vault_rejected"
-	EventVaultExpired  EventType = "vault_expired"
-
-	// EventAccountCreated opens the account lifecycle: created when an
-	// accepted vault's manifest was admitted as an account, state_changed on
-	// every projection move, refused_max_accounts when the ceiling refused a
-	// new one before any ceremony started, refused_in_progress when the
-	// vault's previous account had not finished its key generation.
-	EventAccountCreated            EventType = "account_created"
-	EventAccountStateChanged       EventType = "account_state_changed"
-	EventAccountRefusedMaxAccounts EventType = "account_refused_max_accounts"
-	EventAccountRefusedInProgress  EventType = "account_refused_in_progress"
-	EventAccountClosed             EventType = "account_closed"
-	EventAccountCloseRefused       EventType = "account_close_refused"
-
-	// EventCeremonyStarted opens the ceremony lifecycle over one account
-	// epoch.
-	EventCeremonyStarted   EventType = "ceremony_started"
-	EventCeremonySucceeded EventType = "ceremony_succeeded"
-	EventCeremonyFailed    EventType = "ceremony_failed"
-	EventCeremonyAborted   EventType = "ceremony_aborted"
-
-	// EventMismatchDetected opens the security findings.
-	EventMismatchDetected EventType = "mismatch_detected"
-	EventReplayDetected   EventType = "replay_detected"
-
-	// EventMaterialPersisted opens the material lifecycle over one account
-	// epoch.
-	EventMaterialPersisted   EventType = "material_persisted"
-	EventMaterialQuarantined EventType = "material_quarantined"
-	EventMaterialActivated   EventType = "material_activated"
-
-	// EventDKGAttestationEmitted opens the certificate rounds.
-	EventDKGAttestationEmitted EventType = "dkg_attestation_emitted"
-	EventActivationSigned      EventType = "activation_signed"
-	EventCertificateAccepted   EventType = "certificate_accepted"
-
-	// EventStartupIntegrityFailure opens the startup integrity findings.
-	EventStartupIntegrityFailure EventType = "startup_integrity_failure"
-
-	// EventTransactionReceived records admission. Related transaction events
-	// preserve refusals, decisions, and results across redelivery.
-	EventTransactionReceived EventType = "transaction_received"
-	EventTransactionRefused  EventType = "transaction_refused"
-	EventTransactionDecided  EventType = "transaction_decided"
-	EventTransactionSigned   EventType = "transaction_signed"
-)
 
 // Subject names what one event is about: the vault and the account a decision
 // or ceremony touched. Both identifiers are optional — an event about neither
@@ -117,53 +92,12 @@ func AccountInVault(vaultID ids.VaultID, accountID ids.AccountID) Subject {
 	return Subject{VaultID: null.From(vaultID), AccountID: null.From(accountID)}
 }
 
-// EventTypes lists every EventType, in declaration order. It exists so a
-// completeness test can enumerate the set instead of restating it.
-func EventTypes() []EventType {
-	return []EventType{
-		EventSignerInitialized,
-		EventHubPaired,
-		EventHubUnpaired,
-		EventRPCSourceReplaced,
-		EventRPCSourceDeleted,
-		EventVaultInvited,
-		EventVaultAccepted,
-		EventVaultRejected,
-		EventVaultExpired,
-		EventAccountCreated,
-		EventAccountStateChanged,
-		EventAccountRefusedMaxAccounts,
-		EventAccountRefusedInProgress,
-		EventAccountClosed,
-		EventAccountCloseRefused,
-		EventCeremonyStarted,
-		EventCeremonySucceeded,
-		EventCeremonyFailed,
-		EventCeremonyAborted,
-		EventMismatchDetected,
-		EventReplayDetected,
-		EventMaterialPersisted,
-		EventMaterialQuarantined,
-		EventMaterialActivated,
-		EventDKGAttestationEmitted,
-		EventActivationSigned,
-		EventCertificateAccepted,
-		EventStartupIntegrityFailure,
-		EventTransactionReceived,
-		EventTransactionRefused,
-		EventTransactionDecided,
-		EventTransactionSigned,
-	}
-}
-
 // ActorKind describes unsigned local attribution; it is never part of the signed artifact.
+//
+// ENUM(Human=human, System=system, HistoricalUnknown=historical_unknown)
+//
+//go:generate go tool go-enum --values
 type ActorKind string
-
-const (
-	ActorHuman             ActorKind = "human"
-	ActorSystem            ActorKind = "system"
-	ActorHistoricalUnknown ActorKind = "historical_unknown"
-)
 
 type Actor struct {
 	UserID        ids.UserID
@@ -172,9 +106,13 @@ type Actor struct {
 
 // Event is one link of this signer's append-only audit chain: the signed
 // artifact's fields beside the storage row's own bookkeeping. VaultID and
-// AccountID name what the event is about and are nil when it is about
+// AccountID name what the event is about and are null when it is about
 // neither -- a signer initialising itself is about no vault, a vault
 // decision is about a vault and no account, a ceremony is about both.
+//
+// ActorKind says who the unsigned attribution names: a human carries the
+// Actor beside it, the system and an event written before attribution existed
+// carry none. NewEvent is the one place that pairs them.
 type Event struct {
 	ActorKind         ActorKind
 	Actor             *Actor
@@ -184,7 +122,7 @@ type Event struct {
 	AccountID         null.Null[ids.AccountID]
 	Sequence          int64
 	PreviousEventHash null.Null[string]
-	EventType         string
+	EventType         EventType
 	// EventPayloadHash is deliberately empty when an event has no payload.
 	EventPayloadHash  string
 	CanonicalBytes    []byte
@@ -192,6 +130,85 @@ type Event struct {
 	IdentitySignature []byte
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+}
+
+// EventParams is what one link of the chain is built from: its identity, what
+// it is about, the vocabulary word and payload digest it records, and the human
+// it is attributed to (none for the system).
+type EventParams struct {
+	EventID     ids.EventID
+	SignerID    ids.SignerID
+	Subject     Subject
+	EventType   EventType
+	PayloadHash string
+	Actor       *Actor
+}
+
+// NewEvent builds the next link over head, which is nil exactly once per
+// signer: the first event opens the chain at sequence zero with no
+// predecessor, and that emptiness is what makes the head identifiable. The
+// sequence, the predecessor hash, the signed artifact and its canonical bytes
+// and hash are derived here and nowhere else, so a chain field cannot be set
+// by hand. The signature is the identity custodian's and is added after.
+func NewEvent(head *Event, params EventParams, occurredAt time.Time) (*Event, error) {
+	if !params.EventType.IsValid() {
+		return nil, werr.Wrapf(ErrInvalidEvent, "event type %q is not in this signer's vocabulary", params.EventType)
+	}
+
+	var (
+		sequence int64
+		previous null.Null[string]
+	)
+
+	if head != nil {
+		sequence = head.Sequence + 1
+		hash := head.CanonicalHash
+		previous = null.From(hash)
+	}
+
+	//nolint:exhaustruct_v5 // VaultID and AccountID stay zero unless the subject names one, below.
+	signed := artifacts.AuditEvent{
+		Version:           artifacts.AuditEventVersion,
+		EventID:           params.EventID.UUID(),
+		SignerID:          params.SignerID.UUID(),
+		Sequence:          uint64(sequence),
+		PreviousEventHash: previous.Or(""),
+		EventType:         artifacts.EventType(params.EventType),
+		EventPayloadHash:  params.PayloadHash,
+		CreatedAtUnixMs:   occurredAt.UnixMilli(),
+		IdentitySignature: nil,
+	}
+
+	if params.Subject.VaultID.Valid {
+		signed.VaultID = params.Subject.VaultID.Val.UUID()
+	}
+
+	if params.Subject.AccountID.Valid {
+		signed.AccountID = params.Subject.AccountID.Val.UUID()
+	}
+
+	kind := ActorKindSystem
+	if params.Actor != nil {
+		kind = ActorKindHuman
+	}
+
+	return &Event{
+		ActorKind:         kind,
+		Actor:             params.Actor,
+		EventID:           params.EventID,
+		SignerID:          params.SignerID,
+		VaultID:           params.Subject.VaultID,
+		AccountID:         params.Subject.AccountID,
+		Sequence:          sequence,
+		PreviousEventHash: previous,
+		EventType:         params.EventType,
+		EventPayloadHash:  params.PayloadHash,
+		CanonicalBytes:    signed.Canonical(),
+		CanonicalHash:     signed.Hash(),
+		IdentitySignature: nil,
+		CreatedAt:         occurredAt,
+		UpdatedAt:         occurredAt,
+	}, nil
 }
 
 func (e *Event) Clone() *Event {

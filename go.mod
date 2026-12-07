@@ -21,6 +21,7 @@ require (
 	github.com/gokern/probez v0.2.0
 	github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892
 	github.com/gokern/taskgroup v1.3.0
+	github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3
 	github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
 	github.com/gokern/watchdog v0.1.0
 	github.com/gokern/watchdog/watchdogprom v0.1.0

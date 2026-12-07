@@ -81,7 +81,7 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 		CreatedAtUnixMs: now.UnixMilli(),
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 	}
-	record, err := account.New(vaultID, manifest, now)
+	record, err := account.NewAccount(vaultID, manifest, now)
 	require.NoError(t, err)
 	epoch := &account.Epoch{
 		AccountID: accountID,

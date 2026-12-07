@@ -26,8 +26,6 @@ type AuthRepo struct {
 	sql      *sqlc.Queries
 }
 
-var _ auth.Repository = (*AuthRepo)(nil)
-
 func NewAuthRepo(database *Database) *AuthRepo { return &AuthRepo{database: database, sql: sqlc.New()} }
 func authTime(t null.Null[time.Time]) pgtype.Timestamptz {
 	if !t.Valid {
@@ -248,7 +246,7 @@ func (r *AuthRepo) InsertUser(ctx context.Context, user auth.User) error {
 				Login:              user.Login,
 				Role:               string(user.Role),
 				State:              string(user.State),
-				PasswordPhc:        pgtype.Text{String: user.PasswordPHC, Valid: user.State != auth.UserDeleted},
+				PasswordPhc:        pgtype.Text{String: user.PasswordPHC, Valid: user.State != auth.UserStateDeleted},
 				TemporaryExpiresAt: authTime(user.TemporaryExpiresAt),
 				CredentialsVersion: user.CredentialsVersion,
 				CreatedAt:          encodeTimestamp(user.CreatedAt),
@@ -270,7 +268,7 @@ func (r *AuthRepo) UpdateUser(ctx context.Context, user auth.User) error {
 			Login:              user.Login,
 			Role:               string(user.Role),
 			State:              string(user.State),
-			PasswordPhc:        pgtype.Text{String: user.PasswordPHC, Valid: user.State != auth.UserDeleted},
+			PasswordPhc:        pgtype.Text{String: user.PasswordPHC, Valid: user.State != auth.UserStateDeleted},
 			TemporaryExpiresAt: authTime(user.TemporaryExpiresAt),
 			CredentialsVersion: user.CredentialsVersion,
 			UpdatedAt:          encodeTimestamp(user.UpdatedAt),

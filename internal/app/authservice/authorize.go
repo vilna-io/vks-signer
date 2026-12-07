@@ -63,7 +63,7 @@ func validSession(session auth.Session, user auth.User, now time.Time) bool {
 	if err != nil || !now.Before(session.ExpiresAt) || !now.Before(session.IdleExpiresAt) {
 		return false
 	}
-	if user.State == auth.UserPending {
+	if user.State == auth.UserStatePending {
 		return user.TemporaryExpiresAt.Valid && now.Before(user.TemporaryExpiresAt.Val)
 	}
 
@@ -79,7 +79,7 @@ func (s *Service) Authorize(
 	if err != nil {
 		return auth.Actor{}, err
 	}
-	if rows.session.State != auth.SessionAuthenticated || !action.Valid() {
+	if rows.session.State != auth.SessionStateAuthenticated || !action.IsValid() {
 		return auth.Actor{}, auth.ErrForbidden
 	}
 	switch action {
@@ -114,7 +114,7 @@ func findUser(users []auth.User, userID auth.UserID) auth.User {
 }
 
 func requiresFactor(state auth.SessionState, policy auth.Policy) bool {
-	return state == auth.SessionAuthenticated && policy == auth.PolicyRequired
+	return state == auth.SessionStateAuthenticated && policy == auth.PolicyRequired
 }
 
 func principalMatches(p auth.Principal, session auth.Session) bool {

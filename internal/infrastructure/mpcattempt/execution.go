@@ -18,7 +18,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // Execution is the native half of an adopted attempt: the cb-mpc job and the
@@ -38,6 +37,50 @@ type Execution struct {
 	now      func() time.Time
 }
 
+// Directory is the untrusted discovery half of the Hub channel: it answers
+// with public keys and nothing else, and every bundle it returns is checked
+// against the accepted vault manifest's own fingerprints by pairing.VerifyRoster
+// before a single byte is sealed to it.
+type Directory interface {
+	ResolveSigners(ctx context.Context, signerIDs []ids.SignerID) ([]pairing.SignerBundle, error)
+}
+
+// Transport carries protocol messages between parties.
+//
+// Implementations buffer by sender and end a blocked call at the attempt's
+// lease, not at a deadline of their own: the deadline is one, shared with the
+// Hub, which extends it as the attempt makes progress, and a native MPC call
+// invokes these methods from work that cannot be interrupted and passes them
+// no context of its own, so the lease is the only bound a Receive waits on.
+// Payload bytes must never be logged.
+type Transport interface {
+	Send(to ids.SignerID, payload []byte) error
+	Receive(from ids.SignerID) ([]byte, error)
+}
+
+// OpenedAttempt binds native transport to the attempt's lifetime and registry slot.
+// Context follows the lease and process drain, not the requesting session.
+//
+// Quiesce must run when the native call returns, even on failure. It stops the
+// transport, lease and context so completed computations cannot accept envelopes.
+// Release only frees the registry slot and waits until outcome handling finishes,
+// preventing a competing run while the caller is still recording the result.
+type OpenedAttempt struct {
+	Transport Transport
+	// Context is the run's own, not a request-scoped value passed through by
+	// convention — this is exactly the field a native attempt execution
+	// needs a context.Context struct field for.
+	Context context.Context //nolint:containedctx // the run's own lifetime; see the type doc above.
+	// Quiesce ends this run's own live shape -- unblocks anything still
+	// waiting on it, stops its lease timer, cancels Context -- the instant
+	// the native call that used them returns. The caller runs it under its
+	// own defer, at that exact point, win or lose; it is never held open
+	// past it.
+	Quiesce func()
+	// Release frees the registry slot after the caller finishes outcome handling.
+	Release func()
+}
+
 // Attempts is the process-owned registry of live native attempts, as this
 // adapter uses it: a place to register one attempt's transport, and the live
 // session's directory to resolve its participants through.
@@ -46,13 +89,13 @@ type Execution struct {
 // runtime — an ordinary disconnect does not destroy a running computation, so
 // it outlives every session, and it is the runtime that knows when.
 type Attempts interface {
-	Directory() (pairing.Directory, error)
+	Directory() (Directory, error)
 	// Open returns the attempt's transport, context and lifecycle callbacks.
 	// Run methods use that context, defer Quiesce, and return Release to the
 	// caller. Dropping the requesting session must not cancel native work.
 	Open(
 		ctx context.Context, binding mpc.AttemptBinding, roster pairing.Roster, self ids.SignerID,
-	) (mpc.OpenedAttempt, error)
+	) (OpenedAttempt, error)
 }
 
 // MPC is the crypto backend as this package uses it. It is the ONE seam here
@@ -66,10 +109,10 @@ type Attempts interface {
 type MPC interface {
 	Descriptors() []mpc.Descriptor
 	CreateShare(
-		ctx context.Context, req mpc.CreateShareRequest, transport mpc.Transport,
+		ctx context.Context, req mpc.CreateShareRequest, transport Transport,
 	) (mpc.CreateShareResult, error)
 	SignDigests(
-		ctx context.Context, req mpc.SignDigestsRequest, m mpc.Material, transport mpc.Transport,
+		ctx context.Context, req mpc.SignDigestsRequest, m mpc.Material, transport Transport,
 	) ([]chain.Signature, error)
 }
 
@@ -93,11 +136,11 @@ type Bindings interface {
 // ciphertext.
 type MaterialCustody interface {
 	Seal(
-		ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+		ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf,
 	) (secret.Sealed, error)
 	Open(
 		ctx context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
-	) (*secretbuf.Buf, error)
+	) (*secret.Buf, error)
 }
 
 // Attestor is the identity capability an attempt's own statements need: who
@@ -282,26 +325,36 @@ func (e *Execution) seal(
 	block artifacts.ProtocolBlock,
 	result mpc.CreateShareResult,
 ) (*account.Material, error) {
-	//nolint:exhaustruct_v5 // CreatedAt and UpdatedAt are the persisting service's.
-	material := &account.Material{
-		AccountID: adopted.AccountID,
-		KeyEpoch:  adopted.KeyEpoch,
-		// pending, never active: a share becomes usable only when the account
-		// certificate activates it, and one marked active here would be a
-		// share the quarantine sweeps must then refuse to touch.
-		State:          account.MaterialStatePending,
-		PublicKey:      result.PublicKey,
+	binding := domainsigner.MaterialBinding{
+		AccountID:      adopted.AccountID,
+		KeyEpoch:       uint64(adopted.KeyEpoch),
 		Suite:          block.Suite,
 		BackendVersion: block.BackendVersion,
 	}
 
-	sealed, err := e.custody.Seal(ctx, materialBinding(material), result.Material)
+	sealed, err := e.custody.Seal(ctx, binding, result.Material)
 	if err != nil {
 		return nil, werr.Wrapf(err, "sealing this signer's share")
 	}
 
-	material.SealedBytes = sealed.Encode()
-	material.SealedHash = artifact.Hash(material.SealedBytes)
+	sealedBytes := sealed.Encode()
+
+	// Pending, never active: a share becomes usable only when the account
+	// certificate activates it, and one marked active here would be a share
+	// the quarantine sweeps must then refuse to touch. The persisting service
+	// stamps the instants the row is written at.
+	material, err := account.NewMaterial(account.MaterialParams{
+		AccountID:      adopted.AccountID,
+		KeyEpoch:       adopted.KeyEpoch,
+		PublicKey:      result.PublicKey,
+		Suite:          block.Suite,
+		BackendVersion: block.BackendVersion,
+		SealedBytes:    sealedBytes,
+		SealedHash:     artifact.Hash(sealedBytes),
+	}, e.now())
+	if err != nil {
+		return nil, werr.Wrapf(err, "storing this signer's share")
+	}
 
 	return material, nil
 }

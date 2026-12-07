@@ -48,7 +48,7 @@ func businessPrincipal(
 		ID:                 uid,
 		Login:              login,
 		Role:               role,
-		State:              auth.UserActive,
+		State:              auth.UserStateActive,
 		PasswordPHC:        "fixture",
 		CredentialsVersion: 1,
 		CreatedAt:          now,
@@ -58,7 +58,7 @@ func businessPrincipal(
 		ID:                 sid,
 		UserID:             uid,
 		TokenVerifier:      [32]byte{},
-		State:              auth.SessionAuthenticated,
+		State:              auth.SessionStateAuthenticated,
 		CredentialsVersion: 1,
 		CreatedAt:          now,
 		ExpiresAt:          now.Add(time.Hour),
@@ -170,7 +170,7 @@ func TestDecisionRevalidationAndOriginalActor(t *testing.T) {
 		require.Equal(t, before, live.read(t, row.IntentID).Decision.ArtifactBytes)
 		events := live.auditEvents(t)
 		require.Len(t, events, 1)
-		require.Equal(t, string(audit.ActorHuman), events[0].Actor.Kind)
+		require.Equal(t, string(audit.ActorKindHuman), events[0].Actor.Kind)
 		require.Equal(t, first.UserID().UUID(), events[0].Actor.UserID.Val)
 		require.Equal(t, "First", events[0].Actor.LoginSnapshot.Val)
 		require.NoError(t, resetBusinessUser(t.Context(), live.handle, live.manager, first))

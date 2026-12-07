@@ -1,0 +1,19 @@
+package pairing
+
+// HubFrameKind classifies one inbound Hub frame into the plane that handles
+// it. HubFrameUnknown is the contract's unknown required frame, which closes
+// the session rather than being ignored; a frame that carries no kind at all
+// is treated the same way.
+//
+// Ceremony_abort is the Hub's own statement that one ceremony attempt is over.
+// It travels the MPC lane rather than the control one (route(),
+// transport/announcementresponder): an abort must reach a run that can hold
+// the control strand for the whole of a multi-round ceremony, and the MPC lane
+// is the path already built to carry an attempt-scoped instruction past that.
+// Directory_activity records a correlated reply already consumed by the
+// adapter.
+//
+// ENUM(unknown, hello, heartbeat, control, envelope, relay_stored, error, ceremony_abort, directory_activity)
+//
+//go:generate go tool go-enum --values --noprefix --prefix HubFrame
+type HubFrameKind string

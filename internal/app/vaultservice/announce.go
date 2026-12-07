@@ -53,7 +53,12 @@ func (a *Announcements) Announce(
 		}
 
 		_, appendErr := a.service.auditor.Append(
-			ctx, audit.VaultSubject(persisted.VaultID), audit.EventVaultInvited, persisted.VaultHash, a.service.now())
+			ctx,
+			audit.VaultSubject(persisted.VaultID),
+			audit.EventTypeVaultInvited,
+			persisted.VaultHash,
+			a.service.now(),
+		)
 		if appendErr != nil {
 			return werr.Wrapf(appendErr, "recording the received vault")
 		}

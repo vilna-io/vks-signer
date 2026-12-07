@@ -168,7 +168,7 @@ func TestControlAccountCertificateRefusesAConflictingCertificate(t *testing.T) {
 	frame := self.announce(t, sample.certificateControl(certificate, nil))
 
 	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 
 	// The certificate frame declares no correlation of its own, so the artifact
 	// supplies all four — the DKG attempt included. An account whose

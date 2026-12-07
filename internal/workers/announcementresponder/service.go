@@ -273,7 +273,7 @@ func (w *Worker) Announce(
 	case pairing.ControlAccountClosed:
 		return w.accountClosed(ctx, about)
 	default:
-		return nil, werr.Wrapf(errorz.BackendFailure, "control class %d is not one this signer handles", control.Class)
+		return nil, werr.Wrapf(errorz.BackendFailure, "control class %q is not one this signer handles", control.Class)
 	}
 }
 
@@ -290,7 +290,9 @@ func (w *Worker) AbortNativeAttempts(ctx context.Context) error {
 	var failures []error
 
 	for _, aborted := range w.relay.AbortNativeAttempts() {
-		_, err := w.failNative(ctx, aborted, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
+		_, err := w.failNative(
+			ctx, aborted.AttemptID, aborted.Kind, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost,
+		)
 		if err != nil {
 			failures = append(failures, err)
 		}
@@ -332,10 +334,10 @@ func (w *Worker) extendOnFreshAdmission(ctx context.Context, control pairing.Con
 // owns its kind, and reports whether THIS call is the one that recorded it.
 // Both services commit the transition in one transaction of their own.
 func (w *Worker) failNative(
-	ctx context.Context, attempt *account.Attempt, state account.AttemptState, reason string,
+	ctx context.Context, attemptID ids.AttemptID, kind account.AttemptKind, state account.AttemptState, reason string,
 ) (bool, error) {
-	if attempt.Kind == account.AttemptKindSigning {
-		recorded, err := w.transactions.FailSigning(ctx, attempt.AttemptID, state, reason)
+	if kind == account.AttemptKindSigning {
+		recorded, err := w.transactions.FailSigning(ctx, attemptID, state, reason)
 		if err != nil {
 			return false, werr.Wrapf(err, "ending the signing attempt")
 		}
@@ -343,7 +345,7 @@ func (w *Worker) failNative(
 		return recorded, nil
 	}
 
-	recorded, err := w.ceremonies.Fail(ctx, attempt.AttemptID, state, reason)
+	recorded, err := w.ceremonies.Fail(ctx, attemptID, state, reason)
 	if err != nil {
 		return false, werr.Wrapf(err, "ending the ceremony attempt")
 	}

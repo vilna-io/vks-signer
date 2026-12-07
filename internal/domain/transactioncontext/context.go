@@ -8,16 +8,12 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
+// Reason is why a context lookup of one input is unavailable.
+//
+// ENUM(NotConfigured=not_configured, Timeout=timeout, Unreachable=unreachable, WrongNetwork=wrong_network, InvalidResponse=invalid_response, RPCError=rpc_error)
+//
+//go:generate go tool go-enum --values
 type Reason string
-
-const (
-	NotConfigured   Reason = "not_configured"
-	Timeout         Reason = "timeout"
-	Unreachable     Reason = "unreachable"
-	WrongNetwork    Reason = "wrong_network"
-	InvalidResponse Reason = "invalid_response"
-	RPCError        Reason = "rpc_error"
-)
 
 type Outpoint struct {
 	TxID string

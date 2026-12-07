@@ -30,7 +30,7 @@ func Account() *account.Account {
 
 	now := time.Now()
 
-	adopted, adoptErr := account.New(ids.VaultID(vaultID), *manifest, now)
+	adopted, adoptErr := account.NewAccount(ids.VaultID(vaultID), *manifest, now)
 	if adoptErr != nil {
 		// account.New refuses only a manifest whose family the vocabulary
 		// does not declare -- unreachable for a manifest that passed

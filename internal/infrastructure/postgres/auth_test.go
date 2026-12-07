@@ -230,7 +230,7 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 		ID:                 uid,
 		Login:              "Owner",
 		Role:               auth.RoleOwner,
-		State:              auth.UserPending,
+		State:              auth.UserStatePending,
 		PasswordPHC:        "phc",
 		TemporaryExpiresAt: null.From(now.Add(time.Hour)),
 		CredentialsVersion: 1,
@@ -240,7 +240,7 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 	session := auth.Session{
 		ID:                 sid,
 		UserID:             uid,
-		State:              auth.SessionActivationRequired,
+		State:              auth.SessionStateActivationRequired,
 		CredentialsVersion: 1,
 		CreatedAt:          now,
 		ExpiresAt:          now.Add(time.Hour),
@@ -361,7 +361,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 		ID:                 uid,
 		Login:              "Operator",
 		Role:               auth.RoleOperator,
-		State:              auth.UserActive,
+		State:              auth.UserStateActive,
 		PasswordPHC:        "phc",
 		CredentialsVersion: 1,
 		CreatedAt:          now,
@@ -424,7 +424,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 	session := auth.Session{
 		ID:                 sid,
 		UserID:             uid,
-		State:              auth.SessionAuthenticated,
+		State:              auth.SessionStateAuthenticated,
 		CredentialsVersion: 1,
 		CreatedAt:          now,
 		ExpiresAt:          now.Add(time.Hour),
@@ -528,14 +528,14 @@ func TestAuthUserPagesIncludeDeletedAndStableTies(t *testing.T) {
 			ID:                 id,
 			Login:              []string{"Charlie", "Alpha", "Bravo"}[index],
 			Role:               auth.RoleOperator,
-			State:              auth.UserActive,
+			State:              auth.UserStateActive,
 			PasswordPHC:        "phc",
 			CredentialsVersion: 1,
 			CreatedAt:          now,
 			UpdatedAt:          now,
 		}
 		if index == 2 {
-			users[index].State = auth.UserDeleted
+			users[index].State = auth.UserStateDeleted
 			users[index].PasswordPHC = ""
 		}
 		require.NoError(

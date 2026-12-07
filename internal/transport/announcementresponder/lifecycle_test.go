@@ -527,23 +527,34 @@ func TestAPanickingControlReactionEndsTheProcessRatherThanCrashingIt(t *testing.
 func TestAFrameOutsideTheContractEndsTheProcess(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	self.pairings.appear()
-	self.expectSession(t)
+	// The zero kind is a frame that never said what it is: it ends the session
+	// the same way the explicit unknown kind does.
+	for name, kind := range map[string]pairing.HubFrameKind{
+		"the unknown kind": pairing.HubFrameUnknown,
+		"the zero kind":    "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	self.start(t)
+			dialer := alwaysOpens()
+			self := newHarness(t, dialer, nil)
+			self.pairings.appear()
+			self.expectSession(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+			self.start(t)
 
-	stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameUnknown})
+			stream := dialer.stream(t, 0)
+			self.handshake(t, stream)
+			self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	err := self.failure(t)
+			stream.push(t, pairing.HubFrame{Kind: kind})
 
-	require.Error(t, err)
-	require.ErrorContains(t, err, "outside the V1 contract")
+			err := self.failure(t)
+
+			require.Error(t, err)
+			require.ErrorContains(t, err, "outside the V1 contract")
+		})
+	}
 }
 
 // The same refusal through the other door: the adapter itself could not map

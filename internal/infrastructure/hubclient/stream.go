@@ -57,15 +57,13 @@ func newStream(
 	}
 }
 
-var _ pairing.Stream = (*Stream)(nil)
-
 // Send maps and writes one outbound frame. One goroutine at a time: the
 // session runs a single serialized writer, which is what the underlying
 // stream allows.
 func (s *Stream) Send(frame pairing.SignerFrame) error {
 	if frame.Kind == pairing.SignerFrameDirectoryRequest && frame.DirectoryRequest != nil {
 		s.lookupMu.Lock()
-		_, pending := s.pending[frame.DirectoryRequest.RequestID]
+		_, pending := s.pending[frame.DirectoryRequest.RequestID.UUID()]
 		s.lookupMu.Unlock()
 		if !pending {
 			return nil

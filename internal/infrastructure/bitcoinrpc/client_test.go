@@ -80,7 +80,7 @@ func TestCheckedBatchExactSatoshiNullAndRPCError(t *testing.T) {
 	require.Equal(t, "1", got[0].Amount)
 	require.Equal(t, "available", got[0].Status)
 	require.Equal(t, "not_found", got[1].Status)
-	require.Equal(t, tc.RPCError, got[2].Reason)
+	require.Equal(t, tc.ReasonRPCError, got[2].Reason)
 }
 func TestWrongNetworkStopsBeforeInputQuery(t *testing.T) {
 	t.Parallel()
@@ -94,7 +94,7 @@ func TestWrongNetworkStopsBeforeInputQuery(t *testing.T) {
 		time.Second,
 	).Lookup(t.Context(), rpcsource.Config{Endpoint: server.URL}, "bip122:"+genesis[:32], []tc.Outpoint{{}})
 	require.Equal(t, int32(1), calls.Load())
-	require.Equal(t, tc.WrongNetwork, got[0].Reason)
+	require.Equal(t, tc.ReasonWrongNetwork, got[0].Reason)
 }
 func TestBatchCorruptionDoesNotFabricateNull(t *testing.T) {
 	t.Parallel()
@@ -121,7 +121,7 @@ func TestBatchCorruptionDoesNotFabricateNull(t *testing.T) {
 				time.Second,
 			).Lookup(t.Context(), rpcsource.Config{Endpoint: server.URL}, "bip122:"+genesis[:32], []tc.Outpoint{{}, {}})
 			for _, result := range got {
-				require.Equal(t, tc.InvalidResponse, result.Reason)
+				require.Equal(t, tc.ReasonInvalidResponse, result.Reason)
 			}
 		})
 	}
@@ -163,13 +163,13 @@ func TestTimeoutRedirectAndOversizeAreSanitized(t *testing.T) {
 			}))
 			defer server.Close()
 			timeout := time.Second
-			expected := tc.InvalidResponse
+			expected := tc.ReasonInvalidResponse
 			if mode == "timeout" {
 				timeout = 10 * time.Millisecond
-				expected = tc.Timeout
+				expected = tc.ReasonTimeout
 			}
 			if mode == "redirect" {
-				expected = tc.RPCError
+				expected = tc.ReasonRPCError
 			}
 			got := New(
 				timeout,
@@ -189,5 +189,5 @@ func TestUnreachableSourceReturnsOnlyStableReason(t *testing.T) {
 		Headers: map[string]string{"Authorization": "secret"}}, "bip122:"+genesis[:32], []tc.Outpoint{{}})
 	require.Len(t, got, 1)
 	require.Equal(t, "unavailable", got[0].Status)
-	require.Equal(t, tc.Unreachable, got[0].Reason)
+	require.Equal(t, tc.ReasonUnreachable, got[0].Reason)
 }

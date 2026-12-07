@@ -60,15 +60,15 @@ func TestPrincipalRejectsStaleCredentials(t *testing.T) {
 	t.Parallel()
 	uid := ids.NewUserID()
 	sid := ids.NewSessionID()
-	user := auth.User{ID: uid, Login: "Owner", Role: auth.RoleOwner, State: auth.UserActive, CredentialsVersion: 2}
-	session := auth.Session{ID: sid, UserID: uid, State: auth.SessionAuthenticated, CredentialsVersion: 2}
+	user := auth.User{ID: uid, Login: "Owner", Role: auth.RoleOwner, State: auth.UserStateActive, CredentialsVersion: 2}
+	session := auth.Session{ID: sid, UserID: uid, State: auth.SessionStateAuthenticated, CredentialsVersion: 2}
 	p, err := auth.NewPrincipal(session, user)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.UserID() != uid || p.SessionID() != sid || p.Login() != "Owner" || p.CredentialsVersion() != 2 ||
 		p.Role() != auth.RoleOwner ||
-		p.State() != auth.SessionAuthenticated {
+		p.State() != auth.SessionStateAuthenticated {
 		t.Fatal("incorrect principal")
 	}
 	session.CredentialsVersion = 1
@@ -77,7 +77,7 @@ func TestPrincipalRejectsStaleCredentials(t *testing.T) {
 		t.Fatal("accepted stale session")
 	}
 	session.CredentialsVersion = 2
-	user.State = auth.UserDeleted
+	user.State = auth.UserStateDeleted
 	_, err = auth.NewPrincipal(session, user)
 	if !errors.Is(err, auth.ErrUnauthorized) {
 		t.Fatal("accepted deleted user")

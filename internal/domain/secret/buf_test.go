@@ -1,4 +1,4 @@
-package secretbuf_test
+package secret_test
 
 import (
 	"encoding/json"
@@ -11,14 +11,14 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 func TestBufDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 	t.Parallel()
 
-	secret := []byte{0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04}
-	buf := secretbuf.Wrap(slices.Clone(secret))
+	plain := []byte{0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03, 0x04}
+	buf := secret.WrapBuf(slices.Clone(plain))
 
 	// Every position fmt can reach. %v is the one that matters: it is what a
 	// structured logger uses for an unknown type, and it is what prints raw
@@ -28,8 +28,8 @@ func TestBufDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 		fmt.Sprintf("%s", buf),
 		fmt.Sprintf("%#v", buf),
 		fmt.Sprintf("%v", *buf),
-		fmt.Sprintf("%v", struct{ Key *secretbuf.Buf }{buf}),
-		fmt.Sprintf("%v", []*secretbuf.Buf{buf}),
+		fmt.Sprintf("%v", struct{ Key *secret.Buf }{buf}),
+		fmt.Sprintf("%v", []*secret.Buf{buf}),
 		werr.Wrapf(errors.New("wrapping"), "%v", buf).Error(),
 	}
 
@@ -52,7 +52,7 @@ func TestBufDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 func TestZeroOverwritesTheBuffer(t *testing.T) {
 	t.Parallel()
 
-	buf := secretbuf.Wrap([]byte{1, 2, 3, 4})
+	buf := secret.WrapBuf([]byte{1, 2, 3, 4})
 	view := buf.Bytes()
 	buf.Zero()
 
@@ -69,12 +69,12 @@ func TestZeroOverwritesTheBuffer(t *testing.T) {
 // redactedRendering is what every rendering of a Buf must produce, whatever
 // the verb. Spelled out here rather than imported so the test states the
 // contract independently of the constant the implementation happens to use.
-const redactedRendering = "secretbuf.Buf(redacted)"
+const redactedRendering = "secret.Buf(redacted)"
 
 func TestBufDoesNotLeakThroughNumericVerbs(t *testing.T) {
 	t.Parallel()
 
-	buf := secretbuf.Wrap([]byte{0xde, 0xad, 0xbe, 0xef})
+	buf := secret.WrapBuf([]byte{0xde, 0xad, 0xbe, 0xef})
 
 	// fmt consults Stringer for %v, %s, %q, %x and %X only. Every other verb
 	// falls through to the reflection printer, which reads the unexported
@@ -105,7 +105,7 @@ func TestBufDoesNotLeakThroughNumericVerbs(t *testing.T) {
 func TestNewReturnsAZeroedBufferOfTheRequestedLength(t *testing.T) {
 	t.Parallel()
 
-	buf := secretbuf.New(32)
+	buf := secret.NewBuf(32)
 	if got := buf.Len(); got != 32 {
 		require.FailNow(t, "assertion failed", "Len() = %d, want 32", got)
 	}
@@ -131,7 +131,7 @@ func TestWrapAliasesTheCallersSliceSoZeroReachesIt(t *testing.T) {
 	// caller's own array: a Wrap that copied would leave the original secret
 	// live in the heap after the caller believed it had zeroized it.
 	original := []byte{1, 2, 3, 4}
-	secretbuf.Wrap(original).Zero()
+	secret.WrapBuf(original).Zero()
 
 	for i, b := range original {
 		if b != 0 {
@@ -153,7 +153,7 @@ func TestNilBufIsInert(t *testing.T) {
 	// on an error path, a field never populated. Panicking there would turn a
 	// missing secret into a crash inside a defer, which is how a zeroization
 	// defer stops running for every other secret in the same function.
-	var buf *secretbuf.Buf
+	var buf *secret.Buf
 
 	buf.Zero()
 
@@ -184,7 +184,7 @@ func TestStringerAndGoStringerRedactForNonFmtConsumers(t *testing.T) {
 	// Stringer field, a text/template, an explicit call -- so this test
 	// exercises them through the interfaces rather than through fmt, and is
 	// now the only coverage either method has.
-	buf := secretbuf.Wrap([]byte{0xde, 0xad, 0xbe, 0xef})
+	buf := secret.WrapBuf([]byte{0xde, 0xad, 0xbe, 0xef})
 
 	var stringer fmt.Stringer = buf
 	if got := stringer.String(); got != redactedRendering {

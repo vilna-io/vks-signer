@@ -32,7 +32,7 @@ var userListSpec = paging.NewSpec(
 )
 
 func ownerRows(rows currentRows) error {
-	if rows.session.State != auth.SessionAuthenticated || rows.user.Role != auth.RoleOwner {
+	if rows.session.State != auth.SessionStateAuthenticated || rows.user.Role != auth.RoleOwner {
 		return auth.ErrForbidden
 	}
 
@@ -67,7 +67,7 @@ func userView(user auth.User) view.AuthUser {
 		UpdatedAt:           user.UpdatedAt,
 		ActivationExpiresAt: null.Null[time.Time]{},
 	}
-	if user.State == auth.UserPending {
+	if user.State == auth.UserStatePending {
 		result.ActivationExpiresAt = user.TemporaryExpiresAt
 	}
 
@@ -233,7 +233,7 @@ func (s *Service) mutableOperator(ctx context.Context, id auth.UserID) (*auth.Us
 	if user.Role == auth.RoleOwner {
 		return nil, auth.ErrOwnerProtected
 	}
-	if user.State == auth.UserDeleted {
+	if user.State == auth.UserStateDeleted {
 		return nil, auth.ErrStateConflict
 	}
 
@@ -280,11 +280,10 @@ func (s *Service) DeleteUser(
 		if txErr != nil {
 			return txErr
 		}
-		user.State = auth.UserDeleted
-		user.PasswordPHC = ""
-		user.TemporaryExpiresAt = null.Null[time.Time]{}
-		user.CredentialsVersion++
-		user.UpdatedAt = s.now()
+		txErr = user.Delete(s.now())
+		if txErr != nil {
+			return operationError("Delete", txErr)
+		}
 
 		return s.replaceUserAccess(ctx, *user)
 	}))
@@ -305,17 +304,9 @@ func (s *Service) createUserLocked(
 	if err != nil {
 		return view.AuthCredentialsIssued{}, err
 	}
-	user := auth.User{
-		HasTOTP:            false,
-		ID:                 candidate.UserID,
-		Login:              dto.Login,
-		Role:               auth.RoleOperator,
-		State:              auth.UserPending,
-		PasswordPHC:        candidate.PasswordHash,
-		TemporaryExpiresAt: null.From(candidate.ExpiresAt),
-		CredentialsVersion: 1,
-		CreatedAt:          s.now(),
-		UpdatedAt:          s.now(),
+	user, err := candidate.user(dto.Login, auth.RoleOperator, s.now())
+	if err != nil {
+		return view.AuthCredentialsIssued{}, err
 	}
 	err = s.repo.InsertUser(ctx, user)
 	if err != nil {
@@ -345,12 +336,10 @@ func (s *Service) resetUserLocked(
 	if err != nil {
 		return view.AuthCredentialsIssued{}, err
 	}
-	user.HasTOTP = false
-	user.State = auth.UserPending
-	user.PasswordPHC = candidate.PasswordHash
-	user.TemporaryExpiresAt = null.From(candidate.ExpiresAt)
-	user.CredentialsVersion++
-	user.UpdatedAt = s.now()
+	err = user.ResetCredentials(candidate.PasswordHash, candidate.ExpiresAt, s.now())
+	if err != nil {
+		return view.AuthCredentialsIssued{}, operationError("ResetCredentials", err)
+	}
 	err = s.replaceUserAccess(ctx, *user)
 	if err != nil {
 		return view.AuthCredentialsIssued{}, err

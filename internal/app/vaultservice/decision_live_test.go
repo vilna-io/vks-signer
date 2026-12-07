@@ -56,7 +56,7 @@ func TestDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 
 	events := live.auditEvents(t)
 	require.Len(t, events, 1)
-	require.Equal(t, string(audit.EventVaultAccepted), events[0].EventType)
+	require.Equal(t, string(audit.EventTypeVaultAccepted), events[0].EventType)
 	require.Equal(t, stored.Acceptance.ArtifactHash, events[0].EventPayloadHash)
 }
 
@@ -409,7 +409,7 @@ func (p poisonedAuditor) AppendWithActor(
 ) (*audit.Event, error) {
 	value, err := p.Append(ctx, subject, event, hash, now)
 	if value != nil {
-		value.ActorKind = audit.ActorHuman
+		value.ActorKind = audit.ActorKindHuman
 		value.Actor = &actor
 	}
 

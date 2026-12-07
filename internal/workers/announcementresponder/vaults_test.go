@@ -85,7 +85,7 @@ func TestControlVaultInvitationRefusesOneIdentifierWithDifferentBytesAndRecordsI
 	frame := self.announce(t, sample.vaultControl())
 
 	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 
 	// A vault is the whole subject: the refusal names it as the local resource
 	// and claims nothing about an account, a manifest, an epoch or an attempt,

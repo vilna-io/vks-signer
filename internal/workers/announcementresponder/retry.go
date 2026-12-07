@@ -29,7 +29,7 @@ type retainedEnvelope struct {
 }
 
 type relayAttachment struct {
-	link       pairing.Link
+	link       Link
 	stop       chan struct{}
 	done       chan struct{}
 	stopOnce   sync.Once
@@ -37,7 +37,7 @@ type relayAttachment struct {
 	identity   *byte
 }
 
-func newRelayAttachment(link pairing.Link) *relayAttachment {
+func newRelayAttachment(link Link) *relayAttachment {
 	return &relayAttachment{
 		link:       link,
 		stop:       make(chan struct{}),

@@ -130,7 +130,7 @@ func TestAcceptedInputsBothKindsAndReleasedLocks(t *testing.T) {
 		fixture := &contextFixture{
 			t:                   t,
 			transaction:         fixtureTransaction(t, kind),
-			unavailable:         tc.Unreachable,
+			unavailable:         tc.ReasonUnreachable,
 			replaceDuringLookup: true,
 		}
 		sourceID := ids.RPCSourceID(uuid.New())
@@ -153,13 +153,13 @@ func TestAcceptedInputsBothKindsAndReleasedLocks(t *testing.T) {
 		require.Len(t, got.Items, 1)
 		require.True(t, got.Items[0].SourceID.Valid)
 		require.Equal(t, sourceID, got.Items[0].SourceID.Val)
-		require.Equal(t, tc.Unreachable, got.Items[0].Result.Reason)
+		require.Equal(t, tc.ReasonUnreachable, got.Items[0].Result.Reason)
 		require.Equal(t, tx.StatePendingDecision, fixture.transaction.State)
 		require.Equal(t, before, string(fixture.transaction.IntentBytes))
 		fixture.source = nil
 		got, err = consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
 		require.NoError(t, err)
-		require.Equal(t, tc.NotConfigured, got.Items[0].Result.Reason)
+		require.Equal(t, tc.ReasonNotConfigured, got.Items[0].Result.Reason)
 		require.False(t, got.Items[0].SourceID.Valid)
 		require.Equal(t, 1, fixture.calls)
 		fixture.denied = true

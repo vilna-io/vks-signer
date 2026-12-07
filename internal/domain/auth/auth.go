@@ -14,76 +14,37 @@ type UserID = ids.UserID
 type SessionID = ids.SessionID
 type GenerationID = ids.GenerationID
 
+// Role is what a local user may do: the owner manages users and the node, an
+// operator works within what the owner grants.
+//
+// ENUM(owner, operator)
+//
+//go:generate go tool go-enum --values
 type Role string
 
-const (
-	RoleOwner    Role = "owner"
-	RoleOperator Role = "operator"
-)
-
-func (r Role) Valid() bool { return r == RoleOwner || r == RoleOperator }
-
+// UserState is a user's lifecycle: pending until the temporary password is
+// replaced, active afterwards, deleted for good. The moves between them are the
+// commands of User.
+//
+// ENUM(pending, active, deleted)
 type UserState string
 
-const (
-	UserPending UserState = "pending"
-	UserActive  UserState = "active"
-	UserDeleted UserState = "deleted"
-)
-
-func (s UserState) Valid() bool { return s == UserPending || s == UserActive || s == UserDeleted }
-
+// SessionState is how far a session got: a limited session carries a user to
+// the factor or password step it still owes, and only an authenticated one
+// reaches the protected operations.
+//
+// ENUM(activation_required, TOTPRequired=totp_required, TOTPSetupRequired=totp_setup_required, authenticated)
 type SessionState string
 
-const (
-	SessionActivationRequired SessionState = "activation_required"
-	SessionTOTPRequired       SessionState = "totp_required"
-	SessionTOTPSetupRequired  SessionState = "totp_setup_required"
-	SessionAuthenticated      SessionState = "authenticated"
-)
-
-func (s SessionState) Valid() bool {
-	return s == SessionActivationRequired || s == SessionTOTPRequired || s == SessionTOTPSetupRequired ||
-		s == SessionAuthenticated
-}
-
+// Policy is whether a second factor is off, allowed or demanded of every user.
+//
+// ENUM(disabled, optional, required)
 type Policy string
 
-const (
-	PolicyDisabled Policy = "disabled"
-	PolicyOptional Policy = "optional"
-	PolicyRequired Policy = "required"
-)
-
-func (p Policy) Valid() bool {
-	return p == PolicyDisabled || p == PolicyOptional || p == PolicyRequired
-}
-
 // Action names fixed application operations, not configurable permissions.
+//
+// ENUM(read_work, decide_transaction, manage_node, manage_users, read_audit, manage_credentials)
 type Action string
-
-const (
-	ActionReadWork          Action = "read_work"
-	ActionDecideTransaction Action = "decide_transaction"
-	ActionManageNode        Action = "manage_node"
-	ActionManageUsers       Action = "manage_users"
-	ActionReadAudit         Action = "read_audit"
-	ActionManageCredentials Action = "manage_credentials"
-)
-
-func (a Action) Valid() bool {
-	switch a {
-	case ActionReadWork,
-		ActionDecideTransaction,
-		ActionManageNode,
-		ActionManageUsers,
-		ActionReadAudit,
-		ActionManageCredentials:
-		return true
-	default:
-		return false
-	}
-}
 
 type User struct {
 	// HasTOTP is a derived read projection, never factor verification authority.
@@ -110,20 +71,16 @@ type Session struct {
 	IdleExpiresAt      time.Time
 }
 
+// InitializationState is how far this signer's local access got: no owner yet,
+// an owner provisioned over an older install, or the initial owner in place.
+//
+// ENUM(fresh_pending, legacy_pending, provisioned)
 type InitializationState string
 
-const (
-	InitializationFreshPending  InitializationState = "fresh_pending"
-	InitializationLegacyPending InitializationState = "legacy_pending"
-	InitializationProvisioned   InitializationState = "provisioned"
-)
-
+// UserOrderBy is the closed storage-order vocabulary for the user list.
+//
+// ENUM(created_at, login)
 type UserOrderBy string
-
-const (
-	UserOrderByCreatedAt UserOrderBy = "created_at"
-	UserOrderByLogin     UserOrderBy = "login"
-)
 
 type Settings struct {
 	InitializationState InitializationState
@@ -144,12 +101,10 @@ type TOTP struct {
 	LastAcceptedStep null.Null[int64]
 }
 
+// ConfirmationKind is the factor a sensitive operation is confirmed with.
+//
+// ENUM(password, TOTP=totp)
 type ConfirmationKind string
-
-const (
-	ConfirmationPassword ConfirmationKind = "password"
-	ConfirmationTOTP     ConfirmationKind = "totp"
-)
 
 type Confirmation struct {
 	Kind     ConfirmationKind
@@ -181,7 +136,7 @@ func NewPrincipal(session Session, user User) (Principal, error) {
 	if !validPrincipalUser(user) || !validPrincipalSession(session, user) {
 		return Principal{}, ErrUnauthorized
 	}
-	if (user.State == UserPending) != (session.State == SessionActivationRequired) {
+	if (user.State == UserStatePending) != (session.State == SessionStateActivationRequired) {
 		return Principal{}, ErrUnauthorized
 	}
 	_, err := NormalizeLogin(user.Login)
@@ -253,11 +208,11 @@ func asciiAlphanumeric(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 func validPrincipalUser(user User) bool {
-	return user.State != UserDeleted && user.Role.Valid() && user.State.Valid() && !user.ID.IsZero()
+	return user.State != UserStateDeleted && user.Role.IsValid() && user.State.IsValid() && !user.ID.IsZero()
 }
 func validPrincipalSession(session Session, user User) bool {
 	return session.UserID == user.ID && session.CredentialsVersion > 0 &&
 		session.CredentialsVersion == user.CredentialsVersion &&
-		session.State.Valid() &&
+		session.State.IsValid() &&
 		!session.ID.IsZero()
 }

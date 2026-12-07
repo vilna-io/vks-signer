@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/transition"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -88,7 +89,7 @@ func TestTransactionCommandsWalkTheWholeTable(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, move.target, value.State)
 				} else {
-					require.ErrorIs(t, err, transaction.ErrTransitionForbidden)
+					require.ErrorIs(t, err, transition.ErrForbidden)
 					require.Equal(t, from, value.State, "a refused move left the row as it was")
 				}
 			})
@@ -172,15 +173,15 @@ func TestTheTwoRefusalStatesHaveNoWriter(t *testing.T) {
 		value := transactionIn(state)
 
 		require.ErrorIs(t, value.Approve(&transaction.StoredDecision{}, signingInstant()),
-			transaction.ErrTransitionForbidden)
+			transition.ErrForbidden)
 		require.ErrorIs(t, value.Reject(&transaction.StoredDecision{}, signingInstant()),
-			transaction.ErrTransitionForbidden)
+			transition.ErrForbidden)
 		require.ErrorIs(t, value.StartSigning(ids.AttemptID(uuid.Must(uuid.NewV7())), signingInstant()),
-			transaction.ErrTransitionForbidden)
+			transition.ErrForbidden)
 		require.ErrorIs(t, value.MarkSigned(&transaction.StoredResult{}, signingInstant()),
-			transaction.ErrTransitionForbidden)
+			transition.ErrForbidden)
 		require.ErrorIs(t, value.Fail(transaction.ReasonIntentInvalid, signingInstant()),
-			transaction.ErrTransitionForbidden)
+			transition.ErrForbidden)
 		require.Equal(t, state, value.State)
 	}
 }
@@ -245,4 +246,16 @@ func TestParticipationCompletesOnlyTheLocalWork(t *testing.T) {
 	require.Equal(t, attempt, value.SigningAttemptID)
 	require.Equal(t, signingInstant(), value.UpdatedAt)
 	require.NoError(t, value.StartSigning(ids.AttemptID(uuid.Must(uuid.NewV7())), signingInstant()))
+}
+
+// A state no table declares allows nothing, so a row holding a value the code
+// does not know fails closed instead of walking out of it.
+func TestAnUndeclaredStateAllowsNoCommand(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, time.September, 10, 9, 0, 0, 0, time.UTC)
+
+	require.ErrorIs(t, transactionIn("bogus").Approve(&transaction.StoredDecision{}, now), transition.ErrForbidden)
+	require.ErrorIs(t, transactionIn("bogus").StartSigning(ids.AttemptID{}, now), transition.ErrForbidden)
+	require.ErrorIs(t, transactionIn("bogus").Fail("code", now), transition.ErrForbidden)
 }

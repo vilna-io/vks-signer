@@ -152,9 +152,10 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	transactioncontextserviceAuthorizer := transactioncontextservice.ProvideAuthorizer(authService)
 	transactions := transactioncontextservice.ProvideTransactions(transactionRepo)
 	sources := transactioncontextservice.ProvideSources(rpcSourceRepo)
+	transactioncontextserviceProtector := ProvideTransactionContextProtector(custodian)
 	bitcoinrpcClient := ProvideBitcoinRPC(httpCfg)
 	lookup := transactioncontextservice.ProvideLookup(bitcoinrpcClient)
-	transactioncontextserviceService := transactioncontextservice.New(transactioncontextserviceManager, transactioncontextserviceAuthorizer, transactions, sources, protector, lookup, v2, v)
+	transactioncontextserviceService := transactioncontextservice.New(transactioncontextserviceManager, transactioncontextserviceAuthorizer, transactions, sources, transactioncontextserviceProtector, lookup, v2, v)
 	transactionContextService := handlers.ProvideTransactionContextService(transactioncontextserviceService)
 	handlersDependencies := handlers.Dependencies{
 		Auth:               handlersAuthService,
@@ -188,9 +189,9 @@ func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg conf
 	manager := postgres.NewManager(database)
 	authserviceManager := authservice.ProvideManager(manager)
 	passwordHasher := authcrypto.NewPasswordHasher()
-	authPasswordHasher := authcrypto.ProvidePasswordHasher(passwordHasher)
+	authservicePasswordHasher := authcrypto.ProvidePasswordHasher(passwordHasher)
 	totpCodes := authcrypto.NewTOTPCodes()
-	authTOTPCodes := authcrypto.ProvideTOTPCodes(totpCodes)
+	authserviceTOTPCodes := authcrypto.ProvideTOTPCodes(totpCodes)
 	totpProtector := ProvideAuthProtector(custodian)
 	v, err := ProvideAuthSignerID(custodian)
 	if err != nil {
@@ -198,6 +199,6 @@ func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg conf
 	}
 	v2 := ProvideClock()
 	authserviceConfig := ProvideAuthConfig(cfg)
-	service := authservice.New(repository, authserviceManager, authPasswordHasher, authTOTPCodes, totpProtector, v, v2, authserviceConfig)
+	service := authservice.New(repository, authserviceManager, authservicePasswordHasher, authserviceTOTPCodes, totpProtector, v, v2, authserviceConfig)
 	return service, nil
 }

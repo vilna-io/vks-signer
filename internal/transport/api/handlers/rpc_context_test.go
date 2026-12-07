@@ -121,15 +121,15 @@ func rpcHandlerPrincipal(t *testing.T, role auth.Role, now time.Time) (*authserv
 		ID:                 ids.UserID(uuid.New()),
 		Login:              "rpc-handler-user",
 		Role:               role,
-		State:              auth.UserActive,
+		State:              auth.UserStateActive,
 		CredentialsVersion: 1,
 	}
-	session := auth.Session{ID: ids.SessionID(uuid.New()), UserID: user.ID, State: auth.SessionAuthenticated,
+	session := auth.Session{ID: ids.SessionID(uuid.New()), UserID: user.ID, State: auth.SessionStateAuthenticated,
 		CredentialsVersion: 1, ExpiresAt: now.Add(time.Hour), IdleExpiresAt: now.Add(time.Hour)}
 	principal, err := auth.NewPrincipal(session, user)
 	require.NoError(t, err)
 	rows := &authtest.Rows{User: user, Session: &session, Settings: auth.Settings{
-		Policy: auth.PolicyOptional, InitializationState: auth.InitializationProvisioned,
+		Policy: auth.PolicyOptional, InitializationState: auth.InitializationStateProvisioned,
 	}}
 	service := authservice.New(
 		rows,
@@ -282,7 +282,11 @@ func TestHandler_DeleteRPCSource(t *testing.T) {
 	require.Empty(t, storage.sources)
 	require.Equal(
 		t,
-		[]audit.EventType{audit.EventRPCSourceReplaced, audit.EventRPCSourceDeleted, audit.EventRPCSourceDeleted},
+		[]audit.EventType{
+			audit.EventTypeRPCSourceReplaced,
+			audit.EventTypeRPCSourceDeleted,
+			audit.EventTypeRPCSourceDeleted,
+		},
 		storage.events,
 	)
 	require.Zero(t, storage.networkCalls)
@@ -336,7 +340,7 @@ func TestHandler_GetTransactionContext(t *testing.T) {
 	source := seedHandlerSource(t, storage)
 	for _, result := range []tc.Result{
 		{Status: "available", Amount: "1", ScriptPubKey: "0014", BestBlockHash: strings.Repeat("b", 64)},
-		{Status: "not_found"}, tc.Unavailable(tc.Unreachable),
+		{Status: "not_found"}, tc.Unavailable(tc.ReasonUnreachable),
 	} {
 		storage.observations = []tc.Result{result}
 		answer, err = operator.GetTransactionContext(ctx, params)

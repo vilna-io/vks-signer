@@ -57,7 +57,7 @@ func TestAReannouncedTransactionHandsBackTheCommittedApprovalUnchanged(t *testin
 	require.Equal(t, 1, identity.signCalls, "the delivery path asked for a second signature")
 	require.Equal(t, 1, repo.updateCalls, "the delivery path wrote the decision a second time")
 	require.Len(t, auditor.appends, 1, "the delivery path grew the evidence chain")
-	require.Equal(t, audit.EventTransactionDecided, auditor.appends[0].eventType,
+	require.Equal(t, audit.EventTypeTransactionDecided, auditor.appends[0].eventType,
 		"the one recorded event is not the decision's own")
 
 	// And the bytes are still the pair the relay frame carries, decodable into

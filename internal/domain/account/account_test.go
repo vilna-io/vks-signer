@@ -23,7 +23,7 @@ func TestNewAdoptsManifestAsProvisioning(t *testing.T) {
 	now := time.Date(2026, time.September, 6, 10, 0, 0, 0, time.UTC)
 
 	require.NoError(t, manifest.Validate(), "the fixture stays a manifest vks-core accepts")
-	got, err := account.New(vaultID, manifest, now)
+	got, err := account.NewAccount(vaultID, manifest, now)
 	require.NoError(t, err)
 
 	require.Equal(t, ids.AccountID(manifest.AccountID), got.AccountID)
@@ -70,7 +70,7 @@ func TestNewRefusesAnUndeclaredFamily(t *testing.T) {
 	manifest := validManifest()
 	manifest.AddressFormat = "not-a-format"
 
-	got, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(1).UTC())
+	got, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(1).UTC())
 	require.Nil(t, got)
 	require.ErrorIs(t, err, account.ErrManifestFamilyUnknown)
 }
@@ -78,7 +78,7 @@ func TestNewRefusesAnUndeclaredFamily(t *testing.T) {
 func TestAccountCloneIsolatesTheProjection(t *testing.T) {
 	t.Parallel()
 
-	base, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), validManifest(),
+	base, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), validManifest(),
 		time.UnixMilli(1).UTC())
 	require.NoError(t, err)
 	address := "0x9f26"
@@ -105,17 +105,17 @@ func TestAccountSameImmutableInput(t *testing.T) {
 	t.Parallel()
 
 	manifest := validManifest()
-	base, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(1).UTC())
+	base, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(1).UTC())
 	require.NoError(t, err)
 
-	same, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(9).UTC())
+	same, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, time.UnixMilli(9).UTC())
 	require.NoError(t, err)
 	require.True(t, base.SameImmutableInput(same),
 		"a different vault row or timestamp does not change which admission this is")
 
 	revised := validManifest()
 	revised.ExpiresAtUnixMs++
-	other, err := account.New(ids.VaultID(revised.AccountID), revised, time.UnixMilli(1).UTC())
+	other, err := account.NewAccount(ids.VaultID(revised.AccountID), revised, time.UnixMilli(1).UTC())
 	require.NoError(t, err)
 	require.False(t, base.SameImmutableInput(other))
 

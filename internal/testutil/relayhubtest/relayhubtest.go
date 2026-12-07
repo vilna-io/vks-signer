@@ -16,6 +16,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // Plane is the recipient's relay plane as this hub reaches it, and it is
@@ -133,8 +134,8 @@ func (h *Hub) Serve(ctx context.Context) {
 }
 
 // Link is one signer's session as the relay plane sees it.
-func (h *Hub) Link(self ids.SignerID) pairing.Link {
-	return pairing.Link{
+func (h *Hub) Link(self ids.SignerID) workersannouncementresponder.Link {
+	return workersannouncementresponder.Link{
 		Send: func(frame pairing.SignerFrame) bool {
 			h.submit(self, frame)
 

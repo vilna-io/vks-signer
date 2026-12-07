@@ -57,7 +57,7 @@ func TestAMoveTheEpochAlreadySatisfiesWritesNothing(t *testing.T) {
 			},
 			Material:   nil,
 			EpochState: account.EpochStateAttested,
-			AuditEvent: audit.EventCeremonySucceeded,
+			AuditEvent: audit.EventTypeCeremonySucceeded,
 		}
 	}
 

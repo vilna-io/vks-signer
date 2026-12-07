@@ -21,6 +21,7 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
 // A vault, an account inside it, and a certificate that stands up to
@@ -316,7 +317,7 @@ func (f *certFixture) partyOf(t *testing.T, signerID uuid.UUID) certParty {
 func (f *certFixture) local() artifact.Local {
 	return artifact.Local{
 		Vault:               f.vault,
-		AccountID:           f.account.AccountID,
+		AccountID:           ids.AccountID(f.account.AccountID),
 		AccountManifestHash: f.account.Hash(),
 		KeyEpoch:            f.account.KeyEpoch,
 		PublicKey:           f.publicKey,

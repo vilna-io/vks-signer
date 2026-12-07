@@ -181,7 +181,7 @@ func (s *session) checkRenamed(ctx context.Context) error {
 // writePump owns one blocking-write goroutine per session, never per frame.
 // The writer joins it before returning.
 type writePump struct {
-	stream  pairing.Stream
+	stream  Stream
 	writes  chan outbound
 	results chan error
 	stopped chan struct{}
@@ -197,7 +197,7 @@ type writePump struct {
 	inFlight bool
 }
 
-func startWritePump(stream pairing.Stream, deliver func(outbound) error) *writePump {
+func startWritePump(stream Stream, deliver func(outbound) error) *writePump {
 	pump := &writePump{
 		stream: stream,
 		// Capacity one, and never more than one frame outstanding: a frame is
@@ -292,8 +292,8 @@ var errHeartbeatTimeout = errors.New("the Hub stopped answering")
 // announces what the manager set.
 var errSettingsChanged = errors.New("this signer's settings changed")
 
-func directoryRequests(stream pairing.Stream) <-chan pairing.SignerFrame {
-	source, ok := stream.(pairing.DirectoryRequestSource)
+func directoryRequests(stream Stream) <-chan pairing.SignerFrame {
+	source, ok := stream.(DirectoryRequestSource)
 	if !ok {
 		return nil
 	}

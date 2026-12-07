@@ -35,16 +35,16 @@ func TestEnumCheckConstraints(t *testing.T) {
 		{"accounts_state_check", "state", stringValues(account.StateValues())},
 		{"account_epochs_state_check", "state", stringValues(account.EpochStateValues())},
 		{"key_material_state_check", "state", stringValues(account.MaterialStateValues())},
-		{"ceremony_attempts_kind_check", "kind", stringValues(account.AttemptKinds())},
+		{"ceremony_attempts_kind_check", "kind", stringValues(account.AttemptKindValues())},
 		{"ceremony_attempts_state_check", "state", stringValues(account.AttemptStateValues())},
 		{"transactions_state_check", "state", stringValues(transactiondomain.StateValues())},
 		{"transactions_decision_check", "decision", stringValues(transactiondomain.DecisionValues())},
 		{"transactions_decision_source_check", "decision_source", stringValues(transactiondomain.DecisionSources())},
-		{"settings_hub_name_status_check", "hub_name_status", stringValues(domainsettings.HubNameStatuses())},
+		{"settings_hub_name_status_check", "hub_name_status", stringValues(domainsettings.HubNameStatusValues())},
 		// No enumerator: this column's CHECK is not the transactions' own kind
 		// vocabulary, it is a narrower business rule ("this column, when set,
 		// is always exactly signing") over ONE member of account's
-		// AttemptKind -- account.AttemptKinds() would wrongly assert this
+		// AttemptKind -- account.AttemptKindValues() would wrongly assert this
 		// column accepts dkg/activation too. The literal is the honest
 		// enumeration of what the CHECK actually allows.
 		{"transactions_signing_attempt_kind_check", "signing_attempt_kind",
@@ -87,7 +87,7 @@ func TestEnumCheckConstraints(t *testing.T) {
 }
 
 // The three values the settings singleton's CHECK admits, written out rather
-// than derived: HubNameStatuses() is what the case above compares the CHECK
+// than derived: HubNameStatusValues() is what the case above compares the CHECK
 // against, so a rename that moved BOTH would pass it. These are the spellings
 // the signer contract 2.0.0 publishes, and the SPA reads them.
 func TestHubNameStatusSpellsTheContractsThreeValues(t *testing.T) {
@@ -95,7 +95,7 @@ func TestHubNameStatusSpellsTheContractsThreeValues(t *testing.T) {
 
 	require.Equal(t,
 		[]string{"unknown", "accepted", "conflict"},
-		stringValues(domainsettings.HubNameStatuses()))
+		stringValues(domainsettings.HubNameStatusValues()))
 }
 
 // familyActionUnion is the vocabulary migration 000006's CHECK admits: every

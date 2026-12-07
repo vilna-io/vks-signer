@@ -27,9 +27,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 	"github.com/vilna-io/vks-signer/internal/testutil/relayhubtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
@@ -360,8 +362,8 @@ func newRelayParty(t *testing.T, hub *relayhubtest.Hub, now func() time.Time, ho
 	})
 
 	party.execution = mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
-		Backend:  cbmpc.New(),
-		Attempts: party.relay,
+		Backend:  entrypoint.NewMPCBackend(cbmpc.New()),
+		Attempts: entrypoint.NewNativeAttempts(party.relay),
 		Bindings: party.bindings,
 		Custody:  custody,
 		Identity: party,
@@ -438,7 +440,7 @@ func (p *relayParty) connect(
 // storedVault is the vault row every party holds: accepted, with the manifest
 // it accepted and the hash of exactly those bytes.
 func (v *relayVault) storedVault() *vault.Vault {
-	stored := vault.New(v.vaultID, v.vaultManifest, productNow().Add(-time.Hour), productNow().Add(time.Hour))
+	stored := fakevault.New(v.vaultID, v.vaultManifest, productNow().Add(-time.Hour), productNow().Add(time.Hour))
 	stored.State = vault.StateAccepted
 
 	return stored
@@ -449,7 +451,7 @@ func (v *relayVault) storedVault() *vault.Vault {
 func (v *relayVault) storedAccount(t *testing.T) *account.Account {
 	t.Helper()
 
-	stored, err := account.New(v.vaultID, v.accountM, productNow())
+	stored, err := account.NewAccount(v.vaultID, v.accountM, productNow())
 	require.NoError(t, err)
 
 	return stored
@@ -592,7 +594,7 @@ func TestAShutdownMidCeremonyEndsTheNativeAttempt(t *testing.T) {
 	// and an abort that arrives before party 0 registers finds nothing to
 	// abort. Aborting an empty registry is a no-op, so asking repeatedly is
 	// the same question asked until party 0 can answer it.
-	var aborted []*account.Attempt
+	var aborted []*workersannouncementresponder.AbortedAttempt
 
 	require.Eventually(t, func() bool {
 		aborted = live.parties[0].relay.AbortNativeAttempts()

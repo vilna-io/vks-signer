@@ -184,7 +184,7 @@ func (c *Ceremonies) commitAcceptance(
 	}
 
 	subject := audit.AccountSubject(certification.AccountID)
-	_, err = c.auditor.Append(ctx, subject, audit.EventCertificateAccepted, persisted.AcceptanceHash, now)
+	_, err = c.auditor.Append(ctx, subject, audit.EventTypeCertificateAccepted, persisted.AcceptanceHash, now)
 	if err != nil {
 		return nil, werr.Wrapf(err, "recording the certificate acceptance")
 	}
@@ -310,7 +310,7 @@ func (c *Ceremonies) activateMaterial(ctx context.Context, activation Activation
 	}
 
 	materialSubject := audit.AccountSubject(material.AccountID)
-	_, err = c.auditor.Append(ctx, materialSubject, audit.EventMaterialActivated, material.SealedHash, now)
+	_, err = c.auditor.Append(ctx, materialSubject, audit.EventTypeMaterialActivated, material.SealedHash, now)
 	if err != nil {
 		return werr.Wrapf(err, "recording the activated material")
 	}
@@ -340,7 +340,7 @@ func (c *Ceremonies) publish(
 	}
 
 	publishSubject := audit.AccountInVault(locked.VaultID, locked.AccountID)
-	_, err = c.auditor.Append(ctx, publishSubject, audit.EventCeremonySucceeded, activation.CertificateHash, now)
+	_, err = c.auditor.Append(ctx, publishSubject, audit.EventTypeCeremonySucceeded, activation.CertificateHash, now)
 	if err != nil {
 		return werr.Wrapf(err, "recording the activated account")
 	}

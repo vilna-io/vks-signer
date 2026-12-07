@@ -27,4 +27,10 @@
 // architecture's layering allows the application service that writes the row
 // and the worker that later sends it to reach the domain, and nothing else
 // they both may reach.
+//
+// Errors: three classes. Class 1 is a refusal a client sees, carried by a public
+// code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
+// consumer classifies with errors.Is; class 3 is an internal contract violation,
+// never public. Class 2 here: ErrManifestExpired, ErrLocalIncomplete. Class 3
+// here: ErrManifestMismatch, ErrCertificateInvalid.
 package artifact

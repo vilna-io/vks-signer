@@ -110,7 +110,7 @@ func TestCeremonyAbortForAnotherAccountIsIgnored(t *testing.T) {
 	_, live := h.relay.DeadlineUnixMsForTest(attempt)
 	require.True(t, live, "a mismatched abort ended a run it had no binding for")
 
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, h.evidence.recorded)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, h.evidence.recorded)
 	require.Equal(t, []audit.Subject{audit.AccountSubject(binding.AccountID)}, h.evidence.subjects,
 		"the mismatch was recorded under the account this process actually holds, not the frame's claim")
 	require.Equal(t, []string{binding.AccountManifestHash}, h.evidence.hashes,
@@ -138,7 +138,7 @@ func TestCeremonyAbortWithTheWrongManifestHashIsIgnored(t *testing.T) {
 
 	_, live := h.relay.DeadlineUnixMsForTest(attempt)
 	require.True(t, live, "an abort naming the wrong manifest hash ended a run it had no binding for")
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, h.evidence.recorded)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, h.evidence.recorded)
 	require.Equal(t, []string{binding.AccountManifestHash}, h.evidence.hashes,
 		"the audit hash must be this process's own binding, never the wrong one the frame carried")
 }
@@ -162,7 +162,7 @@ func TestCeremonyAbortWithAMalformedManifestHashStillRecordsEvidence(t *testing.
 
 	_, live := h.relay.DeadlineUnixMsForTest(attempt)
 	require.True(t, live)
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, h.evidence.recorded,
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, h.evidence.recorded,
 		"a malformed hash on the frame must not suppress the audit record")
 	require.Equal(t, []string{binding.AccountManifestHash}, h.evidence.hashes)
 }
@@ -188,7 +188,7 @@ func TestARepeatedMismatchedAbortRecordsEvidenceOnlyOnce(t *testing.T) {
 
 	require.Equal(
 		t,
-		[]audit.EventType{audit.EventMismatchDetected},
+		[]audit.EventType{audit.EventTypeMismatchDetected},
 		h.evidence.recorded,
 		"a flood of mismatched aborts, each claiming a different account and hash, must record the "+
 			"evidence exactly once for the attempt, not zero and not %d times",

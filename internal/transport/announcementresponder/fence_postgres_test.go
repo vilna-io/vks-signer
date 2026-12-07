@@ -48,7 +48,7 @@ func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 	observer := database.Owner
 
 	seen := make(chan int64, 4)
-	dialer := newFakeDialer(func() (pairing.Stream, error) {
+	dialer := newFakeDialer(func() (announcementresponder.Stream, error) {
 		seen <- committedGeneration(t, observer)
 
 		return newFakeStream(), nil

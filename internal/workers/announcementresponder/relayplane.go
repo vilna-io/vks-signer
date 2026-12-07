@@ -174,7 +174,7 @@ func (w *Worker) Stored(ctx context.Context, receipt pairing.RelayReceipt) error
 }
 
 // Attach publishes one session to the relay plane and returns the withdrawal.
-func (w *Worker) Attach(link pairing.Link) func() { return w.relay.Attach(link) }
+func (w *Worker) Attach(link Link) func() { return w.relay.Attach(link) }
 
 // Terminate applies an attempt-terminal condition the HUB reported.
 //
@@ -247,7 +247,7 @@ func (w *Worker) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
 		}
 
 		err := w.evidence.Record(ctx, audit.AccountSubject(binding.AccountID),
-			audit.EventMismatchDetected, binding.AccountManifestHash, w.now())
+			audit.EventTypeMismatchDetected, binding.AccountManifestHash, w.now())
 		if err != nil {
 			return werr.Wrapf(err, "recording a ceremony abort that named another account")
 		}

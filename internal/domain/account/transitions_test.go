@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/transition"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
@@ -55,7 +56,7 @@ func TestAccountCommandsWalkTheWholeTable(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, move.target, value.State)
 				} else {
-					require.ErrorIs(t, err, account.ErrTransitionForbidden)
+					require.ErrorIs(t, err, transition.ErrForbidden)
 					require.Equal(t, from, value.State, "a refused move left the row as it was")
 				}
 			})
@@ -73,10 +74,10 @@ func TestP41AFailedAccountAnnouncesNothing(t *testing.T) {
 	require.True(t, failed.Terminated(), "failed is the terminal state")
 
 	err := failed.Activate(2, "cert-hash", "0x0", []byte{0x04}, transitionInstant())
-	require.ErrorIs(t, err, account.ErrTransitionForbidden)
+	require.ErrorIs(t, err, transition.ErrForbidden)
 
 	err = failed.Close("a second closure", transitionInstant())
-	require.ErrorIs(t, err, account.ErrTransitionForbidden)
+	require.ErrorIs(t, err, transition.ErrForbidden)
 
 	require.Equal(t, account.StateFailed, failed.State, "the terminal account never moved")
 }
@@ -161,7 +162,7 @@ func TestAttemptCommandsWalkTheWholeTable(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, move.target, value.State)
 				} else {
-					require.ErrorIs(t, err, account.ErrTransitionForbidden)
+					require.ErrorIs(t, err, transition.ErrForbidden)
 					require.Equal(t, from, value.State, "a refused move left the row as it was")
 				}
 			})
@@ -186,11 +187,11 @@ func TestP51NoCommandRestartsATerminalAttempt(t *testing.T) {
 		value := attemptIn(state)
 
 		require.True(t, value.State.Terminal())
-		require.ErrorIs(t, value.Run(transitionInstant()), account.ErrTransitionForbidden)
-		require.ErrorIs(t, value.Succeed([]byte("late"), "hash", transitionInstant()), account.ErrTransitionForbidden)
-		require.ErrorIs(t, value.Fail("late", transitionInstant()), account.ErrTransitionForbidden)
-		require.ErrorIs(t, value.Expire(transitionInstant()), account.ErrTransitionForbidden)
-		require.ErrorIs(t, value.LoseNativeState(transitionInstant()), account.ErrTransitionForbidden)
+		require.ErrorIs(t, value.Run(transitionInstant()), transition.ErrForbidden)
+		require.ErrorIs(t, value.Succeed([]byte("late"), "hash", transitionInstant()), transition.ErrForbidden)
+		require.ErrorIs(t, value.Fail("late", transitionInstant()), transition.ErrForbidden)
+		require.ErrorIs(t, value.Expire(transitionInstant()), transition.ErrForbidden)
+		require.ErrorIs(t, value.LoseNativeState(transitionInstant()), transition.ErrForbidden)
 
 		require.Equal(t, state, value.State, "the terminal row never moved")
 	}
@@ -213,7 +214,7 @@ func TestP57ExpiredIsRecordedOnlyByExpireUnderItsOwnReason(t *testing.T) {
 			"an attempt that expired before it ever started has no start instant to invent")
 		require.True(t, value.EndedAt.Valid)
 
-		require.ErrorIs(t, value.Run(transitionInstant()), account.ErrTransitionForbidden,
+		require.ErrorIs(t, value.Run(transitionInstant()), transition.ErrForbidden,
 			"an expired attempt is terminal and is answered from what it recorded")
 	}
 }
@@ -410,7 +411,7 @@ func TestTerminateRefusesATerminalAttempt(t *testing.T) {
 
 	require.ErrorIs(t,
 		value.Terminate(account.AttemptStateFailed, "INVALID_ENVELOPE", transitionInstant()),
-		account.ErrTransitionForbidden)
+		transition.ErrForbidden)
 	require.Equal(t, account.AttemptStateSucceeded, value.State)
 }
 
@@ -456,7 +457,7 @@ func TestEpochAdvanceWalksTheWholeTable(t *testing.T) {
 					require.Equal(t, transitionInstant(), value.UpdatedAt)
 				default:
 					require.False(t, moved)
-					require.ErrorIs(t, err, account.ErrTransitionForbidden)
+					require.ErrorIs(t, err, transition.ErrForbidden)
 					require.Equal(t, from, value.State, "a refused move left the row as it was")
 				}
 			})
@@ -483,7 +484,7 @@ func TestEpochAdvanceRefusesTheTerminalStates(t *testing.T) {
 			value := &account.Epoch{State: from}
 			moved, err := value.Advance(to, transitionInstant())
 			require.False(t, moved)
-			require.ErrorIs(t, err, account.ErrTransitionForbidden)
+			require.ErrorIs(t, err, transition.ErrForbidden)
 			require.Equal(t, from, value.State)
 		}
 	}
@@ -505,7 +506,7 @@ func TestMaterialActivatesOnlyFromPending(t *testing.T) {
 				require.Equal(t, account.MaterialStateActive, value.State)
 				require.Equal(t, transitionInstant(), value.UpdatedAt)
 			} else {
-				require.ErrorIs(t, err, account.ErrTransitionForbidden)
+				require.ErrorIs(t, err, transition.ErrForbidden)
 				require.Equal(t, from, value.State, "a refused move left the row as it was")
 			}
 		})
@@ -528,7 +529,7 @@ func TestP74P78AnAbandonedShareIsTerminalAndNeverDeleted(t *testing.T) {
 	for _, state := range terminal {
 		value := &account.Material{State: state}
 
-		require.ErrorIs(t, value.Activate(transitionInstant()), account.ErrTransitionForbidden)
+		require.ErrorIs(t, value.Activate(transitionInstant()), transition.ErrForbidden)
 		require.Equal(t, state, value.State, "the share never moved")
 	}
 }
@@ -598,7 +599,7 @@ func TestMaterialUsableForWalksEveryKind(t *testing.T) {
 	}
 
 	for _, state := range account.MaterialStateValues() {
-		for _, kind := range account.AttemptKinds() {
+		for _, kind := range account.AttemptKindValues() {
 			t.Run(string(state)+"/"+string(kind), func(t *testing.T) {
 				t.Parallel()
 
@@ -606,4 +607,38 @@ func TestMaterialUsableForWalksEveryKind(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A state no table declares allows nothing, so a row holding a value the code
+// does not know fails closed instead of walking out of it.
+func TestAnUndeclaredStateAllowsNoCommand(t *testing.T) {
+	t.Parallel()
+
+	now := transitionInstant()
+
+	err := accountIn("bogus").Activate(1, "sha256:c", "addr", []byte{1}, now)
+	require.ErrorIs(t, err, transition.ErrForbidden)
+	require.ErrorIs(t, accountIn("bogus").Close("r", now), transition.ErrForbidden)
+
+	require.ErrorIs(t, attemptIn("bogus").Run(now), transition.ErrForbidden)
+	require.ErrorIs(t, attemptIn("bogus").Fail("c", now), transition.ErrForbidden)
+
+	moved, err := (&account.Epoch{State: "bogus"}).Advance(account.EpochStateActive, now)
+	require.ErrorIs(t, err, transition.ErrForbidden)
+	require.False(t, moved)
+
+	require.ErrorIs(t, (&account.Material{State: "bogus"}).Activate(now), transition.ErrForbidden)
+}
+
+// The refusal names the two states and a caller can read them back.
+func TestARefusedMoveCarriesBothStates(t *testing.T) {
+	t.Parallel()
+
+	err := accountIn(account.StateFailed).Close("again", transitionInstant())
+
+	var refused *transition.Error[account.State]
+
+	require.ErrorAs(t, err, &refused)
+	require.Equal(t, account.StateFailed, refused.From)
+	require.Equal(t, account.StateFailed, refused.To)
 }

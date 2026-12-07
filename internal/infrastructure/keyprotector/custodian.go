@@ -20,16 +20,28 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 const masterKeyFilename = "master.key"
 
+// IdentityReader is the load-only encrypted identity storage capability used
+// by the API process. Absence is represented by (nil, nil).
+type IdentityReader interface {
+	Get(ctx context.Context) (*domainsigner.Bundle, error)
+}
+
+// IdentityStore adds the signer's one-time singleton insert. Insert returns
+// false when another signer process installed the identity first.
+type IdentityStore interface {
+	IdentityReader
+	Insert(ctx context.Context, bundle *domainsigner.Bundle) (bool, error)
+}
+
 // APICustodian retains identity signing and distinct narrow TOTP/RPC-purpose keys.
 // Root and encryption-private capabilities are destroyed before OpenAPI returns.
 type APICustodian struct {
-	totp      *totpProtector
-	rpcSource *rpcSourceProtector
+	totp      *TOTPProtector
+	rpcSource *RPCSourceProtector
 	metadata  domainsigner.Identity
 	keys      *identityKeys
 }
@@ -44,11 +56,11 @@ type SignerCustodian struct {
 
 type identityKeys struct {
 	gate       chan struct{}
-	identity   *secretbuf.Buf
-	encryption *secretbuf.Buf
+	identity   *secret.Buf
+	encryption *secret.Buf
 }
 
-func newIdentityKeys(identityKey, encryptionKey *secretbuf.Buf) *identityKeys {
+func newIdentityKeys(identityKey, encryptionKey *secret.Buf) *identityKeys {
 	gate := make(chan struct{}, 1)
 	gate <- struct{}{}
 
@@ -75,7 +87,7 @@ func newMaterialCustodian(protector *Protector, signerID ids.SignerID) *Material
 func OpenAPI(
 	ctx context.Context,
 	dataDir string,
-	store domainsigner.IdentityReader,
+	store IdentityReader,
 ) (*APICustodian, error) {
 	bundle, err := store.Get(ctx)
 	if err != nil {
@@ -147,7 +159,7 @@ func restrictAPICustody(
 func OpenSigner(
 	ctx context.Context,
 	dataDir string,
-	store domainsigner.IdentityStore,
+	store IdentityStore,
 ) (*SignerCustodian, error) {
 	bundle, err := store.Get(ctx)
 	if err != nil {
@@ -246,14 +258,14 @@ func createIdentity(protector *Protector) (*domainsigner.Bundle, error) {
 	if err != nil {
 		return nil, werr.Wrapf(err, "generating identity signing key")
 	}
-	identitySecret := secretbuf.Wrap(identityPrivate)
+	identitySecret := secret.WrapBuf(identityPrivate)
 	defer identitySecret.Zero()
 
 	encryptionPublic, encryptionPrivate, err := envelope.GenerateEncryptionKey(rand.Reader)
 	if err != nil {
 		return nil, werr.Wrapf(err, "generating identity encryption key")
 	}
-	encryptionSecret := secretbuf.Wrap(encryptionPrivate)
+	encryptionSecret := secret.WrapBuf(encryptionPrivate)
 	defer encryptionSecret.Zero()
 
 	sealedIdentity, err := protector.Seal(identitySecret, secret.KeyAAD(secret.KindIdentity, signerID))
@@ -334,7 +346,7 @@ func openIdentity(
 	return metadata, newIdentityKeys(identityKey, encryptionKey), nil
 }
 
-func validatePrivateKeys(identityKey, encryptionKey *secretbuf.Buf, bundle *domainsigner.Bundle) error {
+func validatePrivateKeys(identityKey, encryptionKey *secret.Buf, bundle *domainsigner.Bundle) error {
 	if len(identityKey.Bytes()) != ed25519.PrivateKeySize {
 		return werr.Wrapf(errorz.StorageFailure, "decrypted identity key has an invalid length")
 	}
@@ -633,7 +645,7 @@ func (k *identityKeys) withGate(ctx context.Context, fn func() error) error {
 func (m *MaterialCustodian) Seal(
 	ctx context.Context,
 	binding domainsigner.MaterialBinding,
-	plaintext *secretbuf.Buf,
+	plaintext *secret.Buf,
 ) (secret.Sealed, error) {
 	var result secret.Sealed
 	err := m.withProtector(ctx, func(protector *Protector) error {
@@ -650,8 +662,8 @@ func (m *MaterialCustodian) Open(
 	ctx context.Context,
 	binding domainsigner.MaterialBinding,
 	sealed secret.Sealed,
-) (*secretbuf.Buf, error) {
-	var result *secretbuf.Buf
+) (*secret.Buf, error) {
+	var result *secret.Buf
 	err := m.withProtector(ctx, func(protector *Protector) error {
 		var openErr error
 		result, openErr = protector.Unseal(sealed, materialAAD(m.signerID, binding))

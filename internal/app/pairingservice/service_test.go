@@ -305,7 +305,7 @@ func TestConfirmCommitsTheSingletonAndItsAuditTogether(t *testing.T) {
 	require.True(t, fixture.repo.lockedBeforeRead,
 		"the advisory lock must be taken before the singleton is read: a row lock on an "+
 			"absent row locks nothing, so a read that came first would race")
-	require.Equal(t, []audit.EventType{audit.EventHubPaired}, fixture.auditor.events)
+	require.Equal(t, []audit.EventType{audit.EventTypeHubPaired}, fixture.auditor.events)
 	require.Equal(t, 4, fixture.manager.calls, "the pairing and its audit share one transaction")
 	require.Equal(t, 4, fixture.manager.committed)
 

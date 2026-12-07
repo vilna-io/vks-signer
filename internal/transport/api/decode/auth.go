@@ -10,12 +10,12 @@ func ToConfirmation(v oas.Confirmation) auth.Confirmation {
 	switch v.Type {
 	case oas.PasswordConfirmationConfirmation:
 		return auth.Confirmation{
-			Kind:     auth.ConfirmationPassword,
+			Kind:     auth.ConfirmationKindPassword,
 			Password: []byte(v.PasswordConfirmation.Password),
 			Code:     "",
 		}
 	case oas.TOTPConfirmationConfirmation:
-		return auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: string(v.TOTPConfirmation.Code), Password: nil}
+		return auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: string(v.TOTPConfirmation.Code), Password: nil}
 	default:
 		return auth.Confirmation{Kind: "", Password: nil, Code: ""}
 	}

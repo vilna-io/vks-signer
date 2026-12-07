@@ -339,14 +339,14 @@ func (s *authProjectionService) ChangePassword(
 ) error {
 	s.check(p)
 	require.Equal(s.t, []byte("new-password"), dto.Password)
-	require.Equal(s.t, auth.ConfirmationPassword, dto.Confirmation.Kind)
+	require.Equal(s.t, auth.ConfirmationKindPassword, dto.Confirmation.Kind)
 
 	return nil
 }
 
 func (s *authProjectionService) DisableTOTP(_ context.Context, p auth.Principal, confirmation auth.Confirmation) error {
 	s.check(p)
-	require.Equal(s.t, auth.ConfirmationPassword, confirmation.Kind)
+	require.Equal(s.t, auth.ConfirmationKindPassword, confirmation.Kind)
 
 	return nil
 }

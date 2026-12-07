@@ -185,6 +185,74 @@ type Transaction struct {
 	UpdatedAt        time.Time
 }
 
+// Params is what a received intent is stored from: the identity and axes the
+// announcement names, the canonical bytes and digest it was received as, and
+// the window it may be decided in.
+type Params struct {
+	IntentID    ids.IntentID
+	AccountID   ids.AccountID
+	KeyEpoch    int64
+	Kind        protocol.IntentKind
+	ChainGID    string
+	IntentBytes []byte
+	IntentHash  string
+	ExpiresAt   time.Time
+}
+
+// NewTransaction stores a received intent as pending a decision. The row has
+// no view, decision, result or failure yet: the chain family computes the
+// view when the announcement is taken, and the manager's verdict and the
+// signature come later through the commands. The window must close after the
+// instant the intent was received, because the row would otherwise claim it
+// expires before it arrived; the digest and bytes are held to the shape the
+// transactions table enforces. The announcement door checks the kind (see
+// CheckKind) because the database answers an unstorable one with an input
+// error, so it is not repeated here.
+func NewTransaction(params Params, now time.Time) (*Transaction, error) {
+	switch {
+	case !params.ExpiresAt.After(now):
+		return nil, werr.Wrapf(ErrInvalidTransaction, "the window closes at %s, not after %s", params.ExpiresAt, now)
+	case params.KeyEpoch < 0:
+		return nil, werr.Wrapf(ErrInvalidTransaction, "key epoch %d is negative", params.KeyEpoch)
+	case len(params.IntentBytes) == 0:
+		return nil, werr.Wrapf(ErrInvalidTransaction, "the intent carries no bytes")
+	case !wellFormedHash(params.IntentHash):
+		return nil, werr.Wrapf(ErrInvalidTransaction, "the intent digest is not a prefixed sha256 digest")
+	}
+
+	return &Transaction{
+		IntentID:         params.IntentID,
+		AccountID:        params.AccountID,
+		KeyEpoch:         params.KeyEpoch,
+		Kind:             params.Kind,
+		ChainGID:         params.ChainGID,
+		State:            StatePendingDecision,
+		IntentBytes:      params.IntentBytes,
+		IntentHash:       params.IntentHash,
+		View:             StoredView{Kind: "", Form: "", Digests: nil, Body: nil},
+		Decision:         nil,
+		SigningAttemptID: ids.AttemptID{},
+		Result:           nil,
+		FailureCode:      null.Null[string]{},
+		FailureDetail:    null.Null[string]{},
+		ReceivedAt:       now,
+		ExpiresAt:        params.ExpiresAt,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}, nil
+}
+
+// wellFormedHash reports whether a stored digest has the shape the digest
+// columns enforce: the sha256 prefix and the digest length.
+func wellFormedHash(digest string) bool {
+	return len(digest) == len(hashPrefix)+sha256HexLength && strings.HasPrefix(digest, hashPrefix)
+}
+
+const (
+	hashPrefix      = "sha256:"
+	sha256HexLength = 64
+)
+
 // Clone returns a deep copy, safe to hand to a path that mutates the
 // decision, result or failure fields without exposing the caller's copy to
 // the change.

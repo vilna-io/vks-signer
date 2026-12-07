@@ -120,7 +120,7 @@ func TestAFreshIdentifierFollowsOnlyAReplaceableAttempt(t *testing.T) {
 					},
 					Material:   nil,
 					EpochState: account.EpochStateAttested,
-					AuditEvent: audit.EventDKGAttestationEmitted,
+					AuditEvent: audit.EventTypeDKGAttestationEmitted,
 				})
 				require.NoError(t, err)
 			},
@@ -202,7 +202,7 @@ func TestAFinishedActivationDoesNotBlockTheNextQuorum(t *testing.T) {
 		Response: artifact.Response{
 			Canonical: []byte("attestation"), IdentitySignature: []byte("signature"), QuorumSignature: nil,
 		},
-		Material: nil, EpochState: account.EpochStateSelfTested, AuditEvent: audit.EventActivationSigned,
+		Material: nil, EpochState: account.EpochStateSelfTested, AuditEvent: audit.EventTypeActivationSigned,
 	})
 	require.NoError(t, err)
 
@@ -340,7 +340,7 @@ func TestReplacementAdoptionAndLateOutcomeUseAccountThenAttemptOrder(t *testing.
 					Canonical: []byte("late attestation"), IdentitySignature: []byte("signature"),
 				},
 				EpochState: account.EpochStateAttested,
-				AuditEvent: audit.EventDKGAttestationEmitted,
+				AuditEvent: audit.EventTypeDKGAttestationEmitted,
 			},
 		)
 		outcomeDone <- err

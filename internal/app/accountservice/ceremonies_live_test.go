@@ -136,7 +136,7 @@ func (l *liveCeremonies) seedAccount(t *testing.T) seededAccount {
 	manifest := liveManifest(accountID)
 	seeded := seededAccount{accountID: accountID, manifest: manifest}
 
-	record, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, liveNow())
+	record, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, liveNow())
 	require.NoError(t, err)
 
 	now := liveNow()

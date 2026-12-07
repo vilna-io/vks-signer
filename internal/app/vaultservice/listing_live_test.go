@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 )
 
 // The invitation collection is the vaults in `invited` and nothing else,
@@ -70,7 +71,7 @@ func seedVaultAt(
 	manifest.VaultID = vaultID
 	require.NoError(t, manifest.Validate())
 
-	row := vault.New(
+	row := fakevault.New(
 		ids.VaultID(vaultID), manifest, received,
 		time.UnixMilli(manifest.ExpiresAtUnixMs).UTC())
 

@@ -4,9 +4,10 @@ import (
 	"bytes"
 
 	"github.com/gokern/werr/v2"
-	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
 // Local contains this signer's stored account and vault bindings.
@@ -15,7 +16,7 @@ import (
 // the nested vault manifest with the stored one, not another peer-supplied copy.
 type Local struct {
 	Vault               artifacts.VaultManifest
-	AccountID           uuid.UUID
+	AccountID           ids.AccountID
 	AccountManifestHash string
 	KeyEpoch            uint64
 	PublicKey           []byte
@@ -121,7 +122,7 @@ func checkLocal(certificate *artifacts.AccountCertificate, local Local) error {
 	}
 
 	// My account.
-	if certificate.AccountID != local.AccountID {
+	if ids.AccountID(certificate.AccountID) != local.AccountID {
 		return werr.Wrapf(
 			ErrManifestMismatch,
 			"it certifies account %s and this signer holds %s",
@@ -193,7 +194,7 @@ func checkLocalKey(certificate *artifacts.AccountCertificate, local Local) error
 // to accept a certificate by failing to say what it holds.
 func (l Local) complete() error {
 	switch {
-	case l.AccountID == uuid.Nil:
+	case l.AccountID.IsZero():
 		return werr.Wrapf(ErrLocalIncomplete, "no account id")
 	case l.AccountManifestHash == "":
 		return werr.Wrapf(ErrLocalIncomplete, "no account manifest hash")

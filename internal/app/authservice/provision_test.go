@@ -81,7 +81,7 @@ func TestProvisionFreshOwnerIsOneDurableTransition(t *testing.T) {
 	require.Equal(t, 1, count)
 	settings, err := repo.GetSettings(t.Context())
 	require.NoError(t, err)
-	require.Equal(t, auth.InitializationProvisioned, settings.InitializationState)
+	require.Equal(t, auth.InitializationStateProvisioned, settings.InitializationState)
 	require.Error(t, manager.Do(t.Context(), func(ctx context.Context) error {
 		settings.InitialOwnerID = ids.UserID(signer.UUID())
 

@@ -2,28 +2,20 @@ package transaction
 
 import (
 	"errors"
-	"fmt"
-	"slices"
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/transition"
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// ErrTransitionForbidden wraps every refused state move this package
-// performs. The message names the state the row was in and the state the
-// command was asked for.
-var ErrTransitionForbidden = errors.New("state transition is not allowed")
-
 // stateTransitions governs manager decisions, signing adoption, and results.
 // Signing can repoint to a replacement attempt without failing the parent.
 // Ingress refusals become terminal records so redelivery receives the same answer.
 // Time-window expiry is checked at decision and adoption boundaries.
-//
-//nolint:gochecknoglobals // the transition contract itself: immutable after init, read-only at runtime.
-var stateTransitions = map[State][]State{
+var stateTransitions = transition.New(map[State][]State{
 	StatePendingDecision:        {StateApproved, StateRejected, StateFailed},
 	StateApproved:               {StateSigning},
 	StateSigning:                {StateSigning, StateParticipationCompleted, StateSigned},
@@ -32,14 +24,12 @@ var stateTransitions = map[State][]State{
 	StateSigned:                 nil,
 	StateFailed:                 nil,
 	StateExpired:                nil,
-}
+})
 
-func edgeAdmitted(from, to State) bool {
-	return slices.Contains(stateTransitions[from], to)
-}
-
-func forbidden(from, to fmt.Stringer) error {
-	return werr.Wrapf(ErrTransitionForbidden, "from %s to %s", from, to)
+// allow asks the table whether the move is declared. The refusal carries both
+// states and matches transition.ErrForbidden.
+func (t *Transaction) allow(to State) error {
+	return werr.Wrap(stateTransitions.Check(t.State, to))
 }
 
 // Approve commits the manager's approval: the state moves and the signed
@@ -58,8 +48,9 @@ func (t *Transaction) Reject(decision *StoredDecision, now time.Time) error {
 }
 
 func (t *Transaction) decide(to State, decision *StoredDecision, now time.Time) error {
-	if !edgeAdmitted(t.State, to) {
-		return forbidden(t.State, to)
+	err := t.allow(to)
+	if err != nil {
+		return err
 	}
 
 	t.State = to
@@ -78,8 +69,9 @@ func (t *Transaction) decide(to State, decision *StoredDecision, now time.Time) 
 // replacement rules before asking; the method enforces the shape those guards
 // produce, so no second caller can repoint a row that never carried them.
 func (t *Transaction) StartSigning(attemptID ids.AttemptID, now time.Time) error {
-	if !edgeAdmitted(t.State, StateSigning) {
-		return forbidden(t.State, StateSigning)
+	err := t.allow(StateSigning)
+	if err != nil {
+		return err
 	}
 
 	t.SigningAttemptID = attemptID
@@ -92,8 +84,9 @@ func (t *Transaction) StartSigning(attemptID ids.AttemptID, now time.Time) error
 // MarkParticipationCompleted records local MPC completion without a result.
 // It preserves the approved decision, current attempt and empty result slot.
 func (t *Transaction) MarkParticipationCompleted(now time.Time) error {
-	if !edgeAdmitted(t.State, StateParticipationCompleted) {
-		return forbidden(t.State, StateParticipationCompleted)
+	err := t.allow(StateParticipationCompleted)
+	if err != nil {
+		return err
 	}
 	t.State = StateParticipationCompleted
 	t.UpdatedAt = now
@@ -110,8 +103,9 @@ func (t *Transaction) MarkParticipationCompleted(now time.Time) error {
 // above this method, which answers it with the superseded vocabulary the Hub
 // and the manager already read.
 func (t *Transaction) MarkSigned(result *StoredResult, now time.Time) error {
-	if !edgeAdmitted(t.State, StateSigned) {
-		return forbidden(t.State, StateSigned)
+	err := t.allow(StateSigned)
+	if err != nil {
+		return err
 	}
 
 	t.State = StateSigned
@@ -148,8 +142,9 @@ func (t *Transaction) Fail(code string, now time.Time) error {
 		return werr.Wrap(ErrReasonMissing)
 	}
 
-	if !edgeAdmitted(t.State, StateFailed) {
-		return forbidden(t.State, StateFailed)
+	err := t.allow(StateFailed)
+	if err != nil {
+		return err
 	}
 
 	t.State = StateFailed

@@ -30,6 +30,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 )
 
 func TestHubPairingRepo_Get(t *testing.T) {
@@ -151,7 +152,7 @@ func TestVaultRepo_InsertIsIdempotentOnlyForIdenticalManifest(t *testing.T) {
 	// The same manifest under a fresh id is the hash door, not the id door:
 	// the announce path resolved this manifest to the row that already
 	// holds it, which is the id the caller must use from now on.
-	sameManifestDifferentID := vault.New(
+	sameManifestDifferentID := fakevault.New(
 		ids.VaultID(uuid.MustParse("01993c3c-0000-7000-8000-000000000012")),
 		want.Manifest,
 		want.ReceivedAt,
@@ -316,7 +317,7 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 	changedManifest := repositoryTestAccountManifest(parent)
 	changedManifest.AccountID = value.AccountID.UUID()
 	changedManifest.Protocol.BackendVersion = "cb-mpc/2"
-	changed, err := account.New(parent.VaultID, changedManifest, repositoryTestTime())
+	changed, err := account.NewAccount(parent.VaultID, changedManifest, repositoryTestTime())
 	require.NoError(t, err)
 	created = false
 	err = manager.Do(t.Context(), func(ctx context.Context) error {
@@ -942,13 +943,13 @@ func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 	subjectAccount := ids.AccountID(value.AccountID.UUID())
 
 	want := &audit.Event{
-		ActorKind: audit.ActorSystem, Actor: nil,
+		ActorKind: audit.ActorKindSystem, Actor: nil,
 		EventID:           ids.EventID(uuid.MustParse("01993c3c-0000-7000-8000-000000000071")),
 		SignerID:          signerID,
 		VaultID:           null.From(subjectVault),
 		AccountID:         null.From(subjectAccount),
 		Sequence:          0,
-		EventType:         string(audit.EventAccountCreated),
+		EventType:         audit.EventTypeAccountCreated,
 		EventPayloadHash:  "",
 		CanonicalBytes:    []byte{0x00, 0xff, 0x00},
 		CanonicalHash:     repositoryTestHash('d'),
@@ -1060,7 +1061,7 @@ func TestManager_OwnsWriteAndConsistentReadBoundaries(t *testing.T) {
 func repositoryTestVault(vaultID uuid.UUID) *vault.Vault {
 	now := repositoryTestTime()
 
-	return vault.New(
+	return fakevault.New(
 		ids.VaultID(vaultID),
 		repositoryTestVaultManifest(vaultID),
 		now,
@@ -1120,7 +1121,7 @@ func repositoryTestAccountManifest(parent *vault.Vault) artifacts.AccountManifes
 
 func repositoryTestAccount(parent *vault.Vault) (*account.Account, *account.Epoch) {
 	now := repositoryTestTime()
-	value, err := account.New(parent.VaultID, repositoryTestAccountManifest(parent), now)
+	value, err := account.NewAccount(parent.VaultID, repositoryTestAccountManifest(parent), now)
 	if err != nil {
 		panic(err)
 	}

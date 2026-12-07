@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 func TestRetainedEnvelopeLinkOfferNeverWaitsForFullOutput(t *testing.T) {
@@ -102,7 +103,7 @@ func TestMPCErrorDetachesCongestedPublishedLinkBeforeSessionCancellation(t *test
 
 type congestedPanicMPC struct{ MPCReactions }
 
-func (*congestedPanicMPC) Attach(link pairing.Link) func() {
+func (*congestedPanicMPC) Attach(link workersannouncementresponder.Link) func() {
 	done := make(chan struct{})
 	go func() {
 		link.Send(pairing.SignerFrame{Kind: pairing.SignerFrameEnvelope, Envelope: &pairing.Envelope{}})

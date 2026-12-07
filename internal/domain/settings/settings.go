@@ -40,23 +40,35 @@ const (
 	DefaultMaxAccounts = 1000
 )
 
-// Validate refuses a settings change the storage CHECK would refuse anyway,
-// so the manager hears a 400 with a reason rather than a 500 from the
-// constraint. A zero MaxAccounts is refused here rather than defaulted: the
-// value arrived from a caller that meant to say something, and guessing which
-// (the default? the old value?) is a decision the caller must make out loud.
-func (s Settings) Validate() error {
-	if s.MaxAccounts < MinMaxAccounts || s.MaxAccounts > MaxMaxAccounts {
-		return werr.Wrapf(
+// NewSettings builds the singleton, refusing a ceiling the storage CHECK would
+// refuse anyway so the manager hears a 400 with a reason rather than a 500 from
+// the constraint. A zero maxAccounts is refused rather than defaulted: the value
+// arrived from a caller that meant to say something, and guessing which (the
+// default? the old value?) is a decision the caller must make out loud.
+func NewSettings(
+	name Name,
+	hubName string,
+	hubNameStatus HubNameStatus,
+	maxAccounts int,
+	updatedAt time.Time,
+) (*Settings, error) {
+	if maxAccounts < MinMaxAccounts || maxAccounts > MaxMaxAccounts {
+		return nil, werr.Wrapf(
 			errorz.SignerSettingsInvalid,
 			"max_accounts %d is outside the accepted range [%d, %d]",
-			s.MaxAccounts,
+			maxAccounts,
 			MinMaxAccounts,
 			MaxMaxAccounts,
 		)
 	}
 
-	return nil
+	return &Settings{
+		Name:          name,
+		HubName:       hubName,
+		HubNameStatus: hubNameStatus,
+		MaxAccounts:   maxAccounts,
+		UpdatedAt:     updatedAt,
+	}, nil
 }
 
 // HubNameStatus is what the Hub said about this signer's name in its most
@@ -67,25 +79,13 @@ func (s Settings) Validate() error {
 // NOT the relay's: the wire carries a protobuf enum whose Go names are its
 // own, and the relay adapter maps between the two in both directions -- so a
 // spelling here answers to the contract the manager reads and to nothing else.
+//
+// ENUM(unknown, accepted, conflict)
+//
+// unknown is the state before the Hub has ever answered a hello, including the
+// whole life of an unpaired signer. accepted means the Hub holds this name for
+// this signer. conflict means another node already holds the name; the session
+// is still established, only the name did not move.
+//
+//go:generate go tool go-enum --values
 type HubNameStatus string
-
-const (
-	// HubNameStatusUnknown is the state before the Hub has ever answered a
-	// hello — including the whole life of an unpaired signer.
-	HubNameStatusUnknown HubNameStatus = "unknown"
-	// HubNameStatusAccepted means the Hub holds this name for this signer.
-	HubNameStatusAccepted HubNameStatus = "accepted"
-	// HubNameStatusConflict means another node already holds the name; the
-	// session is still established, only the name did not move.
-	HubNameStatusConflict HubNameStatus = "conflict"
-)
-
-// HubNameStatuses enumerates the closed vocabulary, for the test that pins
-// the database CHECK to this list in both directions.
-func HubNameStatuses() []HubNameStatus {
-	return []HubNameStatus{
-		HubNameStatusUnknown,
-		HubNameStatusAccepted,
-		HubNameStatusConflict,
-	}
-}

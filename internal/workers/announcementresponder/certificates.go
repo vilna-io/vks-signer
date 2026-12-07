@@ -164,7 +164,7 @@ func (w *Worker) localCertificate(
 
 	return artifact.Local{
 		Vault:               vaultManifest,
-		AccountID:           existing.AccountID.UUID(),
+		AccountID:           existing.AccountID,
 		AccountManifestHash: account.PrefixedHash(existing.AccountManifestHash),
 		KeyEpoch:            uint64(existing.KeyEpoch),
 		PublicKey:           attestation.PublicKey,
@@ -247,7 +247,7 @@ func (w *Worker) refuseCertificate(
 		return nil, cause
 	}
 
-	err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, certificateHash, w.now())
+	err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, certificateHash, w.now())
 	if err != nil {
 		return nil, werr.Wrapf(err, "recording the certificate conflict")
 	}

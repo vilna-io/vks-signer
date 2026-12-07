@@ -82,7 +82,7 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 	require.Equal(t, 1, identity.signCalls)
 	require.Equal(t, 1, repo.updateCalls)
 	require.Len(t, auditor.appends, 1)
-	require.Equal(t, audit.EventTransactionDecided, auditor.appends[0].eventType)
+	require.Equal(t, audit.EventTypeTransactionDecided, auditor.appends[0].eventType)
 	require.Equal(t, result.Item.DecisionArtifactHash, auditor.appends[0].payloadHash)
 	require.Equal(t, testNow(), auditor.appends[0].occurredAt)
 

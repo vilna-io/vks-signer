@@ -14,7 +14,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // backendVersion is an opaque compatibility identity for these fixtures.
@@ -117,7 +116,7 @@ func TestUnsealRejectsAChangedAAD(t *testing.T) {
 	aad := secret.MaterialAAD(signerID, accountID, 1,
 		protocol.SuiteCBMPCEcdsaMPACv1, backendVersion)
 
-	sealed, err := p.Seal(secretbuf.Wrap([]byte("key material")), aad)
+	sealed, err := p.Seal(secret.WrapBuf([]byte("key material")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -223,12 +222,12 @@ func TestEachSealGetsAFreshNonce(t *testing.T) {
 	p := newProtector(t)
 	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 
-	first, err := p.Seal(secretbuf.Wrap([]byte("same plaintext")), aad)
+	first, err := p.Seal(secret.WrapBuf([]byte("same plaintext")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
 
-	second, err := p.Seal(secretbuf.Wrap([]byte("same plaintext")), aad)
+	second, err := p.Seal(secret.WrapBuf([]byte("same plaintext")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -280,7 +279,7 @@ func TestSealUnsealRoundTrip(t *testing.T) {
 
 	want := []byte("key material that must survive the round trip")
 
-	sealed, err := p.Seal(secretbuf.Wrap(append([]byte(nil), want...)), aad)
+	sealed, err := p.Seal(secret.WrapBuf(append([]byte(nil), want...)), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -304,7 +303,7 @@ func TestAnotherMasterKeyCannotUnseal(t *testing.T) {
 
 	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 
-	sealed, err := newProtector(t).Seal(secretbuf.Wrap([]byte("identity key")), aad)
+	sealed, err := newProtector(t).Seal(secret.WrapBuf([]byte("identity key")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -322,7 +321,7 @@ func TestUnsealRejectsATamperedCiphertext(t *testing.T) {
 	p := newProtector(t)
 	aad := secret.KeyAAD(secret.KindEncryption, ids.SignerID(uuid.New()))
 
-	sealed, err := p.Seal(secretbuf.Wrap([]byte("hpke private key")), aad)
+	sealed, err := p.Seal(secret.WrapBuf([]byte("hpke private key")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -353,12 +352,12 @@ func TestUnsealRejectsAForeignWrappedDEK(t *testing.T) {
 	first := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 	second := secret.KeyAAD(secret.KindEncryption, ids.SignerID(uuid.New()))
 
-	a, err := p.Seal(secretbuf.Wrap([]byte("first secret")), first)
+	a, err := p.Seal(secret.WrapBuf([]byte("first secret")), first)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
 
-	b, err := p.Seal(secretbuf.Wrap([]byte("second secret")), second)
+	b, err := p.Seal(secret.WrapBuf([]byte("second secret")), second)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -383,7 +382,7 @@ func TestUnsealRejectsAMalformedSealedInsteadOfPanicking(t *testing.T) {
 	p := newProtector(t)
 	aad := secret.KeyAAD(secret.KindMaterial, ids.SignerID(uuid.New()))
 
-	sealed, err := p.Seal(secretbuf.Wrap([]byte("material")), aad)
+	sealed, err := p.Seal(secret.WrapBuf([]byte("material")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -424,7 +423,7 @@ func TestClosedProtectorSealsAndUnsealsNothing(t *testing.T) {
 	p := newProtector(t)
 	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 
-	sealed, err := p.Seal(secretbuf.Wrap([]byte("identity key")), aad)
+	sealed, err := p.Seal(secret.WrapBuf([]byte("identity key")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -436,7 +435,7 @@ func TestClosedProtectorSealsAndUnsealsNothing(t *testing.T) {
 
 	// Close zeroizes the master key. Continuing to work afterwards would mean
 	// it had not.
-	_, err = p.Seal(secretbuf.Wrap([]byte("another")), aad)
+	_, err = p.Seal(secret.WrapBuf([]byte("another")), aad)
 	if err == nil {
 		require.FailNow(t, "assertion failed", "Seal succeeded on a closed protector")
 	}

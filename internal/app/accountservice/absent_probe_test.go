@@ -156,7 +156,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 	}
 
 	// A competing admission becomes visible between Start's two statements.
-	record, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), seeded.manifest, liveNow())
+	record, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), seeded.manifest, liveNow())
 	require.NoError(t, err)
 	now := liveNow()
 	require.NoError(t, live.manager.Do(ctx, func(tx context.Context) error {
@@ -203,7 +203,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 					IdentitySignature: []byte("signature"),
 				},
 				EpochState: account.EpochStateAttested,
-				AuditEvent: audit.EventDKGAttestationEmitted,
+				AuditEvent: audit.EventTypeDKGAttestationEmitted,
 			},
 		)
 		outcomeDone <- err

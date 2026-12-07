@@ -328,12 +328,11 @@ func TestAResolveTheHubAnsweredWithARefusalIsNotDirectoryUnreachable(t *testing.
 }
 
 // driveDirectory runs the adapter's one reader and writer, as the production session does.
-func driveDirectory(t *testing.T, stream pairing.Stream) {
+func driveDirectory(t *testing.T, stream *hubclient.Stream) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{}, 2)
-	source, ok := stream.(pairing.DirectoryRequestSource)
-	require.True(t, ok)
+	source := stream
 	go func() {
 		defer func() { done <- struct{}{} }()
 		for {

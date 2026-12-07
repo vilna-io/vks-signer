@@ -64,6 +64,7 @@ func Wire(
 		contextservice.ProviderSet,
 		postgres.NewRPCSourceRepo,
 		ProvideRPCSourceProtector,
+		ProvideTransactionContextProtector,
 		ProvideAuthSignerID,
 		ProvideBitcoinRPC,
 

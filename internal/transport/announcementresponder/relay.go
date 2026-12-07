@@ -8,6 +8,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // The relay plane's runtime half: one strand, one unit at a time, and the
@@ -29,7 +30,7 @@ import (
 // attaching resends whatever the Hub has not confirmed holding — a wait that
 // must not happen before the writer this session's frames go to exists.
 func (s *session) mpcStrand(ctx context.Context) error {
-	detach := s.mpcReactions.Attach(pairing.Link{
+	detach := s.mpcReactions.Attach(workersannouncementresponder.Link{
 		Send:      func(frame pairing.SignerFrame) bool { return s.offerRetained(ctx, frame) },
 		Directory: s.stream,
 	})

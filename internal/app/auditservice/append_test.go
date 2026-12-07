@@ -32,12 +32,12 @@ func TestAppendOpensTheChainWithoutAPredecessor(t *testing.T) {
 	appendix := newAppendFixture(t)
 
 	event, err := appendix.service.Append(
-		t.Context(), audit.Subject{}, audit.EventHubPaired, "", appendix.now)
+		t.Context(), audit.Subject{}, audit.EventTypeHubPaired, "", appendix.now)
 	require.NoError(t, err)
 
 	require.Equal(t, int64(0), event.Sequence)
 	require.False(t, event.PreviousEventHash.Valid)
-	require.Equal(t, string(audit.EventHubPaired), event.EventType)
+	require.Equal(t, audit.EventTypeHubPaired, event.EventType)
 	require.Equal(t, appendix.identity.metadata.SignerID, event.SignerID)
 	require.Equal(t, appendix.now, event.CreatedAt)
 	require.Same(t, event, appendix.repo.inserted[0])
@@ -50,13 +50,13 @@ func TestAppendLinksEachEventToTheStoredHead(t *testing.T) {
 
 	appendix := newAppendFixture(t)
 
-	head, err := appendix.service.Append(t.Context(), audit.Subject{}, audit.EventHubPaired, "", appendix.now)
+	head, err := appendix.service.Append(t.Context(), audit.Subject{}, audit.EventTypeHubPaired, "", appendix.now)
 	require.NoError(t, err)
 
 	appendix.repo.head = head
 
 	next, err := appendix.service.Append(
-		t.Context(), audit.Subject{}, audit.EventVaultInvited, "", appendix.now.Add(time.Second))
+		t.Context(), audit.Subject{}, audit.EventTypeVaultInvited, "", appendix.now.Add(time.Second))
 	require.NoError(t, err)
 
 	require.Equal(t, int64(1), next.Sequence)
@@ -73,7 +73,7 @@ func TestAppendStoresVerifiableCanonicalBytes(t *testing.T) {
 
 	appendix := newAppendFixture(t)
 
-	event, err := appendix.service.Append(t.Context(), audit.Subject{}, audit.EventHubPaired, "", appendix.now)
+	event, err := appendix.service.Append(t.Context(), audit.Subject{}, audit.EventTypeHubPaired, "", appendix.now)
 	require.NoError(t, err)
 
 	rebuilt := artifacts.AuditEvent{
@@ -108,7 +108,7 @@ func TestAppendRefusesAPayloadHashThatIsNotOne(t *testing.T) {
 		appendix := newAppendFixture(t)
 
 		_, err := appendix.service.Append(
-			t.Context(), audit.Subject{}, audit.EventHubPaired, malformed, appendix.now)
+			t.Context(), audit.Subject{}, audit.EventTypeHubPaired, malformed, appendix.now)
 		require.Error(t, err, "payload hash %q was accepted", malformed)
 
 		require.ErrorIs(t, err, errorz.AuditPayloadHashInvalid)
@@ -123,7 +123,7 @@ func TestAppendWritesNothingWhenTheSignatureFails(t *testing.T) {
 	appendix := newAppendFixture(t)
 	appendix.identity.signErr = errors.New("custody is closed")
 
-	_, err := appendix.service.Append(t.Context(), audit.Subject{}, audit.EventHubPaired, "", appendix.now)
+	_, err := appendix.service.Append(t.Context(), audit.Subject{}, audit.EventTypeHubPaired, "", appendix.now)
 	require.Error(t, err)
 	require.Empty(t, appendix.repo.inserted)
 }
@@ -136,7 +136,7 @@ func TestAppendOpensNoTransactionOfItsOwn(t *testing.T) {
 
 	appendix := newAppendFixture(t)
 
-	_, err := appendix.service.Append(t.Context(), audit.Subject{}, audit.EventHubPaired, "", appendix.now)
+	_, err := appendix.service.Append(t.Context(), audit.Subject{}, audit.EventTypeHubPaired, "", appendix.now)
 	require.NoError(t, err)
 
 	require.Zero(t, appendix.manager.calls, "Append opened a transaction of its own")
@@ -159,7 +159,7 @@ func TestAppendNamesItsSubjectInEventAndArtifact(t *testing.T) {
 	event, err := appendix.service.Append(
 		t.Context(),
 		audit.Subject{VaultID: null.From(vaultID), AccountID: null.From(accountID)},
-		audit.EventAccountCreated,
+		audit.EventTypeAccountCreated,
 		"",
 		appendix.now,
 	)
@@ -309,13 +309,13 @@ func TestHumanActorIsUnsignedLocalMetadata(t *testing.T) {
 	event, err := appendix.service.AppendWithActor(
 		t.Context(),
 		audit.NoSubject(),
-		audit.EventHubPaired,
+		audit.EventTypeHubPaired,
 		"",
 		appendix.now,
 		actor,
 	)
 	require.NoError(t, err)
-	require.Equal(t, audit.ActorHuman, event.ActorKind)
+	require.Equal(t, audit.ActorKindHuman, event.ActorKind)
 	require.Equal(t, actor, *event.Actor)
 	cloned := event.Clone()
 	cloned.Actor.LoginSnapshot = "different"
@@ -331,9 +331,9 @@ func TestHumanActorIsUnsignedLocalMetadata(t *testing.T) {
 	require.Equal(t, rebuilt.Canonical(), event.CanonicalBytes)
 	require.Equal(t, rebuilt.Hash(), event.CanonicalHash)
 	require.NoError(t, rebuilt.Verify(appendix.identity.metadata.IdentityPublicKey))
-	system, err := appendix.service.Append(t.Context(), audit.NoSubject(), audit.EventHubPaired, "", appendix.now)
+	system, err := appendix.service.Append(t.Context(), audit.NoSubject(), audit.EventTypeHubPaired, "", appendix.now)
 	require.NoError(t, err)
-	require.Equal(t, audit.ActorSystem, system.ActorKind)
+	require.Equal(t, audit.ActorKindSystem, system.ActorKind)
 	require.Nil(t, system.Actor)
 }
 

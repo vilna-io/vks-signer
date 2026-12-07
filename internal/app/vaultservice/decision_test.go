@@ -98,7 +98,7 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 	require.Equal(t, 1, identity.signCalls)
 	require.Equal(t, 1, repo.updateCalls)
 	require.Len(t, auditor.appends, 1)
-	require.Equal(t, audit.EventVaultAccepted, auditor.appends[0].eventType)
+	require.Equal(t, audit.EventTypeVaultAccepted, auditor.appends[0].eventType)
 	require.Equal(t, committed.Acceptance.ArtifactHash, auditor.appends[0].payloadHash,
 		"the audit event names the artifact it records by hash")
 	require.Equal(t, testNow(), auditor.appends[0].occurredAt)
@@ -605,8 +605,8 @@ func TestDecideRecordsTheAuditEventTypeOfItsOwnVerdict(t *testing.T) {
 	t.Parallel()
 
 	for verdict, want := range map[vault.Decision]audit.EventType{
-		vault.DecisionAccepted: audit.EventVaultAccepted,
-		vault.DecisionRejected: audit.EventVaultRejected,
+		vault.DecisionAccepted: audit.EventTypeVaultAccepted,
+		vault.DecisionRejected: audit.EventTypeVaultRejected,
 	} {
 		t.Run(string(verdict), func(t *testing.T) {
 			t.Parallel()

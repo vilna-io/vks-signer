@@ -151,7 +151,7 @@ func (s *Service) retire(ctx context.Context, locked *account.Account, reason st
 	_, err = s.auditor.Append(
 		ctx,
 		audit.AccountSubject(locked.AccountID),
-		audit.EventAccountClosed,
+		audit.EventTypeAccountClosed,
 		account.PrefixedHash(locked.AccountManifestHash),
 		now,
 	)
@@ -174,7 +174,7 @@ func (s *Service) refuseClose(
 	_, err := s.auditor.AppendIfLatestDiffers(
 		ctx,
 		audit.AccountSubject(locked.AccountID),
-		audit.EventAccountCloseRefused,
+		audit.EventTypeAccountCloseRefused,
 		account.PrefixedHash(locked.AccountManifestHash),
 		now,
 	)

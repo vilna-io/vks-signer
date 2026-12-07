@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // The relay plane answers through the same seam the control plane does, and
@@ -154,10 +155,10 @@ func TestTheSessionIsPublishedToTheRelayPlaneForItsOwnLifeOnly(t *testing.T) {
 	// This test pins the attach/withdraw pair itself, so it arms its own
 	// expectation rather than the harness's session count: one publication,
 	// whose withdrawal is an event the test can wait on.
-	attached := make(chan pairing.Link, 1)
+	attached := make(chan workersannouncementresponder.Link, 1)
 	withdrawn := make(chan struct{}, 1)
 	self.mpc.EXPECT().Attach(mock.Anything).
-		Run(func(link pairing.Link) { attached <- link }).
+		Run(func(link workersannouncementresponder.Link) { attached <- link }).
 		Return(func() { withdrawn <- struct{}{} }).Once()
 
 	self.start(t)
@@ -189,9 +190,9 @@ func TestThePublishedDirectoryIsThisSessionsOwnChannel(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 
-	attached := make(chan pairing.Link, 1)
+	attached := make(chan workersannouncementresponder.Link, 1)
 	self.mpc.EXPECT().Attach(mock.Anything).
-		Run(func(link pairing.Link) { attached <- link }).
+		Run(func(link workersannouncementresponder.Link) { attached <- link }).
 		Return(func() {}).Once()
 
 	self.start(t)

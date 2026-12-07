@@ -15,7 +15,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 // signatureReceiver is the index, within the signing quorum, of the party the
@@ -119,7 +119,7 @@ func (*Backend) CreateShare(
 	}
 
 	return CreateShareResult{
-		Material:  secretbuf.Wrap(encodeBlob(access, keyBlob)),
+		Material:  secret.WrapBuf(encodeBlob(access, keyBlob)),
 		PublicKey: key,
 	}, nil
 }

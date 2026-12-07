@@ -120,19 +120,25 @@ func TestProductionAuthorizerRestrictsSourceManagementToOwner(t *testing.T) {
 	now := time.Now()
 	for _, role := range []auth.Role{auth.RoleOwner, auth.RoleOperator} {
 		user := auth.User{ID: ids.UserID(uuid.New()), Login: "source-manager", Role: role,
-			State: auth.UserActive, CredentialsVersion: 1}
+			State: auth.UserStateActive, CredentialsVersion: 1}
 		session := auth.Session{
 			ID:                 ids.SessionID(uuid.New()),
 			UserID:             user.ID,
-			State:              auth.SessionAuthenticated,
+			State:              auth.SessionStateAuthenticated,
 			CredentialsVersion: 1,
 			ExpiresAt:          now.Add(time.Hour),
 			IdleExpiresAt:      now.Add(time.Hour),
 		}
 		principal, err := auth.NewPrincipal(session, user)
 		require.NoError(t, err)
-		rows := &authtest.Rows{User: user, Session: &session,
-			Settings: auth.Settings{Policy: auth.PolicyOptional, InitializationState: auth.InitializationProvisioned}}
+		rows := &authtest.Rows{
+			User:    user,
+			Session: &session,
+			Settings: auth.Settings{
+				Policy:              auth.PolicyOptional,
+				InitializationState: auth.InitializationStateProvisioned,
+			},
+		}
 		authorizer := authservice.New(
 			rows,
 			nil,

@@ -121,7 +121,7 @@ func (c *Client) Lookup(
 		return []tc.Result{}
 	}
 	if c.timeout <= 0 {
-		return failed(len(inputs), tc.Timeout)
+		return failed(len(inputs), tc.ReasonTimeout)
 	}
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
@@ -149,24 +149,24 @@ func (c *Client) checkNetwork(ctx context.Context, config rpcsource.Config, chai
 	var genesis response
 	err := json.Unmarshal(raw, &genesis)
 	if err != nil {
-		return tc.InvalidResponse
+		return tc.ReasonInvalidResponse
 	}
 	if !matchingID(genesis.ID, 0) || !validEnvelope(genesis) {
-		return tc.InvalidResponse
+		return tc.ReasonInvalidResponse
 	}
 	if rpcFailed(genesis) {
-		return tc.RPCError
+		return tc.ReasonRPCError
 	}
 	var hash string
 	err = json.Unmarshal(genesis.Result, &hash)
 	if err != nil {
-		return tc.InvalidResponse
+		return tc.ReasonInvalidResponse
 	}
 	if !validHash(hash) {
-		return tc.InvalidResponse
+		return tc.ReasonInvalidResponse
 	}
 	if chain != "bip122:"+hash[:32] {
-		return tc.WrongNetwork
+		return tc.ReasonWrongNetwork
 	}
 
 	return ""
@@ -176,20 +176,20 @@ func decodeBatch(raw []byte, count int) []tc.Result {
 	var replies []response
 	err := json.Unmarshal(raw, &replies)
 	if err != nil {
-		return failed(count, tc.InvalidResponse)
+		return failed(count, tc.ReasonInvalidResponse)
 	}
 	if len(replies) != count {
-		return failed(count, tc.InvalidResponse)
+		return failed(count, tc.ReasonInvalidResponse)
 	}
 	out := make([]tc.Result, count)
 	seen := make([]bool, count)
 	for _, reply := range replies {
 		id, parseErr := strconv.Atoi(string(reply.ID))
 		if parseErr != nil || id < 1 || id > count {
-			return failed(count, tc.InvalidResponse)
+			return failed(count, tc.ReasonInvalidResponse)
 		}
 		if seen[id-1] || !validEnvelope(reply) {
-			return failed(count, tc.InvalidResponse)
+			return failed(count, tc.ReasonInvalidResponse)
 		}
 		seen[id-1] = true
 		out[id-1] = prevoutResult(reply)
@@ -200,7 +200,7 @@ func decodeBatch(raw []byte, count int) []tc.Result {
 
 func prevoutResult(reply response) tc.Result {
 	if rpcFailed(reply) {
-		return tc.Unavailable(tc.RPCError)
+		return tc.Unavailable(tc.ReasonRPCError)
 	}
 	if bytes.Equal(bytes.TrimSpace(reply.Result), []byte("null")) {
 		return tc.Result{Status: "not_found", Reason: "", Amount: "", ScriptPubKey: "", BestBlockHash: ""}
@@ -209,20 +209,20 @@ func prevoutResult(reply response) tc.Result {
 	var fields map[string]json.RawMessage
 	err := json.Unmarshal(reply.Result, &fields)
 	if err != nil {
-		return tc.Unavailable(tc.InvalidResponse)
+		return tc.Unavailable(tc.ReasonInvalidResponse)
 	}
 	var bestBlock string
 	err = json.Unmarshal(fields["bestblock"], &bestBlock)
 	if err != nil {
-		return tc.Unavailable(tc.InvalidResponse)
+		return tc.Unavailable(tc.ReasonInvalidResponse)
 	}
 	script, valid := prevoutScript(fields["scriptPubKey"])
 	if !valid || !validHash(bestBlock) {
-		return tc.Unavailable(tc.InvalidResponse)
+		return tc.Unavailable(tc.ReasonInvalidResponse)
 	}
 	amount, valid := satoshi(fields["value"])
 	if !valid {
-		return tc.Unavailable(tc.InvalidResponse)
+		return tc.Unavailable(tc.ReasonInvalidResponse)
 	}
 
 	return tc.Result{Status: "available", Reason: "", Amount: amount, ScriptPubKey: script, BestBlockHash: bestBlock}
@@ -269,11 +269,11 @@ func validEnvelope(reply response) bool {
 func (c *Client) call(ctx context.Context, config rpcsource.Config, payload any) ([]byte, tc.Reason) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, tc.InvalidResponse
+		return nil, tc.ReasonInvalidResponse
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, config.Endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, tc.Unreachable
+		return nil, tc.ReasonUnreachable
 	}
 	for name, value := range config.Headers {
 		req.Header.Set(name, value)
@@ -285,14 +285,14 @@ func (c *Client) call(ctx context.Context, config rpcsource.Config, payload any)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, tc.RPCError
+		return nil, tc.ReasonRPCError
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, transportReason(ctx, err)
 	}
 	if len(raw) > maxResponseBytes {
-		return nil, tc.InvalidResponse
+		return nil, tc.ReasonInvalidResponse
 	}
 
 	return raw, ""
@@ -300,10 +300,10 @@ func (c *Client) call(ctx context.Context, config rpcsource.Config, payload any)
 
 func transportReason(ctx context.Context, err error) tc.Reason {
 	if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
-		return tc.Timeout
+		return tc.ReasonTimeout
 	}
 
-	return tc.Unreachable
+	return tc.ReasonUnreachable
 }
 func validHash(value string) bool { return len(value) == 64 && validHex(value) }
 func validHex(value string) bool {
