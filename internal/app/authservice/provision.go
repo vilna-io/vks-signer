@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"time"
 
-	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -39,11 +38,11 @@ func (s *Service) InitialOwnerNeeded(ctx context.Context) (bool, error) {
 }
 func (s *Service) ownerProvisioningState(ctx context.Context, settings auth.Settings) (bool, error) {
 	switch settings.InitializationState {
-	case auth.InitializationFreshPending:
+	case auth.InitializationStateFreshPending:
 		return true, nil
-	case auth.InitializationLegacyPending:
+	case auth.InitializationStateLegacyPending:
 		return false, auth.ErrStateConflict
-	case auth.InitializationProvisioned:
+	case auth.InitializationStateProvisioned:
 		return false, s.verifyProvisionedOwner(ctx, settings)
 	default:
 		return false, werr.Wrapf(auth.ErrStateConflict, "unknown initialization marker")
@@ -84,7 +83,7 @@ func (s *Service) PrepareFreshOwner(ctx context.Context) (PendingOwner, *secretb
 // commit outcome never authorizes publication of the candidate's password.
 func (s *Service) ProvisionFreshOwner(ctx context.Context, candidate PendingOwner) (bool, error) {
 	now := s.now()
-	validationErr := validatePendingOwner(candidate, now)
+	_, validationErr := candidate.user("owner", auth.RoleOwner, now)
 	if validationErr != nil {
 		return false, validationErr
 	}
@@ -110,29 +109,15 @@ func (s *Service) provisionOwnerLocked(ctx context.Context, candidate PendingOwn
 		return false, err
 	}
 	now := s.now()
-	err = validatePendingOwner(candidate, now)
+	user, err := candidate.user("owner", auth.RoleOwner, now)
 	if err != nil {
 		return false, err
-	}
-	user := auth.User{
-		HasTOTP:            false,
-		ID:                 candidate.UserID,
-		Login:              "owner",
-		Role:               auth.RoleOwner,
-		State:              auth.UserPending,
-		PasswordPHC:        candidate.PasswordHash,
-		TemporaryExpiresAt: null.From(candidate.ExpiresAt),
-		CredentialsVersion: 1,
-		CreatedAt:          now,
-		UpdatedAt:          now,
 	}
 	err = s.repo.InsertUser(ctx, user)
 	if err != nil {
 		return false, operationError("insert initial owner", err)
 	}
-	settings.InitializationState = auth.InitializationProvisioned
-	settings.InitialOwnerID = candidate.UserID
-	settings.ProvisionedAt = null.From(now)
+	settings.MarkProvisioned(candidate.UserID, now)
 	err = s.repo.UpdateSettings(ctx, settings)
 	if err != nil {
 		return false, operationError("mark owner provisioned", err)
@@ -141,13 +126,17 @@ func (s *Service) provisionOwnerLocked(ctx context.Context, candidate PendingOwn
 	return true, nil
 }
 
-func validatePendingOwner(candidate PendingOwner, now time.Time) error {
-	if len(candidate.PasswordHash) > 512 || candidate.PasswordHash == "" || candidate.UserID.IsZero() ||
-		!candidate.ExpiresAt.After(now) {
-		return auth.ErrInvalidInput
-	}
-
-	return nil
+// user builds the pending user this candidate is the temporary credential of.
+// An empty or oversized hash, a missing identifier and an expiry that is not
+// ahead of now are refused as invalid input.
+func (c PendingOwner) user(login string, role auth.Role, now time.Time) (auth.User, error) {
+	return auth.NewUser(auth.UserParams{
+		ID:                 c.UserID,
+		Login:              login,
+		Role:               role,
+		PasswordPHC:        c.PasswordHash,
+		TemporaryExpiresAt: c.ExpiresAt,
+	}, now)
 }
 
 func (s *Service) verifyProvisionedOwner(ctx context.Context, settings auth.Settings) error {
@@ -159,7 +148,7 @@ func (s *Service) verifyProvisionedOwner(ctx context.Context, settings auth.Sett
 		return operationError("owner state", err)
 	}
 	if len(users) != 1 || users[0].Role != auth.RoleOwner ||
-		(users[0].State != auth.UserPending && users[0].State != auth.UserActive) {
+		(users[0].State != auth.UserStatePending && users[0].State != auth.UserStateActive) {
 		return auth.ErrStateConflict
 	}
 

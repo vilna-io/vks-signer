@@ -29,7 +29,7 @@ func (s *Service) CreateSession(ctx context.Context, dto CreateSessionDTO) (view
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("GetUserByLogin", err)
 	}
-	if snapshot == nil || snapshot.State == auth.UserDeleted {
+	if snapshot == nil || snapshot.State == auth.UserStateDeleted {
 		err = s.hasher.VerifyDummy(ctx, dto.Password)
 		if err != nil {
 			return view.AuthIssuedSession{}, operationError("VerifyDummy", err)
@@ -75,22 +75,24 @@ func (s *Service) issue(
 	id := ids.NewSessionID()
 	expiry := now.Add(s.config.SessionTTL)
 	idle := minTime(now.Add(s.config.SessionIdleTTL), expiry)
-	if state != auth.SessionAuthenticated {
+	if state != auth.SessionStateAuthenticated {
 		expiry = now.Add(s.config.LimitedSessionTTL)
-		if rows.user.State == auth.UserPending && rows.user.TemporaryExpiresAt.Valid {
+		if rows.user.State == auth.UserStatePending && rows.user.TemporaryExpiresAt.Valid {
 			expiry = minTime(expiry, rows.user.TemporaryExpiresAt.Val)
 		}
 		idle = expiry
 	}
-	rows.session = auth.Session{
+	rows.session, err = auth.NewSession(auth.SessionParams{
 		ID:                 id,
 		UserID:             rows.user.ID,
 		TokenVerifier:      sha256.Sum256([]byte(token)),
 		State:              state,
 		CredentialsVersion: rows.user.CredentialsVersion,
-		CreatedAt:          now,
 		ExpiresAt:          expiry,
 		IdleExpiresAt:      idle,
+	}, now)
+	if err != nil {
+		return view.AuthIssuedSession{}, err
 	}
 	err = s.repo.InsertSession(ctx, rows.session)
 	if err != nil {
@@ -177,7 +179,7 @@ func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string)
 		if err != nil {
 			return err
 		}
-		if rows.session.State != auth.SessionTOTPRequired {
+		if rows.session.State != auth.SessionStateTOTPRequired {
 			return auth.ErrStateConflict
 		}
 		if rows.active == nil {
@@ -191,7 +193,7 @@ func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string)
 		if err != nil {
 			return operationError("DeleteSession", err)
 		}
-		result, err = s.issue(ctx, rows, auth.SessionAuthenticated, s.now())
+		result, err = s.issue(ctx, rows, auth.SessionStateAuthenticated, s.now())
 
 		return err
 	})
@@ -250,7 +252,7 @@ func (s *Service) authenticateLocked(
 		return auth.Principal{}, err
 	}
 	now := s.now()
-	if idleExtension > 0 && rows.session.State == auth.SessionAuthenticated {
+	if idleExtension > 0 && rows.session.State == auth.SessionStateAuthenticated {
 		idle := minTime(now.Add(idleExtension), rows.session.ExpiresAt)
 		err = s.repo.TouchSession(ctx, rows.session.ID, rows.user.CredentialsVersion, now, idle)
 		if err != nil {
@@ -271,14 +273,14 @@ func (s *Service) authenticateLocked(
 }
 
 func loginState(user auth.User, active *auth.TOTP, policy auth.Policy) auth.SessionState {
-	state := auth.SessionAuthenticated
+	state := auth.SessionStateAuthenticated
 	switch {
-	case user.State == auth.UserPending:
-		state = auth.SessionActivationRequired
+	case user.State == auth.UserStatePending:
+		state = auth.SessionStateActivationRequired
 	case active != nil:
-		state = auth.SessionTOTPRequired
+		state = auth.SessionStateTOTPRequired
 	case policy == auth.PolicyRequired:
-		state = auth.SessionTOTPSetupRequired
+		state = auth.SessionStateTOTPSetupRequired
 	default:
 	}
 
@@ -286,12 +288,12 @@ func loginState(user auth.User, active *auth.TOTP, policy auth.Policy) auth.Sess
 }
 
 func loginAllowed(user auth.User, now time.Time) bool {
-	if !user.Role.Valid() {
+	if !user.Role.IsValid() {
 		return false
 	}
-	if user.State == auth.UserPending {
+	if user.State == auth.UserStatePending {
 		return user.TemporaryExpiresAt.Valid && now.Before(user.TemporaryExpiresAt.Val)
 	}
 
-	return user.State == auth.UserActive
+	return user.State == auth.UserStateActive
 }

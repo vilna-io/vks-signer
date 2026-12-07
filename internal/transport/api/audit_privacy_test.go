@@ -151,13 +151,13 @@ func newOperatorPrivacyServer(t *testing.T, dependencies *deps) *httptest.Server
 		ID:                 ids.UserID(uuid.New()),
 		Login:              "privacy-operator",
 		Role:               auth.RoleOperator,
-		State:              auth.UserActive,
+		State:              auth.UserStateActive,
 		CredentialsVersion: 1,
 	}
 	session := auth.Session{
 		ID:                 ids.SessionID(uuid.New()),
 		UserID:             user.ID,
-		State:              auth.SessionAuthenticated,
+		State:              auth.SessionStateAuthenticated,
 		CredentialsVersion: 1,
 		CreatedAt:          now,
 		ExpiresAt:          now.Add(time.Hour),

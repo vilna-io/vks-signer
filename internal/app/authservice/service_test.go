@@ -81,7 +81,7 @@ func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
 		CreatedAt:          fixture.now,
 		UpdatedAt:          fixture.now,
 	}
-	if state == auth.UserPending {
+	if state == auth.UserStatePending {
 		expiry := fixture.now.Add(24 * time.Hour)
 		fixture.user.TemporaryExpiresAt = null.From(expiry)
 	}
@@ -152,7 +152,7 @@ func TestSessionFlows(t *testing.T) {
 	t.Parallel()
 	t.Run("pending activation rotates token", func(t *testing.T) {
 		t.Parallel()
-		fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+		fixture := setup(t, auth.UserStatePending, auth.PolicyOptional)
 		v := fixture.login(t)
 		require.Equal(t, "activation_required", v.Session.Flow.State)
 		p := fixture.principal(t, v.Token)
@@ -177,7 +177,7 @@ func TestSessionFlows(t *testing.T) {
 	})
 	t.Run("required activation is atomic", func(t *testing.T) {
 		t.Parallel()
-		fixture := setup(t, auth.UserPending, auth.PolicyRequired)
+		fixture := setup(t, auth.UserStatePending, auth.PolicyRequired)
 		v := fixture.login(t)
 		p := fixture.principal(t, v.Token)
 		_, err := fixture.service.Activate(
@@ -207,7 +207,7 @@ func TestSessionFlows(t *testing.T) {
 	})
 	t.Run("setup restriction survives policy relaxation", func(t *testing.T) {
 		t.Parallel()
-		fixture := setup(t, auth.UserActive, auth.PolicyRequired)
+		fixture := setup(t, auth.UserStateActive, auth.PolicyRequired)
 		v := fixture.login(t)
 		require.Equal(t, "totp_setup_required", v.Session.Flow.State)
 		p := fixture.principal(t, v.Token)
@@ -240,7 +240,7 @@ func TestSessionFlows(t *testing.T) {
 }
 func TestSessionTimeAndActivity(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	v := fixture.login(t)
 	p := fixture.principal(t, v.Token)
 	initial := v.Session.IdleExpiresAt
@@ -273,7 +273,7 @@ func TestSessionTimeAndActivity(t *testing.T) {
 }
 func TestTOTPGenerationIsolation(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	a := fixture.login(t)
 	b := fixture.login(t)
 	principalA := fixture.principal(t, a.Token)
@@ -291,7 +291,7 @@ func TestTOTPGenerationIsolation(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.NotNil(t, preservedB)
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
 		principalA,
@@ -334,12 +334,12 @@ func TestTOTPGenerationIsolation(t *testing.T) {
 // usable, while a committed personal change revokes every session and draft.
 func TestPersonalChangesRevokeAll(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	v := fixture.login(t)
 	p := fixture.principal(t, v.Token)
 	original, err := fixture.service.CreateTOTPSetup(t.Context(), p)
 	require.NoError(t, err)
-	password := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	password := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
 		p,
@@ -357,12 +357,12 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 	p = fixture.principal(t, full.Token)
 	other := fixture.login(t)
 	otherPrincipal := fixture.principal(t, other.Token)
-	require.Equal(t, auth.SessionTOTPRequired, otherPrincipal.State())
+	require.Equal(t, auth.SessionStateTOTPRequired, otherPrincipal.State())
 	replacement, err := fixture.service.CreateTOTPSetup(t.Context(), p)
 	require.NoError(t, err)
 	fixture.now = fixture.now.Add(30 * time.Second)
 	oldCode := setupCode(t, original, fixture.now)
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: oldCode}
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: oldCode}
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
 		p,
@@ -373,7 +373,7 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, original.SetupID, active.GenerationID.UUID())
 	// A correct new proof plus a wrong current factor also rolls back the new step.
-	wrong := auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: "invalid"}
+	wrong := auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: "invalid"}
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
 		p,
@@ -414,7 +414,7 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 			authservice.ChangePasswordDTO{
 				Password: []byte("updated permanent password"),
 				Confirmation: auth.Confirmation{
-					Kind: auth.ConfirmationTOTP,
+					Kind: auth.ConfirmationKindTOTP,
 					Code: setupCode(t, replacement, fixture.now),
 				},
 			},
@@ -438,7 +438,7 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 		fixture.service.DisableTOTP(
 			t.Context(),
 			p,
-			auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: setupCode(t, replacement, fixture.now)},
+			auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: setupCode(t, replacement, fixture.now)},
 		),
 	)
 	active, err = fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
@@ -452,7 +452,7 @@ func TestPendingExpiryAtEveryStep(t *testing.T) {
 	for _, operation := range []string{"login", "authenticate", "current", "setup", "activate"} {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
-			fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+			fixture := setup(t, auth.UserStatePending, auth.PolicyOptional)
 			v := fixture.login(t)
 			p := fixture.principal(t, v.Token)
 			fixture.now = fixture.user.TemporaryExpiresAt.Val
@@ -484,7 +484,7 @@ func TestPendingExpiryAtEveryStep(t *testing.T) {
 }
 func TestOperatorCannotRenameOnActivation(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStatePending, auth.PolicyOptional)
 	require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
 		fixture.user.Role = auth.RoleOperator
 
@@ -505,7 +505,7 @@ func TestDraftExpiryLogoutAndReset(t *testing.T) {
 	for _, operation := range []string{"expiry", "logout", "reset"} {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
-			fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+			fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 			v := fixture.login(t)
 			p := fixture.principal(t, v.Token)
 			draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
@@ -520,7 +520,7 @@ func TestDraftExpiryLogoutAndReset(t *testing.T) {
 			default:
 				t.Fatal("unknown operation")
 			}
-			confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+			confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 			_, err = fixture.service.ConfirmTOTPSetup(
 				t.Context(),
 				p,
@@ -540,7 +540,7 @@ func TestDraftExpiryLogoutAndReset(t *testing.T) {
 
 func TestTemporaryPasswordBoundsAndEquality(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStatePending, auth.PolicyOptional)
 	temporary := []byte("a temporary password")
 	require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
 		fixture.user.PasswordPHC = "test:" + string(temporary)
@@ -568,7 +568,7 @@ func TestTemporaryPasswordBoundsAndEquality(t *testing.T) {
 }
 func TestActivityCapsAtAbsoluteExpiry(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	v := fixture.login(t)
 	p := fixture.principal(t, v.Token)
 	for range 28 {
@@ -587,7 +587,7 @@ func TestActivityCapsAtAbsoluteExpiry(t *testing.T) {
 // A forged flow snapshot cannot skip the full session's password confirmation.
 func TestForgedFlowCannotSkipConfirmation(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	issued := fixture.login(t)
 	principal := fixture.principal(t, issued.Token)
 	draft, err := fixture.service.CreateTOTPSetup(t.Context(), principal)
@@ -596,13 +596,13 @@ func TestForgedFlowCannotSkipConfirmation(t *testing.T) {
 		auth.Session{
 			ID:                 principal.SessionID(),
 			UserID:             principal.UserID(),
-			State:              auth.SessionTOTPSetupRequired,
+			State:              auth.SessionStateTOTPSetupRequired,
 			CredentialsVersion: principal.CredentialsVersion(),
 		},
 		fixture.user,
 	)
 	require.NoError(t, err)
-	wrong := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("wrong")}
+	wrong := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("wrong")}
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
 		forged,
@@ -613,7 +613,7 @@ func TestForgedFlowCannotSkipConfirmation(t *testing.T) {
 
 func TestCredentialsVersionRejectsBeforeIdleWrite(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	issued := fixture.login(t)
 	fixture.now = fixture.now.Add(5 * time.Minute)
 	require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {

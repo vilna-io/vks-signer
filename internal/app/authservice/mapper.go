@@ -17,7 +17,7 @@ func projection(rows currentRows) view.AuthSession {
 		CanChangeLogin:      false,
 		ActivationExpiresAt: null.Null[time.Time]{},
 	}
-	if rows.session.State == auth.SessionActivationRequired {
+	if rows.session.State == auth.SessionStateActivationRequired {
 		flow.CanChangeLogin = rows.user.Role == auth.RoleOwner
 		flow.ActivationExpiresAt = rows.user.TemporaryExpiresAt
 	}

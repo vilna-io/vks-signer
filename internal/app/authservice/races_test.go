@@ -33,7 +33,7 @@ func reset(t *testing.T, fixture *fixture) {
 		user := users[0]
 		user.CredentialsVersion++
 		user.PasswordPHC = "test:reset"
-		user.State = auth.UserPending
+		user.State = auth.UserStatePending
 		expiry := fixture.now.Add(time.Hour)
 		user.TemporaryExpiresAt = null.From(expiry)
 		err = fixture.repo.UpdateUser(ctx, user)
@@ -52,7 +52,7 @@ func reset(t *testing.T, fixture *fixture) {
 // Verification is parked outside Do; reset commits before final credential locking.
 func TestResetVersusLogin(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	fixture.hash.verified = make(chan struct{})
 	fixture.hash.release = make(chan struct{})
 	done := make(chan error, 1)
@@ -75,7 +75,7 @@ func TestActivationResetAndExpiry(t *testing.T) {
 	for _, mode := range []string{"reset", "expiry"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			fixture := setup(t, auth.UserPending, auth.PolicyOptional)
+			fixture := setup(t, auth.UserStatePending, auth.PolicyOptional)
 			v := fixture.login(t)
 			p := fixture.principal(t, v.Token)
 			fixture.hash.verified = make(chan struct{})
@@ -99,7 +99,7 @@ func TestActivationResetAndExpiry(t *testing.T) {
 			require.ErrorIs(t, <-done, auth.ErrUnauthorized)
 			user, err := fixture.repo.GetUser(t.Context(), fixture.user.ID)
 			require.NoError(t, err)
-			require.Equal(t, auth.UserPending, user.State)
+			require.Equal(t, auth.UserStatePending, user.State)
 			require.NotEqual(t, "test:new permanent password", user.PasswordPHC)
 		})
 	}
@@ -122,12 +122,12 @@ func (m barrierManager) Do(ctx context.Context, fn func(context.Context) error) 
 // Both proofs reach transaction entry before either can lock the active generation.
 func TestParallelTOTP(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	v := fixture.login(t)
 	p := fixture.principal(t, v.Token)
 	draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
 	require.NoError(t, err)
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
 		p,
@@ -180,7 +180,7 @@ func TestParallelTOTP(t *testing.T) {
 }
 func TestAuthorizeUsesCurrentRows(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	v := fixture.login(t)
 	p := fixture.principal(t, v.Token)
 	require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
@@ -271,16 +271,16 @@ func TestPolicyForcedSchedules(t *testing.T) {
 		for _, policyFirst := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s_policyFirst_%t", operation, policyFirst), func(t *testing.T) {
 				t.Parallel()
-				fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+				fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 				p, draft, token := ownerFactor(t, fixture)
-				confirmation := auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: setupCode(t, draft, fixture.now)}
+				confirmation := auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: setupCode(t, draft, fixture.now)}
 				// Reset's target is distinct from the owner; login races the same target.
 				uid := ids.NewUserID()
 				target := auth.User{
 					ID:                 uid,
 					Login:              "Alice",
 					Role:               auth.RoleOperator,
-					State:              auth.UserActive,
+					State:              auth.UserStateActive,
 					PasswordPHC:        "test:alice password",
 					CredentialsVersion: 1,
 					CreatedAt:          fixture.now,
@@ -380,9 +380,9 @@ func TestPolicyForcedSchedules(t *testing.T) {
 
 func TestParallelNormalizedUserCreates(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	p := fixture.principal(t, fixture.login(t).Token)
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	// Separate per-operation managers allow both snapshots through and park the
 	// two final writes before competing for their shared owner's sorted user lock.
 	managers := make([]*scheduledManager, 0, 2)
@@ -427,7 +427,7 @@ func TestParallelNormalizedUserCreates(t *testing.T) {
 // expiry. Thus both real Authenticate transactions own their own session rows.
 func TestAuthenticateConcurrentExpiryCleanup(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	ready := make(chan struct{}, 2)
 	release := make(chan struct{})
 	done := make(chan error, 2)
@@ -448,7 +448,7 @@ func TestAuthenticateConcurrentExpiryCleanup(t *testing.T) {
 				ID:                 sid,
 				UserID:             user.ID,
 				TokenVerifier:      sha256.Sum256([]byte(token)),
-				State:              auth.SessionAuthenticated,
+				State:              auth.SessionStateAuthenticated,
 				CredentialsVersion: 1,
 				CreatedAt:          fixture.now.Add(-time.Minute),
 				ExpiresAt:          fixture.now.Add(time.Hour),

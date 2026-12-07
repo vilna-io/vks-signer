@@ -16,9 +16,9 @@ import (
 // Missing revocation, UUID replacement or response redaction breaks this lifecycle.
 func TestUserLifecycle(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	p := fixture.principal(t, fixture.login(t).Token)
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	first, err := fixture.service.CreateUser(
 		t.Context(),
 		p,
@@ -85,9 +85,9 @@ func TestUserOwnerAccess(t *testing.T) {
 	for _, mode := range []string{"operator", "activation", "setup", "totp"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			state, policy := auth.UserActive, auth.PolicyOptional
+			state, policy := auth.UserStateActive, auth.PolicyOptional
 			if mode == "activation" {
-				state = auth.UserPending
+				state = auth.UserStatePending
 			}
 			if mode == "setup" {
 				policy = auth.PolicyRequired
@@ -108,7 +108,7 @@ func TestUserOwnerAccess(t *testing.T) {
 				}))
 			}
 			absent := ids.NewUserID()
-			confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+			confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 			_, err := fixture.service.ListUsers(t.Context(), p, authservice.ListUsersDTO{})
 			require.ErrorIs(t, err, auth.ErrForbidden)
 			_, err = fixture.service.GetUser(t.Context(), p, absent)
@@ -135,18 +135,18 @@ func TestUserConfirmationKindAndAbsent(t *testing.T) {
 	for _, factor := range []bool{false, true} {
 		t.Run(strconv.FormatBool(factor), func(t *testing.T) {
 			t.Parallel()
-			fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+			fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 			var p auth.Principal
 			var confirmation, wrong auth.Confirmation
 			if factor {
 				var draft view.AuthTOTPSetup
 				p, draft, _ = ownerFactor(t, fixture)
-				confirmation = auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: setupCode(t, draft, fixture.now)}
-				wrong = auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+				confirmation = auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: setupCode(t, draft, fixture.now)}
+				wrong = auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 			} else {
 				p = fixture.principal(t, fixture.login(t).Token)
-				confirmation = auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
-				wrong = auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: "123456"}
+				confirmation = auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
+				wrong = auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: "123456"}
 			}
 			_, err := fixture.service.CreateUser(
 				t.Context(),
@@ -176,9 +176,9 @@ func TestUserConfirmationKindAndAbsent(t *testing.T) {
 
 func TestUserResetRemovesActiveFactor(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	owner := fixture.principal(t, fixture.login(t).Token)
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	issued, err := fixture.service.CreateUser(
 		t.Context(),
 		owner,

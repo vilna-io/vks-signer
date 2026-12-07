@@ -18,7 +18,7 @@ func ownerFactor(t *testing.T, fixture *fixture) (auth.Principal, view.AuthTOTPS
 	p := fixture.principal(t, fixture.login(t).Token)
 	draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
 	require.NoError(t, err)
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
 		p,
@@ -45,11 +45,11 @@ func TestPolicyTransitionMatrix(t *testing.T) {
 		for _, target := range []auth.Policy{auth.PolicyDisabled, auth.PolicyOptional, auth.PolicyRequired} {
 			t.Run(string(source)+"_"+string(target), func(t *testing.T) {
 				t.Parallel()
-				fixture := setup(t, auth.UserActive, source)
+				fixture := setup(t, auth.UserStateActive, source)
 				var p auth.Principal
 				var draft view.AuthTOTPSetup
 				var token string
-				confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+				confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 				if source == auth.PolicyDisabled {
 					v := fixture.login(t)
 					p = fixture.principal(t, v.Token)
@@ -57,7 +57,7 @@ func TestPolicyTransitionMatrix(t *testing.T) {
 				} else {
 					p, draft, token = ownerFactor(t, fixture)
 					confirmation = auth.Confirmation{
-						Kind: auth.ConfirmationTOTP,
+						Kind: auth.ConfirmationKindTOTP,
 						Code: setupCode(t, draft, fixture.now),
 					}
 				}
@@ -101,7 +101,7 @@ func TestPolicyTransitionMatrix(t *testing.T) {
 					require.NoError(t, err)
 					current, currentErr := fixture.service.Current(t.Context(), p)
 					require.NoError(t, currentErr)
-					require.Equal(t, string(auth.SessionAuthenticated), current.Flow.State)
+					require.Equal(t, string(auth.SessionStateAuthenticated), current.Flow.State)
 					require.Equal(t, string(target), current.Flow.Policy)
 					require.NoError(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
 						_, err := fixture.service.Authorize(ctx, p, auth.ActionManageUsers, nil)
@@ -116,7 +116,7 @@ func TestPolicyTransitionMatrix(t *testing.T) {
 
 func TestPolicyNoOpPreservesDraftAndCredentials(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	p, _, token := ownerFactor(t, fixture)
 	draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
 	require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestPolicyNoOpPreservesDraftAndCredentials(t *testing.T) {
 	require.NoError(t, err)
 	active, err := fixture.repo.GetActiveTOTP(t.Context(), p.UserID())
 	require.NoError(t, err)
-	wrong := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("wrong")}
+	wrong := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("wrong")}
 	_, err = fixture.service.UpdatePolicy(t.Context(), p, auth.PolicyOptional, &wrong)
 	require.NoError(t, err)
 	after, err := fixture.repo.GetUser(t.Context(), p.UserID())
@@ -151,14 +151,14 @@ func TestPolicyNoOpPreservesDraftAndCredentials(t *testing.T) {
 
 func TestPolicyRelaxationPreservesSetupRestriction(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyRequired)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyRequired)
 	p, draft, _ := ownerFactor(t, fixture)
 	uid := ids.NewUserID()
 	user := auth.User{
 		ID:                 uid,
 		Login:              "Alice",
 		Role:               auth.RoleOperator,
-		State:              auth.UserActive,
+		State:              auth.UserStateActive,
 		PasswordPHC:        "test:password",
 		CredentialsVersion: 1,
 		CreatedAt:          fixture.now,
@@ -174,12 +174,12 @@ func TestPolicyRelaxationPreservesSetupRestriction(t *testing.T) {
 	)
 	require.NoError(t, err)
 	limited := fixture.principal(t, login.Token)
-	require.Equal(t, auth.SessionTOTPSetupRequired, limited.State())
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationTOTP, Code: setupCode(t, draft, fixture.now)}
+	require.Equal(t, auth.SessionStateTOTPSetupRequired, limited.State())
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: setupCode(t, draft, fixture.now)}
 	_, err = fixture.service.UpdatePolicy(t.Context(), p, auth.PolicyOptional, &confirmation)
 	require.NoError(t, err)
 	after := fixture.principal(t, login.Token)
-	require.Equal(t, auth.SessionTOTPSetupRequired, after.State())
+	require.Equal(t, auth.SessionStateTOTPSetupRequired, after.State())
 	require.ErrorIs(t, fixture.manager.Do(t.Context(), func(ctx context.Context) error {
 		_, err := fixture.service.Authorize(ctx, after, auth.ActionReadWork, nil)
 
@@ -191,10 +191,10 @@ func TestPolicyRelaxationPreservesSetupRestriction(t *testing.T) {
 
 func TestPolicyRequiredNeedsOwnerFactor(t *testing.T) {
 	t.Parallel()
-	fixture := setup(t, auth.UserActive, auth.PolicyOptional)
+	fixture := setup(t, auth.UserStateActive, auth.PolicyOptional)
 	login := fixture.login(t)
 	p := fixture.principal(t, login.Token)
-	confirmation := auth.Confirmation{Kind: auth.ConfirmationPassword, Password: []byte("temporary")}
+	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	before, err := fixture.repo.GetSettings(t.Context())
 	require.NoError(t, err)
 	_, err = fixture.service.UpdatePolicy(t.Context(), p, auth.PolicyRequired, &confirmation)

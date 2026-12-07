@@ -28,7 +28,7 @@ func (s *Service) UpdatePolicy(
 	if err != nil {
 		return view.AuthSettings{}, err
 	}
-	if !policy.Valid() {
+	if !policy.IsValid() {
 		return view.AuthSettings{}, auth.ErrInvalidInput
 	}
 	if snapshot.settings.Policy != policy {
@@ -94,8 +94,7 @@ func (s *Service) updatePolicyLocked(
 }
 
 func (s *Service) applyPolicy(ctx context.Context, settings auth.Settings, policy auth.Policy) error {
-	settings.Policy = policy
-	settings.PolicyVersion++
+	settings.ApplyPolicy(policy)
 	err := s.repo.UpdateSettings(ctx, settings)
 	if err != nil {
 		return operationError("UpdateSettings", err)

@@ -25,7 +25,7 @@ func (s *Service) snapshot(ctx context.Context, p auth.Principal) (credentialSna
 		if err != nil {
 			return operationError("GetUser", err)
 		}
-		if user == nil || user.State == auth.UserDeleted || user.CredentialsVersion != p.CredentialsVersion() {
+		if user == nil || user.State == auth.UserStateDeleted || user.CredentialsVersion != p.CredentialsVersion() {
 			return auth.ErrUnauthorized
 		}
 		settings, err := s.repo.GetSettings(ctx)
@@ -64,13 +64,13 @@ func (s *Service) verifyConfirmation(
 	confirmation auth.Confirmation,
 ) error {
 	if snapshot.active != nil {
-		if confirmation.Kind != auth.ConfirmationTOTP {
+		if confirmation.Kind != auth.ConfirmationKindTOTP {
 			return auth.ErrUnauthorized
 		}
 
 		return nil
 	}
-	if confirmation.Kind != auth.ConfirmationPassword {
+	if confirmation.Kind != auth.ConfirmationKindPassword {
 		return auth.ErrUnauthorized
 	}
 	validationErr := auth.ValidatePasswordInput(confirmation.Password)
@@ -135,7 +135,7 @@ func (s *Service) draft(ctx context.Context, rows currentRows, proof SetupProof)
 	if err != nil {
 		return auth.TOTP{}, err
 	}
-	draft.LastAcceptedStep = null.From(step)
+	draft.AcceptStep(step)
 
 	return *draft, nil
 }
@@ -165,7 +165,7 @@ func (s *Service) Activate(ctx context.Context, p auth.Principal, dto ActivateDT
 	if err != nil {
 		return view.AuthIssuedSession{}, err
 	}
-	if p.State() != auth.SessionActivationRequired {
+	if p.State() != auth.SessionStateActivationRequired {
 		return view.AuthIssuedSession{}, auth.ErrStateConflict
 	}
 	same, err := s.hasher.Verify(ctx, snapshot.user.PasswordPHC, dto.Password)
@@ -199,10 +199,10 @@ func (s *Service) ConfirmTOTPSetup(
 	if err != nil {
 		return nil, err
 	}
-	if p.State() != auth.SessionAuthenticated && p.State() != auth.SessionTOTPSetupRequired {
+	if p.State() != auth.SessionStateAuthenticated && p.State() != auth.SessionStateTOTPSetupRequired {
 		return nil, auth.ErrStateConflict
 	}
-	if p.State() == auth.SessionAuthenticated {
+	if p.State() == auth.SessionStateAuthenticated {
 		if dto.Confirmation == nil {
 			return nil, auth.ErrUnauthorized
 		}
@@ -274,20 +274,16 @@ func (s *Service) activateLocked(
 	if !unchanged(rows, snapshot) {
 		return view.AuthIssuedSession{}, auth.ErrUnauthorized
 	}
-	if rows.session.State != auth.SessionActivationRequired {
+	if rows.session.State != auth.SessionStateActivationRequired {
 		return view.AuthIssuedSession{}, auth.ErrStateConflict
 	}
 	active, err := s.activationFactor(ctx, rows, dto)
 	if err != nil {
 		return view.AuthIssuedSession{}, err
 	}
-	rows.user.State = auth.UserActive
-	rows.user.PasswordPHC = phc
-	rows.user.TemporaryExpiresAt = null.Null[time.Time]{}
-	rows.user.CredentialsVersion++
-	rows.user.UpdatedAt = s.now()
-	if dto.Login.Valid {
-		rows.user.Login = dto.Login.Val
+	err = rows.user.Activate(phc, dto.Login, s.now())
+	if err != nil {
+		return view.AuthIssuedSession{}, err
 	}
 	err = s.repo.UpdateUser(ctx, rows.user)
 	if err != nil {
@@ -304,7 +300,7 @@ func (s *Service) activateLocked(
 		}
 	}
 	rows.active = active
-	result, err := s.issue(ctx, rows, auth.SessionAuthenticated, s.now())
+	result, err := s.issue(ctx, rows, auth.SessionStateAuthenticated, s.now())
 
 	return result, err
 }
@@ -328,8 +324,7 @@ func (s *Service) confirmSetupLocked(
 	if err != nil {
 		return nil, err
 	}
-	draft.SessionID = auth.SessionID{}
-	draft.ExpiresAt = null.Null[time.Time]{}
+	draft.Activate()
 	err = s.repo.PutActiveTOTP(ctx, draft)
 	if err != nil {
 		return nil, operationError("PutActiveTOTP", err)
@@ -338,9 +333,9 @@ func (s *Service) confirmSetupLocked(
 	if err != nil {
 		return nil, operationError("DeleteUserSessions", err)
 	}
-	if rows.session.State == auth.SessionTOTPSetupRequired {
+	if rows.session.State == auth.SessionStateTOTPSetupRequired {
 		rows.active = &draft
-		issued, issueErr := s.issue(ctx, rows, auth.SessionAuthenticated, s.now())
+		issued, issueErr := s.issue(ctx, rows, auth.SessionStateAuthenticated, s.now())
 		if issueErr != nil {
 			return nil, issueErr
 		}
@@ -358,7 +353,7 @@ func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view
 	if rows.settings.Policy == auth.PolicyDisabled {
 		return view.AuthTOTPSetup{}, auth.ErrPolicyInvalid
 	}
-	if rows.session.State == auth.SessionTOTPRequired {
+	if rows.session.State == auth.SessionStateTOTPRequired {
 		return view.AuthTOTPSetup{}, auth.ErrStateConflict
 	}
 	secret, err := s.codes.GenerateSecret()
@@ -417,16 +412,14 @@ func (s *Service) changePasswordLocked(
 	if !unchanged(rows, snapshot) {
 		return auth.ErrUnauthorized
 	}
-	if rows.session.State != auth.SessionAuthenticated {
+	if rows.session.State != auth.SessionStateAuthenticated {
 		return auth.ErrForbidden
 	}
 	err = s.consumeConfirmation(ctx, rows, dto.Confirmation)
 	if err != nil {
 		return err
 	}
-	rows.user.PasswordPHC = phc
-	rows.user.CredentialsVersion++
-	rows.user.UpdatedAt = s.now()
+	rows.user.ChangePassword(phc, s.now())
 	err = s.repo.UpdateUser(ctx, rows.user)
 	if err != nil {
 		return operationError("UpdateUser", err)
@@ -448,7 +441,7 @@ func (s *Service) disableTOTPLocked(
 	if !unchanged(rows, snapshot) {
 		return auth.ErrUnauthorized
 	}
-	if rows.session.State != auth.SessionAuthenticated {
+	if rows.session.State != auth.SessionStateAuthenticated {
 		return auth.ErrForbidden
 	}
 	if rows.settings.Policy == auth.PolicyRequired {
@@ -483,8 +476,7 @@ func (s *Service) activationFactor(ctx context.Context, rows currentRows, dto Ac
 		if draftErr != nil {
 			return nil, draftErr
 		}
-		draft.SessionID = auth.SessionID{}
-		draft.ExpiresAt = null.Null[time.Time]{}
+		draft.Activate()
 		active = &draft
 	}
 
@@ -495,14 +487,14 @@ func (s *Service) confirmDraft(ctx context.Context, rows currentRows, dto Confir
 	if rows.settings.Policy == auth.PolicyDisabled {
 		return auth.TOTP{}, auth.ErrPolicyInvalid
 	}
-	if rows.session.State != auth.SessionAuthenticated && rows.session.State != auth.SessionTOTPSetupRequired {
+	if rows.session.State != auth.SessionStateAuthenticated && rows.session.State != auth.SessionStateTOTPSetupRequired {
 		return auth.TOTP{}, auth.ErrStateConflict
 	}
 	draft, err := s.draft(ctx, rows, dto.SetupProof)
 	if err != nil {
 		return auth.TOTP{}, err
 	}
-	if rows.session.State == auth.SessionAuthenticated {
+	if rows.session.State == auth.SessionStateAuthenticated {
 		if dto.Confirmation == nil {
 			return auth.TOTP{}, auth.ErrUnauthorized
 		}
