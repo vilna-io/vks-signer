@@ -9,6 +9,28 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 5. Domain packages declare a kind, and a refused transition keeps its table error
+
+**Date:** 2026-12-07 · **Status:** accepted
+
+**Context.** The domain packages mix entities, stored values and read models, and the
+rules that fit one do not fit another. Package comments described the errors, but not
+what kind of package they belonged to, and two packages (`rpcsource`,
+`transactioncontext`) had no package comment. A refused state edge came back as the
+transition table's own error in some packages and joined with a sentinel in others.
+
+**Decision.** Each domain package comment carries one line, `Kind: <kind>.`, with one of
+`entity`, `value object`, `fact`, `composition package` or `leaf`: `account`, `auth`,
+`transaction` and `vault` are entities; `artifact`, `rpcsource`, `settings` and `signer` are
+value objects; `audit`, `pairing` and `transactioncontext` are facts; `mpc` composes the
+others; `ids` and `secret` are leaves. A refusal of a state edge that no client can reach
+(`account`, `transaction`, `vault`) stays a wrapped `*transition.Error` (class 2), matched by
+`errors.Is(err, transition.ErrForbidden)`, and gets no package sentinel. The domain's
+import allow-list names the `vks-core` subpackages it uses, not the whole module.
+
+**Consequences.** Client-visible behaviour does not change. A new domain package states its
+kind in the same commit that adds it.
+
 ## 4. Tests start their own PostgreSQL
 
 **Date:** 2026-12-06 · **Status:** accepted

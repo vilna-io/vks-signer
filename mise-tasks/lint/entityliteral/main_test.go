@@ -28,6 +28,14 @@ type Reading struct{ Amount int64 }
 
 type Address struct{ Raw string }
 
+type Plain struct{ N int }
+
+func New() (*Plain, error) { return &Plain{N: 1}, nil }
+
+type Other struct{ N int }
+
+func Parse(raw string) (string, error) { return raw, nil }
+
 func ParseAddress(raw string) (Address, error) { return Address{Raw: raw}, nil }
 `
 
@@ -83,6 +91,8 @@ func TestRunFindings(t *testing.T) {
 		{"element of a slice literal", "internal/app/a/a.go", header + "var _ = []invoice.Invoice{{Amount: 1}}\n", 1},
 		{"value of a map literal", "internal/app/a/a.go", header + "var _ = map[string]invoice.Invoice{\"k\": {Amount: 1}}\n", 1},
 		{"constructor named Parse", "internal/app/a/a.go", header + "var _ = invoice.Address{Raw: \"x\"}\n", 1},
+		{"bare New of the package's own type", "internal/app/a/a.go", header + "var _ = invoice.Plain{N: 1}\n", 1},
+		{"bare Parse that returns another type", "internal/app/a/a.go", header + "var _ = invoice.Other{N: 1}\n", 0},
 		{"transport", "internal/transport/a/a.go", header + "var _ = invoice.Invoice{Amount: 1}\n", 1},
 		{"workers", "internal/workers/a/a.go", header + "var _ = invoice.Invoice{Amount: 1}\n", 1},
 		{"view", "internal/view/a/a.go", header + "var _ = invoice.Invoice{Amount: 1}\n", 1},

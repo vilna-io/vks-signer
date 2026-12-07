@@ -156,8 +156,10 @@ linters:
         # The standard library is allowed whole by `$gostd`, and the packages that
         # bring side effects or ambient state are denied by an exact path, each
         # subpackage of a denied root on its own line. The pinned golangci-lint
-        # embeds depguard 2.2.1, where a prefix deny also wins; from 2.3 on a prefix
-        # is shorter than the exact entry `$gostd` expands to and loses to it, so
+        # embeds depguard 2.2.1, where in `strict` mode the longer match wins: a prefix
+        # deny `net/http` beats the top-level `net` that `$gostd` expands to, and a longer
+        # service-specific allow (an in-house module path) beats a shorter deny on it.
+        # From 2.3 on `$gostd` expands to exact entries, which a prefix deny loses to, so
         # the exact paths are what keeps working across the upgrade. A service's own module is not named here, nor can it be: it
         # adds its `internal/domain` and `internal/errorz` as a marked addition.
         domain-purity:
@@ -179,7 +181,8 @@ linters:
             # `domain-uuid` below denies it everywhere else.
             - github.com/google/uuid
             # A library the standard did not name is a marked addition with its
-            # reason, and the module's own packages go there too:
+            # reason, and the module's own packages go there too. An in-house library
+            # lists the subpackages the domain imports, never the whole module:
             #   # --- service-specific ---
             #   # reason: <what the package is and why the domain may import it>
             #   - example.com/service/internal/domain
@@ -188,8 +191,14 @@ linters:
             - github.com/vilna-io/vks-signer/internal/domain
             - github.com/vilna-io/vks-signer/internal/errorz
             # --- service-specific ---
-            # reason: in-house public leaf modules of identity values, canonical artifacts and protocol constants; no I/O
-            - github.com/vilna-io/vks-core
+            # reason: in-house public leaf modules of identity values, canonical artifacts and protocol constants; no I/O; each entry names the subpackages the domain imports
+            - github.com/vilna-io/vks-core/accessrule
+            - github.com/vilna-io/vks-core/artifacts
+            - github.com/vilna-io/vks-core/canonical
+            - github.com/vilna-io/vks-core/chain
+            - github.com/vilna-io/vks-core/envelope
+            - github.com/vilna-io/vks-core/identity
+            - github.com/vilna-io/vks-core/protocol
             # --- service-specific ---
             # reason: a pure token validator for the RPC source header values
             - golang.org/x/net/http/httpguts

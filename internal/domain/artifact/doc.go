@@ -1,5 +1,7 @@
 // Package artifact owns the exact bytes a signed decision is stored as.
 //
+// Kind: value object.
+//
 // It exists because three things must agree byte for byte and none of them
 // can import the others. A manager decision is signed once, by the API
 // process, over a vks-core artifact's canonical bytes; it is persisted in one
