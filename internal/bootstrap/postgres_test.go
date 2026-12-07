@@ -4,18 +4,22 @@ package bootstrap
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/gokern/secret"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
@@ -60,7 +64,7 @@ func TestTheRuntimePoolDecodesTimestampsInUTC(t *testing.T) {
 
 	pool, err := NewPool(
 		t.Context(),
-		database.DSN,
+		secret.Value(database.DSN),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -90,7 +94,7 @@ func TestNewPoolLogsItsEffectiveConfiguration(t *testing.T) {
 
 	pool, err := NewPool(
 		t.Context(),
-		database.DSN,
+		secret.Value(database.DSN),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -121,7 +125,7 @@ func TestWarnIfPoolUndersizedIsSilentWhenThePoolCoversTheDegree(t *testing.T) {
 
 	pool, err := NewPool(
 		t.Context(),
-		database.DSN,
+		secret.Value(database.DSN),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -154,7 +158,7 @@ func TestWarnIfPoolUndersizedWarnsWhenThePoolIsSmallerThanTheDegree(t *testing.T
 
 	pool, err := NewPool(
 		t.Context(),
-		database.DSN,
+		secret.Value(database.DSN),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -189,7 +193,7 @@ func TestWarnIfPoolUnreachableIsSilentWhenThePoolFitsWithinTheLimit(t *testing.T
 
 	pool, err := NewPool(
 		t.Context(),
-		database.DSN,
+		secret.Value(database.DSN),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -222,7 +226,7 @@ func TestWarnIfPoolUnreachableWarnsWhenThePoolExceedsTheLimit(t *testing.T) {
 
 	pool, err := NewPool(
 		t.Context(),
-		database.DSN,
+		secret.Value(database.DSN),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -253,7 +257,7 @@ func TestClosePoolAbandonsAWedgedCloseWithinItsBudget(t *testing.T) {
 
 	pool, err := NewPool(
 		t.Context(),
-		database.DSN,
+		secret.Value(database.DSN),
 		testPostgresConfig(),
 		testRegistry(t),
 	)
@@ -298,7 +302,7 @@ func TestNewPoolRegistersItsPoolCollector(t *testing.T) {
 
 	registry := testRegistry(t)
 
-	pool, err := NewPool(t.Context(), database.DSN, testPostgresConfig(), registry)
+	pool, err := NewPool(t.Context(), secret.Value(database.DSN), testPostgresConfig(), registry)
 	require.NoError(t, err)
 
 	t.Cleanup(pool.Close)
@@ -327,7 +331,7 @@ func TestNewPoolBoundsAcquisitionQueryAndCallerDeadline(t *testing.T) {
 	cfg := testPostgresConfig()
 	// Startup uses the same tracer; do not require a cold connection within milliseconds.
 	cfg.QueryTimeout = cfg.AcquireTimeout
-	pool, err := NewPool(t.Context(), database.DSN+"&pool_max_conns=1", cfg, testRegistry(t))
+	pool, err := NewPool(t.Context(), secret.Value(database.DSN+"&pool_max_conns=1"), cfg, testRegistry(t))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	held, err := pool.Acquire(t.Context())
@@ -360,11 +364,30 @@ func TestNewPoolBoundsStartupPing(t *testing.T) {
 	start := time.Now()
 	pool, err := NewPool(
 		t.Context(),
-		"postgres://example:example@"+listener.Addr().String()+"/example?sslmode=disable",
+		secret.Value("postgres://example:example@"+listener.Addr().String()+"/example?sslmode=disable"),
 		cfg,
 		testRegistry(t),
 	)
 	require.Nil(t, pool)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.Less(t, time.Since(start), time.Second)
+}
+
+// A DSN pgx refuses to parse fails the boot with pgx's own message, which masks
+// the password, under the storage classification. Neither the raw DSN nor its
+// password appears anywhere on the chain.
+func TestNewPoolKeepsTheMaskedParseCauseOfAnInvalidDSN(t *testing.T) {
+	t.Parallel()
+
+	dsn := secret.Value("postgres://signer:hunter2-secret@localhost:notaport/vks")
+
+	_, err := NewPool(t.Context(), dsn, testPostgresConfig(), testRegistry(t))
+
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.ErrorContains(t, err, "cannot parse")
+	require.NotContains(t, err.Error(), "hunter2-secret")
+
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		require.NotContains(t, fmt.Sprintf("%#v", cause), "hunter2-secret")
+	}
 }

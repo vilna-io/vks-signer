@@ -309,6 +309,9 @@ github.com/gokern/panics
 ## explicit; go 1.26
 github.com/gokern/probez
 github.com/gokern/probez/cmd/health
+# github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892
+## explicit; go 1.26
+github.com/gokern/secret
 # github.com/gokern/taskgroup v1.3.0
 ## explicit; go 1.26
 github.com/gokern/taskgroup

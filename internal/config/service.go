@@ -9,19 +9,20 @@ import (
 	"time"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/gokern/secret"
 	"github.com/gokern/werr/v2"
 )
 
 // APIDatabaseConfig configures the API process database role.
 type APIDatabaseConfig struct {
 	// URL is the API-role PostgreSQL connection URL.
-	URL string `env:"API_DATABASE_URL,required,notEmpty" validate:"url"`
+	URL secret.Value `env:"API_DATABASE_URL,required,notEmpty" validate:"url"`
 }
 
 // SignerDatabaseConfig configures the signer process database role.
 type SignerDatabaseConfig struct {
 	// URL is the signer-role PostgreSQL connection URL.
-	URL string `env:"SIGNER_DATABASE_URL,required,notEmpty" validate:"url"`
+	URL secret.Value `env:"SIGNER_DATABASE_URL,required,notEmpty" validate:"url"`
 }
 
 // SignerAPIConfig configures the manager-facing signer API listener.

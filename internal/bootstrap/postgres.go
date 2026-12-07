@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gokern/secret"
 	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
@@ -19,13 +20,17 @@ import (
 // Server policy is provisioned externally; local deadlines bound client operations.
 func NewPool(
 	ctx context.Context,
-	dsn string,
+	dsn secret.Value,
 	cfg config.PostgresConfig,
 	reg prometheus.Registerer,
 ) (*pgxpool.Pool, error) {
-	poolConfig, err := pgxpool.ParseConfig(dsn)
+	// The cause is kept: pgx's message masks the password. Only its text
+	// travels, never the error node, whose exported ConnString field holds the
+	// raw DSN. The failure happens at boot and reaches operators only; no client
+	// response is built from it.
+	poolConfig, err := pgxpool.ParseConfig(dsn.Reveal())
 	if err != nil {
-		return nil, werr.Wrapf(errorz.StorageFailure, "invalid PostgreSQL connection configuration")
+		return nil, werr.Wrapf(errorz.StorageFailure, "invalid PostgreSQL connection configuration: %s", err.Error())
 	}
 	poolConfig.AfterConnect = postgres.AfterConnect()
 	poolConfig.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
