@@ -65,7 +65,7 @@ components:
   errorz:         { in: internal/errorz/** }
   appinfo:        { in: internal/appinfo/** }
   # --- service-specific ---
-  # reason: secret value objects and the MPC vocabulary are leaf domain packages carved out of domain
+  # reason: secret value objects are a leaf domain package carved out of domain; the MPC vocabulary below composes other domain packages
   domain_secret:  { in: internal/domain/secret/** }
   domain_mpc:     { in: internal/domain/mpc/** }
   # --- service-specific ---

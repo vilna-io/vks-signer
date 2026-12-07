@@ -20,7 +20,7 @@ import (
 // enrollmentToken keeps the raw credential and its single Hub endpoint.
 // Rendering methods redact the credential, and MarshalJSON refuses it.
 // fmt can still expose an unexported field without invoking its methods;
-// callers must keep this value private, as they do secretbuf.Buf.
+// callers must keep this value private, as they do secret.Buf.
 type enrollmentToken struct {
 	raw      string
 	endpoint string

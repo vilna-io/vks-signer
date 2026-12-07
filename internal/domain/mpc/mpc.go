@@ -7,6 +7,11 @@
 // ValidateSignable centralizes quorum validation for adapters and vault ingress.
 // Requests identify their protocol suite explicitly rather than relying on a
 // backend default.
+//
+// Errors: class 1 sentinels are the ones a caller outside this package branches
+// on with errors.Is to choose its answer: ErrForbiddenQuorum,
+// ErrManifestMismatch, ErrAccessRuleInvalid, ErrSuiteUnsupported,
+// ErrMaterialUnusable.
 package mpc
 
 import (

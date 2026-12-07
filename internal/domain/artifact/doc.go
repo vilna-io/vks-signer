@@ -27,4 +27,9 @@
 // architecture's layering allows the application service that writes the row
 // and the worker that later sends it to reach the domain, and nothing else
 // they both may reach.
+//
+// Errors: class 1 sentinels are the ones a caller outside this package branches
+// on with errors.Is to choose its answer: ErrManifestExpired,
+// ErrLocalIncomplete. Class 2 sentinels name which rule a value broke and are
+// not branched on: ErrManifestMismatch, ErrCertificateInvalid.
 package artifact

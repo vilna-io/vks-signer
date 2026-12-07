@@ -12,9 +12,8 @@ import (
 // errMustNotSerialize marks Buf.MarshalJSON's refusal. It is a package-local
 // plain sentinel rather than an errorz value: nothing branches on this
 // classification anywhere in the tree — no caller ever holds a *Buf where a
-// json.Marshal could plausibly reach it — and pkg/secretbuf is a foundational
-// leaf package every layer may import, so it takes on no dependency beyond
-// the standard library.
+// json.Marshal could plausibly reach it — and this package is a leaf the whole
+// module may import, so a sentinel of its own stays cheaper than a coupling.
 var errMustNotSerialize = errors.New("secret buffers must not be serialized")
 
 // Buf holds secret bytes with an explicit lifetime.

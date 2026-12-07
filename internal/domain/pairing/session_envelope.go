@@ -64,7 +64,7 @@ func (e Envelope) GoString() string { return e.String() }
 // Format implements fmt.Formatter, which is what makes the redaction cover
 // every verb rather than the five that consult Stringer: %d, %b, %o, %c and %U
 // otherwise fall through to the reflection printer, which prints the
-// ciphertext's raw bytes. pkg/secretbuf carries the long form of this
+// ciphertext's raw bytes. secret.Buf carries the long form of this
 // reasoning; this type closes the same gap for the same reason.
 //
 // The verb is ignored on purpose: a verb-dependent rendering is exactly the

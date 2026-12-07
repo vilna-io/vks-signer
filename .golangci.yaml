@@ -147,7 +147,7 @@ linters:
               desc: aggregate independent failures with errors.Join
 
         # The domain layer's purity, machine-checked, as an allow-list
-        #. go-arch-lint governs this module's own components;
+        # go-arch-lint governs this module's own components;
         # third-party infrastructure is outside its reach (depOnAnyVendor), so the
         # list says what a domain package may import and `strict` turns everything
         # else into a finding: a driver, a broker client, an HTTP type, and any
@@ -176,7 +176,7 @@ linters:
             - github.com/vilna-io/gokit/mix
             - github.com/shopspring/decimal
             # The one package that may name a raw UUID: the typed-id package
-            #. `domain-uuid` below denies it everywhere else.
+            # `domain-uuid` below denies it everywhere else.
             - github.com/google/uuid
             # A library the standard did not name is a marked addition with its
             # reason, and the module's own packages go there too:

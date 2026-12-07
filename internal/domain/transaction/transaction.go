@@ -243,7 +243,7 @@ func NewTransaction(params Params, now time.Time) (*Transaction, error) {
 }
 
 // wellFormedHash reports whether a stored digest has the shape the digest
-// columns enforce: the sha256 prefix and 64 hexadecimal characters.
+// columns enforce: the sha256 prefix and the digest length.
 func wellFormedHash(digest string) bool {
 	return len(digest) == len(hashPrefix)+sha256HexLength && strings.HasPrefix(digest, hashPrefix)
 }
