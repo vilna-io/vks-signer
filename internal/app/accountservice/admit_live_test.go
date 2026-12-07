@@ -44,7 +44,7 @@ import (
 // admitLive is the admission service over real repositories.
 type admitLive struct {
 	service  *accountservice.Lifecycle
-	handle   *postgres.Database
+	handle   postgres.Handle
 	manager  *postgres.Manager
 	identity *liveIdentity
 	barrier  *meetingAccounts
@@ -160,7 +160,7 @@ func newAdmitLive(t *testing.T, ceiling int) *admitLive {
 	t.Helper()
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewDatabase(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t))
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)
@@ -248,7 +248,7 @@ func liveFingerprint(seed byte) coreidentity.Fingerprint {
 // seedAcceptedVault writes the one foundation every account below stands on.
 // The accepted shape carries the manager's decision bundle, which the schema's
 // lifecycle CHECK requires and which the admission gate reads as consent.
-func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgres.Manager) string {
+func seedAcceptedVault(t *testing.T, handle postgres.Handle, manager *postgres.Manager) string {
 	t.Helper()
 
 	manifest := liveVaultManifest()

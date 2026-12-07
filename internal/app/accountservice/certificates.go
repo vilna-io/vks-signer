@@ -162,7 +162,7 @@ func (c *Ceremonies) commitAcceptance(
 		UpdatedAt:        now,
 	}
 
-	_, err := c.certificates.Insert(ctx, candidate)
+	inserted, err := c.certificates.Insert(ctx, candidate)
 	if err != nil {
 		return nil, werr.Wrapf(err, "inserting the account certificate")
 	}
@@ -173,6 +173,16 @@ func (c *Ceremonies) commitAcceptance(
 	persisted, found, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, candidate.AccountID, candidate.KeyEpoch)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading back the account certificate")
+	}
+
+	if !inserted && (!found || !persisted.SameImmutableInput(candidate)) {
+		// Another acceptance stored this epoch's certificate between the read
+		// in front of the insert and the insert, with other input: the table
+		// is append-only by (account, epoch), so the second one is refused.
+		return nil, werr.Wrapf(
+			errorz.AccountCertificateConflict,
+			"account certificate was reused with different immutable input",
+		)
 	}
 
 	if !found {

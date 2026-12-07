@@ -144,7 +144,7 @@ func (*Rows) GetActiveTOTP(context.Context, auth.UserID) (*auth.TOTP, bool, erro
 // fixture's transaction manager. It does not create bearer credentials or alter worker wiring.
 func SeedPostgres(
 	tb testing.TB,
-	database *postgres.Database,
+	database postgres.Handle,
 	manager *postgres.Manager,
 	now func() time.Time,
 ) (*postgres.AuthRepo, auth.Principal) {

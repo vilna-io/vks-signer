@@ -10,6 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Idempotency and conflict are claims about a durable boundary, so these run
@@ -57,7 +58,8 @@ func TestAnnouncingOneVaultIdentityWithDifferentBytesIsRefused(t *testing.T) {
 	drifted.ExpiresAtUnixMs += 60_000
 
 	_, err = announcements.Announce(t.Context(), drifted)
-	require.Error(t, err, "one vault identity was announced twice with different bytes and accepted")
+	require.ErrorIs(t, err, errorz.VaultImmutableMismatch,
+		"one vault identity was announced twice with different bytes and not refused as a mismatch")
 
 	after, err := live.service.Find(t.Context(), stored.VaultID)
 	require.NoError(t, err)

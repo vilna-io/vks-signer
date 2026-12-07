@@ -10,6 +10,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // This file is one concern of the ceremony half: what an attempt's terminal
@@ -179,9 +180,16 @@ func (c *Ceremonies) persistMaterial(ctx context.Context, material *account.Mate
 
 	material.Persisted(now)
 
-	_, err := c.materials.Insert(ctx, material)
+	inserted, err := c.materials.Insert(ctx, material)
 	if err != nil {
 		return werr.Wrapf(err, "inserting the key material")
+	}
+
+	if !inserted {
+		err = c.settleStoredMaterial(ctx, material)
+		if err != nil {
+			return err
+		}
 	}
 
 	materialSubject := audit.AccountSubject(material.AccountID)
@@ -191,6 +199,22 @@ func (c *Ceremonies) persistMaterial(ctx context.Context, material *account.Mate
 	}
 
 	return nil
+}
+
+// settleStoredMaterial answers an insert that matched nothing: the epoch holds
+// key material already. The same sealed bytes are a repeat of this write; any
+// other is a share that must never replace the stored one.
+func (c *Ceremonies) settleStoredMaterial(ctx context.Context, material *account.Material) error {
+	stored, found, err := c.materials.GetByAccountIDAndKeyEpoch(ctx, material.AccountID, material.KeyEpoch)
+	if err != nil {
+		return werr.Wrapf(err, "reading the stored key material")
+	}
+
+	if found && stored.SameImmutableInput(material) {
+		return nil
+	}
+
+	return werr.Wrapf(errorz.AccountMaterialConflict, "key material was reused with different immutable input")
 }
 
 func (c *Ceremonies) recordFailure(

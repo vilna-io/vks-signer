@@ -14,7 +14,11 @@ import (
 // AccountRepository is the accounts table as the lifecycle uses it: read, locked,
 // admitted and projected.
 type AccountRepository interface {
-	Create(ctx context.Context, value *account.Account, epoch *account.Epoch) (bool, error)
+	// Create inserts the account with its first epoch. It reports whether a
+	// row was inserted, and whether the insert was refused because the vault
+	// already holds an unfinished account; a unit that saw the second must end.
+	// Neither false means the id is taken, and the caller reads the row.
+	Create(ctx context.Context, value *account.Account, epoch *account.Epoch) (created, vaultHeld bool, err error)
 	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	UpdateProjection(ctx context.Context, value *account.Account) (int64, error)

@@ -2,10 +2,10 @@ package postgres
 
 import (
 	"context"
-	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/pgconv"
 )
 
 // AfterConnect pins TIMESTAMPTZ scans to UTC.
@@ -15,13 +15,5 @@ import (
 // processes, and the test helpers install it on every throwaway database's
 // pool and connection.
 func AfterConnect() func(context.Context, *pgx.Conn) error {
-	return func(_ context.Context, conn *pgx.Conn) error {
-		conn.TypeMap().RegisterType(&pgtype.Type{
-			Name:  "timestamptz",
-			OID:   pgtype.TimestamptzOID,
-			Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC},
-		})
-
-		return nil
-	}
+	return pgconv.RegisterUTCTimestamptz
 }

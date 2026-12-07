@@ -23,7 +23,7 @@ func TestStorageFailureCarriesItsCallSite(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 
-	repo := postgres.NewSettingsRepo(postgres.NewDatabase(pool))
+	repo := postgres.NewSettingsRepo(postgres.NewHandle(pool))
 
 	_, _, err = repo.Get(t.Context())
 

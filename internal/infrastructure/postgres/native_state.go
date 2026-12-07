@@ -8,6 +8,7 @@ import (
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/pgconv"
 )
 
 // Restart reconciliation terminates attempts whose native state was lost and
@@ -20,12 +21,9 @@ func (r *CeremonyAttemptRepo) MarkNonTerminalNativeStateLost(
 	ctx context.Context,
 	endedAt time.Time,
 ) (int64, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return 0, err
-	}
+	client := r.TxClient(ctx)
 
-	affected, err := r.sql.CeremonyAttemptMarkNonTerminalNativeStateLost(ctx, client, encodeTimestamp(endedAt))
+	affected, err := r.sql.CeremonyAttemptMarkNonTerminalNativeStateLost(ctx, client, pgconv.Timestamptz(endedAt))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "marking non-terminal ceremony attempts lost")
 	}
@@ -36,12 +34,9 @@ func (r *CeremonyAttemptRepo) MarkNonTerminalNativeStateLost(
 // QuarantinePending moves every pending share to quarantined. Uncertain or
 // partial key material is quarantined and never activated.
 func (r *MaterialRepo) QuarantinePending(ctx context.Context, updatedAt time.Time) (int64, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return 0, err
-	}
+	client := r.TxClient(ctx)
 
-	affected, err := r.sql.KeyMaterialQuarantinePending(ctx, client, encodeTimestamp(updatedAt))
+	affected, err := r.sql.KeyMaterialQuarantinePending(ctx, client, pgconv.Timestamptz(updatedAt))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "quarantining pending key material")
 	}
@@ -58,12 +53,9 @@ func (r *EpochRepo) QuarantineWithQuarantinedMaterial(
 	ctx context.Context,
 	updatedAt time.Time,
 ) (int64, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return 0, err
-	}
+	client := r.TxClient(ctx)
 
-	affected, err := r.sql.AccountEpochQuarantineWithQuarantinedMaterial(ctx, client, encodeTimestamp(updatedAt))
+	affected, err := r.sql.AccountEpochQuarantineWithQuarantinedMaterial(ctx, client, pgconv.Timestamptz(updatedAt))
 	if err != nil {
 		return 0, werr.Wrapf(
 			errors.Join(errorz.StorageFailure, err),

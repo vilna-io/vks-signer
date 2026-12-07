@@ -58,7 +58,7 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 	t.Parallel()
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewDatabase(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t))
 	manager := postgres.NewManager(handle)
 	accounts := postgres.NewAccountRepo(handle)
 	vaults := postgres.NewVaultRepo(handle)
@@ -106,7 +106,7 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 			return insertErr
 		}
 
-		_, insertErr = accounts.Create(ctx, record, epoch)
+		_, _, insertErr = accounts.Create(ctx, record, epoch)
 
 		return insertErr
 	}))

@@ -327,19 +327,31 @@ func (s *Lifecycle) admitLocked(
 // answers with the row as stored.
 //
 // The audit event is appended only for a row this call actually inserted. The
-// convergence above catches every repeat this signer can see, and the
-// repository catches the one it cannot -- a duplicate that committed between
-// the two -- by converging on the stored row; either way the chain grows once
-// per account, not once per announcement.
+// convergence above catches every repeat this signer can see, and the read-back
+// below catches the one it cannot -- a duplicate that committed between the
+// two -- by converging on the stored row; either way the chain grows once per
+// account, not once per announcement.
 func (s *Lifecycle) write(
 	ctx context.Context,
 	manifest artifacts.AccountManifest,
 	admitted *account.Account,
 	epoch *account.Epoch,
 ) (*account.Account, error) {
-	inserted, err := s.accounts.Create(ctx, admitted, epoch)
+	inserted, vaultHeld, err := s.accounts.Create(ctx, admitted, epoch)
 	if err != nil {
 		return nil, werr.Wrapf(err, "inserting the account")
+	}
+
+	if vaultHeld {
+		// The vault's unique index refused the insert: another account of this
+		// vault has not finished its key generation. The gate in front of the
+		// insert reads the same fact; this is the answer when that read was
+		// stale. The unit ends with the refusal.
+		return nil, werr.Wrapf(
+			errorz.VaultAccountInProgress,
+			"vault %s already has an unfinished account",
+			admitted.VaultID,
+		)
 	}
 
 	if inserted {
@@ -363,6 +375,16 @@ func (s *Lifecycle) write(
 
 	if !found {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the admitted account stored no row")
+	}
+
+	if !inserted && !persisted.SameImmutableInput(admitted) {
+		// The id was taken between the convergence read and the insert, by an
+		// account with other immutable input: the id and the manifest hash
+		// bound to it are the only axes the insert can conflict on.
+		return nil, werr.Wrapf(
+			errorz.AccountImmutableMismatch,
+			"account id was reused with different immutable input",
+		)
 	}
 
 	return persisted, nil

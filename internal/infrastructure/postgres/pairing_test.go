@@ -30,7 +30,7 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAnEmptySingleton(t *testing.T) {
 
 	testDB := newTestDatabase(t)
 	api := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
-	database := postgres.NewDatabase(api)
+	database := postgres.NewHandle(api)
 	repo := postgres.NewHubPairingRepo(database)
 	manager := postgres.NewManager(database)
 
@@ -52,10 +52,10 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAPopulatedSingleton(t *testing.T) {
 
 	testDB := newTestDatabase(t)
 
-	seeded := seedHubPairing(t, postgres.NewDatabase(testDB.owner))
+	seeded := seedHubPairing(t, postgres.NewHandle(testDB.owner))
 
 	api := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
-	database := postgres.NewDatabase(api)
+	database := postgres.NewHandle(api)
 	repo := postgres.NewHubPairingRepo(database)
 	manager := postgres.NewManager(database)
 
@@ -79,7 +79,7 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAPopulatedSingleton(t *testing.T) {
 // seedHubPairing inserts the singleton as the database owner, which needs no
 // role privilege of its own to prove — only GetLock's FOR UPDATE is under
 // test here.
-func seedHubPairing(t *testing.T, database *postgres.Database) *pairing.HubPairing {
+func seedHubPairing(t *testing.T, database postgres.Handle) *pairing.HubPairing {
 	t.Helper()
 
 	now := time.Unix(1_700_000_000, 0).UTC()

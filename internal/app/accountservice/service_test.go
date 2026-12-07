@@ -70,9 +70,10 @@ type accountListTestRepository struct {
 	absent bool
 }
 
+//nolint:revive // Two booleans of different meaning; the port names them (created, vaultHeld).
 func (*accountListTestRepository) Create(
 	context.Context, *account.Account, *account.Epoch,
-) (bool, error) {
+) (bool, bool, error) {
 	panic("listing admits nothing")
 }
 

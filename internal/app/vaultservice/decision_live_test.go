@@ -214,7 +214,7 @@ func TestTheFirstDecisionResponseRendersIdenticallyToEveryLaterRead(t *testing.T
 // ── the live fixture ──────────────────────────────────────────────────────
 
 type liveVaults struct {
-	handle   *postgres.Database
+	handle   postgres.Handle
 	service  *managementFixture
 	manager  *postgres.Manager
 	repo     *postgres.VaultRepo
@@ -232,7 +232,7 @@ func newLiveVaults(
 	t.Helper()
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewDatabase(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t))
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)
@@ -357,7 +357,7 @@ func (i *liveIdentity) SignAuditEvent(
 	return coreidentity.Sign(i.private, canonical.DomainAuditEvent, value)
 }
 
-func seedLiveIdentity(t *testing.T, handle *postgres.Database) *liveIdentity {
+func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveIdentity {
 	t.Helper()
 
 	public, private, err := ed25519.GenerateKey(rand.Reader)

@@ -9,6 +9,41 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 7. The persistence layer reports facts, owns one handle and keeps domain values out of defaults
+
+**Date:** 2026-12-07 · **Status:** accepted
+
+**Context.** Repositories reached the database through a type that fell back to the pool when
+no unit was open, so a lock or a multi-statement write could run outside one without anyone
+noticing. They also chose client-visible error codes at the insert, converted rows to
+domain values in several places, and several columns carried a default for a value the
+domain owns.
+
+**Decision.**
+- A repository holds one `Handle`. A method that locks or writes more than one statement
+  takes the unit's client with `TxClient`, which panics when none is open: calling it
+  outside `Manager.Do` is a programming error, not a runtime condition. A single-statement
+  read may fall back to the pool with `Client`.
+- `Manager.DoConsistentRead` refuses to start inside an open unit (`ErrNotOutermost`)
+  instead of silently joining a read-write unit and losing its snapshot.
+- An insert reports whether it inserted. The service reads the stored row back and picks the
+  client-visible code; the adapter builds an error code only for storage and backend
+  failures.
+- Rows become domain values only in `decode/` and `pgconv`, and back only in `encode/`.
+  A repository's own `Get` answers `(value, found, error)`.
+- A column the domain owns has no `DEFAULT`. Migration `000022` drops the defaults of
+  `accounts.key_epoch`, `audit_events.actor_kind`, `auth_settings.totp_policy` and
+  `auth_settings.policy_version`, because every statement that inserts into those tables
+  names the column. The defaults of `settings.hub_name`, `hub_name_status` and
+  `max_accounts` stay: the API role's `INSERT` privilege names only its own columns, so the
+  schema supplies the rest. The same migration gives the table-level `CHECK`s of the local
+  authentication tables names that say what they hold.
+- `mise run lint:persistence` enforces these conventions, and a down migration that destroys
+  data says so in a banner.
+
+**Consequences.** Stored data and client-visible behaviour do not change. A repository
+method used outside a unit fails at the first call in a test, not in production.
+
 ## 6. The application layer is split by audience and answers lookups with a found flag
 
 **Date:** 2026-12-07 · **Status:** accepted

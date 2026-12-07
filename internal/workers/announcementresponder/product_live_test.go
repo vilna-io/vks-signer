@@ -84,7 +84,7 @@ type liveSigner struct {
 	encPublic  envelope.EncryptionPublicKey
 	encPrivate envelope.EncryptionPrivateKey
 
-	handle       *postgres.Database
+	handle       postgres.Handle
 	vaults       *vaultservice.Service
 	ceremonies   *accountservice.Ceremonies
 	transactions *transactionservice.Announcements
@@ -270,7 +270,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	require.NoError(t, err)
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewDatabase(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t))
 
 	self := &liveSigner{
 		signerID: ids.SignerID(uuid.Must(uuid.NewV7())),

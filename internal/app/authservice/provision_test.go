@@ -19,7 +19,7 @@ func TestProvisionFreshOwnerIsOneDurableTransition(t *testing.T) {
 	t.Parallel()
 	db := pgtest.New(t, "../../../database/postgres/migrations")
 	pool := db.Pool(t)
-	database := postgres.NewDatabase(pool)
+	database := postgres.NewHandle(pool)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
 	now := time.Now().UTC()
@@ -100,7 +100,7 @@ func TestProvisionRejectsLegacyMissingAndExpired(t *testing.T) {
 	t.Parallel()
 	db := pgtest.New(t, "../../../database/postgres/migrations")
 	pool := db.Pool(t)
-	database := postgres.NewDatabase(pool)
+	database := postgres.NewHandle(pool)
 	repo := postgres.NewAuthRepo(database)
 	now := time.Now().UTC()
 	service := authservice.New(authservice.Params{

@@ -7,65 +7,44 @@ import (
 
 	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
-type beginner interface {
-	sqlc.DBTX
-	BeginTx(ctx context.Context, options pgx.TxOptions) (pgx.Tx, error)
-}
-
-// Database routes repository calls to an ambient application transaction when present.
-//
-// Every repository error is classified as errorz.StorageFailure where it is
-// raised, as werr.Wrapf(errors.Join(errorz.StorageFailure, err), "<operation>"),
-// so the frame names the repository method and not a shared helper. The
-// execution seam (mpcattempt.Bindings reads through these repositories) reads
-// the classification back via errors.Is to decide leave-attempt-live in
-// workers/announcementresponder's classifyExecution.
-type Database struct {
-	root beginner
-}
-
-func NewDatabase(root beginner) *Database {
-	return &Database{root: root}
-}
-
-type transactionContextKey struct{}
-
-func (d *Database) client(ctx context.Context) sqlc.DBTX {
-	if tx, ok := ctx.Value(transactionContextKey{}).(pgx.Tx); ok {
-		return tx
-	}
-
-	return d.root
-}
-
-func (*Database) transactionClient(ctx context.Context) (sqlc.DBTX, error) {
-	if tx, ok := ctx.Value(transactionContextKey{}).(pgx.Tx); ok {
-		return tx, nil
-	}
-
-	return nil, werr.Wrapf(errorz.StorageFailure, "repository operation requires an application transaction")
-}
+// ErrNotOutermost is returned, wrapped, by DoConsistentRead when a unit of work
+// is already open in the context. The caller asked for a read-only repeatable
+// read snapshot; joining the open unit would silently deliver the ordinary two
+// snapshots of a read committed unit, so the call is refused before the callback
+// runs.
+var ErrNotOutermost = errors.New("a unit of work is already open")
 
 // Manager owns write and repeatable-read transaction boundaries for application services.
 type Manager struct {
-	database *Database
+	handle Handle
 }
 
-func NewManager(database *Database) *Manager {
-	return &Manager{database: database}
+func NewManager(handle Handle) *Manager {
+	return &Manager{handle: handle}
 }
 
+// Do runs a read-write unit of work and joins the one already open in ctx: a
+// repository's own Do inside any unit shares that unit's commit.
 func (m *Manager) Do(ctx context.Context, fn func(context.Context) error) error {
 	return m.execute(ctx, pgx.TxOptions{}, fn)
 }
 
+// DoConsistentRead runs fn inside a read-only REPEATABLE READ unit: every
+// statement in fn sees the single snapshot taken at the first one, so a page
+// and its total are one view of the data.
+//
+// It is the outermost boundary by contract and refuses any open unit before fn
+// runs, a read-only one included: errors.Is(err, ErrNotOutermost) holds. A
+// repository that has to share the caller's snapshot calls Do, which joins.
 func (m *Manager) DoConsistentRead(ctx context.Context, fn func(context.Context) error) error {
+	if InTransaction(ctx) {
+		return werr.Wrapf(ErrNotOutermost, "postgres: DoConsistentRead")
+	}
+
 	return m.execute(ctx, pgx.TxOptions{
 		IsoLevel:   pgx.RepeatableRead,
 		AccessMode: pgx.ReadOnly,
@@ -77,11 +56,11 @@ func (m *Manager) DoConsistentRead(ctx context.Context, fn func(context.Context)
 const rollbackTimeout = 5 * time.Second
 
 func (m *Manager) execute(ctx context.Context, options pgx.TxOptions, fn func(context.Context) error) error {
-	if _, ok := ctx.Value(transactionContextKey{}).(pgx.Tx); ok {
+	if InTransaction(ctx) {
 		return fn(ctx)
 	}
 
-	tx, err := m.database.root.BeginTx(ctx, options)
+	tx, err := m.handle.root.BeginTx(ctx, options)
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "beginning postgres transaction")
 	}
@@ -147,8 +126,4 @@ func rollback(ctx context.Context, tx pgx.Tx) error {
 	}
 
 	return nil
-}
-
-func encodeTimestamp(value time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: value, Valid: true}
 }

@@ -37,7 +37,7 @@ func TestHubPairingRepo_Get(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewHubPairingRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewHubPairingRepo(postgres.NewHandle(testDB.owner))
 
 	found, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
@@ -71,7 +71,7 @@ func TestHubPairingRepo_InsertReportsTheSingletonRatherThanFailing(t *testing.T)
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewHubPairingRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewHubPairingRepo(postgres.NewHandle(testDB.owner))
 	now := repositoryTestTime()
 
 	first := &pairing.HubPairing{
@@ -108,10 +108,10 @@ func TestHubPairingRepo_LockRequiresATransaction(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewHubPairingRepo(database)
 
-	require.Error(t, repo.Lock(t.Context()), "the lock must belong to a transaction")
+	require.Panics(t, func() { _ = repo.Lock(t.Context()) }, "the lock must belong to a transaction")
 
 	require.NoError(t, postgres.NewManager(database).Do(t.Context(), func(ctx context.Context) error {
 		return repo.Lock(ctx)
@@ -125,21 +125,21 @@ func TestAuditEventRepo_LockChainRequiresATransaction(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuditEventRepo(database)
 
-	require.Error(t, repo.LockChain(t.Context()), "the lock must belong to a transaction")
+	require.Panics(t, func() { _ = repo.LockChain(t.Context()) }, "the lock must belong to a transaction")
 
 	require.NoError(t, postgres.NewManager(database).Do(t.Context(), func(ctx context.Context) error {
 		return repo.LockChain(ctx)
 	}))
 }
 
-func TestVaultRepo_InsertIsIdempotentOnlyForIdenticalManifest(t *testing.T) {
+func TestVaultRepo_InsertReportsEveryTakenKeyAsNotInserted(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewVaultRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
 	want := repositoryTestVault(uuid.MustParse("01993c3c-0000-7000-8000-000000000010"))
 
 	inserted, err := repo.Insert(t.Context(), want)
@@ -168,15 +168,13 @@ func TestVaultRepo_InsertIsIdempotentOnlyForIdenticalManifest(t *testing.T) {
 	hashConflict := repositoryTestVault(uuid.MustParse("01993c3c-0000-7000-8000-000000000013"))
 	hashConflict.VaultHash = want.VaultHash
 	inserted, err = repo.Insert(t.Context(), hashConflict)
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, inserted)
-	require.ErrorIs(t, err, errorz.VaultImmutableMismatch)
 
 	idConflict := repositoryTestVault(want.VaultID.UUID())
 	inserted, err = repo.Insert(t.Context(), idConflict)
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, inserted)
-	require.ErrorIs(t, err, errorz.VaultImmutableMismatch)
 
 	found, _, err := repo.GetByVaultID(t.Context(), want.VaultID)
 	require.NoError(t, err)
@@ -190,7 +188,7 @@ func TestVaultRepo_PreservesExactDecisionArtifactBytes(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewVaultRepo(database)
 	manager := postgres.NewManager(database)
 	want := repositoryTestVault(uuid.MustParse("01993c3c-0000-7000-8000-000000000020"))
@@ -227,7 +225,7 @@ func TestVaultRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewVaultRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
 	now := repositoryTestTime()
 
 	stale := repositoryTestVault(uuid.MustParse("01993c3c-0000-7000-8000-000000000028"))
@@ -268,7 +266,7 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAccountRepo(database)
 	epochRepo := postgres.NewEpochRepo(database)
 	manager := postgres.NewManager(database)
@@ -282,7 +280,7 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 	created := false
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 		var createErr error
-		created, createErr = repo.Create(ctx, value, epoch)
+		created, _, createErr = repo.Create(ctx, value, epoch)
 
 		return createErr
 	}))
@@ -299,7 +297,7 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 	replayed := false
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 		var createErr error
-		replayed, createErr = repo.Create(ctx, value.Clone(), epoch.Clone())
+		replayed, _, createErr = repo.Create(ctx, value.Clone(), epoch.Clone())
 
 		return createErr
 	}))
@@ -307,7 +305,7 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 
 	mismatchedEpoch := epoch.Clone()
 	mismatchedEpoch.KeyEpoch++
-	_, err = repo.Create(t.Context(), value.Clone(), mismatchedEpoch)
+	_, _, err = repo.Create(t.Context(), value.Clone(), mismatchedEpoch)
 	require.ErrorIs(
 		t,
 		err,
@@ -323,12 +321,54 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 	created = false
 	err = manager.Do(t.Context(), func(ctx context.Context) error {
 		var createErr error
-		created, createErr = repo.Create(ctx, changed, epoch.Clone())
+		created, _, createErr = repo.Create(ctx, changed, epoch.Clone())
 
 		return createErr
 	})
-	require.ErrorIs(t, err, errorz.AccountImmutableMismatch)
+	require.NoError(t, err, "an id held with other input is the caller's to read back, not an error here")
 	require.False(t, created)
+
+	stored, _, err := repo.GetByAccountID(t.Context(), value.AccountID)
+	require.NoError(t, err)
+	require.Equal(t, value, stored, "the insert that matched nothing changed the stored account")
+}
+
+// The vault's unique index refuses a second unfinished account. The answer is a
+// value and not an error, and the index is named by the migration's own name: a
+// renamed index would silently turn this answer into a storage failure.
+func TestAccountRepo_CreateReportsTheVaultIndexByItsName(t *testing.T) {
+	t.Parallel()
+
+	testDB := newRepositoryTestDatabase(t)
+	database := postgres.NewHandle(testDB.owner)
+	repo := postgres.NewAccountRepo(database)
+	manager := postgres.NewManager(database)
+
+	parent, _ := repositoryTestSeededAccount(t, database)
+
+	second := repositoryTestAccountManifest(parent)
+	second.AccountID = uuid.Must(uuid.NewV7())
+	other, err := account.NewAccount(parent.VaultID, second, repositoryTestTime())
+	require.NoError(t, err)
+
+	errRollBack := errors.New("the unit ends once the vault index refused")
+	created, vaultHeld := true, false
+
+	err = manager.Do(t.Context(), func(ctx context.Context) error {
+		var createErr error
+		created, vaultHeld, createErr = repo.Create(ctx, other, &account.Epoch{
+			AccountID: other.AccountID, KeyEpoch: other.KeyEpoch,
+			State: account.EpochStatePreparing, CreatedAt: repositoryTestTime(), UpdatedAt: repositoryTestTime(),
+		})
+		require.NoError(t, createErr)
+
+		return errRollBack
+	})
+
+	require.ErrorIs(t, err, errRollBack)
+	require.False(t, created)
+	require.True(t, vaultHeld, "the unfinished account of the vault was not reported")
+	assertIndexExists(t, testDB.owner, "accounts_one_provisioning_per_vault_key")
 }
 
 // The projection is the signer process's half of the account row: the state
@@ -339,7 +379,7 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAccountRepo(database)
 	manager := postgres.NewManager(database)
 
@@ -382,14 +422,15 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 }
 
 // The artifact axes hang off (account, key epoch) and are append-only: a
-// replay of the identical row is "not inserted", a different row under a
-// taken axis is a typed conflict naming which family refused, and the state
+// replay of the identical row and a different row under a taken axis are both
+// "not inserted" -- which of the two it was is the caller's to read back, and
+// the services' tests pin the refusal each family earns -- and the state
 // columns move only through their own update statements.
 func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesImmutable(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 
 	_, value := repositoryTestSeededAccount(t, database)
@@ -450,9 +491,8 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	changedMaterial.SealedBytes = []byte{0x00, 0x80, 0xfe}
 	changedMaterial.SealedHash = repositoryTestHash('4')
 	inserted, err = materialRepo.Insert(t.Context(), changedMaterial)
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, inserted)
-	require.ErrorIs(t, err, errorz.AccountMaterialConflict)
 
 	foundMaterial, _, err := materialRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
 	require.NoError(t, err)
@@ -471,14 +511,10 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	changedCertificate.CertificateBytes = []byte{0x00, 0x11, 0xfe}
 	changedCertificate.CertificateHash = repositoryTestHash('6')
 	inserted, err = certificateRepo.Insert(t.Context(), changedCertificate)
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, inserted)
-	require.ErrorIs(t, err, errorz.AccountCertificateConflict)
 
 	foundCertificate, _, err := certificateRepo.GetByAccountIDAndKeyEpoch(t.Context(), value.AccountID, value.KeyEpoch)
-	require.NoError(t, err)
-	require.Equal(t, certificate, foundCertificate)
-	foundCertificate, err = certificateRepo.GetByHash(t.Context(), certificate.CertificateHash)
 	require.NoError(t, err)
 	require.Equal(t, certificate, foundCertificate)
 
@@ -495,9 +531,8 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 	changedAttempt.RequestBytes = []byte{0x00, 0xff, 0x02}
 	changedAttempt.RequestHash = repositoryTestHash('8')
 	inserted, err = attemptRepo.Insert(t.Context(), changedAttempt)
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, inserted)
-	require.ErrorIs(t, err, errorz.AccountImmutableMismatch)
 
 	startedAt := now.Add(2 * time.Minute)
 	attempt.State = account.AttemptStateSucceeded
@@ -538,7 +573,7 @@ func TestTransactionRepo_PreservesExactIntentArtifactAndResultBytes(t *testing.T
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 	now := repositoryTestTime()
 
@@ -563,9 +598,8 @@ func TestTransactionRepo_PreservesExactIntentArtifactAndResultBytes(t *testing.T
 	conflict.IntentBytes = []byte{0x00, 0xff, 0x80, 0x02}
 	conflict.IntentHash = repositoryTestHash('0')
 	inserted, err = repo.Insert(t.Context(), conflict)
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, inserted)
-	require.ErrorIs(t, err, errorz.TransactionImmutableMismatch)
 
 	want.State = transactiondomain.StateApproved
 	want.Decision = &transactiondomain.StoredDecision{
@@ -653,7 +687,7 @@ func TestTransactionRoundTripsTheView(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 
 	_, value := repositoryTestSeededAccount(t, database)
 	repo := postgres.NewTransactionRepo(database)
@@ -683,6 +717,37 @@ func TestTransactionRoundTripsTheView(t *testing.T) {
 	require.Equal(t, oas.EVMTransactionViewFamilyEvm, decoded.Family)
 }
 
+// A transaction that holds no signing attempt is stored with a NULL
+// signing_attempt_id and reads back with the zero attempt id: the zero value
+// is the domain's spelling of "none" and NULL is the schema's.
+func TestTransactionRoundTripsTheZeroAttemptIDAsNull(t *testing.T) {
+	t.Parallel()
+
+	testDB := newRepositoryTestDatabase(t)
+	database := postgres.NewHandle(testDB.owner)
+
+	_, value := repositoryTestSeededAccount(t, database)
+	repo := postgres.NewTransactionRepo(database)
+	want := repositoryTestTransaction(
+		uuid.MustParse("01993c3c-0000-7000-8000-0000000004a2"), value.AccountID, []byte{0x01, 0x03})
+	require.Equal(t, ids.AttemptID{}, want.SigningAttemptID)
+
+	inserted, err := repo.Insert(t.Context(), want)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	var stored bool
+	require.NoError(t, testDB.owner.QueryRow(t.Context(),
+		"SELECT signing_attempt_id IS NULL FROM transactions WHERE intent_id = $1", want.IntentID.UUID(),
+	).Scan(&stored))
+	require.True(t, stored, "the zero attempt id must be stored as NULL, not as the nil UUID")
+
+	found, present, err := repo.GetByIntentID(t.Context(), want.IntentID)
+	require.NoError(t, err)
+	require.True(t, present)
+	require.Equal(t, ids.AttemptID{}, found.SigningAttemptID)
+}
+
 // A transaction refused at ingress is stored with NO view, and comes back
 // with none: the announce path inserts the row before the family is asked
 // so what goes in is the zero StoredView.
@@ -696,7 +761,7 @@ func TestARefusedTransactionRoundTripsWithNoView(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 
 	_, value := repositoryTestSeededAccount(t, database)
 	repo := postgres.NewTransactionRepo(database)
@@ -752,7 +817,7 @@ func TestTransactionRepo_StoresAResultOnlyForTheAttemptTheRowHolds(t *testing.T)
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 	now := repositoryTestTime()
 
@@ -889,7 +954,7 @@ func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewTransactionRepo(database)
 	now := repositoryTestTime()
 
@@ -932,7 +997,7 @@ func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuditEventRepo(database)
 	now := repositoryTestTime()
 	rawSignerID := uuid.MustParse("01993c3c-0000-7000-8000-000000000070")
@@ -960,14 +1025,11 @@ func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 	}
 	require.NoError(t, repo.Insert(t.Context(), want))
 
-	found, err := repo.GetByEventID(t.Context(), want.EventID)
+	latest, found, err := repo.GetLatestBySignerID(t.Context(), signerID)
 	require.NoError(t, err)
-	require.Equal(t, want, found)
-	require.Empty(t, found.EventPayloadHash)
-
-	latest, _, err := repo.GetLatestBySignerID(t.Context(), signerID)
-	require.NoError(t, err)
-	require.Equal(t, want.EventID, latest.EventID)
+	require.True(t, found)
+	require.Equal(t, want, latest)
+	require.Empty(t, latest.EventPayloadHash)
 
 	conflict := want.Clone()
 	conflict.EventID = ids.EventID(uuid.MustParse("01993c3c-0000-7000-8000-000000000072"))
@@ -979,7 +1041,7 @@ func TestVaultRepo_PaginationIsDeterministicAcrossTiedSortKeys(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewVaultRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
 	receivedAt := repositoryTestTime()
 	idsFixed := []uuid.UUID{
 		uuid.MustParse("01993c3c-0000-7000-8000-000000000081"),
@@ -1025,7 +1087,7 @@ func TestManager_OwnsWriteAndConsistentReadBoundaries(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 	repo := postgres.NewVaultRepo(database)
 	errAbort := errors.New("abort unit of work")
@@ -1136,7 +1198,7 @@ func repositoryTestAccount(parent *vault.Vault) (*account.Account, *account.Epoc
 // repositoryTestSeededAccount inserts a vault and its first account through
 // the repositories themselves, so every test that needs a subject row reads
 // back what the product writes, not a hand-rolled INSERT.
-func repositoryTestSeededAccount(t *testing.T, database *postgres.Database) (*vault.Vault, *account.Account) {
+func repositoryTestSeededAccount(t *testing.T, database postgres.Handle) (*vault.Vault, *account.Account) {
 	t.Helper()
 
 	parent := repositoryTestVault(uuid.Must(uuid.NewV7()))
@@ -1148,7 +1210,7 @@ func repositoryTestSeededAccount(t *testing.T, database *postgres.Database) (*va
 	created := false
 	require.NoError(t, postgres.NewManager(database).Do(t.Context(), func(ctx context.Context) error {
 		var createErr error
-		created, createErr = postgres.NewAccountRepo(database).Create(ctx, value, epoch)
+		created, _, createErr = postgres.NewAccountRepo(database).Create(ctx, value, epoch)
 
 		return createErr
 	}))

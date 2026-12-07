@@ -25,9 +25,9 @@ import (
 const masterKeyFilename = "master.key"
 
 // IdentityReader is the load-only encrypted identity storage capability used
-// by the API process. Absence is represented by (nil, nil).
+// by the API process. Absence, the state of a first boot, is false.
 type IdentityReader interface {
-	Get(ctx context.Context) (*domainsigner.Bundle, error)
+	Get(ctx context.Context) (*domainsigner.Bundle, bool, error)
 }
 
 // IdentityStore adds the signer's one-time singleton insert. Insert returns
@@ -89,11 +89,11 @@ func OpenAPI(
 	dataDir string,
 	store IdentityReader,
 ) (*APICustodian, error) {
-	bundle, err := store.Get(ctx)
+	bundle, found, err := store.Get(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "loading signer identity")
 	}
-	if bundle == nil {
+	if !found {
 		return nil, werr.Wrapf(domainsigner.ErrIdentityNotInitialized, "loading signer identity")
 	}
 
@@ -161,13 +161,13 @@ func OpenSigner(
 	dataDir string,
 	store IdentityStore,
 ) (*SignerCustodian, error) {
-	bundle, err := store.Get(ctx)
+	bundle, found, err := store.Get(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "loading signer identity")
 	}
 
 	masterPath := filepath.Join(dataDir, masterKeyFilename)
-	if bundle != nil {
+	if found {
 		return openSignerBundle(masterPath, bundle)
 	}
 
@@ -195,13 +195,13 @@ func OpenSigner(
 
 	// Another process installed the singleton. Never use or replace our
 	// candidate: load and validate the winner under the shared exclusive key.
-	winner, err := store.Get(ctx)
+	winner, found, err := store.Get(ctx)
 	if err != nil {
 		_ = protector.Close()
 
 		return nil, werr.Wrapf(err, "loading concurrently installed signer identity")
 	}
-	if winner == nil {
+	if !found {
 		_ = protector.Close()
 
 		return nil, werr.Wrapf(errorz.StorageFailure, "identity insert lost its race but no winner exists")

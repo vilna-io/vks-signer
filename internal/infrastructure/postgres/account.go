@@ -6,7 +6,6 @@ import (
 
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -17,15 +16,16 @@ import (
 )
 
 type AccountRepo struct {
-	database *Database
-	sql      *sqlc.Queries
-	decoder  *decode.Decoder
-	encoder  *encode.Encoder
+	Handle
+
+	sql     *sqlc.Queries
+	decoder *decode.Decoder
+	encoder *encode.Encoder
 }
 
-func NewAccountRepo(database *Database) *AccountRepo {
+func NewAccountRepo(handle Handle) *AccountRepo {
 	return &AccountRepo{
-		database: database, sql: sqlc.New(), decoder: decode.New(), encoder: encode.New(),
+		Handle: handle, sql: sqlc.New(), decoder: decode.New(), encoder: encode.New(),
 	}
 }
 
@@ -36,41 +36,61 @@ func NewAccountRepo(database *Database) *AccountRepo {
 // epoch check fires only at its own COMMIT, far from the code that could
 // still write the epoch. Splitting the write is therefore not offered: the
 // circle exists only at birth, and Create is the only door through it.
-func (r *AccountRepo) Create(ctx context.Context, value *account.Account, epoch *account.Epoch) (bool, error) {
+//
+// The first result says whether a row was inserted: false means an account
+// already holds the id, and the caller reads it back to tell a repeat from a
+// reuse. The second says the insert was refused by the vault's unique index
+// (accounts_one_provisioning_per_vault_key): another account of this vault has
+// not finished its key generation. The two are the only ways the statement can
+// fail on uniqueness, and neither is an error here; both leave the unit
+// unusable for further statements when the second is true, so the caller ends
+// it.
+//
+//nolint:revive // Two booleans of different meaning; the port names them (created, vaultHeld).
+func (r *AccountRepo) Create(
+	ctx context.Context, value *account.Account, epoch *account.Epoch,
+) (bool, bool, error) {
 	if epoch == nil || epoch.AccountID != value.AccountID || epoch.KeyEpoch != value.KeyEpoch {
 		// backend.failure, not a request code: the epoch is minted in this
 		// process beside the account it belongs to, never read off the wire,
 		// so a mismatched pair is a programming error.
-		return false, werr.Wrapf(errorz.BackendFailure, "first epoch does not match the account it is born with")
+		return false, false, werr.Wrapf(errorz.BackendFailure, "first epoch does not match the account it is born with")
 	}
 
-	client, err := r.database.transactionClient(ctx)
+	client := r.TxClient(ctx)
+
+	_, err := r.sql.AccountInsert(ctx, client, r.encoder.AccountInsert(value))
+	if constraintViolation(err, constraintOneUnfinishedAccountPerVault) {
+		return false, true, nil
+	}
+
+	created, err := inserted(err)
 	if err != nil {
-		return false, err
+		return false, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting account")
+	}
+	if !created {
+		return false, false, nil
 	}
 
-	_, err = r.sql.AccountInsert(ctx, client, r.encoder.AccountInsert(value))
-
-	matched, insertErr := r.classifyInsert(ctx, value, err)
-	if insertErr != nil || !matched {
-		return false, insertErr
-	}
-
+	// The epoch insert matches nothing only if the row is already there, which
+	// the account's own insert just made impossible.
 	_, err = r.sql.AccountEpochInsert(ctx, client, r.encoder.EpochInsert(epoch))
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting the account's first epoch")
+
+	_, err = inserted(err)
+	if err != nil {
+		return false, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting the account's first epoch")
 	}
 
-	return true, nil
+	return true, false, nil
 }
 
 func (r *AccountRepo) GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
-	row, err := r.sql.AccountFindByAccountID(ctx, r.database.client(ctx), accountID.UUID())
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
+	row, found, err := lookup(r.sql.AccountFindByAccountID(ctx, r.Client(ctx), accountID.UUID()))
 	if err != nil {
 		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account")
+	}
+	if !found {
+		return nil, false, nil
 	}
 
 	stored, err := r.decoder.Account(row)
@@ -85,16 +105,13 @@ func (r *AccountRepo) GetLockByAccountID(
 	ctx context.Context,
 	accountID ids.AccountID,
 ) (*account.Account, bool, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	row, err := r.sql.AccountGetLockByAccountID(ctx, client, accountID.UUID())
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
+	client := r.TxClient(ctx)
+	row, found, err := lookup(r.sql.AccountGetLockByAccountID(ctx, client, accountID.UUID()))
 	if err != nil {
 		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account")
+	}
+	if !found {
+		return nil, false, nil
 	}
 
 	stored, err := r.decoder.Account(row)
@@ -111,10 +128,7 @@ func (r *AccountRepo) GetLockByAccountID(
 // precondition (the account exists and was read under a lock) is a decision
 // the caller already made when it took that lock.
 func (r *AccountRepo) UpdateProjection(ctx context.Context, value *account.Account) (int64, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return 0, err
-	}
+	client := r.TxClient(ctx)
 	affected, err := r.sql.AccountUpdateProjection(ctx, client, r.encoder.AccountProjection(value))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "updating account projection")
@@ -127,7 +141,7 @@ func (r *AccountRepo) UpdateProjection(ctx context.Context, value *account.Accou
 // above storage; accounts are not partitioned by requesting user.
 
 func (r *AccountRepo) SelectAll(ctx context.Context, pager paging.PagerSQL) ([]*account.Account, error) {
-	rows, err := r.sql.AccountSelectAll(ctx, r.database.client(ctx), sqlc.AccountSelectAllParams{
+	rows, err := r.sql.AccountSelectAll(ctx, r.Client(ctx), sqlc.AccountSelectAllParams{
 		OrderBy: pager.Field(), OrderDesc: pager.Desc(),
 		PageOffset: postgresInt64(pager.Offset()), PageLimit: postgresInt64(pager.Limit()),
 	})
@@ -149,7 +163,7 @@ func (r *AccountRepo) SelectAll(ctx context.Context, pager paging.PagerSQL) ([]*
 // read zero and both insert, which is what
 // accounts_one_provisioning_per_vault_key then refuses.
 func (r *AccountRepo) CountUnfinishedByVault(ctx context.Context, vaultID ids.VaultID) (int64, error) {
-	count, err := r.sql.AccountCountUnfinishedByVault(ctx, r.database.client(ctx), vaultID.UUID())
+	count, err := r.sql.AccountCountUnfinishedByVault(ctx, r.Client(ctx), vaultID.UUID())
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting the vault's unfinished accounts")
 	}
@@ -158,7 +172,7 @@ func (r *AccountRepo) CountUnfinishedByVault(ctx context.Context, vaultID ids.Va
 }
 
 func (r *AccountRepo) Count(ctx context.Context) (int64, error) {
-	count, err := r.sql.AccountCount(ctx, r.database.client(ctx))
+	count, err := r.sql.AccountCount(ctx, r.Client(ctx))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting accounts")
 	}
@@ -167,61 +181,10 @@ func (r *AccountRepo) Count(ctx context.Context) (int64, error) {
 }
 
 func (r *AccountRepo) CountNonterminal(ctx context.Context) (int64, error) {
-	count, err := r.sql.AccountCountNonterminal(ctx, r.database.client(ctx))
+	count, err := r.sql.AccountCountNonterminal(ctx, r.Client(ctx))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting nonterminal accounts")
 	}
 
 	return count, nil
-}
-
-// classifyInsert reads the account insert's outcome: whether a row was
-// inserted, and why not when none was.
-//
-// The vault index is named rather than left to the SQLSTATE. The insert
-// targets ON CONFLICT (account_id), so accounts_one_provisioning_per_vault_key
-// is the ONE other way the statement can fail on uniqueness, and it means
-// exactly one thing -- another account of this vault has not finished its key
-// generation. It is typed here rather than left as a storage failure because
-// the caller answers a manager with it.
-func (r *AccountRepo) classifyInsert(
-	ctx context.Context, value *account.Account, err error,
-) (bool, error) {
-	if constraintViolation(err, constraintOneUnfinishedAccountPerVault) {
-		return false, werr.Wrapf(
-			errorz.VaultAccountInProgress,
-			"vault %s already has an unfinished account",
-			value.VaultID,
-		)
-	}
-
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, r.resolveInsertConflict(ctx, value)
-	}
-
-	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting account")
-	}
-
-	return true, nil
-}
-
-// resolveInsertConflict names the reason an account insert matched nothing.
-// The only conflict axes are the account id and the manifest hash bound to
-// it; both refusals carry errorz.AccountImmutableMismatch, which is the
-// identity the admission path classifies by. A nil answer is convergence on
-// the row that is already there.
-func (r *AccountRepo) resolveInsertConflict(ctx context.Context, value *account.Account) error {
-	existing, found, findErr := r.GetByAccountID(ctx, value.AccountID)
-	if findErr != nil {
-		return findErr
-	}
-	if found && existing.SameImmutableInput(value) {
-		return nil
-	}
-	if found {
-		return werr.Wrapf(errorz.AccountImmutableMismatch, "account id was reused with different immutable input")
-	}
-
-	return werr.Wrapf(errorz.StorageFailure, "account insert conflicted with a row no longer readable")
 }

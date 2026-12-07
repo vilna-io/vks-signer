@@ -1,7 +1,6 @@
 package accountservice_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -17,23 +16,17 @@ import (
 
 // A conflict whose row cannot be read is not reported as identifier reuse.
 //
-// The storage layer answers every unique violation with one sentinel, and only
-// the read that follows tells the two apart: an identifier already carrying
-// other bytes, or another attempt holding the epoch's one live slot. When that
-// read itself fails, neither has been established — and the sentinel must not
-// travel, because the caller writes a security event into the audit chain for
-// it and refuses work the Hub is entitled to retry.
+// An insert that matched nothing says nothing about why, and only the read that
+// follows tells the two apart: an identifier already carrying other bytes, or
+// another attempt holding the epoch's one live slot. When that read itself
+// fails, neither has been established — and the conflict must not be claimed,
+// because the caller writes a security event into the audit chain for it and
+// refuses work the Hub is entitled to retry.
 func TestAConflictWhoseRowCannotBeReadIsNotIdentifierReuse(t *testing.T) {
 	t.Parallel()
 
-	// The forms are the ones the attempt table's own adapter raises: a lost
-	// insert race carries the registry's classification beside the domain
-	// sentinel, and a failed read carries a plain storage failure.
+	// A failed read carries a plain storage failure.
 	attempts := &conflictingAttempts{
-		conflict: werr.Wrapf(
-			errors.Join(errorz.AccountAttemptConflict, account.ErrAttemptConflict),
-			"ceremony attempt identity conflicts with persisted input",
-		),
 		readErr:  werr.Wrapf(errorz.StorageFailure, "the read did not answer"),
 		inserted: false,
 	}

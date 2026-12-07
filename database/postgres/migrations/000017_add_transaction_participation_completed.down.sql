@@ -1,6 +1,7 @@
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
+-- Irreversible data loss: transactions in participation_completed return to signing. Recover by rolling forward with a new migration.
 -- Stop new writers before downgrade; retain custody, attempts and results.
 UPDATE public.transactions
 SET state = 'signing'

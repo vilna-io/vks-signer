@@ -43,7 +43,7 @@ type liveCeremonies struct {
 	ceremonies *accountservice.Ceremonies
 	admissions *accountservice.Admissions
 	manager    *postgres.Manager
-	handle     *postgres.Database
+	handle     postgres.Handle
 	identity   *liveIdentity
 }
 
@@ -56,7 +56,7 @@ func newLiveCeremonies(t *testing.T) *liveCeremonies {
 	t.Helper()
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewDatabase(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t))
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)
@@ -172,7 +172,7 @@ func (l *liveCeremonies) seedAccount(t *testing.T) seededAccount {
 			return vaultErr
 		}
 
-		inserted, insertErr := accounts.Create(ctx, record, epoch)
+		inserted, _, insertErr := accounts.Create(ctx, record, epoch)
 		if insertErr != nil {
 			return insertErr
 		}
@@ -310,7 +310,7 @@ func (l *liveIdentity) SignCertificateAcceptance(
 	return coreidentity.Sign(l.private, canonical.DomainCertificateAcceptance, value)
 }
 
-func seedLiveIdentity(t *testing.T, handle *postgres.Database) *liveIdentity {
+func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveIdentity {
 	t.Helper()
 
 	public, private, err := ed25519.GenerateKey(rand.Reader)

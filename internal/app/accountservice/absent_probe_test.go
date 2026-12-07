@@ -168,7 +168,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 			return insertErr
 		}
 
-		_, insertErr = postgres.NewAccountRepo(live.handle).Create(tx, record, &account.Epoch{
+		_, _, insertErr = postgres.NewAccountRepo(live.handle).Create(tx, record, &account.Epoch{
 			AccountID: id,
 			KeyEpoch:  0,
 			State:     account.EpochStatePreparing,

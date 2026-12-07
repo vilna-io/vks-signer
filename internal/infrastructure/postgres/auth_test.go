@@ -218,7 +218,7 @@ func TestAuthMigrationMarker(t *testing.T) {
 func TestAuthLocksAndDeletion(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
 	ctx := t.Context()
@@ -280,7 +280,7 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 		},
 	}
 	for _, write := range writes {
-		require.Error(t, write(ctx))
+		require.Panics(t, func() { _ = write(ctx) }, "a write ran without an open unit")
 	}
 	require.NoError(t, manager.Do(ctx, func(txContext context.Context) error {
 		queryErr := repo.InsertUser(txContext, user)
@@ -349,7 +349,7 @@ func TestAuthLocksAndDeletion(t *testing.T) {
 func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
 	ctx := t.Context()
@@ -517,7 +517,7 @@ func TestAuthTOTPReplayAndCleanup(t *testing.T) {
 func TestAuthUserPagesIncludeDeletedAndStableTies(t *testing.T) {
 	t.Parallel()
 	testDB := newTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
 	now := time.Now().UTC().Truncate(time.Microsecond)

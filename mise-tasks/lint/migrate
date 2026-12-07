@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+#MISE description="The migrate wrapper refuses what it does not offer: no verb, drop, goto and a force without its version"
+set -eu
+# A shell test of mise-tasks/migrate. It never reaches a database: the URL is a placeholder
+# and `migrate` is a stub that prints its arguments, so what the wrapper passes through is
+# what is asserted, and every refusal happens before the stub would be called.
+script=$PWD/mise-tasks/migrate
+stub=$(mktemp -d)
+trap 'rm -rf "$stub"' EXIT
+printf '#!/bin/sh\necho "migrate $*"\n' >"$stub/migrate"
+chmod +x "$stub/migrate"
+export POSTGRES_MIGRATE_URL=postgres://placeholder/none
+
+refuses() {
+  status=0
+  PATH="$stub:$PATH" "$script" "$@" >/dev/null 2>&1 || status=$?
+  if [ "$status" -ne 2 ]; then
+    echo "migrate $*: expected exit 2, got $status" >&2
+    exit 1
+  fi
+}
+
+passes() {
+  want=$1
+  shift
+  got=$(PATH="$stub:$PATH" "$script" "$@")
+  case "$got" in
+    "migrate -database postgres://placeholder/none -path ./database/postgres/migrations $want") ;;
+    *)
+      echo "migrate $*: unexpected command: $got" >&2
+      exit 1
+      ;;
+  esac
+}
+
+refuses
+refuses drop
+refuses goto 3
+refuses force
+refuses force x
+refuses force -1
+refuses force 3 4
+passes "up" up
+passes "up 2" up 2
+passes "down -all" down -all
+passes "version" version
+passes "force 12" force 12
+echo "migrate wrapper OK: force needs a version, drop and goto are not offered"

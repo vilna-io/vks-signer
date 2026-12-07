@@ -1,0 +1,151 @@
+package postgres_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+)
+
+// unitBound is one repository method that locks a row or a key, or writes a
+// row that has to commit with the caller's unit.
+type unitBound struct {
+	name string
+	call func(ctx context.Context)
+}
+
+// A method that locks, or whose write must commit with its caller, runs inside
+// a unit or does not run: outside one, a row lock is released by the statement
+// that took it and a write commits alone, and a fallback to the pool would hide
+// both. Calling one on a bare context is a defect of the caller, so it panics
+// instead of returning an error a caller might handle. The database is never
+// reached: the pool points at a port that refuses every connection.
+func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
+	t.Parallel()
+
+	pool, err := pgxpool.New(t.Context(), "postgres://nobody@127.0.0.1:1/none?connect_timeout=1")
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	handle := postgres.NewHandle(pool)
+	accounts := postgres.NewAccountRepo(handle)
+	epochs := postgres.NewEpochRepo(handle)
+	materials := postgres.NewMaterialRepo(handle)
+	attempts := postgres.NewCeremonyAttemptRepo(handle)
+	audits := postgres.NewAuditEventRepo(handle)
+	users := postgres.NewAuthRepo(handle)
+	pairings := postgres.NewHubPairingRepo(handle)
+	settings := postgres.NewSettingsRepo(handle)
+	transactions := postgres.NewTransactionRepo(handle)
+	vaults := postgres.NewVaultRepo(handle)
+
+	parent := repositoryTestVault(uuid.Must(uuid.NewV7()))
+	subject, firstEpoch := repositoryTestAccount(parent)
+	material := repositoryTestMaterial(subject, 1, []byte("sealed"), 0x01)
+	attempt := repositoryTestAttempt(uuid.Must(uuid.NewV7()), subject, []byte("request"))
+	intent := repositoryTestTransaction(uuid.Must(uuid.NewV7()), subject.AccountID, []byte("intent"))
+	accountID := subject.AccountID
+	attemptID := attempt.AttemptID
+	now := time.Now().UTC()
+
+	cases := []unitBound{
+		{"AccountRepo.Create", func(ctx context.Context) { _, _, _ = accounts.Create(ctx, subject, firstEpoch) }},
+		{
+			"AccountRepo.GetLockByAccountID",
+			func(ctx context.Context) { _, _, _ = accounts.GetLockByAccountID(ctx, accountID) },
+		},
+		{"AccountRepo.UpdateProjection", func(ctx context.Context) { _, _ = accounts.UpdateProjection(ctx, subject) }},
+		{"EpochRepo.GetLockByAccountIDAndKeyEpoch", func(ctx context.Context) {
+			_, _, _ = epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 1)
+		}},
+		{"EpochRepo.UpdateState", func(ctx context.Context) { _, _ = epochs.UpdateState(ctx, firstEpoch) }},
+		{"EpochRepo.Close", func(ctx context.Context) { _, _ = epochs.Close(ctx, accountID, "reason", now) }},
+		{"EpochRepo.QuarantineWithQuarantinedMaterial", func(ctx context.Context) {
+			_, _ = epochs.QuarantineWithQuarantinedMaterial(ctx, now)
+		}},
+		{"MaterialRepo.GetLockByAccountIDAndKeyEpoch", func(ctx context.Context) {
+			_, _, _ = materials.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 1)
+		}},
+		{"MaterialRepo.UpdateState", func(ctx context.Context) { _, _ = materials.UpdateState(ctx, material) }},
+		{"MaterialRepo.Abandon", func(ctx context.Context) { _, _ = materials.Abandon(ctx, accountID, now) }},
+		{"MaterialRepo.QuarantinePending", func(ctx context.Context) { _, _ = materials.QuarantinePending(ctx, now) }},
+		{"CeremonyAttemptRepo.GetLockByAttemptID", func(ctx context.Context) {
+			_, _, _ = attempts.GetLockByAttemptID(ctx, attemptID)
+		}},
+		{
+			"CeremonyAttemptRepo.UpdateOutcome",
+			func(ctx context.Context) { _, _ = attempts.UpdateOutcome(ctx, attempt) },
+		},
+		{"CeremonyAttemptRepo.MarkNonTerminalNativeStateLost", func(ctx context.Context) {
+			_, _ = attempts.MarkNonTerminalNativeStateLost(ctx, now)
+		}},
+		{"AuditEventRepo.LockChain", func(ctx context.Context) { _ = audits.LockChain(ctx) }},
+		{"AuthRepo.LockSettings", func(ctx context.Context) { _, _ = users.LockSettings(ctx, true) }},
+		{"AuthRepo.LockUsers", func(ctx context.Context) { _, _ = users.LockUsers(ctx, nil) }},
+		{"AuthRepo.LockSession", func(ctx context.Context) { _, _, _ = users.LockSession(ctx, auth.SessionID{}) }},
+		{"AuthRepo.InsertUser", func(ctx context.Context) { _ = users.InsertUser(ctx, auth.User{}) }},
+		{"AuthRepo.UpdateUser", func(ctx context.Context) { _ = users.UpdateUser(ctx, auth.User{}) }},
+		{"AuthRepo.InsertSession", func(ctx context.Context) { _ = users.InsertSession(ctx, auth.Session{}) }},
+		{
+			"AuthRepo.TouchSession",
+			func(ctx context.Context) { _ = users.TouchSession(ctx, auth.SessionID{}, 1, now, now) },
+		},
+		{"AuthRepo.DeleteSession", func(ctx context.Context) { _ = users.DeleteSession(ctx, auth.SessionID{}) }},
+		{"AuthRepo.DeleteUserSessions", func(ctx context.Context) { _ = users.DeleteUserSessions(ctx, auth.UserID{}) }},
+		{"AuthRepo.DeleteUserTOTP", func(ctx context.Context) { _ = users.DeleteUserTOTP(ctx, auth.UserID{}) }},
+		{"AuthRepo.DeleteAllSessions", func(ctx context.Context) { _ = users.DeleteAllSessions(ctx) }},
+		{"AuthRepo.DeleteAllTOTP", func(ctx context.Context) { _ = users.DeleteAllTOTP(ctx) }},
+		{"AuthRepo.ReplaceDraft", func(ctx context.Context) { _ = users.ReplaceDraft(ctx, auth.TOTP{}) }},
+		{"AuthRepo.PutActiveTOTP", func(ctx context.Context) { _ = users.PutActiveTOTP(ctx, auth.TOTP{}) }},
+		{
+			"AuthRepo.AdvanceTOTPStep",
+			func(ctx context.Context) { _ = users.AdvanceTOTPStep(ctx, auth.GenerationID{}, 1) },
+		},
+		{"AuthRepo.UpdateSettings", func(ctx context.Context) { _ = users.UpdateSettings(ctx, auth.Settings{}) }},
+		{"AuthRepo.CleanupExpired", func(ctx context.Context) { _ = users.CleanupExpired(ctx, now, 1) }},
+		{"HubPairingRepo.Lock", func(ctx context.Context) { _ = pairings.Lock(ctx) }},
+		{"HubPairingRepo.GetLock", func(ctx context.Context) { _, _, _ = pairings.GetLock(ctx) }},
+		{"HubPairingRepo.AdvanceSessionGeneration", func(ctx context.Context) {
+			_, _ = pairings.AdvanceSessionGeneration(ctx, now)
+		}},
+		{"SettingsRepo.GetForUpdate", func(ctx context.Context) { _, _, _ = settings.GetForUpdate(ctx) }},
+		{"TransactionRepo.GetLockByIntentID", func(ctx context.Context) {
+			_, _, _ = transactions.GetLockByIntentID(ctx, ids.IntentID(uuid.Nil))
+		}},
+		{
+			"TransactionRepo.UpdateDecision",
+			func(ctx context.Context) { _, _ = transactions.UpdateDecision(ctx, intent) },
+		},
+		{"TransactionRepo.UpdateSigningAttempt", func(ctx context.Context) {
+			_, _ = transactions.UpdateSigningAttempt(ctx, intent, attemptID)
+		}},
+		{
+			"TransactionRepo.UpdateResult",
+			func(ctx context.Context) { _, _ = transactions.UpdateResult(ctx, intent, attemptID) },
+		},
+		{"TransactionRepo.UpdateParticipation", func(ctx context.Context) {
+			_, _ = transactions.UpdateParticipation(ctx, intent, attemptID)
+		}},
+		{
+			"VaultRepo.GetLockByVaultID",
+			func(ctx context.Context) { _, _, _ = vaults.GetLockByVaultID(ctx, parent.VaultID) },
+		},
+		{"VaultRepo.UpdateDecision", func(ctx context.Context) { _, _ = vaults.UpdateDecision(ctx, parent) }},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Panics(t, func() { testCase.call(t.Context()) },
+				"a unit-bound method ran without an open unit")
+		})
+	}
+}

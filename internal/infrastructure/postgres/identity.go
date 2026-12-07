@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"github.com/gokern/werr/v2"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/identity"
 
@@ -16,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/pgconv"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
@@ -23,25 +22,32 @@ import (
 // decrypted private key: only public metadata and opaque sealed values cross
 // this adapter.
 type IdentityRepo struct {
-	database *Database
-	sql      *sqlc.Queries
+	Handle
+
+	sql *sqlc.Queries
 }
 
-func NewIdentityRepo(database *Database) *IdentityRepo {
-	return &IdentityRepo{database: database, sql: sqlc.New()}
+func NewIdentityRepo(handle Handle) *IdentityRepo {
+	return &IdentityRepo{Handle: handle, sql: sqlc.New()}
 }
 
-func (r *IdentityRepo) Get(ctx context.Context) (*domainsigner.Bundle, error) {
-	row, err := r.sql.SignerIdentityFind(ctx, r.database.client(ctx))
-	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // the singleton's absence is the first-boot state.
-		return nil, nil
-	}
+// Get reads the identity singleton, or false while this signer has none: the
+// state of a first boot.
+func (r *IdentityRepo) Get(ctx context.Context) (*domainsigner.Bundle, bool, error) {
+	row, found, err := lookup(r.sql.SignerIdentityFind(ctx, r.Client(ctx)))
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting signer identity")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting signer identity")
+	}
+	if !found {
+		return nil, false, nil
 	}
 
-	return decodeIdentity(row)
+	bundle, err := decodeIdentity(row)
+	if err != nil {
+		return nil, false, err
+	}
+
+	return bundle, true, nil
 }
 
 // Insert atomically installs the singleton and reports a concurrent winner
@@ -52,7 +58,7 @@ func (r *IdentityRepo) Insert(ctx context.Context, bundle *domainsigner.Bundle) 
 		return false, err
 	}
 
-	_, err = r.sql.SignerIdentityInsert(ctx, r.database.client(ctx), params)
+	_, err = r.sql.SignerIdentityInsert(ctx, r.Client(ctx), params)
 	if uniqueViolation(err) {
 		return false, nil
 	}
@@ -82,8 +88,8 @@ func encodeIdentity(bundle *domainsigner.Bundle) (sqlc.SignerIdentityInsertParam
 		EncryptionFingerprint: string(bundle.EncryptionPublicKey.Fingerprint()),
 		SealedIdentityKey:     bundle.SealedIdentityKey.Encode(),
 		SealedEncryptionKey:   bundle.SealedEncryptionKey.Encode(),
-		CreatedAt:             encodeTimestamp(createdAt),
-		UpdatedAt:             encodeTimestamp(createdAt),
+		CreatedAt:             pgconv.Timestamptz(createdAt),
+		UpdatedAt:             pgconv.Timestamptz(createdAt),
 	}, nil
 }
 
@@ -118,27 +124,4 @@ func decodeIdentity(row sqlc.SignerIdentity) (*domainsigner.Bundle, error) {
 		SealedEncryptionKey: sealedEncryption,
 		CreatedAtUnixMs:     row.CreatedAt.Time.UTC().UnixMilli(),
 	}, nil
-}
-
-func uniqueViolation(err error) bool {
-	var postgresError *pgconn.PgError
-
-	//nolint:revive // errors.As must establish postgresError before its code can be read.
-	return errors.As(err, &postgresError) && postgresError.Code == "23505"
-}
-
-// The unique indexes this package classifies by name. A name is the only thing
-// that tells two unique violations of one statement apart, and a caller that
-// matched on the SQLSTATE alone would answer the same refusal for both.
-const constraintOneUnfinishedAccountPerVault = "accounts_one_provisioning_per_vault_key"
-
-// constraintViolation reports whether err is a unique violation of one named
-// constraint.
-func constraintViolation(err error, constraint string) bool {
-	var postgresError *pgconn.PgError
-
-	//nolint:revive // errors.As must establish postgresError before its fields can be read.
-	return errors.As(err, &postgresError) &&
-		postgresError.Code == "23505" &&
-		postgresError.ConstraintName == constraint
 }

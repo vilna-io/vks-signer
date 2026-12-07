@@ -1,3 +1,4 @@
+-- Irreversible data loss: the action kind is removed from every stored Tron transaction view. Recover by rolling forward with a new migration.
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 

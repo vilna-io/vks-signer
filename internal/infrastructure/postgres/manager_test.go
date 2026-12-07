@@ -12,17 +12,18 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
 const idleTransactionStatus = byte('I')
 
 // A panic in the unit's callback must leave no transaction open: the next unit
 // on the same connection starts clean, and the panic still reaches the caller.
-func TestManagerRollsBackWhenTheCallbackPanics(t *testing.T) {
+func TestDo_RollsBackWhenTheCallbackPanics(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	manager := postgres.NewManager(postgres.NewDatabase(testDB.owner))
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.PanicsWithValue(t, "callback failed", func() {
 		_ = manager.Do(t.Context(), func(context.Context) error { panic("callback failed") })
@@ -33,11 +34,11 @@ func TestManagerRollsBackWhenTheCallbackPanics(t *testing.T) {
 }
 
 // The same holds for the read-only unit.
-func TestManagerRollsBackAConsistentReadWhenTheCallbackPanics(t *testing.T) {
+func TestDoConsistentRead_RollsBackWhenTheCallbackPanics(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	manager := postgres.NewManager(postgres.NewDatabase(testDB.owner))
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 
 	require.PanicsWithValue(t, "callback failed", func() {
 		_ = manager.DoConsistentRead(t.Context(), func(context.Context) error { panic("callback failed") })
@@ -50,11 +51,11 @@ func TestManagerRollsBackAConsistentReadWhenTheCallbackPanics(t *testing.T) {
 // caller still receives a storage failure that carries both the callback's own
 // error and the cancellation: the cancelled context is not the context the
 // rollback runs under.
-func TestManagerRollsBackAfterTheRequestIsCancelled(t *testing.T) {
+func TestDo_RollsBackAfterTheRequestIsCancelled(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	manager := postgres.NewManager(postgres.NewDatabase(testDB.owner))
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
 	failure := errors.New("callback failed")
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
@@ -75,11 +76,11 @@ func TestManagerRollsBackAfterTheRequestIsCancelled(t *testing.T) {
 
 // Two reads in one consistent-read unit see one snapshot: a row committed by
 // another session between them is in neither, and is in the next unit.
-func TestManagerConsistentReadSelectsBothReadsInOneSnapshot(t *testing.T) {
+func TestDoConsistentRead_SelectsBothReadsInOneSnapshot(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
 	other, err := pgx.Connect(t.Context(), testDB.databaseDSN)
@@ -118,4 +119,171 @@ func TestManagerConsistentReadSelectsBothReadsInOneSnapshot(t *testing.T) {
 		return countErr
 	}))
 	require.Equal(t, first+1, after)
+}
+
+// transactionMode reads the isolation level and access mode of the transaction
+// the manager opened on conn. conn is the connection the manager's unit runs on,
+// so a statement issued on it is a statement of the unit.
+//
+//nolint:revive // Two booleans of different meaning; the port names them (created, vaultHeld).
+func transactionMode(ctx context.Context, t *testing.T, conn *pgx.Conn) (string, string) {
+	t.Helper()
+
+	var isolation, readOnly string
+
+	require.NoError(t, conn.QueryRow(ctx, "SHOW transaction_isolation").Scan(&isolation))
+	require.NoError(t, conn.QueryRow(ctx, "SHOW transaction_read_only").Scan(&readOnly))
+
+	return isolation, readOnly
+}
+
+func transactionID(ctx context.Context, t *testing.T, conn *pgx.Conn) int64 {
+	t.Helper()
+
+	var id int64
+
+	require.NoError(t, conn.QueryRow(ctx, "SELECT txid_current()").Scan(&id))
+
+	return id
+}
+
+func TestDoConsistentRead_AppliesReadOnlyRepeatableRead(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	require.NoError(t, manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		isolation, readOnly := transactionMode(ctx, t, testDB.owner)
+		require.Equal(t, "repeatable read", isolation)
+		require.Equal(t, "on", readOnly)
+
+		return nil
+	}))
+}
+
+func TestDoConsistentRead_RejectsWrites(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	err := manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		_, execErr := testDB.owner.Exec(ctx, "CREATE TEMP TABLE manager_ro_probe (id int)")
+
+		return execErr
+	})
+	require.ErrorContains(t, err, "read-only")
+}
+
+func TestDo_JoinsOpenUnit(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		outer := transactionID(ctx, t, testDB.owner)
+
+		return manager.Do(ctx, func(ctx context.Context) error {
+			require.Equal(t, outer, transactionID(ctx, t, testDB.owner), "a nested Do shares the open unit")
+
+			return nil
+		})
+	}))
+}
+
+// DoConsistentRead is the outermost boundary: it asks for one snapshot, and a
+// unit that is already open cannot give it one. Joining would deliver the
+// ordinary two snapshots without a word, so the call is refused before the
+// callback runs and the open unit is left as it was.
+func TestDoConsistentRead_RefusesOpenDo(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		refused := manager.DoConsistentRead(ctx, func(context.Context) error {
+			t.Error("a refused call must not run its callback")
+
+			return nil
+		})
+		require.ErrorIs(t, refused, postgres.ErrNotOutermost)
+
+		isolation, readOnly := transactionMode(ctx, t, testDB.owner)
+		require.Equal(t, "read committed", isolation)
+		require.Equal(t, "off", readOnly)
+
+		return nil
+	}), "the refusal leaves the open unit intact")
+}
+
+func TestDoConsistentRead_RefusesOpenConsistentRead(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	require.NoError(t, manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		refused := manager.DoConsistentRead(ctx, func(context.Context) error {
+			t.Error("a refused call must not run its callback")
+
+			return nil
+		})
+		require.ErrorIs(t, refused, postgres.ErrNotOutermost)
+
+		isolation, readOnly := transactionMode(ctx, t, testDB.owner)
+		require.Equal(t, "repeatable read", isolation)
+		require.Equal(t, "on", readOnly)
+
+		return nil
+	}))
+}
+
+// A Do inside a consistent read joins its snapshot and is as read-only as it:
+// the repository that has to share the caller's snapshot calls Do.
+func TestDo_InsideConsistentReadJoinsAndWriteFails(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	err := manager.DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		return manager.Do(ctx, func(ctx context.Context) error {
+			isolation, readOnly := transactionMode(ctx, t, testDB.owner)
+			require.Equal(t, "repeatable read", isolation)
+			require.Equal(t, "on", readOnly)
+
+			_, execErr := testDB.owner.Exec(ctx, "CREATE TEMP TABLE manager_join_probe (id int)")
+
+			return execErr
+		})
+	})
+	require.ErrorContains(t, err, "read-only")
+}
+
+// Client answers the open unit's client inside a unit and the pool outside one;
+// TxClient answers only the unit and panics without it, so a lock or a
+// multi-statement write can never run on the pool by accident.
+func TestHandle_ClientFallsBackToThePoolAndTxClientRefuses(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	handle := postgres.NewHandle(testDB.owner)
+	manager := postgres.NewManager(handle)
+
+	require.False(t, postgres.InTransaction(t.Context()))
+	require.Equal(t, sqlc.DBTX(testDB.owner), handle.Client(t.Context()), "no unit: the pool")
+	require.PanicsWithValue(t, "postgres: TxClient requires an open unit, call it inside Manager.Do", func() {
+		handle.TxClient(t.Context())
+	})
+
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		require.True(t, postgres.InTransaction(ctx))
+		require.NotEqual(t, sqlc.DBTX(testDB.owner), handle.Client(ctx), "a unit: its own client")
+		require.Equal(t, handle.Client(ctx), handle.TxClient(ctx))
+
+		return nil
+	}))
 }

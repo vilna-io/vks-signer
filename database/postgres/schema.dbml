@@ -92,7 +92,7 @@ Table "accounts" {
   "address_format" text [not null]
   "chain_family" text [not null]
   "suite" text [not null]
-  "key_epoch" int8 [not null, check: `key_epoch >= 0`, default: 0, note: 'Read by account_id and updated during activation. No separate index is needed: process roles cannot delete or change account epoch identities.']
+  "key_epoch" int8 [not null, check: `key_epoch >= 0`, note: 'Read by account_id and updated during activation. No separate index is needed: process roles cannot delete or change account epoch identities.']
   "state" text [not null, check: `state = ANY (ARRAY['provisioning'::text, 'active'::text, 'failed'::text])`]
   "manifest_canonical" bytea [not null]
   "account_manifest_hash" text [not null, check: `account_manifest_hash ~ '^[0-9a-f]{64}$'::text`]
@@ -246,7 +246,7 @@ Table "audit_events" {
   "identity_signature" bytea [not null, check: `octet_length(identity_signature) > 0`]
   "created_at" timestamptz [not null]
   "updated_at" timestamptz [not null]
-  "actor_kind" text [not null, default: 'historical_unknown']
+  "actor_kind" text [not null]
   "actor_user_id" uuid
   "actor_login_snapshot" text
 
@@ -274,8 +274,8 @@ Table "auth_users" {
   "updated_at" timestamptz [not null]
 
   Checks {
-    `updated_at >= created_at` [name: 'auth_users_check']
-    `((state = 'pending'::text) AND (password_phc IS NOT NULL) AND (temporary_expires_at IS NOT NULL) AND (temporary_expires_at > created_at)) OR ((state = 'active'::text) AND (password_phc IS NOT NULL) AND (temporary_expires_at IS NULL)) OR ((state = 'deleted'::text) AND (role = 'operator'::text) AND (password_phc IS NULL) AND (temporary_expires_at IS NULL))` [name: 'auth_users_check1']
+    `updated_at >= created_at` [name: 'auth_users_updated_after_created_check']
+    `((state = 'pending'::text) AND (password_phc IS NOT NULL) AND (temporary_expires_at IS NOT NULL) AND (temporary_expires_at > created_at)) OR ((state = 'active'::text) AND (password_phc IS NOT NULL) AND (temporary_expires_at IS NULL)) OR ((state = 'deleted'::text) AND (role = 'operator'::text) AND (password_phc IS NULL) AND (temporary_expires_at IS NULL))` [name: 'auth_users_state_shape_check']
   }
 
   Indexes {
@@ -286,14 +286,14 @@ Table "auth_users" {
 
 Table "auth_settings" {
   "id" int2 [pk, not null, check: `id = 1`]
-  "totp_policy" text [not null, check: `totp_policy = ANY (ARRAY['disabled'::text, 'optional'::text, 'required'::text])`, default: 'optional']
-  "policy_version" int8 [not null, check: `policy_version > 0`, default: 1]
+  "totp_policy" text [not null, check: `totp_policy = ANY (ARRAY['disabled'::text, 'optional'::text, 'required'::text])`]
+  "policy_version" int8 [not null, check: `policy_version > 0`]
   "initialization_state" text [not null, check: `initialization_state = ANY (ARRAY['fresh_pending'::text, 'legacy_pending'::text, 'provisioned'::text])`]
   "initial_owner_id" uuid
   "provisioned_at" timestamptz
 
   Checks {
-    `((initialization_state = 'provisioned'::text) AND (initial_owner_id IS NOT NULL) AND (provisioned_at IS NOT NULL)) OR ((initialization_state <> 'provisioned'::text) AND (initial_owner_id IS NULL) AND (provisioned_at IS NULL))` [name: 'auth_settings_check']
+    `((initialization_state = 'provisioned'::text) AND (initial_owner_id IS NOT NULL) AND (provisioned_at IS NOT NULL)) OR ((initialization_state <> 'provisioned'::text) AND (initial_owner_id IS NULL) AND (provisioned_at IS NULL))` [name: 'auth_settings_initialization_shape_check']
   }
 }
 
@@ -308,8 +308,8 @@ Table "auth_sessions" {
   "idle_expires_at" timestamptz [not null]
 
   Checks {
-    `expires_at > created_at` [name: 'auth_sessions_check']
-    `(idle_expires_at > created_at) AND (idle_expires_at <= expires_at)` [name: 'auth_sessions_check1']
+    `expires_at > created_at` [name: 'auth_sessions_expiry_window_check']
+    `(idle_expires_at > created_at) AND (idle_expires_at <= expires_at)` [name: 'auth_sessions_idle_window_check']
   }
 
   Indexes {
@@ -330,7 +330,7 @@ Table "auth_totp" {
   "last_accepted_step" int8
 
   Checks {
-    `((kind = 'active'::text) AND (session_id IS NULL) AND (expires_at IS NULL) AND (last_accepted_step IS NOT NULL)) OR ((kind = 'draft'::text) AND (session_id IS NOT NULL) AND (expires_at IS NOT NULL) AND (last_accepted_step IS NULL))` [name: 'auth_totp_check']
+    `((kind = 'active'::text) AND (session_id IS NULL) AND (expires_at IS NULL) AND (last_accepted_step IS NOT NULL)) OR ((kind = 'draft'::text) AND (session_id IS NOT NULL) AND (expires_at IS NOT NULL) AND (last_accepted_step IS NULL))` [name: 'auth_totp_kind_shape_check']
   }
 
   Indexes {

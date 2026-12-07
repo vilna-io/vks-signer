@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/gokern/werr/v2"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
@@ -14,15 +13,16 @@ import (
 )
 
 type RPCSourceRepo struct {
-	database *Database
-	sql      *sqlc.Queries
+	Handle
+
+	sql *sqlc.Queries
 }
 
-func NewRPCSourceRepo(database *Database) *RPCSourceRepo {
-	return &RPCSourceRepo{database: database, sql: sqlc.New()}
+func NewRPCSourceRepo(handle Handle) *RPCSourceRepo {
+	return &RPCSourceRepo{Handle: handle, sql: sqlc.New()}
 }
 func (r *RPCSourceRepo) List(ctx context.Context) ([]rpcsource.Metadata, error) {
-	rows, err := r.sql.RPCSourceList(ctx, r.database.client(ctx))
+	rows, err := r.sql.RPCSourceList(ctx, r.Client(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing RPC sources")
 	}
@@ -33,15 +33,16 @@ func (r *RPCSourceRepo) List(ctx context.Context) ([]rpcsource.Metadata, error) 
 
 	return out, nil
 }
-func (r *RPCSourceRepo) Get(ctx context.Context, chain string) (rpcsource.Source, bool, error) {
-	row, err := r.sql.RPCSourceGet(ctx, r.database.client(ctx), chain)
-	if errors.Is(err, pgx.ErrNoRows) {
-		var metadata rpcsource.Metadata
 
-		return rpcsource.Source{Metadata: metadata, ConfigCiphertext: nil}, false, nil
-	}
+func (r *RPCSourceRepo) Get(ctx context.Context, chain string) (rpcsource.Source, bool, error) {
+	var none rpcsource.Source
+
+	row, found, err := lookup(r.sql.RPCSourceGet(ctx, r.Client(ctx), chain))
 	if err != nil {
-		return rpcsource.Source{}, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading RPC source")
+		return none, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading RPC source")
+	}
+	if !found {
+		return none, false, nil
 	}
 	metadata := rpcsource.Metadata{ChainGID: row.ChainGid, SourceID: ids.RPCSourceID(row.SourceID)}
 
@@ -49,7 +50,7 @@ func (r *RPCSourceRepo) Get(ctx context.Context, chain string) (rpcsource.Source
 }
 
 func (r *RPCSourceRepo) Replace(ctx context.Context, source rpcsource.Source) error {
-	err := r.sql.RPCSourceReplace(ctx, r.database.client(ctx), sqlc.RPCSourceReplaceParams{
+	err := r.sql.RPCSourceReplace(ctx, r.Client(ctx), sqlc.RPCSourceReplaceParams{
 		ChainGid: source.ChainGID, SourceID: source.SourceID.UUID(), ConfigCiphertext: source.ConfigCiphertext,
 	})
 	if err != nil {
@@ -60,7 +61,7 @@ func (r *RPCSourceRepo) Replace(ctx context.Context, source rpcsource.Source) er
 }
 
 func (r *RPCSourceRepo) Delete(ctx context.Context, chain string) error {
-	err := r.sql.RPCSourceDelete(ctx, r.database.client(ctx), chain)
+	err := r.sql.RPCSourceDelete(ctx, r.Client(ctx), chain)
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting RPC source")
 	}

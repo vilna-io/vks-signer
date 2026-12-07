@@ -137,7 +137,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// The signer is the sole first-boot initializer: this call
 	// creates the master key and the identity when neither exists, and fails
 	// closed rather than minting a replacement when either is unusable.
-	repo := postgres.NewIdentityRepo(postgres.NewDatabase(pool))
+	repo := postgres.NewIdentityRepo(postgres.NewHandle(pool))
 
 	custodian, err := bootstrap.OpenSignerCustody(ctx, cfg.SignerData.Dir, repo)
 	if err != nil {

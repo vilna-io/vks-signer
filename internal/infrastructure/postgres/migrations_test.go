@@ -408,11 +408,10 @@ func TestFreshSchema(t *testing.T) {
 	}
 
 	// No domain column hides application state in a default. The sanctioned
-	// exceptions include historical audit attribution and the two Hub-owned columns of settings
-	// (whose defaults ARE the privilege boundary -- the api role's INSERT
-	// names only its own columns, so the Hub-owned half of a fresh row must
-	// come from somewhere the api role cannot write), the manager's admission
-	// ceiling, and the first key epoch.
+	// exceptions are the Hub-owned columns of settings (whose defaults ARE the
+	// privilege boundary -- the api role's INSERT names only its own columns,
+	// so the Hub-owned half of a fresh row must come from somewhere the api
+	// role cannot write) and the manager's admission ceiling.
 	var defaults int
 	err := testDB.owner.QueryRow(t.Context(), `
 		SELECT count(*)
@@ -420,9 +419,7 @@ func TestFreshSchema(t *testing.T) {
 		WHERE table_schema = 'public'
 		  AND table_name = ANY($1::text[])
 		  AND column_default IS NOT NULL
-		  AND NOT (table_name = 'settings' AND column_name IN ('hub_name', 'hub_name_status', 'max_accounts'))
-		  AND NOT (table_name = 'accounts' AND column_name = 'key_epoch')
- AND NOT (table_name = 'audit_events' AND column_name = 'actor_kind')`,
+		  AND NOT (table_name = 'settings' AND column_name IN ('hub_name', 'hub_name_status', 'max_accounts'))`,
 		productTables()).Scan(&defaults)
 	require.NoError(t, err)
 	require.Zero(t, defaults, "domain columns must not hide application state in defaults")
@@ -430,7 +427,6 @@ func TestFreshSchema(t *testing.T) {
 	require.Equal(t, "''::text", columnDefault(t, testDB.owner, "settings", "hub_name"))
 	require.Equal(t, "'unknown'::text", columnDefault(t, testDB.owner, "settings", "hub_name_status"))
 	require.Equal(t, "1000", columnDefault(t, testDB.owner, "settings", "max_accounts"))
-	require.Equal(t, "0", columnDefault(t, testDB.owner, "accounts", "key_epoch"))
 
 	for _, constraint := range []string{
 		"signer_identity_singleton_key",
@@ -649,10 +645,10 @@ func assertAuditEventPayloadHash(t *testing.T, conn *pgx.Conn, now time.Time) {
 
 	_, err = conn.Exec(t.Context(), `
 		INSERT INTO audit_events (
-			event_id, signer_id, vault_id, account_id, sequence, previous_event_hash,
+			actor_kind, event_id, signer_id, vault_id, account_id, sequence, previous_event_hash,
 			event_type, event_payload_hash, canonical_bytes, canonical_hash,
 			identity_signature, created_at, updated_at
-		) VALUES ($1, $2, $3, NULL, 0, NULL, 'signer_initialized', '', $4, $5, $6, $7, $7)`,
+		) VALUES ('system', $1, $2, $3, NULL, 0, NULL, 'signer_initialized', '', $4, $5, $6, $7, $7)`,
 		uuid.Must(uuid.NewV7()), signerID, vaultID, []byte("exact initialized event"),
 		hashValue('7'), []byte("identity signature"), now)
 	require.NoError(t, err, "a no-payload event must persist an exact empty hash")
@@ -661,10 +657,10 @@ func assertAuditEventPayloadHash(t *testing.T, conn *pgx.Conn, now time.Time) {
 
 	_, err = conn.Exec(t.Context(), `
 		INSERT INTO audit_events (
-			event_id, signer_id, sequence, previous_event_hash, event_type,
+			actor_kind, event_id, signer_id, sequence, previous_event_hash, event_type,
 			event_payload_hash, canonical_bytes, canonical_hash, identity_signature,
 			created_at, updated_at
-		) VALUES ($1, $2, 1, $3, 'vault_accepted', $4, $5, $6, $7, $8, $8)`,
+		) VALUES ('system', $1, $2, 1, $3, 'vault_accepted', $4, $5, $6, $7, $8, $8)`,
 		uuid.Must(uuid.NewV7()), signerID, hashValue('7'), "sha256:"+
 			strings.Repeat("a", 63), []byte("malformed event"), hashValue('8'),
 		[]byte("identity signature"), now)
@@ -672,20 +668,20 @@ func assertAuditEventPayloadHash(t *testing.T, conn *pgx.Conn, now time.Time) {
 
 	_, err = conn.Exec(t.Context(), `
 		INSERT INTO audit_events (
-			event_id, signer_id, sequence, previous_event_hash, event_type,
+			actor_kind, event_id, signer_id, sequence, previous_event_hash, event_type,
 			event_payload_hash, canonical_bytes, canonical_hash, identity_signature,
 			created_at, updated_at
-		) VALUES ($1, $2, 1, $3, 'vault_accepted', $4, $5, $6, $7, $8, $8)`,
+		) VALUES ('system', $1, $2, 1, $3, 'vault_accepted', $4, $5, $6, $7, $8, $8)`,
 		uuid.Must(uuid.NewV7()), signerID, hashValue('7'), "not-a-canonical-hash",
 		[]byte("malformed event"), hashValue('8'), []byte("identity signature"), now)
 	require.Equal(t, "23514", postgresCode(t, err))
 
 	_, err = conn.Exec(t.Context(), `
 		INSERT INTO audit_events (
-			event_id, signer_id, sequence, previous_event_hash, event_type,
+			actor_kind, event_id, signer_id, sequence, previous_event_hash, event_type,
 			event_payload_hash, canonical_bytes, canonical_hash, identity_signature,
 			created_at, updated_at
-		) VALUES ($1, $2, 1, $3, 'vault_accepted', $4, $5, $6, $7, $8, $8)`,
+		) VALUES ('system', $1, $2, 1, $3, 'vault_accepted', $4, $5, $6, $7, $8, $8)`,
 		uuid.Must(uuid.NewV7()), signerID, hashValue('7'), "sha256:"+strings.ToUpper(strings.Repeat("a", 64)),
 		[]byte("uppercase digest"), hashValue('8'), []byte("identity signature"), now)
 	require.Equal(t, "23514", postgresCode(t, err), "an uppercase digest is not the canonical spelling")
@@ -2536,7 +2532,7 @@ func insertTronHistory(
 ) uuid.UUID {
 	t.Helper()
 	row := storedRow(accountID, chainGID, viewedView(body), now)
-	inserted, err := postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner)).Insert(t.Context(), row)
+	inserted, err := postgres.NewTransactionRepo(postgres.NewHandle(testDB.owner)).Insert(t.Context(), row)
 	require.NoError(t, err)
 	require.True(t, inserted)
 
@@ -2560,7 +2556,9 @@ func tronHistorySnapshot(t *testing.T, testDB *testDatabase, expression string) 
 
 func applyTronMigrationSQL(t *testing.T, testDB *testDatabase, direction string) error {
 	t.Helper()
-	raw, err := os.ReadFile("../../../database/postgres/migrations/000018_tron_action_views." + direction + ".sql")
+	raw, err := os.ReadFile(
+		"../../../database/postgres/migrations/000018_backfill_tron_action_views." + direction + ".sql",
+	)
 	require.NoError(t, err)
 	tx, err := testDB.owner.Begin(t.Context())
 	require.NoError(t, err)
@@ -2663,7 +2661,7 @@ func TestTronActionViewMigrationPreservesHistory(t *testing.T) {
 	refused := storedRow(accountID, "tron:3448148188", transactiondomain.StoredView{}, now)
 	refused.State = transactiondomain.StateFailed
 	refused.FailureCode = nullReasonIntentInvalid()
-	repo := postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewTransactionRepo(postgres.NewHandle(testDB.owner))
 	foreignRefused := storedRow(accountID, "eip155:1", transactiondomain.StoredView{}, now)
 	foreignRefused.State = transactiondomain.StateFailed
 	foreignRefused.FailureCode = nullReasonIntentInvalid()
@@ -2873,7 +2871,7 @@ func insertSponsorHistory(t *testing.T, db *testDatabase, account uuid.UUID, now
 	row := storedRow(account, "eip155:1", viewedView(oldSponsorBody), now)
 	row.Kind = protocol.IntentKind("sponsor_envelope")
 	row.View.Kind = row.Kind
-	inserted, err := postgres.NewTransactionRepo(postgres.NewDatabase(db.owner)).Insert(t.Context(), row)
+	inserted, err := postgres.NewTransactionRepo(postgres.NewHandle(db.owner)).Insert(t.Context(), row)
 	require.NoError(t, err)
 	require.True(t, inserted)
 
@@ -2986,7 +2984,7 @@ func TestSponsorProjectionMigrationPreservesHistory(t *testing.T) {
 		if kind == "delegation" {
 			row.View.Form = chain.FormIngredient
 		}
-		_, err := postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner)).Insert(t.Context(), row)
+		_, err := postgres.NewTransactionRepo(postgres.NewHandle(testDB.owner)).Insert(t.Context(), row)
 		require.NoError(t, err)
 	}
 	insertTronHistory(
@@ -3001,7 +2999,7 @@ func TestSponsorProjectionMigrationPreservesHistory(t *testing.T) {
 	refused := storedRow(account, "eip155:1", transactiondomain.StoredView{}, now)
 	refused.State = transactiondomain.StateFailed
 	refused.FailureCode = nullReasonIntentInvalid()
-	_, err = postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner)).Insert(t.Context(), refused)
+	_, err = postgres.NewTransactionRepo(postgres.NewHandle(testDB.owner)).Insert(t.Context(), refused)
 	require.NoError(t, err)
 	// Compare the complete history, excluding precisely the removed member.
 	before := tronHistorySnapshot(t, testDB, "to_jsonb(t) #- '{view,body,action,event,inner}'")
@@ -3014,7 +3012,7 @@ func TestSponsorProjectionMigrationPreservesHistory(t *testing.T) {
 			Scan(&hasInner),
 	)
 	require.False(t, hasInner)
-	loaded, _, err := postgres.NewTransactionRepo(postgres.NewDatabase(testDB.owner)).
+	loaded, _, err := postgres.NewTransactionRepo(postgres.NewHandle(testDB.owner)).
 		GetByIntentID(t.Context(), ids.IntentID(id))
 	require.NoError(t, err)
 	_, err = apiencode.ToTransaction(transactionview.NewTransaction(loaded))
@@ -3133,5 +3131,112 @@ func TestSponsorProjectionMigrationRefusesActiveSigning(t *testing.T) {
 			require.Error(t, applySponsorMigrationSQL(t, testDB, "up"))
 			require.Equal(t, before, tronHistorySnapshot(t, testDB, "to_jsonb(t)"))
 		})
+	}
+}
+
+// TestCheckNamesAndDefaultsMigrationKeepsRowsAndRestoresTheOldShape applies the
+// rename and the default drop to a database that already holds an account, a
+// historical and a system audit event and the auth singleton, and requires
+// every stored row to read back unchanged in both directions.
+func TestCheckNamesAndDefaultsMigrationKeepsRowsAndRestoresTheOldShape(t *testing.T) {
+	t.Parallel()
+	testDB := newTestDatabase(t)
+	runTestMigration(t, testDB.databaseDSN, "goto", "21")
+	now := time.Date(2026, time.December, 7, 9, 0, 0, 0, time.UTC)
+	_, err := insertAccount(t, testDB.owner, freshVault(t, testDB.owner, now), now)
+	require.NoError(t, err)
+
+	var signerID uuid.UUID
+	assertSignerIdentityPartyName(t, testDB.owner, now)
+	require.NoError(t, testDB.owner.QueryRow(t.Context(), "SELECT signer_id FROM signer_identity").Scan(&signerID))
+	// The first event leaves actor_kind to the default that predates the actor
+	// columns; the second names it.
+	_, err = testDB.owner.Exec(t.Context(), `
+		INSERT INTO audit_events (
+			event_id, signer_id, sequence, event_type, event_payload_hash,
+			canonical_bytes, canonical_hash, identity_signature, created_at, updated_at
+		) VALUES ($1, $2, 0, 'signer_initialized', '', 'e0', $3, 'signature', $4, $4)`,
+		uuid.Must(uuid.NewV7()), signerID, hashValue('1'), now)
+	require.NoError(t, err)
+	_, err = testDB.owner.Exec(t.Context(), `
+		INSERT INTO audit_events (
+			actor_kind, event_id, signer_id, sequence, previous_event_hash, event_type,
+			event_payload_hash, canonical_bytes, canonical_hash, identity_signature,
+			created_at, updated_at
+		) VALUES ('system', $1, $2, 1, $3, 'hub_paired', '', 'e1', $4, 'signature', $5, $5)`,
+		uuid.Must(uuid.NewV7()), signerID, hashValue('1'), hashValue('2'), now)
+	require.NoError(t, err)
+
+	snapshot := func() string {
+		t.Helper()
+		var rows string
+		require.NoError(t, testDB.owner.QueryRow(t.Context(), `
+			SELECT (SELECT jsonb_agg(to_jsonb(a) ORDER BY account_id) FROM accounts a)::text
+			    || (SELECT jsonb_agg(to_jsonb(e) ORDER BY sequence) FROM audit_events e)::text
+			    || (SELECT jsonb_agg(to_jsonb(s)) FROM auth_settings s)::text`).Scan(&rows))
+
+		return rows
+	}
+	constraintNames := func() []string {
+		t.Helper()
+		result, err := testDB.owner.Query(t.Context(), `
+			SELECT conname FROM pg_catalog.pg_constraint
+			WHERE conrelid = ANY (ARRAY['public.auth_users'::regclass, 'public.auth_settings'::regclass,
+			                            'public.auth_sessions'::regclass, 'public.auth_totp'::regclass])
+			  AND contype = 'c' ORDER BY conname`)
+		require.NoError(t, err)
+		names, err := pgx.CollectRows(result, pgx.RowTo[string])
+		require.NoError(t, err)
+
+		return names
+	}
+	defaults := func() map[string]bool {
+		t.Helper()
+		found := map[string]bool{}
+		for _, column := range [][2]string{
+			{"accounts", "key_epoch"}, {"audit_events", "actor_kind"},
+			{"auth_settings", "totp_policy"}, {"auth_settings", "policy_version"},
+		} {
+			var has bool
+			require.NoError(t, testDB.owner.QueryRow(t.Context(), `
+				SELECT column_default IS NOT NULL FROM information_schema.columns
+				WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2`,
+				column[0], column[1]).Scan(&has))
+			found[column[0]+"."+column[1]] = has
+		}
+
+		return found
+	}
+
+	before, oldNames := snapshot(), constraintNames()
+	require.Contains(t, oldNames, "auth_users_check1")
+	for _, present := range defaults() {
+		require.True(t, present)
+	}
+
+	runTestMigration(t, testDB.databaseDSN, "goto", "22")
+	require.Equal(t, before, snapshot())
+	newNames := constraintNames()
+	require.NotContains(t, newNames, "auth_users_check1")
+	require.Contains(t, newNames, "auth_users_state_shape_check")
+	require.Contains(t, newNames, "auth_sessions_idle_window_check")
+	for key, present := range defaults() {
+		require.False(t, present, key)
+	}
+	// With the default gone, an insert that omits the column is refused.
+	_, err = testDB.owner.Exec(t.Context(), `
+		INSERT INTO audit_events (
+			event_id, signer_id, sequence, previous_event_hash, event_type,
+			event_payload_hash, canonical_bytes, canonical_hash, identity_signature,
+			created_at, updated_at
+		) VALUES ($1, $2, 2, $3, 'hub_paired', '', 'e2', $4, 'signature', $5, $5)`,
+		uuid.Must(uuid.NewV7()), signerID, hashValue('2'), hashValue('3'), now)
+	require.Equal(t, "23502", postgresCode(t, err))
+
+	runTestMigration(t, testDB.databaseDSN, "down", "1")
+	require.Equal(t, before, snapshot())
+	require.Equal(t, oldNames, constraintNames())
+	for key, present := range defaults() {
+		require.True(t, present, key)
 	}
 }

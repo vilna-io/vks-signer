@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Apply, roll back or inspect migrations against POSTGRES_MIGRATE_URL: up, down or version (ENV-scoped, e.g. ENV=test mise run migrate -- up)"
+#MISE description="Apply, roll back, inspect or repair migrations against POSTGRES_MIGRATE_URL: up, down, version or force N (ENV-scoped, e.g. ENV=test mise run migrate -- up)"
 set -eu
 # Migrations need DDL and role-creation privileges the runtime roles do not have.
 # POSTGRES_MIGRATE_URL carries the schema owner's credential and is the only
@@ -10,12 +10,27 @@ set -eu
 # read it are this one, `seed` and `seed:check`; tests do not, they start their
 # own containers, and `schema:check` starts a database of its own.
 url=${POSTGRES_MIGRATE_URL:?POSTGRES_MIGRATE_URL is not set: check .env.<ENV>}
-# force, drop and goto rewrite or discard migration history, so they are not
-# offered here; run the CLI by hand when a database really needs them.
+# drop and goto discard migration history and are not offered. force rewrites only
+# the recorded version, which is what the operator has to do after a failed migration,
+# so it is offered, with the version it writes required: a bare force would be the CLI's
+# own usage error one layer down, and a hand-typed URL is what this task exists to prevent.
+usage="usage: mise run migrate -- up [N] | down [N] | version | force N"
 case "${1:-}" in
   up | down | version) ;;
+  force)
+    case "${2:-}" in
+      '' | *[!0-9]*)
+        echo "$usage" >&2
+        exit 2
+        ;;
+    esac
+    if [ "$#" -ne 2 ]; then
+      echo "$usage" >&2
+      exit 2
+    fi
+    ;;
   *)
-    echo "usage: mise run migrate -- up|down|version" >&2
+    echo "$usage" >&2
     exit 2
     ;;
 esac

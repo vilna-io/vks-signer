@@ -175,7 +175,7 @@ type liveFixture struct {
 	pairings   *postgres.HubPairingRepo
 	identity   *liveIdentity
 	enrollment *stubEnrollment
-	handle     *postgres.Database
+	handle     postgres.Handle
 	database   *pgtest.Database
 	clock      *stubClock
 	token      string
@@ -185,7 +185,7 @@ func newLiveFixture(t *testing.T) *liveFixture {
 	t.Helper()
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewDatabase(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t))
 	identity := newLiveIdentity(t, handle)
 
 	fixture := &liveFixture{
@@ -268,7 +268,7 @@ type liveIdentity struct {
 	signAuditErr error
 }
 
-func newLiveIdentity(t *testing.T, handle *postgres.Database) *liveIdentity {
+func newLiveIdentity(t *testing.T, handle postgres.Handle) *liveIdentity {
 	t.Helper()
 
 	identity := newStubIdentity(t)
@@ -290,7 +290,7 @@ func (l *liveIdentity) SignAuditEvent(
 // insertIdentityRow installs the signer identity the audit chain references.
 // The sealed halves are opaque bytes here: this fixture never opens them, and
 // the storage layer stores them as it received them.
-func insertIdentityRow(t *testing.T, handle *postgres.Database, identity *stubIdentity) {
+func insertIdentityRow(t *testing.T, handle postgres.Handle, identity *stubIdentity) {
 	t.Helper()
 
 	sealed := secret.Sealed{
