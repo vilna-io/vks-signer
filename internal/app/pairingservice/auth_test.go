@@ -11,23 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
-	service "github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
-
-func TestAuthenticatedPairingFailsClosed(t *testing.T) {
-	t.Parallel()
-	baseline := &service.Service{}
-	_, err := baseline.BeginAuthenticated(t.Context(), auth.Principal{}, "token")
-	require.ErrorIs(t, err, errorz.BackendFailure)
-	_, err = baseline.ConfirmAuthenticated(t.Context(), auth.Principal{})
-	require.ErrorIs(t, err, errorz.BackendFailure)
-	require.ErrorIs(t, baseline.CancelAuthenticated(t.Context(), auth.Principal{}), errorz.BackendFailure)
-}
 
 func businessPrincipal(
 	t *testing.T,

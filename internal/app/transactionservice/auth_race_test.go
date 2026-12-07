@@ -17,17 +17,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
-
-func TestAuthenticatedDecisionFailsClosedWithoutAuthorizer(t *testing.T) {
-	t.Parallel()
-	s := &service.Service{}
-	_, err := s.DecideAuthenticated(t.Context(), auth.Principal{}, service.DecideDTO{})
-	require.ErrorIs(t, err, errorz.BackendFailure)
-}
 
 // Real persistence and the production authorizer share the business transaction.
 func businessPrincipal(

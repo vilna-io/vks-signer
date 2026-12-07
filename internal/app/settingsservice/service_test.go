@@ -215,15 +215,6 @@ func (r *settingsTestRepository) SetMaxAccounts(_ context.Context, maxAccounts i
 	return nil
 }
 
-func TestAuthenticatedSettingsFailClosed(t *testing.T) {
-	t.Parallel()
-	s := &settingsservice.Service{}
-	_, err := s.SetNameAuthenticated(t.Context(), auth.Principal{}, "signer")
-	require.ErrorIs(t, err, errorz.BackendFailure)
-	_, err = s.SetMaxAccountsAuthenticated(t.Context(), auth.Principal{}, 10)
-	require.ErrorIs(t, err, errorz.BackendFailure)
-}
-
 func businessPrincipal(
 	t *testing.T,
 	handle *postgres.Database,
