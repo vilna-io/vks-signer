@@ -14,9 +14,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // HubPairingRepository is the singleton's storage seam. Get reports an absent
@@ -633,7 +633,7 @@ func (s *Service) prepareEnrollment(
 	}
 
 	candidate := &pendingAttempt{
-		Token:       secretbuf.Wrap([]byte(token.raw)),
+		Token:       secret.WrapBuf([]byte(token.raw)),
 		endpoint:    token.endpoint,
 		begin:       begin,
 		fingerprint: fingerprint,

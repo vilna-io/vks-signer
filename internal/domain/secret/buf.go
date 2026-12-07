@@ -1,4 +1,4 @@
-package secretbuf
+package secret
 
 import (
 	"errors"
@@ -29,12 +29,12 @@ var errMustNotSerialize = errors.New("secret buffers must not be serialized")
 // read, and prints the raw numbers instead. Hold secrets in exported fields.
 type Buf struct{ b []byte }
 
-// New returns a Buf of n zero bytes, ready to be filled in place through
+// NewBuf returns a Buf of n zero bytes, ready to be filled in place through
 // Bytes -- the shape a key derivation or a random read wants.
-func New(n int) *Buf { return &Buf{b: make([]byte, n)} }
+func NewBuf(n int) *Buf { return &Buf{b: make([]byte, n)} }
 
 // Wrap takes ownership of b; the caller must not retain it.
-func Wrap(b []byte) *Buf { return &Buf{b: b} }
+func WrapBuf(b []byte) *Buf { return &Buf{b: b} }
 
 // Bytes exposes the secret for the one operation that needs it. The result
 // aliases the buffer: Zero overwrites what a retained copy of this slice
@@ -71,7 +71,7 @@ func (s *Buf) Zero() {
 }
 
 // redacted is what every rendering of a Buf produces in place of its bytes.
-const redacted = "secretbuf.Buf(redacted)"
+const redacted = "secret.Buf(redacted)"
 
 // String implements fmt.Stringer with a fixed redaction, so %v and %s never
 // print the secret's bytes.

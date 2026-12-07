@@ -15,7 +15,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 const rpcSourcePurpose = "vks-signer/rpc-source/v1"
@@ -24,7 +24,7 @@ var errRPCSourceCustody = errors.New("RPC source custody unavailable")
 
 type rpcSourceProtector struct {
 	mu       sync.Mutex
-	key      *secretbuf.Buf
+	key      *secret.Buf
 	signerID ids.SignerID
 }
 
@@ -34,7 +34,7 @@ func (p *Protector) deriveRPCSource(signerID ids.SignerID) (*rpcSourceProtector,
 	if p.usableMaster() != nil {
 		return nil, werr.Wrap(errRPCSourceCustody)
 	}
-	key := secretbuf.New(chacha20poly1305.KeySize)
+	key := secret.NewBuf(chacha20poly1305.KeySize)
 	_, err := io.ReadFull(hkdf.New(sha256.New, p.master.Bytes(), nil, []byte(rpcSourcePurpose)), key.Bytes())
 	if err != nil {
 		key.Zero()
@@ -81,7 +81,7 @@ func (p *rpcSourceProtector) openConfigBytes(
 	ctx context.Context,
 	b rpcsource.Binding,
 	sealed []byte,
-) (*secretbuf.Buf, error) {
+) (*secret.Buf, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	const prefix = 1 + chacha20poly1305.NonceSizeX
@@ -100,7 +100,7 @@ func (p *rpcSourceProtector) openConfigBytes(
 		return nil, werr.Wrap(errRPCSourceCustody)
 	}
 
-	return secretbuf.Wrap(plain), nil
+	return secret.WrapBuf(plain), nil
 }
 func (p *rpcSourceProtector) close() {
 	if p == nil {

@@ -9,8 +9,8 @@ import (
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // Attempt holds one bounded, in-memory enrollment attempt per API process.
@@ -51,10 +51,10 @@ func (a *Attempt) Closed() bool {
 }
 
 // pendingAttempt is everything one enrollment needs to be confirmed. The token
-// lives in a secretbuf.Buf so every rendering of it is a redaction and so
+// lives in a secret.Buf so every rendering of it is a redaction and so
 // zeroization is a call rather than a hope about the garbage collector.
 type pendingAttempt struct {
-	Token       *secretbuf.Buf
+	Token       *secret.Buf
 	endpoint    string
 	begin       pairing.EnrollmentBegin
 	fingerprint string

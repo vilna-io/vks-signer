@@ -15,7 +15,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // Resolution requests exactly the signer identities in the accepted vault
@@ -322,7 +321,7 @@ func (e *Execution) acceptedVault(
 // account impossible to activate at all.
 func (e *Execution) share(
 	ctx context.Context, adopted *account.Attempt, kind account.AttemptKind,
-) (*account.Material, *secretbuf.Buf, error) {
+) (*account.Material, *secret.Buf, error) {
 	material, err := e.bindings.Material(ctx, adopted.AccountID, adopted.KeyEpoch)
 	if err != nil {
 		return nil, nil, werr.Wrapf(err, "reading this signer's share")

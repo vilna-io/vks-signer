@@ -10,6 +10,8 @@ import (
 // it. The zero value is deliberately "unknown": a frame this signer cannot
 // classify is the contract's unknown required frame, which closes the session
 // rather than being ignored.
+//
+//lint:wire-enum discriminator of the protobuf Hub frame oneof: zero is the unknown required frame
 type HubFrameKind uint8
 
 // The inbound frame classes.
@@ -90,6 +92,8 @@ type CeremonyAbort struct {
 
 // ResponseClass names one signer control response. Each is the committed
 // answer to the announcement it pairs with.
+//
+//lint:wire-enum discriminator of the protobuf control response oneof: zero is not a class
 type ResponseClass uint8
 
 // The six response classes of the control plane.
@@ -144,6 +148,8 @@ type ControlResponse struct {
 }
 
 // SignerFrameKind classifies one outbound frame.
+//
+//lint:wire-enum discriminator of the protobuf signer frame oneof: zero is the unknown frame
 type SignerFrameKind uint8
 
 // The outbound frame classes.

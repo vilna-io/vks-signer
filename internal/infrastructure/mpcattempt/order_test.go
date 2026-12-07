@@ -17,7 +17,6 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // recorder is the order every step of one attempt happened in.
@@ -100,7 +99,7 @@ func (b recordingBackend) CreateShare(
 	}
 
 	return mpc.CreateShareResult{
-		Material:  secretbuf.Wrap([]byte("a share")),
+		Material:  secret.WrapBuf([]byte("a share")),
 		PublicKey: b.key,
 	}, nil
 }
@@ -122,15 +121,15 @@ func (b recordingBackend) SignDigests(
 type passthroughCustody struct{}
 
 func (passthroughCustody) Seal(
-	_ context.Context, _ domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+	_ context.Context, _ domainsigner.MaterialBinding, plaintext *secret.Buf,
 ) (secret.Sealed, error) {
 	return secret.Sealed{KDFVersion: 1, Ciphertext: append([]byte(nil), plaintext.Bytes()...)}, nil
 }
 
 func (passthroughCustody) Open(
 	context.Context, domainsigner.MaterialBinding, secret.Sealed,
-) (*secretbuf.Buf, error) {
-	return secretbuf.Wrap(nil), nil
+) (*secret.Buf, error) {
+	return secret.WrapBuf(nil), nil
 }
 
 // doubledExecution is one party wired to the recording backend, so a test can

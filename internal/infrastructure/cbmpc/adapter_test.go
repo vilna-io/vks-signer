@@ -21,8 +21,8 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // Positions in the demo roster. The roster is in manifest order and cb-mpc
@@ -193,7 +193,7 @@ func TestCreateShareRefusesUnknownSuiteBeforeAnyFrame(t *testing.T) {
 
 	// And the same on the signing path, over material that is otherwise
 	// perfectly well framed.
-	material := secretbuf.Wrap(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
+	material := secret.WrapBuf(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
 	defer material.Zero()
 
 	_, err = cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
@@ -336,7 +336,7 @@ func TestSignRefusesSuiteMismatchWithMaterialBinding(t *testing.T) {
 			// parent returns, and material zeroed by the parent's defer would
 			// be refused as a truncated header before the suite comparison.
 			// The framing is not what disagrees here.
-			material := secretbuf.Wrap(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
+			material := secret.WrapBuf(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
 			defer material.Zero()
 
 			_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
@@ -389,7 +389,7 @@ func TestSignRefusesADuplicateOrNegativeRequestIndex(t *testing.T) {
 
 			// Framed inside the subtest, for the reason the suite test above
 			// gives: a parallel subtest outlives its parent's defer.
-			material := secretbuf.Wrap(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
+			material := secret.WrapBuf(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
 			defer material.Zero()
 
 			signatures, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
@@ -456,7 +456,7 @@ func TestSignRejectsMaterialWhoseHeaderDisagreesWithTheManifest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			material := secretbuf.Wrap(cbmpc.EncodeBlobForTest(header, []byte("KEYBLOB")))
+			material := secret.WrapBuf(cbmpc.EncodeBlobForTest(header, []byte("KEYBLOB")))
 			defer material.Zero()
 
 			_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
@@ -504,7 +504,7 @@ func TestPublicKeyRefusesAHeaderThatCannotDescribeItsOwnPartySet(t *testing.T) {
 	// EncodeBlobForTest frames exactly what CreateShare writes, which is what
 	// makes the golden test's subject the production framing rather than a
 	// test helper's.
-	intact := secretbuf.Wrap(cbmpc.EncodeBlobForTest(demoRule(), keyBlob))
+	intact := secret.WrapBuf(cbmpc.EncodeBlobForTest(demoRule(), keyBlob))
 	defer intact.Zero()
 
 	require.True(t, bytes.Equal(intact.Bytes(), original.Bytes()),
@@ -522,7 +522,7 @@ func TestPublicKeyRefusesAHeaderThatCannotDescribeItsOwnPartySet(t *testing.T) {
 	impossible := demoRule()
 	impossible.Threshold = 9
 
-	tampered := secretbuf.Wrap(cbmpc.EncodeBlobForTest(impossible, keyBlob))
+	tampered := secret.WrapBuf(cbmpc.EncodeBlobForTest(impossible, keyBlob))
 	defer tampered.Zero()
 
 	_, err = backend.PublicKey(t.Context(), builtSuite, tampered)
@@ -737,7 +737,7 @@ func TestSignDigestsRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			material := secretbuf.Wrap(tc.material)
+			material := secret.WrapBuf(tc.material)
 			defer material.Zero()
 
 			_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{

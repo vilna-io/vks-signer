@@ -47,7 +47,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/relayhubtest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // The product path, end to end and with nothing faked between the Hub's
@@ -192,14 +191,14 @@ func newLiveCustody(t *testing.T, signerID ids.SignerID) *liveCustody {
 }
 
 func (c *liveCustody) Seal(
-	_ context.Context, binding domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+	_ context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf,
 ) (secret.Sealed, error) {
 	return c.protector.Seal(plaintext, c.aad(binding))
 }
 
 func (c *liveCustody) Open(
 	_ context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
-) (*secretbuf.Buf, error) {
+) (*secret.Buf, error) {
 	return c.protector.Unseal(sealed, c.aad(binding))
 }
 

@@ -18,8 +18,8 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 const (
@@ -32,7 +32,7 @@ const (
 
 type ownerProvisioner interface {
 	InitialOwnerNeeded(ctx context.Context) (bool, error)
-	PrepareFreshOwner(ctx context.Context) (authservice.PendingOwner, *secretbuf.Buf, error)
+	PrepareFreshOwner(ctx context.Context) (authservice.PendingOwner, *secret.Buf, error)
 	ProvisionFreshOwner(ctx context.Context, candidate authservice.PendingOwner) (bool, error)
 }
 
@@ -186,7 +186,7 @@ func lockOwnerDirectory(ctx context.Context, dir *os.File) error {
 func writeOwnerCandidate(
 	path string,
 	candidate authservice.PendingOwner,
-	password *secretbuf.Buf,
+	password *secret.Buf,
 	files ownerFiles,
 ) error {
 	// #nosec G304 -- path is an internally constructed UUID candidate in the configured private directory; O_EXCL refuses symlinks.
@@ -275,7 +275,7 @@ func ownerFileMatchesGeneration(path string, userID auth.UserID, credentialsVers
 	}
 	// Keep the bounded read in a zeroized buffer; only compare the nonsecret
 	// generation trailer, never parse or retain its password.
-	content := secretbuf.New(maxOwnerCredentialBytes)
+	content := secret.NewBuf(maxOwnerCredentialBytes)
 	defer content.Zero()
 	bytesRead, err := io.ReadFull(file, content.Bytes())
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {

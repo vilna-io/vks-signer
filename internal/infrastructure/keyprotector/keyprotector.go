@@ -18,7 +18,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 const (
@@ -55,13 +54,13 @@ const (
 // shutdown while a ceremony runs has exactly that shape.
 type Protector struct {
 	mu         sync.RWMutex
-	master     *secretbuf.Buf
+	master     *secret.Buf
 	kdfVersion uint64
 }
 
 // newProtector keeps the struct literal in one place, so the zero mutex is
 // written once rather than at every construction site.
-func newProtector(master *secretbuf.Buf, version uint64) *Protector {
+func newProtector(master *secret.Buf, version uint64) *Protector {
 	return &Protector{mu: sync.RWMutex{}, master: master, kdfVersion: version}
 }
 
@@ -73,7 +72,7 @@ func newProtector(master *secretbuf.Buf, version uint64) *Protector {
 // writes leave the file for explicit inspection rather than risking deletion
 // of key material; Open rejects incomplete files.
 func Create(path string) error {
-	key := secretbuf.New(masterKeySize)
+	key := secret.NewBuf(masterKeySize)
 	defer key.Zero()
 
 	_, err := rand.Read(key.Bytes())
@@ -156,7 +155,7 @@ func syncDir(dir string) error {
 // writeMasterKey writes the version prefix and the key as two writes, so the
 // key is never copied into a joined buffer that would then need zeroizing of
 // its own.
-func writeMasterKey(file *os.File, key *secretbuf.Buf) error {
+func writeMasterKey(file *os.File, key *secret.Buf) error {
 	_, err := file.Write(binary.AppendUvarint(nil, currentKDFVersion))
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "writing the master key version")
@@ -212,7 +211,7 @@ func Open(path string) (*Protector, error) {
 		return nil, werr.Wrapf(errorz.StorageFailure, "master key is %d bytes, want %d", got, masterKeySize)
 	}
 
-	return newProtector(secretbuf.Wrap(raw[prefix:]), version), nil
+	return newProtector(secret.WrapBuf(raw[prefix:]), version), nil
 }
 
 // masterKeyStat is what Open learns about the master key before reading it:
@@ -275,7 +274,7 @@ func (m masterKeyStat) checkPermissions() error {
 
 // Seal encrypts with a fresh data key and wraps that key under a master-key
 // derivation. Both encryption layers authenticate the supplied AAD.
-func (p *Protector) Seal(plaintext *secretbuf.Buf, aad secret.AAD) (secret.Sealed, error) {
+func (p *Protector) Seal(plaintext *secret.Buf, aad secret.AAD) (secret.Sealed, error) {
 	if p == nil {
 		return secret.Sealed{}, werr.Wrapf(errorz.StorageFailure, "key protector is closed")
 	}
@@ -297,7 +296,7 @@ func (p *Protector) Seal(plaintext *secretbuf.Buf, aad secret.AAD) (secret.Seale
 
 	binding := aad.Canonical()
 
-	dek := secretbuf.New(chacha20poly1305.KeySize)
+	dek := secret.NewBuf(chacha20poly1305.KeySize)
 	defer dek.Zero()
 
 	_, err = rand.Read(dek.Bytes())
@@ -340,7 +339,7 @@ func (p *Protector) Seal(plaintext *secretbuf.Buf, aad secret.AAD) (secret.Seale
 // failure without saying which layer failed: the caller cannot act on the
 // difference, and naming it would tell an attacker which half of a tampered
 // row was rejected.
-func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secretbuf.Buf, error) {
+func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secret.Buf, error) {
 	if p == nil {
 		return nil, werr.Wrapf(errorz.StorageFailure, "key protector is closed")
 	}
@@ -388,7 +387,7 @@ func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secretbuf.Buf
 		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "unsealing")
 	}
 
-	dek := secretbuf.Wrap(dekBytes)
+	dek := secret.WrapBuf(dekBytes)
 	defer dek.Zero()
 
 	aead, err := chacha20poly1305.NewX(dek.Bytes())
@@ -401,7 +400,7 @@ func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secretbuf.Buf
 		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "unsealing")
 	}
 
-	return secretbuf.Wrap(plaintext), nil
+	return secret.WrapBuf(plaintext), nil
 }
 
 // Close zeroizes the master key and makes every later Seal and Unseal fail.
@@ -495,7 +494,7 @@ type layer struct {
 
 // sealUnder encrypts with a fresh random 192-bit XChaCha20-Poly1305 nonce,
 // avoiding a persisted nonce counter.
-func sealUnder(key *secretbuf.Buf, plaintext, binding []byte) (layer, error) {
+func sealUnder(key *secret.Buf, plaintext, binding []byte) (layer, error) {
 	aead, err := chacha20poly1305.NewX(key.Bytes())
 	if err != nil {
 		return layer{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "constructing the cipher")
@@ -514,10 +513,10 @@ func sealUnder(key *secretbuf.Buf, plaintext, binding []byte) (layer, error) {
 // wrapKey derives a wrapping key using both construction and master-key
 // versions. The exact HKDF info bytes are a persistent-ciphertext compatibility
 // boundary; changing them requires migrating already sealed objects.
-func (p *Protector) wrapKey(version uint64) (*secretbuf.Buf, error) {
+func (p *Protector) wrapKey(version uint64) (*secret.Buf, error) {
 	info := fmt.Sprintf("vks/keyprotector/%s/%d", constructionVersion, version)
 
-	key := secretbuf.New(chacha20poly1305.KeySize)
+	key := secret.NewBuf(chacha20poly1305.KeySize)
 
 	_, err := io.ReadFull(hkdf.New(sha256.New, p.master.Bytes(), nil, []byte(info)), key.Bytes())
 	if err != nil {

@@ -38,7 +38,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // One signer node as this package's tests run it: real identity and encryption
@@ -285,14 +284,14 @@ func newFileCustody(t *testing.T, signerID ids.SignerID) *fileCustody {
 }
 
 func (c *fileCustody) Seal(
-	_ context.Context, binding domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+	_ context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf,
 ) (secret.Sealed, error) {
 	return c.protector.Seal(plaintext, c.aad(binding))
 }
 
 func (c *fileCustody) Open(
 	_ context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
-) (*secretbuf.Buf, error) {
+) (*secret.Buf, error) {
 	return c.protector.Unseal(sealed, c.aad(binding))
 }
 

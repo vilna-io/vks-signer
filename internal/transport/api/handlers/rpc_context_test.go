@@ -336,7 +336,7 @@ func TestHandler_GetTransactionContext(t *testing.T) {
 	source := seedHandlerSource(t, storage)
 	for _, result := range []tc.Result{
 		{Status: "available", Amount: "1", ScriptPubKey: "0014", BestBlockHash: strings.Repeat("b", 64)},
-		{Status: "not_found"}, tc.Unavailable(tc.Unreachable),
+		{Status: "not_found"}, tc.Unavailable(tc.ReasonUnreachable),
 	} {
 		storage.observations = []tc.Result{result}
 		answer, err = operator.GetTransactionContext(ctx, params)

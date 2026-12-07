@@ -74,6 +74,8 @@ type HubHello struct {
 // SignerNameStatus is what the Hub said about the name a hello announced. It
 // is display metadata: no decision on either side rests on it, and no value of
 // it ends a session.
+//
+//lint:wire-enum protobuf mirror: SignerNameUnspecified is never a valid state
 type SignerNameStatus uint32
 
 // The V1 values, in the contract's own order.
@@ -119,6 +121,8 @@ type Heartbeat struct {
 // ErrorCode is the closed V1 peer-error vocabulary. Each value's action is
 // fixed by the contract rather than chosen by the receiver, which is why the
 // set is closed and why an unrecognized code is not silently tolerated.
+//
+//lint:wire-enum protobuf mirror: ErrorUnspecified is never a valid state
 type ErrorCode uint32
 
 // The V1 codes, in the contract's own order. Appended at the end so the wire

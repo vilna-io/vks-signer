@@ -67,25 +67,13 @@ func (s Settings) Validate() error {
 // NOT the relay's: the wire carries a protobuf enum whose Go names are its
 // own, and the relay adapter maps between the two in both directions -- so a
 // spelling here answers to the contract the manager reads and to nothing else.
+//
+// ENUM(unknown, accepted, conflict)
+//
+// unknown is the state before the Hub has ever answered a hello, including the
+// whole life of an unpaired signer. accepted means the Hub holds this name for
+// this signer. conflict means another node already holds the name; the session
+// is still established, only the name did not move.
+//
+//go:generate go tool go-enum --values
 type HubNameStatus string
-
-const (
-	// HubNameStatusUnknown is the state before the Hub has ever answered a
-	// hello — including the whole life of an unpaired signer.
-	HubNameStatusUnknown HubNameStatus = "unknown"
-	// HubNameStatusAccepted means the Hub holds this name for this signer.
-	HubNameStatusAccepted HubNameStatus = "accepted"
-	// HubNameStatusConflict means another node already holds the name; the
-	// session is still established, only the name did not move.
-	HubNameStatusConflict HubNameStatus = "conflict"
-)
-
-// HubNameStatuses enumerates the closed vocabulary, for the test that pins
-// the database CHECK to this list in both directions.
-func HubNameStatuses() []HubNameStatus {
-	return []HubNameStatus{
-		HubNameStatusUnknown,
-		HubNameStatusAccepted,
-		HubNameStatusConflict,
-	}
-}

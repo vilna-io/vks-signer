@@ -140,7 +140,7 @@ func (s *Service) observe(ctx context.Context, captured capturedRead) ([]tc.Resu
 	if !captured.configured {
 		observed := make([]tc.Result, len(captured.inputs))
 		for i := range observed {
-			observed[i] = tc.Unavailable(tc.NotConfigured)
+			observed[i] = tc.Unavailable(tc.ReasonNotConfigured)
 		}
 
 		return observed, nil

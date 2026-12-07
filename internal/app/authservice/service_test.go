@@ -14,11 +14,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/authcrypto"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 type passwordHasher struct{ verified, release chan struct{} }
@@ -42,8 +42,8 @@ type protector struct{}
 func (protector) SealTOTP(_ context.Context, _ auth.TOTPBinding, p []byte) ([]byte, error) {
 	return append([]byte(nil), p...), nil
 }
-func (protector) OpenTOTP(_ context.Context, _ auth.TOTPBinding, p []byte) (*secretbuf.Buf, error) {
-	return secretbuf.Wrap(append([]byte(nil), p...)), nil
+func (protector) OpenTOTP(_ context.Context, _ auth.TOTPBinding, p []byte) (*secret.Buf, error) {
+	return secret.WrapBuf(append([]byte(nil), p...)), nil
 }
 
 type fixture struct {

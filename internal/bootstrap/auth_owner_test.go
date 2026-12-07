@@ -14,7 +14,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 type ownerState struct {
@@ -36,7 +36,7 @@ func (s *ownerState) InitialOwnerNeeded(context.Context) (bool, error) {
 
 	return !s.provisioned, nil
 }
-func (s *ownerState) PrepareFreshOwner(context.Context) (authservice.PendingOwner, *secretbuf.Buf, error) {
+func (s *ownerState) PrepareFreshOwner(context.Context) (authservice.PendingOwner, *secret.Buf, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.prepareCount++
@@ -46,7 +46,7 @@ func (s *ownerState) PrepareFreshOwner(context.Context) (authservice.PendingOwne
 		UserID:       id,
 		PasswordHash: "verifier",
 		ExpiresAt:    time.Now().Add(time.Hour),
-	}, secretbuf.Wrap(
+	}, secret.WrapBuf(
 		[]byte("generated ephemeral password"),
 	), nil
 }

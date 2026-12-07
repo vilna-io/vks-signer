@@ -8,8 +8,8 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/view"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 type credentialSnapshot struct {
@@ -95,7 +95,7 @@ func (s *Service) consumeConfirmation(ctx context.Context, rows currentRows, con
 	return s.consume(ctx, *rows.active, confirmation.Code, s.now())
 }
 func (s *Service) match(ctx context.Context, generation auth.TOTP, code string, now time.Time) (int64, error) {
-	secret, err := s.protector.OpenTOTP(
+	opened, err := s.protector.OpenTOTP(
 		ctx,
 		auth.TOTPBinding{SignerID: s.signerID, UserID: generation.UserID, GenerationID: generation.GenerationID},
 		generation.Ciphertext,
@@ -103,8 +103,8 @@ func (s *Service) match(ctx context.Context, generation auth.TOTP, code string, 
 	if err != nil {
 		return 0, operationError("OpenTOTP", err)
 	}
-	defer secret.Zero()
-	step, err := s.codes.MatchStep(secret.Bytes(), code, now)
+	defer opened.Zero()
+	step, err := s.codes.MatchStep(opened.Bytes(), code, now)
 	if err != nil {
 		return 0, auth.ErrUnauthorized
 	}
@@ -356,11 +356,11 @@ func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view
 	if rows.session.State == auth.SessionStateTOTPRequired {
 		return view.AuthTOTPSetup{}, auth.ErrStateConflict
 	}
-	secret, err := s.codes.GenerateSecret()
+	seed, err := s.codes.GenerateSecret()
 	if err != nil {
 		return view.AuthTOTPSetup{}, operationError("GenerateSecret", err)
 	}
-	buffer := secretbuf.Wrap(secret)
+	buffer := secret.WrapBuf(seed)
 	defer buffer.Zero()
 	id := ids.NewGenerationID()
 	ciphertext, err := s.protector.SealTOTP(

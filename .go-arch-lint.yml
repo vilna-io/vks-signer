@@ -43,9 +43,12 @@ components:
   # granted component stays importable by everyone the parent's grant covers;
   # it changes only its own outbound edges.
   # domain_filters is the inverse carve-out: the query-specification vocabulary
-  # is the one domain package sanctioned to import aggregates, so it cannot sit
+  # is the first domain package sanctioned to import aggregates, so it cannot sit
   # inside "domain" (which never self-lists) and gets its own component with an
-  # explicit domain grant below.
+  # explicit domain grant below. A package that composes several domains'
+  # types and that no domain imports is the same shape and the same carve-out;
+  # which of them a service has is the service's own, so none is declared here:
+  # it adds `domain_<suffix>` as a marked block with its own `domain` grant.
   domain_ids:     { in: internal/domain/ids/** }
   domain_shared:  { in: internal/domain/shared/** }
   domain_filters: { in: internal/domain/filters/** }
@@ -86,14 +89,12 @@ components:
   infrastructure_postgres:       { in: internal/infrastructure/postgres/** }
   infrastructure_mpcattempt:     { in: internal/infrastructure/mpcattempt/** }
   infrastructure_hubclient:      { in: internal/infrastructure/hubclient/** }
-  # --- service-specific ---
-  # reason: one component per pkg/<name>, with no grant on internal/
-  pkg_secretbuf:    { in: pkg/secretbuf/** }
 
-# domain imports nothing internal except public error sentinels (errorz) and
-# the ids and shared leaf domains; domain_ids and domain_shared are common
-# because typed identifiers and shared value types appear in every layer's
-# signatures (DTOs, views, filters, factories).
+# domain lists domain_ids and nothing else; errorz, domain_ids and domain_shared
+# come from commonComponents, because public-error sentinels, typed identifiers
+# and shared value types appear in every layer's signatures (DTOs, views,
+# filters, factories). A leaf that only a few layers import is not common: it is
+# an explicit mayDependOn grant on those layers.
 # appinfo is deliberately NOT common: build metadata is read only on the
 # composition path — cmd (below), entrypoints, bootstrap (both anyProjectDeps)
 # — and everything else receives identity as a value built at the composition
@@ -110,12 +111,6 @@ commonComponents:
   - errorz
   - domain_ids
   - domain_shared
-  # --- service-specific ---
-  # reason: leaf primitives imported by every layer
-  - domain_secret
-  # --- temporary ---
-  # reason: the domain layer still imports these shared packages directly
-  - pkg_secretbuf
 
 deps:
   # domain deliberately does NOT list itself: with ids carved out into its
@@ -131,6 +126,9 @@ deps:
   domain:
     mayDependOn:
       - domain_ids
+      # --- service-specific ---
+      # reason: the signer's sealed and secret-buffer primitives are a leaf only the layers that handle key material import
+      - domain_secret
 
   # no contracts grant: app talks to the broker only through its own
   # domain-typed interfaces (EventProducer taking the aggregate, Notifier
@@ -154,7 +152,7 @@ deps:
   # domain_filters (internal/domain/filters) is the domain layer's
   # query-specification vocabulary: app's DomainMapper
   # produces it, the postgres package's SelectAll/Count consume it, transport reads
-  # only its OrderBy enums. It is the one domain package
+  # only its OrderBy enums. It is the first domain package
   # sanctioned to import aggregates (a single filter composes several
   # domains), which is why it lives outside the "domain" component's
   # no-self-import regime and carries this explicit one-way grant: filters
@@ -247,10 +245,10 @@ deps:
       - bootstrap
       - appinfo # the --version fast-path reads build metadata directly
 
-  # --- temporary ---
-  # reason: the MPC vocabulary still imports sibling domain packages
+  # --- service-specific ---
+  # reason: composition of account, artifact and secret vocabulary into the share and signing requests the executor and the workers exchange; imported by no domain package
   domain_mpc:
-    mayDependOn: [domain]
+    mayDependOn: [domain, domain_secret]
   # --- service-specific ---
   # reason: the relay supervisor drives reactions using domain pairing state and its worker
   transport_announcementresponder:
@@ -286,7 +284,7 @@ deps:
   infrastructure_hubclient:
     mayDependOn: [domain]
   infrastructure_cbmpc:
-    mayDependOn: [domain_mpc]
+    mayDependOn: [domain_mpc, domain_secret]
   infrastructure_mpcattempt:
     mayDependOn: [domain, domain_mpc]
   infrastructure_postgres:

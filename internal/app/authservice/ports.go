@@ -8,7 +8,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 type PasswordHasher interface {
@@ -24,7 +24,7 @@ type TOTPCodes interface {
 }
 type TOTPProtector interface {
 	SealTOTP(ctx context.Context, binding auth.TOTPBinding, plaintext []byte) ([]byte, error)
-	OpenTOTP(ctx context.Context, binding auth.TOTPBinding, ciphertext []byte) (*secretbuf.Buf, error)
+	OpenTOTP(ctx context.Context, binding auth.TOTPBinding, ciphertext []byte) (*secret.Buf, error)
 }
 
 // Repository participates in the existing ambient transaction. Every lock and

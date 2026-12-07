@@ -10,7 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 // PendingOwner contains only a verifier; plaintext never crosses the repository port.
@@ -51,19 +51,19 @@ func (s *Service) ownerProvisioningState(ctx context.Context, settings auth.Sett
 
 // PrepareFreshOwner performs randomness and password hashing outside the
 // provisioning transaction. The caller owns and must destroy the password.
-func (s *Service) PrepareFreshOwner(ctx context.Context) (PendingOwner, *secretbuf.Buf, error) {
+func (s *Service) PrepareFreshOwner(ctx context.Context) (PendingOwner, *secret.Buf, error) {
 	err := s.config.Validate()
 	if err != nil {
 		return PendingOwner{}, nil, operationError("prepare owner", err)
 	}
 	id := ids.NewUserID()
-	raw := secretbuf.New(tokenBytes)
+	raw := secret.NewBuf(tokenBytes)
 	defer raw.Zero()
 	_, err = rand.Read(raw.Bytes())
 	if err != nil {
 		return PendingOwner{}, nil, operationError("prepare owner", err)
 	}
-	password := secretbuf.New(base64.RawURLEncoding.EncodedLen(tokenBytes))
+	password := secret.NewBuf(base64.RawURLEncoding.EncodedLen(tokenBytes))
 	base64.RawURLEncoding.Encode(password.Bytes(), raw.Bytes())
 	hash, err := s.hasher.Hash(ctx, password.Bytes())
 	if err != nil {

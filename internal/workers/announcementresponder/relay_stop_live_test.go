@@ -20,25 +20,24 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // recordingCustody retains the plaintext buffer returned by real custody so
 // tests can verify it is cleared when execution returns, not at lease expiry.
 type recordingCustody struct {
 	inner mpcattempt.MaterialCustody
-	last  *secretbuf.Buf
+	last  *secret.Buf
 }
 
 func (c *recordingCustody) Seal(
-	ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+	ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf,
 ) (secret.Sealed, error) {
 	return c.inner.Seal(ctx, binding, plaintext)
 }
 
 func (c *recordingCustody) Open(
 	ctx context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
-) (*secretbuf.Buf, error) {
+) (*secret.Buf, error) {
 	plaintext, err := c.inner.Open(ctx, binding, sealed)
 	c.last = plaintext
 

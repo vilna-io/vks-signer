@@ -18,8 +18,8 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 type memoryIdentityStore struct {
@@ -446,7 +446,7 @@ func TestCustodians_CloseZeroizesPrivateKeysWithinTheDeadline(t *testing.T) {
 		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
 		BackendVersion: "cb-mpc/v1",
 	}
-	plaintext := secretbuf.Wrap([]byte{0x00, 0xff, 0x80})
+	plaintext := secret.WrapBuf([]byte{0x00, 0xff, 0x80})
 	defer plaintext.Zero()
 	sealed, err := custodian.Material().Seal(t.Context(), binding, plaintext)
 	require.NoError(t, err)

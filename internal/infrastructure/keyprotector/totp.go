@@ -14,7 +14,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 const totpPurpose = "vks-signer/auth-totp/v1"
@@ -23,7 +23,7 @@ const totpPurpose = "vks-signer/auth-totp/v1"
 // the cipher per operation so Close destroys the only retained key buffer.
 type TOTPProtector struct {
 	mu       sync.Mutex
-	key      *secretbuf.Buf
+	key      *secret.Buf
 	signerID ids.SignerID
 }
 
@@ -34,7 +34,7 @@ func (p *Protector) deriveTOTP(signerID ids.SignerID) (*TOTPProtector, error) {
 	if err != nil {
 		return nil, werr.Wrapf(err, "TOTP custody")
 	}
-	key := secretbuf.New(chacha20poly1305.KeySize)
+	key := secret.NewBuf(chacha20poly1305.KeySize)
 	_, err = io.ReadFull(
 		hkdf.New(sha256.New, p.master.Bytes(), nil, []byte(totpPurpose)),
 		key.Bytes(),
@@ -89,7 +89,7 @@ func (p *TOTPProtector) SealTOTP(ctx context.Context, binding auth.TOTPBinding, 
 	return cipher.Seal(sealed, sealed[1:], plaintext, totpAAD(binding)), nil
 }
 
-func (p *TOTPProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, sealed []byte) (*secretbuf.Buf, error) {
+func (p *TOTPProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, sealed []byte) (*secret.Buf, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	err := p.valid(ctx, binding)
@@ -109,7 +109,7 @@ func (p *TOTPProtector) OpenTOTP(ctx context.Context, binding auth.TOTPBinding, 
 		return nil, auth.ErrUnauthorized
 	}
 
-	return secretbuf.Wrap(plaintext), nil
+	return secret.WrapBuf(plaintext), nil
 }
 
 func (p *TOTPProtector) valid(ctx context.Context, binding auth.TOTPBinding) error {

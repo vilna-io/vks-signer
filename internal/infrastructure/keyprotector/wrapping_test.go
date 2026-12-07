@@ -16,7 +16,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // Internal checks cover fresh per-object data keys, master-key zeroization
@@ -56,12 +55,12 @@ func TestEachSealGetsItsOwnFreshDEK(t *testing.T) {
 	p := newInternalProtector(t)
 	aad := secret.KeyAAD(secret.KindMaterial, ids.SignerID(uuid.New()))
 
-	first, err := p.Seal(secretbuf.Wrap([]byte("same plaintext")), aad)
+	first, err := p.Seal(secret.WrapBuf([]byte("same plaintext")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
 
-	second, err := p.Seal(secretbuf.Wrap([]byte("same plaintext")), aad)
+	second, err := p.Seal(secret.WrapBuf([]byte("same plaintext")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -95,7 +94,7 @@ func TestEachSealGetsItsOwnFreshDEK(t *testing.T) {
 	}
 }
 
-func unwrap(t *testing.T, wrap *secretbuf.Buf, sealed secret.Sealed, aad secret.AAD) []byte {
+func unwrap(t *testing.T, wrap *secret.Buf, sealed secret.Sealed, aad secret.AAD) []byte {
 	t.Helper()
 
 	aead, err := chacha20poly1305.NewX(wrap.Bytes())
@@ -184,7 +183,7 @@ func TestWrapKeyDerivationIsPinnedToItsExactInfoString(t *testing.T) {
 	//
 	// The construction version and master-key version are independent derivation
 	// inputs; changing one must not silently reuse the other's wrapping key.
-	want := secretbuf.New(chacha20poly1305.KeySize)
+	want := secret.NewBuf(chacha20poly1305.KeySize)
 	defer want.Zero()
 
 	_, err = io.ReadFull(
@@ -209,7 +208,7 @@ func TestSealAndUnsealRefuseAZeroizedMasterKey(t *testing.T) {
 	p := newInternalProtector(t)
 	aad := secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New()))
 
-	sealed, err := p.Seal(secretbuf.Wrap([]byte("identity key")), aad)
+	sealed, err := p.Seal(secret.WrapBuf([]byte("identity key")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -223,7 +222,7 @@ func TestSealAndUnsealRefuseAZeroizedMasterKey(t *testing.T) {
 	// first Unseal.
 	p.master.Zero()
 
-	_, err = p.Seal(secretbuf.Wrap([]byte("more material")), aad)
+	_, err = p.Seal(secret.WrapBuf([]byte("more material")), aad)
 	if err == nil {
 		require.Fail(t, "assertion failed", "Seal succeeded under an all-zero master key")
 	}
@@ -246,7 +245,7 @@ func TestCloseIsAtomicAgainstConcurrentSeals(t *testing.T) {
 	// Close. Every seal that SUCCEEDED must verify under it: one that landed
 	// in Close's window would have been sealed under thirty-two zero bytes
 	// instead, and would not.
-	verifier := newProtector(secretbuf.Wrap(append([]byte(nil), p.master.Bytes()...)), p.kdfVersion)
+	verifier := newProtector(secret.WrapBuf(append([]byte(nil), p.master.Bytes()...)), p.kdfVersion)
 	defer func() { _ = verifier.Close() }()
 
 	var (
@@ -257,7 +256,7 @@ func TestCloseIsAtomicAgainstConcurrentSeals(t *testing.T) {
 
 	// One seal on this goroutine first, so the loop below always has
 	// something to verify even if Close wins every other race.
-	first, err := p.Seal(secretbuf.Wrap([]byte("material")), aad)
+	first, err := p.Seal(secret.WrapBuf([]byte("material")), aad)
 	if err != nil {
 		require.FailNow(t, "assertion failed", "Seal: %v", err)
 	}
@@ -271,7 +270,7 @@ func TestCloseIsAtomicAgainstConcurrentSeals(t *testing.T) {
 	for range workers {
 		pending.Go(func() {
 			for i := range 64 {
-				object, sealErr := p.Seal(secretbuf.Wrap([]byte("material")), aad)
+				object, sealErr := p.Seal(secret.WrapBuf([]byte("material")), aad)
 
 				if i == 0 {
 					running <- struct{}{}

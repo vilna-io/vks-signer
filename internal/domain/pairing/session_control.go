@@ -17,6 +17,8 @@ const unknownName = "unknown"
 // ControlClass names one Hub control announcement. The set is closed by the V1
 // contract; there is no "other" class, because a frame this signer cannot
 // classify is an unknown required frame and closes the session.
+//
+//lint:wire-enum discriminator of the protobuf control oneof: the cases are the contract, zero is not a class
 type ControlClass uint8
 
 // The seven announcement classes of the control plane. Each names the wire

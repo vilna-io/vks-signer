@@ -13,7 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 // zeroizationSecret is the byte pattern each test below looks for. It is not
@@ -159,7 +159,7 @@ func TestNoRenderingOfTheHolderCarriesTheToken(t *testing.T) {
 
 // ── fixtures ──────────────────────────────────────────────────────────────
 
-func storeTestAttempt(t *testing.T, holder *Attempt, now time.Time, window time.Duration) *secretbuf.Buf {
+func storeTestAttempt(t *testing.T, holder *Attempt, now time.Time, window time.Duration) *secret.Buf {
 	t.Helper()
 
 	candidate, retained := testAttempt(now, window)
@@ -172,8 +172,8 @@ func storeTestAttempt(t *testing.T, holder *Attempt, now time.Time, window time.
 
 // testAttempt returns a pending attempt and the buffer it holds. The buffer is
 // returned so a test can keep looking at the same bytes the holder zeroizes.
-func testAttempt(now time.Time, window time.Duration) (*pendingAttempt, *secretbuf.Buf) {
-	token := secretbuf.Wrap([]byte(zeroizationSecret))
+func testAttempt(now time.Time, window time.Duration) (*pendingAttempt, *secret.Buf) {
+	token := secret.WrapBuf([]byte(zeroizationSecret))
 
 	return &pendingAttempt{
 		Token:    token,
@@ -190,7 +190,7 @@ func testAttempt(now time.Time, window time.Duration) (*pendingAttempt, *secretb
 	}, token
 }
 
-func requireZeroed(t *testing.T, buf *secretbuf.Buf) {
+func requireZeroed(t *testing.T, buf *secret.Buf) {
 	t.Helper()
 
 	require.NotEmpty(t, buf.Bytes(), "an emptied buffer would pass this trivially")

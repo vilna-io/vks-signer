@@ -19,9 +19,9 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // Authorization refusal and wrong-party key material must remain distinct.
@@ -347,7 +347,7 @@ func everyErrorPathThisPackageCanProduce(
 		{"sign: the threshold is not a number", signWith(t, mutateHeaderLine(t, ours, 2, "not-a-number"),
 			roster[owner], quorum, demoRule(), requests)},
 		{"sign: the framing carries no key blob", signWith(t,
-			secretbuf.Wrap([]byte("VKSK1\n"+string(builtSuite)+"\n1\na\nb\n")), roster[owner],
+			secret.WrapBuf([]byte("VKSK1\n"+string(builtSuite)+"\n1\na\nb\n")), roster[owner],
 			quorum, demoRule(), requests)},
 		{"sign: there is nothing to sign", signWith(t, ours, roster[owner],
 			quorum, demoRule(), nil)},
@@ -362,7 +362,7 @@ func everyErrorPathThisPackageCanProduce(
 		{"sign: the wire failed with this signer holding real material",
 			signOverAFailingWire(t, ours, roster[owner], quorum, requests)},
 		{"public key: the header describes no party set", publicKeyOf(t, backend,
-			secretbuf.Wrap(cbmpc.EncodeBlobForTest(impossible, keyBlobOf(t, ours))))},
+			secret.WrapBuf(cbmpc.EncodeBlobForTest(impossible, keyBlobOf(t, ours))))},
 		{"public key: the framing magic is wrong", publicKeyOf(t, backend,
 			mutateHeaderLine(t, ours, 0, "VKSK9"))},
 		{"keygen: the rule does not describe the roster", createShareWith(t, roster[owner], roster,
@@ -477,14 +477,14 @@ func marshalBlob(t *testing.T, keyBlob []byte) error {
 // The returned buffer is a COPY and is zeroed when the test ends: it is a
 // second copy of this party's key material, which is exactly what a test must
 // not leave lying around.
-func mutateHeaderLine(t *testing.T, material cbmpc.Material, line int, value string) *secretbuf.Buf {
+func mutateHeaderLine(t *testing.T, material cbmpc.Material, line int, value string) *secret.Buf {
 	t.Helper()
 
 	parts := splitFraming(t, material)
 
 	parts[line] = []byte(value)
 
-	mutated := secretbuf.Wrap(bytes.Join(parts, []byte("\n")))
+	mutated := secret.WrapBuf(bytes.Join(parts, []byte("\n")))
 	t.Cleanup(mutated.Zero)
 
 	return mutated

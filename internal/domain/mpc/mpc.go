@@ -18,7 +18,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 )
 
 // Descriptor names one exact protocol a build speaks.
@@ -46,7 +46,7 @@ type Descriptor struct {
 // Material a backend RETURNS belongs to the caller, which seals it and calls
 // Zero. Material PASSED to a backend is borrowed for the call: the backend
 // neither retains nor zeroes it.
-type Material = *secretbuf.Buf
+type Material = *secret.Buf
 
 // CreateShareRequest is one signer's side of a key generation: the party set,
 // the access rule the key is generated under, and the suite that decides which

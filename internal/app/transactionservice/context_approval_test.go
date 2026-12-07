@@ -42,7 +42,7 @@ type unavailableContextLookup struct {
 func (l unavailableContextLookup) Lookup(context.Context, rpcsource.Config, string, []tc.Outpoint) []tc.Result {
 	require.False(l.t, l.manager.inTransaction, "context IO must release auth/storage locks")
 
-	return []tc.Result{tc.Unavailable(tc.Unreachable)}
+	return []tc.Result{tc.Unavailable(tc.ReasonUnreachable)}
 }
 
 func TestMissingOrUnreachableContextDoesNotChangeApprovalEligibility(t *testing.T) {
@@ -68,11 +68,11 @@ func TestMissingOrUnreachableContextDoesNotChangeApprovalEligibility(t *testing.
 		repo.item.IntentBytes = accepted.Canonical()
 		repo.item.IntentHash = accepted.Hash()
 		sources := contextSources{}
-		expected := tc.NotConfigured
+		expected := tc.ReasonNotConfigured
 		if configured {
 			metadata := rpcsource.Metadata{ChainGID: accepted.ChainGID, SourceID: ids.RPCSourceID(uuid.New())}
 			sources.source = &rpcsource.Source{Metadata: metadata, ConfigCiphertext: []byte{1}}
-			expected = tc.Unreachable
+			expected = tc.ReasonUnreachable
 		}
 		rows, principal, clock := authtest.NewRows(t, testNow)
 		authorizer := authservice.New(rows, nil, nil, nil, nil, ids.SignerID{}, clock, authservice.Config{})

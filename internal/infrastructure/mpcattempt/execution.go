@@ -18,7 +18,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
 // Execution is the native half of an adopted attempt: the cb-mpc job and the
@@ -137,11 +136,11 @@ type Bindings interface {
 // ciphertext.
 type MaterialCustody interface {
 	Seal(
-		ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secretbuf.Buf,
+		ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf,
 	) (secret.Sealed, error)
 	Open(
 		ctx context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
-	) (*secretbuf.Buf, error)
+	) (*secret.Buf, error)
 }
 
 // Attestor is the identity capability an attempt's own statements need: who

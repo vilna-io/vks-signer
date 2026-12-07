@@ -35,7 +35,7 @@ func TestTheDomainStateVocabulariesMatchTheContract(t *testing.T) {
 		stringValues(oas.TransactionState("").AllValues()))
 }
 
-// TestHubNameStatusMatchesContract pins domainsettings.HubNameStatuses() to
+// TestHubNameStatusMatchesContract pins domainsettings.HubNameStatusValues() to
 // oas.HubNameStatus's own AllValues(), the same discipline
 // internal/infrastructure/postgres/enum_check_test.go's
 // TestEnumCheckConstraints applies to every domain enum against its SQL
@@ -45,7 +45,7 @@ func TestTheDomainStateVocabulariesMatchTheContract(t *testing.T) {
 // GetStatus (status.go) casts settings.HubNameStatus straight into
 // oas.HubNameStatus with no validation, and ogen does not validate a
 // server's own response body against the schema it generates -- so a fourth
-// domain value, added to the CHECK constraint and to HubNameStatuses() but
+// domain value, added to the CHECK constraint and to HubNameStatusValues() but
 // never to the OpenAPI contract's enum, would reach a client of
 // GET /v1/status as a string outside oas.HubNameStatus's own declared
 // vocabulary, and the SPA would render it as undefined. Nothing today
@@ -56,7 +56,7 @@ func TestHubNameStatusMatchesContract(t *testing.T) {
 	t.Parallel()
 
 	require.ElementsMatch(t,
-		stringValues(domainsettings.HubNameStatuses()),
+		stringValues(domainsettings.HubNameStatusValues()),
 		stringValues(oas.HubNameStatus("").AllValues()),
 	)
 }
