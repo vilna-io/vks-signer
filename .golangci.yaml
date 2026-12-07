@@ -146,24 +146,103 @@ linters:
             - pkg: go.uber.org/multierr
               desc: aggregate independent failures with errors.Join
 
-        # The domain layer's purity, machine-checked. go-arch-lint governs
-        # this module's own components; third-party infrastructure is outside
-        # its reach (depOnAnyVendor), so a driver, broker client or HTTP type
-        # reaching a domain package would otherwise be caught only in review.
-        # Deny the roots — subpackages inherit.
+        # The domain layer's purity, machine-checked, as an allow-list
+        #. go-arch-lint governs this module's own components;
+        # third-party infrastructure is outside its reach (depOnAnyVendor), so the
+        # list says what a domain package may import and `strict` turns everything
+        # else into a finding: a driver, a broker client, an HTTP type, and any
+        # library nobody decided on. Tests are not read: they import testify.
+        #
+        # The standard library is allowed whole by `$gostd`, and the packages that
+        # bring side effects or ambient state are denied by an exact path, each
+        # subpackage of a denied root on its own line. The pinned golangci-lint
+        # embeds depguard 2.2.1, where a prefix deny also wins; from 2.3 on a prefix
+        # is shorter than the exact entry `$gostd` expands to and loses to it, so
+        # the exact paths are what keeps working across the upgrade. A service's own module is not named here, nor can it be: it
+        # adds its `internal/domain` and `internal/errorz` as a marked addition.
         domain-purity:
-          list-mode: lax
+          list-mode: strict
           files:
             - "**/internal/domain/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/gokern/werr
+            - github.com/gokern/null
+            - github.com/gokern/uid
+            - github.com/gokern/secret
+            - github.com/gokern/bigint
+            - github.com/gokern/transition
+            - github.com/vilna-io/gokit/mix
+            - github.com/shopspring/decimal
+            # The one package that may name a raw UUID: the typed-id package
+            #. `domain-uuid` below denies it everywhere else.
+            - github.com/google/uuid
+            # A library the standard did not name is a marked addition with its
+            # reason, and the module's own packages go there too:
+            #   # --- service-specific ---
+            #   # reason: <what the package is and why the domain may import it>
+            #   - example.com/service/internal/domain
+            # --- service-specific ---
+            # reason: the module's own domain packages and its public-error sentinels
+            - github.com/vilna-io/vks-signer/internal/domain
+            - github.com/vilna-io/vks-signer/internal/errorz
+            # --- service-specific ---
+            # reason: in-house public leaf modules of identity values, canonical artifacts and protocol constants; no I/O
+            - github.com/vilna-io/vks-core
+            # --- service-specific ---
+            # reason: a pure token validator for the RPC source header values
+            - golang.org/x/net/http/httpguts
+
           deny:
+            - pkg: context$
+              desc: the domain layer does no I/O; a context in a signature means it does
+            - pkg: sync$
+              desc: the domain layer holds no process state
+            - pkg: net$
+              desc: the domain layer holds no network types
+            - pkg: os$
+              desc: the domain layer reads no process environment
+            - pkg: os/exec$
+              desc: the domain layer starts no process
+            - pkg: log$
+              desc: the domain layer does not log
+            - pkg: log/slog$
+              desc: the domain layer does not log; redaction goes through fmt and the encoders
+            - pkg: database/sql$
+              desc: the domain layer holds no database types
+            - pkg: net/http$
+              desc: the domain layer holds no transport types
+            - pkg: net/http/httptest$
+              desc: the domain layer holds no transport types
+            - pkg: net/http/httputil$
+              desc: the domain layer holds no transport types
+            - pkg: net/http/httptrace$
+              desc: the domain layer holds no transport types
+            - pkg: net/http/cookiejar$
+              desc: the domain layer holds no transport types
+            - pkg: net/http/pprof$
+              desc: the domain layer holds no transport types
+            - pkg: net/http/cgi$
+              desc: the domain layer holds no transport types
+            - pkg: net/http/fcgi$
+              desc: the domain layer holds no transport types
+            - pkg: log/syslog$
+              desc: the domain layer does not log
+            - pkg: os/signal$
+              desc: the domain layer reads no process environment
+            - pkg: os/user$
+              desc: the domain layer reads no process environment
+            - pkg: database/sql/driver$
+              desc: the domain layer holds no database types
+            - pkg: sync/atomic$
+              desc: the domain layer holds no process state
             - pkg: github.com/jackc
               desc: the domain layer holds no database types
             - pkg: github.com/Masterminds/squirrel
               desc: the domain layer builds no SQL
             - pkg: github.com/nats-io
               desc: the domain layer holds no broker types
-            - pkg: net/http
-              desc: the domain layer holds no transport types
             - pkg: github.com/ogen-go
               desc: the domain layer holds no transport types
             - pkg: google.golang.org/grpc
@@ -178,6 +257,19 @@ linters:
               desc: generated relay types stay in transport adapters
             - pkg: github.com/vilna-io/vks-openapi
               desc: generated contract types stay in transport adapters
+
+        # A raw UUID in a domain struct is an id nobody typed:
+        # only the typed-id package reaches the library, and a package that needs an
+        # identifier takes the typed one.
+        domain-uuid:
+          list-mode: lax
+          files:
+            - "**/internal/domain/**"
+            - "!**/internal/domain/ids/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/google/uuid
+              desc: a domain package takes a typed id from domain/ids and imports no raw UUID
 
     cyclop:
       max-complexity: 30
@@ -608,6 +700,8 @@ linters:
       - source: "ProviderSet"
         linters: ["gochecknoglobals"]
       - source: "paging.NewSpec"
+        linters: ["gochecknoglobals"]
+      - source: "transition.New"
         linters: ["gochecknoglobals"]
       - path: "internal/infrastructure/postgres"
         text: "^columns"

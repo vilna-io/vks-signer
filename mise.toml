@@ -264,6 +264,30 @@ description = "A public error is never returned bare: werr.Wrap at every return"
 # its WithParam/WithParams. A module that does not import github.com/gokern/errorz passes.
 run = "go run ./mise-tasks/lint/errwrap"
 
+[tasks."lint:entityliteral"]
+description = "A domain type with a constructor is built by it, not by a literal outside the domain"
+# A Go program for the reason lint:errwrap is one: it reads types. It reports a composite
+# literal of an exported type declared under internal/domain that has a New<Type> or
+# Parse<Type> function, in internal/{app,workers,transport,infrastructure,view}. The
+# rehydration adapter (internal/infrastructure/postgres/), test support and a package that
+# names the facts it observes in its package comment are not read.
+run = "go run ./mise-tasks/lint/entityliteral"
+
+[tasks."lint:enums"]
+description = "A closed set in the domain is a generated enum, not an iota block or a string-constant list"
+# A Go program for the reason lint:errwrap is one: a constant belongs to its type, which a grep
+# cannot tell. It reports a defined integer type with two or more iota constants and a defined
+# string type with two or more constants and no `ENUM(` comment, in internal/domain. An integer
+# that is the external identity of a value says so on the type with `//lint:wire-enum <reason>`.
+run = "go run ./mise-tasks/lint/enums"
+
+[tasks."lint:nullptr"]
+description = "null.Null is never instantiated with a pointer"
+# A Go program for the reason lint:errwrap is one: it reads the instantiation, so an alias, a
+# field and an inferred `null.From(ptr)` are one finding each. A module that does not import
+# github.com/gokern/null passes.
+run = "go run ./mise-tasks/lint/nullptr"
+
 [tasks."lint:testinfra"]
 description = "Tests and shared fixtures take no address from the environment"
 # A Go program for the reason lint:goleak is one: the call it rejects is found in
@@ -272,7 +296,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:arch", "lint:catalog", "lint:docs", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
+depends = ["lint", "lint:actions", "lint:arch", "lint:catalog", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:nullptr", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.

@@ -168,6 +168,8 @@ github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892 h1:SKm7FwzafhI6oX+ZI
 github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892/go.mod h1:V9QKu6IcxRKFwHupgAG0qY3qQm8Ty1u/QgiSSuszTcI=
 github.com/gokern/taskgroup v1.3.0 h1:kSJqTuJLLCaPJNBTVOLdSq/tOtGeqeM2GAmuQ692bhg=
 github.com/gokern/taskgroup v1.3.0/go.mod h1:/BXs8CMt24hxDAcZmDSPBDlITWUTVYBpAzYXoeGIGVo=
+github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3 h1:gPzErNqF4ueeUyRxO0z/Ea2K0ELDCi+/FyaapxiwD30=
+github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3/go.mod h1:ijFmDM8p99pVAkx82hHzd8OhFW8VJkTo3GknGv4FTCY=
 github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b h1:wxeK3ap5PjiZDCx5r3KGdNDG62Rk6c6W6MJPTJAcdbA=
 github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b/go.mod h1:lyhMhu5dVaaYT39CtrC6xJlNwzbJ1ZVNwi+mbhjC68s=
 github.com/gokern/watchdog v0.1.0 h1:l1nl5WfDv+c1oeudfQT3jqf+bonawRixfRuqv2A3OGY=
