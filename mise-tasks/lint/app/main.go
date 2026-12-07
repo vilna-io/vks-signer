@@ -5,18 +5,21 @@
 // (a) An exported method of an exported type in internal/app does not return an
 // entity. A result that names a type from a domain
 // package whose package comment says `Kind: entity` — and that is an entity itself, a struct
-// with a constructor by the rule of lint:entityliteral or any pointer-receiver method (the package's value types, such as a
-// status or a StateChange, may cross) — through a pointer, a slice, a
+// with at least one pointer-receiver method, since an entity's commands mutate it (the package's
+// value types, such as a status, a StateChange or an immutable principal with a constructor, may cross) — through a pointer, a slice, a
 // map or a type argument — lets the interface layer call the domain's own methods.
-// A type whose doc comment says `Kind: worker-facing surface` is exempt, and so is
-// every type of a package whose package comment does: such a surface is called by a
-// worker of the same process, which owns the aggregate. So is the Refs container of
-// the resolver: its accessors hand the
+// The check targets transport-facing methods, so a package whose package comment says
+// `Kind: collaborator` or `Kind: protocol leaf` is not read at all: only sibling services
+// reach it, through their own ports. A type whose doc comment says
+// `Kind: worker-facing surface` is exempt, and so is every type of a package whose package
+// comment does: such a surface is called by a
+// worker of the same process, which owns the aggregate. So is the Refs container of the resolver: its accessors hand the
 // mapper in the same package the entities it reads, and the response built from
 // them is a view. Interface methods are not read: a port speaks domain types by
 // design.
 //
-// (b) A StateChange, or a null.Null[StateChange], is not dropped. A result of that type assigned to the blank identifier, or
+// (b) A StateChange, or a null.Null[StateChange], is not dropped
+// . A result of that type assigned to the blank identifier, or
 // a call statement that discards it, is a finding unless a comment on the statement
 // or on the line above says `//lint:receipt <reason>`: the receipt is consumed by
 // whoever needs the edge, and a drop is the rarer, visible case. The reason is
@@ -68,6 +71,8 @@ const (
 	entityKind        = "entity"
 	refsType          = "Refs"
 	workerSurfaceKind = "worker-facing surface"
+	collaboratorKind  = "collaborator"
+	protocolLeafKind  = "protocol leaf"
 	stateChangeName   = "StateChange"
 	nullName          = "Null"
 
@@ -327,10 +332,22 @@ func (c *checker) checkPackage(pkg *packages.Package) []string {
 // (a) an entity leaves the app
 // ---------------------------------------------------------------------------
 
+// skipsTransportCheck reports whether check (a) does not read the package: a worker-facing
+// surface is called by workers, and a collaborator or a protocol leaf is reached only by
+// sibling services through their own ports, never by transport.
+func (c *checker) skipsTransportCheck(pkg *packages.Package) bool {
+	switch c.kinds[pkg.PkgPath] {
+	case workerSurfaceKind, collaboratorKind, protocolLeafKind:
+		return true
+	default:
+		return false
+	}
+}
+
 // entityReturns reports an exported method of an exported type whose result names
 // an entity of the domain, unless the type is a worker-facing surface.
 func (c *checker) entityReturns(pkg *packages.Package, file *ast.File, surfaces map[string]bool) []string {
-	if c.kinds[pkg.PkgPath] == workerSurfaceKind {
+	if c.skipsTransportCheck(pkg) {
 		return nil
 	}
 
@@ -403,7 +420,7 @@ func (c *checker) entityInResults(signature *types.Signature, pkg *packages.Pack
 // field: it is declared elsewhere, so the declaration scan never sees it, and it is as much
 // part of the type's surface as a method written on it.
 func (c *checker) promotedEntityReturns(pkg *packages.Package, surfaces map[string]bool) []string {
-	if c.kinds[pkg.PkgPath] == workerSurfaceKind {
+	if c.skipsTransportCheck(pkg) {
 		return nil
 	}
 
@@ -569,7 +586,7 @@ func (c *checker) entityIn(typ types.Type, pkg *packages.Package, seen map[types
 func (c *checker) entityInNamed(named *types.Named, pkg *packages.Package, seen map[types.Type]bool) string {
 	object := named.Origin().Obj()
 	if home := object.Pkg(); home != nil && c.underDomain(pkg, home.Path()) && c.kinds[home.Path()] == entityKind &&
-		isEntityType(home, object) {
+		isEntityType(object) {
 		return home.Name() + "." + object.Name()
 	}
 
@@ -589,35 +606,17 @@ func (c *checker) entityInNamed(named *types.Named, pkg *packages.Package, seen 
 	}
 }
 
-// isEntityType reports whether a type of an entity package is an entity: a struct that has a
-// constructor by the rule lint:entityliteral uses (New<Type> or Parse<Type>, or a bare New or
-// Parse whose first result is the type or a pointer to it), or any pointer-receiver method. An
-// entity's commands mutate it, while a value object uses value receivers, so
-// a pointer receiver says "entity" even when the only constructor wraps the type in another
-// (`NewRawKey` returning `RawKey{Key}`). The package also holds value types (a status, an
-// identifier, a StateChange), which no layer is kept from handling.
-func isEntityType(home *types.Package, object *types.TypeName) bool {
+// isEntityType reports whether a type of an entity package is an entity: a struct with at least
+// one pointer-receiver method. An entity's commands mutate it, while a value object is immutable
+// and uses value receivers, so the receiver is the evidence; a constructor
+// is not, because an immutable value has one too. The package also holds value types (a status,
+// an identifier, a StateChange, a principal), which no layer is kept from handling.
+func isEntityType(object *types.TypeName) bool {
 	if _, isStruct := object.Type().Underlying().(*types.Struct); !isStruct {
 		return false
 	}
 
-	return hasConstructor(home, object) || hasPointerMethod(object)
-}
-
-// hasConstructor reports whether the type's package declares a constructor for it.
-func hasConstructor(home *types.Package, object *types.TypeName) bool {
-	for _, prefix := range []string{"New", "Parse"} {
-		if _, isFunc := home.Scope().Lookup(prefix + object.Name()).(*types.Func); isFunc {
-			return true
-		}
-
-		function, isFunc := home.Scope().Lookup(prefix).(*types.Func)
-		if isFunc && firstResultIs(function, object) {
-			return true
-		}
-	}
-
-	return false
+	return hasPointerMethod(object)
 }
 
 // hasPointerMethod reports whether any method of the type has a pointer receiver.
@@ -639,23 +638,6 @@ func hasPointerMethod(object *types.TypeName) bool {
 	}
 
 	return false
-}
-
-// firstResultIs reports whether the function's first result is the type or a pointer to it.
-func firstResultIs(function *types.Func, object *types.TypeName) bool {
-	signature, ok := function.Type().(*types.Signature)
-	if !ok || signature.Results().Len() == 0 {
-		return false
-	}
-
-	result := types.Unalias(signature.Results().At(0).Type())
-	if pointer, isPointer := result.(*types.Pointer); isPointer {
-		result = types.Unalias(pointer.Elem())
-	}
-
-	named, ok := result.(*types.Named)
-
-	return ok && named.Origin().Obj() == object
 }
 
 // elementOf returns the element type of a pointer, slice, array or channel.

@@ -48,6 +48,13 @@ type Pid struct{ Raw string }
 // Line has no constructor of its own: it is a value of the package, like Status.
 type Line struct{ Qty int }
 
+// Principal is immutable: it has a constructor and value receivers only.
+type Principal struct{ Name string }
+
+func NewPrincipal(name string) Principal { return Principal{Name: name} }
+
+func (p Principal) Display() string { return p.Name }
+
 // Parcel is built by a bare New whose first result is the type.
 type Parcel struct{ Weight int }
 
@@ -253,6 +260,12 @@ func TestEntityReturns(t *testing.T) {
 			1,
 		},
 		{
+			"an immutable struct with a constructor and value receivers (a principal)",
+			"internal/app/a/a.go",
+			header + "func (s *Service) Who() invoice.Principal { return invoice.NewPrincipal(\"x\") }\n",
+			0,
+		},
+		{
 			"a value type of an entity package (a string type)",
 			"internal/app/a/a.go",
 			header + "func (s *Service) Status() invoice.Status { return \"\" }\n",
@@ -271,10 +284,10 @@ func TestEntityReturns(t *testing.T) {
 			0,
 		},
 		{
-			"an entity built by a bare New",
+			"a constructor alone does not make an entity",
 			"internal/app/a/a.go",
 			header + "func (s *Service) Parcel() *invoice.Parcel { return nil }\n",
-			1,
+			0,
 		},
 		{
 			"an entity with a pointer-receiver command and no constructor of its own",
@@ -283,10 +296,10 @@ func TestEntityReturns(t *testing.T) {
 			1,
 		},
 		{
-			"an entity built only through a wrapping constructor",
+			"a wrapper built through a constructor, without pointer receivers, is a value",
 			"internal/app/a/a.go",
 			header + "func (s *Service) Raw() invoice.RawKey { return invoice.NewRawKey() }\n",
-			1,
+			0,
 		},
 		{
 			"a fact may cross",
@@ -356,6 +369,24 @@ func TestEntityReturns(t *testing.T) {
 			header + "type (\n\t// Admissions is what the worker calls.\n\t//\n\t// Kind: worker-facing surface.\n\tAdmissions struct{}\n)\n\n" +
 				"func (Admissions) Next() *invoice.Invoice { return nil }\n",
 			0,
+		},
+		{
+			"a collaborator package by its package comment",
+			"internal/app/a/a.go",
+			"// Package a is reached by sibling services.\n//\n// Kind: collaborator.\n" + header + "func (s *Service) Next() *invoice.Invoice { return nil }\n",
+			0,
+		},
+		{
+			"a protocol leaf package by its package comment",
+			"internal/app/a/a.go",
+			"// Package a is reached by sibling services.\n//\n// Kind: protocol leaf.\n" + header + "func (s *Service) Next() *invoice.Invoice { return nil }\n",
+			0,
+		},
+		{
+			"an edge service package still reports",
+			"internal/app/a/a.go",
+			"// Package a is reached by sibling services.\n//\n// Kind: edge service.\n" + header + "func (s *Service) Next() *invoice.Invoice { return nil }\n",
+			1,
 		},
 		{
 			"a worker-facing surface by its package comment",
