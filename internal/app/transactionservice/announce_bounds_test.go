@@ -280,7 +280,7 @@ func TestAnnounceRefusesANumberTheContractsCannotHold(t *testing.T) {
 
 			events := live.auditEvents(t)
 			require.Len(t, events, 1)
-			require.Equal(t, audit.EventTypeTransactionRefused, events[0].EventType)
+			require.Equal(t, string(audit.EventTypeTransactionRefused), events[0].EventType)
 			require.Equal(t, candidate.IntentHash, events[0].EventPayloadHash)
 
 			require.Zero(t, live.ceremonyAttempts(t),

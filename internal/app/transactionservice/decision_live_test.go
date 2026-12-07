@@ -58,7 +58,7 @@ func TestTransactionDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 
 	events := live.auditEvents(t)
 	require.Len(t, events, 1)
-	require.Equal(t, audit.EventTypeTransactionDecided, events[0].EventType)
+	require.Equal(t, string(audit.EventTypeTransactionDecided), events[0].EventType)
 	require.Equal(t, stored.Decision.ArtifactHash, events[0].EventPayloadHash)
 }
 

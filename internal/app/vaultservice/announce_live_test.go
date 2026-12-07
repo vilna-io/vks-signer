@@ -80,7 +80,7 @@ func TestAFirstAnnouncementRecordsTheReception(t *testing.T) {
 
 	events := live.auditEvents(t)
 	require.Len(t, events, 1)
-	require.Equal(t, audit.EventTypeVaultInvited, events[0].EventType)
+	require.Equal(t, string(audit.EventTypeVaultInvited), events[0].EventType)
 }
 
 // manifest re-bases the fixture onto the live identity's own roster: the

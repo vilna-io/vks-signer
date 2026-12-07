@@ -310,7 +310,7 @@ func TestAnnounceViewsASponsorEnvelopeThroughItsRealFamily(t *testing.T) {
 
 	events := live.auditEvents(t)
 	require.Len(t, events, 1)
-	require.Equal(t, audit.EventTypeTransactionReceived, events[0].EventType)
+	require.Equal(t, string(audit.EventTypeTransactionReceived), events[0].EventType)
 
 	// An accepted announcement creates no attempt either: a signature waits
 	// for a manager's decision, which this row does not carry yet.
@@ -482,7 +482,7 @@ func TestAnnounceRefusesHostileSponsoredEnvelopes(t *testing.T) {
 
 			events := live.auditEvents(t)
 			require.Len(t, events, 1)
-			require.Equal(t, audit.EventTypeTransactionRefused, events[0].EventType)
+			require.Equal(t, string(audit.EventTypeTransactionRefused), events[0].EventType)
 			require.Equal(t, candidate.IntentHash, events[0].EventPayloadHash)
 
 			require.Zero(t, live.ceremonyAttempts(t),
@@ -583,7 +583,7 @@ func TestAnnounceRecordsAnIntentWhoseKindNoFamilyBuilds(t *testing.T) {
 
 	events := live.auditEvents(t)
 	require.Len(t, events, 1, "the refusal recorded no evidence")
-	require.Equal(t, audit.EventTypeTransactionRefused, events[0].EventType)
+	require.Equal(t, string(audit.EventTypeTransactionRefused), events[0].EventType)
 	require.Equal(t, candidate.IntentHash, events[0].EventPayloadHash)
 
 	require.Zero(t, live.ceremonyAttempts(t), "an unbuildable kind opened an attempt to sign under")
