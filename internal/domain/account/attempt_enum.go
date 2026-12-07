@@ -11,6 +11,52 @@ import (
 )
 
 const (
+	// AttemptKindDKG is a AttemptKind of type DKG.
+	AttemptKindDKG AttemptKind = "dkg"
+	// AttemptKindActivation is a AttemptKind of type activation.
+	AttemptKindActivation AttemptKind = "activation"
+	// AttemptKindSigning is a AttemptKind of type signing.
+	AttemptKindSigning AttemptKind = "signing"
+)
+
+var ErrInvalidAttemptKind = errors.New("not a valid AttemptKind")
+
+// AttemptKindValues returns a list of the values for AttemptKind
+func AttemptKindValues() []AttemptKind {
+	return []AttemptKind{
+		AttemptKindDKG,
+		AttemptKindActivation,
+		AttemptKindSigning,
+	}
+}
+
+// String implements the Stringer interface.
+func (x AttemptKind) String() string {
+	return string(x)
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x AttemptKind) IsValid() bool {
+	_, err := ParseAttemptKind(string(x))
+	return err == nil
+}
+
+var _AttemptKindValue = map[string]AttemptKind{
+	"dkg":        AttemptKindDKG,
+	"activation": AttemptKindActivation,
+	"signing":    AttemptKindSigning,
+}
+
+// ParseAttemptKind attempts to convert a string to a AttemptKind.
+func ParseAttemptKind(name string) (AttemptKind, error) {
+	if x, ok := _AttemptKindValue[name]; ok {
+		return x, nil
+	}
+	return AttemptKind(""), fmt.Errorf("%s is %w", name, ErrInvalidAttemptKind)
+}
+
+const (
 	// AttemptStatePending is a AttemptState of type pending.
 	AttemptStatePending AttemptState = "pending"
 	// AttemptStateRunning is a AttemptState of type running.

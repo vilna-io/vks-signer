@@ -79,7 +79,7 @@ func TestAnnounceStoresANewVaultAndItsReceptionAuditEvent(t *testing.T) {
 	require.Nil(t, result.Acceptance)
 	require.Equal(t, 1, repo.insertCalls)
 	require.Len(t, auditor.appends, 1, "a new vault did not record its reception")
-	require.Equal(t, audit.EventVaultInvited, auditor.appends[0].eventType)
+	require.Equal(t, audit.EventTypeVaultInvited, auditor.appends[0].eventType)
 	require.Equal(t, result.VaultHash, auditor.appends[0].payloadHash,
 		"the reception event names the vault by its hash")
 	require.Equal(t, testNow(), auditor.appends[0].occurredAt)

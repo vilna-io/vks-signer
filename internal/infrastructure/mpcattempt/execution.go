@@ -282,26 +282,36 @@ func (e *Execution) seal(
 	block artifacts.ProtocolBlock,
 	result mpc.CreateShareResult,
 ) (*account.Material, error) {
-	//nolint:exhaustruct_v5 // CreatedAt and UpdatedAt are the persisting service's.
-	material := &account.Material{
-		AccountID: adopted.AccountID,
-		KeyEpoch:  adopted.KeyEpoch,
-		// pending, never active: a share becomes usable only when the account
-		// certificate activates it, and one marked active here would be a
-		// share the quarantine sweeps must then refuse to touch.
-		State:          account.MaterialStatePending,
-		PublicKey:      result.PublicKey,
+	binding := domainsigner.MaterialBinding{
+		AccountID:      adopted.AccountID,
+		KeyEpoch:       uint64(adopted.KeyEpoch),
 		Suite:          block.Suite,
 		BackendVersion: block.BackendVersion,
 	}
 
-	sealed, err := e.custody.Seal(ctx, materialBinding(material), result.Material)
+	sealed, err := e.custody.Seal(ctx, binding, result.Material)
 	if err != nil {
 		return nil, werr.Wrapf(err, "sealing this signer's share")
 	}
 
-	material.SealedBytes = sealed.Encode()
-	material.SealedHash = artifact.Hash(material.SealedBytes)
+	sealedBytes := sealed.Encode()
+
+	// Pending, never active: a share becomes usable only when the account
+	// certificate activates it, and one marked active here would be a share
+	// the quarantine sweeps must then refuse to touch. The persisting service
+	// stamps the instants the row is written at.
+	material, err := account.NewMaterial(account.MaterialParams{
+		AccountID:      adopted.AccountID,
+		KeyEpoch:       adopted.KeyEpoch,
+		PublicKey:      result.PublicKey,
+		Suite:          block.Suite,
+		BackendVersion: block.BackendVersion,
+		SealedBytes:    sealedBytes,
+		SealedHash:     artifact.Hash(sealedBytes),
+	}, e.now())
+	if err != nil {
+		return nil, werr.Wrapf(err, "storing this signer's share")
+	}
 
 	return material, nil
 }

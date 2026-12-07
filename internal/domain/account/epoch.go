@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
@@ -29,6 +30,24 @@ type Epoch struct {
 	FailureDetail null.Null[string]
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+}
+
+// NewEpoch opens the (account, key epoch) cell in preparing. A fresh epoch
+// carries no failure: the lifecycle constraint forbids one in preparing.
+func NewEpoch(accountID ids.AccountID, keyEpoch int64, now time.Time) (*Epoch, error) {
+	if keyEpoch < 0 {
+		return nil, werr.Wrapf(ErrInvalidEpoch, "key epoch %d is negative", keyEpoch)
+	}
+
+	return &Epoch{
+		AccountID:     accountID,
+		KeyEpoch:      keyEpoch,
+		State:         EpochStatePreparing,
+		FailureCode:   null.Null[string]{},
+		FailureDetail: null.Null[string]{},
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}, nil
 }
 
 // Clone returns a deep copy, safe to hand to a path that mutates the failure

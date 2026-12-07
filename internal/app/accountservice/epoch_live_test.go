@@ -49,7 +49,7 @@ func TestMoveEpochRefusesBackwardTransition(t *testing.T) {
 		Response: artifact.Response{
 			Canonical: []byte("attestation"), IdentitySignature: []byte("signature"), QuorumSignature: nil,
 		},
-		Material: nil, EpochState: account.EpochStateSelfTested, AuditEvent: audit.EventActivationSigned,
+		Material: nil, EpochState: account.EpochStateSelfTested, AuditEvent: audit.EventTypeActivationSigned,
 	})
 	require.Error(t, err, "an activated epoch was moved back to SELF_TESTED")
 
@@ -73,7 +73,7 @@ func TestMoveEpochStillAdvancesForward(t *testing.T) {
 		Response: artifact.Response{
 			Canonical: []byte("attestation"), IdentitySignature: []byte("signature"), QuorumSignature: nil,
 		},
-		Material: nil, EpochState: account.EpochStateSelfTested, AuditEvent: audit.EventActivationSigned,
+		Material: nil, EpochState: account.EpochStateSelfTested, AuditEvent: audit.EventTypeActivationSigned,
 	})
 	require.NoError(t, err)
 

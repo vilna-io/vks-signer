@@ -57,7 +57,7 @@ func (w *Worker) refuseVault(
 		return nil, werr.Wrapf(cause, "receiving the announced vault")
 	}
 
-	err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, manifestHash, w.now())
+	err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, manifestHash, w.now())
 	if err != nil {
 		return nil, werr.Wrapf(err, "recording the vault conflict")
 	}

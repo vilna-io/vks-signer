@@ -58,7 +58,7 @@ func TestTransactionDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 
 	events := live.auditEvents(t)
 	require.Len(t, events, 1)
-	require.Equal(t, string(audit.EventTransactionDecided), events[0].EventType)
+	require.Equal(t, audit.EventTypeTransactionDecided, events[0].EventType)
 	require.Equal(t, stored.Decision.ArtifactHash, events[0].EventPayloadHash)
 }
 
@@ -279,7 +279,7 @@ func (l *liveTransactions) seedAccountAxis(t *testing.T) {
 		ExpiresAtUnixMs: now.Add(time.Hour).UnixMilli(),
 	}
 
-	record, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, now)
+	record, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, now)
 	require.NoError(t, err)
 
 	epoch := &account.Epoch{
@@ -471,7 +471,7 @@ func (p poisonedAuditor) AppendWithActor(
 ) (*audit.Event, error) {
 	value, err := p.Append(ctx, subject, event, hash, now)
 	if value != nil {
-		value.ActorKind = audit.ActorHuman
+		value.ActorKind = audit.ActorKindHuman
 		value.Actor = &actor
 	}
 

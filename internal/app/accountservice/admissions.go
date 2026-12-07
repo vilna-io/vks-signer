@@ -74,14 +74,17 @@ func (a *Admissions) Start(
 	foundation Foundation,
 	adoption Adoption,
 ) (*account.Attempt, error) {
-	candidate := attemptOf(adoption, a.ceremonies.now())
+	candidate, err := attemptOf(adoption, a.ceremonies.now())
+	if err != nil {
+		return nil, werr.Wrapf(err, "adopting the ceremony attempt")
+	}
 
 	var (
 		adopted *account.Attempt
 		owner   *vault.Vault
 	)
 
-	err := a.manager.Do(ctx, func(ctx context.Context) error {
+	err = a.manager.Do(ctx, func(ctx context.Context) error {
 		lockErr := a.ceremonies.existingAccountIsLive(ctx, candidate.AccountID)
 		if lockErr != nil {
 			return lockErr

@@ -356,7 +356,7 @@ func (a *testAuditor) Append(
 		a.manager.undoOnFailure(func() { a.appends = previous })
 	}
 
-	return &audit.Event{EventType: string(eventType), EventPayloadHash: payloadHash}, nil
+	return &audit.Event{EventType: eventType, EventPayloadHash: payloadHash}, nil
 }
 
 // ── fixtures ─────────────────────────────────────────────────────────────
@@ -466,7 +466,7 @@ func (a *testAuditor) AppendWithActor(
 ) (*audit.Event, error) {
 	value, err := a.Append(ctx, subject, event, hash, now)
 	if value != nil {
-		value.ActorKind = audit.ActorHuman
+		value.ActorKind = audit.ActorKindHuman
 		value.Actor = &actor
 	}
 

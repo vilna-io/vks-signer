@@ -60,7 +60,7 @@ func TestCloseRetiresProvisioningAccount(t *testing.T) {
 	event, err := postgres.NewAuditEventRepo(live.handle).GetLatestBySignerID(
 		t.Context(), live.identity.metadata.SignerID)
 	require.NoError(t, err)
-	require.Equal(t, string(audit.EventAccountClosed), event.EventType)
+	require.Equal(t, audit.EventTypeAccountClosed, event.EventType)
 	require.Equal(t, seeded.manifest.Hash(), event.EventPayloadHash)
 }
 
@@ -174,7 +174,7 @@ func TestCloseRefusalsCommitTrustedAuditEvidence(t *testing.T) {
 			event, readErr := postgres.NewAuditEventRepo(live.handle).GetLatestBySignerID(
 				t.Context(), live.identity.metadata.SignerID)
 			require.NoError(t, readErr)
-			require.Equal(t, string(audit.EventAccountCloseRefused), event.EventType)
+			require.Equal(t, audit.EventTypeAccountCloseRefused, event.EventType)
 			require.Equal(t, account.PrefixedHash(stored.AccountManifestHash), event.EventPayloadHash)
 			require.NotEqual(t, artifact.Hash([]byte(test.manifestHash)), event.EventPayloadHash)
 		})

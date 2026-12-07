@@ -448,7 +448,7 @@ func (s *Service) insertWithActor(
 	}
 
 	// A Hub pairing is about no vault and no account — the signer itself.
-	_, err = s.humanAuditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventHubPaired, "", now, actor)
+	_, err = s.humanAuditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventTypeHubPaired, "", now, actor)
 	if err != nil {
 		return werr.Wrapf(err, "recording the pairing audit event")
 	}

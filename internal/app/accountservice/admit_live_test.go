@@ -29,6 +29,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
@@ -265,7 +266,7 @@ func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgre
 	vaultID := ids.VaultID(manifest.VaultID)
 
 	err := manager.Do(t.Context(), func(ctx context.Context) error {
-		_, insertErr := vaults.Insert(ctx, vault.New(vaultID, manifest, now, now.Add(time.Hour)))
+		_, insertErr := vaults.Insert(ctx, fakevault.New(vaultID, manifest, now, now.Add(time.Hour)))
 
 		return insertErr
 	})

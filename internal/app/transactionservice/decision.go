@@ -408,13 +408,13 @@ func effectsOf(decision transactiondomain.Decision) (decisionEffects, error) {
 		return decisionEffects{
 			decide:     (*transactiondomain.Transaction).Approve,
 			verdict:    artifacts.DecisionAccepted,
-			auditEvent: audit.EventTransactionDecided,
+			auditEvent: audit.EventTypeTransactionDecided,
 		}, nil
 	case transactiondomain.DecisionRejected:
 		return decisionEffects{
 			decide:     (*transactiondomain.Transaction).Reject,
 			verdict:    artifacts.DecisionRejected,
-			auditEvent: audit.EventTransactionDecided,
+			auditEvent: audit.EventTypeTransactionDecided,
 		}, nil
 	default:
 		return decisionEffects{}, werr.Wrapf(

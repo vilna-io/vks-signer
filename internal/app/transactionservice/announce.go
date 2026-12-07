@@ -197,20 +197,16 @@ func signingAttemptOf(
 	locked *transactiondomain.Transaction,
 	adoption AdoptionDTO,
 	now time.Time,
-) *account.Attempt {
-	//nolint:exhaustruct_v5 // a pending attempt carries no outcome, no error and no instants of its own.
-	return &account.Attempt{
+) (*account.Attempt, error) {
+	return account.NewAttempt(account.AttemptParams{
 		AttemptID:    adoption.AttemptID,
 		AccountID:    locked.AccountID,
 		KeyEpoch:     locked.KeyEpoch,
 		Kind:         account.AttemptKindSigning,
-		State:        account.AttemptStatePending,
 		RequestBytes: adoption.RequestBytes,
 		RequestHash:  adoption.RequestHash,
 		ExpiresAt:    adoption.ExpiresAt,
-		CreatedAt:    now,
-		UpdatedAt:    now,
-	}
+	}, now)
 }
 
 // ResultDTO is what a finished signature produced: the immutable result
@@ -455,7 +451,7 @@ func (a *Announcements) store(
 
 	if inserted {
 		subject := audit.AccountSubject(candidate.AccountID)
-		_, appendErr := a.auditor.Append(ctx, subject, audit.EventTransactionReceived, candidate.IntentHash, a.now())
+		_, appendErr := a.auditor.Append(ctx, subject, audit.EventTypeTransactionReceived, candidate.IntentHash, a.now())
 		if appendErr != nil {
 			return nil, werr.Wrapf(appendErr, "recording the received transaction")
 		}
@@ -569,7 +565,7 @@ func (a *Announcements) recordRefusal(
 
 	subject := audit.AccountSubject(candidate.AccountID)
 
-	_, appendErr := a.auditor.Append(ctx, subject, audit.EventTransactionRefused, candidate.IntentHash, a.now())
+	_, appendErr := a.auditor.Append(ctx, subject, audit.EventTypeTransactionRefused, candidate.IntentHash, a.now())
 	if appendErr != nil {
 		return nil, werr.Wrapf(appendErr, "recording the refusal of the transaction")
 	}
@@ -612,7 +608,7 @@ func (a *Announcements) recordForgery(ctx context.Context, intentID ids.IntentID
 			subject = audit.AccountSubject(value.AccountID)
 		}
 
-		_, appendErr := a.auditor.Append(ctx, subject, audit.EventMismatchDetected, payload, a.now())
+		_, appendErr := a.auditor.Append(ctx, subject, audit.EventTypeMismatchDetected, payload, a.now())
 		if appendErr != nil {
 			return werr.Wrapf(appendErr, "recording the unverifiable approval")
 		}
@@ -646,8 +642,13 @@ func (a *Announcements) adoptSigningAttempt(
 
 	previous := locked.SigningAttemptID
 
+	candidate, err := signingAttemptOf(locked, adoption, a.now())
+	if err != nil {
+		return nil, werr.Wrapf(err, "building the signing attempt")
+	}
+
 	if previous == adoption.AttemptID {
-		return a.adoptAttemptRow(ctx, signingAttemptOf(locked, adoption, a.now()))
+		return a.adoptAttemptRow(ctx, candidate)
 	}
 
 	// The parent window is the intent's own, read from the row this call
@@ -657,8 +658,6 @@ func (a *Announcements) adoptSigningAttempt(
 	if err != nil {
 		return nil, err
 	}
-
-	candidate := signingAttemptOf(locked, adoption, a.now())
 
 	adopted, err := a.adoptAttemptRow(ctx, candidate)
 	if err != nil {
@@ -836,7 +835,7 @@ func (a *Announcements) repoint(
 	}
 
 	_, err = a.auditor.Append(
-		ctx, audit.AccountSubject(locked.AccountID), audit.EventCeremonyStarted, locked.IntentHash, now)
+		ctx, audit.AccountSubject(locked.AccountID), audit.EventTypeCeremonyStarted, locked.IntentHash, now)
 	if err != nil {
 		return werr.Wrapf(err, "recording the adopted signing attempt")
 	}
@@ -1107,7 +1106,7 @@ func (a *Announcements) storeResultOnLockedRow(
 	}
 
 	_, err = a.auditor.Append(
-		ctx, audit.AccountSubject(locked.AccountID), audit.EventTransactionSigned, hash, now)
+		ctx, audit.AccountSubject(locked.AccountID), audit.EventTypeTransactionSigned, hash, now)
 	if err != nil {
 		return werr.Wrapf(err, "recording the signed transaction")
 	}

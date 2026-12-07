@@ -75,7 +75,7 @@ func TestTheLoserOfAnAdoptionRaceIsRefusedAndRecorded(t *testing.T) {
 	require.Contains(t, raced.loser.frame.Error.Message, "already adopted for different input")
 	require.Equal(t, shared, raced.loser.frame.Error.AttemptID)
 
-	require.Equal(t, 1, auditEventCount(t, stage.database, audit.EventMismatchDetected),
+	require.Equal(t, 1, auditEventCount(t, stage.database, audit.EventTypeMismatchDetected),
 		"the identifier the Hub reused for different bytes left no evidence")
 
 	// The winner's row is what stands, untouched by the refusal beside it.
@@ -121,7 +121,7 @@ func TestTheLoserOfARemintRaceIsRefusedWithoutRecordingReuse(t *testing.T) {
 	require.Equal(t, raced.loser.node.control.AttemptID, raced.loser.frame.Error.AttemptID,
 		"the refusal named an attempt other than the one it was about")
 
-	require.Equal(t, 0, auditEventCount(t, stage.database, audit.EventMismatchDetected),
+	require.Equal(t, 0, auditEventCount(t, stage.database, audit.EventTypeMismatchDetected),
 		"a fresh identifier that lost a race was recorded as identifier reuse")
 
 	// The winner kept the slot, and it is the only attempt row there is.
@@ -358,7 +358,7 @@ func (r *raceStage) seedAccount(t *testing.T, sample *fixture) {
 
 	r.seedVault(t, sample)
 
-	created, err := account.New(ids.VaultID(sample.vaultID), sample.accountM, testNow())
+	created, err := account.NewAccount(ids.VaultID(sample.vaultID), sample.accountM, testNow())
 	require.NoError(t, err)
 
 	require.NoError(t, r.manager.Do(t.Context(), func(ctx context.Context) error {

@@ -11,7 +11,7 @@ import (
 func TestUsableForRefusesAbandoned(t *testing.T) {
 	t.Parallel()
 
-	for _, kind := range account.AttemptKinds() {
+	for _, kind := range account.AttemptKindValues() {
 		require.False(t, account.MaterialStateAbandoned.UsableFor(kind),
 			"abandoned material was usable for %s", kind)
 	}

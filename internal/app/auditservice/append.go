@@ -6,10 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
-	"github.com/google/uuid"
-	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -38,7 +35,7 @@ func (s *Service) Append(
 	payloadHash string,
 	occurredAt time.Time,
 ) (*audit.Event, error) {
-	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, audit.ActorSystem, nil, appendAlways)
+	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, nil, appendAlways)
 }
 
 // AppendWithActor records human attribution inside the caller's transaction.
@@ -55,7 +52,7 @@ func (s *Service) AppendWithActor(
 		return nil, werr.Wrapf(errorz.BackendFailure, "invalid audit actor")
 	}
 
-	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, audit.ActorHuman, &actor, appendAlways)
+	return s.appendEvent(ctx, subject, eventType, payloadHash, occurredAt, &actor, appendAlways)
 }
 
 // AppendIfLatestDiffers appends unless this account's latest event already
@@ -75,7 +72,6 @@ func (s *Service) AppendIfLatestDiffers(
 		eventType,
 		payloadHash,
 		occurredAt,
-		audit.ActorSystem,
 		nil,
 		s.latestDuplicateAccountEvent,
 	)
@@ -107,7 +103,6 @@ func (s *Service) appendEvent(
 	eventType audit.EventType,
 	payloadHash string,
 	occurredAt time.Time,
-	actorKind audit.ActorKind,
 	actor *audit.Actor,
 	duplicateOf duplicateCheck,
 ) (*audit.Event, error) {
@@ -146,9 +141,17 @@ func (s *Service) appendEvent(
 
 	eventID := ids.NewEventID()
 
-	event := s.link(head, metadata, eventID, subject, eventType, payloadHash, occurredAt)
-	event.ActorKind = actorKind
-	event.Actor = actor
+	event, err := audit.NewEvent(head, audit.EventParams{
+		EventID:     eventID,
+		SignerID:    metadata.SignerID,
+		Subject:     subject,
+		EventType:   eventType,
+		PayloadHash: payloadHash,
+		Actor:       actor,
+	}, occurredAt)
+	if err != nil {
+		return nil, werr.Wrapf(err, "building an audit event")
+	}
 
 	signature, err := s.identity.SignAuditEvent(ctx, domainsigner.AuditEventCanonical(event.CanonicalBytes))
 	if err != nil {
@@ -183,80 +186,11 @@ func (s *Service) latestDuplicateAccountEvent(
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account audit head")
 	}
-	if latest != nil && latest.EventPayloadHash == payloadHash && latest.EventType == string(eventType) {
+	if latest != nil && latest.EventPayloadHash == payloadHash && latest.EventType == eventType {
 		return latest, nil
 	}
 
 	return nil, nil //nolint:nilnil // nil means the append must proceed.
-}
-
-// link builds the next event of the chain over head. head is nil exactly once
-// per signer — the first event opens the chain at sequence zero with no
-// predecessor, and that emptiness is what makes the head identifiable.
-func (*Service) link(
-	head *audit.Event,
-	metadata domainsigner.Identity,
-	eventID ids.EventID,
-	subject audit.Subject,
-	eventType audit.EventType,
-	payloadHash string,
-	occurredAt time.Time,
-) *audit.Event {
-	var (
-		sequence int64
-		previous null.Null[string]
-	)
-
-	if head != nil {
-		sequence = head.Sequence + 1
-		hash := head.CanonicalHash
-		previous = null.From(hash)
-	}
-
-	artifact := artifacts.AuditEvent{
-		Version:           artifacts.AuditEventVersion,
-		EventID:           eventID.UUID(),
-		SignerID:          metadata.SignerID.UUID(),
-		VaultID:           subjectUUID(subject.VaultID),
-		AccountID:         subjectUUID(subject.AccountID),
-		Sequence:          uint64(sequence),
-		PreviousEventHash: previous.Or(""),
-		EventType:         artifacts.EventType(eventType),
-		EventPayloadHash:  payloadHash,
-		CreatedAtUnixMs:   occurredAt.UnixMilli(),
-		IdentitySignature: nil,
-	}
-
-	return &audit.Event{
-		ActorKind: audit.ActorSystem, Actor: nil,
-		EventID:           eventID,
-		SignerID:          metadata.SignerID,
-		VaultID:           subject.VaultID,
-		AccountID:         subject.AccountID,
-		Sequence:          sequence,
-		PreviousEventHash: previous,
-		EventType:         string(eventType),
-		EventPayloadHash:  payloadHash,
-		CanonicalBytes:    artifact.Canonical(),
-		CanonicalHash:     artifact.Hash(),
-		IdentitySignature: nil,
-		CreatedAt:         occurredAt,
-		UpdatedAt:         occurredAt,
-	}
-}
-
-// uuidValuer is the one capability both optional subjects share: their own
-// uuid, which is what the signed artifact carries.
-type uuidValuer interface{ UUID() uuid.UUID }
-
-// subjectUUID maps an optional subject onto the artifact's non-optional
-// identifier, which is zero when the event is about no such subject.
-func subjectUUID[T uuidValuer](value null.Null[T]) uuid.UUID {
-	if !value.Valid {
-		return uuid.UUID{}
-	}
-
-	return value.Val.UUID()
 }
 
 // validPayloadHash accepts an empty hash — an event with no payload — or the

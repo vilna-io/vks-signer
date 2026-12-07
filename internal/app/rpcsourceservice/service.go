@@ -97,7 +97,7 @@ func (s *Service) Delete(ctx context.Context, principal auth.Principal, chain st
 		if writeErr != nil {
 			return werr.Wrapf(writeErr, "deleting RPC source")
 		}
-		_, auditErr := s.auditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventRPCSourceDeleted, "", s.now(),
+		_, auditErr := s.auditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventTypeRPCSourceDeleted, "", s.now(),
 			audit.Actor{UserID: actor.UserID, LoginSnapshot: actor.LoginSnapshot})
 		if auditErr != nil {
 			return werr.Wrapf(auditErr, "auditing RPC deletion")
@@ -138,7 +138,7 @@ func (s *Service) storeReplacement(
 	if writeErr != nil {
 		return rpcsource.Metadata{}, werr.Wrapf(writeErr, "storing RPC replacement")
 	}
-	_, auditErr := s.auditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventRPCSourceReplaced, "", s.now(),
+	_, auditErr := s.auditor.AppendWithActor(ctx, audit.NoSubject(), audit.EventTypeRPCSourceReplaced, "", s.now(),
 		audit.Actor{UserID: actor.UserID, LoginSnapshot: actor.LoginSnapshot})
 	if auditErr != nil {
 		return rpcsource.Metadata{}, werr.Wrapf(auditErr, "auditing RPC replacement")

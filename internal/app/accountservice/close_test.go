@@ -49,7 +49,7 @@ func closeableAccount(t *testing.T) *account.Account {
 	t.Helper()
 
 	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
-	stored, err := account.New(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, liveNow())
+	stored, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, liveNow())
 	require.NoError(t, err)
 
 	return stored
@@ -146,7 +146,7 @@ func TestCloseRefusesActiveAccount(t *testing.T) {
 	require.Equal(t, account.StateActive, harness.accounts.stored.State)
 	require.Zero(t, harness.accounts.updates)
 	require.Len(t, harness.auditor.events, 1)
-	require.Equal(t, audit.EventAccountCloseRefused, harness.auditor.events[0].eventType)
+	require.Equal(t, audit.EventTypeAccountCloseRefused, harness.auditor.events[0].eventType)
 }
 
 func TestCloseIgnoresUnknownAccount(t *testing.T) {
@@ -176,7 +176,7 @@ func TestCloseRefusesManifestHashMismatch(t *testing.T) {
 	require.Equal(t, account.StateProvisioning, harness.accounts.stored.State)
 	require.Zero(t, harness.accounts.updates)
 	require.Len(t, harness.auditor.events, 1)
-	require.Equal(t, audit.EventAccountCloseRefused, harness.auditor.events[0].eventType)
+	require.Equal(t, audit.EventTypeAccountCloseRefused, harness.auditor.events[0].eventType)
 }
 
 func TestCloseRefusesInvalidReasonBeforePersistence(t *testing.T) {
@@ -206,7 +206,7 @@ func TestCloseRefusesInvalidReasonBeforePersistence(t *testing.T) {
 			require.Zero(t, harness.materials.calls)
 			require.Zero(t, harness.epochs.calls)
 			require.Len(t, harness.auditor.events, 1, "an invalid reason was not audited exactly once")
-			require.Equal(t, audit.EventAccountCloseRefused, harness.auditor.events[0].eventType)
+			require.Equal(t, audit.EventTypeAccountCloseRefused, harness.auditor.events[0].eventType)
 		})
 	}
 }

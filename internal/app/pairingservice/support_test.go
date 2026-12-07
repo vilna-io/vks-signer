@@ -359,7 +359,7 @@ func (a *stubAuditor) Append(
 	a.events = append(a.events, eventType)
 
 	return &audit.Event{
-		EventType: string(eventType), EventPayloadHash: payloadHash, CreatedAt: occurredAt,
+		EventType: eventType, EventPayloadHash: payloadHash, CreatedAt: occurredAt,
 	}, nil
 }
 
@@ -397,7 +397,7 @@ func (a *stubAuditor) AppendWithActor(
 ) (*audit.Event, error) {
 	value, err := a.Append(ctx, subject, event, hash, now)
 	if value != nil {
-		value.ActorKind = audit.ActorHuman
+		value.ActorKind = audit.ActorKindHuman
 		value.Actor = &actor
 	}
 

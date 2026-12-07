@@ -33,12 +33,21 @@ func (a Account) Terminated() bool { return a.State == StateFailed }
 // lowercase hex characters), so this is the only place the seam is named.
 const hashPrefix = "sha256:"
 
+// sha256HexLength is the length of a hexadecimal SHA-256 digest.
+const sha256HexLength = 64
+
 // ManifestHash is the account manifest hash as this signer stores it: the
 // bare 64-hex digest of artifacts.AccountManifest.Hash(), which itself
 // returns "sha256:<digest>". The two forms are one value in two spellings;
 // this function and PrefixedHash below are the whole seam.
 func ManifestHash(manifest artifacts.AccountManifest) string {
 	return strings.TrimPrefix(manifest.Hash(), hashPrefix)
+}
+
+// wellFormedHash reports whether a stored digest has the shape the digest
+// columns enforce: the sha256 prefix and 64 hexadecimal characters.
+func wellFormedHash(digest string) bool {
+	return len(digest) == len(hashPrefix)+sha256HexLength && strings.HasPrefix(digest, hashPrefix)
 }
 
 // PrefixedHash is ManifestHash's inverse: the artifact-spelled form of a
@@ -75,7 +84,7 @@ type Account struct {
 	UpdatedAt             time.Time
 }
 
-// New adopts an account manifest as a fresh account: state provisioning,
+// NewAccount adopts an account manifest as a fresh account: state provisioning,
 // no projection. Suite and family are read off the manifest -- the
 // manifest's own Validate keeps the two in agreement with the address
 // format, so the row cannot disagree with the artifact it stores. The vault
@@ -83,10 +92,10 @@ type Account struct {
 // the caller resolved that hash to an accepted vault before admitting, and
 // hands the id in because the manifest itself deliberately carries only the
 // hash.
-func New(vaultID ids.VaultID, manifest artifacts.AccountManifest, now time.Time) (*Account, error) {
+func NewAccount(vaultID ids.VaultID, manifest artifacts.AccountManifest, now time.Time) (*Account, error) {
 	family, ok := manifest.Family()
 	if !ok {
-		// Unreachable for a manifest that passed Validate; New refuses
+		// Unreachable for a manifest that passed Validate; NewAccount refuses
 		// rather than stores a family the vocabulary does not declare.
 		return nil, ErrManifestFamilyUnknown
 	}

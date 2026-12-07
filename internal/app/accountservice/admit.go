@@ -136,7 +136,7 @@ func converge(
 	existing *account.Account,
 	manifest artifacts.AccountManifest,
 ) (*account.Account, error) {
-	candidate, err := account.New(existing.VaultID, manifest, existing.CreatedAt)
+	candidate, err := account.NewAccount(existing.VaultID, manifest, existing.CreatedAt)
 	if err != nil {
 		// Unreachable for a manifest that passed Validate above, and refused
 		// with the input's own code rather than a bare wrap: an address format
@@ -232,7 +232,7 @@ func (s *Service) commit(
 ) (*account.Account, error) {
 	now := s.now()
 
-	admitted, err := account.New(owner.VaultID, manifest, now)
+	admitted, err := account.NewAccount(owner.VaultID, manifest, now)
 	if err != nil {
 		// Unreachable for a manifest that passed Validate; the family is
 		// derived from the same vocabulary the gate above read.
@@ -246,13 +246,9 @@ func (s *Service) commit(
 	// AccountManifest.Validate does NOT bound it -- the bound is Admit's own,
 	// taken above before anything reads this manifest, so the cast here cannot
 	// wrap a hostile epoch into a negative one.
-	//nolint:exhaustruct_v5 // a fresh epoch carries no failure; the lifecycle CHECK forbids one in preparing.
-	epoch := &account.Epoch{
-		AccountID: admitted.AccountID,
-		KeyEpoch:  int64(manifest.KeyEpoch),
-		State:     account.EpochStatePreparing,
-		CreatedAt: now,
-		UpdatedAt: now,
+	epoch, err := account.NewEpoch(admitted.AccountID, int64(manifest.KeyEpoch), now)
+	if err != nil {
+		return nil, werr.Wrapf(err, "opening the account's key epoch")
 	}
 
 	var persisted *account.Account
@@ -342,7 +338,7 @@ func (s *Service) write(
 
 	if inserted {
 		subject := audit.AccountInVault(admitted.VaultID, admitted.AccountID)
-		_, appendErr := s.auditor.Append(ctx, subject, audit.EventAccountCreated, manifest.Hash(), admitted.CreatedAt)
+		_, appendErr := s.auditor.Append(ctx, subject, audit.EventTypeAccountCreated, manifest.Hash(), admitted.CreatedAt)
 		if appendErr != nil {
 			return nil, werr.Wrapf(appendErr, "recording the admitted account")
 		}
@@ -463,9 +459,9 @@ func (s *Service) RecordAdmissionRefusal(
 func refusalEvent(cause error) (audit.EventType, bool) {
 	switch {
 	case errors.Is(cause, errorz.SignerMaxAccountsReached):
-		return audit.EventAccountRefusedMaxAccounts, true
+		return audit.EventTypeAccountRefusedMaxAccounts, true
 	case errors.Is(cause, errorz.VaultAccountInProgress):
-		return audit.EventAccountRefusedInProgress, true
+		return audit.EventTypeAccountRefusedInProgress, true
 	default:
 		return "", false
 	}

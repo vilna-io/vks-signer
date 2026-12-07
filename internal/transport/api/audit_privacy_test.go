@@ -33,10 +33,10 @@ func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T)
 	userID := uuid.MustParse("01993c3c-0000-7000-8000-000000000a01")
 	const loginSnapshot = "owner-at-first-decision"
 	values := make([]view.AuditEvent, 0, 3)
-	for _, kind := range []audit.ActorKind{audit.ActorHuman, audit.ActorSystem, audit.ActorHistoricalUnknown} {
+	for _, kind := range []audit.ActorKind{audit.ActorKindHuman, audit.ActorKindSystem, audit.ActorKindHistoricalUnknown} {
 		event := fixtureAuditEvent(t, uuid.New())
 		event.ActorKind = kind
-		if kind == audit.ActorHuman {
+		if kind == audit.ActorKindHuman {
 			event.Actor = &audit.Actor{UserID: ids.UserID(userID), LoginSnapshot: loginSnapshot}
 		}
 		values = append(values, view.NewAuditEvent(event))

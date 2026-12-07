@@ -35,7 +35,7 @@ func TestEnumCheckConstraints(t *testing.T) {
 		{"accounts_state_check", "state", stringValues(account.StateValues())},
 		{"account_epochs_state_check", "state", stringValues(account.EpochStateValues())},
 		{"key_material_state_check", "state", stringValues(account.MaterialStateValues())},
-		{"ceremony_attempts_kind_check", "kind", stringValues(account.AttemptKinds())},
+		{"ceremony_attempts_kind_check", "kind", stringValues(account.AttemptKindValues())},
 		{"ceremony_attempts_state_check", "state", stringValues(account.AttemptStateValues())},
 		{"transactions_state_check", "state", stringValues(transactiondomain.StateValues())},
 		{"transactions_decision_check", "decision", stringValues(transactiondomain.DecisionValues())},
@@ -44,7 +44,7 @@ func TestEnumCheckConstraints(t *testing.T) {
 		// No enumerator: this column's CHECK is not the transactions' own kind
 		// vocabulary, it is a narrower business rule ("this column, when set,
 		// is always exactly signing") over ONE member of account's
-		// AttemptKind -- account.AttemptKinds() would wrongly assert this
+		// AttemptKind -- account.AttemptKindValues() would wrongly assert this
 		// column accepts dkg/activation too. The literal is the honest
 		// enumeration of what the CHECK actually allows.
 		{"transactions_signing_attempt_kind_check", "signing_attempt_kind",

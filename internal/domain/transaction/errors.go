@@ -12,6 +12,10 @@ import (
 // different states and a shared vocabulary would be a shared classification
 // the HTTP boundary would have to undo per route.
 var (
+	// ErrInvalidTransaction reports input NewTransaction will not turn into a
+	// row: one the transactions table's own constraints would refuse.
+	ErrInvalidTransaction = errors.New("a transaction cannot be built from this input")
+
 	// ErrUnsupportedProtocol marks a family this build does not link or a
 	// CAIP-2 namespace the protocol vocabulary does not declare.
 	ErrUnsupportedProtocol = errors.New("no transaction implementation is available for this family")

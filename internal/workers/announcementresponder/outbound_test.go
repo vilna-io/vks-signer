@@ -852,7 +852,7 @@ func TestALocalRefusalWhoseAttemptTheNativeFailureAlreadyEndedSaysNothing(t *tes
 	require.NotNil(t, aborted, "the attempt was not live when the native failure ended it")
 
 	recorded, err := worker.failNative(
-		t.Context(), aborted, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
+		t.Context(), aborted.AttemptID, aborted.Kind, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
 	require.NoError(t, err)
 	require.True(t, recorded, "the native failure did not record the terminal transition")
 

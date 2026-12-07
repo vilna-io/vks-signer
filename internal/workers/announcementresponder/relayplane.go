@@ -247,7 +247,7 @@ func (w *Worker) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
 		}
 
 		err := w.evidence.Record(ctx, audit.AccountSubject(binding.AccountID),
-			audit.EventMismatchDetected, binding.AccountManifestHash, w.now())
+			audit.EventTypeMismatchDetected, binding.AccountManifestHash, w.now())
 		if err != nil {
 			return werr.Wrapf(err, "recording a ceremony abort that named another account")
 		}

@@ -224,13 +224,21 @@ func (r *Relay) Stop() {
 	r.withdrawAttachment(nil)
 }
 
+// AbortedAttempt names a live attempt this process ended: the two axes the
+// caller needs to move its row to a terminal state. The row itself is the
+// persisting service's, not the registry's.
+type AbortedAttempt struct {
+	AttemptID ids.AttemptID
+	Kind      account.AttemptKind
+}
+
 // AbortNativeAttempts ends every live computation and reports which attempts
 // were running, so their rows can be moved to a terminal state.
 //
 // It is the native half of shutdown step 6. The database work
 // belongs to the caller: this registry owns no transaction and no attempt
 // row.
-func (r *Relay) AbortNativeAttempts() []*account.Attempt {
+func (r *Relay) AbortNativeAttempts() []*AbortedAttempt {
 	r.mu.Lock()
 
 	live := r.live()
@@ -250,7 +258,7 @@ func (r *Relay) AbortNativeAttempts() []*account.Attempt {
 	r.retryPreferred = nil
 	r.mu.Unlock()
 
-	aborted := make([]*account.Attempt, 0, len(live))
+	aborted := make([]*AbortedAttempt, 0, len(live))
 
 	for _, attempt := range live {
 		// Stopped and cancelled AFTER close, outside the lock: close is what
@@ -265,7 +273,7 @@ func (r *Relay) AbortNativeAttempts() []*account.Attempt {
 		attempt.lease.Stop()
 		attempt.cancel()
 
-		aborted = append(aborted, &account.Attempt{ //nolint:exhaustruct_v5 // the two axes the caller acts on.
+		aborted = append(aborted, &AbortedAttempt{
 			AttemptID: attempt.binding.AttemptID,
 			Kind:      attempt.binding.Kind,
 		})
@@ -278,7 +286,7 @@ func (r *Relay) AbortNativeAttempts() []*account.Attempt {
 // still waiting is released, and the registry forgets it. What comes back is
 // the attempt the caller must move terminal, or nil when this process was not
 // running it at all.
-func (r *Relay) Abort(attemptID ids.AttemptID) *account.Attempt {
+func (r *Relay) Abort(attemptID ids.AttemptID) *AbortedAttempt {
 	r.mu.Lock()
 	attempt, live := r.attempts[attemptID]
 
@@ -305,8 +313,7 @@ func (r *Relay) Abort(attemptID ids.AttemptID) *account.Attempt {
 	attempt.lease.Stop()
 	attempt.cancel()
 
-	//nolint:exhaustruct_v5 // the two axes the caller acts on.
-	return &account.Attempt{AttemptID: attempt.binding.AttemptID, Kind: attempt.binding.Kind}
+	return &AbortedAttempt{AttemptID: attempt.binding.AttemptID, Kind: attempt.binding.Kind}
 }
 
 // Open registers an attempt over a verified roster after a fresh persisted-state

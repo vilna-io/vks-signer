@@ -50,7 +50,7 @@ func (c *Ceremonies) verifyFoundation(ctx context.Context, foundation Foundation
 	// Built from the stored row's own vault and instants: SameImmutableInput
 	// reads the account id, the manifest hash and the manifest bytes, so the
 	// candidate is a comparison vehicle, not a second opinion about the row.
-	candidate, err := account.New(existing.VaultID, foundation.Manifest, existing.CreatedAt)
+	candidate, err := account.NewAccount(existing.VaultID, foundation.Manifest, existing.CreatedAt)
 	if err != nil {
 		return werr.Wrapf(err, "deriving the announced account's chain family")
 	}

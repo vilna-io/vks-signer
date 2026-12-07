@@ -64,7 +64,7 @@ func TestAnnouncingOneIntentTwiceWritesOneRowAndOneEvent(t *testing.T) {
 	require.Equal(t, first.IntentID, second.IntentID)
 	require.Equal(t, first.IntentBytes, second.IntentBytes)
 	require.Len(t, live.auditEvents(t), 1, "a re-announced intent grew the audit chain")
-	require.Equal(t, string(audit.EventTransactionReceived), live.auditEvents(t)[0].EventType)
+	require.Equal(t, audit.EventTypeTransactionReceived, live.auditEvents(t)[0].EventType)
 }
 
 // refusingView is viewFamily with the one difference this test is about: the
@@ -114,7 +114,7 @@ func TestARefusedIntentIsStoredTerminallyAndAnsweredFromTheRow(t *testing.T) {
 
 	events := live.auditEvents(t)
 	require.Len(t, events, 1)
-	require.Equal(t, string(audit.EventTransactionRefused), events[0].EventType)
+	require.Equal(t, audit.EventTypeTransactionRefused, events[0].EventType)
 	require.Equal(t, candidate.IntentHash, events[0].EventPayloadHash)
 
 	_, err = announcements.Announce(t.Context(), pendingTransaction(t))
@@ -863,7 +863,7 @@ func TestRepointableAfterParticipation(t *testing.T) {
 	require.True(t, live.read(t, approved.IntentID).State.Signed())
 	signedEvents := 0
 	for _, event := range live.auditEvents(t) {
-		if event.EventType == string(audit.EventTransactionSigned) {
+		if event.EventType == string(audit.EventTypeTransactionSigned) {
 			signedEvents++
 		}
 	}
@@ -1005,7 +1005,7 @@ func TestAdoptingASigningAttemptRefusesAForgedApproval(t *testing.T) {
 			events := live.auditEvents(t)
 			require.Len(t, events, before+1, "the refusal left no trace")
 			// The page is newest-first, so the refusal is its head.
-			require.Equal(t, string(audit.EventMismatchDetected), events[0].EventType)
+			require.Equal(t, audit.EventTypeMismatchDetected, events[0].EventType)
 		})
 	}
 }

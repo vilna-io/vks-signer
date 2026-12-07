@@ -92,7 +92,7 @@ func TestControlTransactionDecisionRefusesOneIdentifierWithDifferentBytesAndReco
 	frame := self.announce(t, sample.decisionControl())
 
 	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 }
 
 // The same conflict, arriving inside a chain that carries a SECOND
@@ -129,7 +129,7 @@ func TestAConflictWrappedInAFailedRollbackStaysStaleAttempt(t *testing.T) {
 	frame := self.announce(t, sample.decisionControl())
 
 	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
 }
 
 // An intent whose window has already closed cannot be stored at all: the row
@@ -182,7 +182,7 @@ func TestControlTransactionDecisionRefusesAnIntentWhoseChainIDDisagreesWithItsPa
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State)
 	require.Equal(t, transactiondomain.ReasonIntentInvalid, self.store.txn.FailureCode.Val)
 	require.Nil(t, self.store.txn.Decision, "a refused intent carries a manager decision")
-	require.Equal(t, []audit.EventType{audit.EventTransactionRefused}, self.audit.appended,
+	require.Equal(t, []audit.EventType{audit.EventTypeTransactionRefused}, self.audit.appended,
 		"a chain-id-lying intent recorded a reception rather than a refusal")
 }
 
@@ -206,7 +206,7 @@ func TestControlTransactionDecisionRefusesForeignBitcoinInputWithTerminalFrame(t
 	require.NotNil(t, self.store.txn, "a foreign Bitcoin input left no record")
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State)
 	require.Equal(t, transactiondomain.ReasonIntentInvalid, self.store.txn.FailureCode.Val)
-	require.Equal(t, []audit.EventType{audit.EventTransactionRefused}, self.audit.appended)
+	require.Equal(t, []audit.EventType{audit.EventTypeTransactionRefused}, self.audit.appended)
 
 	// A legitimate offer for the account's own script, under its OWN
 	// identifier, is not poisoned by the refused one.
@@ -280,7 +280,7 @@ func TestReusingARefusedIntentIdentifierWithUnusableBytesIsStillAConflict(t *tes
 	require.Contains(t, conflict.Message, "already received with different bytes",
 		"the reuse was answered as a describe refusal rather than as the conflict it is")
 
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded,
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded,
 		"a consumed identifier was reused without a conflict in the evidence chain")
 	require.Equal(t, judged, self.calls.view,
 		"the replacement bytes reached the chain family before the reuse was decided")
@@ -313,7 +313,7 @@ func TestReusingARefusedIntentIdentifierWithOtherBytesIsAConflict(t *testing.T) 
 	require.Equal(t, transactiondomain.StateFailed, self.store.txn.State,
 		"the reused identifier overwrote the refusal it was recorded under")
 	require.Equal(t, foreign.Hash(), self.store.txn.IntentHash)
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded,
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded,
 		"an identifier reused for different bytes was not recorded as a conflict")
 }
 
@@ -586,7 +586,7 @@ func TestControlSigningAttemptRecordsAReusedAttemptIdentifierBeforeRefusingIt(t 
 
 	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
 	require.Contains(t, refusal.Message, "already adopted for different input")
-	require.Equal(t, []audit.EventType{audit.EventMismatchDetected}, self.evidence.recorded,
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded,
 		"a reused signing identifier left no evidence")
 	requireCorrelation(t, refusal,
 		sample.accountAxes().withAttempt(attempt).withResource(sample.intent().IntentID))

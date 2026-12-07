@@ -412,7 +412,7 @@ func fixtureAuditEvent(t *testing.T, eventID uuid.UUID) *audit.Event {
 		SignerID:          signerID,
 		Sequence:          0,
 		PreviousEventHash: null.Null[string]{},
-		EventType:         string(audit.EventHubPaired),
+		EventType:         audit.EventTypeHubPaired,
 		EventPayloadHash:  "",
 		CanonicalBytes:    []byte("CANONICAL-AUDIT-BYTES-MUST-NOT-REACH-A-RESPONSE"),
 		CanonicalHash:     fixtureCanonicalHash,

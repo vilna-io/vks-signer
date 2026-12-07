@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -67,25 +68,37 @@ type Vault struct {
 	UpdatedAt  time.Time
 }
 
-// New adopts a vault manifest as a fresh invitation: state invited, no
-// decision. The manifest's own window is carried beside it so the sweep and
-// the decide path can judge staleness against wall-clock time (the R-11c
-// rule, unchanged from the invitation era).
-func New(id ids.VaultID, manifest artifacts.VaultManifest, receivedAt, expiresAt time.Time) *Vault {
-	now := receivedAt
+// Params is what an announced vault is adopted from: the identifier the
+// manifest names, the manifest itself, and the instant its window closes.
+type Params struct {
+	VaultID   ids.VaultID
+	Manifest  artifacts.VaultManifest
+	ExpiresAt time.Time
+}
+
+// NewVault adopts a vault manifest as a fresh invitation: state invited, no
+// decision, received now. The manifest's own window is carried beside it so
+// the sweep and the decide path can judge staleness against wall-clock time.
+// The window must close after the instant the manifest was received (the
+// vaults table holds the same rule): a row that expired before it arrived
+// would be an invitation nobody could answer.
+func NewVault(params Params, now time.Time) (*Vault, error) {
+	if !params.ExpiresAt.After(now) {
+		return nil, werr.Wrapf(ErrInvalidVault, "the window closes at %s, not after %s", params.ExpiresAt, now)
+	}
 
 	return &Vault{
-		VaultID:    id,
+		VaultID:    params.VaultID,
 		State:      StateInvited,
-		VaultHash:  manifest.Hash(),
-		Manifest:   manifest,
-		ReceivedAt: receivedAt,
-		ExpiresAt:  expiresAt,
+		VaultHash:  params.Manifest.Hash(),
+		Manifest:   params.Manifest,
+		ReceivedAt: now,
+		ExpiresAt:  params.ExpiresAt,
 		DecidedAt:  null.Null[time.Time]{},
 		Acceptance: nil,
 		CreatedAt:  now,
 		UpdatedAt:  now,
-	}
+	}, nil
 }
 
 // Clone returns a deep copy, safe to hand to a path that mutates decision
@@ -116,7 +129,13 @@ func (v *Vault) SameManifest(other *Vault) bool {
 		return false
 	}
 
-	return bytes.Equal(v.Manifest.Canonical(), other.Manifest.Canonical())
+	return v.HoldsManifest(other.Manifest)
+}
+
+// HoldsManifest reports whether the vault stores exactly this manifest, byte
+// for byte in canonical form.
+func (v *Vault) HoldsManifest(manifest artifacts.VaultManifest) bool {
+	return v != nil && bytes.Equal(v.Manifest.Canonical(), manifest.Canonical())
 }
 
 // SameImmutableInput reports whether two vault rows describe the same

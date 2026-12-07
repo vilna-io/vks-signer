@@ -147,7 +147,7 @@ func (w *Worker) settleIntent(
 ) (*pairing.SignerFrame, error) {
 	if value.IntentHash != intent.Hash() || !bytes.Equal(value.IntentBytes, canonicalBytes) {
 		err := w.evidence.Record(
-			ctx, audit.AccountSubject(value.AccountID), audit.EventMismatchDetected, value.IntentHash, w.now())
+			ctx, audit.AccountSubject(value.AccountID), audit.EventTypeMismatchDetected, value.IntentHash, w.now())
 		if err != nil {
 			return nil, werr.Wrapf(err, "recording the intent conflict")
 		}
@@ -324,7 +324,7 @@ func (w *Worker) refuseIntent(
 ) (*pairing.SignerFrame, error) {
 	switch {
 	case errors.Is(cause, errorz.TransactionImmutableMismatch):
-		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, intentHash, w.now())
+		err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, intentHash, w.now())
 		if err != nil {
 			return nil, werr.Wrapf(err, "recording the transaction conflict")
 		}
@@ -377,7 +377,7 @@ func (w *Worker) refuseSigning(
 ) (*pairing.SignerFrame, error) {
 	switch {
 	case errors.Is(cause, account.ErrAttemptConflict):
-		err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, intentHash, w.now())
+		err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, intentHash, w.now())
 		if err != nil {
 			return nil, werr.Wrapf(err, "recording the signing attempt conflict")
 		}
@@ -461,21 +461,21 @@ func (w *Worker) receivedIntent(
 			"this intent names a manifest or key epoch this signer did not activate", control), nil
 	}
 
-	//nolint:exhaustruct_v5 // a pending transaction carries no description, decision or result yet.
-	return &transactiondomain.Transaction{
+	received, err := transactiondomain.NewTransaction(transactiondomain.Params{
 		IntentID:    ids.IntentID(intent.IntentID),
 		AccountID:   accountID,
 		KeyEpoch:    existing.KeyEpoch,
 		Kind:        intent.Kind,
 		ChainGID:    intent.ChainGID,
-		State:       transactiondomain.StatePendingDecision,
 		IntentBytes: canonicalBytes,
 		IntentHash:  intent.Hash(),
-		ReceivedAt:  now,
 		ExpiresAt:   expiresAt,
-		CreatedAt:   now,
-		UpdatedAt:   now,
-	}, nil, nil
+	}, now)
+	if err != nil {
+		return nil, nil, werr.Wrapf(err, "storing the announced transaction")
+	}
+
+	return received, nil, nil
 }
 
 // intentDecodeClass names WHICH half of the decode gate failed, in a closed

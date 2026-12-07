@@ -37,6 +37,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 	"github.com/vilna-io/vks-signer/pkg/secretbuf"
 )
 
@@ -422,7 +423,7 @@ func newMPCParty(t *testing.T) *mpcParty {
 // storedVault is the vault row every party holds: accepted, with the manifest
 // it accepted and the hash of exactly those bytes.
 func (v *mpcVault) storedVault() *vault.Vault {
-	stored := vault.New(v.vaultID, v.vault, v.now.Add(-time.Hour), v.now.Add(time.Hour))
+	stored := fakevault.New(v.vaultID, v.vault, v.now.Add(-time.Hour), v.now.Add(time.Hour))
 	stored.State = vault.StateAccepted
 
 	return stored
@@ -433,7 +434,7 @@ func (v *mpcVault) storedVault() *vault.Vault {
 func (v *mpcVault) storedAccount(t *testing.T) *account.Account {
 	t.Helper()
 
-	stored, err := account.New(v.vaultID, v.account, v.now)
+	stored, err := account.NewAccount(v.vaultID, v.account, v.now)
 	require.NoError(t, err)
 
 	return stored

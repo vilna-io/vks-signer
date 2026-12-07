@@ -39,7 +39,7 @@ type AuditEvent struct {
 func NewAuditEvent(value *audit.Event) AuditEvent {
 	kind := value.ActorKind
 	if kind == "" {
-		kind = audit.ActorHistoricalUnknown
+		kind = audit.ActorKindHistoricalUnknown
 	}
 	actor := AuditActor{Kind: string(kind), UserID: null.Null[uuid.UUID]{}, LoginSnapshot: null.Null[string]{}}
 	if value.Actor != nil {
@@ -55,7 +55,7 @@ func NewAuditEvent(value *audit.Event) AuditEvent {
 		VaultID:           uuidFrom(value.VaultID),
 		AccountID:         uuidFrom(value.AccountID),
 		Sequence:          value.Sequence,
-		EventType:         value.EventType,
+		EventType:         string(value.EventType),
 		EventPayloadHash:  value.EventPayloadHash,
 		PreviousEventHash: "",
 		CanonicalHash:     value.CanonicalHash,

@@ -47,7 +47,7 @@ func TestConcurrentAppendsEachGetTheirOwnLink(t *testing.T) {
 			<-start
 
 			results <- live.manager.Do(t.Context(), func(ctx context.Context) error {
-				_, err := live.service.Append(ctx, audit.Subject{}, audit.EventHubPaired, "", time.Now().UTC())
+				_, err := live.service.Append(ctx, audit.Subject{}, audit.EventTypeHubPaired, "", time.Now().UTC())
 
 				return err
 			})
@@ -79,7 +79,7 @@ func TestAnAppendRolledBackLeavesNoLink(t *testing.T) {
 
 	err := live.manager.Do(t.Context(), func(ctx context.Context) error {
 		_, appendErr := live.service.Append(
-			ctx, audit.Subject{}, audit.EventHubPaired, "", time.Now().UTC())
+			ctx, audit.Subject{}, audit.EventTypeHubPaired, "", time.Now().UTC())
 		require.NoError(t, appendErr)
 
 		return sentinel

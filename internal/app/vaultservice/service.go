@@ -116,11 +116,6 @@ func New(
 	}
 }
 
-func vaultOf(manifest artifacts.VaultManifest) *vault.Vault {
-	//nolint:exhaustruct_v5 // a comparison shell: only the Manifest field is read.
-	return &vault.Vault{Manifest: manifest}
-}
-
 // NewAuthenticated composes management access; New remains the worker's automatic-business constructor.
 func NewAuthenticated(authorizer Authorizer,
 	auditor AuditAppender,
@@ -271,12 +266,15 @@ func (s *Service) persistManifest(
 	}
 
 	now := s.now()
-	candidate := vault.New(
-		ids.VaultID(manifest.VaultID),
-		manifest,
-		now,
-		time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(),
-	)
+	candidate, err := vault.NewVault(vault.Params{
+		VaultID:   ids.VaultID(manifest.VaultID),
+		Manifest:  manifest,
+		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(),
+	}, now)
+	if err != nil {
+		return nil, false, werr.Wrapf(err, "adopting the announced vault")
+	}
+
 	inserted, err := s.repo.Insert(ctx, candidate)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "inserting vault")
@@ -308,7 +306,7 @@ func (s *Service) findMatchingManifest(
 	if err != nil {
 		return nil, werr.Wrapf(err, "finding vault manifest")
 	}
-	if existing != nil && !existing.SameManifest(vaultOf(manifest)) {
+	if existing != nil && !existing.HoldsManifest(manifest) {
 		// workers/announcementresponder's Announce escape path (conflicting()) classifies
 		// this refusal via errors.Is against errorz.VaultImmutableMismatch
 		// to separate a conflict from a retryable fault.

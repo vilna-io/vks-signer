@@ -265,7 +265,7 @@ func (*Encoder) TransactionResult(
 func (*Encoder) AuditInsert(value *audit.Event) sqlc.AuditEventInsertParams {
 	kind := value.ActorKind
 	if kind == "" {
-		kind = audit.ActorHistoricalUnknown
+		kind = audit.ActorKindHistoricalUnknown
 	}
 	userID := pgtype.UUID{Bytes: [16]byte{}, Valid: false}
 	login := pgtype.Text{String: "", Valid: false}
@@ -279,7 +279,7 @@ func (*Encoder) AuditInsert(value *audit.Event) sqlc.AuditEventInsertParams {
 		EventID: value.EventID.UUID(), SignerID: value.SignerID.UUID(),
 		VaultID: uuidNull(value.VaultID), AccountID: uuidNull(value.AccountID),
 		Sequence: value.Sequence, PreviousEventHash: textNull(value.PreviousEventHash),
-		EventType: value.EventType, EventPayloadHash: value.EventPayloadHash,
+		EventType: string(value.EventType), EventPayloadHash: value.EventPayloadHash,
 		CanonicalBytes: value.CanonicalBytes, CanonicalHash: value.CanonicalHash,
 		IdentitySignature: value.IdentitySignature,
 		CreatedAt:         timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),

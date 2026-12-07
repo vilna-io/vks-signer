@@ -33,7 +33,7 @@ func TestAnActivationResponseReplaysByteForByteIncludingItsQuorumSignature(t *te
 
 	committed, err := live.ceremonies.Succeed(t.Context(), accountservice.Outcome{
 		AttemptID: id, Response: first, Material: nil,
-		EpochState: account.EpochStateAttested, AuditEvent: audit.EventActivationSigned,
+		EpochState: account.EpochStateAttested, AuditEvent: audit.EventTypeActivationSigned,
 	})
 	require.NoError(t, err)
 
@@ -118,7 +118,7 @@ func TestRecordOutcomeRefusesTerminatedAccount(t *testing.T) {
 		},
 		Material:   live.material(seeded, account.MaterialStatePending),
 		EpochState: account.EpochStateAttested,
-		AuditEvent: audit.EventDKGAttestationEmitted,
+		AuditEvent: audit.EventTypeDKGAttestationEmitted,
 	})
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateFailed, committed.State)

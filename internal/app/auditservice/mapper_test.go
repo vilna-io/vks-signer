@@ -33,7 +33,7 @@ func TestToListAndCountRespProjectsTheChainAndItsEnvelope(t *testing.T) {
 			EventID:           eventID,
 			SignerID:          signerID,
 			Sequence:          0,
-			EventType:         string(audit.EventHubPaired),
+			EventType:         audit.EventTypeHubPaired,
 			CanonicalBytes:    []byte("canonical"),
 			CanonicalHash:     "sha256:head",
 			IdentitySignature: []byte("signature"),

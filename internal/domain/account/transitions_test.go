@@ -599,7 +599,7 @@ func TestMaterialUsableForWalksEveryKind(t *testing.T) {
 	}
 
 	for _, state := range account.MaterialStateValues() {
-		for _, kind := range account.AttemptKinds() {
+		for _, kind := range account.AttemptKindValues() {
 			t.Run(string(state)+"/"+string(kind), func(t *testing.T) {
 				t.Parallel()
 

@@ -148,7 +148,7 @@ func TestAnnounceRefusesABitcoinSpendingAnotherAccountsInput(t *testing.T) {
 
 	require.Equal(t, 1, repo.insertCalls, "the refusal is one write, and the insert is it")
 	require.Len(t, auditor.appends, 1, "the refusal recorded no evidence")
-	require.Equal(t, audit.EventTransactionRefused, auditor.appends[0].eventType)
+	require.Equal(t, audit.EventTypeTransactionRefused, auditor.appends[0].eventType)
 	require.Equal(t, candidate.IntentHash, auditor.appends[0].payloadHash)
 
 	// The redelivery every hostile Hub gets for free: the same control again.
@@ -213,7 +213,7 @@ func TestAnnounceRefusesMalformedTronActions(t *testing.T) {
 			require.Empty(t, stored.View.Body)
 			require.Empty(t, stored.View.Digests)
 			require.Len(t, auditor.appends, 1)
-			require.Equal(t, audit.EventTransactionRefused, auditor.appends[0].eventType)
+			require.Equal(t, audit.EventTypeTransactionRefused, auditor.appends[0].eventType)
 			_, err = announcements.Announce(
 				t.Context(),
 				familyCandidate(t, intent.ChainGID, intent.Kind, intent.Payload),

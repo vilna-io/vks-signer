@@ -247,7 +247,7 @@ func (w *Worker) refuseCertificate(
 		return nil, cause
 	}
 
-	err := w.evidence.Record(ctx, subject, audit.EventMismatchDetected, certificateHash, w.now())
+	err := w.evidence.Record(ctx, subject, audit.EventTypeMismatchDetected, certificateHash, w.now())
 	if err != nil {
 		return nil, werr.Wrapf(err, "recording the certificate conflict")
 	}
