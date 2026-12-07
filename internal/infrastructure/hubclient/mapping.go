@@ -41,10 +41,10 @@ func encodeSignerFrame(
 		return encodeDirectoryRequest(frame.DirectoryRequest)
 	case pairing.SignerFrameError:
 		return encodeErrorFrame(frame.Error)
-	case pairing.SignerFrameUnknown:
+	case pairing.SignerFrameUnknown, "":
 		return nil, unmappable("outbound frame has no class")
 	default:
-		return nil, unmappable("outbound frame class %d is not in the V1 contract", frame.Kind)
+		return nil, unmappable("outbound frame class %q is not in the V1 contract", frame.Kind)
 	}
 }
 
@@ -175,7 +175,7 @@ func encodeResponse(response *pairing.ControlResponse) (*relayv1.SignerFrame, er
 	case pairing.ResponseTransactionResult:
 		frame.SetTransactionResult(relayv1.TransactionResult_builder{Canonical: response.Artifact.Canonical}.Build())
 	default:
-		return nil, unmappable("response class %d is not in the V1 contract", response.Class)
+		return nil, unmappable("response class %q is not in the V1 contract", response.Class)
 	}
 
 	return frame, nil

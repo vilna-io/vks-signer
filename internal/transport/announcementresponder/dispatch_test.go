@@ -271,7 +271,7 @@ func TestEveryControlClassReachesTheWorkerSeam(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	classes := pairing.ControlClasses()
+	classes := pairing.ControlClassValues()
 	for _, class := range classes {
 		stream.push(t, controlFrame(class, ids.AttemptID(uuid.New())))
 	}

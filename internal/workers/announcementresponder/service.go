@@ -273,7 +273,7 @@ func (w *Worker) Announce(
 	case pairing.ControlAccountClosed:
 		return w.accountClosed(ctx, about)
 	default:
-		return nil, werr.Wrapf(errorz.BackendFailure, "control class %d is not one this signer handles", control.Class)
+		return nil, werr.Wrapf(errorz.BackendFailure, "control class %q is not one this signer handles", control.Class)
 	}
 }
 

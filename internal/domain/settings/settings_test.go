@@ -10,7 +10,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-func TestSettingsValidateAcceptsTheDeclaredRange(t *testing.T) {
+func TestNewSettingsAcceptsTheDeclaredRange(t *testing.T) {
 	t.Parallel()
 
 	for _, maxAccounts := range []int{
@@ -18,21 +18,20 @@ func TestSettingsValidateAcceptsTheDeclaredRange(t *testing.T) {
 		settings.DefaultMaxAccounts,
 		settings.MaxMaxAccounts,
 	} {
-		value := settings.Settings{MaxAccounts: maxAccounts, UpdatedAt: time.UnixMilli(1).UTC()}
-		require.NoError(t, value.Validate(), "max_accounts %d", maxAccounts)
+		_, err := settings.NewSettings("", "", settings.HubNameStatusUnknown, maxAccounts, time.UnixMilli(1).UTC())
+		require.NoError(t, err, "max_accounts %d", maxAccounts)
 	}
 }
 
-// TestSettingsValidateRefusesBothSidesAroundTheRange is the caller-facing half
+// TestNewSettingsRefusesBothSidesAroundTheRange is the caller-facing half
 // of settings_max_accounts_check: the refusal arrives as a 400 with a reason,
 // not as a 500 from the constraint. A zero is refused rather than defaulted --
 // the value arrived from a caller that meant to say something.
-func TestSettingsValidateRefusesBothSidesAroundTheRange(t *testing.T) {
+func TestNewSettingsRefusesBothSidesAroundTheRange(t *testing.T) {
 	t.Parallel()
 
 	for _, maxAccounts := range []int{0, -1, settings.MaxMaxAccounts + 1} {
-		value := settings.Settings{MaxAccounts: maxAccounts, UpdatedAt: time.UnixMilli(1).UTC()}
-		err := value.Validate()
+		_, err := settings.NewSettings("", "", settings.HubNameStatusUnknown, maxAccounts, time.UnixMilli(1).UTC())
 		require.ErrorIs(t, err, errorz.SignerSettingsInvalid, "max_accounts %d", maxAccounts)
 	}
 }

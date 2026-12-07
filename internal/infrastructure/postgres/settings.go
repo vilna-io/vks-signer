@@ -145,13 +145,18 @@ func decodeSettings(row sqlc.Setting) (*domainsettings.Settings, error) {
 		return nil, err
 	}
 
-	return &domainsettings.Settings{
-		Name:          domainsettings.Name(row.Name),
-		HubName:       row.HubName,
-		HubNameStatus: status,
-		MaxAccounts:   int(row.MaxAccounts),
-		UpdatedAt:     row.UpdatedAt.Time.UTC(),
-	}, nil
+	settings, err := domainsettings.NewSettings(
+		domainsettings.Name(row.Name),
+		row.HubName,
+		status,
+		int(row.MaxAccounts),
+		row.UpdatedAt.Time.UTC(),
+	)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "stored signer settings are invalid")
+	}
+
+	return settings, nil
 }
 
 // parseHubNameStatus refuses a value outside the closed vocabulary. The

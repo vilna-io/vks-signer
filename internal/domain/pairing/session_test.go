@@ -113,24 +113,6 @@ func TestControlKeySeparatesClassesSharingAnIdentifier(t *testing.T) {
 	require.NotEqual(t, activation.Key(), signing.Key())
 }
 
-// Every declared class must name itself: a class that fell through to
-// "unknown" would silently merge with every other unnamed class in the key.
-func TestEveryControlClassIsNamedDistinctly(t *testing.T) {
-	t.Parallel()
-
-	seen := make(map[string]pairing.ControlClass, len(pairing.ControlClasses()))
-
-	for _, class := range pairing.ControlClasses() {
-		name := class.String()
-		require.NotEqual(t, "unknown", name, "class %d has no name", class)
-
-		previous, duplicate := seen[name]
-		require.False(t, duplicate, "classes %d and %d share the name %q", previous, class, name)
-
-		seen[name] = class
-	}
-}
-
 // The same for the closed peer-error vocabulary, whose action is fixed per
 // code: two codes rendering as one name would misreport which action was taken.
 func TestEveryErrorCodeIsNamedDistinctly(t *testing.T) {
@@ -176,20 +158,30 @@ func TestEverySignerNameStatusIsNamedDistinctly(t *testing.T) {
 		"a status this build has no name for must read as the unspecified one, not panic")
 }
 
-func TestEveryResponseClassIsNamedDistinctly(t *testing.T) {
+// The class names are the text the semantic key and the logs carry, so they
+// stay what they were before the classes became string enums.
+func TestClassNamesAreTheirPublishedText(t *testing.T) {
 	t.Parallel()
 
-	seen := make(map[string]pairing.ResponseClass, len(pairing.ResponseClasses()))
-
-	for _, class := range pairing.ResponseClasses() {
-		name := class.String()
-		require.NotEqual(t, "unknown", name, "class %d has no name", class)
-
-		previous, duplicate := seen[name]
-		require.False(t, duplicate, "classes %d and %d share the name %q", previous, class, name)
-
-		seen[name] = class
+	control := make([]string, 0, len(pairing.ControlClassValues()))
+	for _, class := range pairing.ControlClassValues() {
+		control = append(control, class.String())
 	}
+
+	require.Equal(t, []string{
+		"vault_invitation", "account_manifest", "activation_request", "account_certificate",
+		"transaction_decision", "signing_attempt", "account_closed",
+	}, control)
+
+	response := make([]string, 0, len(pairing.ResponseClassValues()))
+	for _, class := range pairing.ResponseClassValues() {
+		response = append(response, class.String())
+	}
+
+	require.Equal(t, []string{
+		"vault_acceptance", "dkg_attestation", "activation_attestation",
+		"certificate_acceptance", "transaction_approval", "transaction_result",
+	}, response)
 }
 
 // The secret boundary, on the one type in this package that carries

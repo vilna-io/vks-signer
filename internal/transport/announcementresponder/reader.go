@@ -151,11 +151,11 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 		return nil
 	case pairing.HubFrameDirectoryActivity:
 		return nil
-	case pairing.HubFrameUnknown:
+	case pairing.HubFrameUnknown, "":
 		return terminal("the Hub sent a frame outside the V1 contract")
 	}
 
-	return terminal("the Hub sent frame kind %d, which is outside the V1 contract", frame.Kind)
+	return terminal("the Hub sent frame kind %q, which is outside the V1 contract", frame.Kind)
 }
 
 // acceptHeartbeat records liveness and checks that the beat is this session's.
