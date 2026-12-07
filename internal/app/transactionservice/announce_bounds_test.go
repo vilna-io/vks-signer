@@ -29,7 +29,7 @@ import (
 func (l *liveTransactions) absent(t *testing.T, intentID ids.IntentID) *transactiondomain.Transaction {
 	t.Helper()
 
-	value, err := l.repo.GetByIntentID(t.Context(), intentID)
+	value, _, err := l.repo.GetByIntentID(t.Context(), intentID)
 	require.NoError(t, err)
 
 	return value

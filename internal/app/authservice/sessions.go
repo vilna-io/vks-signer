@@ -25,11 +25,11 @@ func (s *Service) CreateSession(ctx context.Context, dto CreateSessionDTO) (view
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("ValidatePasswordInput", err)
 	}
-	snapshot, err := s.users.GetUserByLogin(ctx, login)
+	snapshot, found, err := s.users.GetUserByLogin(ctx, login)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("GetUserByLogin", err)
 	}
-	if snapshot == nil || snapshot.State == auth.UserStateDeleted {
+	if !found || snapshot.State == auth.UserStateDeleted {
 		err = s.hasher.VerifyDummy(ctx, dto.Password)
 		if err != nil {
 			return view.AuthIssuedSession{}, operationError("VerifyDummy", err)
@@ -116,18 +116,18 @@ func (s *Service) Authenticate(ctx context.Context, token string, activity bool)
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
 	clear(raw)
-	session, err := s.sessions.GetSessionByVerifier(ctx, sha256.Sum256([]byte(token)))
+	session, found, err := s.sessions.GetSessionByVerifier(ctx, sha256.Sum256([]byte(token)))
 	if err != nil {
 		return auth.Principal{}, operationError("GetSessionByVerifier", err)
 	}
-	if session == nil {
+	if !found {
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
-	user, err := s.users.GetUser(ctx, session.UserID)
+	user, found, err := s.users.GetUser(ctx, session.UserID)
 	if err != nil {
 		return auth.Principal{}, operationError("GetUser", err)
 	}
-	if user == nil {
+	if !found {
 		return auth.Principal{}, auth.ErrUnauthorized
 	}
 	p, err := auth.NewPrincipal(*session, *user)
@@ -218,7 +218,7 @@ func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.A
 	if !loginAllowed(user, now) {
 		return view.AuthIssuedSession{}, auth.ErrUnauthorized
 	}
-	active, err := s.totp.GetActiveTOTP(ctx, user.ID)
+	active, _, err := s.totp.GetActiveTOTP(ctx, user.ID)
 	if err != nil {
 		return view.AuthIssuedSession{}, operationError("GetActiveTOTP", err)
 	}

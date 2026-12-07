@@ -19,7 +19,7 @@ import (
 // key on it are the account as the chain family sees it — never key material,
 // only what the ceremony published (chain.Account).
 type AnnouncementAccounts interface {
-	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
+	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 }
 
 // viewIntent resolves the local account and chain family, then computes the
@@ -37,12 +37,12 @@ func (a *Announcements) viewIntent(
 	candidate *transactiondomain.Transaction,
 	intent *artifacts.TransactionIntent,
 ) error {
-	owner, err := a.accounts.GetByAccountID(ctx, candidate.AccountID)
+	owner, found, err := a.accounts.GetByAccountID(ctx, candidate.AccountID)
 	if err != nil {
 		return werr.Wrapf(err, "reading the account the intent names")
 	}
 
-	if owner == nil {
+	if !found {
 		return werr.Wrapf(
 			errorz.TransactionIntentRefused,
 			"the intent names account %s this signer never admitted",

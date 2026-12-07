@@ -15,8 +15,8 @@ import (
 )
 
 type Repository interface {
-	GetByIntentID(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, error)
-	GetLockByIntentID(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, error)
+	GetByIntentID(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, bool, error)
+	GetLockByIntentID(ctx context.Context, intentID ids.IntentID) (*transactiondomain.Transaction, bool, error)
 	UpdateDecision(ctx context.Context, value *transactiondomain.Transaction) (int64, error)
 	SelectAll(
 		ctx context.Context,
@@ -112,12 +112,12 @@ func (s *Service) Find(ctx context.Context, principal auth.Principal, intentID i
 	if authorizationErr != nil {
 		return FindResp{}, authorizationErr
 	}
-	value, err := s.repo.GetByIntentID(ctx, intentID)
+	value, found, err := s.repo.GetByIntentID(ctx, intentID)
 	if err != nil {
 		return FindResp{}, werr.Wrapf(err, "getting transaction intent")
 	}
 
-	if value == nil {
+	if !found {
 		return FindResp{}, werr.Wrapf(errorz.TransactionNotFound, "this signer has no transaction with that identifier")
 	}
 

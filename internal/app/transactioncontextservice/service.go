@@ -27,7 +27,7 @@ type Authorizer interface {
 	) (auth.Actor, error)
 }
 type Transactions interface {
-	GetByIntentID(ctx context.Context, intentID ids.IntentID) (*tx.Transaction, error)
+	GetByIntentID(ctx context.Context, intentID ids.IntentID) (*tx.Transaction, bool, error)
 }
 type Sources interface {
 	Get(ctx context.Context, chain string) (rpcsource.Source, bool, error)
@@ -142,11 +142,11 @@ func (s *Service) readAuthorized(
 	if authorizeErr != nil {
 		return capturedRead{}, werr.Wrapf(authorizeErr, "authorizing transaction context")
 	}
-	stored, readErr := s.transactions.GetByIntentID(ctx, intentID)
+	stored, found, readErr := s.transactions.GetByIntentID(ctx, intentID)
 	if readErr != nil {
 		return capturedRead{}, werr.Wrapf(readErr, "reading context intent")
 	}
-	if stored == nil {
+	if !found {
 		return capturedRead{}, werr.Wrap(errorz.TransactionNotFound)
 	}
 	var captured capturedRead

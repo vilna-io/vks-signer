@@ -183,12 +183,12 @@ func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
 	require.Contains(t, frame.Error.Message, "already adopted for different input")
 
 	// Nothing was born: no account, no epoch, and no MPC work started.
-	admitted, err := postgres.NewAccountRepo(stage.handle).GetByAccountID(
+	admitted, _, err := postgres.NewAccountRepo(stage.handle).GetByAccountID(
 		t.Context(), ids.AccountID(fresh.accountID))
 	require.NoError(t, err)
 	require.Nil(t, admitted, "a refused attempt left an admitted account behind")
 
-	epoch, err := postgres.NewEpochRepo(stage.handle).GetByAccountIDAndKeyEpoch(
+	epoch, _, err := postgres.NewEpochRepo(stage.handle).GetByAccountIDAndKeyEpoch(
 		t.Context(), ids.AccountID(fresh.accountID), 0)
 	require.NoError(t, err)
 	require.Nil(t, epoch, "a refused attempt left an account epoch behind")
@@ -327,7 +327,7 @@ func (r *raceStage) seedVault(t *testing.T, sample *fixture) {
 
 		require.True(t, inserted)
 
-		row, err := vaults.GetLockByVaultID(ctx, ids.VaultID(sample.vaultID))
+		row, _, err := vaults.GetLockByVaultID(ctx, ids.VaultID(sample.vaultID))
 		if err != nil {
 			return err
 		}
@@ -580,10 +580,10 @@ func assertAdmissionRetriesAfterVaultRelease(t *testing.T, stage *raceStage, fre
 	require.ErrorIs(t, err, errorz.VaultAccountInProgress)
 	require.Nil(t, frame, "a transient local slot closed the Hub's attempt")
 	accounts := postgres.NewAccountRepo(stage.handle)
-	stored, err := accounts.GetByAccountID(t.Context(), pending.account.AccountID)
+	_, found, err := accounts.GetByAccountID(t.Context(), pending.account.AccountID)
 	require.NoError(t, err)
-	require.Nil(t, stored, "the blocked control admitted an account")
-	epoch, err := postgres.NewEpochRepo(stage.handle).
+	require.False(t, found)
+	epoch, _, err := postgres.NewEpochRepo(stage.handle).
 		GetByAccountIDAndKeyEpoch(t.Context(), pending.account.AccountID, 0)
 	require.NoError(t, err)
 	require.Nil(t, epoch, "the blocked control admitted an epoch")
@@ -596,9 +596,9 @@ func assertAdmissionRetriesAfterVaultRelease(t *testing.T, stage *raceStage, fre
 	// Retry the exact original control; the existing execution seam ends this test's run.
 	_, err = pending.worker.Announce(t.Context(), pending.control, nil)
 	require.NoError(t, err)
-	stored, err = accounts.GetByAccountID(t.Context(), pending.account.AccountID)
+	_, found, err = accounts.GetByAccountID(t.Context(), pending.account.AccountID)
 	require.NoError(t, err)
-	require.NotNil(t, stored)
+	require.True(t, found)
 	attempt, err = stage.ceremonies.Attempt(t.Context(), pending.control.AttemptID)
 	require.NoError(t, err)
 	require.NotNil(t, attempt)

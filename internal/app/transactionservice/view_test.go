@@ -231,9 +231,9 @@ func TestAnnounceRefusesWhenViewRefuses(t *testing.T) {
 	require.NotErrorIs(t, err, chain.ErrIntentInvalid,
 		"the caller's answer is built from the row, so the family's cause does not ride on it")
 
-	stored, readErr := repo.GetByIntentID(t.Context(), pendingTransaction(t).IntentID)
+	stored, found, readErr := repo.GetByIntentID(t.Context(), pendingTransaction(t).IntentID)
 	require.NoError(t, readErr)
-	require.NotNil(t, stored, "a refused view stored no row")
+	require.True(t, found)
 	require.Equal(t, transactiondomain.StateFailed, stored.State,
 		"a refused view left the row decidable")
 	require.True(t, stored.FailureCode.Valid)

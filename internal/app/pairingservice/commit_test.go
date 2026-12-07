@@ -36,9 +36,9 @@ func TestConfirmCommitsThePairingAndItsAuditInOneTransaction(t *testing.T) {
 	committed, err := live.service.Confirm(t.Context())
 	require.NoError(t, err)
 
-	stored, err := live.pairings.Get(t.Context())
+	stored, found, err := live.pairings.Get(t.Context())
 	require.NoError(t, err)
-	require.NotNil(t, stored)
+	require.True(t, found)
 	require.Equal(t, committed.Item.HubID, stored.HubID.UUID())
 	require.Equal(t, testRelayAddress, stored.Endpoint)
 
@@ -63,9 +63,9 @@ func TestConfirmLeavesNoPairingRowWhenTheAuditAppendFails(t *testing.T) {
 	_, err = live.service.Confirm(t.Context())
 	require.Error(t, err)
 
-	stored, err := live.pairings.Get(t.Context())
+	_, found, err := live.pairings.Get(t.Context())
 	require.NoError(t, err)
-	require.Nil(t, stored, "a pairing survived an audit failure")
+	require.False(t, found)
 
 	require.Zero(t, live.count(t, "SELECT count(*) FROM hub_pairing"))
 	require.Zero(t, live.count(t, "SELECT count(*) FROM audit_events"))

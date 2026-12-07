@@ -41,9 +41,9 @@ func (s *Service) DecideAuthenticated(
 	}
 
 	intentID := ids.IntentID(dto.TransactionID)
-	decidedAt := decisionInstant(s.now())
+	signedAt := decisionInstant(s.now())
 
-	current, settled, err := s.readAuthenticated(ctx, principal, intentID, decision, decidedAt)
+	current, settled, err := s.readAuthenticated(ctx, principal, intentID, decision, signedAt)
 	if err != nil {
 		return DecideResp{}, err
 	}
@@ -52,7 +52,7 @@ func (s *Service) DecideAuthenticated(
 		return s.respMapper.ToOneResp(current), nil
 	}
 
-	proposed := proposedDecision(current, decision, decidedAt)
+	proposed := proposedDecision(current, decision, signedAt)
 
 	signedBytes, err := s.sign(ctx, current, proposed, effects.verdict)
 	if err != nil {
@@ -109,16 +109,16 @@ func (s *Service) settle(
 	value *transactiondomain.Transaction,
 	decision transactiondomain.Decision,
 	now time.Time,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	switch {
 	case value == nil:
-		return nil, werr.Wrapf(transactiondomain.ErrNotFound, "this signer has no transaction with that identifier")
+		return nil, false, werr.Wrapf(transactiondomain.ErrNotFound, "this signer has no transaction with that identifier")
 
 	case value.Decision != nil && value.Decision.Decision == decision:
-		return value.Clone(), nil
+		return value.Clone(), true, nil
 
 	case value.Decision != nil:
-		return nil, werr.Wrapf(
+		return nil, false, werr.Wrapf(
 			errors.Join(errorz.TransactionDecisionConflict, transactiondomain.ErrDecisionConflict),
 			"this transaction already carries a different manager decision",
 		)
@@ -126,29 +126,28 @@ func (s *Service) settle(
 
 	lapsed, err := s.windowClosed(value, now)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	switch {
 	case value.State.Expired(), lapsed:
-		return nil, werr.Wrapf(
+		return nil, false, werr.Wrapf(
 			errors.Join(errorz.TransactionExpired, transactiondomain.ErrExpired),
 			"this transaction's signing window has closed",
 		)
 
 	case !value.State.AwaitingDecision():
-		return nil, werr.Wrapf(
+		return nil, false, werr.Wrapf(
 			errors.Join(errorz.TransactionNotPending, transactiondomain.ErrNotPending),
 			"this transaction is not pending a manager decision",
 		)
 
 	default:
-		// (nil, nil) is this function's "there is nothing to answer, go on and
+		// false is this function's "there is nothing to answer, go on and
 		// decide" signal, and it is the one the two callers already branch on.
 		// A sentinel error instead would put an error on the happy path that
 		// both of them would have to unwrap and discard.
-		//nolint:nilnil // the signal above, not an invalid value.
-		return nil, nil
+		return nil, false, nil
 	}
 }
 
@@ -198,7 +197,7 @@ func (s *Service) commit(
 	stored *transactiondomain.StoredDecision,
 	actor audit.Actor,
 ) (*transactiondomain.Transaction, error) {
-	locked, err := s.repo.GetLockByIntentID(ctx, proposed.IntentID)
+	locked, _, err := s.repo.GetLockByIntentID(ctx, proposed.IntentID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "locking the transaction")
 	}
@@ -208,10 +207,10 @@ func (s *Service) commit(
 	// and a signing window that was open when it started can be closed by the
 	// time this transaction opens. An approval committed past its own deadline
 	// is one the Hub refuses after this signer has told its manager it holds.
-	committedAt := decisionInstant(s.now())
+	now := decisionInstant(s.now())
 
-	settled, err := s.settle(locked, proposed.Decision, committedAt)
-	if err != nil || settled != nil {
+	settled, isSettled, err := s.settle(locked, proposed.Decision, now)
+	if err != nil || isSettled {
 		return settled, err
 	}
 
@@ -240,7 +239,7 @@ func (s *Service) commit(
 		return nil, werr.Wrapf(errorz.StorageFailure, "the transaction decision updated an unexpected number of rows")
 	}
 
-	// proposed.DecidedAt, not committedAt: the chain records the decision that
+	// proposed.DecidedAt, not now: the chain records the decision that
 	// was signed, at the instant its artifact says it was made.
 	_, err = s.auditor.AppendWithActor(
 		ctx,
@@ -427,20 +426,23 @@ func (s *Service) readAuthenticated(
 	principal auth.Principal,
 	intentID ids.IntentID,
 	decision transactiondomain.Decision,
-	decidedAt time.Time,
+	signedAt time.Time,
 ) (*transactiondomain.Transaction, bool, error) {
 	var current, settled *transactiondomain.Transaction
+
+	var isSettled bool
+
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, authErr := s.authorize(ctx, principal)
 		if authErr != nil {
 			return authErr
 		}
 		var readErr error
-		current, readErr = s.repo.GetLockByIntentID(ctx, intentID)
+		current, _, readErr = s.repo.GetLockByIntentID(ctx, intentID)
 		if readErr != nil {
 			return werr.Wrapf(readErr, "reading decision under authorization")
 		}
-		settled, readErr = s.settle(current, decision, decidedAt)
+		settled, isSettled, readErr = s.settle(current, decision, signedAt)
 
 		return readErr
 	})
@@ -448,7 +450,7 @@ func (s *Service) readAuthenticated(
 		return nil, false, werr.Wrapf(err, "settling authorized decision")
 	}
 
-	if settled != nil {
+	if isSettled {
 		return settled, true, nil
 	}
 

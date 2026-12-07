@@ -113,11 +113,11 @@ func (s *Service) GetUser(ctx context.Context, p auth.Principal, id auth.UserID)
 		if err != nil {
 			return err
 		}
-		user, err := s.users.GetUser(ctx, id)
+		user, found, err := s.users.GetUser(ctx, id)
 		if err != nil {
 			return operationError("GetUser", err)
 		}
-		if user == nil {
+		if !found {
 			return auth.ErrNotFound
 		}
 		result = userView(*user)
@@ -223,11 +223,11 @@ func (s *Service) ResetUser(
 	return result, nil
 }
 func (s *Service) mutableOperator(ctx context.Context, id auth.UserID) (*auth.User, error) {
-	user, err := s.users.GetUser(ctx, id)
+	user, found, err := s.users.GetUser(ctx, id)
 	if err != nil {
 		return nil, operationError("GetUser", err)
 	}
-	if user == nil {
+	if !found {
 		return nil, auth.ErrNotFound
 	}
 	if user.Role == auth.RoleOwner {

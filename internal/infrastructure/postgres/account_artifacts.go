@@ -43,11 +43,11 @@ func (r *EpochRepo) Insert(ctx context.Context, value *account.Epoch) (bool, err
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting account epoch")
 	}
 
-	existing, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
+	existing, found, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
 	if findErr != nil {
 		return false, findErr
 	}
-	if existing != nil && existing.SameImmutableInput(value) {
+	if found && existing.SameImmutableInput(value) {
 		return false, nil
 	}
 
@@ -58,44 +58,42 @@ func (r *EpochRepo) GetByAccountIDAndKeyEpoch(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Epoch, error) {
+) (*account.Epoch, bool, error) {
 	row, err := r.sql.AccountEpochFindByAccountIDAndKeyEpoch(
 		ctx, r.database.client(ctx), sqlc.AccountEpochFindByAccountIDAndKeyEpochParams{
 			AccountID: accountID.UUID(), KeyEpoch: keyEpoch,
 		})
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account epoch")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account epoch")
 	}
 
-	return r.decoder.Epoch(row), nil
+	return r.decoder.Epoch(row), true, nil
 }
 
 func (r *EpochRepo) GetLockByAccountIDAndKeyEpoch(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Epoch, error) {
+) (*account.Epoch, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	row, err := r.sql.AccountEpochGetLockByAccountIDAndKeyEpoch(
 		ctx, client, sqlc.AccountEpochGetLockByAccountIDAndKeyEpochParams{
 			AccountID: accountID.UUID(), KeyEpoch: keyEpoch,
 		})
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account epoch")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking account epoch")
 	}
 
-	return r.decoder.Epoch(row), nil
+	return r.decoder.Epoch(row), true, nil
 }
 
 func (r *EpochRepo) UpdateState(ctx context.Context, value *account.Epoch) (int64, error) {
@@ -169,11 +167,11 @@ func (r *MaterialRepo) Insert(ctx context.Context, value *account.Material) (boo
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting key material")
 	}
 
-	existing, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
+	existing, found, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
 	if findErr != nil {
 		return false, findErr
 	}
-	if existing != nil && existing.SameImmutableInput(value) {
+	if found && existing.SameImmutableInput(value) {
 		return false, nil
 	}
 
@@ -184,44 +182,42 @@ func (r *MaterialRepo) GetByAccountIDAndKeyEpoch(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Material, error) {
+) (*account.Material, bool, error) {
 	row, err := r.sql.KeyMaterialFindByAccountIDAndKeyEpoch(
 		ctx, r.database.client(ctx), sqlc.KeyMaterialFindByAccountIDAndKeyEpochParams{
 			AccountID: accountID.UUID(), KeyEpoch: keyEpoch,
 		})
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting key material")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting key material")
 	}
 
-	return r.decoder.Material(row), nil
+	return r.decoder.Material(row), true, nil
 }
 
 func (r *MaterialRepo) GetLockByAccountIDAndKeyEpoch(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Material, error) {
+) (*account.Material, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	row, err := r.sql.KeyMaterialGetLockByAccountIDAndKeyEpoch(
 		ctx, client, sqlc.KeyMaterialGetLockByAccountIDAndKeyEpochParams{
 			AccountID: accountID.UUID(), KeyEpoch: keyEpoch,
 		})
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking key material")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking key material")
 	}
 
-	return r.decoder.Material(row), nil
+	return r.decoder.Material(row), true, nil
 }
 
 func (r *MaterialRepo) UpdateState(ctx context.Context, value *account.Material) (int64, error) {
@@ -287,11 +283,11 @@ func (r *CertificateRepo) Insert(ctx context.Context, value *account.Certificate
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting account certificate")
 	}
 
-	existing, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
+	existing, found, findErr := r.GetByAccountIDAndKeyEpoch(ctx, value.AccountID, value.KeyEpoch)
 	if findErr != nil {
 		return false, findErr
 	}
-	if existing != nil && existing.SameImmutableInput(value) {
+	if found && existing.SameImmutableInput(value) {
 		return false, nil
 	}
 
@@ -305,20 +301,19 @@ func (r *CertificateRepo) GetByAccountIDAndKeyEpoch(
 	ctx context.Context,
 	accountID ids.AccountID,
 	keyEpoch int64,
-) (*account.Certificate, error) {
+) (*account.Certificate, bool, error) {
 	row, err := r.sql.AccountCertificateFindByAccountIDAndKeyEpoch(
 		ctx, r.database.client(ctx), sqlc.AccountCertificateFindByAccountIDAndKeyEpochParams{
 			AccountID: accountID.UUID(), KeyEpoch: keyEpoch,
 		})
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account certificate")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting account certificate")
 	}
 
-	return r.decoder.Certificate(row), nil
+	return r.decoder.Certificate(row), true, nil
 }
 
 func (r *CertificateRepo) GetByHash(ctx context.Context, certificateHash string) (*account.Certificate, error) {
@@ -358,11 +353,11 @@ func (r *CeremonyAttemptRepo) Insert(ctx context.Context, value *account.Attempt
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting ceremony attempt")
 	}
 
-	existing, findErr := r.GetByAttemptID(ctx, value.AttemptID)
+	existing, found, findErr := r.GetByAttemptID(ctx, value.AttemptID)
 	if findErr != nil {
 		return false, findErr
 	}
-	if existing != nil {
+	if found {
 		if existing.SameImmutableInput(value) {
 			return false, nil
 		}
@@ -408,37 +403,35 @@ func (r *CeremonyAttemptRepo) Insert(ctx context.Context, value *account.Attempt
 func (r *CeremonyAttemptRepo) GetByAttemptID(
 	ctx context.Context,
 	attemptID ids.AttemptID,
-) (*account.Attempt, error) {
+) (*account.Attempt, bool, error) {
 	row, err := r.sql.CeremonyAttemptFindByAttemptID(ctx, r.database.client(ctx), attemptID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting ceremony attempt")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting ceremony attempt")
 	}
 
-	return r.decoder.Attempt(row), nil
+	return r.decoder.Attempt(row), true, nil
 }
 
 func (r *CeremonyAttemptRepo) GetLockByAttemptID(
 	ctx context.Context,
 	attemptID ids.AttemptID,
-) (*account.Attempt, error) {
+) (*account.Attempt, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	row, err := r.sql.CeremonyAttemptGetLockByAttemptID(ctx, client, attemptID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking ceremony attempt")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking ceremony attempt")
 	}
 
-	return r.decoder.Attempt(row), nil
+	return r.decoder.Attempt(row), true, nil
 }
 
 func (r *CeremonyAttemptRepo) UpdateOutcome(ctx context.Context, value *account.Attempt) (int64, error) {

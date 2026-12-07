@@ -97,7 +97,7 @@ func TestActivationResetAndExpiry(t *testing.T) {
 			}
 			close(fixture.hash.release)
 			require.ErrorIs(t, <-done, auth.ErrUnauthorized)
-			user, err := fixture.repo.GetUser(t.Context(), fixture.user.ID)
+			user, _, err := fixture.repo.GetUser(t.Context(), fixture.user.ID)
 			require.NoError(t, err)
 			require.Equal(t, auth.UserStatePending, user.State)
 			require.NotEqual(t, "test:new permanent password", user.PasswordPHC)

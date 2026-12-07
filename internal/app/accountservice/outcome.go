@@ -199,8 +199,8 @@ func (c *Ceremonies) recordFailure(
 	state account.AttemptState,
 	code string,
 ) (bool, error) {
-	locked, err := c.lockLiveAttempt(ctx, attemptID)
-	if err != nil || locked == nil {
+	locked, live, err := c.lockLiveAttempt(ctx, attemptID)
+	if err != nil || !live {
 		return false, err
 	}
 

@@ -45,62 +45,59 @@ func (r *VaultRepo) Insert(ctx context.Context, value *vault.Vault) (bool, error
 	return r.resolveInsertConflict(ctx, value)
 }
 
-func (r *VaultRepo) GetByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error) {
+func (r *VaultRepo) GetByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
 	row, err := r.sql.VaultFindByVaultID(ctx, r.database.client(ctx), vaultID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting vault")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting vault")
 	}
 
 	stored, err := r.decoder.Vault(row)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
 	}
 
-	return stored, nil
+	return stored, true, nil
 }
 
-func (r *VaultRepo) GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, error) {
+func (r *VaultRepo) GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, bool, error) {
 	row, err := r.sql.VaultFindByVaultHash(ctx, r.database.client(ctx), vaultHash)
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting vault by hash")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting vault by hash")
 	}
 
 	stored, err := r.decoder.Vault(row)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
 	}
 
-	return stored, nil
+	return stored, true, nil
 }
 
-func (r *VaultRepo) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error) {
+func (r *VaultRepo) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	row, err := r.sql.VaultGetLockByVaultID(ctx, client, vaultID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking vault")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking vault")
 	}
 
 	stored, err := r.decoder.Vault(row)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault")
 	}
 
-	return stored, nil
+	return stored, true, nil
 }
 
 func (r *VaultRepo) UpdateDecision(ctx context.Context, value *vault.Vault) (int64, error) {
@@ -171,25 +168,25 @@ func (r *VaultRepo) ExpireSweep(ctx context.Context, now time.Time) (int64, erro
 // classifies them by that identity, and the two-way distinction below is
 // never read separately anywhere else in the tree.
 func (r *VaultRepo) resolveInsertConflict(ctx context.Context, value *vault.Vault) (bool, error) {
-	existing, findErr := r.GetByVaultID(ctx, value.VaultID)
+	existing, found, findErr := r.GetByVaultID(ctx, value.VaultID)
 	if findErr != nil {
 		return false, findErr
 	}
-	if existing != nil && existing.SameImmutableInput(value) {
+	if found && existing.SameImmutableInput(value) {
 		return false, nil
 	}
-	if existing != nil {
+	if found {
 		return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault id was reused with different immutable input")
 	}
 
-	existing, findErr = r.GetByVaultHash(ctx, value.VaultHash)
+	existing, found, findErr = r.GetByVaultHash(ctx, value.VaultHash)
 	if findErr != nil {
 		return false, findErr
 	}
-	if existing != nil && existing.SameManifest(value) {
+	if found && existing.SameManifest(value) {
 		return false, nil
 	}
-	if existing != nil {
+	if found {
 		return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault hash was reused by a different manifest")
 	}
 

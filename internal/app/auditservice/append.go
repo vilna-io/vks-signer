@@ -92,13 +92,13 @@ func (c *Chain) AppendIfLatestDiffers(
 
 // duplicateCheck is one deduplication policy of an append. It runs under the
 // chain lock, before the new link is built, and names the event whose presence
-// already answers the call — or returns nil, meaning the append must proceed.
+// already answers the call — or reports false, meaning the append must proceed.
 type duplicateCheck func(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
 	payloadHash string,
-) (*audit.Event, error)
+) (*audit.Event, bool, error)
 
 // appendAlways is the policy of a plain append: every call adds a link.
 func appendAlways(
@@ -106,8 +106,8 @@ func appendAlways(
 	audit.Subject,
 	audit.EventType,
 	string,
-) (*audit.Event, error) {
-	return nil, nil //nolint:nilnil // nil means the append must proceed.
+) (*audit.Event, bool, error) {
+	return nil, false, nil
 }
 
 func (c *Chain) appendEvent(
@@ -142,12 +142,12 @@ func (c *Chain) appendEvent(
 		return nil, werr.Wrapf(err, "serializing the audit chain")
 	}
 
-	duplicate, err := duplicateOf(ctx, subject, eventType, payloadHash)
-	if err != nil || duplicate != nil {
+	duplicate, isDuplicate, err := duplicateOf(ctx, subject, eventType, payloadHash)
+	if err != nil || isDuplicate {
 		return duplicate, err
 	}
 
-	head, err := c.repo.GetLatestBySignerID(ctx, metadata.SignerID)
+	head, _, err := c.repo.GetLatestBySignerID(ctx, metadata.SignerID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the audit chain head")
 	}
@@ -183,27 +183,27 @@ func (c *Chain) appendEvent(
 
 // latestDuplicateAccountEvent is the account-scoped deduplication policy: it
 // names this account's latest event when that event already carries the same
-// type and payload hash, and nil when the append must proceed. An event about
-// no account has no head to compare against and is never a duplicate.
+// type and payload hash, and reports false when the append must proceed. An
+// event about no account has no head to compare against and is never a duplicate.
 func (c *Chain) latestDuplicateAccountEvent(
 	ctx context.Context,
 	subject audit.Subject,
 	eventType audit.EventType,
 	payloadHash string,
-) (*audit.Event, error) {
+) (*audit.Event, bool, error) {
 	if !subject.AccountID.Valid {
-		return nil, nil //nolint:nilnil // nil means no duplicate, not a failed lookup.
+		return nil, false, nil
 	}
 
-	latest, err := c.repo.GetLatestByAccountID(ctx, subject.AccountID.Val)
+	latest, found, err := c.repo.GetLatestByAccountID(ctx, subject.AccountID.Val)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account audit head")
+		return nil, false, werr.Wrapf(err, "reading the account audit head")
 	}
-	if latest != nil && latest.EventPayloadHash == payloadHash && latest.EventType == eventType {
-		return latest, nil
+	if found && latest.EventPayloadHash == payloadHash && latest.EventType == eventType {
+		return latest, true, nil
 	}
 
-	return nil, nil //nolint:nilnil // nil means the append must proceed.
+	return nil, false, nil
 }
 
 // validPayloadHash accepts an empty hash — an event with no payload — or the

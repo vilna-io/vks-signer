@@ -120,17 +120,19 @@ func (r *Rows) LockUsers(_ context.Context, userIDs []auth.UserID) ([]auth.User,
 
 	return result, nil
 }
-func (r *Rows) LockSession(_ context.Context, id auth.SessionID) (*auth.Session, error) {
+func (r *Rows) LockSession(_ context.Context, id auth.SessionID) (*auth.Session, bool, error) {
 	if r.Session == nil || r.Session.ID != id {
-		return nil, nil //nolint:nilnil // Missing current session is the repository contract.
+		return nil, false, nil
 	}
 	copied := *r.Session
 
-	return &copied, nil
+	return &copied, true, nil
 }
 
-//nolint:nilnil // The fixture has no configured active second factor.
-func (*Rows) GetActiveTOTP(context.Context, auth.UserID) (*auth.TOTP, error) { return nil, nil }
+// GetActiveTOTP answers that the fixture has no configured active second factor.
+func (*Rows) GetActiveTOTP(context.Context, auth.UserID) (*auth.TOTP, bool, error) {
+	return nil, false, nil
+}
 
 // SeedPostgres seeds authentication rows and creates a principal using the live
 // fixture's transaction manager. It does not create bearer credentials or alter worker wiring.

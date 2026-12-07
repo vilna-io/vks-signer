@@ -58,8 +58,8 @@ func (c *Ceremonies) Accept(ctx context.Context, certification Certification) (*
 			return readErr
 		}
 
-		settled, settleErr := settleCertificate(stored, certification)
-		if settleErr != nil || settled != nil {
+		settled, done, settleErr := settleCertificate(stored, certification)
+		if settleErr != nil || done {
 			accepted = settled
 
 			return settleErr
@@ -83,22 +83,22 @@ func (c *Ceremonies) Accept(ctx context.Context, certification Certification) (*
 }
 
 // settleCertificate answers every situation in which nothing new is signed:
-// the same certificate already accepted, or a different one for this epoch.
+// the same certificate already accepted, or a different one for this epoch. The
+// bool says whether the question is settled; false means go on and accept.
 func settleCertificate(
 	stored *account.Certificate,
 	certification Certification,
-) (*account.Certificate, error) {
+) (*account.Certificate, bool, error) {
 	if stored == nil {
-		//nolint:nilnil // the "go on and accept" signal; the one caller branches on it.
-		return nil, nil
+		return nil, false, nil
 	}
 
 	if stored.CertificateHash == certification.CertificateHash &&
 		bytes.Equal(stored.CertificateBytes, certification.CertificateBytes) {
-		return stored, nil
+		return stored, true, nil
 	}
 
-	return nil, werr.Wrapf(
+	return nil, false, werr.Wrapf(
 		errors.Join(errorz.AccountCertificateConflict, account.ErrCertificateConflict),
 		"account %s epoch %d already carries a different certificate",
 		certification.AccountID,
@@ -174,12 +174,12 @@ func (c *Ceremonies) commitAcceptance(
 	// The row may already have existed with a DIFFERENT acceptance — this
 	// signer's own, from a previous process that committed before answering.
 	// What comes back is what is on disk, never what was just built.
-	persisted, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, candidate.AccountID, candidate.KeyEpoch)
+	persisted, found, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, candidate.AccountID, candidate.KeyEpoch)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading back the account certificate")
 	}
 
-	if persisted == nil {
+	if !found {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the account certificate insert stored no row")
 	}
 
@@ -219,12 +219,12 @@ func (c *Ceremonies) Activate(ctx context.Context, activation Activation) error 
 }
 
 func (c *Ceremonies) publishActivation(ctx context.Context, activation Activation) error {
-	locked, err := c.accounts.GetLockByAccountID(ctx, activation.AccountID)
+	locked, found, err := c.accounts.GetLockByAccountID(ctx, activation.AccountID)
 	if err != nil {
 		return werr.Wrapf(err, "locking the account projection")
 	}
 
-	if locked == nil {
+	if !found {
 		return werr.Wrapf(errorz.StorageFailure, "the account this certificate names does not exist")
 	}
 
@@ -256,12 +256,12 @@ func (c *Ceremonies) publishActivation(ctx context.Context, activation Activatio
 }
 
 func (c *Ceremonies) activateMaterial(ctx context.Context, activation Activation, now time.Time) error {
-	material, err := c.materials.GetLockByAccountIDAndKeyEpoch(ctx, activation.AccountID, activation.KeyEpoch)
+	material, found, err := c.materials.GetLockByAccountIDAndKeyEpoch(ctx, activation.AccountID, activation.KeyEpoch)
 	if err != nil {
 		return werr.Wrapf(err, "locking the key material")
 	}
 
-	if material == nil {
+	if !found {
 		return werr.Wrapf(
 			errors.Join(errorz.AccountMaterialUnusable, account.ErrMaterialUnusable),
 			"account %s epoch %d has no local share to activate",

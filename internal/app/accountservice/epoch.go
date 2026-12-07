@@ -26,12 +26,12 @@ func (c *Ceremonies) moveEpoch(
 		return nil
 	}
 
-	locked, err := c.epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+	locked, found, err := c.epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
 		return werr.Wrapf(err, "locking the account epoch")
 	}
 
-	if locked == nil {
+	if !found {
 		return werr.Wrapf(errorz.StorageFailure, "the account epoch this attempt names does not exist")
 	}
 

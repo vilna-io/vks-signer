@@ -87,12 +87,12 @@ func (s *Lifecycle) closeLocked(
 	reason string,
 	reasonRefusal string,
 ) (Closure, error) {
-	locked, err := s.accounts.GetLockByAccountID(ctx, accountID)
+	locked, found, err := s.accounts.GetLockByAccountID(ctx, accountID)
 	if err != nil {
 		return Closure{}, werr.Wrapf(err, "locking the account projection")
 	}
 
-	if locked == nil {
+	if !found {
 		return Closure{Outcome: ClosureUnknown, Account: nil}, nil
 	}
 

@@ -21,18 +21,18 @@ type credentialSnapshot struct {
 func (s *Service) snapshot(ctx context.Context, p auth.Principal) (credentialSnapshot, error) {
 	var result credentialSnapshot
 	err := s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
-		user, err := s.users.GetUser(ctx, p.UserID())
+		user, found, err := s.users.GetUser(ctx, p.UserID())
 		if err != nil {
 			return operationError("GetUser", err)
 		}
-		if user == nil || user.State == auth.UserStateDeleted || user.CredentialsVersion != p.CredentialsVersion() {
+		if !found || user.State == auth.UserStateDeleted || user.CredentialsVersion != p.CredentialsVersion() {
 			return auth.ErrUnauthorized
 		}
 		settings, err := s.settings.GetSettings(ctx)
 		if err != nil {
 			return operationError("GetSettings", err)
 		}
-		active, err := s.totp.GetActiveTOTP(ctx, user.ID)
+		active, _, err := s.totp.GetActiveTOTP(ctx, user.ID)
 		if err != nil {
 			return operationError("GetActiveTOTP", err)
 		}
@@ -123,12 +123,12 @@ func (s *Service) consume(ctx context.Context, generation auth.TOTP, code string
 	return operationError("AdvanceTOTPStep", s.totp.AdvanceTOTPStep(ctx, generation.GenerationID, step))
 }
 func (s *Service) draft(ctx context.Context, rows currentRows, proof SetupProof) (auth.TOTP, error) {
-	draft, err := s.totp.GetDraft(ctx, rows.session.ID, proof.SetupID)
+	draft, found, err := s.totp.GetDraft(ctx, rows.session.ID, proof.SetupID)
 	if err != nil {
 		return auth.TOTP{}, operationError("GetDraft", err)
 	}
 	now := s.now()
-	if draft == nil || draft.UserID != rows.user.ID || !draft.ExpiresAt.Valid || !now.Before(draft.ExpiresAt.Val) {
+	if !found || draft.UserID != rows.user.ID || !draft.ExpiresAt.Valid || !now.Before(draft.ExpiresAt.Val) {
 		return auth.TOTP{}, auth.ErrStateConflict
 	}
 	step, err := s.match(ctx, *draft, proof.Code, now)

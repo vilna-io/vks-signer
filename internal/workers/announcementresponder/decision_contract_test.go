@@ -210,24 +210,23 @@ func (s *seamStore) Insert(_ context.Context, value *vault.Vault) (bool, error) 
 	return false, werr.Wrapf(errorz.VaultImmutableMismatch, "vault hash was reused by a different manifest")
 }
 
-func (s *seamStore) GetByVaultID(context.Context, ids.VaultID) (*vault.Vault, error) {
-	return s.vault.Clone(), nil
+func (s *seamStore) GetByVaultID(context.Context, ids.VaultID) (*vault.Vault, bool, error) {
+	return s.vault.Clone(), true, nil
 }
 
 func (s *seamStore) GetByVaultHash(
 	_ context.Context, vaultHash string,
-) (*vault.Vault, error) {
+) (*vault.Vault, bool, error) {
 	if s.vault == nil || s.vault.VaultHash != vaultHash {
-		//nolint:nilnil // the repository Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return s.vault.Clone(), nil
+	return s.vault.Clone(), true, nil
 }
 
 func (s *seamStore) GetLockByVaultID(
 	ctx context.Context, vaultID ids.VaultID,
-) (*vault.Vault, error) {
+) (*vault.Vault, bool, error) {
 	return s.GetByVaultID(ctx, vaultID)
 }
 
@@ -281,18 +280,17 @@ func (s seamTransactions) Insert(
 // another -- which is exactly what the announce path's record lookup does.
 func (s seamTransactions) GetByIntentID(
 	_ context.Context, intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	if s.store.txn == nil || s.store.txn.IntentID != intentID {
-		//nolint:nilnil // absence, as the adapter reports it.
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return s.store.txn.Clone(), nil
+	return s.store.txn.Clone(), true, nil
 }
 
 func (s seamTransactions) GetLockByIntentID(
 	ctx context.Context, intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	return s.GetByIntentID(ctx, intentID)
 }
 
@@ -365,18 +363,17 @@ func (s seamAttempts) Insert(_ context.Context, value *account.Attempt) (bool, e
 
 func (s seamAttempts) GetByAttemptID(
 	_ context.Context, attemptID ids.AttemptID,
-) (*account.Attempt, error) {
+) (*account.Attempt, bool, error) {
 	if s.store.attempt == nil || s.store.attempt.AttemptID != attemptID {
-		//nolint:nilnil // absence, as above.
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return s.store.attempt.Clone(), nil
+	return s.store.attempt.Clone(), true, nil
 }
 
 func (s seamAttempts) GetLockByAttemptID(
 	ctx context.Context, attemptID ids.AttemptID,
-) (*account.Attempt, error) {
+) (*account.Attempt, bool, error) {
 	return s.GetByAttemptID(ctx, attemptID)
 }
 
@@ -400,8 +397,8 @@ type seamAccounts struct{ store *seamStore }
 
 func (s seamAccounts) GetByAccountID(
 	context.Context, ids.AccountID,
-) (*account.Account, error) {
-	return s.store.described.Clone(), nil
+) (*account.Account, bool, error) {
+	return s.store.described.Clone(), true, nil
 }
 
 // ── the audit chain ──────────────────────────────────────────────────────

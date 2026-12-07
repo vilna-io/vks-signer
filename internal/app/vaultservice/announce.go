@@ -37,7 +37,7 @@ type Announcements struct {
 // it: a manifest by its hash, and the insert that adopts a new one.
 type AnnouncementRepository interface {
 	Insert(ctx context.Context, value *vault.Vault) (bool, error)
-	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, error)
+	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, bool, error)
 }
 
 // AuditAppender writes one link of the append-only chain inside the caller's
@@ -172,11 +172,11 @@ func (a *Announcements) findMatchingManifest(
 	ctx context.Context,
 	manifest artifacts.VaultManifest,
 ) (*vault.Vault, error) {
-	existing, err := a.repo.GetByVaultHash(ctx, manifest.Hash())
+	existing, found, err := a.repo.GetByVaultHash(ctx, manifest.Hash())
 	if err != nil {
 		return nil, werr.Wrapf(err, "finding vault manifest")
 	}
-	if existing != nil && !existing.HoldsManifest(manifest) {
+	if found && !existing.HoldsManifest(manifest) {
 		// workers/announcementresponder's Announce escape path (conflicting()) classifies
 		// this refusal via errors.Is against errorz.VaultImmutableMismatch
 		// to separate a conflict from a retryable fault.

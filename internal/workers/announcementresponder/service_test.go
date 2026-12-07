@@ -744,15 +744,15 @@ type fakeAcceptedVaults struct {
 	err    error
 }
 
-func (f *fakeAcceptedVaults) GetByVaultHash(_ context.Context, hash string) (*vault.Vault, error) {
+func (f *fakeAcceptedVaults) GetByVaultHash(_ context.Context, hash string) (*vault.Vault, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	if f.err != nil {
-		return nil, f.err
+		return nil, false, f.err
 	}
 
-	return f.byHash[hash], nil
+	return f.byHash[hash], true, nil
 }
 
 // fakeAccounts is the account PROJECTION only. Admission is not here and

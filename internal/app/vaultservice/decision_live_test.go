@@ -287,9 +287,9 @@ func (l *liveVaults) seedInvited(t *testing.T) *vault.Vault {
 func (l *liveVaults) read(t *testing.T, vaultID ids.VaultID) *vault.Vault {
 	t.Helper()
 
-	value, err := l.repo.GetByVaultID(t.Context(), vaultID)
+	value, found, err := l.repo.GetByVaultID(t.Context(), vaultID)
 	require.NoError(t, err)
-	require.NotNil(t, value)
+	require.True(t, found)
 
 	return value
 }

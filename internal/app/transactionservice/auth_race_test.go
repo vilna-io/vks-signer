@@ -69,12 +69,12 @@ func businessPrincipal(
 	tokenID := sid.UUID()
 	copy(session.TokenVerifier[:], tokenID[:])
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
-		existing, lookupErr := repo.GetUserByLogin(ctx, "fixture-owner")
+		existing, found, lookupErr := repo.GetUserByLogin(ctx, "fixture-owner")
 		if lookupErr != nil {
 			return lookupErr
 		}
 		var insertUserErr error
-		if role == auth.RoleOwner && existing != nil {
+		if role == auth.RoleOwner && found {
 			user.ID = existing.ID
 			session.UserID = user.ID
 			insertUserErr = repo.UpdateUser(ctx, user)

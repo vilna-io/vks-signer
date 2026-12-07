@@ -157,28 +157,27 @@ func (r *testRepository) Insert(_ context.Context, value *transactiondomain.Tran
 func (r *testRepository) GetByIntentID(
 	_ context.Context,
 	intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	if r.item == nil || r.item.IntentID != intentID {
-		//nolint:nilnil // absence, as the adapter reports it.
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return r.item.Clone(), nil
+	return r.item.Clone(), true, nil
 }
 
 func (r *testRepository) GetLockByIntentID(
 	context.Context,
 	ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	if r.manager != nil && !r.manager.inTransaction {
 		panic("the decision lock must be taken inside the application transaction")
 	}
 
 	if r.locked != nil {
-		return r.locked.Clone(), nil
+		return r.locked.Clone(), true, nil
 	}
 
-	return r.item.Clone(), nil
+	return r.item.Clone(), true, nil
 }
 
 func (r *testRepository) UpdateDecision(
@@ -424,8 +423,8 @@ type testAccounts struct {
 func (a *testAccounts) GetByAccountID(
 	context.Context,
 	ids.AccountID,
-) (*account.Account, error) {
-	return a.value, a.err
+) (*account.Account, bool, error) {
+	return a.value, a.value != nil, a.err
 }
 
 // describedAccount is the account row behind the fixture intent's axis: the

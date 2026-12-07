@@ -15,7 +15,7 @@ import (
 // never-named state as (nil, nil), matching the pairing repository's own
 // convention: an unnamed signer is a state, not a failure.
 type SettingsRepository interface {
-	Get(ctx context.Context) (*domainsettings.Settings, error)
+	Get(ctx context.Context) (*domainsettings.Settings, bool, error)
 	SetName(ctx context.Context, name domainsettings.Name, now time.Time) error
 	SetMaxAccounts(ctx context.Context, maxAccounts int, now time.Time) error
 }
@@ -164,16 +164,16 @@ func (s *Service) setMaxAccounts(ctx context.Context, maxAccounts int) (SetMaxAc
 // storedRow re-reads the singleton after a write. A missing row contradicts the
 // successful write and is reported as a storage failure, not an empty response.
 func (s *Service) storedRow(ctx context.Context) (OneResp, error) {
-	found, err := s.repo.Get(ctx)
+	stored, found, err := s.repo.Get(ctx)
 	if err != nil {
 		return OneResp{}, werr.Wrapf(err, "getting signer settings")
 	}
 
-	if found == nil {
+	if !found {
 		return OneResp{}, werr.Wrapf(errorz.StorageFailure, "the settings row vanished after the write")
 	}
 
-	return s.respMapper.ToOneResp(found), nil
+	return s.respMapper.ToOneResp(stored), nil
 }
 
 func (s *Service) mutateAuthenticated(
@@ -201,7 +201,7 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 	if authorizationErr != nil {
 		return GetResp{}, authorizationErr
 	}
-	found, err := s.repo.Get(ctx)
+	found, _, err := s.repo.Get(ctx)
 	if err != nil {
 		return GetResp{}, werr.Wrapf(err, "getting signer settings")
 	}

@@ -38,8 +38,8 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAnEmptySingleton(t *testing.T) {
 		lockErr := repo.Lock(ctx)
 		require.NoError(t, lockErr)
 
-		found, getErr := repo.GetLock(ctx)
-		require.Nil(t, found, "an empty singleton must still read as absent")
+		_, present, getErr := repo.GetLock(ctx)
+		require.False(t, present)
 
 		return getErr
 	})
@@ -65,7 +65,7 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAPopulatedSingleton(t *testing.T) {
 		lockErr := repo.Lock(ctx)
 		require.NoError(t, lockErr)
 
-		row, getErr := repo.GetLock(ctx)
+		row, _, getErr := repo.GetLock(ctx)
 		locked = row
 
 		return getErr

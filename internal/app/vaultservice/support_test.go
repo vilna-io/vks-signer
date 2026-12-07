@@ -213,43 +213,42 @@ func (r *testRepository) Insert(_ context.Context, value *vault.Vault) (bool, er
 	return true, nil
 }
 
-func (r *testRepository) GetByVaultID(_ context.Context, _ ids.VaultID) (*vault.Vault, error) {
-	return r.item.Clone(), nil
+func (r *testRepository) GetByVaultID(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
+	return r.item.Clone(), true, nil
 }
 
 func (r *testRepository) GetByVaultHash(
 	_ context.Context,
 	vaultHash string,
-) (*vault.Vault, error) {
+) (*vault.Vault, bool, error) {
 	if r.manager != nil && !r.manager.inTransaction {
 		panic("vault lookup must run inside the application transaction")
 	}
 
 	if r.item == nil || r.item.VaultHash != vaultHash {
-		//nolint:nilnil // The repository Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return r.item.Clone(), nil
+	return r.item.Clone(), true, nil
 }
 
 func (r *testRepository) GetLockByVaultID(
 	_ context.Context,
 	_ ids.VaultID,
-) (*vault.Vault, error) {
+) (*vault.Vault, bool, error) {
 	if r.manager != nil && !r.manager.inTransaction {
 		panic("the decision lock must be taken inside the application transaction")
 	}
 
 	if r.lockedErr != nil {
-		return nil, r.lockedErr
+		return nil, false, r.lockedErr
 	}
 
 	if r.locked != nil {
-		return r.locked.Clone(), nil
+		return r.locked.Clone(), true, nil
 	}
 
-	return r.item.Clone(), nil
+	return r.item.Clone(), true, nil
 }
 
 func (r *testRepository) UpdateDecision(_ context.Context, value *vault.Vault) (int64, error) {

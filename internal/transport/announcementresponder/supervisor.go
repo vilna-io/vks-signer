@@ -280,8 +280,8 @@ func (s *Supervisor) reconnect(ctx context.Context, attempt int, cause error) bo
 // broken one.
 func (s *Supervisor) awaitPairing(ctx context.Context) (*pairing.HubPairing, bool) {
 	for {
-		pinned, err := s.pollPairing(ctx)
-		if err == nil && pinned != nil {
+		pinned, found, err := s.pollPairing(ctx)
+		if err == nil && found {
 			return pinned, true
 		}
 
@@ -310,13 +310,14 @@ func (s *Supervisor) awaitPairing(ctx context.Context) (*pairing.HubPairing, boo
 // already bounded by its own timer, this call carries no deadline of its
 // own and would otherwise be indistinguishable, from outside this process,
 // from a wedged loop.
-func (s *Supervisor) pollPairing(ctx context.Context) (*pairing.HubPairing, error) {
+func (s *Supervisor) pollPairing(ctx context.Context) (*pairing.HubPairing, bool, error) {
 	var (
 		pinned *pairing.HubPairing
+		found  bool
 		err    error
 	)
 
-	read := func() { pinned, err = s.deps.Pairings.Get(ctx) }
+	read := func() { pinned, found, err = s.deps.Pairings.Get(ctx) }
 
 	if s.loopTrack != nil {
 		s.loopTrack.Do(read)
@@ -324,7 +325,7 @@ func (s *Supervisor) pollPairing(ctx context.Context) (*pairing.HubPairing, erro
 		read()
 	}
 
-	return pinned, err //nolint:wrapcheck // returned to this method's one caller, awaitPairing, which logs it unwrapped exactly as the inline read this replaced did.
+	return pinned, found, err //nolint:wrapcheck // returned to this method's one caller, awaitPairing, which logs it unwrapped exactly as the inline read this replaced did.
 }
 
 // backoff waits out the reconnect delay for attempt, reporting false when the

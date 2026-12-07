@@ -174,8 +174,8 @@ type settingsTestRepository struct {
 	refuseMaxAccounts bool
 }
 
-func (r *settingsTestRepository) Get(context.Context) (*domainsettings.Settings, error) {
-	return r.stored, nil
+func (r *settingsTestRepository) Get(context.Context) (*domainsettings.Settings, bool, error) {
+	return r.stored, r.stored != nil, nil
 }
 
 func (r *settingsTestRepository) SetName(_ context.Context, name domainsettings.Name, now time.Time) error {

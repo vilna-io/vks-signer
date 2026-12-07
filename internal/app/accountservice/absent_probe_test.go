@@ -38,26 +38,26 @@ type absentProbeAccounts struct {
 func (a *absentProbeAccounts) GetLockByAccountID(
 	ctx context.Context,
 	id ids.AccountID,
-) (*account.Account, error) {
+) (*account.Account, bool, error) {
 	if ctx.Value(absentProbeKey{}) == "outcome" {
 		a.outcomeLockingOnce.Do(func() { close(a.outcomeLocking) })
 	}
 
-	row, err := a.AccountRepo.GetLockByAccountID(ctx, id)
-	if row == nil && err == nil && ctx.Value(absentProbeKey{}) == "start" {
+	row, found, err := a.AccountRepo.GetLockByAccountID(ctx, id)
+	if !found && err == nil && ctx.Value(absentProbeKey{}) == "start" {
 		a.missingOnce.Do(func() { close(a.missing) })
 
 		select {
 		case <-a.resumeStart:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 	}
-	if row != nil && err == nil && ctx.Value(absentProbeKey{}) == "outcome" {
+	if found && err == nil && ctx.Value(absentProbeKey{}) == "outcome" {
 		a.outcomeLockedOnce.Do(func() { close(a.outcomeLocked) })
 	}
 
-	return row, err
+	return row, found, err
 }
 
 type absentProbeAttempts struct {
@@ -71,19 +71,19 @@ type absentProbeAttempts struct {
 func (a *absentProbeAttempts) GetLockByAttemptID(
 	ctx context.Context,
 	id ids.AttemptID,
-) (*account.Attempt, error) {
-	row, err := a.CeremonyAttemptRepo.GetLockByAttemptID(ctx, id)
-	if row != nil && err == nil && ctx.Value(absentProbeKey{}) == "start" {
+) (*account.Attempt, bool, error) {
+	row, found, err := a.CeremonyAttemptRepo.GetLockByAttemptID(ctx, id)
+	if found && err == nil && ctx.Value(absentProbeKey{}) == "start" {
 		a.once.Do(func() { close(a.startLocked) })
 
 		select {
 		case <-a.resumeStart:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 	}
 
-	return row, err
+	return row, found, err
 }
 
 // The nil account result comes from the real database before the creator

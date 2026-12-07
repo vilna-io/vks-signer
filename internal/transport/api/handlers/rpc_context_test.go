@@ -100,13 +100,13 @@ func (f *rpcHandlerStorage) AppendWithActor(
 
 	return &audit.Event{}, nil
 }
-func (f *rpcHandlerStorage) GetByIntentID(_ context.Context, id ids.IntentID) (*transactiondomain.Transaction, error) {
+func (f *rpcHandlerStorage) GetByIntentID(_ context.Context, id ids.IntentID) (*transactiondomain.Transaction, bool, error) {
 	var found *transactiondomain.Transaction
 	if f.transaction != nil && f.transaction.IntentID == id {
 		found = f.transaction
 	}
 
-	return found, nil
+	return found, found != nil, nil
 }
 func (f *rpcHandlerStorage) Lookup(context.Context, rpcsource.Config, string, []tc.Outpoint) []tc.Result {
 	require.False(f.t, f.active, "context network IO must not retain authorization/storage locks")
@@ -146,24 +146,24 @@ func rpcHandler(
 	authorizer, ctx := rpcHandlerPrincipal(t, role, now)
 	signerID := ids.SignerID(uuid.New())
 	sources := sourceservice.New(sourceservice.Params{
-Manager: storage,
-Authorizer: authorizer,
-Repo: storage,
-Protector: storage,
-Auditor: storage,
-SignerID: signerID,
-Now: func() time.Time { return now },
-})
+		Manager:    storage,
+		Authorizer: authorizer,
+		Repo:       storage,
+		Protector:  storage,
+		Auditor:    storage,
+		SignerID:   signerID,
+		Now:        func() time.Time { return now },
+	})
 	consumer := contextservice.New(contextservice.Params{
-Manager: storage,
-Authorizer: authorizer,
-Transactions: storage,
-Sources: storage,
-Protector: storage,
-Lookup: storage,
-SignerID: signerID,
-Now: func() time.Time { return now },
-})
+		Manager:      storage,
+		Authorizer:   authorizer,
+		Transactions: storage,
+		Sources:      storage,
+		Protector:    storage,
+		Lookup:       storage,
+		SignerID:     signerID,
+		Now:          func() time.Time { return now },
+	})
 
 	return NewHandler(Dependencies{RPCSources: sources, TransactionContext: consumer}), ctx, sources
 }

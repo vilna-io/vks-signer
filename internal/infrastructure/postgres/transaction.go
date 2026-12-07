@@ -42,11 +42,11 @@ func (r *TransactionRepo) Insert(ctx context.Context, value *transactiondomain.T
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting transaction intent")
 	}
 
-	existing, findErr := r.GetByIntentID(ctx, value.IntentID)
+	existing, found, findErr := r.GetByIntentID(ctx, value.IntentID)
 	if findErr != nil {
 		return false, findErr
 	}
-	if existing != nil && existing.SameImmutableInput(value) {
+	if found && existing.SameImmutableInput(value) {
 		return false, nil
 	}
 
@@ -58,47 +58,45 @@ func (r *TransactionRepo) Insert(ctx context.Context, value *transactiondomain.T
 func (r *TransactionRepo) GetByIntentID(
 	ctx context.Context,
 	intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	row, err := r.sql.TransactionFindByIntentID(ctx, r.database.client(ctx), intentID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting transaction intent")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting transaction intent")
 	}
 
 	stored, err := r.decoder.Transaction(row)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding transaction intent")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding transaction intent")
 	}
 
-	return stored, nil
+	return stored, true, nil
 }
 
 func (r *TransactionRepo) GetLockByIntentID(
 	ctx context.Context,
 	intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	client, err := r.database.transactionClient(ctx)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	row, err := r.sql.TransactionGetLockByIntentID(ctx, client, intentID.UUID())
 	if errors.Is(err, pgx.ErrNoRows) {
-		//nolint:nilnil // Get contract represents absence as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking transaction intent")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking transaction intent")
 	}
 
 	stored, err := r.decoder.Transaction(row)
 	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding transaction intent")
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding transaction intent")
 	}
 
-	return stored, nil
+	return stored, true, nil
 }
 
 func (r *TransactionRepo) UpdateDecision(

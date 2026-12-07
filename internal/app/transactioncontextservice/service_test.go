@@ -52,8 +52,8 @@ func (c *contextFixture) Authorize(
 
 	return auth.Actor{}, nil
 }
-func (c *contextFixture) GetByIntentID(context.Context, ids.IntentID) (*tx.Transaction, error) {
-	return c.transaction, nil
+func (c *contextFixture) GetByIntentID(context.Context, ids.IntentID) (*tx.Transaction, bool, error) {
+	return c.transaction, c.transaction != nil, nil
 }
 func (c *contextFixture) Get(context.Context, string) (rpcsource.Source, bool, error) {
 	if c.source == nil {

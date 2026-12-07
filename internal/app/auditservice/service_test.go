@@ -43,15 +43,13 @@ func (*auditListTestRepository) Insert(context.Context, *audit.Event) error { re
 
 func (*auditListTestRepository) GetLatestBySignerID(
 	context.Context, ids.SignerID,
-) (*audit.Event, error) {
-	//nolint:nilnil // the repository contract represents an empty chain as (nil, nil).
-	return nil, nil
+) (*audit.Event, bool, error) {
+	return nil, false, nil
 }
 func (*auditListTestRepository) GetLatestByAccountID(
 	context.Context, ids.AccountID,
-) (*audit.Event, error) {
-	//nolint:nilnil // the repository contract represents no account event as (nil, nil).
-	return nil, nil
+) (*audit.Event, bool, error) {
+	return nil, false, nil
 }
 func (r *auditListTestRepository) SelectAll(context.Context, paging.PagerSQL) ([]*audit.Event, error) {
 	r.calls++

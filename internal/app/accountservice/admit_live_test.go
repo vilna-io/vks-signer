@@ -101,7 +101,7 @@ func (m *meetingAccounts) CountNonterminal(ctx context.Context) (int64, error) {
 
 func (m *meetingAccounts) GetByAccountID(
 	ctx context.Context, accountID ids.AccountID,
-) (*account.Account, error) {
+) (*account.Account, bool, error) {
 	meet(m.gates().lookups, m.deadline)
 
 	return m.AccountRepository.GetByAccountID(ctx, accountID)
@@ -268,7 +268,7 @@ func seedAcceptedVault(t *testing.T, handle *postgres.Database, manager *postgre
 	require.NoError(t, err)
 
 	err = manager.Do(t.Context(), func(ctx context.Context) error {
-		locked, lockErr := vaults.GetLockByVaultID(ctx, vaultID)
+		locked, _, lockErr := vaults.GetLockByVaultID(ctx, vaultID)
 		if lockErr != nil {
 			return lockErr
 		}

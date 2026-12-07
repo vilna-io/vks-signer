@@ -349,9 +349,9 @@ func (l *liveTransactions) seedPending(t *testing.T) *transactiondomain.Transact
 func (l *liveTransactions) read(t *testing.T, intentID ids.IntentID) *transactiondomain.Transaction {
 	t.Helper()
 
-	value, err := l.repo.GetByIntentID(t.Context(), intentID)
+	value, found, err := l.repo.GetByIntentID(t.Context(), intentID)
 	require.NoError(t, err)
-	require.NotNil(t, value)
+	require.True(t, found)
 
 	return value
 }

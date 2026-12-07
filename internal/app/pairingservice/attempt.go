@@ -128,27 +128,27 @@ func (a *Attempt) pending(now time.Time) *pairing.PendingEnrollment {
 }
 
 // inspect answers what the holder already knows about token, BEFORE any Hub is
-// contacted: the same token's own projection, or the conflict a different one
+// contacted (false: nothing is held): the same token's own projection, or the conflict a different one
 // is. Doing this first is what keeps a second credential from costing an
 // outbound exchange the manager never asked for.
 //
 // The comparison is constant time. It compares a secret against a caller's
 // input, and a length-then-content comparison of those two answers "how much
 // of this token is right" to anyone who can time it.
-func (a *Attempt) inspect(now time.Time, token string) (*pairing.PendingEnrollment, error) {
+func (a *Attempt) inspect(now time.Time, token string) (*pairing.PendingEnrollment, bool, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
 	current := a.live(now)
 	if current == nil {
-		return nil, nil //nolint:nilnil // "nothing is held" is the answer, not a failure.
+		return nil, false, nil
 	}
 
 	if subtle.ConstantTimeCompare(current.Token.Bytes(), []byte(token)) == 1 {
-		return current.projection(), nil
+		return current.projection(), true, nil
 	}
 
-	return nil, enrollmentPending()
+	return nil, false, enrollmentPending()
 }
 
 // store installs candidate as the pending attempt and arms the timer that

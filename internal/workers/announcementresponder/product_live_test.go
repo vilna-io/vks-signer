@@ -219,7 +219,7 @@ type liveBindings struct {
 func (b liveBindings) Account(
 	ctx context.Context, accountID ids.AccountID,
 ) (*account.Account, error) {
-	stored, err := b.accounts.GetByAccountID(ctx, accountID)
+	stored, _, err := b.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +228,7 @@ func (b liveBindings) Account(
 }
 
 func (b liveBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error) {
-	stored, err := b.vaults.GetByVaultID(ctx, vaultID)
+	stored, _, err := b.vaults.GetByVaultID(ctx, vaultID)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +239,7 @@ func (b liveBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Va
 func (b liveBindings) Material(
 	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
 ) (*account.Material, error) {
-	stored, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+	stored, _, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
 		return nil, err
 	}
@@ -851,9 +851,9 @@ func (l *liveVault) activate(t *testing.T) {
 		require.NoError(t, postgres.NewManager(signer.handle).Do(t.Context(), func(ctx context.Context) error {
 			materials := postgres.NewMaterialRepo(signer.handle)
 
-			material, err := materials.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
+			material, found, err := materials.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
 			require.NoError(t, err)
-			require.NotNil(t, material, "a ceremony committed no share to activate")
+			require.True(t, found)
 
 			material.State = account.MaterialStateActive
 			material.UpdatedAt = productNow()
@@ -864,9 +864,9 @@ func (l *liveVault) activate(t *testing.T) {
 
 			epochs := postgres.NewEpochRepo(signer.handle)
 
-			epoch, err := epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
+			epoch, found, err := epochs.GetLockByAccountIDAndKeyEpoch(ctx, accountID, 0)
 			require.NoError(t, err)
-			require.NotNil(t, epoch, "a ceremony committed no epoch to activate")
+			require.True(t, found)
 
 			epoch.State = account.EpochStateActive
 			epoch.UpdatedAt = productNow()
@@ -883,9 +883,9 @@ func (l *liveVault) activate(t *testing.T) {
 
 			accounts := postgres.NewAccountRepo(signer.handle)
 
-			projection, err := accounts.GetLockByAccountID(ctx, accountID)
+			projection, found, err := accounts.GetLockByAccountID(ctx, accountID)
 			require.NoError(t, err)
-			require.NotNil(t, projection, "an admission committed no account to activate")
+			require.True(t, found)
 
 			// The certificate the projection names must exist: the schema
 			// binds active_certificate_hash to account_certificates by a

@@ -19,8 +19,8 @@ type ChainRepository interface {
 	// LockChain serializes this signer's chain for the caller's transaction.
 	LockChain(ctx context.Context) error
 	Insert(ctx context.Context, value *audit.Event) error
-	GetLatestBySignerID(ctx context.Context, signerID ids.SignerID) (*audit.Event, error)
-	GetLatestByAccountID(ctx context.Context, accountID ids.AccountID) (*audit.Event, error)
+	GetLatestBySignerID(ctx context.Context, signerID ids.SignerID) (*audit.Event, bool, error)
+	GetLatestByAccountID(ctx context.Context, accountID ids.AccountID) (*audit.Event, bool, error)
 }
 
 // EventReader is the page read the management listing makes.

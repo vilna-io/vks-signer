@@ -23,10 +23,10 @@ import (
 // pairing as (nil, nil) — under the local naming standard Find would mean
 // absence is an error, which it is not.
 type HubPairingRepository interface {
-	Get(ctx context.Context) (*pairing.HubPairing, error)
+	Get(ctx context.Context) (*pairing.HubPairing, bool, error)
 	// Lock serializes the singleton for the rest of the caller's transaction.
 	Lock(ctx context.Context) error
-	GetLock(ctx context.Context) (*pairing.HubPairing, error)
+	GetLock(ctx context.Context) (*pairing.HubPairing, bool, error)
 	// Insert reports false when the singleton already exists.
 	Insert(ctx context.Context, value *pairing.HubPairing) (bool, error)
 }
@@ -435,12 +435,12 @@ func (s *Service) insertWithActor(
 		return werr.Wrapf(err, "serializing the Hub pairing")
 	}
 
-	existing, err := s.repo.GetLock(ctx)
+	_, found, err := s.repo.GetLock(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "locking the Hub pairing")
 	}
 
-	if existing != nil {
+	if found {
 		return alreadyPaired()
 	}
 
@@ -465,12 +465,12 @@ func (s *Service) insertWithActor(
 // requireUnpaired refuses before the token is ever spent against a Hub. A
 // signer that already has a Hub has nothing to enroll.
 func (s *Service) requireUnpaired(ctx context.Context) error {
-	existing, err := s.repo.Get(ctx)
+	_, found, err := s.repo.Get(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "reading the Hub pairing")
 	}
 
-	if existing != nil {
+	if found {
 		return alreadyPaired()
 	}
 
@@ -602,12 +602,12 @@ func (s *Service) prepareEnrollment(
 	// token is answered from the attempt this process already holds, and a
 	// different token while one is live is a conflict — neither is worth an
 	// outbound exchange the manager did not ask for.
-	held, err := s.attempt.inspect(now, token.raw)
+	held, isHeld, err := s.attempt.inspect(now, token.raw)
 	if err != nil {
 		return BeginResp{}, err
 	}
 
-	if held != nil {
+	if isHeld {
 		return s.respMapper.ToBeginResp(held), nil
 	}
 
@@ -680,12 +680,12 @@ func (s *Service) readProjection(ctx context.Context, principal auth.Principal, 
 	if authorizationErr != nil {
 		return GetResp{}, authorizationErr
 	}
-	value, err := s.repo.Get(ctx)
+	value, found, err := s.repo.Get(ctx)
 	if err != nil {
 		return GetResp{}, werr.Wrapf(err, "getting Hub pairing")
 	}
 
-	if value == nil {
+	if !found {
 		return s.respMapper.ToGetResp(pairing.StateUnpaired, nil), nil
 	}
 

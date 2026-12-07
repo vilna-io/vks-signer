@@ -256,22 +256,21 @@ func newFakePairings(hub hubKeys) *fakePairings {
 	}
 }
 
-func (f *fakePairings) Get(context.Context) (*pairing.HubPairing, error) {
+func (f *fakePairings) Get(context.Context) (*pairing.HubPairing, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.reads++
 
 	if f.failing != nil {
-		return nil, f.failing
+		return nil, false, f.failing
 	}
 
 	if !f.present {
-		//nolint:nilnil // the repository contract represents an absent singleton as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 
-	return f.snapshot(), nil
+	return f.snapshot(), true, nil
 }
 
 func (f *fakePairings) AdvanceSessionGeneration(_ context.Context, _ time.Time) (*pairing.HubPairing, error) {
@@ -370,7 +369,7 @@ func newFakeSettings(name string) *fakeSettings {
 	}
 }
 
-func (f *fakeSettings) Get(ctx context.Context) (*domainsettings.Settings, error) {
+func (f *fakeSettings) Get(ctx context.Context) (*domainsettings.Settings, bool, error) {
 	f.mu.Lock()
 	f.reads++
 	park := f.readPark
@@ -379,19 +378,18 @@ func (f *fakeSettings) Get(ctx context.Context) (*domainsettings.Settings, error
 
 	err := waitOut(ctx, park, gate)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	if f.getFail != nil {
-		return nil, f.getFail
+		return nil, false, f.getFail
 	}
 
 	if f.absent {
-		//nolint:nilnil // the repository contract represents a never-named signer as (nil, nil).
-		return nil, nil
+		return nil, false, nil
 	}
 
 	settings := &domainsettings.Settings{
@@ -407,7 +405,7 @@ func (f *fakeSettings) Get(ctx context.Context) (*domainsettings.Settings, error
 		settings.HubNameStatus = last.status
 	}
 
-	return settings, nil
+	return settings, settings != nil, nil
 }
 
 func (f *fakeSettings) SetHubName(

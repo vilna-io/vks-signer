@@ -158,8 +158,8 @@ type stubRepository struct {
 	refuseInsert bool
 }
 
-func (r *stubRepository) Get(context.Context) (*pairing.HubPairing, error) {
-	return r.current.Clone(), r.getErr
+func (r *stubRepository) Get(context.Context) (*pairing.HubPairing, bool, error) {
+	return r.current.Clone(), r.current != nil, r.getErr
 }
 
 func (r *stubRepository) Lock(context.Context) error {
@@ -168,10 +168,10 @@ func (r *stubRepository) Lock(context.Context) error {
 	return r.lockErr
 }
 
-func (r *stubRepository) GetLock(context.Context) (*pairing.HubPairing, error) {
+func (r *stubRepository) GetLock(context.Context) (*pairing.HubPairing, bool, error) {
 	r.lockedBeforeRead = r.locks > 0
 
-	return r.current.Clone(), nil
+	return r.current.Clone(), true, nil
 }
 
 func (r *stubRepository) Insert(_ context.Context, value *pairing.HubPairing) (bool, error) {

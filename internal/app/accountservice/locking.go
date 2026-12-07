@@ -19,11 +19,11 @@ import (
 // taken before an attempt insert, so adoption and Close serialize under READ
 // COMMITTED instead of committing a fresh attempt after the account failed.
 func (c *Ceremonies) accountIsLive(ctx context.Context, accountID ids.AccountID) error {
-	locked, err := c.accounts.GetLockByAccountID(ctx, accountID)
+	locked, found, err := c.accounts.GetLockByAccountID(ctx, accountID)
 	if err != nil {
 		return werr.Wrapf(err, "locking the account projection")
 	}
-	if locked == nil {
+	if !found {
 		return werr.Wrapf(errorz.AccountNotFound, "this signer never admitted account %s", accountID)
 	}
 	if locked.Terminated() {
@@ -39,11 +39,11 @@ func (c *Ceremonies) accountIsLive(ctx context.Context, accountID ids.AccountID)
 // committed afterwards, lockLiveAttempt re-enters the same order from that
 // attempt's immutable AccountID before expiring it.
 func (c *Ceremonies) existingAccountIsLive(ctx context.Context, accountID ids.AccountID) error {
-	locked, err := c.accounts.GetLockByAccountID(ctx, accountID)
+	locked, found, err := c.accounts.GetLockByAccountID(ctx, accountID)
 	if err != nil {
 		return werr.Wrapf(err, "locking the existing account projection")
 	}
-	if locked == nil {
+	if !found {
 		return nil
 	}
 	if locked.Terminated() {
@@ -57,12 +57,12 @@ func (c *Ceremonies) existingAccountIsLive(ctx context.Context, accountID ids.Ac
 // writer that won the insert put its own instants and state there, and
 // answering with an in-memory copy would report a row nobody wrote.
 func (c *Ceremonies) readBackAttempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
-	persisted, err := c.attempts.GetByAttemptID(ctx, attemptID)
+	persisted, found, err := c.attempts.GetByAttemptID(ctx, attemptID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading back the adopted attempt")
 	}
 
-	if persisted == nil {
+	if !found {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the adopted attempt stored no row")
 	}
 
@@ -74,7 +74,7 @@ func (c *Ceremonies) readBackAttempt(ctx context.Context, attemptID ids.AttemptI
 // per fact:
 //
 //   - the row is live: it comes back locked, and the caller moves it;
-//   - the row is already TERMINAL: (nil, nil), because attempts are
+//   - the row is already TERMINAL: (nil, false, nil), because attempts are
 //     monotonic-terminal and a terminal row is answered from what it recorded
 //     rather than rewritten;
 //   - there is NO SUCH ROW: ErrAttemptNotFound, which is a different fact
@@ -84,17 +84,20 @@ func (c *Ceremonies) readBackAttempt(ctx context.Context, attemptID ids.AttemptI
 // The distinction is what the (recorded, error) pair above it means: false
 // with no error is "somebody else recorded it", and only an error is "there
 // was nothing here".
-func (c *Ceremonies) lockLiveAttempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
+func (c *Ceremonies) lockLiveAttempt(
+	ctx context.Context,
+	attemptID ids.AttemptID,
+) (*account.Attempt, bool, error) {
 	locked, _, err := c.lockAttemptUnderAccount(ctx, attemptID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	if locked.State.Terminal() {
-		return nil, nil //nolint:nilnil // "nothing to move" is this helper's own signal, and both callers branch on it.
+		return nil, false, nil
 	}
 
-	return locked, nil
+	return locked, true, nil
 }
 
 // lockAttemptUnderAccount enforces one lock order for every attempt mutation.
@@ -104,30 +107,30 @@ func (c *Ceremonies) lockAttemptUnderAccount(
 	ctx context.Context,
 	attemptID ids.AttemptID,
 ) (*account.Attempt, bool, error) {
-	observed, err := c.attempts.GetByAttemptID(ctx, attemptID)
+	observed, found, err := c.attempts.GetByAttemptID(ctx, attemptID)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "reading the ceremony attempt before locking its account")
 	}
-	if observed == nil {
+	if !found {
 		return nil, false, werr.Wrapf(
 			errors.Join(errorz.AccountAttemptNotFound, account.ErrAttemptNotFound),
 			"this signer has no attempt with that identifier",
 		)
 	}
 
-	lockedAccount, err := c.accounts.GetLockByAccountID(ctx, observed.AccountID)
+	lockedAccount, found, err := c.accounts.GetLockByAccountID(ctx, observed.AccountID)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "locking the ceremony attempt's account projection")
 	}
-	if lockedAccount == nil {
+	if !found {
 		return nil, false, werr.Wrapf(errorz.StorageFailure, "attempt %s has no account projection", attemptID)
 	}
 
-	locked, err := c.attempts.GetLockByAttemptID(ctx, attemptID)
+	locked, found, err := c.attempts.GetLockByAttemptID(ctx, attemptID)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "locking the ceremony attempt")
 	}
-	if locked == nil || locked.AccountID != observed.AccountID {
+	if !found || locked.AccountID != observed.AccountID {
 		return nil, false, werr.Wrapf(
 			errorz.StorageFailure,
 			"attempt %s changed while its account was locked",

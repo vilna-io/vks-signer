@@ -21,15 +21,15 @@ func (*liveAccountsStub) Create(context.Context, *account.Account, *account.Epoc
 	panic("this test admits nothing")
 }
 
-func (*liveAccountsStub) GetByAccountID(context.Context, ids.AccountID) (*account.Account, error) {
+func (*liveAccountsStub) GetByAccountID(context.Context, ids.AccountID) (*account.Account, bool, error) {
 	panic("this test reads no unlocked account")
 }
 
 func (*liveAccountsStub) GetLockByAccountID(
 	_ context.Context,
 	accountID ids.AccountID,
-) (*account.Account, error) {
-	return &account.Account{AccountID: accountID, State: account.StateProvisioning}, nil
+) (*account.Account, bool, error) {
+	return &account.Account{AccountID: accountID, State: account.StateProvisioning}, true, nil
 }
 
 func (*liveAccountsStub) UpdateProjection(context.Context, *account.Account) (int64, error) {
@@ -55,13 +55,12 @@ func (a *conflictingAttempts) Insert(context.Context, *account.Attempt) (bool, e
 // The reads before the insert are the conflict check and the one the insert
 // follows; both find nothing, which is what sends this adoption to the insert
 // at all. The read AFTER the insert is the one that would name the conflict.
-func (a *conflictingAttempts) GetByAttemptID(context.Context, ids.AttemptID) (*account.Attempt, error) {
+func (a *conflictingAttempts) GetByAttemptID(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
 	if a.inserted {
-		return nil, a.readErr
+		return nil, false, a.readErr
 	}
 
-	//nolint:nilnil // the absence contract of this port.
-	return nil, nil
+	return nil, false, nil
 }
 
 func (*conflictingAttempts) SelectOthersForKind(
@@ -70,7 +69,7 @@ func (*conflictingAttempts) SelectOthersForKind(
 	return nil, nil
 }
 
-func (*conflictingAttempts) GetLockByAttemptID(context.Context, ids.AttemptID) (*account.Attempt, error) {
+func (*conflictingAttempts) GetLockByAttemptID(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
 	panic("a refused adoption locks nothing")
 }
 
@@ -99,17 +98,17 @@ func (*orderedAccounts) Create(context.Context, *account.Account, *account.Epoch
 	panic("adoption admits nothing")
 }
 
-func (*orderedAccounts) GetByAccountID(context.Context, ids.AccountID) (*account.Account, error) {
+func (*orderedAccounts) GetByAccountID(context.Context, ids.AccountID) (*account.Account, bool, error) {
 	panic("adoption reads no unlocked account")
 }
 
 func (a *orderedAccounts) GetLockByAccountID(
 	_ context.Context,
 	accountID ids.AccountID,
-) (*account.Account, error) {
+) (*account.Account, bool, error) {
 	*a.events = append(*a.events, "lock")
 
-	return &account.Account{AccountID: accountID, State: account.StateProvisioning}, nil
+	return &account.Account{AccountID: accountID, State: account.StateProvisioning}, true, nil
 }
 
 func (*orderedAccounts) UpdateProjection(context.Context, *account.Account) (int64, error) {
@@ -128,11 +127,11 @@ func (a *orderedAttempts) Insert(_ context.Context, value *account.Attempt) (boo
 	return true, nil
 }
 
-func (a *orderedAttempts) GetByAttemptID(context.Context, ids.AttemptID) (*account.Attempt, error) {
-	return a.stored, nil
+func (a *orderedAttempts) GetByAttemptID(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
+	return a.stored, a.stored != nil, nil
 }
 
-func (*orderedAttempts) GetLockByAttemptID(context.Context, ids.AttemptID) (*account.Attempt, error) {
+func (*orderedAttempts) GetLockByAttemptID(context.Context, ids.AttemptID) (*account.Attempt, bool, error) {
 	panic("adoption locks no attempt")
 }
 
@@ -167,14 +166,14 @@ func (*countingEpochs) Insert(context.Context, *account.Epoch) (bool, error) {
 
 func (*countingEpochs) GetByAccountIDAndKeyEpoch(
 	context.Context, ids.AccountID, int64,
-) (*account.Epoch, error) {
+) (*account.Epoch, bool, error) {
 	panic("this test reads no unlocked epoch")
 }
 
 func (e *countingEpochs) GetLockByAccountIDAndKeyEpoch(
 	context.Context, ids.AccountID, int64,
-) (*account.Epoch, error) {
-	return e.epoch, nil
+) (*account.Epoch, bool, error) {
+	return e.epoch, e.epoch != nil, nil
 }
 
 func (e *countingEpochs) UpdateState(context.Context, *account.Epoch) (int64, error) {
@@ -207,14 +206,14 @@ func (*liveAttempts) Insert(context.Context, *account.Attempt) (bool, error) {
 	panic("this test inserts no attempt")
 }
 
-func (a *liveAttempts) GetByAttemptID(_ context.Context, attemptID ids.AttemptID) (*account.Attempt, error) {
-	return a.attempts[attemptID], nil
+func (a *liveAttempts) GetByAttemptID(_ context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
+	return a.attempts[attemptID], true, nil
 }
 
 func (a *liveAttempts) GetLockByAttemptID(
 	_ context.Context, attemptID ids.AttemptID,
-) (*account.Attempt, error) {
-	return a.attempts[attemptID], nil
+) (*account.Attempt, bool, error) {
+	return a.attempts[attemptID], true, nil
 }
 
 func (a *liveAttempts) UpdateOutcome(context.Context, *account.Attempt) (int64, error) {

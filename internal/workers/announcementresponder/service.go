@@ -36,7 +36,7 @@ type Vaults interface {
 // hash rather than by vault id because that is the one thing an
 // AccountManifest or an AccountCertificate ever names.
 type AcceptedVaults interface {
-	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, error)
+	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, bool, error)
 }
 
 // Accounts is the local account projection every control reads to settle what
@@ -455,7 +455,7 @@ func announcedDeadline(control announcement, live pairing.Deadline) int64 {
 // never heard of, or has not accepted, resolves to the zero VaultManifest,
 // which fails every comparison it is put to closed rather than open.
 func (w *Worker) vaultManifestOf(ctx context.Context, vaultHash string) (*vault.Vault, error) {
-	accepted, err := w.acceptedVaults.GetByVaultHash(ctx, vaultHash)
+	accepted, _, err := w.acceptedVaults.GetByVaultHash(ctx, vaultHash)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the accepted vault an announcement names")
 	}

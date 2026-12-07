@@ -89,12 +89,11 @@ type racingRepository struct {
 
 func (r *racingRepository) GetByIntentID(
 	ctx context.Context, intentID ids.IntentID,
-) (*transactiondomain.Transaction, error) {
+) (*transactiondomain.Transaction, bool, error) {
 	if !r.looked {
 		r.looked = true
 
-		//nolint:nilnil // the lookup runs before the other writer commits.
-		return nil, nil
+		return nil, false, nil
 	}
 
 	return r.testRepository.GetByIntentID(ctx, intentID)

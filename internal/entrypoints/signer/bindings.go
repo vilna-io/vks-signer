@@ -30,7 +30,7 @@ type attemptBindings struct {
 func (b attemptBindings) Account(
 	ctx context.Context, accountID ids.AccountID,
 ) (*account.Account, error) {
-	stored, err := b.accounts.GetByAccountID(ctx, accountID)
+	stored, _, err := b.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account an attempt is bound to")
 	}
@@ -39,7 +39,7 @@ func (b attemptBindings) Account(
 }
 
 func (b attemptBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error) {
-	stored, err := b.vaults.GetByVaultID(ctx, vaultID)
+	stored, _, err := b.vaults.GetByVaultID(ctx, vaultID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the vault that authorised an attempt's account")
 	}
@@ -50,7 +50,7 @@ func (b attemptBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault
 func (b attemptBindings) Material(
 	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
 ) (*account.Material, error) {
-	stored, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+	stored, _, err := b.materials.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the sealed share an attempt reuses")
 	}

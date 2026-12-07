@@ -38,21 +38,21 @@ func (s *Service) lockRowsWithSettings(
 		return currentRows{}, operationError("LockUsers", err)
 	}
 	user := findUser(users, p.UserID())
-	session, err := s.sessions.LockSession(ctx, p.SessionID())
+	session, found, err := s.sessions.LockSession(ctx, p.SessionID())
 	if err != nil {
 		return currentRows{}, operationError("LockSession", err)
 	}
-	if session == nil {
+	if !found {
 		return currentRows{}, auth.ErrUnauthorized
 	}
 	if !principalMatches(p, *session) || !validSession(*session, user, s.now()) {
 		return currentRows{}, auth.ErrUnauthorized
 	}
-	active, err := s.totp.GetActiveTOTP(ctx, user.ID)
+	active, found, err := s.totp.GetActiveTOTP(ctx, user.ID)
 	if err != nil {
 		return currentRows{}, operationError("GetActiveTOTP", err)
 	}
-	if active == nil && requiresFactor(session.State, settings.Policy) {
+	if !found && requiresFactor(session.State, settings.Policy) {
 		return currentRows{}, auth.ErrUnauthorized
 	}
 

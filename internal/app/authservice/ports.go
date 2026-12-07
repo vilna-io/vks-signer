@@ -41,8 +41,8 @@ type SettingsRepository interface {
 
 // UserRepository is the auth_users table.
 type UserRepository interface {
-	GetUser(ctx context.Context, userID auth.UserID) (*auth.User, error)
-	GetUserByLogin(ctx context.Context, login string) (*auth.User, error)
+	GetUser(ctx context.Context, userID auth.UserID) (*auth.User, bool, error)
+	GetUserByLogin(ctx context.Context, login string) (*auth.User, bool, error)
 	LockUsers(ctx context.Context, userIDs []auth.UserID) ([]auth.User, error)
 	InsertUser(ctx context.Context, user auth.User) error
 	UpdateUser(ctx context.Context, user auth.User) error
@@ -52,8 +52,8 @@ type UserRepository interface {
 
 // SessionRepository is the auth_sessions table.
 type SessionRepository interface {
-	GetSessionByVerifier(ctx context.Context, verifier [32]byte) (*auth.Session, error)
-	LockSession(ctx context.Context, sessionID auth.SessionID) (*auth.Session, error)
+	GetSessionByVerifier(ctx context.Context, verifier [32]byte) (*auth.Session, bool, error)
+	LockSession(ctx context.Context, sessionID auth.SessionID) (*auth.Session, bool, error)
 	InsertSession(ctx context.Context, session auth.Session) error
 	TouchSession(
 		ctx context.Context,
@@ -71,8 +71,8 @@ type SessionRepository interface {
 // TOTPRepository is the auth_totp table: the active factor and the draft that
 // precedes it.
 type TOTPRepository interface {
-	GetActiveTOTP(ctx context.Context, userID auth.UserID) (*auth.TOTP, error)
-	GetDraft(ctx context.Context, sessionID auth.SessionID, generationID auth.GenerationID) (*auth.TOTP, error)
+	GetActiveTOTP(ctx context.Context, userID auth.UserID) (*auth.TOTP, bool, error)
+	GetDraft(ctx context.Context, sessionID auth.SessionID, generationID auth.GenerationID) (*auth.TOTP, bool, error)
 	ReplaceDraft(ctx context.Context, totp auth.TOTP) error
 	PutActiveTOTP(ctx context.Context, totp auth.TOTP) error
 	DeleteUserTOTP(ctx context.Context, userID auth.UserID) error

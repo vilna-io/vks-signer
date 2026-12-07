@@ -18,8 +18,8 @@ import (
 // Repository is the vaults table as the management service uses it: by id, under
 // lock for a decision, and paged.
 type Repository interface {
-	GetByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error)
-	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, error)
+	GetByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
+	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
 	UpdateDecision(ctx context.Context, value *vault.Vault) (int64, error)
 	SelectAll(ctx context.Context, pager paging.PagerSQL, states ...vault.State) ([]*vault.Vault, error)
 	Count(ctx context.Context, states ...vault.State) (int64, error)
@@ -130,12 +130,12 @@ func (s *Service) Find(ctx context.Context, principal auth.Principal, vaultID id
 	if authorizationErr != nil {
 		return FindResp{}, authorizationErr
 	}
-	value, err := s.repo.GetByVaultID(ctx, vaultID)
+	value, found, err := s.repo.GetByVaultID(ctx, vaultID)
 	if err != nil {
 		return FindResp{}, werr.Wrapf(err, "getting vault")
 	}
 
-	if value == nil {
+	if !found {
 		return FindResp{}, werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
 	}
 

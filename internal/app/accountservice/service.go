@@ -15,7 +15,7 @@ import (
 // AccountReader is the read side of the accounts table: one account by its
 // identifier, and the page and total the listing needs.
 type AccountReader interface {
-	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
+	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	SelectAll(ctx context.Context, pager paging.PagerSQL) ([]*account.Account, error)
 	Count(ctx context.Context) (int64, error)
 }
@@ -59,12 +59,12 @@ func (s *Service) Find(ctx context.Context, principal auth.Principal, accountID 
 	if authorizationErr != nil {
 		return FindResp{}, authorizationErr
 	}
-	value, err := s.accounts.GetByAccountID(ctx, accountID)
+	value, found, err := s.accounts.GetByAccountID(ctx, accountID)
 	if err != nil {
 		return FindResp{}, werr.Wrapf(err, "getting account")
 	}
 
-	if value == nil {
+	if !found {
 		return FindResp{}, werr.Wrapf(errorz.AccountNotFound, "this signer has no account with that identifier")
 	}
 

@@ -262,13 +262,13 @@ type lockOrderAccounts struct {
 func (a *lockOrderAccounts) GetLockByAccountID(
 	ctx context.Context,
 	accountID ids.AccountID,
-) (*account.Account, error) {
-	locked, err := a.AccountRepo.GetLockByAccountID(ctx, accountID)
+) (*account.Account, bool, error) {
+	locked, found, err := a.AccountRepo.GetLockByAccountID(ctx, accountID)
 	if err == nil && ctx.Value(lockOrderKey{}) == lockOrderAdopt {
 		a.adoptionOnce.Do(func() { close(a.adoptionLocked) })
 	}
 
-	return locked, err
+	return locked, found, err
 }
 
 type lockOrderAttempts struct {
@@ -282,14 +282,14 @@ type lockOrderAttempts struct {
 func (a *lockOrderAttempts) GetLockByAttemptID(
 	ctx context.Context,
 	attemptID ids.AttemptID,
-) (*account.Attempt, error) {
-	locked, err := a.CeremonyAttemptRepo.GetLockByAttemptID(ctx, attemptID)
+) (*account.Attempt, bool, error) {
+	locked, found, err := a.CeremonyAttemptRepo.GetLockByAttemptID(ctx, attemptID)
 	if err == nil && ctx.Value(lockOrderKey{}) == lockOrderOutcome {
 		a.outcomeOnce.Do(func() { close(a.outcomeLocked) })
 		<-a.release
 	}
 
-	return locked, err
+	return locked, found, err
 }
 
 // Two real transactions are deliberately released from opposite doors. The
@@ -444,7 +444,7 @@ func TestAConflictingStartPreparesNothing(t *testing.T) {
 		live.adoption(seededAccount{accountID: stranger}, attemptID, account.AttemptKindDKG))
 	require.ErrorIs(t, err, account.ErrAttemptConflict)
 
-	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), stranger)
+	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), stranger)
 	require.NoError(t, err)
 	require.Nil(t, stored, "a refused ceremony admitted this signer's account anyway")
 }

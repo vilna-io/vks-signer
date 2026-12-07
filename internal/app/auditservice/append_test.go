@@ -254,17 +254,16 @@ func (r *appendRepository) Insert(_ context.Context, value *audit.Event) error {
 	return nil
 }
 
-func (r *appendRepository) GetLatestBySignerID(context.Context, ids.SignerID) (*audit.Event, error) {
+func (r *appendRepository) GetLatestBySignerID(context.Context, ids.SignerID) (*audit.Event, bool, error) {
 	r.lockedBeforeHead = r.locked > 0
 
-	return r.head, nil
+	return r.head, r.head != nil, nil
 }
 
 func (*appendRepository) GetLatestByAccountID(
 	context.Context, ids.AccountID,
-) (*audit.Event, error) {
-	//nolint:nilnil // the repository contract represents no account event as (nil, nil).
-	return nil, nil
+) (*audit.Event, bool, error) {
+	return nil, false, nil
 }
 
 func (*appendRepository) SelectAll(context.Context, paging.PagerSQL) ([]*audit.Event, error) {

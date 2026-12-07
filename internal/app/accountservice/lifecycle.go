@@ -15,8 +15,8 @@ import (
 // admitted and projected.
 type AccountRepository interface {
 	Create(ctx context.Context, value *account.Account, epoch *account.Epoch) (bool, error)
-	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
-	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, error)
+	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
+	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	UpdateProjection(ctx context.Context, value *account.Account) (int64, error)
 	// CountNonterminal is the signer-wide admission ceiling's read. Failed
 	// accounts remain history but do not consume a live-account slot.
@@ -42,7 +42,7 @@ type CloseEpochs interface {
 // admission gate needs exactly one read — the vault behind the manifest's
 // hash — so the port carries exactly that.
 type VaultReader interface {
-	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, error)
+	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, bool, error)
 }
 
 // SettingsReader reads the manager-owned singleton. Admit consumes one field
@@ -53,8 +53,8 @@ type VaultReader interface {
 // row lock, which is what serialises every admission against every other one,
 // and it may only be called inside a transaction.
 type SettingsReader interface {
-	Get(ctx context.Context) (*domainsettings.Settings, error)
-	GetForUpdate(ctx context.Context) (*domainsettings.Settings, error)
+	Get(ctx context.Context) (*domainsettings.Settings, bool, error)
+	GetForUpdate(ctx context.Context) (*domainsettings.Settings, bool, error)
 }
 
 // AuditAppender writes one link of the append-only chain inside the caller's

@@ -100,12 +100,12 @@ func (s *Lifecycle) AdmitInTransaction(
 		)
 	}
 
-	existing, err := s.accounts.GetByAccountID(ctx, ids.AccountID(manifest.AccountID))
+	existing, found, err := s.accounts.GetByAccountID(ctx, ids.AccountID(manifest.AccountID))
 	if err != nil {
 		return nil, nil, werr.Wrapf(err, "reading the stored account")
 	}
 
-	if existing != nil {
+	if found {
 		converged, convergeErr := converge(existing, manifest)
 
 		return converged, nil, convergeErr
@@ -167,12 +167,12 @@ func (s *Lifecycle) admittedVault(
 	ctx context.Context,
 	manifest artifacts.AccountManifest,
 ) (*vault.Vault, error) {
-	owner, err := s.vaults.GetByVaultHash(ctx, manifest.VaultHash)
+	owner, found, err := s.vaults.GetByVaultHash(ctx, manifest.VaultHash)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the vault behind the account manifest")
 	}
 
-	if owner == nil {
+	if !found {
 		return nil, werr.Wrapf(errorz.VaultNotFound, "the account manifest names a vault this signer does not hold")
 	}
 
@@ -290,17 +290,17 @@ func (s *Lifecycle) admitLocked(
 	admitted *account.Account,
 	epoch *account.Epoch,
 ) (*account.Account, error) {
-	settings, err := s.settings.GetForUpdate(ctx)
+	settings, _, err := s.settings.GetForUpdate(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the signer settings")
 	}
 
-	existing, err := s.accounts.GetByAccountID(ctx, admitted.AccountID)
+	existing, found, err := s.accounts.GetByAccountID(ctx, admitted.AccountID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the stored account")
 	}
 
-	if existing != nil {
+	if found {
 		return converge(existing, manifest)
 	}
 
@@ -350,12 +350,12 @@ func (s *Lifecycle) write(
 		}
 	}
 
-	persisted, err := s.accounts.GetByAccountID(ctx, admitted.AccountID)
+	persisted, found, err := s.accounts.GetByAccountID(ctx, admitted.AccountID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading back the admitted account")
 	}
 
-	if persisted == nil {
+	if !found {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the admitted account stored no row")
 	}
 

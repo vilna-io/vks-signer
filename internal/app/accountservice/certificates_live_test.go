@@ -138,7 +138,7 @@ func TestActivatingACertifiedAccountPublishesItOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, account.EpochStateActive, epoch.State)
 
-	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
+	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateActive, stored.State)
 	require.Equal(t, activation.Address, stored.Address.Val)
@@ -168,7 +168,7 @@ func TestActivationRefusesAShareCarryingAnotherPublicKey(t *testing.T) {
 	})
 	require.ErrorIs(t, err, account.ErrMaterialUnusable)
 
-	stored, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
+	stored, _, err := postgres.NewAccountRepo(live.handle).GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateProvisioning, stored.State, "a refused activation published the account")
 }
@@ -209,7 +209,7 @@ func TestPublishClearsFailureCode(t *testing.T) {
 	require.NoError(t, err)
 
 	err = live.manager.Do(t.Context(), func(ctx context.Context) error {
-		locked, lockErr := accounts.GetLockByAccountID(ctx, seeded.accountID)
+		locked, _, lockErr := accounts.GetLockByAccountID(ctx, seeded.accountID)
 		if lockErr != nil {
 			return lockErr
 		}
@@ -231,7 +231,7 @@ func TestPublishClearsFailureCode(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	stored, err := accounts.GetByAccountID(t.Context(), seeded.accountID)
+	stored, _, err := accounts.GetByAccountID(t.Context(), seeded.accountID)
 	require.NoError(t, err)
 	require.Equal(t, account.StateActive, stored.State)
 	require.False(t, stored.FailureCode.Valid, "activation retained a stale failure code")

@@ -155,7 +155,7 @@ func (s *session) checkRenamed(ctx context.Context) error {
 	bounded, release := context.WithTimeout(ctx, s.config.HeartbeatInterval/settingsReadShare)
 	defer release()
 
-	settings, err := s.settings.Get(bounded)
+	settings, found, err := s.settings.Get(bounded)
 	if err != nil {
 		log.Warn().Err(err).Uint64("session_generation", s.generation).
 			Msg("re-reading this signer's name failed; the session continues and the next tick reads again")
@@ -163,7 +163,7 @@ func (s *session) checkRenamed(ctx context.Context) error {
 		return nil
 	}
 
-	if settings == nil || string(settings.Name) == s.announcedName {
+	if !found || string(settings.Name) == s.announcedName {
 		return nil
 	}
 

@@ -270,9 +270,9 @@ func TestSessionTimeAndActivity(t *testing.T) {
 	require.NoError(t, fixture.service.Logout(t.Context(), currentPrincipal))
 	_, err = fixture.service.Authenticate(t.Context(), fresh.Token, true)
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
-	row, err := fixture.repo.GetSessionByVerifier(t.Context(), sha256.Sum256([]byte(fresh.Token)))
+	_, found, err := fixture.repo.GetSessionByVerifier(t.Context(), sha256.Sum256([]byte(fresh.Token)))
 	require.NoError(t, err)
-	require.Nil(t, row)
+	require.False(t, found)
 }
 func TestTOTPGenerationIsolation(t *testing.T) {
 	t.Parallel()
@@ -287,13 +287,13 @@ func TestTOTPGenerationIsolation(t *testing.T) {
 	require.NoError(t, err)
 	draft, err := fixture.service.CreateTOTPSetup(t.Context(), principalA)
 	require.NoError(t, err)
-	preservedB, err := fixture.repo.GetDraft(
+	_, found, err := fixture.repo.GetDraft(
 		t.Context(),
 		principalB.SessionID(),
 		ids.GenerationID(draftB.SetupID),
 	)
 	require.NoError(t, err)
-	require.NotNil(t, preservedB)
+	require.True(t, found)
 	confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
@@ -372,7 +372,7 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 		authservice.ConfirmSetupDTO{SetupProof: *proof(replacement, "invalid"), Confirmation: &confirmation},
 	)
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
-	active, err := fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
+	active, _, err := fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
 	require.NoError(t, err)
 	require.Equal(t, original.SetupID, active.GenerationID.UUID())
 	// A correct new proof plus a wrong current factor also rolls back the new step.
@@ -399,9 +399,9 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 		_, err = fixture.service.Authenticate(t.Context(), token, false)
 		require.ErrorIs(t, err, auth.ErrUnauthorized)
 	}
-	draft, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationID(replacement.SetupID))
+	_, found, err := fixture.repo.GetDraft(t.Context(), p.SessionID(), ids.GenerationID(replacement.SetupID))
 	require.NoError(t, err)
-	require.Nil(t, draft)
+	require.False(t, found)
 	fixture.now = fixture.now.Add(30 * time.Second)
 	login = fixture.login(t)
 	limited = fixture.principal(t, login.Token)
@@ -444,9 +444,9 @@ func TestPersonalChangesRevokeAll(t *testing.T) {
 			auth.Confirmation{Kind: auth.ConfirmationKindTOTP, Code: setupCode(t, replacement, fixture.now)},
 		),
 	)
-	active, err = fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
+	active, found, err = fixture.repo.GetActiveTOTP(t.Context(), fixture.user.ID)
 	require.NoError(t, err)
-	require.Nil(t, active)
+	require.False(t, found)
 	_, err = fixture.service.Authenticate(t.Context(), full.Token, false)
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
 }
@@ -631,8 +631,8 @@ func TestCredentialsVersionRejectsBeforeIdleWrite(t *testing.T) {
 	}))
 	_, err := fixture.service.Authenticate(t.Context(), issued.Token, true)
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
-	row, err := fixture.repo.GetSessionByVerifier(t.Context(), sha256.Sum256([]byte(issued.Token)))
+	row, found, err := fixture.repo.GetSessionByVerifier(t.Context(), sha256.Sum256([]byte(issued.Token)))
 	require.NoError(t, err)
-	require.NotNil(t, row)
+	require.True(t, found)
 	require.Equal(t, issued.Session.IdleExpiresAt, row.IdleExpiresAt)
 }

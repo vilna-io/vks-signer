@@ -22,9 +22,9 @@ func TestRealHTTPActivityAndBodyLimits(t *testing.T) {
 	fixture := newAuthHTTPFixture(t)
 	owner := fixture.owner(t)
 	idle := func() time.Time {
-		row, err := fixture.repo.GetSessionByVerifier(t.Context(), sha256.Sum256([]byte(owner)))
+		row, found, err := fixture.repo.GetSessionByVerifier(t.Context(), sha256.Sum256([]byte(owner)))
 		require.NoError(t, err)
-		require.NotNil(t, row)
+		require.True(t, found)
 
 		return row.IdleExpiresAt
 	}
