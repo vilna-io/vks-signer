@@ -11,14 +11,28 @@ import (
 const (
 	absentMarker    = "lint:absent-is-error"
 	admissionMarker = "Admission:"
+	sessionMarker   = "Session:"
 )
 
 // adapterSuffixes are the names an exported adapter type of the root package may
-// end in: a repository, a consumer-shaped store, and the unit and handle machinery
-// around them.
+// end in: a repository, a consumer-shaped store, and
+// the unit and handle machinery around them.
 //
 //nolint:gochecknoglobals // a fixed lookup table, not mutable state
-var adapterSuffixes = []string{"Repo", "Store", "Manager", "Database", "Factory", "Handle", "Transactions"}
+var adapterSuffixes = []string{
+	"Repo",
+	"Store",
+	"Manager",
+	"Database",
+	"Factory",
+	"Handle",
+	"Transactions",
+	"Option",
+	"Options",
+	"Budget",
+	"Observer",
+	"Session",
+}
 
 // storageTags are the errorz values an adapter may build without a marker: the tags
 // that say storage failed, not what a client is told.
@@ -73,7 +87,7 @@ func unnamedStructs(file *sourceFile) []string {
 		_, isStruct := typed.Type.(*ast.StructType)
 		if isStruct && typed.Name.IsExported() && !hasAdapterSuffix(typed.Name.Name) {
 			findings = append(findings, "N1 "+file.position(typed)+": exported struct "+typed.Name.Name+
-				" must end in Repo, Store, Manager, Database, Factory, Handle or Transactions")
+				" must end in "+strings.Join(adapterSuffixes, ", ")+"")
 		}
 	}
 
@@ -109,18 +123,21 @@ func hasAdapterSuffix(name string) bool {
 func checkAmbientAccess(files []*sourceFile) []string {
 	var findings []string
 
+	docs := packageTypeDocs(files)
+
 	for _, file := range files {
 		if file.root == outboxRoot || file.inRoot() {
-			findings = append(findings, ambientIn(file)...)
+			findings = append(findings, ambientIn(file, docs[file.dir])...)
 		}
 	}
 
 	return findings
 }
 
-func ambientIn(file *sourceFile) []string {
+func ambientIn(file *sourceFile, docs map[string][]string) []string {
 	findings := dotImports(file)
-	allowed := constructorParams(file)
+	allowed := constructorParams(file, docs)
+	findings = append(findings, providersWithPool(file)...)
 
 	for _, selector := range nodesOf[*ast.SelectorExpr](file.syntax) {
 		if finding := ambientFinding(file, selector, allowed); finding != "" {
@@ -146,7 +163,7 @@ func ambientFinding(file *sourceFile, selector *ast.SelectorExpr, allowed map[*a
 	case !allowed[selector] && !file.selects(selector, pgxpoolPath, "Config") &&
 		file.selects(selector, pgxpoolPath, ""):
 		return "N2 " + file.position(selector) + ": pgxpool." + selector.Sel.Name +
-			" outside a handle constructor's parameters"
+			" outside a function that returns the Handle, a Session: type or a Trace callback"
 	default:
 		return ""
 	}
@@ -171,35 +188,144 @@ func dotImports(file *sourceFile) []string {
 // constructorParams returns the pgxpool selectors that hold no pool: the parameter list
 // of a top-level function named New…, where a pool crosses into the adapter once, and a
 // Trace… callback of a pool tracer, which pgx calls with the pool and which keeps none.
-func constructorParams(file *sourceFile) map[*ast.SelectorExpr]bool {
+func constructorParams(file *sourceFile, docs map[string][]string) map[*ast.SelectorExpr]bool {
 	allowed := make(map[*ast.SelectorExpr]bool)
 
-	for _, decl := range file.syntax.Decls {
-		fn, ok := decl.(*ast.FuncDecl)
-		if !ok {
-			continue
-		}
-
-		if scope := poolScope(fn); scope != nil {
-			for _, selector := range nodesOf[*ast.SelectorExpr](scope) {
-				allowed[selector] = true
-			}
+	for _, scope := range poolScopes(file, docs) {
+		for _, selector := range nodesOf[*ast.SelectorExpr](scope) {
+			allowed[selector] = true
 		}
 	}
 
 	return allowed
 }
 
+// poolScopes lists the parts of a file where a pool type may be named: `Session:` types and
+// the scope poolScope allows in each function.
+func poolScopes(file *sourceFile, docs map[string][]string) []ast.Node {
+	var scopes []ast.Node
+
+	for _, typed := range typeSpecs(file.syntax) {
+		if hasSession(docs[typed.Name.Name]) {
+			scopes = append(scopes, typed)
+		}
+	}
+
+	for _, decl := range file.syntax.Decls {
+		fn, isFunc := decl.(*ast.FuncDecl)
+		if !isFunc {
+			continue
+		}
+
+		if scope := poolScope(file, fn, docs); scope != nil {
+			scopes = append(scopes, scope)
+		}
+	}
+
+	return scopes
+}
+
+// providersWithPool reports a Provide… function that takes a pool and builds a repository
+// or store with it: the composition root builds the managers and handles from the pool, and
+// a provider that builds a repository takes the Handle or tenancy database it was given.
+func providersWithPool(file *sourceFile) []string {
+	var findings []string
+
+	for _, decl := range file.syntax.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || fn.Recv != nil || !strings.HasPrefix(fn.Name.Name, "Provide") {
+			continue
+		}
+
+		if takesPool(file, fn) && buildsRepository(fn) {
+			findings = append(findings, "N2 "+file.position(fn)+": "+fn.Name.Name+
+				" builds a repository from a pool; take the Handle or tenancy database the composition root built"+
+				"")
+		}
+	}
+
+	return findings
+}
+
+func takesPool(file *sourceFile, fn *ast.FuncDecl) bool {
+	return slices.ContainsFunc(nodesOf[*ast.SelectorExpr](fn.Type.Params), func(selector *ast.SelectorExpr) bool {
+		return file.selects(selector, pgxpoolPath, "Pool")
+	})
+}
+
+// buildsRepository reports whether a function calls a constructor of a repository or store.
+func buildsRepository(fn *ast.FuncDecl) bool {
+	return slices.ContainsFunc(nodesOf[*ast.CallExpr](fn.Body), func(call *ast.CallExpr) bool {
+		name := calleeName(call)
+
+		return strings.HasPrefix(name, "New") && (strings.HasSuffix(name, "Repo") || strings.HasSuffix(name, "Store"))
+	})
+}
+
 // poolScope is the part of a function where a pool type may be named, or nil.
-func poolScope(fn *ast.FuncDecl) ast.Node {
+func poolScope(file *sourceFile, fn *ast.FuncDecl, docs map[string][]string) ast.Node {
 	switch {
-	case fn.Recv == nil && strings.HasPrefix(fn.Name.Name, "New"):
-		return fn.Type.Params
+	case hasSession(docLines(fn.Doc)) || hasSession(docs[recvTypeName(fn)]):
+		return fn
 	case fn.Recv != nil && strings.HasPrefix(fn.Name.Name, "Trace"):
 		return fn
+	case returnsHandle(file, fn) || returnsSession(fn, docs) || strings.HasPrefix(fn.Name.Name, "Provide"):
+		return fn.Type.Params
 	default:
 		return nil
 	}
+}
+
+// returnsSession reports whether a function returns a `Session:` type: its constructor is
+// where the pool it pins arrives.
+func returnsSession(fn *ast.FuncDecl, docs map[string][]string) bool {
+	if fn.Type.Results == nil {
+		return false
+	}
+
+	for _, result := range fn.Type.Results.List {
+		expr := result.Type
+		if star, isStar := expr.(*ast.StarExpr); isStar {
+			expr = star.X
+		}
+
+		if ident, isIdent := expr.(*ast.Ident); isIdent && hasSession(docs[ident.Name]) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// hasSession reports whether a doc says `Session:`, the marker of an adapter that pins a
+// connection for longer than a unit and so holds the pool by design.
+func hasSession(doc []string) bool {
+	return slices.ContainsFunc(doc, func(line string) bool { return strings.HasPrefix(line, sessionMarker) })
+}
+
+// returnsHandle reports whether a function returns a txmanager.Handle or a tenancy
+// database: the one kind of function a pool is handed to.
+func returnsHandle(file *sourceFile, fn *ast.FuncDecl) bool {
+	if fn.Type.Results == nil {
+		return false
+	}
+
+	for _, result := range fn.Type.Results.List {
+		expr := result.Type
+		if star, isStar := expr.(*ast.StarExpr); isStar {
+			expr = star.X
+		}
+
+		if name, ok := file.selectsSuffix(expr, "txmanager"); ok && name == "Handle" {
+			return true
+		}
+
+		if name, ok := file.selectsSuffix(expr, "tenancy"); ok && strings.HasSuffix(name, "Database") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // checkErrorzCodes is N3: an adapter names a client-visible code only where its method

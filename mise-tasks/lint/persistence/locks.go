@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	txClientName       = "TxClient"
 	untraceable        = "takes a client this check cannot trace to TxClient(ctx) or a strict Client(ctx)"
 	strictClientMarker = "lint:strict-client"
 	maxCoreDepth       = 8
@@ -25,8 +26,11 @@ var (
 	rowLock = regexp.MustCompile(`(?i)\bFOR\s+(NO\s+KEY\s+UPDATE|UPDATE|KEY\s+SHARE|SHARE)\b`)
 	// advisoryLock matches the transaction-scoped advisory lock functions.
 	advisoryLock = regexp.MustCompile(`(?i)\bpg_(try_)?advisory_xact_lock(_shared)?\s*\(`)
-	// writes matches a statement that is not a SELECT: its own locking is one statement.
-	writes = regexp.MustCompile(`(?is)^\s*(UPDATE|DELETE|INSERT)\b|\)\s*(UPDATE|DELETE|INSERT)\b`)
+	// writingCTE matches a common table expression that modifies data, with or without
+	// MATERIALIZED: the statement around it is one atomic unit.
+	writingCTE = regexp.MustCompile(`(?is)\bAS\s+(NOT\s+)?(MATERIALIZED\s*)?\(\s*(UPDATE|DELETE|INSERT)\b`)
+	// topVerb matches the verbs a statement can be.
+	topVerb = regexp.MustCompile(`(?i)\b(SELECT|UPDATE|DELETE|INSERT)\b`)
 )
 
 // readLockQueries returns the sqlc queries of sql/*.sql that take a lock a unit must
@@ -84,11 +88,51 @@ func lockReason(body string) string {
 		return "an advisory lock"
 	}
 
-	if rowLock.MatchString(text) && !writes.MatchString(text) {
+	if rowLock.MatchString(text) && locksOutsideOneStatement(text) {
 		return "a locking SELECT"
 	}
 
 	return ""
+}
+
+// locksOutsideOneStatement reports whether a statement with a row-locking clause locks as a
+// read: its main verb is SELECT, and the lock is not inside a data-modifying CTE that makes
+// the claim one atomic statement. `UPDATE … WHERE id IN (SELECT … FOR UPDATE SKIP LOCKED)`,
+// `INSERT … SELECT … FOR UPDATE` and `WITH c AS MATERIALIZED (UPDATE …) SELECT …` are
+// atomic; `WITH a AS (INSERT …) SELECT … FOR UPDATE` returns a locked row.
+func locksOutsideOneStatement(text string) bool {
+	if mainVerb(text) != "SELECT" {
+		return false
+	}
+
+	if !writingCTE.MatchString(text) {
+		return true
+	}
+
+	for _, match := range rowLock.FindAllStringIndex(text, -1) {
+		if parenDepth(text[:match[0]]) == 0 {
+			return true
+		}
+	}
+
+	return false
+}
+
+// mainVerb is the first statement verb written outside every parenthesis: the verb of the
+// statement itself, after any WITH list.
+func mainVerb(text string) string {
+	for _, match := range topVerb.FindAllStringIndex(text, -1) {
+		if parenDepth(text[:match[0]]) == 0 {
+			return strings.ToUpper(text[match[0]:match[1]])
+		}
+	}
+
+	return ""
+}
+
+// parenDepth is the number of parentheses open at the end of text.
+func parenDepth(text string) int {
+	return strings.Count(text, "(") - strings.Count(text, ")")
 }
 
 // stripSQLComments removes `--` comments, which may mention what they do not run.
@@ -334,7 +378,7 @@ func (s *lockScan) verdict(fn *scannedFunc, call *ast.CallExpr, client ast.Expr,
 
 	switch {
 	case result.problem != "":
-		s.findings["N4 "+fn.file.position(call)+": "+what+" "+result.problem] = true
+		s.findings["N4 "+fn.file.position(call)+": "+what+" "+result.problem+""] = true
 	case result.param >= 0:
 		s.forwarders[coreArgument{name: fn.decl.Name.Name, index: result.param}] = true
 	default:
@@ -348,6 +392,8 @@ func (s *lockScan) classify(fn *scannedFunc, expr ast.Expr, state unitState) cli
 		return s.classifyAccessor(fn, typed, state)
 	case *ast.Ident:
 		return s.classifyIdent(fn, typed, state)
+	case *ast.SelectorExpr:
+		return s.classifyField(fn, typed)
 	default:
 		return clientVerdict{problem: untraceable, param: -1}
 	}
@@ -361,14 +407,14 @@ func (s *lockScan) classifyAccessor(fn *scannedFunc, call *ast.CallExpr, state u
 	}
 
 	switch {
-	case selector.Sel.Name != "TxClient" && selector.Sel.Name != "Client":
-		return clientVerdict{problem: untraceable, param: -1}
+	case selector.Sel.Name != txClientName && selector.Sel.Name != "Client":
+		return s.classifyWrapper(selector.Sel.Name, state)
 	case state == ownUnit:
 		return clientVerdict{
 			problem: "runs inside the adapter's own Do: the unit commits when the method returns and the lock is gone",
 			param:   -1,
 		}
-	case selector.Sel.Name == "TxClient":
+	case selector.Sel.Name == txClientName:
 		return clientVerdict{problem: "", param: -1}
 	case !s.strict(recvTypeName(fn.decl), 0):
 		return clientVerdict{
@@ -380,6 +426,61 @@ func (s *lockScan) classifyAccessor(fn *scannedFunc, call *ast.CallExpr, state u
 	}
 }
 
+// classifyWrapper follows an accessor other than TxClient and Client: a function of the
+// package whose returned client is itself one of them.
+func (s *lockScan) classifyWrapper(name string, state unitState) clientVerdict {
+	for _, candidate := range s.funcs {
+		if candidate.decl.Name.Name != name {
+			continue
+		}
+
+		return s.classifyReturns(candidate, state)
+	}
+
+	return clientVerdict{problem: untraceable, param: -1}
+}
+
+// classifyReturns judges an accessor by every client it can return: the first problem wins,
+// and an accessor that returns nothing this check can read is untraceable.
+func (s *lockScan) classifyReturns(candidate *scannedFunc, state unitState) clientVerdict {
+	returns := 0
+
+	for _, ret := range nodesOf[*ast.ReturnStmt](candidate.decl.Body) {
+		if len(ret.Results) != 1 {
+			continue
+		}
+
+		returns++
+
+		if verdict := s.classify(candidate, ret.Results[0], state); verdict.problem != "" {
+			return verdict
+		}
+	}
+
+	if returns == 0 {
+		return clientVerdict{problem: untraceable, param: -1}
+	}
+
+	return clientVerdict{problem: "", param: -1}
+}
+
+// classifyField accepts a client held in a field of the enclosing receiver when the
+// receiver's type says it exists inside one unit (`Unit:` in its doc): such a value is
+// built from the unit's own client.
+func (s *lockScan) classifyField(fn *scannedFunc, selector *ast.SelectorExpr) clientVerdict {
+	receiver, ok := selector.X.(*ast.Ident)
+	if ok && receiver.Name == receiverName(fn.decl) && hasUnitMarker(s.docs[recvTypeName(fn.decl)]) {
+		return clientVerdict{problem: "", param: -1}
+	}
+
+	return clientVerdict{problem: untraceable, param: -1}
+}
+
+// hasUnitMarker reports whether a type's doc says `Unit:`.
+func hasUnitMarker(doc []string) bool {
+	return slices.ContainsFunc(doc, func(line string) bool { return strings.HasPrefix(line, "Unit:") })
+}
+
 // classifyIdent follows a client held in a variable to its assignment, or to the
 // parameter of a helper whose callers are then checked.
 func (s *lockScan) classifyIdent(fn *scannedFunc, ident *ast.Ident, state unitState) clientVerdict {
@@ -389,6 +490,10 @@ func (s *lockScan) classifyIdent(fn *scannedFunc, ident *ast.Ident, state unitSt
 
 	if assigned := assignedValue(fn.decl, ident.Name); assigned != nil {
 		return s.classify(fn, assigned, state)
+	}
+
+	if s.closureParam(fn.decl, ident.Name) {
+		return clientVerdict{problem: "", param: -1}
 	}
 
 	return clientVerdict{problem: untraceable, param: -1}
@@ -464,6 +569,53 @@ func paramIndex(fn *ast.FuncDecl, name string) int {
 	}
 
 	return -1
+}
+
+// closureParam reports whether name is a parameter of a function literal in fn that a helper
+// of this package calls with a client it took from TxClient: that client is the helper's unit.
+// A literal handed to a function outside the package (a transaction helper of the driver)
+// opens a unit this adapter owns, which commits on return, so it is not accepted.
+func (s *lockScan) closureParam(fn *ast.FuncDecl, name string) bool {
+	for _, call := range nodesOf[*ast.CallExpr](fn.Body) {
+		for _, arg := range call.Args {
+			literal, isLiteral := arg.(*ast.FuncLit)
+			if isLiteral && literalTakes(literal, name) && s.helperTakesUnit(calleeName(call)) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+func literalTakes(literal *ast.FuncLit, name string) bool {
+	for _, field := range literal.Type.Params.List {
+		for _, ident := range field.Names {
+			if ident.Name == name {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// helperTakesUnit reports whether a function of the package resolves the unit's client with
+// TxClient.
+func (s *lockScan) helperTakesUnit(name string) bool {
+	for _, candidate := range s.funcs {
+		if candidate.decl.Name.Name != name {
+			continue
+		}
+
+		for _, selector := range nodesOf[*ast.SelectorExpr](candidate.decl.Body) {
+			if selector.Sel.Name == txClientName {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 // assignedValue returns the right-hand side a local variable is first given in fn.

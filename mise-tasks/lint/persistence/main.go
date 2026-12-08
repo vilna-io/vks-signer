@@ -3,9 +3,11 @@
 // a number.
 //
 //	N1  an exported struct of the root package of internal/infrastructure/postgres ends
-//	    in Repo, Store, Manager, Database, Factory, Handle or Transactions
+//	    in Repo, Store, Manager, Database, Factory, Handle, Transactions, Option(s), Budget,
+//	    Observer or Session
 //	N2  no ambient-unit getter, no default context manager and no pgxpool outside a
-//	    handle constructor
+//	    function that returns the Handle, a `// Session:` type or a Trace callback, and no
+//	    Provide function that takes a pool
 //	N3  an adapter builds an errorz value only for a storage tag, in a method marked
 //	    //lint:absent-is-error <reason>, or in an `// Admission:` type
 //	N4  a locking query runs on TxClient(ctx) or a tenant handle's Client(ctx), and never

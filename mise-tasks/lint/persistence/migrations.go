@@ -14,6 +14,7 @@ import (
 
 const (
 	defaultMarker = "lint:default-ok"
+	lossyMarker   = "lint:lossy-down"
 	bannerToken   = "Irreversible data loss:"
 )
 
@@ -26,16 +27,17 @@ var migrationVerbs = []string{
 }
 
 var (
-	migrationName = regexp.MustCompile(`^([0-9]{6})_([a-z]+)_([a-z0-9_]+)\.(up|down)\.sql$`)
-	checkClause   = regexp.MustCompile(`(?i)\bCHECK\s*\(`)
-	namedBefore   = regexp.MustCompile(`(?i)\bCONSTRAINT\s+("[^"]+"|\w+)\s*$`)
-	policyCheck   = regexp.MustCompile(`(?i)\bWITH\s+$`)
-	addWord       = regexp.MustCompile(`\bADD\s+(\w+)`)
-	dropWord      = regexp.MustCompile(`\bDROP\s+(\w+)`)
-	defaultWord   = regexp.MustCompile(`(?i)\bDEFAULT\b`)
-	defaultExempt = regexp.MustCompile(`(?i)\b(DROP\s+DEFAULT|DEFAULT\s+(PRIVILEGES|VALUES)|BY\s+DEFAULT)\b`)
-	createTable   = regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|[\w.]+)`)
-	dropTable     = regexp.MustCompile(`(?i)^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(.+?)\s*(?:CASCADE|RESTRICT)?\s*$`)
+	migrationName  = regexp.MustCompile(`^([0-9]{6})_([a-z]+)_([a-z0-9_]+)\.(up|down)\.sql$`)
+	checkClause    = regexp.MustCompile(`(?i)\bCHECK\s*\(`)
+	namedBefore    = regexp.MustCompile(`(?i)\bCONSTRAINT\s+("[^"]+"|\w+)\s*$`)
+	policyCheck    = regexp.MustCompile(`(?i)\bWITH\s+$`)
+	raiseException = regexp.MustCompile(`(?i)\bRAISE\s+EXCEPTION\b`)
+	addWord        = regexp.MustCompile(`\bADD\s+(\w+)`)
+	dropWord       = regexp.MustCompile(`\bDROP\s+(\w+)`)
+	defaultWord    = regexp.MustCompile(`(?i)\bDEFAULT\b`)
+	defaultExempt  = regexp.MustCompile(`(?i)\b(DROP\s+DEFAULT|DEFAULT\s+(PRIVILEGES|VALUES)|BY\s+DEFAULT)\b`)
+	createTable    = regexp.MustCompile(`(?i)\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("[^"]+"|[\w.]+)`)
+	dropTable      = regexp.MustCompile(`(?i)^\s*DROP\s+TABLE\s+(?:IF\s+EXISTS\s+)?(.+?)\s*(?:CASCADE|RESTRICT)?\s*$`)
 )
 
 // migration is one .sql file of the migrations directory.
@@ -358,22 +360,45 @@ func lineAt(offsets []int, offset int) int {
 // checkDown is N7c: a down that destroys data says so in a banner. Dropping a table the
 // matching up created is the up's exact inverse and is plain DDL.
 func checkDown(current migration, all []migration) []string {
-	if strings.Contains(current.text, bannerToken) {
-		return nil
-	}
-
 	created := tablesCreatedBy(current, all)
 	text := codeText(current.text)
+	refuses := raiseException.MatchString(text)
+	destructive := slices.ContainsFunc(splitStatements(text), func(statement statement) bool {
+		return destroys(statement.text, created)
+	})
 
-	for _, statement := range splitStatements(text) {
-		if destroys(statement.text, created) {
-			return []string{"N7 " + migrationsRoot + "/" + current.name +
-				": a destructive down without the banner `-- " + bannerToken +
-				" <what>. Recover by rolling forward with a new migration.`"}
+	var findings []string
+
+	if (destructive || refuses) && !strings.Contains(current.text, bannerToken) {
+		findings = append(findings, "N7 "+migrationsRoot+"/"+current.name+
+			": a down that destroys data or refuses to run without the banner `-- "+bannerToken+
+			" <what>. Recover by rolling forward with a new migration.`")
+	}
+
+	if destructive && !refuses && !declaredLossy(current.text) {
+		findings = append(findings, "N7 "+migrationsRoot+"/"+current.name+
+			": a data-losing down must refuse on populated data (RAISE EXCEPTION), or say `-- "+lossyMarker+
+			" <reason>` when a test pins its downgrade on purpose")
+	}
+
+	return findings
+}
+
+// declaredLossy reports whether a down says `-- lint:lossy-down <reason>` with a reason.
+func declaredLossy(text string) bool {
+	for line := range strings.SplitSeq(text, "\n") {
+		_, rest, found := strings.Cut(line, "--")
+		if !found {
+			continue
+		}
+
+		reason, marked := strings.CutPrefix(strings.TrimSpace(rest), lossyMarker)
+		if marked && strings.TrimSpace(reason) != "" {
+			return true
 		}
 	}
 
-	return nil
+	return false
 }
 
 // codeText is a file's text without its comments.
