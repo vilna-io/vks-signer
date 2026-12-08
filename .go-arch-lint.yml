@@ -205,6 +205,29 @@ deps:
       - domain_filters
       - workers
 
+  # view's real grants: domain (its constructors take domain values) and the common
+  # leaves errorz, domain_ids and domain_shared; nothing of app, transport,
+  # infrastructure or workers. Who imports it: app and transport (a handler names a
+  # view type in its port, an encoder maps it), tests, and no one else in the
+  # canonical config. `deepScan` is never turned off for it: a view-owned generic
+  # function taking an interface the transport implements is what deep scan reports
+  # as a transport -> view edge, and the answer is to delete that construct, not the
+  # scan (a plain switch in the encoder, not a visitor). What this
+  # file cannot see is a field's type or a vendor import: `lint:view` reads the first,
+  # the `view-purity` depguard rule the second. Two shapes extend it, each a marked
+  # `# --- service-specific ---` block:
+  #   - infrastructure_<noun> (`internal/infrastructure/<noun>/**`): the one named
+  #     package that reuses a read representation for a stored or published copy
+  #     (an outbox builder, a delivery adapter), granted view, the encoder
+  #     component and only those of the parent's edges it actually uses (a carve-out's
+  #     own mayDependOn replaces the parent's, so it lists domain, contracts and the
+  #     rest it needs, not all of them); `infrastructure` itself keeps no view or
+  #     encoder edge;
+  #   - view_v<N> (`internal/view/v<N>/**`): version-specific presentation while that
+  #     version is served, mayDependOn domain and view, granted to the transport of
+  #     that version. The importers of a version subtree are a depguard rule
+  #     (`view-v<N>-importers`), because every holder of a `view` grant can also
+  #     import `view/v<N>` here (a grant is matched against the imported path).
   view:
     mayDependOn:
       - domain

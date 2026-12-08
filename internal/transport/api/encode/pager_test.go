@@ -28,18 +28,26 @@ func TestToPagerDerivesThePageCount(t *testing.T) {
 		{"empty collection", 30, 0, 1},
 		{"single item", 50, 1, 1},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := encode.ToPager(view.PagerView{Limit: c.limit, Page: 2, OrderBy: "expires_at", Desc: true, Total: c.total})
+			got := encode.ToPager(
+				view.PagerView{
+					Limit:   scenario.limit,
+					Page:    2,
+					OrderBy: "expires_at",
+					Desc:    true,
+					Total:   scenario.total,
+				},
+			)
 
-			require.Equal(t, c.limit, got.Limit)
+			require.Equal(t, scenario.limit, got.Limit)
 			require.Equal(t, int64(2), got.Page)
 			require.Equal(t, "expires_at", got.OrderBy)
 			require.True(t, got.Desc)
-			require.Equal(t, c.total, got.Total)
-			require.Equal(t, c.want, got.TotalPages)
+			require.Equal(t, scenario.total, got.Total)
+			require.Equal(t, scenario.want, got.TotalPages)
 		})
 	}
 }

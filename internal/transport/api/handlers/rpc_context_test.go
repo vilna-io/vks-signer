@@ -367,7 +367,7 @@ func TestHandler_GetTransactionContext(t *testing.T) {
 // The wire body of every prevout answer, field for field, and the refusal of a
 // status the application does not know: a stored status outside the three the
 // contract spells is a backend fault, never a partial or empty item.
-func TestHandler_GetTransactionContextWireBody(t *testing.T) {
+func TestTransactionContextWireBody(t *testing.T) {
 	t.Parallel()
 	best := strings.Repeat("b", 64)
 	cases := []struct {
@@ -401,14 +401,14 @@ func TestHandler_GetTransactionContextWireBody(t *testing.T) {
 			}),
 		},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 			storage := &rpcHandlerStorage{
 				t:            t,
 				sources:      map[string]rpcsource.Source{},
 				transaction:  handlerBitcoinTransaction(t),
-				observations: []tc.Result{c.result},
+				observations: []tc.Result{scenario.result},
 			}
 			source := seedHandlerSource(t, storage)
 			operator, ctx, _ := rpcHandler(t, storage, auth.RoleOperator)
@@ -425,7 +425,7 @@ func TestHandler_GetTransactionContextWireBody(t *testing.T) {
 			require.Equal(t, oas.BitcoinPrevoutContextKindBitcoinPrevout, item.Kind)
 			require.Equal(t, int64(0), item.InputIndex)
 			require.Equal(t, oas.NewNilUUID(source.SourceID.UUID()), item.SourceID)
-			require.Equal(t, c.want, item.Result)
+			require.Equal(t, scenario.want, item.Result)
 		})
 	}
 

@@ -24,8 +24,9 @@ type SettingsView struct {
 }
 
 // NewSettings projects the stored singleton. An empty Name is the never-named
-// state, which is a value rather than a missing field: nothing unnames a
-// signer, so the emptiness is what the row said.
+// state: a name is never the empty string (the contract's minLength is 1) and
+// nothing unnames a signer, so the emptiness is what the row said and the
+// encoder omits it.
 func NewSettings(value *domainsettings.Settings) SettingsView {
 	return SettingsView{
 		Name:          string(value.Name),

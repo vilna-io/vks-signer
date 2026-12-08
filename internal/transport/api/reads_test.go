@@ -752,21 +752,21 @@ func TestListVaultsPageCountOnTheWire(t *testing.T) {
 		{"clamped limit", view.NewPager(clampedVaultPager(t), 250), 100, 250, 3, "expires_at"},
 		{"exact multiple", view.NewPager(emptyPager[vault.OrderBy](t, "received_at"), 60), 30, 60, 2, "received_at"},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 
 			_, client := newServerAndClient(t, &deps{vaults: &stubVaults{page: vaultservice.ListAndCountResp{
-				Items: []view.VaultView{}, Pager: c.pager,
+				Items: []view.VaultView{}, Pager: scenario.pager,
 			}}})
 			answer, err := client.ListVaults(t.Context(), oas.ListVaultsParams{})
 			require.NoError(t, err)
 			got, ok := answer.(*oas.ListVaultsResponse)
 			require.True(t, ok, "unexpected response %T", answer)
-			require.Equal(t, c.limit, got.Pager.Limit)
-			require.Equal(t, c.total, got.Pager.Total)
-			require.Equal(t, c.pages, got.Pager.TotalPages)
-			require.Equal(t, c.wantSort, got.Pager.OrderBy)
+			require.Equal(t, scenario.limit, got.Pager.Limit)
+			require.Equal(t, scenario.total, got.Pager.Total)
+			require.Equal(t, scenario.pages, got.Pager.TotalPages)
+			require.Equal(t, scenario.wantSort, got.Pager.OrderBy)
 		})
 	}
 }

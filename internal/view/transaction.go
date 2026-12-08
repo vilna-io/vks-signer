@@ -28,23 +28,30 @@ type TransactionView struct {
 	// bytes it actually assembled afterwards. The two agree for every intent
 	// the family builds normally; they are separate fields on the row because
 	// only one of them is a fact.
-	ResultForm           string
-	Digests              []string
-	IntentHash           string
-	State                string
+	ResultForm string
+	Digests    []string
+	IntentHash string
+	State      string
+	// Decision, DecisionSource, DecisionArtifactHash and DecidedAt are empty
+	// until a decision exists. The empty value is outside each field's
+	// domain (a decision and its source are enumerated members, the artifact
+	// hash is a fixed-format digest, and an instant of zero is no decision
+	// time), so empty means "no decision yet" and the encoder omits them.
 	Decision             string
 	DecisionSource       string
 	DecisionArtifactHash string
 	SigningAttemptID     null.Null[uuid.UUID]
-	TransactionHash      string
-	ResultPayloadHash    string
-	FailureCode          null.Null[string]
-	FailureDetail        null.Null[string]
-	ReceivedAt           time.Time
-	ExpiresAt            time.Time
-	DecidedAt            time.Time
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// TransactionHash and ResultPayloadHash are empty until a result exists,
+	// for the same reason: a hash is never the empty string.
+	TransactionHash   string
+	ResultPayloadHash string
+	FailureCode       null.Null[string]
+	FailureDetail     null.Null[string]
+	ReceivedAt        time.Time
+	ExpiresAt         time.Time
+	DecidedAt         time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
 // TransactionBodyView is the chain family's own typed view of an intent, exactly as the

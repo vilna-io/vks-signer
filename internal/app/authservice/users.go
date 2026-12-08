@@ -313,7 +313,11 @@ func (s *Service) createUserLocked(
 		return view.AuthCredentialsIssuedView{}, operationError("InsertUser", err)
 	}
 
-	return view.AuthCredentialsIssuedView{User: userView(user), ExpiresAt: candidate.ExpiresAt, TemporaryPassword: ""}, nil
+	return view.AuthCredentialsIssuedView{
+		User:              userView(user),
+		ExpiresAt:         candidate.ExpiresAt,
+		TemporaryPassword: "",
+	}, nil
 }
 
 func (s *Service) resetUserLocked(
@@ -345,5 +349,9 @@ func (s *Service) resetUserLocked(
 		return view.AuthCredentialsIssuedView{}, err
 	}
 
-	return view.AuthCredentialsIssuedView{User: userView(*user), ExpiresAt: candidate.ExpiresAt, TemporaryPassword: ""}, nil
+	return view.AuthCredentialsIssuedView{
+		User:              userView(*user),
+		ExpiresAt:         candidate.ExpiresAt,
+		TemporaryPassword: "",
+	}, nil
 }

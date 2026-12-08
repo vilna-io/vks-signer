@@ -227,14 +227,14 @@ func TestObservationsBecomeSealedVariantsAndUnknownStatusFails(t *testing.T) {
 			view.PrevoutUnavailableView{Reason: "rpc_error"},
 		},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
-			consumer, fixture := observedConsumer(t, c.result)
+			consumer, fixture := observedConsumer(t, scenario.result)
 			got, err := consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
 			require.NoError(t, err)
 			require.Len(t, got.Item.Items, 1)
-			require.Equal(t, c.want, got.Item.Items[0].Result)
+			require.Equal(t, scenario.want, got.Item.Items[0].Result)
 		})
 	}
 
