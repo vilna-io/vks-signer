@@ -28,8 +28,19 @@ type authProjectionService struct {
 func newAuthParity(t *testing.T) (*handlers.Handler, context.Context) {
 	t.Helper()
 	_, principal, _ := authtest.NewRows(t, time.Now)
-	service := &authProjectionService{t: t, principal: principal}
-	handler := handlers.NewHandler(handlers.Dependencies{Auth: service})
+
+	return authenticatedHandler(t, &authProjectionService{t: t, principal: principal}, nil)
+}
+
+// authenticatedHandler builds a handler over service and returns it with the
+// context the generated security hook leaves after a bearer was accepted.
+func authenticatedHandler(
+	t *testing.T,
+	service handlers.AuthService,
+	ownerActivated handlers.OwnerActivated,
+) (*handlers.Handler, context.Context) {
+	t.Helper()
+	handler := handlers.NewHandler(handlers.Dependencies{Auth: service, OwnerActivated: ownerActivated})
 	authenticatedContexts := make(chan context.Context, 1)
 	var authenticationErr error
 	handler.CaptureActivity(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

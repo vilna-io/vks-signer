@@ -162,6 +162,9 @@ type deps struct {
 	transactions *stubTransactions
 	auditEvents  *stubAuditEvents
 	draining     bool
+	// auth, when set, stands in for the bearer-checking service the boundary
+	// fixture provides; the sentinel table sets it to refuse operations.
+	auth apihandlers.AuthService
 	// requestTimeout and maxInFlight override the chain's own bounds.
 	// Left zero, newTestServer applies the same generous
 	// defaults production configuration does, so every test that does not
@@ -800,8 +803,13 @@ func (d *deps) complete(t *testing.T) apihandlers.Dependencies {
 		lifecycle.Drain()
 	}
 
+	authService := d.auth
+	if authService == nil {
+		authService = boundaryAuth{AuthService: nil, t: t}
+	}
+
 	return apihandlers.Dependencies{
-		Auth:         boundaryAuth{AuthService: nil, t: t},
+		Auth:         authService,
 		Identity:     d.identity,
 		Pairing:      d.pairing,
 		Settings:     d.settings,
