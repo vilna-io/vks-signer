@@ -296,7 +296,7 @@ func TestUnloadablePackageIsAnError(t *testing.T) {
 	require.Contains(t, errs, "view:")
 }
 
-// genericSource is the shape the template's idempotent create had: a generic function that
+// genericSource is the shape of a replayed create: a generic function that
 // serializes a value of its type parameter, which no direct check can see.
 const genericSource = `package app
 

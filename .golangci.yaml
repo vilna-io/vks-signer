@@ -369,6 +369,14 @@ linters:
               desc: a view names no storage type
             - pkg: github.com/jackc/pgx
               desc: a view names no storage type
+            # A repository adds, as marked additions with a reason each: its own
+            # `internal/{app,infrastructure,transport,workers}` paths and every generated
+            # contract module it imports (its OpenAPI, Protobuf and AsyncAPI packages) as
+            # `pkg:`/`desc:` pairs here, each group under its marker:
+            #   # --- service-specific ---
+            #   # reason: <why the exemption exists>
+            #   - pkg: <module>/internal/app
+            #     desc: view dependencies point inward
             # --- service-specific ---
             # reason: the module's own outer layers, which point at view and never the other way
             - pkg: github.com/vilna-io/vks-signer/internal/app
@@ -385,14 +393,6 @@ linters:
               desc: a view names no generated HTTP type; the encoder maps it
             - pkg: github.com/vilna-io/vks-proto
               desc: a view names no generated Protobuf type; the encoder maps it
-            # A repository adds, as marked additions with a reason each: its own
-            # `internal/{app,infrastructure,transport,workers}` paths and every generated
-            # contract module it imports (its OpenAPI, Protobuf and AsyncAPI packages) as
-            # `pkg:`/`desc:` pairs here, each group under its marker:
-            #   # --- service-specific ---
-            #   # reason: <why the exemption exists>
-            #   - pkg: <module>/internal/app
-            #     desc: view dependencies point inward
 
         # A view is not serialized, so `encoding/json` is denied under
         # `view`, with `jsontext` and `v2` by the prefix. The one exception is a retained-fact
