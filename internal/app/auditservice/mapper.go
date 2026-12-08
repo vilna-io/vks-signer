@@ -28,7 +28,8 @@ func (*respMapper) ToListAndCountResp(
 	total int64,
 ) ListAndCountResp {
 	return ListAndCountResp{
-		Items: view.NewAuditEvents(events),
-		Pager: view.NewPager(pager, total),
+		Items: view.ToAuditEventViews(events),
+		Pager: pager,
+		Total: int(total),
 	}
 }

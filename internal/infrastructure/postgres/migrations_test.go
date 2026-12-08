@@ -2708,7 +2708,7 @@ func TestTronActionViewMigrationPreservesHistory(t *testing.T) {
 	require.Equal(t, int64(0), zeroExpiration)
 	loaded, _, err := repo.GetByIntentID(t.Context(), refused.IntentID)
 	require.NoError(t, err)
-	encoded, err := apiencode.ToTransaction(transactionview.NewTransaction(loaded))
+	encoded, err := apiencode.ToTransaction(transactionview.ToTransactionView(loaded))
 	require.NoError(t, err)
 	require.True(t, encoded.View.IsNull())
 	require.True(t, encoded.ResultForm.IsNull())
@@ -3015,7 +3015,7 @@ func TestSponsorProjectionMigrationPreservesHistory(t *testing.T) {
 	loaded, _, err := postgres.NewTransactionRepo(postgres.NewHandle(testDB.owner)).
 		GetByIntentID(t.Context(), ids.IntentID(id))
 	require.NoError(t, err)
-	_, err = apiencode.ToTransaction(transactionview.NewTransaction(loaded))
+	_, err = apiencode.ToTransaction(transactionview.ToTransactionView(loaded))
 	require.NoError(t, err)
 	var storedApproval []byte
 	require.NoError(

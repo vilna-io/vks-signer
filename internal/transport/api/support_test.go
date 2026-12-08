@@ -434,15 +434,6 @@ func fixtureFingerprint(t *testing.T, seed byte) coreidentity.Fingerprint {
 
 // emptyPager resolves the collection's own default page, which is what an
 // application service returns for a collection with nothing in it.
-// emptyViewPager is emptyPager rendered as the projection an application
-// service now answers with: the same resolved page, plus the total the
-// envelope carries (view.PagerView holds both).
-func emptyViewPager[T ~string](t *testing.T, defaultSort string, total int64) view.PagerView {
-	t.Helper()
-
-	return view.NewPager(emptyPager[T](t, defaultSort), total)
-}
-
 func emptyPager[T ~string](t *testing.T, defaultSort string) paging.PagerParams {
 	t.Helper()
 
@@ -540,7 +531,7 @@ func (s *stubSettings) Get(_ context.Context, _ auth.Principal) (settingsservice
 		return settingsservice.GetResp{}, s.err
 	}
 
-	projected := view.NewSettings(s.value)
+	projected := view.ToSettingsView(s.value)
 
 	return settingsservice.GetResp{Item: &projected}, s.err
 }
@@ -584,7 +575,7 @@ func (s *stubVaults) Find(_ context.Context, _ auth.Principal, vaultID ids.Vault
 		return vaultservice.FindResp{}, errorz.VaultNotFound
 	}
 
-	return vaultservice.FindResp{Item: view.NewVault(s.item)}, nil
+	return vaultservice.FindResp{Item: view.ToVaultView(s.item)}, nil
 }
 
 // ListAndCount records the whole DTO, filter included: what keeps the
@@ -615,7 +606,7 @@ func (s *stubVaults) DecideAuthenticated(
 		return vaultservice.DecideResp{}, s.decideErr
 	}
 
-	return vaultservice.DecideResp{Item: view.NewVault(s.decided)}, nil
+	return vaultservice.DecideResp{Item: view.ToVaultView(s.decided)}, nil
 }
 
 func (s *stubAccounts) Find(
@@ -633,7 +624,7 @@ func (s *stubAccounts) Find(
 		return accountservice.FindResp{}, errorz.AccountNotFound
 	}
 
-	return accountservice.FindResp{Item: view.NewAccount(s.item)}, nil
+	return accountservice.FindResp{Item: view.ToAccountView(s.item)}, nil
 }
 
 func (s *stubAccounts) ListAndCount(
@@ -657,7 +648,7 @@ func (s *stubTransactions) DecideAuthenticated(
 		return transactionservice.DecideResp{}, s.decideErr
 	}
 
-	return transactionservice.DecideResp{Item: view.NewTransaction(s.decided)}, nil
+	return transactionservice.DecideResp{Item: view.ToTransactionView(s.decided)}, nil
 }
 
 func (s *stubTransactions) Find(
@@ -675,7 +666,7 @@ func (s *stubTransactions) Find(
 		return transactionservice.FindResp{}, errorz.TransactionNotFound
 	}
 
-	return transactionservice.FindResp{Item: view.NewTransaction(s.item)}, nil
+	return transactionservice.FindResp{Item: view.ToTransactionView(s.item)}, nil
 }
 
 func (s *stubTransactions) ListAndCount(
@@ -744,7 +735,7 @@ func (s *stubSettings) storedRow() settingsservice.OneResp {
 		return settingsservice.OneResp{}
 	}
 
-	return settingsservice.OneResp{Item: view.NewSettings(s.value)}
+	return settingsservice.OneResp{Item: view.ToSettingsView(s.value)}
 }
 
 // askedStates is what the invitation surface filtered ON, in the order it
@@ -779,28 +770,28 @@ func (d *deps) complete(t *testing.T) apihandlers.Dependencies {
 	// left it nil would be testing a shape production never produces.
 	if d.vaults == nil {
 		d.vaults = &stubVaults{
-			page:      vaultservice.ListAndCountResp{Pager: emptyViewPager[vault.OrderBy](t, "-received_at", 0)},
-			statePage: vaultservice.ListAndCountResp{Pager: emptyViewPager[vault.OrderBy](t, "-received_at", 0)},
+			page:      vaultservice.ListAndCountResp{Pager: emptyPager[vault.OrderBy](t, "-received_at"), Total: 0},
+			statePage: vaultservice.ListAndCountResp{Pager: emptyPager[vault.OrderBy](t, "-received_at"), Total: 0},
 		}
 	}
 
 	if d.accounts == nil {
 		d.accounts = &stubAccounts{
-			page: accountservice.ListAndCountResp{Pager: emptyViewPager[account.OrderBy](t, "-created_at", 0)},
+			page: accountservice.ListAndCountResp{Pager: emptyPager[account.OrderBy](t, "-created_at"), Total: 0},
 		}
 	}
 
 	if d.transactions == nil {
 		d.transactions = &stubTransactions{
 			page: transactionservice.ListAndCountResp{
-				Pager: emptyViewPager[transactiondomain.OrderBy](t, "-received_at", 0),
+				Pager: emptyPager[transactiondomain.OrderBy](t, "-received_at"), Total: 0,
 			},
 		}
 	}
 
 	if d.auditEvents == nil {
 		d.auditEvents = &stubAuditEvents{
-			page: auditservice.ListAndCountResp{Pager: emptyViewPager[audit.OrderBy](t, "-created_at", 0)},
+			page: auditservice.ListAndCountResp{Pager: emptyPager[audit.OrderBy](t, "-created_at"), Total: 0},
 		}
 	}
 

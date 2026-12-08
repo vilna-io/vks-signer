@@ -11,7 +11,8 @@
 // named basic type (`type Status string`: the value is a string, or a domain type the view
 // does not own). Every exported interface is sealed by an unexported method (embedding a sealed
 // interface counts) and carries `//sumtype:decl` in the doc of its own, ungrouped declaration, so `gochecksumtype` checks every switch over it in any
-// package. A `To*` constructor returns no `error`: the mapper stays infallible, and a gate
+// package. Every exported function that returns a `…View` is named `To…View` (or `…Views`),
+// `Parse…` or `Validate…`; a `To*` function returns no `error`: the mapper stays infallible, and a gate
 // that can fail is named `Parse*` or `Validate*`. An `…Input` type is a constructor's
 // parameter and nothing else: it is never a struct field, a slice or map element or a
 // result of a function, in the view packages or anywhere else under internal/.
@@ -419,9 +420,11 @@ func hasDirective(groups ...*ast.CommentGroup) bool {
 	return false
 }
 
-// checkConstructor reports a To* function of a view package that can fail.
+// checkConstructor is check A for one top-level function of a view package: a function
+// that returns a view is named To…View (infallible), Parse… or Validate… (a retained-fact
+// gate that may fail), and a To… function never returns an error.
 func checkConstructor(pkg *packages.Package, fn *ast.FuncDecl) []string {
-	if fn.Recv != nil || !fn.Name.IsExported() || !isConstructorName(fn.Name.Name) {
+	if fn.Recv != nil || !fn.Name.IsExported() {
 		return nil
 	}
 
@@ -435,16 +438,73 @@ func checkConstructor(pkg *packages.Package, fn *ast.FuncDecl) []string {
 		return nil
 	}
 
+	name := fn.Name.Name
+	where := at(pkg, fn.Pos()) + ": " + name
+
+	var findings []string
+
+	if isConstructorName(name) && returnsError(signature) {
+		findings = append(findings, where+" returns an error: a To* constructor is"+
+			" infallible, a gate that can fail is named Parse* or Validate* (check A)")
+	}
+
+	if returnsView(signature) && !isViewFuncName(name) {
+		findings = append(findings, where+" returns a view and is not named To…View, Parse… or Validate…"+
+			" (check A)")
+	}
+
+	return findings
+}
+
+func returnsError(signature *types.Signature) bool {
 	errorType := types.Universe.Lookup("error").Type()
 
 	for result := range signature.Results().Variables() {
 		if types.Identical(result.Type(), errorType) {
-			return []string{at(pkg, fn.Pos()) + ": " + fn.Name.Name + " returns an error: a To* constructor is" +
-				" infallible, a gate that can fail is named Parse* or Validate* (check A, FC3)"}
+			return true
 		}
 	}
 
-	return nil
+	return false
+}
+
+// returnsView reports whether a result is a …View type of a view package, or a pointer,
+// slice, array or map of one.
+func returnsView(signature *types.Signature) bool {
+	for result := range signature.Results().Variables() {
+		if isViewResult(result.Type()) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func isViewResult(typ types.Type) bool {
+	switch concrete := types.Unalias(typ).(type) {
+	case *types.Named:
+		object := concrete.Obj()
+
+		return object.Pkg() != nil && strings.Contains(object.Pkg().Path(), "/"+viewDir) &&
+			strings.HasSuffix(object.Name(), "View")
+	case *types.Map:
+		return isViewResult(concrete.Elem())
+	default:
+		if elem, ok := elementOf(concrete); ok {
+			return isViewResult(elem)
+		}
+
+		return false
+	}
+}
+
+// isViewFuncName reports whether name is a sanctioned name for a function returning a view.
+func isViewFuncName(name string) bool {
+	if strings.HasPrefix(name, "Parse") || strings.HasPrefix(name, "Validate") {
+		return true
+	}
+
+	return isConstructorName(name) && (strings.HasSuffix(name, "View") || strings.HasSuffix(name, "Views"))
 }
 
 // isConstructorName reports whether name is To followed by a capital letter.

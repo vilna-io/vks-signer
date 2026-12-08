@@ -31,6 +31,6 @@ func (h *Handler) ListAuditEvents(
 
 	return &oas.ListAuditEventsResponse{
 		Items: encode.ToAuditEvents(resp.Items),
-		Pager: encode.ToPager(resp.Pager),
+		Pager: encode.ToPager(resp.Pager, resp.Total),
 	}, nil
 }

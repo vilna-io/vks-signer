@@ -1,6 +1,8 @@
 package auditservice
 
 import (
+	"github.com/gokern/paging"
+
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -14,10 +16,11 @@ type ListDTO struct {
 
 // ListAndCountResp is one page of the append-only chain.
 //
-// It carries no separate Total: view.PagerView is the RESOLVED page envelope and
-// already holds the collection total (the encoder derives the page count from it
-// and the limit), so a second field would be the same number twice.
+// Pager is the RESOLVED page (a limit above the service maximum is clamped, an
+// absent sort resolves to the collection's default) and Total counts the whole
+// collection; the encoder derives the page count from the two.
 type ListAndCountResp struct {
 	Items []view.AuditEventView
-	Pager view.PagerView
+	Pager paging.PagerParams
+	Total int
 }

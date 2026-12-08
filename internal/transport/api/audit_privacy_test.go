@@ -39,7 +39,7 @@ func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T)
 		if kind == audit.ActorKindHuman {
 			event.Actor = &audit.Actor{UserID: ids.UserID(userID), LoginSnapshot: loginSnapshot}
 		}
-		values = append(values, view.NewAuditEvent(event))
+		values = append(values, view.ToAuditEventView(event))
 	}
 	server, client := newServerAndClient(
 		t,
@@ -47,7 +47,7 @@ func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T)
 			auditEvents: &stubAuditEvents{
 				page: auditservice.ListAndCountResp{
 					Items: values,
-					Pager: emptyViewPager[audit.OrderBy](t, "-created_at", 3),
+					Pager: emptyPager[audit.OrderBy](t, "-created_at"), Total: 3,
 				},
 			},
 		},
@@ -93,23 +93,23 @@ func TestOperatorBusinessResponsesOmitActorPersonalMetadata(t *testing.T) {
 		vaults: &stubVaults{
 			item: vaultRow,
 			page: vaultservice.ListAndCountResp{
-				Items: []view.VaultView{view.NewVault(vaultRow)},
-				Pager: emptyViewPager[vault.OrderBy](t, "-received_at", 1),
+				Items: []view.VaultView{view.ToVaultView(vaultRow)},
+				Pager: emptyPager[vault.OrderBy](t, "-received_at"), Total: 1,
 			},
 		},
 		accounts: &stubAccounts{
 			item: accountRow,
 			page: accountservice.ListAndCountResp{
-				Items: []view.AccountView{view.NewAccount(accountRow)},
-				Pager: emptyViewPager[account.OrderBy](t, "-created_at", 1),
+				Items: []view.AccountView{view.ToAccountView(accountRow)},
+				Pager: emptyPager[account.OrderBy](t, "-created_at"), Total: 1,
 			},
 		},
 		transactions: &stubTransactions{
 			item:    transactionRow,
 			decided: decidedTransaction(t, transactionID, transactiondomain.DecisionApproved),
 			page: transactionservice.ListAndCountResp{
-				Items: []view.TransactionView{view.NewTransaction(transactionRow)},
-				Pager: emptyViewPager[transactiondomain.OrderBy](t, "-received_at", 1),
+				Items: []view.TransactionView{view.ToTransactionView(transactionRow)},
+				Pager: emptyPager[transactiondomain.OrderBy](t, "-received_at"), Total: 1,
 			},
 		},
 	}

@@ -51,7 +51,7 @@ func TestDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 	stored := live.read(t, invited.VaultID)
 	require.Equal(t, vault.StateAccepted, stored.State)
 	require.Equal(t, vault.DecisionSourceManager, stored.Acceptance.Source)
-	require.Equal(t, view.NewVault(stored), decided.Item,
+	require.Equal(t, view.ToVaultView(stored), decided.Item,
 		"the answer is not the row the decision committed")
 
 	events := live.auditEvents(t)
@@ -105,7 +105,7 @@ func TestARepeatedDecisionWritesNoSecondAuditEvent(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, first, second, "the repeat answered with something other than the stored decision")
-	require.Equal(t, view.NewVault(live.read(t, invited.VaultID)), first.Item)
+	require.Equal(t, view.ToVaultView(live.read(t, invited.VaultID)), first.Item)
 	require.Len(t, live.auditEvents(t), 1)
 	require.Equal(t, 1, live.identity.signCalls, "a repeat produced a second signature")
 }
@@ -304,7 +304,7 @@ func (l *liveVaults) auditEvents(t *testing.T) []view.AuditEventView {
 	require.NoError(t, err)
 	items := make([]view.AuditEventView, 0, len(values))
 	for _, value := range values {
-		items = append(items, view.NewAuditEvent(value))
+		items = append(items, view.ToAuditEventView(value))
 	}
 
 	return items

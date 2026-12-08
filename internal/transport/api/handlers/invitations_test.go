@@ -49,7 +49,7 @@ func TestHandler_ListInvitations(t *testing.T) {
 
 	service := &stubVaults{
 		items: []view.VaultView{parityVault(uuid.Must(uuid.NewV7()), string(vault.StateInvited))},
-		pager: parityPager(),
+		pager: parityPager(t),
 	}
 	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})
 
@@ -59,7 +59,7 @@ func TestHandler_ListInvitations(t *testing.T) {
 	got, ok := answer.(*oas.ListInvitationsResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Len(t, got.Items, 1)
-	require.Equal(t, int64(1), got.Pager.Total)
+	require.Equal(t, int64(parityTotal), got.Pager.Total)
 	require.Equal(t, []string{string(vault.StateInvited)}, service.filtered,
 		"the invitation list must ask for the invited state alone")
 }

@@ -34,9 +34,9 @@ type AuditEventView struct {
 	CreatedAt         time.Time
 }
 
-// NewAuditEvent projects a stored audit event. The chain head has no
+// ToAuditEventView projects a stored audit event. The chain head has no
 // predecessor, and that emptiness is a value, not a missing field.
-func NewAuditEvent(value *audit.Event) AuditEventView {
+func ToAuditEventView(value *audit.Event) AuditEventView {
 	kind := value.ActorKind
 	if kind == "" {
 		kind = audit.ActorKindHistoricalUnknown
@@ -80,11 +80,11 @@ func uuidFrom[T interface{ UUID() uuid.UUID }](value null.Null[T]) null.Null[uui
 	return null.From(value.Val.UUID())
 }
 
-// NewAuditEvents projects a page of audit events in storage order.
-func NewAuditEvents(values []*audit.Event) []AuditEventView {
+// ToAuditEventViews projects a page of audit events in storage order.
+func ToAuditEventViews(values []*audit.Event) []AuditEventView {
 	projections := make([]AuditEventView, len(values))
 	for index, value := range values {
-		projections[index] = NewAuditEvent(value)
+		projections[index] = ToAuditEventView(value)
 	}
 
 	return projections

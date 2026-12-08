@@ -27,7 +27,7 @@ type respMapper struct{}
 func NewRespMapper() RespMapper { return &respMapper{} }
 
 func (*respMapper) ToOneResp(entity *account.Account) OneResp {
-	return OneResp{Item: view.NewAccount(entity)}
+	return OneResp{Item: view.ToAccountView(entity)}
 }
 
 func (*respMapper) ToListAndCountResp(
@@ -36,7 +36,8 @@ func (*respMapper) ToListAndCountResp(
 	total int64,
 ) ListAndCountResp {
 	return ListAndCountResp{
-		Items: view.NewAccounts(entities),
-		Pager: view.NewPager(pager, total),
+		Items: view.ToAccountViews(entities),
+		Pager: pager,
+		Total: int(total),
 	}
 }

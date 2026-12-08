@@ -167,7 +167,7 @@ func TestTheFirstTransactionDecisionRendersIdenticallyToEveryLaterRead(t *testin
 
 	require.Equal(t, first.Item, repeated.Item,
 		"the repeat of a committed decision renders differently from the decision itself")
-	require.Equal(t, first.Item, view.NewTransaction(reread),
+	require.Equal(t, first.Item, view.ToTransactionView(reread),
 		"a plain read renders differently from the decision that produced the row")
 
 	signed, err := artifact.Decode(reread.Decision.ArtifactBytes)
@@ -372,7 +372,7 @@ func (l *liveTransactions) auditEvents(t *testing.T) []view.AuditEventView {
 	require.NoError(t, err)
 	items := make([]view.AuditEventView, 0, len(values))
 	for _, value := range values {
-		items = append(items, view.NewAuditEvent(value))
+		items = append(items, view.ToAuditEventView(value))
 	}
 
 	return items

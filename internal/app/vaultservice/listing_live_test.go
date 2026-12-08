@@ -44,7 +44,7 @@ func TestTheInvitedSliceIsPagedAndCountedOnItsOwnRows(t *testing.T) {
 	require.Len(t, whole.Items, 1)
 	require.Equal(t, accepted.UUID(), whole.Items[0].VaultID,
 		"the premise fails: the accepted vault does not fill page 1 of the whole collection")
-	require.Equal(t, int64(2), whole.Pager.Total)
+	require.Equal(t, 2, whole.Total)
 
 	invitations, err := live.service.ListAndCount(t.Context(), vaultservice.ListDTO{
 		Filter:     vaultservice.Filter{States: []string{string(vault.StateInvited)}},
@@ -54,7 +54,7 @@ func TestTheInvitedSliceIsPagedAndCountedOnItsOwnRows(t *testing.T) {
 
 	require.Len(t, invitations.Items, 1, "page 1 of the invitation collection holds no invitation")
 	require.Equal(t, invited.UUID(), invitations.Items[0].VaultID)
-	require.Equal(t, int64(1), invitations.Pager.Total,
+	require.Equal(t, 1, invitations.Total,
 		"the invitation total counts vaults the collection does not hold")
 }
 

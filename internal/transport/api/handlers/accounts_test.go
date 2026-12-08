@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
@@ -22,17 +23,22 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-// parityPager is the resolved page envelope the list operations' stubs answer
-// with — the same value every list test in this package asserts through the
-// encoded response.
-func parityPager() view.PagerView {
-	return view.PagerView{
-		Limit:   50,
-		Page:    1,
-		OrderBy: "-created_at",
-		Desc:    true,
-		Total:   1,
-	}
+// parityTotal is the collection total the list operations' stubs answer with.
+const parityTotal = 1
+
+// parityPager is the resolved page the list operations' stubs answer with, the
+// same value every list test in this package asserts through the encoded
+// response.
+func parityPager(t *testing.T) paging.PagerParams {
+	t.Helper()
+
+	pager, err := paging.Rules[string]{
+		MaxLimit: 100, DefaultLimit: 50, DefaultOrder: "created_at",
+		AllowedOrder: []string{"created_at"},
+	}.MustValid().New(50, 1, "created_at", true)
+	require.NoError(t, err)
+
+	return pager.ToPagerParams()
 }
 
 // parityAccount is one projected account row, complete enough for the
@@ -58,7 +64,7 @@ func parityAccount(accountID uuid.UUID) view.AccountView {
 type stubAccounts struct {
 	item  view.AccountView
 	items []view.AccountView
-	pager view.PagerView
+	pager paging.PagerParams
 	asked ids.AccountID
 }
 
@@ -77,7 +83,7 @@ func (s *stubAccounts) ListAndCount(
 	_ auth.Principal,
 	_ accountservice.ListDTO,
 ) (accountservice.ListAndCountResp, error) {
-	return accountservice.ListAndCountResp{Items: s.items, Pager: s.pager}, nil
+	return accountservice.ListAndCountResp{Items: s.items, Pager: s.pager, Total: parityTotal}, nil
 }
 
 // TestHandler_GetAccount pins the read's primary path: the route's uuid
@@ -110,7 +116,7 @@ func TestHandler_ListAccounts(t *testing.T) {
 
 	service := &stubAccounts{
 		items: []view.AccountView{parityAccount(uuid.Must(uuid.NewV7()))},
-		pager: parityPager(),
+		pager: parityPager(t),
 	}
 	handler := handlers.NewHandler(handlers.Dependencies{Accounts: service})
 
@@ -120,5 +126,5 @@ func TestHandler_ListAccounts(t *testing.T) {
 	got, ok := answer.(*oas.ListAccountsResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Len(t, got.Items, 1)
-	require.Equal(t, int64(1), got.Pager.Total)
+	require.Equal(t, int64(parityTotal), got.Pager.Total)
 }

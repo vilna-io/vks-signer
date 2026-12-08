@@ -32,7 +32,7 @@ func (h *Handler) ListVaults(
 
 	return &oas.ListVaultsResponse{
 		Items: encode.ToVaults(resp.Items),
-		Pager: encode.ToPager(resp.Pager),
+		Pager: encode.ToPager(resp.Pager, resp.Total),
 	}, nil
 }
 

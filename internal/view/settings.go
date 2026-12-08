@@ -23,11 +23,11 @@ type SettingsView struct {
 	UpdatedAt     time.Time
 }
 
-// NewSettings projects the stored singleton. An empty Name is the never-named
+// ToSettingsView projects the stored singleton. An empty Name is the never-named
 // state: a name is never the empty string (the contract's minLength is 1) and
 // nothing unnames a signer, so the emptiness is what the row said and the
 // encoder omits it.
-func NewSettings(value *domainsettings.Settings) SettingsView {
+func ToSettingsView(value *domainsettings.Settings) SettingsView {
 	return SettingsView{
 		Name:          string(value.Name),
 		HubName:       value.HubName,

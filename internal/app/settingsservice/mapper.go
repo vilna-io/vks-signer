@@ -23,7 +23,7 @@ type respMapper struct{}
 func NewRespMapper() RespMapper { return &respMapper{} }
 
 func (*respMapper) ToOneResp(value *domainsettings.Settings) OneResp {
-	return OneResp{Item: view.NewSettings(value)}
+	return OneResp{Item: view.ToSettingsView(value)}
 }
 
 // ToGetResp carries the never-written row through as a nil Item rather than a
@@ -35,7 +35,7 @@ func (*respMapper) ToGetResp(value *domainsettings.Settings) GetResp {
 		return GetResp{Item: nil}
 	}
 
-	projected := view.NewSettings(value)
+	projected := view.ToSettingsView(value)
 
 	return GetResp{Item: &projected}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
@@ -62,7 +63,7 @@ func parityVault(vaultID uuid.UUID, state string) view.VaultView {
 type stubVaults struct {
 	item     view.VaultView
 	items    []view.VaultView
-	pager    view.PagerView
+	pager    paging.PagerParams
 	decided  view.VaultView
 	asked    uuid.UUID
 	verdicts []string
@@ -86,7 +87,7 @@ func (s *stubVaults) ListAndCount(
 		s.filtered = append(s.filtered, dto.Filter.States...)
 	}
 
-	return vaultservice.ListAndCountResp{Items: s.items, Pager: s.pager}, nil
+	return vaultservice.ListAndCountResp{Items: s.items, Pager: s.pager, Total: parityTotal}, nil
 }
 
 func (s *stubVaults) DecideAuthenticated(
@@ -131,7 +132,7 @@ func TestHandler_ListVaults(t *testing.T) {
 
 	service := &stubVaults{
 		items: []view.VaultView{parityVault(uuid.Must(uuid.NewV7()), "accepted")},
-		pager: parityPager(),
+		pager: parityPager(t),
 	}
 	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})
 
@@ -141,7 +142,7 @@ func TestHandler_ListVaults(t *testing.T) {
 	got, ok := answer.(*oas.ListVaultsResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Len(t, got.Items, 1)
-	require.Equal(t, int64(1), got.Pager.Total)
+	require.Equal(t, int64(parityTotal), got.Pager.Total)
 	require.Equal(t, []string{""}, service.filtered,
 		"the vault list must ask for the whole collection, not a state filter")
 }

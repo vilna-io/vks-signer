@@ -98,8 +98,8 @@ func TestListVaultsReturnsTheResolvedPage(t *testing.T) {
 	require.NoError(t, err)
 
 	vaults := &stubVaults{page: vaultservice.ListAndCountResp{
-		Items: []view.VaultView{view.NewVault(fixtureVault(t, first)), view.NewVault(fixtureVault(t, second))},
-		Pager: view.NewPager(pager.ToPagerParams(), 5),
+		Items: []view.VaultView{view.ToVaultView(fixtureVault(t, first)), view.ToVaultView(fixtureVault(t, second))},
+		Pager: pager.ToPagerParams(), Total: 5,
 	}}
 
 	_, client := newServerAndClient(t, &deps{vaults: vaults})
@@ -137,7 +137,7 @@ func TestListVaultsAppliesTheContractDefaults(t *testing.T) {
 	pager, err := (vaultservice.Pagination{}).Build()
 	require.NoError(t, err)
 
-	vaults := &stubVaults{page: vaultservice.ListAndCountResp{Pager: view.NewPager(pager.ToPagerParams(), 0)}}
+	vaults := &stubVaults{page: vaultservice.ListAndCountResp{Pager: pager.ToPagerParams(), Total: 0}}
 	_, client := newServerAndClient(t, &deps{vaults: vaults})
 
 	_, err = client.ListVaults(t.Context(), oas.ListVaultsParams{})
@@ -156,7 +156,7 @@ func TestListVaultsCarriesTheDescendingDirection(t *testing.T) {
 	pager, err := (vaultservice.Pagination{SortBy: "-state"}).Build()
 	require.NoError(t, err)
 
-	vaults := &stubVaults{page: vaultservice.ListAndCountResp{Pager: view.NewPager(pager.ToPagerParams(), 0)}}
+	vaults := &stubVaults{page: vaultservice.ListAndCountResp{Pager: pager.ToPagerParams(), Total: 0}}
 	_, client := newServerAndClient(t, &deps{vaults: vaults})
 
 	answer, err := client.ListVaults(t.Context(), oas.ListVaultsParams{
@@ -257,8 +257,8 @@ func TestListAccountsReturnsTheResolvedPage(t *testing.T) {
 	require.NoError(t, err)
 
 	accounts := &stubAccounts{page: accountservice.ListAndCountResp{
-		Items: []view.AccountView{view.NewAccount(fixtureAccount(t, accountID))},
-		Pager: view.NewPager(pager.ToPagerParams(), 1),
+		Items: []view.AccountView{view.ToAccountView(fixtureAccount(t, accountID))},
+		Pager: pager.ToPagerParams(), Total: 1,
 	}}
 	_, client := newServerAndClient(t, &deps{accounts: accounts})
 
@@ -344,8 +344,8 @@ func TestListTransactionsReturnsTheResolvedPage(t *testing.T) {
 	require.NoError(t, err)
 
 	transactions := &stubTransactions{page: transactionservice.ListAndCountResp{
-		Items: []view.TransactionView{view.NewTransaction(fixtureTransaction(t, transactionID))},
-		Pager: view.NewPager(pager.ToPagerParams(), 1),
+		Items: []view.TransactionView{view.ToTransactionView(fixtureTransaction(t, transactionID))},
+		Pager: pager.ToPagerParams(), Total: 1,
 	}}
 	_, client := newServerAndClient(t, &deps{transactions: transactions})
 
@@ -405,10 +405,10 @@ func TestListTransactionsRendersAPageThatCarriesARefusedIntent(t *testing.T) {
 
 	transactions := &stubTransactions{page: transactionservice.ListAndCountResp{
 		Items: []view.TransactionView{
-			view.NewTransaction(fixtureTransaction(t, viewedID)),
-			view.NewTransaction(refusedFixtureTransaction(t, refusedID)),
+			view.ToTransactionView(fixtureTransaction(t, viewedID)),
+			view.ToTransactionView(refusedFixtureTransaction(t, refusedID)),
 		},
-		Pager: view.NewPager(pager.ToPagerParams(), 2),
+		Pager: pager.ToPagerParams(), Total: 2,
 	}}
 	_, client := newServerAndClient(t, &deps{transactions: transactions})
 
@@ -453,8 +453,8 @@ func TestListAuditEventsPublishesHashesAndNotTheSignedBytes(t *testing.T) {
 	require.NoError(t, err)
 
 	events := &stubAuditEvents{page: auditservice.ListAndCountResp{
-		Items: []view.AuditEventView{view.NewAuditEvent(fixtureAuditEvent(t, eventID))},
-		Pager: view.NewPager(pager.ToPagerParams(), 1),
+		Items: []view.AuditEventView{view.ToAuditEventView(fixtureAuditEvent(t, eventID))},
+		Pager: pager.ToPagerParams(), Total: 1,
 	}}
 	server, client := newServerAndClient(t, &deps{auditEvents: events})
 
@@ -563,8 +563,8 @@ func TestListInvitationsAsksForTheInvitedVaultsAndTheirOwnTotal(t *testing.T) {
 	require.NoError(t, err)
 
 	vaults := &stubVaults{statePage: vaultservice.ListAndCountResp{
-		Items: []view.VaultView{view.NewVault(fixtureVault(t, invited))},
-		Pager: view.NewPager(pager.ToPagerParams(), 1),
+		Items: []view.VaultView{view.ToVaultView(fixtureVault(t, invited))},
+		Pager: pager.ToPagerParams(), Total: 1,
 	}}
 	_, client := newServerAndClient(t, &deps{vaults: vaults})
 
@@ -707,8 +707,10 @@ func base64Of(value string) string {
 
 func TestCollectionStateQueryDecodesRepeatedValuesAndRejectsInvalidOnes(t *testing.T) {
 	t.Parallel()
-	vaults := &stubVaults{}
-	transactions := &stubTransactions{}
+	vaults := &stubVaults{statePage: vaultservice.ListAndCountResp{Pager: emptyPager[vault.OrderBy](t, "received_at")}}
+	transactions := &stubTransactions{page: transactionservice.ListAndCountResp{
+		Pager: emptyPager[transactiondomain.OrderBy](t, "received_at"),
+	}}
 	server, _ := newServerAndClient(t, &deps{vaults: vaults, transactions: transactions})
 	for _, query := range []string{"?state=invited&state=expired", "?state=invited&state=invited"} {
 		answer := do(t, server, http.MethodGet, "/v1/vaults"+query, "", "")
@@ -742,22 +744,22 @@ func TestListVaultsPageCountOnTheWire(t *testing.T) {
 
 	cases := []struct {
 		name     string
-		pager    view.PagerView
+		pager    paging.PagerParams
 		limit    int64
 		total    int64
 		pages    int64
 		wantSort string
 	}{
-		{"empty collection", emptyViewPager[vault.OrderBy](t, "received_at", 0), 30, 0, 1, "received_at"},
-		{"clamped limit", view.NewPager(clampedVaultPager(t), 250), 100, 250, 3, "expires_at"},
-		{"exact multiple", view.NewPager(emptyPager[vault.OrderBy](t, "received_at"), 60), 30, 60, 2, "received_at"},
+		{"empty collection", emptyPager[vault.OrderBy](t, "received_at"), 30, 0, 1, "received_at"},
+		{"clamped limit", clampedVaultPager(t), 100, 250, 3, "expires_at"},
+		{"exact multiple", emptyPager[vault.OrderBy](t, "received_at"), 30, 60, 2, "received_at"},
 	}
 	for _, scenario := range cases {
 		t.Run(scenario.name, func(t *testing.T) {
 			t.Parallel()
 
 			_, client := newServerAndClient(t, &deps{vaults: &stubVaults{page: vaultservice.ListAndCountResp{
-				Items: []view.VaultView{}, Pager: scenario.pager,
+				Items: []view.VaultView{}, Pager: scenario.pager, Total: int(scenario.total),
 			}}})
 			answer, err := client.ListVaults(t.Context(), oas.ListVaultsParams{})
 			require.NoError(t, err)

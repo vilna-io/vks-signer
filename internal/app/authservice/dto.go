@@ -5,6 +5,7 @@ import (
 	"github.com/gokern/paging"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/view"
 )
 
 type CreateSessionDTO struct {
@@ -35,3 +36,11 @@ type CreateUserDTO struct {
 	Confirmation auth.Confirmation
 }
 type ListUsersDTO struct{ Pagination paging.Pagination }
+
+// ListUsersResp is one page of users: the RESOLVED page and the whole
+// collection's total.
+type ListUsersResp struct {
+	Items []view.AuthUserView
+	Pager paging.PagerParams
+	Total int
+}

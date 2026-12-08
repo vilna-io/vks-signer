@@ -355,10 +355,14 @@ func (s *authProjectionService) ListUsers(
 	_ context.Context,
 	p auth.Principal,
 	_ authservice.ListUsersDTO,
-) (view.AuthUsersView, error) {
+) (authservice.ListUsersResp, error) {
 	s.check(p)
 
-	return view.AuthUsersView{Items: []view.AuthUserView{s.user()}}, nil
+	return authservice.ListUsersResp{
+		Items: []view.AuthUserView{s.user()},
+		Pager: parityPager(s.t),
+		Total: parityTotal,
+	}, nil
 }
 
 func (s *authProjectionService) GetUser(_ context.Context, p auth.Principal, _ auth.UserID) (view.AuthUserView, error) {

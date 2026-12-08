@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
@@ -163,7 +164,7 @@ func TestHandler_ListTransactions(t *testing.T) {
 
 	service := &stubTransactions{
 		pageItems: []view.TransactionView{transactionView(uuid.Must(uuid.NewV7()))},
-		pagePager: parityPager(),
+		pagePager: parityPager(t),
 	}
 	handler := handlers.NewHandler(dependenciesWith(service))
 
@@ -173,7 +174,7 @@ func TestHandler_ListTransactions(t *testing.T) {
 	got, ok := answer.(*oas.ListTransactionsResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Len(t, got.Items, 1)
-	require.Equal(t, service.pagePager.Total, got.Pager.Total)
+	require.Equal(t, int64(parityTotal), got.Pager.Total)
 }
 
 // ── the fixture ──────────────────────────────────────────────────────────
@@ -188,7 +189,7 @@ type stubTransactions struct {
 	asked     ids.IntentID
 	decisions []transactionservice.DecideDTO
 	pageItems []view.TransactionView
-	pagePager view.PagerView
+	pagePager paging.PagerParams
 }
 
 func (s *stubTransactions) Find(
@@ -213,7 +214,7 @@ func (s *stubTransactions) ListAndCount(
 	_ auth.Principal,
 	_ transactionservice.ListDTO,
 ) (transactionservice.ListAndCountResp, error) {
-	return transactionservice.ListAndCountResp{Items: s.pageItems, Pager: s.pagePager}, nil
+	return transactionservice.ListAndCountResp{Items: s.pageItems, Pager: s.pagePager, Total: parityTotal}, nil
 }
 
 func (s *stubTransactions) DecideAuthenticated(

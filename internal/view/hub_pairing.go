@@ -20,11 +20,11 @@ type HubPairingView struct {
 	PairedAt            time.Time
 }
 
-// NewHubPairing projects the committed pairing. An absent one projects to the
+// ToHubPairingView projects the committed pairing. An absent one projects to the
 // zero value rather than panicking: absence is a state this API reports, and a
 // caller that reached here with nil has a bug worth seeing as an empty
 // projection rather than as a 500 with a stack behind it.
-func NewHubPairing(value *pairing.HubPairing) HubPairingView {
+func ToHubPairingView(value *pairing.HubPairing) HubPairingView {
 	if value == nil {
 		//nolint:exhaustruct_v5 // an absent pairing projects to the zero value, which is the point.
 		return HubPairingView{}
@@ -52,9 +52,9 @@ type PendingHubPairingView struct {
 	ExpiresAt           time.Time
 }
 
-// NewPendingHubPairing projects the pending enrollment attempt, on the same
+// ToPendingHubPairingView projects the pending enrollment attempt, on the same
 // terms as its committed sibling above.
-func NewPendingHubPairing(value *pairing.PendingEnrollment) PendingHubPairingView {
+func ToPendingHubPairingView(value *pairing.PendingEnrollment) PendingHubPairingView {
 	if value == nil {
 		//nolint:exhaustruct_v5 // an absent attempt projects to the zero value, which is the point.
 		return PendingHubPairingView{}

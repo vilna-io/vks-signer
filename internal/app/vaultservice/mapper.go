@@ -24,7 +24,7 @@ type respMapper struct{}
 func NewRespMapper() RespMapper { return &respMapper{} }
 
 func (*respMapper) ToOneResp(value *vault.Vault) OneResp {
-	return OneResp{Item: view.NewVault(value)}
+	return OneResp{Item: view.ToVaultView(value)}
 }
 
 func (*respMapper) ToListAndCountResp(
@@ -33,8 +33,9 @@ func (*respMapper) ToListAndCountResp(
 	total int64,
 ) ListAndCountResp {
 	return ListAndCountResp{
-		Items: view.NewVaults(values),
-		Pager: view.NewPager(pager, total),
+		Items: view.ToVaultViews(values),
+		Pager: pager,
+		Total: int(total),
 	}
 }
 
