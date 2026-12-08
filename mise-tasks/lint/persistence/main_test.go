@@ -415,6 +415,18 @@ func TestN4LockClients(t *testing.T) {
 		only(t, run(t, body), "N4", "falls back to the pool")
 	})
 
+	t.Run("a self-recursive accessor ends and is judged by its other returns", func(t *testing.T) {
+		t.Parallel()
+
+		body := "func (r *GlobalRepo) again(ctx context.Context, n int) any {\n\tif n > 0 {\n\t\treturn r.again(ctx, n-1)\n\t}\n\n\treturn r.TxClient(ctx)\n}\n\n" +
+			"func (r *GlobalRepo) GetLock(ctx context.Context, pid int) error { return r.sql.InvoiceGetLockByPID(ctx, r.again(ctx, 1), pid) }\n"
+		require.Empty(t, run(t, body))
+
+		bad := "func (r *GlobalRepo) again(ctx context.Context, n int) any {\n\tif n > 0 {\n\t\treturn r.again(ctx, n-1)\n\t}\n\n\treturn r.Client(ctx)\n}\n\n" +
+			"func (r *GlobalRepo) GetLock(ctx context.Context, pid int) error { return r.sql.InvoiceGetLockByPID(ctx, r.again(ctx, 1), pid) }\n"
+		only(t, run(t, bad), "N4", "falls back to the pool")
+	})
+
 	t.Run("a closure handed to a function outside the package opens the adapter's own unit", func(t *testing.T) {
 		t.Parallel()
 

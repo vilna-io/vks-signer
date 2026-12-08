@@ -169,6 +169,8 @@ type lockScan struct {
 	// declared are the names of the root package's own functions: a call of one of them is
 	// that function, even when a sqlc query shares its name.
 	declared map[string]bool
+	// visiting are the accessors being judged, so a recursive one ends.
+	visiting map[string]bool
 }
 
 // scannedFunc is a function or method with the file it was declared in.
@@ -226,6 +228,7 @@ func newLockScan(files []*sourceFile, locks map[string]string) *lockScan {
 		forwarders: make(map[coreArgument]bool),
 		findings:   make(map[string]bool),
 		declared:   make(map[string]bool),
+		visiting:   make(map[string]bool),
 	}
 
 	for _, file := range files {
@@ -429,6 +432,14 @@ func (s *lockScan) classifyAccessor(fn *scannedFunc, call *ast.CallExpr, state u
 // classifyWrapper follows an accessor other than TxClient and Client: a function of the
 // package whose returned client is itself one of them.
 func (s *lockScan) classifyWrapper(name string, state unitState) clientVerdict {
+	if s.visiting[name] {
+		// A self-recursive or mutually recursive accessor: the other returns decide.
+		return clientVerdict{problem: "", param: -1}
+	}
+
+	s.visiting[name] = true
+	defer delete(s.visiting, name)
+
 	for _, candidate := range s.funcs {
 		if candidate.decl.Name.Name != name {
 			continue
