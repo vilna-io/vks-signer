@@ -203,7 +203,6 @@ linters:
             - github.com/gokern/secret
             - github.com/gokern/bigint
             - github.com/gokern/transition
-            - github.com/vilna-io/gokit/mix
             - github.com/shopspring/decimal
             # The one package that may name a raw UUID: the typed-id package
             # `domain-uuid` below denies it everywhere else.
