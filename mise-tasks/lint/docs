@@ -26,7 +26,7 @@ listing=$(git -c core.quotePath=false ls-files --cached --others --exclude-stand
   echo "git could not list the documents (not a repository, or git refused it); nothing was checked"
   exit 1
 }
-pages=$(echo "$listing" | grep -v -e '^vendor/' -e '^docs/superpowers/' | sort -u |
+pages=$(echo "$listing" | grep -v -e '^vendor/' | sort -u |
   while IFS= read -r page; do [ -f "$page" ] && echo "$page"; done) || true
 
 case $pages in

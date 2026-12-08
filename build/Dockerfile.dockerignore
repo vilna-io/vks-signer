@@ -6,7 +6,6 @@
 .worktrees
 **/.DS_Store
 **/AGENTS.md
-**/CLAUDE.md
 
 # Credentials must not enter any build layer.
 .env
