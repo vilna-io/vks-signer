@@ -52,8 +52,8 @@ func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, bool,
 // It exists for account admission and for nothing else: the ceiling and the
 // one-unfinished-account-per-vault rule are both read-then-insert decisions,
 // and this lock is what makes the pair a serialization rather than two
-// snapshots that both said yes. It must be called inside a transaction; the
-// client seam refuses otherwise.
+// snapshots that both said yes. It must be called inside a transaction; calling it
+// outside one panics.
 func (r *SettingsRepo) GetForUpdate(ctx context.Context) (*domainsettings.Settings, bool, error) {
 	client := r.TxClient(ctx)
 

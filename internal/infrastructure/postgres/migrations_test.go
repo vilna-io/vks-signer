@@ -3240,3 +3240,56 @@ func TestCheckNamesAndDefaultsMigrationKeepsRowsAndRestoresTheOldShape(t *testin
 		require.True(t, present, key)
 	}
 }
+
+// The audit actor columns are dropped only when no event recorded an actor: a
+// historical row loses nothing (its actor columns are NULL by constraint), and
+// a system or human row would lose who acted.
+func TestAuditActorDownRefusesRecordedActorsAndKeepsHistoricalRows(t *testing.T) {
+	t.Parallel()
+	testDB := newTestDatabase(t)
+	runTestMigration(t, testDB.databaseDSN, "goto", "16")
+	now := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
+	assertSignerIdentityPartyName(t, testDB.owner, now)
+	var signerID uuid.UUID
+	require.NoError(t, testDB.owner.QueryRow(t.Context(), "SELECT signer_id FROM signer_identity").Scan(&signerID))
+	insertEvent := func(sequence int, actor string) {
+		t.Helper()
+		_, err := testDB.owner.Exec(t.Context(), `
+			INSERT INTO audit_events (
+				actor_kind, event_id, signer_id, sequence, previous_event_hash, event_type,
+				event_payload_hash, canonical_bytes, canonical_hash, identity_signature,
+				created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, 'hub_paired', '', 'e', $6, 'signature', $7, $7)`,
+			actor, uuid.Must(uuid.NewV7()), signerID, sequence,
+			func() *string {
+				if sequence == 0 {
+					return nil
+				}
+				previous := hashValue('1')
+
+				return &previous
+			}(), hashValue(byte('2'+sequence)), now)
+		require.NoError(t, err)
+	}
+	insertEvent(0, "historical_unknown")
+	insertEvent(1, "system")
+
+	raw, err := os.ReadFile("../../../database/postgres/migrations/000016_add_audit_actor.down.sql")
+	require.NoError(t, err)
+	tx, err := testDB.owner.Begin(t.Context())
+	require.NoError(t, err)
+	_, err = tx.Exec(t.Context(), string(raw))
+	require.Error(t, err, "a downgrade that would drop a recorded actor must refuse")
+	require.NoError(t, tx.Rollback(context.WithoutCancel(t.Context())))
+	var kinds int
+	require.NoError(
+		t,
+		testDB.owner.QueryRow(t.Context(), `SELECT count(*) FROM audit_events WHERE actor_kind = 'system'`).
+			Scan(&kinds),
+	)
+	require.Equal(t, 1, kinds, "a refused downgrade must leave the events as they were")
+
+	_, err = testDB.owner.Exec(t.Context(), `UPDATE audit_events SET actor_kind = 'historical_unknown'`)
+	require.NoError(t, err)
+	runTestMigration(t, testDB.databaseDSN, "down", "1")
+}

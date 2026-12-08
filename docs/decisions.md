@@ -29,7 +29,8 @@ domain owns.
 - An insert reports whether it inserted. The service reads the stored row back and picks the
   client-visible code; the adapter builds an error code only for storage and backend
   failures.
-- Rows become domain values only in `decode/` and `pgconv`, and back only in `encode/`.
+- Rows become domain values in `decode/` and the root package's decoders, and back only in
+  `encode/`; `pgconv` builds only the `pgx` carriers.
   A repository's own `Get` answers `(value, found, error)`.
 - A column the domain owns has no `DEFAULT`. Migration `000022` drops the defaults of
   `accounts.key_epoch`, `audit_events.actor_kind`, `auth_settings.totp_policy` and
@@ -38,6 +39,10 @@ domain owns.
   `max_accounts` stay: the API role's `INSERT` privilege names only its own columns, so the
   schema supplies the rest. The same migration gives the table-level `CHECK`s of the local
   authentication tables names that say what they hold.
+- The `000017` down returns `participation_completed` transactions to `signing` and keeps every
+  other row. It carries the data-loss banner but does not refuse on populated data: the
+  downgrade is meant to run with rows present, and the populated-downgrade test pins that on
+  purpose. It is the one down that destroys data without refusing.
 - `mise run lint:persistence` enforces these conventions, and a down migration that destroys
   data says so in a banner.
 

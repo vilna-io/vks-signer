@@ -263,26 +263,50 @@ func TestDo_InsideConsistentReadJoinsAndWriteFails(t *testing.T) {
 	require.ErrorContains(t, err, "read-only")
 }
 
-// Client answers the open unit's client inside a unit and the pool outside one;
-// TxClient answers only the unit and panics without it, so a lock or a
-// multi-statement write can never run on the pool by accident.
-func TestHandle_ClientFallsBackToThePoolAndTxClientRefuses(t *testing.T) {
+func TestInTransaction(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	require.False(t, postgres.InTransaction(t.Context()))
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		require.True(t, postgres.InTransaction(ctx))
+
+		return nil
+	}))
+}
+
+// TxClient answers only the open unit's client and panics without it, so a lock
+// or a multi-statement write can never run on the pool by accident.
+func TestHandle_TxClientPanicsWithoutUnit(t *testing.T) {
 	t.Parallel()
 
 	testDB := newTestDatabase(t)
 	handle := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(handle)
 
-	require.False(t, postgres.InTransaction(t.Context()))
-	require.Equal(t, sqlc.DBTX(testDB.owner), handle.Client(t.Context()), "no unit: the pool")
 	require.PanicsWithValue(t, "postgres: TxClient requires an open unit, call it inside Manager.Do", func() {
 		handle.TxClient(t.Context())
 	})
-
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
-		require.True(t, postgres.InTransaction(ctx))
-		require.NotEqual(t, sqlc.DBTX(testDB.owner), handle.Client(ctx), "a unit: its own client")
 		require.Equal(t, handle.Client(ctx), handle.TxClient(ctx))
+
+		return nil
+	}))
+}
+
+// Client answers the open unit's client inside a unit and the pool outside one.
+func TestHandle_ClientFallsBackToPool(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	handle := postgres.NewHandle(testDB.owner)
+	manager := postgres.NewManager(handle)
+
+	require.Equal(t, sqlc.DBTX(testDB.owner), handle.Client(t.Context()), "no unit: the pool")
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		require.NotEqual(t, sqlc.DBTX(testDB.owner), handle.Client(ctx), "a unit: its own client")
 
 		return nil
 	}))

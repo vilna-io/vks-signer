@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/canonical"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
@@ -269,4 +270,55 @@ func TestAFreshIdentifierLosingTheLiveSlotAtTheInsertIsRefusedAsStillLive(t *tes
 	adopted, _, err := live.ceremonies.Attempt(t.Context(), fresh)
 	require.NoError(t, err)
 	require.Nil(t, adopted, "the refused replacement was adopted")
+}
+
+// staleAttempts hides the stored attempt from every read made before the
+// insert, as a row another unit stored after those reads would be.
+type staleAttempts struct {
+	*postgres.CeremonyAttemptRepo
+
+	inserted bool
+}
+
+func (s *staleAttempts) GetByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
+	if !s.inserted {
+		return nil, false, nil
+	}
+
+	return s.CeremonyAttemptRepo.GetByAttemptID(ctx, attemptID)
+}
+
+func (s *staleAttempts) Insert(ctx context.Context, value *account.Attempt) (bool, error) {
+	s.inserted = true
+
+	return s.CeremonyAttemptRepo.Insert(ctx, value)
+}
+
+// A ceremony attempt identifier reused for different input, after the reads
+// that would have caught it saw nothing, is refused at the insert as a
+// mismatch and a conflict, never as a storage failure.
+func TestACeremonyAttemptReusedAtTheInsertIsRefusedAsAMismatch(t *testing.T) {
+	t.Parallel()
+
+	live := newLiveCeremonies(t)
+	seeded := live.seedAccount(t)
+	id := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	adoption := live.adoption(seeded, id, account.AttemptKindDKG)
+
+	_, err := live.ceremonies.Adopt(t.Context(), adoption)
+	require.NoError(t, err)
+
+	drifted := adoption
+	drifted.RequestBytes = append(append([]byte(nil), adoption.RequestBytes...), 0x00)
+	drifted.RequestHash = canonical.HashString(canonical.DomainAccountManifest, drifted.RequestBytes)
+
+	stale := live.ceremoniesOverAttempts(
+		&staleAttempts{CeremonyAttemptRepo: postgres.NewCeremonyAttemptRepo(live.handle)},
+	)
+
+	_, err = stale.Adopt(t.Context(), drifted)
+
+	require.ErrorIs(t, err, errorz.AccountImmutableMismatch)
+	require.ErrorIs(t, err, account.ErrAttemptConflict)
+	require.NotErrorIs(t, err, errorz.StorageFailure)
 }

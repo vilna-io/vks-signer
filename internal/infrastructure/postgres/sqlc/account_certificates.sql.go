@@ -40,28 +40,6 @@ func (q *Queries) AccountCertificateFindByAccountIDAndKeyEpoch(ctx context.Conte
 	return i, err
 }
 
-const accountCertificateFindByHash = `-- name: AccountCertificateFindByHash :one
-SELECT account_id, key_epoch, certificate_bytes, certificate_hash, acceptance_bytes, acceptance_hash, created_at, updated_at
-FROM account_certificates
-WHERE certificate_hash = $1
-`
-
-func (q *Queries) AccountCertificateFindByHash(ctx context.Context, db DBTX, certificateHash string) (AccountCertificate, error) {
-	row := db.QueryRow(ctx, accountCertificateFindByHash, certificateHash)
-	var i AccountCertificate
-	err := row.Scan(
-		&i.AccountID,
-		&i.KeyEpoch,
-		&i.CertificateBytes,
-		&i.CertificateHash,
-		&i.AcceptanceBytes,
-		&i.AcceptanceHash,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const accountCertificateInsert = `-- name: AccountCertificateInsert :one
 INSERT INTO account_certificates (
     account_id,

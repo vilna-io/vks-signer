@@ -5,7 +5,7 @@
 // written pgtype literal at a call site is how a zero value that means "no
 // value" turns into a stored NULL, or the other way round, without anyone
 // deciding it. A caller that treats a zero identifier as absent says so in its
-// own code and builds the carrier with UUIDNullable.
+// own code and builds the carrier with UUIDZeroIsNull.
 package pgconv
 
 import (

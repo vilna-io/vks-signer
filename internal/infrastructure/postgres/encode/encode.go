@@ -44,18 +44,14 @@ func (*Encoder) VaultInsert(value *vault.Vault) sqlc.VaultInsertParams {
 
 func (*Encoder) VaultDecision(value *vault.Vault) sqlc.VaultUpdateDecisionParams {
 	params := sqlc.VaultUpdateDecisionParams{
-		State: string(
-			value.State,
-		),
+		State:                 string(value.State),
 		Decision:              pgconv.TextNullable(null.Null[string]{}),
 		DecisionSource:        pgconv.TextNullable(null.Null[string]{}),
 		DecisionArtifactBytes: nil,
 		DecisionArtifactHash:  pgconv.TextNullable(null.Null[string]{}),
-		DecidedAt: pgconv.TimestamptzNullable(
-			null.Null[time.Time]{},
-		),
-		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
-		VaultID:   value.VaultID.UUID(),
+		DecidedAt:             pgconv.TimestamptzNullable(null.Null[time.Time]{}),
+		UpdatedAt:             pgconv.Timestamptz(value.UpdatedAt),
+		VaultID:               value.VaultID.UUID(),
 	}
 	if value.Acceptance != nil {
 		// The decision word is the state itself: a decided vault is accepted
@@ -82,12 +78,10 @@ func (*Encoder) AccountInsert(value *account.Account) sqlc.AccountInsertParams {
 
 func (*Encoder) AccountProjection(value *account.Account) sqlc.AccountUpdateProjectionParams {
 	return sqlc.AccountUpdateProjectionParams{
-		State:     string(value.State),
-		KeyEpoch:  value.KeyEpoch,
-		PublicKey: value.PublicKey,
-		Address: pgconv.TextNullable(
-			value.Address,
-		),
+		State:                 string(value.State),
+		KeyEpoch:              value.KeyEpoch,
+		PublicKey:             value.PublicKey,
+		Address:               pgconv.TextNullable(value.Address),
 		ActiveCertificateHash: pgconv.TextNullable(value.ActiveCertificateHash),
 		FailureCode:           pgconv.TextNullable(value.FailureCode),
 		UpdatedAt:             pgconv.Timestamptz(value.UpdatedAt),
@@ -209,18 +203,14 @@ type storedView struct {
 
 func (*Encoder) TransactionDecision(value *transactiondomain.Transaction) sqlc.TransactionUpdateDecisionParams {
 	params := sqlc.TransactionUpdateDecisionParams{
-		State: string(
-			value.State,
-		),
+		State:                 string(value.State),
 		Decision:              pgconv.TextNullable(null.Null[string]{}),
 		DecisionSource:        pgconv.TextNullable(null.Null[string]{}),
 		DecisionArtifactBytes: nil,
 		DecisionArtifactHash:  pgconv.TextNullable(null.Null[string]{}),
-		DecidedAt: pgconv.TimestamptzNullable(
-			null.Null[time.Time]{},
-		),
-		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
-		IntentID:  value.IntentID.UUID(),
+		DecidedAt:             pgconv.TimestamptzNullable(null.Null[time.Time]{}),
+		UpdatedAt:             pgconv.Timestamptz(value.UpdatedAt),
+		IntentID:              value.IntentID.UUID(),
 	}
 	if value.Decision != nil {
 		params.Decision = pgconv.Text(string(value.Decision.Decision))
@@ -272,13 +262,11 @@ func (*Encoder) TransactionResult(
 		RawTransaction:     nil,
 		TransactionHash:    pgconv.TextNullable(null.Null[string]{}),
 		ResultPayloadBytes: nil,
-		ResultPayloadHash: pgconv.TextNullable(
-			null.Null[string]{},
-		),
-		ResultForm:       pgconv.TextNullable(null.Null[string]{}),
-		UpdatedAt:        pgconv.Timestamptz(value.UpdatedAt),
-		IntentID:         value.IntentID.UUID(),
-		SigningAttemptID: pgconv.UUIDZeroIsNull(attempt.UUID()),
+		ResultPayloadHash:  pgconv.TextNullable(null.Null[string]{}),
+		ResultForm:         pgconv.TextNullable(null.Null[string]{}),
+		UpdatedAt:          pgconv.Timestamptz(value.UpdatedAt),
+		IntentID:           value.IntentID.UUID(),
+		SigningAttemptID:   pgconv.UUIDZeroIsNull(attempt.UUID()),
 	}
 	if value.Result != nil {
 		params.RawTransaction = value.Result.RawTransaction
