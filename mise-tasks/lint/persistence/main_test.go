@@ -58,7 +58,8 @@ func TestN1ExportedStructNamesItsKind(t *testing.T) {
 		t.Parallel()
 
 		source := "package postgres\n\ntype InvoiceRepo struct{}\ntype AccountStore struct{}\ntype Manager struct{}\n" +
-			"type Database struct{}\ntype PoolFactory struct{}\ntype Handle struct{}\ntype TenantTransactions struct{}\n"
+			"type Database struct{}\ntype PoolFactory struct{}\ntype Handle struct{}\ntype TenantTransactions struct{}\n" +
+			"type ClaimOptions struct{}\ntype RetryBudget struct{}\ntype ReadObserver struct{}\ntype PriceSession struct{}\n"
 		require.Empty(t, repository(t, map[string]string{adapter + "a.go": source}))
 	})
 
@@ -91,9 +92,50 @@ func TestN2AmbientAccess(t *testing.T) {
 	t.Run("a pool as a constructor parameter and a tracer callback pass", func(t *testing.T) {
 		t.Parallel()
 
-		source := preamble + "type Database struct{}\n\nfunc New(pool *pgxpool.Pool) *Database { return &Database{} }\n\n" +
+		source := "package postgres\n\nimport (\n\t\"github.com/jackc/pgx/v5/pgxpool\"\n\t\"example.com/pg/txmanager\"\n)\n\n" +
+			"func New(pool *pgxpool.Pool) txmanager.Handle { return txmanager.NewHandle(pool) }\n\n" +
 			"type tracer struct{}\n\nfunc (tracer) TraceRelease(pool *pgxpool.Pool, data pgxpool.TraceReleaseData) {}\n"
 		require.Empty(t, repository(t, map[string]string{adapter + "a.go": source}))
+	})
+
+	t.Run("a pool parameter of a function that does not return the handle is a finding", func(t *testing.T) {
+		t.Parallel()
+
+		source := preamble + "type Database struct{}\n\nfunc NewRepo(pool *pgxpool.Pool) *Database { return &Database{} }\n"
+		only(t, repository(t, map[string]string{adapter + "a.go": source}), "N2", "pgxpool.Pool")
+	})
+
+	t.Run("a Session: type holds its pool, a Provide function may not take one", func(t *testing.T) {
+		t.Parallel()
+
+		session := preamble + "// PriceSession pins a connection.\n//\n// Session: the advisory lock outlives a unit.\n" +
+			"type PriceSession struct{ pool *pgxpool.Pool }\n\nfunc (s *PriceSession) Close() { _ = s.pool }\n"
+		require.Empty(t, repository(t, map[string]string{adapter + "a.go": session}))
+
+		handle := "package postgres\n\nimport (\n\t\"github.com/jackc/pgx/v5/pgxpool\"\n\t\"example.com/pg/txmanager\"\n)\n\n" +
+			"func ProvideHandle(pool *pgxpool.Pool) txmanager.Handle { return txmanager.NewHandle(pool) }\n"
+		require.Empty(t, repository(t, map[string]string{adapter + "a.go": handle}))
+
+		provide := "package postgres\n\nimport (\n\t\"github.com/jackc/pgx/v5/pgxpool\"\n\t\"example.com/pg/txmanager\"\n)\n\n" +
+			"type AccountRepo struct{}\n\nfunc NewAccountRepo(h txmanager.Handle) *AccountRepo { return &AccountRepo{} }\n\n" +
+			"func ProvideRepo(pool *pgxpool.Pool) *AccountRepo { return NewAccountRepo(txmanager.NewHandle(pool)) }\n"
+		only(
+			t,
+			repository(t, map[string]string{adapter + "a.go": provide}),
+			"N2",
+			"ProvideRepo builds a repository from a pool",
+		)
+	})
+
+	t.Run("a Session: type's constructor and its methods in another file are allowed", func(t *testing.T) {
+		t.Parallel()
+
+		files := map[string]string{
+			adapter + "session.go": preamble + "// PriceSession pins a connection.\n//\n// Session: the lock outlives a unit.\ntype PriceSession struct{ pool *pgxpool.Pool }\n\n" +
+				"func NewPriceSession(pool *pgxpool.Pool) *PriceSession { return &PriceSession{pool: pool} }\n",
+			adapter + "methods.go": "package postgres\n\nfunc (s *PriceSession) Close() { _ = s.pool }\n",
+		}
+		require.Empty(t, repository(t, files))
 	})
 
 	t.Run("a pool configuration holds no pool", func(t *testing.T) {
@@ -214,6 +256,27 @@ UPDATE invoices SET status = 'expired' WHERE id IN (
 -- name: AccountLock :exec
 SELECT pg_advisory_xact_lock(hashtext($1));
 
+-- name: InvoiceClaimCTE :one
+WITH claimed AS (
+  UPDATE invoices SET status = 'claimed' WHERE id = (
+    SELECT id FROM invoices WHERE status = 'pending' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+  RETURNING id)
+SELECT id FROM claimed;
+
+-- name: InvoiceClaimMaterialized :one
+WITH claimed AS MATERIALIZED (
+  UPDATE invoices SET status = 'claimed' WHERE id = (
+    SELECT id FROM invoices WHERE status = 'pending' ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED)
+  RETURNING id)
+SELECT id FROM claimed;
+
+-- name: InvoiceAuditThenLock :one
+WITH audit AS (INSERT INTO audit_log (what) VALUES ('read') RETURNING id)
+SELECT id, pid FROM invoices WHERE pid = $1 FOR UPDATE;
+
+-- name: InvoiceInsertFromLocked :exec
+INSERT INTO archive (id) SELECT id FROM invoices WHERE status = 'paid' FOR UPDATE SKIP LOCKED;
+
 -- name: InvoiceFindByPID :one
 -- FOR UPDATE is mentioned in this comment only
 SELECT id, pid FROM invoices WHERE pid = $1;
@@ -226,6 +289,9 @@ const generatedQueries = "package sqlc\n\nimport \"context\"\n\ntype Queries str
 	"func (Queries) InvoiceClaimNext(ctx context.Context, db any) error { return nil }\n" +
 	"func (Queries) InvoiceClaimExpired(ctx context.Context, db any) error { return nil }\n" +
 	"func (Queries) AccountLock(ctx context.Context, db any, key string) error { return nil }\n" +
+	"func (Queries) InvoiceClaimMaterialized(ctx context.Context, db any) error { return nil }\n" +
+	"func (Queries) InvoiceAuditThenLock(ctx context.Context, db any, pid int) error { return nil }\n" +
+	"func (Queries) InvoiceInsertFromLocked(ctx context.Context, db any) error { return nil }\n" +
 	"func (Queries) InvoiceFindByPID(ctx context.Context, db any, pid int) error { return nil }\n"
 
 func TestN4LockClients(t *testing.T) {
@@ -329,6 +395,70 @@ func TestN4LockClients(t *testing.T) {
 		require.Empty(t, run(t, body))
 	})
 
+	t.Run(
+		"MATERIALIZED and INSERT…SELECT claims are atomic, a CTE that writes before a locking SELECT is a lock",
+		func(t *testing.T) {
+			t.Parallel()
+
+			body := "func (r *GlobalRepo) A(ctx context.Context) error { return r.sql.InvoiceClaimMaterialized(ctx, r.Client(ctx)) }\n" +
+				"func (r *GlobalRepo) B(ctx context.Context) error { return r.sql.InvoiceInsertFromLocked(ctx, r.Client(ctx)) }\n" +
+				"func (r *GlobalRepo) C(ctx context.Context, pid int) error { return r.sql.InvoiceAuditThenLock(ctx, r.Client(ctx), pid) }\n"
+			only(t, run(t, body), "InvoiceAuditThenLock")
+		},
+	)
+
+	t.Run("a wrapper accessor with a pool-falling-back branch is judged by every return", func(t *testing.T) {
+		t.Parallel()
+
+		body := "func (r *GlobalRepo) unitOrPool(ctx context.Context) any {\n\tif ctx != nil {\n\t\treturn r.TxClient(ctx)\n\t}\n\n\treturn r.Client(ctx)\n}\n\n" +
+			"func (r *GlobalRepo) GetLock(ctx context.Context, pid int) error { return r.sql.InvoiceGetLockByPID(ctx, r.unitOrPool(ctx), pid) }\n"
+		only(t, run(t, body), "N4", "falls back to the pool")
+	})
+
+	t.Run("a closure handed to a function outside the package opens the adapter's own unit", func(t *testing.T) {
+		t.Parallel()
+
+		body := "func (r *GlobalRepo) GetLock(ctx context.Context, pid int) error {\n" +
+			"\treturn beginFunc(ctx, r.Client(ctx), func(tx any) error { return r.sql.InvoiceGetLockByPID(ctx, tx, pid) })\n}\n"
+		only(t, run(t, body), "N4", "cannot trace")
+	})
+
+	t.Run("a data-modifying CTE claim is one statement and needs no unit", func(t *testing.T) {
+		t.Parallel()
+
+		body := "func (r *GlobalRepo) ClaimCTE(ctx context.Context) error { return r.sql.InvoiceClaimCTE(ctx, r.Client(ctx)) }\n"
+		require.Empty(t, run(t, body))
+	})
+
+	t.Run("a client the callee hands to a closure is the callee's unit", func(t *testing.T) {
+		t.Parallel()
+
+		body := "func (r *GlobalRepo) GetLock(ctx context.Context, pid int) error {\n" +
+			"\treturn r.within(ctx, func(tx any) error { return r.sql.InvoiceGetLockByPID(ctx, tx, pid) })\n}\n\n" +
+			"func (r *GlobalRepo) within(ctx context.Context, fn func(any) error) error { return fn(r.TxClient(ctx)) }\n"
+		require.Empty(t, run(t, body))
+	})
+
+	t.Run("a client held in a Unit: type's field and a wrapper accessor of TxClient pass", func(t *testing.T) {
+		t.Parallel()
+
+		body := "// Unit: built inside one unit from its client.\ntype unitStore struct {\n\ttx  any\n\tsql queries\n}\n\n" +
+			"func (u *unitStore) GetLock(ctx context.Context, pid int) error { return u.sql.InvoiceGetLockByPID(ctx, u.tx, pid) }\n\n" +
+			"func (r *GlobalRepo) unitClient(ctx context.Context) any { return r.TxClient(ctx) }\n\n" +
+			"func (r *GlobalRepo) GetLock(ctx context.Context, pid int) error { return r.sql.InvoiceGetLockByPID(ctx, r.unitClient(ctx), pid) }\n\n" +
+			"type plainStore struct {\n\ttx  any\n\tsql queries\n}\n\n" +
+			"func (u *plainStore) GetLock(ctx context.Context, pid int) error { return u.sql.InvoiceGetLockByPID(ctx, u.tx, pid) }\n"
+		only(t, run(t, body), "N4", "cannot trace")
+	})
+
+	t.Run("a wrapper accessor of Client is judged like Client", func(t *testing.T) {
+		t.Parallel()
+
+		body := "func (r *GlobalRepo) readClient(ctx context.Context) any { return r.Client(ctx) }\n\n" +
+			"func (r *GlobalRepo) GetLock(ctx context.Context, pid int) error { return r.sql.InvoiceGetLockByPID(ctx, r.readClient(ctx), pid) }\n"
+		only(t, run(t, body), "N4", "falls back to the pool")
+	})
+
 	t.Run("a repository without sql files has no lock queries", func(t *testing.T) {
 		t.Parallel()
 
@@ -394,6 +524,29 @@ func TestN5SqlcOverrides(t *testing.T) {
 		missing, _, _ := strings.Cut(canonicalConfig, "          - db_type: jsonb")
 		findings = repository(t, map[string]string{configPath: missing})
 		require.Len(t, findings, 2, strings.Join(findings, "\n"))
+	})
+
+	t.Run("schema is the up migrations, plus externally owned relations in an _external file", func(t *testing.T) {
+		t.Parallel()
+
+		external := strings.Replace(
+			canonicalConfig,
+			"    gen:",
+			"    schema:\n      - ../database/postgres/migrations/*.up.sql\n      - sqlc_external.sql\n    gen:",
+			1,
+		)
+		require.Empty(t, repository(t, map[string]string{configPath: external}))
+
+		other := strings.Replace(
+			canonicalConfig,
+			"    gen:",
+			"    schema:\n      - ../database/postgres/migrations/*.up.sql\n      - extra.sql\n    gen:",
+			1,
+		)
+		only(t, repository(t, map[string]string{configPath: other}), "N5", "extra.sql")
+
+		without := strings.Replace(canonicalConfig, "    gen:", "    schema: sqlc_external.sql\n    gen:", 1)
+		only(t, repository(t, map[string]string{configPath: without}), "does not read the up migrations")
 	})
 
 	t.Run("a repository without sqlc passes", func(t *testing.T) {
@@ -572,7 +725,8 @@ func TestN7Migrations(t *testing.T) {
 	t.Run("DROP without the COLUMN keyword is destructive, DROP CONSTRAINT is not", func(t *testing.T) {
 		t.Parallel()
 
-		only(t, repository(t, pair("000002_alter_t", "SELECT 1;", "ALTER TABLE t DROP b;")), "banner")
+		findings := repository(t, pair("000002_alter_t", "SELECT 1;", "ALTER TABLE t DROP b;"))
+		require.Len(t, findings, 2, strings.Join(findings, "\n"))
 		require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", "ALTER TABLE t DROP CONSTRAINT t_b_check;")))
 	})
 
@@ -589,11 +743,36 @@ func TestN7Migrations(t *testing.T) {
 			"truncate":    "TRUNCATE t;",
 			"drop other":  "DROP TABLE IF EXISTS other;",
 		} {
-			only(t, repository(t, pair("000002_alter_t", "SELECT 1;", down)), "N7", "banner")
+			findings := repository(t, pair("000002_alter_t", "SELECT 1;", down))
+			require.Len(t, findings, 2, name+": "+strings.Join(findings, "\n"))
 
-			bannered := "-- Irreversible data loss: " + name + ". Recover by rolling forward with a new migration.\n" + down
-			require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", bannered)), name)
+			banner := "-- Irreversible data loss: " + name + ". Recover by rolling forward with a new migration.\n"
+			only(t, repository(t, pair("000002_alter_t", "SELECT 1;", banner+down)), "must refuse")
+
+			refusing := "DO $$ BEGIN IF EXISTS (SELECT 1 FROM t) THEN RAISE EXCEPTION 'refusing'; END IF; END $$;\n"
+			require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", banner+refusing+down)), name)
+
+			lossy := "-- lint:lossy-down a test pins the downgrade\n" + banner + down
+			require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", lossy)), name)
 		}
+	})
+
+	t.Run("a down that refuses carries the banner even when it deletes nothing", func(t *testing.T) {
+		t.Parallel()
+
+		refusing := "DO $$ BEGIN IF EXISTS (SELECT 1 FROM t) THEN RAISE EXCEPTION 'refusing'; END IF; END $$;\nDROP INDEX t_a_idx;\n"
+		only(t, repository(t, pair("000002_alter_t", "SELECT 1;", refusing)), "banner")
+		require.Empty(
+			t,
+			repository(t, pair("000002_alter_t", "SELECT 1;", "-- Irreversible data loss: x. Recover.\n"+refusing)),
+		)
+	})
+
+	t.Run("a lossy-down marker without a reason is not an exception", func(t *testing.T) {
+		t.Parallel()
+
+		down := "-- lint:lossy-down\n-- Irreversible data loss: x. Recover.\nUPDATE t SET a = NULL;\n"
+		only(t, repository(t, pair("000002_alter_t", "SELECT 1;", down)), "must refuse")
 	})
 
 	t.Run("grants that name UPDATE and DELETE are not statements that destroy data", func(t *testing.T) {

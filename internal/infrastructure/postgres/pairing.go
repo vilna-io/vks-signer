@@ -33,13 +33,13 @@ func NewHubPairingRepo(handle Handle) *HubPairingRepo {
 // think it serialized anything.
 const hubPairingLockKey int64 = 0x5653_474e_5250_0001
 
-// Lock serializes the singleton for the rest of the caller's transaction.
+// LockHubPairing serializes the singleton for the rest of the caller's transaction.
 //
 // It exists because FOR UPDATE cannot do this job: a row lock on an empty
 // table locks nothing, so two confirmations racing an unpaired signer would
 // both read "absent". pg_advisory_xact_lock locks a number rather than a row,
 // is held until the transaction ends, and needs no row to exist.
-func (r *HubPairingRepo) Lock(ctx context.Context) error {
+func (r *HubPairingRepo) LockHubPairing(ctx context.Context) error {
 	client := r.TxClient(ctx)
 
 	err := r.sql.HubPairingLock(ctx, client, hubPairingLockKey)
@@ -62,7 +62,7 @@ func (r *HubPairingRepo) Get(ctx context.Context) (*pairing.HubPairing, bool, er
 	return r.decoder.HubPairing(row), true, nil
 }
 
-func (r *HubPairingRepo) GetLock(ctx context.Context) (*pairing.HubPairing, bool, error) {
+func (r *HubPairingRepo) GetLockBySingleton(ctx context.Context) (*pairing.HubPairing, bool, error) {
 	client := r.TxClient(ctx)
 	row, found, err := lookup(r.sql.HubPairingGetLock(ctx, client))
 	if err != nil {

@@ -111,10 +111,10 @@ func TestHubPairingRepo_LockRequiresATransaction(t *testing.T) {
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewHubPairingRepo(database)
 
-	require.Panics(t, func() { _ = repo.Lock(t.Context()) }, "the lock must belong to a transaction")
+	require.Panics(t, func() { _ = repo.LockHubPairing(t.Context()) }, "the lock must belong to a transaction")
 
 	require.NoError(t, postgres.NewManager(database).Do(t.Context(), func(ctx context.Context) error {
-		return repo.Lock(ctx)
+		return repo.LockHubPairing(ctx)
 	}))
 }
 

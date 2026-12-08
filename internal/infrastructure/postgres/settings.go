@@ -46,7 +46,7 @@ func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, bool,
 	return stored, true, nil
 }
 
-// GetForUpdate reports the settings singleton under its row lock, or false
+// GetLockBySingleton reports the settings singleton under its row lock, or false
 // while this signer has never been named.
 //
 // It exists for account admission and for nothing else: the ceiling and the
@@ -54,7 +54,7 @@ func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, bool,
 // and this lock is what makes the pair a serialization rather than two
 // snapshots that both said yes. It must be called inside a transaction; calling it
 // outside one panics.
-func (r *SettingsRepo) GetForUpdate(ctx context.Context) (*domainsettings.Settings, bool, error) {
+func (r *SettingsRepo) GetLockBySingleton(ctx context.Context) (*domainsettings.Settings, bool, error) {
 	client := r.TxClient(ctx)
 
 	row, found, err := lookup(r.sql.SettingsLock(ctx, client))

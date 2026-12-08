@@ -169,13 +169,13 @@ func (r *stubRepository) Get(context.Context) (*pairing.HubPairing, bool, error)
 	return r.current.Clone(), r.current != nil, r.getErr
 }
 
-func (r *stubRepository) Lock(context.Context) error {
+func (r *stubRepository) LockHubPairing(context.Context) error {
 	r.locks++
 
 	return r.lockErr
 }
 
-func (r *stubRepository) GetLock(context.Context) (*pairing.HubPairing, bool, error) {
+func (r *stubRepository) GetLockBySingleton(context.Context) (*pairing.HubPairing, bool, error) {
 	r.lockedBeforeRead = r.locks > 0
 
 	return r.current.Clone(), r.current.Clone() != nil, nil

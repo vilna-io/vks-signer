@@ -110,12 +110,12 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 		},
 		{"AuthRepo.UpdateSettings", func(ctx context.Context) { _ = users.UpdateSettings(ctx, auth.Settings{}) }},
 		{"AuthRepo.CleanupExpired", func(ctx context.Context) { _ = users.CleanupExpired(ctx, now, 1) }},
-		{"HubPairingRepo.Lock", func(ctx context.Context) { _ = pairings.Lock(ctx) }},
-		{"HubPairingRepo.GetLock", func(ctx context.Context) { _, _, _ = pairings.GetLock(ctx) }},
+		{"HubPairingRepo.LockHubPairing", func(ctx context.Context) { _ = pairings.LockHubPairing(ctx) }},
+		{"HubPairingRepo.GetLockBySingleton", func(ctx context.Context) { _, _, _ = pairings.GetLockBySingleton(ctx) }},
 		{"HubPairingRepo.AdvanceSessionGeneration", func(ctx context.Context) {
 			_, _ = pairings.AdvanceSessionGeneration(ctx, now)
 		}},
-		{"SettingsRepo.GetForUpdate", func(ctx context.Context) { _, _, _ = settings.GetForUpdate(ctx) }},
+		{"SettingsRepo.GetLockBySingleton", func(ctx context.Context) { _, _, _ = settings.GetLockBySingleton(ctx) }},
 		{"TransactionRepo.GetLockByIntentID", func(ctx context.Context) {
 			_, _, _ = transactions.GetLockByIntentID(ctx, ids.IntentID(uuid.Nil))
 		}},

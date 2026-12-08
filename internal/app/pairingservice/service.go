@@ -25,8 +25,8 @@ import (
 type HubPairingRepository interface {
 	Get(ctx context.Context) (*pairing.HubPairing, bool, error)
 	// Lock serializes the singleton for the rest of the caller's transaction.
-	Lock(ctx context.Context) error
-	GetLock(ctx context.Context) (*pairing.HubPairing, bool, error)
+	LockHubPairing(ctx context.Context) error
+	GetLockBySingleton(ctx context.Context) (*pairing.HubPairing, bool, error)
 	// Insert reports false when the singleton already exists.
 	Insert(ctx context.Context, value *pairing.HubPairing) (bool, error)
 }
@@ -430,12 +430,12 @@ func (s *Service) insertWithActor(
 	now time.Time,
 	actor audit.Actor,
 ) error {
-	err := s.repo.Lock(ctx)
+	err := s.repo.LockHubPairing(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "serializing the Hub pairing")
 	}
 
-	_, found, err := s.repo.GetLock(ctx)
+	_, found, err := s.repo.GetLockBySingleton(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "locking the Hub pairing")
 	}

@@ -93,10 +93,10 @@ func (s *admitSettings) Get(context.Context) (*domainsettings.Settings, bool, er
 	return s.settings, s.settings != nil, nil
 }
 
-// GetForUpdate answers what Get does: the lock is a storage property, and the
+// GetLockBySingleton answers what Get does: the lock is a storage property, and the
 // serialization it buys is proved against a real database in
 // admit_live_test.go rather than pretended at here.
-func (s *admitSettings) GetForUpdate(context.Context) (*domainsettings.Settings, bool, error) {
+func (s *admitSettings) GetLockBySingleton(context.Context) (*domainsettings.Settings, bool, error) {
 	return s.settings, s.settings != nil, nil
 }
 
