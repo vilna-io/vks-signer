@@ -14,7 +14,8 @@
 //	    inside the adapter's own Do
 //	N5  configs/sqlc.yaml overrides are the canonical set plus declared column entries
 //	N6  a pgtype carrier or uuid.NullUUID literal is written only in encode/, decode/,
-//	    jsonb/ and pgconv
+//	    jsonb/ and pgconv, and a txmanager.Handle literal
+//	    is not written in production code at all
 //	N7  migrations: names, named CHECKs and no domain DEFAULT above the recorded
 //	    high-water sequence, and a banner on a destructive down
 //	N8  a fixed statement is never a string literal in an adapter file
@@ -116,6 +117,7 @@ func checkRepository(root string) ([]string, error) {
 	findings = append(findings, checkErrorzCodes(persistence)...)
 	findings = append(findings, checkLockClients(persistence, locks)...)
 	findings = append(findings, checkCarrierLiterals(persistence)...)
+	findings = append(findings, checkHandleLiterals(append(slices.Clone(persistence), outbox...))...)
 	findings = append(findings, checkInlineStatements(persistence)...)
 
 	sqlcFindings, err := checkSqlcConfig(root)

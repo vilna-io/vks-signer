@@ -307,6 +307,34 @@ linters:
             - pkg: github.com/google/uuid
               desc: a domain package takes a typed id from domain/ids and imports no raw UUID
 
+        # The wire vocabulary is a leaf: internal/contracts holds
+        # strings, typed values and pure builders, and imports no broker client, no
+        # storage kit and nothing of the module's own application. go-arch-lint cannot
+        # say it, because contracts is importable from every component and says nothing
+        # about what a component imports in turn; `lint:contracts` checks the same
+        # property on the module's own packages and this list the third-party side.
+        # Tests are not read: the golden wire tests import the package under test.
+        #
+        # The module's own contracts subpackages are a marked addition, and only when
+        # one exists: a package does not import itself, so a vocabulary that is the one
+        # package `contracts/events` needs no entry, and a dead entry would only
+        # permit an import nothing makes.
+        contracts-purity:
+          list-mode: strict
+          files:
+            - "**/internal/contracts/**"
+            - "!$test"
+          allow:
+            - $gostd
+            - github.com/gokern/werr
+            - github.com/gokern/uid
+            - github.com/vilna-io/cryptostd/caip
+            # The module's own contracts packages go here as a marked addition, once a
+            # subpackage exists:
+            #   # --- service-specific ---
+            #   # reason: the vocabulary's own subpackages
+            #   - example.com/service/internal/contracts
+
     cyclop:
       max-complexity: 30
       package-average: 10.0
