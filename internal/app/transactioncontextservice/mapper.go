@@ -3,7 +3,9 @@ package transactioncontextservice
 import (
 	"strings"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/chain/bitcoin"
@@ -11,6 +13,7 @@ import (
 	tx "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/view"
 )
 
 // acceptedOutpoints decodes immutable family parameters without re-preparation.
@@ -61,4 +64,49 @@ func acceptedParams(stored *tx.Transaction) (chain.Params, error) {
 	}
 
 	return params, nil
+}
+
+// toTransactionContextView projects the observations into the sealed prevout
+// variants. A status outside the three the lookup can produce is a fault of this
+// service, never a partial answer: the whole read fails with BackendFailure.
+func toTransactionContextView(intentHash string, items []tc.Item) (view.TransactionContextView, error) {
+	out := view.TransactionContextView{
+		IntentHash: intentHash,
+		Items:      make([]view.TransactionContextItemView, len(items)),
+	}
+	for i, item := range items {
+		result, err := toPrevoutResultView(item.Result)
+		if err != nil {
+			return view.TransactionContextView{}, err
+		}
+		var sourceID null.Null[uuid.UUID]
+		if item.SourceID.Valid {
+			sourceID = null.From(item.SourceID.Val.UUID())
+		}
+		out.Items[i] = view.TransactionContextItemView{
+			InputIndex: item.InputIndex,
+			SourceID:   sourceID,
+			ObservedAt: item.ObservedAt,
+			Result:     result,
+		}
+	}
+
+	return out, nil
+}
+
+func toPrevoutResultView(result tc.Result) (view.PrevoutResultView, error) {
+	switch result.Status {
+	case "available":
+		return view.PrevoutAvailableView{
+			Amount:        result.Amount,
+			ScriptPubKey:  result.ScriptPubKey,
+			BestBlockHash: result.BestBlockHash,
+		}, nil
+	case "not_found":
+		return view.PrevoutNotFoundView{}, nil
+	case "unavailable":
+		return view.PrevoutUnavailableView{Reason: string(result.Reason)}, nil
+	default:
+		return nil, werr.Wrapf(errorz.BackendFailure, "unknown prevout status %q", result.Status)
+	}
 }
