@@ -733,3 +733,52 @@ func TestCollectionStateQueryDecodesRepeatedValuesAndRejectsInvalidOnes(t *testi
 	require.Len(t, vaults.asked, 2)
 	require.Len(t, transactions.asked, 1)
 }
+
+// The envelope's page count on the wire: the application's resolved limit
+// decides it, an empty collection is page 1 of 1, and a clamped limit is the
+// one the count divides by.
+func TestListVaultsPageCountOnTheWire(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		pager    view.Pager
+		limit    int64
+		total    int64
+		pages    int64
+		wantSort string
+	}{
+		{"empty collection", emptyViewPager[vault.OrderBy](t, "received_at", 0), 30, 0, 1, "received_at"},
+		{"clamped limit", view.NewPager(clampedVaultPager(t), 250), 100, 250, 3, "expires_at"},
+		{"exact multiple", view.NewPager(emptyPager[vault.OrderBy](t, "received_at"), 60), 30, 60, 2, "received_at"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, client := newServerAndClient(t, &deps{vaults: &stubVaults{page: vaultservice.ListAndCountResp{
+				Items: []view.Vault{}, Pager: c.pager,
+			}}})
+			answer, err := client.ListVaults(t.Context(), oas.ListVaultsParams{})
+			require.NoError(t, err)
+			got, ok := answer.(*oas.ListVaultsResponse)
+			require.True(t, ok, "unexpected response %T", answer)
+			require.Equal(t, c.limit, got.Pager.Limit)
+			require.Equal(t, c.total, got.Pager.Total)
+			require.Equal(t, c.pages, got.Pager.TotalPages)
+			require.Equal(t, c.wantSort, got.Pager.OrderBy)
+		})
+	}
+}
+
+func clampedVaultPager(t *testing.T) paging.PagerParams {
+	t.Helper()
+
+	pager, err := paging.Rules[vault.OrderBy]{
+		MaxLimit: 100, DefaultLimit: 30, DefaultOrder: vault.OrderByReceivedAt,
+		AllowedOrder: vault.OrderByValues(),
+	}.MustValid().New(1000, 2, "expires_at", true)
+	require.NoError(t, err)
+
+	return pager.ToPagerParams()
+}

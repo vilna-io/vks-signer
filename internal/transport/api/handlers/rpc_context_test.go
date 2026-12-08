@@ -24,6 +24,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
@@ -361,4 +362,85 @@ func TestHandler_GetTransactionContext(t *testing.T) {
 	missing, err := operator.GetTransactionContext(ctx, params)
 	require.NoError(t, err)
 	require.IsType(t, &oas.NotFoundProblem{}, missing)
+}
+
+// The wire body of every prevout answer, field for field, and the refusal of a
+// status the application does not know: a stored status outside the three the
+// contract spells is a backend fault, never a partial or empty item.
+func TestHandler_GetTransactionContextWireBody(t *testing.T) {
+	t.Parallel()
+	best := strings.Repeat("b", 64)
+	cases := []struct {
+		name   string
+		result tc.Result
+		want   oas.BitcoinPrevoutResult
+	}{
+		{
+			name:   "available",
+			result: tc.Result{Status: "available", Amount: "125", ScriptPubKey: "0014ab", BestBlockHash: best},
+			want: oas.NewBitcoinPrevoutAvailableBitcoinPrevoutResult(oas.BitcoinPrevoutAvailable{
+				Status:        oas.BitcoinPrevoutAvailableStatusAvailable,
+				Amount:        "125",
+				ScriptPubkey:  "0014ab",
+				BestBlockHash: best,
+			}),
+		},
+		{
+			name:   "not found",
+			result: tc.Result{Status: "not_found"},
+			want: oas.NewBitcoinPrevoutNotFoundBitcoinPrevoutResult(oas.BitcoinPrevoutNotFound{
+				Status: oas.BitcoinPrevoutNotFoundStatusNotFound,
+			}),
+		},
+		{
+			name:   "unavailable",
+			result: tc.Unavailable(tc.ReasonWrongNetwork),
+			want: oas.NewBitcoinPrevoutUnavailableBitcoinPrevoutResult(oas.BitcoinPrevoutUnavailable{
+				Status: oas.BitcoinPrevoutUnavailableStatusUnavailable,
+				Reason: oas.BitcoinPrevoutUnavailableReasonWrongNetwork,
+			}),
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			storage := &rpcHandlerStorage{
+				t:            t,
+				sources:      map[string]rpcsource.Source{},
+				transaction:  handlerBitcoinTransaction(t),
+				observations: []tc.Result{c.result},
+			}
+			source := seedHandlerSource(t, storage)
+			operator, ctx, _ := rpcHandler(t, storage, auth.RoleOperator)
+			answer, err := operator.GetTransactionContext(
+				ctx,
+				oas.GetTransactionContextParams{TransactionID: storage.transaction.IntentID.UUID()},
+			)
+			require.NoError(t, err)
+			got, ok := answer.(*oas.TransactionContext)
+			require.True(t, ok)
+			require.Equal(t, storage.transaction.IntentHash, string(got.IntentHash))
+			require.Len(t, got.Items, 1)
+			item := got.Items[0].BitcoinPrevoutContext
+			require.Equal(t, oas.BitcoinPrevoutContextKindBitcoinPrevout, item.Kind)
+			require.Equal(t, int64(0), item.InputIndex)
+			require.Equal(t, oas.NewNilUUID(source.SourceID.UUID()), item.SourceID)
+			require.Equal(t, c.want, item.Result)
+		})
+	}
+
+	storage := &rpcHandlerStorage{
+		t:            t,
+		sources:      map[string]rpcsource.Source{},
+		transaction:  handlerBitcoinTransaction(t),
+		observations: []tc.Result{{Status: "pending"}},
+	}
+	seedHandlerSource(t, storage)
+	operator, ctx, _ := rpcHandler(t, storage, auth.RoleOperator)
+	answer, err := operator.GetTransactionContext(
+		ctx,
+		oas.GetTransactionContextParams{TransactionID: storage.transaction.IntentID.UUID()},
+	)
+	require.ErrorIs(t, err, errorz.BackendFailure)
+	require.Nil(t, answer)
 }
