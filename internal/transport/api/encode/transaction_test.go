@@ -164,7 +164,7 @@ func TestAPageWithARefusedIntentStillRendersEveryRow(t *testing.T) {
 
 	viewed := transactionWithBody(tronBody)
 
-	items, err := encode.ToTransactions([]view.Transaction{viewed, refusedTransaction(), viewed})
+	items, err := encode.ToTransactions([]view.TransactionView{viewed, refusedTransaction(), viewed})
 	require.NoError(t, err, "one refused row cost the whole page")
 	require.Len(t, items, 3)
 
@@ -178,16 +178,16 @@ func TestAPageWithARefusedIntentStillRendersEveryRow(t *testing.T) {
 func TestAnUnreadableBodyStillAbortsThePage(t *testing.T) {
 	t.Parallel()
 
-	_, err := encode.ToTransactions([]view.Transaction{transactionWithBody(`{"family":"solana"}`)})
+	_, err := encode.ToTransactions([]view.TransactionView{transactionWithBody(`{"family":"solana"}`)})
 	require.ErrorIs(t, err, errorz.BackendFailure)
 }
 
 // refusedTransaction is the row the announce path stores for an intent the
 // family refused: terminal, with the failure code that names why, and with
 // the zero view it was inserted with — no body, no digests, no form.
-func refusedTransaction() view.Transaction {
+func refusedTransaction() view.TransactionView {
 	value := transactionWithBody("")
-	value.View = view.View{Body: nil}
+	value.View = view.TransactionBodyView{Body: nil}
 	value.ResultForm = ""
 	value.Digests = nil
 	value.State = "failed"
@@ -251,13 +251,13 @@ const (
 // of interest: every field this file does not assert on is filled with a
 // valid value, so the schema's own constraints cannot fail a case about the
 // view.
-func transactionWithBody(body string) view.Transaction {
-	return view.Transaction{
+func transactionWithBody(body string) view.TransactionView {
+	return view.TransactionView{
 		TransactionID: uuid.MustParse("01993c3c-0000-7000-8000-000000000401"),
 		AccountID:     uuid.MustParse("01993c3c-0000-7000-8000-000000000402"),
 		Kind:          "transfer",
 		ChainGID:      "eip155:11155111",
-		View:          view.View{Body: []byte(body)},
+		View:          view.TransactionBodyView{Body: []byte(body)},
 		ResultForm:    "transaction",
 		Digests:       []string{"0x" + evenHex(0x11)},
 		IntentHash:    "sha256:" + evenHex(0x22),

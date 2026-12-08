@@ -162,7 +162,7 @@ func TestHandler_ListTransactions(t *testing.T) {
 	t.Parallel()
 
 	service := &stubTransactions{
-		pageItems: []view.Transaction{transactionView(uuid.Must(uuid.NewV7()))},
+		pageItems: []view.TransactionView{transactionView(uuid.Must(uuid.NewV7()))},
 		pagePager: parityPager(),
 	}
 	handler := handlers.NewHandler(dependenciesWith(service))
@@ -182,13 +182,13 @@ func TestHandler_ListTransactions(t *testing.T) {
 // on what crossed the boundary, which three recorded fields answer without a
 // generated mock's ceremony.
 type stubTransactions struct {
-	item      view.Transaction
+	item      view.TransactionView
 	findErr   error
-	decided   view.Transaction
+	decided   view.TransactionView
 	asked     ids.IntentID
 	decisions []transactionservice.DecideDTO
-	pageItems []view.Transaction
-	pagePager view.Pager
+	pageItems []view.TransactionView
+	pagePager view.PagerView
 }
 
 func (s *stubTransactions) Find(
@@ -236,13 +236,13 @@ func dependenciesWith(service handlers.TransactionService) handlers.Dependencies
 
 // transactionView is one projected intent carrying an EVM transfer body, one
 // digest and the transaction result form.
-func transactionView(transactionID uuid.UUID) view.Transaction {
-	return view.Transaction{
+func transactionView(transactionID uuid.UUID) view.TransactionView {
+	return view.TransactionView{
 		TransactionID: transactionID,
 		AccountID:     uuid.MustParse("01993c3c-0000-7000-8000-0000000005a0"),
 		Kind:          "transfer",
 		ChainGID:      "eip155:11155111",
-		View: view.View{Body: []byte(`{"family":"evm","action":{"kind":"transfer",` +
+		View: view.TransactionBodyView{Body: []byte(`{"family":"evm","action":{"kind":"transfer",` +
 			`"chain_id":"11155111","payment":{"mode":"self","nonce":"3","gas_limit":"21000",` +
 			`"max_fee_per_gas":"30000000000","max_priority_fee_per_gas":"1000000000"},` +
 			`"event":{"to":"0x8B9EfAA487bAf75a37588fa9A1603c10aF5508c2","value":"1000"},` +

@@ -8,7 +8,7 @@ import (
 
 // ToAuditEvent renders one link of the append-only chain: its identifiers and
 // its hashes, never the canonical bytes it signed nor the signature over them.
-func ToAuditEvent(value view.AuditEvent) oas.AuditEvent {
+func ToAuditEvent(value view.AuditEventView) oas.AuditEvent {
 	return oas.AuditEvent{
 		Actor:             toAuditActor(value.Actor),
 		AuditEventID:      value.AuditEventID,
@@ -27,7 +27,7 @@ func ToAuditEvent(value view.AuditEvent) oas.AuditEvent {
 }
 
 // ToAuditEvents renders a page of the chain in storage order.
-func ToAuditEvents(values []view.AuditEvent) []oas.AuditEvent {
+func ToAuditEvents(values []view.AuditEventView) []oas.AuditEvent {
 	items := make([]oas.AuditEvent, len(values))
 	for index, value := range values {
 		items[index] = ToAuditEvent(value)
@@ -36,7 +36,7 @@ func ToAuditEvents(values []view.AuditEvent) []oas.AuditEvent {
 	return items
 }
 
-func toAuditActor(value view.AuditActor) oas.AuditActor {
+func toAuditActor(value view.AuditActorView) oas.AuditActor {
 	switch value.Kind {
 	case "human":
 		if value.UserID.Valid && value.LoginSnapshot.Valid {

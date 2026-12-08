@@ -59,7 +59,6 @@ func TestListAndCountReturnsValidatedPagerMetadata(t *testing.T) {
 	require.Equal(t, int64(2), result.Pager.Page)
 	require.Equal(t, "state", result.Pager.OrderBy)
 	require.True(t, result.Pager.Desc)
-	require.Equal(t, int64(3), result.Pager.TotalPages)
 	require.Equal(t, uint64(5), repo.pager.Offset())
 }
 

@@ -35,7 +35,7 @@ type DecideDTO struct {
 // from another aggregate — the family's typed view, its digests and the form
 // its result will take are all stored on the row itself.
 type OneResp struct {
-	Item view.Transaction
+	Item view.TransactionView
 }
 
 // FindResp and DecideResp share OneResp's exact shape through aliases:
@@ -52,6 +52,6 @@ type (
 // already holds the collection total and the page count derived from it, so a
 // second field would be the same number twice.
 type ListAndCountResp struct {
-	Items []view.Transaction
-	Pager view.Pager
+	Items []view.TransactionView
+	Pager view.PagerView
 }

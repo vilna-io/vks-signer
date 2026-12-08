@@ -120,7 +120,7 @@ func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
 
 	return fixture
 }
-func (f *fixture) login(t *testing.T) view.AuthIssuedSession {
+func (f *fixture) login(t *testing.T) view.AuthIssuedSessionView {
 	t.Helper()
 	v, err := f.service.CreateSession(
 		t.Context(),
@@ -137,7 +137,7 @@ func (f *fixture) principal(t *testing.T, token string) auth.Principal {
 
 	return p
 }
-func setupCode(t *testing.T, v view.AuthTOTPSetup, now time.Time) string {
+func setupCode(t *testing.T, v view.AuthTOTPSetupView, now time.Time) string {
 	t.Helper()
 	u, err := url.Parse(v.URI)
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func setupCode(t *testing.T, v view.AuthTOTPSetup, now time.Time) string {
 
 	return code
 }
-func proof(v view.AuthTOTPSetup, code string) *authservice.SetupProof {
+func proof(v view.AuthTOTPSetupView, code string) *authservice.SetupProof {
 	return &authservice.SetupProof{SetupID: ids.GenerationID(v.SetupID), Code: code}
 }
 

@@ -25,44 +25,44 @@ import (
 //nolint:interfacebloat // One cohesive application service owns local credential and session transitions.
 type AuthService interface {
 	Authenticate(ctx context.Context, token string, activity bool) (auth.Principal, error)
-	CreateSession(ctx context.Context, dto authservice.CreateSessionDTO) (view.AuthIssuedSession, error)
-	Current(ctx context.Context, principal auth.Principal) (view.AuthSession, error)
+	CreateSession(ctx context.Context, dto authservice.CreateSessionDTO) (view.AuthIssuedSessionView, error)
+	Current(ctx context.Context, principal auth.Principal) (view.AuthSessionView, error)
 	Logout(ctx context.Context, principal auth.Principal) error
-	VerifyTOTP(ctx context.Context, principal auth.Principal, code string) (view.AuthIssuedSession, error)
+	VerifyTOTP(ctx context.Context, principal auth.Principal, code string) (view.AuthIssuedSessionView, error)
 	Activate(
 		ctx context.Context,
 		principal auth.Principal,
 		dto authservice.ActivateDTO,
-	) (view.AuthIssuedSession, error)
-	CreateTOTPSetup(ctx context.Context, principal auth.Principal) (view.AuthTOTPSetup, error)
+	) (view.AuthIssuedSessionView, error)
+	CreateTOTPSetup(ctx context.Context, principal auth.Principal) (view.AuthTOTPSetupView, error)
 	ConfirmTOTPSetup(
 		ctx context.Context,
 		principal auth.Principal,
 		dto authservice.ConfirmSetupDTO,
-	) (*view.AuthIssuedSession, error)
+	) (*view.AuthIssuedSessionView, error)
 	ChangePassword(ctx context.Context, principal auth.Principal, dto authservice.ChangePasswordDTO) error
 	DisableTOTP(ctx context.Context, principal auth.Principal, confirmation auth.Confirmation) error
-	ListUsers(ctx context.Context, principal auth.Principal, dto authservice.ListUsersDTO) (view.AuthUsers, error)
-	GetUser(ctx context.Context, principal auth.Principal, userID auth.UserID) (view.AuthUser, error)
+	ListUsers(ctx context.Context, principal auth.Principal, dto authservice.ListUsersDTO) (view.AuthUsersView, error)
+	GetUser(ctx context.Context, principal auth.Principal, userID auth.UserID) (view.AuthUserView, error)
 	CreateUser(
 		ctx context.Context,
 		principal auth.Principal,
 		dto authservice.CreateUserDTO,
-	) (view.AuthCredentialsIssued, error)
+	) (view.AuthCredentialsIssuedView, error)
 	ResetUser(
 		ctx context.Context,
 		principal auth.Principal,
 		userID auth.UserID,
 		confirmation auth.Confirmation,
-	) (view.AuthCredentialsIssued, error)
+	) (view.AuthCredentialsIssuedView, error)
 	DeleteUser(ctx context.Context, principal auth.Principal, userID auth.UserID, confirmation auth.Confirmation) error
-	GetSettings(ctx context.Context, principal auth.Principal) (view.AuthSettings, error)
+	GetSettings(ctx context.Context, principal auth.Principal) (view.AuthSettingsView, error)
 	UpdatePolicy(
 		ctx context.Context,
 		principal auth.Principal,
 		policy auth.Policy,
 		confirmation *auth.Confirmation,
-	) (view.AuthSettings, error)
+	) (view.AuthSettingsView, error)
 }
 type OwnerActivated func(auth.UserID, int64)
 

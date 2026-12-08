@@ -139,7 +139,7 @@ func TestUserConfirmationKindAndAbsent(t *testing.T) {
 			var p auth.Principal
 			var confirmation, wrong auth.Confirmation
 			if factor {
-				var draft view.AuthTOTPSetup
+				var draft view.AuthTOTPSetupView
 				p, draft, _ = ownerFactor(t, fixture)
 				confirmation = auth.Confirmation{
 					Kind: auth.ConfirmationKindTOTP,

@@ -362,7 +362,7 @@ func (l *liveTransactions) read(t *testing.T, intentID ids.IntentID) *transactio
 	return value
 }
 
-func (l *liveTransactions) auditEvents(t *testing.T) []view.AuditEvent {
+func (l *liveTransactions) auditEvents(t *testing.T) []view.AuditEventView {
 	t.Helper()
 
 	dto := auditservice.ListDTO{}
@@ -370,7 +370,7 @@ func (l *liveTransactions) auditEvents(t *testing.T) []view.AuditEvent {
 	require.NoError(t, err)
 	values, err := postgres.NewAuditEventRepo(l.handle).SelectAll(t.Context(), pager.ToPagerSQL())
 	require.NoError(t, err)
-	items := make([]view.AuditEvent, 0, len(values))
+	items := make([]view.AuditEventView, 0, len(values))
 	for _, value := range values {
 		items = append(items, view.NewAuditEvent(value))
 	}

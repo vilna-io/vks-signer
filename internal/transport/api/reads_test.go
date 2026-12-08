@@ -98,7 +98,7 @@ func TestListVaultsReturnsTheResolvedPage(t *testing.T) {
 	require.NoError(t, err)
 
 	vaults := &stubVaults{page: vaultservice.ListAndCountResp{
-		Items: []view.Vault{view.NewVault(fixtureVault(t, first)), view.NewVault(fixtureVault(t, second))},
+		Items: []view.VaultView{view.NewVault(fixtureVault(t, first)), view.NewVault(fixtureVault(t, second))},
 		Pager: view.NewPager(pager.ToPagerParams(), 5),
 	}}
 
@@ -257,7 +257,7 @@ func TestListAccountsReturnsTheResolvedPage(t *testing.T) {
 	require.NoError(t, err)
 
 	accounts := &stubAccounts{page: accountservice.ListAndCountResp{
-		Items: []view.Account{view.NewAccount(fixtureAccount(t, accountID))},
+		Items: []view.AccountView{view.NewAccount(fixtureAccount(t, accountID))},
 		Pager: view.NewPager(pager.ToPagerParams(), 1),
 	}}
 	_, client := newServerAndClient(t, &deps{accounts: accounts})
@@ -344,7 +344,7 @@ func TestListTransactionsReturnsTheResolvedPage(t *testing.T) {
 	require.NoError(t, err)
 
 	transactions := &stubTransactions{page: transactionservice.ListAndCountResp{
-		Items: []view.Transaction{view.NewTransaction(fixtureTransaction(t, transactionID))},
+		Items: []view.TransactionView{view.NewTransaction(fixtureTransaction(t, transactionID))},
 		Pager: view.NewPager(pager.ToPagerParams(), 1),
 	}}
 	_, client := newServerAndClient(t, &deps{transactions: transactions})
@@ -404,7 +404,7 @@ func TestListTransactionsRendersAPageThatCarriesARefusedIntent(t *testing.T) {
 	require.NoError(t, err)
 
 	transactions := &stubTransactions{page: transactionservice.ListAndCountResp{
-		Items: []view.Transaction{
+		Items: []view.TransactionView{
 			view.NewTransaction(fixtureTransaction(t, viewedID)),
 			view.NewTransaction(refusedFixtureTransaction(t, refusedID)),
 		},
@@ -453,7 +453,7 @@ func TestListAuditEventsPublishesHashesAndNotTheSignedBytes(t *testing.T) {
 	require.NoError(t, err)
 
 	events := &stubAuditEvents{page: auditservice.ListAndCountResp{
-		Items: []view.AuditEvent{view.NewAuditEvent(fixtureAuditEvent(t, eventID))},
+		Items: []view.AuditEventView{view.NewAuditEvent(fixtureAuditEvent(t, eventID))},
 		Pager: view.NewPager(pager.ToPagerParams(), 1),
 	}}
 	server, client := newServerAndClient(t, &deps{auditEvents: events})
@@ -563,7 +563,7 @@ func TestListInvitationsAsksForTheInvitedVaultsAndTheirOwnTotal(t *testing.T) {
 	require.NoError(t, err)
 
 	vaults := &stubVaults{statePage: vaultservice.ListAndCountResp{
-		Items: []view.Vault{view.NewVault(fixtureVault(t, invited))},
+		Items: []view.VaultView{view.NewVault(fixtureVault(t, invited))},
 		Pager: view.NewPager(pager.ToPagerParams(), 1),
 	}}
 	_, client := newServerAndClient(t, &deps{vaults: vaults})
@@ -742,7 +742,7 @@ func TestListVaultsPageCountOnTheWire(t *testing.T) {
 
 	cases := []struct {
 		name     string
-		pager    view.Pager
+		pager    view.PagerView
 		limit    int64
 		total    int64
 		pages    int64
@@ -757,7 +757,7 @@ func TestListVaultsPageCountOnTheWire(t *testing.T) {
 			t.Parallel()
 
 			_, client := newServerAndClient(t, &deps{vaults: &stubVaults{page: vaultservice.ListAndCountResp{
-				Items: []view.Vault{}, Pager: c.pager,
+				Items: []view.VaultView{}, Pager: c.pager,
 			}}})
 			answer, err := client.ListVaults(t.Context(), oas.ListVaultsParams{})
 			require.NoError(t, err)

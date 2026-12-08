@@ -7,7 +7,7 @@ import (
 )
 
 // ToAccount renders one account as the manager reads it.
-func ToAccount(value view.Account) oas.Account {
+func ToAccount(value view.AccountView) oas.Account {
 	return oas.Account{
 		AccountID:       value.AccountID,
 		VaultID:         value.VaultID,
@@ -32,7 +32,7 @@ func ToAccount(value view.Account) oas.Account {
 }
 
 // ToAccounts renders a page of accounts in storage order.
-func ToAccounts(values []view.Account) []oas.Account {
+func ToAccounts(values []view.AccountView) []oas.Account {
 	items := make([]oas.Account, len(values))
 	for index, value := range values {
 		items[index] = ToAccount(value)

@@ -17,7 +17,7 @@ import (
 func TestOptionalAccountFieldsAppearOnlyWhenSet(t *testing.T) {
 	t.Parallel()
 
-	absent := marshal(t, encode.ToAccount(view.Account{}))
+	absent := marshal(t, encode.ToAccount(view.AccountView{}))
 
 	var keys map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(absent, &keys))
@@ -25,7 +25,7 @@ func TestOptionalAccountFieldsAppearOnlyWhenSet(t *testing.T) {
 		require.NotContains(t, keys, key)
 	}
 
-	present := marshal(t, encode.ToAccount(view.Account{
+	present := marshal(t, encode.ToAccount(view.AccountView{
 		Address:         null.From("tb1qaddress"),
 		CertificateHash: null.From("sha256:" + "ab"),
 		FailureCode:     null.From(""),
@@ -43,14 +43,14 @@ func TestOptionalAuditSubjectsAppearOnlyWhenSet(t *testing.T) {
 
 	vaultID := uuid.MustParse("01993c3c-0000-7000-8000-000000000001")
 
-	absent := marshal(t, encode.ToAuditEvent(view.AuditEvent{}))
+	absent := marshal(t, encode.ToAuditEvent(view.AuditEventView{}))
 
 	var keys map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(absent, &keys))
 	require.NotContains(t, keys, "vault_id")
 	require.NotContains(t, keys, "account_id")
 
-	present := marshal(t, encode.ToAuditEvent(view.AuditEvent{VaultID: null.From(vaultID)}))
+	present := marshal(t, encode.ToAuditEvent(view.AuditEventView{VaultID: null.From(vaultID)}))
 
 	keys = nil
 	require.NoError(t, json.Unmarshal(present, &keys))

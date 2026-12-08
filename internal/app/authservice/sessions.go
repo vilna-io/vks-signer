@@ -12,39 +12,39 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-func (s *Service) CreateSession(ctx context.Context, dto CreateSessionDTO) (view.AuthIssuedSession, error) {
+func (s *Service) CreateSession(ctx context.Context, dto CreateSessionDTO) (view.AuthIssuedSessionView, error) {
 	validationErr := s.config.Validate()
 	if validationErr != nil {
-		return view.AuthIssuedSession{}, validationErr
+		return view.AuthIssuedSessionView{}, validationErr
 	}
 	login, err := auth.NormalizeLogin(dto.Login)
 	if err != nil {
-		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+		return view.AuthIssuedSessionView{}, auth.ErrUnauthorized
 	}
 	err = auth.ValidatePasswordInput(dto.Password)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("ValidatePasswordInput", err)
+		return view.AuthIssuedSessionView{}, operationError("ValidatePasswordInput", err)
 	}
 	snapshot, found, err := s.users.GetUserByLogin(ctx, login)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("GetUserByLogin", err)
+		return view.AuthIssuedSessionView{}, operationError("GetUserByLogin", err)
 	}
 	if !found || snapshot.State == auth.UserStateDeleted {
 		err = s.hasher.VerifyDummy(ctx, dto.Password)
 		if err != nil {
-			return view.AuthIssuedSession{}, operationError("VerifyDummy", err)
+			return view.AuthIssuedSessionView{}, operationError("VerifyDummy", err)
 		}
 
-		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+		return view.AuthIssuedSessionView{}, auth.ErrUnauthorized
 	}
 	ok, err := s.hasher.Verify(ctx, snapshot.PasswordPHC, dto.Password)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("Verify", err)
+		return view.AuthIssuedSessionView{}, operationError("Verify", err)
 	}
 	if !ok {
-		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+		return view.AuthIssuedSessionView{}, auth.ErrUnauthorized
 	}
-	var result view.AuthIssuedSession
+	var result view.AuthIssuedSessionView
 	err = s.manager.Do(ctx, func(ctx context.Context) error {
 		var txErr error
 		result, txErr = s.completeLogin(ctx, *snapshot)
@@ -64,11 +64,11 @@ func (s *Service) issue(
 	rows currentRows,
 	state auth.SessionState,
 	now time.Time,
-) (view.AuthIssuedSession, error) {
+) (view.AuthIssuedSessionView, error) {
 	raw := make([]byte, tokenBytes)
 	_, err := rand.Read(raw)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("Read", err)
+		return view.AuthIssuedSessionView{}, operationError("Read", err)
 	}
 	defer clear(raw)
 	token := base64.RawURLEncoding.EncodeToString(raw)
@@ -92,14 +92,14 @@ func (s *Service) issue(
 		IdleExpiresAt:      idle,
 	}, now)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("NewSession", err)
+		return view.AuthIssuedSessionView{}, operationError("NewSession", err)
 	}
 	err = s.sessions.InsertSession(ctx, rows.session)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("InsertSession", err)
+		return view.AuthIssuedSessionView{}, operationError("InsertSession", err)
 	}
 
-	return view.AuthIssuedSession{Token: token, Session: projection(rows)}, nil
+	return view.AuthIssuedSessionView{Token: token, Session: projection(rows)}, nil
 }
 func minTime(a, b time.Time) time.Time {
 	if a.Before(b) {
@@ -148,8 +148,8 @@ func (s *Service) Authenticate(ctx context.Context, token string, activity bool)
 
 	return result, operationError("Do", err)
 }
-func (s *Service) Current(ctx context.Context, p auth.Principal) (view.AuthSession, error) {
-	var result view.AuthSession
+func (s *Service) Current(ctx context.Context, p auth.Principal) (view.AuthSessionView, error) {
+	var result view.AuthSessionView
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		rows, err := s.lockRows(ctx, p, nil)
 		if err != nil {
@@ -172,8 +172,8 @@ func (s *Service) Logout(ctx context.Context, p auth.Principal) error {
 		return operationError("DeleteSession", s.sessions.DeleteSession(ctx, p.SessionID()))
 	}))
 }
-func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string) (view.AuthIssuedSession, error) {
-	var result view.AuthIssuedSession
+func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string) (view.AuthIssuedSessionView, error) {
+	var result view.AuthIssuedSessionView
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		rows, err := s.lockRows(ctx, p, nil)
 		if err != nil {
@@ -201,26 +201,26 @@ func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string)
 	return result, operationError("Do", err)
 }
 
-func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.AuthIssuedSession, error) {
+func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.AuthIssuedSessionView, error) {
 	settings, err := s.settings.LockSettings(ctx, false)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("LockSettings", err)
+		return view.AuthIssuedSessionView{}, operationError("LockSettings", err)
 	}
 	users, err := s.users.LockUsers(ctx, []auth.UserID{snapshot.ID})
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("LockUsers", err)
+		return view.AuthIssuedSessionView{}, operationError("LockUsers", err)
 	}
 	if len(users) != 1 || !sameCredentials(users[0], snapshot) {
-		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+		return view.AuthIssuedSessionView{}, auth.ErrUnauthorized
 	}
 	user := users[0]
 	now := s.now()
 	if !loginAllowed(user, now) {
-		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+		return view.AuthIssuedSessionView{}, auth.ErrUnauthorized
 	}
 	active, err := s.activeFactor(ctx, user.ID)
 	if err != nil {
-		return view.AuthIssuedSession{}, err
+		return view.AuthIssuedSessionView{}, err
 	}
 	state := loginState(user, active, settings.Policy)
 	var emptySession auth.Session
@@ -231,12 +231,12 @@ func (s *Service) completeLogin(ctx context.Context, snapshot auth.User) (view.A
 		now,
 	)
 	if err != nil {
-		return view.AuthIssuedSession{}, err
+		return view.AuthIssuedSessionView{}, err
 	}
 
 	err = s.sessions.CleanupExpired(ctx, now, cleanupBatchSize)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("CleanupExpired", err)
+		return view.AuthIssuedSessionView{}, operationError("CleanupExpired", err)
 	}
 
 	return result, nil

@@ -51,7 +51,7 @@ func (h *Handler) UpdateSettings(
 	_ oas.UpdateSettingsParams,
 ) (oas.UpdateSettingsRes, error) {
 	var (
-		found   view.Settings
+		found   view.SettingsView
 		written bool
 	)
 
@@ -112,7 +112,7 @@ func updateSettingsRefusal(err error, field string) (oas.UpdateSettingsRes, erro
 // appears in Status rather than here, because it is not a setting the manager
 // owns. The name is optional in both directions: absent until written, and
 // absent again never (nothing unnames a signer).
-func settingsItem(found view.Settings) oas.Settings {
+func settingsItem(found view.SettingsView) oas.Settings {
 	return oas.Settings{
 		Name:        optStringFrom(found.Name),
 		MaxAccounts: found.MaxAccounts,

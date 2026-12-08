@@ -18,6 +18,6 @@ type ListDTO struct {
 // already holds the collection total and the page count derived from it, so a
 // second field would be the same number twice.
 type ListAndCountResp struct {
-	Items []view.AuditEvent
-	Pager view.Pager
+	Items []view.AuditEventView
+	Pager view.PagerView
 }

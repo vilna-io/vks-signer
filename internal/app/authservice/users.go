@@ -56,8 +56,8 @@ func (s *Service) ownerSnapshot(ctx context.Context, p auth.Principal) (credenti
 
 	return result, operationError("owner authorization", err)
 }
-func userView(user auth.User) view.AuthUser {
-	result := view.AuthUser{
+func userView(user auth.User) view.AuthUserView {
+	result := view.AuthUserView{
 		UserID:              user.ID.UUID(),
 		Login:               user.Login,
 		Role:                string(user.Role),
@@ -73,17 +73,17 @@ func userView(user auth.User) view.AuthUser {
 
 	return result
 }
-func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsersDTO) (view.AuthUsers, error) {
+func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsersDTO) (view.AuthUsersView, error) {
 	_, err := s.ownerSnapshot(ctx, p)
 	if err != nil {
-		return view.AuthUsers{}, err
+		return view.AuthUsersView{}, err
 	}
 	pager, err := werr.Wrap2(userListSpec.Build(dto.Pagination))
 	if err != nil {
-		return view.AuthUsers{}, err
+		return view.AuthUsersView{}, err
 	}
-	var result view.AuthUsers
-	result.Items = []view.AuthUser{}
+	var result view.AuthUsersView
+	result.Items = []view.AuthUserView{}
 	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
 		total, readErr := s.users.CountUsers(ctx)
 		if readErr != nil {
@@ -101,13 +101,13 @@ func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsers
 		return nil
 	})
 	if err != nil {
-		return view.AuthUsers{}, operationError("list users", err)
+		return view.AuthUsersView{}, operationError("list users", err)
 	}
 
 	return result, nil
 }
-func (s *Service) GetUser(ctx context.Context, p auth.Principal, id auth.UserID) (view.AuthUser, error) {
-	var result view.AuthUser
+func (s *Service) GetUser(ctx context.Context, p auth.Principal, id auth.UserID) (view.AuthUserView, error) {
+	var result view.AuthUserView
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, err := s.Authorize(ctx, p, auth.ActionManageUsers, []auth.UserID{id})
 		if err != nil {
@@ -125,7 +125,7 @@ func (s *Service) GetUser(ctx context.Context, p auth.Principal, id auth.UserID)
 		return nil
 	})
 	if err != nil {
-		return view.AuthUser{}, operationError("get user", err)
+		return view.AuthUserView{}, operationError("get user", err)
 	}
 
 	return result, nil
@@ -135,25 +135,25 @@ func (s *Service) CreateUser(
 	ctx context.Context,
 	p auth.Principal,
 	dto CreateUserDTO,
-) (view.AuthCredentialsIssued, error) {
+) (view.AuthCredentialsIssuedView, error) {
 	snapshot, err := s.ownerSnapshot(ctx, p)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	_, err = auth.NormalizeLogin(dto.Login)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, operationError("NormalizeLogin", err)
+		return view.AuthCredentialsIssuedView{}, operationError("NormalizeLogin", err)
 	}
 	err = s.verifyConfirmation(ctx, snapshot, dto.Confirmation)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	candidate, password, err := s.PrepareFreshOwner(ctx)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	defer password.Zero()
-	var result view.AuthCredentialsIssued
+	var result view.AuthCredentialsIssuedView
 	err = s.manager.Do(ctx, func(ctx context.Context) error {
 		var txErr error
 		result, txErr = s.createUserLocked(ctx, p, dto, snapshot, candidate)
@@ -161,7 +161,7 @@ func (s *Service) CreateUser(
 		return txErr
 	})
 	if err != nil {
-		return view.AuthCredentialsIssued{}, operationError("create user", err)
+		return view.AuthCredentialsIssuedView{}, operationError("create user", err)
 	}
 	result.TemporaryPassword = string(password.Bytes())
 
@@ -194,21 +194,21 @@ func (s *Service) ResetUser(
 	p auth.Principal,
 	id auth.UserID,
 	confirmation auth.Confirmation,
-) (view.AuthCredentialsIssued, error) {
+) (view.AuthCredentialsIssuedView, error) {
 	snapshot, err := s.ownerSnapshot(ctx, p)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	err = s.verifyConfirmation(ctx, snapshot, confirmation)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	candidate, password, err := s.PrepareFreshOwner(ctx)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	defer password.Zero()
-	var result view.AuthCredentialsIssued
+	var result view.AuthCredentialsIssuedView
 	err = s.manager.Do(ctx, func(ctx context.Context) error {
 		var txErr error
 		result, txErr = s.resetUserLocked(ctx, p, id, confirmation, snapshot, candidate)
@@ -216,7 +216,7 @@ func (s *Service) ResetUser(
 		return txErr
 	})
 	if err != nil {
-		return view.AuthCredentialsIssued{}, operationError("reset user", err)
+		return view.AuthCredentialsIssuedView{}, operationError("reset user", err)
 	}
 	result.TemporaryPassword = string(password.Bytes())
 
@@ -295,25 +295,25 @@ func (s *Service) createUserLocked(
 	dto CreateUserDTO,
 	snapshot credentialSnapshot,
 	candidate PendingOwner,
-) (view.AuthCredentialsIssued, error) {
+) (view.AuthCredentialsIssuedView, error) {
 	rows, err := s.ownerMutationRows(ctx, p, nil, snapshot)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	err = s.consumeConfirmation(ctx, rows, dto.Confirmation)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	user, err := candidate.user(dto.Login, auth.RoleOperator, s.now())
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	err = s.users.InsertUser(ctx, user)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, operationError("InsertUser", err)
+		return view.AuthCredentialsIssuedView{}, operationError("InsertUser", err)
 	}
 
-	return view.AuthCredentialsIssued{User: userView(user), ExpiresAt: candidate.ExpiresAt, TemporaryPassword: ""}, nil
+	return view.AuthCredentialsIssuedView{User: userView(user), ExpiresAt: candidate.ExpiresAt, TemporaryPassword: ""}, nil
 }
 
 func (s *Service) resetUserLocked(
@@ -323,27 +323,27 @@ func (s *Service) resetUserLocked(
 	confirmation auth.Confirmation,
 	snapshot credentialSnapshot,
 	candidate PendingOwner,
-) (view.AuthCredentialsIssued, error) {
+) (view.AuthCredentialsIssuedView, error) {
 	rows, err := s.ownerMutationRows(ctx, p, []auth.UserID{id}, snapshot)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	user, err := s.mutableOperator(ctx, id)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	err = s.consumeConfirmation(ctx, rows, confirmation)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 	err = user.ResetCredentials(candidate.PasswordHash, candidate.ExpiresAt, s.now())
 	if err != nil {
-		return view.AuthCredentialsIssued{}, operationError("ResetCredentials", err)
+		return view.AuthCredentialsIssuedView{}, operationError("ResetCredentials", err)
 	}
 	err = s.replaceUserAccess(ctx, *user)
 	if err != nil {
-		return view.AuthCredentialsIssued{}, err
+		return view.AuthCredentialsIssuedView{}, err
 	}
 
-	return view.AuthCredentialsIssued{User: userView(*user), ExpiresAt: candidate.ExpiresAt, TemporaryPassword: ""}, nil
+	return view.AuthCredentialsIssuedView{User: userView(*user), ExpiresAt: candidate.ExpiresAt, TemporaryPassword: ""}, nil
 }

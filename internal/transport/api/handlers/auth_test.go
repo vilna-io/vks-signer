@@ -269,14 +269,14 @@ func (s *authProjectionService) Authenticate(context.Context, string, bool) (aut
 func (s *authProjectionService) CreateSession(
 	_ context.Context,
 	dto authservice.CreateSessionDTO,
-) (view.AuthIssuedSession, error) {
+) (view.AuthIssuedSessionView, error) {
 	require.Equal(s.t, "Owner", dto.Login)
 	require.Equal(s.t, []byte("password"), dto.Password)
 
 	return s.issued(), nil
 }
 
-func (s *authProjectionService) Current(_ context.Context, p auth.Principal) (view.AuthSession, error) {
+func (s *authProjectionService) Current(_ context.Context, p auth.Principal) (view.AuthSessionView, error) {
 	s.check(p)
 
 	return s.issued().Session, nil
@@ -292,7 +292,7 @@ func (s *authProjectionService) VerifyTOTP(
 	_ context.Context,
 	p auth.Principal,
 	code string,
-) (view.AuthIssuedSession, error) {
+) (view.AuthIssuedSessionView, error) {
 	s.check(p)
 	require.Equal(s.t, "123456", code)
 
@@ -303,17 +303,17 @@ func (s *authProjectionService) Activate(
 	_ context.Context,
 	p auth.Principal,
 	dto authservice.ActivateDTO,
-) (view.AuthIssuedSession, error) {
+) (view.AuthIssuedSessionView, error) {
 	s.check(p)
 	require.Equal(s.t, []byte("new-password"), dto.Password)
 
 	return s.issued(), nil
 }
 
-func (s *authProjectionService) CreateTOTPSetup(_ context.Context, p auth.Principal) (view.AuthTOTPSetup, error) {
+func (s *authProjectionService) CreateTOTPSetup(_ context.Context, p auth.Principal) (view.AuthTOTPSetupView, error) {
 	s.check(p)
 
-	return view.AuthTOTPSetup{
+	return view.AuthTOTPSetupView{
 		SetupID:   uuid.New(),
 		URI:       "otpauth://totp/Signer?secret=AAAAAAAA",
 		ExpiresAt: time.Now().Add(time.Minute),
@@ -324,7 +324,7 @@ func (s *authProjectionService) ConfirmTOTPSetup(
 	_ context.Context,
 	p auth.Principal,
 	dto authservice.ConfirmSetupDTO,
-) (*view.AuthIssuedSession, error) {
+) (*view.AuthIssuedSessionView, error) {
 	s.check(p)
 	require.Equal(s.t, "123456", dto.Code)
 	value := s.issued()
@@ -355,13 +355,13 @@ func (s *authProjectionService) ListUsers(
 	_ context.Context,
 	p auth.Principal,
 	_ authservice.ListUsersDTO,
-) (view.AuthUsers, error) {
+) (view.AuthUsersView, error) {
 	s.check(p)
 
-	return view.AuthUsers{Items: []view.AuthUser{s.user()}}, nil
+	return view.AuthUsersView{Items: []view.AuthUserView{s.user()}}, nil
 }
 
-func (s *authProjectionService) GetUser(_ context.Context, p auth.Principal, _ auth.UserID) (view.AuthUser, error) {
+func (s *authProjectionService) GetUser(_ context.Context, p auth.Principal, _ auth.UserID) (view.AuthUserView, error) {
 	s.check(p)
 
 	return s.user(), nil
@@ -371,7 +371,7 @@ func (s *authProjectionService) CreateUser(
 	_ context.Context,
 	p auth.Principal,
 	dto authservice.CreateUserDTO,
-) (view.AuthCredentialsIssued, error) {
+) (view.AuthCredentialsIssuedView, error) {
 	s.check(p)
 	require.Equal(s.t, "Operator", dto.Login)
 
@@ -383,7 +383,7 @@ func (s *authProjectionService) ResetUser(
 	p auth.Principal,
 	_ auth.UserID,
 	_ auth.Confirmation,
-) (view.AuthCredentialsIssued, error) {
+) (view.AuthCredentialsIssuedView, error) {
 	s.check(p)
 
 	return s.credentials(), nil
@@ -400,10 +400,10 @@ func (s *authProjectionService) DeleteUser(
 	return nil
 }
 
-func (s *authProjectionService) GetSettings(_ context.Context, p auth.Principal) (view.AuthSettings, error) {
+func (s *authProjectionService) GetSettings(_ context.Context, p auth.Principal) (view.AuthSettingsView, error) {
 	s.check(p)
 
-	return view.AuthSettings{TOTPPolicy: "optional"}, nil
+	return view.AuthSettingsView{TOTPPolicy: "optional"}, nil
 }
 
 func (s *authProjectionService) UpdatePolicy(
@@ -411,10 +411,10 @@ func (s *authProjectionService) UpdatePolicy(
 	p auth.Principal,
 	policy auth.Policy,
 	_ *auth.Confirmation,
-) (view.AuthSettings, error) {
+) (view.AuthSettingsView, error) {
 	s.check(p)
 
-	return view.AuthSettings{TOTPPolicy: string(policy)}, nil
+	return view.AuthSettingsView{TOTPPolicy: string(policy)}, nil
 }
 
 func (s *authProjectionService) check(principal auth.Principal) {
@@ -422,28 +422,28 @@ func (s *authProjectionService) check(principal auth.Principal) {
 	require.Equal(s.t, s.principal, principal)
 }
 
-func (s *authProjectionService) issued() view.AuthIssuedSession {
-	return view.AuthIssuedSession{
+func (s *authProjectionService) issued() view.AuthIssuedSessionView {
+	return view.AuthIssuedSessionView{
 		Token: "issued-token",
-		Session: view.AuthSession{
-			User:          view.AuthSessionUser{UserID: s.principal.UserID().UUID(), Login: "Owner", Role: "owner"},
+		Session: view.AuthSessionView{
+			User:          view.AuthSessionUserView{UserID: s.principal.UserID().UUID(), Login: "Owner", Role: "owner"},
 			ExpiresAt:     time.Now().Add(time.Hour),
 			IdleExpiresAt: time.Now().Add(time.Minute),
-			Flow:          view.AuthSessionFlow{State: "authenticated", Policy: "optional", TOTPEnabled: true},
+			Flow:          view.AuthSessionFlowView{State: "authenticated", Policy: "optional", TOTPEnabled: true},
 		},
 	}
 }
 
-func (s *authProjectionService) credentials() view.AuthCredentialsIssued {
-	return view.AuthCredentialsIssued{
+func (s *authProjectionService) credentials() view.AuthCredentialsIssuedView {
+	return view.AuthCredentialsIssuedView{
 		User:              s.user(),
 		TemporaryPassword: "temporary-password",
 		ExpiresAt:         time.Now().Add(time.Hour),
 	}
 }
 
-func (s *authProjectionService) user() view.AuthUser {
-	return view.AuthUser{
+func (s *authProjectionService) user() view.AuthUserView {
+	return view.AuthUserView{
 		UserID:      s.principal.UserID().UUID(),
 		Login:       "Operator",
 		Role:        "operator",

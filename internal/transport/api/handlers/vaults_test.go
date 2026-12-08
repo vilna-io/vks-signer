@@ -24,15 +24,15 @@ import (
 // parityVault is one projected vault: the smallest rule the contract spells
 // (one required signer, one optional, threshold 1) with the roster the
 // projection derives its required-ness from.
-func parityVault(vaultID uuid.UUID, state string) view.Vault {
+func parityVault(vaultID uuid.UUID, state string) view.VaultView {
 	owner := uuid.MustParse("01993c3c-0000-7000-8000-000000000701")
 	limits := uuid.MustParse("01993c3c-0000-7000-8000-000000000702")
 
-	return view.Vault{
+	return view.VaultView{
 		VaultID:   vaultID,
 		State:     state,
 		VaultHash: "sha256:" + hex32(0x71),
-		Participants: []view.VaultParticipant{
+		Participants: []view.VaultParticipantView{
 			{
 				SignerID:              owner,
 				Required:              true,
@@ -46,7 +46,7 @@ func parityVault(vaultID uuid.UUID, state string) view.Vault {
 				EncryptionFingerprint: "sha256:" + hex32(0x84),
 			},
 		},
-		AccessRule: view.VaultAccessRule{
+		AccessRule: view.VaultAccessRuleView{
 			RequiredSignerIDs:   []uuid.UUID{owner},
 			AdditionalSignerIDs: []uuid.UUID{limits},
 			ThresholdK:          1,
@@ -60,10 +60,10 @@ func parityVault(vaultID uuid.UUID, state string) view.Vault {
 // it: Find answers one canned row, ListAndCount one canned page, Decide
 // records the verdict it was given and answers the decided row.
 type stubVaults struct {
-	item     view.Vault
-	items    []view.Vault
-	pager    view.Pager
-	decided  view.Vault
+	item     view.VaultView
+	items    []view.VaultView
+	pager    view.PagerView
+	decided  view.VaultView
 	asked    uuid.UUID
 	verdicts []string
 	filtered []string
@@ -130,7 +130,7 @@ func TestHandler_ListVaults(t *testing.T) {
 	t.Parallel()
 
 	service := &stubVaults{
-		items: []view.Vault{parityVault(uuid.Must(uuid.NewV7()), "accepted")},
+		items: []view.VaultView{parityVault(uuid.Must(uuid.NewV7()), "accepted")},
 		pager: parityPager(),
 	}
 	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})

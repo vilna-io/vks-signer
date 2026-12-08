@@ -7,44 +7,44 @@ import (
 	"github.com/google/uuid"
 )
 
-type AuthSession struct {
-	User                     AuthSessionUser
+type AuthSessionView struct {
+	User                     AuthSessionUserView
 	ExpiresAt, IdleExpiresAt time.Time
-	Flow                     AuthSessionFlow
+	Flow                     AuthSessionFlowView
 }
-type AuthSessionUser struct {
+type AuthSessionUserView struct {
 	UserID      uuid.UUID
 	Login, Role string
 }
-type AuthSessionFlow struct {
+type AuthSessionFlowView struct {
 	State, Policy               string
 	CanChangeLogin, TOTPEnabled bool
 	ActivationExpiresAt         null.Null[time.Time]
 }
-type AuthIssuedSession struct {
+type AuthIssuedSessionView struct {
 	Token   string
-	Session AuthSession
+	Session AuthSessionView
 }
-type AuthTOTPSetup struct {
+type AuthTOTPSetupView struct {
 	SetupID   uuid.UUID
 	URI       string
 	ExpiresAt time.Time
 }
 
-type AuthUser struct {
+type AuthUserView struct {
 	UserID               uuid.UUID
 	Login, Role, Status  string
 	TOTPEnabled          bool
 	CreatedAt, UpdatedAt time.Time
 	ActivationExpiresAt  null.Null[time.Time]
 }
-type AuthSettings struct{ TOTPPolicy string }
-type AuthUsers struct {
-	Items []AuthUser
-	Pager Pager
+type AuthSettingsView struct{ TOTPPolicy string }
+type AuthUsersView struct {
+	Items []AuthUserView
+	Pager PagerView
 }
-type AuthCredentialsIssued struct {
-	User              AuthUser
+type AuthCredentialsIssuedView struct {
+	User              AuthUserView
 	TemporaryPassword string
 	ExpiresAt         time.Time
 }

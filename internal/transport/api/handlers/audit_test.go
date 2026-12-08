@@ -22,8 +22,8 @@ import (
 // stubAuditChain is the append-only chain as the audit parity test sees it:
 // one canned page.
 type stubAuditChain struct {
-	items []view.AuditEvent
-	pager view.Pager
+	items []view.AuditEventView
+	pager view.PagerView
 }
 
 func (s *stubAuditChain) ListAndCount(
@@ -41,7 +41,7 @@ func TestHandler_ListAuditEvents(t *testing.T) {
 	t.Parallel()
 
 	service := &stubAuditChain{
-		items: []view.AuditEvent{{
+		items: []view.AuditEventView{{
 			AuditEventID:      uuid.MustParse("01993c3c-0000-7000-8000-000000000901"),
 			SignerID:          uuid.MustParse("01993c3c-0000-7000-8000-000000000902"),
 			Sequence:          1,

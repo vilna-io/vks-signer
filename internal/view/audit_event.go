@@ -9,19 +9,19 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 )
 
-// AuditActor is unsigned attribution visible only through the owner audit projection.
-type AuditActor struct {
+// AuditActorView is unsigned attribution visible only through the owner audit projection.
+type AuditActorView struct {
 	Kind          string
 	UserID        null.Null[uuid.UUID]
 	LoginSnapshot null.Null[string]
 }
 
-// AuditEvent is one link of the append-only chain as a manager sees it. The
+// AuditEventView is one link of the append-only chain as a manager sees it. The
 // canonical bytes and the identity signature over them are storage: what the
 // contract publishes is the chain's hashes, which is what makes an event
 // verifiable without republishing what it signed.
-type AuditEvent struct {
-	Actor             AuditActor
+type AuditEventView struct {
+	Actor             AuditActorView
 	AuditEventID      uuid.UUID
 	SignerID          uuid.UUID
 	VaultID           null.Null[uuid.UUID]
@@ -36,19 +36,19 @@ type AuditEvent struct {
 
 // NewAuditEvent projects a stored audit event. The chain head has no
 // predecessor, and that emptiness is a value, not a missing field.
-func NewAuditEvent(value *audit.Event) AuditEvent {
+func NewAuditEvent(value *audit.Event) AuditEventView {
 	kind := value.ActorKind
 	if kind == "" {
 		kind = audit.ActorKindHistoricalUnknown
 	}
-	actor := AuditActor{Kind: string(kind), UserID: null.Null[uuid.UUID]{}, LoginSnapshot: null.Null[string]{}}
+	actor := AuditActorView{Kind: string(kind), UserID: null.Null[uuid.UUID]{}, LoginSnapshot: null.Null[string]{}}
 	if value.Actor != nil {
 		userID := value.Actor.UserID.UUID()
 		login := value.Actor.LoginSnapshot
 		actor.UserID = null.From(userID)
 		actor.LoginSnapshot = null.From(login)
 	}
-	projection := AuditEvent{
+	projection := AuditEventView{
 		Actor:             actor,
 		AuditEventID:      value.EventID.UUID(),
 		SignerID:          value.SignerID.UUID(),
@@ -81,8 +81,8 @@ func uuidFrom[T interface{ UUID() uuid.UUID }](value null.Null[T]) null.Null[uui
 }
 
 // NewAuditEvents projects a page of audit events in storage order.
-func NewAuditEvents(values []*audit.Event) []AuditEvent {
-	projections := make([]AuditEvent, len(values))
+func NewAuditEvents(values []*audit.Event) []AuditEventView {
+	projections := make([]AuditEventView, len(values))
 	for index, value := range values {
 		projections[index] = NewAuditEvent(value)
 	}

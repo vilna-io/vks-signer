@@ -37,7 +37,7 @@ type DecideDTO struct {
 // another aggregate — the roster and the rule are the manifest's own, stored
 // with the row.
 type OneResp struct {
-	Item view.Vault
+	Item view.VaultView
 }
 
 // FindResp and DecideResp share OneResp's exact shape through aliases:
@@ -54,6 +54,6 @@ type (
 // already holds the collection total and the page count derived from it, so a
 // second field would be the same number twice.
 type ListAndCountResp struct {
-	Items []view.Vault
-	Pager view.Pager
+	Items []view.VaultView
+	Pager view.PagerView
 }

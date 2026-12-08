@@ -13,7 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-func ownerFactor(t *testing.T, fixture *fixture) (auth.Principal, view.AuthTOTPSetup, string) {
+func ownerFactor(t *testing.T, fixture *fixture) (auth.Principal, view.AuthTOTPSetupView, string) {
 	t.Helper()
 	p := fixture.principal(t, fixture.login(t).Token)
 	draft, err := fixture.service.CreateTOTPSetup(t.Context(), p)
@@ -47,7 +47,7 @@ func TestPolicyTransitionMatrix(t *testing.T) {
 				t.Parallel()
 				fixture := setup(t, auth.UserStateActive, source)
 				var p auth.Principal
-				var draft view.AuthTOTPSetup
+				var draft view.AuthTOTPSetupView
 				var token string
 				confirmation := auth.Confirmation{Kind: auth.ConfirmationKindPassword, Password: []byte("temporary")}
 				if source == auth.PolicyDisabled {

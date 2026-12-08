@@ -16,7 +16,7 @@ type ListDTO struct {
 // another aggregate — its manifest axes are stored on the row itself
 
 type OneResp struct {
-	Item view.Account
+	Item view.AccountView
 }
 
 // FindResp shares OneResp's exact shape through an alias.
@@ -28,6 +28,6 @@ type FindResp = OneResp
 // already holds the collection total and the page count derived from it, so a
 // second field would be the same number twice.
 type ListAndCountResp struct {
-	Items []view.Account
-	Pager view.Pager
+	Items []view.AccountView
+	Pager view.PagerView
 }

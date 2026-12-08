@@ -46,7 +46,7 @@ func TestHandler_GetStatus(t *testing.T) {
 		IdentityFingerprint:   identity.Fingerprint("sha256:" + hex32(0xb1)),
 		EncryptionFingerprint: identity.Fingerprint("sha256:" + hex32(0xb2)),
 	}}
-	named := view.Settings{Name: "signer-01", HubName: "hub-01", HubNameStatus: "accepted"}
+	named := view.SettingsView{Name: "signer-01", HubName: "hub-01", HubNameStatus: "accepted"}
 	handler := handlers.NewHandler(handlers.Dependencies{
 		Identity:  service,
 		Pairing:   &stubPairingService{state: pairing.StateUnpaired},
