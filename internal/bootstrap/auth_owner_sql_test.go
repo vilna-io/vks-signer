@@ -85,7 +85,7 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	)
 	require.EqualValues(t, 1, version)
 	// Existing auth service verifies salt32 and enters pending activation.
-	database := postgres.NewDatabase(pool)
+	database := postgres.NewHandle(pool)
 	signer := ids.NewSignerID()
 	service := authservice.New(authservice.Params{
 		Settings:  postgres.NewAuthRepo(database),
@@ -276,7 +276,7 @@ func TestOwnerCLIProfileInteroperability(t *testing.T) {
 
 func seedPreservedOwnerState(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
-	database := postgres.NewDatabase(pool)
+	database := postgres.NewHandle(pool)
 	custodian, err := keyprotector.OpenSigner(
 		t.Context(),
 		filepath.Join(t.TempDir(), "signer"),
@@ -290,7 +290,7 @@ func seedPreservedOwnerState(t *testing.T, pool *pgxpool.Pool) {
 	statements := []string{
 		`INSERT INTO hub_pairing(singleton,hub_id,identity_public_key,identity_fingerprint,endpoint,session_generation,paired_at,created_at,updated_at) VALUES(true,gen_random_uuid(),'synthetic public key','sha256:'||repeat('a',64),'https://hub.example',1,now(),now(),now())`,
 		`INSERT INTO vaults(vault_id,vault_hash,state,manifest_canonical,received_at,expires_at,created_at,updated_at) VALUES('11111111-1111-4111-8111-111111111111','sha256:'||repeat('b',64),'invited','synthetic manifest',now(),now()+interval '1 hour',now(),now())`,
-		`INSERT INTO accounts(account_id,vault_id,address_format,chain_family,suite,state,manifest_canonical,account_manifest_hash,created_at,updated_at) VALUES('22222222-2222-4222-8222-222222222222','11111111-1111-4111-8111-111111111111','synthetic','evm','synthetic','provisioning','synthetic manifest',repeat('c',64),now(),now())`,
+		`INSERT INTO accounts(account_id,vault_id,address_format,chain_family,suite,key_epoch,state,manifest_canonical,account_manifest_hash,created_at,updated_at) VALUES('22222222-2222-4222-8222-222222222222','11111111-1111-4111-8111-111111111111','synthetic','evm','synthetic',0,'provisioning','synthetic manifest',repeat('c',64),now(),now())`,
 		`INSERT INTO account_epochs(account_id,key_epoch,state,created_at,updated_at) VALUES('22222222-2222-4222-8222-222222222222',0,'material_pending',now(),now())`,
 		`INSERT INTO key_material(account_id,key_epoch,state,sealed_bytes,sealed_hash,public_key,suite,backend_version,created_at,updated_at) VALUES('22222222-2222-4222-8222-222222222222',0,'pending','synthetic sealed share','sha256:'||repeat('d',64),'synthetic public key','synthetic','synthetic',now(),now())`,
 	}

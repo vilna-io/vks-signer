@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/gokern/werr/v2"
-	"github.com/jackc/pgx/v5"
 
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/pgconv"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
@@ -18,23 +18,24 @@ import (
 // adapter exposes each half through its own method, so no caller can hold the
 // privileges of the other process.
 type SettingsRepo struct {
-	database *Database
-	sql      *sqlc.Queries
+	Handle
+
+	sql *sqlc.Queries
 }
 
-func NewSettingsRepo(database *Database) *SettingsRepo {
-	return &SettingsRepo{database: database, sql: sqlc.New()}
+func NewSettingsRepo(handle Handle) *SettingsRepo {
+	return &SettingsRepo{Handle: handle, sql: sqlc.New()}
 }
 
 // Get reports the settings singleton, or false while this signer has
 // never been named — the state the pairing precondition refuses.
 func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, bool, error) {
-	row, err := r.sql.SettingsFind(ctx, r.database.client(ctx))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
+	row, found, err := lookup(r.sql.SettingsFind(ctx, r.Client(ctx)))
 	if err != nil {
 		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting signer settings")
+	}
+	if !found {
+		return nil, false, nil
 	}
 
 	stored, err := decodeSettings(row)
@@ -51,20 +52,17 @@ func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, bool,
 // It exists for account admission and for nothing else: the ceiling and the
 // one-unfinished-account-per-vault rule are both read-then-insert decisions,
 // and this lock is what makes the pair a serialization rather than two
-// snapshots that both said yes. It must be called inside a transaction; the
-// client seam refuses otherwise.
+// snapshots that both said yes. It must be called inside a transaction; calling it
+// outside one panics.
 func (r *SettingsRepo) GetForUpdate(ctx context.Context) (*domainsettings.Settings, bool, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return nil, false, err
-	}
+	client := r.TxClient(ctx)
 
-	row, err := r.sql.SettingsLock(ctx, client)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
+	row, found, err := lookup(r.sql.SettingsLock(ctx, client))
 	if err != nil {
 		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking signer settings")
+	}
+	if !found {
+		return nil, false, nil
 	}
 
 	stored, err := decodeSettings(row)
@@ -79,9 +77,9 @@ func (r *SettingsRepo) GetForUpdate(ctx context.Context) (*domainsettings.Settin
 // call renames in place. name arrives as the parsed domain type, so a value
 // the row's own CHECK would refuse cannot cross this seam.
 func (r *SettingsRepo) SetName(ctx context.Context, name domainsettings.Name, now time.Time) error {
-	err := r.sql.SettingsUpsertName(ctx, r.database.client(ctx), sqlc.SettingsUpsertNameParams{
+	err := r.sql.SettingsUpsertName(ctx, r.Client(ctx), sqlc.SettingsUpsertNameParams{
 		Name: string(name),
-		Now:  encodeTimestamp(now),
+		Now:  pgconv.Timestamptz(now),
 	})
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "setting the signer name")
@@ -96,10 +94,12 @@ func (r *SettingsRepo) SetName(ctx context.Context, name domainsettings.Name, no
 // own PUT, and a ceiling written nowhere must not read as success. The row
 // cannot be minted here either: name is NOT NULL, and only the naming PUT
 // carries one.
+//
+//lint:absent-is-error the one refusal of a write that names the singleton is "no such row", and the manager's PUT answers it as the signer being unnamed
 func (r *SettingsRepo) SetMaxAccounts(ctx context.Context, maxAccounts int, now time.Time) error {
-	rows, err := r.sql.SettingsSetMaxAccounts(ctx, r.database.client(ctx), sqlc.SettingsSetMaxAccountsParams{
+	rows, err := r.sql.SettingsSetMaxAccounts(ctx, r.Client(ctx), sqlc.SettingsSetMaxAccountsParams{
 		MaxAccounts: int32(maxAccounts),
-		Now:         encodeTimestamp(now),
+		Now:         pgconv.Timestamptz(now),
 	})
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "setting max_accounts")
@@ -131,10 +131,10 @@ func (r *SettingsRepo) SetHubName(
 		return werr.Wrapf(errorz.BackendFailure, "unknown Hub name status %q", string(status))
 	}
 
-	_, err := r.sql.SettingsSetHubName(ctx, r.database.client(ctx), sqlc.SettingsSetHubNameParams{
+	_, err := r.sql.SettingsSetHubName(ctx, r.Client(ctx), sqlc.SettingsSetHubNameParams{
 		HubName:       name,
 		HubNameStatus: string(status),
-		Now:           encodeTimestamp(now),
+		Now:           pgconv.Timestamptz(now),
 	})
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording the Hub's name answer")

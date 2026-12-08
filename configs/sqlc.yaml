@@ -16,7 +16,14 @@ sql:
               import: "github.com/google/uuid"
               type: "UUID"
           # exec mode must distinguish JSON from bytea without server descriptions.
+          # RawMessage keeps sqlc from inventing a []byte with no JSON identity; nil
+          # is SQL NULL for the nullable form.
           - db_type: "jsonb"
+            go_type:
+              import: "encoding/json"
+              type: "RawMessage"
+          - db_type: "jsonb"
+            nullable: true
             go_type:
               import: "encoding/json"
               type: "RawMessage"

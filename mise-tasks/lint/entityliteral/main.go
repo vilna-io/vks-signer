@@ -3,7 +3,7 @@
 // layer.
 //
 // In every production file of the module outside the domain and the rehydration
-// adapter it reports a composite literal, `invoice.Invoice{...}` or
+// package it reports a composite literal, `invoice.Invoice{...}` or
 // `&invoice.Invoice{...}` or an element of `[]invoice.Invoice{{...}}`, whose type
 //
 //   - is declared in a package under internal/domain,
@@ -15,9 +15,10 @@
 // `var x T` builds as well and which a failure return uses, so it is not read.
 //
 // Three places may build such a value by literal and are not read: the files under
-// internal/infrastructure/postgres/, where a row is rehydrated (the
-// rehydration seam), test files and directories named testutil, and the
-// worker or adapter that observes a fact. That last one says so in its package
+// internal/infrastructure/postgres/decode/, where a row is rehydrated (the rehydration
+// seam; the rest of the adapter reads and writes through it),
+// test files and directories named testutil, and the worker or adapter that observes a
+// fact. That last one says so in its package
 // comment, with a reason:
 //
 //	// entityliteral:observes reading.Block, reading.Tx: this worker reads the
@@ -57,7 +58,7 @@ const (
 
 	defaultDomain   = "internal/domain"
 	defaultScope    = "internal/app,internal/workers,internal/transport,internal/infrastructure,internal/view"
-	rehydrationDir  = "internal/infrastructure/postgres/"
+	rehydrationDir  = "internal/infrastructure/postgres/decode/"
 	testSupportDir  = "testutil"
 	observesMarker  = "entityliteral:observes"
 	generatedPrefix = "// Code generated "

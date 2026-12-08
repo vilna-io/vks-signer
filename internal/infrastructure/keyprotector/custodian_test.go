@@ -28,11 +28,11 @@ type memoryIdentityStore struct {
 	inserts int
 }
 
-func (s *memoryIdentityStore) Get(_ context.Context) (*domainsigner.Bundle, error) {
+func (s *memoryIdentityStore) Get(_ context.Context) (*domainsigner.Bundle, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.bundle.Clone(), nil
+	return s.bundle.Clone(), s.bundle != nil, nil
 }
 
 func (s *memoryIdentityStore) Insert(_ context.Context, bundle *domainsigner.Bundle) (bool, error) {
@@ -491,8 +491,8 @@ func TestOpenSigner_WrapsStoreFailuresWithoutLeakingState(t *testing.T) {
 
 type failingIdentityStore struct{ err error }
 
-func (s failingIdentityStore) Get(context.Context) (*domainsigner.Bundle, error) {
-	return nil, s.err
+func (s failingIdentityStore) Get(context.Context) (*domainsigner.Bundle, bool, error) {
+	return nil, false, s.err
 }
 
 func (s failingIdentityStore) Insert(context.Context, *domainsigner.Bundle) (bool, error) {

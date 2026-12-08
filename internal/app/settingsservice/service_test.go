@@ -217,7 +217,7 @@ func (r *settingsTestRepository) SetMaxAccounts(_ context.Context, maxAccounts i
 
 func businessPrincipal(
 	t *testing.T,
-	handle *postgres.Database,
+	handle postgres.Handle,
 	manager *postgres.Manager,
 	login string,
 ) (*authservice.Service, auth.Principal) {
@@ -278,7 +278,7 @@ func businessPrincipal(
 
 func resetBusinessUser(
 	ctx context.Context,
-	handle *postgres.Database,
+	handle postgres.Handle,
 	manager *postgres.Manager,
 	principal auth.Principal,
 ) error {
@@ -307,7 +307,7 @@ func resetBusinessUser(
 func TestAuthenticatedSettingsAuthorizeBeforeWriting(t *testing.T) {
 	t.Parallel()
 	db := pgtest.New(t, "../../../database/postgres/migrations")
-	handle := postgres.NewDatabase(db.Pool(t))
+	handle := postgres.NewHandle(db.Pool(t))
 	manager := postgres.NewManager(handle)
 	authorizer, principal := businessPrincipal(t, handle, manager, "Owner")
 	baseline := testNew(t,

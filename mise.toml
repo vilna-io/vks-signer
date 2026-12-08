@@ -279,9 +279,17 @@ description = "A domain type with a constructor is built by it, not by a literal
 # A Go program for the reason lint:errwrap is one: it reads types. It reports a composite
 # literal of an exported type declared under internal/domain that has a New<Type> or
 # Parse<Type> function, in internal/{app,workers,transport,infrastructure,view}. The
-# rehydration adapter (internal/infrastructure/postgres/), test support and a package that
-# names the facts it observes in its package comment are not read.
+# rehydration package (internal/infrastructure/postgres/decode/), test support and a package
+# that names the facts it observes in its package comment are not read.
 run = "go run ./mise-tasks/lint/entityliteral"
+
+[tasks."lint:persistence"]
+description = "The persistence layer's conventions: type names, one way to a unit, no client-visible codes, locks on a unit, one sqlc override set, carriers by pgconv, migration names and downs, no inline statements"
+# A Go program for the reason lint:errwrap is one, but it reads syntax and import paths
+# rather than types, so it runs on a tree that does not compile, and it reads files that are
+# not Go: sql/*.sql for the locking queries, configs/sqlc.yaml for the overrides and the
+# migrations directory.
+run = "go run ./mise-tasks/lint/persistence"
 
 [tasks."lint:enums"]
 description = "A closed set in the domain is a generated enum, not an iota block or a string-constant list"
@@ -306,7 +314,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:nullptr", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
+depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.

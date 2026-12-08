@@ -505,11 +505,27 @@ func (a *Announcements) store(
 		return nil, werr.Wrapf(readErr, "reading back the transaction intent")
 	}
 
+	if !inserted && (!found || !persisted.SameImmutableInput(candidate)) {
+		return nil, refusedLostInsert(candidate)
+	}
+
 	if !found {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the announced transaction intent stored no row")
 	}
 
 	return persisted, nil
+}
+
+// refusedLostInsert is the refusal of an announcement whose insert matched
+// nothing and whose identifier holds other immutable input: the Hub reused the
+// identifier for a different intent between the read that found none and the
+// insert.
+func refusedLostInsert(candidate *transactiondomain.Transaction) error {
+	return werr.Wrapf(
+		errorz.TransactionImmutableMismatch,
+		"transaction intent %s conflicts with persisted input",
+		candidate.IntentID,
+	)
 }
 
 // settled returns the durable answer for a known intent, or false for a new ID.
@@ -581,21 +597,7 @@ func (a *Announcements) recordRefusal(
 	}
 
 	if !inserted {
-		// A row appeared under this identifier between the read that found
-		// none and this insert -- a second writer for one intent, which only
-		// a concurrent announcement of it produces.
-		//
-		// The cause is deliberately NOT wrapped: it names the intent invalid,
-		// and answering that here would tell the Hub an intent is permanently
-		// refused while this call recorded nothing and the row somebody else
-		// wrote is live and still decidable. The storage class leaves the
-		// control due instead, so the next delivery meets one row and settles
-		// it.
-		return nil, werr.Wrapf(
-			errorz.StorageFailure,
-			"the announced intent %s was written by another announcement while it was being refused",
-			candidate.IntentID,
-		)
+		return nil, a.settleLostRefusal(ctx, candidate)
 	}
 
 	// The intent, its account, the chain it named and WHICH refusal it was --
@@ -626,6 +628,37 @@ func (a *Announcements) recordRefusal(
 	}
 
 	return persisted, nil
+}
+
+// settleLostRefusal answers a refusal insert that matched nothing. It always
+// returns an error: there is no row of this call's to continue from.
+func (a *Announcements) settleLostRefusal(ctx context.Context, candidate *transactiondomain.Transaction) error {
+	// A row appeared under this identifier between the read that found
+	// none and this insert -- a second writer for one intent, which only
+	// a concurrent announcement of it produces. One that carries other
+	// immutable input is the Hub contradicting itself, and is refused as
+	// such.
+	//
+	// The cause is deliberately NOT wrapped: it names the intent invalid,
+	// and answering that here would tell the Hub an intent is permanently
+	// refused while this call recorded nothing and the row somebody else
+	// wrote is live and still decidable. The storage class leaves the
+	// control due instead, so the next delivery meets one row and settles
+	// it.
+	stored, found, readErr := a.repo.GetByIntentID(ctx, candidate.IntentID)
+	if readErr != nil {
+		return werr.Wrapf(readErr, "reading the intent another announcement stored")
+	}
+
+	if !found || !stored.SameImmutableInput(candidate) {
+		return refusedLostInsert(candidate)
+	}
+
+	return werr.Wrapf(
+		errorz.StorageFailure,
+		"the announced intent %s was written by another announcement while it was being refused",
+		candidate.IntentID,
+	)
 }
 
 // recordForgery appends the evidence of a refused adoption whose stored
@@ -1044,9 +1077,16 @@ func (a *Announcements) adoptAttemptRow(
 		return existing, nil
 	}
 
-	_, err = a.attempts.Insert(ctx, candidate)
+	inserted, err := a.attempts.Insert(ctx, candidate)
 	if err != nil {
 		return nil, werr.Wrapf(err, "inserting the signing attempt")
+	}
+
+	if !inserted {
+		err = a.settleLostInsert(ctx, candidate)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// From the row, never from the candidate — the same rule the ceremony
@@ -1063,6 +1103,39 @@ func (a *Announcements) adoptAttemptRow(
 	}
 
 	return persisted, nil
+}
+
+// settleLostInsert settles an attempt insert that matched nothing. It returns
+// nil when the row under the identifier is this adoption's own: another
+// announcement of it committed first, and the read-back below answers from that
+// row. A row carrying other input is the Hub contradicting itself, and no row at
+// all means the insert raced a writer that has not committed yet, which is the
+// remint question the Hub may ask again.
+func (a *Announcements) settleLostInsert(ctx context.Context, candidate *account.Attempt) error {
+	existing, found, err := a.attempts.GetByAttemptID(ctx, candidate.AttemptID)
+	if err != nil {
+		return werr.Wrapf(err, "reading back the refused signing attempt")
+	}
+
+	if !found {
+		return werr.Wrapf(
+			errors.Join(
+				errorz.AccountAttemptNotRemintable,
+				account.ErrAttemptStillLive,
+				account.ErrAttemptNotRemintable,
+			),
+			"inserting the signing attempt: another live attempt holds this account epoch",
+		)
+	}
+
+	if existing.SameImmutableInput(candidate) {
+		return nil
+	}
+
+	return werr.Wrapf(
+		errors.Join(errorz.AccountImmutableMismatch, account.ErrAttemptConflict),
+		"inserting the signing attempt: the attempt id was reused with different immutable input",
+	)
 }
 
 func (a *Announcements) storeSigningResult(ctx context.Context, outcome ResultDTO) error {

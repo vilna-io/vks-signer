@@ -70,7 +70,7 @@ func Wire(
 
 		transportapi.ProviderSet,
 
-		ProvideDatabase,
+		ProvideHandle,
 		ProvideRequestTimeout,
 		ProvideMaxInFlight,
 		ProvideClock,
@@ -91,7 +91,7 @@ func WireAuth(
 			authcrypto.NewTOTPCodes,
 			authcrypto.ProvidePasswordHasher,
 			authcrypto.ProvideTOTPCodes,
-			ProvideDatabase,
+			ProvideHandle,
 			ProvideAuthConfig,
 			ProvideAuthProtector,
 			ProvideAuthSignerID,

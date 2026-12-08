@@ -60,7 +60,8 @@ type closeAccounts struct {
 	updates int
 }
 
-func (*closeAccounts) Create(context.Context, *account.Account, *account.Epoch) (bool, error) {
+//nolint:revive // Two booleans of different meaning; the port names them (created, vaultHeld).
+func (*closeAccounts) Create(context.Context, *account.Account, *account.Epoch) (bool, bool, error) {
 	panic("close admits nothing")
 }
 

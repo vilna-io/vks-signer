@@ -24,11 +24,11 @@ import (
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
-// ProvideDatabase adapts the pool to the repository handle. The pool itself is
+// ProvideHandle adapts the pool to the repository handle. The pool itself is
 // opened and closed by the entrypoint, which is why nothing in the graph below
 // ever sees it.
-func ProvideDatabase(pool *pgxpool.Pool) *postgres.Database {
-	return postgres.NewDatabase(pool)
+func ProvideHandle(pool *pgxpool.Pool) postgres.Handle {
+	return postgres.NewHandle(pool)
 }
 
 // ProvideBackend builds the one cb-mpc adapter this process runs on. It holds

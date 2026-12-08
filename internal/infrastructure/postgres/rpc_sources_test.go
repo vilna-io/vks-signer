@@ -18,7 +18,7 @@ func TestRPCSourcePersistenceAPIOnlyAndRestartBinding(t *testing.T) {
 	testDB := newTestDatabase(t)
 	apiPool := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
 	workerPool := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
-	identityStore := postgres.NewIdentityRepo(postgres.NewDatabase(workerPool))
+	identityStore := postgres.NewIdentityRepo(postgres.NewHandle(workerPool))
 	dir := t.TempDir()
 	require.NoError(t, os.Chmod(dir, 0o700))
 	worker, err := keyprotector.OpenSigner(t.Context(), dir, identityStore)
@@ -26,7 +26,7 @@ func TestRPCSourcePersistenceAPIOnlyAndRestartBinding(t *testing.T) {
 	identity, err := worker.Metadata(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, worker.Close(t.Context()))
-	apiIdentity := postgres.NewIdentityRepo(postgres.NewDatabase(apiPool))
+	apiIdentity := postgres.NewIdentityRepo(postgres.NewHandle(apiPool))
 	custody, err := keyprotector.OpenAPI(t.Context(), dir, apiIdentity)
 	require.NoError(t, err)
 	id := ids.NewRPCSourceID()
@@ -37,7 +37,7 @@ func TestRPCSourcePersistenceAPIOnlyAndRestartBinding(t *testing.T) {
 	}
 	sealed, err := custody.RPCSourceProtector().SealRPCSource(t.Context(), binding, plain)
 	require.NoError(t, err)
-	repo := postgres.NewRPCSourceRepo(postgres.NewDatabase(apiPool))
+	repo := postgres.NewRPCSourceRepo(postgres.NewHandle(apiPool))
 	sourceMetadata := rpcsource.Metadata{ChainGID: binding.ChainGID, SourceID: id}
 	require.NoError(
 		t,

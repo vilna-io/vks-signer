@@ -101,7 +101,7 @@ func newLiveAudit(t *testing.T) *liveAudit {
 	t.Helper()
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewDatabase(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t))
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)
@@ -146,7 +146,7 @@ func (i *liveAuditIdentity) SignAuditEvent(
 	return coreidentity.Sign(i.private, canonical.DomainAuditEvent, value)
 }
 
-func seedLiveIdentity(t *testing.T, handle *postgres.Database) *liveAuditIdentity {
+func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveAuditIdentity {
 	t.Helper()
 
 	public, private, err := ed25519.GenerateKey(rand.Reader)

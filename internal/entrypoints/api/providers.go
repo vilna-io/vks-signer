@@ -22,11 +22,11 @@ import (
 // configuration carries. Every pure port binding lives in the package that
 // declares the port.
 
-// ProvideDatabase adapts the pool to the repository handle. The pool itself is
+// ProvideHandle adapts the pool to the repository handle. The pool itself is
 // opened and closed by the entrypoint, which is why nothing in the graph below
 // ever sees it.
-func ProvideDatabase(pool *pgxpool.Pool) *postgres.Database {
-	return postgres.NewDatabase(pool)
+func ProvideHandle(pool *pgxpool.Pool) postgres.Handle {
+	return postgres.NewHandle(pool)
 }
 
 // Signing and family View construction remain in the worker. The API's optional

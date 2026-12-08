@@ -362,7 +362,7 @@ func seedIdentity(t *testing.T, database *testDatabase, dataDir string) {
 	defer pool.Close()
 
 	custodian, err := keyprotector.OpenSigner(t.Context(), dataDir,
-		postgres.NewIdentityRepo(postgres.NewDatabase(pool)))
+		postgres.NewIdentityRepo(postgres.NewHandle(pool)))
 	require.NoError(t, err)
 
 	metadata, err := custodian.Metadata(t.Context())

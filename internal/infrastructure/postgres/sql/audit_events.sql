@@ -39,11 +39,6 @@ RETURNING *;
 -- name: AuditChainLock :exec
 SELECT pg_advisory_xact_lock(sqlc.arg('lock_key')::bigint);
 
--- name: AuditEventFindByEventID :one
-SELECT *
-FROM audit_events
-WHERE event_id = sqlc.arg('event_id');
-
 -- name: AuditEventFindLatestBySignerID :one
 SELECT *
 FROM audit_events

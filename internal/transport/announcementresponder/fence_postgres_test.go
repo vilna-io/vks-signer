@@ -37,8 +37,8 @@ func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 
 	seedPairing(t, pool, hub)
 
-	repo := postgres.NewHubPairingRepo(postgres.NewDatabase(pool))
-	manager := postgres.NewManager(postgres.NewDatabase(pool))
+	repo := postgres.NewHubPairingRepo(postgres.NewHandle(pool))
+	manager := postgres.NewManager(postgres.NewHandle(pool))
 
 	// Read by a connection that is not the one the transaction ran on: an
 	// uncommitted increment is invisible here by construction. pgtest's owner
@@ -99,8 +99,8 @@ func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 func seedPairing(t *testing.T, pool *pgxpool.Pool, hub hubKeys) {
 	t.Helper()
 
-	repo := postgres.NewHubPairingRepo(postgres.NewDatabase(pool))
-	manager := postgres.NewManager(postgres.NewDatabase(pool))
+	repo := postgres.NewHubPairingRepo(postgres.NewHandle(pool))
+	manager := postgres.NewManager(postgres.NewHandle(pool))
 
 	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 		inserted, err := repo.Insert(ctx, &pairing.HubPairing{

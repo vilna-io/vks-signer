@@ -36,7 +36,10 @@ type Announcements struct {
 // AnnouncementRepository is the vaults table as the announcement ingress uses
 // it: a manifest by its hash, and the insert that adopts a new one.
 type AnnouncementRepository interface {
+	// Insert reports whether it inserted a row. False means the vault id or the
+	// vault hash is taken, and the caller reads both back.
 	Insert(ctx context.Context, value *vault.Vault) (bool, error)
+	GetByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
 	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, bool, error)
 }
 
@@ -153,6 +156,11 @@ func (a *Announcements) persistManifest(
 		return candidate.Clone(), true, nil
 	}
 
+	err = a.settleLostInsert(ctx, candidate)
+	if err != nil {
+		return nil, false, err
+	}
+
 	existing, err = a.findMatchingManifest(ctx, manifest)
 	if err != nil {
 		return nil, false, werr.Wrapf(err, "finding concurrently inserted vault manifest")
@@ -162,6 +170,45 @@ func (a *Announcements) persistManifest(
 	}
 
 	return existing, false, nil
+}
+
+// settleLostInsert settles a vault insert that matched nothing. It returns nil
+// when the row that took the key is this manifest's own: a Hub re-announcing the
+// very same manifest is an ordinary event, and the caller answers from the row.
+//
+// Two keys can have refused the insert: the vault id, reused with a different
+// manifest, and the vault hash, held by a different vault. Both are the Hub
+// contradicting itself and are refused as a conflict, which the announce path
+// classifies by that identity; a row nobody can read under either key is a
+// storage failure.
+func (a *Announcements) settleLostInsert(ctx context.Context, candidate *vault.Vault) error {
+	existing, found, err := a.repo.GetByVaultID(ctx, candidate.VaultID)
+	if err != nil {
+		return werr.Wrapf(err, "reading the vault that took the identifier")
+	}
+
+	if found && existing.SameImmutableInput(candidate) {
+		return nil
+	}
+
+	if found {
+		return werr.Wrapf(errorz.VaultImmutableMismatch, "vault id was reused with different immutable input")
+	}
+
+	existing, found, err = a.repo.GetByVaultHash(ctx, candidate.VaultHash)
+	if err != nil {
+		return werr.Wrapf(err, "reading the vault that took the hash")
+	}
+
+	if found && existing.SameManifest(candidate) {
+		return nil
+	}
+
+	if found {
+		return werr.Wrapf(errorz.VaultImmutableMismatch, "vault hash was reused by a different manifest")
+	}
+
+	return werr.Wrapf(errorz.StorageFailure, "vault insert conflicted with a row no longer readable")
 }
 
 // findMatchingManifest answers the vault a manifest's hash names, or nil.

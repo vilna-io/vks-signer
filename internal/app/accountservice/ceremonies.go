@@ -24,7 +24,7 @@ import (
 
 // Accounts is the account projection, read and written.
 type Accounts interface {
-	Create(ctx context.Context, value *account.Account, epoch *account.Epoch) (bool, error)
+	Create(ctx context.Context, value *account.Account, epoch *account.Epoch) (created, vaultHeld bool, err error)
 	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	UpdateProjection(ctx context.Context, value *account.Account) (int64, error)

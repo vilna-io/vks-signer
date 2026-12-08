@@ -24,7 +24,7 @@ import (
 // Real persistence and the production authorizer share the business transaction.
 func businessPrincipal(
 	t *testing.T,
-	handle *postgres.Database,
+	handle postgres.Handle,
 	manager *postgres.Manager,
 	login string,
 ) (*authservice.Service, auth.Principal) {
@@ -97,7 +97,7 @@ func businessPrincipal(
 
 func resetBusinessUser(
 	ctx context.Context,
-	handle *postgres.Database,
+	handle postgres.Handle,
 	manager *postgres.Manager,
 	principal auth.Principal,
 ) error {

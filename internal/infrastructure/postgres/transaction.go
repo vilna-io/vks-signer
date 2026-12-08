@@ -7,64 +7,56 @@ import (
 
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/decode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/encode"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/pgconv"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
 type TransactionRepo struct {
-	database *Database
-	sql      *sqlc.Queries
-	decoder  *decode.Decoder
-	encoder  *encode.Encoder
+	Handle
+
+	sql     *sqlc.Queries
+	decoder *decode.Decoder
+	encoder *encode.Encoder
 }
 
-func NewTransactionRepo(database *Database) *TransactionRepo {
-	return &TransactionRepo{database: database, sql: sqlc.New(), decoder: decode.New(), encoder: encode.New()}
+func NewTransactionRepo(handle Handle) *TransactionRepo {
+	return &TransactionRepo{Handle: handle, sql: sqlc.New(), decoder: decode.New(), encoder: encode.New()}
 }
 
+// Insert stores an announced intent and reports whether it inserted a row.
+// False means a row already holds the intent identifier.
 func (r *TransactionRepo) Insert(ctx context.Context, value *transactiondomain.Transaction) (bool, error) {
 	params, err := r.encoder.TransactionInsert(value)
 	if err != nil {
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding transaction intent")
 	}
 
-	_, err = r.sql.TransactionInsert(ctx, r.database.client(ctx), params)
-	if err == nil {
-		return true, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	_, err = r.sql.TransactionInsert(ctx, r.Client(ctx), params)
+
+	created, err := inserted(err)
+	if err != nil {
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting transaction intent")
 	}
 
-	existing, found, findErr := r.GetByIntentID(ctx, value.IntentID)
-	if findErr != nil {
-		return false, findErr
-	}
-	if found && existing.SameImmutableInput(value) {
-		return false, nil
-	}
-
-	// The transaction Announce escape path classifies this refusal via
-	// errors.Is in workers/announcementresponder's conflicting().
-	return false, werr.Wrapf(errorz.TransactionImmutableMismatch, "transaction intent conflicts with persisted input")
+	return created, nil
 }
 
 func (r *TransactionRepo) GetByIntentID(
 	ctx context.Context,
 	intentID ids.IntentID,
 ) (*transactiondomain.Transaction, bool, error) {
-	row, err := r.sql.TransactionFindByIntentID(ctx, r.database.client(ctx), intentID.UUID())
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
+	row, found, err := lookup(r.sql.TransactionFindByIntentID(ctx, r.Client(ctx), intentID.UUID()))
 	if err != nil {
 		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting transaction intent")
+	}
+	if !found {
+		return nil, false, nil
 	}
 
 	stored, err := r.decoder.Transaction(row)
@@ -79,16 +71,13 @@ func (r *TransactionRepo) GetLockByIntentID(
 	ctx context.Context,
 	intentID ids.IntentID,
 ) (*transactiondomain.Transaction, bool, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	row, err := r.sql.TransactionGetLockByIntentID(ctx, client, intentID.UUID())
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, nil
-	}
+	client := r.TxClient(ctx)
+	row, found, err := lookup(r.sql.TransactionGetLockByIntentID(ctx, client, intentID.UUID()))
 	if err != nil {
 		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking transaction intent")
+	}
+	if !found {
+		return nil, false, nil
 	}
 
 	stored, err := r.decoder.Transaction(row)
@@ -103,10 +92,7 @@ func (r *TransactionRepo) UpdateDecision(
 	ctx context.Context,
 	value *transactiondomain.Transaction,
 ) (int64, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return 0, err
-	}
+	client := r.TxClient(ctx)
 	affected, err := r.sql.TransactionUpdateDecision(ctx, client, r.encoder.TransactionDecision(value))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "updating transaction decision")
@@ -120,10 +106,7 @@ func (r *TransactionRepo) UpdateSigningAttempt(
 	value *transactiondomain.Transaction,
 	previous ids.AttemptID,
 ) (int64, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return 0, err
-	}
+	client := r.TxClient(ctx)
 	affected, err := r.sql.TransactionUpdateSigningAttempt(
 		ctx,
 		client,
@@ -141,10 +124,7 @@ func (r *TransactionRepo) UpdateResult(
 	value *transactiondomain.Transaction,
 	attempt ids.AttemptID,
 ) (int64, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return 0, err
-	}
+	client := r.TxClient(ctx)
 	affected, err := r.sql.TransactionUpdateResult(ctx, client, r.encoder.TransactionResult(value, attempt))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing exact transaction result")
@@ -158,10 +138,7 @@ func (r *TransactionRepo) UpdateParticipation(
 	value *transactiondomain.Transaction,
 	attemptID ids.AttemptID,
 ) (int64, error) {
-	client, err := r.database.transactionClient(ctx)
-	if err != nil {
-		return 0, err
-	}
+	client := r.TxClient(ctx)
 	affected, err := r.sql.TransactionUpdateParticipation(
 		ctx,
 		client,
@@ -179,7 +156,7 @@ func (r *TransactionRepo) SelectAll(
 	ctx context.Context,
 	pager paging.PagerSQL, states ...transactiondomain.State,
 ) ([]*transactiondomain.Transaction, error) {
-	rows, err := r.sql.TransactionSelectAll(ctx, r.database.client(ctx), sqlc.TransactionSelectAllParams{
+	rows, err := r.sql.TransactionSelectAll(ctx, r.Client(ctx), sqlc.TransactionSelectAllParams{
 		States:  stateNames(states),
 		OrderBy: pager.Field(), OrderDesc: pager.Desc(),
 		PageOffset: postgresInt64(pager.Offset()), PageLimit: postgresInt64(pager.Limit()),
@@ -199,7 +176,7 @@ func (r *TransactionRepo) SelectAll(
 func (r *TransactionRepo) Count(ctx context.Context, states ...transactiondomain.State) (int64, error) {
 	count, err := r.sql.TransactionCount(
 		ctx,
-		r.database.client(ctx),
+		r.Client(ctx),
 		stateNames(states),
 	)
 	if err != nil {
@@ -213,7 +190,7 @@ func (r *TransactionRepo) Count(ctx context.Context, states ...transactiondomain
 // signature landed. It runs on the plain client, not a caller's transaction:
 // the sweep is a background repair over every due row at once.
 func (r *TransactionRepo) ExpireSweep(ctx context.Context, now time.Time) (int64, error) {
-	affected, err := r.sql.TransactionExpireSweep(ctx, r.database.client(ctx), encodeTimestamp(now))
+	affected, err := r.sql.TransactionExpireSweep(ctx, r.Client(ctx), pgconv.Timestamptz(now))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "expiring transaction intents")
 	}

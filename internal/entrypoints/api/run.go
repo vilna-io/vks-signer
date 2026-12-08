@@ -119,7 +119,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 
 	// API never creates or replaces signer identity: it loads
 	// what the signer process durably wrote, and refuses to start otherwise.
-	repo := postgres.NewIdentityRepo(postgres.NewDatabase(pool))
+	repo := postgres.NewIdentityRepo(postgres.NewHandle(pool))
 	custodian, err := bootstrap.OpenAPICustody(ctx, cfg.SignerData.Dir, repo)
 	if err != nil {
 		return werr.Wrapf(err, "opening api identity custody")

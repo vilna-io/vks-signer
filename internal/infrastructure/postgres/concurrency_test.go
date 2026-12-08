@@ -12,12 +12,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
-type concurrentInsert func(context.Context, *postgres.Database) (bool, error)
+type concurrentInsert func(context.Context, postgres.Handle) (bool, error)
 
 type immutableRaceFixture struct {
 	table          string
@@ -29,9 +28,9 @@ type immutableRaceFixture struct {
 
 // Every immutable create is raced here by two transactions that both observed
 // no persisted row: whichever wins the unique-index insert inserts, and the
-// loser must either converge on the winner's row ("not inserted", no error)
-// or refuse with a typed conflict -- never a raw storage failure and never a
-// silent overwrite. The account epoch axis has no immutable input beyond its
+// loser reports "not inserted" with no error -- never a raw storage failure and
+// never a silent overwrite. Whether the row it lost to is its own repeat or a
+// reuse is the caller's to read back; the services' tests pin that answer. The account epoch axis has no immutable input beyond its
 // own identity (its state columns move by UPDATE, not INSERT), so it has no
 // row here: its birth race is the account's, inside Create.
 func TestImmutableCreates_ConcurrentTransactionsConvergeOrReject(t *testing.T) {
@@ -39,7 +38,7 @@ func TestImmutableCreates_ConcurrentTransactionsConvergeOrReject(t *testing.T) {
 
 	testCases := []struct {
 		name    string
-		prepare func(*testing.T, *postgres.Database) immutableRaceFixture
+		prepare func(*testing.T, postgres.Handle) immutableRaceFixture
 	}{
 		{name: "vault", prepare: prepareVaultRace},
 		{name: "account", prepare: prepareAccountRace},
@@ -54,7 +53,7 @@ func TestImmutableCreates_ConcurrentTransactionsConvergeOrReject(t *testing.T) {
 			t.Parallel()
 
 			testDB := newRepositoryTestDatabase(t)
-			fixture := testCase.prepare(t, postgres.NewDatabase(testDB.owner))
+			fixture := testCase.prepare(t, postgres.NewHandle(testDB.owner))
 			barrier := pgtest.InstallInsertBarrier(t, testDB.shared, fixture.table)
 
 			sameResults := runConcurrentInsert(t, testDB, barrier, fixture.sameLeft, fixture.sameRight)
@@ -68,7 +67,12 @@ func TestImmutableCreates_ConcurrentTransactionsConvergeOrReject(t *testing.T) {
 			differentResults := runConcurrentInsert(
 				t, testDB, barrier, fixture.differentLeft, fixture.differentRight,
 			)
-			assertOneReplayConflict(t, differentResults)
+			require.NoError(t, differentResults[0].err)
+			require.NoError(t, differentResults[1].err)
+			require.ElementsMatch(t, []bool{true, false}, []bool{
+				differentResults[0].inserted,
+				differentResults[1].inserted,
+			})
 		})
 	}
 }
@@ -76,19 +80,19 @@ func TestImmutableCreates_ConcurrentTransactionsConvergeOrReject(t *testing.T) {
 // The one-live-attempt lease over an account epoch is the SECOND thing an
 // ON CONFLICT DO NOTHING insert can silently lose, and losing it is temporary:
 // the slot is held by an attempt that has not finished, so the fresh
-// identifier becomes insertable the moment it does. The repository must say so
-// with account.ErrAttemptStillLive, because the worker chooses the wire code
-// by exactly that sentinel — a permanent refusal here makes the Hub close the
-// replacement it minted, and the account stays uncovered for good.
+// identifier becomes insertable the moment it does. The repository reports it
+// as an insert that matched nothing; the service reads the identifier back,
+// finds no row under it and answers with account.ErrAttemptStillLive, because
+// the worker chooses the wire code by exactly that sentinel.
 //
 // Driven directly rather than through the two-transaction barrier above: the
 // race and the sequential form reach the same index and the same branch, and
 // the sequential one names the condition without a timing window.
-func TestAFreshIdentifierThatLostTheLiveSlotIsRefusedAsTemporary(t *testing.T) {
+func TestAFreshIdentifierThatLostTheLiveSlotInsertsNothing(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	_, seeded := repositoryTestSeededAccount(t, database)
 	attempts := postgres.NewCeremonyAttemptRepo(database)
 
@@ -108,12 +112,12 @@ func TestAFreshIdentifierThatLostTheLiveSlotIsRefusedAsTemporary(t *testing.T) {
 
 	inserted, err = attempts.Insert(t.Context(), fresh)
 
+	require.NoError(t, err)
 	require.False(t, inserted)
-	require.ErrorIs(t, err, account.ErrAttemptNotRemintable)
-	require.ErrorIs(t, err, account.ErrAttemptStillLive,
-		"a slot held by an unfinished attempt was reported as a permanent refusal")
-	require.NotErrorIs(t, err, account.ErrAttemptConflict,
-		"losing the live slot was reported as identifier reuse")
+
+	_, found, err := attempts.GetByAttemptID(t.Context(), fresh.AttemptID)
+	require.NoError(t, err)
+	require.False(t, found, "the identifier that lost the live slot stored a row")
 }
 
 type concurrentInsertResult struct {
@@ -135,7 +139,7 @@ func runConcurrentInsert(
 	leftDB := newConcurrentDatabase(t, testDB)
 	rightDB := newConcurrentDatabase(t, testDB)
 	results := make(chan concurrentInsertResult, 2)
-	start := func(database *postgres.Database, insert concurrentInsert) {
+	start := func(database postgres.Handle, insert concurrentInsert) {
 		go func() {
 			var inserted bool
 			err := postgres.NewManager(database).Do(t.Context(), func(ctx context.Context) error {
@@ -158,7 +162,7 @@ func runConcurrentInsert(
 	return [2]concurrentInsertResult{<-results, <-results}
 }
 
-func newConcurrentDatabase(t *testing.T, testDB *testDatabase) *postgres.Database {
+func newConcurrentDatabase(t *testing.T, testDB *testDatabase) postgres.Handle {
 	t.Helper()
 
 	conn, err := pgx.Connect(t.Context(), testDB.databaseDSN)
@@ -167,43 +171,12 @@ func newConcurrentDatabase(t *testing.T, testDB *testDatabase) *postgres.Databas
 	cleanupContext := context.WithoutCancel(t.Context())
 	t.Cleanup(func() { require.NoError(t, conn.Close(cleanupContext)) })
 
-	return postgres.NewDatabase(conn)
-}
-
-func assertOneReplayConflict(t *testing.T, results [2]concurrentInsertResult) {
-	t.Helper()
-
-	var inserted int
-	var replayed int
-	for _, result := range results {
-		if result.err == nil {
-			require.True(t, result.inserted)
-			inserted++
-
-			continue
-		}
-
-		require.True(t, isTypedConflict(result.err),
-			"concurrent conflict must remain a typed public error: %v", result.err)
-		require.False(t, result.inserted)
-		replayed++
-	}
-	require.Equal(t, 1, inserted)
-	require.Equal(t, 1, replayed)
-}
-
-// isTypedConflict accepts every insert adapter's raise form uniformly: the
-// vault/account/transaction immutable-input refusals and the material and
-// certificate axis conflicts all resolve to a Conflict-kind errorz sentinel.
-func isTypedConflict(err error) bool {
-	resolved := errorz.Resolve(err)
-
-	return resolved != nil && resolved.Kind == errorz.Conflict
+	return postgres.NewHandle(conn)
 }
 
 // repositoryTestSeededVault inserts one vault as a subject for the fixtures
 // below, and returns it.
-func repositoryTestSeededVault(t *testing.T, database *postgres.Database) *vault.Vault {
+func repositoryTestSeededVault(t *testing.T, database postgres.Handle) *vault.Vault {
 	t.Helper()
 
 	parent := repositoryTestVault(uuid.Must(uuid.NewV7()))
@@ -214,7 +187,7 @@ func repositoryTestSeededVault(t *testing.T, database *postgres.Database) *vault
 	return parent
 }
 
-func prepareVaultRace(_ *testing.T, _ *postgres.Database) immutableRaceFixture {
+func prepareVaultRace(_ *testing.T, _ postgres.Handle) immutableRaceFixture {
 	same := repositoryTestVault(uuid.MustParse("01993c3c-0000-7000-8000-000000000301"))
 	// Two fresh manifests under one id: the winner's hash claims the id, and
 	// the loser's differs under it.
@@ -227,7 +200,7 @@ func prepareVaultRace(_ *testing.T, _ *postgres.Database) immutableRaceFixture {
 	}
 }
 
-func prepareAccountRace(t *testing.T, database *postgres.Database) immutableRaceFixture {
+func prepareAccountRace(t *testing.T, database postgres.Handle) immutableRaceFixture {
 	t.Helper()
 
 	parent := repositoryTestSeededVault(t, database)
@@ -263,7 +236,7 @@ func prepareAccountRace(t *testing.T, database *postgres.Database) immutableRace
 	}
 }
 
-func prepareTransactionRace(t *testing.T, database *postgres.Database) immutableRaceFixture {
+func prepareTransactionRace(t *testing.T, database postgres.Handle) immutableRaceFixture {
 	t.Helper()
 
 	_, value := repositoryTestSeededAccount(t, database)
@@ -281,7 +254,7 @@ func prepareTransactionRace(t *testing.T, database *postgres.Database) immutable
 	}
 }
 
-func prepareAttemptRace(t *testing.T, database *postgres.Database) immutableRaceFixture {
+func prepareAttemptRace(t *testing.T, database postgres.Handle) immutableRaceFixture {
 	t.Helper()
 
 	_, value := repositoryTestSeededAccount(t, database)
@@ -303,7 +276,7 @@ func prepareAttemptRace(t *testing.T, database *postgres.Database) immutableRace
 // from: the certificates and materials of the different-pairs below sit on
 // key epoch 1, whose account_epochs row must exist before either FK accepts
 // them.
-func repositoryTestLaterEpoch(t *testing.T, database *postgres.Database, value *account.Account) {
+func repositoryTestLaterEpoch(t *testing.T, database postgres.Handle, value *account.Account) {
 	t.Helper()
 
 	now := repositoryTestTime()
@@ -315,7 +288,7 @@ func repositoryTestLaterEpoch(t *testing.T, database *postgres.Database, value *
 	require.True(t, inserted)
 }
 
-func prepareCertificateRace(t *testing.T, database *postgres.Database) immutableRaceFixture {
+func prepareCertificateRace(t *testing.T, database postgres.Handle) immutableRaceFixture {
 	t.Helper()
 
 	_, value := repositoryTestSeededAccount(t, database)
@@ -332,7 +305,7 @@ func prepareCertificateRace(t *testing.T, database *postgres.Database) immutable
 	}
 }
 
-func prepareMaterialRace(t *testing.T, database *postgres.Database) immutableRaceFixture {
+func prepareMaterialRace(t *testing.T, database postgres.Handle) immutableRaceFixture {
 	t.Helper()
 
 	_, value := repositoryTestSeededAccount(t, database)
@@ -350,37 +323,39 @@ func prepareMaterialRace(t *testing.T, database *postgres.Database) immutableRac
 }
 
 func vaultInsert(value *vault.Vault) concurrentInsert {
-	return func(ctx context.Context, database *postgres.Database) (bool, error) {
+	return func(ctx context.Context, database postgres.Handle) (bool, error) {
 		return postgres.NewVaultRepo(database).Insert(ctx, value.Clone())
 	}
 }
 
 func accountCreate(value *account.Account, epoch *account.Epoch) concurrentInsert {
-	return func(ctx context.Context, database *postgres.Database) (bool, error) {
-		return postgres.NewAccountRepo(database).Create(ctx, value.Clone(), epoch.Clone())
+	return func(ctx context.Context, database postgres.Handle) (bool, error) {
+		created, _, err := postgres.NewAccountRepo(database).Create(ctx, value.Clone(), epoch.Clone())
+
+		return created, err
 	}
 }
 
 func transactionInsert(value *transactiondomain.Transaction) concurrentInsert {
-	return func(ctx context.Context, database *postgres.Database) (bool, error) {
+	return func(ctx context.Context, database postgres.Handle) (bool, error) {
 		return postgres.NewTransactionRepo(database).Insert(ctx, value.Clone())
 	}
 }
 
 func attemptInsert(value *account.Attempt) concurrentInsert {
-	return func(ctx context.Context, database *postgres.Database) (bool, error) {
+	return func(ctx context.Context, database postgres.Handle) (bool, error) {
 		return postgres.NewCeremonyAttemptRepo(database).Insert(ctx, value.Clone())
 	}
 }
 
 func certificateInsert(value *account.Certificate) concurrentInsert {
-	return func(ctx context.Context, database *postgres.Database) (bool, error) {
+	return func(ctx context.Context, database postgres.Handle) (bool, error) {
 		return postgres.NewCertificateRepo(database).Insert(ctx, value.Clone())
 	}
 }
 
 func materialInsert(value *account.Material) concurrentInsert {
-	return func(ctx context.Context, database *postgres.Database) (bool, error) {
+	return func(ctx context.Context, database postgres.Handle) (bool, error) {
 		return postgres.NewMaterialRepo(database).Insert(ctx, value.Clone())
 	}
 }

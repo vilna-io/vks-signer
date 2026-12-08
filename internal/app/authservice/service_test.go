@@ -59,7 +59,7 @@ type fixture struct {
 func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
 	t.Helper()
 	db := pgtest.New(t, "../../../database/postgres/migrations")
-	database := postgres.NewDatabase(db.Pool(t))
+	database := postgres.NewHandle(db.Pool(t))
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
 	fixture := &fixture{

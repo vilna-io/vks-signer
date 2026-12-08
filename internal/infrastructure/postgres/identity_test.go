@@ -20,19 +20,21 @@ func TestIdentityRepo_PreservesTheEncryptedSingletonWithoutReplacement(t *testin
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewIdentityRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewIdentityRepo(postgres.NewHandle(testDB.owner))
 
-	found, err := repo.Get(t.Context())
+	absent, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
-	require.Nil(t, found)
+	require.False(t, present, "a first boot has no identity")
+	require.Nil(t, absent)
 
 	want := repositoryIdentityBundle(t)
 	inserted, err := repo.Insert(t.Context(), want)
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	found, err = repo.Get(t.Context())
+	found, present, err := repo.Get(t.Context())
 	require.NoError(t, err)
+	require.True(t, present)
 	require.Equal(t, want, found)
 
 	replacement := repositoryIdentityBundle(t)
@@ -40,8 +42,9 @@ func TestIdentityRepo_PreservesTheEncryptedSingletonWithoutReplacement(t *testin
 	require.NoError(t, err)
 	require.False(t, inserted)
 
-	found, err = repo.Get(t.Context())
+	found, present, err = repo.Get(t.Context())
 	require.NoError(t, err)
+	require.True(t, present)
 	require.Equal(t, want, found)
 }
 
@@ -49,7 +52,7 @@ func TestIdentityRepo_RejectsAStoredFingerprintMismatch(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewIdentityRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewIdentityRepo(postgres.NewHandle(testDB.owner))
 	want := repositoryIdentityBundle(t)
 	inserted, err := repo.Insert(t.Context(), want)
 	require.NoError(t, err)
@@ -62,8 +65,9 @@ func TestIdentityRepo_RejectsAStoredFingerprintMismatch(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	_, err = repo.Get(t.Context())
+	_, present, err := repo.Get(t.Context())
 	require.ErrorContains(t, err, "fingerprint")
+	require.False(t, present)
 }
 
 func repositoryIdentityBundle(t *testing.T) *domainsigner.Bundle {

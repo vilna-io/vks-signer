@@ -57,7 +57,7 @@ func Wire(
 		workersannouncementresponder.ProviderSet,
 		announcementresponder.ProviderSet,
 
-		ProvideDatabase,
+		ProvideHandle,
 		ProvideBackend,
 		ProvideChainSet,
 		ProvideAccountDescriptors,
@@ -90,7 +90,7 @@ func WireReconciler(
 		auditservice.SignerProviderSet,
 		accountservice.CeremoniesProviderSet,
 
-		ProvideDatabase,
+		ProvideHandle,
 		ProvideClock,
 	))
 }

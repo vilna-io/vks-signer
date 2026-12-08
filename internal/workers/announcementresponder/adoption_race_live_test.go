@@ -212,7 +212,7 @@ func TestAReusedAttemptIdentifierAdmitsNoAccountAtAll(t *testing.T) {
 // produces.
 type raceStage struct {
 	database   *pgtest.Database
-	handle     *postgres.Database
+	handle     postgres.Handle
 	manager    *postgres.Manager
 	self       *liveSigner
 	accounts   *accountservice.Lifecycle
@@ -226,7 +226,7 @@ func newRaceStage(t *testing.T) *raceStage {
 	t.Helper()
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
-	handle := postgres.NewDatabase(database.Pool(t))
+	handle := postgres.NewHandle(database.Pool(t))
 	self := newRaceSigner(t, handle)
 	seedSettingsRow(t, self, "race-stage")
 
@@ -363,7 +363,7 @@ func (r *raceStage) seedAccount(t *testing.T, sample *fixture) {
 	require.NoError(t, err)
 
 	require.NoError(t, r.manager.Do(t.Context(), func(ctx context.Context) error {
-		accountInserted, insertErr := postgres.NewAccountRepo(r.handle).Create(ctx, created, &account.Epoch{
+		accountInserted, _, insertErr := postgres.NewAccountRepo(r.handle).Create(ctx, created, &account.Epoch{
 			AccountID: created.AccountID, KeyEpoch: created.KeyEpoch,
 			State:     account.EpochStatePreparing,
 			CreatedAt: testNow(), UpdatedAt: testNow(),
@@ -511,7 +511,7 @@ func settleRace(t *testing.T, answers [2]raceAnswer, loserCode pairing.ErrorCode
 // newRaceSigner is the identity half of the product harness, over a database
 // that carries its row: the same fixture the product-path tests use, without
 // the services they build on it.
-func newRaceSigner(t *testing.T, handle *postgres.Database) *liveSigner {
+func newRaceSigner(t *testing.T, handle postgres.Handle) *liveSigner {
 	t.Helper()
 
 	public, private, err := coreidentity.Generate(rand.Reader)

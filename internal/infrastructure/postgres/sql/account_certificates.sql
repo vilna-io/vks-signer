@@ -26,8 +26,3 @@ SELECT *
 FROM account_certificates
 WHERE account_id = sqlc.arg('account_id')
   AND key_epoch = sqlc.arg('key_epoch');
-
--- name: AccountCertificateFindByHash :one
-SELECT *
-FROM account_certificates
-WHERE certificate_hash = sqlc.arg('certificate_hash');

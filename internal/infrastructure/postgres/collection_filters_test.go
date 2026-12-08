@@ -15,7 +15,7 @@ import (
 func TestTransactionStateFiltersCountAndPageTheSameEightStateCollection(t *testing.T) {
 	t.Parallel()
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 	repo := postgres.NewTransactionRepo(database)
 	empty, err := repo.SelectAll(
@@ -169,7 +169,7 @@ func TestTransactionStateFiltersCountAndPageTheSameEightStateCollection(t *testi
 func TestVaultStateFiltersPreserveORCountsEmptyPagesAndTiedOrder(t *testing.T) {
 	t.Parallel()
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 	repo := postgres.NewVaultRepo(database)
 	for index, state := range []vault.State{vault.StateInvited, vault.StateExpired, vault.StateInvited, vault.StateExpired} {

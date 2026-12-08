@@ -408,12 +408,15 @@ func TestTheDatabaseAdmitsOneLiveAttemptPerEpochAndKind(t *testing.T) {
 	second := attemptRowFor(live.adoption(seeded,
 		ids.AttemptID(uuid.Must(uuid.NewV7())), account.AttemptKindDKG))
 
+	inserted := true
 	insertErr := live.manager.Do(t.Context(), func(ctx context.Context) error {
-		_, err := attempts.Insert(ctx, second)
+		var err error
+		inserted, err = attempts.Insert(ctx, second)
 
 		return err
 	})
-	require.Error(t, insertErr, "the database admitted a second live attempt for one account epoch")
+	require.NoError(t, insertErr)
+	require.False(t, inserted, "the database admitted a second live attempt for one account epoch")
 
 	stored, _, err := live.ceremonies.Attempt(t.Context(), first)
 	require.NoError(t, err)

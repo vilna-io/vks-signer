@@ -106,19 +106,20 @@ type admitAccounts struct {
 	epochs int
 }
 
+//nolint:revive // Two booleans of different meaning; the port names them (created, vaultHeld).
 func (a *admitAccounts) Create(
 	_ context.Context,
 	value *account.Account,
 	_ *account.Epoch,
-) (bool, error) {
+) (bool, bool, error) {
 	if _, exists := a.stored[value.AccountID]; exists {
-		return false, nil
+		return false, false, nil
 	}
 
 	a.stored[value.AccountID] = value.Clone()
 	a.epochs++
 
-	return true, nil
+	return true, false, nil
 }
 
 func (a *admitAccounts) GetByAccountID(

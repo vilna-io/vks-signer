@@ -50,7 +50,7 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 	t.Helper()
 	db := pgtest.New(t, "../../../database/postgres/migrations")
 	pool := db.Pool(t)
-	database := postgres.NewDatabase(pool)
+	database := postgres.NewHandle(pool)
 	repo := postgres.NewIdentityRepo(database)
 	dir := t.TempDir()
 	require.NoError(t, os.Chmod(dir, 0700))

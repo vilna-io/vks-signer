@@ -8,8 +8,6 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -18,6 +16,7 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/pgconv"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
@@ -29,34 +28,39 @@ func (*Encoder) HubPairingInsert(value *pairing.HubPairing) sqlc.HubPairingInser
 	return sqlc.HubPairingInsertParams{
 		HubID: value.HubID.UUID(), IdentityPublicKey: value.IdentityPublicKey,
 		IdentityFingerprint: value.IdentityFingerprint, Endpoint: value.Endpoint,
-		SessionGeneration: value.SessionGeneration, PairedAt: timestamp(value.PairedAt),
-		CreatedAt: timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		SessionGeneration: value.SessionGeneration, PairedAt: pgconv.Timestamptz(value.PairedAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
 }
 
 func (*Encoder) VaultInsert(value *vault.Vault) sqlc.VaultInsertParams {
 	return sqlc.VaultInsertParams{
 		VaultID: value.VaultID.UUID(), VaultHash: value.VaultHash, State: string(value.State),
-		ManifestCanonical: value.Manifest.Canonical(), ReceivedAt: timestamp(value.ReceivedAt),
-		ExpiresAt: timestamp(value.ExpiresAt), CreatedAt: timestamp(value.CreatedAt),
-		UpdatedAt: timestamp(value.UpdatedAt),
+		ManifestCanonical: value.Manifest.Canonical(), ReceivedAt: pgconv.Timestamptz(value.ReceivedAt),
+		ExpiresAt: pgconv.Timestamptz(value.ExpiresAt), CreatedAt: pgconv.Timestamptz(value.CreatedAt),
+		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
 }
 
 func (*Encoder) VaultDecision(value *vault.Vault) sqlc.VaultUpdateDecisionParams {
 	params := sqlc.VaultUpdateDecisionParams{
-		State: string(value.State), Decision: nullText(), DecisionSource: nullText(),
-		DecisionArtifactBytes: nil, DecisionArtifactHash: nullText(),
-		DecidedAt: nullTimestamp(), UpdatedAt: timestamp(value.UpdatedAt), VaultID: value.VaultID.UUID(),
+		State:                 string(value.State),
+		Decision:              pgconv.TextNullable(null.Null[string]{}),
+		DecisionSource:        pgconv.TextNullable(null.Null[string]{}),
+		DecisionArtifactBytes: nil,
+		DecisionArtifactHash:  pgconv.TextNullable(null.Null[string]{}),
+		DecidedAt:             pgconv.TimestamptzNullable(null.Null[time.Time]{}),
+		UpdatedAt:             pgconv.Timestamptz(value.UpdatedAt),
+		VaultID:               value.VaultID.UUID(),
 	}
 	if value.Acceptance != nil {
 		// The decision word is the state itself: a decided vault is accepted
 		// or rejected, and vaults_decision_check admits exactly those two.
-		params.Decision = text(string(value.State))
-		params.DecisionSource = text(string(value.Acceptance.Source))
+		params.Decision = pgconv.Text(string(value.State))
+		params.DecisionSource = pgconv.Text(string(value.Acceptance.Source))
 		params.DecisionArtifactBytes = value.Acceptance.ArtifactBytes
-		params.DecisionArtifactHash = text(value.Acceptance.ArtifactHash)
-		params.DecidedAt = timestamp(value.Acceptance.DecidedAt)
+		params.DecisionArtifactHash = pgconv.Text(value.Acceptance.ArtifactHash)
+		params.DecidedAt = pgconv.Timestamptz(value.Acceptance.DecidedAt)
 	}
 
 	return params
@@ -68,30 +72,34 @@ func (*Encoder) AccountInsert(value *account.Account) sqlc.AccountInsertParams {
 		AddressFormat: string(value.AddressFormat), ChainFamily: string(value.Family),
 		Suite: string(value.Suite), KeyEpoch: value.KeyEpoch, State: string(value.State),
 		ManifestCanonical: value.Manifest.Canonical(), AccountManifestHash: value.AccountManifestHash,
-		CreatedAt: timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
 }
 
 func (*Encoder) AccountProjection(value *account.Account) sqlc.AccountUpdateProjectionParams {
 	return sqlc.AccountUpdateProjectionParams{
-		State: string(value.State), KeyEpoch: value.KeyEpoch, PublicKey: value.PublicKey,
-		Address: textNull(value.Address), ActiveCertificateHash: textNull(value.ActiveCertificateHash),
-		FailureCode: textNull(value.FailureCode),
-		UpdatedAt:   timestamp(value.UpdatedAt), AccountID: value.AccountID.UUID(),
+		State:                 string(value.State),
+		KeyEpoch:              value.KeyEpoch,
+		PublicKey:             value.PublicKey,
+		Address:               pgconv.TextNullable(value.Address),
+		ActiveCertificateHash: pgconv.TextNullable(value.ActiveCertificateHash),
+		FailureCode:           pgconv.TextNullable(value.FailureCode),
+		UpdatedAt:             pgconv.Timestamptz(value.UpdatedAt),
+		AccountID:             value.AccountID.UUID(),
 	}
 }
 
 func (*Encoder) EpochInsert(value *account.Epoch) sqlc.AccountEpochInsertParams {
 	return sqlc.AccountEpochInsertParams{
 		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch, State: string(value.State),
-		CreatedAt: timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
 }
 
 func (*Encoder) EpochState(value *account.Epoch) sqlc.AccountEpochUpdateStateParams {
 	return sqlc.AccountEpochUpdateStateParams{
-		State: string(value.State), FailureCode: textNull(value.FailureCode),
-		FailureDetail: textNull(value.FailureDetail), UpdatedAt: timestamp(value.UpdatedAt),
+		State: string(value.State), FailureCode: pgconv.TextNullable(value.FailureCode),
+		FailureDetail: pgconv.TextNullable(value.FailureDetail), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch,
 	}
 }
@@ -101,13 +109,13 @@ func (*Encoder) MaterialInsert(value *account.Material) sqlc.KeyMaterialInsertPa
 		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch, State: string(value.State),
 		SealedBytes: value.SealedBytes, SealedHash: value.SealedHash,
 		PublicKey: value.PublicKey, Suite: string(value.Suite), BackendVersion: value.BackendVersion,
-		CreatedAt: timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
 }
 
 func (*Encoder) MaterialState(value *account.Material) sqlc.KeyMaterialUpdateStateParams {
 	return sqlc.KeyMaterialUpdateStateParams{
-		State: string(value.State), UpdatedAt: timestamp(value.UpdatedAt),
+		State: string(value.State), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch,
 	}
 }
@@ -117,7 +125,7 @@ func (*Encoder) CertificateInsert(value *account.Certificate) sqlc.AccountCertif
 		AccountID: value.AccountID.UUID(), KeyEpoch: value.KeyEpoch,
 		CertificateBytes: value.CertificateBytes, CertificateHash: value.CertificateHash,
 		AcceptanceBytes: value.AcceptanceBytes, AcceptanceHash: value.AcceptanceHash,
-		CreatedAt: timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
 }
 
@@ -126,17 +134,17 @@ func (*Encoder) AttemptInsert(value *account.Attempt) sqlc.CeremonyAttemptInsert
 		AttemptID: value.AttemptID.UUID(), AccountID: value.AccountID.UUID(),
 		KeyEpoch: value.KeyEpoch, Kind: string(value.Kind), State: string(value.State),
 		RequestBytes: value.RequestBytes, RequestHash: value.RequestHash,
-		ExpiresAt: timestamp(value.ExpiresAt), CreatedAt: timestamp(value.CreatedAt),
-		UpdatedAt: timestamp(value.UpdatedAt),
+		ExpiresAt: pgconv.Timestamptz(value.ExpiresAt), CreatedAt: pgconv.Timestamptz(value.CreatedAt),
+		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
 }
 
 func (*Encoder) AttemptOutcome(value *account.Attempt) sqlc.CeremonyAttemptUpdateOutcomeParams {
 	return sqlc.CeremonyAttemptUpdateOutcomeParams{
 		State: string(value.State), ResponseBytes: value.ResponseBytes,
-		ResponseHash: textNull(value.ResponseHash), ErrorCode: textNull(value.ErrorCode),
-		ErrorDetail: textNull(value.ErrorDetail), StartedAt: timestampNull(value.StartedAt),
-		EndedAt: timestampNull(value.EndedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		ResponseHash: pgconv.TextNullable(value.ResponseHash), ErrorCode: pgconv.TextNullable(value.ErrorCode),
+		ErrorDetail: pgconv.TextNullable(value.ErrorDetail), StartedAt: pgconv.TimestamptzNullable(value.StartedAt),
+		EndedAt: pgconv.TimestamptzNullable(value.EndedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 		AttemptID: value.AttemptID.UUID(),
 	}
 }
@@ -161,9 +169,9 @@ func (*Encoder) TransactionInsert(
 		IntentID: value.IntentID.UUID(), AccountID: value.AccountID.UUID(),
 		KeyEpoch: value.KeyEpoch, Kind: string(value.Kind), ChainGid: value.ChainGID,
 		State: string(value.State), IntentBytes: value.IntentBytes, IntentHash: value.IntentHash,
-		View: json.RawMessage(stored), FailureCode: textNull(value.FailureCode),
-		ReceivedAt: timestamp(value.ReceivedAt), ExpiresAt: timestamp(value.ExpiresAt),
-		CreatedAt: timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		View: json.RawMessage(stored), FailureCode: pgconv.TextNullable(value.FailureCode),
+		ReceivedAt: pgconv.Timestamptz(value.ReceivedAt), ExpiresAt: pgconv.Timestamptz(value.ExpiresAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}, nil
 }
 
@@ -195,16 +203,21 @@ type storedView struct {
 
 func (*Encoder) TransactionDecision(value *transactiondomain.Transaction) sqlc.TransactionUpdateDecisionParams {
 	params := sqlc.TransactionUpdateDecisionParams{
-		State: string(value.State), Decision: nullText(), DecisionSource: nullText(),
-		DecisionArtifactBytes: nil, DecisionArtifactHash: nullText(),
-		DecidedAt: nullTimestamp(), UpdatedAt: timestamp(value.UpdatedAt), IntentID: value.IntentID.UUID(),
+		State:                 string(value.State),
+		Decision:              pgconv.TextNullable(null.Null[string]{}),
+		DecisionSource:        pgconv.TextNullable(null.Null[string]{}),
+		DecisionArtifactBytes: nil,
+		DecisionArtifactHash:  pgconv.TextNullable(null.Null[string]{}),
+		DecidedAt:             pgconv.TimestamptzNullable(null.Null[time.Time]{}),
+		UpdatedAt:             pgconv.Timestamptz(value.UpdatedAt),
+		IntentID:              value.IntentID.UUID(),
 	}
 	if value.Decision != nil {
-		params.Decision = text(string(value.Decision.Decision))
-		params.DecisionSource = text(string(value.Decision.Source))
+		params.Decision = pgconv.Text(string(value.Decision.Decision))
+		params.DecisionSource = pgconv.Text(string(value.Decision.Source))
 		params.DecisionArtifactBytes = value.Decision.ArtifactBytes
-		params.DecisionArtifactHash = text(value.Decision.ArtifactHash)
-		params.DecidedAt = timestamp(value.Decision.DecidedAt)
+		params.DecisionArtifactHash = pgconv.Text(value.Decision.ArtifactHash)
+		params.DecidedAt = pgconv.Timestamptz(value.Decision.DecidedAt)
 	}
 
 	return params
@@ -219,10 +232,10 @@ func (*Encoder) TransactionSigningAttempt(
 	previous ids.AttemptID,
 ) sqlc.TransactionUpdateSigningAttemptParams {
 	return sqlc.TransactionUpdateSigningAttemptParams{
-		SigningAttemptID:  pgtype.UUID{Bytes: value.SigningAttemptID.UUID(), Valid: !value.SigningAttemptID.IsZero()},
-		UpdatedAt:         timestamp(value.UpdatedAt),
+		SigningAttemptID:  pgconv.UUIDZeroIsNull(value.SigningAttemptID.UUID()),
+		UpdatedAt:         pgconv.Timestamptz(value.UpdatedAt),
 		IntentID:          value.IntentID.UUID(),
-		PreviousAttemptID: pgtype.UUID{Bytes: previous.UUID(), Valid: !previous.IsZero()},
+		PreviousAttemptID: pgconv.UUIDZeroIsNull(previous.UUID()),
 	}
 }
 
@@ -232,8 +245,8 @@ func (*Encoder) TransactionParticipation(
 	attempt ids.AttemptID,
 ) sqlc.TransactionUpdateParticipationParams {
 	return sqlc.TransactionUpdateParticipationParams{
-		UpdatedAt: timestamp(value.UpdatedAt), IntentID: value.IntentID.UUID(),
-		SigningAttemptID: pgtype.UUID{Bytes: attempt.UUID(), Valid: !attempt.IsZero()},
+		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt), IntentID: value.IntentID.UUID(),
+		SigningAttemptID: pgconv.UUIDZeroIsNull(attempt.UUID()),
 	}
 }
 
@@ -246,17 +259,21 @@ func (*Encoder) TransactionResult(
 	value *transactiondomain.Transaction, attempt ids.AttemptID,
 ) sqlc.TransactionUpdateResultParams {
 	params := sqlc.TransactionUpdateResultParams{
-		RawTransaction: nil, TransactionHash: nullText(), ResultPayloadBytes: nil,
-		ResultPayloadHash: nullText(), ResultForm: nullText(),
-		UpdatedAt: timestamp(value.UpdatedAt), IntentID: value.IntentID.UUID(),
-		SigningAttemptID: pgtype.UUID{Bytes: attempt.UUID(), Valid: !attempt.IsZero()},
+		RawTransaction:     nil,
+		TransactionHash:    pgconv.TextNullable(null.Null[string]{}),
+		ResultPayloadBytes: nil,
+		ResultPayloadHash:  pgconv.TextNullable(null.Null[string]{}),
+		ResultForm:         pgconv.TextNullable(null.Null[string]{}),
+		UpdatedAt:          pgconv.Timestamptz(value.UpdatedAt),
+		IntentID:           value.IntentID.UUID(),
+		SigningAttemptID:   pgconv.UUIDZeroIsNull(attempt.UUID()),
 	}
 	if value.Result != nil {
 		params.RawTransaction = value.Result.RawTransaction
-		params.TransactionHash = text(value.Result.TransactionHash)
+		params.TransactionHash = pgconv.Text(value.Result.TransactionHash)
 		params.ResultPayloadBytes = value.Result.PayloadBytes
-		params.ResultPayloadHash = text(value.Result.PayloadHash)
-		params.ResultForm = text(string(value.Result.Form))
+		params.ResultPayloadHash = pgconv.Text(value.Result.PayloadHash)
+		params.ResultForm = pgconv.Text(string(value.Result.Form))
 	}
 
 	return params
@@ -267,66 +284,21 @@ func (*Encoder) AuditInsert(value *audit.Event) sqlc.AuditEventInsertParams {
 	if kind == "" {
 		kind = audit.ActorKindHistoricalUnknown
 	}
-	userID := pgtype.UUID{Bytes: [16]byte{}, Valid: false}
-	login := pgtype.Text{String: "", Valid: false}
+	userID := pgconv.UUIDNullable(null.Null[ids.UserID]{})
+	login := pgconv.TextNullable(null.Null[string]{})
 	if value.Actor != nil {
-		userID = pgtype.UUID{Bytes: value.Actor.UserID.UUID(), Valid: true}
-		login = text(value.Actor.LoginSnapshot)
+		userID = pgconv.UUID(value.Actor.UserID.UUID())
+		login = pgconv.Text(value.Actor.LoginSnapshot)
 	}
 
 	return sqlc.AuditEventInsertParams{
 		ActorKind: string(kind), ActorUserID: userID, ActorLoginSnapshot: login,
 		EventID: value.EventID.UUID(), SignerID: value.SignerID.UUID(),
-		VaultID: uuidNull(value.VaultID), AccountID: uuidNull(value.AccountID),
-		Sequence: value.Sequence, PreviousEventHash: textNull(value.PreviousEventHash),
+		VaultID: pgconv.UUIDNullable(value.VaultID), AccountID: pgconv.UUIDNullable(value.AccountID),
+		Sequence: value.Sequence, PreviousEventHash: pgconv.TextNullable(value.PreviousEventHash),
 		EventType: string(value.EventType), EventPayloadHash: value.EventPayloadHash,
 		CanonicalBytes: value.CanonicalBytes, CanonicalHash: value.CanonicalHash,
 		IdentitySignature: value.IdentitySignature,
-		CreatedAt:         timestamp(value.CreatedAt), UpdatedAt: timestamp(value.UpdatedAt),
+		CreatedAt:         pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
-}
-
-func timestamp(value time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: value, InfinityModifier: pgtype.Finite, Valid: true}
-}
-
-func timestampNull(value null.Null[time.Time]) pgtype.Timestamptz {
-	if !value.Valid {
-		return nullTimestamp()
-	}
-
-	return timestamp(value.Val)
-}
-
-func text(value string) pgtype.Text {
-	return pgtype.Text{String: value, Valid: true}
-}
-
-func textNull(value null.Null[string]) pgtype.Text {
-	if !value.Valid {
-		return nullText()
-	}
-
-	return text(value.Val)
-}
-
-func nullTimestamp() pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: time.Time{}, InfinityModifier: pgtype.Finite, Valid: false}
-}
-
-func nullText() pgtype.Text {
-	return pgtype.Text{String: "", Valid: false}
-}
-
-// uuidNull maps an optional domain identifier to its sqlc form; the audit
-// event's two optional subjects are the only nullable identifiers the encoder
-// carries.
-type uuidValuer interface{ UUID() uuid.UUID }
-
-func uuidNull[T uuidValuer](value null.Null[T]) pgtype.UUID {
-	if !value.Valid {
-		return pgtype.UUID{Bytes: [16]byte{}, Valid: false}
-	}
-
-	return pgtype.UUID{Bytes: value.Val.UUID(), Valid: true}
 }

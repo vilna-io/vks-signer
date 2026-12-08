@@ -197,7 +197,7 @@ type liveTransactions struct {
 	service  *managementFixture
 	manager  *postgres.Manager
 	repo     *postgres.TransactionRepo
-	handle   *postgres.Database
+	handle   postgres.Handle
 	pool     *pgxpool.Pool
 	audit    *auditservice.Chain
 	identity *liveIdentity
@@ -212,7 +212,7 @@ func newLiveTransactions(
 
 	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
 	pool := database.Pool(t)
-	handle := postgres.NewDatabase(pool)
+	handle := postgres.NewHandle(pool)
 
 	identity := seedLiveIdentity(t, handle)
 	manager := postgres.NewManager(handle)
@@ -312,7 +312,7 @@ func (l *liveTransactions) seedAccountAxis(t *testing.T) {
 			return vaultErr
 		}
 
-		inserted, insertErr := postgres.NewAccountRepo(l.handle).Create(ctx, record, epoch)
+		inserted, _, insertErr := postgres.NewAccountRepo(l.handle).Create(ctx, record, epoch)
 		if insertErr != nil {
 			return insertErr
 		}
@@ -426,7 +426,7 @@ func (i *liveIdentity) SignAuditEvent(
 	return coreidentity.Sign(i.private, canonical.DomainAuditEvent, value)
 }
 
-func seedLiveIdentity(t *testing.T, handle *postgres.Database) *liveIdentity {
+func seedLiveIdentity(t *testing.T, handle postgres.Handle) *liveIdentity {
 	t.Helper()
 
 	public, private, err := ed25519.GenerateKey(rand.Reader)

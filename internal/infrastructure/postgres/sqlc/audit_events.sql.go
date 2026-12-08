@@ -33,36 +33,6 @@ func (q *Queries) AuditEventCount(ctx context.Context, db DBTX) (int64, error) {
 	return count, err
 }
 
-const auditEventFindByEventID = `-- name: AuditEventFindByEventID :one
-SELECT event_id, signer_id, vault_id, account_id, sequence, previous_event_hash, event_type, event_payload_hash, canonical_bytes, canonical_hash, identity_signature, created_at, updated_at, actor_kind, actor_user_id, actor_login_snapshot
-FROM audit_events
-WHERE event_id = $1
-`
-
-func (q *Queries) AuditEventFindByEventID(ctx context.Context, db DBTX, eventID uuid.UUID) (AuditEvent, error) {
-	row := db.QueryRow(ctx, auditEventFindByEventID, eventID)
-	var i AuditEvent
-	err := row.Scan(
-		&i.EventID,
-		&i.SignerID,
-		&i.VaultID,
-		&i.AccountID,
-		&i.Sequence,
-		&i.PreviousEventHash,
-		&i.EventType,
-		&i.EventPayloadHash,
-		&i.CanonicalBytes,
-		&i.CanonicalHash,
-		&i.IdentitySignature,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.ActorKind,
-		&i.ActorUserID,
-		&i.ActorLoginSnapshot,
-	)
-	return i, err
-}
-
 const auditEventFindLatestByAccountID = `-- name: AuditEventFindLatestByAccountID :one
 SELECT event_id, signer_id, vault_id, account_id, sequence, previous_event_hash, event_type, event_payload_hash, canonical_bytes, canonical_hash, identity_signature, created_at, updated_at, actor_kind, actor_user_id, actor_login_snapshot
 FROM audit_events

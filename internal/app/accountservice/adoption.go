@@ -177,7 +177,14 @@ func (c *Ceremonies) adoptAttempt(ctx context.Context, candidate *account.Attemp
 
 	inserted, err := c.attempts.Insert(ctx, candidate)
 	if err != nil {
-		return nil, c.explainRefusedInsert(ctx, candidate, err)
+		return nil, werr.Wrapf(err, "inserting the ceremony attempt")
+	}
+
+	if !inserted {
+		err = c.settleLostInsert(ctx, candidate)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	if inserted {
@@ -216,31 +223,64 @@ func (c *Ceremonies) adoptExisting(
 	return existing, nil
 }
 
-// explainRefusedInsert settles what an insert that matched nothing may claim.
+// settleLostInsert settles what an insert that matched nothing may claim. It
+// returns nil when the row under the identifier is this adoption's own.
 //
 // The check above this one reads before it writes, so two concurrent adoptions
 // of one identifier can both pass it; the insert's ON CONFLICT DO NOTHING
-// turns the loser into a no-op, and the repository below classifies both
-// no-op forms itself by reading the identifier back: a row under it carrying
-// different input is identifier reuse, and NO row under it means the conflict
-// was the one-live-attempt lease the schema holds over the account epoch —
-// the remint question, which a fresh identifier may be asked and refused
-// under without anything being reused. The read is load-bearing in both
-// directions: a conflict nobody could read must not travel as one, because
-// the caller writes a security event into the audit chain for identifier
-// reuse and refuses work the Hub is entitled to retry.
-func (c *Ceremonies) explainRefusedInsert(
-	ctx context.Context,
-	candidate *account.Attempt,
-	cause error,
-) error {
-	_, _, readErr := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
-	if readErr != nil {
+// turns the loser into a no-op, and this reads the identifier back to say which
+// no-op it was: a row under it carrying different input is identifier reuse,
+// and NO row under it means the conflict was the one-live-attempt lease the
+// schema holds over the account epoch -- the remint question, which a fresh
+// identifier may be asked and refused under without anything being reused. The
+// read is load-bearing in both directions: a conflict nobody could read must not
+// travel as one, because the caller writes a security event into the audit
+// chain for identifier reuse and refuses work the Hub is entitled to retry.
+//
+// The lease covers dkg and activation only (ceremony_attempts_one_live_per_epoch_kind
+// is partial), so for kind = 'signing' what a no-op with no readable row leaves
+// is a CONCURRENT insert of this same identifier whose transaction has not
+// committed yet -- invisible to this read at READ COMMITTED. That one is
+// answered retryably too, and correctly: if the committing writer's input
+// differs, the identifier-reuse security event is not lost, only deferred to the
+// Hub's retry, where the row IS readable and ErrAttemptConflict is raised with
+// its evidence.
+//
+// Either way it is the remint question rather than identifier reuse: a fresh id
+// that lost the race for one live slot is an ordinary refusal of a legal
+// question, and reporting it as reuse would have the caller file a security
+// event the Hub never earned. So the answer carries ErrAttemptStillLive as well,
+// for the same reason the in-Go check in remintable carries it: the slot is held
+// by an attempt that has not finished, so the refusal ends by itself. Reporting
+// only ErrAttemptNotRemintable made the worker answer STALE_ATTEMPT, which the
+// Hub reads as "this work is over" -- and the replacement it was entitled to
+// mint would be closed because two fresh identifiers raced for one live slot.
+func (c *Ceremonies) settleLostInsert(ctx context.Context, candidate *account.Attempt) error {
+	existing, found, err := c.attempts.GetByAttemptID(ctx, candidate.AttemptID)
+	if err != nil {
 		// Neither answer has been established, so neither may be given.
-		return werr.Wrapf(readErr, "reading back the refused ceremony attempt")
+		return werr.Wrapf(err, "reading back the refused ceremony attempt")
 	}
 
-	return werr.Wrapf(cause, "inserting the ceremony attempt")
+	if !found {
+		return werr.Wrapf(
+			errors.Join(
+				errorz.AccountAttemptNotRemintable,
+				account.ErrAttemptStillLive,
+				account.ErrAttemptNotRemintable,
+			),
+			"inserting the ceremony attempt: another live attempt holds this account epoch",
+		)
+	}
+
+	if existing.SameImmutableInput(candidate) {
+		return nil
+	}
+
+	return werr.Wrapf(
+		errors.Join(errorz.AccountImmutableMismatch, account.ErrAttemptConflict),
+		"inserting the ceremony attempt: the ceremony attempt id was reused with different immutable input",
+	)
 }
 
 // remintable refuses a fresh AttemptID that would run beside, or replace,

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -26,7 +27,7 @@ func TestVaultRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewVaultRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
 	base := repositoryTestTime()
 	rows := make([]*vault.Vault, 0, 4)
 	for index := range 4 {
@@ -50,7 +51,7 @@ func TestAccountRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAccountRepo(database)
 	manager := postgres.NewManager(database)
 	vaults := postgres.NewVaultRepo(database)
@@ -72,7 +73,7 @@ func TestAccountRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 		created := false
 		require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
 			var createErr error
-			created, createErr = repo.Create(ctx, value, epoch)
+			created, _, createErr = repo.Create(ctx, value, epoch)
 
 			return createErr
 		}))
@@ -100,7 +101,7 @@ func TestTransactionRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	database := postgres.NewDatabase(testDB.owner)
+	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewTransactionRepo(database)
 	base := repositoryTestTime()
 	_, value := repositoryTestSeededAccount(t, database)
@@ -134,7 +135,7 @@ func TestAuditRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	t.Parallel()
 
 	testDB := newRepositoryTestDatabase(t)
-	repo := postgres.NewAuditEventRepo(postgres.NewDatabase(testDB.owner))
+	repo := postgres.NewAuditEventRepo(postgres.NewHandle(testDB.owner))
 	base := repositoryTestTime()
 	rawSignerID := testUUID(1400)
 	signerID := ids.SignerID(rawSignerID)
@@ -440,4 +441,33 @@ func reversed[T any](values []T) []T {
 	slices.Reverse(result)
 
 	return result
+}
+
+// A limit above the driver's integer range is clamped rather than wrapped into
+// a negative LIMIT, which PostgreSQL refuses: a pager whose default is the
+// largest limit a uint64 holds lists every row.
+func TestListMethodsClampALimitAboveTheDriverRange(t *testing.T) {
+	t.Parallel()
+
+	testDB := newRepositoryTestDatabase(t)
+	database := postgres.NewHandle(testDB.owner)
+	repo := postgres.NewVaultRepo(database)
+
+	for index := range 3 {
+		inserted, err := repo.Insert(t.Context(), repositoryTestVault(testUUID(900+index)))
+		require.NoError(t, err)
+		require.True(t, inserted)
+	}
+
+	rules := paging.Rules[vault.OrderBy]{
+		MaxLimit:     math.MaxUint64,
+		DefaultLimit: math.MaxUint64,
+		DefaultOrder: vault.OrderByReceivedAt,
+		AllowedOrder: []vault.OrderBy{vault.OrderByReceivedAt},
+	}.MustValid()
+
+	vaults, err := repo.SelectAll(t.Context(), rules.Default().ToPagerSQL())
+
+	require.NoError(t, err)
+	require.Len(t, vaults, 3)
 }

@@ -17,7 +17,12 @@ import (
 
 type liveAccountsStub struct{}
 
-func (*liveAccountsStub) Create(context.Context, *account.Account, *account.Epoch) (bool, error) {
+//nolint:revive // Two booleans of different meaning; the port names them (created, vaultHeld).
+func (*liveAccountsStub) Create(
+	context.Context,
+	*account.Account,
+	*account.Epoch,
+) (bool, bool, error) {
 	panic("this test admits nothing")
 }
 
@@ -37,9 +42,9 @@ func (*liveAccountsStub) UpdateProjection(context.Context, *account.Account) (in
 }
 
 // conflictingAttempts is the attempt table as a losing writer meets it: the
-// insert conflicts, and the read that would name the conflict does not answer.
+// insert matches nothing, and the read that would name the conflict does not
+// answer.
 type conflictingAttempts struct {
-	conflict error
 	readErr  error
 	inserted bool
 }
@@ -47,7 +52,7 @@ type conflictingAttempts struct {
 func (a *conflictingAttempts) Insert(context.Context, *account.Attempt) (bool, error) {
 	a.inserted = true
 
-	return false, a.conflict
+	return false, nil
 }
 
 // GetByAttemptID answers the adoption's own reads and then fails.
@@ -94,7 +99,8 @@ func repeatedDigit(digit byte) string {
 
 type orderedAccounts struct{ events *[]string }
 
-func (*orderedAccounts) Create(context.Context, *account.Account, *account.Epoch) (bool, error) {
+//nolint:revive // Two booleans of different meaning; the port names them (created, vaultHeld).
+func (*orderedAccounts) Create(context.Context, *account.Account, *account.Epoch) (bool, bool, error) {
 	panic("adoption admits nothing")
 }
 
