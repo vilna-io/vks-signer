@@ -73,16 +73,16 @@ func userView(user auth.User) view.AuthUserView {
 
 	return result
 }
-func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsersDTO) (view.AuthUsersView, error) {
+func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsersDTO) (ListUsersResp, error) {
 	_, err := s.ownerSnapshot(ctx, p)
 	if err != nil {
-		return view.AuthUsersView{}, err
+		return ListUsersResp{}, err
 	}
 	pager, err := werr.Wrap2(userListSpec.Build(dto.Pagination))
 	if err != nil {
-		return view.AuthUsersView{}, err
+		return ListUsersResp{}, err
 	}
-	var result view.AuthUsersView
+	var result ListUsersResp
 	result.Items = []view.AuthUserView{}
 	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
 		total, readErr := s.users.CountUsers(ctx)
@@ -96,12 +96,13 @@ func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsers
 		for _, user := range users {
 			result.Items = append(result.Items, userView(user))
 		}
-		result.Pager = view.NewPager(pager.ToPagerParams(), total)
+		result.Pager = pager.ToPagerParams()
+		result.Total = int(total)
 
 		return nil
 	})
 	if err != nil {
-		return view.AuthUsersView{}, operationError("list users", err)
+		return ListUsersResp{}, operationError("list users", err)
 	}
 
 	return result, nil

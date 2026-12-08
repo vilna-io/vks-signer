@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
@@ -23,7 +24,7 @@ import (
 // one canned page.
 type stubAuditChain struct {
 	items []view.AuditEventView
-	pager view.PagerView
+	pager paging.PagerParams
 }
 
 func (s *stubAuditChain) ListAndCount(
@@ -31,7 +32,7 @@ func (s *stubAuditChain) ListAndCount(
 	_ auth.Principal,
 	_ auditservice.ListDTO,
 ) (auditservice.ListAndCountResp, error) {
-	return auditservice.ListAndCountResp{Items: s.items, Pager: s.pager}, nil
+	return auditservice.ListAndCountResp{Items: s.items, Pager: s.pager, Total: parityTotal}, nil
 }
 
 // TestHandler_ListAuditEvents pins the collection's primary path: the page
@@ -51,7 +52,7 @@ func TestHandler_ListAuditEvents(t *testing.T) {
 			CanonicalHash:     "sha256:" + hex32(0xa2),
 			CreatedAt:         time.Unix(1_700_000_100, 0).UTC(),
 		}},
-		pager: parityPager(),
+		pager: parityPager(t),
 	}
 	handler := handlers.NewHandler(handlers.Dependencies{AuditEvents: service})
 
@@ -61,6 +62,6 @@ func TestHandler_ListAuditEvents(t *testing.T) {
 	got, ok := answer.(*oas.ListAuditEventsResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Len(t, got.Items, 1)
-	require.Equal(t, int64(1), got.Pager.Total)
+	require.Equal(t, int64(parityTotal), got.Pager.Total)
 	require.Equal(t, "vault_invited", got.Items[0].EventType)
 }

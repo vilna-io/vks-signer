@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/gokern/null"
-	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -49,7 +48,7 @@ func TestVaultMirrorsTheManifestRosterAndRule(t *testing.T) {
 
 	value := testVault(t)
 
-	got := view.NewVault(value)
+	got := view.ToVaultView(value)
 
 	require.Equal(t, value.VaultID.UUID(), got.VaultID)
 	require.Equal(t, "accepted", got.State)
@@ -78,7 +77,7 @@ func TestVaultProjectionCarriesNoDecisionArtifactBytes(t *testing.T) {
 	value := testVault(t)
 	value.Acceptance.ArtifactBytes = []byte("DECISION-ARTIFACT-BYTES-MUST-NOT-BE-PROJECTED")
 
-	requireNoBytes(t, view.NewVault(value), value.Acceptance.ArtifactBytes)
+	requireNoBytes(t, view.ToVaultView(value), value.Acceptance.ArtifactBytes)
 }
 
 // An invited vault has no decision time at all, rather than a zero a client
@@ -91,7 +90,7 @@ func TestVaultLeavesTheDecisionTimeEmptyWhileInvited(t *testing.T) {
 	value.DecidedAt = null.Null[time.Time]{}
 	value.Acceptance = nil
 
-	got := view.NewVault(value)
+	got := view.ToVaultView(value)
 
 	require.Equal(t, "invited", got.State)
 	require.True(t, got.DecidedAt.IsZero())
@@ -105,7 +104,7 @@ func TestAccountMapsTheProvisionedAxes(t *testing.T) {
 
 	value := testAccount(t)
 
-	got := view.NewAccount(value)
+	got := view.ToAccountView(value)
 
 	require.Equal(t, value.AccountID.UUID(), got.AccountID)
 	require.Equal(t, value.VaultID.UUID(), got.VaultID)
@@ -126,7 +125,7 @@ func TestAccountLeavesUnprovisionedAxesAbsent(t *testing.T) {
 	// fills, and no axis DKG has not produced yet exists.
 	value := fakeaccount.Account()
 
-	got := view.NewAccount(value)
+	got := view.ToAccountView(value)
 
 	require.Equal(t, "provisioning", got.State)
 	require.False(t, got.Address.Valid)
@@ -142,7 +141,7 @@ func TestAccountProjectionCarriesNoManifestBytes(t *testing.T) {
 
 	value := testAccount(t)
 
-	requireNoBytes(t, view.NewAccount(value), value.Manifest.Canonical())
+	requireNoBytes(t, view.ToAccountView(value), value.Manifest.Canonical())
 }
 
 // The transaction the manager reads is the description lines, the warnings
@@ -160,7 +159,7 @@ func TestTransactionProjectsTheFamilyViewAndKind(t *testing.T) {
 		DecidedAt:     time.Unix(300, 0).UTC(),
 	}
 
-	got := view.NewTransaction(value)
+	got := view.ToTransactionView(value)
 
 	require.Equal(t, value.IntentID.UUID(), got.TransactionID)
 	require.Equal(t, value.AccountID.UUID(), got.AccountID)
@@ -202,7 +201,7 @@ func TestTransactionProjectsTheResultsOwnFormOverTheAnnouncedOne(t *testing.T) {
 		Form:            chain.FormIngredient,
 	}
 
-	got := view.NewTransaction(value)
+	got := view.ToTransactionView(value)
 
 	require.Equal(t, "ingredient", got.ResultForm)
 	require.Equal(t, "0xabc", got.TransactionHash)
@@ -216,7 +215,7 @@ func TestTransactionProjectsTheAnnouncedFormUntilAResultExists(t *testing.T) {
 	value := testTransaction(t)
 	value.View.Form = chain.FormIngredient
 
-	got := view.NewTransaction(value)
+	got := view.ToTransactionView(value)
 
 	require.Nil(t, value.Result, "this case is about a row with no result at all")
 	require.Equal(t, "ingredient", got.ResultForm)
@@ -231,7 +230,7 @@ func TestTransactionProjectionCarriesNoCanonicalIntentBytes(t *testing.T) {
 
 	value := testTransaction(t)
 
-	requireNoBytes(t, view.NewTransaction(value), value.IntentBytes)
+	requireNoBytes(t, view.ToTransactionView(value), value.IntentBytes)
 }
 
 // Local participation is visible without inventing a result, hash or failure.
@@ -242,7 +241,7 @@ func TestTransactionOfAParticipantWithNoResultClaimsNothingItCannotShow(t *testi
 	value.State = transactiondomain.StateParticipationCompleted
 	value.SigningAttemptID = ids.AttemptID(uuid.Must(uuid.NewV7()))
 
-	got := view.NewTransaction(value)
+	got := view.ToTransactionView(value)
 
 	require.Equal(t, string(transactiondomain.StateParticipationCompleted), got.State)
 	require.True(t, got.SigningAttemptID.Valid, "the attempt the participation belongs to is not named")
@@ -263,7 +262,7 @@ func TestAuditEventProjectsHashesAndNotTheSignedBytes(t *testing.T) {
 
 	value := testAuditEvent(t)
 
-	got := view.NewAuditEvent(value)
+	got := view.ToAuditEventView(value)
 
 	require.Equal(t, value.EventID.UUID(), got.AuditEventID)
 	require.Equal(t, value.SignerID.UUID(), got.SignerID)
@@ -286,7 +285,7 @@ func TestAuditEventLeavesTheChainHeadWithoutAPredecessor(t *testing.T) {
 	value.Sequence = 0
 	value.PreviousEventHash = null.Null[string]{}
 
-	got := view.NewAuditEvent(value)
+	got := view.ToAuditEventView(value)
 
 	require.Empty(t, got.PreviousEventHash)
 }
@@ -305,7 +304,7 @@ func TestHubPairingProjectsTheCommittedSingleton(t *testing.T) {
 		PairedAt:            time.Unix(100, 0).UTC(),
 	}
 
-	got := view.NewHubPairing(value)
+	got := view.ToHubPairingView(value)
 
 	require.Equal(t, value.HubID.UUID(), got.HubID)
 	require.Equal(t, []byte{0x01, 0x02, 0x03}, got.IdentityPublicKey)
@@ -322,30 +321,9 @@ func TestTheHubPairingProjectionsTolerateAnAbsentValue(t *testing.T) {
 	t.Parallel()
 
 	require.NotPanics(t, func() {
-		require.Equal(t, view.HubPairingView{}, view.NewHubPairing(nil))
-		require.Equal(t, view.PendingHubPairingView{}, view.NewPendingHubPairing(nil))
+		require.Equal(t, view.HubPairingView{}, view.ToHubPairingView(nil))
+		require.Equal(t, view.PendingHubPairingView{}, view.ToPendingHubPairingView(nil))
 	})
-}
-
-// The pager the API returns is the one the application resolved, not the one
-// the client asked for: a clamped limit and a defaulted order are what the
-// caller must be told.
-func TestPagerReportsTheResolvedPageAndItsTotal(t *testing.T) {
-	t.Parallel()
-
-	pager, err := paging.Rules[vault.OrderBy]{
-		MaxLimit: 100, DefaultLimit: 30, DefaultOrder: vault.OrderByReceivedAt,
-		AllowedOrder: vault.OrderByValues(),
-	}.MustValid().New(1000, 2, "expires_at", true)
-	require.NoError(t, err)
-
-	got := view.NewPager(pager.ToPagerParams(), 250)
-
-	require.Equal(t, int64(100), got.Limit)
-	require.Equal(t, int64(2), got.Page)
-	require.Equal(t, "expires_at", got.OrderBy)
-	require.True(t, got.Desc)
-	require.Equal(t, int64(250), got.Total)
 }
 
 // ── fixtures ──────────────────────────────────────────────────────────────
@@ -554,12 +532,12 @@ func TestAuditActorProjectionIsLocalToAudit(t *testing.T) {
 	t.Parallel()
 	event := testAuditEvent(t)
 	event.ActorKind = audit.ActorKindHistoricalUnknown
-	require.Equal(t, view.AuditActorView{Kind: "historical_unknown"}, view.NewAuditEvent(event).Actor)
+	require.Equal(t, view.AuditActorView{Kind: "historical_unknown"}, view.ToAuditEventView(event).Actor)
 	event.ActorKind = audit.ActorKindSystem
-	require.Equal(t, view.AuditActorView{Kind: "system"}, view.NewAuditEvent(event).Actor)
+	require.Equal(t, view.AuditActorView{Kind: "system"}, view.ToAuditEventView(event).Actor)
 	event.ActorKind = audit.ActorKindHuman
 	event.Actor = &audit.Actor{UserID: ids.UserID(uuid.New()), LoginSnapshot: "Owner"}
-	projected := view.NewAuditEvent(event)
+	projected := view.ToAuditEventView(event)
 	require.Equal(t, "human", projected.Actor.Kind)
 	require.Equal(t, event.Actor.UserID.UUID(), projected.Actor.UserID.Val)
 	require.Equal(t, "Owner", projected.Actor.LoginSnapshot.Val)

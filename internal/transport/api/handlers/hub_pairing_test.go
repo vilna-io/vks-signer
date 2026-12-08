@@ -14,7 +14,7 @@ import (
 // hubPairingItem's paired arm depends on an invariant it does not own:
 // pairingservice.GetResp's own doc comment declares Committed non-nil exactly
 // when State is paired. This is the test for what a caller of PairingService
-// that violates it gets back — the case view.NewHubPairing used to absorb
+// that violates it gets back — the case view.ToHubPairingView used to absorb
 // (an absent pairing projects to the zero value rather than panicking) before
 // this mapping moved into the transport layer without that net. It must
 // answer backend.failure, not panic.

@@ -54,7 +54,7 @@ func (h *Handler) ListInvitations(
 
 	return &oas.ListInvitationsResponse{
 		Items: encode.ToVaults(resp.Items),
-		Pager: encode.ToPager(resp.Pager),
+		Pager: encode.ToPager(resp.Pager, resp.Total),
 	}, nil
 }
 

@@ -30,10 +30,10 @@ type AccountView struct {
 	UpdatedAt       time.Time
 }
 
-// NewAccount projects a stored account. The provisioning axes stay absent
+// ToAccountView projects a stored account. The provisioning axes stay absent
 // until provisioning fills them, and the converged public key is public by
 // definition — no share, no sealed material and no ciphertext is here.
-func NewAccount(value *account.Account) AccountView {
+func ToAccountView(value *account.Account) AccountView {
 	return AccountView{
 		AccountID:       value.AccountID.UUID(),
 		VaultID:         value.VaultID.UUID(),
@@ -51,11 +51,11 @@ func NewAccount(value *account.Account) AccountView {
 	}
 }
 
-// NewAccounts projects a page of accounts in storage order.
-func NewAccounts(values []*account.Account) []AccountView {
+// ToAccountViews projects a page of accounts in storage order.
+func ToAccountViews(values []*account.Account) []AccountView {
 	projections := make([]AccountView, len(values))
 	for index, value := range values {
-		projections[index] = NewAccount(value)
+		projections[index] = ToAccountView(value)
 	}
 
 	return projections

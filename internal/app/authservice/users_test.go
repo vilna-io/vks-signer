@@ -73,7 +73,7 @@ func TestUserLifecycle(t *testing.T) {
 	list, err := fixture.service.ListUsers(t.Context(), p, authservice.ListUsersDTO{})
 	require.NoError(t, err)
 	require.Len(t, list.Items, 3)
-	require.EqualValues(t, 3, list.Pager.Total)
+	require.Equal(t, 3, list.Total)
 	_, err = fixture.service.ResetUser(t.Context(), p, p.UserID(), confirmation)
 	require.ErrorIs(t, err, auth.ErrOwnerProtected)
 	require.ErrorIs(t, fixture.service.DeleteUser(t.Context(), p, p.UserID(), confirmation), auth.ErrOwnerProtected)

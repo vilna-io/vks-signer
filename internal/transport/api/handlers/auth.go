@@ -192,7 +192,7 @@ func (h *Handler) ListUsers(ctx context.Context, params oas.ListUsersParams) (oa
 		items = append(items, encode.ToAuthUser(user))
 	}
 
-	return &oas.ListUsersResponse{Items: items, Pager: encode.ToPager(value.Pager)}, nil
+	return &oas.ListUsersResponse{Items: items, Pager: encode.ToPager(value.Pager, value.Total)}, nil
 }
 func (h *Handler) GetUser(ctx context.Context, params oas.GetUserParams) (oas.GetUserRes, error) {
 	value, err := h.auth.GetUser(ctx, principal(ctx), ids.UserID(params.UserID))

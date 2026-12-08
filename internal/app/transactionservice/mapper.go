@@ -29,7 +29,7 @@ type respMapper struct{}
 func NewRespMapper() RespMapper { return &respMapper{} }
 
 func (*respMapper) ToOneResp(value *transactiondomain.Transaction) OneResp {
-	return OneResp{Item: view.NewTransaction(value)}
+	return OneResp{Item: view.ToTransactionView(value)}
 }
 
 func (*respMapper) ToListAndCountResp(
@@ -38,8 +38,9 @@ func (*respMapper) ToListAndCountResp(
 	total int64,
 ) ListAndCountResp {
 	return ListAndCountResp{
-		Items: view.NewTransactions(values),
-		Pager: view.NewPager(pager, total),
+		Items: view.ToTransactionViews(values),
+		Pager: pager,
+		Total: int(total),
 	}
 }
 

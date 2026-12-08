@@ -372,7 +372,8 @@ linters:
             # A repository adds, as marked additions with a reason each: its own
             # `internal/{app,infrastructure,transport,workers}` paths and every generated
             # contract module it imports (its OpenAPI, Protobuf and AsyncAPI packages) as
-            # `pkg:`/`desc:` pairs here, each group under its marker:
+            # `pkg:`/`desc:` pairs here, after this comment and as two marked groups (the outer
+            # layers first, then the generated modules), each under its marker:
             #   # --- service-specific ---
             #   # reason: <why the exemption exists>
             #   - pkg: <module>/internal/app

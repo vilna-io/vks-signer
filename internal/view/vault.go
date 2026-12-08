@@ -45,9 +45,9 @@ type VaultAccessRuleView struct {
 	ThresholdK          int
 }
 
-// NewVault projects a stored vault. An undecided vault has no decision time at
+// ToVaultView projects a stored vault. An undecided vault has no decision time at
 // all rather than a zero a client would have to tell apart from a real one.
-func NewVault(value *vault.Vault) VaultView {
+func ToVaultView(value *vault.Vault) VaultView {
 	projection := VaultView{
 		VaultID:      value.VaultID.UUID(),
 		State:        string(value.State),
@@ -106,11 +106,11 @@ func uuidsFrom(values []uuid.UUID) []uuid.UUID {
 	return result
 }
 
-// NewVaults projects a page of vaults in storage order.
-func NewVaults(values []*vault.Vault) []VaultView {
+// ToVaultViews projects a page of vaults in storage order.
+func ToVaultViews(values []*vault.Vault) []VaultView {
 	projections := make([]VaultView, len(values))
 	for index, value := range values {
-		projections[index] = NewVault(value)
+		projections[index] = ToVaultView(value)
 	}
 
 	return projections

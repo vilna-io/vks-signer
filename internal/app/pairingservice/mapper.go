@@ -27,7 +27,7 @@ func (*respMapper) ToGetResp(state pairing.State, committed *pairing.HubPairing)
 		return GetResp{State: state, Committed: nil}
 	}
 
-	projected := view.NewHubPairing(committed)
+	projected := view.ToHubPairingView(committed)
 
 	return GetResp{State: state, Committed: &projected}
 }
@@ -37,15 +37,15 @@ func (*respMapper) ToPendingResp(pending *pairing.PendingEnrollment) PendingResp
 		return PendingResp{Item: nil}
 	}
 
-	projected := view.NewPendingHubPairing(pending)
+	projected := view.ToPendingHubPairingView(pending)
 
 	return PendingResp{Item: &projected}
 }
 
 func (*respMapper) ToBeginResp(pending *pairing.PendingEnrollment) BeginResp {
-	return BeginResp{Item: view.NewPendingHubPairing(pending)}
+	return BeginResp{Item: view.ToPendingHubPairingView(pending)}
 }
 
 func (*respMapper) ToConfirmResp(committed *pairing.HubPairing) ConfirmResp {
-	return ConfirmResp{Item: view.NewHubPairing(committed)}
+	return ConfirmResp{Item: view.ToHubPairingView(committed)}
 }

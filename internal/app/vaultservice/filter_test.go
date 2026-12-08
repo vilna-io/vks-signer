@@ -55,7 +55,7 @@ func TestListPassesIdenticalParsedStatesToPageAndCount(t *testing.T) {
 		}
 		require.Equal(t, expected, repo.selectedStates)
 		require.Equal(t, expected, repo.countedStates)
-		require.Equal(t, int64(0), got.Pager.Total)
+		require.Equal(t, 0, got.Total)
 	}
 	require.Equal(t, 4, manager.consistentReadCalls)
 }

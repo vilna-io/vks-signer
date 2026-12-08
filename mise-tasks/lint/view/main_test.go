@@ -122,6 +122,10 @@ func (CardView) isPayload() {}
 func ToInvoiceView(in InvoiceInput) InvoiceView { return InvoiceView{} }
 
 func ParseInvoice(raw string) (InvoiceView, error) { return InvoiceView{}, nil }
+
+func ToInvoiceViews(in []InvoiceInput) []InvoiceView { return nil }
+
+func Helper() string { return "" }
 `
 
 	for _, tc := range []struct {
@@ -174,6 +178,9 @@ func TestRunFindings(t *testing.T) {
 		{"a bare View is no name", header + "type View struct{}\n", "View: an exported view type ends in"},
 		{"an annotation on a grouped spec", header + "type (\n\t//sumtype:decl\n\tPayloadView interface{ isPayload() }\n\n\tOtherView interface{ isOther() }\n)\n", "declared in a `type (...)` group"},
 		{"a missing annotation", header + "type PayloadView interface{ isPayload() }\n", "without `//sumtype:decl`"},
+		{"a constructor not named To…View", header + "type InvoiceView struct{}\n\nfunc NewInvoice() InvoiceView { return InvoiceView{} }\n", "is not named To…View"},
+		{"a To function without the View suffix", header + "type InvoiceView struct{}\n\nfunc ToInvoice() InvoiceView { return InvoiceView{} }\n", "is not named To…View"},
+		{"a function returning a slice of views", header + "type InvoiceView struct{}\n\nfunc Build() []InvoiceView { return nil }\n", "is not named To…View"},
 		{"a fallible constructor", header + "type InvoiceView struct{}\n\nfunc ToInvoiceView() (InvoiceView, error) { return InvoiceView{}, nil }\n", "returns an error"},
 		{"an input as a field", header + "type InvoiceInput struct{}\n\ntype InvoiceView struct{ In InvoiceInput }\n", "a field holds view.InvoiceInput"},
 		{"an input as a result", header + "type InvoiceInput struct{}\n\nfunc NewInput() InvoiceInput { return InvoiceInput{} }\n", "a result holds view.InvoiceInput"},

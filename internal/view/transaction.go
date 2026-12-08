@@ -81,10 +81,10 @@ type TransactionBodyView struct {
 // go wrong the first time any other path stored a row with no view.
 func (v TransactionBodyView) Absent() bool { return len(v.Body) == 0 }
 
-// NewTransaction projects a stored transaction intent. An undecided
+// ToTransactionView projects a stored transaction intent. An undecided
 // transaction has no decision fields at all rather than empty ones a client
 // would have to tell apart from a decision of "".
-func NewTransaction(value *transactiondomain.Transaction) TransactionView {
+func ToTransactionView(value *transactiondomain.Transaction) TransactionView {
 	projection := TransactionView{
 		TransactionID:        value.IntentID.UUID(),
 		AccountID:            value.AccountID.UUID(),
@@ -136,11 +136,11 @@ func NewTransaction(value *transactiondomain.Transaction) TransactionView {
 	return projection
 }
 
-// NewTransactions projects a page of intents in storage order.
-func NewTransactions(values []*transactiondomain.Transaction) []TransactionView {
+// ToTransactionViews projects a page of intents in storage order.
+func ToTransactionViews(values []*transactiondomain.Transaction) []TransactionView {
 	projections := make([]TransactionView, len(values))
 	for index, value := range values {
-		projections[index] = NewTransaction(value)
+		projections[index] = ToTransactionView(value)
 	}
 
 	return projections

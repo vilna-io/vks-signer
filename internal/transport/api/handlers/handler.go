@@ -42,7 +42,9 @@ type AuthService interface {
 	) (*view.AuthIssuedSessionView, error)
 	ChangePassword(ctx context.Context, principal auth.Principal, dto authservice.ChangePasswordDTO) error
 	DisableTOTP(ctx context.Context, principal auth.Principal, confirmation auth.Confirmation) error
-	ListUsers(ctx context.Context, principal auth.Principal, dto authservice.ListUsersDTO) (view.AuthUsersView, error)
+	ListUsers(
+		ctx context.Context, principal auth.Principal, dto authservice.ListUsersDTO,
+	) (authservice.ListUsersResp, error)
 	GetUser(ctx context.Context, principal auth.Principal, userID auth.UserID) (view.AuthUserView, error)
 	CreateUser(
 		ctx context.Context,

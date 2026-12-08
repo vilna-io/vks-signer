@@ -38,7 +38,7 @@ func (h *Handler) ListAccounts(
 
 	return &oas.ListAccountsResponse{
 		Items: encode.ToAccounts(resp.Items),
-		Pager: encode.ToPager(resp.Pager),
+		Pager: encode.ToPager(resp.Pager, resp.Total),
 	}, nil
 }
 

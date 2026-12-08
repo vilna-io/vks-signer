@@ -54,11 +54,11 @@ func TestListAndCountReturnsValidatedPagerMetadata(t *testing.T) {
 		Pagination: vaultservice.Pagination{SortBy: "-state", Limit: 5, Page: 2},
 	})
 	require.NoError(t, err)
-	require.Equal(t, int64(11), result.Pager.Total)
-	require.Equal(t, int64(5), result.Pager.Limit)
-	require.Equal(t, int64(2), result.Pager.Page)
-	require.Equal(t, "state", result.Pager.OrderBy)
-	require.True(t, result.Pager.Desc)
+	require.Equal(t, 11, result.Total)
+	require.Equal(t, uint64(5), result.Pager.Limit())
+	require.Equal(t, uint64(2), result.Pager.Page())
+	require.Equal(t, "state", result.Pager.OrderBy())
+	require.True(t, result.Pager.Desc())
 	require.Equal(t, uint64(5), repo.pager.Offset())
 }
 

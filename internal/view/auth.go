@@ -39,10 +39,6 @@ type AuthUserView struct {
 	ActivationExpiresAt  null.Null[time.Time]
 }
 type AuthSettingsView struct{ TOTPPolicy string }
-type AuthUsersView struct {
-	Items []AuthUserView
-	Pager PagerView
-}
 type AuthCredentialsIssuedView struct {
 	User              AuthUserView
 	TemporaryPassword string

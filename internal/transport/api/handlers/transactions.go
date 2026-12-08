@@ -35,7 +35,7 @@ func (h *Handler) ListTransactions(
 		return nil, werr.Wrapf(err, "rendering the transaction page")
 	}
 
-	return &oas.ListTransactionsResponse{Items: items, Pager: encode.ToPager(resp.Pager)}, nil
+	return &oas.ListTransactionsResponse{Items: items, Pager: encode.ToPager(resp.Pager, resp.Total)}, nil
 }
 
 // GetTransaction serves one intent. Its resource {transaction_id} is the
