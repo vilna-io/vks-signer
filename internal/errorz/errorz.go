@@ -45,7 +45,7 @@ type (
 	Resolved = core.Resolved
 )
 
-// The first four kinds are Vilna's; Unavailable and Internal are this
+// The first four kinds come from the shared core library; Unavailable and Internal are this
 // project's own additions for work this service shed and for failures it could
 // not classify.
 const (

@@ -3,7 +3,7 @@
 
 set -eu
 
-# An export_test.go is the white-box seam of its package (testing.md R5): it shares the
+# An export_test.go is the white-box seam of its package: it shares the
 # package's unexported names with the external tests and holds nothing that runs. A
 # Test, Benchmark or Fuzz function there is a white-box test under a name the testpackage
 # linter exempts without a reason; it belongs in a file named for its subject under a

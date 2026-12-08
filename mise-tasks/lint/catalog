@@ -137,8 +137,6 @@ if grep -q 'backstage.io/techdocs-ref' catalog-info.yaml; then
       # language, and the pointer in the source is what carries a reader to it
       # (a translated page would otherwise have to appear twice).
       case ${page##*/} in *.[a-z][a-z].md) continue ;; esac
-      # Process documents are not part of the documentation set.
-      case $page in superpowers/*) continue ;; esac
       echo "$nav" | grep -qxF "$page" || { echo "$dir/$page is in the document set but absent from mkdocs.yml's nav"; fail=1; }
     done
   fi
