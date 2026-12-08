@@ -12,6 +12,7 @@ const (
 	absentMarker    = "lint:absent-is-error"
 	admissionMarker = "Admission:"
 	sessionMarker   = "Session:"
+	handleType      = "Handle"
 )
 
 // adapterSuffixes are the names an exported adapter type of the root package may
@@ -25,7 +26,7 @@ var adapterSuffixes = []string{
 	"Manager",
 	"Database",
 	"Factory",
-	"Handle",
+	handleType,
 	"Transactions",
 	"Option",
 	"Options",
@@ -316,7 +317,7 @@ func returnsHandle(file *sourceFile, fn *ast.FuncDecl) bool {
 			expr = star.X
 		}
 
-		if name, ok := file.selectsSuffix(expr, "txmanager"); ok && name == "Handle" {
+		if name, ok := file.selectsSuffix(expr, "txmanager"); ok && name == handleType {
 			return true
 		}
 
@@ -396,7 +397,8 @@ func isAdmission(doc []string) bool {
 }
 
 // checkCarrierLiterals is N6: a pgtype carrier or uuid.NullUUID is written by literal
-// only where conversions live.
+// only where conversions live, and a txmanager.Handle is never written by literal in
+// production code at all.
 func checkCarrierLiterals(files []*sourceFile) []string {
 	var findings []string
 
@@ -407,6 +409,102 @@ func checkCarrierLiterals(files []*sourceFile) []string {
 	}
 
 	return findings
+}
+
+// checkHandleLiterals is the second half of N6, over every tree that holds the
+// Handle: a txmanager.Handle is never written by literal in production code.
+func checkHandleLiterals(files []*sourceFile) []string {
+	findings := make([]string, 0, len(files))
+
+	for _, file := range files {
+		findings = append(findings, handleLiteralsIn(file)...)
+	}
+
+	return findings
+}
+
+// handleLiteralsIn reports a txmanager.Handle composite literal. A zero Handle has no
+// pool and no manager, so it compiles, passes review as "an empty value" and panics at
+// the first query; the one constructor is txmanager.NewHandle, called where the pool is
+// built. Tests, which are not read here, build a zero Handle on purpose to prove that
+// panic.
+func handleLiteralsIn(file *sourceFile) []string {
+	var findings []string
+
+	report := func(node ast.Node) {
+		findings = append(findings, "N6 "+file.position(node)+": literal of txmanager.Handle in production code;"+
+			" a zero Handle has no pool, build it with txmanager.NewHandle where the pool is built"+
+			"")
+	}
+
+	for _, literal := range nodesOf[*ast.CompositeLit](file.syntax) {
+		switch {
+		case literal.Type == nil:
+			// An elided element is reported by the literal that spells its type.
+			continue
+		case isHandleType(file, literal.Type):
+			report(literal)
+		case fixedArrayOfHandles(file, literal.Type):
+			// [2]txmanager.Handle{} is two zero Handles whatever its elements say.
+			report(literal)
+		case elementIsHandle(file, literal.Type):
+			for _, element := range literal.Elts {
+				if elided := elidedLiteral(element); elided != nil {
+					report(elided)
+				}
+			}
+		default:
+		}
+	}
+
+	return findings
+}
+
+// isHandleType reports whether an expression names txmanager.Handle, or a pointer to it.
+func isHandleType(file *sourceFile, expr ast.Expr) bool {
+	target := expr
+	if star, ok := expr.(*ast.StarExpr); ok {
+		target = star.X
+	}
+
+	name, ok := file.selectsSuffix(target, "txmanager")
+
+	return ok && name == handleType
+}
+
+// fixedArrayOfHandles reports a fixed-size array type of Handles.
+func fixedArrayOfHandles(file *sourceFile, expr ast.Expr) bool {
+	array, ok := expr.(*ast.ArrayType)
+
+	return ok && array.Len != nil && isHandleType(file, array.Elt)
+}
+
+// elementIsHandle reports whether a slice, array or map type holds Handles.
+func elementIsHandle(file *sourceFile, expr ast.Expr) bool {
+	switch typed := expr.(type) {
+	case *ast.ArrayType:
+		return isHandleType(file, typed.Elt)
+	case *ast.MapType:
+		return isHandleType(file, typed.Value)
+	default:
+		return false
+	}
+}
+
+// elidedLiteral returns the element literal that leaves its type out (`{}` in
+// `[]txmanager.Handle{{}}`, also as the value of a map entry), or nil.
+func elidedLiteral(element ast.Expr) *ast.CompositeLit {
+	value := element
+	if pair, ok := element.(*ast.KeyValueExpr); ok {
+		value = pair.Value
+	}
+
+	literal, ok := value.(*ast.CompositeLit)
+	if !ok || literal.Type != nil {
+		return nil
+	}
+
+	return literal
 }
 
 func carriersIn(file *sourceFile) []string {

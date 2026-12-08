@@ -609,6 +609,47 @@ func TestN6CarrierLiterals(t *testing.T) {
 	})
 }
 
+func TestN6HandleLiterals(t *testing.T) {
+	t.Parallel()
+
+	const preamble = "package %s\n\nimport \"example.com/pg/txmanager\"\n\n"
+
+	t.Run("a zero Handle, a pointer to one and a slice of them are findings", func(t *testing.T) {
+		t.Parallel()
+
+		source := strings.Replace(preamble, "%s", "postgres", 1) +
+			"var a = txmanager.Handle{}\nvar b = &txmanager.Handle{}\nvar c = []txmanager.Handle{{}}\n" +
+			"var d = map[string]*txmanager.Handle{\"k\": {}}\nvar e = [2]txmanager.Handle{}\n"
+		findings := repository(t, map[string]string{adapter + "a.go": source})
+		require.Len(t, findings, 5, strings.Join(findings, "\n"))
+		require.Contains(t, findings[0], "txmanager.Handle")
+	})
+
+	t.Run("the outbox tree is read too", func(t *testing.T) {
+		t.Parallel()
+
+		source := strings.Replace(preamble, "%s", "outbox", 1) + "var a = txmanager.Handle{}\n"
+		require.Len(t, repository(t, map[string]string{"internal/infrastructure/outbox/a.go": source}), 1)
+	})
+
+	t.Run("the conversion directories get no exemption", func(t *testing.T) {
+		t.Parallel()
+
+		source := strings.Replace(preamble, "%s", "pgconv", 1) + "var a = txmanager.Handle{}\n"
+		require.Len(t, repository(t, map[string]string{adapter + "pgconv/a.go": source}), 1)
+	})
+
+	t.Run("the constructor, a type use and a test are not literals", func(t *testing.T) {
+		t.Parallel()
+
+		source := strings.Replace(preamble, "%s", "postgres", 1) +
+			"func New(pool any) txmanager.Handle { return txmanager.NewHandle(pool) }\n" +
+			"type Repo struct{ txmanager.Handle }\nfunc use(h txmanager.Handle, p *txmanager.Handle) {}\n"
+		test := strings.Replace(preamble, "%s", "postgres", 1) + "var zero = txmanager.Handle{}\n"
+		require.Empty(t, repository(t, map[string]string{adapter + "a.go": source, adapter + "a_test.go": test}))
+	})
+}
+
 func TestN8InlineStatements(t *testing.T) {
 	t.Parallel()
 
