@@ -15,6 +15,7 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
+	"github.com/vilna-io/vks-signer/internal/view"
 )
 
 type contextSources struct{ source *rpcsource.Source }
@@ -88,8 +89,8 @@ func TestMissingOrUnreachableContextDoesNotChangeApprovalEligibility(t *testing.
 		before := string(repo.item.IntentBytes)
 		observed, err := lookup.Get(t.Context(), principal, repo.item.IntentID)
 		require.NoError(t, err)
-		require.Len(t, observed.Items, 1)
-		require.Equal(t, expected, observed.Items[0].Result.Reason)
+		require.Len(t, observed.Item.Items, 1)
+		require.Equal(t, view.PrevoutUnavailableView{Reason: expected.String()}, observed.Item.Items[0].Result)
 		require.Equal(t, before, string(repo.item.IntentBytes))
 		service := newDecisionService(t, repo, manager, newTestIdentity(t, manager), &testAuditor{manager: manager})
 		approved, err := service.Decide(t.Context(), decideDTO(repo, transactiondomain.DecisionApproved))

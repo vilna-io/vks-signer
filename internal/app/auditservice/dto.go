@@ -14,10 +14,10 @@ type ListDTO struct {
 
 // ListAndCountResp is one page of the append-only chain.
 //
-// It carries no separate Total: view.Pager is the RESOLVED page envelope and
-// already holds the collection total and the page count derived from it, so a
-// second field would be the same number twice.
+// It carries no separate Total: view.PagerView is the RESOLVED page envelope and
+// already holds the collection total (the encoder derives the page count from it
+// and the limit), so a second field would be the same number twice.
 type ListAndCountResp struct {
-	Items []view.AuditEvent
-	Pager view.Pager
+	Items []view.AuditEventView
+	Pager view.PagerView
 }

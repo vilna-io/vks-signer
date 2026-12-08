@@ -8,7 +8,7 @@ import (
 // field: a settings projection composes nothing from another aggregate
 
 type OneResp struct {
-	Item view.Settings
+	Item view.SettingsView
 }
 
 // SetNameResp and SetMaxAccountsResp share OneResp's exact shape through
@@ -29,7 +29,7 @@ type (
 // next. A sentinel error here would make the second caller unwrap a failure to
 // read a state it is entitled to see.
 type GetResp struct {
-	Item *view.Settings
+	Item *view.SettingsView
 }
 
 // StatusResp contains only the settings fields exposed in node status.

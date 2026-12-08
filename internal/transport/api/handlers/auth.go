@@ -290,7 +290,7 @@ func (h *Handler) UpdateAuthSettings(
 	return &oas.AuthSettingsResponse{Item: oas.AuthSettings{TotpPolicy: oas.TOTPPolicy(value.TOTPPolicy)}}, nil
 }
 
-func issuedResponse(value view.AuthIssuedSession) (*oas.SessionIssuedResponseHeaders, error) {
+func issuedResponse(value view.AuthIssuedSessionView) (*oas.SessionIssuedResponseHeaders, error) {
 	response, err := encode.ToAuthIssued(value)
 	if err != nil {
 		return nil, werr.Wrapf(err, "encoding issued session")

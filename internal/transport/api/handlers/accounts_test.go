@@ -25,22 +25,21 @@ import (
 // parityPager is the resolved page envelope the list operations' stubs answer
 // with — the same value every list test in this package asserts through the
 // encoded response.
-func parityPager() view.Pager {
-	return view.Pager{
-		Limit:      50,
-		Page:       1,
-		OrderBy:    "-created_at",
-		Desc:       true,
-		Total:      1,
-		TotalPages: 1,
+func parityPager() view.PagerView {
+	return view.PagerView{
+		Limit:   50,
+		Page:    1,
+		OrderBy: "-created_at",
+		Desc:    true,
+		Total:   1,
 	}
 }
 
 // parityAccount is one projected account row, complete enough for the
 // contract's account projection: the provisioning axes (address, certificate
 // hash, failure code) stay absent, which is the active row's own shape.
-func parityAccount(accountID uuid.UUID) view.Account {
-	return view.Account{
+func parityAccount(accountID uuid.UUID) view.AccountView {
+	return view.AccountView{
 		AccountID:     accountID,
 		VaultID:       uuid.MustParse("01993c3c-0000-7000-8000-0000000005a0"),
 		AddressFormat: "eip55",
@@ -57,9 +56,9 @@ func parityAccount(accountID uuid.UUID) view.Account {
 // stubAccounts is the account half of the manager surface as these tests see
 // it: the read answers one canned row or one canned page.
 type stubAccounts struct {
-	item  view.Account
-	items []view.Account
-	pager view.Pager
+	item  view.AccountView
+	items []view.AccountView
+	pager view.PagerView
 	asked ids.AccountID
 }
 
@@ -110,7 +109,7 @@ func TestHandler_ListAccounts(t *testing.T) {
 	t.Parallel()
 
 	service := &stubAccounts{
-		items: []view.Account{parityAccount(uuid.Must(uuid.NewV7()))},
+		items: []view.AccountView{parityAccount(uuid.Must(uuid.NewV7()))},
 		pager: parityPager(),
 	}
 	handler := handlers.NewHandler(handlers.Dependencies{Accounts: service})

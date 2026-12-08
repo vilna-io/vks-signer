@@ -22,8 +22,8 @@ import (
 
 // paritySettings is the stored row the settings parity tests see: the name
 // this signer announces, the Hub's answer about it, and the ceiling.
-func paritySettings() view.Settings {
-	return view.Settings{
+func paritySettings() view.SettingsView {
+	return view.SettingsView{
 		Name:          "signer-01",
 		HubName:       "hub-01",
 		HubNameStatus: "ok",
@@ -37,7 +37,7 @@ func paritySettings() view.Settings {
 // writes answer the row back — the response always carries the whole stored
 // row.
 type stubSettingsWrites struct {
-	row        view.Settings
+	row        view.SettingsView
 	writtenMax int
 	maxWrites  int
 }

@@ -7,7 +7,7 @@ import (
 )
 
 // ToVault renders one vault as the manager reads it.
-func ToVault(value view.Vault) oas.Vault {
+func ToVault(value view.VaultView) oas.Vault {
 	return oas.Vault{
 		VaultID:      value.VaultID,
 		State:        oas.VaultState(value.State),
@@ -25,7 +25,7 @@ func ToVault(value view.Vault) oas.Vault {
 }
 
 // ToVaults renders a page of vaults in storage order.
-func ToVaults(values []view.Vault) []oas.Vault {
+func ToVaults(values []view.VaultView) []oas.Vault {
 	items := make([]oas.Vault, len(values))
 	for index, value := range values {
 		items[index] = ToVault(value)
@@ -37,7 +37,7 @@ func ToVaults(values []view.Vault) []oas.Vault {
 // vaultParticipants renders the roster. The view has already derived each
 // participant's required-ness from the rule, so this pass only widens it into
 // the generated field names.
-func vaultParticipants(values []view.VaultParticipant) []oas.VaultParticipant {
+func vaultParticipants(values []view.VaultParticipantView) []oas.VaultParticipant {
 	items := make([]oas.VaultParticipant, len(values))
 	for index, value := range values {
 		items[index] = oas.VaultParticipant{

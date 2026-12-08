@@ -9,7 +9,7 @@ import (
 )
 
 // ToPairedHubPairing renders the committed relationship.
-func ToPairedHubPairing(value view.HubPairing) oas.PairedHubPairing {
+func ToPairedHubPairing(value view.HubPairingView) oas.PairedHubPairing {
 	return oas.PairedHubPairing{
 		State:               oas.PairedHubPairingStatePaired,
 		HubID:               value.HubID,
@@ -22,7 +22,7 @@ func ToPairedHubPairing(value view.HubPairing) oas.PairedHubPairing {
 
 // ToPendingHubPairing renders the one in-memory attempt, challenge included:
 // the manager reads it to confirm the Hub's identity out of band.
-func ToPendingHubPairing(value view.PendingHubPairing) oas.PendingHubPairing {
+func ToPendingHubPairing(value view.PendingHubPairingView) oas.PendingHubPairing {
 	return oas.PendingHubPairing{
 		State:               oas.PendingHubPairingStatePendingConfirmation,
 		HubID:               value.HubID,

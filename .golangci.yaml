@@ -335,9 +335,93 @@ linters:
             #   # reason: the vocabulary's own subpackages
             #   - example.com/service/internal/contracts
 
+        # The view package's imports, machine-checked for the third-party side:
+        # `view` projects domain values into presentation values, and
+        # go-arch-lint governs only this module's own components (every vendor package is
+        # `depOnAnyVendor`), so the list says what a view never imports. It is a deny list
+        # on purpose: an allow-list would name every standard-library package, and `$gostd`
+        # includes net/http. A generated wire module, a transport, a driver or a broker
+        # type in a view is the wire leaking inward; the module's own `app`,
+        # `infrastructure`, `transport` and `workers` and the generated modules the module
+        # imports are a marked addition, because depguard matches the full import path.
+        # `encoding/json` is the separate rule `view-json` below, so that the exemption of a
+        # retained-fact gate lifts that one import and no other. `deepScan` is never turned
+        # off for `view`. Tests are not read.
+        view-purity:
+          list-mode: lax
+          files:
+            - "**/internal/view/**"
+            - "!$test"
+          deny:
+            - pkg: net/http
+              desc: a view names no transport type; the encoder spells the wire
+            - pkg: google.golang.org/grpc
+              desc: a view names no transport type; the encoder spells the wire
+            - pkg: google.golang.org/protobuf
+              desc: a view names no wire type; the encoder maps it
+            - pkg: github.com/ogen-go
+              desc: a view names no generated HTTP type; the encoder maps it
+            - pkg: github.com/nats-io
+              desc: a view names no broker type
+            - pkg: encoding/xml
+              desc: a view is not serialized
+            - pkg: database/sql
+              desc: a view names no storage type
+            - pkg: github.com/jackc/pgx
+              desc: a view names no storage type
+            # A repository adds, as marked additions with a reason each: its own
+            # `internal/{app,infrastructure,transport,workers}` paths and every generated
+            # contract module it imports (its OpenAPI, Protobuf and AsyncAPI packages) as
+            # `pkg:`/`desc:` pairs here, each group under its marker:
+            #   # --- service-specific ---
+            #   # reason: <why the exemption exists>
+            #   - pkg: <module>/internal/app
+            #     desc: view dependencies point inward
+            # --- service-specific ---
+            # reason: the module's own outer layers, which point at view and never the other way
+            - pkg: github.com/vilna-io/vks-signer/internal/app
+              desc: view dependencies point inward
+            - pkg: github.com/vilna-io/vks-signer/internal/infrastructure
+              desc: view dependencies point inward
+            - pkg: github.com/vilna-io/vks-signer/internal/transport
+              desc: view dependencies point inward
+            - pkg: github.com/vilna-io/vks-signer/internal/workers
+              desc: view dependencies point inward
+            # --- service-specific ---
+            # reason: the generated contract modules this service imports; a view holds no wire type
+            - pkg: github.com/vilna-io/vks-openapi
+              desc: a view names no generated HTTP type; the encoder maps it
+            - pkg: github.com/vilna-io/vks-proto
+              desc: a view names no generated Protobuf type; the encoder maps it
+
+        # A view is not serialized, so `encoding/json` is denied under
+        # `view`, with `jsontext` and `v2` by the prefix. The one exception is a retained-fact
+        # gate (`Parse*`/`Validate*` over a stored body): the file that holds
+        # one is a marked `!` entry in `files:` with its reason, here and nowhere else, so the
+        # exemption lifts this import and none of `view-purity`'s. Tests are not read.
+        view-json:
+          list-mode: lax
+          files:
+            - "**/internal/view/**"
+            - "!$test"
+            # A repository adds each gate file as a marked addition:
+            #   # --- service-specific ---
+            #   # reason: <what the gate validates>
+            #   - "!**/internal/view/event_payload.go"
+          deny:
+            - pkg: encoding/json
+              desc: a view is not serialized; only a retained-fact gate reads JSON, and its file is a marked exemption
+
     cyclop:
       max-complexity: 30
       package-average: 10.0
+
+    gochecksumtype:
+      # A `default:` that does not panic would hide a missing case: with the tool's own
+      # default (true) a switch over a sealed view interface passes whatever it leaves out.
+      # False makes every switch over a `//sumtype:decl` interface exhaustive in every
+      # package, whatever its default; a `default: panic(...)` is still checked.
+      default-signifies-exhaustive: false
 
     errcheck:
       # Report about not checking of errors in type assertions: `a := b.(MyStruct)`.

@@ -436,8 +436,8 @@ func fixtureFingerprint(t *testing.T, seed byte) coreidentity.Fingerprint {
 // application service returns for a collection with nothing in it.
 // emptyViewPager is emptyPager rendered as the projection an application
 // service now answers with: the same resolved page, plus the total the
-// envelope carries (view.Pager holds both).
-func emptyViewPager[T ~string](t *testing.T, defaultSort string, total int64) view.Pager {
+// envelope carries (view.PagerView holds both).
+func emptyViewPager[T ~string](t *testing.T, defaultSort string, total int64) view.PagerView {
 	t.Helper()
 
 	return view.NewPager(emptyPager[T](t, defaultSort), total)

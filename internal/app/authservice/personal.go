@@ -139,8 +139,8 @@ func (s *Service) draft(ctx context.Context, rows currentRows, proof SetupProof)
 
 	return *draft, nil
 }
-func (s *Service) CreateTOTPSetup(ctx context.Context, p auth.Principal) (view.AuthTOTPSetup, error) {
-	var result view.AuthTOTPSetup
+func (s *Service) CreateTOTPSetup(ctx context.Context, p auth.Principal) (view.AuthTOTPSetupView, error) {
+	var result view.AuthTOTPSetupView
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		var txErr error
 		result, txErr = s.createSetupLocked(ctx, p)
@@ -150,36 +150,36 @@ func (s *Service) CreateTOTPSetup(ctx context.Context, p auth.Principal) (view.A
 
 	return result, operationError("Do", err)
 }
-func (s *Service) Activate(ctx context.Context, p auth.Principal, dto ActivateDTO) (view.AuthIssuedSession, error) {
+func (s *Service) Activate(ctx context.Context, p auth.Principal, dto ActivateDTO) (view.AuthIssuedSessionView, error) {
 	validationErr := auth.ValidateNewPassword(dto.Password)
 	if validationErr != nil {
-		return view.AuthIssuedSession{}, operationError("ValidateNewPassword", validationErr)
+		return view.AuthIssuedSessionView{}, operationError("ValidateNewPassword", validationErr)
 	}
 	if dto.Login.Valid {
 		_, loginErr := auth.NormalizeLogin(dto.Login.Val)
 		if loginErr != nil {
-			return view.AuthIssuedSession{}, operationError("NormalizeLogin", loginErr)
+			return view.AuthIssuedSessionView{}, operationError("NormalizeLogin", loginErr)
 		}
 	}
 	snapshot, err := s.snapshot(ctx, p)
 	if err != nil {
-		return view.AuthIssuedSession{}, err
+		return view.AuthIssuedSessionView{}, err
 	}
 	if p.State() != auth.SessionStateActivationRequired {
-		return view.AuthIssuedSession{}, auth.ErrStateConflict
+		return view.AuthIssuedSessionView{}, auth.ErrStateConflict
 	}
 	same, err := s.hasher.Verify(ctx, snapshot.user.PasswordPHC, dto.Password)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("Verify", err)
+		return view.AuthIssuedSessionView{}, operationError("Verify", err)
 	}
 	if same {
-		return view.AuthIssuedSession{}, auth.ErrPasswordInvalid
+		return view.AuthIssuedSessionView{}, auth.ErrPasswordInvalid
 	}
 	phc, err := s.hasher.Hash(ctx, dto.Password)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("Hash", err)
+		return view.AuthIssuedSessionView{}, operationError("Hash", err)
 	}
-	var result view.AuthIssuedSession
+	var result view.AuthIssuedSessionView
 	err = s.manager.Do(ctx, func(ctx context.Context) error {
 		var txErr error
 		result, txErr = s.activateLocked(ctx, p, dto, snapshot, phc)
@@ -194,7 +194,7 @@ func (s *Service) ConfirmTOTPSetup(
 	ctx context.Context,
 	p auth.Principal,
 	dto ConfirmSetupDTO,
-) (*view.AuthIssuedSession, error) {
+) (*view.AuthIssuedSessionView, error) {
 	snapshot, err := s.snapshot(ctx, p)
 	if err != nil {
 		return nil, err
@@ -211,7 +211,7 @@ func (s *Service) ConfirmTOTPSetup(
 			return nil, err
 		}
 	}
-	var result *view.AuthIssuedSession
+	var result *view.AuthIssuedSessionView
 	err = s.manager.Do(ctx, func(ctx context.Context) error {
 		var txErr error
 		result, txErr = s.confirmSetupLocked(ctx, p, dto, snapshot)
@@ -266,37 +266,37 @@ func (s *Service) activateLocked(
 	dto ActivateDTO,
 	snapshot credentialSnapshot,
 	phc string,
-) (view.AuthIssuedSession, error) {
+) (view.AuthIssuedSessionView, error) {
 	rows, err := s.lockRows(ctx, p, nil)
 	if err != nil {
-		return view.AuthIssuedSession{}, err
+		return view.AuthIssuedSessionView{}, err
 	}
 	if !unchanged(rows, snapshot) {
-		return view.AuthIssuedSession{}, auth.ErrUnauthorized
+		return view.AuthIssuedSessionView{}, auth.ErrUnauthorized
 	}
 	if rows.session.State != auth.SessionStateActivationRequired {
-		return view.AuthIssuedSession{}, auth.ErrStateConflict
+		return view.AuthIssuedSessionView{}, auth.ErrStateConflict
 	}
 	active, err := s.activationFactor(ctx, rows, dto)
 	if err != nil {
-		return view.AuthIssuedSession{}, err
+		return view.AuthIssuedSessionView{}, err
 	}
 	err = rows.user.Activate(phc, dto.Login, s.now())
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("Activate", err)
+		return view.AuthIssuedSessionView{}, operationError("Activate", err)
 	}
 	err = s.users.UpdateUser(ctx, rows.user)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("UpdateUser", err)
+		return view.AuthIssuedSessionView{}, operationError("UpdateUser", err)
 	}
 	err = s.sessions.DeleteUserSessions(ctx, rows.user.ID)
 	if err != nil {
-		return view.AuthIssuedSession{}, operationError("DeleteUserSessions", err)
+		return view.AuthIssuedSessionView{}, operationError("DeleteUserSessions", err)
 	}
 	if active != nil {
 		err = s.totp.PutActiveTOTP(ctx, *active)
 		if err != nil {
-			return view.AuthIssuedSession{}, operationError("PutActiveTOTP", err)
+			return view.AuthIssuedSessionView{}, operationError("PutActiveTOTP", err)
 		}
 	}
 	rows.active = active
@@ -310,8 +310,8 @@ func (s *Service) confirmSetupLocked(
 	p auth.Principal,
 	dto ConfirmSetupDTO,
 	snapshot credentialSnapshot,
-) (*view.AuthIssuedSession, error) {
-	var result *view.AuthIssuedSession
+) (*view.AuthIssuedSessionView, error) {
+	var result *view.AuthIssuedSessionView
 
 	rows, err := s.lockRows(ctx, p, nil)
 	if err != nil {
@@ -345,20 +345,20 @@ func (s *Service) confirmSetupLocked(
 	return result, nil
 }
 
-func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view.AuthTOTPSetup, error) {
+func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view.AuthTOTPSetupView, error) {
 	rows, err := s.lockRows(ctx, p, nil)
 	if err != nil {
-		return view.AuthTOTPSetup{}, err
+		return view.AuthTOTPSetupView{}, err
 	}
 	if rows.settings.Policy == auth.PolicyDisabled {
-		return view.AuthTOTPSetup{}, auth.ErrPolicyInvalid
+		return view.AuthTOTPSetupView{}, auth.ErrPolicyInvalid
 	}
 	if rows.session.State == auth.SessionStateTOTPRequired {
-		return view.AuthTOTPSetup{}, auth.ErrStateConflict
+		return view.AuthTOTPSetupView{}, auth.ErrStateConflict
 	}
 	seed, err := s.codes.GenerateSecret()
 	if err != nil {
-		return view.AuthTOTPSetup{}, operationError("GenerateSecret", err)
+		return view.AuthTOTPSetupView{}, operationError("GenerateSecret", err)
 	}
 	buffer := secret.WrapBuf(seed)
 	defer buffer.Zero()
@@ -369,11 +369,11 @@ func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view
 		buffer.Bytes(),
 	)
 	if err != nil {
-		return view.AuthTOTPSetup{}, operationError("SealTOTP", err)
+		return view.AuthTOTPSetupView{}, operationError("SealTOTP", err)
 	}
 	uri, err := s.codes.EnrollmentURI(buffer.Bytes(), s.signerID, rows.user.Login)
 	if err != nil {
-		return view.AuthTOTPSetup{}, operationError("EnrollmentURI", err)
+		return view.AuthTOTPSetupView{}, operationError("EnrollmentURI", err)
 	}
 	expiry := minTime(s.now().Add(s.config.TOTPDraftTTL), rows.session.ExpiresAt)
 	if rows.user.TemporaryExpiresAt.Valid {
@@ -391,9 +391,9 @@ func (s *Service) createSetupLocked(ctx context.Context, p auth.Principal) (view
 		},
 	)
 	if err != nil {
-		return view.AuthTOTPSetup{}, operationError("ReplaceDraft", err)
+		return view.AuthTOTPSetupView{}, operationError("ReplaceDraft", err)
 	}
-	result := view.AuthTOTPSetup{SetupID: id.UUID(), URI: uri, ExpiresAt: expiry}
+	result := view.AuthTOTPSetupView{SetupID: id.UUID(), URI: uri, ExpiresAt: expiry}
 
 	return result, nil
 }

@@ -17,7 +17,7 @@ import (
 // the view: the family's JSON is carried opaquely from the moment the family
 // wrote it, so this is where it is finally read. Everything else here is a
 // field-for-field widening that cannot.
-func ToTransaction(value view.Transaction) (oas.Transaction, error) {
+func ToTransaction(value view.TransactionView) (oas.Transaction, error) {
 	viewed, form, err := toTransactionView(value)
 	if err != nil {
 		return oas.Transaction{}, err
@@ -72,7 +72,7 @@ func ToTransaction(value view.Transaction) (oas.Transaction, error) {
 // answered as one: the row was written by a build that agreed with this one
 // about the shape, so the disagreement is between two of our own versions and
 // never something a caller sent.
-func toTransactionView(value view.Transaction) (oas.NilTransactionView, oas.NilResultForm, error) {
+func toTransactionView(value view.TransactionView) (oas.NilTransactionView, oas.NilResultForm, error) {
 	var (
 		viewed oas.NilTransactionView
 		form   oas.NilResultForm
@@ -175,7 +175,7 @@ func decodeTransactionView[T any](body []byte, wrap func(T) oas.TransactionView)
 // ToTransactions preserves storage order and fails rather than publishing a
 // partial page for malformed stored data. Missing views on refused intents are
 // valid and encode as null.
-func ToTransactions(values []view.Transaction) ([]oas.Transaction, error) {
+func ToTransactions(values []view.TransactionView) ([]oas.Transaction, error) {
 	items := make([]oas.Transaction, len(values))
 
 	for index, value := range values {

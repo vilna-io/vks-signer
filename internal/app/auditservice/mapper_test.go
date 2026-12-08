@@ -50,5 +50,4 @@ func TestToListAndCountRespProjectsTheChainAndItsEnvelope(t *testing.T) {
 	require.Equal(t, "sha256:head", resp.Items[0].CanonicalHash)
 	require.Empty(t, resp.Items[0].PreviousEventHash, "the chain head has no predecessor")
 	require.Equal(t, int64(7), resp.Pager.Total)
-	require.Equal(t, int64(1), resp.Pager.TotalPages)
 }

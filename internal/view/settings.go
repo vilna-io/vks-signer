@@ -6,7 +6,7 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 )
 
-// Settings is the addressing singleton as a manager sees it: the name its
+// SettingsView is the addressing singleton as a manager sees it: the name its
 // manager gave this signer, what the paired Hub last answered about that name,
 // and the ceiling on how many accounts this signer may hold.
 //
@@ -15,7 +15,7 @@ import (
 // projection — and one row projects once. HubNameStatus is carried as the
 // plain string the contract spells rather than the domain's typed value, the
 // same discipline every other state on this boundary follows.
-type Settings struct {
+type SettingsView struct {
 	Name          string
 	HubName       string
 	HubNameStatus string
@@ -24,10 +24,11 @@ type Settings struct {
 }
 
 // NewSettings projects the stored singleton. An empty Name is the never-named
-// state, which is a value rather than a missing field: nothing unnames a
-// signer, so the emptiness is what the row said.
-func NewSettings(value *domainsettings.Settings) Settings {
-	return Settings{
+// state: a name is never the empty string (the contract's minLength is 1) and
+// nothing unnames a signer, so the emptiness is what the row said and the
+// encoder omits it.
+func NewSettings(value *domainsettings.Settings) SettingsView {
+	return SettingsView{
 		Name:          string(value.Name),
 		HubName:       value.HubName,
 		HubNameStatus: string(value.HubNameStatus),

@@ -9,10 +9,10 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
 
-// HubPairing is the committed singleton as a manager sees it. Every field is
+// HubPairingView is the committed singleton as a manager sees it. Every field is
 // public: a Hub identity key is a public key, and the endpoint is where this
 // signer's runtime dials.
-type HubPairing struct {
+type HubPairingView struct {
 	HubID               uuid.UUID
 	IdentityPublicKey   []byte
 	IdentityFingerprint string
@@ -24,13 +24,13 @@ type HubPairing struct {
 // zero value rather than panicking: absence is a state this API reports, and a
 // caller that reached here with nil has a bug worth seeing as an empty
 // projection rather than as a 500 with a stack behind it.
-func NewHubPairing(value *pairing.HubPairing) HubPairing {
+func NewHubPairing(value *pairing.HubPairing) HubPairingView {
 	if value == nil {
 		//nolint:exhaustruct_v5 // an absent pairing projects to the zero value, which is the point.
-		return HubPairing{}
+		return HubPairingView{}
 	}
 
-	return HubPairing{
+	return HubPairingView{
 		HubID:               value.HubID.UUID(),
 		IdentityPublicKey:   bytes.Clone(value.IdentityPublicKey),
 		IdentityFingerprint: value.IdentityFingerprint,
@@ -39,11 +39,11 @@ func NewHubPairing(value *pairing.HubPairing) HubPairing {
 	}
 }
 
-// PendingHubPairing is the in-memory enrollment attempt as a manager sees it,
+// PendingHubPairingView is the in-memory enrollment attempt as a manager sees it,
 // which is what the manager compares before confirming. The enrollment token
 // is absent by construction: this value reaches a browser, and the token
 // never does.
-type PendingHubPairing struct {
+type PendingHubPairingView struct {
 	HubID               uuid.UUID
 	IdentityPublicKey   []byte
 	IdentityFingerprint string
@@ -54,13 +54,13 @@ type PendingHubPairing struct {
 
 // NewPendingHubPairing projects the pending enrollment attempt, on the same
 // terms as its committed sibling above.
-func NewPendingHubPairing(value *pairing.PendingEnrollment) PendingHubPairing {
+func NewPendingHubPairing(value *pairing.PendingEnrollment) PendingHubPairingView {
 	if value == nil {
 		//nolint:exhaustruct_v5 // an absent attempt projects to the zero value, which is the point.
-		return PendingHubPairing{}
+		return PendingHubPairingView{}
 	}
 
-	return PendingHubPairing{
+	return PendingHubPairingView{
 		HubID:               value.HubID.UUID(),
 		IdentityPublicKey:   bytes.Clone(value.IdentityPublicKey),
 		IdentityFingerprint: value.IdentityFingerprint,

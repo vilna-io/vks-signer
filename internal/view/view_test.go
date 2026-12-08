@@ -322,8 +322,8 @@ func TestTheHubPairingProjectionsTolerateAnAbsentValue(t *testing.T) {
 	t.Parallel()
 
 	require.NotPanics(t, func() {
-		require.Equal(t, view.HubPairing{}, view.NewHubPairing(nil))
-		require.Equal(t, view.PendingHubPairing{}, view.NewPendingHubPairing(nil))
+		require.Equal(t, view.HubPairingView{}, view.NewHubPairing(nil))
+		require.Equal(t, view.PendingHubPairingView{}, view.NewPendingHubPairing(nil))
 	})
 }
 
@@ -346,24 +346,6 @@ func TestPagerReportsTheResolvedPageAndItsTotal(t *testing.T) {
 	require.Equal(t, "expires_at", got.OrderBy)
 	require.True(t, got.Desc)
 	require.Equal(t, int64(250), got.Total)
-	require.Equal(t, int64(3), got.TotalPages)
-}
-
-// An empty collection is page 1 of 1, never page 1 of 0: the contract's
-// total_pages has a minimum of 1 and a zero would fail its own validator.
-func TestPagerReportsOnePageWhenNothingMatches(t *testing.T) {
-	t.Parallel()
-
-	pager, err := paging.Rules[vault.OrderBy]{
-		MaxLimit: 100, DefaultLimit: 30, DefaultOrder: vault.OrderByReceivedAt,
-		AllowedOrder: vault.OrderByValues(),
-	}.MustValid().New(0, 0, "", false)
-	require.NoError(t, err)
-
-	got := view.NewPager(pager.ToPagerParams(), 0)
-
-	require.Equal(t, int64(1), got.TotalPages)
-	require.Equal(t, int64(0), got.Total)
 }
 
 // ── fixtures ──────────────────────────────────────────────────────────────
@@ -572,9 +554,9 @@ func TestAuditActorProjectionIsLocalToAudit(t *testing.T) {
 	t.Parallel()
 	event := testAuditEvent(t)
 	event.ActorKind = audit.ActorKindHistoricalUnknown
-	require.Equal(t, view.AuditActor{Kind: "historical_unknown"}, view.NewAuditEvent(event).Actor)
+	require.Equal(t, view.AuditActorView{Kind: "historical_unknown"}, view.NewAuditEvent(event).Actor)
 	event.ActorKind = audit.ActorKindSystem
-	require.Equal(t, view.AuditActor{Kind: "system"}, view.NewAuditEvent(event).Actor)
+	require.Equal(t, view.AuditActorView{Kind: "system"}, view.NewAuditEvent(event).Actor)
 	event.ActorKind = audit.ActorKindHuman
 	event.Actor = &audit.Actor{UserID: ids.UserID(uuid.New()), LoginSnapshot: "Owner"}
 	projected := view.NewAuditEvent(event)
@@ -583,7 +565,7 @@ func TestAuditActorProjectionIsLocalToAudit(t *testing.T) {
 	require.Equal(t, "Owner", projected.Actor.LoginSnapshot.Val)
 	projected.Actor.LoginSnapshot.Val = "changed"
 	require.Equal(t, "Owner", event.Actor.LoginSnapshot)
-	for _, shared := range []reflect.Type{reflect.TypeFor[view.Vault](), reflect.TypeFor[view.Transaction]()} {
+	for _, shared := range []reflect.Type{reflect.TypeFor[view.VaultView](), reflect.TypeFor[view.TransactionView]()} {
 		for field := range shared.Fields() {
 			name := field.Name
 			require.NotContains(t, strings.ToLower(name), "actor")

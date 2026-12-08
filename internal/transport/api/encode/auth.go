@@ -12,7 +12,7 @@ import (
 
 var errInvalidAuthProjection = errors.New("invalid authentication projection")
 
-func ToAuthSession(v view.AuthSession) (oas.Session, error) {
+func ToAuthSession(v view.AuthSessionView) (oas.Session, error) {
 	var flow oas.SessionFlow
 	policy := oas.TOTPPolicy(v.Flow.Policy)
 	switch v.Flow.State {
@@ -63,7 +63,7 @@ func ToAuthSession(v view.AuthSession) (oas.Session, error) {
 	}, nil
 }
 
-func ToAuthIssued(v view.AuthIssuedSession) (*oas.SessionIssuedResponseHeaders, error) {
+func ToAuthIssued(v view.AuthIssuedSessionView) (*oas.SessionIssuedResponseHeaders, error) {
 	session, err := ToAuthSession(v.Session)
 	if err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func ToAuthIssued(v view.AuthIssuedSession) (*oas.SessionIssuedResponseHeaders, 
 		Response:     oas.SessionIssuedResponse{Item: oas.SessionIssued{Token: v.Token, Session: session}},
 	}, nil
 }
-func ToAuthUser(v view.AuthUser) oas.User {
+func ToAuthUser(v view.AuthUserView) oas.User {
 	var expiry oas.OptDateTime
 	if v.ActivationExpiresAt.Valid {
 		expiry = oas.NewOptDateTime(v.ActivationExpiresAt.Val)
@@ -91,7 +91,7 @@ func ToAuthUser(v view.AuthUser) oas.User {
 		ActivationExpiresAt: expiry,
 	}
 }
-func ToAuthCredentials(v view.AuthCredentialsIssued) *oas.UserCredentialsIssuedResponseHeaders {
+func ToAuthCredentials(v view.AuthCredentialsIssuedView) *oas.UserCredentialsIssuedResponseHeaders {
 	return &oas.UserCredentialsIssuedResponseHeaders{
 		CacheControl: oas.IssuanceCacheControlNoStore,
 		Response: oas.UserCredentialsIssuedResponse{
@@ -102,7 +102,7 @@ func ToAuthCredentials(v view.AuthCredentialsIssued) *oas.UserCredentialsIssuedR
 		},
 	}
 }
-func ToAuthSetup(v view.AuthTOTPSetup) (*oas.TOTPSetupResponseHeaders, error) {
+func ToAuthSetup(v view.AuthTOTPSetupView) (*oas.TOTPSetupResponseHeaders, error) {
 	uri, err := url.Parse(v.URI)
 	if err != nil {
 		return nil, werr.Wrap(errInvalidAuthProjection)

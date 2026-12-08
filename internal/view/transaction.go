@@ -11,43 +11,50 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 )
 
-// Transaction is one incoming transaction intent as a manager sees it. The
+// TransactionView is one incoming transaction intent as a manager sees it. The
 // signer exposes no opaque payload and no network parameters: the family's
 // typed view IS the intent as the manager reads it, the digests are what
 // every signer in a quorum must compute identically, the intent hash is what
 // an auditor compares against the hub's view, and the canonical intent bytes
 // are storage the projection never reopens.
-type Transaction struct {
+type TransactionView struct {
 	TransactionID uuid.UUID
 	AccountID     uuid.UUID
 	Kind          string
 	ChainGID      string
-	View          View
+	View          TransactionBodyView
 	// ResultForm is what the signature produces, or produced: the family's
 	// announcement-time statement until a result exists, and the form of the
 	// bytes it actually assembled afterwards. The two agree for every intent
 	// the family builds normally; they are separate fields on the row because
 	// only one of them is a fact.
-	ResultForm           string
-	Digests              []string
-	IntentHash           string
-	State                string
+	ResultForm string
+	Digests    []string
+	IntentHash string
+	State      string
+	// Decision, DecisionSource, DecisionArtifactHash and DecidedAt are empty
+	// until a decision exists. The empty value is outside each field's
+	// domain (a decision and its source are enumerated members, the artifact
+	// hash is a fixed-format digest, and an instant of zero is no decision
+	// time), so empty means "no decision yet" and the encoder omits them.
 	Decision             string
 	DecisionSource       string
 	DecisionArtifactHash string
 	SigningAttemptID     null.Null[uuid.UUID]
-	TransactionHash      string
-	ResultPayloadHash    string
-	FailureCode          null.Null[string]
-	FailureDetail        null.Null[string]
-	ReceivedAt           time.Time
-	ExpiresAt            time.Time
-	DecidedAt            time.Time
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// TransactionHash and ResultPayloadHash are empty until a result exists,
+	// for the same reason: a hash is never the empty string.
+	TransactionHash   string
+	ResultPayloadHash string
+	FailureCode       null.Null[string]
+	FailureDetail     null.Null[string]
+	ReceivedAt        time.Time
+	ExpiresAt         time.Time
+	DecidedAt         time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
 }
 
-// View is the chain family's own typed view of an intent, exactly as the
+// TransactionBodyView is the chain family's own typed view of an intent, exactly as the
 // family rendered it at announcement time.
 //
 // Body is carried unread. It is a JSON object in the shape the signer
@@ -55,7 +62,7 @@ type Transaction struct {
 // — and the transport encoder is what decodes it into the generated union.
 // Reopening it here would put a second reader of the family's grammar in a
 // layer that exists to project rows, and a projection may not fail.
-type View struct {
+type TransactionBodyView struct {
 	Body []byte
 }
 
@@ -72,18 +79,18 @@ type View struct {
 // failure-code pair, and deliberately: those two are a description of how the
 // row got that way, and a reader that re-derived the condition from them would
 // go wrong the first time any other path stored a row with no view.
-func (v View) Absent() bool { return len(v.Body) == 0 }
+func (v TransactionBodyView) Absent() bool { return len(v.Body) == 0 }
 
 // NewTransaction projects a stored transaction intent. An undecided
 // transaction has no decision fields at all rather than empty ones a client
 // would have to tell apart from a decision of "".
-func NewTransaction(value *transactiondomain.Transaction) Transaction {
-	projection := Transaction{
+func NewTransaction(value *transactiondomain.Transaction) TransactionView {
+	projection := TransactionView{
 		TransactionID:        value.IntentID.UUID(),
 		AccountID:            value.AccountID.UUID(),
 		Kind:                 string(value.Kind),
 		ChainGID:             value.ChainGID,
-		View:                 View{Body: bytes.Clone(value.View.Body)},
+		View:                 TransactionBodyView{Body: bytes.Clone(value.View.Body)},
 		ResultForm:           string(value.View.Form),
 		Digests:              digests(value.View.Digests),
 		IntentHash:           value.IntentHash,
@@ -130,8 +137,8 @@ func NewTransaction(value *transactiondomain.Transaction) Transaction {
 }
 
 // NewTransactions projects a page of intents in storage order.
-func NewTransactions(values []*transactiondomain.Transaction) []Transaction {
-	projections := make([]Transaction, len(values))
+func NewTransactions(values []*transactiondomain.Transaction) []TransactionView {
+	projections := make([]TransactionView, len(values))
 	for index, value := range values {
 		projections[index] = NewTransaction(value)
 	}

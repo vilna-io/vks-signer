@@ -48,7 +48,7 @@ func TestHandler_ListInvitations(t *testing.T) {
 	t.Parallel()
 
 	service := &stubVaults{
-		items: []view.Vault{parityVault(uuid.Must(uuid.NewV7()), string(vault.StateInvited))},
+		items: []view.VaultView{parityVault(uuid.Must(uuid.NewV7()), string(vault.StateInvited))},
 		pager: parityPager(),
 	}
 	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})

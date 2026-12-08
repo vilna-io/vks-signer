@@ -9,13 +9,13 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-func (s *Service) GetSettings(ctx context.Context, p auth.Principal) (view.AuthSettings, error) {
+func (s *Service) GetSettings(ctx context.Context, p auth.Principal) (view.AuthSettingsView, error) {
 	snapshot, err := s.ownerSnapshot(ctx, p)
 	if err != nil {
-		return view.AuthSettings{}, err
+		return view.AuthSettingsView{}, err
 	}
 
-	return view.AuthSettings{TOTPPolicy: string(snapshot.settings.Policy)}, nil
+	return view.AuthSettingsView{TOTPPolicy: string(snapshot.settings.Policy)}, nil
 }
 
 func (s *Service) UpdatePolicy(
@@ -23,21 +23,21 @@ func (s *Service) UpdatePolicy(
 	p auth.Principal,
 	policy auth.Policy,
 	confirmation *auth.Confirmation,
-) (view.AuthSettings, error) {
+) (view.AuthSettingsView, error) {
 	snapshot, err := s.ownerSnapshot(ctx, p)
 	if err != nil {
-		return view.AuthSettings{}, err
+		return view.AuthSettingsView{}, err
 	}
 	if !policy.IsValid() {
-		return view.AuthSettings{}, auth.ErrInvalidInput
+		return view.AuthSettingsView{}, auth.ErrInvalidInput
 	}
 	if snapshot.settings.Policy != policy {
 		if confirmation == nil {
-			return view.AuthSettings{}, auth.ErrUnauthorized
+			return view.AuthSettingsView{}, auth.ErrUnauthorized
 		}
 		err = s.verifyConfirmation(ctx, snapshot, *confirmation)
 		if err != nil {
-			return view.AuthSettings{}, err
+			return view.AuthSettingsView{}, err
 		}
 	}
 	changed := false
@@ -48,13 +48,13 @@ func (s *Service) UpdatePolicy(
 		return txErr
 	})
 	if err != nil {
-		return view.AuthSettings{}, operationError("update policy", err)
+		return view.AuthSettingsView{}, operationError("update policy", err)
 	}
 	if changed {
 		log.Ctx(ctx).Info().Str("policy", string(policy)).Msg("auth TOTP policy changed")
 	}
 
-	return view.AuthSettings{TOTPPolicy: string(policy)}, nil
+	return view.AuthSettingsView{TOTPPolicy: string(policy)}, nil
 }
 
 func (s *Service) updatePolicyLocked(

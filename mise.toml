@@ -311,6 +311,26 @@ description = "internal/contracts is a leaf, and nothing outside it spells a sub
 # under it (a bare root is never a finding). A module without internal/contracts passes.
 run = "go run ./mise-tasks/lint/contracts"
 
+[tasks."lint:tags"]
+description = "domain/ and view/ structs carry no serialization tags"
+# A Go program: the check is a struct field's tag in the syntax tree, whatever its key, where
+# the grep it replaced named six keys and could not tell a tag from a backquoted string. It
+# reads syntax only, so it runs on a tree that does not compile. It is canonical: the same
+# bytes run in every service.
+run = "go run ./mise-tasks/lint/tags"
+
+[tasks."lint:view"]
+description = "The view package's three checks: names and sealed shapes, closed field types, no direct serialization"
+# A Go program for the reason lint:errwrap is one: it reads types. Check A: every exported
+# type of internal/view ends in View, References or Input, none is a named basic type, every
+# exported interface is sealed and carries //sumtype:decl, a To* constructor returns no error,
+# and an Input is only ever a parameter. Check B: no exported field, element or type argument
+# names a type the module declares outside the view, an interface literal, a func or a chan.
+# Check C: no encoding/json call outside the view takes a value that reaches a view type
+# (`//lint:view <reason>` keeps one). A module without internal/view passes. It is canonical:
+# the same bytes run in every service.
+run = "go run ./mise-tasks/lint/view"
+
 [tasks."lint:nullptr"]
 description = "null.Null is never instantiated with a pointer"
 # A Go program for the reason lint:errwrap is one: it reads the instantiation, so an alias, a
@@ -326,7 +346,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:contracts", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "vuln"]
+depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:contracts", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.

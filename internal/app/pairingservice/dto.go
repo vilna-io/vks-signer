@@ -19,7 +19,7 @@ import (
 // row.
 type GetResp struct {
 	State     pairing.State
-	Committed *view.HubPairing
+	Committed *view.HubPairingView
 }
 
 // PendingResp is the one in-memory enrollment attempt this process may hold,
@@ -27,19 +27,19 @@ type GetResp struct {
 // restart loses the attempt, which is exactly what the projection then
 // reports.
 type PendingResp struct {
-	Item *view.PendingHubPairing
+	Item *view.PendingHubPairingView
 }
 
 // BeginResp is the Hub projection a manager confirms. The enrollment token is
 // absent from it by construction: this value reaches a browser, and the token
 // never does.
 type BeginResp struct {
-	Item view.PendingHubPairing
+	Item view.PendingHubPairingView
 }
 
 // ConfirmResp is the committed singleton, as stored.
 type ConfirmResp struct {
-	Item view.HubPairing
+	Item view.HubPairingView
 }
 
 // StatusResp contains only the pairing fields exposed in node status.

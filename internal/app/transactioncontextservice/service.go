@@ -13,6 +13,7 @@ import (
 	tx "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/view"
 )
 
 type Manager interface {
@@ -94,9 +95,11 @@ func (s *Service) Get(ctx context.Context, principal auth.Principal, intentID id
 	if err != nil {
 		return GetResp{}, err
 	}
-	result := GetResp{IntentHash: captured.intentHash, Items: []tc.Item{}}
 	if len(captured.inputs) == 0 {
-		return result, nil
+		return GetResp{Item: view.TransactionContextView{
+			IntentHash: captured.intentHash,
+			Items:      []view.TransactionContextItemView{},
+		}}, nil
 	}
 	observed, err := s.observe(ctx, captured)
 	if err != nil {
@@ -105,17 +108,21 @@ func (s *Service) Get(ctx context.Context, principal auth.Principal, intentID id
 	if len(observed) != len(captured.inputs) {
 		return GetResp{}, werr.Wrapf(errorz.BackendFailure, "invalid local observation count")
 	}
-	result.Items = make([]tc.Item, len(captured.inputs))
+	items := make([]tc.Item, len(captured.inputs))
 	for i, observation := range observed {
 		var sourceID null.Null[ids.RPCSourceID]
 		if captured.configured {
 			selectedID := captured.source.SourceID
 			sourceID = null.From(selectedID)
 		}
-		result.Items[i] = tc.Item{InputIndex: i, SourceID: sourceID, ObservedAt: s.now(), Result: observation}
+		items[i] = tc.Item{InputIndex: i, SourceID: sourceID, ObservedAt: s.now(), Result: observation}
+	}
+	item, err := toTransactionContextView(captured.intentHash, items)
+	if err != nil {
+		return GetResp{}, err
 	}
 
-	return result, nil
+	return GetResp{Item: item}, nil
 }
 func (s *Service) capture(ctx context.Context, principal auth.Principal, intentID ids.IntentID) (capturedRead, error) {
 	var captured capturedRead

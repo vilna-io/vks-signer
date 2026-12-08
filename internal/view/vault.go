@@ -10,36 +10,36 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
-// Vault is one incoming vault invitation as a manager sees it, mirrored from
+// VaultView is one incoming vault invitation as a manager sees it, mirrored from
 // the manifest this signer stored when the hub announced it. The manifest
 // itself is storage: what the projection carries are its hash, its roster and
 // its access rule exactly as the manifest states them — the signer never
 // re-derives quorums from them.
-type Vault struct {
+type VaultView struct {
 	VaultID      uuid.UUID
 	State        string
 	VaultHash    string
-	Participants []VaultParticipant
-	AccessRule   VaultAccessRule
+	Participants []VaultParticipantView
+	AccessRule   VaultAccessRuleView
 	ReceivedAt   time.Time
 	ExpiresAt    time.Time
 	DecidedAt    time.Time
 }
 
-// VaultParticipant is one co-participant of a vault as its manifest names it.
+// VaultParticipantView is one co-participant of a vault as its manifest names it.
 // Required is derived here from membership in the access rule's required set,
 // because the manifest carries the rule once and the roster separately — a
 // participant's mandatory-ness is the join of the two, not a stored column.
-type VaultParticipant struct {
+type VaultParticipantView struct {
 	SignerID              uuid.UUID
 	Required              bool
 	IdentityFingerprint   string
 	EncryptionFingerprint string
 }
 
-// VaultAccessRule is the vault's access structure exactly as the manifest
+// VaultAccessRuleView is the vault's access structure exactly as the manifest
 // carries it — the same three fields the hub's vault projection holds.
-type VaultAccessRule struct {
+type VaultAccessRuleView struct {
 	RequiredSignerIDs   []uuid.UUID
 	AdditionalSignerIDs []uuid.UUID
 	ThresholdK          int
@@ -47,8 +47,8 @@ type VaultAccessRule struct {
 
 // NewVault projects a stored vault. An undecided vault has no decision time at
 // all rather than a zero a client would have to tell apart from a real one.
-func NewVault(value *vault.Vault) Vault {
-	projection := Vault{
+func NewVault(value *vault.Vault) VaultView {
+	projection := VaultView{
 		VaultID:      value.VaultID.UUID(),
 		State:        string(value.State),
 		VaultHash:    value.VaultHash,
@@ -66,17 +66,17 @@ func NewVault(value *vault.Vault) Vault {
 	return projection
 }
 
-func newVaultParticipants(manifest artifacts.VaultManifest) []VaultParticipant {
+func newVaultParticipants(manifest artifacts.VaultManifest) []VaultParticipantView {
 	required := make(map[uuid.UUID]struct{}, len(manifest.AccessRule.Required))
 	for _, id := range manifest.AccessRule.Required {
 		required[id] = struct{}{}
 	}
 
-	participants := make([]VaultParticipant, len(manifest.Participants))
+	participants := make([]VaultParticipantView, len(manifest.Participants))
 	for index, participant := range manifest.Participants {
 		_, isRequired := required[participant.SignerID]
 
-		participants[index] = VaultParticipant{
+		participants[index] = VaultParticipantView{
 			SignerID:              participant.SignerID,
 			Required:              isRequired,
 			IdentityFingerprint:   string(participant.IdentityKeyFingerprint),
@@ -87,8 +87,8 @@ func newVaultParticipants(manifest artifacts.VaultManifest) []VaultParticipant {
 	return participants
 }
 
-func newVaultAccessRule(rule accessrule.Rule) VaultAccessRule {
-	return VaultAccessRule{
+func newVaultAccessRule(rule accessrule.Rule) VaultAccessRuleView {
+	return VaultAccessRuleView{
 		RequiredSignerIDs:   uuidsFrom(rule.Required),
 		AdditionalSignerIDs: uuidsFrom(rule.Optional),
 		ThresholdK:          rule.Threshold,
@@ -107,8 +107,8 @@ func uuidsFrom(values []uuid.UUID) []uuid.UUID {
 }
 
 // NewVaults projects a page of vaults in storage order.
-func NewVaults(values []*vault.Vault) []Vault {
-	projections := make([]Vault, len(values))
+func NewVaults(values []*vault.Vault) []VaultView {
+	projections := make([]VaultView, len(values))
 	for index, value := range values {
 		projections[index] = NewVault(value)
 	}

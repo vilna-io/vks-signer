@@ -32,7 +32,7 @@ func TestAuditActorUnionSerializesHumanSystemAndHistoricalMetadata(t *testing.T)
 	t.Parallel()
 	userID := uuid.MustParse("01993c3c-0000-7000-8000-000000000a01")
 	const loginSnapshot = "owner-at-first-decision"
-	values := make([]view.AuditEvent, 0, 3)
+	values := make([]view.AuditEventView, 0, 3)
 	for _, kind := range []audit.ActorKind{audit.ActorKindHuman, audit.ActorKindSystem, audit.ActorKindHistoricalUnknown} {
 		event := fixtureAuditEvent(t, uuid.New())
 		event.ActorKind = kind
@@ -93,14 +93,14 @@ func TestOperatorBusinessResponsesOmitActorPersonalMetadata(t *testing.T) {
 		vaults: &stubVaults{
 			item: vaultRow,
 			page: vaultservice.ListAndCountResp{
-				Items: []view.Vault{view.NewVault(vaultRow)},
+				Items: []view.VaultView{view.NewVault(vaultRow)},
 				Pager: emptyViewPager[vault.OrderBy](t, "-received_at", 1),
 			},
 		},
 		accounts: &stubAccounts{
 			item: accountRow,
 			page: accountservice.ListAndCountResp{
-				Items: []view.Account{view.NewAccount(accountRow)},
+				Items: []view.AccountView{view.NewAccount(accountRow)},
 				Pager: emptyViewPager[account.OrderBy](t, "-created_at", 1),
 			},
 		},
@@ -108,7 +108,7 @@ func TestOperatorBusinessResponsesOmitActorPersonalMetadata(t *testing.T) {
 			item:    transactionRow,
 			decided: decidedTransaction(t, transactionID, transactiondomain.DecisionApproved),
 			page: transactionservice.ListAndCountResp{
-				Items: []view.Transaction{view.NewTransaction(transactionRow)},
+				Items: []view.TransactionView{view.NewTransaction(transactionRow)},
 				Pager: emptyViewPager[transactiondomain.OrderBy](t, "-received_at", 1),
 			},
 		},

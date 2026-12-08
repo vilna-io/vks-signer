@@ -28,8 +28,8 @@ import (
 // parityPending and parityCommitted are the two pairing projections: the
 // in-memory attempt a manager confirms, and the committed singleton as
 // stored.
-func parityPending() view.PendingHubPairing {
-	return view.PendingHubPairing{
+func parityPending() view.PendingHubPairingView {
+	return view.PendingHubPairingView{
 		HubID:               uuid.MustParse("01993c3c-0000-7000-8000-000000000801"),
 		IdentityPublicKey:   []byte{0x01, 0x02},
 		IdentityFingerprint: "sha256:" + hex32(0x91),
@@ -39,8 +39,8 @@ func parityPending() view.PendingHubPairing {
 	}
 }
 
-func parityCommitted() view.HubPairing {
-	return view.HubPairing{
+func parityCommitted() view.HubPairingView {
+	return view.HubPairingView{
 		HubID:               uuid.MustParse("01993c3c-0000-7000-8000-000000000801"),
 		IdentityPublicKey:   []byte{0x01, 0x02},
 		IdentityFingerprint: "sha256:" + hex32(0x91),
@@ -54,10 +54,10 @@ func parityCommitted() view.HubPairing {
 // manager actions, each answering its canned value.
 type stubPairingService struct {
 	state   pairing.State
-	commit  *view.HubPairing
-	pending *view.PendingHubPairing
-	begin   view.PendingHubPairing
-	confirm view.HubPairing
+	commit  *view.HubPairingView
+	pending *view.PendingHubPairingView
+	begin   view.PendingHubPairingView
+	confirm view.HubPairingView
 	cancels int
 	tokens  []string
 }
@@ -124,7 +124,7 @@ func TestHandler_GetHubPairing(t *testing.T) {
 func TestHandler_BeginHubPairing(t *testing.T) {
 	t.Parallel()
 
-	named := settingsservice.OneResp{Item: view.Settings{Name: "signer-01", MaxAccounts: 9}}
+	named := settingsservice.OneResp{Item: view.SettingsView{Name: "signer-01", MaxAccounts: 9}}
 	pairingService := &stubPairingService{begin: parityPending()}
 	handler := handlers.NewHandler(handlers.Dependencies{
 		Pairing:  pairingService,

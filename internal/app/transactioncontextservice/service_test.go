@@ -19,6 +19,7 @@ import (
 	tx "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/view"
 )
 
 type contextFixture struct {
@@ -29,6 +30,7 @@ type contextFixture struct {
 	calls               int
 	t                   *testing.T
 	unavailable         tc.Reason
+	observed            *tc.Result
 	storageErr          error
 	replaceDuringLookup bool
 }
@@ -90,6 +92,9 @@ func (c *contextFixture) Lookup(
 	out := make([]tc.Result, len(inputs))
 	for i := range out {
 		out[i] = tc.Unavailable(c.unavailable)
+		if c.observed != nil {
+			out[i] = *c.observed
+		}
 	}
 
 	return out
@@ -150,17 +155,18 @@ func TestAcceptedInputsBothKindsAndReleasedLocks(t *testing.T) {
 		got, err := consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
 		require.NoError(t, err)
 		require.Equal(t, 1, fixture.calls)
-		require.Len(t, got.Items, 1)
-		require.True(t, got.Items[0].SourceID.Valid)
-		require.Equal(t, sourceID, got.Items[0].SourceID.Val)
-		require.Equal(t, tc.ReasonUnreachable, got.Items[0].Result.Reason)
+		require.Equal(t, fixture.transaction.IntentHash, got.Item.IntentHash)
+		require.Len(t, got.Item.Items, 1)
+		require.True(t, got.Item.Items[0].SourceID.Valid)
+		require.Equal(t, sourceID.UUID(), got.Item.Items[0].SourceID.Val)
+		require.Equal(t, view.PrevoutUnavailableView{Reason: "unreachable"}, got.Item.Items[0].Result)
 		require.Equal(t, tx.StatePendingDecision, fixture.transaction.State)
 		require.Equal(t, before, string(fixture.transaction.IntentBytes))
 		fixture.source = nil
 		got, err = consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
 		require.NoError(t, err)
-		require.Equal(t, tc.ReasonNotConfigured, got.Items[0].Result.Reason)
-		require.False(t, got.Items[0].SourceID.Valid)
+		require.Equal(t, view.PrevoutUnavailableView{Reason: "not_configured"}, got.Item.Items[0].Result)
+		require.False(t, got.Item.Items[0].SourceID.Valid)
 		require.Equal(t, 1, fixture.calls)
 		fixture.denied = true
 		_, err = consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
@@ -193,6 +199,69 @@ func TestUnsupportedConsumerEmptyAndLocalStorageErrorRemainsError(t *testing.T) 
 	fixture.transaction.ChainGID = "eip155:1"
 	got, err := consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
 	require.NoError(t, err)
-	require.Empty(t, got.Items)
+	require.NotNil(t, got.Item.Items)
+	require.Empty(t, got.Item.Items)
 	require.Zero(t, fixture.calls)
+}
+
+// Every status the lookup can answer becomes its own sealed variant; a status
+// outside them fails the whole read as a backend fault instead of yielding a
+// partial or empty item.
+func TestObservationsBecomeSealedVariantsAndUnknownStatusFails(t *testing.T) {
+	t.Parallel()
+	best := strings.Repeat("c", 64)
+	cases := []struct {
+		name   string
+		result tc.Result
+		want   view.PrevoutResultView
+	}{
+		{
+			"available",
+			tc.Result{Status: "available", Amount: "9", ScriptPubKey: "0014", BestBlockHash: best},
+			view.PrevoutAvailableView{Amount: "9", ScriptPubKey: "0014", BestBlockHash: best},
+		},
+		{"not found", tc.Result{Status: "not_found"}, view.PrevoutNotFoundView{}},
+		{
+			"unavailable",
+			tc.Unavailable(tc.ReasonRPCError),
+			view.PrevoutUnavailableView{Reason: "rpc_error"},
+		},
+	}
+	for _, scenario := range cases {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			consumer, fixture := observedConsumer(t, scenario.result)
+			got, err := consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
+			require.NoError(t, err)
+			require.Len(t, got.Item.Items, 1)
+			require.Equal(t, scenario.want, got.Item.Items[0].Result)
+		})
+	}
+
+	consumer, fixture := observedConsumer(t, tc.Result{Status: "pending"})
+	got, err := consumer.Get(t.Context(), auth.Principal{}, fixture.transaction.IntentID)
+	require.ErrorIs(t, err, errorz.BackendFailure)
+	require.Zero(t, got)
+}
+
+func observedConsumer(t *testing.T, observed tc.Result) (*service.Service, *contextFixture) {
+	t.Helper()
+	fixture := &contextFixture{
+		t:           t,
+		transaction: fixtureTransaction(t, bitcoin.ActionTransfer.Kind()),
+		observed:    &observed,
+	}
+	metadata := rpcsource.Metadata{ChainGID: fixture.transaction.ChainGID, SourceID: ids.RPCSourceID(uuid.New())}
+	fixture.source = &rpcsource.Source{Metadata: metadata, ConfigCiphertext: []byte{1}}
+
+	return service.New(service.Params{
+		Manager:      fixture,
+		Authorizer:   fixture,
+		Transactions: fixture,
+		Sources:      fixture,
+		Protector:    fixture,
+		Lookup:       fixture,
+		SignerID:     ids.SignerID(uuid.New()),
+		Now:          time.Now,
+	}), fixture
 }
