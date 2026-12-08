@@ -15,7 +15,7 @@ import (
 
 // POST /v1/hub-pairing/actions/confirm runs as vks_signer_api, and its commit
 // path (internal/app/pairingservice.insert) takes the singleton's advisory
-// lock and then calls HubPairingRepo.GetLock — a plain SELECT ... FOR UPDATE —
+// lock and then calls HubPairingRepo.GetLockBySingleton — a plain SELECT ... FOR UPDATE —
 // before ever inserting. Migration 000002 granted this role only SELECT and
 // INSERT on hub_pairing; FOR UPDATE additionally requires UPDATE privilege on
 // at least one column of the target table, and Postgres refuses the whole
@@ -35,10 +35,10 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAnEmptySingleton(t *testing.T) {
 	manager := postgres.NewManager(database)
 
 	err := manager.Do(t.Context(), func(ctx context.Context) error {
-		lockErr := repo.Lock(ctx)
+		lockErr := repo.LockHubPairing(ctx)
 		require.NoError(t, lockErr)
 
-		_, present, getErr := repo.GetLock(ctx)
+		_, present, getErr := repo.GetLockBySingleton(ctx)
 		require.False(t, present)
 
 		return getErr
@@ -62,10 +62,10 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAPopulatedSingleton(t *testing.T) {
 	var locked *pairing.HubPairing
 
 	err := manager.Do(t.Context(), func(ctx context.Context) error {
-		lockErr := repo.Lock(ctx)
+		lockErr := repo.LockHubPairing(ctx)
 		require.NoError(t, lockErr)
 
-		row, _, getErr := repo.GetLock(ctx)
+		row, _, getErr := repo.GetLockBySingleton(ctx)
 		locked = row
 
 		return getErr
@@ -77,7 +77,7 @@ func TestHubPairingRepo_GetLock_APIRoleLocksAPopulatedSingleton(t *testing.T) {
 }
 
 // seedHubPairing inserts the singleton as the database owner, which needs no
-// role privilege of its own to prove — only GetLock's FOR UPDATE is under
+// role privilege of its own to prove — only GetLockBySingleton's FOR UPDATE is under
 // test here.
 func seedHubPairing(t *testing.T, database postgres.Handle) *pairing.HubPairing {
 	t.Helper()

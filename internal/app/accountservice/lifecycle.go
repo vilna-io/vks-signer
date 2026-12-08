@@ -52,13 +52,13 @@ type VaultReader interface {
 // SettingsReader reads the manager-owned singleton. Admit consumes one field
 // of it, the ceiling, and refuses rather than guesses when it cannot read.
 //
-// GetForUpdate is the read admission makes, and it is a separate method rather
+// GetLockBySingleton is the read admission makes, and it is a separate method rather
 // than a flag because it is a separate CAPABILITY: it takes the singleton's
 // row lock, which is what serialises every admission against every other one,
 // and it may only be called inside a transaction.
 type SettingsReader interface {
 	Get(ctx context.Context) (*domainsettings.Settings, bool, error)
-	GetForUpdate(ctx context.Context) (*domainsettings.Settings, bool, error)
+	GetLockBySingleton(ctx context.Context) (*domainsettings.Settings, bool, error)
 }
 
 // AuditAppender writes one link of the append-only chain inside the caller's

@@ -289,7 +289,7 @@ func (s *Lifecycle) admitLocked(
 	admitted *account.Account,
 	epoch *account.Epoch,
 ) (*account.Account, error) {
-	settings, hasSettings, err := s.settings.GetForUpdate(ctx)
+	settings, hasSettings, err := s.settings.GetLockBySingleton(ctx)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the signer settings")
 	}
