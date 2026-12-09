@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="providers.go holds wiring and nothing else"
 
-# providers.go is exempt from go-arch-lint by filename, so anything placed in one
+# providers.go is exempt from go-arch-lint by filename because it is the one file
+# where a concrete type from one layer meets the port another layer declared — in a
+# Wire module and in a hand-wired root alike. So anything placed in one
 # escapes the layer check entirely — a method here could import any layer and
 # nothing would see it. The exemption is only safe while the contents stay
 # wiring, and that is the half no off-the-shelf linter performs. Three shapes,

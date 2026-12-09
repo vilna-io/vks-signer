@@ -9,11 +9,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -94,8 +94,8 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
 		AcceptedVaults: vaults,
 		Accounts:       ceremonies,
-		Ceremonies:     responder.ProvideCeremonies(ceremonies),
-		Closer:         responder.ProvideCloser(accountService),
+		Ceremonies:     signer.ProvideCeremonies(ceremonies),
+		Closer:         signer.ProvideCloser(accountService),
 		Chains:         testChains,
 		Now:            testNow,
 	})

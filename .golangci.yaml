@@ -571,6 +571,19 @@ linters:
         # Exempted for every other path below.
         - pattern: '^time\.Now$'
           msg: reads the clock — domain and app code take the instant as a parameter
+        # The environment is read in one package: internal/config declares every
+        # variable the process takes, with its type, default and validation, and
+        # everything else receives a value. The named exceptions are exempted
+        # below, each with its reason.
+        - pattern: '^os\.(Getenv|LookupEnv|Environ|ExpandEnv)$'
+          msg: reads the environment outside internal/config — declare the variable on a config type and pass the value
+        # A composition root returns its failure to the exit funnel; mix.Must
+        # panics on the same failure. The ban is scoped to the composition path,
+        # where a failed argument comes from configuration, a catalog or another
+        # constructor: a package-level literal elsewhere is the Must* case a
+        # panic is allowed for.
+        - pattern: '^mix\.Must$'
+          msg: panics on a composition failure — return the error to the exit funnel
 
     funlen:
       # Checks the number of lines in a function.
@@ -814,8 +827,12 @@ linters:
       - path: "internal/entrypoints"
         linters: [revive]
         text: "^(function-length|cognitive-complexity|cyclomatic)"
+      # maintidx and gocognit join them: the first's index falls with length and
+      # branching, the second counts nesting and branches — the same count again,
+      # and each is the one a rewritten Run tripped once its refusals and deferred
+      # cleanups were spelled out.
       - path: "internal/entrypoints"
-        linters: [funlen, cyclop]
+        linters: [funlen, cyclop, maintidx, gocognit]
       # --- temporary ---
       # reason: these packages keep in-package white-box suites (no export_test.go, no reasoned nolint) until their tests are rewritten against the exported surface
       - path: "^internal/(app/(pairingservice|transactionservice)|infrastructure/(bitcoinrpc|hubclient|hubenrollment|keyprotector|mpcattempt)|transport/(announcementresponder|api/(handlers|problem))|workers/announcementresponder)/[^/]+_test\\.go$"
@@ -868,6 +885,18 @@ linters:
         linters: [forbidigo]
       - path: '^internal/infrastructure/postgres'
         text: 'database null carrier'
+        linters: [forbidigo]
+      # The environment-read ban exempts the one package that declares the
+      # variables, the build-time tasks that are not the service, the shared test
+      # fixtures, and the one runtime read that is not configuration: GOMEMLIMIT is
+      # the Go runtime's own setting. _test.go is exempt above.
+      - path: '^(internal/config/|internal/testutil/|mise-tasks/|examples/|internal/bootstrap/runtime\.go$)'
+        text: 'reads the environment'
+        linters: [forbidigo]
+      # mix.Must is banned where a failure can reach it from configuration: the
+      # command mains and the composition packages.
+      - path-except: '^(cmd/|internal/(entrypoints|bootstrap|config)/)'
+        text: 'panics on a composition failure'
         linters: [forbidigo]
       # Shared test fixtures live in non-_test.go files (exported for cross-package
       # reuse). Repeated literals there are test data, not magic constants.

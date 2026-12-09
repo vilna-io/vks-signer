@@ -1,0 +1,195 @@
+//nolint:testpackage // resolveRetired and the Validate hook are unexported mechanism, tested with their own tables
+package config
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/caarlos0/env/v11"
+	"github.com/stretchr/testify/require"
+)
+
+type binaryA struct{}
+
+type binaryB struct{}
+
+// resolveForA resolves the table as the loader would for binary A.
+func resolveForA(table []RetiredName, environment map[string]string) (map[string]string, error) {
+	return resolveRetired(table, environment, reflect.TypeFor[binaryA]())
+}
+
+// The three states of a renamed variable, with the process
+// environment never touched: every row passes its own map.
+func TestResolveRetired(t *testing.T) {
+	t.Parallel()
+
+	table := []RetiredName{
+		{Old: "OLD_ACCEPTED", New: "NEW_ACCEPTED", State: Accepted},
+		{Old: "OLD_REFUSED", New: "NEW_REFUSED", State: Refused},
+	}
+
+	t.Run("an accepted old name is read under the new one", func(t *testing.T) {
+		t.Parallel()
+
+		environment := map[string]string{"OLD_ACCEPTED": "from-old"}
+
+		got, err := resolveForA(table, environment)
+
+		require.NoError(t, err)
+		require.Equal(t, "from-old", got["NEW_ACCEPTED"])
+		require.NotContains(t, environment, "NEW_ACCEPTED", "the caller's map must not be edited")
+	})
+
+	t.Run("an empty old value still counts as set", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := resolveForA(table, map[string]string{"OLD_ACCEPTED": ""})
+
+		require.NoError(t, err)
+		require.Contains(t, got, "NEW_ACCEPTED")
+	})
+
+	t.Run("the new name wins when both are set", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := resolveForA(table, map[string]string{"OLD_ACCEPTED": "old", "NEW_ACCEPTED": "new"})
+
+		require.NoError(t, err)
+		require.Equal(t, "new", got["NEW_ACCEPTED"])
+	})
+
+	t.Run("a refused old name fails the boot naming both", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := resolveForA(table, map[string]string{"OLD_REFUSED": "x"})
+
+		require.ErrorIs(t, err, errRetiredName)
+		require.ErrorContains(t, err, "OLD_REFUSED")
+		require.ErrorContains(t, err, "NEW_REFUSED")
+	})
+
+	t.Run("a refused name is fine once the new one is set", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := resolveForA(table, map[string]string{"OLD_REFUSED": "x", "NEW_REFUSED": "y"})
+
+		require.NoError(t, err)
+	})
+
+	t.Run("every refused name is reported, not the first", func(t *testing.T) {
+		t.Parallel()
+
+		many := []RetiredName{
+			{Old: "OLD_ONE", New: "NEW_ONE", State: Refused},
+			{Old: "OLD_TWO", New: "NEW_TWO", State: Refused},
+		}
+
+		environment := map[string]string{"OLD_ONE": "x", "OLD_TWO": "y"}
+
+		_, err := resolveForA(many, environment)
+
+		require.ErrorIs(t, err, errRetiredName)
+		require.ErrorContains(t, err, "OLD_ONE")
+		require.ErrorContains(t, err, "NEW_ONE")
+		require.ErrorContains(t, err, "OLD_TWO")
+		require.ErrorContains(t, err, "NEW_TWO")
+	})
+
+	t.Run("a scoped entry concerns only its binaries", func(t *testing.T) {
+		t.Parallel()
+
+		scoped := []RetiredName{{
+			Old: "OLD_SCOPED", New: "NEW_SCOPED", State: Refused,
+			Binaries: []reflect.Type{reflect.TypeFor[binaryA]()},
+		}}
+		environment := map[string]string{"OLD_SCOPED": "x"}
+
+		_, err := resolveRetired(scoped, environment, reflect.TypeFor[binaryA]())
+		require.ErrorIs(t, err, errRetiredName)
+
+		_, err = resolveRetired(scoped, environment, reflect.TypeFor[binaryB]())
+		require.NoError(t, err, "another binary's use of the name is not this entry's business")
+	})
+
+	t.Run("a deleted entry is an unknown variable and nothing more", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := resolveForA(nil, map[string]string{"OLD_ACCEPTED": "x"})
+
+		require.NoError(t, err)
+		require.NotContains(t, got, "NEW_ACCEPTED")
+	})
+}
+
+type hookEnv struct {
+	Low  int `env:"HOOK_LOW"  envDefault:"1"`
+	High int `env:"HOOK_HIGH" envDefault:"2"`
+}
+
+func (e hookEnv) Validate() error {
+	if e.High <= e.Low {
+		return errInvalidConfig
+	}
+
+	return nil
+}
+
+// The hook is the one place for a rule that compares two fields. It runs after
+// the tag pass, on the type Load was given, and its refusal is the load's.
+func TestLoadCallsTheValidateHook(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a refusal from the hook is the load's refusal", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := LoadWithOptions[hookEnv](
+			env.Options{Environment: map[string]string{"HOOK_LOW": "5", "HOOK_HIGH": "3"}},
+		)
+
+		require.ErrorIs(t, err, errInvalidConfig)
+	})
+
+	t.Run("a clean value passes", func(t *testing.T) {
+		t.Parallel()
+
+		cfg, err := LoadWithOptions[hookEnv](
+			env.Options{Environment: map[string]string{"HOOK_LOW": "1", "HOOK_HIGH": "3"}},
+		)
+
+		require.NoError(t, err)
+		require.Equal(t, 3, cfg.High)
+	})
+}
+
+// LoadWithOptions is the same loader as Load: an offline command's environment
+// map reaches the validators too.
+func TestLoadWithOptionsStillValidates(t *testing.T) {
+	t.Parallel()
+
+	_, err := LoadWithOptions[SignerEnv](env.Options{Environment: map[string]string{
+		"SIGNER_DATABASE_URL":     "postgres://localhost/app",
+		"SIGNER_DATA_DIR":         "/var/lib/vks-signer",
+		"SIGNER_HUB_DIAL_TIMEOUT": "0s",
+	}})
+
+	require.ErrorContains(t, err, "SIGNER_HUB_DIAL_TIMEOUT must be greater than 0")
+}
+
+type hostEnv struct {
+	Domains string `env:"HOST_DOMAINS" envDefault:"example.com" validate:"hostname_rfc1123"`
+	Level   string `env:"HOST_LEVEL"   envDefault:"abc"         validate:"alpha"`
+}
+
+// A stock tag an operator has no word for must still read as a sentence: a
+// hostname is named in words, and a tag that takes no parameter is not rendered
+// with a dangling "=".
+func TestLoadNamesStockTagsInWords(t *testing.T) {
+	t.Parallel()
+
+	_, err := LoadWithOptions[hostEnv](env.Options{Environment: map[string]string{"HOST_DOMAINS": "bad_host!"}})
+	require.ErrorContains(t, err, "HOST_DOMAINS must be a hostname, got bad_host!")
+
+	_, err = LoadWithOptions[hostEnv](env.Options{Environment: map[string]string{"HOST_LEVEL": "1"}})
+	require.ErrorContains(t, err, "HOST_LEVEL must be alpha, got 1")
+	require.NotContains(t, err.Error(), "alpha=")
+}

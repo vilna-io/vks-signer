@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/gokern/secret"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
@@ -60,7 +61,10 @@ func TestBlockedReporterPreservesRecoveryLogsAndBoundedExit(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	require.NoError(t, InitReporter(
-		config.ReporterConfig{DSN: sink.URL[:7] + "fixture@" + sink.URL[7:] + "/1", Environment: "development"},
+		config.ReporterConfig{
+			DSN:         secret.Value(sink.URL[:7] + "fixture@" + sink.URL[7:] + "/1"),
+			Environment: "development",
+		},
 		"api",
 	))
 	client := sentry.CurrentHub().Client()
@@ -134,7 +138,7 @@ func TestFailedReporterDeliveryDoesNotPrintPayloadOrToken(t *testing.T) {
 	}))
 	require.NoError(t, InitReporter(
 		config.ReporterConfig{
-			DSN:         sink.URL[:7] + "TOKEN_SECRET_NEVER_LOG@" + sink.URL[7:] + "/1",
+			DSN:         secret.Value(sink.URL[:7] + "TOKEN_SECRET_NEVER_LOG@" + sink.URL[7:] + "/1"),
 			Environment: "development",
 		},
 		"CUSTOM_PAYLOAD_SECRET_NEVER_LOG",
@@ -166,7 +170,7 @@ func TestReporterDiagnosticsKeepInitializationLogger(t *testing.T) {
 	previous := log.Logger
 	log.Logger = zerolog.New(&initial)
 	require.NoError(t, InitReporter(config.ReporterConfig{
-		DSN:         "http://fixture@example.invalid/1",
+		DSN:         secret.Value("http://fixture@example.invalid/1"),
 		Environment: "development",
 	}, "api"))
 	client := sentry.CurrentHub().Client()

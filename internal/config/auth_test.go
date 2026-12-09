@@ -1,33 +1,53 @@
 package config_test
 
 import (
+	"maps"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/config"
 )
 
+// authEnvironment is the smallest environment the API process loads: its two
+// required variables and the origin list it refuses to run without.
+func authEnvironment(overrides map[string]string) map[string]string {
+	environment := map[string]string{
+		"API_DATABASE_URL":         "postgres://api@localhost/vks",
+		"SIGNER_DATA_DIR":          "/var/lib/vks-signer",
+		"API_AUTH_ALLOWED_ORIGINS": "https://signer.example,http://localhost:5173",
+	}
+	maps.Copy(environment, overrides)
+
+	return environment
+}
+
 func TestAuthConfigurationRequiresExplicitOriginsAndCoherentDurations(t *testing.T) {
 	t.Parallel()
-	valid := config.AuthConfig{
-		TempPasswordTTL:   24 * time.Hour,
-		SessionTTL:        12 * time.Hour,
-		SessionIdleTTL:    30 * time.Minute,
-		LimitedSessionTTL: 10 * time.Minute,
-		TOTPDraftTTL:      5 * time.Minute,
-		AllowedOrigins:    []string{"https://signer.example", "http://localhost:5173"},
+
+	_, err := loadFrom[config.APIEnv](authEnvironment(nil))
+	require.NoError(t, err)
+
+	for _, origins := range []string{
+		"", "*", "null", "https://*.example", "https://example/path", "https://example/", "https://example?x=1",
+		"https://user@example", "ftp://example", "https://example#fragment", "https://example:", "https://example:99999",
+	} {
+		_, err = loadFrom[config.APIEnv](authEnvironment(map[string]string{"API_AUTH_ALLOWED_ORIGINS": origins}))
+		require.Error(t, err, "%q", origins)
 	}
-	require.NoError(t, valid.Validate())
-	for _, origins := range [][]string{nil, {"*"}, {"null"}, {"https://*.example"}, {"https://example/path"}, {"https://example/"}, {"https://example?x=1"}, {"https://user@example"}, {"ftp://example"}, {"https://example#fragment"}, {"https://example:"}, {"https://example:99999"}} {
-		c := valid
-		c.AllowedOrigins = origins
-		require.Error(t, c.Validate(), "%v", origins)
-	}
-	for _, change := range []func(*config.AuthConfig){func(c *config.AuthConfig) { c.TempPasswordTTL = 0 }, func(c *config.AuthConfig) { c.SessionTTL = 0 }, func(c *config.AuthConfig) { c.SessionIdleTTL = 0 }, func(c *config.AuthConfig) { c.LimitedSessionTTL = 0 }, func(c *config.AuthConfig) { c.TOTPDraftTTL = 0 }, func(c *config.AuthConfig) { c.SessionIdleTTL = 13 * time.Hour }, func(c *config.AuthConfig) { c.LimitedSessionTTL = 13 * time.Hour }, func(c *config.AuthConfig) { c.TempPasswordTTL = time.Minute }, func(c *config.AuthConfig) { c.TOTPDraftTTL = time.Hour }} {
-		c := valid
-		change(&c)
-		require.Error(t, c.Validate())
+
+	for name, change := range map[string]map[string]string{
+		"zero temporary password": {"API_AUTH_TEMP_PASSWORD_TTL": "0s"},
+		"zero session":            {"API_AUTH_SESSION_TTL": "0s"},
+		"zero idle":               {"API_AUTH_SESSION_IDLE_TTL": "0s"},
+		"zero limited":            {"API_AUTH_LIMITED_SESSION_TTL": "0s"},
+		"zero draft":              {"API_AUTH_TOTP_DRAFT_TTL": "0s"},
+		"idle above session":      {"API_AUTH_SESSION_IDLE_TTL": "13h"},
+		"limited above session":   {"API_AUTH_LIMITED_SESSION_TTL": "13h"},
+		"limited above temporary": {"API_AUTH_TEMP_PASSWORD_TTL": "1m"},
+		"draft above limited":     {"API_AUTH_TOTP_DRAFT_TTL": "1h"},
+	} {
+		_, err = loadFrom[config.APIEnv](authEnvironment(change))
+		require.Error(t, err, name)
 	}
 }

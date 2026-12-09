@@ -20,7 +20,6 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -30,6 +29,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
@@ -592,7 +592,7 @@ func newSeam(t *testing.T) *seam {
 		Accounts:       accounts,
 		Admissions:     new(stubAdmissions),
 		Ceremonies:     ceremonies,
-		Transactions: responder.ProvideTransactions(
+		Transactions: signer.ProvideTransactions(
 			transactionservice.NewAnnouncements(transactionservice.AnnouncementsParams{
 				Manager:  manager,
 				Repo:     seamTransactions{store: store},

@@ -63,45 +63,6 @@ func NewPool(
 	return pool, nil
 }
 
-// WarnIfPoolUndersized compares a binary's own declared concurrency degree
-// against the pool it was actually given: a
-// worker-shaped strand holds a connection for the whole of its unit of work,
-// so a pool smaller than the degree is what queues work behind it. This warns
-// rather than resizing the pool or refusing to boot — an undersized pool is
-// slower, not wrong, and resizing it here would make the effective pool a
-// value nobody chose and the log line above cannot be grepped for.
-func WarnIfPoolUndersized(pool *pgxpool.Pool, degree int, strand string) {
-	maxConns := pool.Config().MaxConns
-
-	if int64(maxConns) >= int64(degree) {
-		return
-	}
-
-	log.Warn().
-		Str("strand", strand).
-		Int32("pool_max_conns", maxConns).
-		Int("declared_concurrency", degree).
-		Msg("postgres pool is smaller than this binary's own declared concurrency degree")
-}
-
-// WarnIfPoolUnreachable reports connections that request admission cannot use.
-// Unlike a worker that holds a connection for its whole unit of work, a request
-// borrows one only while querying; a pool larger than the request cap is surplus.
-func WarnIfPoolUnreachable(pool *pgxpool.Pool, inFlightLimit int, workload string) {
-	maxConns := pool.Config().MaxConns
-
-	if int64(maxConns) <= int64(inFlightLimit) {
-		return
-	}
-
-	log.Warn().
-		Str("workload", workload).
-		Int32("pool_max_conns", maxConns).
-		Int("in_flight_limit", inFlightLimit).
-		Msg("postgres pool is larger than this binary's declared in-flight limit; " +
-			"the surplus connections can never be reached")
-}
-
 // postgresCloseTimeout bounds ShutdownPostgres. It is a fixed constant
 // rather than a new config field: it matches every other bootstrap-owned
 // teardown's own fixed bound in this package (probezShutdownTimeout,

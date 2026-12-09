@@ -13,7 +13,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -105,8 +104,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	lifecycle := accountservice.NewLifecycle(lifecycleParams)
 	admission := accountservice.ProvideAdmission(lifecycle)
 	admissions := accountservice.NewAdmissions(accountserviceManager, admission, ceremonies)
-	announcementresponderAdmissions := responder.ProvideAdmissions(admissions)
-	announcementresponderCeremonies := responder.ProvideCeremonies(ceremonies)
+	announcementresponderAdmissions := ProvideAdmissions(admissions)
+	announcementresponderCeremonies := ProvideCeremonies(ceremonies)
 	transactionserviceManager := transactionservice.ProvideManager(manager)
 	transactionRepo := postgres.NewTransactionRepo(handle)
 	transactionserviceAnnouncementRepository := transactionservice.ProvideAnnouncementRepository(transactionRepo)
@@ -126,7 +125,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Now:      v,
 	}
 	transactionserviceAnnouncements := transactionservice.NewAnnouncements(announcementsParams)
-	transactions := responder.ProvideTransactions(transactionserviceAnnouncements)
+	transactions := ProvideTransactions(transactionserviceAnnouncements)
 	recordManager := auditservice.ProvideRecordManager(manager)
 	records := auditservice.NewRecords(recordManager, chain)
 	evidence := announcementresponder2.ProvideEvidence(records)
@@ -139,7 +138,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, set, v)
-	closer := responder.ProvideCloser(lifecycle)
+	closer := ProvideCloser(lifecycle)
 	dependencies := announcementresponder2.Dependencies{
 		Vaults:         vaults,
 		AcceptedVaults: acceptedVaults,

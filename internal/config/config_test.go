@@ -178,8 +178,8 @@ func TestLoadRejectsMalformedProcessConfiguration(t *testing.T) {
 
 		_, err := config.Load[config.APIEnv]()
 
-		require.ErrorContains(t, err, "API_DATABASE_URL must be a valid URL, got [redacted]\n"+
-			"SIGNER_API_ADDRESS must be a valid hostname and port, got \"http://127.0.0.1:8080\"")
+		require.ErrorContains(t, err, "API_DATABASE_URL must be an absolute URL; "+
+			"SIGNER_API_ADDRESS must be a valid hostname and port, got http://127.0.0.1:8080")
 		require.NotContains(t, err.Error(), "api-secret")
 	})
 
@@ -188,7 +188,7 @@ func TestLoadRejectsMalformedProcessConfiguration(t *testing.T) {
 
 		_, err := config.Load[config.SignerEnv]()
 
-		require.ErrorContains(t, err, "SIGNER_DATABASE_URL must be a valid URL, got [redacted]")
+		require.ErrorContains(t, err, "SIGNER_DATABASE_URL must be an absolute URL")
 		require.NotContains(t, err.Error(), "signer-secret")
 	})
 
@@ -223,19 +223,19 @@ func TestLoadRendersParameterizedValidationRules(t *testing.T) {
 			name:  "minimum",
 			key:   "TEST_MINIMUM",
 			value: "2",
-			want:  "TEST_MINIMUM must be at least 3, got [redacted]",
+			want:  "TEST_MINIMUM must be at least 3, got 2",
 		},
 		{
 			name:  "maximum",
 			key:   "TEST_MAXIMUM",
 			value: "6",
-			want:  "TEST_MAXIMUM must be at most 5, got [redacted]",
+			want:  "TEST_MAXIMUM must be at most 5, got 6",
 		},
 		{
 			name:  "closed set",
 			key:   "TEST_MODE",
 			value: "gamma",
-			want:  "TEST_MODE must be one of [alpha beta], got [redacted]",
+			want:  "TEST_MODE must be one of [alpha beta], got gamma",
 		},
 	}
 
@@ -310,7 +310,7 @@ func TestLoadAcceptsOperatorReporterDestination(t *testing.T) {
 	t.Setenv("SENTRY_DSN", "x")
 	got, err := config.Load[config.APIEnv]()
 	require.NoError(t, err)
-	require.Equal(t, "x", got.Reporter.DSN)
+	require.Equal(t, "x", got.Reporter.DSN.Reveal())
 }
 
 // Transport concurrency, queue capacity and polling bounds are not
