@@ -59,36 +59,37 @@ func TestTheSignerAnnouncesStartedAndArmsOnlyAfterTheGraphIsBuilt(t *testing.T) 
 }
 
 // TestShutdownOrder pins the order a stop takes: readiness is withdrawn while the
-// probe server still answers, and the probe server is the last thing to go. Each
-// sample asks /readyz, so a refusal seen before any 503 would be a probe server
-// that closed ahead of the withdrawal, which no sampling gap can fake.
+// probe server still answers, and the probe server is the last thing to go. The
+// drain is held right after the withdrawal, so the probe is read while the stop
+// is parked there rather than inside a window the rest of the drain can close.
 //
 //nolint:paralleltest // t.Setenv mutates the process environment; these tests stay serial.
 func TestShutdownOrder(t *testing.T) {
 	database := pgtest.New(t, migrationsPath)
+	withdrawn, release := holdWithdrawal(t)
 	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
+
+	probe := func(path string) int {
+		return probetest.Status(t.Context(), running.client, running.probeAddress, path)
+	}
+
+	require.Equal(t, http.StatusOK, probe("/readyz"))
 
 	running.cancel()
 
-	withdrawn, goneBeforeWithdrawn := false, false
-
-	for stopped := false; !stopped; {
-		select {
-		case err := <-running.done:
-			running.done <- err
-
-			stopped = true
-		case <-time.After(2 * time.Millisecond):
-			status := probetest.Status(t.Context(), running.client, running.probeAddress, "/readyz")
-
-			withdrawn = withdrawn || status == http.StatusServiceUnavailable
-			goneBeforeWithdrawn = goneBeforeWithdrawn || (status == 0 && !withdrawn)
-		}
+	select {
+	case <-withdrawn:
+	case <-time.After(processPatience):
+		t.Fatal("the stop never withdrew readiness")
 	}
 
+	require.Equal(t, http.StatusServiceUnavailable, probe("/readyz"),
+		"readiness was not withdrawn while the probe server still answered")
+
+	release()
+
 	require.NoError(t, running.wait(t))
-	require.True(t, withdrawn, "readiness was never seen withdrawn while the probe server still answered")
-	require.False(t, goneBeforeWithdrawn, "the probe server closed before readiness was withdrawn")
+	require.Zero(t, probe("/readyz"), "the probe server outlived the process")
 }
 
 // TestSignalDuringTheBootIsAFailedBoot pins what a signal does before anything is

@@ -34,6 +34,14 @@ var wireGraph = Wire
 //nolint:gochecknoglobals // the seam export_test.go reassigns
 var notifyContext = bootstrap.NotifyContext
 
+// withdrawReadiness is the readiness withdrawal behind one name so a test can
+// hold the drain right after readiness turns red: export_test.go wraps it, which
+// lets the shutdown-order test sample the probe while the stop is parked there
+// instead of racing the rest of the drain.
+//
+//nolint:gochecknoglobals // the seam export_test.go wraps
+var withdrawReadiness = probez.Shutdown
+
 // Run starts the signer process. It is the recover boundary and the signal
 // context's owner: everything a panic below could reach is inside runProcess.
 //
@@ -237,7 +245,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Step 8: construction and listener binding of tasks.
 	tasks := taskgroup.New()
 	tasks.Add(taskgroup.SignalTask())
-	tasks.Add(supervisor.Task(probez.Shutdown))
+	tasks.Add(supervisor.Task(withdrawReadiness))
 
 	// Step 9: probez.MarkReady() immediately before the root taskgroup runs.
 	// After every local check has passed and the supervisor exists,

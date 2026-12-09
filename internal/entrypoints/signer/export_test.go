@@ -69,3 +69,32 @@ func watchSignalContext(t *testing.T) <-chan context.Context {
 
 	return derived
 }
+
+// holdWithdrawal makes the drain park right after readiness is withdrawn: the
+// first channel closes once it has, and the drain goes on only after release is
+// called. Restoring the withdrawal is registered on t; release is idempotent.
+func holdWithdrawal(t *testing.T) (<-chan struct{}, func()) {
+	t.Helper()
+
+	withdrawn := make(chan struct{})
+	gate := make(chan struct{})
+	previous := withdrawReadiness
+
+	withdrawReadiness = func() {
+		previous()
+		close(withdrawn)
+		<-gate
+	}
+
+	var once sync.Once
+
+	release := func() { once.Do(func() { close(gate) }) }
+
+	t.Cleanup(func() {
+		release()
+
+		withdrawReadiness = previous
+	})
+
+	return withdrawn, release
+}
