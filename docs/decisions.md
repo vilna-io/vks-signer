@@ -46,8 +46,9 @@ and the ceiling in two units, so a failed second write left the first stored.
   cannot say.
 - The owner activation announcement is a port of `authservice`, called after the commit.
 
-**Consequences.** No status, header or problem body changes. The access line gains a `bytes`
-field and loses `host` and the fixed `request` message. An error nothing classified is
+**Consequences.** No status, header or problem body changes. The access line names its fields
+`duration` and `bytes` (it was `duration_ms` and `response_bytes`) and no longer carries the
+message `request handled`. An error nothing classified is
 reported once where it is answered.
 
 ## 7. The persistence layer reports facts, owns one handle and keeps domain values out of defaults

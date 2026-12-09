@@ -1,7 +1,6 @@
 // Command handlers is the program behind `mise run lint:handlers`: the HTTP
 // handlers of a service are one decode, one application call and one encode,
-// and every contract operation has exactly one handler test
-// (transport-testing.md R1, R2; http-middleware.md R8).
+// and every contract operation has exactly one handler test.
 //
 // For each handlers directory named on the command line
 // (internal/transport/api/handlers by default; a service that serves two
@@ -104,7 +103,7 @@ func run(args []string, stdout, stderr io.Writer, env []string) int {
 	}
 
 	slices.Sort(findings)
-	_, _ = fmt.Fprintln(stderr, "handler findings (transport-testing.md R1, R2):")
+	_, _ = fmt.Fprintln(stderr, "handler findings:")
 
 	for _, finding := range findings {
 		_, _ = fmt.Fprintln(stderr, "  "+finding)

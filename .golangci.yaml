@@ -683,10 +683,6 @@ linters:
         - werr/v2.Wrapf
         - werr/v2.Wrap2
         - werr/v2.Wrap3
-        # A decode refusal is a typed carrier built in `decode` and wrapped by the
-        # handler like any error; the constructor's result
-        # is what decode returns, so a wrap here would be the second one.
-        - grpcx.Invalid
       ignore-package-globs:
         - google.golang.org/grpc/*
 

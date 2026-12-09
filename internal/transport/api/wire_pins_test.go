@@ -133,8 +133,8 @@ func TestActivityHeaderRefusalBytes(t *testing.T) {
 		"code":"request.invalid","detail":"the request could not be decoded"}`, string(payload))
 }
 
-// TestCORSDeployedAnswersAreKept pins the CORS slot and the answers owner item
-// O6(b) keeps: a preflight answers 204 for every origin, an allowlisted one
+// TestCORSDeployedAnswersAreKept pins the CORS slot and the answers the service
+// keeps for now: a preflight answers 204 for every origin, an allowlisted one
 // with the allow headers and any other without them, `Vary: Origin` rides
 // every response, and a preflight is never logged or shed.
 func TestCORSDeployedAnswersAreKept(t *testing.T) {
