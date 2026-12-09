@@ -21,3 +21,6 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# Local mise overrides: user-specific tool/task tweaks, never part of the module
+/mise.local.toml

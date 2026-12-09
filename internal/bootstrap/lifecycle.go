@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"os"
 	"time"
 
@@ -51,7 +50,7 @@ func reportShutdown(err error) bool {
 		return false
 	}
 
-	sig, ok := signalOnly(err)
+	sig, ok := taskgroup.SignalOnly(err)
 	if ok {
 		log.Info().Str("signal", sig.String()).Msg("process stopped on signal")
 
@@ -72,32 +71,6 @@ func reportError(ctx context.Context, err error, msg string) {
 	hub := sentry.CurrentHub().Clone()
 	hub.Scope().SetContext("report", sentry.Context{"message": msg})
 	hub.CaptureException(err)
-}
-
-// signalOnly returns a signal only when every branch of err is signal-shaped.
-func signalOnly(err error) (os.Signal, bool) {
-	joined, ok := err.(interface{ Unwrap() []error })
-	if ok {
-		var found os.Signal
-
-		for _, branch := range joined.Unwrap() {
-			sig, branchOK := signalOnly(branch)
-			if !branchOK {
-				return nil, false
-			}
-
-			found = sig
-		}
-
-		return found, found != nil
-	}
-
-	next := errors.Unwrap(err)
-	if next != nil {
-		return signalOnly(next)
-	}
-
-	return taskgroup.SignalFromError(err)
 }
 
 // flushReporter bounds delivery before closing SDK workers at process exit.

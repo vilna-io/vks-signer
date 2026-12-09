@@ -107,19 +107,19 @@ func (_c *MockMPCReactions_Abort_Call) RunAndReturn(run func(ctx context.Context
 }
 
 // Attach provides a mock function for the type MockMPCReactions
-func (_mock *MockMPCReactions) Attach(link announcementresponder.Link) func() {
+func (_mock *MockMPCReactions) Attach(link announcementresponder.Link) announcementresponder.Attachment {
 	ret := _mock.Called(link)
 
 	if len(ret) == 0 {
 		panic("no return value specified for Attach")
 	}
 
-	var r0 func()
-	if returnFunc, ok := ret.Get(0).(func(announcementresponder.Link) func()); ok {
+	var r0 announcementresponder.Attachment
+	if returnFunc, ok := ret.Get(0).(func(announcementresponder.Link) announcementresponder.Attachment); ok {
 		r0 = returnFunc(link)
 	} else {
 		if ret.Get(0) != nil {
-			r0 = ret.Get(0).(func())
+			r0 = ret.Get(0).(announcementresponder.Attachment)
 		}
 	}
 	return r0
@@ -149,12 +149,12 @@ func (_c *MockMPCReactions_Attach_Call) Run(run func(link announcementresponder.
 	return _c
 }
 
-func (_c *MockMPCReactions_Attach_Call) Return(fn func()) *MockMPCReactions_Attach_Call {
-	_c.Call.Return(fn)
+func (_c *MockMPCReactions_Attach_Call) Return(attachment announcementresponder.Attachment) *MockMPCReactions_Attach_Call {
+	_c.Call.Return(attachment)
 	return _c
 }
 
-func (_c *MockMPCReactions_Attach_Call) RunAndReturn(run func(link announcementresponder.Link) func()) *MockMPCReactions_Attach_Call {
+func (_c *MockMPCReactions_Attach_Call) RunAndReturn(run func(link announcementresponder.Link) announcementresponder.Attachment) *MockMPCReactions_Attach_Call {
 	_c.Call.Return(run)
 	return _c
 }

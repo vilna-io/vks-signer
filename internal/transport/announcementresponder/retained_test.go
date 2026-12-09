@@ -103,16 +103,30 @@ func TestMPCErrorDetachesCongestedPublishedLinkBeforeSessionCancellation(t *test
 
 type congestedPanicMPC struct{ MPCReactions }
 
-func (*congestedPanicMPC) Attach(link workersannouncementresponder.Link) func() {
+func (*congestedPanicMPC) Attach(link workersannouncementresponder.Link) workersannouncementresponder.Attachment {
 	done := make(chan struct{})
 	go func() {
 		link.Send(pairing.SignerFrame{Kind: pairing.SignerFrameEnvelope, Envelope: &pairing.Envelope{}})
 		close(done)
 	}()
 
-	return func() { <-done }
+	return idleAttachment{withdrawn: func() { <-done }}
 }
 
 func (*congestedPanicMPC) Deliver(context.Context, pairing.Envelope) (*pairing.SignerFrame, error) {
 	panic("controlled delivery failure")
+}
+
+// idleAttachment has nothing to retransmit: it never comes due, and withdrawing
+// it calls the function the test supplies.
+type idleAttachment struct{ withdrawn func() }
+
+func (idleAttachment) Pass() {}
+
+func (idleAttachment) Due() time.Duration { return time.Hour }
+
+func (a idleAttachment) Withdraw() {
+	if a.withdrawn != nil {
+		a.withdrawn()
+	}
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // session is one established Hub connection and everything scoped to it: the
@@ -108,6 +109,10 @@ type session struct {
 	// EITHER the result arrives OR this session's own context ends — never
 	// waits on the run itself.
 	runner *ceremonyRunner
+
+	// attached carries the relay attachment the MPC strand published to the
+	// retry strand, which drives its later passes. It holds the one hand-over.
+	attached chan workersannouncementresponder.Attachment
 }
 
 // sessionOpen is the admission generation a session runs under. There is
@@ -676,7 +681,7 @@ func sendWithin(
 var errHubHelloRepeated = errors.New("the Hub sent a second hello inside an established session")
 
 // serve runs the session's own task group: one reader, one serialized writer,
-// two control strands and one MPC strand.
+// the control strands, one MPC strand and the relay retry strand.
 //
 // The nested task group is deliberate. These tasks have a lifetime that starts and
 // ends independently of the process, which is exactly what a reconnect is;
@@ -715,6 +720,7 @@ func (s *Supervisor) serve(
 	}
 
 	inner.AddFunc(sess.mpcStrand)
+	inner.AddFunc(sess.retryStrand)
 
 	err := inner.Run(ctx)
 	if err != nil {
@@ -752,6 +758,7 @@ func (s *Supervisor) newSession(
 		cancel:           cancel,
 		clock:            s.clock,
 		runner:           s.runner,
+		attached:         make(chan workersannouncementresponder.Attachment, 1),
 	}
 
 	sess.admission.Store(sessionOpen)

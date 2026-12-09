@@ -17,6 +17,7 @@ import (
 	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
+	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -167,7 +168,7 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 	self.mpc.EXPECT().
 		Attach(mock.Anything).
 		Run(func(link workersannouncementresponder.Link) { attached <- link }).
-		Return(func() {}).
+		Return(sessiontest.IdleAttachment{Withdrawn: nil}).
 		Once()
 	self.useDialer(
 		t,

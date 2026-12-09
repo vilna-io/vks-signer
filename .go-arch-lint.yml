@@ -260,6 +260,11 @@ deps:
   # providers.go, and no worker imports a sibling worker — the interfaces
   # each one declares for itself are what the standards ask for, and a
   # sibling grant would license sharing them instead.
+  #
+  # A repository without background work keeps this component and its rule over a
+  # directory that does not exist (allow.ignoreNotFoundComponents above): arch-lint
+  # accepts it, and deleting it to silence a dead grant would break the canon's
+  # byte-identity for no gain.
   workers:
     mayDependOn:
       - domain
@@ -291,7 +296,7 @@ deps:
   domain_mpc:
     mayDependOn: [domain, domain_secret]
   # --- service-specific ---
-  # reason: the relay supervisor drives reactions using domain pairing state and its worker
+  # reason: a narrowing of the canonical transport component (no app, no view): the responder drives reactions only through domain pairing state and its worker
   transport_announcementresponder:
     mayDependOn: [domain, workers]
   # --- service-specific ---

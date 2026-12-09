@@ -189,6 +189,20 @@ func (Silent) Announce(
 	return nil, nil //nolint:nilnil // nothing committed to say.
 }
 
+// IdleAttachment is the relay attachment of a harness that retransmits nothing:
+// it never comes due, and withdrawing it calls Withdrawn when the test sets one.
+type IdleAttachment struct{ Withdrawn func() }
+
+func (IdleAttachment) Pass() {}
+
+func (IdleAttachment) Due() time.Duration { return time.Hour }
+
+func (a IdleAttachment) Withdraw() {
+	if a.Withdrawn != nil {
+		a.Withdrawn()
+	}
+}
+
 // NoDrain is the worker-owned shutdown, for a harness whose worker owns no
 // database.
 type NoDrain struct{}

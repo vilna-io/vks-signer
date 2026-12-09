@@ -146,7 +146,7 @@ type recoveryWorker struct {
 	stored   chan pairing.RelayReceipt
 }
 
-func (w *recoveryWorker) Attach(link workersannouncementresponder.Link) func() {
+func (w *recoveryWorker) Attach(link workersannouncementresponder.Link) workersannouncementresponder.Attachment {
 	detach := w.Worker.Attach(link)
 	close(w.attached)
 
