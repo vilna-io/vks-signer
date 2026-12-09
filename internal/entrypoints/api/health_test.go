@@ -48,7 +48,7 @@ func TestAPIRefusesToStartBeforeSignerInitializesIdentity(t *testing.T) {
 	database := newTestDatabase(t)
 	dataDir := t.TempDir()
 
-	configureAPI(t, dataDir, database.roleDSN(t, apiLogin))
+	configureAPI(t, dataDir, database.roleDSN(t))
 
 	err := Run(t.Context())
 
@@ -73,7 +73,7 @@ func TestAPIBindsBeforeReadinessAndDrainsAfterWithdrawal(t *testing.T) {
 	dataDir := t.TempDir()
 	seedIdentity(t, database, dataDir)
 
-	running := startAPI(t, dataDir, database.roleDSN(t, apiLogin))
+	running := startAPI(t, dataDir, database.roleDSN(t))
 
 	// Readiness has just turned 200. The business listener must already be
 	// bound, on the first attempt: a poll here would hide the very ordering
@@ -378,12 +378,12 @@ type testDatabase struct {
 	databaseDSN string
 }
 
-func (d *testDatabase) roleDSN(t *testing.T, role string) string {
+func (d *testDatabase) roleDSN(t *testing.T) string {
 	t.Helper()
 
 	dsn, err := url.Parse(d.databaseDSN)
 	require.NoError(t, err)
-	dsn.User = url.UserPassword(role, role)
+	dsn.User = url.UserPassword(apiLogin, apiLogin)
 	query := dsn.Query()
 	query.Set("default_query_exec_mode", "exec")
 	dsn.RawQuery = query.Encode()

@@ -1,4 +1,4 @@
-package responder_test
+package signer_test
 
 import (
 	"testing"

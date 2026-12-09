@@ -19,26 +19,42 @@ import (
 
 const binaryName = "signer"
 
-// Run starts the signer process. It is the recover boundary and nothing else:
-// everything a panic below could reach is inside runProcess.
+// wireGraph is the injector behind one name so a test can put a stub in front
+// of it: export_test.go reassigns it to hold the graph build and watch what the
+// probes say meanwhile.
+//
+//nolint:gochecknoglobals // the one seam export_test.go reassigns
+var wireGraph = Wire
+
+// Run starts the signer process. It is the recover boundary and the signal
+// context's owner: everything a panic below could reach is inside runProcess.
+//
+// The signal context is derived before anything dials, so a signal during the
+// boot fails the boot — reported, with the defers run — instead of killing the
+// process on Go's default action. After the boot the same cancellation is the
+// operator's stop.
 //
 //nolint:nonamedreturns // RecoverInto must write a recovered panic into the named result.
 func Run(ctx context.Context) (err error) {
 	defer bootstrap.RecoverInto(&err)
 
-	return runProcess(ctx, observers{listening: nil, supervisor: nil, custody: nil})
+	ctx, stop := bootstrap.NotifyContext(ctx)
+	defer stop()
+
+	return runProcess(ctx, observers{listening: nil, supervisor: nil, custody: nil, watchdog: nil})
 }
 
 // observers are the composition-time notifications this package hands to its
 // own tests, because neither fact can be observed from outside the process:
 // the probe address the process actually bound (the configuration may say port
-// 0) and the supervisor the graph was composed with, whose operational status
-// is process-local by design. Run passes the zero value; every field is
-// optional.
+// 0), the supervisor the graph was composed with, whose operational status is
+// process-local by design, and the watchdog, whose arming the order tests
+// watch. Run passes the zero value; every field is optional.
 type observers struct {
 	listening  func(string)
 	supervisor func(*announcementresponder.Supervisor)
 	custody    func(*keyprotector.SignerCustodian)
+	watchdog   func(*watchdog.Watchdog)
 }
 
 // runProcess initializes custody, validates the crypto backend, and reconciles
@@ -80,7 +96,10 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// statement's shape.
 	//nolint:staticcheck // SA4006 false positive, verified above.
 	loopTrack := dog.Track("supervisor_loop", watchdog.NoStuckUnit(livenessWindow))
-	dog.Arm()
+
+	if observe.watchdog != nil {
+		observe.watchdog(dog)
+	}
 
 	// Expose startup health before slow initialization. Auto-live supplements
 	// the watchdog, which covers only the supervisor's process-lifetime loop.
@@ -129,7 +148,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Warn when the pool cannot serve every declared control and MPC strand.
 	// Each strand may hold a connection for an entire unit of work.
 	bootstrap.WarnIfPoolUndersized(
-		pool,
+		int(pool.Config().MaxConns),
 		announcementresponder.NormativeControlConcurrency+announcementresponder.NormativeMPCConcurrency,
 		"signer_session",
 	)
@@ -176,20 +195,35 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		return werr.Wrapf(err, "the startup reconciler")
 	}
 
-	// Step 6: probez.MarkStarted().
-	probez.MarkStarted()
-
-	// Step 7: Wire/composition of application and transport dependencies.
+	// Step 6: Wire/composition of application and transport dependencies. The
+	// graph is built before started is announced: a refusal in it is one of the
+	// boot's refusals, and those belong inside the startup probe's budget rather
+	// than the liveness probe's.
 	hubTransport, transportErr := bootstrap.HubTransportCredentials(cfg.HubTransport)
 	if transportErr != nil {
 		return werr.Wrapf(transportErr, "configuring Hub transport")
 	}
 
-	supervisor := Wire(pool, custodian, cfg.HubSession, loopTrack, hubTransport)
+	supervisor := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport)
 
 	if observe.supervisor != nil {
 		observe.supervisor(supervisor)
 	}
+
+	// A signal that landed during a step with no context to cancel is a failed
+	// boot too: nothing is serving yet, so there is nothing to drain.
+	err = ctx.Err()
+	if err != nil {
+		return werr.Wrap(err)
+	}
+
+	// Step 7: probez.MarkStarted(), then the watchdog's arming. The watchdog's
+	// silence windows start at Arm, so arming belongs after every step that can
+	// take long: armed earlier, a slow database or reconciliation would spend the
+	// supervisor loop's window before the loop exists.
+	probez.MarkStarted()
+
+	dog.Arm()
 
 	// Step 8: construction and listener binding of tasks.
 	tasks := taskgroup.New()
@@ -204,7 +238,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// invariant, both of which end the process.
 	probez.MarkReady()
 
-	err = tasks.Run(ctx)
+	err = bootstrap.RunTasks(ctx, tasks)
 	if err != nil {
 		return werr.Wrapf(err, "running signer")
 	}

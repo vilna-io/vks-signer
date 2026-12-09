@@ -26,7 +26,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -367,11 +366,11 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Vaults:         vaultservice.NewAnnouncements(manager, vaultRepo, auditor, self, productNow),
 		AcceptedVaults: vaultRepo,
 		Accounts:       self.ceremonies,
-		Admissions: responder.ProvideAdmissions(
+		Admissions: entrypoint.ProvideAdmissions(
 			accountservice.NewAdmissions(manager, self.accounts, self.ceremonies),
 		),
-		Ceremonies:   responder.ProvideCeremonies(self.ceremonies),
-		Transactions: responder.ProvideTransactions(self.transactions),
+		Ceremonies:   entrypoint.ProvideCeremonies(self.ceremonies),
+		Transactions: entrypoint.ProvideTransactions(self.transactions),
 		Evidence:     auditservice.NewRecords(manager, auditor),
 		Execution:    execution,
 		Relay:        self.relay,

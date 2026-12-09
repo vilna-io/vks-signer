@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/watchdog"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -91,9 +92,14 @@ type runningSigner struct {
 	probeAddress string
 	supervisor   *announcementresponder.Supervisor
 	custodian    *keyprotector.SignerCustodian
+	watchdog     *watchdog.Watchdog
 	client       *http.Client
 	cancel       context.CancelFunc
 	done         chan error
+
+	composed  chan *announcementresponder.Supervisor
+	custody   chan *keyprotector.SignerCustodian
+	watchdogs chan *watchdog.Watchdog
 
 	once   sync.Once
 	result error
@@ -134,11 +140,25 @@ func (r *runningSigner) probeIsReady(t *testing.T) bool {
 	return response.StatusCode == http.StatusOK
 }
 
-// startSigner runs the real entrypoint against a throwaway database. The probe
-// listener is configured with port 0 and the address it actually bound is read
-// back from the process's own composition seam; nothing here binds a port to
-// guess at one.
+// startSigner runs the real entrypoint against a throwaway database and waits
+// until the process is ready.
 func startSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
+	t.Helper()
+
+	running := launchSigner(t, dataDir, databaseURL)
+
+	waitReady(t, running)
+	running.custodian = <-running.custody
+	running.watchdog = <-running.watchdogs
+
+	return running
+}
+
+// launchSigner runs the real entrypoint against a throwaway database and
+// returns once its probe listener is bound. The probe listener is configured
+// with port 0 and the address it actually bound is read back from the
+// process's own composition seam; nothing here binds a port to guess at one.
+func launchSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 	t.Helper()
 
 	t.Setenv("SIGNER_DATABASE_URL", databaseURL)
@@ -149,19 +169,22 @@ func startSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	listening := make(chan string, 1)
-	composed := make(chan *announcementresponder.Supervisor, 1)
-	custody := make(chan *keyprotector.SignerCustodian, 1)
 
 	running := &runningSigner{
-		probeAddress: "", supervisor: nil, custodian: nil, client: newTestClient(),
-		cancel: cancel, done: done, once: sync.Once{}, result: nil,
+		probeAddress: "", supervisor: nil, custodian: nil, watchdog: nil, client: newTestClient(),
+		cancel: cancel, done: done,
+		composed:  make(chan *announcementresponder.Supervisor, 1),
+		custody:   make(chan *keyprotector.SignerCustodian, 1),
+		watchdogs: make(chan *watchdog.Watchdog, 1),
+		once:      sync.Once{}, result: nil,
 	}
 
 	go func() {
 		done <- runProcess(ctx, observers{
 			listening:  func(address string) { listening <- address },
-			supervisor: func(s *announcementresponder.Supervisor) { composed <- s },
-			custody:    func(c *keyprotector.SignerCustodian) { custody <- c },
+			supervisor: func(s *announcementresponder.Supervisor) { running.composed <- s },
+			custody:    func(c *keyprotector.SignerCustodian) { running.custody <- c },
+			watchdog:   func(d *watchdog.Watchdog) { running.watchdogs <- d },
 		})
 	}()
 
@@ -177,9 +200,6 @@ func startSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 		t.Fatal("the signer process never bound its probe listener")
 	}
 
-	waitReady(t, running, composed)
-	running.custodian = <-custody
-
 	return running
 }
 
@@ -188,7 +208,7 @@ func startSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 // custodian, the backend check — leaves readiness never granted, and a
 // poll-only wait would report that as a timeout instead of as the error the
 // process actually returned.
-func waitReady(t *testing.T, running *runningSigner, composed <-chan *announcementresponder.Supervisor) {
+func waitReady(t *testing.T, running *runningSigner) {
 	t.Helper()
 
 	deadline := time.After(processPatience)
@@ -198,7 +218,7 @@ func waitReady(t *testing.T, running *runningSigner, composed <-chan *announceme
 
 	for {
 		if running.probeIsReady(t) {
-			running.supervisor = <-composed
+			running.supervisor = <-running.composed
 
 			return
 		}

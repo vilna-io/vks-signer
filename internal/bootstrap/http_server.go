@@ -30,31 +30,13 @@ const forceCloseGrace = 500 * time.Millisecond
 // would already have expired by the time that budget's own answer is ready.
 const writeMargin = 2 * time.Second
 
-// longestRequest is how long one request may legitimately occupy this
+// LongestRequest is how long one request may legitimately occupy this
 // server: its own per-request budget, enforced through r.Context() by the
 // request-timeout middleware, plus the headroom for writing the answer that
 // budget produced. It is the one place WriteTimeout is spelled, so no
 // configured value can contradict the budget it must outlast.
-func longestRequest(requestTimeout time.Duration) time.Duration {
+func LongestRequest(requestTimeout time.Duration) time.Duration {
 	return requestTimeout + writeMargin
-}
-
-// WarnIfDrainCutsRequests warns when shutdown can interrupt a permitted request.
-// Do not adjust either budget automatically: the orchestrator's termination grace
-// period is an external constraint the operator must coordinate with both.
-func WarnIfDrainCutsRequests(requestTimeout, shutdownTimeout time.Duration) {
-	longest := longestRequest(requestTimeout)
-	if shutdownTimeout >= longest {
-		return
-	}
-
-	log.Warn().
-		Dur("shutdown_timeout", shutdownTimeout).
-		Dur("request_timeout", requestTimeout).
-		Dur("longest_request", longest).
-		Msg("graceful shutdown is shorter than a request's own budget; a deploy will cut " +
-			"requests still inside the time they were promised — raise SIGNER_API_SHUTDOWN_TIMEOUT " +
-			"(and check it still fits the orchestrator's grace period) or lower API_HTTP_REQUEST_TIMEOUT")
 }
 
 // NewHTTPServer derives WriteTimeout from the request budget plus write headroom
@@ -68,7 +50,7 @@ func NewHTTPServer(handler http.Handler, cfg config.SignerAPIConfig, requestTime
 		Addr:         cfg.Address,
 		Handler:      handler,
 		ReadTimeout:  cfg.ReadTimeout,
-		WriteTimeout: longestRequest(requestTimeout),
+		WriteTimeout: LongestRequest(requestTimeout),
 		IdleTimeout:  cfg.IdleTimeout,
 	}
 }
