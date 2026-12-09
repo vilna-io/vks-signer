@@ -1,6 +1,7 @@
 package signer
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -47,4 +48,24 @@ func holdGraph(t *testing.T) (<-chan struct{}, func()) {
 	})
 
 	return reached, release
+}
+
+// watchSignalContext makes Run report the signal context it derives on the
+// returned channel; restoring the derivation is registered on t.
+func watchSignalContext(t *testing.T) <-chan context.Context {
+	t.Helper()
+
+	derived := make(chan context.Context, 1)
+	previous := notifyContext
+
+	notifyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		ctx, stop := previous(parent)
+		derived <- ctx
+
+		return ctx, stop
+	}
+
+	t.Cleanup(func() { notifyContext = previous })
+
+	return derived
 }

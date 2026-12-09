@@ -78,10 +78,12 @@ func telemetryResource(binaryName string) (*resource.Resource, error) {
 	return res, nil
 }
 
-// ShutdownMeterProvider stops mp, bounded by a fixed timeout
-// so a stalled exporter never hangs process exit.
+// ShutdownMeterProvider stops mp, bounded by a fixed timeout so a stalled
+// exporter never hangs process exit. The deadline is detached from ctx: a
+// caller whose context has already been cancelled by a signal still gets the
+// full window to flush.
 func ShutdownMeterProvider(ctx context.Context, mp *sdkmetric.MeterProvider) error {
-	shutdownCtx, cancel := context.WithTimeout(ctx, meterShutdownTimeout)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), meterShutdownTimeout)
 	defer cancel()
 
 	err := mp.Shutdown(shutdownCtx)

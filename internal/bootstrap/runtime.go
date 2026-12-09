@@ -28,10 +28,10 @@ const (
 var errUnusableMemoryLimit = errors.New("cgroup memory limit is too small")
 
 // ApplyRuntimeLimits tells the Go runtime what the container granted it and
-// logs both limits as they actually apply. Call it immediately after the
-// build-info banner: until the memory limit is set the collector targets
-// roughly twice the live heap whatever the container was given, and every
-// allocation below this line happens under whichever value is in force.
+// logs both limits as they actually apply. Call it immediately
+// after the build-info banner: until the memory limit is set the collector
+// targets roughly twice the live heap whatever the container was given, and
+// every allocation below this line happens under whichever value is in force.
 //
 // One thing is the library's and it is the reason the dependency is here:
 // reading the limit. FromCgroup is 441 lines of mountinfo parsing, v1/v2

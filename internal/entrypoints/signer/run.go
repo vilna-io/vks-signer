@@ -26,6 +26,14 @@ const binaryName = "signer"
 //nolint:gochecknoglobals // the one seam export_test.go reassigns
 var wireGraph = Wire
 
+// notifyContext is the signal-context derivation behind one name so a test can
+// see the context Run derived: export_test.go reassigns it, which lets the
+// boot-signal test wait for the cancellation instead of guessing how long it
+// takes.
+//
+//nolint:gochecknoglobals // the seam export_test.go reassigns
+var notifyContext = bootstrap.NotifyContext
+
 // Run starts the signer process. It is the recover boundary and the signal
 // context's owner: everything a panic below could reach is inside runProcess.
 //
@@ -38,7 +46,7 @@ var wireGraph = Wire
 func Run(ctx context.Context) (err error) {
 	defer bootstrap.RecoverInto(&err)
 
-	ctx, stop := bootstrap.NotifyContext(ctx)
+	ctx, stop := notifyContext(ctx)
 	defer stop()
 
 	return runProcess(ctx, observers{listening: nil, supervisor: nil, custody: nil, watchdog: nil})
@@ -148,6 +156,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Warn when the pool cannot serve every declared control and MPC strand.
 	// Each strand may hold a connection for an entire unit of work.
 	bootstrap.WarnIfPoolUndersized(
+		"SIGNER_DATABASE_URL",
 		int(pool.Config().MaxConns),
 		announcementresponder.NormativeControlConcurrency+announcementresponder.NormativeMPCConcurrency,
 		"signer_session",

@@ -3,13 +3,16 @@ package api
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/gokern/taskgroup"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/testutil/probetest"
 )
 
 // A refusal in the graph is one of the boot's refusals, so started is announced
@@ -89,8 +92,8 @@ func TestShutdownOrder(t *testing.T) {
 
 			stopped = true
 		case <-time.After(5 * time.Millisecond):
-			ready := probeStatus(t, running.client, running.probeURL("/readyz"))
-			accepting := accepts(running.apiAddress)
+			ready := probetest.Status(t.Context(), running.client, running.probeAddress, "/readyz")
+			accepting := probetest.Accepts(t.Context(), running.apiAddress)
 
 			withdrawnWhileAccepting = withdrawnWhileAccepting || (ready == http.StatusServiceUnavailable && accepting)
 			probeGoneWhileAccepting = probeGoneWhileAccepting || (ready == 0 && accepting)
@@ -103,33 +106,53 @@ func TestShutdownOrder(t *testing.T) {
 	require.False(t, probeGoneWhileAccepting, "the probe server closed before the business listener did")
 }
 
-// probeStatus reads one URL and returns its HTTP status, or 0 when nothing answered.
-func probeStatus(t *testing.T, client *http.Client, target string) int {
-	t.Helper()
+// TestSignalDuringTheBootIsAFailedBoot pins what a signal does before anything is
+// serving: the boot fails with the cancellation, started is never announced, and
+// the process does not die on Go's default action with its defers unrun. The
+// signal is real and lands while the graph is being built, after Run installed
+// its handler. Not parallel: it signals the whole process, and Run owns process
+// singletons.
+//
+//nolint:paralleltest // delivers a real signal to the test process
+func TestSignalDuringTheBootIsAFailedBoot(t *testing.T) {
+	database := newTestDatabase(t)
+	dataDir := t.TempDir()
+	seedIdentity(t, database, dataDir)
+	configureAPI(t, dataDir, database.roleDSN(t))
 
-	request, err := http.NewRequestWithContext(context.WithoutCancel(t.Context()), http.MethodGet, target, nil)
-	require.NoError(t, err)
+	derived := watchSignalContext(t)
+	entered, release := holdGraph(t)
+	done := make(chan error, 1)
 
-	response, err := client.Do(request)
-	if err != nil {
-		return 0
+	go func() { done <- Run(t.Context()) }()
+
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("the API process failed before it built its graph: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("the API process never reached its graph")
 	}
 
-	_ = response.Body.Close()
+	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
 
-	return response.StatusCode
-}
-
-// accepts reports whether a TCP connection to address is accepted.
-func accepts(address string) bool {
-	dialer := net.Dialer{Timeout: time.Second}
-
-	conn, err := dialer.DialContext(context.Background(), "tcp", address)
-	if err != nil {
-		return false
+	// The cancellation runs on the signal package's own goroutine, so wait for the
+	// context Run derived to be done before letting the boot continue.
+	select {
+	case <-(<-derived).Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("SIGTERM did not end the signal context")
 	}
 
-	_ = conn.Close()
+	release()
 
-	return true
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+
+		_, signalOnly := taskgroup.SignalOnly(err)
+		require.False(t, signalOnly, "an interrupted boot is a failure, not an operator's stop")
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not stop")
+	}
 }

@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/gokern/secret"
 	"github.com/stretchr/testify/require"
@@ -23,6 +22,19 @@ import (
 var updateGolden = flag.Bool("update", false, "rewrite testdata/env.golden")
 
 var credentialName = regexp.MustCompile(`(?i)(TOKEN|SECRET|PASSWORD|API_KEY|_KEY$|DSN|_URL$|HEADERS?)`)
+
+// notCredentials is the one place a variable the pattern above matches is allowed
+// to stay a plain value: its name says "PASSWORD" or "KEY" and its value is a
+// duration, a path or a public endpoint that carries no credential. Each entry is
+// the variable's name and the reason it is not one; an entry without a reason
+// fails the test, and so does one whose variable is declared secret or is no
+// longer declared (a stale exclusion hides the next plain credential that reuses
+// the name). A new exclusion is an entry here, never a skip inside the test.
+//
+//nolint:gochecknoglobals // a table of test data, read once
+var notCredentials = map[string]string{
+	"API_AUTH_TEMP_PASSWORD_TTL": "a duration: how long a temporary password lives, not the password",
+}
 
 // environments is every binary's environment type, in the order the golden file
 // lists them.
@@ -100,9 +112,13 @@ func TestEnvironmentGolden(t *testing.T) {
 
 // TestCredentialNamedFieldsAreSecret fails when a variable whose name says it
 // carries a credential is declared as a plain string or map: secrecy comes from
-// the type, so a plain string prints in clear in any dump.
+// the type, so a plain string prints in clear in any dump. A variable that
+// matches the name pattern and is not a credential is listed in notCredentials
+// with its reason; nothing else excuses it.
 func TestCredentialNamedFieldsAreSecret(t *testing.T) {
 	t.Parallel()
+
+	used := map[string]bool{}
 
 	for envName, envType := range environments() {
 		var rows []string
@@ -111,17 +127,28 @@ func TestCredentialNamedFieldsAreSecret(t *testing.T) {
 
 		for _, row := range rows {
 			parts := strings.Split(row, " | ")
-			variable, kind, isSecret := parts[0], parts[1], parts[len(parts)-1] == "secret=true"
+			variable, isSecret := parts[0], parts[len(parts)-1] == "secret=true"
 
-			// A duration cannot carry a credential: API_AUTH_TEMP_PASSWORD_TTL names
-			// how long a password lives, not the password.
-			if kind == reflect.TypeFor[time.Duration]().String() {
+			if !credentialName.MatchString(variable) {
 				continue
 			}
 
-			if credentialName.MatchString(variable) {
+			reason, excluded := notCredentials[variable]
+			if !excluded {
 				require.True(t, isSecret, "%s: %s is credential-named but not a secret.Value", envName, variable)
+
+				continue
 			}
+
+			require.NotEmpty(t, reason, "%s is excluded without a reason", variable)
+			require.False(t, isSecret, "%s is a secret.Value: drop it from notCredentials", variable)
+
+			used[variable] = true
 		}
+	}
+
+	for variable := range notCredentials {
+		require.True(t, used[variable],
+			"%s is excluded but no environment declares it as a plain credential-named variable", variable)
 	}
 }

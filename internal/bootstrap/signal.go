@@ -12,8 +12,9 @@ import (
 
 // NotifyContext derives the context an entrypoint's boot and run share: it ends
 // when the process is sent an interrupt or a termination signal.
-// Run derives it right after the panic-recovery defer, before anything that
-// dials, and defers the returned stop.
+// Run derives it right
+// after the panic-recovery defer, before anything that dials, and defers the
+// returned stop.
 //
 // It has to be this early because a signal that arrives before anything has
 // installed a handler gets Go's default action: the process dies on the spot,
