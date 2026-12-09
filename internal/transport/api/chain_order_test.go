@@ -132,7 +132,7 @@ func TestNewHandler_ChainOrder(t *testing.T) {
 			maxInFlight: 1,
 		}
 		handler, err := transportapi.NewHandler(
-			apihandlers.NewHandler(dependencies.complete(t)),
+			apihandlers.New(dependencies.complete(t)),
 			apimiddleware.RequestTimeout(testRequestTimeout),
 			apimiddleware.MaxInFlight(1),
 			sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)),

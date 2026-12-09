@@ -95,7 +95,7 @@ func TestHandler_GetAccount(t *testing.T) {
 
 	accountID := uuid.MustParse("01993c3c-0000-7000-8000-000000000601")
 	service := &stubAccounts{item: parityAccount(accountID)}
-	handler := handlers.NewHandler(handlers.Dependencies{Accounts: service})
+	handler := handlers.New(handlers.Dependencies{Accounts: service})
 
 	answer, err := handler.GetAccount(t.Context(), oas.GetAccountParams{AccountID: accountID})
 	require.NoError(t, err)
@@ -118,7 +118,7 @@ func TestHandler_ListAccounts(t *testing.T) {
 		items: []view.AccountView{parityAccount(uuid.Must(uuid.NewV7()))},
 		pager: parityPager(t),
 	}
-	handler := handlers.NewHandler(handlers.Dependencies{Accounts: service})
+	handler := handlers.New(handlers.Dependencies{Accounts: service})
 
 	answer, err := handler.ListAccounts(t.Context(), oas.ListAccountsParams{})
 	require.NoError(t, err)

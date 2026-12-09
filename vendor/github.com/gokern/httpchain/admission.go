@@ -131,7 +131,7 @@ func newLabels() labels {
 		byMethod[method] = pair(method)
 	}
 
-	return labels{byMethod: byMethod, other: pair("_OTHER")}
+	return labels{byMethod: byMethod, other: pair(otherMethod)}
 }
 
 func (l labels) pair(method string) [2]metric.MeasurementOption {

@@ -69,7 +69,7 @@ func TestHandler_GetSettings(t *testing.T) {
 	t.Parallel()
 
 	service := &stubSettingsWrites{row: paritySettings()}
-	handler := handlers.NewHandler(handlers.Dependencies{Settings: service})
+	handler := handlers.New(handlers.Dependencies{Settings: service})
 
 	answer, err := handler.GetSettings(t.Context(), oas.GetSettingsParams{})
 	require.NoError(t, err)
@@ -89,7 +89,7 @@ func TestHandler_UpdateSettings(t *testing.T) {
 	t.Parallel()
 
 	service := &stubSettingsWrites{row: paritySettings()}
-	handler := handlers.NewHandler(handlers.Dependencies{Settings: service})
+	handler := handlers.New(handlers.Dependencies{Settings: service})
 
 	answer, err := handler.UpdateSettings(t.Context(), &oas.UpdateSettingsRequest{
 		MaxAccounts: oas.NewOptInt64(12),

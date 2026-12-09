@@ -109,7 +109,7 @@ func TestHandler_GetVault(t *testing.T) {
 
 	vaultID := uuid.MustParse("01993c3c-0000-7000-8000-000000000711")
 	service := &stubVaults{item: parityVault(vaultID, "accepted")}
-	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})
+	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.GetVault(t.Context(), oas.GetVaultParams{VaultID: vaultID})
 	require.NoError(t, err)
@@ -134,7 +134,7 @@ func TestHandler_ListVaults(t *testing.T) {
 		items: []view.VaultView{parityVault(uuid.Must(uuid.NewV7()), "accepted")},
 		pager: parityPager(t),
 	}
-	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})
+	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.ListVaults(t.Context(), oas.ListVaultsParams{})
 	require.NoError(t, err)

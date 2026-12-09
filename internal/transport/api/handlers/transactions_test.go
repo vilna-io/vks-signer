@@ -34,7 +34,7 @@ func TestHandler_GetTransaction(t *testing.T) {
 
 	transactionID := uuid.MustParse("01993c3c-0000-7000-8000-000000000501")
 	service := &stubTransactions{item: transactionView(transactionID)}
-	handler := handlers.NewHandler(dependenciesWith(service))
+	handler := handlers.New(dependenciesWith(service))
 
 	answer, err := handler.GetTransaction(t.Context(),
 		oas.GetTransactionParams{TransactionID: transactionID})
@@ -61,7 +61,7 @@ func TestGetTransactionAnswersTheTypedNotFound(t *testing.T) {
 	t.Parallel()
 
 	service := &stubTransactions{findErr: errorz.TransactionNotFound}
-	handler := handlers.NewHandler(dependenciesWith(service))
+	handler := handlers.New(dependenciesWith(service))
 
 	answer, err := handler.GetTransaction(t.Context(),
 		oas.GetTransactionParams{TransactionID: uuid.Must(uuid.NewV7())})
@@ -104,7 +104,7 @@ func TestEachTransactionActionFixesItsOwnVerdict(t *testing.T) {
 			t.Parallel()
 
 			service := &stubTransactions{decided: transactionView(transactionID)}
-			handler := handlers.NewHandler(dependenciesWith(service))
+			handler := handlers.New(dependenciesWith(service))
 
 			answer, err := tc.call(handler, t.Context())
 			require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestHandler_ApproveTransaction(t *testing.T) {
 
 	transactionID := uuid.MustParse("01993c3c-0000-7000-8000-000000000503")
 	service := &stubTransactions{decided: transactionView(transactionID)}
-	handler := handlers.NewHandler(dependenciesWith(service))
+	handler := handlers.New(dependenciesWith(service))
 
 	answer, err := handler.ApproveTransaction(t.Context(),
 		oas.ApproveTransactionParams{TransactionID: transactionID})
@@ -146,7 +146,7 @@ func TestHandler_RejectTransaction(t *testing.T) {
 
 	transactionID := uuid.MustParse("01993c3c-0000-7000-8000-000000000504")
 	service := &stubTransactions{decided: transactionView(transactionID)}
-	handler := handlers.NewHandler(dependenciesWith(service))
+	handler := handlers.New(dependenciesWith(service))
 
 	answer, err := handler.RejectTransaction(t.Context(),
 		oas.RejectTransactionParams{TransactionID: transactionID})
@@ -166,7 +166,7 @@ func TestHandler_ListTransactions(t *testing.T) {
 		pageItems: []view.TransactionView{transactionView(uuid.Must(uuid.NewV7()))},
 		pagePager: parityPager(t),
 	}
-	handler := handlers.NewHandler(dependenciesWith(service))
+	handler := handlers.New(dependenciesWith(service))
 
 	answer, err := handler.ListTransactions(t.Context(), oas.ListTransactionsParams{})
 	require.NoError(t, err)

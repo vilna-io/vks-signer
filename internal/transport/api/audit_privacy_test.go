@@ -169,7 +169,7 @@ func newOperatorPrivacyServer(t *testing.T, dependencies *deps) *httptest.Server
 	completed := dependencies.complete(t)
 	completed.Auth = wireOperatorAuth{principal: principal}
 	handler, err := transportapi.NewHandler(
-		handlers.NewHandler(completed),
+		handlers.New(completed),
 		middleware.RequestTimeout(testRequestTimeout),
 		middleware.MaxInFlight(testMaxInFlight),
 		metricnoop.NewMeterProvider(),

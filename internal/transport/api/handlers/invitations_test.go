@@ -28,7 +28,7 @@ func TestHandler_GetInvitation(t *testing.T) {
 
 	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-000000000721")
 	service := &stubVaults{item: parityVault(invitationID, string(vault.StateInvited))}
-	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})
+	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.GetInvitation(t.Context(),
 		oas.GetInvitationParams{InvitationID: invitationID})
@@ -51,7 +51,7 @@ func TestHandler_ListInvitations(t *testing.T) {
 		items: []view.VaultView{parityVault(uuid.Must(uuid.NewV7()), string(vault.StateInvited))},
 		pager: parityPager(t),
 	}
-	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})
+	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.ListInvitations(t.Context(), oas.ListInvitationsParams{})
 	require.NoError(t, err)
@@ -74,7 +74,7 @@ func TestHandler_AcceptInvitation(t *testing.T) {
 	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-000000000722")
 	decided := parityVault(invitationID, string(vault.StateAccepted))
 	service := &stubVaults{decided: decided}
-	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})
+	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.AcceptInvitation(t.Context(),
 		oas.AcceptInvitationParams{InvitationID: invitationID})
@@ -93,7 +93,7 @@ func TestHandler_RejectInvitation(t *testing.T) {
 	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-000000000723")
 	decided := parityVault(invitationID, string(vault.StateRejected))
 	service := &stubVaults{decided: decided}
-	handler := handlers.NewHandler(handlers.Dependencies{Vaults: service})
+	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.RejectInvitation(t.Context(),
 		oas.RejectInvitationParams{InvitationID: invitationID})

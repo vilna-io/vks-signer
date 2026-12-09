@@ -245,7 +245,7 @@ func newTestServer(t *testing.T, dependencies *deps) *httptest.Server {
 	// A no-op provider: this suite exercises the HTTP contract, not the
 	// metrics bridge, which internal/bootstrap's own tests cover.
 	handler, err := transportapi.NewHandler(
-		apihandlers.NewHandler(dependencies.complete(t)),
+		apihandlers.New(dependencies.complete(t)),
 		apimiddleware.RequestTimeout(
 			requestTimeout,
 		),

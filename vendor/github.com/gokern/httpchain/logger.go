@@ -48,6 +48,10 @@ func RequestLogger(logger zerolog.Logger, opts ...LoggerOption) Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
+			// Copied before the handler runs: it shares the request and its URL, and
+			// a router that strips a prefix or rewrites the path must not change
+			// what the access line says was asked.
+			method, path := r.Method, r.URL.Path
 			recorder := NewResponseRecorder(w)
 
 			next.ServeHTTP(recorder, r)
@@ -59,8 +63,8 @@ func RequestLogger(logger zerolog.Logger, opts ...LoggerOption) Middleware {
 
 			logger.WithLevel(levelOf(status)).
 				Ctx(r.Context()).
-				Str("method", r.Method).
-				Str("path", r.URL.Path).
+				Str("method", method).
+				Str("path", path).
 				Int("status", status).
 				Int64("bytes", recorder.Bytes()).
 				Dur("duration", time.Since(start)).
