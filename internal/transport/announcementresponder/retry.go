@@ -45,7 +45,7 @@ func (s *session) retryStrand(ctx context.Context) error {
 		}
 
 		err := panics.CatchError(func() error {
-			attachment.Pass()
+			attachment.Retry()
 
 			return nil
 		})

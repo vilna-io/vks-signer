@@ -121,7 +121,7 @@ func (*congestedPanicMPC) Deliver(context.Context, pairing.Envelope) (*pairing.S
 // it calls the function the test supplies.
 type idleAttachment struct{ withdrawn func() }
 
-func (idleAttachment) Pass() {}
+func (idleAttachment) Retry() {}
 
 func (idleAttachment) Due() time.Duration { return time.Hour }
 

@@ -31,7 +31,7 @@ func manualRetry(t *testing.T, fixture *relayFixture) (*relayAttachment, *collec
 func retrying(attachment Attachment, done func() bool) func() bool {
 	return func() bool {
 		if attachment.Due() <= 0 {
-			attachment.Pass()
+			attachment.Retry()
 		}
 
 		return done()
@@ -388,7 +388,7 @@ func TestARestartedRelayHoldsNoRetainedEnvelopeToOffer(t *testing.T) {
 	later := time.Now().Add(time.Hour)
 	restarted.retryNow = func() time.Time { return later }
 	require.LessOrEqual(t, attachment.Due(), time.Duration(0), "the cadence did not come due")
-	attachment.Pass()
+	attachment.Retry()
 
 	require.Empty(t, again.sent(), "a restarted relay offered an envelope it never held")
 }
@@ -408,6 +408,6 @@ func TestAWithdrawnAttachmentWaitsAnIntervalAndOffersNothing(t *testing.T) {
 	fixture.relay.retryNow = func() time.Time { return later }
 
 	require.Equal(t, relayRetryInterval, attachment.Due(), "a withdrawn attachment came due")
-	attachment.Pass()
+	attachment.Retry()
 	require.Len(t, session.sent(), sent, "a withdrawn attachment offered an envelope")
 }

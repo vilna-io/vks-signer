@@ -33,10 +33,10 @@ type retainedEnvelope struct {
 // due; the transport owns the timer and the goroutine, so a panic in a pass
 // travels with the session's other strands instead of escaping them.
 type Attachment interface {
-	// Pass offers one bounded retransmission pass of the retained envelopes. It
+	// Retry offers one bounded retransmission pass of the retained envelopes. It
 	// does nothing before the next pass is due, after the session was withdrawn
 	// and after a later session replaced it.
-	Pass()
+	Retry()
 	// Due is how long until the next pass is due; zero or negative means now.
 	Due() time.Duration
 	// Withdraw unpublishes the session. A pass already offering finishes first.
@@ -58,7 +58,7 @@ func newRelayAttachment(relay *Relay, link Link) *relayAttachment {
 	}
 }
 
-func (a *relayAttachment) Pass() { a.relay.retryPass(a) }
+func (a *relayAttachment) Retry() { a.relay.retryPass(a) }
 
 // Due is the wait the strand sleeps. An attachment that is not the published one
 // has nothing to offer and waits a whole interval, so a strand outliving its
