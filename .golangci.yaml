@@ -413,6 +413,27 @@ linters:
             - pkg: encoding/json
               desc: a view is not serialized; only a retained-fact gate reads JSON, and its file is a marked exemption
 
+        # A render package is the app-free half of an encoder that a consumer other
+        # than the transport reuses: it
+        # builds a wire body from a view and nothing else, so what it may import is an
+        # allow-list, and `strict` turns every other import into a finding: the
+        # application layer, the domain, a driver, a broker client. The standard
+        # library is allowed whole. A repository adds, as marked additions with a
+        # reason each, its own `internal/view` paths and every generated contract
+        # module its render packages build (the `pkg:` prefix of an OpenAPI or
+        # Protobuf package). Tests are not read.
+        render-purity:
+          list-mode: strict
+          files:
+            - "**/internal/transport/**/render/**"
+            - "!$test"
+          allow:
+            - $gostd
+            # A repository's own view packages and generated modules:
+            #   # --- service-specific ---
+            #   # reason: <what the package is and why a render package may import it>
+            #   - example.com/service/internal/view
+
     cyclop:
       max-complexity: 30
       package-average: 10.0
@@ -662,6 +683,10 @@ linters:
         - werr/v2.Wrapf
         - werr/v2.Wrap2
         - werr/v2.Wrap3
+        # A decode refusal is a typed carrier built in `decode` and wrapped by the
+        # handler like any error; the constructor's result
+        # is what decode returns, so a wrap here would be the second one.
+        - grpcx.Invalid
       ignore-package-globs:
         - google.golang.org/grpc/*
 

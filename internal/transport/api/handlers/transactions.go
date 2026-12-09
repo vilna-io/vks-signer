@@ -25,7 +25,7 @@ func (h *Handler) ListTransactions(
 	ctx context.Context,
 	params oas.ListTransactionsParams,
 ) (oas.ListTransactionsRes, error) {
-	resp, err := h.transactions.ListAndCount(ctx, principal(ctx), decode.ToTransactionListDTO(params))
+	resp, err := h.transactions.ListAndCount(ctx, decode.Principal(ctx), decode.ToTransactionListDTO(params))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the transaction page")
 	}
@@ -45,7 +45,7 @@ func (h *Handler) GetTransaction(
 	ctx context.Context,
 	params oas.GetTransactionParams,
 ) (oas.GetTransactionRes, error) {
-	found, err := h.transactions.Find(ctx, principal(ctx), ids.IntentID(params.TransactionID))
+	found, err := h.transactions.Find(ctx, decode.Principal(ctx), ids.IntentID(params.TransactionID))
 	if err != nil {
 		if errors.Is(err, errorz.TransactionNotFound) {
 			return problem.NotFound(), nil
@@ -99,7 +99,7 @@ func (h *Handler) decideTransaction(
 ) (transactionDecisionRes, error) {
 	decided, err := h.transactions.DecideAuthenticated(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		decode.ToTransactionDecideDTO(transactionID, decision),
 	)
 	if err != nil {

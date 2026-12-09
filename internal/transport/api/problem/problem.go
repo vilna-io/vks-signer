@@ -49,18 +49,20 @@ const (
 // An error nothing classified resolves to nil and is answered as this
 // service's own defect — backend.failure's status, code and curated detail —
 // never the error's own text: an unwrapped cause chain is precisely where a
-// secret reaches a response body.
-func ResolveDefault(err error) *oas.ProblemStatusCode {
+// secret reaches a response body. It is reported once, here, where it stops.
+func ResolveDefault(ctx context.Context, err error) *oas.ProblemStatusCode {
 	fromContext := unavailableFromContext(err)
 	if fromContext != nil {
 		return fromContext
 	}
 
 	if errors.Is(err, ogenerrors.ErrSecurityRequirementIsNotSatisfied) {
-		return ResolveDefault(errorz.AuthUnauthorized)
+		return ResolveDefault(ctx, errorz.AuthUnauthorized)
 	}
 	resolved := errorz.Resolve(err)
 	if resolved == nil {
+		reportUnclassified(ctx, err)
+
 		resolved = errorz.Resolve(errorz.BackendFailure)
 	}
 
@@ -116,7 +118,7 @@ func unavailableFromContext(err error) *oas.ProblemStatusCode {
 // None of it is something a client can act on, and all of it describes input
 // this API must not reflect. Only the classified status crosses this boundary;
 // the detail is fixed per status and is derived from nothing the caller sent.
-func ErrorHandler(_ context.Context, w http.ResponseWriter, _ *http.Request, err error) {
+func ErrorHandler(ctx context.Context, w http.ResponseWriter, _ *http.Request, err error) {
 	status := ogenerrors.ErrorCode(err)
 	if resolved := errorz.Resolve(err); resolved != nil {
 		writeProblem(w, newProblem(kindStatus(resolved.Kind), resolved.Code, resolved.Detail))
@@ -124,7 +126,7 @@ func ErrorHandler(_ context.Context, w http.ResponseWriter, _ *http.Request, err
 		return
 	}
 	if status == http.StatusUnauthorized {
-		writeProblem(w, ResolveDefault(errorz.AuthUnauthorized))
+		writeProblem(w, ResolveDefault(ctx, errorz.AuthUnauthorized))
 
 		return
 	}
@@ -154,6 +156,12 @@ func ErrorHandler(_ context.Context, w http.ResponseWriter, _ *http.Request, err
 		})
 
 		return
+	}
+
+	// What is left is a failure of this service's own (a 5xx), or a status the
+	// transport fixed itself: only the first is a defect worth a report.
+	if status >= http.StatusInternalServerError {
+		reportUnclassified(ctx, err)
 	}
 
 	writeProblem(w, newProblem(status, TransportCode(status), TransportDetail(status)))

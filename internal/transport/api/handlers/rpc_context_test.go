@@ -26,6 +26,7 @@ import (
 	tc "github.com/vilna-io/vks-signer/internal/domain/transactioncontext"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
+	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 )
 
 const handlerBitcoinChain = "bip122:000000000019d6689c085ae165831e93"
@@ -138,7 +139,7 @@ func rpcHandlerPrincipal(t *testing.T, role auth.Role, now time.Time) (*authserv
 	}}
 	service := authtest.NewAuthorizer(rows, nil, func() time.Time { return now })
 
-	return service, context.WithValue(t.Context(), principalKey{}, principal)
+	return service, decode.WithPrincipal(t.Context(), principal)
 }
 
 func rpcHandler(
@@ -175,7 +176,7 @@ func rpcHandler(
 func seedHandlerSource(t *testing.T, storage *rpcHandlerStorage) rpcsource.Metadata {
 	t.Helper()
 	_, ctx, sources := rpcHandler(t, storage, auth.RoleOwner)
-	metadata, err := sources.Replace(ctx, principal(ctx), sourceservice.ReplaceDTO{
+	metadata, err := sources.Replace(ctx, decode.Principal(ctx), sourceservice.ReplaceDTO{
 		ChainGID: handlerBitcoinChain,
 		Config: rpcsource.Config{
 			Endpoint: "https://user:secret@example.test/private?token=secret",

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
@@ -167,11 +168,11 @@ func newOperatorPrivacyServer(t *testing.T, dependencies *deps) *httptest.Server
 	require.NoError(t, err)
 	completed := dependencies.complete(t)
 	completed.Auth = wireOperatorAuth{principal: principal}
-	handler, err := transportapi.NewServer(
+	handler, err := transportapi.NewHandler(
 		handlers.NewHandler(completed),
 		middleware.RequestTimeout(testRequestTimeout),
 		middleware.MaxInFlight(testMaxInFlight),
-		nil,
+		metricnoop.NewMeterProvider(),
 		middleware.AllowedOrigins{"https://signer.example"},
 	)
 	require.NoError(t, err)

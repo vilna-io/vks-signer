@@ -73,7 +73,9 @@ func TestBlockedReporterPreservesRecoveryLogsAndBoundedExit(t *testing.T) {
 		log.Logger = previous
 	})
 	response := httptest.NewRecorder()
-	middleware.Recovery(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("blocked reporter panic") })).
+	barrier, err := middleware.Recovery()
+	require.NoError(t, err)
+	barrier(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("blocked reporter panic") })).
 		ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), "GET", "/blocked", nil))
 	require.Equal(t, 500, response.Code, "recovery must answer while async delivery cannot finish")
 	select {

@@ -209,7 +209,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	handler := handlers.NewHandler(dependencies)
 	requestTimeout := ProvideRequestTimeout(httpCfg)
 	maxInFlight := ProvideMaxInFlight(httpCfg)
-	httpHandler, err := api.NewServer(handler, requestTimeout, maxInFlight, meterProvider, origins)
+	httpHandler, err := api.NewHandler(handler, requestTimeout, maxInFlight, meterProvider, origins)
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/problem"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
@@ -20,7 +21,7 @@ import (
 func (h *Handler) GetSettings(ctx context.Context,
 	_ oas.GetSettingsParams,
 ) (oas.GetSettingsRes, error) {
-	found, err := h.settings.Get(ctx, principal(ctx))
+	found, err := h.settings.Get(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading signer settings")
 	}
@@ -56,7 +57,7 @@ func (h *Handler) UpdateSettings(
 	)
 
 	if req.Name.Set {
-		resp, err := h.settings.SetNameAuthenticated(ctx, principal(ctx), req.Name.Value)
+		resp, err := h.settings.SetNameAuthenticated(ctx, decode.Principal(ctx), req.Name.Value)
 		if err != nil {
 			return updateSettingsRefusal(err, "name")
 		}
@@ -65,7 +66,7 @@ func (h *Handler) UpdateSettings(
 	}
 
 	if req.MaxAccounts.Set {
-		resp, err := h.settings.SetMaxAccountsAuthenticated(ctx, principal(ctx), int(req.MaxAccounts.Value))
+		resp, err := h.settings.SetMaxAccountsAuthenticated(ctx, decode.Principal(ctx), int(req.MaxAccounts.Value))
 		if err != nil {
 			return updateSettingsRefusal(err, "max_accounts")
 		}

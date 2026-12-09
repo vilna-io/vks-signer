@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
+	"github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -43,7 +44,7 @@ func authenticatedHandler(
 	handler := handlers.NewHandler(handlers.Dependencies{Auth: service, OwnerActivated: ownerActivated})
 	authenticatedContexts := make(chan context.Context, 1)
 	var authenticationErr error
-	handler.CaptureActivity(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	middleware.CaptureActivity(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		authenticatedContext, err := handler.HandleAuth(
 			r.Context(),
 			oas.GetCurrentSessionOperation,

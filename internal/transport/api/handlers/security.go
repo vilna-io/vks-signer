@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"net/http"
 
 	"github.com/gokern/werr/v2"
 	"github.com/ogen-go/ogen/ogenerrors"
@@ -11,66 +10,21 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/transport/api/problem"
+	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 )
 
-type principalKey struct{}
-type activityKey struct{}
-
-func principal(ctx context.Context) auth.Principal {
-	value, ok := ctx.Value(principalKey{}).(auth.Principal)
-	if !ok {
-		return auth.Principal{}
-	}
-
-	return value
-}
-func parseActivity(header http.Header) (bool, error) {
-	values := header.Values("X-Signer-Activity")
-	if len(values) == 0 {
-		return false, nil
-	}
-	if len(values) != 1 || values[0] != "active" {
-		return false, auth.ErrInvalidInput
-	}
-
-	return true, nil
-}
-
-// CaptureActivity validates before the generated security hook can renew idle.
-func (*Handler) CaptureActivity(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		active, err := parseActivity(r.Header)
-		if err != nil {
-			problem.Write(w, http.StatusBadRequest, "request.invalid", "the request could not be decoded")
-
-			return
-		}
-		next.ServeHTTP(authResponseWriter{w}, r.WithContext(context.WithValue(r.Context(), activityKey{}, active)))
-	})
-}
 func (h *Handler) HandleAuth(ctx context.Context, _ oas.OperationName, t oas.Auth) (context.Context, error) {
-	active, ok := ctx.Value(activityKey{}).(bool)
-	if !ok {
+	active := decode.Activity(ctx)
+	if !active.Valid {
 		return ctx, auth.ErrUnauthorized
 	}
-	p, err := h.auth.Authenticate(ctx, t.Token, active)
+	p, err := h.auth.Authenticate(ctx, t.Token, active.Val)
 	if err != nil {
 		return ctx, werr.Wrapf(err, "authenticating bearer")
 	}
 
-	return context.WithValue(ctx, principalKey{}, p), nil
+	return decode.WithPrincipal(ctx, p), nil
 }
-
-type authResponseWriter struct{ http.ResponseWriter }
-
-func (w authResponseWriter) WriteHeader(status int) {
-	if status == http.StatusUnauthorized {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-	}
-	w.ResponseWriter.WriteHeader(status)
-}
-func (w authResponseWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func authError(err error) error {
 	definitions := []struct {

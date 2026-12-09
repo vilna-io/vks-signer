@@ -15,7 +15,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace"
 
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -46,9 +45,9 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 		sentry.CurrentHub().BindClient(nil)
 		sink.Close()
 	})
-	cases := []struct{ method, path, traceID, spanID string }{
-		{"GET", "/first", "11111111111111111111111111111111", "1111111111111111"},
-		{"POST", "/second", "22222222222222222222222222222222", "2222222222222222"},
+	cases := []struct{ method, path string }{
+		{"GET", "/first"},
+		{"POST", "/second"},
 	}
 	responses := make([]*httptest.ResponseRecorder, len(cases))
 	var joined sync.WaitGroup
@@ -68,19 +67,15 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 			),
 		)
 		request.Header.Set("Authorization", "Bearer HEADER_SECRET")
-		tid, err := trace.TraceIDFromHex(test.traceID)
-		require.NoError(t, err)
-		sid, err := trace.SpanIDFromHex(test.spanID)
-		require.NoError(t, err)
-		request = request.WithContext(
-			trace.ContextWithSpanContext(
-				request.Context(),
-				trace.NewSpanContext(trace.SpanContextConfig{TraceID: tid, SpanID: sid}),
-			),
-		)
 		responses[i] = httptest.NewRecorder()
 		joined.Go(func() {
-			middleware.Recovery(http.HandlerFunc(reporterPanicOrigin)).ServeHTTP(responses[i], request)
+			barrier, barrierErr := middleware.Recovery()
+			if barrierErr != nil {
+				responses[i].WriteHeader(http.StatusTeapot)
+
+				return
+			}
+			barrier(http.HandlerFunc(reporterPanicOrigin)).ServeHTTP(responses[i], request)
 		})
 	}
 	joined.Wait()
@@ -123,8 +118,7 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 	}
 	for _, test := range cases {
 		require.Equal(t, test.method, events[test.path]["method"])
-		require.Equal(t, test.traceID, events[test.path]["trace_id"])
-		require.Equal(t, test.spanID, events[test.path]["span_id"])
+		require.Len(t, events[test.path], 2, "only the method and the path are attached: no tracer, no request")
 	}
 }
 
@@ -150,7 +144,10 @@ func (b *reporterLogBuffer) String() string {
 
 func TestRecoveryPassesErrAbortHandlerThrough(t *testing.T) {
 	t.Parallel()
-	handler := middleware.Recovery(
+	barrier, err := middleware.Recovery()
+	require.NoError(t, err)
+
+	handler := barrier(
 		http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }),
 	)
 	require.PanicsWithValue(t, http.ErrAbortHandler, func() {

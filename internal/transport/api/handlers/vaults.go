@@ -25,7 +25,7 @@ func (h *Handler) ListVaults(
 	ctx context.Context,
 	params oas.ListVaultsParams,
 ) (oas.ListVaultsRes, error) {
-	resp, err := h.vaults.ListAndCount(ctx, principal(ctx), decode.ToVaultListDTO(params))
+	resp, err := h.vaults.ListAndCount(ctx, decode.Principal(ctx), decode.ToVaultListDTO(params))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the vault page")
 	}
@@ -43,7 +43,7 @@ func (h *Handler) GetVault(
 	ctx context.Context,
 	params oas.GetVaultParams,
 ) (oas.GetVaultRes, error) {
-	found, err := h.vaults.Find(ctx, principal(ctx), ids.VaultID(params.VaultID))
+	found, err := h.vaults.Find(ctx, decode.Principal(ctx), ids.VaultID(params.VaultID))
 	if err != nil {
 		if errors.Is(err, errorz.VaultNotFound) {
 			return problem.NotFound(), nil

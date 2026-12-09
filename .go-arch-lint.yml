@@ -98,7 +98,7 @@ components:
 # appinfo is deliberately NOT common: build metadata is read only on the
 # composition path — cmd (below), entrypoints, bootstrap (both anyProjectDeps)
 # — and everything else receives identity as a value built at the composition
-# root (e.g. transport's middleware.Identity).
+# root (e.g. transport's api.Identity).
 # Packages from other modules fall under depOnAnyVendor; this file governs only
 # this module's own layering.
 #
@@ -309,9 +309,9 @@ deps:
   transport_api_encode:
     mayDependOn: [view]
   # --- service-specific ---
-  # reason: middleware refuses before any handler runs and writes the refusal as problem does
+  # reason: middleware refuses before any handler runs and writes the refusal as problem does; it records the activity decode reads
   transport_api_middleware:
-    mayDependOn: [transport_api_problem]
+    mayDependOn: [domain, transport_api_decode, transport_api_problem]
   # --- service-specific ---
   # reason: each infrastructure adapter may import only the domain vocabulary it implements
   infrastructure_authcrypto:

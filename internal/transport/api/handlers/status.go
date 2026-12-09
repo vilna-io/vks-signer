@@ -10,6 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 )
 
 // Lifecycle is the process state a manager sees while the API is stopping.
@@ -52,7 +53,7 @@ func (l *Lifecycle) state() oas.APIState {
 func (h *Handler) GetStatus(ctx context.Context,
 	_ oas.GetStatusParams,
 ) (oas.GetStatusRes, error) {
-	found, err := h.pairing.Status(ctx, principal(ctx))
+	found, err := h.pairing.Status(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading Hub pairing")
 	}
@@ -62,7 +63,7 @@ func (h *Handler) GetStatus(ctx context.Context,
 		return nil, werr.Wrapf(err, "reading signer identity")
 	}
 
-	settings, err := h.settings.Status(ctx, principal(ctx))
+	settings, err := h.settings.Status(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading signer settings")
 	}

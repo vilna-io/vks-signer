@@ -20,7 +20,7 @@ func (h *Handler) ListAuditEvents(
 ) (oas.ListAuditEventsRes, error) {
 	query := decode.ToPageQuery(params.Limit, params.Page, string(params.Sort.Or("")))
 
-	resp, err := h.auditEvents.ListAndCount(ctx, principal(ctx), auditservice.ListDTO{
+	resp, err := h.auditEvents.ListAndCount(ctx, decode.Principal(ctx), auditservice.ListDTO{
 		Pagination: auditservice.Pagination{
 			SortBy: query.SortBy, Limit: query.Limit, Page: query.Page,
 		},

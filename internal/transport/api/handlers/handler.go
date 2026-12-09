@@ -248,6 +248,6 @@ func NewHandler(deps Dependencies) *Handler {
 // Problem response. The classification itself belongs to problem, which owns
 // every shape this API writes; what belongs here is the generated interface's
 // method, so ogen has one to call.
-func (*Handler) NewError(_ context.Context, err error) *oas.ProblemStatusCode {
-	return problem.ResolveDefault(authError(err))
+func (*Handler) NewError(ctx context.Context, err error) *oas.ProblemStatusCode {
+	return problem.ResolveDefault(ctx, authError(err))
 }

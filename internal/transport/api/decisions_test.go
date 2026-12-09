@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/httpchain"
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
@@ -381,11 +382,11 @@ func TestABodyUnderTheCapIsStillDecoded(t *testing.T) {
 	require.Equal(t, []string{token}, pairing.begun)
 }
 
-// The middleware itself, tested where its behaviour is visible: the body stops
+// The shared body cap as this API configures it, tested where its behaviour is visible: the body stops
 // being readable at exactly the cap, and the read fails with net/http's own
 // MaxBytesError rather than with a short read a handler could mistake for the
 // end of the body.
-func TestLimitRequestBodyStopsTheReadAtTheCap(t *testing.T) {
+func TestBodyLimitStopsTheReadAtTheCap(t *testing.T) {
 	t.Parallel()
 
 	var (
@@ -393,7 +394,10 @@ func TestLimitRequestBodyStopsTheReadAtTheCap(t *testing.T) {
 		readErr error
 	)
 
-	probe := apimiddleware.LimitRequestBody(http.HandlerFunc(
+	capBody, err := httpchain.BodyLimit(apimiddleware.MaxRequestBodyBytes)
+	require.NoError(t, err)
+
+	probe := capBody(http.HandlerFunc(
 		func(_ http.ResponseWriter, r *http.Request) {
 			read, readErr = io.Copy(io.Discard, r.Body)
 		}))

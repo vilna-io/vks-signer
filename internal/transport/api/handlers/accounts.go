@@ -27,7 +27,7 @@ func (h *Handler) ListAccounts(
 ) (oas.ListAccountsRes, error) {
 	query := decode.ToPageQuery(params.Limit, params.Page, string(params.Sort.Or("")))
 
-	resp, err := h.accounts.ListAndCount(ctx, principal(ctx), accountservice.ListDTO{
+	resp, err := h.accounts.ListAndCount(ctx, decode.Principal(ctx), accountservice.ListDTO{
 		Pagination: accountservice.Pagination{
 			SortBy: query.SortBy, Limit: query.Limit, Page: query.Page,
 		},
@@ -49,7 +49,7 @@ func (h *Handler) GetAccount(
 	ctx context.Context,
 	params oas.GetAccountParams,
 ) (oas.GetAccountRes, error) {
-	found, err := h.accounts.Find(ctx, principal(ctx), ids.AccountID(params.AccountID))
+	found, err := h.accounts.Find(ctx, decode.Principal(ctx), ids.AccountID(params.AccountID))
 	if err != nil {
 		if errors.Is(err, errorz.AccountNotFound) {
 			return problem.NotFound(), nil

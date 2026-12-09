@@ -31,8 +31,8 @@ func TestEveryRequestIsLogged(t *testing.T) {
 	require.Contains(t, line, "\"method\":\"GET\"")
 	require.Contains(t, line, "\"path\":\"/v1/status\"")
 	require.Contains(t, line, "\"status\":200")
-	require.Contains(t, line, "\"duration_ms\"")
-	require.Contains(t, line, "\"response_bytes\"")
+	require.Contains(t, line, "\"duration\"")
+	require.Contains(t, line, "\"bytes\"")
 }
 
 // A request body must never reach a log line: the one route that decodes one

@@ -34,7 +34,7 @@ func (h *Handler) GetCurrentSession(
 	ctx context.Context,
 	_ oas.GetCurrentSessionParams,
 ) (oas.GetCurrentSessionRes, error) {
-	value, err := h.auth.Current(ctx, principal(ctx))
+	value, err := h.auth.Current(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
@@ -50,7 +50,7 @@ func (h *Handler) DeleteCurrentSession(
 	ctx context.Context,
 	_ oas.DeleteCurrentSessionParams,
 ) (oas.DeleteCurrentSessionRes, error) {
-	err := h.auth.Logout(ctx, principal(ctx))
+	err := h.auth.Logout(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
@@ -63,7 +63,7 @@ func (h *Handler) VerifyCurrentSessionTOTP(
 	req *oas.VerifyCurrentSessionTOTPRequest,
 	_ oas.VerifyCurrentSessionTOTPParams,
 ) (oas.VerifyCurrentSessionTOTPRes, error) {
-	value, err := h.auth.VerifyTOTP(ctx, principal(ctx), string(req.Code))
+	value, err := h.auth.VerifyTOTP(ctx, decode.Principal(ctx), string(req.Code))
 	if err != nil {
 		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
@@ -87,7 +87,7 @@ func (h *Handler) ActivateCurrentSession(
 			Code:    string(req.Totp.Value.Code),
 		}
 	}
-	p := principal(ctx)
+	p := decode.Principal(ctx)
 	value, err := h.auth.Activate(ctx, p, dto)
 	if err != nil {
 		return nil, werr.Wrapf(err, "handling authentication operation")
@@ -103,7 +103,7 @@ func (h *Handler) CreateMeTOTPSetup(
 	ctx context.Context,
 	_ oas.CreateMeTOTPSetupParams,
 ) (oas.CreateMeTOTPSetupRes, error) {
-	value, err := h.auth.CreateTOTPSetup(ctx, principal(ctx))
+	value, err := h.auth.CreateTOTPSetup(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
@@ -123,7 +123,7 @@ func (h *Handler) ConfirmMeTOTPSetup(
 ) (oas.ConfirmMeTOTPSetupRes, error) {
 	value, err := h.auth.ConfirmTOTPSetup(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		authservice.ConfirmSetupDTO{
 			SetupID:      ids.GenerationID(req.SetupID),
 			Code:         string(req.Code),
@@ -147,7 +147,7 @@ func (h *Handler) ChangeMePassword(
 ) (oas.ChangeMePasswordRes, error) {
 	err := h.auth.ChangePassword(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		authservice.ChangePasswordDTO{
 			Password:     []byte(req.Password),
 			Confirmation: decode.ToConfirmation(req.Confirmation),
@@ -165,7 +165,7 @@ func (h *Handler) DisableMeTOTP(
 	req *oas.DisableMeTOTPRequest,
 	_ oas.DisableMeTOTPParams,
 ) (oas.DisableMeTOTPRes, error) {
-	err := h.auth.DisableTOTP(ctx, principal(ctx), decode.ToConfirmation(req.Confirmation))
+	err := h.auth.DisableTOTP(ctx, decode.Principal(ctx), decode.ToConfirmation(req.Confirmation))
 	if err != nil {
 		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
@@ -175,7 +175,7 @@ func (h *Handler) DisableMeTOTP(
 func (h *Handler) ListUsers(ctx context.Context, params oas.ListUsersParams) (oas.ListUsersRes, error) {
 	value, err := h.auth.ListUsers(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		authservice.ListUsersDTO{
 			Pagination: paging.Pagination{
 				Limit:  int(params.Limit.Or(0)),
@@ -195,7 +195,7 @@ func (h *Handler) ListUsers(ctx context.Context, params oas.ListUsersParams) (oa
 	return &oas.ListUsersResponse{Items: items, Pager: encode.ToPager(value.Pager, value.Total)}, nil
 }
 func (h *Handler) GetUser(ctx context.Context, params oas.GetUserParams) (oas.GetUserRes, error) {
-	value, err := h.auth.GetUser(ctx, principal(ctx), ids.UserID(params.UserID))
+	value, err := h.auth.GetUser(ctx, decode.Principal(ctx), ids.UserID(params.UserID))
 	if err != nil {
 		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
@@ -210,7 +210,7 @@ func (h *Handler) CreateUser(
 ) (oas.CreateUserRes, error) {
 	value, err := h.auth.CreateUser(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		authservice.CreateUserDTO{Login: string(req.Login), Confirmation: decode.ToConfirmation(req.Confirmation)},
 	)
 	if err != nil {
@@ -227,7 +227,7 @@ func (h *Handler) ResetUserAccess(
 ) (oas.ResetUserAccessRes, error) {
 	value, err := h.auth.ResetUser(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		ids.UserID(params.UserID),
 		decode.ToConfirmation(req.Confirmation),
 	)
@@ -249,7 +249,7 @@ func (h *Handler) DeleteUser(
 ) (oas.DeleteUserRes, error) {
 	err := h.auth.DeleteUser(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		ids.UserID(params.UserID),
 		decode.ToConfirmation(req.Confirmation),
 	)
@@ -264,7 +264,7 @@ func (h *Handler) DeleteUser(
 	return &oas.DeleteUserNoContent{}, nil
 }
 func (h *Handler) GetAuthSettings(ctx context.Context, _ oas.GetAuthSettingsParams) (oas.GetAuthSettingsRes, error) {
-	value, err := h.auth.GetSettings(ctx, principal(ctx))
+	value, err := h.auth.GetSettings(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "handling authentication operation")
 	}
@@ -279,7 +279,7 @@ func (h *Handler) UpdateAuthSettings(
 ) (oas.UpdateAuthSettingsRes, error) {
 	value, err := h.auth.UpdatePolicy(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		auth.Policy(req.TotpPolicy),
 		decode.ToOptionalConfirmation(req.Confirmation),
 	)

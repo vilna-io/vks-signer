@@ -47,7 +47,7 @@ func (h *Handler) ListInvitations(
 	ctx context.Context,
 	params oas.ListInvitationsParams,
 ) (oas.ListInvitationsRes, error) {
-	resp, err := h.vaults.ListInvitations(ctx, principal(ctx), decode.ToInvitationListDTO(params))
+	resp, err := h.vaults.ListInvitations(ctx, decode.Principal(ctx), decode.ToInvitationListDTO(params))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the invitation page")
 	}
@@ -69,7 +69,7 @@ func (h *Handler) GetInvitation(
 	ctx context.Context,
 	params oas.GetInvitationParams,
 ) (oas.GetInvitationRes, error) {
-	found, err := h.vaults.FindInvitation(ctx, principal(ctx), ids.VaultID(params.InvitationID))
+	found, err := h.vaults.FindInvitation(ctx, decode.Principal(ctx), ids.VaultID(params.InvitationID))
 	if err != nil {
 		if errors.Is(err, errorz.VaultNotFound) {
 			return problem.NotFound(), nil
@@ -125,7 +125,7 @@ func (h *Handler) decideInvitation(
 	invitationID uuid.UUID,
 	decision vault.Decision,
 ) (invitationDecisionRes, error) {
-	decided, err := h.vaults.DecideAuthenticated(ctx, principal(ctx), vaultservice.DecideDTO{
+	decided, err := h.vaults.DecideAuthenticated(ctx, decode.Principal(ctx), vaultservice.DecideDTO{
 		VaultID:  invitationID,
 		Decision: string(decision),
 	})

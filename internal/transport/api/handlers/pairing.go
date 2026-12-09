@@ -11,6 +11,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/problem"
 )
@@ -21,12 +22,12 @@ import (
 func (h *Handler) GetHubPairing(ctx context.Context,
 	_ oas.GetHubPairingParams,
 ) (oas.GetHubPairingRes, error) {
-	found, err := h.pairing.Get(ctx, principal(ctx))
+	found, err := h.pairing.Get(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the Hub pairing")
 	}
 
-	pending, err := h.pairing.Pending(ctx, principal(ctx))
+	pending, err := h.pairing.Pending(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading management projection")
 	}
@@ -47,7 +48,7 @@ func (h *Handler) BeginHubPairing(
 	req *oas.BeginHubPairingRequest,
 	_ oas.BeginHubPairingParams,
 ) (oas.BeginHubPairingRes, error) {
-	settings, err := h.settings.Get(ctx, principal(ctx))
+	settings, err := h.settings.Get(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading signer settings")
 	}
@@ -56,7 +57,7 @@ func (h *Handler) BeginHubPairing(
 		return signerNameRequiredProblem(), nil
 	}
 
-	pending, err := h.pairing.BeginAuthenticated(ctx, principal(ctx), req.EnrollmentToken)
+	pending, err := h.pairing.BeginAuthenticated(ctx, decode.Principal(ctx), req.EnrollmentToken)
 	if err != nil {
 		return beginRefusal(err)
 	}
@@ -70,7 +71,7 @@ func (h *Handler) BeginHubPairing(
 func (h *Handler) ConfirmHubPairing(ctx context.Context,
 	_ oas.ConfirmHubPairingParams,
 ) (oas.ConfirmHubPairingRes, error) {
-	committed, err := h.pairing.ConfirmAuthenticated(ctx, principal(ctx))
+	committed, err := h.pairing.ConfirmAuthenticated(ctx, decode.Principal(ctx))
 	if err != nil {
 		return confirmRefusal(err)
 	}
@@ -86,7 +87,7 @@ func (h *Handler) ConfirmHubPairing(ctx context.Context,
 func (h *Handler) CancelHubPairing(ctx context.Context,
 	_ oas.CancelHubPairingParams,
 ) (oas.CancelHubPairingRes, error) {
-	err := h.pairing.CancelAuthenticated(ctx, principal(ctx))
+	err := h.pairing.CancelAuthenticated(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading management projection")
 	}

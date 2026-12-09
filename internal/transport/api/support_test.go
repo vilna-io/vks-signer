@@ -20,6 +20,7 @@ import (
 	coreidentity "github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-openapi/signer/oas"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
@@ -236,19 +237,25 @@ func newTestServer(t *testing.T, dependencies *deps) *httptest.Server {
 		maxInFlight = testMaxInFlight
 	}
 
-	// nil falls back to the generated server's own default (otel.GetMeterProvider,
-	// the SDK's global no-op): this suite exercises the HTTP contract, not the
+	// A no-op provider: this suite exercises the HTTP contract, not the
 	// metrics bridge, which internal/bootstrap's own tests cover.
-	handler, err := transportapi.NewServer(
+	handler, err := transportapi.NewHandler(
 		apihandlers.NewHandler(dependencies.complete(t)),
 		apimiddleware.RequestTimeout(
 			requestTimeout,
 		),
 		apimiddleware.MaxInFlight(maxInFlight),
-		nil,
+		metricnoop.NewMeterProvider(),
 		apimiddleware.AllowedOrigins{"https://signer.example"},
 	)
 	require.NoError(t, err)
+
+	return serve(t, handler)
+}
+
+// serve runs handler on a test server closed with the test.
+func serve(t *testing.T, handler http.Handler) *httptest.Server {
+	t.Helper()
 
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)

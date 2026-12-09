@@ -10,6 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/problem"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
@@ -18,7 +19,7 @@ func (h *Handler) GetTransactionContext(
 	ctx context.Context,
 	p oas.GetTransactionContextParams,
 ) (oas.GetTransactionContextRes, error) {
-	found, err := h.transactionContext.Get(ctx, principal(ctx), ids.IntentID(p.TransactionID))
+	found, err := h.transactionContext.Get(ctx, decode.Principal(ctx), ids.IntentID(p.TransactionID))
 	if errors.Is(err, errorz.TransactionNotFound) {
 		return problem.NotFound(), nil
 	}
