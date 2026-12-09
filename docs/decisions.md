@@ -9,6 +9,32 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 10. Started follows the graph, the watchdog arms after started, and a signal during the boot fails the boot
+
+**Date:** 2026-12-09 · **Status:** accepted
+
+**Context.** Both processes announced started before they built their dependency graph, and the
+signer armed its watchdog before it even bound the probe listener. A refusal in the graph then
+landed after started, inside the liveness probe's short tolerance instead of the startup
+probe's budget, and a slow database or reconciliation spent the supervisor loop's silence
+window before the loop existed. A signal that arrived before the process installed a handler
+killed it on Go's default action, with no report and none of the deferred cleanup.
+
+**Decision.** The graph is built first, then the signal context is checked, then started is
+announced; the signer's watchdog arms right after started, before readiness. The signal
+context is derived at the top of `Run`, so a signal during the boot fails the boot as an
+ordinary reported error and the deferred cleanup runs. The API's meter provider is built after
+the logger so its failure is logged. The loader is the shared `load.go`: the error-reporting
+DSN is a `secret.Value`, cross-field relations are struct-level rules worded with the
+variable names, and `Validate()` carries the origin checks. The pool and drain warnings are
+`checks.go` over plain values, and the adapters that translate the responder ports now live
+beside the signer's composition root.
+
+**Consequences.** Environment variable names and defaults are unchanged. Validation failures
+read `<VARIABLE> must be <rule>, got <value>` and never show a secret. `/livez` turns true at
+the arm instead of at started. The order tests hold the graph build and read the probes while
+it runs.
+
 ## 9. A worker's loop lives in transport, and the relay retry is a strand of the session group
 
 **Date:** 2026-12-09 · **Status:** accepted

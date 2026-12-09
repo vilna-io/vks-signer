@@ -2,7 +2,6 @@
 package bootstrap
 
 import (
-	"bytes"
 	"context"
 	"net"
 	"net/http"
@@ -12,8 +11,6 @@ import (
 	"time"
 
 	"github.com/gokern/taskgroup"
-	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -53,50 +50,6 @@ func TestNewHTTPServerTakesEverySocketWindowFromConfiguration(t *testing.T) {
 		"WriteTimeout must be the request budget PLUS the write margin, not the budget itself")
 }
 
-// a drain at least as long as the longest a request may legitimately
-// take must not warn.
-//
-//nolint:paralleltest // swaps the global zerolog writer; see the restore below.
-func TestWarnIfDrainCutsRequestsIsSilentWhenTheDrainCoversTheLongestRequest(t *testing.T) {
-	previous := log.Logger
-
-	var out bytes.Buffer
-
-	log.Logger = zerolog.New(&out)
-	t.Cleanup(func() { log.Logger = previous })
-
-	const requestTimeout = 10 * time.Second
-
-	WarnIfDrainCutsRequests(requestTimeout, longestRequest(requestTimeout))
-
-	require.Empty(t, out.String(), "a drain that exactly covers the longest request must not warn")
-}
-
-// Warn when the shutdown budget can cut off requests still within their deadline.
-//
-//nolint:paralleltest // swaps the global zerolog writer; see the restore below.
-func TestWarnIfDrainCutsRequestsWarnsWhenTheDrainIsShorterThanTheLongestRequest(t *testing.T) {
-	previous := log.Logger
-
-	var out bytes.Buffer
-
-	log.Logger = zerolog.New(&out)
-	t.Cleanup(func() { log.Logger = previous })
-
-	const requestTimeout = 30 * time.Second
-
-	shutdownTimeout := longestRequest(requestTimeout) - time.Second
-
-	WarnIfDrainCutsRequests(requestTimeout, shutdownTimeout)
-
-	line := out.String()
-	require.Contains(t, line, "\"level\":\"warn\"")
-	require.Contains(t, line, "graceful shutdown is shorter than a request's own budget")
-	require.Contains(t, line, "\"shutdown_timeout\"")
-	require.Contains(t, line, "\"request_timeout\"")
-	require.Contains(t, line, "\"longest_request\"")
-}
-
 // The shipped request budget must fit within the shipped drain window.
 func TestTheShippedRequestBudgetFitsInsideTheDrainWindow(t *testing.T) {
 	t.Setenv("API_AUTH_ALLOWED_ORIGINS", "https://signer.example")
@@ -106,7 +59,7 @@ func TestTheShippedRequestBudgetFitsInsideTheDrainWindow(t *testing.T) {
 	cfg, err := config.Load[config.APIEnv]()
 	require.NoError(t, err)
 
-	require.GreaterOrEqual(t, cfg.SignerAPI.ShutdownTimeout, longestRequest(cfg.HTTP.RequestTimeout),
+	require.GreaterOrEqual(t, cfg.SignerAPI.ShutdownTimeout, LongestRequest(cfg.HTTP.RequestTimeout),
 		"the shipped graceful drain must outlast the longest permitted request")
 }
 

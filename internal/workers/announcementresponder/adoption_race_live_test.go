@@ -18,12 +18,12 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -413,8 +413,8 @@ func (r *raceStage) node(t *testing.T, sample *fixture, attempt ids.AttemptID) *
 		Vaults:         nil,
 		AcceptedVaults: r.vaults,
 		Accounts:       r.ceremonies,
-		Admissions:     responder.ProvideAdmissions(r.admissions),
-		Ceremonies:     responder.ProvideCeremonies(r.ceremonies),
+		Admissions:     signer.ProvideAdmissions(r.admissions),
+		Ceremonies:     signer.ProvideCeremonies(r.ceremonies),
 		Transactions:   nil,
 		Evidence:       r.evidence,
 		Execution:      execution,

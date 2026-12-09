@@ -261,17 +261,17 @@ type AuthConfig struct {
 // validateAuth is the part of the authentication rules that no tag or
 // struct-level rule words: the limited-session bound against the two lifetimes
 // it is carved from, and the explicit origin list.
-func validateAuth(c AuthConfig) error {
-	if c.LimitedSessionTTL > c.TempPasswordTTL || c.LimitedSessionTTL > c.SessionTTL {
+func validateAuth(auth AuthConfig) error {
+	if auth.LimitedSessionTTL > auth.TempPasswordTTL || auth.LimitedSessionTTL > auth.SessionTTL {
 		return werr.Wrapf(
 			errInvalidConfig,
 			"API_AUTH_LIMITED_SESSION_TTL exceeds temporary-password or full-session lifetime",
 		)
 	}
-	if len(c.AllowedOrigins) == 0 {
+	if len(auth.AllowedOrigins) == 0 {
 		return werr.Wrapf(errInvalidConfig, "API_AUTH_ALLOWED_ORIGINS must contain explicit origins")
 	}
-	for _, origin := range c.AllowedOrigins {
+	for _, origin := range auth.AllowedOrigins {
 		if !validOrigin(origin) {
 			return werr.Wrapf(errInvalidConfig, "API_AUTH_ALLOWED_ORIGINS contains an invalid origin")
 		}

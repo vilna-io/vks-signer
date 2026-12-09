@@ -12,7 +12,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -49,10 +48,10 @@ func Wire(
 		transactionservice.AnnouncementsProviderSet,
 		vaultservice.AnnouncementsProviderSet,
 
-		responder.ProvideAdmissions,
-		responder.ProvideCeremonies,
-		responder.ProvideCloser,
-		responder.ProvideTransactions,
+		ProvideAdmissions,
+		ProvideCeremonies,
+		ProvideCloser,
+		ProvideTransactions,
 
 		workersannouncementresponder.ProviderSet,
 		announcementresponder.ProviderSet,

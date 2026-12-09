@@ -24,12 +24,27 @@ import (
 
 const binaryName = "api"
 
-// Run starts the API process. It is the recover boundary and nothing else:
-// everything a panic below could reach is inside run.
+// wireGraph is the injector behind one name so a test can put a stub in front
+// of it: export_test.go reassigns it to hold the graph build and watch what the
+// probes say meanwhile.
+//
+//nolint:gochecknoglobals // the one seam export_test.go reassigns
+var wireGraph = Wire
+
+// Run starts the API process. It is the recover boundary and the signal
+// context's owner: everything a panic below could reach is inside runProcess.
+//
+// The signal context is derived before anything dials, so a signal during the
+// boot fails the boot — reported, with the defers run — instead of killing the
+// process on Go's default action. After the boot the same cancellation is the
+// operator's stop.
 //
 //nolint:nonamedreturns // RecoverInto must write a recovered panic into the named result.
 func Run(ctx context.Context) (err error) {
 	defer bootstrap.RecoverInto(&err)
+
+	ctx, stop := bootstrap.NotifyContext(ctx)
+	defer stop()
 
 	return runProcess(ctx, observers{listening: nil, custody: nil, pairing: nil})
 }
@@ -83,17 +98,6 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	}
 	defer metrics.Shutdown()
 
-	// Export generated operation metrics through the process registry.
-	// Register shutdown after metrics so the provider closes first.
-	meterProvider, err := bootstrap.NewMeterProvider(metrics.Registry(), binaryName)
-	if err != nil {
-		return werr.Wrapf(err, "building the api meter provider")
-	}
-
-	defer func() {
-		recordMeterShutdownError(&err, bootstrap.ShutdownMeterProvider(context.WithoutCancel(ctx), meterProvider))
-	}()
-
 	// Step 4: logger, reporter, and tracing.
 	bootstrap.InitLogger(cfg.Log.Level)
 
@@ -103,7 +107,19 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		return werr.Wrapf(err, "initializing error reporter")
 	}
 
-	bootstrap.WarnIfDrainCutsRequests(cfg.HTTP.RequestTimeout, cfg.SignerAPI.ShutdownTimeout)
+	// Export generated operation metrics through the process registry.
+	// Built after the logger so a failure here is logged, and registered after
+	// metrics so the provider closes first.
+	meterProvider, err := bootstrap.NewMeterProvider(metrics.Registry(), binaryName)
+	if err != nil {
+		return werr.Wrapf(err, "building the api meter provider")
+	}
+
+	defer func() {
+		recordMeterShutdownError(&err, bootstrap.ShutdownMeterProvider(context.WithoutCancel(ctx), meterProvider))
+	}()
+
+	bootstrap.WarnIfDrainCutsRequests(cfg.SignerAPI.ShutdownTimeout, bootstrap.LongestRequest(cfg.HTTP.RequestTimeout))
 
 	// Step 5: connect to PostgreSQL before opening application infrastructure.
 	pool, err := bootstrap.NewPool(ctx, cfg.Database.URL, cfg.Postgres, metrics.Registry())
@@ -115,7 +131,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// the request-serving counterpart of the signer's own
 	// WarnIfPoolUndersized -- a pool larger than the admission cap has
 	// connections nothing can ever reach.
-	bootstrap.WarnIfPoolUnreachable(pool, cfg.HTTP.MaxInFlight, "api_request")
+	bootstrap.WarnIfPoolUnreachable(int(pool.Config().MaxConns), cfg.HTTP.MaxInFlight, "api_request")
 
 	// API never creates or replaces signer identity: it loads
 	// what the signer process durably wrote, and refuses to start otherwise.
@@ -147,10 +163,10 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		return err
 	}
 
-	// Step 6: probez.MarkStarted().
-	probez.MarkStarted()
-
-	// Step 7: Wire/composition of application and transport dependencies.
+	// Step 6: Wire/composition of application and transport dependencies. The
+	// graph is built before started is announced: a refusal in it is one of the
+	// boot's refusals, and those belong inside the startup probe's budget rather
+	// than the liveness probe's.
 	hubTransport, transportErr := bootstrap.HubTransportCredentials(cfg.HubTransport)
 	if transportErr != nil {
 		return werr.Wrapf(transportErr, "configuring Hub transport")
@@ -176,7 +192,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		observe.pairing(attempt)
 	}
 
-	handler, err := Wire(
+	handler, err := wireGraph(
 		pool,
 		custodian,
 		lifecycle,
@@ -191,6 +207,16 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	if err != nil {
 		return werr.Wrapf(err, "composing api dependencies")
 	}
+
+	// A signal that landed during a step with no context to cancel is a failed
+	// boot too: nothing is serving yet, so there is nothing to drain.
+	err = ctx.Err()
+	if err != nil {
+		return werr.Wrap(err)
+	}
+
+	// Step 7: probez.MarkStarted().
+	probez.MarkStarted()
 
 	// Step 8: construction and listener binding of tasks.
 	tasks := taskgroup.New()
@@ -225,7 +251,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// never claimed.
 	probez.MarkReady()
 
-	err = tasks.Run(ctx)
+	err = bootstrap.RunTasks(ctx, tasks)
 	if err != nil {
 		return werr.Wrapf(err, "running api")
 	}

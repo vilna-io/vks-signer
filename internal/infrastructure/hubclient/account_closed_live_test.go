@@ -13,7 +13,6 @@ import (
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
-	"github.com/vilna-io/vks-signer/internal/bootstrap/responder"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
@@ -120,7 +119,7 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 		Now:       accountClosedTestNow,
 	})
 	worker := workersannouncementresponder.New(
-		workersannouncementresponder.Dependencies{Closer: responder.ProvideCloser(closer)},
+		workersannouncementresponder.Dependencies{Closer: closerPort{service: closer}},
 	)
 
 	wire := &relayv1.HubFrame{}
@@ -145,4 +144,24 @@ func TestAccountClosedWireFrameRetiresTheStoredAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, account.StateFailed, stored.State)
 	require.Equal(t, "aborted", stored.FailureCode.Val)
+}
+
+// closerPort narrows the account service to the worker's Closer port, the same
+// translation the signer's composition root performs. That package imports this
+// one, so an in-package test here cannot import it and carries the few lines
+// itself.
+type closerPort struct{ service *accountservice.Lifecycle }
+
+func (p closerPort) Close(
+	ctx context.Context,
+	accountID ids.AccountID,
+	manifestHash string,
+	reason string,
+) (workersannouncementresponder.Closure, error) {
+	closure, err := p.service.Close(ctx, accountID, manifestHash, reason)
+
+	return workersannouncementresponder.Closure{
+		Outcome: workersannouncementresponder.ClosureOutcome(closure.Outcome),
+		Account: closure.Account,
+	}, err
 }
