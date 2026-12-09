@@ -182,3 +182,12 @@ func (s *Service) UpdatePolicy(
 
 	return value, nil
 }
+
+func (s *Service) Authenticate(ctx context.Context, token string, activity bool) (auth.Principal, error) {
+	principal, err := s.runAuthenticate(ctx, token, activity)
+	if err != nil {
+		return auth.Principal{}, publicError(err)
+	}
+
+	return principal, nil
+}

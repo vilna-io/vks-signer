@@ -110,7 +110,7 @@ func minTime(a, b time.Time) time.Time {
 }
 
 //nolint:revive // activity is the fixed request-activity contract; renewal stays within this guarded transaction.
-func (s *Service) Authenticate(ctx context.Context, token string, activity bool) (auth.Principal, error) {
+func (s *Service) runAuthenticate(ctx context.Context, token string, activity bool) (auth.Principal, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil || len(raw) != tokenBytes {
 		return auth.Principal{}, auth.ErrUnauthorized

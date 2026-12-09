@@ -107,3 +107,17 @@ func TestAnUnclassifiedErrorIsLeftUnclassified(t *testing.T) {
 	require.Error(t, err)
 	require.Nil(t, errorz.Resolve(err))
 }
+
+// A bearer the service cannot read is refused publicly as unauthorized: the
+// security hook's refusal reaches the wire as the same classified error every
+// other operation answers.
+func TestAnUnreadableBearerIsRefusedPublicly(t *testing.T) {
+	t.Parallel()
+
+	service := authservice.New(authservice.Params{Manager: failingManager{err: nil}})
+
+	_, err := service.Authenticate(t.Context(), "not-a-token", false)
+
+	require.ErrorIs(t, err, auth.ErrUnauthorized)
+	require.Equal(t, errorz.Resolve(errorz.AuthUnauthorized), errorz.Resolve(err))
+}
