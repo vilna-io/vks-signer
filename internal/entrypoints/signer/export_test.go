@@ -1,6 +1,7 @@
 package signer
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -47,4 +48,53 @@ func holdGraph(t *testing.T) (<-chan struct{}, func()) {
 	})
 
 	return reached, release
+}
+
+// watchSignalContext makes Run report the signal context it derives on the
+// returned channel; restoring the derivation is registered on t.
+func watchSignalContext(t *testing.T) <-chan context.Context {
+	t.Helper()
+
+	derived := make(chan context.Context, 1)
+	previous := notifyContext
+
+	notifyContext = func(parent context.Context) (context.Context, context.CancelFunc) {
+		ctx, stop := previous(parent)
+		derived <- ctx
+
+		return ctx, stop
+	}
+
+	t.Cleanup(func() { notifyContext = previous })
+
+	return derived
+}
+
+// holdWithdrawal makes the drain park right after readiness is withdrawn: the
+// first channel closes once it has, and the drain goes on only after release is
+// called. Restoring the withdrawal is registered on t; release is idempotent.
+func holdWithdrawal(t *testing.T) (<-chan struct{}, func()) {
+	t.Helper()
+
+	withdrawn := make(chan struct{})
+	gate := make(chan struct{})
+	previous := withdrawReadiness
+
+	withdrawReadiness = func() {
+		previous()
+		close(withdrawn)
+		<-gate
+	}
+
+	var once sync.Once
+
+	release := func() { once.Do(func() { close(gate) }) }
+
+	t.Cleanup(func() {
+		release()
+
+		withdrawReadiness = previous
+	})
+
+	return withdrawn, release
 }

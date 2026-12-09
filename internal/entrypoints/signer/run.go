@@ -26,6 +26,22 @@ const binaryName = "signer"
 //nolint:gochecknoglobals // the one seam export_test.go reassigns
 var wireGraph = Wire
 
+// notifyContext is the signal-context derivation behind one name so a test can
+// see the context Run derived: export_test.go reassigns it, which lets the
+// boot-signal test wait for the cancellation instead of guessing how long it
+// takes.
+//
+//nolint:gochecknoglobals // the seam export_test.go reassigns
+var notifyContext = bootstrap.NotifyContext
+
+// withdrawReadiness is the readiness withdrawal behind one name so a test can
+// hold the drain right after readiness turns red: export_test.go wraps it, which
+// lets the shutdown-order test sample the probe while the stop is parked there
+// instead of racing the rest of the drain.
+//
+//nolint:gochecknoglobals // the seam export_test.go wraps
+var withdrawReadiness = probez.Shutdown
+
 // Run starts the signer process. It is the recover boundary and the signal
 // context's owner: everything a panic below could reach is inside runProcess.
 //
@@ -38,7 +54,7 @@ var wireGraph = Wire
 func Run(ctx context.Context) (err error) {
 	defer bootstrap.RecoverInto(&err)
 
-	ctx, stop := bootstrap.NotifyContext(ctx)
+	ctx, stop := notifyContext(ctx)
 	defer stop()
 
 	return runProcess(ctx, observers{listening: nil, supervisor: nil, custody: nil, watchdog: nil})
@@ -148,6 +164,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Warn when the pool cannot serve every declared control and MPC strand.
 	// Each strand may hold a connection for an entire unit of work.
 	bootstrap.WarnIfPoolUndersized(
+		"SIGNER_DATABASE_URL",
 		int(pool.Config().MaxConns),
 		announcementresponder.NormativeControlConcurrency+announcementresponder.NormativeMPCConcurrency,
 		"signer_session",
@@ -228,7 +245,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// Step 8: construction and listener binding of tasks.
 	tasks := taskgroup.New()
 	tasks.Add(taskgroup.SignalTask())
-	tasks.Add(supervisor.Task(probez.Shutdown))
+	tasks.Add(supervisor.Task(withdrawReadiness))
 
 	// Step 9: probez.MarkReady() immediately before the root taskgroup runs.
 	// After every local check has passed and the supervisor exists,

@@ -193,3 +193,28 @@ func TestLoadNamesStockTagsInWords(t *testing.T) {
 	require.ErrorContains(t, err, "HOST_LEVEL must be alpha, got 1")
 	require.NotContains(t, err.Error(), "alpha=")
 }
+
+type sizeEnv struct {
+	Key   string   `env:"SIZE_KEY"   envDefault:"abcdefgh" validate:"min=8"`
+	Salt  string   `env:"SIZE_SALT"  envDefault:"abcd"     validate:"len=4"`
+	Hosts []string `env:"SIZE_HOSTS" envDefault:"a,b,c"    validate:"min=3"`
+	Count int      `env:"SIZE_COUNT" envDefault:"5"        validate:"min=3"`
+}
+
+// A size bound on a string or a list says what it counts, and on a number it does
+// not: "at least 8" for a key would be read as a value.
+func TestLoadNamesSizeBoundsByWhatTheyCount(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct{ name, value, want string }{
+		{"SIZE_KEY", "short", "SIZE_KEY must be at least 8 characters, got short"},
+		{"SIZE_SALT", "toolong", "SIZE_SALT must be exactly 4 characters, got toolong"},
+		{"SIZE_COUNT", "2", "SIZE_COUNT must be at least 3, got 2"},
+		{"SIZE_HOSTS", "a", "SIZE_HOSTS must be at least 3 in length, got [a]"},
+	}
+
+	for _, tc := range cases {
+		_, err := LoadWithOptions[sizeEnv](env.Options{Environment: map[string]string{tc.name: tc.value}})
+		require.ErrorContains(t, err, tc.want)
+	}
+}

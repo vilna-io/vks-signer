@@ -31,6 +31,14 @@ const binaryName = "api"
 //nolint:gochecknoglobals // the one seam export_test.go reassigns
 var wireGraph = Wire
 
+// notifyContext is the signal-context derivation behind one name so a test can
+// see the context Run derived: export_test.go reassigns it, which lets the
+// boot-signal test wait for the cancellation instead of guessing how long it
+// takes.
+//
+//nolint:gochecknoglobals // the seam export_test.go reassigns
+var notifyContext = bootstrap.NotifyContext
+
 // Run starts the API process. It is the recover boundary and the signal
 // context's owner: everything a panic below could reach is inside runProcess.
 //
@@ -43,7 +51,7 @@ var wireGraph = Wire
 func Run(ctx context.Context) (err error) {
 	defer bootstrap.RecoverInto(&err)
 
-	ctx, stop := bootstrap.NotifyContext(ctx)
+	ctx, stop := notifyContext(ctx)
 	defer stop()
 
 	return runProcess(ctx, observers{listening: nil, custody: nil, pairing: nil})
@@ -116,10 +124,12 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	}
 
 	defer func() {
-		recordMeterShutdownError(&err, bootstrap.ShutdownMeterProvider(context.WithoutCancel(ctx), meterProvider))
+		recordMeterShutdownError(&err, bootstrap.ShutdownMeterProvider(ctx, meterProvider))
 	}()
 
-	bootstrap.WarnIfDrainCutsRequests(cfg.SignerAPI.ShutdownTimeout, bootstrap.LongestRequest(cfg.HTTP.RequestTimeout))
+	bootstrap.WarnIfDrainCutsRequests(
+		"SIGNER_API_SHUTDOWN_TIMEOUT", cfg.SignerAPI.ShutdownTimeout, bootstrap.LongestRequest(cfg.HTTP.RequestTimeout),
+	)
 
 	// Step 5: connect to PostgreSQL before opening application infrastructure.
 	pool, err := bootstrap.NewPool(ctx, cfg.Database.URL, cfg.Postgres, metrics.Registry())
@@ -131,7 +141,9 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// the request-serving counterpart of the signer's own
 	// WarnIfPoolUndersized -- a pool larger than the admission cap has
 	// connections nothing can ever reach.
-	bootstrap.WarnIfPoolUnreachable(int(pool.Config().MaxConns), cfg.HTTP.MaxInFlight, "api_request")
+	bootstrap.WarnIfPoolUnreachable(
+		"API_DATABASE_URL", int(pool.Config().MaxConns), cfg.HTTP.MaxInFlight, "api_request",
+	)
 
 	// API never creates or replaces signer identity: it loads
 	// what the signer process durably wrote, and refuses to start otherwise.

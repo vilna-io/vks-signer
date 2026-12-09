@@ -161,10 +161,7 @@ func startSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 func launchSigner(t *testing.T, dataDir, databaseURL string) *runningSigner {
 	t.Helper()
 
-	t.Setenv("SIGNER_DATABASE_URL", databaseURL)
-	t.Setenv("SIGNER_DATA_DIR", dataDir)
-	t.Setenv("HEALTH_PORT", "0")
-	t.Setenv("METRICS_PORT", "0")
+	configureSigner(t, dataDir, databaseURL)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -236,6 +233,17 @@ func waitReady(t *testing.T, running *runningSigner) {
 }
 
 // ── fixtures ─────────────────────────────────────────────────────────────
+
+// configureSigner points the entrypoint at a throwaway database and binds its
+// probe and metrics listeners to ephemeral ports.
+func configureSigner(t *testing.T, dataDir, databaseURL string) {
+	t.Helper()
+
+	t.Setenv("SIGNER_DATABASE_URL", databaseURL)
+	t.Setenv("SIGNER_DATA_DIR", dataDir)
+	t.Setenv("HEALTH_PORT", "0")
+	t.Setenv("METRICS_PORT", "0")
+}
 
 // freshDataDir hands back a directory the key protector accepts: t.TempDir
 // creates 0755, and the protector refuses any mode wider than 0700 for the

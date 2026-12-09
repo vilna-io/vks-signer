@@ -138,9 +138,8 @@ func newValidator(rules []Rule) (*validator.Validate, error) {
 }
 
 // Load binds the process environment into T and then checks what it parsed
-// against the `validate` tags declared beside the `env` ones. T is this
-// binary's own *Env type, so what gets parsed, required and validated is
-// exactly what this binary declared it reads.
+// against the `validate` tags declared beside the `env` ones. T is this binary's own *Env type, so what gets parsed, required and
+// validated is exactly what this binary declared it reads.
 //
 // The two passes do not name a failure the same way, which is worth knowing
 // before reading one. The validator names the variable, and so does the binder
@@ -353,8 +352,34 @@ func constraint(failure validator.FieldError) string {
 		return failure.Tag() + "=" + failure.Param()
 	}
 
-	return strings.ReplaceAll(words, "{}", failure.Param())
+	return strings.ReplaceAll(words, "{}", failure.Param()) + sizeUnit(failure)
 }
+
+// sizeUnit says what a size bound counts when the field is a string or a
+// collection, and "must be at least 8" alone would read as a value to an operator.
+// A number's bound is its value and takes no unit.
+func sizeUnit(failure validator.FieldError) string {
+	if !sizeTags[failure.Tag()] {
+		return ""
+	}
+
+	kind := failure.Kind()
+	if kind == reflect.String {
+		return " characters"
+	}
+
+	if kind == reflect.Slice || kind == reflect.Array || kind == reflect.Map {
+		return " in length"
+	}
+
+	return ""
+}
+
+// sizeTags are the stock tags that bound a length when the field is a string or a
+// collection and a value when it is a number.
+//
+//nolint:gochecknoglobals // read-only table
+var sizeTags = map[string]bool{"min": true, "max": true, "len": true, "gt": true, "gte": true, "lt": true, "lte": true}
 
 // stockWords is the wording of each stock tag, "{}" standing for the tag's
 // parameter.
@@ -363,7 +388,11 @@ func constraint(failure validator.FieldError) string {
 var stockWords = map[string]string{
 	"gt":               "greater than {}",
 	"gte":              "at least {}",
+	"lt":               "less than {}",
 	"lte":              "at most {}",
+	"min":              "at least {}",
+	"max":              "at most {}",
+	"len":              "exactly {}",
 	"oneof":            "one of [{}]",
 	"url":              "an absolute URL",
 	"http_url":         "an absolute http or https URL",
