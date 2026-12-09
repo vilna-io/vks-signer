@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+#MISE description="workers/ holds no clock and no goroutine, and every worker states its Poison, Loop kind and Scaling"
+
+# A worker's loop is transport's: the timer, the cadence and
+# the deadline live in internal/transport/<worker>, and the unit in internal/workers/<worker>
+# is testable without a clock. Nothing in the layer map or the linters can say that, because
+# the clock is the standard library's. Three shapes are each cheap to spot in a non-test file
+# under internal/workers: time.NewTicker, time.NewTimer and time.After, and every `go`
+# statement. The `go` check is deliberately blunt: whether a goroutine outlives the unit is
+# not statically decidable, and a unit's structured fan-out (errgroup, sync.WaitGroup.Go) does
+# not start with `go` at all. A goroutine that is joined before the unit returns says so on
+# its own line or the line above, `//lint:workers <reason>` — the reason is mandatory, and an
+# empty one is itself a finding.
+#
+# The second half is the paragraphs every worker owes and no reviewer reliably checks:
+# `Poison:` in every workers/<worker> package comment, and `Loop kind:`
+# and `Scaling:` in every transport package that runs a worker (which of the seven loop
+# shapes it is, and what a second replica does). A transport package runs a worker when it
+# is named after a workers/<w> package, imports workerloop or natskit, or already carries a `Loop kind:` line,
+# so a hand-written loop is checked as surely as one on workerloop. The kind must be one
+# letter of the seven.
+#
+# Run with a root argument to check another tree; `--selftest` proves the gate on fixtures.
+set -eu
+
+check() {
+  root=$1
+  fail=0
+
+  [ -d "$root/workers" ] || { echo "no $root/workers — nothing to check"; return 0; }
+
+  files=$(find "$root/workers" -name '*.go' ! -name '*_test.go' | sort)
+
+  # shellcheck disable=SC2086 # $files is a list of paths without spaces
+  hits=$(grep -nH -E 'time\.(NewTicker|NewTimer|After)\(|^[[:blank:]]*go[[:blank:]]' $files |
+    awk -F: '{ f=$1; n=$2; line=$0; ok=0
+      cmd="sed -n \"" n-1 "p;" n "p\" \"" f "\""
+      txt=""; while ((cmd | getline l) > 0) txt = txt "\n" l; close(cmd)
+      if (txt ~ /\/\/lint:workers [^[:space:]]/) ok=1
+      if (!ok) print line }' || true)
+  if [ -n "$hits" ]; then
+    echo "$hits" >&2
+    echo "workers/ holds no clock and no goroutine that outlives the unit — the loop belongs in transport/<worker>; a joined goroutine carries //lint:workers <reason>" >&2
+    fail=1
+  fi
+
+  # shellcheck disable=SC2086
+  empty=$(grep -nH -E '//lint:workers[[:space:]]*$' $files || true)
+  if [ -n "$empty" ]; then
+    echo "$empty" >&2
+    echo "//lint:workers takes a reason" >&2
+    fail=1
+  fi
+
+  for dir in "$root"/workers/*/; do
+    if ! grep -qE '^// Poison: ' "$dir"*.go 2>/dev/null; then
+      echo "$dir: the package comment has no \`Poison:\` paragraph" >&2
+      fail=1
+    fi
+  done
+
+  for dir in "$root"/transport/*/; do
+    [ -d "$dir" ] || continue
+    name=$(basename "$dir")
+    if [ -d "$root/workers/$name" ] || grep -qE '/workerloop"|natskit"' "$dir"*.go 2>/dev/null || grep -qE '^// Loop kind: ' "$dir"*.go 2>/dev/null; then
+      if ! grep -qE '^// Loop kind: [A-G]([^A-Za-z]|$)' "$dir"*.go 2>/dev/null; then
+        echo "$dir: the package comment has no \`Loop kind:\` line naming one of A to G" >&2
+        fail=1
+      fi
+
+      if ! grep -qE '^// Scaling: ' "$dir"*.go 2>/dev/null; then
+        echo "$dir: the package comment has no \`Scaling:\` paragraph" >&2
+        fail=1
+      fi
+    fi
+  done
+
+  return $fail
+}
+
+selftest() {
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir -p "$tmp/good/workers/w" "$tmp/good/transport/w" "$tmp/good/transport/api"
+  printf '// Package w.\n//\n// Poison: none.\npackage w\n\nfunc f() {\n\t//lint:workers joined by the wait below\n\tgo g()\n}\n' > "$tmp/good/workers/w/a.go"
+  printf '// Package w.\n//\n// Loop kind: A, a drain loop.\n//\n// Scaling: every replica.\npackage w\n\nimport _ "example.com/kit/workerloop"\n' > "$tmp/good/transport/w/a.go"
+  printf '// Package api.\npackage api\n' > "$tmp/good/transport/api/a.go"
+  check "$tmp/good" 2>/dev/null || { echo "selftest: the good fixture failed" >&2; exit 1; }
+
+  mkdir -p "$tmp/good/workers/hand" "$tmp/good/transport/hand"
+  printf '// Package hand.\n//\n// Poison: none.\npackage hand\n' > "$tmp/good/workers/hand/a.go"
+  printf '// Package hand.\n//\n// Loop kind: D, a scheduled strand.\n//\n// Scaling: every replica.\npackage hand\n' > "$tmp/good/transport/hand/a.go"
+  check "$tmp/good" 2>/dev/null || { echo "selftest: the hand-written loop fixture failed" >&2; exit 1; }
+
+  for bad in hand-written ticker goroutine bare-suppression no-poison no-kind named-otherwise; do
+    rm -rf "$tmp/bad"; cp -r "$tmp/good" "$tmp/bad"
+    case $bad in
+      hand-written) printf '// Package hand.\npackage hand\n' > "$tmp/bad/transport/hand/a.go" ;;
+      ticker) printf 'package w\n\nimport "time"\n\nfunc t() { _ = time.NewTicker(time.Second) }\n' > "$tmp/bad/workers/w/b.go" ;;
+      goroutine) printf 'package w\n\nfunc t() {\n\tgo g()\n}\n' > "$tmp/bad/workers/w/b.go" ;;
+      bare-suppression) printf 'package w\n\nfunc t() {\n\t//lint:workers\n\tgo g()\n}\n' > "$tmp/bad/workers/w/b.go" ;;
+      no-poison) printf '// Package w.\npackage w\n' > "$tmp/bad/workers/w/a.go" ;;
+      no-kind) printf '// Package w.\n//\n// Scaling: every replica.\npackage w\n\nimport _ "example.com/kit/workerloop"\n' > "$tmp/bad/transport/w/a.go" ;;
+      named-otherwise) mkdir -p "$tmp/bad/transport/sweeper"; printf '// Package sweeper.\npackage sweeper\n\nimport _ "example.com/kit/workerloop"\n' > "$tmp/bad/transport/sweeper/a.go" ;;
+    esac
+    if check "$tmp/bad" 2>/dev/null; then echo "selftest: the $bad fixture passed" >&2; exit 1; fi
+  done
+}
+
+if [ "${1:-}" = "--selftest" ]; then
+  selftest
+  echo "workers selftest OK"
+  exit 0
+fi
+
+selftest
+check "${1:-internal}" || exit 1
+
+echo "workers OK: no clock under workers/, and every worker states its Poison, Loop kind and Scaling"
