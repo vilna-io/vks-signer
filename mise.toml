@@ -331,6 +331,16 @@ description = "The view package's three checks: names and sealed shapes, closed 
 # the same bytes run in every service.
 run = "go run ./mise-tasks/lint/view"
 
+[tasks."lint:handlers"]
+description = "Every contract operation has one handler test, each handler makes one application call, and builds no DTO or wire literal (arguments: handlers directories, default internal/transport/api/handlers)"
+# A Go program for the reason lint:errwrap is one: it reads types. Coverage is the operations of
+# the generated Handler interface against the TestHandler_ names of the handlers directory, in
+# both directions, and a TestHandler_ anywhere else is a finding. Structure is a second selector
+# call on a field of a handler's receiver, and a non-empty composite literal of a type declared
+# under internal/app (decode builds a DTO) or of the generated oas package (encode builds a
+# projection). It is canonical: the same bytes run in every service.
+run = "go run ./mise-tasks/lint/handlers"
+
 [tasks."lint:nullptr"]
 description = "null.Null is never instantiated with a pointer"
 # A Go program for the reason lint:errwrap is one: it reads the instantiation, so an alias, a

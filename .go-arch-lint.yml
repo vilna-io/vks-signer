@@ -303,11 +303,11 @@ deps:
   transport_api_handlers:
     mayDependOn: [app, domain, view, transport_api_decode, transport_api_encode, transport_api_problem]
   # --- service-specific ---
-  # reason: decode names the services whose DTOs it builds; encode turns a view into contract types
+  # reason: decode names the services whose DTOs it builds; encode turns a view into contract types and reads the response envelopes of the services of its own surface
   transport_api_decode:
     mayDependOn: [app, domain]
   transport_api_encode:
-    mayDependOn: [view]
+    mayDependOn: [app, domain, view]
   # --- service-specific ---
   # reason: middleware refuses before any handler runs and writes the refusal as problem does; it records the activity decode reads
   transport_api_middleware:
