@@ -91,29 +91,25 @@ func NewRelay(envelopes Envelopes, adopted AdoptedAttempts, now func() time.Time
 
 // Attach publishes a session and offers a bounded retransmission pass for
 // still-live attempts. Retransmission uses the original sealed envelope bytes.
-// The returned function withdraws the session.
-func (r *Relay) Attach(link Link) func() {
+// It starts no goroutine: the returned attachment is what the transport's retry
+// strand calls for every later pass, and what withdraws the session.
+func (r *Relay) Attach(link Link) Attachment {
 	r.attachmentMu.Lock()
 	defer r.attachmentMu.Unlock()
 	r.withdrawAttachment(nil)
 	r.mu.Lock()
+	attached := newRelayAttachment(r, link)
 	if r.stopped {
 		r.mu.Unlock()
 
-		return func() {}
+		return attached
 	}
-	attached := newRelayAttachment(link)
 	r.attachment = attached
 	r.link = &attached.link
 	r.mu.Unlock()
 	r.retryPass(attached)
-	go r.retryLoop(attached)
 
-	return func() {
-		r.attachmentMu.Lock()
-		defer r.attachmentMu.Unlock()
-		r.withdrawAttachment(attached)
-	}
+	return attached
 }
 
 // relayPath names which half of the relay plane produced an answer, and the

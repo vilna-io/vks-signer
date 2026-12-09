@@ -9,6 +9,37 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 9. A worker's loop lives in transport, and the relay retry is a strand of the session group
+
+**Date:** 2026-12-09 · **Status:** accepted
+
+**Context.** The relay's retransmission loop was a bare goroutine started by `Relay.Attach` in
+the worker layer. A panic there bypassed the session group that contains a panic in every
+other session strand, so the process died where it stood, without the shutdown sequence that
+quarantines pending key material and ends the live attempts first. The same layer held the
+timer, so the unit could not be tested without a clock.
+
+**Decision.**
+- The worker layer holds units and no clock: `internal/workers` starts no goroutine and uses
+  no timer, ticker or `time.After`, and `mise run lint:workers` refuses all of them. A worker
+  package comment carries a `Poison:` paragraph, and the transport package that runs a worker
+  carries `Loop kind:` and `Scaling:` paragraphs.
+- `Relay.Attach` publishes the session, offers the first bounded pass and returns an
+  `Attachment`; it starts nothing. The transport's retry strand waits until the next pass is
+  due, calls `Pass`, and is a task of the session's own group, so a panic in a pass ends the
+  group through its result like a panic in any other strand. The cadence stays in the relay and
+  survives a reconnect; a withdrawn attachment waits a whole interval and offers nothing.
+- The session keeps its own task group, now documented as deliberate: its lifetime is a
+  reconnect, not the process. The supervisor keeps its single liveness track, because a
+  wedged strand cannot be restarted away without destroying the native computations of every
+  live attempt.
+- The hand-written signal walker in the exit funnel is replaced by `taskgroup.SignalOnly`.
+- `.golangci.yaml` gains a `workers-purity` rule: no `pgx` and no `database/sql` in
+  `internal/workers` outside `providers.go` and `wire.go`.
+
+**Consequences.** No wire, schema or stored byte changes, and the retransmission cadence
+(500 ms, eight offers per pass) is the one that shipped.
+
 ## 8. One HTTP chain, handlers that decode, call once and encode, and use cases that classify their own refusals
 
 **Date:** 2026-12-09 · **Status:** accepted

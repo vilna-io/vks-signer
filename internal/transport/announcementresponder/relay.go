@@ -30,11 +30,18 @@ import (
 // attaching resends whatever the Hub has not confirmed holding — a wait that
 // must not happen before the writer this session's frames go to exists.
 func (s *session) mpcStrand(ctx context.Context) error {
-	detach := s.mpcReactions.Attach(workersannouncementresponder.Link{
+	attachment := s.mpcReactions.Attach(workersannouncementresponder.Link{
 		Send:      func(frame pairing.SignerFrame) bool { return s.offerRetained(ctx, frame) },
 		Directory: s.stream,
 	})
-	defer detach()
+	defer attachment.Withdraw()
+
+	// The retry strand drives the later passes through the same attachment. The
+	// buffer holds that one hand-over, so this never waits for the retry strand.
+	select {
+	case s.attached <- attachment:
+	default:
+	}
 
 	for {
 		item, ok := s.mpc.take(ctx)

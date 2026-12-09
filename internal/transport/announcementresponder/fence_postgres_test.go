@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -58,7 +59,7 @@ func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 	// session's relay strand reached its attach before the interrupt is the
 	// race this test itself is driving, so the attach is armed, not pinned.
 	mpc := announcementresponder.NewMockMPCReactions(t)
-	mpc.EXPECT().Attach(mock.Anything).Return(func() {}).Maybe()
+	mpc.EXPECT().Attach(mock.Anything).Return(sessiontest.IdleAttachment{Withdrawn: nil}).Maybe()
 
 	supervisor := announcementresponder.NewSupervisor(announcementresponder.Dependencies{
 		Dialer: dialer, Pairings: repo, Transactions: manager, Identity: self,

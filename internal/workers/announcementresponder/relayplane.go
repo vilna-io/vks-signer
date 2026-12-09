@@ -173,8 +173,9 @@ func (w *Worker) Stored(ctx context.Context, receipt pairing.RelayReceipt) error
 	return nil
 }
 
-// Attach publishes one session to the relay plane and returns the withdrawal.
-func (w *Worker) Attach(link Link) func() { return w.relay.Attach(link) }
+// Attach publishes one session to the relay plane and returns the attachment
+// the retry strand drives and the session's withdrawal.
+func (w *Worker) Attach(link Link) Attachment { return w.relay.Attach(link) }
 
 // Terminate applies an attempt-terminal condition the HUB reported.
 //

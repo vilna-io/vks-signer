@@ -99,8 +99,10 @@ type ControlReactions interface {
 // the strand with the other two so it cannot overtake an envelope of the very
 // attempt it ends, and a report that names no attempt is informational only.
 //
-// Attach publishes ONE session to the relay plane and returns the withdrawal.
-// The plane outlives any single session on purpose: an ordinary disconnect
+// Attach publishes ONE session to the relay plane, offers the first bounded
+// retransmission pass and returns the attachment: the retry strand drives every
+// later pass through it, and the session's withdrawal is its Withdraw. Attach
+// starts no goroutine. The plane outlives any single session on purpose: an ordinary disconnect
 // does not destroy a running native computation, so the attempts that survive
 // it resend through whichever session is attached next.
 //
@@ -130,7 +132,7 @@ type ControlReactions interface {
 type MPCReactions interface {
 	Deliver(ctx context.Context, envelope pairing.Envelope) (*pairing.SignerFrame, error)
 	Stored(ctx context.Context, receipt pairing.RelayReceipt) error
-	Attach(link workersannouncementresponder.Link) func()
+	Attach(link workersannouncementresponder.Link) workersannouncementresponder.Attachment
 	Terminate(ctx context.Context, reported pairing.ProtocolError) error
 	ExtendLease(ctx context.Context, attemptID ids.AttemptID, announcedUnixMs int64) error
 	Abort(ctx context.Context, abort pairing.CeremonyAbort) error

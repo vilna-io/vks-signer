@@ -76,7 +76,11 @@ const LivenessMargin = 30 * time.Second
 
 // LoopLivenessWindow bounds pairing-poll progress. Connect and the entire
 // handshake have their own deadlines. This watchdog does not cover individual
-// session strands.
+// session strands, and that is deliberate: a wedged control or MPC strand cannot
+// be restarted away, because a restart destroys the native computations of every
+// live attempt and they cannot be resumed, so a silence limit there would trade a
+// detected hang for destroyed ceremonies. The Hub's heartbeat detects a dead
+// session and ends it; the one track here proves the loop that reconnects.
 func LoopLivenessWindow(cfg Config) time.Duration {
 	return cfg.PairingPollInterval + cfg.HeartbeatTimeout + LivenessMargin
 }
