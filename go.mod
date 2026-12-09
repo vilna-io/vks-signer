@@ -24,8 +24,8 @@ require (
 	github.com/gokern/taskgroup v1.3.1-0.20261209054348-8e3975cdb0a8
 	github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3
 	github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
-	github.com/gokern/watchdog v0.1.0
-	github.com/gokern/watchdog/watchdogprom v0.1.0
+	github.com/gokern/watchdog v0.1.1-0.20261209054730-c3e7acd2d705
+	github.com/gokern/watchdog/watchdogprom v0.1.1-0.20261209054730-c3e7acd2d705
 	github.com/gokern/werr/v2 v2.0.1-0.20261206234202-91114087b161
 	github.com/google/uuid v1.6.0
 	github.com/google/wire v0.7.0

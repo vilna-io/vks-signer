@@ -15,13 +15,27 @@
 # The second half is the paragraphs every worker owes and no reviewer reliably checks:
 # `Poison:` in every workers/<worker> package comment, and `Loop kind:`
 # and `Scaling:` in every transport package that runs a worker (which of the seven loop
-# shapes it is, and what a second replica does). A transport package runs a worker when it
-# is named after a workers/<w> package or already carries a `Loop kind:` line, so a
-# hand-written loop is checked as surely as any other. The kind must be one letter of the
+# shapes it is, and what a second replica does). The line has to be in the package comment
+# itself, the comment block directly above a non-test file's package clause (doc.go, as a
+# rule), and not in the doc of some declaration further down. A transport package runs a
+# worker when it is named after a workers/<w> package or already carries a `Loop kind:` line,
+# so a hand-written loop is checked as surely as any other. The kind must be one letter of the
 # seven.
 #
 # Run with a root argument to check another tree; `--selftest` proves the gate on fixtures.
 set -eu
+
+# pkgdoc prints the package comment of every non-test .go file directly under a directory:
+# the comment lines immediately above its package clause, and nothing else.
+pkgdoc() {
+  for f in "$1"*.go; do
+    [ -f "$f" ] || continue
+    case $f in *_test.go) continue ;; esac
+    awk '/^\/\// { buf = buf $0 "\n"; next }
+         /^package[[:blank:]]/ { printf "%s", buf; exit }
+         { buf = "" }' "$f"
+  done
+}
 
 check() {
   root=$1
@@ -53,7 +67,7 @@ check() {
   fi
 
   for dir in "$root"/workers/*/; do
-    if ! grep -qE '^// Poison: ' "$dir"*.go 2>/dev/null; then
+    if ! pkgdoc "$dir" | grep -qE '^// Poison: '; then
       echo "$dir: the package comment has no \`Poison:\` paragraph" >&2
       fail=1
     fi
@@ -63,12 +77,12 @@ check() {
     [ -d "$dir" ] || continue
     name=$(basename "$dir")
     if [ -d "$root/workers/$name" ] || grep -qE '^// Loop kind: ' "$dir"*.go 2>/dev/null; then
-      if ! grep -qE '^// Loop kind: [A-G]([^A-Za-z]|$)' "$dir"*.go 2>/dev/null; then
+      if ! pkgdoc "$dir" | grep -qE '^// Loop kind: [A-G]([^A-Za-z]|$)'; then
         echo "$dir: the package comment has no \`Loop kind:\` line naming one of A to G" >&2
         fail=1
       fi
 
-      if ! grep -qE '^// Scaling: ' "$dir"*.go 2>/dev/null; then
+      if ! pkgdoc "$dir" | grep -qE '^// Scaling: '; then
         echo "$dir: the package comment has no \`Scaling:\` paragraph" >&2
         fail=1
       fi
@@ -92,7 +106,7 @@ selftest() {
   printf '// Package hand.\n//\n// Loop kind: D, a scheduled strand.\n//\n// Scaling: every replica.\npackage hand\n' > "$tmp/good/transport/hand/a.go"
   check "$tmp/good" 2>/dev/null || { echo "selftest: the hand-written loop fixture failed" >&2; exit 1; }
 
-  for bad in hand-written ticker goroutine bare-suppression no-poison no-kind; do
+  for bad in hand-written ticker goroutine bare-suppression no-poison no-kind outside-package-comment; do
     rm -rf "$tmp/bad"; cp -r "$tmp/good" "$tmp/bad"
     case $bad in
       hand-written) printf '// Package hand.\npackage hand\n' > "$tmp/bad/transport/hand/a.go" ;;
@@ -101,6 +115,7 @@ selftest() {
       bare-suppression) printf 'package w\n\nfunc t() {\n\t//lint:workers\n\tgo g()\n}\n' > "$tmp/bad/workers/w/b.go" ;;
       no-poison) printf '// Package w.\npackage w\n' > "$tmp/bad/workers/w/a.go" ;;
       no-kind) printf '// Package w.\n//\n// Scaling: every replica.\npackage w\n' > "$tmp/bad/transport/w/a.go" ;;
+      outside-package-comment) printf '// Package w.\npackage w\n\n// Poison: none.\nfunc f() {}\n' > "$tmp/bad/workers/w/a.go" ;;
     esac
     if check "$tmp/bad" 2>/dev/null; then echo "selftest: the $bad fixture passed" >&2; exit 1; fi
   done

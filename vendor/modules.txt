@@ -324,11 +324,11 @@ github.com/gokern/transition
 # github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
 ## explicit; go 1.26
 github.com/gokern/uid
-# github.com/gokern/watchdog v0.1.0
+# github.com/gokern/watchdog v0.1.1-0.20261209054730-c3e7acd2d705
 ## explicit; go 1.26
 github.com/gokern/watchdog
-# github.com/gokern/watchdog/watchdogprom v0.1.0
-## explicit; go 1.26
+# github.com/gokern/watchdog/watchdogprom v0.1.1-0.20261209054730-c3e7acd2d705
+## explicit; go 1.26.0
 github.com/gokern/watchdog/watchdogprom
 # github.com/gokern/werr/v2 v2.0.1-0.20261206234202-91114087b161
 ## explicit; go 1.26

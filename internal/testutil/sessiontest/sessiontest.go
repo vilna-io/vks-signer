@@ -193,7 +193,7 @@ func (Silent) Announce(
 // it never comes due, and withdrawing it calls Withdrawn when the test sets one.
 type IdleAttachment struct{ Withdrawn func() }
 
-func (IdleAttachment) Pass() {}
+func (IdleAttachment) Retry() {}
 
 func (IdleAttachment) Due() time.Duration { return time.Hour }
 

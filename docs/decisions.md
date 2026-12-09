@@ -26,7 +26,7 @@ timer, so the unit could not be tested without a clock.
   carries `Loop kind:` and `Scaling:` paragraphs.
 - `Relay.Attach` publishes the session, offers the first bounded pass and returns an
   `Attachment`; it starts nothing. The transport's retry strand waits until the next pass is
-  due, calls `Pass`, and is a task of the session's own group, so a panic in a pass ends the
+  due, calls `Retry`, and is a task of the session's own group, so a panic in a pass ends the
   group through its result like a panic in any other strand. The cadence stays in the relay and
   survives a reconnect; a withdrawn attachment waits a whole interval and offers nothing.
 - The session keeps its own task group, now documented as deliberate: its lifetime is a

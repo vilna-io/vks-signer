@@ -174,10 +174,10 @@ github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3 h1:gPzErNqF4ueeU
 github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3/go.mod h1:ijFmDM8p99pVAkx82hHzd8OhFW8VJkTo3GknGv4FTCY=
 github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b h1:wxeK3ap5PjiZDCx5r3KGdNDG62Rk6c6W6MJPTJAcdbA=
 github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b/go.mod h1:lyhMhu5dVaaYT39CtrC6xJlNwzbJ1ZVNwi+mbhjC68s=
-github.com/gokern/watchdog v0.1.0 h1:l1nl5WfDv+c1oeudfQT3jqf+bonawRixfRuqv2A3OGY=
-github.com/gokern/watchdog v0.1.0/go.mod h1:zN1gGEaEyixE8uzT0iVbVIRShprYp8jPCsO6iMdR34Y=
-github.com/gokern/watchdog/watchdogprom v0.1.0 h1:xBnHS+FXkfqbaVnwU01Z37M1IieW91OD1IkvHCPDA3A=
-github.com/gokern/watchdog/watchdogprom v0.1.0/go.mod h1:T0ZgY1xJ8G/IYAJN4YzVL6pxSls+Q8bj4Fc10Zgs01o=
+github.com/gokern/watchdog v0.1.1-0.20261209054730-c3e7acd2d705 h1:AXgohCJy9j+XBdRURgkGhIQ9EdsWy/Sj1fT3FiyN3LM=
+github.com/gokern/watchdog v0.1.1-0.20261209054730-c3e7acd2d705/go.mod h1:m970YQ2eNdXPUwLF8wiTlpBAvCd7JNrBQVdZVYzvaYE=
+github.com/gokern/watchdog/watchdogprom v0.1.1-0.20261209054730-c3e7acd2d705 h1:gY7har4bO3dvFFefNM4xP5Ljd/3sZkzLBAIE29epoy8=
+github.com/gokern/watchdog/watchdogprom v0.1.1-0.20261209054730-c3e7acd2d705/go.mod h1:JfIalV5UcShzDMeoyu4Qxry+EwqSS7iZuhvpQ12zMuk=
 github.com/gokern/werr/v2 v2.0.1-0.20261206234202-91114087b161 h1:YuK5Ax7UCBJRNadkYG1/XKTrnY5NSoUJLgRL4hAHFi0=
 github.com/gokern/werr/v2 v2.0.1-0.20261206234202-91114087b161/go.mod h1:IFL5AS3rqQPylS3ez0W+cn3DFt0Pu/hnl2bJ5zvk36I=
 github.com/golang/mock v1.6.0 h1:ErTB+efbowRARo13NNdxyJji2egdxLGQhRaY+DUumQc=

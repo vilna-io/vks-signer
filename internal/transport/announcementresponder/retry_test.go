@@ -15,7 +15,7 @@ import (
 // countingAttachment is always due and counts its passes.
 type countingAttachment struct{ passes atomic.Int64 }
 
-func (a *countingAttachment) Pass() { a.passes.Add(1) }
+func (a *countingAttachment) Retry() { a.passes.Add(1) }
 
 func (*countingAttachment) Due() time.Duration { return time.Millisecond }
 
@@ -24,7 +24,7 @@ func (*countingAttachment) Withdraw() {}
 // panickingAttachment is due at once, and its pass is a defect.
 type panickingAttachment struct{ idleAttachment }
 
-func (panickingAttachment) Pass() { panic("controlled retry pass failure") }
+func (panickingAttachment) Retry() { panic("controlled retry pass failure") }
 
 func (panickingAttachment) Due() time.Duration { return 0 }
 

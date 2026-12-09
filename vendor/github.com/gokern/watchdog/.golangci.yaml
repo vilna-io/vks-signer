@@ -26,6 +26,7 @@ linters:
   disable:
     - wsl # Deprecated, replaced by wsl_v5.
     - gomodguard # Deprecated, replaced by gomodguard_v2.
+    - exhaustruct # Deprecated, replaced by exhaustruct_v5.
   settings:
     depguard:
       rules:
@@ -35,11 +36,11 @@ linters:
             - github.com/gokern/watchdog
             - github.com/stretchr/testify
             - go.uber.org/goleak
-    exhaustruct:
+    exhaustruct_v5:
       # Status stays checked on purpose: it is the diagnostic surface, and a
       # field added to it must be answered in status(). The three below are
       # exempt because their zero values are load-bearing.
-      exclude:
+      ignore-patterns:
         # slot appears only inside unsafe.Sizeof, which constructs nothing, and
         # its padding field cannot be named in a literal at all.
         - '^github\.com/gokern/watchdog\.slot$'
@@ -49,6 +50,46 @@ linters:
         # Zero values for a mutex and an atomic are the correct ones, and
         # spelling them out would only invite someone to copy the struct.
         - '^github\.com/gokern/watchdog\.Watchdog$'
+    revive:
+      # The revive defaults, with the two naming rules tightened: a receiver is
+      # one or two letters, and initialisms keep one case.
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: empty-block
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: package-comments
+        - name: package-directory-mismatch
+        - name: package-naming
+        - name: range
+        - name: receiver-naming
+          arguments:
+            - maxLength: 2
+        - name: redefines-builtin-id
+        - name: superfluous-else
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: unused-receiver
+        - name: var-declaration
+        - name: var-naming
+          arguments:
+            - []
+            - ["VM", "CORS"]
+    testpackage:
+      # A test file in the package under test is a sanctioned form only as
+      # export_test.go, or under a `//nolint:testpackage` that names the
+      # unexported subject.
+      skip-regexp: '(^|/)export_test\.go$'
     varnamelen:
       # Short names are allowed where the type says what the value is. Anything
       # whose type does not carry that weight gets a full name in the code.
