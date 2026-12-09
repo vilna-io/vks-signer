@@ -11,13 +11,13 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	"github.com/vilna-io/vks-signer/internal/app/statusservice"
 	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/rpcsource"
-	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/transport/api/problem"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
@@ -66,13 +66,11 @@ type AuthService interface {
 		confirmation *auth.Confirmation,
 	) (view.AuthSettingsView, error)
 }
-type OwnerActivated func(auth.UserID, int64)
 
-// IdentityReader is the identity surface this package reads. It is
-// deliberately the public half only: transport never holds, and cannot ask
-// for, a private key.
-type IdentityReader interface {
-	Metadata(ctx context.Context) (domainsigner.Identity, error)
+// StatusService is the manager's status read: one call that assembles
+// everything the status shows, so transport only spells it.
+type StatusService interface {
+	Get(ctx context.Context, principal auth.Principal) (statusservice.StatusResp, error)
 }
 
 // PairingService is the whole Hub relationship as this package sees it: the
@@ -82,9 +80,7 @@ type IdentityReader interface {
 // state, not a failure, and the state is an explicit value rather than
 // something this package infers from a nil row.
 type PairingService interface {
-	Status(ctx context.Context, principal auth.Principal) (pairingservice.StatusResp, error)
-	Get(ctx context.Context, principal auth.Principal) (pairingservice.GetResp, error)
-	Pending(ctx context.Context, principal auth.Principal) (pairingservice.PendingResp, error)
+	Hub(ctx context.Context, principal auth.Principal) (pairingservice.HubResp, error)
 	BeginAuthenticated(ctx context.Context, principal auth.Principal, token string) (pairingservice.BeginResp, error)
 	ConfirmAuthenticated(ctx context.Context, principal auth.Principal) (pairingservice.ConfirmResp, error)
 	CancelAuthenticated(ctx context.Context, principal auth.Principal) error
@@ -123,19 +119,18 @@ type VaultService interface {
 }
 
 // SettingsService is the manager's own settings surface: the name this signer
-// announces to a Hub and the ceiling on its accounts. Absence is a nil Item on
+// announces to a Hub and the ceiling on its accounts. The Hub's half of the
+// row reaches the manager through the status, not through here. Absence is a nil Item on
 // the read — an unwritten row is a state, not a failure, and the one place the
 // missing NAME is refused is pairing (a row written with max_accounts alone is
 // a perfectly good settings resource).
 type SettingsService interface {
-	Status(ctx context.Context, principal auth.Principal) (settingsservice.StatusResp, error)
 	Get(ctx context.Context, principal auth.Principal) (settingsservice.GetResp, error)
-	SetNameAuthenticated(ctx context.Context, principal auth.Principal, raw string) (settingsservice.SetNameResp, error)
-	SetMaxAccountsAuthenticated(
+	Update(
 		ctx context.Context,
 		principal auth.Principal,
-		maxAccounts int,
-	) (settingsservice.SetMaxAccountsResp, error)
+		dto settingsservice.UpdateDTO,
+	) (settingsservice.UpdateResp, error)
 }
 
 // AccountReader is the account half. Accounts have no manager action on this
@@ -188,8 +183,7 @@ type TransactionContextService interface {
 // positional arguments there are a swap waiting to type-check.
 type Dependencies struct {
 	Auth               AuthService
-	OwnerActivated     OwnerActivated
-	Identity           IdentityReader
+	Status             StatusService
 	Pairing            PairingService
 	Settings           SettingsService
 	Vaults             VaultService
@@ -198,7 +192,6 @@ type Dependencies struct {
 	AuditEvents        AuditEventReader
 	RPCSources         RPCSourceService
 	TransactionContext TransactionContextService
-	Lifecycle          *Lifecycle
 }
 
 // Handler adapts the generated server interface to this service's application
@@ -211,8 +204,7 @@ type Dependencies struct {
 // failure naming the method nobody wrote.
 type Handler struct {
 	auth               AuthService
-	ownerActivated     OwnerActivated
-	identity           IdentityReader
+	status             StatusService
 	pairing            PairingService
 	settings           SettingsService
 	vaults             VaultService
@@ -221,7 +213,6 @@ type Handler struct {
 	auditEvents        AuditEventReader
 	rpcSources         RPCSourceService
 	transactionContext TransactionContextService
-	lifecycle          *Lifecycle
 }
 
 // The compile-time proof of the paragraph above: this assertion is what turns
@@ -230,8 +221,8 @@ var _ oas.Handler = (*Handler)(nil)
 
 func NewHandler(deps Dependencies) *Handler {
 	return &Handler{
-		auth: deps.Auth, ownerActivated: deps.OwnerActivated,
-		identity:           deps.Identity,
+		auth:               deps.Auth,
+		status:             deps.Status,
 		pairing:            deps.Pairing,
 		settings:           deps.Settings,
 		vaults:             deps.Vaults,
@@ -240,7 +231,6 @@ func NewHandler(deps Dependencies) *Handler {
 		auditEvents:        deps.AuditEvents,
 		rpcSources:         deps.RPCSources,
 		transactionContext: deps.TransactionContext,
-		lifecycle:          deps.Lifecycle,
 	}
 }
 
@@ -249,5 +239,5 @@ func NewHandler(deps Dependencies) *Handler {
 // every shape this API writes; what belongs here is the generated interface's
 // method, so ogen has one to call.
 func (*Handler) NewError(ctx context.Context, err error) *oas.ProblemStatusCode {
-	return problem.ResolveDefault(ctx, authError(err))
+	return problem.ResolveDefault(ctx, err)
 }

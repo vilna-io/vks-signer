@@ -1,6 +1,8 @@
 package settingsservice
 
 import (
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -11,13 +13,16 @@ type OneResp struct {
 	Item view.SettingsView
 }
 
-// SetNameResp and SetMaxAccountsResp share OneResp's exact shape through
-// aliases: both answer with the row re-read after the write,
-// and each operation keeps its own name on the signature.
-type (
-	SetNameResp        = OneResp
-	SetMaxAccountsResp = OneResp
-)
+// UpdateResp is OneResp under the update's own name: the row re-read after
+// the writes.
+type UpdateResp = OneResp
+
+// UpdateDTO is a partial settings update: a field that is not Valid is not
+// written.
+type UpdateDTO struct {
+	Name        null.Null[string]
+	MaxAccounts null.Null[int]
+}
 
 // GetResp is the read's own shape, and it is deliberately NOT OneResp.
 //

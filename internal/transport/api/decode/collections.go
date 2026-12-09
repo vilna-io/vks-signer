@@ -2,9 +2,13 @@ package decode
 
 import (
 	"github.com/gokern/paging"
+	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
+	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 const (
@@ -106,4 +110,28 @@ func invitationSort(value oas.InvitationSort) paging.SortField {
 	default:
 		return sortInvalid
 	}
+}
+
+// ToAccountListDTO reads the account page request.
+func ToAccountListDTO(params oas.ListAccountsParams) accountservice.ListDTO {
+	query := ToPageQuery(params.Limit, params.Page, string(params.Sort.Or("")))
+
+	return accountservice.ListDTO{
+		Pagination: accountservice.Pagination{SortBy: query.SortBy, Limit: query.Limit, Page: query.Page},
+	}
+}
+
+// ToAuditListDTO reads the audit-event page request.
+func ToAuditListDTO(params oas.ListAuditEventsParams) auditservice.ListDTO {
+	query := ToPageQuery(params.Limit, params.Page, string(params.Sort.Or("")))
+
+	return auditservice.ListDTO{
+		Pagination: auditservice.Pagination{SortBy: query.SortBy, Limit: query.Limit, Page: query.Page},
+	}
+}
+
+// ToVaultDecideDTO fixes the verdict the route stands for; the body carries
+// nothing.
+func ToVaultDecideDTO(vaultID uuid.UUID, decision vault.Decision) vaultservice.DecideDTO {
+	return vaultservice.DecideDTO{VaultID: vaultID, Decision: string(decision)}
 }

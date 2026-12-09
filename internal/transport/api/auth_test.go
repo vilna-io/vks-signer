@@ -21,6 +21,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
+	"github.com/vilna-io/vks-signer/internal/app/statusservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
@@ -29,7 +30,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
-	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 )
 
@@ -82,6 +82,9 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 			LimitedSessionTTL: 10 * time.Minute,
 			TOTPDraftTTL:      5 * time.Minute,
 		},
+		OwnerActivated: func(id auth.UserID, version int64) {
+			_ = bootstrap.RemoveInitialOwnerCredentials(dir, id, version)
+		},
 	})
 	require.NoError(t, bootstrap.EnsureInitialOwner(t.Context(), fixture.service, dir))
 	content, err := os.ReadFile(filepath.Join(dir, "owner-credentials.txt"))
@@ -96,7 +99,7 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 	handler, err := entryapi.Wire(
 		pool,
 		custody,
-		apihandlers.NewLifecycle(),
+		statusservice.NewProcess(),
 		attempt,
 		config.PairingConfig{AttemptTTL: time.Minute},
 		config.APIHTTPConfig{RequestTimeout: 5 * time.Second, MaxInFlight: 32},
@@ -104,7 +107,6 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 		insecure.NewCredentials(),
 		fixture.service,
 		apimiddleware.AllowedOrigins{"https://signer.example"},
-		func(id auth.UserID, version int64) { _ = bootstrap.RemoveInitialOwnerCredentials(dir, id, version) },
 	)
 	require.NoError(t, err)
 	fixture.server = httptest.NewServer(handler)

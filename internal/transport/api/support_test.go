@@ -13,6 +13,7 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -26,6 +27,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	"github.com/vilna-io/vks-signer/internal/app/statusservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -84,6 +86,9 @@ type stubPairing struct {
 	confirmErr error
 	begun      []string
 	cancels    int
+	// settings is the row pairing's precondition reads: the application refuses
+	// to begin from a signer that was never named, before the token is read.
+	settings *stubSettings
 }
 
 // stubSettings answers the settings surface from fields a test sets. Its zero
@@ -489,12 +494,12 @@ func (s *stubPairing) Status(_ context.Context, _ auth.Principal) (pairingservic
 	return pairingservice.StatusResp{State: s.state(), Pending: s.pending != nil}, s.err
 }
 
-func (s *stubPairing) Get(_ context.Context, _ auth.Principal) (pairingservice.GetResp, error) {
-	return pairingservice.NewRespMapper().ToGetResp(s.state(), s.value), s.err
-}
+func (s *stubPairing) Hub(_ context.Context, _ auth.Principal) (pairingservice.HubResp, error) {
+	mapper := pairingservice.NewRespMapper()
+	found := mapper.ToGetResp(s.state(), s.value)
+	pending := mapper.ToPendingResp(s.pending)
 
-func (s *stubPairing) Pending(_ context.Context, _ auth.Principal) (pairingservice.PendingResp, error) {
-	return pairingservice.NewRespMapper().ToPendingResp(s.pending), nil
+	return pairingservice.HubResp{State: found.State, Committed: found.Committed, Pending: pending.Item}, s.err
 }
 
 func (s *stubPairing) BeginAuthenticated(
@@ -502,6 +507,10 @@ func (s *stubPairing) BeginAuthenticated(
 	_ auth.Principal,
 	token string,
 ) (pairingservice.BeginResp, error) {
+	if s.settings != nil && s.settings.value == nil {
+		return pairingservice.BeginResp{}, werr.Wrapf(errorz.SignerNameRequired, "the signer has not been named")
+	}
+
 	s.begun = append(s.begun, token)
 
 	if s.beginErr != nil {
@@ -546,29 +555,28 @@ func (s *stubSettings) Get(_ context.Context, _ auth.Principal) (settingsservice
 	return settingsservice.GetResp{Item: &projected}, s.err
 }
 
-func (s *stubSettings) SetNameAuthenticated(
+// Update records what the transport handed down in the order the contract's
+// fields are written, name first, and refuses with the error a test set for
+// the field being written.
+func (s *stubSettings) Update(
 	_ context.Context,
 	_ auth.Principal,
-	raw string,
-) (settingsservice.SetNameResp, error) {
-	s.written = append(s.written, raw)
+	dto settingsservice.UpdateDTO,
+) (settingsservice.UpdateResp, error) {
+	if dto.Name.Valid {
+		s.written = append(s.written, dto.Name.Val)
 
-	if s.writeErr != nil {
-		return settingsservice.SetNameResp{}, s.writeErr
+		if s.writeErr != nil {
+			return settingsservice.UpdateResp{}, s.writeErr
+		}
 	}
 
-	return s.storedRow(), nil
-}
+	if dto.MaxAccounts.Valid {
+		s.maxWritten = append(s.maxWritten, dto.MaxAccounts.Val)
 
-func (s *stubSettings) SetMaxAccountsAuthenticated(
-	_ context.Context,
-	_ auth.Principal,
-	maxAccounts int,
-) (settingsservice.SetMaxAccountsResp, error) {
-	s.maxWritten = append(s.maxWritten, maxAccounts)
-
-	if s.maxErr != nil {
-		return settingsservice.SetMaxAccountsResp{}, s.maxErr
+		if s.maxErr != nil {
+			return settingsservice.UpdateResp{}, s.maxErr
+		}
 	}
 
 	return s.storedRow(), nil
@@ -775,6 +783,8 @@ func (d *deps) complete(t *testing.T) apihandlers.Dependencies {
 		d.settings = &stubSettings{}
 	}
 
+	d.pairing.settings = d.settings
+
 	// An empty page still carries the pager the application resolved — that is
 	// what a real service returns for an empty collection, and a stub that
 	// left it nil would be testing a shape production never produces.
@@ -805,7 +815,7 @@ func (d *deps) complete(t *testing.T) apihandlers.Dependencies {
 		}
 	}
 
-	lifecycle := apihandlers.NewLifecycle()
+	lifecycle := statusservice.NewProcess()
 	if d.draining {
 		lifecycle.Drain()
 	}
@@ -816,14 +826,42 @@ func (d *deps) complete(t *testing.T) apihandlers.Dependencies {
 	}
 
 	return apihandlers.Dependencies{
-		Auth:         authService,
-		Identity:     d.identity,
+		Auth: authService,
+		Status: statusservice.New(statusservice.Params{
+			Pairing:   statusPairing{stub: d.pairing},
+			Settings:  statusSettings{stub: d.settings},
+			Identity:  d.identity,
+			Lifecycle: lifecycle,
+			Now:       time.Now,
+		}),
 		Pairing:      d.pairing,
 		Settings:     d.settings,
 		Vaults:       d.vaults,
 		Accounts:     d.accounts,
 		Transactions: d.transactions,
 		AuditEvents:  d.auditEvents,
-		Lifecycle:    lifecycle,
 	}
+}
+
+// statusPairing and statusSettings give the status the stubs' own answers, so
+// the status the server assembles is the real one over what each test set.
+type (
+	statusPairing  struct{ stub *stubPairing }
+	statusSettings struct{ stub *stubSettings }
+)
+
+func (s statusPairing) Read(ctx context.Context, p auth.Principal) (statusservice.PairingState, error) {
+	found, err := s.stub.Status(ctx, p)
+
+	return statusservice.PairingState{State: found.State, Pending: found.Pending}, err
+}
+
+func (s statusSettings) Read(ctx context.Context, p auth.Principal) (statusservice.SettingsStatus, error) {
+	found, err := s.stub.Status(ctx, p)
+
+	return statusservice.SettingsStatus{
+		Name:          found.Name,
+		HubName:       found.HubName,
+		HubNameStatus: found.HubNameStatus,
+	}, err
 }

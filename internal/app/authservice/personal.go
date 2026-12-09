@@ -139,7 +139,7 @@ func (s *Service) draft(ctx context.Context, rows currentRows, proof SetupProof)
 
 	return *draft, nil
 }
-func (s *Service) CreateTOTPSetup(ctx context.Context, p auth.Principal) (view.AuthTOTPSetupView, error) {
+func (s *Service) runCreateTOTPSetup(ctx context.Context, p auth.Principal) (view.AuthTOTPSetupView, error) {
 	var result view.AuthTOTPSetupView
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		var txErr error
@@ -150,7 +150,12 @@ func (s *Service) CreateTOTPSetup(ctx context.Context, p auth.Principal) (view.A
 
 	return result, operationError("Do", err)
 }
-func (s *Service) Activate(ctx context.Context, p auth.Principal, dto ActivateDTO) (view.AuthIssuedSessionView, error) {
+
+func (s *Service) runActivate(
+	ctx context.Context,
+	p auth.Principal,
+	dto ActivateDTO,
+) (view.AuthIssuedSessionView, error) {
 	validationErr := auth.ValidateNewPassword(dto.Password)
 	if validationErr != nil {
 		return view.AuthIssuedSessionView{}, operationError("ValidateNewPassword", validationErr)
@@ -190,7 +195,7 @@ func (s *Service) Activate(ctx context.Context, p auth.Principal, dto ActivateDT
 	return result, operationError("Do", err)
 }
 
-func (s *Service) ConfirmTOTPSetup(
+func (s *Service) runConfirmTOTPSetup(
 	ctx context.Context,
 	p auth.Principal,
 	dto ConfirmSetupDTO,
@@ -221,7 +226,7 @@ func (s *Service) ConfirmTOTPSetup(
 
 	return result, operationError("Do", err)
 }
-func (s *Service) ChangePassword(ctx context.Context, p auth.Principal, dto ChangePasswordDTO) error {
+func (s *Service) runChangePassword(ctx context.Context, p auth.Principal, dto ChangePasswordDTO) error {
 	validationErr := auth.ValidateNewPassword(dto.Password)
 	if validationErr != nil {
 		return operationError("ValidateNewPassword", validationErr)
@@ -244,7 +249,7 @@ func (s *Service) ChangePassword(ctx context.Context, p auth.Principal, dto Chan
 		func(ctx context.Context) error { return s.changePasswordLocked(ctx, p, dto, snapshot, phc) },
 	))
 }
-func (s *Service) DisableTOTP(ctx context.Context, p auth.Principal, confirmation auth.Confirmation) error {
+func (s *Service) runDisableTOTP(ctx context.Context, p auth.Principal, confirmation auth.Confirmation) error {
 	snapshot, err := s.snapshot(ctx, p)
 	if err != nil {
 		return err

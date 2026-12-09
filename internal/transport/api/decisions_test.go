@@ -209,7 +209,8 @@ func TestDecisionRefusalsBecomeTheirContractResponses(t *testing.T) {
 		status int
 	}{
 		"unknown": {
-			err:    werr.Wrapf(transactiondomain.ErrNotFound, "deciding the transaction"),
+			err: werr.Wrapf(
+				errors.Join(errorz.TransactionNotFound, transactiondomain.ErrNotFound), "deciding the transaction"),
 			status: http.StatusNotFound,
 		},
 		"already decided the other way": {

@@ -71,6 +71,16 @@ func newFixture(t *testing.T) *fixture {
 func newFixtureOver(t *testing.T, repo *stubRepository, ttl time.Duration) *fixture {
 	t.Helper()
 
+	return newFixtureWithRow(t, repo, ttl, nil)
+}
+
+// newFixtureWithRow is newFixtureOver with the signer's settings row a test
+// names; nil is a named signer.
+func newFixtureWithRow(
+	t *testing.T, repo *stubRepository, ttl time.Duration, row pairingservice.SignerRow,
+) *fixture {
+	t.Helper()
+
 	hubPublic, hubPrivate, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 
@@ -102,6 +112,7 @@ func newFixtureOver(t *testing.T, repo *stubRepository, ttl time.Duration) *fixt
 			manager:    manager,
 			repo:       repo,
 			respMapper: pairingservice.NewRespMapper(),
+			signerRow:  row,
 			ttl:        ttl,
 			now:        clock.Now,
 		}),

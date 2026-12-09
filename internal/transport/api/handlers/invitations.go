@@ -30,7 +30,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -52,10 +51,7 @@ func (h *Handler) ListInvitations(
 		return nil, werr.Wrapf(err, "reading the invitation page")
 	}
 
-	return &oas.ListInvitationsResponse{
-		Items: encode.ToVaults(resp.Items),
-		Pager: encode.ToPager(resp.Pager, resp.Total),
-	}, nil
+	return encode.ToInvitationList(resp.Items, resp.Pager, resp.Total), nil
 }
 
 // GetInvitation serves one invitation by the vault's own id: the two are one
@@ -85,7 +81,7 @@ func (h *Handler) GetInvitation(
 		return problem.NotFound(), nil
 	}
 
-	return &oas.VaultResponse{Item: encode.ToVault(found.Item)}, nil
+	return encode.ToVaultResponse(found.Item), nil
 }
 
 // AcceptInvitation and RejectInvitation commit a manager's decision.
@@ -125,15 +121,16 @@ func (h *Handler) decideInvitation(
 	invitationID uuid.UUID,
 	decision vault.Decision,
 ) (invitationDecisionRes, error) {
-	decided, err := h.vaults.DecideAuthenticated(ctx, decode.Principal(ctx), vaultservice.DecideDTO{
-		VaultID:  invitationID,
-		Decision: string(decision),
-	})
+	decided, err := h.vaults.DecideAuthenticated(
+		ctx,
+		decode.Principal(ctx),
+		decode.ToVaultDecideDTO(invitationID, decision),
+	)
 	if err != nil {
 		return vaultDecisionRefusal(err)
 	}
 
-	return &oas.VaultResponse{Item: encode.ToVault(decided.Item)}, nil
+	return encode.ToVaultResponse(decided.Item), nil
 }
 
 // vaultDecisionRefusal maps the vault decision vocabulary onto the responses

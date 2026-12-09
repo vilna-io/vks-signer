@@ -347,6 +347,12 @@ func InvalidRequest(
 	}
 }
 
+// InvalidRequestField is InvalidRequest naming the one field the refusal is
+// about, with the refusal's own detail as the reason.
+func InvalidRequestField(resolved *errorz.Resolved, field string) *oas.InvalidRequestProblem {
+	return InvalidRequest(resolved, oas.ProblemFieldsItem{Name: field, Reason: resolved.Detail})
+}
+
 func Conflict(resolved *errorz.Resolved) *oas.ConflictProblem {
 	return &oas.ConflictProblem{
 		Type:     Type(resolved.Code),

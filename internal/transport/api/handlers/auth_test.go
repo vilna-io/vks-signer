@@ -30,7 +30,7 @@ func newAuthParity(t *testing.T) (*handlers.Handler, context.Context) {
 	t.Helper()
 	_, principal, _ := authtest.NewRows(t, time.Now)
 
-	return authenticatedHandler(t, &authProjectionService{t: t, principal: principal}, nil)
+	return authenticatedHandler(t, &authProjectionService{t: t, principal: principal})
 }
 
 // authenticatedHandler builds a handler over service and returns it with the
@@ -38,10 +38,9 @@ func newAuthParity(t *testing.T) (*handlers.Handler, context.Context) {
 func authenticatedHandler(
 	t *testing.T,
 	service handlers.AuthService,
-	ownerActivated handlers.OwnerActivated,
 ) (*handlers.Handler, context.Context) {
 	t.Helper()
-	handler := handlers.NewHandler(handlers.Dependencies{Auth: service, OwnerActivated: ownerActivated})
+	handler := handlers.NewHandler(handlers.Dependencies{Auth: service})
 	authenticatedContexts := make(chan context.Context, 1)
 	var authenticationErr error
 	middleware.CaptureActivity(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

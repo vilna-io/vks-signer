@@ -82,83 +82,88 @@ func (s *Service) Status(ctx context.Context, principal auth.Principal) (StatusR
 	return StatusResp{Name: found.Item.Name, HubName: found.Item.HubName, HubNameStatus: found.Item.HubNameStatus}, nil
 }
 
-func (s *Service) SetNameAuthenticated(ctx context.Context, principal auth.Principal, raw string) (SetNameResp, error) {
-	var response SetNameResp
-	err := s.mutateAuthenticated(ctx, principal, func(ctx context.Context) error {
-		var err error
-		response, err = s.setName(ctx, raw)
-
-		return err
-	})
-
-	return response, err
-}
-
-func (s *Service) SetMaxAccountsAuthenticated(
-	ctx context.Context,
-	principal auth.Principal,
-	maxAccounts int,
-) (SetMaxAccountsResp, error) {
-	var response SetMaxAccountsResp
-	err := s.mutateAuthenticated(ctx, principal, func(ctx context.Context) error {
-		var err error
-		response, err = s.setMaxAccounts(ctx, maxAccounts)
-
-		return err
-	})
-
-	return response, err
-}
-
-// SetName parses the raw name and upserts it. The parse happens before any
-// write is attempted: a name the contract refuses must not create the row,
-// because the row's existence — not its content — is what pairing's
-// precondition reads.
+// Update writes the fields the manager sent and only those, in one unit: a
+// failure of the second write leaves nothing of the first, so the stored row is
+// always one the manager asked for whole. Both fields are checked before
+// either is written — a value the contract or the row's own CHECK would refuse
+// must not touch the row, and the manager hears a 400 with a reason rather than
+// a 500 from the constraint — the name first, as it has always been answered.
 //
-// What is returned is the stored row re-read after the write, not the parsed
+// The name is parsed by the domain's own constructor, and its row is what
+// creates the singleton: pairing's precondition reads the row's existence, not
+// its content. The ceiling is written to a named row; for a signer that was
+// never named it is out of order and answered by the repository's own refusal
+// rather than a silent no-op, so a caller cannot read "written nowhere" as
+// success.
+//
+// What is returned is the stored row re-read after the writes, not the parsed
 // input echoed back: the Hub half may have changed under the rename, and a
 // manager acting on this answer needs the row, not their own request.
-//
-// storedRow rejects a missing row after a successful write.
-func (s *Service) setName(ctx context.Context, raw string) (SetNameResp, error) {
-	name, err := domainsettings.ParseName(raw)
+func (s *Service) Update(ctx context.Context, principal auth.Principal, dto UpdateDTO) (UpdateResp, error) {
+	var response UpdateResp
+	err := s.mutateAuthenticated(ctx, principal, func(ctx context.Context) error {
+		var err error
+		response, err = s.applyUpdate(ctx, dto)
+
+		return err
+	})
+
+	return response, err
+}
+
+func (s *Service) applyUpdate(ctx context.Context, dto UpdateDTO) (OneResp, error) {
+	name, err := s.validate(dto)
 	if err != nil {
-		return SetNameResp{}, werr.Wrapf(err, "parsing the signer name")
+		return OneResp{}, err
 	}
 
-	err = s.repo.SetName(ctx, name, s.now())
-	if err != nil {
-		return SetNameResp{}, werr.Wrapf(err, "setting the signer name")
+	if dto.Name.Valid {
+		err = s.repo.SetName(ctx, name, s.now())
+		if err != nil {
+			return OneResp{}, werr.Wrapf(err, "setting the signer name")
+		}
+	}
+
+	if dto.MaxAccounts.Valid {
+		err = s.repo.SetMaxAccounts(ctx, dto.MaxAccounts.Val, s.now())
+		if err != nil {
+			return OneResp{}, werr.Wrapf(err, "setting max_accounts")
+		}
 	}
 
 	return s.storedRow(ctx)
 }
 
-// SetMaxAccounts validates the ceiling and writes it to the named row. The
-// bounds are checked before any write is attempted, for the same reason
-// SetName parses first: a value the row's own CHECK would refuse must not
-// touch the row, and the manager hears a 400 with a reason rather than a 500
-// from the constraint.
-//
-// The row itself is not created here. The naming PUT is what creates it, and
-// a ceiling for a signer that was never named is out of order — answered by
-// the repository's own refusal rather than a silent no-op, so a caller cannot
-// read "written nowhere" as success. Like SetName, what returns is the stored
-// row re-read after the write.
-func (s *Service) setMaxAccounts(ctx context.Context, maxAccounts int) (SetMaxAccountsResp, error) {
-	// The ceiling is all this change carries; the constructor refuses it as it
-	// refuses a stored row, and the rest of the candidate is discarded.
-	_, err := domainsettings.NewSettings("", "", domainsettings.HubNameStatusUnknown, maxAccounts, s.now())
-	if err != nil {
-		return SetMaxAccountsResp{}, werr.Wrapf(err, "validating max_accounts")
+// validate refuses what either write would refuse, the name first, before
+// anything is written, and returns the parsed name when one was sent.
+func (s *Service) validate(dto UpdateDTO) (domainsettings.Name, error) {
+	if !dto.Name.Valid && !dto.MaxAccounts.Valid {
+		return "", werr.Wrapf(errorz.BackendFailure, "the settings update carries nothing to write")
 	}
 
-	err = s.repo.SetMaxAccounts(ctx, maxAccounts, s.now())
-	if err != nil {
-		return SetMaxAccountsResp{}, werr.Wrapf(err, "setting max_accounts")
+	var name domainsettings.Name
+
+	if dto.Name.Valid {
+		parsed, err := domainsettings.ParseName(dto.Name.Val)
+		if err != nil {
+			return "", werr.Wrapf(err, "parsing the signer name")
+		}
+
+		name = parsed
 	}
 
-	return s.storedRow(ctx)
+	if dto.MaxAccounts.Valid {
+		// The ceiling is all this change carries; the constructor refuses it as
+		// it refuses a stored row, and the rest of the candidate is discarded.
+		_, err := domainsettings.NewSettings(
+			"", "", domainsettings.HubNameStatusUnknown, dto.MaxAccounts.Val, s.now(),
+		)
+		if err != nil {
+			return "", werr.Wrapf(err, "validating max_accounts")
+		}
+	}
+
+	return name, nil
 }
 
 // storedRow re-reads the singleton after a write. A missing row contradicts the

@@ -2,9 +2,11 @@ package settingsservice_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -318,17 +320,60 @@ func TestAuthenticatedSettingsAuthorizeBeforeWriting(t *testing.T) {
 	)
 	secured, err := baseline.withAuthorizer(authorizer)
 	require.NoError(t, err)
-	_, err = secured.SetNameAuthenticated(t.Context(), principal, "Signer")
-	require.NoError(t, err)
-	_, err = secured.SetMaxAccountsAuthenticated(t.Context(), principal, 17)
+	_, err = secured.Update(t.Context(), principal, settingsservice.UpdateDTO{
+		Name: null.From("Signer"), MaxAccounts: null.From(17),
+	})
 	require.NoError(t, err)
 	require.NoError(t, resetBusinessUser(t.Context(), handle, manager, principal))
-	_, err = secured.SetNameAuthenticated(t.Context(), principal, "Revoked")
+	_, err = secured.Update(t.Context(), principal, settingsservice.UpdateDTO{
+		Name: null.From("Revoked"), MaxAccounts: null.Null[int]{},
+	})
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
-	_, err = secured.SetMaxAccountsAuthenticated(t.Context(), principal, 18)
+	_, err = secured.Update(t.Context(), principal, settingsservice.UpdateDTO{
+		Name: null.Null[string]{}, MaxAccounts: null.From(18),
+	})
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
 	stored, err := baseline.Get(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "Signer", stored.Item.Name)
 	require.Equal(t, int64(17), stored.Item.MaxAccounts)
+}
+
+// failingMaxAccountsRepo fails the ceiling's write the way a lost connection
+// would, after the name's write already went through.
+type failingMaxAccountsRepo struct {
+	settingsservice.SettingsRepository
+}
+
+var errCeilingWrite = errors.New("the ceiling write failed")
+
+func (failingMaxAccountsRepo) SetMaxAccounts(context.Context, int, time.Time) error {
+	return errCeilingWrite
+}
+
+// TestUpdateIsOneUnit pins that a failed second write leaves nothing of the
+// first: the name and the ceiling are stored together or not at all.
+func TestUpdateIsOneUnit(t *testing.T) {
+	t.Parallel()
+
+	db := pgtest.New(t, "../../../database/postgres/migrations")
+	handle := postgres.NewHandle(db.Pool(t))
+	manager := postgres.NewManager(handle)
+	authorizer, principal := businessPrincipal(t, handle, manager, "Owner")
+	repo := postgres.NewSettingsRepo(handle)
+
+	failing, err := testNew(t, manager, failingMaxAccountsRepo{SettingsRepository: repo},
+		settingsservice.NewRespMapper(), testClock).withAuthorizer(authorizer)
+	require.NoError(t, err)
+
+	_, err = failing.Update(t.Context(), principal, settingsservice.UpdateDTO{
+		Name: null.From("Signer"), MaxAccounts: null.From(17),
+	})
+	require.ErrorIs(t, err, errCeilingWrite)
+
+	reader := testNew(t, manager, repo, settingsservice.NewRespMapper(), testClock)
+
+	stored, err := reader.Get(t.Context())
+	require.NoError(t, err)
+	require.Nil(t, stored.Item, "the name written before the failure was rolled back with it")
 }

@@ -46,11 +46,12 @@ func (a refusingAuth) GetSettings(context.Context, auth.Principal) (view.AuthSet
 }
 
 // TestAuthSentinelsAnswerTheirPublicOutcome pins what each of the nine local
-// auth sentinels is answered on the wire, on the operations that share their
+// auth outcomes is answered on the wire, on the operations that share their
 // classification, and the two meanings of the state conflict: resetting or
 // deleting a user answers user.state_invalid, every other operation
-// auth.state_conflict. The sentinel is the application's outcome; its status
-// and code are the contract's.
+// auth.state_conflict. The application classifies each refusal (the
+// authservice test pins that); the outcome is its public answer, and its
+// status and code are the contract's.
 func TestAuthSentinelsAnswerTheirPublicOutcome(t *testing.T) {
 	t.Parallel()
 
@@ -67,31 +68,31 @@ func TestAuthSentinelsAnswerTheirPublicOutcome(t *testing.T) {
 	remove := call{"delete a user", http.MethodPost, "/v1/users/" + userID + "/actions/delete", confirmation}
 
 	cases := []struct {
-		sentinel error
-		ops      []call
-		status   int
-		code     string
+		outcome error
+		ops     []call
+		status  int
+		code    string
 	}{
-		{auth.ErrUnauthorized, []call{read, settings, reset, remove}, 401, "auth.unauthorized"},
-		{auth.ErrForbidden, []call{read, settings, reset, remove}, 403, "auth.forbidden"},
-		{auth.ErrInvalidInput, []call{read, settings, reset, remove}, 400, "request.invalid"},
-		{auth.ErrStateConflict, []call{read, settings}, 409, "auth.state_conflict"},
-		{auth.ErrStateConflict, []call{reset, remove}, 409, "user.state_invalid"},
-		{auth.ErrPolicyInvalid, []call{read, settings, reset, remove}, 422, "auth.policy_invalid"},
-		{auth.ErrPasswordInvalid, []call{read, settings, reset, remove}, 422, "auth.password_invalid"},
-		{auth.ErrLoginConflict, []call{read, settings, reset, remove}, 409, "user.login_conflict"},
-		{auth.ErrNotFound, []call{read, settings, reset, remove}, 404, "user.not_found"},
-		{auth.ErrOwnerProtected, []call{read, settings, reset, remove}, 422, "user.owner_protected"},
+		{errorz.AuthUnauthorized, []call{read, settings, reset, remove}, 401, "auth.unauthorized"},
+		{errorz.AuthForbidden, []call{read, settings, reset, remove}, 403, "auth.forbidden"},
+		{errorz.RequestInvalid, []call{read, settings, reset, remove}, 400, "request.invalid"},
+		{errorz.AuthStateConflict, []call{read, settings}, 409, "auth.state_conflict"},
+		{errorz.UserStateInvalid, []call{reset, remove}, 409, "user.state_invalid"},
+		{errorz.AuthPolicyInvalid, []call{read, settings, reset, remove}, 422, "auth.policy_invalid"},
+		{errorz.AuthPasswordInvalid, []call{read, settings, reset, remove}, 422, "auth.password_invalid"},
+		{errorz.UserLoginConflict, []call{read, settings, reset, remove}, 409, "user.login_conflict"},
+		{errorz.UserNotFound, []call{read, settings, reset, remove}, 404, "user.not_found"},
+		{errorz.UserOwnerProtected, []call{read, settings, reset, remove}, 422, "user.owner_protected"},
 	}
 
 	for _, tc := range cases {
 		for _, operation := range tc.ops {
-			t.Run(tc.sentinel.Error()+" on "+operation.name, func(t *testing.T) {
+			t.Run(tc.code+" on "+operation.name, func(t *testing.T) {
 				t.Parallel()
 
 				server := newTestServer(t, &deps{auth: refusingAuth{
 					boundaryAuth: boundaryAuth{AuthService: nil, t: t},
-					err:          werr.Wrapf(tc.sentinel, "handling authentication operation"),
+					err:          werr.Wrapf(tc.outcome, "handling authentication operation"),
 				}})
 
 				got := do(t, server, operation.method, operation.path, "application/json", operation.body)

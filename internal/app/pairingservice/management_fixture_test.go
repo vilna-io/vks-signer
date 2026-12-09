@@ -7,6 +7,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
@@ -33,6 +34,7 @@ type testDeps struct {
 	manager    pairingservice.Manager
 	repo       pairingservice.HubPairingRepository
 	respMapper pairingservice.RespMapper
+	signerRow  pairingservice.SignerRow
 	ttl        time.Duration
 	now        func() time.Time
 }
@@ -40,6 +42,10 @@ type testDeps struct {
 func testNew(tb testing.TB, deps testDeps) *managementFixture {
 	tb.Helper()
 	attempt, auditor, enrollment, identity, manager, repo, respMapper, ttl, now := deps.attempt, deps.auditor, deps.enrollment, deps.identity, deps.manager, deps.repo, deps.respMapper, deps.ttl, deps.now
+	signerRow := deps.signerRow
+	if signerRow == nil {
+		signerRow = namedSigner{}
+	}
 	rows, principal, clock := authtest.NewRows(tb, now)
 	authorizer := authtest.NewAuthorizer(rows, nil, clock)
 	configure := func(authorizer pairingservice.Authorizer) (*pairingservice.Service, error) {
@@ -53,6 +59,7 @@ func testNew(tb testing.TB, deps testDeps) *managementFixture {
 			Manager:      manager,
 			Repo:         repo,
 			RespMapper:   respMapper,
+			SignerRow:    signerRow,
 			TTL:          ttl,
 			Now:          now,
 		})
@@ -95,4 +102,12 @@ func (f *managementFixture) Pending() pairingservice.PendingResp {
 
 func (f *managementFixture) withAuthorizer(a pairingservice.Authorizer) (*pairingservice.Service, error) {
 	return f.configure(a)
+}
+
+// namedSigner is the settings row of a signer that has been named, which is the
+// state every pairing exchange starts from unless a test says otherwise.
+type namedSigner struct{}
+
+func (namedSigner) Get(context.Context) (*domainsettings.Settings, bool, error) {
+	return &domainsettings.Settings{}, true, nil
 }

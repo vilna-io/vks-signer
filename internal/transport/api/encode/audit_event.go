@@ -1,6 +1,7 @@
 package encode
 
 import (
+	"github.com/gokern/paging"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/view"
@@ -59,4 +60,10 @@ func toAuditActor(value view.AuditActorView) oas.AuditActor {
 	return oas.NewHistoricalUnknownAuditActorAuditActor(
 		oas.HistoricalUnknownAuditActor{Kind: oas.HistoricalUnknownAuditActorKindHistoricalUnknown},
 	)
+}
+
+// ToAuditEventList renders one page of audit events with the resolved page it
+// came from.
+func ToAuditEventList(items []view.AuditEventView, pager paging.PagerParams, total int) *oas.ListAuditEventsResponse {
+	return &oas.ListAuditEventsResponse{Items: ToAuditEvents(items), Pager: ToPager(pager, total)}
 }

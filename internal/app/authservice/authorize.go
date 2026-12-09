@@ -69,7 +69,7 @@ func validSession(session auth.Session, user auth.User, now time.Time) bool {
 
 	return true
 }
-func (s *Service) Authorize(
+func (s *Service) runAuthorize(
 	ctx context.Context,
 	p auth.Principal,
 	action auth.Action,

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/url"
 
+	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -114,4 +115,34 @@ func ToAuthSetup(v view.AuthTOTPSetupView) (*oas.TOTPSetupResponseHeaders, error
 			Item: oas.TOTPSetup{SetupID: v.SetupID, OtpauthURI: *uri, ExpiresAt: v.ExpiresAt},
 		},
 	}, nil
+}
+
+// ToSessionResponse renders the caller's own session.
+func ToSessionResponse(v view.AuthSessionView) (*oas.SessionResponse, error) {
+	session, err := ToAuthSession(v)
+	if err != nil {
+		return nil, err
+	}
+
+	return &oas.SessionResponse{Item: session}, nil
+}
+
+// ToUserResponse renders one user.
+func ToUserResponse(v view.AuthUserView) *oas.UserResponse {
+	return &oas.UserResponse{Item: ToAuthUser(v)}
+}
+
+// ToUserList renders one page of users with the resolved page it came from.
+func ToUserList(items []view.AuthUserView, pager paging.PagerParams, total int) *oas.ListUsersResponse {
+	users := make([]oas.User, 0, len(items))
+	for _, user := range items {
+		users = append(users, ToAuthUser(user))
+	}
+
+	return &oas.ListUsersResponse{Items: users, Pager: ToPager(pager, total)}
+}
+
+// ToAuthSettingsResponse renders the authentication policy.
+func ToAuthSettingsResponse(v view.AuthSettingsView) *oas.AuthSettingsResponse {
+	return &oas.AuthSettingsResponse{Item: oas.AuthSettings{TotpPolicy: oas.TOTPPolicy(v.TOTPPolicy)}}
 }

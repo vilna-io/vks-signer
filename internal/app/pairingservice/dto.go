@@ -22,6 +22,15 @@ type GetResp struct {
 	Committed *view.HubPairingView
 }
 
+// HubResp is the Hub relationship in one read: the state this signer is in, the
+// committed pairing when it is paired and the pending attempt when this
+// process holds one. Committed is non-nil exactly when State is paired.
+type HubResp struct {
+	State     pairing.State
+	Committed *view.HubPairingView
+	Pending   *view.PendingHubPairingView
+}
+
 // PendingResp is the one in-memory enrollment attempt this process may hold,
 // or a nil Item when it holds none. Absence is a state here too: an API
 // restart loses the attempt, which is exactly what the projection then

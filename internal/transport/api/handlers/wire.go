@@ -8,7 +8,7 @@ import "github.com/google/wire"
 // declares and assembles the handler from them. The server
 // around it is the parent package's set; nothing here builds one.
 var ProviderSet = wire.NewSet(
-	ProvideIdentityReader,
+	ProvideStatusService,
 	ProvideAuthService,
 	ProvidePairingService,
 	ProvideSettingsService,

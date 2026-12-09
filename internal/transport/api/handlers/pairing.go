@@ -3,12 +3,10 @@ package handlers
 import (
 	"context"
 	"errors"
-	"net/http"
 
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
@@ -22,21 +20,17 @@ import (
 func (h *Handler) GetHubPairing(ctx context.Context,
 	_ oas.GetHubPairingParams,
 ) (oas.GetHubPairingRes, error) {
-	found, err := h.pairing.Get(ctx, decode.Principal(ctx))
+	found, err := h.pairing.Hub(ctx, decode.Principal(ctx))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the Hub pairing")
 	}
 
-	pending, err := h.pairing.Pending(ctx, decode.Principal(ctx))
+	response, err := encode.ToHubPairingResponse(found)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading management projection")
-	}
-	item, err := hubPairingItem(found, pending)
-	if err != nil {
-		return nil, werr.Wrapf(err, "reading management projection")
+		return nil, werr.Wrapf(err, "encoding the Hub pairing")
 	}
 
-	return &oas.HubPairingResponse{Item: item}, nil
+	return response, nil
 }
 
 // BeginHubPairing exchanges an enrollment token for public Hub identity.
@@ -48,21 +42,12 @@ func (h *Handler) BeginHubPairing(
 	req *oas.BeginHubPairingRequest,
 	_ oas.BeginHubPairingParams,
 ) (oas.BeginHubPairingRes, error) {
-	settings, err := h.settings.Get(ctx, decode.Principal(ctx))
-	if err != nil {
-		return nil, werr.Wrapf(err, "reading signer settings")
-	}
-
-	if settings.Item == nil {
-		return signerNameRequiredProblem(), nil
-	}
-
 	pending, err := h.pairing.BeginAuthenticated(ctx, decode.Principal(ctx), req.EnrollmentToken)
 	if err != nil {
 		return beginRefusal(err)
 	}
 
-	return &oas.BeginHubPairingResponse{Item: encode.ToPendingHubPairing(pending.Item)}, nil
+	return encode.ToBeginHubPairingResponse(pending.Item), nil
 }
 
 // ConfirmHubPairing commits the pending enrollment. It is bodyless: the action
@@ -76,9 +61,7 @@ func (h *Handler) ConfirmHubPairing(ctx context.Context,
 		return confirmRefusal(err)
 	}
 
-	return &oas.HubPairingResponse{
-		Item: oas.NewPairedHubPairingHubPairing(encode.ToPairedHubPairing(committed.Item)),
-	}, nil
+	return encode.ToConfirmedHubPairing(committed.Item), nil
 }
 
 // CancelHubPairing discards any pending enrollment. It is bodyless and
@@ -89,45 +72,10 @@ func (h *Handler) CancelHubPairing(ctx context.Context,
 ) (oas.CancelHubPairingRes, error) {
 	err := h.pairing.CancelAuthenticated(ctx, decode.Principal(ctx))
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading management projection")
+		return nil, werr.Wrapf(err, "cancelling the Hub pairing")
 	}
 
 	return &oas.CancelHubPairingNoContent{}, nil
-}
-
-// hubPairingItem chooses the sum variant the contract's discriminator
-// selects. Which of the three the wire shows is hubPairingState's answer and
-// nothing else's, so the item this endpoint returns and the projection the
-// status endpoint reports cannot disagree about one signer. The invariant the
-// service holds and this function relies on: committed is non-nil exactly
-// when the state is paired, and the default arm is the fail-closed answer for
-// a value the enumeration does not declare.
-//
-// The paired arm still checks found.Committed before dereferencing it: the
-// invariant above spans two packages, and a caller that reached here paired
-// with no projection has a bug worth answering as backend.failure — the same
-// altitude decideTransaction (transactions.go) and settings.go answer their
-// own "use case reported success with nothing to show for it" case at —
-// rather than as a nil dereference inside the generated router.
-func hubPairingItem(found pairingservice.GetResp, pending pairingservice.PendingResp) (oas.HubPairing, error) {
-	switch hubPairingState(pairingservice.StatusResp{State: found.State, Pending: pending.Item != nil}) {
-	case oas.HubPairingStatePaired:
-		if found.Committed == nil {
-			return oas.HubPairing{}, werr.Wrapf(
-				errorz.BackendFailure,
-				"the Hub pairing read reported paired with no committed projection",
-			)
-		}
-
-		return oas.NewPairedHubPairingHubPairing(encode.ToPairedHubPairing(*found.Committed)), nil
-	case oas.HubPairingStatePendingConfirmation:
-		return oas.NewPendingHubPairingHubPairing(encode.ToPendingHubPairing(*pending.Item)), nil
-	case oas.HubPairingStateUnpaired:
-		fallthrough
-	default:
-		return oas.NewUnpairedHubPairingHubPairing(
-			oas.UnpairedHubPairing{State: oas.UnpairedHubPairingStateUnpaired}), nil
-	}
 }
 
 // beginRefusal and confirmRefusal map the pairing vocabulary onto the contract
@@ -151,10 +99,13 @@ func hubPairingItem(found pairingservice.GetResp, pending pairingservice.Pending
 // — the error's own — no longer reaches the wire at all, which is a
 // structural guarantee rather than the per-message check this file used to
 // carry.
-//
-//nolint:dupl // begin and confirm are separate contract operations with deliberately parallel ladders over different refusal vocabularies; merging them behind one parametrised table would trade two readable switches for an indirect one.
 func beginRefusal(err error) (oas.BeginHubPairingRes, error) {
 	switch {
+	case errors.Is(err, errorz.SignerNameRequired):
+		// The signer was never named: the manager names it through the
+		// settings before pairing, and the answer is the precondition begin
+		// declares, with the sentinel's own detail.
+		return problem.Precondition(errorz.Resolve(errorz.SignerNameRequired)), nil
 	case errors.Is(err, pairing.ErrTokenMalformed):
 		return problem.InvalidRequest(problem.ResolveOr(err, errorz.PairingTokenMalformed)), nil
 	case errors.Is(err, pairing.ErrTokenRefused):
@@ -185,7 +136,6 @@ func beginRefusal(err error) (oas.BeginHubPairingRes, error) {
 	}
 }
 
-//nolint:dupl // the twin of beginRefusal's directive: same ladder shape, different refusal vocabulary and a different contract operation.
 func confirmRefusal(err error) (oas.ConfirmHubPairingRes, error) {
 	switch {
 	case errors.Is(err, pairing.ErrNoPendingEnrollment):
@@ -209,21 +159,5 @@ func confirmRefusal(err error) (oas.ConfirmHubPairingRes, error) {
 		return problem.Unavailable(problem.ResolveOr(err, errorz.PairingHubUnavailable)), nil
 	default:
 		return nil, werr.Wrapf(err, "confirming the Hub pairing")
-	}
-}
-
-// signerNameRequiredProblem renders the unnamed state as signer.name_required
-// with status 422. Use the sentinel's fixed detail rather than caller input.
-func signerNameRequiredProblem() *oas.PreconditionProblem {
-	resolved := errorz.Resolve(errorz.SignerNameRequired)
-
-	return &oas.PreconditionProblem{
-		Type:     problem.Type(resolved.Code),
-		Title:    http.StatusText(http.StatusUnprocessableEntity),
-		Status:   http.StatusUnprocessableEntity,
-		Code:     resolved.Code,
-		Detail:   resolved.Detail,
-		Instance: oas.OptString{Value: "", Set: false},
-		Fields:   nil,
 	}
 }

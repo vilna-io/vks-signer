@@ -41,7 +41,14 @@ type Service struct {
 	signerID  ids.SignerID
 	now       func() time.Time
 	config    Config
+
+	ownerActivated OwnerActivated
 }
+
+// OwnerActivated is told, after the commit, that an owner finished activating:
+// the process may then drop the initial credentials it wrote for the owner. A
+// nil port announces nothing.
+type OwnerActivated func(userID auth.UserID, credentialsVersion int64)
 
 // Params is New's argument. It is a struct because eleven positional parameters
 // of port types is a call nobody can read, and a transposed pair of them would
@@ -58,6 +65,9 @@ type Params struct {
 	SignerID  ids.SignerID
 	Now       func() time.Time
 	Config    Config
+
+	// OwnerActivated is optional.
+	OwnerActivated OwnerActivated
 }
 
 func New(params Params) *Service {
@@ -73,6 +83,8 @@ func New(params Params) *Service {
 		signerID:  params.SignerID,
 		now:       params.Now,
 		config:    params.Config,
+
+		ownerActivated: params.OwnerActivated,
 	}
 }
 

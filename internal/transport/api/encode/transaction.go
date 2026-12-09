@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -188,4 +189,29 @@ func ToTransactions(values []view.TransactionView) ([]oas.Transaction, error) {
 	}
 
 	return items, nil
+}
+
+// ToTransactionResponse renders one transaction.
+func ToTransactionResponse(value view.TransactionView) (*oas.TransactionResponse, error) {
+	item, err := ToTransaction(value)
+	if err != nil {
+		return nil, err
+	}
+
+	return &oas.TransactionResponse{Item: item}, nil
+}
+
+// ToTransactionList renders one page of transactions with the resolved page it
+// came from.
+func ToTransactionList(
+	items []view.TransactionView,
+	pager paging.PagerParams,
+	total int,
+) (*oas.ListTransactionsResponse, error) {
+	rendered, err := ToTransactions(items)
+	if err != nil {
+		return nil, err
+	}
+
+	return &oas.ListTransactionsResponse{Items: rendered, Pager: ToPager(pager, total)}, nil
 }

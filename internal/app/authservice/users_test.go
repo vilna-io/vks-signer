@@ -10,6 +10,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -59,6 +60,7 @@ func TestUserLifecycle(t *testing.T) {
 	require.NoError(t, fixture.service.DeleteUser(t.Context(), p, id, confirmation))
 	_, err = fixture.service.ResetUser(t.Context(), p, id, confirmation)
 	require.ErrorIs(t, err, auth.ErrStateConflict)
+	require.ErrorIs(t, err, errorz.UserStateInvalid, "on another user a state conflict is the user's state")
 	deleted, err := fixture.service.GetUser(t.Context(), p, id)
 	require.NoError(t, err)
 	require.Equal(t, "deleted", deleted.Status)

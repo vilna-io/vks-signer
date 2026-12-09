@@ -1,6 +1,7 @@
 package encode
 
 import (
+	"github.com/gokern/paging"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/view"
@@ -49,4 +50,20 @@ func vaultParticipants(values []view.VaultParticipantView) []oas.VaultParticipan
 	}
 
 	return items
+}
+
+// ToVaultResponse renders one vault; an invitation is the same resource.
+func ToVaultResponse(value view.VaultView) *oas.VaultResponse {
+	return &oas.VaultResponse{Item: ToVault(value)}
+}
+
+// ToVaultList renders one page of vaults with the resolved page it came from.
+func ToVaultList(items []view.VaultView, pager paging.PagerParams, total int) *oas.ListVaultsResponse {
+	return &oas.ListVaultsResponse{Items: ToVaults(items), Pager: ToPager(pager, total)}
+}
+
+// ToInvitationList renders one page of invitations, which are vaults in the
+// invited state, with the resolved page it came from.
+func ToInvitationList(items []view.VaultView, pager paging.PagerParams, total int) *oas.ListInvitationsResponse {
+	return &oas.ListInvitationsResponse{Items: ToVaults(items), Pager: ToPager(pager, total)}
 }
