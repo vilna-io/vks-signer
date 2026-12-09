@@ -158,13 +158,13 @@ func TestCORSDeployedAnswersAreKept(t *testing.T) {
 		return response{status: result.StatusCode, header: result.Header, body: ""}
 	}
 
-	t.Run("O6(b): a preflight from an origin off the allowlist answers 204 without permission", func(t *testing.T) {
+	t.Run("a preflight from an origin off the allowlist answers 204 without permission", func(t *testing.T) {
 		t.Parallel()
 
 		server := newTestServer(t, &deps{})
 		result := preflight(t, server, "https://not-allowed.example")
 
-		require.Equal(t, http.StatusNoContent, result.status, "O6(b): the preflight is answered for any origin")
+		require.Equal(t, http.StatusNoContent, result.status, "the preflight is answered for any origin")
 		require.Empty(t, result.header.Values("Access-Control-Allow-Origin"))
 		require.Empty(t, result.header.Values("Access-Control-Allow-Methods"))
 		require.Equal(t, []string{"Origin"}, result.header.Values("Vary"))
