@@ -21,7 +21,7 @@ var errReporterDestination = errors.New("invalid error reporting destination")
 
 // InitReporter configures the operator's optional asynchronous error destination.
 func InitReporter(cfg config.ReporterConfig, binaryName string) error {
-	if cfg.DSN == "" {
+	if cfg.DSN.Reveal() == "" {
 		sentry.CurrentHub().BindClient(nil)
 		log.Info().Str("environment", cfg.Environment).Msg("error reporting disabled: no destination configured")
 
@@ -29,7 +29,7 @@ func InitReporter(cfg config.ReporterConfig, binaryName string) error {
 	}
 	info := appinfo.Current()
 	err := sentry.Init(sentry.ClientOptions{
-		Dsn:         cfg.DSN,
+		Dsn:         cfg.DSN.Reveal(),
 		Environment: cfg.Environment,
 		Release:     info.Version,
 		Tags:        map[string]string{"binary": binaryName, "commit": info.Commit, "build_time": info.BuildTime},

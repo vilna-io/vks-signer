@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/gokern/secret"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -106,7 +107,10 @@ func configureReporterSink(t *testing.T) <-chan reporterDelivery {
 		w.WriteHeader(http.StatusOK)
 	}))
 	require.NoError(t, InitReporter(
-		config.ReporterConfig{DSN: server.URL[:7] + "fixture@" + server.URL[7:] + "/1", Environment: "staging"},
+		config.ReporterConfig{
+			DSN:         secret.Value(server.URL[:7] + "fixture@" + server.URL[7:] + "/1"),
+			Environment: "staging",
+		},
 		"signer",
 	))
 	client := sentry.CurrentHub().Client()

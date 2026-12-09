@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/gokern/secret"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
@@ -36,7 +37,10 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	require.NoError(t, bootstrap.InitReporter(
-		config.ReporterConfig{DSN: sink.URL[:7] + "fixture@" + sink.URL[7:] + "/1", Environment: "development"},
+		config.ReporterConfig{
+			DSN:         secret.Value(sink.URL[:7] + "fixture@" + sink.URL[7:] + "/1"),
+			Environment: "development",
+		},
 		"api",
 	))
 	client := sentry.CurrentHub().Client()
