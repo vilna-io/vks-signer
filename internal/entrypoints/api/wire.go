@@ -16,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	"github.com/vilna-io/vks-signer/internal/app/statusservice"
 	contextservice "github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
@@ -25,7 +26,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	transportapi "github.com/vilna-io/vks-signer/internal/transport/api"
-	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 )
 
@@ -40,7 +40,7 @@ import (
 func Wire(
 	pool *pgxpool.Pool,
 	custodian *keyprotector.APICustodian,
-	lifecycle *apihandlers.Lifecycle,
+	lifecycle statusservice.Lifecycle,
 	attempt *pairingservice.Attempt,
 	pairing config.PairingConfig,
 	httpCfg config.APIHTTPConfig,
@@ -48,7 +48,6 @@ func Wire(
 	hubTransport credentials.TransportCredentials,
 	authService *authservice.Service,
 	origins apimiddleware.AllowedOrigins,
-	onActivated apihandlers.OwnerActivated,
 ) (http.Handler, error) {
 	panic(wire.Build(
 		postgres.ProviderSet,
@@ -58,11 +57,14 @@ func Wire(
 		auditservice.ProviderSet,
 		pairingservice.ProviderSet,
 		settingsservice.ProviderSet,
+		statusservice.ProviderSet,
 		transactionservice.ProviderSet,
 		vaultservice.ProviderSet,
 		rpcsourceservice.ProviderSet,
 		contextservice.ProviderSet,
 		postgres.NewRPCSourceRepo,
+		ProvidePairingReader,
+		ProvideSettingsReader,
 		ProvideRPCSourceProtector,
 		ProvideTransactionContextProtector,
 		ProvideAuthSignerID,
@@ -82,6 +84,7 @@ func WireAuth(
 	pool *pgxpool.Pool,
 	custodian *keyprotector.APICustodian,
 	cfg config.AuthConfig,
+	onActivated authservice.OwnerActivated,
 ) (*authservice.Service, error) {
 	panic(
 		wire.Build(

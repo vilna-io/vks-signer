@@ -6,7 +6,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
+	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	"github.com/vilna-io/vks-signer/internal/app/statusservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -76,4 +79,12 @@ func ProvideTransactionContextProtector(c *keyprotector.APICustodian) transactio
 
 func ProvideBitcoinRPC(cfg config.APIHTTPConfig) *bitcoinrpc.Client {
 	return bitcoinrpc.New(cfg.RequestTimeout)
+}
+
+func ProvidePairingReader(service *pairingservice.Service) statusservice.PairingReader {
+	return pairingReader{service: service}
+}
+
+func ProvideSettingsReader(service *settingsservice.Service) statusservice.SettingsReader {
+	return settingsReader{service: service}
 }

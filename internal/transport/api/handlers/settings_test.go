@@ -33,43 +33,34 @@ func paritySettings() view.SettingsView {
 }
 
 // stubSettingsWrites is the manager's own settings surface: the read answers
-// the canned row, the ceiling write records what it was given, and both
-// writes answer the row back — the response always carries the whole stored
-// row.
+// the canned row, the update records what it was given and answers the row
+// back — the response always carries the whole stored row.
 type stubSettingsWrites struct {
 	row        view.SettingsView
 	writtenMax int
 	maxWrites  int
 }
 
-func (s *stubSettingsWrites) Status(_ context.Context, _ auth.Principal) (settingsservice.StatusResp, error) {
-	return settingsservice.StatusResp{Name: s.row.Name, HubName: s.row.HubName, HubNameStatus: s.row.HubNameStatus}, nil
-}
-
 func (s *stubSettingsWrites) Get(_ context.Context, _ auth.Principal) (settingsservice.GetResp, error) {
 	return settingsservice.GetResp{Item: &s.row}, nil
 }
 
-func (s *stubSettingsWrites) SetNameAuthenticated(
+func (s *stubSettingsWrites) Update(
 	_ context.Context,
 	_ auth.Principal,
-	raw string,
-) (settingsservice.SetNameResp, error) {
-	s.row.Name = raw
+	dto settingsservice.UpdateDTO,
+) (settingsservice.UpdateResp, error) {
+	if dto.Name.Valid {
+		s.row.Name = dto.Name.Val
+	}
 
-	return settingsservice.SetNameResp{Item: s.row}, nil
-}
+	if dto.MaxAccounts.Valid {
+		s.writtenMax = dto.MaxAccounts.Val
+		s.maxWrites++
+		s.row.MaxAccounts = int64(dto.MaxAccounts.Val)
+	}
 
-func (s *stubSettingsWrites) SetMaxAccountsAuthenticated(
-	_ context.Context,
-	_ auth.Principal,
-	maxAccounts int,
-) (settingsservice.SetMaxAccountsResp, error) {
-	s.writtenMax = maxAccounts
-	s.maxWrites++
-	s.row.MaxAccounts = int64(maxAccounts)
-
-	return settingsservice.SetMaxAccountsResp{Item: s.row}, nil
+	return settingsservice.UpdateResp{Item: s.row}, nil
 }
 
 // TestHandler_GetSettings pins the read's primary path: the stored row comes

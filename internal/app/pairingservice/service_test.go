@@ -1,6 +1,7 @@
 package pairingservice_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -822,4 +824,69 @@ func requireNoToken(t *testing.T, token string, value any) {
 			base64.RawURLEncoding.EncodeToString([]byte(hostileSecret)),
 			"a rendering carried the encoded secret")
 	}
+}
+
+// unnamedSigner is the settings row of a signer nobody named.
+type unnamedSigner struct{ err error }
+
+func (u unnamedSigner) Get(context.Context) (*domainsettings.Settings, bool, error) {
+	return nil, false, u.err
+}
+
+// An unnamed signer is refused before the token is read and before any Hub is
+// contacted: naming the signer comes first, and the refusal says so.
+func TestBeginRefusesAnUnnamedSignerBeforeReadingTheToken(t *testing.T) {
+	t.Parallel()
+
+	for name, token := range map[string]string{"a good token": mintToken(t, hostileSecret), "a malformed one": "junk"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newFixtureWithRow(t, &stubRepository{}, attemptTTL, unnamedSigner{err: nil})
+
+			_, err := fixture.service.Begin(t.Context(), token)
+
+			require.ErrorIs(t, err, errorz.SignerNameRequired)
+			require.Zero(t, fixture.enrollment.beginCalls, "an unnamed signer never reaches a Hub")
+			require.Nil(t, fixture.service.Pending().Item)
+		})
+	}
+}
+
+// The naming rule does not hide a failure to read the settings behind the
+// refusal.
+func TestBeginFailsWhenTheSettingsCannotBeRead(t *testing.T) {
+	t.Parallel()
+
+	readErr := errors.New("settings read failed")
+	fixture := newFixtureWithRow(t, &stubRepository{}, attemptTTL, unnamedSigner{err: readErr})
+
+	_, err := fixture.service.Begin(t.Context(), fixture.token)
+
+	require.ErrorIs(t, err, readErr)
+	require.NotErrorIs(t, err, errorz.SignerNameRequired)
+}
+
+// Hub is the whole relationship in one read: the committed row wins over a
+// pending attempt, and a pending attempt over nothing.
+func TestHubAnswersTheRelationshipInOneRead(t *testing.T) {
+	t.Parallel()
+
+	fixture := newFixture(t)
+
+	unpaired, err := fixture.service.Hub(t.Context(), fixture.service.principal)
+	require.NoError(t, err)
+	require.Equal(t, pairing.StateUnpaired, unpaired.State)
+	require.Nil(t, unpaired.Committed)
+	require.Nil(t, unpaired.Pending)
+
+	_, err = fixture.service.Begin(t.Context(), fixture.token)
+	require.NoError(t, err)
+
+	pending, err := fixture.service.Hub(t.Context(), fixture.service.principal)
+	require.NoError(t, err)
+	require.Equal(t, pairing.StateUnpaired, pending.State)
+	require.Nil(t, pending.Committed)
+	require.NotNil(t, pending.Pending)
+	require.Equal(t, fixture.hub.id.UUID(), pending.Pending.HubID)
 }

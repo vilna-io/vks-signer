@@ -1,58 +1,53 @@
 package handlers_test
 
-// The parity floor for the status operation: one
-// test pinning the read's primary path — identity, settings and pairing each
-// answer, and the projection assembles them into the contract's status. The
-// name projections' nil handling is status.go's own, read side of the
-// settings service; the pairing state's pending arm is
-// hubPairingState's, covered through the pairing surfaces' own tests.
+// The parity floor for the status operation: one test pinning the read's
+// primary path — the application's assembled status is spelled as the
+// contract's. The assembly is statusservice's own, and the pairing state's
+// pending arm is the encoder's.
 
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
-	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
-	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/app/statusservice"
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
-	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-// stubIdentity is the public half of this signer's process identity, as the
-// status read assembles it.
-type stubIdentity struct {
-	identity domainsigner.Identity
+// stubStatusService answers the assembled status a test sets.
+type stubStatusService struct {
+	status statusservice.StatusResp
 }
 
-func (s stubIdentity) Metadata(context.Context) (domainsigner.Identity, error) {
-	return s.identity, nil
+func (s *stubStatusService) Get(context.Context, auth.Principal) (statusservice.StatusResp, error) {
+	return s.status, nil
 }
 
-// TestHandler_GetStatus pins the read's primary path: the three reads reach
-// their services and the assembled projection answers with this signer's id,
-// its fingerprints, the settings row's name and the Hub's answer about it,
-// and the ready lifecycle — every read made per request, nothing cached.
+// TestHandler_GetStatus pins the read's primary path: the one application call
+// answers and the projection carries this signer's id, its fingerprints, the
+// name and the Hub's answer about it, and the ready state.
 func TestHandler_GetStatus(t *testing.T) {
 	t.Parallel()
 
 	signerID := uuid.MustParse("01993c3c-0000-7000-8000-000000000951")
-	service := &stubIdentity{identity: domainsigner.Identity{
-		SignerID:              ids.SignerID(signerID),
-		IdentityFingerprint:   identity.Fingerprint("sha256:" + hex32(0xb1)),
-		EncryptionFingerprint: identity.Fingerprint("sha256:" + hex32(0xb2)),
-	}}
-	named := view.SettingsView{Name: "signer-01", HubName: "hub-01", HubNameStatus: "accepted"}
-	handler := handlers.NewHandler(handlers.Dependencies{
-		Identity:  service,
-		Pairing:   &stubPairingService{state: pairing.StateUnpaired},
-		Settings:  &stubSettingsWrites{row: named},
-		Lifecycle: handlers.NewLifecycle(),
-	})
+	handler := handlers.NewHandler(handlers.Dependencies{Status: &stubStatusService{status: statusservice.StatusResp{
+		Draining:              false,
+		SignerID:              signerID,
+		IdentityFingerprint:   "sha256:" + hex32(0xb1),
+		EncryptionFingerprint: "sha256:" + hex32(0xb2),
+		Name:                  "signer-01",
+		HubName:               "hub-01",
+		HubNameStatus:         "accepted",
+		PairingState:          pairing.StateUnpaired,
+		PairingPending:        false,
+		ObservedAt:            time.Unix(1_700_000_000, 0).UTC(),
+	}}})
 
 	answer, err := handler.GetStatus(t.Context(), oas.GetStatusParams{})
 	require.NoError(t, err)

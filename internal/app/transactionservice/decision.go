@@ -114,7 +114,7 @@ func (s *Service) settle(
 	switch {
 	case !present:
 		return nil, false, werr.Wrapf(
-			transactiondomain.ErrNotFound,
+			errors.Join(errorz.TransactionNotFound, transactiondomain.ErrNotFound),
 			"this signer has no transaction with that identifier",
 		)
 

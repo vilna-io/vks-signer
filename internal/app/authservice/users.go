@@ -73,7 +73,7 @@ func userView(user auth.User) view.AuthUserView {
 
 	return result
 }
-func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsersDTO) (ListUsersResp, error) {
+func (s *Service) runListUsers(ctx context.Context, p auth.Principal, dto ListUsersDTO) (ListUsersResp, error) {
 	_, err := s.ownerSnapshot(ctx, p)
 	if err != nil {
 		return ListUsersResp{}, err
@@ -107,7 +107,7 @@ func (s *Service) ListUsers(ctx context.Context, p auth.Principal, dto ListUsers
 
 	return result, nil
 }
-func (s *Service) GetUser(ctx context.Context, p auth.Principal, id auth.UserID) (view.AuthUserView, error) {
+func (s *Service) runGetUser(ctx context.Context, p auth.Principal, id auth.UserID) (view.AuthUserView, error) {
 	var result view.AuthUserView
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, err := s.Authorize(ctx, p, auth.ActionManageUsers, []auth.UserID{id})
@@ -132,7 +132,7 @@ func (s *Service) GetUser(ctx context.Context, p auth.Principal, id auth.UserID)
 	return result, nil
 }
 
-func (s *Service) CreateUser(
+func (s *Service) runCreateUser(
 	ctx context.Context,
 	p auth.Principal,
 	dto CreateUserDTO,
@@ -190,7 +190,7 @@ func (s *Service) ownerMutationRows(
 	return rows, nil
 }
 
-func (s *Service) ResetUser(
+func (s *Service) runResetUser(
 	ctx context.Context,
 	p auth.Principal,
 	id auth.UserID,
@@ -253,7 +253,7 @@ func (s *Service) replaceUserAccess(ctx context.Context, user auth.User) error {
 	return operationError("DeleteUserTOTP", s.totp.DeleteUserTOTP(ctx, user.ID))
 }
 
-func (s *Service) DeleteUser(
+func (s *Service) runDeleteUser(
 	ctx context.Context,
 	p auth.Principal,
 	id auth.UserID,

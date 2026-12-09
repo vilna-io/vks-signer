@@ -4,6 +4,7 @@
 // domain twin — so the ladder below matches by identity against errorz and
 // never needs the resolveOr fallback the dual-sentinel vocabularies carry.
 
+//nolint:dupl // the same pair as accounts.go: one list and one get over a different aggregate.
 package handlers
 
 import (
@@ -25,15 +26,12 @@ func (h *Handler) ListVaults(
 	ctx context.Context,
 	params oas.ListVaultsParams,
 ) (oas.ListVaultsRes, error) {
-	resp, err := h.vaults.ListAndCount(ctx, principal(ctx), decode.ToVaultListDTO(params))
+	resp, err := h.vaults.ListAndCount(ctx, decode.Principal(ctx), decode.ToVaultListDTO(params))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the vault page")
 	}
 
-	return &oas.ListVaultsResponse{
-		Items: encode.ToVaults(resp.Items),
-		Pager: encode.ToPager(resp.Pager, resp.Total),
-	}, nil
+	return encode.ToVaultList(resp.Items, resp.Pager, resp.Total), nil
 }
 
 // GetVault serves one vault by the id the collection published. The resource
@@ -43,7 +41,7 @@ func (h *Handler) GetVault(
 	ctx context.Context,
 	params oas.GetVaultParams,
 ) (oas.GetVaultRes, error) {
-	found, err := h.vaults.Find(ctx, principal(ctx), ids.VaultID(params.VaultID))
+	found, err := h.vaults.Find(ctx, decode.Principal(ctx), ids.VaultID(params.VaultID))
 	if err != nil {
 		if errors.Is(err, errorz.VaultNotFound) {
 			return problem.NotFound(), nil
@@ -52,5 +50,5 @@ func (h *Handler) GetVault(
 		return nil, werr.Wrapf(err, "reading the vault")
 	}
 
-	return &oas.VaultResponse{Item: encode.ToVault(found.Item)}, nil
+	return encode.ToVaultResponse(found.Item), nil
 }

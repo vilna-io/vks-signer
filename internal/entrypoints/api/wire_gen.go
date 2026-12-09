@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
+	"github.com/vilna-io/vks-signer/internal/app/statusservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
@@ -38,9 +39,8 @@ import (
 // process-owned inputs; this graph does not construct or close them. Enrollment
 // tokens are zeroized on process exit. Pairing and HTTP configuration also arrive
 // from the composition root rather than being read inside transport adapters.
-func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *handlers.Lifecycle, attempt *pairingservice.Attempt, pairing config.PairingConfig, httpCfg config.APIHTTPConfig, meterProvider metric.MeterProvider, hubTransport credentials.TransportCredentials, authService *authservice.Service, origins middleware.AllowedOrigins, onActivated handlers.OwnerActivated) (http.Handler, error) {
+func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle statusservice.Lifecycle, attempt *pairingservice.Attempt, pairing config.PairingConfig, httpCfg config.APIHTTPConfig, meterProvider metric.MeterProvider, hubTransport credentials.TransportCredentials, authService *authservice.Service, origins middleware.AllowedOrigins) (http.Handler, error) {
 	handlersAuthService := handlers.ProvideAuthService(authService)
-	identityReader := handlers.ProvideIdentityReader(custodian)
 	authorizer := pairingservice.ProvideAuthorizer(authService)
 	handle := ProvideHandle(pool)
 	auditEventRepo := postgres.NewAuditEventRepo(handle)
@@ -57,6 +57,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	hubPairingRepo := postgres.NewHubPairingRepo(handle)
 	hubPairingRepository := pairingservice.ProvideHubPairingRepository(hubPairingRepo)
 	respMapper := pairingservice.NewRespMapper()
+	settingsRepo := postgres.NewSettingsRepo(handle)
+	signerRow := pairingservice.ProvideSignerRow(settingsRepo)
 	duration := pairingservice.ProvideAttemptTTL(pairing)
 	v := ProvideClock()
 	params := pairingservice.Params{
@@ -69,6 +71,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 		Manager:      pairingserviceManager,
 		Repo:         hubPairingRepository,
 		RespMapper:   respMapper,
+		SignerRow:    signerRow,
 		TTL:          duration,
 		Now:          v,
 	}
@@ -76,16 +79,27 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	if err != nil {
 		return nil, err
 	}
-	pairingService := handlers.ProvidePairingService(service)
+	statusservicePairingReader := ProvidePairingReader(service)
 	settingsserviceAuthorizer := settingsservice.ProvideAuthorizer(authService)
 	settingsserviceManager := settingsservice.ProvideManager(manager)
-	settingsRepo := postgres.NewSettingsRepo(handle)
 	settingsRepository := settingsservice.ProvideSettingsRepository(settingsRepo)
 	settingsserviceRespMapper := settingsservice.NewRespMapper()
 	settingsserviceService, err := settingsservice.New(settingsserviceAuthorizer, settingsserviceManager, settingsRepository, settingsserviceRespMapper, v)
 	if err != nil {
 		return nil, err
 	}
+	statusserviceSettingsReader := ProvideSettingsReader(settingsserviceService)
+	identityReader := statusservice.ProvideIdentityReader(custodian)
+	statusserviceParams := statusservice.Params{
+		Pairing:   statusservicePairingReader,
+		Settings:  statusserviceSettingsReader,
+		Identity:  identityReader,
+		Lifecycle: lifecycle,
+		Now:       v,
+	}
+	statusserviceService := statusservice.New(statusserviceParams)
+	statusService := handlers.ProvideStatusService(statusserviceService)
+	pairingService := handlers.ProvidePairingService(service)
 	settingsService := handlers.ProvideSettingsService(settingsserviceService)
 	vaultserviceAuthorizer := vaultservice.ProvideAuthorizer(authService)
 	vaultserviceHumanAuditAppender := vaultservice.ProvideHumanAuditAppender(chain)
@@ -194,8 +208,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 	transactionContextService := handlers.ProvideTransactionContextService(transactioncontextserviceService)
 	dependencies := handlers.Dependencies{
 		Auth:               handlersAuthService,
-		OwnerActivated:     onActivated,
-		Identity:           identityReader,
+		Status:             statusService,
 		Pairing:            pairingService,
 		Settings:           settingsService,
 		Vaults:             vaultService,
@@ -204,12 +217,11 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 		AuditEvents:        auditEventReader,
 		RPCSources:         rpcSourceService,
 		TransactionContext: transactionContextService,
-		Lifecycle:          lifecycle,
 	}
 	handler := handlers.NewHandler(dependencies)
 	requestTimeout := ProvideRequestTimeout(httpCfg)
 	maxInFlight := ProvideMaxInFlight(httpCfg)
-	httpHandler, err := api.NewServer(handler, requestTimeout, maxInFlight, meterProvider, origins)
+	httpHandler, err := api.NewHandler(handler, requestTimeout, maxInFlight, meterProvider, origins)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +229,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle *h
 }
 
 // WireAuth composes the bootstrap owner service before transport starts.
-func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg config.AuthConfig) (*authservice.Service, error) {
+func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg config.AuthConfig, onActivated authservice.OwnerActivated) (*authservice.Service, error) {
 	handle := ProvideHandle(pool)
 	authRepo := postgres.NewAuthRepo(handle)
 	settingsRepository := authservice.ProvideSettingsRepository(authRepo)
@@ -238,17 +250,18 @@ func WireAuth(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, cfg conf
 	v2 := ProvideClock()
 	authserviceConfig := ProvideAuthConfig(cfg)
 	params := authservice.Params{
-		Settings:  settingsRepository,
-		Users:     userRepository,
-		Sessions:  sessionRepository,
-		TOTP:      totpRepository,
-		Manager:   authserviceManager,
-		Hasher:    authservicePasswordHasher,
-		Codes:     authserviceTOTPCodes,
-		Protector: totpProtector,
-		SignerID:  v,
-		Now:       v2,
-		Config:    authserviceConfig,
+		Settings:       settingsRepository,
+		Users:          userRepository,
+		Sessions:       sessionRepository,
+		TOTP:           totpRepository,
+		Manager:        authserviceManager,
+		Hasher:         authservicePasswordHasher,
+		Codes:          authserviceTOTPCodes,
+		Protector:      totpProtector,
+		SignerID:       v,
+		Now:            v2,
+		Config:         authserviceConfig,
+		OwnerActivated: onActivated,
 	}
 	service := authservice.New(params)
 	return service, nil

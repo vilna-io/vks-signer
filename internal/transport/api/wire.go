@@ -19,5 +19,5 @@ import (
 
 var ProviderSet = wire.NewSet(
 	handlers.ProviderSet,
-	NewServer,
+	NewHandler,
 )

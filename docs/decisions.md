@@ -9,6 +9,48 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 8. One HTTP chain, handlers that decode, call once and encode, and use cases that classify their own refusals
+
+**Date:** 2026-12-09 · **Status:** accepted
+
+**Context.** The API's middleware was hand-written in this repository: a body cap, an access
+logger, admission, a request budget and a panic barrier, none of them shared with the other
+services. A handler composed several application calls, built application DTOs and wire
+responses inline, and mapped domain sentinels to public codes itself. An unclassified error
+was answered as an internal error and never reported. Updating the settings wrote the name
+and the ceiling in two units, so a failed second write left the first stored.
+
+**Decision.**
+- The chain is built with `github.com/gokern/httpchain`. CORS and `Cache-Control: no-store`
+  keep the slot they had, outside the logger and admission, so a preflight is still never
+  logged or shed. A 5xx access line stays at error level.
+- A handler is one decode, one application call and one encode. DTOs are built in `decode`
+  and wire responses in `encode`; `mise run lint:handlers` (a Go program shared with the
+  other services) refuses a second application call in a handler and a literal of an
+  application DTO or a generated wire type there, and keeps one `TestHandler_` test per
+  contract operation.
+- The status is assembled by one application service, `statusservice`, which also owns the
+  clock reading; the Hub relationship is one `pairingservice.Hub` read; naming the signer
+  before pairing is a rule of `pairingservice`, answered `signer.name_required` as before.
+- Updating the settings is one application call in one unit: both fields are validated, the
+  name is written, then the ceiling, and the stored row is read back. The response bytes of
+  every failing path are the ones the two-write form answered, so the change ships; only the
+  stored state differs, and a refused update now leaves nothing behind.
+- The authentication use cases classify their refusals at the use-case boundary
+  (`authservice`): the domain sentinel stays in the chain behind its public error. A state
+  conflict is `user.state_invalid` for resetting or deleting another user and
+  `auth.state_conflict` everywhere else. The transaction decision does the same for its
+  five outcomes. Handlers keep only which response type the contract gives each public error.
+- The pairing refusals stay in the handler: their status depends on the operation (a refused
+  token is 400 when beginning and 422 when confirming), which a table shared by all routes
+  cannot say.
+- The owner activation announcement is a port of `authservice`, called after the commit.
+
+**Consequences.** No status, header or problem body changes. The access line names its fields
+`duration` and `bytes` (it was `duration_ms` and `response_bytes`) and no longer carries the
+message `request handled`. An error nothing classified is
+reported once where it is answered.
+
 ## 7. The persistence layer reports facts, owns one handle and keeps domain values out of defaults
 
 **Date:** 2026-12-07 · **Status:** accepted

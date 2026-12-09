@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -68,6 +69,12 @@ type Identity interface {
 	SignEnrollmentChallenge(ctx context.Context, value domainsigner.EnrollmentChallengeCanonical) ([]byte, error)
 }
 
+// SignerRow reads the signer's settings row. The row is what naming the signer
+// creates, so its absence is the unnamed state pairing refuses to start from.
+type SignerRow interface {
+	Get(ctx context.Context) (*domainsettings.Settings, bool, error)
+}
+
 type Authorizer interface {
 	Authorize(
 		ctx context.Context,
@@ -100,6 +107,7 @@ type Service struct {
 	manager      Manager
 	repo         HubPairingRepository
 	respMapper   RespMapper
+	signerRow    SignerRow
 	ttl          time.Duration
 	now          func() time.Time
 }
@@ -124,6 +132,7 @@ type Params struct {
 	Manager      Manager
 	Repo         HubPairingRepository
 	RespMapper   RespMapper
+	SignerRow    SignerRow
 	TTL          time.Duration
 	Now          func() time.Time
 }
@@ -134,6 +143,10 @@ type Params struct {
 func New(params Params) (*Service, error) {
 	if params.Authorizer == nil || params.Manager == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "management authorizer and manager are required")
+	}
+
+	if params.SignerRow == nil {
+		return nil, werr.Wrapf(errorz.BackendFailure, "the signer settings reader is required")
 	}
 
 	if params.HumanAuditor == nil {
@@ -150,6 +163,7 @@ func New(params Params) (*Service, error) {
 		manager:      params.Manager,
 		repo:         params.Repo,
 		respMapper:   params.RespMapper,
+		signerRow:    params.SignerRow,
 		ttl:          params.TTL,
 		now:          params.Now,
 	}, nil
@@ -269,6 +283,24 @@ func (s *Service) Status(ctx context.Context, principal auth.Principal) (StatusR
 	return StatusResp{State: found.State, Pending: s.attempt.pending(s.now()) != nil}, nil
 }
 
+// Hub is the whole relationship in one read: the committed pairing with its
+// state and the one attempt this process holds, so a caller never composes the
+// two itself. The committed row wins over a pending attempt, and neither is
+// unpaired — the projection to the three wire states is the encoder's.
+func (s *Service) Hub(ctx context.Context, principal auth.Principal) (HubResp, error) {
+	found, err := s.Get(ctx, principal)
+	if err != nil {
+		return HubResp{}, werr.Wrapf(err, "reading the Hub pairing")
+	}
+
+	pending, err := s.Pending(ctx, principal)
+	if err != nil {
+		return HubResp{}, werr.Wrapf(err, "reading the pending Hub pairing")
+	}
+
+	return HubResp{State: found.State, Committed: found.Committed, Pending: pending.Item}, nil
+}
+
 // Pending returns the safe projection of the in-memory attempt, or a nil Item.
 // Current-row authorization precedes reading the in-memory projection.
 func (s *Service) Pending(ctx context.Context, principal auth.Principal) (PendingResp, error) {
@@ -284,6 +316,9 @@ func (s *Service) Pending(ctx context.Context, principal auth.Principal) (Pendin
 // again before publishing the pending attempt. The Hub exchange stays outside
 // transactions; the token remains in memory until confirmation, cancellation
 // or expiry zeroizes it.
+//
+// An unnamed signer is refused with signer.name_required before the token is
+// even read: the manager must name the signer through the settings first.
 func (s *Service) BeginAuthenticated(
 	ctx context.Context,
 	principal auth.Principal,
@@ -292,6 +327,11 @@ func (s *Service) BeginAuthenticated(
 	authorizePreflightErr := s.authorizePreflight(ctx, principal)
 	if authorizePreflightErr != nil {
 		return BeginResp{}, authorizePreflightErr
+	}
+
+	err := s.requireNamed(ctx)
+	if err != nil {
+		return BeginResp{}, err
 	}
 
 	return s.prepareEnrollment(ctx, principal, rawToken)
@@ -375,6 +415,20 @@ func (s *Service) CancelAuthenticated(ctx context.Context, principal auth.Princi
 	})
 	if err != nil {
 		return werr.Wrapf(err, "authorizing pairing mutation")
+	}
+
+	return nil
+}
+
+// requireNamed refuses a signer whose settings row was never written.
+func (s *Service) requireNamed(ctx context.Context) error {
+	_, named, err := s.signerRow.Get(ctx)
+	if err != nil {
+		return werr.Wrapf(err, "reading signer settings")
+	}
+
+	if !named {
+		return werr.Wrapf(errorz.SignerNameRequired, "the signer has not been named")
 	}
 
 	return nil

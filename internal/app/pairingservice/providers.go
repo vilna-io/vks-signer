@@ -18,6 +18,7 @@ var (
 	_ Enrollment           = (*hubenrollment.Client)(nil)
 	_ AuditAppender        = (*auditservice.Chain)(nil)
 	_ HumanAuditAppender   = (*auditservice.Chain)(nil)
+	_ SignerRow            = (*postgres.SettingsRepo)(nil)
 )
 
 func ProvideHubPairingRepository(repo *postgres.HubPairingRepo) HubPairingRepository { return repo }
@@ -36,6 +37,8 @@ func ProvideHumanAuditAppender(chain *auditservice.Chain) HumanAuditAppender { r
 // enrollment token may sit in its memory, independently of the window the Hub
 // offered.
 func ProvideAttemptTTL(cfg config.PairingConfig) time.Duration { return cfg.AttemptTTL }
+
+func ProvideSignerRow(repo *postgres.SettingsRepo) SignerRow { return repo }
 
 var _ Authorizer = (*authservice.Service)(nil)
 

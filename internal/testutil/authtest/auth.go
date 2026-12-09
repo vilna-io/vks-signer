@@ -60,6 +60,7 @@ func NewAuthorizer(repo Repository, manager authservice.Manager, now func() time
 			LimitedSessionTTL: 0,
 			TOTPDraftTTL:      0,
 		},
+		OwnerActivated: nil,
 	})
 }
 

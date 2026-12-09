@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/authcrypto"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
@@ -54,6 +56,9 @@ type fixture struct {
 	user     auth.User
 	hash     *passwordHasher
 	signerID ids.SignerID
+
+	announcedMu sync.Mutex
+	announced   []auth.UserID
 }
 
 func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
@@ -116,6 +121,12 @@ func setup(t *testing.T, state auth.UserState, policy auth.Policy) *fixture {
 			LimitedSessionTTL: 10 * time.Minute,
 			TOTPDraftTTL:      5 * time.Minute,
 		},
+		OwnerActivated: func(userID auth.UserID, _ int64) {
+			fixture.announcedMu.Lock()
+			defer fixture.announcedMu.Unlock()
+
+			fixture.announced = append(fixture.announced, userID)
+		},
 	})
 
 	return fixture
@@ -161,6 +172,7 @@ func TestSessionFlows(t *testing.T) {
 		p := fixture.principal(t, v.Token)
 		_, err := fixture.service.Activate(t.Context(), p, authservice.ActivateDTO{Password: []byte("temporary")})
 		require.Error(t, err)
+		require.Empty(t, fixture.announced, "a refused activation announces nothing")
 		login := "NewOwner"
 		activated, err := fixture.service.Activate(
 			t.Context(),
@@ -169,6 +181,8 @@ func TestSessionFlows(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Equal(t, "authenticated", activated.Session.Flow.State)
+		require.Equal(t, []auth.UserID{fixture.user.ID}, fixture.announced,
+			"an owner's committed activation is announced once")
 		require.NotEqual(t, v.Token, activated.Token)
 		_, err = fixture.service.Authenticate(t.Context(), v.Token, false)
 		require.ErrorIs(t, err, auth.ErrUnauthorized)
@@ -304,6 +318,7 @@ func TestTOTPGenerationIsolation(t *testing.T) {
 		},
 	)
 	require.ErrorIs(t, err, auth.ErrStateConflict)
+	require.ErrorIs(t, err, errorz.AuthStateConflict, "a state conflict is the authentication state's, publicly")
 	_, err = fixture.service.ConfirmTOTPSetup(
 		t.Context(),
 		principalB,

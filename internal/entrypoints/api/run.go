@@ -12,13 +12,13 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
+	"github.com/vilna-io/vks-signer/internal/app/statusservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
-	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 )
 
@@ -156,7 +156,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		return werr.Wrapf(transportErr, "configuring Hub transport")
 	}
 
-	lifecycle := apihandlers.NewLifecycle()
+	lifecycle := statusservice.NewProcess()
 
 	// The pending enrollment attempt is the process's, not the graph's: its
 	// token has to be zeroized on process exit.
@@ -187,9 +187,6 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		hubTransport,
 		authService,
 		apimiddleware.AllowedOrigins(cfg.Auth.AllowedOrigins),
-		func(userID auth.UserID, version int64) {
-			_ = bootstrap.RemoveInitialOwnerCredentials(cfg.SignerData.Dir, userID, version)
-		},
 	)
 	if err != nil {
 		return werr.Wrapf(err, "composing api dependencies")
@@ -247,7 +244,9 @@ func prepareInitialOwner(
 	if contextErr != nil {
 		return nil, werr.Wrapf(contextErr, "preparing initial owner")
 	}
-	service, err := WireAuth(pool, custodian, cfg.Auth)
+	service, err := WireAuth(pool, custodian, cfg.Auth, func(userID auth.UserID, version int64) {
+		_ = bootstrap.RemoveInitialOwnerCredentials(cfg.SignerData.Dir, userID, version)
+	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "composing authentication")
 	}

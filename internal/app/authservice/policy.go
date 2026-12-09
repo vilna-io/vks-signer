@@ -9,7 +9,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-func (s *Service) GetSettings(ctx context.Context, p auth.Principal) (view.AuthSettingsView, error) {
+func (s *Service) runGetSettings(ctx context.Context, p auth.Principal) (view.AuthSettingsView, error) {
 	snapshot, err := s.ownerSnapshot(ctx, p)
 	if err != nil {
 		return view.AuthSettingsView{}, err
@@ -18,7 +18,7 @@ func (s *Service) GetSettings(ctx context.Context, p auth.Principal) (view.AuthS
 	return view.AuthSettingsView{TOTPPolicy: string(snapshot.settings.Policy)}, nil
 }
 
-func (s *Service) UpdatePolicy(
+func (s *Service) runUpdatePolicy(
 	ctx context.Context,
 	p auth.Principal,
 	policy auth.Policy,

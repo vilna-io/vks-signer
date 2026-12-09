@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
+
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
@@ -48,12 +50,16 @@ func (f *managementFixture) Get(ctx context.Context) (settingsservice.GetResp, e
 	return f.Service.Get(ctx, f.principal)
 }
 
-func (f *managementFixture) SetName(ctx context.Context, name string) (settingsservice.SetNameResp, error) {
-	return f.SetNameAuthenticated(ctx, f.principal, name)
+func (f *managementFixture) SetName(ctx context.Context, name string) (settingsservice.UpdateResp, error) {
+	return f.Update(ctx, f.principal, settingsservice.UpdateDTO{Name: null.From(name), MaxAccounts: null.Null[int]{}})
 }
 
-func (f *managementFixture) SetMaxAccounts(ctx context.Context, value int) (settingsservice.SetMaxAccountsResp, error) {
-	return f.SetMaxAccountsAuthenticated(ctx, f.principal, value)
+func (f *managementFixture) SetMaxAccounts(ctx context.Context, value int) (settingsservice.UpdateResp, error) {
+	return f.Update(
+		ctx,
+		f.principal,
+		settingsservice.UpdateDTO{Name: null.Null[string]{}, MaxAccounts: null.From(value)},
+	)
 }
 
 func (unitManager) Do(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }

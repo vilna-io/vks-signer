@@ -12,7 +12,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-func (s *Service) CreateSession(ctx context.Context, dto CreateSessionDTO) (view.AuthIssuedSessionView, error) {
+func (s *Service) runCreateSession(ctx context.Context, dto CreateSessionDTO) (view.AuthIssuedSessionView, error) {
 	validationErr := s.config.Validate()
 	if validationErr != nil {
 		return view.AuthIssuedSessionView{}, validationErr
@@ -110,7 +110,7 @@ func minTime(a, b time.Time) time.Time {
 }
 
 //nolint:revive // activity is the fixed request-activity contract; renewal stays within this guarded transaction.
-func (s *Service) Authenticate(ctx context.Context, token string, activity bool) (auth.Principal, error) {
+func (s *Service) runAuthenticate(ctx context.Context, token string, activity bool) (auth.Principal, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(token)
 	if err != nil || len(raw) != tokenBytes {
 		return auth.Principal{}, auth.ErrUnauthorized
@@ -148,7 +148,7 @@ func (s *Service) Authenticate(ctx context.Context, token string, activity bool)
 
 	return result, operationError("Do", err)
 }
-func (s *Service) Current(ctx context.Context, p auth.Principal) (view.AuthSessionView, error) {
+func (s *Service) runCurrent(ctx context.Context, p auth.Principal) (view.AuthSessionView, error) {
 	var result view.AuthSessionView
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		rows, err := s.lockRows(ctx, p, nil)
@@ -162,7 +162,7 @@ func (s *Service) Current(ctx context.Context, p auth.Principal) (view.AuthSessi
 
 	return result, operationError("Do", err)
 }
-func (s *Service) Logout(ctx context.Context, p auth.Principal) error {
+func (s *Service) runLogout(ctx context.Context, p auth.Principal) error {
 	return operationError("Do", s.manager.Do(ctx, func(ctx context.Context) error {
 		_, err := s.lockRows(ctx, p, nil)
 		if err != nil {
@@ -172,7 +172,12 @@ func (s *Service) Logout(ctx context.Context, p auth.Principal) error {
 		return operationError("DeleteSession", s.sessions.DeleteSession(ctx, p.SessionID()))
 	}))
 }
-func (s *Service) VerifyTOTP(ctx context.Context, p auth.Principal, code string) (view.AuthIssuedSessionView, error) {
+
+func (s *Service) runVerifyTOTP(
+	ctx context.Context,
+	p auth.Principal,
+	code string,
+) (view.AuthIssuedSessionView, error) {
 	var result view.AuthIssuedSessionView
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
 		rows, err := s.lockRows(ctx, p, nil)

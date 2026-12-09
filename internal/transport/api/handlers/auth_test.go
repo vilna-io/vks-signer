@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
+	"github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -28,11 +29,21 @@ type authProjectionService struct {
 func newAuthParity(t *testing.T) (*handlers.Handler, context.Context) {
 	t.Helper()
 	_, principal, _ := authtest.NewRows(t, time.Now)
-	service := &authProjectionService{t: t, principal: principal}
+
+	return authenticatedHandler(t, &authProjectionService{t: t, principal: principal})
+}
+
+// authenticatedHandler builds a handler over service and returns it with the
+// context the generated security hook leaves after a bearer was accepted.
+func authenticatedHandler(
+	t *testing.T,
+	service handlers.AuthService,
+) (*handlers.Handler, context.Context) {
+	t.Helper()
 	handler := handlers.NewHandler(handlers.Dependencies{Auth: service})
 	authenticatedContexts := make(chan context.Context, 1)
 	var authenticationErr error
-	handler.CaptureActivity(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+	middleware.CaptureActivity(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		authenticatedContext, err := handler.HandleAuth(
 			r.Context(),
 			oas.GetCurrentSessionOperation,

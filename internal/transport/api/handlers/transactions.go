@@ -25,17 +25,17 @@ func (h *Handler) ListTransactions(
 	ctx context.Context,
 	params oas.ListTransactionsParams,
 ) (oas.ListTransactionsRes, error) {
-	resp, err := h.transactions.ListAndCount(ctx, principal(ctx), decode.ToTransactionListDTO(params))
+	resp, err := h.transactions.ListAndCount(ctx, decode.Principal(ctx), decode.ToTransactionListDTO(params))
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the transaction page")
 	}
 
-	items, err := encode.ToTransactions(resp.Items)
+	response, err := encode.ToTransactionList(resp.Items, resp.Pager, resp.Total)
 	if err != nil {
 		return nil, werr.Wrapf(err, "rendering the transaction page")
 	}
 
-	return &oas.ListTransactionsResponse{Items: items, Pager: encode.ToPager(resp.Pager, resp.Total)}, nil
+	return response, nil
 }
 
 // GetTransaction serves one intent. Its resource {transaction_id} is the
@@ -45,7 +45,7 @@ func (h *Handler) GetTransaction(
 	ctx context.Context,
 	params oas.GetTransactionParams,
 ) (oas.GetTransactionRes, error) {
-	found, err := h.transactions.Find(ctx, principal(ctx), ids.IntentID(params.TransactionID))
+	found, err := h.transactions.Find(ctx, decode.Principal(ctx), ids.IntentID(params.TransactionID))
 	if err != nil {
 		if errors.Is(err, errorz.TransactionNotFound) {
 			return problem.NotFound(), nil
@@ -54,12 +54,12 @@ func (h *Handler) GetTransaction(
 		return nil, werr.Wrapf(err, "reading the transaction")
 	}
 
-	item, err := encode.ToTransaction(found.Item)
+	response, err := encode.ToTransactionResponse(found.Item)
 	if err != nil {
 		return nil, werr.Wrapf(err, "rendering the transaction")
 	}
 
-	return &oas.TransactionResponse{Item: item}, nil
+	return response, nil
 }
 
 // ApproveTransaction and RejectTransaction commit a manager's decision.
@@ -99,35 +99,37 @@ func (h *Handler) decideTransaction(
 ) (transactionDecisionRes, error) {
 	decided, err := h.transactions.DecideAuthenticated(
 		ctx,
-		principal(ctx),
+		decode.Principal(ctx),
 		decode.ToTransactionDecideDTO(transactionID, decision),
 	)
 	if err != nil {
 		return transactionDecisionRefusal(err)
 	}
 
-	item, err := encode.ToTransaction(decided.Item)
+	response, err := encode.ToTransactionResponse(decided.Item)
 	if err != nil {
 		return nil, werr.Wrapf(err, "rendering the decided transaction")
 	}
 
-	return &oas.TransactionResponse{Item: item}, nil
+	return response, nil
 }
 
 // transactionDecisionRefusal is the invitation mapping's twin, over this
-// aggregate's own vocabulary.
+// aggregate's own vocabulary. The application classifies each outcome of the
+// decision with its public sentinel; what stays here is which response type the
+// contract gives each one.
 func transactionDecisionRefusal(err error) (transactionDecisionRes, error) {
 	switch {
-	case errors.Is(err, transactiondomain.ErrNotFound):
+	case errors.Is(err, errorz.TransactionNotFound):
 		return problem.NotFound(), nil
-	case errors.Is(err, transactiondomain.ErrDecisionConflict):
-		return problem.Conflict(problem.ResolveOr(err, errorz.TransactionDecisionConflict)), nil
-	case errors.Is(err, transactiondomain.ErrNotPending):
-		return problem.Conflict(problem.ResolveOr(err, errorz.TransactionNotPending)), nil
-	case errors.Is(err, transactiondomain.ErrImmutableMismatch):
-		return problem.Conflict(problem.ResolveOr(err, errorz.TransactionImmutableMismatch)), nil
-	case errors.Is(err, transactiondomain.ErrExpired):
-		return problem.Precondition(problem.ResolveOr(err, errorz.TransactionExpired)), nil
+	case errors.Is(err, errorz.TransactionDecisionConflict):
+		return problem.Conflict(errorz.Resolve(errorz.TransactionDecisionConflict)), nil
+	case errors.Is(err, errorz.TransactionNotPending):
+		return problem.Conflict(errorz.Resolve(errorz.TransactionNotPending)), nil
+	case errors.Is(err, errorz.TransactionImmutableMismatch):
+		return problem.Conflict(errorz.Resolve(errorz.TransactionImmutableMismatch)), nil
+	case errors.Is(err, errorz.TransactionExpired):
+		return problem.Precondition(errorz.Resolve(errorz.TransactionExpired)), nil
 	default:
 		return nil, werr.Wrapf(err, "deciding the transaction")
 	}

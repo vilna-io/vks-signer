@@ -3,9 +3,8 @@ package handlers_test
 // The parity floor for the Hub-pairing operations:
 // one test named TestHandler_<Operation> per contract operation, each pinning
 // only the operation's primary decode -> one application call -> encode path.
-// The projection invariant behind the singleton read is
-// TestHubPairingItemAnswersBackendFailureRatherThanPanicking's; the refusal
-// ladders of begin and confirm are the pairing.go mappings the root package
+// The projection invariant behind the singleton read is the encoder's; the
+// refusal ladders of begin and confirm are the pairing.go mappings the root package
 // exercises over HTTP.
 
 import (
@@ -18,7 +17,6 @@ import (
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
-	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
@@ -62,16 +60,8 @@ type stubPairingService struct {
 	tokens  []string
 }
 
-func (s *stubPairingService) Status(_ context.Context, _ auth.Principal) (pairingservice.StatusResp, error) {
-	return pairingservice.StatusResp{State: s.state, Pending: s.pending != nil}, nil
-}
-
-func (s *stubPairingService) Get(_ context.Context, _ auth.Principal) (pairingservice.GetResp, error) {
-	return pairingservice.GetResp{State: s.state, Committed: s.commit}, nil
-}
-
-func (s *stubPairingService) Pending(_ context.Context, _ auth.Principal) (pairingservice.PendingResp, error) {
-	return pairingservice.PendingResp{Item: s.pending}, nil
+func (s *stubPairingService) Hub(_ context.Context, _ auth.Principal) (pairingservice.HubResp, error) {
+	return pairingservice.HubResp{State: s.state, Committed: s.commit, Pending: s.pending}, nil
 }
 
 func (s *stubPairingService) BeginAuthenticated(
@@ -124,12 +114,8 @@ func TestHandler_GetHubPairing(t *testing.T) {
 func TestHandler_BeginHubPairing(t *testing.T) {
 	t.Parallel()
 
-	named := settingsservice.OneResp{Item: view.SettingsView{Name: "signer-01", MaxAccounts: 9}}
 	pairingService := &stubPairingService{begin: parityPending()}
-	handler := handlers.NewHandler(handlers.Dependencies{
-		Pairing:  pairingService,
-		Settings: &stubSettingsWrites{row: named.Item},
-	})
+	handler := handlers.NewHandler(handlers.Dependencies{Pairing: pairingService})
 
 	answer, err := handler.BeginHubPairing(t.Context(),
 		&oas.BeginHubPairingRequest{EnrollmentToken: "enrollment-token"}, oas.BeginHubPairingParams{})

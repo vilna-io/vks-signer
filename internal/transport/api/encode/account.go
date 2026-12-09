@@ -1,6 +1,7 @@
 package encode
 
 import (
+	"github.com/gokern/paging"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/view"
@@ -39,4 +40,14 @@ func ToAccounts(values []view.AccountView) []oas.Account {
 	}
 
 	return items
+}
+
+// ToAccountResponse renders one account.
+func ToAccountResponse(value view.AccountView) *oas.AccountResponse {
+	return &oas.AccountResponse{Item: ToAccount(value)}
+}
+
+// ToAccountList renders one page of accounts with the resolved page it came from.
+func ToAccountList(items []view.AccountView, pager paging.PagerParams, total int) *oas.ListAccountsResponse {
+	return &oas.ListAccountsResponse{Items: ToAccounts(items), Pager: ToPager(pager, total)}
 }

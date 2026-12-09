@@ -21,4 +21,5 @@ var ProviderSet = wire.NewSet(
 	ProvideAuditAppender,
 	ProvideHumanAuditAppender,
 	ProvideAttemptTTL,
+	ProvideSignerRow,
 )

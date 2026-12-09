@@ -1,9 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
+	"time"
 
+	"github.com/gokern/httpchain"
 	"github.com/gokern/werr/v2"
+	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 	"go.opentelemetry.io/otel/metric"
 
@@ -18,23 +22,39 @@ import (
 // path contract this process owns.
 const mountPrefix = "/v1"
 
-// NewServer mounts the generated bearer-secured router at /v1 behind the
-// configured exact-origin CORS policy and the shared 1 MiB body limit.
+// meterName is the instrumentation scope of the admission instruments.
+const meterName = "vks-signer/http"
+
+var errMeterProviderRequired = errors.New("the API handler requires an explicit meter provider")
+
+// NewHandler is the one place this API's chain is assembled: the generated
+// bearer-secured router mounted at /v1 inside the shared httpchain middleware,
+// outermost first: the request-body cap, no-store, the exact-origin CORS
+// policy, the access logger, admission, the request budget and the panic
+// barrier, innermost, so the 500 it converts a panic into flows back out
+// through the logger like any other response.
+//
+// CORS and no-store sit outside the logger and admission on purpose, so a
+// preflight is neither logged nor shed and overload and recovery answers carry
+// no-store too. There is no trace middleware: this process has no tracer.
 // Handler owns both generated security and operation adapters; only typed
 // transport configuration enters this package.
 //
 // meterProvider is the OpenTelemetry bridge into this process's own
-// Prometheus registry: the generated server already carries its own
-// request/error/duration instruments (oas_cfg_gen.go), and without a
-// provider they record into the SDK's global no-op — WithMeterProvider is
-// what turns them into series on /metrics rather than into nothing.
-func NewServer(
+// Prometheus registry: the generated server carries its own request, error
+// and duration instruments (oas_cfg_gen.go), and admission records its active
+// and shed counts through the same provider.
+func NewHandler(
 	handler *handlers.Handler,
 	requestTimeout middleware.RequestTimeout,
 	maxInFlight middleware.MaxInFlight,
 	meterProvider metric.MeterProvider,
 	origins middleware.AllowedOrigins,
 ) (http.Handler, error) {
+	if meterProvider == nil {
+		return nil, werr.Wrap(errMeterProviderRequired)
+	}
+
 	server, err := oas.NewServer(handler, handler,
 		oas.WithPathPrefix(mountPrefix),
 		oas.WithNotFound(problem.NotFoundRoute),
@@ -45,17 +65,38 @@ func NewServer(
 		return nil, werr.Wrapf(err, "building the signer API server")
 	}
 
-	// RequestLogger is outermost, then Admission — a request
-	// that will not be served should not first be given a budget — then the
-	// request budget, then Recovery innermost, closest to the generated
-	// server, so the 500 it converts a panic into flows back out through the
-	// logger like any other response.
-	chain := middleware.RequestLogger(
-		middleware.Admission(maxInFlight)(
-			middleware.RequestBudget(requestTimeout)(
-				middleware.Recovery(handler.CaptureActivity(server)))))
+	capBody, err := httpchain.BodyLimit(middleware.MaxRequestBodyBytes)
+	if err != nil {
+		return nil, werr.Wrap(err)
+	}
 
-	return middleware.LimitRequestBody(noStore(middleware.CORS(origins, chain))), nil
+	admission, err := httpchain.Admission(int(maxInFlight), meterProvider.Meter(meterName), middleware.Overloaded())
+	if err != nil {
+		return nil, werr.Wrap(err)
+	}
+
+	budget, err := httpchain.Budget(time.Duration(requestTimeout))
+	if err != nil {
+		return nil, werr.Wrap(err)
+	}
+
+	barrier, err := middleware.Recovery()
+	if err != nil {
+		return nil, werr.Wrap(err)
+	}
+
+	inner := httpchain.Wrap(middleware.CaptureActivity(server),
+		httpchain.RequestLogger(log.Logger, httpchain.WithLevel(middleware.AccessLevel)),
+		admission,
+		budget,
+		barrier,
+	)
+
+	return httpchain.Wrap(inner,
+		capBody,
+		noStore,
+		middleware.CORS(origins),
+	), nil
 }
 
 // noStore also covers overload and recovery responses before generated handlers run.
