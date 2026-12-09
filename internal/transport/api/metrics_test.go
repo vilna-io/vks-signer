@@ -40,7 +40,7 @@ func TestGeneratedServerRecordsIntoTheProvidedMeterProvider(t *testing.T) {
 	dependencies := &deps{identity: stubIdentity{metadata: testIdentity(t)}}
 
 	handler, err := transportapi.NewHandler(
-		apihandlers.NewHandler(dependencies.complete(t)),
+		apihandlers.New(dependencies.complete(t)),
 		apimiddleware.RequestTimeout(
 			testRequestTimeout,
 		),

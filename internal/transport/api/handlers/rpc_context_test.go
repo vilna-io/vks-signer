@@ -171,7 +171,7 @@ func rpcHandler(
 		Now:          func() time.Time { return now },
 	})
 
-	return NewHandler(Dependencies{RPCSources: sources, TransactionContext: consumer}), ctx, sources
+	return New(Dependencies{RPCSources: sources, TransactionContext: consumer}), ctx, sources
 }
 func seedHandlerSource(t *testing.T, storage *rpcHandlerStorage) rpcsource.Metadata {
 	t.Helper()

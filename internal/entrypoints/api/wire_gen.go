@@ -218,7 +218,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 		RPCSources:         rpcSourceService,
 		TransactionContext: transactionContextService,
 	}
-	handler := handlers.NewHandler(dependencies)
+	handler := handlers.New(dependencies)
 	requestTimeout := ProvideRequestTimeout(httpCfg)
 	maxInFlight := ProvideMaxInFlight(httpCfg)
 	httpHandler, err := api.NewHandler(handler, requestTimeout, maxInFlight, meterProvider, origins)

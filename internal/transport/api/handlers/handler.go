@@ -219,7 +219,8 @@ type Handler struct {
 // a contract operation nobody implemented into a build failure naming it.
 var _ oas.Handler = (*Handler)(nil)
 
-func NewHandler(deps Dependencies) *Handler {
+// New composes the handler from the application ports in deps.
+func New(deps Dependencies) *Handler {
 	return &Handler{
 		auth:               deps.Auth,
 		status:             deps.Status,

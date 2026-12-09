@@ -36,7 +36,7 @@ func TestHandler_GetStatus(t *testing.T) {
 	t.Parallel()
 
 	signerID := uuid.MustParse("01993c3c-0000-7000-8000-000000000951")
-	handler := handlers.NewHandler(handlers.Dependencies{Status: &stubStatusService{status: statusservice.StatusResp{
+	handler := handlers.New(handlers.Dependencies{Status: &stubStatusService{status: statusservice.StatusResp{
 		Draining:              false,
 		SignerID:              signerID,
 		IdentityFingerprint:   "sha256:" + hex32(0xb1),

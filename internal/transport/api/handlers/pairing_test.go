@@ -94,7 +94,7 @@ func TestHandler_GetHubPairing(t *testing.T) {
 	t.Parallel()
 
 	service := &stubPairingService{state: pairing.StateUnpaired}
-	handler := handlers.NewHandler(handlers.Dependencies{Pairing: service})
+	handler := handlers.New(handlers.Dependencies{Pairing: service})
 
 	answer, err := handler.GetHubPairing(t.Context(), oas.GetHubPairingParams{})
 	require.NoError(t, err)
@@ -115,7 +115,7 @@ func TestHandler_BeginHubPairing(t *testing.T) {
 	t.Parallel()
 
 	pairingService := &stubPairingService{begin: parityPending()}
-	handler := handlers.NewHandler(handlers.Dependencies{Pairing: pairingService})
+	handler := handlers.New(handlers.Dependencies{Pairing: pairingService})
 
 	answer, err := handler.BeginHubPairing(t.Context(),
 		&oas.BeginHubPairingRequest{EnrollmentToken: "enrollment-token"}, oas.BeginHubPairingParams{})
@@ -135,7 +135,7 @@ func TestHandler_ConfirmHubPairing(t *testing.T) {
 	t.Parallel()
 
 	service := &stubPairingService{confirm: parityCommitted()}
-	handler := handlers.NewHandler(handlers.Dependencies{Pairing: service})
+	handler := handlers.New(handlers.Dependencies{Pairing: service})
 
 	answer, err := handler.ConfirmHubPairing(t.Context(), oas.ConfirmHubPairingParams{})
 	require.NoError(t, err)
@@ -155,7 +155,7 @@ func TestHandler_CancelHubPairing(t *testing.T) {
 	t.Parallel()
 
 	service := &stubPairingService{state: pairing.StateUnpaired}
-	handler := handlers.NewHandler(handlers.Dependencies{Pairing: service})
+	handler := handlers.New(handlers.Dependencies{Pairing: service})
 
 	answer, err := handler.CancelHubPairing(t.Context(), oas.CancelHubPairingParams{})
 	require.NoError(t, err)

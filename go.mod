@@ -15,7 +15,7 @@ require (
 	github.com/go-faster/jx v1.2.0
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/gokern/errorz v0.0.0-20261206234611-6aeaa48b2fe7
-	github.com/gokern/httpchain v0.0.0-20261208231253-89e7ef4c96cf
+	github.com/gokern/httpchain v0.0.0-20261209025905-22837e69ebb2
 	github.com/gokern/null v1.0.1-0.20261206234138-6ffc35c1002a
 	github.com/gokern/paging v0.0.0-20261206234616-e98ac9f74829
 	github.com/gokern/panics v1.0.1-0.20261206234146-ec7806089eef

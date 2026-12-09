@@ -54,7 +54,7 @@ func TestHandler_ListAuditEvents(t *testing.T) {
 		}},
 		pager: parityPager(t),
 	}
-	handler := handlers.NewHandler(handlers.Dependencies{AuditEvents: service})
+	handler := handlers.New(handlers.Dependencies{AuditEvents: service})
 
 	answer, err := handler.ListAuditEvents(t.Context(), oas.ListAuditEventsParams{})
 	require.NoError(t, err)

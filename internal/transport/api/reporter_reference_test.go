@@ -45,9 +45,10 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 		sentry.CurrentHub().BindClient(nil)
 		sink.Close()
 	})
-	cases := []struct{ method, path string }{
-		{"GET", "/first"},
-		{"POST", "/second"},
+	cases := []struct{ method, reported, path string }{
+		{"GET", "GET", "/first_PATH_SECRET"},
+		{"POST", "POST", "/second_PATH_SECRET"},
+		{"METHOD_SECRET", "_OTHER", "/third_PATH_SECRET"},
 	}
 	responses := make([]*httptest.ResponseRecorder, len(cases))
 	var joined sync.WaitGroup
@@ -80,6 +81,8 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 	}
 	joined.Wait()
 	require.NotContains(t, logs.String(), "QUERY_SECRET")
+	require.NotContains(t, logs.String(), "PATH_SECRET", "a panic report never names the path")
+	require.NotContains(t, logs.String(), "METHOD_SECRET", "a panic report names only a standard method")
 	require.NotContains(t, logs.String(), "HEADER_SECRET")
 	require.NotContains(t, logs.String(), "BODY_SECRET")
 	for _, credential := range []string{"TEMPORARY_SECRET", "TOKEN_SECRET", "CODE_SECRET", "URI_SECRET"} {
@@ -90,11 +93,13 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 		require.Equal(t, 500, response.Code)
 		require.NotContains(t, response.Body.String(), "origin panic")
 	}
-	require.Len(t, deliveries, 2, "each recovered request must reach the real sink exactly once")
+	require.Len(t, deliveries, len(cases), "each recovered request must reach the real sink exactly once")
 	events := make(map[string]map[string]any)
-	for range 2 {
+	for range cases {
 		body := <-deliveries
 		require.NotContains(t, string(body), "QUERY_SECRET")
+		require.NotContains(t, string(body), "PATH_SECRET")
+		require.NotContains(t, string(body), "METHOD_SECRET")
 		require.NotContains(t, string(body), "HEADER_SECRET")
 		require.NotContains(t, string(body), "BODY_SECRET")
 		for _, credential := range []string{"TEMPORARY_SECRET", "TOKEN_SECRET", "CODE_SECRET", "URI_SECRET"} {
@@ -112,13 +117,13 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 		require.True(t, ok)
 		custom, ok := contexts["report"].(map[string]any)
 		require.True(t, ok)
-		path, ok := custom["path"].(string)
+		method, ok := custom["method"].(string)
 		require.True(t, ok)
-		events[path] = custom
+		events[method] = custom
 	}
 	for _, test := range cases {
-		require.Equal(t, test.method, events[test.path]["method"])
-		require.Len(t, events[test.path], 2, "only the method and the path are attached: no tracer, no request")
+		require.Contains(t, events, test.reported)
+		require.Len(t, events[test.reported], 1, "only the sanitized method is attached: no path, no tracer")
 	}
 }
 

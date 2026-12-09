@@ -40,7 +40,7 @@ func authenticatedHandler(
 	service handlers.AuthService,
 ) (*handlers.Handler, context.Context) {
 	t.Helper()
-	handler := handlers.NewHandler(handlers.Dependencies{Auth: service})
+	handler := handlers.New(handlers.Dependencies{Auth: service})
 	authenticatedContexts := make(chan context.Context, 1)
 	var authenticationErr error
 	middleware.CaptureActivity(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {

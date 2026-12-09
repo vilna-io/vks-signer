@@ -20,5 +20,5 @@ var ProviderSet = wire.NewSet(
 	ProvideTransactionContextService,
 
 	wire.Struct(new(Dependencies), "*"),
-	NewHandler,
+	New,
 )

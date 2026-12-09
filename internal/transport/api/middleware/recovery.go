@@ -45,8 +45,9 @@ func Recovery() (httpchain.Middleware, error) {
 }
 
 // reportPanic logs the panic with its stack and captures it once. The capture
-// owns its metadata: the method and path only — no request, headers, query or
-// body are attached.
+// owns its metadata: the sanitized method only — no path, request, headers,
+// query or body are attached. A request line carries any method token and any
+// path a client likes, so the report names neither verbatim.
 func reportPanic(_ context.Context, r *http.Request, err error) {
 	var stack []uintptr
 
@@ -55,14 +56,15 @@ func reportPanic(_ context.Context, r *http.Request, err error) {
 		stack = failure.StackTrace()
 	}
 
+	method := httpchain.KnownMethod(r.Method)
+
 	log.Error().
-		Str("method", r.Method).
-		Str("path", r.URL.Path).
+		Str("method", method).
 		Strs("stack", formatStack(stack)).
 		Msg(err.Error())
 
 	hub := sentry.CurrentHub().Clone()
-	hub.Scope().SetContext("report", map[string]any{"method": r.Method, "path": r.URL.Path})
+	hub.Scope().SetContext("report", map[string]any{"method": method})
 	hub.CaptureException(err)
 }
 
