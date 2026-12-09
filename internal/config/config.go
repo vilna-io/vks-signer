@@ -21,17 +21,12 @@ package config
 //go:generate envdoc -format markdown -output ../../docs/environments.md -types *Env -files *{config,service}.go
 
 import (
-	"errors"
-	"fmt"
 	"net"
-	"reflect"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/caarlos0/env/v11"
 	"github.com/go-playground/validator/v10"
-	"github.com/gokern/werr/v2"
+	"github.com/gokern/secret"
 	"github.com/rs/zerolog"
 )
 
@@ -84,33 +79,9 @@ type LogConfig struct {
 // ReporterConfig identifies the optional error-reporting channel for both binaries.
 type ReporterConfig struct {
 	// DSN is the operator-managed error destination. Empty disables reporting.
-	DSN string `env:"SENTRY_DSN"`
+	DSN secret.Value `env:"SENTRY_DSN"`
 	// Environment selects the deployment bucket and refuses misspelled names.
 	Environment string `env:"SENTRY_ENVIRONMENT" envDefault:"development" validate:"oneof=development staging production"`
-}
-
-//nolint:gochecknoglobals // validator compiles immutable tag metadata for all Load calls.
-var validate = newValidator()
-
-// listenAddressTag names the one rule this package adds to the library's own.
-const listenAddressTag = "listen_address"
-
-func newValidator() *validator.Validate {
-	instance := validator.New(validator.WithRequiredStructEnabled())
-	instance.RegisterTagNameFunc(func(field reflect.StructField) string {
-		name, _, _ := strings.Cut(field.Tag.Get("env"), ",")
-		if name == "" {
-			return field.Name
-		}
-
-		return name
-	})
-
-	// The registration cannot fail for a non-empty tag and a non-nil
-	// function, both of which are literals here.
-	_ = instance.RegisterValidation(listenAddressTag, validateListenAddress)
-
-	return instance
 }
 
 // validateListenAddress is hostname_port plus exactly one allowance: port 0,
@@ -143,70 +114,3 @@ func validateListenAddress(field validator.FieldLevel) bool {
 //
 //nolint:gochecknoglobals // compiled once, read-only, and read only by the rule above.
 var addressRules = sync.OnceValue(func() *validator.Validate { return validator.New() })
-
-// Load parses and validates exactly the environment type T composes.
-func Load[T any]() (T, error) {
-	cfg, err := env.ParseAs[T]()
-	if err != nil {
-		return cfg, werr.Wrapf(err, "parsing configuration")
-	}
-
-	err = validate.Struct(cfg)
-	if err != nil {
-		return cfg, werr.Wrapf(validationError(err), "validating configuration")
-	}
-
-	custom, ok := any(cfg).(interface{ Validate() error })
-
-	if ok {
-		err = custom.Validate()
-		if err != nil {
-			return cfg, werr.Wrapf(err, "validating configuration")
-		}
-	}
-
-	return cfg, nil
-}
-
-var errInvalidConfig = errors.New("invalid configuration")
-
-func validationError(err error) error {
-	var failures validator.ValidationErrors
-	if !errors.As(err, &failures) {
-		return err
-	}
-
-	reasons := make([]string, 0, len(failures))
-	for _, failure := range failures {
-		reasons = append(reasons, fmt.Sprintf("%s must be %s, got %s",
-			failure.Field(), constraint(failure), rejectedValue(failure)))
-	}
-
-	return werr.Wrapf(errInvalidConfig, "%s", strings.Join(reasons, "\n"))
-}
-
-func constraint(failure validator.FieldError) string {
-	switch failure.Tag() {
-	case "url":
-		return "a valid URL"
-	case "hostname_port", listenAddressTag:
-		return "a valid hostname and port"
-	case "gte":
-		return "at least " + failure.Param()
-	case "gtefield":
-		return "at least " + peerEnvName(failure.Param())
-	case "gtfield":
-		return "greater than " + peerEnvName(failure.Param())
-	case "lte":
-		return "at most " + failure.Param()
-	case "oneof":
-		return "one of [" + failure.Param() + "]"
-	default:
-		rule := strings.ReplaceAll(failure.Tag(), "_", " ")
-		if failure.Param() == "" {
-			return "valid according to the " + rule + " rule"
-		}
-
-		return "valid according to the " + rule + " rule (" + failure.Param() + ")"
-	}
-}

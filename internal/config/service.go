@@ -1,9 +1,9 @@
 package config
 
 import (
-	"fmt"
 	"net"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +12,91 @@ import (
 	"github.com/gokern/secret"
 	"github.com/gokern/werr/v2"
 )
+
+// validators is this service's addition to the validation vocabulary, read by
+// load.go. listen_address is the one field rule: hostname_port with port 0
+// allowed. The other three rules compare two fields of one component, which no
+// stock tag words the way an operator reads it, so each is a struct-level rule:
+// the heartbeat deadline must exceed the beat interval, the reconnect maximum
+// must not be below the initial delay, and the session windows must nest.
+//
+//nolint:gochecknoglobals // read-only table, read once by load.go's validator
+var validators = []Rule{
+	FieldRule(listenAddressTag, "a valid hostname and port", validateListenAddress),
+	StructRule[HubSessionConfig](validateHubSession),
+	StructRule[AuthConfig](validateAuthWindows),
+}
+
+// listenAddressTag names the one field rule this package adds to the library's own.
+const listenAddressTag = "listen_address"
+
+// retiredNames lists the variables this service renamed and still has to know
+// about. It is empty because nothing here has been renamed; the mechanism is
+// tested with its own table.
+//
+//nolint:gochecknoglobals // read-only table, read once per Load
+var retiredNames = []RetiredName{}
+
+// validateHubSession checks the two relations that are wrong rather than merely
+// unusual: a heartbeat deadline at or below the beat interval ends every
+// healthy session, and a reconnect maximum below the initial delay makes the
+// first delay the longest one. Both values come from different lines of an
+// environment file, so they are checked rather than trusted.
+func validateHubSession(level validator.StructLevel) {
+	cfg, ok := reflect.TypeAssert[HubSessionConfig](level.Current())
+	if !ok {
+		return
+	}
+
+	if cfg.HeartbeatTimeout <= cfg.HeartbeatInterval {
+		level.ReportError(
+			cfg.HeartbeatTimeout,
+			"SIGNER_HUB_HEARTBEAT_TIMEOUT",
+			"HeartbeatTimeout",
+			RuleTag,
+			"greater than SIGNER_HUB_HEARTBEAT_INTERVAL",
+		)
+	}
+
+	if cfg.BackoffMax < cfg.BackoffInitial {
+		level.ReportError(
+			cfg.BackoffMax,
+			"SIGNER_HUB_BACKOFF_MAX",
+			"BackoffMax",
+			RuleTag,
+			"at least SIGNER_HUB_BACKOFF_INITIAL",
+		)
+	}
+}
+
+// validateAuthWindows checks that the shorter session windows nest inside the
+// longer ones they are carved from.
+func validateAuthWindows(level validator.StructLevel) {
+	cfg, ok := reflect.TypeAssert[AuthConfig](level.Current())
+	if !ok {
+		return
+	}
+
+	if cfg.SessionIdleTTL > cfg.SessionTTL {
+		level.ReportError(
+			cfg.SessionIdleTTL,
+			"API_AUTH_SESSION_IDLE_TTL",
+			"SessionIdleTTL",
+			RuleTag,
+			"at most API_AUTH_SESSION_TTL",
+		)
+	}
+
+	if cfg.TOTPDraftTTL > cfg.LimitedSessionTTL {
+		level.ReportError(
+			cfg.TOTPDraftTTL,
+			"API_AUTH_TOTP_DRAFT_TTL",
+			"TOTPDraftTTL",
+			RuleTag,
+			"at most API_AUTH_LIMITED_SESSION_TTL",
+		)
+	}
+}
 
 // APIDatabaseConfig configures the API process database role.
 type APIDatabaseConfig struct {
@@ -112,8 +197,7 @@ type HubSessionConfig struct {
 	// interval above, or a single late beat ends a healthy session -- and
 	// that relation is checked rather than trusted, because the two values
 	// come from different lines of an environment file.
-	//nolint:lll // the tag carries the name, the default and the cross-field relation; splitting it hides one of them.
-	HeartbeatTimeout time.Duration `env:"SIGNER_HUB_HEARTBEAT_TIMEOUT" envDefault:"30s" validate:"gt=0,gtfield=HeartbeatInterval"`
+	HeartbeatTimeout time.Duration `env:"SIGNER_HUB_HEARTBEAT_TIMEOUT" envDefault:"30s" validate:"gt=0"`
 	// BackoffInitial and BackoffMax bound the reconnect delay, which is
 	// exponential between them and jittered inside each step. The maximum
 	// must not be below the initial value: the growth stops at the maximum,
@@ -122,7 +206,7 @@ type HubSessionConfig struct {
 	BackoffInitial time.Duration `env:"SIGNER_HUB_BACKOFF_INITIAL" envDefault:"1s" validate:"gt=0"`
 	// The relation to BackoffInitial that makes this the maximum is enforced
 	// by the validate tag; the comment above explains why it must hold.
-	BackoffMax time.Duration `env:"SIGNER_HUB_BACKOFF_MAX" envDefault:"30s" validate:"gt=0,gtefield=BackoffInitial"`
+	BackoffMax time.Duration `env:"SIGNER_HUB_BACKOFF_MAX" envDefault:"30s" validate:"gt=0"`
 	// MPCQueueCapacity bounds the ordered relay ingress.
 	MPCQueueCapacity int `env:"SIGNER_MPC_QUEUE_CAPACITY" envDefault:"64" validate:"gt=0"`
 	// DrainTimeout bounds each step of the bounded shutdown sequence.
@@ -165,20 +249,19 @@ type AuthConfig struct {
 	// SessionTTL is the absolute full-session lifetime.
 	SessionTTL time.Duration `env:"API_AUTH_SESSION_TTL" envDefault:"12h" validate:"gt=0"`
 	// SessionIdleTTL cannot exceed the full-session lifetime.
-	SessionIdleTTL time.Duration `env:"API_AUTH_SESSION_IDLE_TTL" envDefault:"30m" validate:"gt=0,ltefield=SessionTTL"`
+	SessionIdleTTL time.Duration `env:"API_AUTH_SESSION_IDLE_TTL" envDefault:"30m" validate:"gt=0"`
 	// LimitedSessionTTL cannot exceed the full-session or temporary-password lifetime.
 	LimitedSessionTTL time.Duration `env:"API_AUTH_LIMITED_SESSION_TTL" envDefault:"10m" validate:"gt=0"`
 	// TOTPDraftTTL cannot exceed the limited-session lifetime.
-	TOTPDraftTTL time.Duration `env:"API_AUTH_TOTP_DRAFT_TTL" envDefault:"5m" validate:"gt=0,ltefield=LimitedSessionTTL"`
+	TOTPDraftTTL time.Duration `env:"API_AUTH_TOTP_DRAFT_TTL" envDefault:"5m" validate:"gt=0"`
 	// AllowedOrigins is an explicit comma-separated list of HTTP(S) SPA origins, without paths or wildcards.
 	AllowedOrigins []string `env:"API_AUTH_ALLOWED_ORIGINS"`
 }
 
-func (c AuthConfig) Validate() error {
-	err := validate.Struct(c)
-	if err != nil {
-		return validationError(err)
-	}
+// validateAuth is the part of the authentication rules that no tag or
+// struct-level rule words: the limited-session bound against the two lifetimes
+// it is carved from, and the explicit origin list.
+func validateAuth(c AuthConfig) error {
 	if c.LimitedSessionTTL > c.TempPasswordTTL || c.LimitedSessionTTL > c.SessionTTL {
 		return werr.Wrapf(
 			errInvalidConfig,
@@ -224,7 +307,8 @@ func validOriginHost(parsed *url.URL) bool {
 	return !strings.Contains(parsed.Hostname(), ":") || net.ParseIP(parsed.Hostname()) != nil
 }
 
-func (c APIEnv) Validate() error { return c.Auth.Validate() }
+// Validate is the hook load.go calls after the tag pass.
+func (c APIEnv) Validate() error { return validateAuth(c.Auth) }
 
 // APIEnv is the complete environment read by the API process.
 type APIEnv struct {
@@ -254,44 +338,4 @@ type SignerEnv struct {
 	Metrics      SignerMetricsConfig
 	Reporter     ReporterConfig
 	Log          LogConfig
-}
-
-// peerEnvName renders the field a cross-field rule points at as the name an
-// operator actually set.
-//
-// The library hands back the Go field name, which is the one name the person
-// reading the message never wrote: they set SIGNER_HUB_BACKOFF_INITIAL in an
-// environment file and would have to guess that BackoffInitial is the same
-// thing. RegisterTagNameFunc renames the field under test but not the peer it
-// is compared against, so the mapping is spelled here.
-func peerEnvName(field string) string {
-	switch field {
-	case "BackoffInitial":
-		return "SIGNER_HUB_BACKOFF_INITIAL"
-	case "HeartbeatInterval":
-		return "SIGNER_HUB_HEARTBEAT_INTERVAL"
-	default:
-		return field
-	}
-}
-
-// rejectedValue is deny-by-default: only values explicitly known to be safe
-// for operator-facing diagnostics may be rendered. Database URLs can carry
-// credentials and therefore deliberately remain redacted.
-func rejectedValue(failure validator.FieldError) string {
-	switch failure.Field() {
-	case "SIGNER_API_ADDRESS", "SIGNER_API_READ_TIMEOUT",
-		"SIGNER_API_IDLE_TIMEOUT", "SIGNER_API_SHUTDOWN_DELAY", "SIGNER_API_SHUTDOWN_TIMEOUT",
-		"API_HTTP_REQUEST_TIMEOUT", "API_HTTP_MAX_IN_FLIGHT",
-		"POSTGRES_CONNECT_TIMEOUT",
-		"POSTGRES_ACQUIRE_TIMEOUT", "POSTGRES_QUERY_TIMEOUT", "POSTGRES_STARTUP_TIMEOUT",
-		"SIGNER_IDENTITY_SHUTDOWN_TIMEOUT", "SIGNER_PAIRING_ATTEMPT_TTL", "HEALTH_PORT", "METRICS_PORT", "LOG_LEVEL",
-		"SIGNER_HUB_DIAL_TIMEOUT", "SIGNER_HUB_HANDSHAKE_TIMEOUT",
-		"SIGNER_HUB_HEARTBEAT_INTERVAL", "SIGNER_HUB_HEARTBEAT_TIMEOUT", "SIGNER_HUB_BACKOFF_INITIAL",
-		"SIGNER_HUB_BACKOFF_MAX", "SIGNER_MPC_QUEUE_CAPACITY", "SIGNER_SESSION_DRAIN_TIMEOUT",
-		"SENTRY_ENVIRONMENT":
-		return fmt.Sprintf("%q", failure.Value())
-	default:
-		return "[redacted]"
-	}
 }

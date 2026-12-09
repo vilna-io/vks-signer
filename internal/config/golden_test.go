@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gokern/secret"
 	"github.com/stretchr/testify/require"
@@ -19,6 +21,8 @@ import (
 //
 //nolint:gochecknoglobals // a test flag is registered once at package scope
 var updateGolden = flag.Bool("update", false, "rewrite testdata/env.golden")
+
+var credentialName = regexp.MustCompile(`(?i)(TOKEN|SECRET|PASSWORD|API_KEY|_KEY$|DSN|_URL$|HEADERS?)`)
 
 // environments is every binary's environment type, in the order the golden file
 // lists them.
@@ -94,3 +98,30 @@ func TestEnvironmentGolden(t *testing.T) {
 	require.Equal(t, string(want), got)
 }
 
+// TestCredentialNamedFieldsAreSecret fails when a variable whose name says it
+// carries a credential is declared as a plain string or map: secrecy comes from
+// the type, so a plain string prints in clear in any dump.
+func TestCredentialNamedFieldsAreSecret(t *testing.T) {
+	t.Parallel()
+
+	for envName, envType := range environments() {
+		var rows []string
+
+		goldenRows(envType, &rows)
+
+		for _, row := range rows {
+			parts := strings.Split(row, " | ")
+			variable, kind, isSecret := parts[0], parts[1], parts[len(parts)-1] == "secret=true"
+
+			// A duration cannot carry a credential: API_AUTH_TEMP_PASSWORD_TTL names
+			// how long a password lives, not the password.
+			if kind == reflect.TypeFor[time.Duration]().String() {
+				continue
+			}
+
+			if credentialName.MatchString(variable) {
+				require.True(t, isSecret, "%s: %s is credential-named but not a secret.Value", envName, variable)
+			}
+		}
+	}
+}
