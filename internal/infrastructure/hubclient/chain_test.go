@@ -261,7 +261,9 @@ func (unusedRelayPlane) Stored(context.Context, pairing.RelayReceipt) error {
 	panic("an undecodable frame reached the relay plane")
 }
 
-func (unusedRelayPlane) Attach(workersannouncementresponder.Link) func() { return func() {} }
+func (unusedRelayPlane) Attach(workersannouncementresponder.Link) workersannouncementresponder.Attachment {
+	return sessiontest.IdleAttachment{Withdrawn: nil}
+}
 
 func (unusedRelayPlane) Terminate(context.Context, pairing.ProtocolError) error {
 	panic("an undecodable frame reached the relay plane")

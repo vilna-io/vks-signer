@@ -10,6 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -159,7 +160,7 @@ func TestTheSessionIsPublishedToTheRelayPlaneForItsOwnLifeOnly(t *testing.T) {
 	withdrawn := make(chan struct{}, 1)
 	self.mpc.EXPECT().Attach(mock.Anything).
 		Run(func(link workersannouncementresponder.Link) { attached <- link }).
-		Return(func() { withdrawn <- struct{}{} }).Once()
+		Return(sessiontest.IdleAttachment{Withdrawn: func() { withdrawn <- struct{}{} }}).Once()
 
 	self.start(t)
 
@@ -193,7 +194,7 @@ func TestThePublishedDirectoryIsThisSessionsOwnChannel(t *testing.T) {
 	attached := make(chan workersannouncementresponder.Link, 1)
 	self.mpc.EXPECT().Attach(mock.Anything).
 		Run(func(link workersannouncementresponder.Link) { attached <- link }).
-		Return(func() {}).Once()
+		Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
 
 	self.start(t)
 

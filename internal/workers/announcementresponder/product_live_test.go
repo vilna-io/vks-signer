@@ -384,7 +384,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	// a refusal ended. Enrolling the registry directly would leave that
 	// wrapper out of every product-path assertion.
 	hub.Enrol(self.signerID, self.worker, public, encPublic)
-	t.Cleanup(self.relay.Attach(hub.Link(self.signerID)))
+	t.Cleanup(self.relay.Attach(hub.Link(self.signerID)).Withdraw)
 
 	return self
 }

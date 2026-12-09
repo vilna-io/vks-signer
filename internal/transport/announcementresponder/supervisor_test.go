@@ -32,6 +32,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -1284,13 +1285,13 @@ func openingDial() func() (announcementresponder.Stream, error) {
 }
 
 // expectSession pins the Attach call every served session's MPC strand makes:
-// exactly one per session the test drives to rest, answered with a withdrawal
+// exactly one per session the test drives to rest, answered with an attachment
 // that does nothing. A test that starts no session sets no expectation, and
 // the mock refuses an unannounced attach by name.
 func (h *harness) expectSession(t *testing.T) {
 	t.Helper()
 
-	h.mpc.EXPECT().Attach(mock.Anything).Return(func() {}).Once()
+	h.mpc.EXPECT().Attach(mock.Anything).Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
 }
 
 // expectMaybeSessions arms Attach for a session whose strand may never reach
@@ -1302,7 +1303,7 @@ func (h *harness) expectSession(t *testing.T) {
 func (h *harness) expectMaybeSessions(t *testing.T) {
 	t.Helper()
 
-	h.mpc.EXPECT().Attach(mock.Anything).Return(func() {}).Maybe()
+	h.mpc.EXPECT().Attach(mock.Anything).Return(sessiontest.IdleAttachment{Withdrawn: nil}).Maybe()
 }
 
 // allowLeaseExtensions arms ExtendLease for however many times a coalesced

@@ -28,33 +28,66 @@ type retainedEnvelope struct {
 	next         *retainedEnvelope
 }
 
+// Attachment is one session published to the relay, as the transport's retry
+// strand drives it. The worker owns what a pass does and when the next one is
+// due; the transport owns the timer and the goroutine, so a panic in a pass
+// travels with the session's other strands instead of escaping them.
+type Attachment interface {
+	// Pass offers one bounded retransmission pass of the retained envelopes. It
+	// does nothing before the next pass is due, after the session was withdrawn
+	// and after a later session replaced it.
+	Pass()
+	// Due is how long until the next pass is due; zero or negative means now.
+	Due() time.Duration
+	// Withdraw unpublishes the session. A pass already offering finishes first.
+	Withdraw()
+}
+
 type relayAttachment struct {
+	relay      *Relay
 	link       Link
-	stop       chan struct{}
-	done       chan struct{}
-	stopOnce   sync.Once
 	emissionMu sync.Mutex
 	identity   *byte
 }
 
-func newRelayAttachment(link Link) *relayAttachment {
+func newRelayAttachment(relay *Relay, link Link) *relayAttachment {
 	return &relayAttachment{
+		relay:      relay,
 		link:       link,
-		stop:       make(chan struct{}),
-		done:       make(chan struct{}),
-		stopOnce:   sync.Once{},
 		emissionMu: sync.Mutex{}, identity: new(byte),
 	}
 }
 
-// attachmentMu serializes publication/withdrawal; joining never holds mu.
+func (a *relayAttachment) Pass() { a.relay.retryPass(a) }
+
+// Due is the wait the strand sleeps. An attachment that is not the published one
+// has nothing to offer and waits a whole interval, so a strand outliving its
+// session's withdrawal never spins.
+func (a *relayAttachment) Due() time.Duration {
+	a.relay.mu.Lock()
+	defer a.relay.mu.Unlock()
+
+	if a.relay.attachment != a {
+		return relayRetryInterval
+	}
+
+	return a.relay.retryAfter.Sub(a.relay.retryNow())
+}
+
+func (a *relayAttachment) Withdraw() {
+	a.relay.attachmentMu.Lock()
+	defer a.relay.attachmentMu.Unlock()
+	a.relay.withdrawAttachment(a)
+}
+
+// attachmentMu serializes publication and withdrawal. Withdrawing waits for an
+// offer in flight through emissionMu; a pass that starts afterwards finds
+// another attachment, or none, and does nothing.
 func (r *Relay) withdrawAttachment(expected *relayAttachment) {
 	r.mu.Lock()
 	current := r.attachment
 	if expected != nil && current != expected {
 		r.mu.Unlock()
-		expected.stopOnce.Do(func() { close(expected.stop) })
-		<-expected.done
 
 		return
 	}
@@ -67,28 +100,6 @@ func (r *Relay) withdrawAttachment(expected *relayAttachment) {
 	r.mu.Unlock()
 	if current != nil {
 		current.emissionMu.Unlock()
-	}
-	if current != nil {
-		current.stopOnce.Do(func() { close(current.stop) })
-		<-current.done
-	}
-}
-
-func (r *Relay) retryLoop(attached *relayAttachment) {
-	defer close(attached.done)
-	for {
-		r.mu.Lock()
-		delay := r.retryAfter.Sub(r.retryNow())
-		r.mu.Unlock()
-		timer := time.NewTimer(max(delay, time.Nanosecond))
-		select {
-		case <-attached.stop:
-			timer.Stop()
-
-			return
-		case <-timer.C:
-			r.retryPass(attached)
-		}
 	}
 }
 

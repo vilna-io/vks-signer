@@ -19,12 +19,23 @@ func manualRetry(t *testing.T, fixture *relayFixture) (*relayAttachment, *collec
 	now := time.Now()
 	fixture.relay.retryNow = func() time.Time { return now }
 	session := &collectingSession{}
-	attached := newRelayAttachment(session.link())
-	close(attached.done)
+	attached := newRelayAttachment(fixture.relay, session.link())
 	fixture.relay.attachment, fixture.relay.link = attached, &attached.link
 	t.Cleanup(func() { fixture.relay.Stop() })
 
 	return attached, session, &now
+}
+
+// retrying stands in for the transport's retry strand inside a polling condition:
+// it offers a pass whenever one is due, then reports whether done holds.
+func retrying(attachment Attachment, done func() bool) func() bool {
+	return func() bool {
+		if attachment.Due() <= 0 {
+			attachment.Pass()
+		}
+
+		return done()
+	}
 }
 
 func TestRetryPassRecoversMissingReceiptThenStopsAfterStored(t *testing.T) {
@@ -168,12 +179,12 @@ func TestRetryAttachmentReplacementKeepsCadenceAndLateDetachOwnership(t *testing
 	}
 	second := &collectingSession{}
 	detachSecond := fixture.relay.Attach(second.link())
-	defer detachSecond()
-	detachFirst()
+	defer detachSecond.Withdraw()
+	detachFirst.Withdraw()
 	require.Empty(t, second.sent(), "replacement bypassed the remaining retry cadence")
 	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("fresh send behind held originals")))
-	require.Eventually(t, func() bool { return len(second.sent()) >= 21 }, 3*time.Second, time.Millisecond,
-		"late old detach cleared the new attachment")
+	require.Eventually(t, retrying(detachSecond, func() bool { return len(second.sent()) >= 21 }),
+		3*time.Second, time.Millisecond, "late old detach cleared the new attachment")
 	second.mu.Lock()
 	frames := append([]pairing.SignerFrame(nil), second.frames[:21]...)
 	second.mu.Unlock()
@@ -184,10 +195,10 @@ func TestRetryAttachmentReplacementKeepsCadenceAndLateDetachOwnership(t *testing
 		}
 	}
 	fixture.relay.Stop()
-	detachSecond()
+	detachSecond.Withdraw()
 	third := &collectingSession{}
 	detachThird := fixture.relay.Attach(third.link())
-	detachThird()
+	detachThird.Withdraw()
 	require.Empty(t, third.sent(), "stopped registry attached another scheduler")
 }
 
@@ -352,4 +363,46 @@ func TestRetryTraversalReachesAnotherRecipientUnderContinuedInsertion(t *testing
 		}
 	}
 	require.True(t, seen, "continued insertion for one recipient starved the earlier original for another")
+}
+
+// The retained envelopes and the retry cadence are advisory in-memory state: a
+// restarted process holds none of them, because the attempts they belong to cannot
+// survive a restart either (they are reported lost at boot), so a new relay has
+// nothing to offer and its first pass is due at once.
+func TestARestartedRelayHoldsNoRetainedEnvelopeToOffer(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRelayFixture(t)
+	first := &collectingSession{}
+	firstAttachment := fixture.relay.Attach(first.link())
+	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("retained until the Hub confirms it")))
+	require.Len(t, first.sent(), 1)
+	firstAttachment.Withdraw()
+	fixture.relay.Stop()
+
+	restarted := NewRelay(fixture.relay.envelopes, fixture.relay.adopted, time.Now)
+	t.Cleanup(restarted.Stop)
+	again := &collectingSession{}
+	attachment := restarted.Attach(again.link())
+	t.Cleanup(attachment.Withdraw)
+	attachment.Pass()
+
+	require.Empty(t, again.sent(), "a restarted relay offered an envelope it never held")
+}
+
+// An attachment that is not the published one has nothing to offer, so the retry
+// strand outliving its withdrawn session waits a whole interval and never spins.
+func TestAWithdrawnAttachmentWaitsAnIntervalAndOffersNothing(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRelayFixture(t)
+	session := &collectingSession{}
+	attachment := fixture.relay.Attach(session.link())
+	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("held")))
+	sent := len(session.sent())
+	attachment.Withdraw()
+
+	require.Equal(t, relayRetryInterval, attachment.Due(), "a withdrawn attachment came due")
+	attachment.Pass()
+	require.Len(t, session.sent(), sent, "a withdrawn attachment offered an envelope")
 }

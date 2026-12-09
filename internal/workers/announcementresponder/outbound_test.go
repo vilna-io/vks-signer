@@ -90,7 +90,7 @@ func TestAnUnstoredEnvelopeIsResentOnEveryReconnect(t *testing.T) {
 	carried := first.sent()
 	require.Len(t, carried, 2)
 
-	detach()
+	detach.Withdraw()
 
 	// The Hub confirms the first one only. What the next session carries is
 	// what it never confirmed.
@@ -99,11 +99,11 @@ func TestAnUnstoredEnvelopeIsResentOnEveryReconnect(t *testing.T) {
 
 	second := &collectingSession{mu: sync.Mutex{}, frames: nil}
 	detachment := fixture.relay.Attach(second.link())
-	t.Cleanup(detachment)
+	t.Cleanup(detachment.Withdraw)
 
-	require.Eventually(t, func() bool {
+	require.Eventually(t, retrying(detachment, func() bool {
 		return len(second.sent()) > 0
-	}, 2*time.Second, time.Millisecond)
+	}), 2*time.Second, time.Millisecond)
 	require.Equal(t, []ids.MessageID{carried[1]}, second.sent(),
 		"the reconnect resent the wrong set of envelopes")
 }
@@ -118,7 +118,7 @@ func TestARelayStoredForSomethingUnknownChangesNothing(t *testing.T) {
 
 	session := &collectingSession{mu: sync.Mutex{}, frames: nil}
 	detachment := fixture.relay.Attach(session.link())
-	defer detachment()
+	defer detachment.Withdraw()
 
 	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("round one")))
 
@@ -132,9 +132,10 @@ func TestARelayStoredForSomethingUnknownChangesNothing(t *testing.T) {
 
 	next := &collectingSession{mu: sync.Mutex{}, frames: nil}
 	reattached := fixture.relay.Attach(next.link())
-	defer reattached()
+	defer reattached.Withdraw()
 
-	require.Eventually(t, func() bool { return len(next.sent()) > 0 }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, retrying(reattached, func() bool { return len(next.sent()) > 0 }),
+		2*time.Second, time.Millisecond)
 	require.Equal(t, session.sent()[:1], next.sent(), "a receipt nobody sent released a retained envelope")
 }
 
@@ -150,9 +151,10 @@ func TestAnEnvelopeSealedWithNoSessionIsCarriedByTheNextOne(t *testing.T) {
 
 	session := &collectingSession{mu: sync.Mutex{}, frames: nil}
 	detachment := fixture.relay.Attach(session.link())
-	defer detachment()
+	defer detachment.Withdraw()
 
-	require.Eventually(t, func() bool { return len(session.sent()) > 0 }, 2*time.Second, time.Millisecond)
+	require.Eventually(t, retrying(detachment, func() bool { return len(session.sent()) > 0 }),
+		2*time.Second, time.Millisecond)
 	require.Len(t, session.sent(), 1, "an envelope sealed before the session was lost")
 }
 
@@ -713,7 +715,7 @@ func TestTheOutboundOrdinalRefusesToPassTheCounterCeiling(t *testing.T) {
 
 	fixture := newRelayFixture(t)
 	session := &collectingSession{mu: sync.Mutex{}, frames: nil}
-	t.Cleanup(fixture.relay.Attach(session.link()))
+	t.Cleanup(fixture.relay.Attach(session.link()).Withdraw)
 
 	fixture.live.mu.Lock()
 	fixture.live.outbound[fixture.peer.signerID] = math.MaxInt64 - 1
@@ -1140,7 +1142,7 @@ func assertConcurrentPairOrder(t *testing.T) {
 		first: make(chan struct{}), second: make(chan struct{}), release: make(chan struct{})}
 	fixture.live.envelopes = sealer
 	session := &collectingSession{}
-	t.Cleanup(fixture.relay.Attach(session.link()))
+	t.Cleanup(fixture.relay.Attach(session.link()).Withdraw)
 	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
 	go func() { firstDone <- fixture.live.Send(fixture.peer.signerID, []byte("first")) }()
 	select {
@@ -1179,7 +1181,7 @@ func assertCongestedPairOrder(t *testing.T) {
 
 		return false
 	}
-	t.Cleanup(fixture.relay.Attach(link))
+	t.Cleanup(fixture.relay.Attach(link).Withdraw)
 	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("rejected first local offer")))
 	accepting = true
 	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("later original")))

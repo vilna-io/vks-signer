@@ -81,7 +81,7 @@ type relayParty struct {
 	ended    *endedAttempts
 	adopted  *memoryAttempts
 	bindings *relayBindings
-	detach   func()
+	detach   workersannouncementresponder.Attachment
 }
 
 // The identity capabilities, with this party's real keys: the attestation
@@ -379,7 +379,7 @@ func newRelayParty(t *testing.T, hub *relayhubtest.Hub, now func() time.Time, ho
 	hub.Enrol(signerID, party.worker, public, encPublic)
 	party.detach = party.relay.Attach(hub.Link(signerID))
 
-	t.Cleanup(party.detach)
+	t.Cleanup(party.detach.Withdraw)
 
 	return party
 }
@@ -694,7 +694,7 @@ func TestResolveFindsNoHubSessionAttachedThroughTheRealRelay(t *testing.T) {
 	attempt := live.attempt()
 	manifest := live.accountM
 
-	live.parties[0].detach()
+	live.parties[0].detach.Withdraw()
 
 	_, _, err := live.parties[0].execution.RunDKG(t.Context(), mpc.DKGRequest{Attempt: attempt, Manifest: &manifest})
 
