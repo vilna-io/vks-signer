@@ -188,6 +188,10 @@ func TestAStateDependentRefusalReachesTheReactionAgainOnceTheStateMoved(t *testi
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
+	// The poll below pushes the same control again while an earlier push may
+	// still hold its key: that coalesces and offers the relay lane a lease
+	// extension, as many times as the poll happens to land in that window.
+	self.allowLeaseExtensions(t)
 
 	self.controls.reply = &pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,
