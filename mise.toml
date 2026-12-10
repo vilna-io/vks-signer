@@ -222,7 +222,7 @@ description = "Fail when go.mod/go.sum are not what `go mod tidy` would write"
 run = "go mod tidy -diff"
 
 [tasks."lint:pins"]
-description = "go.mod and this file pin the same Go, and go.mod carries no toolchain line"
+description = "go.mod and this file pin the same Go, go and gomigrate are plain version strings, and go.mod carries no toolchain line"
 # Two files name the toolchain and one of them names it twice over: [tools]
 # installs it locally, and `docker:build` passes the same value as the tag of
 # the image the service is compiled in. The official golang images set
@@ -244,6 +244,21 @@ if grep -q '^toolchain ' go.mod; then
   echo "go.mod carries a toolchain line; remove it" >&2
   exit 1
 fi
+# The image build task, the release workflow and local tooling read these two lines
+# as plain strings and nothing else. A table form (`go = { version = ... }`) renders
+# fine for mise and silently empties every one of those readers.
+for tool in go gomigrate; do
+  line=$(awk -v t="$tool" '/^\[/ { in_tools = ($0 == "[tools]") } in_tools && $0 ~ "^" t "[[:space:]]*=" { print; exit }' mise.toml)
+  if [ -z "$line" ]; then
+    [ "$tool" = go ] || continue
+    echo "mise.toml pins no go under [tools]" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$line" | grep -Eq '^[a-z]+ = "[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*(#.*)?$'; then
+    echo "$tool under [tools] is not written as name = \"x.y.z\" (spaces around the =): $line" >&2
+    exit 1
+  fi
+done
 '''
 
 [tasks."lint:goleak"]
@@ -356,7 +371,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:contracts", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:log-text", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "lint:workers", "vuln"]
+depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:contracts", "lint:docker", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:log-text", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "lint:workers", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.
@@ -464,3 +479,27 @@ flag "--tag <tag>" help="existing local image tag" default="local"
 flag "--platform <platform>" help="Linux execution platform" default="linux/amd64"
 '''
 run = 'bash build/image-smoke.sh "vks-signer:${usage_tag}" "$usage_platform"'
+
+[tasks."docker:check"]
+description = "Check the Dockerfile, build the image for the engine's platform, prove it meets the image contract, and remove it"
+tags = ["docker"]
+dir = "{{config_root}}"
+# Four steps: the engine's own Dockerfile checks, a build, `docker:prove` on what it
+# built, and removal of the tag it made, on failure too. The checks read the build
+# context `cbmpc-source` that only the candidate native stage uses, so an empty
+# directory stands in for it. The native build is slow; the platform is the engine's own.
+run = '''
+#!/usr/bin/env bash
+set -euo pipefail
+empty=$(mktemp -d)
+tag="check-$$"
+ref="vks-signer:$tag"
+trap 'rm -rf "$empty"; docker image rm "$ref" >/dev/null 2>&1 || true' EXIT
+docker buildx build --check -f build/Dockerfile \
+  --build-context "cbmpc-source=$empty" \
+  --build-arg GO_VERSION="{{ tools.go.version }}" \
+  --build-arg MIGRATE_VERSION="v{{ tools.gomigrate.version }}" \
+  .
+mise run docker:build --tag "$tag"
+mise run docker:prove "$ref" "${RELEASE_COMMIT:-{{vars.commit}}}"
+'''

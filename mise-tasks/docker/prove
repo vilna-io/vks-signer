@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+#MISE description="Prove a built image against the image contract: its config, its /app layout, and a restricted run of every binary"
+#MISE tags=["docker"]
+
+# Usage: mise run docker:prove <image> [<revision>]
+#
+# <image> is a local tag or `repository@sha256:...`. <revision> is the commit the
+# image was built from when the caller knows it (`docker:check` does); the revision
+# label must then equal it.
+#
+# Three groups of assertions, every failure collected before the task exits non-zero.
+#
+# config  (`docker image inspect`): the user is the numeric 65532:65532; the entrypoint
+#   is exactly what the Dockerfile's last ENTRYPOINT says, and null when it has none; the
+#   environment holds PATH, SSL_CERT_FILE and HEALTH_PORT and nothing else, so no
+#   GOMEMLIMIT or GOMAXPROCS (a declared value overrides the automatic limit the
+#   binaries apply to themselves) and no port variable that an `envDefault` already
+#   states; HEALTHCHECK runs /app/health; the version, revision and created labels are
+#   set, and the revision is a full 40-hex commit.
+#
+# layout  (`docker create`, one `docker export` listed with `tar -t` and `tar -tv`): /app holds every cmd/<binary>,
+#   /app/health, and with database/postgres/migrations the /app/migrate tool and
+#   exactly that directory's *.sql files under /app/db/migrations; read-only data a
+#   repository ships under /app/db/<name>/ is named after a file of database/<name>/;
+#   nothing else is there.
+#
+# run  (`docker run --rm --network none --read-only --user 65532:65532 --cap-drop ALL
+#   --security-opt no-new-privileges`, the posture of a locked-down deployment): `<binary> --version`
+#   of every binary answers with the commit the revision label carries, `migrate
+#   -version` answers the gomigrate pin of mise.toml, and /app/health exits 1 with
+#   nothing listening.
+#
+# There is deliberately no "starts with an empty environment and refuses" assertion:
+# whether a binary refuses is per binary, so a generic one would be flaky. Failing
+# closed on bad configuration is a Go-test matter.
+#
+# `--selftest` runs the checks on fixtures, without a container engine.
+set -eu
+
+failed=0
+fail() {
+  echo "docker:prove: $*" >&2
+  failed=1
+}
+
+dockerfile_path() {
+  if [ -f Dockerfile ]; then
+    echo Dockerfile
+  elif [ -f build/Dockerfile ]; then
+    echo build/Dockerfile
+  fi
+}
+
+# The Dockerfile's last ENTRYPOINT as compact JSON, or null.
+want_entrypoint() {
+  df=$(dockerfile_path)
+  line=$(grep -E '^ENTRYPOINT[[:space:]]' "$df" | tail -n1 || true)
+  if [ -z "$line" ]; then
+    echo null
+  else
+    printf '%s' "${line#ENTRYPOINT}" | tr -d ' '
+  fi
+}
+
+# `gomigrate = "x.y.z"` under [tools], the one place the pin is written.
+migrate_pin() {
+  sed -n 's/^gomigrate[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' mise.toml | head -n1
+}
+
+binaries() {
+  for d in cmd/*/; do
+    [ -d "$d" ] && basename "$d"
+  done
+  return 0
+}
+
+has_migrations() {
+  [ -d database/postgres/migrations ]
+}
+
+# check_config reads cfg_user, cfg_entry, cfg_env (one NAME=value per line),
+# cfg_health, cfg_version, cfg_revision, cfg_created and want_revision.
+check_config() {
+  [ "$cfg_user" = "65532:65532" ] || fail "config: User is '$cfg_user', want the numeric 65532:65532"
+
+  want=$(want_entrypoint)
+  [ "$cfg_entry" = "$want" ] || fail "config: Entrypoint is $cfg_entry, the Dockerfile says $want"
+
+  keys=$(printf '%s\n' "$cfg_env" | sed -n 's/=.*//p' | LC_ALL=C sort | tr '\n' ' ')
+  [ "$keys" = "HEALTH_PORT PATH SSL_CERT_FILE " ] ||
+    fail "config: Env names are [${keys% }], want exactly HEALTH_PORT PATH SSL_CERT_FILE"
+  port=$(printf '%s\n' "$cfg_env" | sed -n 's/^HEALTH_PORT=//p')
+  case $port in
+    '' | *[!0-9]*) fail "config: HEALTH_PORT is '$port', want a port number" ;;
+  esac
+
+  [ "$cfg_health" = '["CMD","/app/health"]' ] || fail "config: Healthcheck is $cfg_health, want [\"CMD\",\"/app/health\"]"
+
+  [ -n "$cfg_version" ] || fail "config: label org.opencontainers.image.version is empty"
+  [ -n "$cfg_created" ] || fail "config: label org.opencontainers.image.created is empty"
+  case $cfg_revision in
+    *[!0-9a-f]* | '') fail "config: revision label is '$cfg_revision', want a full 40-hex commit" ;;
+    *) [ "${#cfg_revision}" -eq 40 ] || fail "config: revision label is '$cfg_revision', want a full 40-hex commit" ;;
+  esac
+  if [ -n "$want_revision" ] && [ "$cfg_revision" != "$want_revision" ]; then
+    fail "config: revision label is $cfg_revision, the build was of $want_revision"
+  fi
+}
+
+# check_layout reads layout, the exact paths `tar -t` lists for the exported image, and
+# listing, what `tar -tv` prints: only the mode of a directory is read from it, because
+# the path column of a verbose listing is not reliable (links, spaces, tar flavours).
+check_layout() {
+  # Every directory under /app is one uid 65532 can enter: the others-execute bit.
+  # `COPY --chmod=0644` gives the directories it creates that mode too, and a
+  # migrations directory nobody can open fails at the first `migrate up`.
+  closed=$(printf '%s\n' "$listing" | awk '
+    substr($1, 1, 1) == "d" { p = $NF; sub(/^\.\//, "", p) }
+    substr($1, 1, 1) == "d" && (p == "app/" || p ~ /^app\//) && substr($1, 10, 1) !~ /[xt]/ { print "/" p }')
+  [ -z "$closed" ] || fail "layout: directories uid 65532 cannot enter: $(printf '%s' "$closed" | tr '\n' ' ')"
+  tagged=$(printf '%s\n' "$layout" | sed -e 's|^\./||' | grep '^app/' | grep -v '/$' |
+    awk -F/ '{ if ($2 == "db" && NF >= 4 && $3 != "migrations") print "D " $0; else print "C " $0 }' || true)
+  data=$(printf '%s\n' "$tagged" | sed -n 's/^D //p')
+  actual=$(printf '%s\n' "$tagged" | sed -n 's/^C //p' | LC_ALL=C sort)
+  expected=$(
+    for b in $(binaries); do echo "app/$b"; done
+    echo app/health
+    if has_migrations; then
+      echo app/migrate
+      for f in database/postgres/migrations/*.sql; do
+        [ -f "$f" ] && echo "app/db/migrations/$(basename "$f")"
+      done
+    fi
+  )
+  expected=$(printf '%s\n' "$expected" | LC_ALL=C sort)
+
+  # Read-only data a repository ships beside the migrations, app/db/<name>/<file>:
+  # each file is named after one in database/<name>/.
+  for path in $data; do
+    rest=${path#app/db/}
+    [ -f "database/${rest}" ] || fail "layout: /$path has no database/$rest to mirror"
+  done
+
+  missing=$(LC_ALL=C comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$actual"))
+  extra=$(LC_ALL=C comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$actual"))
+  [ -z "$missing" ] || fail "layout: missing from the image: $(printf '%s' "$missing" | tr '\n' ' ')"
+  [ -z "$extra" ] || fail "layout: not part of the contract: $(printf '%s' "$extra" | tr '\n' ' ')"
+}
+
+# check_version_line <binary> <output>
+check_version_line() {
+  rev=$cfg_revision
+  if ! printf '%s\n' "$2" | grep -Eq "^[^[:space:]]+ version=[^[:space:]]+ commit=${rev} build_time=[^[:space:]]+\$"; then
+    fail "run: $1 --version answered '$2', want '<name> version=<v> commit=$rev build_time=<t>'"
+  fi
+}
+
+# check_migrate_version <output>
+check_migrate_version() {
+  pin=$(migrate_pin)
+  [ -n "$pin" ] || { fail "run: mise.toml pins no gomigrate"; return 0; }
+  [ "$1" = "v$pin" ] || fail "run: migrate -version answered '$1', mise.toml pins v$pin"
+}
+
+check_health_exit() {
+  [ "$1" = 1 ] || fail "run: /app/health with nothing listening exited $1, want 1"
+}
+
+selftest() {
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir -p "$tmp/cmd/api" "$tmp/cmd/relay" "$tmp/database/postgres/migrations" "$tmp/database/verified_assets"
+  : > "$tmp/database/postgres/migrations/001_init.up.sql"
+  : > "$tmp/database/postgres/migrations/001_init.down.sql"
+  : > "$tmp/database/verified_assets/a.json"
+  printf 'FROM scratch\nENTRYPOINT ["/app/api"]\n' > "$tmp/Dockerfile"
+  printf '[tools]\ngomigrate = "4.20.1"\n' > "$tmp/mise.toml"
+  cd "$tmp"
+
+  # What `tar -tv` prints for each fixture path: directories end in a slash.
+  as_listing() {
+    awk '{ m = ($0 ~ /\/$/) ? "drwxr-xr-x" : "-rwxr-xr-x"; print m " 0/0 0 2026-01-01 00:00 " $0 }'
+  }
+  closed_dir() { # the listing with <dir> mode drw-r--r--
+    printf '%s\n' "$layout" | as_listing | sed "s|^drwxr-xr-x\(.* $1\)\$|drw-r--r--\1|"
+  }
+  good_config() {
+    cfg_user=65532:65532
+    cfg_entry='["/app/api"]'
+    cfg_env='PATH=/usr/bin
+SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+HEALTH_PORT=8002'
+    cfg_health='["CMD","/app/health"]'
+    cfg_version=v1.2.3
+    cfg_revision=0123456789abcdef0123456789abcdef01234567
+    cfg_created=2026-01-01T00:00:00Z
+    want_revision=$cfg_revision
+    layout='app/
+app/api
+app/relay
+app/health
+app/migrate
+app/db/
+app/db/migrations/
+app/db/migrations/001_init.up.sql
+app/db/migrations/001_init.down.sql
+app/db/verified_assets/
+app/db/verified_assets/a.json'
+    keep_listing=
+  }
+  good_run() {
+    check_version_line api "api version=v1.2.3 commit=$cfg_revision build_time=2026-01-01T00:00:00Z"
+    check_migrate_version v4.20.1
+    check_health_exit 1
+  }
+  case_fails() { # name, mutation
+    good_config
+    failed=0
+    eval "$2"
+    [ -n "$keep_listing" ] || listing=$(printf '%s\n' "$layout" | as_listing)
+    check_config
+    check_layout
+    good_run
+    [ "$failed" = 1 ] || { echo "selftest: the '$1' case passed" >&2; exit 1; }
+  }
+
+  good_config
+  listing=$(printf '%s\n' "$layout" | as_listing)
+  failed=0
+  check_config
+  check_layout
+  good_run
+  [ "$failed" = 0 ] || { echo "selftest: the good case failed" >&2; exit 1; }
+
+  (
+    exec 2>/dev/null
+    case_fails root-user 'cfg_user=root'
+    case_fails named-user 'cfg_user=nonroot:nonroot'
+    case_fails entrypoint-added "cfg_entry='[\"/app/relay\"]'"
+    case_fails entrypoint-missing 'cfg_entry=null'
+    case_fails gomemlimit "cfg_env=\"\$cfg_env
+GOMEMLIMIT=1GiB\""
+    case_fails no-health-port "cfg_env='PATH=/usr/bin
+SSL_CERT_FILE=/x'"
+    case_fails metrics-port "cfg_env=\"\$cfg_env
+METRICS_PORT=8003\""
+    case_fails shell-healthcheck "cfg_health='[\"CMD-SHELL\",\"curl x\"]'"
+    case_fails empty-version 'cfg_version='
+    case_fails short-revision 'cfg_revision=abc123; want_revision='
+    case_fails other-revision 'want_revision=ffffffffffffffffffffffffffffffffffffffff'
+    case_fails missing-binary "layout=\$(printf '%s\n' \"\$layout\" | grep -v '^app/relay\$')"
+    case_fails stray-file "layout=\"\$layout
+app/shell\""
+    case_fails stray-data "layout=\"\$layout
+app/db/verified_assets/b.json\""
+    case_fails missing-migration "layout=\$(printf '%s\n' \"\$layout\" | grep -v 'down.sql')"
+    case_fails extra-migration "layout=\"\$layout
+app/db/migrations/002.sql\""
+    case_fails closed-migrations-dir "listing=\$(closed_dir app/db/migrations/); keep_listing=1"
+    case_fails closed-db-dir "listing=\$(closed_dir app/db/); keep_listing=1"
+    case_fails no-migrate "layout=\$(printf '%s\n' \"\$layout\" | grep -v '^app/migrate\$')"
+
+    # Read-only files are what SQL files are; only directories must be enterable.
+    good_config
+    listing=$(printf '%s\n' "$layout" | as_listing | sed 's/^-rwxr-xr-x/-rw-r--r--/')
+    failed=0
+    check_layout
+    [ "$failed" = 0 ] || { echo "selftest: 0644 files failed the layout check" >&2; exit 1; }
+
+    good_config
+    failed=0
+    check_version_line api "api version=v1.2.3 commit=ffffffffffffffffffffffffffffffffffffffff build_time=x"
+    [ "$failed" = 1 ] || { echo "selftest: a --version line of another commit passed" >&2; exit 1; }
+    failed=0
+    check_version_line api "panic: boom"
+    [ "$failed" = 1 ] || { echo "selftest: a --version line that is no version passed" >&2; exit 1; }
+    failed=0
+    check_migrate_version v4.19.1
+    [ "$failed" = 1 ] || { echo "selftest: another migrate version passed" >&2; exit 1; }
+    failed=0
+    check_health_exit 0
+    [ "$failed" = 1 ] || { echo "selftest: a health probe that succeeds on nothing passed" >&2; exit 1; }
+  )
+}
+
+if [ "${1:-}" = "--selftest" ]; then
+  selftest
+  echo "docker:prove selftest OK"
+  exit 0
+fi
+
+image=${1:-}
+[ -n "$image" ] || { echo "usage: mise run docker:prove <image> [<revision>]" >&2; exit 2; }
+want_revision=${2:-}
+[ -n "$(dockerfile_path)" ] || { echo "docker:prove: no Dockerfile or build/Dockerfile here" >&2; exit 2; }
+
+# In a subshell: the fixtures change directory and set the variables the checks read.
+(selftest)
+
+inspect() { docker image inspect --format "$1" "$image"; }
+cfg_user=$(inspect '{{.Config.User}}')
+cfg_entry=$(inspect '{{json .Config.Entrypoint}}')
+cfg_env=$(inspect '{{range .Config.Env}}{{println .}}{{end}}')
+cfg_health=$(inspect '{{if .Config.Healthcheck}}{{json .Config.Healthcheck.Test}}{{else}}null{{end}}')
+cfg_version=$(inspect '{{index .Config.Labels "org.opencontainers.image.version"}}')
+cfg_revision=$(inspect '{{index .Config.Labels "org.opencontainers.image.revision"}}')
+cfg_created=$(inspect '{{index .Config.Labels "org.opencontainers.image.created"}}')
+check_config
+
+cid=$(docker create --entrypoint /app/health "$image")
+fs=$(mktemp)
+trap 'docker rm -f "$cid" >/dev/null 2>&1 || true; rm -f "$fs"' EXIT
+docker export "$cid" > "$fs"
+layout=$(tar -tf "$fs")
+listing=$(tar -tvf "$fs")
+check_layout
+
+# A locked-down deployment's posture: read-only root, the numeric user, no capabilities, no new
+# privileges, no network.
+restricted() {
+  docker run --rm --network none --read-only --user 65532:65532 \
+    --cap-drop ALL --security-opt no-new-privileges "$@"
+}
+for b in $(binaries); do
+  out=$(restricted --entrypoint "/app/$b" "$image" --version 2>&1) || out="exit $?: $out"
+  check_version_line "$b" "$out"
+done
+if has_migrations; then
+  out=$(restricted --entrypoint /app/migrate "$image" -version 2>&1) || out="exit $?: $out"
+  check_migrate_version "$out"
+fi
+code=0
+restricted --entrypoint /app/health "$image" >/dev/null 2>&1 || code=$?
+check_health_exit "$code"
+
+if [ "$failed" != 0 ]; then
+  echo "docker:prove: $image does not meet the image contract" >&2
+  exit 1
+fi
+echo "docker:prove OK: $image"

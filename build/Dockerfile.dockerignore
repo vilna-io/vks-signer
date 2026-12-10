@@ -12,6 +12,12 @@
 .env.*
 **/*.pem
 **/*.key
+**/*.p12
+
+# Local agent state may sit in any directory the image copies.
+**/.claude
+**/.superpowers
+**/.agent
 
 # Native objects and custody state are local to the host.
 build/.work
