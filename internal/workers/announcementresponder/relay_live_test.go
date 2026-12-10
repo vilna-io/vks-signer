@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -146,6 +148,14 @@ func (e *endedAttempts) Fail(
 	e.rows = append(e.rows, attemptID)
 
 	return true, nil
+}
+
+// peek reports the attempts ended so far without consuming them.
+func (e *endedAttempts) peek() []ids.AttemptID {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	return slices.Clone(e.rows)
 }
 
 func (e *endedAttempts) taken() []ids.AttemptID {
@@ -489,17 +499,19 @@ func relayRunDKG(t *testing.T, live *relayVault, attempt *account.Attempt) []mpc
 	results := make([]mpc.DKGResult, len(live.parties))
 	failures := make([]error, len(live.parties))
 
-	relayRun(t, len(live.parties), func(index int) {
+	relayRun(t, live, func(ctx context.Context, index int) error {
 		var release func()
 
 		results[index], release, failures[index] = live.parties[index].execution.RunDKG(
-			t.Context(), mpc.DKGRequest{Attempt: attempt, Manifest: &manifest})
+			ctx, mpc.DKGRequest{Attempt: attempt, Manifest: &manifest})
 
 		// This caller has no durable commit; release after consuming the result.
 		// Failures before registration have no release function.
 		if release != nil {
 			release()
 		}
+
+		return failures[index]
 	})
 
 	for index, err := range failures {
@@ -515,31 +527,160 @@ func relayRunDKG(t *testing.T, live *relayVault, attempt *account.Attempt) []mpc
 	return results
 }
 
-// relayRun executes fn for every party concurrently and waits for all of them.
-// A multi-party computation deadlocks if one side is late, so a bounded wait is
-// what turns a hang into a named failure.
-func relayRun(t *testing.T, parties int, fn func(index int)) {
+// relayRunTimeout bounds one multi-party computation. A computation deadlocks
+// if one side is late or has failed, so a bounded wait is what turns a hang
+// into a named failure.
+const relayRunTimeout = 2 * time.Minute
+
+// relayRunGrace is how long the parties still running get, after the first
+// failure or the timeout cancels them, to report what they stopped with.
+const relayRunGrace = 20 * time.Second
+
+// relayRun executes fn for every party concurrently and reports each party's
+// completion as it happens.
+//
+// The first party to fail cancels the others, so one failed party does not
+// look like a timeout of the whole ceremony while its peers wait for it. The
+// failure names every party's outcome. A timeout names which parties finished
+// and which did not, each error, and what the Hub double and each party's
+// relay saw, so a hang can be told apart from a lost frame.
+func relayRun(t *testing.T, live *relayVault, fn func(ctx context.Context, index int) error) {
 	t.Helper()
 
-	done := make(chan struct{})
+	type outcome struct {
+		index int
+		err   error
+		at    time.Duration
+	}
 
-	go func() {
-		defer close(done)
+	started := time.Now()
+	runContext, cancel := context.WithCancel(t.Context())
 
-		var waiting sync.WaitGroup
+	defer cancel()
 
-		for index := range parties {
-			waiting.Go(func() { fn(index) })
+	parties := len(live.parties)
+	outcomes := make(chan outcome, parties)
+
+	for index := range parties {
+		go func() {
+			err := fn(runContext, index)
+			outcomes <- outcome{index: index, err: err, at: time.Since(started)}
+		}()
+	}
+
+	report := make([]string, parties)
+	for index := range report {
+		report[index] = "still running"
+	}
+
+	record := func(done outcome) {
+		if done.err != nil {
+			report[done.index] = fmt.Sprintf("failed after %s: %v", done.at.Round(time.Millisecond), done.err)
+			t.Logf("party %d failed after %s: %v", done.index, done.at.Round(time.Millisecond), done.err)
+
+			return
 		}
 
-		waiting.Wait()
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Minute):
-		t.Fatal("the multi-party computation never finished")
+		report[done.index] = fmt.Sprintf("finished after %s", done.at.Round(time.Millisecond))
+		t.Logf("party %d finished after %s", done.index, done.at.Round(time.Millisecond))
 	}
+
+	// drain waits for the parties still running after the cancellation, so the
+	// report names how each of them ended and not only the one that began it.
+	drain := func(remaining int) {
+		grace := time.After(relayRunGrace)
+
+		for ; remaining > 0; remaining-- {
+			select {
+			case done := <-outcomes:
+				record(done)
+			case <-grace:
+				return
+			}
+		}
+	}
+
+	deadline := time.After(relayRunTimeout)
+
+	for remaining := parties; remaining > 0; {
+		select {
+		case done := <-outcomes:
+			remaining--
+
+			record(done)
+
+			if done.err != nil {
+				cancel()
+				drain(remaining)
+				t.Fatalf("party %d failed its multi-party computation first; every party:\n%s",
+					done.index, relayDiagnosis(live, report))
+			}
+		case <-deadline:
+			cancel()
+			drain(remaining)
+			t.Fatalf("the multi-party computation never finished within %s; every party:\n%s",
+				relayRunTimeout, relayDiagnosis(live, report))
+		}
+	}
+}
+
+// relayDiagnosis renders what a stuck or failed ceremony left behind: each
+// party's outcome, the attempts its relay plane ended, and for each party the
+// envelopes the Hub double spooled from it and to it, with how many of those
+// the recipient never admitted (the ones the Hub is still redelivering).
+func relayDiagnosis(live *relayVault, report []string) string {
+	var out strings.Builder
+
+	names := make(map[ids.SignerID]int, len(live.parties))
+	for index, party := range live.parties {
+		names[party.signerID] = index
+	}
+
+	for index, party := range live.parties {
+		sent, received := live.hub.SpooledFrom(party.signerID), live.hub.SpooledTo(party.signerID)
+
+		fmt.Fprintf(&out, "  party %d (%s): %s\n", index, party.signerID, report[index])
+		fmt.Fprintf(&out, "    sent %d envelopes, %d not admitted by their recipient", len(sent), unadmitted(sent))
+
+		for peer := range live.parties {
+			if peer == index {
+				continue
+			}
+
+			toPeer := 0
+
+			for _, row := range sent {
+				if names[row.Envelope().RecipientSignerID] == peer {
+					toPeer++
+				}
+			}
+
+			fmt.Fprintf(&out, "; %d to party %d", toPeer, peer)
+		}
+
+		fmt.Fprintf(&out, "\n    received %d envelopes, %d not admitted\n", len(received), unadmitted(received))
+		fmt.Fprintf(&out, "    attempts its relay ended: %d\n", len(party.ended.peek()))
+	}
+
+	fmt.Fprintf(&out, "  hub spooled %d envelopes, %d refusals", len(live.hub.Spooled()), len(live.hub.Refused()))
+
+	for _, refusal := range live.hub.Refused() {
+		fmt.Fprintf(&out, "\n    refusal: %s", refusal.Code)
+	}
+
+	return out.String()
+}
+
+func unadmitted(rows []relayhubtest.Spool) int {
+	count := 0
+
+	for _, row := range rows {
+		if !row.Accepted() {
+			count++
+		}
+	}
+
+	return count
 }
 
 func sortRelayParties(parties []*relayParty) {
@@ -795,7 +936,7 @@ func TestALateRuntimeStillReachesTheSameKey(t *testing.T) {
 	// without ever exercising hold-and-redeliver.
 	var held atomic.Pointer[ids.MessageID]
 
-	relayRun(t, len(live.parties), func(index int) {
+	relayRun(t, live, func(ctx context.Context, index int) error {
 		if index == 2 {
 			messageID, waited := awaitHeldEnvelope(
 				func() []relayhubtest.Spool { return live.hub.SpooledTo(late.signerID) },
@@ -810,7 +951,7 @@ func TestALateRuntimeStillReachesTheSameKey(t *testing.T) {
 		var release func()
 
 		results[index], release, failures[index] = live.parties[index].execution.RunDKG(
-			t.Context(), mpc.DKGRequest{Attempt: attempt, Manifest: &manifest})
+			ctx, mpc.DKGRequest{Attempt: attempt, Manifest: &manifest})
 
 		// relayRunDKG's own reasoning: this test is its own caller, and
 		// releases the moment it has read the result, standing in for the
@@ -818,6 +959,8 @@ func TestALateRuntimeStillReachesTheSameKey(t *testing.T) {
 		if release != nil {
 			release()
 		}
+
+		return failures[index]
 	})
 
 	// Asserted here, on the test goroutine, and before every other assertion:

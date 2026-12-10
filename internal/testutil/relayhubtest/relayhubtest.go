@@ -53,6 +53,8 @@ type Spool struct {
 	envelope  pairing.Envelope
 	recipient ids.SignerID
 	accepted  bool
+	// offeredAt is when the Serve loop last pushed this row at its recipient.
+	offeredAt time.Time
 }
 
 // Envelope reports the exact sealed frame this relay row carries, for a test
@@ -114,6 +116,13 @@ func (h *Hub) Enrol(
 // yet. It is far shorter than the Hub's own five seconds so a ceremony under
 // test finishes in a test's time rather than a deployment's.
 const deliveryTick = 2 * time.Millisecond
+
+// redeliveryGap is the least time between two pushes of one unaccepted row.
+// Every push is answered with an acknowledgement through the recipient's
+// bounded outbound lane, so a row pushed on every tick floods that lane with
+// duplicate acknowledgements whenever the recipient's writer is slower than
+// the tick, and the lane then refuses the recipient's own new envelopes.
+const redeliveryGap = 50 * time.Millisecond
 
 // Serve runs the delivery loop until ctx ends. One loop for the whole hub is
 // enough: every recipient's own admission is serialized by its relay plane.
@@ -257,7 +266,7 @@ func (h *Hub) store(sender ids.SignerID, env pairing.Envelope) {
 
 	if !known {
 		h.spool = append(h.spool, Spool{
-			envelope: env, recipient: env.RecipientSignerID, accepted: false,
+			envelope: env, recipient: env.RecipientSignerID, accepted: false, offeredAt: time.Time{},
 		})
 	}
 
@@ -289,10 +298,13 @@ func (h *Hub) complete(receipt pairing.RelayReceipt) {
 func (h *Hub) deliverPending(ctx context.Context) {
 	h.mu.Lock()
 	pending := make([]Spool, 0, len(h.spool))
+	now := time.Now()
 
-	for _, row := range h.spool {
-		if !row.accepted {
-			pending = append(pending, row)
+	for index := range h.spool {
+		row := &h.spool[index]
+		if !row.accepted && now.Sub(row.offeredAt) >= redeliveryGap {
+			row.offeredAt = now
+			pending = append(pending, *row)
 		}
 	}
 
