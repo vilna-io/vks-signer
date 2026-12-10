@@ -84,8 +84,7 @@ func (Buf) GoString() string { return redacted }
 // EVERY verb rather than the five that consult Stringer. fmt reaches a
 // Stringer only for %v, %s, %q, %x and %X; %d, %b, %o, %c and %U fall
 // through to the reflection printer, which reads the unexported field and
-// prints the secret's bytes. Phase 1 shipped that gap and its final review
-// named it, so this type closes it here.
+// prints the secret's bytes. This type closes that gap here.
 //
 // fmt consults Formatter before Stringer and GoStringer, so String and
 // GoString below are no longer what fmt calls. They stay because they are

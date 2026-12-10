@@ -35,7 +35,7 @@ WHERE state IN ('pending_decision', 'approved')
   AND expires_at <= $1
 `
 
-// The sweep half of the R-11c rule, as it applies to a transaction intent:
+// The sweep half of the expiry rule, as it applies to a transaction intent:
 // an intent whose window elapsed expires with a failure code, because
 // transactions_lifecycle_shape_check demands one in the expired state -- an
 // expired intent failed to be decided or signed in time, and the code is the

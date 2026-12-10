@@ -2,13 +2,32 @@
 
 A threshold-signing node with separate management API and key-share worker processes.
 
-[Apache-2.0 license](LICENSE) · [Security reporting](SECURITY.md)
-
 VKS Signer is a self-hosted threshold-signing node. It separates the management HTTP API from the worker that holds encrypted key shares and participates in signing over authenticated gRPC.
 
-## Get started
+## Quick start
 
-Follow [first launch](docs/first-launch.md) using the [Docker Compose bundle](deploy/compose.yaml). It starts PostgreSQL, runs migrations, waits for the signing worker to become ready and starts the management API. Images use `latest`; building from source is optional. Keep the node up to date using the documented update steps. The API requires local authentication.
+The [Docker Compose bundle](deploy/compose.yaml) starts PostgreSQL, runs migrations, waits for the signing worker to become ready and starts the management API. Download the bundle that matches the image into a new directory, then configure and start it as [first launch](docs/first-launch.md) describes:
+
+```sh
+mkdir -m 0700 vks-signer
+cd vks-signer
+IMAGE=ghcr.io/vilna-io/vks-signer:latest
+docker pull "$IMAGE"
+REVISION="$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+curl --fail --fail-early --location --remote-name-all \
+  "https://raw.githubusercontent.com/vilna-io/vks-signer/${REVISION}/deploy/{compose.yaml,.env.example,postgres-init.sql,Caddyfile}"
+cp .env.example .env
+chmod 0600 .env
+```
+
+The API requires local authentication. Keep the node up to date using the documented update steps.
+
+## Binaries
+
+| Binary | Role | Docs |
+|---|---|---|
+| `api` | Authenticated management HTTP API for pairing, approvals, transactions and audit. | [Overview](docs/overview.md) |
+| `signer` | Key-share worker owning node identity, authenticated relay envelopes and native signing attempts. | [Overview](docs/overview.md) |
 
 ## Development
 
@@ -21,16 +40,21 @@ Native compilation supports Linux and macOS on amd64 and arm64. Docker builds ta
 
 ## Documentation
 
-- [Overview](docs/overview.md)
-- [First launch](docs/first-launch.md)
-- [Development](docs/development.md)
-- [Decision log](docs/decisions.md)
-- [Environment reference](docs/environments.md)
-- [PostgreSQL and recovery](docs/postgres.md)
-- [Owner provisioning and recovery](docs/local-auth-operations.md)
-- [Cryptographic requirements](docs/reference/cryptographic-requirements.md)
-- [Compatibility and security constraints](docs/reference/security-constraints.md)
-- [Release requirements](docs/release.md)
-- [Documentation index](docs/index.md)
+| Document | What it answers |
+|---|---|
+| [Overview](docs/overview.md) | What the node is for, who calls it, what it owns and promises, and what it does not do |
+| [First launch](docs/first-launch.md) | Installing, starting, updating and recovering a node |
+| [Development](docs/development.md) | Tasks, the native library, tests and generated files |
+| [Decision log](docs/decisions.md) | The choices this project made for itself, and what each one cost |
+| [Environment reference](docs/environments.md) | Every variable each binary declares, generated from the config structs |
+| [PostgreSQL and recovery](docs/postgres.md) | Roles, grants, provisioning, backup and restore |
+| [Owner provisioning and recovery](docs/local-auth-operations.md) | Local owner activation, credentials and recovery |
+| [Cryptographic requirements](docs/reference/cryptographic-requirements.md) | The protocol and key-handling requirements |
+| [Compatibility and security constraints](docs/reference/security-constraints.md) | What must not change |
+| [Release requirements](docs/release.md) | What a release needs before it ships |
 
-No production deployment or publication is performed by contributor checks.
+A catalog that reads [`catalog-info.yaml`](catalog-info.yaml) serves the same documents as a site rooted at [`docs/index.md`](docs/index.md). Contributor checks publish and deploy nothing. To report a vulnerability, follow the [security policy](SECURITY.md).
+
+## License
+
+[Apache-2.0](LICENSE)

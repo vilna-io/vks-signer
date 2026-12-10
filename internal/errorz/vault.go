@@ -22,7 +22,7 @@ var (
 	// VaultManifestInvalid: the announced manifest failed vks-core's own
 	// structural validation — the version, roster, rule coverage or window
 	// shape. The hub is untrusted, so this door refuses rather than stores
-	// (task-18; the code is this service's own formulation).
+	// (the code is this service's own formulation).
 	VaultManifestInvalid = New(
 		"vault.manifest_invalid",
 		InvalidArgument,
@@ -32,7 +32,7 @@ var (
 	// VaultNotParticipant: the roster of the announced vault does not name
 	// this signer. A vault this signer is not in is somebody else's business,
 	// and storing it would put this signer's row in a workflow it can never
-	// execute (task-18; the code is this service's own formulation).
+	// execute (the code is this service's own formulation).
 	VaultNotParticipant = New(
 		"vault.not_participant",
 		InvalidArgument,

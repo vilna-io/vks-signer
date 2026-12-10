@@ -78,10 +78,8 @@ func TestBufDoesNotLeakThroughNumericVerbs(t *testing.T) {
 
 	// fmt consults Stringer for %v, %s, %q, %x and %X only. Every other verb
 	// falls through to the reflection printer, which reads the unexported
-	// field and prints raw bytes -- phase 1 shipped exactly this gap
-	// and its final review named it ("%d still prints raw key bytes: it needs
-	// fmt.Formatter, not Stringer"). The global constraint does not exempt a
-	// verb, so neither does this type.
+	// field and prints raw bytes. No verb is exempt, so neither is this type
+	// ("%d still prints raw key bytes: it needs fmt.Formatter, not Stringer").
 	rendered := map[string]string{
 		"%d": fmt.Sprintf("%d", buf),
 		"%x": fmt.Sprintf("%x", buf),

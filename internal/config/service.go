@@ -187,10 +187,10 @@ type HubSessionConfig struct {
 	// DialTimeout bounds establishing the channel and the stream. It never
 	// bounds the session that follows.
 	DialTimeout time.Duration `env:"SIGNER_HUB_DIAL_TIMEOUT" envDefault:"10s" validate:"gt=0"`
-	// HandshakeTimeout bounds waiting for the Hub's signed hello.
+	// HandshakeTimeout bounds waiting for the coordinator's signed hello.
 	HandshakeTimeout time.Duration `env:"SIGNER_HUB_HANDSHAKE_TIMEOUT" envDefault:"10s" validate:"gt=0"`
 	// HeartbeatInterval is how often this signer beats, and how often it
-	// checks how long the Hub has been silent.
+	// checks how long the coordinator has been silent.
 	HeartbeatInterval time.Duration `env:"SIGNER_HUB_HEARTBEAT_INTERVAL" envDefault:"10s" validate:"gt=0"`
 	// HeartbeatTimeout is how much silence a session tolerates before
 	// treating the connection as dead. It must be strictly greater than the
@@ -216,9 +216,9 @@ type HubSessionConfig struct {
 // PairingConfig configures the one in-memory enrollment attempt an API
 // process may hold.
 type PairingConfig struct {
-	// AttemptTTL caps how long a pending Hub pairing — and the enrollment
+	// AttemptTTL caps how long a pending pairing — and the enrollment
 	// token inside it — may live in this process's memory. It is a ceiling on
-	// top of the Hub's own token expiry, never an extension of it: the attempt
+	// top of the coordinator's own token expiry, never an extension of it: the attempt
 	// ends at whichever comes first.
 	AttemptTTL time.Duration `env:"SIGNER_PAIRING_ATTEMPT_TTL" envDefault:"15m" validate:"gt=0"`
 }
@@ -237,7 +237,7 @@ type HubTransportConfig struct {
 	// Plaintext explicitly permits an unencrypted local development endpoint.
 	// Production connections verify TLS certificate and endpoint name by default.
 	Plaintext bool `env:"SIGNER_HUB_PLAINTEXT" envDefault:"false"`
-	// CAFile optionally adds PEM trust roots for the hub certificate. Empty uses
+	// CAFile optionally adds PEM trust roots for the coordinator certificate. Empty uses
 	// system roots. It cannot be combined with plaintext and never disables name verification.
 	CAFile string `env:"SIGNER_HUB_CA_FILE"`
 }

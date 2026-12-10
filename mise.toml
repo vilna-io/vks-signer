@@ -213,6 +213,22 @@ description = "Lint the workflow files themselves"
 # them.
 run = "actionlint .github/workflows/*.yml"
 
+[tasks."lint:docs"]
+description = "The document set, its links and its public README order"
+env = { PUBLIC = "1" }
+file = "mise-tasks/lint/docs"
+
+# The public profile: this repository is public, so the history lint also rejects plan
+# rule ids anywhere, tracked agent files and every exemption.
+[tasks."lint:history"]
+description = "No comment, live document or name carries the project's history"
+env = { PUBLIC = "1" }
+file = "mise-tasks/lint/history"
+
+[tasks."lint:prose"]
+description = "The documentation lane: lint:docs, lint:history and lint:catalog, the shell gates a prose-only change needs"
+depends = ["lint:docs", "lint:history", "lint:catalog"]
+
 [tasks."lint:tidy"]
 description = "Fail when go.mod/go.sum are not what `go mod tidy` would write"
 # The Docker build compares vendor/ against go.mod and passes whenever those two
@@ -371,7 +387,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:contracts", "lint:docker", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:locks", "lint:log-text", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "lint:workers", "vuln"]
+depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:contracts", "lint:docker", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:history", "lint:locks", "lint:log-text", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "lint:workers", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.

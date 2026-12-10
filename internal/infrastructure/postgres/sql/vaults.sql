@@ -74,7 +74,7 @@ SELECT count(*)
 FROM vaults
 WHERE coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[]);
 
--- The sweep half of the R-11c rule: an invitation whose window elapsed
+-- The sweep half of the expiry rule: an invitation whose window elapsed
 -- without a manager decision expires in the database, not only in the code
 -- that judges wall-clock time. The decision columns stay empty, which is the
 -- shape vaults_lifecycle_shape_check demands of the expired state.

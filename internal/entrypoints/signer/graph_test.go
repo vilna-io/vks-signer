@@ -116,7 +116,7 @@ func binaryGraph(t *testing.T) []listedPackage {
 	return packages
 }
 
-// The two halves of the R-22e pin, checked on the same artifact
+// The two halves of the single-secp256k1 pin, checked on the same artifact
 // the rule is about.
 //
 // vks-core/chain/evm brings go-ethereum, which binds ITS OWN vendored

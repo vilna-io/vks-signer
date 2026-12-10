@@ -137,12 +137,47 @@ if grep -q 'backstage.io/techdocs-ref' catalog-info.yaml; then
       # language, and the pointer in the source is what carries a reader to it
       # (a translated page would otherwise have to appear twice).
       case ${page##*/} in *.[a-z][a-z].md) continue ;; esac
+      # Process documents are not part of the documentation set.
+      case $page in superpower[s]/*|evidence/*|decisions/*) continue ;; esac
       echo "$nav" | grep -qxF "$page" || { echo "$dir/$page is in the document set but absent from mkdocs.yml's nav"; fail=1; }
     done
   fi
 elif [ -f mkdocs.yml ]; then
   echo "mkdocs.yml exists but no techdocs-ref annotation points at it — the site would be built by nobody"
   fail=1
+fi
+
+# The README and the site's front page say the same thing twice, so they are compared:
+# the links of the README's Documentation table equal the links of docs/index.md, paths
+# normalised to the repository root.
+link_targets() { # file, directory prefix of the file's own links
+  grep -o '](\([^)]*\))' | sed -e 's/^](//' -e 's/)$//' -e 's/#.*$//' -e 's|^\./||' |
+    grep -v -e '^$' -e '^https\{0,1\}:' -e '^mailto:' | sed "s|^|$1|" | sort -u
+}
+if [ -f README.md ] && [ -f docs/index.md ] && grep -q '^## Documentation' README.md; then
+  readme_set=$(awk '/^## Documentation/ { on = 1; next } /^## / { on = 0 } on && /^\|/ { print }' README.md | link_targets "")
+  index_set=$(link_targets docs/ <docs/index.md)
+  if [ "$readme_set" != "$index_set" ]; then
+    echo "the README's Documentation table and docs/index.md link different pages:"
+    # shellcheck disable=SC2116,SC2086
+    echo "  README:   $(echo $readme_set)"
+    # shellcheck disable=SC2116,SC2086
+    echo "  index.md: $(echo $index_set)"
+    fail=1
+  fi
+fi
+
+# With two or more binaries the README's Binaries table lists exactly the cmd/ directories.
+if [ -f README.md ] && [ "$(echo "$binaries" | grep -c .)" -ge 2 ]; then
+  listed=$(awk '/^## Binaries/ { on = 1; next } /^## / { on = 0 } on && /^\| *`/ { sub(/^\| *`/, ""); sub(/`.*$/, ""); print }' README.md | sort)
+  if [ "$listed" != "$binaries" ]; then
+    echo "the README's Binaries table and cmd/ disagree:"
+    # shellcheck disable=SC2116,SC2086
+    echo "  cmd/:   $(echo $binaries)"
+    # shellcheck disable=SC2116,SC2086
+    echo "  README: $(echo $listed)"
+    fail=1
+  fi
 fi
 
 exit $fail

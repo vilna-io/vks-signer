@@ -14,7 +14,7 @@ APIEnv is the complete environment read by the API process.
  - 
    - `SIGNER_HUB_PLAINTEXT` (default: `false`) - Plaintext explicitly permits an unencrypted local development endpoint.
 Production connections verify TLS certificate and endpoint name by default.
-   - `SIGNER_HUB_CA_FILE` - CAFile optionally adds PEM trust roots for the hub certificate. Empty uses
+   - `SIGNER_HUB_CA_FILE` - CAFile optionally adds PEM trust roots for the coordinator certificate. Empty uses
 system roots. It cannot be combined with plaintext and never disables name verification.
  - 
    - `API_DATABASE_URL` (**required**, non-empty) - URL is the API-role PostgreSQL connection URL.
@@ -76,9 +76,9 @@ zerolog accepts fatal, panic and disabled as well, and all three silence
 the process including its own startup lines, so the range check turns a
 deployment typo into a loud boot failure instead of a mute binary.
  - 
-   - `SIGNER_PAIRING_ATTEMPT_TTL` (default: `15m`) - AttemptTTL caps how long a pending Hub pairing — and the enrollment
+   - `SIGNER_PAIRING_ATTEMPT_TTL` (default: `15m`) - AttemptTTL caps how long a pending pairing — and the enrollment
 token inside it — may live in this process's memory. It is a ceiling on
-top of the Hub's own token expiry, never an extension of it: the attempt
+top of the coordinator's own token expiry, never an extension of it: the attempt
 ends at whichever comes first.
 
 ## SignerEnv
@@ -88,7 +88,7 @@ SignerEnv is the complete environment read by the signer process.
  - 
    - `SIGNER_HUB_PLAINTEXT` (default: `false`) - Plaintext explicitly permits an unencrypted local development endpoint.
 Production connections verify TLS certificate and endpoint name by default.
-   - `SIGNER_HUB_CA_FILE` - CAFile optionally adds PEM trust roots for the hub certificate. Empty uses
+   - `SIGNER_HUB_CA_FILE` - CAFile optionally adds PEM trust roots for the coordinator certificate. Empty uses
 system roots. It cannot be combined with plaintext and never disables name verification.
  - 
    - `SIGNER_DATABASE_URL` (**required**, non-empty) - URL is the signer-role PostgreSQL connection URL.
@@ -104,9 +104,9 @@ deadlines and cancellation still apply.
  - 
    - `SIGNER_HUB_DIAL_TIMEOUT` (default: `10s`) - DialTimeout bounds establishing the channel and the stream. It never
 bounds the session that follows.
-   - `SIGNER_HUB_HANDSHAKE_TIMEOUT` (default: `10s`) - HandshakeTimeout bounds waiting for the Hub's signed hello.
+   - `SIGNER_HUB_HANDSHAKE_TIMEOUT` (default: `10s`) - HandshakeTimeout bounds waiting for the coordinator's signed hello.
    - `SIGNER_HUB_HEARTBEAT_INTERVAL` (default: `10s`) - HeartbeatInterval is how often this signer beats, and how often it
-checks how long the Hub has been silent.
+checks how long the coordinator has been silent.
    - `SIGNER_HUB_HEARTBEAT_TIMEOUT` (default: `30s`) - HeartbeatTimeout is how much silence a session tolerates before
 treating the connection as dead. It must be strictly greater than the
 interval above, or a single late beat ends a healthy session -- and
