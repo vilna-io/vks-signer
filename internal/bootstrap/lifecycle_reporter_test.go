@@ -25,6 +25,7 @@ func TestReportShutdownDeliversFailureBeforeFlushReturns(t *testing.T) {
 		outcome func(*testing.T) error
 		failure bool
 		message string
+		absent  string
 	}{
 		{name: "clean", outcome: func(*testing.T) error { return nil }},
 		{name: "signal", outcome: reporterSignalOutcome},
@@ -34,7 +35,13 @@ func TestReportShutdownDeliversFailureBeforeFlushReturns(t *testing.T) {
 			failure: true,
 			message: "configured failure",
 		},
-		{name: "panic", outcome: reporterPanicOutcome, failure: true, message: "configured panic"},
+		{
+			name:    "panic",
+			outcome: reporterPanicOutcome,
+			failure: true,
+			message: "panic: string",
+			absent:  "configured panic",
+		},
 		{name: "cleanup", outcome: reporterCleanupOutcome, failure: true, message: "configured cleanup failure"},
 	}
 	for _, test := range cases {
@@ -50,6 +57,11 @@ func TestReportShutdownDeliversFailureBeforeFlushReturns(t *testing.T) {
 			delivery := <-deliveries
 			require.NoError(t, delivery.err)
 			require.Contains(t, string(delivery.body), test.message)
+
+			if test.absent != "" {
+				require.NotContains(t, string(delivery.body), test.absent, "a panic's value is never reported")
+			}
+
 			var event map[string]any
 			require.NoError(t, json.Unmarshal(bytes.Split(delivery.body, []byte("\n"))[2], &event))
 			data := event
@@ -59,6 +71,12 @@ func TestReportShutdownDeliversFailureBeforeFlushReturns(t *testing.T) {
 			require.Equal(t, "signer", custom["binary"])
 			require.Equal(t, "none", custom["commit"])
 			require.Equal(t, "unknown", custom["build_time"])
+
+			contexts, ok := data["contexts"].(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, map[string]any{"message": "process finished with error"}, contexts["report"])
+
+			require.Empty(t, data["server_name"], "the reporting host's name is cleared")
 		})
 	}
 }
@@ -110,6 +128,7 @@ func configureReporterSink(t *testing.T) <-chan reporterDelivery {
 		config.ReporterConfig{
 			DSN:         secret.Value(server.URL[:7] + "fixture@" + server.URL[7:] + "/1"),
 			Environment: "staging",
+			SampleRate:  1,
 		},
 		"signer",
 	))

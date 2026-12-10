@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/gokern/watchdog"
@@ -171,12 +170,18 @@ func (m *Metrics) Shutdown() {
 	log.Info().Msg("metrics server shutdown complete")
 }
 
+// serviceMetricPrefix is the namespace of this process's own metrics: the product
+// name in the character set a Prometheus metric name allows. It is a literal so the
+// exposed name is greppable and a rename of the product cannot move it unseen;
+// TestServiceMetricPrefixIsTheProductName pins that the two agree.
+const serviceMetricPrefix = "vks_signer"
+
 // buildInfoCollector exposes the same build identity as the startup banner.
 func buildInfoCollector() prometheus.Collector {
 	info := appinfo.Current()
 
 	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Namespace: metricNamespace(),
+		Namespace: serviceMetricPrefix,
 		Name:      "build_info",
 		Help: "Identity of the running build, as a constant 1 labelled by the " +
 			"version, commit and build time it was built from.",
@@ -186,20 +191,4 @@ func buildInfoCollector() prometheus.Collector {
 			"build_time": info.BuildTime,
 		},
 	}, func() float64 { return 1 })
-}
-
-// metricNamespace is appinfo.Current().Name in the character set a
-// Prometheus metric name allows. It is the only place the product's
-// identity is spelled as a metric prefix -- deriving it here rather than
-// declaring a second constant is what keeps a rename from having to find
-// this one.
-func metricNamespace() string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
-			return r
-		default:
-			return '_'
-		}
-	}, appinfo.Current().Name)
 }

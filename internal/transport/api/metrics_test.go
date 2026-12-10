@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/testutil/expositiontest"
@@ -36,7 +37,7 @@ func TestGeneratedServerRecordsIntoTheProvidedMeterProvider(t *testing.T) {
 
 	meterProvider, err := bootstrap.NewMeterProvider(metrics.Registry(), "api")
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, bootstrap.ShutdownMeterProvider(t.Context(), meterProvider)) })
+	t.Cleanup(func() { bootstrap.ShutdownMeterProvider(t.Context(), meterProvider) })
 
 	dependencies := &deps{identity: stubIdentity{metadata: testIdentity(t)}}
 
@@ -46,6 +47,7 @@ func TestGeneratedServerRecordsIntoTheProvidedMeterProvider(t *testing.T) {
 			testRequestTimeout,
 		),
 		apimiddleware.MaxInFlight(testMaxInFlight),
+		tracenoop.NewTracerProvider(),
 		meterProvider,
 		apimiddleware.AllowedOrigins{"https://signer.example"},
 	)
@@ -101,7 +103,7 @@ func TestAPIExpositionShapeGolden(t *testing.T) {
 
 	meterProvider, err := bootstrap.NewMeterProvider(metrics.Registry(), "api")
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, bootstrap.ShutdownMeterProvider(t.Context(), meterProvider)) })
+	t.Cleanup(func() { bootstrap.ShutdownMeterProvider(t.Context(), meterProvider) })
 
 	dependencies := &deps{identity: stubIdentity{metadata: testIdentity(t)}}
 
@@ -109,6 +111,7 @@ func TestAPIExpositionShapeGolden(t *testing.T) {
 		apihandlers.New(dependencies.complete(t)),
 		apimiddleware.RequestTimeout(testRequestTimeout),
 		apimiddleware.MaxInFlight(testMaxInFlight),
+		tracenoop.NewTracerProvider(),
 		meterProvider,
 		apimiddleware.AllowedOrigins{"https://signer.example"},
 	)

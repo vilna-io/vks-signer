@@ -125,7 +125,7 @@ func HTTPServerTask(
 	}
 
 	task := taskgroup.NewTask(func(_ context.Context) error {
-		log.Info().Str("service", name).Str("address", listener.Addr().String()).Msg("http server serving")
+		log.Info().Str("server", name).Str("address", listener.Addr().String()).Msg("http server serving")
 
 		serveErr := server.Serve(listener)
 
@@ -164,7 +164,7 @@ func (d serverDrain) interrupt(_ error) {
 
 	d.withdraw()
 
-	log.Info().Str("service", d.name).Dur("delay", d.routingDelay).
+	log.Info().Str("server", d.name).Dur("delay", d.routingDelay).
 		Msg("http server draining: readiness withdrawn, still accepting")
 
 	time.Sleep(d.routingDelay)
@@ -174,7 +174,7 @@ func (d serverDrain) interrupt(_ error) {
 
 	shutdownErr := d.server.Shutdown(shutdownContext)
 	if shutdownErr == nil {
-		log.Info().Str("service", d.name).Msg("http server shutdown complete")
+		log.Info().Str("server", d.name).Msg("http server shutdown complete")
 
 		return
 	}
@@ -183,21 +183,21 @@ func (d serverDrain) interrupt(_ error) {
 	// would outlive the task group and reach a process whose pool is closed
 	// and whose key custody is zeroized. Cancel their contexts, sever the
 	// connections, and give them a bounded moment to return.
-	log.Warn().Err(shutdownErr).Str("service", d.name).Dur("timeout", d.shutdownTimeout).
+	log.Warn().Err(shutdownErr).Str("server", d.name).Dur("timeout", d.shutdownTimeout).
 		Msg("http server drain timed out, forcing close")
 
 	d.unwind()
 
 	closeErr := d.server.Close()
 	if closeErr != nil {
-		log.Warn().Err(closeErr).Str("service", d.name).Msg("http server close failed")
+		log.Warn().Err(closeErr).Str("server", d.name).Msg("http server close failed")
 	}
 
 	if !waitBounded(d.handlers, forceCloseGrace) {
 		// The process is exiting either way: a handler that ignores both a
 		// cancelled context and a closed connection is a warning, never an
 		// error that would outrank why the task group is stopping.
-		log.Warn().Str("service", d.name).Dur("grace", forceCloseGrace).
+		log.Warn().Str("server", d.name).Dur("grace", forceCloseGrace).
 			Msg("http handlers still running after a forced close, abandoning")
 	}
 }

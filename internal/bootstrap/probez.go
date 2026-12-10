@@ -17,16 +17,17 @@ const probezShutdownTimeout = 5 * time.Second
 // loading configuration, before anything slower can hang without the startup
 // probe ever answering.
 //
+// The server's own lines go through the process logger (newSlogLogger), so they
+// are JSON like every other line and the process writes no start line of its own.
+//
 // The bind failure is returned rather than panicked on: a port already in use
 // is an ordinary startup failure, reported the same way every other bootstrap
 // step reports one.
 func InitProbez(port int, opts ...probez.Option) error {
-	err := probez.Start(port, opts...)
+	err := probez.Start(port, append([]probez.Option{probez.WithLogger(newSlogLogger())}, opts...)...)
 	if err != nil {
 		return werr.Wrapf(err, "starting the health probe server")
 	}
-
-	log.Info().Str("address", probez.Addr()).Msg("health probes listening")
 
 	return nil
 }
@@ -45,9 +46,5 @@ func ShutdownProbez() {
 	err := probez.Close(ctx)
 	if err != nil {
 		log.Warn().Err(err).Dur("timeout", probezShutdownTimeout).Msg("health probe shutdown timed out, abandoning")
-
-		return
 	}
-
-	log.Info().Msg("health probe shutdown complete")
 }

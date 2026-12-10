@@ -69,6 +69,9 @@ components:
   domain_secret:  { in: internal/domain/secret/** }
   domain_mpc:     { in: internal/domain/mpc/** }
   # --- service-specific ---
+  # reason: the report seam is a leaf (log and forward an error to the reporter the process registered); the layers that end an error where they handle it import it
+  report:         { in: internal/report/** }
+  # --- service-specific ---
   # reason: the HTTP transport subpackages depend one way: the root composes, handlers use decode, encode and problem
   transport_api:            { in: internal/transport/api }
   transport_api_handlers:   { in: internal/transport/api/handlers/** }
@@ -316,7 +319,11 @@ deps:
   # --- service-specific ---
   # reason: middleware refuses before any handler runs and writes the refusal as problem does; it records the activity decode reads
   transport_api_middleware:
-    mayDependOn: [domain, transport_api_decode, transport_api_problem]
+    mayDependOn: [domain, report, transport_api_decode, transport_api_problem]
+  # --- service-specific ---
+  # reason: problem reports an error it answers as the service's own defect through the report seam
+  transport_api_problem:
+    mayDependOn: [report]
   # --- service-specific ---
   # reason: each infrastructure adapter may import only the domain vocabulary it implements
   infrastructure_authcrypto:

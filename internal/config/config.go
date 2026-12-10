@@ -82,6 +82,24 @@ type ReporterConfig struct {
 	DSN secret.Value `env:"SENTRY_DSN"`
 	// Environment selects the deployment bucket and refuses misspelled names.
 	Environment string `env:"SENTRY_ENVIRONMENT" envDefault:"development" validate:"oneof=development staging production"`
+	// SampleRate is the fraction of reports that leave the process, from 0 to 1.
+	// It is range-checked because the client's own option clamps an out-of-range
+	// value in silence and reads 0.0 as 1.0, so 0 for "off" would mean the
+	// opposite. Here 0 means off: no client is built, the branch an unset DSN takes.
+	SampleRate float64 `env:"SENTRY_SAMPLE_RATE" envDefault:"1" validate:"gte=0,lte=1"`
+}
+
+// TracingConfig configures the OpenTelemetry trace pipeline. The sampler is
+// deliberately not a field: the SDK reads OTEL_TRACES_SAMPLER and its argument
+// itself.
+type TracingConfig struct {
+	// Endpoint is the full URL spans are posted to, path included
+	// (http://collector:4318/v1/traces), and reaches the exporter untouched.
+	// Unset means no exporter: the tracer still runs, so trace ids reach the logs
+	// and the process joins the traces of the services that call it. Set, it has to
+	// be an absolute http or https URL, checked at load because the exporter would
+	// not complain about a malformed one.
+	Endpoint secret.Value `env:"OTEL_TRACES_ENDPOINT" validate:"omitempty,http_url"`
 }
 
 // validateListenAddress is hostname_port plus exactly one allowance: port 0,

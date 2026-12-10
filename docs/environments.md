@@ -59,6 +59,17 @@ tests use.
  - 
    - `SENTRY_DSN` - DSN is the operator-managed error destination. Empty disables reporting.
    - `SENTRY_ENVIRONMENT` (default: `development`) - Environment selects the deployment bucket and refuses misspelled names.
+   - `SENTRY_SAMPLE_RATE` (default: `1`) - SampleRate is the fraction of reports that leave the process, from 0 to 1.
+It is range-checked because the client's own option clamps an out-of-range
+value in silence and reads 0.0 as 1.0, so 0 for "off" would mean the
+opposite. Here 0 means off: no client is built, the branch an unset DSN takes.
+ - 
+   - `OTEL_TRACES_ENDPOINT` - Endpoint is the full URL spans are posted to, path included
+(http://collector:4318/v1/traces), and reaches the exporter untouched.
+Unset means no exporter: the tracer still runs, so trace ids reach the logs
+and the process joins the traces of the services that call it. Set, it has to
+be an absolute http or https URL, checked at load because the exporter would
+not complain about a malformed one.
  - 
    - `LOG_LEVEL` (default: `info`) - Level is the minimum severity logged, trace (-1) through error (3).
 zerolog accepts fatal, panic and disabled as well, and all three silence
@@ -119,6 +130,17 @@ binds an ephemeral port, which is what tests use.
  - 
    - `SENTRY_DSN` - DSN is the operator-managed error destination. Empty disables reporting.
    - `SENTRY_ENVIRONMENT` (default: `development`) - Environment selects the deployment bucket and refuses misspelled names.
+   - `SENTRY_SAMPLE_RATE` (default: `1`) - SampleRate is the fraction of reports that leave the process, from 0 to 1.
+It is range-checked because the client's own option clamps an out-of-range
+value in silence and reads 0.0 as 1.0, so 0 for "off" would mean the
+opposite. Here 0 means off: no client is built, the branch an unset DSN takes.
+ - 
+   - `OTEL_TRACES_ENDPOINT` - Endpoint is the full URL spans are posted to, path included
+(http://collector:4318/v1/traces), and reaches the exporter untouched.
+Unset means no exporter: the tracer still runs, so trace ids reach the logs
+and the process joins the traces of the services that call it. Set, it has to
+be an absolute http or https URL, checked at load because the exporter would
+not complain about a malformed one.
  - 
    - `LOG_LEVEL` (default: `info`) - Level is the minimum severity logged, trace (-1) through error (3).
 zerolog accepts fatal, panic and disabled as well, and all three silence

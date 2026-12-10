@@ -9,6 +9,49 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 11. One report seam, a type-only tracer, and log texts that are fixed literals
+
+**Date:** 2026-12-10 · **Status:** accepted
+
+**Context.** Errors reached the tracker through three paths (the exit funnel's bridge and two
+direct captures in the HTTP transport), the panic report carried the panic's value as its
+message, the Sentry client dropped request and user data in a hook that also served as a
+scrubber, probe-server lines were plain text beside the JSON lines, and the process had no
+tracer, so the decode error ogen puts on a span (it quotes a byte of the refused value) had
+nowhere to go yet.
+
+**Decision.**
+- `internal/report` is the one place an error that ends where it is handled is written down
+  and handed on: `report.Error(ctx, err, msg)` logs at error level, then forwards the
+  original value to the reporter `bootstrap` registers. The reporter tags the report with
+  `trace_id` and `span_id` when the context carries a valid span and attaches the call site's
+  text as context. Only `bootstrap` imports `sentry-go`. The process stays off any shared
+  logging module, so the seam and its two log hooks (trace ids, context fields) live here.
+- A recovered panic is reported as `panics.Describe`: the panic's type and frames, never its
+  value, which is whatever the panicking code passed. The HTTP barrier, the exit funnel and
+  the supervisor's fatal line all use it, and the HTTP text is `HTTP handler panicked`.
+- The client options are one function with a test that names every field set and requires
+  the rest to be zero. The one `BeforeSend` clears the host name of an operator-run binary
+  and edits no error value. `SENTRY_SAMPLE_RATE` (default 1, 0 disables) is read like the other
+  services', and an empty DSN is a warning that names the environment. The client's own
+  diagnostics stay on, forwarded as one fixed warning: it is the only signal of a failed
+  delivery from a binary the operator runs.
+- Both processes build a tracer provider and the W3C propagator at startup. Nothing is
+  exported until `OTEL_TRACES_ENDPOINT` names a collector; the boot line says which it is.
+  The generated server receives its provider through `httpchain.TypeOnlyErrors`, so a span
+  records an error's type and a fixed withheld text, never the decoder's message. The SDK's
+  own diagnostics are written as one fixed warning with the SDK's constant text as a field.
+  Shutdown of the tracer and the meter provider is a warning and is not joined into the
+  process's result.
+- Log messages are fixed literals (`mise run lint:log-text`, and `Msgf` is refused by the
+  linter); listener lines name the listener in a `server` field, and the probe server logs
+  through the process logger instead of printing its own lines.
+
+**Consequences.** No wire, schema or stored byte changes. An error report now carries the
+panic's type where it carried its value, and loses the request method it used to attach (the
+method is on the log line). A 5xx access line stays at error level. The empty-DSN line is a
+warning where it was informational.
+
 ## 10. Started follows the graph, the watchdog arms after started, and a signal during the boot fails the boot
 
 **Date:** 2026-12-09 · **Status:** accepted

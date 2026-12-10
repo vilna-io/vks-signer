@@ -207,7 +207,9 @@ func TestTransportFailureCarriesNoEndpoint(t *testing.T) {
 
 	endpoint := "http://NODE_USER_SENTINEL:NODE_PASSWORD_SENTINEL@" + address + "/wallet_PATH_SENTINEL"
 
-	got := New(time.Second).Lookup(t.Context(), rpcsource.Config{Endpoint: endpoint}, "bip122:"+genesis[:32], []tc.Outpoint{{}})
+	got := New(
+		time.Second,
+	).Lookup(t.Context(), rpcsource.Config{Endpoint: endpoint}, "bip122:"+genesis[:32], []tc.Outpoint{{}})
 
 	require.Len(t, got, 1)
 

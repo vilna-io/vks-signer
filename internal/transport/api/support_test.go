@@ -22,6 +22,8 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	"go.opentelemetry.io/otel/trace"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
@@ -171,6 +173,8 @@ type deps struct {
 	// auth, when set, stands in for the bearer-checking service the boundary
 	// fixture provides; the sentinel table sets it to refuse operations.
 	auth apihandlers.AuthService
+	// tracer, when set, is the provider the generated server records its spans on.
+	tracer trace.TracerProvider
 	// requestTimeout and maxInFlight override the chain's own bounds.
 	// Left zero, newTestServer applies the same generous
 	// defaults production configuration does, so every test that does not
@@ -242,14 +246,21 @@ func newTestServer(t *testing.T, dependencies *deps) *httptest.Server {
 		maxInFlight = testMaxInFlight
 	}
 
-	// A no-op provider: this suite exercises the HTTP contract, not the
-	// metrics bridge, which internal/bootstrap's own tests cover.
+	// A no-op meter provider: this suite exercises the HTTP contract, not the
+	// metrics bridge, which internal/bootstrap's own tests cover. The tracer is a
+	// no-op unless a test hands in a recording one.
+	var tracer trace.TracerProvider = tracenoop.NewTracerProvider()
+	if dependencies.tracer != nil {
+		tracer = dependencies.tracer
+	}
+
 	handler, err := transportapi.NewHandler(
 		apihandlers.New(dependencies.complete(t)),
 		apimiddleware.RequestTimeout(
 			requestTimeout,
 		),
 		apimiddleware.MaxInFlight(maxInFlight),
+		tracer,
 		metricnoop.NewMeterProvider(),
 		apimiddleware.AllowedOrigins{"https://signer.example"},
 	)

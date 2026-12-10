@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 
-	"github.com/getsentry/sentry-go"
-	"github.com/rs/zerolog/log"
+	"github.com/vilna-io/vks-signer/internal/report"
 )
 
 // reportUnclassified reports an error nothing classified, once, at the place it
 // is answered as this service's own defect: one structured error line and one
-// capture. A request that ended on its own terms (its budget expired or its
+// report. A request that ended on its own terms (its budget expired or its
 // caller left) is a bound working as designed and is not reported; a catalog
 // sentinel is a public outcome and never reaches here.
 //
@@ -22,7 +21,5 @@ func reportUnclassified(ctx context.Context, err error) {
 		return
 	}
 
-	log.Error().Ctx(ctx).Err(err).Msg("unclassified request failure")
-
-	sentry.CurrentHub().Clone().CaptureException(err)
+	report.Error(ctx, err, "unclassified request failure")
 }
