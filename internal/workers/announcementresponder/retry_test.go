@@ -2,6 +2,7 @@ package announcementresponder
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -261,20 +262,25 @@ func TestRecoveredMissingOrdinalReachesRecipientExactlyOnce(t *testing.T) {
 func TestRetryNaturalLeaseCancellationExcludesAnOtherwiseOpenAttempt(t *testing.T) {
 	t.Parallel()
 
-	fixture := newUnopenedFixture(t, storedAttempts{})
-	fixture.binding.ExpiresAtUnixMs = fixture.now.Add(25 * time.Millisecond).UnixMilli()
-	fixture.open(t)
-	attached, session, now := manualRetry(t, fixture)
-	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("ends at the actual lease timer")))
-	select {
-	case <-fixture.live.ctx.Done():
-	case <-time.After(time.Second):
-		t.Fatal("the owning natural lease timer never canceled the attempt")
-	}
-	require.False(t, fixture.live.isClosed(), "test must reach ctx cancellation before lifecycle close")
-	*now = now.Add(time.Second)
-	require.Zero(t, fixture.relay.retryPass(attached).offered)
-	require.Len(t, session.sent(), 1)
+	// The lease timer and the retry clock run on the bubble's fake clock, so
+	// the lease cannot lapse while the first frame is still being sealed.
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newUnopenedFixture(t, storedAttempts{})
+		fixture.binding.ExpiresAtUnixMs = fixture.now.Add(25 * time.Millisecond).UnixMilli()
+		fixture.open(t)
+		attached, session, now := manualRetry(t, fixture)
+		require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("ends at the actual lease timer")))
+		require.Len(t, session.sent(), 1, "the live attempt did not offer its first frame")
+		require.NoError(t, fixture.live.ctx.Err(), "the lease ended before the clock advanced")
+
+		time.Sleep(25 * time.Millisecond)
+		synctest.Wait()
+		require.Error(t, fixture.live.ctx.Err(), "the lease timer never canceled the attempt")
+		require.False(t, fixture.live.isClosed(), "test must reach ctx cancellation before lifecycle close")
+		*now = now.Add(time.Second)
+		require.Zero(t, fixture.relay.retryPass(attached).offered)
+		require.Len(t, session.sent(), 1)
+	})
 }
 
 func TestRetryTraversalSurvivesReceiptRemovalAndNewAttempts(t *testing.T) {
