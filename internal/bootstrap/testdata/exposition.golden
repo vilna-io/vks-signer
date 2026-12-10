@@ -1,0 +1,21 @@
+go_* floor
+pgx_pool_acquire_duration_seconds_total counter
+pgx_pool_acquire_total counter
+pgx_pool_acquired_connections gauge
+pgx_pool_canceled_acquire_total counter
+pgx_pool_empty_acquire_total counter
+pgx_pool_idle_connections gauge
+pgx_pool_max_connections gauge
+pgx_pool_total_connections gauge
+process_* floor
+promhttp_* floor
+vks_signer_build_info gauge build_time,commit,version
+watchdog_live gauge
+watchdog_track_fresh gauge track
+watchdog_track_oldest_unit_seconds gauge track
+watchdog_track_overflows_total counter track
+watchdog_track_peak_silence_seconds gauge track
+watchdog_track_peak_unit_seconds gauge track
+watchdog_track_seen gauge track
+watchdog_track_silence_seconds gauge track
+watchdog_track_units_in_flight gauge track
