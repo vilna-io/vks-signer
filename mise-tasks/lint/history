@@ -7,7 +7,7 @@
 # Four scopes:
 #   a  the comment text (after `//`, `--` or `#`) of *.go *.sql *.sh *.yaml *.yml *.toml
 #      *.proto, Dockerfile*, .env.example and mise-tasks/**; Cyrillic there is a finding too
-#   b  every *.md outside docs/process/, docs/evidence/ and the decision logs
+#   b  every *.md outside the process trees and the decision logs
 #   c  catalog-info.yaml, mkdocs.yml, .golangci.yaml and .go-arch-lint.yml, whole files
 #   d  tracked names: a path matching (task|gate|wave|topic|phase)[-_]?<digit> or c<digit>_
 #      outside the process trees, and a Go test named TestGate<N>, TestTask<N>, TestWave<N>
@@ -56,7 +56,7 @@ PATTERNS=(
   'fix round##a review round'
   '(plan|design) §##a pointer into a plan'
   '\bR-[0-9]+[a-z]\b##a plan rule id'
-  'docs/process/[^[:space:]`).,;:]##a pointer into the process tree'
+  'docs/superpower[s]/[^[:space:]`).,;:]##a pointer into the process tree'
 )
 CYRILLIC=$'[\320-\323][\200-\277]'
 RULE_CITATION='\bR-?[0-9]+[a-z]\b'
@@ -74,7 +74,7 @@ check() (
   : >"$tmp/hits"
 
   common=(':(exclude)vendor' ':(exclude,glob)**/vendor/**' ':(exclude)mise-tasks/lint/history' ':(exclude,glob)**/mise-tasks/lint/history')
-  process=(':(exclude)docs/process' ':(exclude)docs/evidence')
+  process=(':(exclude,glob)docs/superpower[s]/**' ':(exclude)docs/evidence')
   logs=(':(exclude)docs/decisions.md' ':(exclude)docs/decisions.ru.md' ':(exclude)docs/decisions')
   if [ -n "$public" ]; then process=(); logs=(); fi
   code=('*.go' '*.sql' '*.sh' '*.yaml' '*.yml' '*.toml' '*.proto' '*Dockerfile*' '*.env.example' 'mise-tasks')
@@ -175,7 +175,7 @@ check() (
   git grep --untracked -I -n -E -e "$union" -- catalog-info.yaml mkdocs.yml .golangci.yaml .go-arch-lint.yml "${common[@]}" >"$tmp/c.raw" 2>/dev/null || true
   scope "$tmp/c.raw" 0 0
 
-  git ls-files --cached --others --exclude-standard | grep -v -E '^vendor/|/vendor/|^docs/process/|^docs/evidence/' |
+  git ls-files --cached --others --exclude-standard | grep -v -E '^vendor/|/vendor/|^docs/superpower[s]/|^docs/evidence/' |
     grep -E '(^|/)(task|gate|wave|topic|phase)[-_]?[0-9]|(^|/)c[0-9][a-z]?_' |
     awk -v tab="$tab" '{ print $0 ":1" tab "a file named after a plan label: rename it for what it holds" tab $0 }' >>"$tmp/hits" || true
   git grep --untracked -n -E '^func Test(Gate|Task|Wave)[0-9]' -- '*_test.go' "${common[@]}" |
@@ -187,7 +187,7 @@ check() (
     extract "$tmp/l.raw" "$tmp/k" "$tmp/t" 0
     classify "$tmp/k" "$tmp/t" "$RULE_CITATION" "a plan rule id in a public repository"
     git ls-files --cached --others --exclude-standard |
-      grep -E '(^|/)(CLAUD[E]\.md|AGENTS\.md)$|^\.clau[d]e/|^docs/process/|^docs/evidence/' | grep -v '^vendor/' |
+      grep -E '(^|/)(CLAUD[E]\.md|AGENTS\.md)$|^\.clau[d]e/|^docs/superpower[s]/|^docs/evidence/' | grep -v '^vendor/' |
       awk '{ print $0 ":1: a public repository carries no agent file and no process tree" }' >>"$tmp/plain" || true
   fi
 
@@ -197,7 +197,7 @@ check() (
 )
 
 fixture() { # <dir>: a clean repository
-  mkdir -p "$1/internal/x" "$1/docs/process/plans" "$1/vendor/v" "$1/mise-tasks/lint"
+  mkdir -p "$1/internal/x" "$1/docs/superpower""s/plans" "$1/vendor/v" "$1/mise-tasks/lint"
   git -C "$1" init -q
   cat >"$1/internal/x/x.go" <<'GO'
 package x
@@ -208,7 +208,7 @@ var label = "Task 5" // a string, not a topic label for the reader
 GO
   printf '# Title\n\nAn overview.\n' >"$1/README.md"
   printf '## 3. A choice\n\n**Date:** 2026-01-01 · **Status:** accepted\n\nGate 8 and Top''ic 3 are history here.\n' >"$1/docs/decisions.md"
-  printf 'Gate 8, Task 9, Top''ic 3, T10-''O1.\n' >"$1/docs/process/plans/p.md"
+  printf 'Gate 8, Task 9, Top''ic 3, T10-''O1.\n' >"$1/docs/superpower""s/plans/p.md"
   printf '// Gate 8\n' >"$1/vendor/v/v.go"
   printf '#!/usr/bin/env bash\n# Prints the version.\n' >"$1/mise-tasks/lint/ok"
   printf 'name: x\n' >"$1/catalog-info.yaml"
@@ -250,7 +250,7 @@ selftest() (
   bad shell-comment mise-tasks/lint/s '#!/usr/bin/env bash\n# wave-11 leftovers\n'
   bad dockerfile-comment Dockerfile 'FROM scratch\n# Phase 2 image\n'
   bad plan-rule-id internal/x/r.go 'package x\n\n// Rule R-11''c applies.\n'
-  bad process-pointer internal/x/p.go 'package x\n\n// See docs/process/plans/p.md.\n'
+  bad process-pointer internal/x/p.go 'package x\n\n// See docs/superpower''s/plans/p.md.\n'
   bad cyrillic-comment internal/x/c.go 'package x\n\n// Привет, комментарий.\n'
   bad markdown docs/overview.md '# Overview\n\nThis follows Top''ic 12.\n'
   bad markdown-owner docs/development.md '# Development\n\nThe owner ruling decides it.\n'
@@ -292,15 +292,15 @@ selftest() (
   bad inherited-late docs/inh4.md '# Inherited\n\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n<!-- lint:history file: inherited from other@abc1234 -->\nTop''ic 3.\n'
   bad inherited-in-fence docs/inh5.md '# Inherited\n\n```\n<!-- lint:history file: inherited from other@abc1234 -->\n```\nTop''ic 3.\n'
   bad inherited-short-sha docs/inh6.md '# Inherited\n\n<!-- lint:history file: inherited from other@abc12 -->\n\nTop''ic 3.\n'
-  good pinned-short-sha docs/pin2.md '# Pin\n\nSee [it](https://github.com/o/r/blob/abc1234/docs/process/plans/p.md).\n'
-  good process-root-sentence docs/root2.md '# Root\n\nPlans live under `docs/process/`. Nothing else.\n\nOr docs/process/.\n'
+  good pinned-short-sha docs/pin2.md '# Pin\n\nSee [it](https://github.com/o/r/blob/abc1234/docs/superpower''s/plans/p.md).\n'
+  good process-root-sentence docs/root2.md '# Root\n\nPlans live under `docs/superpower''s/`. Nothing else.\n\nOr docs/superpower''s/.\n'
   bad hyphen-task internal/x/ht.go 'package x\n\n// see task-7 for details\n'
   bad sql-comment-on db/c.sql "COMMENT ON COLUMN t.c IS 'Why it exists\n  (design Top""ic 7)';\n"
   good sql-comment-on-clean db/c2.sql "COMMENT ON COLUMN t.c IS 'Why it exists';\n"
   good sql-comment-on-held db/c3.sql "-- lint:history a lifecycle example\nCOMMENT ON COLUMN t.c IS 'Phase 2 of the lifecycle';\n"
-  good pinned-process-link docs/pin.md '# Pin\n\nSee [it](https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/docs/process/plans/p.md).\n'
-  bad unpinned-process-link docs/unpin.md '# Pin\n\nSee [it](https://github.com/o/r/blob/main/docs/process/plans/p.md).\n'
-  good process-root-named docs/root.md '# Root\n\nPlans live under `docs/process/` and nowhere else.\n'
+  good pinned-process-link docs/pin.md '# Pin\n\nSee [it](https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/docs/superpower''s/plans/p.md).\n'
+  bad unpinned-process-link docs/unpin.md '# Pin\n\nSee [it](https://github.com/o/r/blob/main/docs/superpower''s/plans/p.md).\n'
+  good process-root-named docs/root.md '# Root\n\nPlans live under `docs/superpower''s/` and nowhere else.\n'
   good size-unit docs/size.md '# Size\n\nA payload of top''ic 96 B is fine.\n'
 
   # A tree outside a repository is a finding, not a silent pass.
@@ -311,17 +311,17 @@ selftest() (
   pub() { PUBLIC=1 check "$1"; }
   fixture "$tmp/pub-ok"; printf '# Title\n\nA signer.\n' >"$tmp/pub-ok/README.md"
   printf 'package x\n\n// An invoice leaves pending only through MarkPaid.\n' >"$tmp/pub-ok/internal/x/x.go"
-  rm -rf "$tmp/pub-ok/docs/process" "$tmp/pub-ok/docs/decisions.md"
+  rm -rf "$tmp/pub-ok/docs/superpower""s" "$tmp/pub-ok/docs/decisions.md"
   out=$(pub "$tmp/pub-ok"); [ -z "$out" ] || fail "a clean public tree reported: $out"
   pbad() { # <name> <path> <content>
-    d="$tmp/pub-$1"; fixture "$d"; rm -rf "$d/docs/process" "$d/docs/decisions.md"
+    d="$tmp/pub-$1"; fixture "$d"; rm -rf "$d/docs/superpower""s" "$d/docs/decisions.md"
     mkdir -p "$d/$(dirname "$2")"; printf '%b' "$3" >"$d/$2"
     out=$(pub "$d"); [ -n "$out" ] || fail "the public profile passed $1"
   }
   pbad rule-id internal/x/r.go 'package x\n\n// Rule R-11''c.\n'
   pbad agent-file AGENTS.md '# Agents\n'
   pbad assistant-dir .clau''de/settings.json '{}\n'
-  pbad process-tree docs/process/plans/p.md '# Plan\n'
+  pbad process-tree docs/superpower''s/plans/p.md '# Plan\n'
   pbad hold internal/x/h.go 'package x\n\n// lint:history a reason\n// Phase 2\n'
   pbad decision-log docs/decisions.md '## 1. A\n\nTop''ic 3.\n'
 )

@@ -65,7 +65,7 @@ git -c core.quotePath=false ls-files --cached --others --exclude-standard >"$tmp
   exit 1
 }
 sort -u "$tmp/files.raw" | while IFS= read -r f; do [ -e "$f" ] && printf '%s\n' "$f"; done >"$tmp/files" || true
-pages=$(grep '\.md$' "$tmp/files" | grep -v -e '^vendor/' -e '^docs/process/' -e '^docs/evidence/' || true)
+pages=$(grep '\.md$' "$tmp/files" | grep -v -e '^vendor/' -e '^docs/superpower[s]/' -e '^docs/evidence/' || true)
 
 case $pages in
   *\ *) echo "a documentation path contains a space, which this gate cannot follow:"; echo "$pages" | grep ' '; exit 1 ;;
@@ -272,7 +272,7 @@ sub path_check {
   $w =~ s/:\d+(?:-\d+)?$//;
   $w =~ s{/+$}{};
   return if $files->{$w} || $imps->{$w};
-  return if $w =~ m{^docs/(?:process|evidence)$};   # the process trees are named as locations
+  return if $w =~ m{^docs/(?:superpower[s]|evidence)$};   # the process trees are named as locations
   if ($w =~ /^(.+?)\.([A-Z][A-Za-z0-9_]*)(?:\.[A-Za-z0-9_]+)*(?:\(\))?$/ && ($files->{$1} || 0) == 2) {
     print $sy "$f\t$ln\t$t\t$1\t$2\n";
     return;
@@ -323,9 +323,9 @@ for page in $pages; do
     # only in a plan is restated in the page first. A decision log is history and
     # may name a plan.
     case $resolved in
-      docs/process/*)
+      docs/superpower[s]/*)
         if ! is_log "$page"; then
-          echo "$page: link -> $link points into docs/process/; a live page does not depend on the process tree"
+          echo "$page: link -> $link points into a process tree; a live page does not depend on the process tree"
           fail=1
         fi
         ;;
