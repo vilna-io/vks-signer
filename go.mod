@@ -13,13 +13,14 @@ require (
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/getsentry/sentry-go v0.50.0
 	github.com/go-faster/jx v1.2.0
+	github.com/go-logr/logr v1.4.4
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/gokern/errorz v0.0.0-20261206234611-6aeaa48b2fe7
-	github.com/gokern/httpchain v0.0.0-20261209025905-22837e69ebb2
+	github.com/gokern/httpchain v0.0.0-20261209215841-e828c0078f0b
 	github.com/gokern/null v1.0.1-0.20261206234138-6ffc35c1002a
 	github.com/gokern/paging v0.0.0-20261206234616-e98ac9f74829
-	github.com/gokern/panics v1.0.1-0.20261206234146-ec7806089eef
-	github.com/gokern/probez v0.2.0
+	github.com/gokern/panics v1.0.1-0.20261209215833-c8200f78f557
+	github.com/gokern/probez v0.2.1-0.20261209214055-0d67eabff5bf
 	github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892
 	github.com/gokern/taskgroup v1.3.1-0.20261209054348-8e3975cdb0a8
 	github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3
@@ -44,6 +45,7 @@ require (
 	github.com/vilna-io/vks-openapi/signer v0.0.0-20261203073720-fcf073e6021e
 	github.com/vilna-io/vks-proto/vks/relay v0.0.0-20261203084404-df9fed64851c
 	go.opentelemetry.io/otel v1.47.0
+	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.47.0
 	go.opentelemetry.io/otel/exporters/prometheus v0.69.0
 	go.opentelemetry.io/otel/metric v1.47.0
 	go.opentelemetry.io/otel/sdk v1.47.0
@@ -83,6 +85,7 @@ require (
 	github.com/btcsuite/btcd/txscript/v2 v2.0.1 // indirect
 	github.com/btcsuite/btclog v1.0.0 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
+	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/consensys/gnark-crypto v0.22.0 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
@@ -105,13 +108,13 @@ require (
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/go-faster/errors v0.8.0 // indirect
 	github.com/go-faster/yaml v0.4.6 // indirect
-	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-playground/locales v0.14.2 // indirect
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/golang/mock v1.6.0 // indirect
 	github.com/google/subcommands v1.2.0 // indirect
+	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/holiman/uint256 v1.3.2 // indirect
 	github.com/huandu/xstrings v1.6.6 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
@@ -165,8 +168,10 @@ require (
 	github.com/xrash/smetrics v0.0.0-20261013231157-39c47d93efba // indirect
 	github.com/yusufpapurcu/wmi v1.2.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
-	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0 // indirect
+	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.70.0 // indirect
+	go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.47.0 // indirect
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
+	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
 	golang.org/x/exp v0.0.0-20261201173642-769317750722 // indirect

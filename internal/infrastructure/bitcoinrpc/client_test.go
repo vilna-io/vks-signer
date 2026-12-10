@@ -3,6 +3,7 @@ package bitcoinrpc
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -190,4 +191,30 @@ func TestUnreachableSourceReturnsOnlyStableReason(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, "unavailable", got[0].Status)
 	require.Equal(t, tc.ReasonUnreachable, got[0].Reason)
+}
+
+// A transport failure is answered as a reason and nothing else: the endpoint, which
+// carries the node's credentials in its userinfo, never reaches a result a caller
+// could log or report.
+func TestTransportFailureCarriesNoEndpoint(t *testing.T) {
+	t.Parallel()
+
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	address := listener.Addr().String()
+	require.NoError(t, listener.Close())
+
+	endpoint := "http://NODE_USER_SENTINEL:NODE_PASSWORD_SENTINEL@" + address + "/wallet_PATH_SENTINEL"
+
+	got := New(
+		time.Second,
+	).Lookup(t.Context(), rpcsource.Config{Endpoint: endpoint}, "bip122:"+genesis[:32], []tc.Outpoint{{}})
+
+	require.Len(t, got, 1)
+
+	rendered := fmt.Sprintf("%+v", got)
+	for _, sentinel := range []string{"NODE_USER_SENTINEL", "NODE_PASSWORD_SENTINEL", "PATH_SENTINEL", address} {
+		require.NotContains(t, rendered, sentinel)
+	}
 }

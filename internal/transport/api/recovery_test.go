@@ -8,6 +8,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/report"
 )
 
 // a handler panic behind the real chain must not reach net/http's own
@@ -22,7 +24,7 @@ func TestAPanickingHandlerIsRecoveredAsAProblem(t *testing.T) {
 
 	var out bytes.Buffer
 
-	log.Logger = zerolog.New(&out)
+	log.Logger = zerolog.New(&out).Hook(report.ContextFields{})
 	t.Cleanup(func() { log.Logger = previous })
 
 	panicValue := "deliberate panic for TestAPanickingHandlerIsRecoveredAsAProblem"
@@ -38,8 +40,10 @@ func TestAPanickingHandlerIsRecoveredAsAProblem(t *testing.T) {
 
 	logged := out.String()
 	require.Contains(t, logged, "\"level\":\"error\"")
-	require.Contains(t, logged, panicValue)
-	require.Contains(t, logged, "\"stack\"")
+	require.Contains(t, logged, "\"message\":\"HTTP handler panicked\"")
+	require.Contains(t, logged, "\"error\":\"panic: string\"")
+	require.NotContains(t, logged, panicValue, "the line names the panic's type, never its value")
+	require.Contains(t, logged, "\"stack\"", "the frames stay on the line for an operator with no reporter")
 
 	// The server itself is still serving: a second, unrelated request behind
 	// the same chain succeeds.

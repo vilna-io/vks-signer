@@ -18,6 +18,7 @@ import (
 	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/require"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
@@ -104,6 +105,7 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 		attempt,
 		config.PairingConfig{AttemptTTL: time.Minute},
 		config.APIHTTPConfig{RequestTimeout: 5 * time.Second, MaxInFlight: 32},
+		tracenoop.NewTracerProvider(),
 		metricnoop.NewMeterProvider(),
 		insecure.NewCredentials(),
 		fixture.service,

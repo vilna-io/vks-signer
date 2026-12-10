@@ -8,6 +8,7 @@ import (
 	"github.com/google/wire"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -33,7 +34,7 @@ import (
 
 // Wire assembles the API process's storage, application and HTTP adapters.
 //
-// The pool, custodian, lifecycle, pending enrollment and meter provider are
+// The pool, custodian, lifecycle, pending enrollment and the tracer and meter providers are
 // process-owned inputs; this graph does not construct or close them. Enrollment
 // tokens are zeroized on process exit. Pairing and HTTP configuration also arrive
 // from the composition root rather than being read inside transport adapters.
@@ -44,6 +45,7 @@ func Wire(
 	attempt *pairingservice.Attempt,
 	pairing config.PairingConfig,
 	httpCfg config.APIHTTPConfig,
+	tracerProvider trace.TracerProvider,
 	meterProvider metric.MeterProvider,
 	hubTransport credentials.TransportCredentials,
 	authService *authservice.Service,

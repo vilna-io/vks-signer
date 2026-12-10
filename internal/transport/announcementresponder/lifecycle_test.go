@@ -2,11 +2,15 @@ package announcementresponder_test
 
 import (
 	"bytes"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
@@ -519,6 +523,68 @@ func TestAPanickingControlReactionEndsTheProcessRatherThanCrashingIt(t *testing.
 	require.Error(t, err)
 	require.ErrorContains(t, err, "a session task panicked")
 	require.Equal(t, 1, dialer.callCount(), "the panic was retried as if it were a network failure")
+}
+
+// A panic raised inside a control reaction is contained, then reported twice on
+// purpose: the supervisor's own line says why the process is ending, and the exit
+// funnel reports the error it returns. Neither carries the panic's value, which is
+// whatever the reacting code passed: the line names the type and the frames.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAContainedPanicIsLoggedWithoutItsValue(t *testing.T) {
+	var logs syncBuffer
+
+	previous := log.Logger
+	log.Logger = zerolog.New(&logs)
+
+	t.Cleanup(func() { log.Logger = previous })
+
+	const sentinel = "PANIC_VALUE_SENTINEL_password-hunter2"
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+
+	self.controls.panicking = sentinel
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New())))
+
+	require.Error(t, self.failure(t))
+
+	require.Eventually(t, func() bool {
+		return strings.Contains(logs.String(), "a ceremony run panicked with no session left to report it to")
+	}, 5*time.Second, 10*time.Millisecond)
+
+	require.Contains(t, logs.String(), `"error":"panic: string"`)
+	require.NotContains(t, logs.String(), sentinel)
+}
+
+// syncBuffer is a log sink safe for the supervisor's goroutines to write while a
+// test reads it.
+type syncBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *syncBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buffer.Write(data)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	return b.buffer.String()
 }
 
 // A frame outside the closed V1 contract closes the session as a terminal

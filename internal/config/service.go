@@ -323,6 +323,7 @@ type APIEnv struct {
 	Health       HealthConfig
 	Metrics      MetricsConfig
 	Reporter     ReporterConfig
+	Tracing      TracingConfig
 	Log          LogConfig
 	Pairing      PairingConfig
 }
@@ -337,5 +338,6 @@ type SignerEnv struct {
 	Health       SignerHealthConfig
 	Metrics      SignerMetricsConfig
 	Reporter     ReporterConfig
+	Tracing      TracingConfig
 	Log          LogConfig
 }

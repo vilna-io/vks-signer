@@ -1,0 +1,7 @@
+go_* floor
+http_server_active_requests gauge http_request_method,url_scheme
+ogen_server_duration_milliseconds histogram http_request_method,http_response_status_code,http_route,oas_operation
+ogen_server_request_count_total counter http_request_method,http_response_status_code,http_route,oas_operation
+process_* floor
+promhttp_* floor
+vks_signer_build_info gauge build_time,commit,version

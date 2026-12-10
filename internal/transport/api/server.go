@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	"github.com/vilna-io/vks-signer/internal/transport/api/middleware"
@@ -25,20 +26,30 @@ const mountPrefix = "/v1"
 // meterName is the instrumentation scope of the admission instruments.
 const meterName = "vks-signer/http"
 
-var errMeterProviderRequired = errors.New("the API handler requires an explicit meter provider")
+var (
+	errTracerProviderRequired = errors.New("the API handler requires an explicit tracer provider")
+	errMeterProviderRequired  = errors.New("the API handler requires an explicit meter provider")
+)
 
 // NewHandler is the one place this API's chain is assembled: the generated
 // bearer-secured router mounted at /v1 inside the shared httpchain middleware,
-// outermost first: the request-body cap, no-store, the exact-origin CORS
-// policy, the access logger, admission, the request budget and the panic
-// barrier, innermost, so the 500 it converts a panic into flows back out
-// through the logger like any other response.
+// outermost first: trace context extraction, the request-body cap, no-store, the
+// exact-origin CORS policy, the access logger, admission, the request budget and
+// the panic barrier, innermost, so the 500 it converts a panic into flows back
+// out through the logger like any other response.
 //
-// CORS and no-store sit outside the logger and admission on purpose, so a
-// preflight is neither logged nor shed and overload and recovery answers carry
-// no-store too. There is no trace middleware: this process has no tracer.
-// Handler owns both generated security and operation adapters; only typed
-// transport configuration enters this package.
+// Trace context is outermost so every line the chain writes, the access line and
+// a refusal included, carries the trace the caller sent. CORS and no-store sit
+// outside the logger and admission on purpose, so a preflight is neither logged
+// nor shed and overload and recovery answers carry no-store too. Handler owns
+// both generated security and operation adapters; only typed transport
+// configuration enters this package.
+//
+// tracerProvider is the generated server's tracer. It reaches the server through
+// httpchain.TypeOnlyErrors, so a span records the type of an error and never its
+// text: the decoder's own message quotes a byte of the value it refused, and on
+// the routes that decode a password, a TOTP code or an enrollment token that value
+// is a credential.
 //
 // meterProvider is the OpenTelemetry bridge into this process's own
 // Prometheus registry: the generated server carries its own request, error
@@ -48,9 +59,14 @@ func NewHandler(
 	handler *handlers.Handler,
 	requestTimeout middleware.RequestTimeout,
 	maxInFlight middleware.MaxInFlight,
+	tracerProvider trace.TracerProvider,
 	meterProvider metric.MeterProvider,
 	origins middleware.AllowedOrigins,
 ) (http.Handler, error) {
+	if tracerProvider == nil {
+		return nil, werr.Wrap(errTracerProviderRequired)
+	}
+
 	if meterProvider == nil {
 		return nil, werr.Wrap(errMeterProviderRequired)
 	}
@@ -59,6 +75,7 @@ func NewHandler(
 		oas.WithPathPrefix(mountPrefix),
 		oas.WithNotFound(problem.NotFoundRoute),
 		oas.WithErrorHandler(problem.ErrorHandler),
+		oas.WithTracerProvider(httpchain.TypeOnlyErrors(tracerProvider)),
 		oas.WithMeterProvider(meterProvider),
 	)
 	if err != nil {
@@ -93,6 +110,7 @@ func NewHandler(
 	)
 
 	return httpchain.Wrap(inner,
+		httpchain.TraceContext,
 		capBody,
 		noStore,
 		middleware.CORS(origins),

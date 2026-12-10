@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
@@ -172,6 +173,7 @@ func newOperatorPrivacyServer(t *testing.T, dependencies *deps) *httptest.Server
 		handlers.New(completed),
 		middleware.RequestTimeout(testRequestTimeout),
 		middleware.MaxInFlight(testMaxInFlight),
+		tracenoop.NewTracerProvider(),
 		metricnoop.NewMeterProvider(),
 		middleware.AllowedOrigins{"https://signer.example"},
 	)

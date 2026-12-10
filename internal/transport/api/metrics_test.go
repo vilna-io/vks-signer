@@ -7,8 +7,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
+	"github.com/vilna-io/vks-signer/internal/testutil/expositiontest"
 	transportapi "github.com/vilna-io/vks-signer/internal/transport/api"
 	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
@@ -35,7 +37,7 @@ func TestGeneratedServerRecordsIntoTheProvidedMeterProvider(t *testing.T) {
 
 	meterProvider, err := bootstrap.NewMeterProvider(metrics.Registry(), "api")
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, bootstrap.ShutdownMeterProvider(t.Context(), meterProvider)) })
+	t.Cleanup(func() { bootstrap.ShutdownMeterProvider(t.Context(), meterProvider) })
 
 	dependencies := &deps{identity: stubIdentity{metadata: testIdentity(t)}}
 
@@ -45,6 +47,7 @@ func TestGeneratedServerRecordsIntoTheProvidedMeterProvider(t *testing.T) {
 			testRequestTimeout,
 		),
 		apimiddleware.MaxInFlight(testMaxInFlight),
+		tracenoop.NewTracerProvider(),
 		meterProvider,
 		apimiddleware.AllowedOrigins{"https://signer.example"},
 	)
@@ -83,4 +86,41 @@ func scrapeAddr(t *testing.T, addr string) string {
 	require.NoError(t, err)
 
 	return string(body)
+}
+
+// TestAPIExpositionShapeGolden pins what the API binary's metrics endpoint
+// exposes after one request: the families StartMetrics registers plus the generated
+// server's own and the admission instruments (testdata/exposition.golden). The pool
+// collector is the signer binary's golden: the same code registers it in both
+// processes. A rename is allowed only where it is deliberate, and then the golden is
+// rewritten with UPDATE_GOLDEN=1 and the diff reviewed as those names alone.
+func TestAPIExpositionShapeGolden(t *testing.T) {
+	t.Parallel()
+
+	metrics, err := bootstrap.StartMetrics(0)
+	require.NoError(t, err)
+	t.Cleanup(metrics.Shutdown)
+
+	meterProvider, err := bootstrap.NewMeterProvider(metrics.Registry(), "api")
+	require.NoError(t, err)
+	t.Cleanup(func() { bootstrap.ShutdownMeterProvider(t.Context(), meterProvider) })
+
+	dependencies := &deps{identity: stubIdentity{metadata: testIdentity(t)}}
+
+	handler, err := transportapi.NewHandler(
+		apihandlers.New(dependencies.complete(t)),
+		apimiddleware.RequestTimeout(testRequestTimeout),
+		apimiddleware.MaxInFlight(testMaxInFlight),
+		tracenoop.NewTracerProvider(),
+		meterProvider,
+		apimiddleware.AllowedOrigins{"https://signer.example"},
+	)
+	require.NoError(t, err)
+
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	require.Equal(t, http.StatusOK, do(t, server, http.MethodGet, "/v1/status", "", "").status)
+
+	expositiontest.Golden(t, "testdata/exposition.golden", expositiontest.Shape(t, scrapeAddr(t, metrics.Addr())))
 }
