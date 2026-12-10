@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+#MISE description="A log message is one fixed literal that opens in lower case unless its first word is an acronym or a product name, and ends without a period; an Error text held by an open decision carries a hold marker"
+
+set -eu
+
+# `forbidigo` already refuses Msgf, which is the interpolation half of the rule. What a
+# linter over the syntax tree cannot see is the text itself, so this reads the source:
+# a message is written in two places, the argument of a `.Msg(` call and the third
+# argument of a `zlog.ReportError(` call, and each is one literal (or a const declared
+# in the same file as one). A variable, a call or a concatenation is a finding too,
+# because nothing could have checked its text; the lifecycle line `"starting " +
+# appinfo.Name` and one literal continued over lines are the accepted forms.
+#
+# A message opens with a lower-case letter. An acronym (NATS, HTTP, gRPC, TLS) is
+# upper case on its second letter too and never matches; a product or protocol word
+# that is capitalised but not an acronym is on the list below, and the list is the
+# whole standing exemption. Tests and vendored code are not this service's messages.
+#
+# One more exemption exists and it is per line, never per file: the text of an Error
+# line is a key a deployment groups and alerts by, so it changes only when the
+# maintainers decide. A line whose text is held that way carries, on the same
+# line or on a line of its own directly above it, and only on an Error line (a
+# `log.Error()` chain or a `zlog.ReportError(` call),
+#
+#     //lint:log-text <decision id>: <reason>
+#
+# for example `//lint:log-text OPEN-1: the pager groups by this text`. The decision id and
+# the reason are both required: a marker without them is itself a finding, so a hold
+# cannot be written without saying whose answer it waits for. Deleting the marker is
+# part of landing that answer.
+#
+# The one id that waits for no decision is `pass-through`: an Error-level helper whose
+# message parameter is supplied by its callers (a reporting bridge, a worker's
+# failure text) is held with `//lint:log-text pass-through: <reason>`, and its
+# callers' literals are what the check reads. A Warn or Info text that is not a
+# literal is refactored, never held.
+products='PostgreSQL|OpenTelemetry|OpenMetrics|Prometheus|JetStream|OpenAPI'
+
+check() {
+  awk -v products="$products" '
+    function held(line) { return line ~ /\/\/lint:log-text/ }
+    function validhold(line) { return line ~ /\/\/lint:log-text ([A-Z][A-Za-z0-9-]*|pass-through): [^ ]/ }
+    function markeronly(line) { return line ~ /^[ \t]*\/\/lint:log-text/ }
+    function strip(line) { gsub(/"([^"\\]|\\.)*"/, "S", line); return line }
+    function delta(line,   o, c, t) {
+      t = strip(line); o = gsub(/\(/, "(", t)
+      t = strip(line); c = gsub(/\)/, ")", t)
+      return o - c
+    }
+    function textproblem(t) {
+      if (t ~ /^[A-Z][a-z]/ && t !~ ("^(" products ")([^A-Za-z]|$)")) return "opens with a capital letter"
+      if (t ~ /\.$/) return "ends with a period"
+      return ""
+    }
+    # argproblem judges the argument of a message call, given from its first character
+    # through the closing parenthesis: one literal (or a constant holding one) that
+    # follows the text rules, and nothing else.
+    function argproblem(arg,   id, text, tail) {
+      sub(/^[ \t]+/, "", arg)
+      if (arg == "") return ""
+      if (match(arg, /^"([^"\\]|\\.)*"/)) {
+        text = substr(arg, 2, RLENGTH - 2)
+        # A literal continued on the next line, and the one lifecycle text that
+        # names the service ("starting " + appinfo.Name), are single texts too.
+        tail = substr(arg, RLENGTH + 1)
+        if (tail !~ /^[ \t]*\)/ && tail !~ /^[ \t]*\+[ \t]*$/ && tail !~ /^[ \t]*\+ appinfo\.Name[ \t]*\)/)
+          return "is built by concatenation, not one literal"
+        return textproblem(text)
+      }
+      if (match(arg, /^[A-Za-z_][A-Za-z0-9_]*[ \t]*\)/)) {
+        id = arg; sub(/[ \t)].*$/, "", id)
+        if (id in consts) return textproblem(consts[id])
+      }
+      return "is not a literal"
+    }
+    function finishcall(   n, i, c, d, instr, q, cur, msg) {
+      n = 0; cur = ""; d = 0; instr = 0; q = ""
+      split("", args)
+      for (i = 1; i <= length(callbuf); i++) {
+        c = substr(callbuf, i, 1)
+        if (instr) {
+          cur = cur c
+          if (c == "\\" && q == "\"") { i++; cur = cur substr(callbuf, i, 1) }
+          else if (c == q) instr = 0
+          continue
+        }
+        if (c == "\"" || c == "`") { instr = 1; q = c; cur = cur c; continue }
+        if (c == "(" || c == "[" || c == "{") d++
+        else if (c == ")" || c == "]" || c == "}") {
+          if (d == 0) { args[++n] = cur; break }
+          d--
+        } else if (c == "," && d == 0) { args[++n] = cur; cur = ""; continue }
+        cur = cur c
+      }
+      collecting = 0
+      if (n < 3) return
+      msg = args[3]
+      sub(/^[ \t]+/, "", msg); sub(/[ \t]+$/, "", msg)
+      # one literal continued over lines arrives joined: judge its first piece
+      if (msg ~ /^"([^"\\]|\\.)*"([ \t]*\+[ \t]*"([^"\\]|\\.)*")+$/) {
+        match(msg, /^"([^"\\]|\\.)*"/); msg = substr(msg, 1, RLENGTH)
+      }
+      bad = argproblem(msg ")")
+      if (bad != "" && callheld) bad = ""
+      if (bad != "") printf "%s:%d: log message %s: zlog.ReportError(%s\n", FILENAME, callline, bad, substr(callbuf, 1, 60)
+    }
+    {
+      if (FNR == 1) { prev = ""; errline = 0; collecting = 0; split("", consts) }
+      here = $0
+      if (match(here, /^[ \t]*const [A-Za-z_][A-Za-z0-9_]*( string)? = "([^"\\]|\\.)*"[ \t]*$/)) {
+        id = here; sub(/^[ \t]*const /, "", id); sub(/[ \t=].*$/, "", id)
+        text = here; sub(/^[^"]*"/, "", text); sub(/"[ \t]*$/, "", text)
+        consts[id] = text
+      }
+      if (collecting) {
+        callbuf = callbuf " " here
+        depth += delta(here)
+        if (held(here) && validhold(here)) callheld = 1
+        if (depth <= 0) finishcall()
+      } else if (here ~ /zlog\.ReportError\(/ && here !~ /^[ \t]*\/\//) {
+        idx = index(here, "zlog.ReportError(")
+        callbuf = substr(here, idx + length("zlog.ReportError("))
+        depth = 1 + delta(callbuf)
+        callline = FNR
+        callheld = (held(here) && validhold(here) && !markeronly(here)) || (markeronly(prev) && validhold(prev))
+        collecting = 1
+        if (depth <= 0) finishcall()
+      }
+      if (here ~ /Error\(\)/) errline = FNR
+      bad = ""
+      if (match(here, /(\.|^[ \t]*)Msg\(/)) bad = argproblem(substr(here, RSTART + RLENGTH))
+      if (held(here) && !validhold(here))
+        printf "%s:%d: hold marker without a decision id and a reason (//lint:log-text <item>: <reason>)\n", FILENAME, FNR
+      onhold = (held(here) && validhold(here) && !markeronly(here)) || (markeronly(prev) && validhold(prev))
+      if (bad != "" && onhold) {
+        if (errline > 0 && FNR - errline <= 8) bad = ""
+        else { printf "%s:%d: hold marker on a message that is not an Error line: %s\n", FILENAME, FNR, here; bad = "" }
+      }
+      if (bad != "") printf "%s:%d: log message %s: %s\n", FILENAME, FNR, bad, here
+      if (here ~ /(\.|^[ \t]*)Msg\(/) errline = 0
+      prev = here
+    }
+  ' "$@"
+}
+
+selftest() {
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' RETURN
+  cat > "$dir/a.go" <<'GO'
+log.Info().Msg("Started it")
+log.Info().Msg("PostgreSQL pool ready")
+log.Info().Msg("NATS reconnected")
+log.Info().Msg("ends here.")
+//lint:log-text OPEN-1: the pager groups by this text
+log.Error().Msg("Held text")
+log.Error().Msg("Held on the line") //lint:log-text OPEN-1: the pager groups by this text
+//lint:log-text OPEN-1
+log.Error().Msg("No reason")
+//lint:log-text: nothing
+log.Error().Msg("No item")
+log.Error().Msg("Unheld")
+//lint:log-text OPEN-1: held, but the chain is Warn
+log.Warn().Msg("Warn held")
+x := f() //lint:log-text OPEN-1: a marker on a code line is not a hold for the next line
+log.Error().Msg("Next line")
+log.Error().
+	Err(err).
+//lint:log-text OPEN-1: held across a chain
+	Msg("Chain held")
+log.Info().
+	Msg("Chain unheld")
+log.Info().Msg(message)
+const fixed = "Capital const"
+log.Warn().Msg(fixed)
+const good = "all fine"
+log.Warn().Msg(good)
+log.Warn().Msg("a" + suffix)
+//lint:log-text OPEN-1: the text is chosen by the park line
+log.Error().Msg(reason)
+//lint:log-text pass-through: callers pass literals
+log.Error().Msg(passed)
+//lint:log-text pass-through: held, but the chain is Warn
+log.Warn().Msg(passed)
+zlog.ReportError(ctx, err, "Capital report")
+zlog.ReportError(ctx, err, text)
+zlog.ReportError(ctx, err, "fine report")
+zlog.ReportError(ctx, err, "ends in dot.")
+//lint:log-text OPEN-1: the grouping key
+zlog.ReportError(ctx, err, text)
+zlog.ReportError(
+	ctx,
+	werr.Wrap(err),
+	"Multi line.",
+)
+level.ReportError(cfg, "NAME", "Field", "tag", "param")
+zlog.ReportError(ctx, describe(err), good)
+zlog.ReportError(
+	ctx,
+	err,
+	"continued " +
+		"over lines",
+)
+zlog.ReportError(
+	ctx,
+	err,
+	"Continued " +
+		"over lines",
+)
+//lint:log-text pass-through: the caller's text
+zlog.ReportError(ctx, err, message)
+GO
+  got=$(check "$dir/a.go" | sed "s|$dir/||" | cut -d: -f1,2 | tr '\n' ' ')
+  want="a.go:1 a.go:4 a.go:8 a.go:9 a.go:10 a.go:11 a.go:12 a.go:14 a.go:16 a.go:22 a.go:23 a.go:25 a.go:28 a.go:34 a.go:35 a.go:36 a.go:38 a.go:41 a.go:54 "
+  [ "$got" = "$want" ] || { echo "log-text selftest: got '$got', want '$want'" >&2; exit 1; }
+}
+
+selftest
+
+files=$(find cmd internal -name '*.go' -not -name '*_test.go' -not -path '*/testdata/*' 2>/dev/null | sort)
+[ -n "$files" ] || { echo "no Go sources — nothing to check"; exit 0; }
+
+# shellcheck disable=SC2086 # a list of paths without spaces
+findings=$(check $files)
+
+if [ -n "$findings" ]; then
+  echo "log messages that break the message rule:" >&2
+  printf '%s\n' "$findings" | sed 's/^/  /' >&2
+  exit 1
+fi
+
+echo "log-text OK: every message is lower case or opens with an acronym or product word"
