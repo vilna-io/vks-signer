@@ -544,6 +544,9 @@ func TestARepeatIsWorkedAgainOnceTheReactionHasFinished(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
+	// The reaction is recorded before its key is released, so the repeat can
+	// still coalesce with it and offer the relay lane a lease extension.
+	self.allowLeaseExtensions(t)
 
 	self.start(t)
 
