@@ -12,6 +12,11 @@
 .env.*
 **/*.pem
 **/*.key
+**/*.p12
+
+# Hidden files and directories at any depth (tool state, editor state, local
+# configuration) are never build inputs.
+**/.*
 
 # Native objects and custody state are local to the host.
 build/.work
