@@ -17,8 +17,10 @@ import (
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	tracenoop "go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/report"
 	transportapi "github.com/vilna-io/vks-signer/internal/transport/api"
 	apihandlers "github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
@@ -58,8 +60,15 @@ func captureReports(t *testing.T) *capturedReports {
 		Dsn: "https://fixture@example.invalid/1", Transport: reports, DisableTelemetryBuffer: true,
 	}))
 
+	// The seam forwards to whatever reporter the process registered; here that is a
+	// bridge to the capturing client, so a count of captures is a count of reports.
+	report.Register(func(_ context.Context, err error, _ string) {
+		sentry.CurrentHub().Clone().CaptureException(err)
+	})
+
 	client := sentry.CurrentHub().Client()
 	t.Cleanup(func() {
+		report.Register(nil)
 		client.Close()
 		sentry.CurrentHub().BindClient(nil)
 	})
@@ -135,6 +144,7 @@ func TestNewHandler_ChainOrder(t *testing.T) {
 			apihandlers.New(dependencies.complete(t)),
 			apimiddleware.RequestTimeout(testRequestTimeout),
 			apimiddleware.MaxInFlight(1),
+			tracenoop.NewTracerProvider(),
 			sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)),
 			apimiddleware.AllowedOrigins{"https://signer.example"},
 		)

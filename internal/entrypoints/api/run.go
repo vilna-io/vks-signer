@@ -115,6 +115,18 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		return werr.Wrapf(err, "initializing error reporter")
 	}
 
+	// Trace pipeline: the propagator, the resource and the provider the generated
+	// server and every instrumented call read. Nothing leaves the process until an
+	// operator names a collector. Built after the logger so a failure here and the
+	// SDK's own diagnostics are logged, and before the meter provider so it closes
+	// last.
+	tracerProvider, err := bootstrap.ConfigureTracing(ctx, cfg.Tracing, binaryName)
+	if err != nil {
+		return werr.Wrapf(err, "configuring api tracing")
+	}
+
+	defer bootstrap.ShutdownTracing(ctx, tracerProvider)
+
 	// Export generated operation metrics through the process registry.
 	// Built after the logger so a failure here is logged, and registered after
 	// metrics so the provider closes first.
@@ -123,9 +135,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		return werr.Wrapf(err, "building the api meter provider")
 	}
 
-	defer func() {
-		recordMeterShutdownError(&err, bootstrap.ShutdownMeterProvider(ctx, meterProvider))
-	}()
+	defer bootstrap.ShutdownMeterProvider(ctx, meterProvider)
 
 	bootstrap.WarnIfDrainCutsRequests(
 		"SIGNER_API_SHUTDOWN_TIMEOUT", cfg.SignerAPI.ShutdownTimeout, bootstrap.LongestRequest(cfg.HTTP.RequestTimeout),
@@ -211,6 +221,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		attempt,
 		cfg.Pairing,
 		cfg.HTTP,
+		tracerProvider,
 		meterProvider,
 		hubTransport,
 		authService,
@@ -303,11 +314,4 @@ func authSignerID(custodian *keyprotector.APICustodian) (ids.SignerID, error) {
 	}
 
 	return metadata.SignerID, nil
-}
-
-// recordMeterShutdownError retains cleanup failures alongside the process result.
-func recordMeterShutdownError(target *error, shutdownErr error) {
-	if shutdownErr != nil {
-		*target = errors.Join(*target, werr.Wrapf(shutdownErr, "shutting down the api meter provider"))
-	}
 }

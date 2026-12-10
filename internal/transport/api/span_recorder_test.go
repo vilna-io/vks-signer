@@ -40,6 +40,23 @@ func (s *recordedSpan) RecordError(err error, _ ...trace.EventOption) {
 	}})
 }
 
+// AddEvent records the event the way the SDK's span stores it, attributes
+// rendered as text. The type-only wrapper writes the exception event through
+// here, not through RecordError.
+func (s *recordedSpan) AddEvent(name string, opts ...trace.EventOption) {
+	config := trace.NewEventConfig(opts...)
+	attrs := map[string]string{}
+
+	for _, attribute := range config.Attributes() {
+		attrs[string(attribute.Key)] = attribute.Value.String()
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.events = append(s.events, spanEvent{name: name, attrs: attrs})
+}
+
 func (s *recordedSpan) SetStatus(code codes.Code, description string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

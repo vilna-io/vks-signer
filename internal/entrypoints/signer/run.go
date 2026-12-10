@@ -152,7 +152,16 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		return werr.Wrapf(err, "initializing error reporter")
 	}
 
-	// tracing: not configured in this delivery.
+	// Trace pipeline: the propagator, the resource and the provider instrumented
+	// code reads. Nothing leaves the process until an operator names a collector.
+	// Built after the logger so a failure here and the SDK's own diagnostics are
+	// logged.
+	tracerProvider, err := bootstrap.ConfigureTracing(ctx, cfg.Tracing, binaryName)
+	if err != nil {
+		return werr.Wrapf(err, "configuring signer tracing")
+	}
+
+	defer bootstrap.ShutdownTracing(ctx, tracerProvider)
 
 	// Step 5: connect to PostgreSQL before opening application infrastructure.
 	pool, err := bootstrap.NewPool(ctx, cfg.Database.URL, cfg.Postgres, metrics.Registry())

@@ -2,22 +2,140 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/gokern/werr/v2"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/rs/zerolog/log"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
+	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/resource"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 
 	"github.com/vilna-io/vks-signer/internal/appinfo"
+	"github.com/vilna-io/vks-signer/internal/config"
 )
 
-// meterShutdownTimeout bounds the meter provider's own stop,
-// the same shape every other bootstrap-owned
-// teardown in this package has.
-const meterShutdownTimeout = 5 * time.Second
+var errTraceExporter = errors.New("invalid trace export destination")
+
+const (
+	// tracerShutdownTimeout bounds ShutdownTracing's flush: a collector torn down
+	// alongside this process must never hold up its exit.
+	tracerShutdownTimeout = 5 * time.Second
+
+	// meterShutdownTimeout bounds the meter provider's own stop, the same shape
+	// every other bootstrap-owned teardown in this package has.
+	meterShutdownTimeout = 5 * time.Second
+)
+
+// ConfigureTracing assembles this binary's trace pipeline and installs it as the
+// process-wide default: the one W3C propagator every extraction and injection
+// site reads from, and a TracerProvider that instrumented code finds through
+// otel.GetTracerProvider().
+//
+// Whether spans leave the process is decided by one thing: whether the operator
+// named a collector. Without one the tracer still runs at full strength: spans are
+// created and sampled and trace ids reach the logs, so a process with no backend
+// is one that participates correctly in other processes' traces rather than one
+// that silently breaks them. One Info line says which of the two the process is.
+//
+// The SDK's own diagnostics are routed first, before the resource, the exporter or
+// the provider exists: the exporter's header parser reports a malformed
+// OTEL_EXPORTER_OTLP_HEADERS entry with the entry in hand, and until the sink is
+// set that report is printed as written.
+func ConfigureTracing(
+	ctx context.Context,
+	cfg config.TracingConfig,
+	binaryName string,
+) (*sdktrace.TracerProvider, error) {
+	otel.SetLogger(logr.New(otelSink{}))
+	otel.SetErrorHandler(sdkErrorHandler{})
+	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
+		propagation.TraceContext{}, propagation.Baggage{},
+	))
+
+	res, err := telemetryResource(binaryName)
+	if err != nil {
+		return nil, err
+	}
+
+	// No WithSampler: the SDK reads OTEL_TRACES_SAMPLER and its argument itself, and
+	// with neither set it uses ParentBased(AlwaysSample).
+	opts := []sdktrace.TracerProviderOption{sdktrace.WithResource(res)}
+
+	// No endpoint, no exporter. The value reaches the option unchanged:
+	// OTEL_TRACES_ENDPOINT carries the full signal URL and WithEndpointURL is the
+	// use-as-is option. Its shape was settled at load, because this option would not
+	// have complained about a malformed one.
+	if cfg.Endpoint != "" {
+		exporter, expErr := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(cfg.Endpoint.Reveal()))
+		if expErr != nil {
+			// The exporter's own text can quote the endpoint, which may carry a credential.
+			return nil, werr.Wrap(errTraceExporter)
+		}
+
+		opts = append(opts, sdktrace.WithBatcher(exporter))
+	}
+
+	tp := sdktrace.NewTracerProvider(opts...)
+	otel.SetTracerProvider(tp)
+
+	if cfg.Endpoint != "" {
+		log.Info().Msg("trace export enabled")
+	} else {
+		log.Info().Msg("trace export disabled")
+	}
+
+	return tp, nil
+}
+
+// sdkErrorHandler hands the errors the OpenTelemetry SDK reports to the logger by
+// category: a fixed message and the error's type, never its text, which can quote
+// the input that failed. A line is Warn: a collector that is down is a degraded
+// condition the process continues past.
+type sdkErrorHandler struct{}
+
+// Handle implements otel.ErrorHandler.
+func (sdkErrorHandler) Handle(err error) {
+	log.Warn().Str("kind", fmt.Sprintf("%T", err)).Msg("OpenTelemetry SDK error")
+}
+
+// otelSink is the logr sink the SDK's own diagnostics are routed through: Warn for
+// its errors and warnings and nothing below, with the SDK's own constant text as
+// the diagnostic field and no key or value pair (they can quote the input that
+// failed), and an error as its type only. The message stays one fixed literal.
+type otelSink struct{}
+
+// otelVerbosityWarn is the highest logr verbosity the SDK uses for a warning.
+const otelVerbosityWarn = 1
+
+func (otelSink) Init(logr.RuntimeInfo) {}
+
+func (otelSink) Enabled(level int) bool { return level <= otelVerbosityWarn }
+
+func (otelSink) Info(_ int, msg string, _ ...any) {
+	log.Warn().Str("diagnostic", msg).Msg("OpenTelemetry SDK diagnostic")
+}
+
+func (otelSink) Error(err error, msg string, _ ...any) {
+	event := log.Warn().Str("diagnostic", msg)
+	if err != nil {
+		event = event.Str("error", fmt.Sprintf("%T", err))
+	}
+
+	event.Msg("OpenTelemetry SDK diagnostic")
+}
+
+func (s otelSink) WithValues(...any) logr.LogSink { return s }
+
+func (s otelSink) WithName(string) logr.LogSink { return s }
 
 // NewMeterProvider builds the OpenTelemetry meter provider whose readings
 // land in reg -- the same registry the metrics endpoint already serves,
@@ -31,10 +149,8 @@ const meterShutdownTimeout = 5 * time.Second
 // Unlike a process-wide global, this provider is not installed as one:
 // exactly one thing reads it, the generated server built at the composition
 // root, so it travels as an argument and the binary's composition says out
-// loud that it has request metrics. No tracer is configured in this
-// delivery, so there is no shared resource identity to keep in
-// step with -- this is the only place appinfo's identity becomes an
-// OpenTelemetry resource.
+// loud that it has request metrics. It carries the resource the tracer does, so
+// the process identifies itself the same way whichever signal is being read.
 func NewMeterProvider(reg prometheus.Registerer, binaryName string) (*sdkmetric.MeterProvider, error) {
 	res, err := telemetryResource(binaryName)
 	if err != nil {
@@ -78,18 +194,35 @@ func telemetryResource(binaryName string) (*resource.Resource, error) {
 	return res, nil
 }
 
+// ShutdownTracing flushes tp, bounded by a fixed timeout. The batch processor
+// holds the most recent spans in memory by design, so the ones an abrupt exit
+// destroys are exactly the ones describing whatever caused it.
+//
+// A failed flush is a Warn and nothing else: it returns no error, so no caller can
+// join it into Run's result. A collector that does not answer the last export is a
+// degraded neighbour, and it must not turn an operator's stop into a failed exit.
+func ShutdownTracing(ctx context.Context, tp *sdktrace.TracerProvider) {
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tracerShutdownTimeout)
+	defer cancel()
+
+	warnTelemetryShutdown(tp.Shutdown(shutdownCtx))
+}
+
 // ShutdownMeterProvider stops mp, bounded by a fixed timeout so a stalled
-// exporter never hangs process exit. The deadline is detached from ctx: a
-// caller whose context has already been cancelled by a signal still gets the
-// full window to flush.
-func ShutdownMeterProvider(ctx context.Context, mp *sdkmetric.MeterProvider) error {
+// exporter never hangs process exit. The deadline is detached from ctx: a caller
+// whose context has already been cancelled by a signal still gets the full window
+// to flush. Like ShutdownTracing, a failure is a Warn and never a return value.
+func ShutdownMeterProvider(ctx context.Context, mp *sdkmetric.MeterProvider) {
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), meterShutdownTimeout)
 	defer cancel()
 
-	err := mp.Shutdown(shutdownCtx)
-	if err != nil {
-		return werr.Wrapf(err, "shutting down the meter provider")
-	}
+	warnTelemetryShutdown(mp.Shutdown(shutdownCtx))
+}
 
-	return nil
+// warnTelemetryShutdown is the one place a provider's failed shutdown is told: one
+// fixed text for the tracer and the meter provider, with the error as a field.
+func warnTelemetryShutdown(err error) {
+	if err != nil {
+		log.Warn().Err(err).Msg("telemetry shutdown failed")
+	}
 }

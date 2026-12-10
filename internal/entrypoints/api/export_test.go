@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
@@ -35,6 +36,7 @@ func holdGraph(t *testing.T) (<-chan struct{}, func()) {
 		attempt *pairingservice.Attempt,
 		pairing config.PairingConfig,
 		httpCfg config.APIHTTPConfig,
+		tracerProvider trace.TracerProvider,
 		meterProvider metric.MeterProvider,
 		hubTransport credentials.TransportCredentials,
 		authService *authservice.Service,
@@ -44,7 +46,17 @@ func holdGraph(t *testing.T) (<-chan struct{}, func()) {
 		<-gate
 
 		return previous(
-			pool, custodian, lifecycle, attempt, pairing, httpCfg, meterProvider, hubTransport, authService, origins,
+			pool,
+			custodian,
+			lifecycle,
+			attempt,
+			pairing,
+			httpCfg,
+			tracerProvider,
+			meterProvider,
+			hubTransport,
+			authService,
+			origins,
 		)
 	}
 

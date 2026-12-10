@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/report"
 	"github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 )
 
@@ -64,6 +65,7 @@ func TestBlockedReporterPreservesRecoveryLogsAndBoundedExit(t *testing.T) {
 		config.ReporterConfig{
 			DSN:         secret.Value(sink.URL[:7] + "fixture@" + sink.URL[7:] + "/1"),
 			Environment: "development",
+			SampleRate:  1,
 		},
 		"api",
 	))
@@ -92,7 +94,7 @@ func TestBlockedReporterPreservesRecoveryLogsAndBoundedExit(t *testing.T) {
 	go func() {
 		defer close(submitted)
 		for range reports {
-			reportError(t.Context(), errors.New("overflow failure"), "primary overflow log")
+			report.Error(t.Context(), errors.New("overflow failure"), "primary overflow log")
 		}
 	}()
 	select {
@@ -140,6 +142,7 @@ func TestFailedReporterDeliveryDoesNotPrintPayloadOrToken(t *testing.T) {
 		config.ReporterConfig{
 			DSN:         secret.Value(sink.URL[:7] + "TOKEN_SECRET_NEVER_LOG@" + sink.URL[7:] + "/1"),
 			Environment: "development",
+			SampleRate:  1,
 		},
 		"CUSTOM_PAYLOAD_SECRET_NEVER_LOG",
 	))
@@ -172,6 +175,7 @@ func TestReporterDiagnosticsKeepInitializationLogger(t *testing.T) {
 	require.NoError(t, InitReporter(config.ReporterConfig{
 		DSN:         secret.Value("http://fixture@example.invalid/1"),
 		Environment: "development",
+		SampleRate:  1,
 	}, "api"))
 	client := sentry.CurrentHub().Client()
 	t.Cleanup(func() {

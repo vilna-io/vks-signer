@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/appinfo"
+	"github.com/vilna-io/vks-signer/internal/report"
 )
 
 const reporterFlushTimeout = 5 * time.Second
@@ -24,7 +25,7 @@ func LogBuildInfo(binary string) {
 		Str("version", info.Version).
 		Str("commit", info.Commit).
 		Str("build_time", info.BuildTime).
-		Msg("starting " + info.Name)
+		Msg("starting " + appinfo.Name)
 }
 
 // RecoverInto contains a panic raised anywhere below it and writes it to target,
@@ -95,20 +96,50 @@ func reportShutdown(err error) bool {
 		return false
 	}
 
-	reportError(context.Background(), err, "process finished with error")
+	// The point the error stops propagating: a process that died is the definition
+	// of a failure nothing above will turn into a success.
+	report.Error(context.Background(), describePanics(err), "process finished with error")
 
 	return true
 }
 
-// reportError is the minimal reporter bridge needed by the exit funnel: the
-// durable log record is written first, then the currently configured reporter
-// receives the original error value.
-func reportError(ctx context.Context, err error, msg string) {
-	log.Error().Ctx(ctx).Err(err).Msg(msg)
+// describePanics is what the funnel hands the reporter in place of err: every
+// recovered panic in it becomes panics.Describe(p), the type and the frames, the
+// value never. RecoverInto puts the raw *panics.Panic into Run's error, whose text
+// is "panic: <value>" and which unwraps to the value, and a panic's value is
+// whatever the raising code passed.
+//
+// The error the funnel receives is never a bare panic: the task group joins the
+// primary failure, the panics and the deferred cleanups, and every layer above
+// wraps that join again. So the walk goes through joins, which keep every other
+// branch as it is, and through single-error wrappers, whose context is dropped only
+// where a panic sits beneath it. An error that holds no panic, one already
+// described included, is returned untouched.
+func describePanics(err error) error {
+	if _, ok := panics.As(err); !ok {
+		return err
+	}
 
-	hub := sentry.CurrentHub().Clone()
-	hub.Scope().SetContext("report", sentry.Context{"message": msg})
-	hub.CaptureException(err)
+	if p, ok := err.(*panics.Panic); ok { //nolint:errorlint // the node itself, not a chain search
+		return panics.Describe(p) //nolint:wrapcheck // a wrap would push the raise site down a frame
+	}
+
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		branches := joined.Unwrap()
+		described := make([]error, len(branches))
+
+		for i, branch := range branches {
+			described[i] = describePanics(branch)
+		}
+
+		return errors.Join(described...) //nolint:wrapcheck // every branch is already an error of ours or a description
+	}
+
+	if wrapper, ok := err.(interface{ Unwrap() error }); ok {
+		return describePanics(wrapper.Unwrap())
+	}
+
+	return err
 }
 
 // flushReporter bounds delivery before closing SDK workers at process exit.

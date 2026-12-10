@@ -6,19 +6,18 @@ import (
 	"net/http"
 	"runtime"
 
-	"github.com/getsentry/sentry-go"
 	"github.com/gokern/httpchain"
 	"github.com/gokern/panics"
 	"github.com/gokern/werr/v2"
-	"github.com/rs/zerolog/log"
 
+	"github.com/vilna-io/vks-signer/internal/report"
 	"github.com/vilna-io/vks-signer/internal/transport/api/problem"
 )
 
 // Recovery is the mandatory, innermost panic barrier: a handler panic becomes
 // this API's own generic Problem+JSON 500, through the same encoder and the
 // same error shape ErrorHandler already produces, plus one structured
-// error-level log line carrying the panic value and its stack and one report.
+// error-level log line carrying the panic type and its stack and one report.
 //
 // Without it, net/http's own recovery applies: one unstructured
 // "http: panic serving" line to stderr and the connection closed — no status
@@ -44,28 +43,29 @@ func Recovery() (httpchain.Middleware, error) {
 	return barrier, nil
 }
 
-// reportPanic logs the panic with its stack and captures it once. The capture
-// owns its metadata: the sanitized method only — no path, request, headers,
-// query or body are attached. A request line carries any method token and any
-// path a client likes, so the report names neither verbatim.
-func reportPanic(_ context.Context, r *http.Request, err error) {
-	var stack []uintptr
+// reportPanic reports a recovered panic once: one structured error line and one
+// capture through the report seam. What it reports is the panic's description,
+// the type of the value and the panic's own frames, never the value: the barrier
+// hands over the *panics.Panic whose text is "panic: <value>", and the value is
+// whatever the panicking code passed. The capture owns its metadata: the line
+// names the sanitized method only, and neither the line nor the report carries a
+// path, request, headers, query or body. A request line carries any method token
+// and any path a client likes, so the report names neither verbatim.
+//
+// The line also carries the panic's frames, so an operator who reads logs and has
+// no reporter still sees where it was raised.
+func reportPanic(ctx context.Context, r *http.Request, err error) {
+	reported := err
 
 	failure, ok := panics.As(err)
 	if ok {
-		stack = failure.StackTrace()
+		reported = panics.Describe(failure)
+		ctx = report.WithField(ctx, "stack", formatStack(failure.StackTrace()))
 	}
 
-	method := httpchain.KnownMethod(r.Method)
+	ctx = report.WithField(ctx, "method", httpchain.KnownMethod(r.Method))
 
-	log.Error().
-		Str("method", method).
-		Strs("stack", formatStack(stack)).
-		Msg(err.Error())
-
-	hub := sentry.CurrentHub().Clone()
-	hub.Scope().SetContext("report", map[string]any{"method": method})
-	hub.CaptureException(err)
+	report.Error(ctx, reported, "HTTP handler panicked")
 }
 
 // formatStack renders a recovered panic's program counters into one line per

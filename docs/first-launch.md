@@ -57,7 +57,7 @@ For an optional self-hosted UI, set `SIGNER_UI_API_URL` to the browser-reachable
 
 For an isolated local check, forward API and UI loopback ports over SSH and use a local HTTP UI origin. Do not open the API publicly over HTTP or attempt to connect the hosted HTTPS UI to an HTTP API: browsers block mixed content.
 
-Error reporting is optional and operator-managed through `SENTRY_DSN` and `SENTRY_ENVIRONMENT`; an empty DSN disables delivery. Enrollment supplies the outbound TLS relay endpoint, not an environment variable. An unpaired node can be locally ready without being connected to a workspace.
+Error reporting is optional and operator-managed through `SENTRY_DSN`, `SENTRY_ENVIRONMENT` and `SENTRY_SAMPLE_RATE`; an empty DSN or a rate of 0 disables delivery. Tracing is off until `OTEL_TRACES_ENDPOINT` names a collector's full traces URL; trace ids are written to the logs either way. Enrollment supplies the outbound TLS relay endpoint, not an environment variable. An unpaired node can be locally ready without being connected to a workspace.
 
 ## Stop and recover
 

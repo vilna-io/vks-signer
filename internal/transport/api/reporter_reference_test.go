@@ -19,6 +19,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/report"
 	"github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 )
 
@@ -26,7 +27,7 @@ import (
 func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 	var logs reporterLogBuffer
 	previous := log.Logger
-	log.Logger = zerolog.New(&logs)
+	log.Logger = zerolog.New(&logs).Hook(report.ContextFields{})
 	t.Cleanup(func() { log.Logger = previous })
 	deliveries := make(chan []byte, 4)
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,6 +41,7 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 		config.ReporterConfig{
 			DSN:         secret.Value(sink.URL[:7] + "fixture@" + sink.URL[7:] + "/1"),
 			Environment: "development",
+			SampleRate:  1,
 		},
 		"api",
 	))
@@ -98,7 +100,6 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 		require.NotContains(t, response.Body.String(), "origin panic")
 	}
 	require.Len(t, deliveries, len(cases), "each recovered request must reach the real sink exactly once")
-	events := make(map[string]map[string]any)
 	for range cases {
 		body := <-deliveries
 		require.NotContains(t, string(body), "QUERY_SECRET")
@@ -119,15 +120,29 @@ func TestRecoveryReportsConcurrentOriginAndPrivateMetadata(t *testing.T) {
 		require.NoError(t, json.Unmarshal(bytes.Split(body, []byte("\n"))[2], &event))
 		contexts, ok := event["contexts"].(map[string]any)
 		require.True(t, ok)
-		custom, ok := contexts["report"].(map[string]any)
-		require.True(t, ok)
-		method, ok := custom["method"].(string)
-		require.True(t, ok)
-		events[method] = custom
+		require.Equal(t, map[string]any{"message": "HTTP handler panicked"}, contexts["report"],
+			"a report carries the call site's text and nothing of the request: no method, path, tracer")
 	}
+
+	// The method belongs to the line, sanitized: a known token as sent, anything
+	// else as one placeholder.
+	methods := make(map[string]int)
+
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var entry struct {
+			Message string `json:"message"`
+			Method  string `json:"method"`
+		}
+
+		require.NoError(t, json.Unmarshal([]byte(line), &entry))
+
+		if entry.Message == "HTTP handler panicked" {
+			methods[entry.Method]++
+		}
+	}
+
 	for _, test := range cases {
-		require.Contains(t, events, test.reported)
-		require.Len(t, events[test.reported], 1, "only the sanitized method is attached: no path, no tracer")
+		require.Equal(t, 1, methods[test.reported], "one panic line for %s", test.reported)
 	}
 }
 

@@ -27,6 +27,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	"github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/credentials"
 	"net/http"
 )
@@ -35,11 +36,11 @@ import (
 
 // Wire assembles the API process's storage, application and HTTP adapters.
 //
-// The pool, custodian, lifecycle, pending enrollment and meter provider are
+// The pool, custodian, lifecycle, pending enrollment and the tracer and meter providers are
 // process-owned inputs; this graph does not construct or close them. Enrollment
 // tokens are zeroized on process exit. Pairing and HTTP configuration also arrive
 // from the composition root rather than being read inside transport adapters.
-func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle statusservice.Lifecycle, attempt *pairingservice.Attempt, pairing config.PairingConfig, httpCfg config.APIHTTPConfig, meterProvider metric.MeterProvider, hubTransport credentials.TransportCredentials, authService *authservice.Service, origins middleware.AllowedOrigins) (http.Handler, error) {
+func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle statusservice.Lifecycle, attempt *pairingservice.Attempt, pairing config.PairingConfig, httpCfg config.APIHTTPConfig, tracerProvider trace.TracerProvider, meterProvider metric.MeterProvider, hubTransport credentials.TransportCredentials, authService *authservice.Service, origins middleware.AllowedOrigins) (http.Handler, error) {
 	handlersAuthService := handlers.ProvideAuthService(authService)
 	authorizer := pairingservice.ProvideAuthorizer(authService)
 	handle := ProvideHandle(pool)
@@ -221,7 +222,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 	handler := handlers.New(dependencies)
 	requestTimeout := ProvideRequestTimeout(httpCfg)
 	maxInFlight := ProvideMaxInFlight(httpCfg)
-	httpHandler, err := api.NewHandler(handler, requestTimeout, maxInFlight, meterProvider, origins)
+	httpHandler, err := api.NewHandler(handler, requestTimeout, maxInFlight, tracerProvider, meterProvider, origins)
 	if err != nil {
 		return nil, err
 	}

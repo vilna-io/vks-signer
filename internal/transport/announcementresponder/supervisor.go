@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gokern/panics"
 	"github.com/gokern/taskgroup"
 	"github.com/gokern/watchdog"
 	"github.com/rs/zerolog/log"
@@ -189,7 +190,14 @@ func (s *Supervisor) Task(withdraw func()) taskgroup.Task {
 // reportFatal drains after a detached ceremony panics and preserves the exit
 // error. The shared drain guard serializes this with ordinary interruption.
 func (s *Supervisor) reportFatal(err error) {
-	log.Error().Err(err).Msg("a ceremony run panicked with no session left to report it to, ending the process")
+	// The line names the panic's type and nothing of its value, which is whatever
+	// the panicking code passed; the exit funnel reports the same description.
+	logged := err
+	if failure, ok := panics.As(err); ok {
+		logged = panics.Describe(failure)
+	}
+
+	log.Error().Err(logged).Msg("a ceremony run panicked with no session left to report it to, ending the process")
 
 	s.mu.Lock()
 	s.fatalErr = err

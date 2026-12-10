@@ -62,8 +62,8 @@ The order above is the intended one, outermost first:
    reads the body meets the error and the service decides the answer.
 3. **`RequestLogger(logger, opts...)`** writes one access line per request after the
    chain below has returned: method, path, first final status, bytes written
-   and duration, at Info for every status unless `WithLevel` chooses the level
-   from the status. Events carry the request context
+   and duration (the method through `KnownMethod`), at Warn for a 5xx and Info
+   otherwise unless `WithLevel` chooses the level from the status. Events carry the request context
    (`zerolog.Event.Ctx`), so a hook on the logger can add trace identifiers.
    The field names are not stable before v1. The writer wrapper it uses is
    exported as `ResponseRecorder` for tests and for your own middleware.
@@ -83,6 +83,11 @@ The order above is the intended one, outermost first:
    `http.HandlerFunc(httpchain.AbortConnection)` is a `respond` that always
    aborts. `http.ErrAbortHandler`
    passes through unreported.
+
+Outside the chain, **`TypeOnlyErrors(provider)`** wraps a tracer provider so
+the spans of a generated server record an error's type and never its text: the
+text of a decode failure quotes what the client sent. Pass the wrapped provider
+to the server in place of the bare one.
 
 Runnable versions of each piece are in the package examples on
 [pkg.go.dev](https://pkg.go.dev/github.com/gokern/httpchain).
