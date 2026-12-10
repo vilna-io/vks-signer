@@ -21,7 +21,7 @@ func capture(t *testing.T) *bytes.Buffer {
 	var logs bytes.Buffer
 
 	previous := log.Logger
-	log.Logger = zerolog.New(&logs)
+	log.Logger = zerolog.New(zerolog.SyncWriter(&logs))
 
 	t.Cleanup(func() { log.Logger = previous })
 

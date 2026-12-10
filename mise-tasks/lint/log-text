@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="A log message is one fixed literal that opens in lower case unless its first word is an acronym or a product name, and ends without a period; an Error text held by an open decision carries a hold marker"
+#MISE description="A log message is one fixed literal that opens in lower case unless its first word is an acronym or a product name, ends without a period, opens with no one-word prefix and a colon and holds no em dash, over cmd, internal and pkg; an Error text held by an open decision carries a hold marker"
 
 set -eu
 
@@ -15,6 +15,20 @@ set -eu
 # upper case on its second letter too and never matches; a product or protocol word
 # that is capitalised but not an acronym is on the list below, and the list is the
 # whole standing exemption. Tests and vendored code are not this service's messages.
+#
+# Two more shapes of text are findings, because both are what a message looks like
+# before it has been written as a sentence: a one-word prefix and a colon, the
+# `pkg: what happened` of a library error carried into a line (a text with a
+# phrase before its colon, `trace export disabled: no endpoint`, is a sentence
+# and passes), and an em dash anywhere in the text. The same hold marker holds
+# either on an Error line.
+#
+# What it cannot read is the caller of a wrapper seam: a helper that takes the
+# message as a parameter (a reporting bridge, a worker's failure text, an HTTP
+# kit's report function) is held `pass-through` and its own literal is checked,
+# but the literals its callers pass are checked only where the caller is itself a
+# `.Msg(` or `report.Error(` call. A seam of this kind is reviewed at its call
+# sites; the check is a floor, not the whole of the rule.
 #
 # One more exemption exists and it is per line, never per file: the text of an Error
 # line is a key a deployment groups and alerts by, so it changes only when the
@@ -50,6 +64,8 @@ check() {
     function textproblem(t) {
       if (t ~ /^[A-Z][a-z]/ && t !~ ("^(" products ")([^A-Za-z]|$)")) return "opens with a capital letter"
       if (t ~ /\.$/) return "ends with a period"
+      if (t ~ /^[a-z][a-z0-9_.\/-]*:([ ]|$)/) return "opens with a package-style prefix"
+      if (index(t, "\342\200\224") > 0) return "contains an em dash"
       return ""
     }
     # argproblem judges the argument of a message call, given from its first character
@@ -208,15 +224,21 @@ report.Error(
 )
 //lint:log-text pass-through: the caller's text
 report.Error(ctx, err, message)
+log.Warn().Msg("pkg: prefixed")
+log.Warn().Msg("trace export disabled: no endpoint")
+log.Warn().Msg("one thing — and another")
+//lint:log-text OPEN-1: the pager groups by this text
+log.Error().Msg("keyactivity: held prefix")
+report.Error(ctx, err, "worker: prefixed report")
 GO
   got=$(check "$dir/a.go" | sed "s|$dir/||" | cut -d: -f1,2 | tr '\n' ' ')
-  want="a.go:1 a.go:4 a.go:8 a.go:9 a.go:10 a.go:11 a.go:12 a.go:14 a.go:16 a.go:22 a.go:23 a.go:25 a.go:28 a.go:34 a.go:35 a.go:36 a.go:38 a.go:41 a.go:54 "
+  want="a.go:1 a.go:4 a.go:8 a.go:9 a.go:10 a.go:11 a.go:12 a.go:14 a.go:16 a.go:22 a.go:23 a.go:25 a.go:28 a.go:34 a.go:35 a.go:36 a.go:38 a.go:41 a.go:54 a.go:62 a.go:64 a.go:67 "
   [ "$got" = "$want" ] || { echo "log-text selftest: got '$got', want '$want'" >&2; exit 1; }
 }
 
 selftest
 
-files=$(find cmd internal -name '*.go' -not -name '*_test.go' -not -path '*/testdata/*' 2>/dev/null | sort)
+files=$(find cmd internal pkg -name '*.go' -not -name '*_test.go' -not -path '*/testdata/*' 2>/dev/null | sort)
 [ -n "$files" ] || { echo "no Go sources — nothing to check"; exit 0; }
 
 # shellcheck disable=SC2086 # a list of paths without spaces
