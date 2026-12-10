@@ -557,6 +557,11 @@ linters:
         # sentinel. Generated code and tests are excluded below.
         - pattern: '^fmt\.Errorf$'
           msg: an error is built with werr.Wrap/Wrapf, errors.Join or a package-level sentinel
+        # A log message is a fixed literal and every value is a field: an
+        # interpolated message makes one text per value and buries the value where
+        # no query reaches it.
+        - pattern: '\.Msgf$'
+          msg: interpolates a value into a log message; pass it as a field and keep the message a literal
         # An identifier is minted by a typed constructor of the entity's own
         # package (gokern/uid through domain/ids), not by the UUID library at the
         # call site. Exempted below: the ids package,
