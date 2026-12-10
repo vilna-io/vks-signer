@@ -16,7 +16,24 @@
 #   - no ENV of GOMEMLIMIT or GOMAXPROCS (a declared value is an override that turns
 #     off the limits the binaries set for themselves)
 # The image of the repository, ./Dockerfile or ./build/Dockerfile, also:
-#   - a `for ... in ./cmd/*/` build step starts with `set -eu
+#   - a `for ... in ./cmd/*/` build step starts with `set -eu;`, globs `./cmd/*/` and is
+#     closed with `;`, never `&&`
+#   - the last stage re-declares VERSION, COMMIT and BUILD_TIME and sets the three
+#     labels from them; the build arguments GO_VERSION (and MIGRATE_VERSION with
+#     migrations) exist
+#   - every EXPOSEd port appears as a literal in a non-test .go file of internal/config,
+#     in code, or in a comment in address form (`:8090`): a listen address with no
+#     default names its port in the field's doc comment, and prose that merely
+#     contains the number does not count
+#   - an ENTRYPOINT only with exactly one cmd/ binary, or when the line above is
+#     `# published default: <repo-relative file>` and that file exists
+#   - the ignore file: beside ./Dockerfile a .dockerignore, beside ./build/Dockerfile a
+#     build/Dockerfile.dockerignore (and no root .dockerignore, which would be a no-op).
+#     It excludes `.git .env .env.* **/*.pem **/*.key **/*.p12 **/.*` and does not
+#     exclude what the image build reads: `vendor`, `database`, `mise.lock`
+#
+# Run with a root argument to check another tree; `--selftest` proves the gate on fixtures.
+set -eu
 
 runtime_bases="gcr.io/distroless/static-debian13:nonroot gcr.io/distroless/cc-debian13:nonroot"
 sentinel=supplied-by-mise-run-docker-build
@@ -146,7 +163,7 @@ check_dockerignore() { # <file>
 
 check() { # <root>
   (
-    cd "$1"
+    cd "$1" || { echo "cannot enter $1"; exit 0; }
     n=0
     ncmd=0
     for d in cmd/*/; do [ -d "$d" ] && ncmd=$((ncmd + 1)); done
@@ -189,7 +206,7 @@ check() { # <root>
   )
 }
 
-selftest() {
+selftest() (
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   good="$tmp/good"
@@ -296,7 +313,7 @@ EOF
   printf '.git\n' > "$tmp/build/.dockerignore"
   out=$(check "$tmp/build") || true
   [ -n "$out" ] || { echo "selftest: a root .dockerignore beside build/Dockerfile passed" >&2; exit 1; }
-}
+)
 
 if [ "${1:-}" = "--selftest" ]; then
   selftest

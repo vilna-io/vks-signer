@@ -166,7 +166,7 @@ check_health_exit() {
   [ "$1" = 1 ] || fail "run: /app/health with nothing listening exited $1, want 1"
 }
 
-selftest() {
+selftest() (
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   mkdir -p "$tmp/cmd/api" "$tmp/cmd/relay" "$tmp/database/postgres/migrations" "$tmp/database/verified_assets"
@@ -281,7 +281,7 @@ app/db/migrations/002.sql\""
     check_health_exit 0
     [ "$failed" = 1 ] || { echo "selftest: a health probe that succeeds on nothing passed" >&2; exit 1; }
   )
-}
+)
 
 if [ "${1:-}" = "--selftest" ]; then
   selftest
@@ -294,8 +294,8 @@ image=${1:-}
 want_revision=${2:-}
 [ -n "$(dockerfile_path)" ] || { echo "docker:prove: no Dockerfile or build/Dockerfile here" >&2; exit 2; }
 
-# In a subshell: the fixtures change directory and set the variables the checks read.
-(selftest)
+# A subshell function: the fixtures change directory and set the variables the checks read.
+selftest
 
 inspect() { docker image inspect --format "$1" "$image"; }
 cfg_user=$(inspect '{{.Config.User}}')
