@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/gokern/watchdog"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/appinfo"
+	"github.com/vilna-io/vks-signer/internal/testutil/expositiontest"
 )
 
 // metricsShutdownBoundForTest is the bound Shutdown's own close is proved
@@ -118,4 +120,35 @@ func getMetrics(t *testing.T, addr string) (*http.Response, error) {
 	require.NoError(t, err)
 
 	return http.DefaultClient.Do(req)
+}
+
+// TestSignerExpositionShapeGolden pins what the signer binary's metrics endpoint
+// exposes: every family's name, type and label names (testdata/exposition.golden),
+// for the floor StartMetrics registers, the connection pool collector and the
+// watchdog tracks. A metric rename is allowed only where it is deliberate, and then
+// the golden is rewritten with UPDATE_GOLDEN=1 and the diff reviewed as those names
+// alone. The pool is never connected: the collector reads its counters, not a
+// connection.
+func TestSignerExpositionShapeGolden(t *testing.T) {
+	t.Parallel()
+
+	metrics, err := StartMetrics(0)
+	require.NoError(t, err)
+
+	t.Cleanup(metrics.Shutdown)
+
+	pool, err := pgxpool.New(t.Context(), "postgres://exposition:exposition@127.0.0.1:1/exposition")
+	require.NoError(t, err)
+
+	t.Cleanup(pool.Close)
+
+	metrics.Registry().MustRegister(newPoolCollector(pool))
+
+	dog := watchdog.New()
+	dog.Track("supervisor_loop", watchdog.NoStuckUnit(time.Minute))
+	dog.Arm()
+
+	require.NoError(t, RegisterWatchdog(metrics.Registry(), dog))
+
+	expositiontest.Golden(t, "testdata/exposition.golden", expositiontest.Shape(t, scrapeMetrics(t, metrics.Addr())))
 }
