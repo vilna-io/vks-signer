@@ -168,7 +168,7 @@ and the ceiling in two units, so a failed second write left the first stored.
   application DTO or a generated wire type there, and keeps one `TestHandler_` test per
   contract operation.
 - The status is assembled by one application service, `statusservice`, which also owns the
-  clock reading; the Hub relationship is one `pairingservice.Hub` read; naming the signer
+  clock reading; the relationship with the paired coordinator is one `pairingservice.Hub` read; naming the signer
   before pairing is a rule of `pairingservice`, answered `signer.name_required` as before.
 - Updating the settings is one application call in one unit: both fields are validated, the
   name is written, then the ceiling, and the stored row is read back. The response bytes of

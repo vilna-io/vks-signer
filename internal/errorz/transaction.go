@@ -1,9 +1,8 @@
 package errorz
 
 var (
-	// TransactionNotFound is part of the task-16 vocabulary: the API's
-	// typed 404s answer request.not_found today, and nothing raises
-	// this yet.
+	// TransactionNotFound is reserved vocabulary: the API's typed 404s
+	// answer request.not_found today, and nothing raises this yet.
 	TransactionNotFound = New("transaction.not_found", NotFound, "no such transaction")
 
 	TransactionSortInvalid = New(

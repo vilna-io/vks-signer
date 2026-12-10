@@ -124,8 +124,8 @@ func TestAnnounceReAnnouncingAfterTheWindowClosedStillConverges(t *testing.T) {
 }
 
 // A manifest whose window has already closed is refused before anything is
-// stored (R-11c: the structural check in vks-core is not a clock reading, so
-// this signer makes its own).
+// stored (the structural check in vks-core is not a clock reading, so this
+// signer makes its own).
 func TestAnnounceRefusesAManifestWhoseWindowClosed(t *testing.T) {
 	t.Parallel()
 

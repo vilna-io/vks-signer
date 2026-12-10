@@ -1,9 +1,37 @@
 #!/usr/bin/env bash
-#MISE description="The required document set exists, its links resolve, nothing under docs/ is orphaned"
+#MISE description="The document set exists, its links, paths, tasks and metric names resolve, nothing under docs/ is orphaned, the README and agent file stay short, the decision log and the twins keep their shape"
+
+# One script for every repository. The profile is read from the tree: a repository
+# with a cmd/ directory and an internal/config/ directory is a service and needs the five documents; one without it is
+# a library and needs the README, and every other check runs on whatever exists.
+#
+# Checks, in the order they run:
+#   D1  required documents; docs/overview.md carries the label "What it does not own"
+#   D2  README.md at most 120 lines, AGENTS.md at most 150 and no tree characters, no
+#       toolchain pin in either, a License last section in a public repository (PUBLIC=1)
+#   D3  every link, reference definition and heading fragment resolves; a link from a
+#       live page into the process tree is a finding; a fence is closed; a page has a heading
+#   D4  every page under docs/ is reachable from the README
+#   D5  the decision log: Date, Status, newest first, no gap, at most 1500 lines in one
+#       file, and in the split form (docs/decisions/NNNN-slug.md) one file per index row
+#   D6  twins: the pointers both ways, the same heading count, no Cyrillic in a source page
+#   D7  live pages name only what exists: a path, path.Symbol, `mise run` task and metric
+#       name (an exception is <!-- lint:docs allow <token>: <reason> -->, which covers its whole
+#       file; a page marked <!-- lint:history file: inherited from <repo>@<sha> --> is not
+#       path-checked)
+#
+# Pages come from git: tracked files plus untracked files that are not ignored. The
+# process trees (the plans and the evidence) and vendor/ are not pages.
 
 set -eu
 root=$(pwd -P)
 fail=0
+tab=$(printf '\t')
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+profile=library
+[ -d cmd ] && [ -d internal/config ] && profile=service
 
 # TechDocs publishes docs_dir and nothing else, so a link from a page in it to
 # a file outside it resolves in the repository and breaks on the site.
@@ -13,66 +41,254 @@ if [ -f mkdocs.yml ]; then
   site_dir=${site_dir:-docs}
 fi
 
-for f in README.md docs/overview.md docs/development.md docs/decisions.md docs/environments.md; do
+if [ "$profile" = service ]; then
+  required="README.md docs/overview.md docs/development.md docs/decisions.md docs/environments.md"
+else
+  required="README.md"
+fi
+for f in $required; do
   [ -f "$f" ] || { echo "missing required document: $f"; fail=1; }
 done
+
+if [ -f docs/overview.md ] && ! grep -qF '**What it does not own.**' docs/overview.md; then
+  echo "docs/overview.md: carries no **What it does not own.** label"
+  fail=1
+fi
 
 # Pages come from git, not from the working tree: tracked files plus untracked
 # files that are not ignored, so a new page is read before it is added to the
 # index and scratch directories that .gitignore names (editor and agent state)
 # are not. A tracked page deleted from the working tree but not yet staged is
 # dropped, since there is nothing to read.
-listing=$(git -c core.quotePath=false ls-files --cached --others --exclude-standard '*.md') || {
+git -c core.quotePath=false ls-files --cached --others --exclude-standard >"$tmp/files.raw" || {
   echo "git could not list the documents (not a repository, or git refused it); nothing was checked"
   exit 1
 }
-pages=$(echo "$listing" | grep -v -e '^vendor/' | sort -u |
-  while IFS= read -r page; do [ -f "$page" ] && echo "$page"; done) || true
+sort -u "$tmp/files.raw" | while IFS= read -r f; do [ -e "$f" ] && printf '%s\n' "$f"; done >"$tmp/files" || true
+pages=$(grep '\.md$' "$tmp/files" | grep -v -e '^vendor/' -e '^docs/process/' -e '^docs/evidence/' || true)
 
 case $pages in
   *\ *) echo "a documentation path contains a space, which this gate cannot follow:"; echo "$pages" | grep ' '; exit 1 ;;
 esac
 
-# Links inside a code fence or an inline code span are not links: Go generics
-# alone put `[ids.CategoryID](row.CategoryID)` in a README, and a gate that
-# reads that as a broken link teaches people to stop reading it.
-links_of() {
-  awk '
-    /^[ \t]*```/ { fence = !fence; next }
-    fence         { next }
-    {
-      line = $0
-      gsub(/`[^`]*`/, "", line)
-      while (match(line, /\]\([^)]+\)/)) {
-        link = substr(line, RSTART + 2, RLENGTH - 3)
-        line = substr(line, RSTART + RLENGTH)
-        sub(/^</, "", link)
-        sub(/>$/, "", link)
-        sub(/[ \t].*$/, "", link)
-        print link
-      }
+# The tasks a page may tell the reader to run: the tasks of mise.toml and the file
+# tasks under mise-tasks/ (a path is a name, `lint/docs` is `lint:docs`).
+{
+  grep -E '(^|/)mise\.toml$' "$tmp/files" | grep -v '^vendor/' | while IFS= read -r m; do
+    awk '/^\[tasks\./ { s = $0; sub(/^\[tasks\./, "", s); sub(/\][ \t]*$/, "", s); gsub(/"/, "", s); print s }' "$m"
+  done
+  grep -E '(^|/)mise-tasks/' "$tmp/files" | grep -v '^vendor/' | awk '{
+    p = $0; sub(/^.*mise-tasks\//, "", p); n = split(p, a, "/"); name = ""
+    for (i = 1; i <= n; i++) { seg = a[i]; if (i == n) sub(/\.[^.\/]*$/, "", seg); name = name (i > 1 ? ":" : "") seg; print name }
+  }'
+} | sort -u >"$tmp/tasks" || true
+
+# String literals that look like a metric name, in every non-Markdown file, vendored
+# libraries included: the registry prefix is composed in code, so a documented name
+# may be a literal with a prefix in front of it.
+git grep --untracked -h -o -E '"[a-z][a-z0-9_]*_(total|seconds|bytes|count|info|ratio)"' -- ':!*.md' ':!*.sum' 2>/dev/null |
+  tr -d '"' | sort -u >"$tmp/literals" || true
+# An OpenTelemetry instrument is spelled with dots in code and with underscores (and a unit
+# or _total) where Prometheus exposes it.
+git grep --untracked -h -o -E '"[a-z][a-z0-9_]*(\.[a-z0-9_]+)+"' -- ':!*.md' ':!*.sum' 2>/dev/null |
+  tr -d '"' | tr . _ | awk '{ print; print $0 "_total"; print $0 "_seconds"; print $0 "_bytes" }' | sort -u >>"$tmp/literals" || true
+# Go import paths, so `database/sql` or `pkg/errors` in a page is not a missing directory.
+# Only import-spec lines count, and a suffix starting with internal/ or cmd/ never does: those
+# cannot be imported from another module, so a page naming one means this repository.
+git grep --untracked -h -E '^[[:space:]]*(import[[:space:]]+)?([A-Za-z0-9_.]+[[:space:]]+)?"[a-z0-9._-]+(/[A-Za-z0-9._-]+)+"[[:space:]]*$' -- '*.go' 2>/dev/null |
+  sed 's/^[^"]*"\(.*\)".*$/\1/' |
+  awk '{ print; s = $0; while (sub(/^[^\/]*\//, "", s)) if (s !~ /^(internal|cmd)\//) print s }' | sort -u >"$tmp/imports" || true
+
+cat >"$tmp/scan.pl" <<'PERL'
+# Reads page paths on stdin. Writes, appending, to $LD_TMP: links.tsv (page, link),
+# anchors.tsv (page, anchor), heads.tsv (page, heading count), msgs.tsv (a finding per
+# line) and sym.tsv (page, line, token, dir, symbol: a path.Symbol the shell resolves).
+# It is perl and not awk for two reasons: `tolower` in awk is ASCII, so a Cyrillic heading
+# lower-cased there keeps its capitals and every all-non-Latin heading in a file collapses
+# to the same empty anchor; and the Cyrillic rule needs a Unicode property.
+use strict;
+use warnings;
+use utf8;
+no warnings 'utf8';
+
+my $tmp = $ENV{LD_TMP};
+sub set_of {
+  my ($file, $dirs) = @_;
+  my %h;
+  open my $fh, '<:encoding(UTF-8)', $file or die "$file: $!";
+  while (my $l = <$fh>) {
+    chomp $l;
+    $h{$l} = 1;
+    next unless $dirs;
+    while ($l =~ s{/[^/]*$}{}) { $h{$l} = 2 }
+  }
+  return \%h;
+}
+my $files = set_of("$tmp/files", 1);
+my $tasks = set_of("$tmp/tasks", 0);
+my $lits  = set_of("$tmp/literals", 0);
+my $imps  = set_of("$tmp/imports", 0);
+
+open my $LK, '>>:utf8', "$tmp/links.tsv"   or die;
+open my $AN, '>>:utf8', "$tmp/anchors.tsv" or die;
+open my $HD, '>>:utf8', "$tmp/heads.tsv"   or die;
+open my $MS, '>>:utf8', "$tmp/msgs.tsv"    or die;
+open my $SY, '>>:utf8', "$tmp/sym.tsv"     or die;
+
+my $under = qr{(?:cmd|internal|pkg|docs|database|mise-tasks|scripts|build|configs|tools|\.github)/};
+my $metric = qr/^[a-z][a-z0-9_]*_(?:total|seconds|bytes|count|info|ratio)$/;
+
+while (my $f = <STDIN>) {
+  chomp $f;
+  open my $in, '<:encoding(UTF-8)', $f or next;
+  my $twin   = $f =~ /\.[a-z]{2}\.md$/;
+  my $log    = $f =~ m{^docs/decisions(?:\.[a-z]{2})?\.md$|^docs/decisions/};
+  my $gen    = $f eq 'docs/environments.md';
+  my $strict = $f =~ m{^(?:README(?:\.[a-z]{2})?|AGENTS)\.md$};
+  my $english = !$twin && !$log;
+  (my $stem = $f) =~ s{^.*/}{};
+  $stem =~ s/\.md$//;
+  my ($fence, $flen, $fline) = ('', 0, 0);
+  my (%dup, %allow, @found);
+  my $inherited = 0;
+  my ($heads, $cyr) = (0, 0);
+
+  while (my $line = <$in>) {
+    chomp $line;
+    my $ln = $.;
+
+    if ($strict) {
+      push @found, [$line, "$f:$ln: a toolchain pin in a document that must not carry one (`$&`); name a floor with \"or newer\" or leave the version to mise.toml"]
+        if $line =~ /\b(?:Go|golangci-lint|mise|buf|protoc|sqlc) v?\d+\.\d+\.\d+(?!\d)(?!\.\d)(?! or newer)(?! или новее)/;
     }
-  ' "$1"
+    if ($f eq 'AGENTS.md' && $line =~ /├──|└──/) {
+      push @found, ['', "$f:$ln: a directory tree; an agent file points at the layout, it does not copy it"];
+    }
+
+    if ($fence eq '') {
+      if ($line =~ /^[ \t]*(`{3,}|~{3,})(.*)$/ && !(substr($1, 0, 1) eq '`' && $2 =~ /`/)) {
+        ($fence, $flen, $fline) = (substr($1, 0, 1), length $1, $ln);
+        next;
+      }
+    } else {
+      if ($line =~ /^[ \t]*(`{3,}|~{3,})[ \t]*$/ && substr($1, 0, 1) eq $fence && length($1) >= $flen) {
+        $fence = '';
+        next;
+      }
+      task_check($line, $ln, $f, \@found) unless $gen || $log;
+      next;
+    }
+
+    $inherited = 1 if $ln <= 12 && $f =~ m{^docs/(?!index\.md$|overview\.md$|development\.md$)} && $line =~ /<!--\s*lint:history file:\s*inherited from \S+\@[0-9a-f]{7,40}\s*-->/;
+    if ($line =~ /<!--\s*lint:docs allow\s+(\S+):\s+(\S.*?)\s*-->/) {
+      my $k = $1;
+      $k =~ s/#.*$//; $k =~ s/:\d+(?:-\d+)?$//;
+      $allow{$k} = 1;
+    } elsif ($line =~ /lint:docs allow/) {
+      push @found, ['', "$f:$ln: a lint:docs allow marker needs a token and a reason: <!-- lint:docs allow <token>: <reason> -->"];
+    }
+
+    if ($line =~ /^#{1,6}[ \t]+(.*?)[ \t]*$/) {
+      my $a = lc $1;
+      $a =~ s/[^\p{L}\p{N} _-]//g;
+      $a =~ s/ /-/g;
+      my $n = $dup{$a}++;
+      print $AN "$f\t", ($n ? "$a-$n" : $a), "\n";
+      $heads++;
+    }
+
+    (my $plain = $line) =~ s/`[^`]*`//g;
+    my @targets;
+    while ($plain =~ /\]\(([^)]+)\)/g) {
+      my $t = $1;
+      $t =~ s/^<//; $t =~ s/>$//; $t =~ s/[ \t].*$//;
+      push @targets, $t;
+    }
+    if ($line =~ /^ {0,3}\[[^\]]+\]:[ \t]+<?([^\s>]+)>?/) { push @targets, $1 }
+    print $LK "$f\t$_\n" for @targets;
+
+    if ($english && !$gen && $plain =~ /\p{Cyrillic}/) {
+      my $own = grep { m{^(?:\./)?\Q$stem\E\.[a-z]{2}\.md$} } @targets;
+      push @found, ['', "$f:$ln: Cyrillic in an English document; a Russian reading is the twin $stem.ru.md"] if !$own && ++$cyr <= 3;
+    }
+
+    next if $log || $gen;
+    while ($line =~ /`([^`]+)`/g) {
+      my $t = $1;
+      task_check($t, $ln, $f, \@found);
+      if ($t =~ $metric) {
+        my $ok = $lits->{$t};
+        for (my $i = index($t, '_'); !$ok && $i >= 0; $i = index($t, '_', $i + 1)) { $ok = $lits->{substr($t, $i + 1)} }
+        push @found, [$t, "$f:$ln: `$t` names a metric no string literal in the repository spells"] unless $ok;
+      }
+      path_check($t, $ln, $f, $files, \@found, $SY);
+    }
+  }
+  push @found, ['', "$f:$fline: a code fence opened here is never closed"] if $fence ne '';
+  push @found, ['', "$f: has no heading"] if !$heads && $f =~ m{^(?:README[^/]*\.md|AGENTS\.md|docs/.*)$};
+  print $HD "$f\t$heads\n";
+  for my $x (@found) {
+    next if $inherited && ($x->[2] // '') eq 'path';
+    if ($x->[0] ne '') { (my $k = $x->[0]) =~ s/#.*$//; $k =~ s/:\d+(?:-\d+)?$//; next if $allow{$k} || $allow{$x->[0]}; }
+    print $MS "$x->[1]\n";
+  }
+  print $MS "$f: Cyrillic in $cyr or more lines of an English document\n" if $cyr > 3;
 }
 
-# Anchor derivation follows what the forges do: lower-case the heading, drop
-# punctuation, hyphenate the spaces. It is perl and not awk for one reason —
-# `tolower` in awk is ASCII, so a Cyrillic heading lower-cased there keeps its
-# capitals and every all-non-Latin heading in a file collapses to the same
-# empty anchor. A gate that cannot tell two headings apart is worse than none
-# (translations put non-Latin headings in a corpus; before them the flaw was
-# unreachable, which is why it survived).
-anchors_of() {
-  perl -CSD -ne '
-    if (/^[ \t]*```/) { $fence = !$fence; next }
-    next if $fence;
-    next unless /^#{1,6}[ \t]+(.*?)[ \t]*$/;
-    $a = lc $1;
-    $a =~ s/[^\p{L}\p{N} _-]//g;
-    $a =~ s/ /-/g;
-    print "$a\n";
-  ' "$1"
+# `mise run <task>` names a task of mise.toml or a file under mise-tasks/. `-C <dir>`
+# runs another repository's task, which this one cannot see.
+sub task_check {
+  my ($s, $ln, $f, $found) = @_;
+  while ($s =~ /\bmise\s+run\s+([^&;|`]*)/g) {
+    my @w = split ' ', $1;
+    my $task;
+    for my $w (@w) {
+      last if $w eq '--';
+      if ($w eq '-C' || $w eq '--cd') { $task = undef; last }
+      next if $w =~ /^-/;
+      $task = $w;
+      last;
+    }
+    next unless defined $task;
+    $task =~ s/^['"]//;
+    $task =~ s/[,.;:)'"]+$//;
+    next if $task =~ m{^//};
+    next if $task eq '' || $task =~ /[<>*\$\{\}\[\]|]|\x{2026}|\.\.\./;
+    push @$found, [$task, "$f:$ln: `mise run $task` names no task of mise.toml or mise-tasks/"] unless $tasks->{$task};
+  }
 }
+
+# A backticked repository path starting with a known top directory must exist; the
+# Go-symbol form path.Symbol needs the directory and the symbol in a .go file there.
+sub path_check {
+  my ($t, $ln, $f, $files, $found, $sy) = @_;
+  my ($w) = split ' ', $t;
+  return unless defined $w;
+  $w =~ s/^\(//;
+  $w =~ s/[.,;:)]+$//;
+  return unless $w =~ m{^$under};
+  return if $w =~ /[*<>{}\$|]|\.\.\.|\x{2026}/;
+  $w =~ s/#.*$//;
+  $w =~ s/:\d+(?:-\d+)?$//;
+  $w =~ s{/+$}{};
+  return if $files->{$w} || $imps->{$w};
+  return if $w =~ m{^docs/(?:process|evidence)$};   # the process trees are named as locations
+  if ($w =~ /^(.+?)\.([A-Z][A-Za-z0-9_]*)(?:\.[A-Za-z0-9_]+)*(?:\(\))?$/ && ($files->{$1} || 0) == 2) {
+    print $sy "$f\t$ln\t$t\t$1\t$2\n";
+    return;
+  }
+  push @$found, [$t, "$f:$ln: `$t` names $w, which no file or directory of the repository has", 'path'];
+}
+PERL
+
+: >"$tmp/links.tsv"; : >"$tmp/anchors.tsv"; : >"$tmp/heads.tsv"; : >"$tmp/msgs.tsv"; : >"$tmp/sym.tsv"
+if [ -n "$pages" ]; then
+  LD_TMP=$tmp perl -CSD "$tmp/scan.pl" <<PAGES
+$pages
+PAGES
+fi
+
+links_of() { awk -F'\t' -v p="$1" '$1 == p { print $2 }' "$tmp/links.tsv"; }
 
 resolve() {
   t="$1/$2"
@@ -82,10 +298,15 @@ resolve() {
   else printf '%s/%s\n' "${d#"$root"/}" "$(basename "$t")"; fi
 }
 
+is_log() {
+  case $1 in docs/decisions.md|docs/decisions.ru.md|docs/decisions/*) return 0 ;; esac
+  return 1
+}
+
 for page in $pages; do
   dir=$(dirname "$page")
   for link in $(links_of "$page"); do
-    case $link in http://*|https://*|mailto:*) continue ;; esac
+    case $link in http://*|https://*|mailto:*|tel:*) continue ;; esac
 
     target=${link%%#*}
     frag=""
@@ -98,6 +319,18 @@ for page in $pages; do
       continue
     fi
 
+    # A live page does not depend on the process tree: a requirement that lives
+    # only in a plan is restated in the page first. A decision log is history and
+    # may name a plan.
+    case $resolved in
+      docs/process/*)
+        if ! is_log "$page"; then
+          echo "$page: link -> $link points into docs/process/; a live page does not depend on the process tree"
+          fail=1
+        fi
+        ;;
+    esac
+
     if [ -n "$site_dir" ]; then
       case $page in
         "$site_dir"/*)
@@ -109,10 +342,10 @@ for page in $pages; do
       esac
     fi
 
-    case $frag in
-      "") continue ;;
-    esac
+    [ -n "$frag" ] || continue
     case $resolved in *.md) ;; *) continue ;; esac
+    # Pages outside the set (the process trees) were not read.
+    echo "$pages" | grep -qxF "$resolved" || continue
 
     # Two things a fragment is not. It is not a pattern: `grep -qx` without `-F`
     # read `…-fil.s` as a basic regexp and passed it against the heading
@@ -124,83 +357,175 @@ for page in $pages; do
       *%[0-9A-Fa-f][0-9A-Fa-f]*) frag=$(printf '%b' "${frag//%/\\x}") ;;
     esac
 
-    if ! anchors_of "$resolved" | grep -qxF "$frag"; then
+    if ! grep -qxF "$resolved$tab$frag" "$tmp/anchors.tsv"; then
       echo "$page: link -> $link names no heading in $resolved"
       fail=1
     fi
   done
 done
 
-seen=" "
-queue="README.md"
-while [ -n "$queue" ]; do
-  page=${queue%% *}
-  queue=${queue#"$page"}
-  queue=${queue# }
-  case $seen in *" $page "*) continue ;; esac
-  seen="$seen$page "
-  dir=$(dirname "$page")
-  for link in $(links_of "$page"); do
-    case $link in http://*|https://*|mailto:*) continue ;; esac
-    target=${link%%#*}
-    case $target in ""|*.md) ;; *) continue ;; esac
-    [ -n "$target" ] || continue
-    resolved=$(resolve "$dir" "$target") || continue
-    case $seen in *" $resolved "*) continue ;; esac
-    queue="${queue:+$queue }$resolved"
+# Reachability: a page under docs/ that no link from the README reaches is a page
+# nobody opens.
+if [ -f README.md ]; then
+  seen=" "
+  queue="README.md"
+  while [ -n "$queue" ]; do
+    page=${queue%% *}
+    queue=${queue#"$page"}
+    queue=${queue# }
+    case $seen in *" $page "*) continue ;; esac
+    seen="$seen$page "
+    dir=$(dirname "$page")
+    for link in $(links_of "$page"); do
+      case $link in http://*|https://*|mailto:*|tel:*) continue ;; esac
+      target=${link%%#*}
+      case $target in ""|*.md) ;; *) continue ;; esac
+      [ -n "$target" ] || continue
+      resolved=$(resolve "$dir" "$target") || continue
+      case $seen in *" $resolved "*) continue ;; esac
+      queue="${queue:+$queue }$resolved"
+    done
   done
-done
 
-for page in $pages; do
-  case $page in docs/*) ;; *) continue ;; esac
-  case $seen in
-    *" $page "*) ;;
-    *) echo "orphan: $page is linked from nothing the README reaches"; fail=1 ;;
-  esac
-done
+  for page in $pages; do
+    case $page in docs/*) ;; *) continue ;; esac
+    case $seen in
+      *" $page "*) ;;
+      *) echo "orphan: $page is linked from nothing the README reaches"; fail=1 ;;
+    esac
+  done
+fi
 
-awk '
-  /^## / {
-    if (entry != "" && !status) { printf "decisions.md: entry %s carries no **Status:** line\n", entry; bad = 1 }
-    entry = ""; status = 0
-    if (match($0, /^## [0-9]+\./)) {
-      n = substr($0, 4, RLENGTH - 4)
-      if (n in seen) { printf "decisions.md: number %s is reused — numbers are never reused\n", n; bad = 1 }
-      seen[n] = 1
-      if (n + 0 > max) max = n + 0
-      count++
-      entry = n
-    } else {
-      printf "decisions.md: %s is not a numbered entry\n", $0
-      bad = 1
+# Size ceilings. A README is the front page and an agent file is read in every
+# session; both are cheap to bloat and expensive to read.
+lines_over() { # file, limit, what
+  [ -f "$1" ] || return 0
+  n=$(wc -l <"$1" | tr -d ' ')
+  if [ "$n" -gt "$2" ]; then
+    echo "$1: $n lines, over the $2 of $3"
+    fail=1
+  fi
+}
+[ "$profile" = service ] && lines_over README.md 120 "a README"
+lines_over AGENTS.md 150 "an agent file"
+
+# A public repository ends its README with the license.
+if [ "${PUBLIC:-}" = 1 ] && [ -f README.md ] && grep -qxF LICENSE "$tmp/files"; then
+  last=$(awk '/^(```|~~~)/ { fence = !fence; next } !fence && /^## / { h = $0 } END { print h }' README.md)
+  [ "$last" = "## License" ] || { echo "README.md: the last section is '$last', not '## License'"; fail=1; }
+fi
+
+# The decision log. One file up to 1500 lines; beyond that one file per entry,
+# docs/decisions/NNNN-slug.md, with docs/decisions.md as the index of N | Title |
+# Status | Date. The entry rules are the same in both forms.
+log_files=
+split_form=0
+if [ -d docs/decisions ]; then
+  split_form=1
+  if [ -f docs/decisions.md ]; then
+    idx=$(awk -F'|' '/^\| *[0-9]+ *\|/ { gsub(/ /, "", $2); print $2 + 0 }' docs/decisions.md | sort -n)
+    have=$(
+      for f in docs/decisions/*.md; do
+        [ -e "$f" ] || continue
+        b=${f##*/}
+        case $b in
+          [0-9][0-9][0-9][0-9]-*.md) echo $((10#${b%%-*})) ;;
+          *) echo "$f: a decision file is named NNNN-slug.md" >&2 ;;
+        esac
+      done | sort -n
+    )
+    if [ "$idx" != "$have" ]; then
+      echo "docs/decisions.md: the index rows and the files of docs/decisions/ differ"
+      echo "  index: $(echo $idx)"
+      echo "  files: $(echo $have)"
+      fail=1
+    fi
+  fi
+  log_files=$(ls docs/decisions/*.md 2>/dev/null | sort -r || true)
+elif [ -f docs/decisions.md ]; then
+  log_files=docs/decisions.md
+  n=$(wc -l <docs/decisions.md | tr -d ' ')
+  if [ "$n" -gt 1500 ]; then
+    echo "docs/decisions.md: $n lines, over the 1500 of one file; split it into docs/decisions/NNNN-slug.md with docs/decisions.md as the index"
+    fail=1
+  fi
+fi
+
+if [ -n "$log_files" ]; then
+  # shellcheck disable=SC2086 # a list of paths without spaces
+  awk -v split_form="$split_form" '
+    function close_entry() {
+      if (entry != "") {
+        if (!status) { printf "%s: entry %s carries no **Status:** line\n", efile, entry; bad = 1 }
+        if (!dated)  { printf "%s: entry %s carries no **Date:** line\n", efile, entry; bad = 1 }
+      }
+      entry = ""; status = 0; dated = 0
     }
-  }
-  /\*\*Status:\*\*/ {
-    status = 1
-    if ($0 !~ /\*\*Status:\*\* (accepted|proposed|deprecated|superseded by [0-9]+)[[:space:]]*$/) {
-      printf "decisions.md: entry %s carries a malformed **Status:** line\n", entry; bad = 1
-    } else if (match($0, /superseded by [0-9]+/)) {
-      by = substr($0, RSTART + 14, RLENGTH - 14)
-      if (by + 0 <= entry + 0) { printf "decisions.md: entry %s is superseded by %s, which is not a newer entry\n", entry, by; bad = 1 }
-      superseder[entry] = by
+    FNR == 1 {
+      fence = 0
+      if (split_form) {
+        if ($0 ~ /^# [0-9]+\./) $0 = "#" $0
+        else { printf "%s: the first line is not \"# N. Title\"\n", FILENAME; bad = 1 }
+      }
     }
-  }
-  END {
-    for (e in superseder) {
-      if (!(superseder[e] in seen)) { printf "decisions.md: entry %s is superseded by %s, which does not exist\n", e, superseder[e]; bad = 1 }
+    /^[ \t]*(```|~~~)/ { fence = !fence; next }
+    fence { next }
+    /^## / {
+      close_entry()
+      efile = FILENAME
+      if (match($0, /^## [0-9]+\./)) {
+        n = substr($0, 4, RLENGTH - 4)
+        if (n in seen) { printf "%s: number %s is reused — numbers are never reused\n", FILENAME, n; bad = 1 }
+        seen[n] = 1
+        if (prev != "" && n + 0 >= prev + 0) {
+          printf "%s: entry %s follows entry %s — newest first, so numbers descend\n", FILENAME, n, prev; bad = 1
+        }
+        prev = n
+        if (n + 0 > max) max = n + 0
+        count++
+        entry = n
+      } else {
+        printf "%s: %s is not a numbered entry\n", FILENAME, $0
+        bad = 1
+      }
+      next
     }
-    if (entry != "" && !status) { printf "decisions.md: entry %s carries no **Status:** line\n", entry; bad = 1 }
-    if (count > 0 && count != max) { printf "decisions.md: %d entries but the highest number is %d — numbering has a gap\n", count, max; bad = 1 }
-    exit bad ? 1 : 0
-  }
-' docs/decisions.md || fail=1
+    entry != "" && /\*\*Date:\*\*/ {
+      dated = 1
+      if (!match($0, /\*\*Date:\*\* [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]([^0-9]|$)/)) {
+        printf "%s: entry %s carries a malformed **Date:** line (YYYY-MM-DD)\n", FILENAME, entry; bad = 1
+      } else {
+        d = substr($0, RSTART + 10, 10)
+        m = substr(d, 6, 2) + 0; dd = substr(d, 9, 2) + 0
+        if (m < 1 || m > 12 || dd < 1 || dd > 31) { printf "%s: entry %s carries the impossible date %s\n", FILENAME, entry, d; bad = 1 }
+      }
+    }
+    /\*\*Status:\*\*/ {
+      status = 1
+      if ($0 !~ /\*\*Status:\*\* (accepted|proposed|deprecated|superseded by [0-9]+)[[:space:]]*$/) {
+        printf "%s: entry %s carries a malformed **Status:** line\n", FILENAME, entry; bad = 1
+      } else if (match($0, /superseded by [0-9]+/)) {
+        by = substr($0, RSTART + 14, RLENGTH - 14)
+        if (by + 0 <= entry + 0) { printf "%s: entry %s is superseded by %s, which is not a newer entry\n", FILENAME, entry, by; bad = 1 }
+        superseder[entry] = by
+      }
+    }
+    END {
+      close_entry()
+      for (e in superseder) {
+        if (!(superseder[e] in seen)) { printf "decision log: entry %s is superseded by %s, which does not exist\n", e, superseder[e]; bad = 1 }
+      }
+      if (count > 0 && count != max) { printf "decision log: %d entries but the highest number is %d — numbering has a gap\n", count, max; bad = 1 }
+      exit bad ? 1 : 0
+    }
+  ' $log_files || fail=1
+fi
 
-
-# Translations. A file named <base>.<xx>.md is a
-# reading of <base>.md, and everything below is empty work in a repository that
-# has none — which is the point: the checks ship whether or not a service ever
-# adds a second language.
+# Translations. A file named <base>.<xx>.md is a reading of <base>.md, and everything
+# below is empty work in a repository that has none — which is the point: the checks
+# ship whether or not a repository ever adds a second language.
 generated="docs/environments.md"
+heads_of() { awk -F'\t' -v p="$1" '$1 == p { print $2; exit }' "$tmp/heads.tsv"; }
 
 for page in $pages; do
   case $page in *.[a-z][a-z].md) ;; *) continue ;; esac
@@ -229,5 +554,28 @@ for page in $pages; do
     echo "$page: names no link to its source $base_name"
     fail=1
   fi
+
+  # A missing section is the drift a gate can see; meaning drift stays a review matter.
+  hs=$(heads_of "$base"); ht=$(heads_of "$page")
+  if [ -n "$hs" ] && [ "$hs" != "$ht" ]; then
+    echo "$page: $ht headings, but its source $base_name has $hs — the translation lost or gained a section"
+    fail=1
+  fi
 done
+
+# Symbols named as path.Symbol: the directory exists (the scan checked it) and a .go
+# file there spells the symbol.
+while IFS="$tab" read -r page ln token dir sym; do
+  [ -n "$page" ] || continue
+  if ! git grep --untracked -q -w -F -e "$sym" -- "$dir/*.go" 2>/dev/null; then
+    echo "$page:$ln: \`$token\` names $sym, which no .go file in $dir spells"
+    fail=1
+  fi
+done <"$tmp/sym.tsv"
+
+if [ -s "$tmp/msgs.tsv" ]; then
+  sort -u "$tmp/msgs.tsv"
+  fail=1
+fi
+
 exit $fail

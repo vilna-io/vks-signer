@@ -16,7 +16,7 @@ one-shot migrator before starting the worker and API.
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
 and subsequent per-table migrations own schema usage and precise table/column grants. In particular, the
 API owns the manager verdict columns, local name and admission limit; the signer
-owns Hub response fields and pairing session generation. Shared lifecycle columns
+owns the paired coordinator's response fields and pairing session generation. Shared lifecycle columns
 retain their existing grants. PostgreSQL enforces these grants on each operation;
 startup does not audit catalogs, ownership, memberships or server settings.
 

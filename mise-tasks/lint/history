@@ -1,0 +1,341 @@
+#!/usr/bin/env bash
+#MISE description="No comment, live document, passport value or name carries the project's history: a gate, task, topic or tracker-item label"
+
+# Static: bash, git grep and awk, no network, no Go. It reads tracked files, plus untracked
+# files that are not ignored, and never `vendor/`.
+#
+# Four scopes:
+#   a  the comment text (after `//`, `--` or `#`) of *.go *.sql *.sh *.yaml *.yml *.toml
+#      *.proto, Dockerfile*, .env.example and mise-tasks/**; Cyrillic there is a finding too
+#   b  every *.md outside docs/process/, docs/evidence/ and the decision logs
+#   c  catalog-info.yaml, mkdocs.yml, .golangci.yaml and .go-arch-lint.yml, whole files
+#   d  tracked names: a path matching (task|gate|wave|topic|phase)[-_]?<digit> or c<digit>_
+#      outside the process trees, and a Go test named TestGate<N>, TestTask<N>, TestWave<N>
+# A hit is rewritten to say what the code guarantees today, never reworded into a synonym.
+#
+# Exemptions, and only these:
+#   1  a hold, `lint:history <reason>` after `//`, `#`, `--` or `<!--`, on the line or the line
+#      above; the reason is required, and a marker without one is itself a finding
+#   2  this script
+#   3  a generated Go file (first line `// Code generated ... DO NOT EDIT.`), whose comments copy a
+#      source this task already reads; a commit-pinned URL into another repository's process tree
+#      (provenance); and a Markdown file carrying `<!-- lint:history file: inherited from <repo>@<sha> -->`
+#      under the banner of a page under docs/ (not index, overview or development), within its first
+#      12 lines and outside a fence; any other `lint:history file:` line is a finding
+#      (a page copied from elsewhere, kept as it was; a reason is required)
+#
+# PUBLIC=1 is the profile of a public repository. It rejects the three exemptions, scans every
+# tracked file for plan rule ids (rule ids of a plan), fails on a
+# tracked agent file or process tree, and does not skip the decision logs.
+#
+# Run with a root argument to check another tree; `--selftest` proves the gate on fixtures.
+
+set -eu
+
+# Each entry is `<extended regular expression>##<what it names>`. The bytes of the Cyrillic
+# patterns are literal: the task runs in the C locale, so every pattern matches bytes.
+PATTERNS=(
+  '\bT[0-9]+-O[0-9]+\b##a tracker item id'
+  '\b[Tt]opics? [0-9]+\b##a topic number'
+  '\b[Oo]wner (item|ruling|decision)s?\b##a ruling or decision label'
+  '\b(decisions? )?entry [0-9]+\b##a decision-log entry number'
+  '\b[Gg]ates? ([0-9]|①|②|③|④|⑤|⑥|⑦|⑧|⑨|⑩)##a gate number'
+  '\b[Tt]asks?[- ]?[A-Z]?[0-9]+\b##a task number'
+  '\b([Pp]hases?|[Ww]ave)[- ]?[A-Z]?[0-9]+\b##a phase or wave number'
+  '\b[Ww]aves?[- ][0-9]+##a wave label'
+  '\b(Critical|Important|Minor|Finding) [0-9]+\b##a review-finding label'
+  '\b(review|fix) (round|wave)\b##a review round'
+  '\bfinal (fix wave|review)\b##a review round'
+  '\bPoC\b##a proof-of-concept label'
+  '\b[Rr]uling (#|[A-Z]?-?[0-9]+)##a ruling id'
+  'Owner Ruling##a ruling id'
+  'Р-[0-9]##a ruling id'
+  'Д[0-9]+##a decision id'
+  '\b(Block [A-Z]|CH[0-9]+)\b##a plan block id'
+  'H-FIX##a plan fix id'
+  'fix round##a review round'
+  '(plan|design) §##a pointer into a plan'
+  '\bR-[0-9]+[a-z]\b##a plan rule id'
+  'docs/process/[^[:space:]`).,;:]##a pointer into the process tree'
+)
+CYRILLIC=$'[\320-\323][\200-\277]'
+RULE_CITATION='\bR-?[0-9]+[a-z]\b'
+
+tab=$(printf '\t')
+
+check() (
+  set -eu
+  cd "$1" 2>/dev/null || { echo "lint:history: cannot enter $1"; exit 0; }
+  git rev-parse --git-dir >/dev/null 2>&1 || { echo "lint:history: $1 is not a git repository; nothing was checked"; exit 0; }
+  export LC_ALL=C
+  public=${PUBLIC:-}
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  : >"$tmp/hits"
+
+  common=(':(exclude)vendor' ':(exclude,glob)**/vendor/**' ':(exclude)mise-tasks/lint/history' ':(exclude,glob)**/mise-tasks/lint/history')
+  process=(':(exclude)docs/process' ':(exclude)docs/evidence')
+  logs=(':(exclude)docs/decisions.md' ':(exclude)docs/decisions.ru.md' ':(exclude)docs/decisions')
+  if [ -n "$public" ]; then process=(); logs=(); fi
+  code=('*.go' '*.sql' '*.sh' '*.yaml' '*.yml' '*.toml' '*.proto' '*Dockerfile*' '*.env.example' 'mise-tasks')
+
+  union=
+  for e in "${PATTERNS[@]}"; do union="${union:+$union|}${e%%##*}"; done
+
+  # Holds: `lint:history <reason>` right after a comment opener excuses its own line and the next.
+  git grep --untracked -I -n -E -e '(//|#|--|<!--)[ ]*lint:history\b' -- . "${common[@]}" >"$tmp/holds.raw" 2>/dev/null || true
+  awk -v public="$public" -v holds="$tmp/holds" '
+    {
+      i = index($0, ":"); path = substr($0, 1, i - 1); rest = substr($0, i + 1)
+      j = index(rest, ":"); ln = substr(rest, 1, j - 1); text = substr(rest, j + 1)
+      sub(/^.*lint:history/, "", text); sub(/-->.*$/, "", text); gsub(/^[ \t]+|[ \t]+$/, "", text)
+      if (text ~ /^file:/) next
+      if (public != "") { printf "%s:%s: a hold in a public repository: a public tree has no holds\n", path, ln; next }
+      if (text == "") { printf "%s:%s: a lint:history marker without a reason\n", path, ln; next }
+      print path ":" ln > holds; print path ":" (ln + 1) > holds
+    }
+  ' "$tmp/holds.raw" >>"$tmp/plain" || true
+  : >>"$tmp/holds"
+  : >"$tmp/generated"; : >"$tmp/inherited"
+  if [ -z "$public" ]; then
+    git grep --untracked -I -n -E -e '^// Code generated .* DO NOT EDIT\.' -- '*.go' 2>/dev/null | awk -F: '$2 <= 3 { print $1 }' >"$tmp/generated" || true
+    git grep --untracked -I -l -E -e 'lint:history file:' -- '*.md' "${common[@]}" 2>/dev/null | while IFS= read -r f; do
+      case $f in
+        docs/index.md|docs/overview.md|docs/development.md) ok=0 ;;
+        docs/*) ok=1 ;;
+        *) ok=0 ;;
+      esac
+      awk -v f="$f" -v ok="$ok" -v inh="$tmp/inherited" '
+        /^[ \t]*(```|~~~)/ { fence = !fence; next }
+        /lint:history file:/ {
+          if (ok && !fence && FNR <= 12 && $0 ~ /<!--[ ]*lint:history file:[ ]*inherited from [^ ]+@[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*[ ]*-->/ && $0 !~ /@[0-9a-f]{41}/) valid = 1
+          else printf "%s:%d: a lint:history file: marker is only `inherited from <repo>@<sha>` (7-40 hex) under the banner of a page under docs/ other than index, overview and development, within its first 12 lines and outside a fence\n", f, FNR
+        }
+        END { if (valid) print f >> inh }
+      ' "$f" >>"$tmp/plain"
+    done || true
+  fi
+
+  # extract <raw git-grep output> <keys> <text> <comments: 1 = keep only the comment text>
+  extract() {
+    awk -v keys="$2" -v txt="$3" -v comments="$4" -v holds="$tmp/holds" -v generated="$tmp/generated" -v inherited="$tmp/inherited" -v public="$public" '
+      BEGIN { while ((getline h < holds) > 0) held[h] = 1; while ((getline h < generated) > 0) gen[h] = 1; while ((getline h < inherited) > 0) inh[h] = 1 }
+      # the first `--` outside a single-quoted SQL string
+      function sqlcomment(t,   n, i, c, q) { q = 0; n = length(t); for (i = 1; i < n; i++) { c = substr(t, i, 1); if (c == "\047") q = !q; else if (!q && c == "-" && substr(t, i + 1, 1) == "-") return i } return 0 }
+      function opener(p) { if (p ~ /\.(go|proto)$/) return "//"; if (p ~ /\.sql$/) return "--"; return "#" }
+      {
+        i = index($0, ":"); path = substr($0, 1, i - 1); rest = substr($0, i + 1)
+        j = index(rest, ":"); ln = substr(rest, 1, j - 1); text = substr(rest, j + 1)
+        key = path ":" ln
+        if (comments) {
+          if (path in gen) next
+          m = opener(path); p = (m == "--") ? sqlcomment(text) : index(text, m)
+          if (p == 0 && path ~ /\.(go|proto|sql)$/ && text ~ /^[ \t]*(\/\*|\*)/) { c = text }
+          else if (p == 0) next
+          else c = substr(text, p + length(m))
+          text = c
+        }
+        if (public == "") {
+          if (path in inh) next
+          gsub(/https?:\/\/[^ )>]*\/[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*\/[^ )>]*/, "", text)
+          if (key in held) next
+        }
+        print key > keys
+        print text > txt
+      }
+    ' "$1"
+    : >>"$2"; : >>"$3"
+  }
+
+  # classify <keys> <text> <regex> <what it names>: one hit per line of text that matches
+  classify() {
+    # a match followed by a size unit is a quantity, not a label (a size such as 96 B)
+    grep -n -E -e "$3" "$2" 2>/dev/null | grep -v -E -e "($3)[[:space:]]?(B|KB|MB|GB|KiB|MiB|GiB)\\b" >"$tmp/g" || true
+    [ -s "$tmp/g" ] || return 0
+    awk -F: -v what="$4" -v tab="$tab" '
+      NR == FNR { k[FNR] = $0; next }
+      { n = $1; sub(/^[0-9]+:/, ""); t = $0; gsub(/^[ \t]+/, "", t); if (length(t) > 100) t = substr(t, 1, 100) "..."; print k[n] tab what tab t }
+    ' "$1" "$tmp/g" >>"$tmp/hits"
+  }
+
+  scope() { # <raw> <comments> <with cyrillic>
+    extract "$1" "$tmp/k" "$tmp/t" "$2"
+    for e in "${PATTERNS[@]}"; do classify "$tmp/k" "$tmp/t" "${e%%##*}" "${e##*##}"; done
+    if [ "$3" = 1 ]; then classify "$tmp/k" "$tmp/t" "$CYRILLIC" "Cyrillic in a comment (comments are English)"; fi
+  }
+
+  git grep --untracked -I -n -E -e "$union" -e "$CYRILLIC" -- "${code[@]}" "${common[@]}" "${process[@]}" ':(exclude)catalog-info.yaml' ':(exclude)mkdocs.yml' ':(exclude).golangci.yaml' ':(exclude).go-arch-lint.yml' >"$tmp/a.raw" 2>/dev/null || true
+  # The text of a SQL `COMMENT ON ... IS '...'` statement is prose a reader meets, so it is read like a comment.
+  git grep --untracked -I -l -i -E -e 'COMMENT[[:space:]]+ON' -- '*.sql' "${common[@]}" "${process[@]}" 2>/dev/null | while IFS= read -r f; do
+    awk -v f="$f" 'tolower($0) ~ /^[ \t]*comment[ \t]+on/ { on = 1 } on { print f ":" FNR ":-- " $0 } /;[ \t]*$/ { on = 0 }' "$f"
+  done | grep -E -e "$union" -e "$CYRILLIC" >>"$tmp/a.raw" || true
+  scope "$tmp/a.raw" 1 1
+  git grep --untracked -I -n -E -e "$union" -- '*.md' "${common[@]}" "${process[@]}" "${logs[@]}" >"$tmp/b.raw" 2>/dev/null || true
+  scope "$tmp/b.raw" 0 0
+  git grep --untracked -I -n -E -e "$union" -- catalog-info.yaml mkdocs.yml .golangci.yaml .go-arch-lint.yml "${common[@]}" >"$tmp/c.raw" 2>/dev/null || true
+  scope "$tmp/c.raw" 0 0
+
+  git ls-files --cached --others --exclude-standard | grep -v -E '^vendor/|/vendor/|^docs/process/|^docs/evidence/' |
+    grep -E '(^|/)(task|gate|wave|topic|phase)[-_]?[0-9]|(^|/)c[0-9][a-z]?_' |
+    awk -v tab="$tab" '{ print $0 ":1" tab "a file named after a plan label: rename it for what it holds" tab $0 }' >>"$tmp/hits" || true
+  git grep --untracked -n -E '^func Test(Gate|Task|Wave)[0-9]' -- '*_test.go' "${common[@]}" |
+    awk -F: -v tab="$tab" '{ print $1 ":" $2 tab "a test named after a plan label: rename it for what it checks" tab $3 }' >>"$tmp/hits" || true
+
+  if [ -n "$public" ]; then
+    leak_scope=(. ':(exclude)go.mod' ':(exclude)go.sum' ':(exclude)vendor' ':(exclude).github' ':(exclude)LICENSE' ':(exclude)mise-tasks/lint')
+    git grep --untracked -I -n -E -e "$RULE_CITATION" -- "${leak_scope[@]}" >"$tmp/l.raw" 2>/dev/null || true
+    extract "$tmp/l.raw" "$tmp/k" "$tmp/t" 0
+    classify "$tmp/k" "$tmp/t" "$RULE_CITATION" "a plan rule id in a public repository"
+    git ls-files --cached --others --exclude-standard |
+      grep -E '(^|/)(CLAUD[E]\.md|AGENTS\.md)$|^\.clau[d]e/|^docs/process/|^docs/evidence/' | grep -v '^vendor/' |
+      awk '{ print $0 ":1: a public repository carries no agent file and no process tree" }' >>"$tmp/plain" || true
+  fi
+
+  { cat "$tmp/plain" 2>/dev/null || true
+    sort -s -t "$tab" -k1,1 "$tmp/hits" | awk -F'\t' '!seen[$1]++ { printf "%s: %s: %s\n", $1, $2, $3 }'
+  } | sort -u
+)
+
+fixture() { # <dir>: a clean repository
+  mkdir -p "$1/internal/x" "$1/docs/process/plans" "$1/vendor/v" "$1/mise-tasks/lint"
+  git -C "$1" init -q
+  cat >"$1/internal/x/x.go" <<'GO'
+package x
+
+// An invoice leaves pending only through MarkPaid, Cancel or Expire.
+var label = "Task 5" // a string, not a topic label for the reader
+
+GO
+  printf '# Title\n\nAn overview.\n' >"$1/README.md"
+  printf '## 3. A choice\n\n**Date:** 2026-01-01 · **Status:** accepted\n\nGate 8 and Top''ic 3 are history here.\n' >"$1/docs/decisions.md"
+  printf 'Gate 8, Task 9, Top''ic 3, T10-''O1.\n' >"$1/docs/process/plans/p.md"
+  printf '// Gate 8\n' >"$1/vendor/v/v.go"
+  printf '#!/usr/bin/env bash\n# Prints the version.\n' >"$1/mise-tasks/lint/ok"
+  printf 'name: x\n' >"$1/catalog-info.yaml"
+}
+
+selftest() (
+  set -eu
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  out=
+  fail() { echo "selftest: $1" >&2; exit 1; }
+  must_pass() { # <name> <dir>
+    out=$(check "$2")
+    [ -z "$out" ] || fail "$1 reported: $out"
+  }
+  must_fail() { # <name> <dir>
+    out=$(check "$2")
+    [ -n "$out" ] || fail "$1 passed"
+  }
+  # <name> <path> <content>: add one file to a fresh clean repository and require a finding
+  bad() {
+    d="$tmp/$1"; fixture "$d"
+    mkdir -p "$d/$(dirname "$2")"; printf '%b' "$3" >"$d/$2"
+    must_fail "$1" "$d"
+  }
+  good() {
+    d="$tmp/$1"; fixture "$d"
+    mkdir -p "$d/$(dirname "$2")"; printf '%b' "$3" >"$d/$2"
+    must_pass "$1" "$d"
+  }
+
+  fixture "$tmp/clean"
+  must_pass "the clean fixture" "$tmp/clean"
+
+  bad gate-comment internal/x/g.go 'package x\n\n// Gate 8 (decisions entry 74): pending invoices are no longer cancelled by the sweeper.\n'
+  bad owner-item internal/x/o.go 'package x\n\n// Held until T10-''O1 is answered.\n'
+  bad topic-in-sql db/q.sql '-- Top''ic 3 moved this column.\n'
+  bad trailing-comment internal/x/t.go 'package x\n\nvar v = 1 // fixed in the review round\n'
+  bad shell-comment mise-tasks/lint/s '#!/usr/bin/env bash\n# wave-11 leftovers\n'
+  bad dockerfile-comment Dockerfile 'FROM scratch\n# Phase 2 image\n'
+  bad plan-rule-id internal/x/r.go 'package x\n\n// Rule R-11''c applies.\n'
+  bad process-pointer internal/x/p.go 'package x\n\n// See docs/process/plans/p.md.\n'
+  bad cyrillic-comment internal/x/c.go 'package x\n\n// Привет, комментарий.\n'
+  bad markdown docs/overview.md '# Overview\n\nThis follows Top''ic 12.\n'
+  bad markdown-owner docs/development.md '# Development\n\nThe owner ruling decides it.\n'
+  bad catalog-value catalog-info.yaml 'description: wave 12 of the plan\n'
+  bad mkdocs-value mkdocs.yml '# Task 4 nav\n'
+  bad plan-named-file docs/task-9-notes.md '# Notes\n'
+  bad plan-named-dir internal/gate_8/x.go 'package gate_8\n'
+  bad plan-named-test internal/x/n_test.go 'package x\n\nfunc TestGate8Sweeper(t *testing.T) {}\n'
+  bad bare-hold internal/x/h.go 'package x\n\n// lint:history\n// Gate 8\n'
+  bad hold-in-code-reason-missing internal/x/h2.go 'package x\n\n//lint:history\nvar a = 1 // Phase 2\n'
+
+  good hold-same-line internal/x/h3.go 'package x\n\nvar a = 1 // lint:history Phase 2 is a lifecycle example, not a plan\n'
+  good hold-line-above internal/x/h4.go 'package x\n\n// lint:history the lifecycle example below names a phase\n// Phase 2 of the connection lifecycle.\n'
+  good hold-in-markdown docs/h.md '# H\n\n<!-- lint:history a lifecycle example -->\nPhase 2 of the connection lifecycle.\n'
+  good english-prose-word internal/x/w.go 'package x\n\n// Ruling out a state is a validation, not a rule id.\n'
+  good decision-log-ru docs/decisions.ru.md '## 1. Выбор\n\nTop''ic 3, Gate 8.\n'
+  good process-tree docs/evidence/gate-8/note.md 'Task 9\n'
+  good vendor-comment vendor/w/w.go '// Task 9\n'
+  good cyrillic-in-string internal/x/s.go 'package x\n\nvar s = "Привет"\n'
+  good go-test-name internal/x/ok_test.go 'package x\n\nfunc TestInvoiceExpires(t *testing.T) {}\n'
+
+  bad lower-task internal/x/lt.go 'package x\n\n// done in task 7\n'
+  bad lettered-task internal/x/lh.go 'package x\n\n// task H1 follows\n'
+  bad lower-phase internal/x/lp.go 'package x\n\n// phase 4 of the rollout\n'
+  bad golangci-desc .golangci.yaml 'desc: plan 3A, Top''ic 12\n'
+  good generated-copy internal/x/gen.go '// Code generated by sqlc. DO NOT EDIT.\n\npackage x\n\n// Top''ic 3 copied from the migration\n'
+  bad generated-marker-late internal/x/gen2.go 'package x\n\n// header\n// more\n// more\n// more\n// Code generated by sqlc. DO NOT EDIT.\n// Top''ic 3\n'
+  good sql-quoted-dashes db/q2.sql "SELECT 'a -- Top""ic 3' AS s; -- fine\n"
+  bad sql-real-comment db/q3.sql "SELECT 'x'; -- Top""ic 3\n"
+  good inherited-page docs/inh.md '# Inherited\n\n<!-- lint:history file: inherited from other@abc1234 -->\n\nTop''ic 3 and Task 9.\n'
+  bad inherited-no-reason docs/inh2.md '# Inherited\n\n<!-- lint:history file: -->\n\nTop''ic 3.\n'
+  d="$tmp/two-inherited"; fixture "$d"
+  for n in a b c; do
+    printf '# Inherited\n\n<!-- lint:history file: inherited from other@abc1234 -->\n\nTop''ic 3.\n' >"$d/docs/inh-$n.md"
+  done
+  must_pass "several inherited pages" "$d"
+  bad inherited-loose-form docs/inh3.md '# Inherited\n\n<!-- lint:history file: because I said so -->\n\nTop''ic 3.\n'
+  bad inherited-on-overview docs/overview.md '# Overview\n\n<!-- lint:history file: inherited from other@abc1234 -->\n\nTop''ic 3.\n'
+  bad inherited-late docs/inh4.md '# Inherited\n\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n<!-- lint:history file: inherited from other@abc1234 -->\nTop''ic 3.\n'
+  bad inherited-in-fence docs/inh5.md '# Inherited\n\n```\n<!-- lint:history file: inherited from other@abc1234 -->\n```\nTop''ic 3.\n'
+  bad inherited-short-sha docs/inh6.md '# Inherited\n\n<!-- lint:history file: inherited from other@abc12 -->\n\nTop''ic 3.\n'
+  good pinned-short-sha docs/pin2.md '# Pin\n\nSee [it](https://github.com/o/r/blob/abc1234/docs/process/plans/p.md).\n'
+  good process-root-sentence docs/root2.md '# Root\n\nPlans live under `docs/process/`. Nothing else.\n\nOr docs/process/.\n'
+  bad hyphen-task internal/x/ht.go 'package x\n\n// see task-7 for details\n'
+  bad sql-comment-on db/c.sql "COMMENT ON COLUMN t.c IS 'Why it exists\n  (design Top""ic 7)';\n"
+  good sql-comment-on-clean db/c2.sql "COMMENT ON COLUMN t.c IS 'Why it exists';\n"
+  good sql-comment-on-held db/c3.sql "-- lint:history a lifecycle example\nCOMMENT ON COLUMN t.c IS 'Phase 2 of the lifecycle';\n"
+  good pinned-process-link docs/pin.md '# Pin\n\nSee [it](https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/docs/process/plans/p.md).\n'
+  bad unpinned-process-link docs/unpin.md '# Pin\n\nSee [it](https://github.com/o/r/blob/main/docs/process/plans/p.md).\n'
+  good process-root-named docs/root.md '# Root\n\nPlans live under `docs/process/` and nowhere else.\n'
+  good size-unit docs/size.md '# Size\n\nA payload of top''ic 96 B is fine.\n'
+
+  # A tree outside a repository is a finding, not a silent pass.
+  out=$(check "$tmp/no-such-root" 2>&1)
+  [ -n "$out" ] || fail "a missing root passed"
+
+  # The public profile.
+  pub() { PUBLIC=1 check "$1"; }
+  fixture "$tmp/pub-ok"; printf '# Title\n\nA signer.\n' >"$tmp/pub-ok/README.md"
+  printf 'package x\n\n// An invoice leaves pending only through MarkPaid.\n' >"$tmp/pub-ok/internal/x/x.go"
+  rm -rf "$tmp/pub-ok/docs/process" "$tmp/pub-ok/docs/decisions.md"
+  out=$(pub "$tmp/pub-ok"); [ -z "$out" ] || fail "a clean public tree reported: $out"
+  pbad() { # <name> <path> <content>
+    d="$tmp/pub-$1"; fixture "$d"; rm -rf "$d/docs/process" "$d/docs/decisions.md"
+    mkdir -p "$d/$(dirname "$2")"; printf '%b' "$3" >"$d/$2"
+    out=$(pub "$d"); [ -n "$out" ] || fail "the public profile passed $1"
+  }
+  pbad rule-id internal/x/r.go 'package x\n\n// Rule R-11''c.\n'
+  pbad agent-file AGENTS.md '# Agents\n'
+  pbad assistant-dir .clau''de/settings.json '{}\n'
+  pbad process-tree docs/process/plans/p.md '# Plan\n'
+  pbad hold internal/x/h.go 'package x\n\n// lint:history a reason\n// Phase 2\n'
+  pbad decision-log docs/decisions.md '## 1. A\n\nTop''ic 3.\n'
+)
+
+if [ "${1:-}" = "--selftest" ]; then
+  selftest
+  echo "history lint selftest OK"
+  exit 0
+fi
+
+out=$(check "${1:-.}")
+if [ -n "$out" ]; then
+  printf '%s\n' "$out" >&2
+  exit 1
+fi
+
+echo "history OK: no comment, page, passport value or name carries the project's history"

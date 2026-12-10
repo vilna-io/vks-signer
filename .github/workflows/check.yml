@@ -53,7 +53,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: bash mise-tasks/lint/docs
+      - run: PUBLIC=1 bash mise-tasks/lint/docs
+      - run: bash mise-tasks/lint/catalog
+      - run: PUBLIC=1 bash mise-tasks/lint/history
   source:
     needs: select
     if: needs.select.outputs.source == 'true'
