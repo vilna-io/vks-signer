@@ -1,10 +1,14 @@
-# Build the signer/API binaries and the migration tool.
-# Native inputs are pinned in build/versions.env.
-# The optional native-candidate stage consumes an explicit source context.
+# One image for every cmd/ binary (api, signer), the health probe, the migration
+# tool and the SQL it applies. The runtime stage is the last stage. Native inputs
+# are pinned in build/versions.env. The optional native-candidate stage consumes an
+# explicit source context (--build-context cbmpc-source=<dir>).
 ARG GO_VERSION=supplied-by-mise-run-docker-build
 ARG NATIVE_STAGE=native-published
 
-# Native compilation uses the target architecture and libc.
+# Native compilation uses the target architecture and libc. The builder is on
+# Debian 12 while the runtime is Debian 13: the libc direction holds (the builder's
+# is older), and moving the builder to Debian 13 waits for the qualification stage
+# to pass on both architectures.
 FROM golang:${GO_VERSION}-bookworm AS native-toolchain
 
 # OpenSSL needs Perl; the upstream public-install script needs rsync.
@@ -94,6 +98,12 @@ RUN set -eu; \
     go build -mod=vendor -trimpath -ldflags="-s -w" \
       -o /out/health github.com/gokern/probez/cmd/health
 
+# Precreate traversable SQL parents: `COPY --chmod=0644 ...*.sql` in the runtime
+# stage applies its mode to the directories it creates as well, and a directory
+# without the execute bit cannot be entered by uid 65532, so `migrate` would fail
+# to open its own source.
+RUN mkdir -p /out/db/migrations && chmod 0755 /out/db /out/db/migrations
+
 # Retain exact legal texts, not build metadata (which contains local paths).
 # The installed source pointer works for both published and candidate inputs.
 RUN set -eu; \
@@ -137,8 +147,8 @@ WORKDIR /tool
 COPY build/collect-notices.sh /tool/collect-notices.sh
 
 RUN go mod init migratetool \
- && go get github.com/golang-migrate/migrate/v4/cmd/migrate@${MIGRATE_VERSION} \
- && go build -trimpath -tags postgres \
+ && go mod edit -require=github.com/golang-migrate/migrate/v4@${MIGRATE_VERSION} \
+ && go build -mod=mod -trimpath -tags postgres \
     -ldflags="-s -w -X main.Version=${MIGRATE_VERSION}" \
     -o /out/migrate github.com/golang-migrate/migrate/v4/cmd/migrate
 
@@ -154,7 +164,8 @@ RUN set -eu; \
       sh /tool/collect-notices.sh /notices/migrate "$module" "$directory"; \
     done < /tmp/unique-modules; \
     mkdir -p /notices/migrate/go; \
-    cp /usr/local/go/LICENSE /usr/local/go/PATENTS /notices/migrate/go/
+    cp /usr/local/go/LICENSE /usr/local/go/PATENTS /notices/migrate/go/; \
+    go clean -modcache -cache
 
 # CGO requires glibc and libstdc++; use cc rather than the static runtime image.
 FROM gcr.io/distroless/cc-debian13:nonroot
@@ -165,7 +176,9 @@ COPY --from=migrate-tool /out/migrate  /app/migrate
 COPY --from=build        /notices/ /usr/share/licenses/vks-signer/
 COPY --from=migrate-tool /notices/ /usr/share/licenses/vks-signer/
 
-COPY database/postgres/migrations/ /app/db/migrations/
+# Migrations only: the glob keeps any other file out of the directory, and the
+# explicit mode makes the files readable whatever the checkout's modes are.
+COPY --chmod=0644 database/postgres/migrations/*.sql /app/db/migrations/
 
 # Repeat build-identity arguments in this stage so image labels match the binaries.
 ARG VERSION="undefined"
@@ -175,7 +188,9 @@ LABEL org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${COMMIT}" \
       org.opencontainers.image.created="${BUILD_TIME}"
 
-# API and worker containers use the same health port in separate namespaces.
+# /app/health needs this and exits without it, and an ENV outranks a binary's own
+# default. The API's default is 8002; the worker's is 8003, so every deployment of
+# the worker names its port (the published compose file sets HEALTH_PORT=8003).
 ENV HEALTH_PORT=8002
 
 # The API defaults to loopback. Set SIGNER_API_ADDRESS=0.0.0.0:8080
@@ -185,8 +200,10 @@ EXPOSE 8002 8080
 # A numeric non-root identity permits container-runtime validation.
 USER 65532:65532
 
-# Distroless has no shell. Override ENTRYPOINT to select another bundled binary.
+# Read by `docker run` and Compose (`service_healthy`); Kubernetes ignores it.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=3 \
     CMD ["/app/health"]
 
+# Distroless has no shell. Override the entrypoint to select another bundled binary.
+# published default: deploy/compose.yaml
 ENTRYPOINT ["/app/signer"]

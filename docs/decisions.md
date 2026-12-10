@@ -9,6 +9,44 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 12. The image is native: how it differs from a pure-Go image
+
+**Date:** 2026-12-10 · **Status:** accepted
+
+**Context.** The worker links a C++ library through cgo, so its image cannot be a static
+build on a static base. The other parts of the image (user, labels, health check,
+migrations, layout) follow the same rules as any Go service image and are checked by
+`lint:docker` and `docker:prove`.
+
+**Decision.** The native image differs in exactly these ways, each with its safeguard:
+- The runtime is `gcr.io/distroless/cc-debian13:nonroot`, and the builder's libc is never
+  newer than the runtime's. The builder is still Debian 12 (`golang:<version>-bookworm`);
+  moving it to Debian 13 changes the bytes of the custody crypto library and waits for the
+  `qualification` stage to pass on both architectures. If it fails there, the builder stays
+  on Debian 12 until its security support ends.
+- Network inputs are verified before use: the CMake archive against `mise.lock` and a
+  SHA-256 in the Dockerfile (the build fails on drift), the OpenSSL archive against
+  `OPENSSL_SHA256`, the `cb-mpc` source by commit. `apt` packages exist in build stages
+  only, are not pinned, and nothing from `apt` reaches the runtime image.
+- Native stages are built on the target architecture (no `--platform=$BUILDPLATFORM`), and a
+  `qualification` stage runs the native tests there. It is not the default target, and no
+  other test stage exists.
+- The legal texts of every linked component are copied to `/usr/share/licenses/vks-signer/`
+  by `build/collect-notices.sh`; `docker:smoke` asserts them.
+- `mise.lock` is read inside the build for the CMake pin, so `.dockerignore` must not exclude
+  it. `GOFLAGS=-tags=gofuzz` mirrors the host build to avoid duplicate native secp256k1
+  symbols.
+- The image keeps `ENTRYPOINT ["/app/signer"]` although it holds two binaries: the published
+  `deploy/compose.yaml` starts the worker through the default, and the line above the
+  instruction says so (`# published default: deploy/compose.yaml`; `lint:docker` requires the
+  file to exist). The migrator and the API name their entrypoints.
+- The migration tool's module cache is cleaned at the end of the step that collects its
+  licence texts, which read from it.
+
+**Consequences.** The native build is slow, so `docker:check` is a task to run before
+changing the Dockerfile, not part of `check`. `build/Dockerfile` and
+`build/Dockerfile.dockerignore` sit under `build/` beside the native recipes they consume.
+
 ## 11. One report seam, a type-only tracer, and log texts that are fixed literals
 
 **Date:** 2026-12-10 · **Status:** accepted

@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+#MISE description="Every Dockerfile follows the image rules: explicit tags, the runtime generation, a numeric non-root user, the build loop's shape, the labels, EXPOSE against the configuration, the entrypoint rule and the ignore file"
+
+# Static, no container engine and no network, so `check` runs it. It reads every file
+# named `Dockerfile` at any depth outside vendor/. `docker buildx build --check` is the
+# engine-side half and runs in `docker:check`; this is what it does not see: an
+# `ARG X=latest`, a `FROM x:latest`, a root user, a loop closed with `&&`, a runtime
+# generation nobody chose, a port no configuration names.
+#
+# Every Dockerfile:
+#   - every FROM has an explicit tag, and none is `latest` (a FROM naming an earlier
+#     stage or ${NATIVE_STAGE} is exempt); GO_VERSION and MIGRATE_VERSION default to
+#     the sentinel `supplied-by-mise-run-docker-build`, and no ARG defaults to `latest`
+#   - the last stage is one of the two runtime bases below
+#   - the last stage's USER is the numeric 65532:65532
+#   - no ENV of GOMEMLIMIT or GOMAXPROCS (a declared value is an override that turns
+#     off the limits the binaries set for themselves)
+# The image of the repository, ./Dockerfile or ./build/Dockerfile, also:
+#   - a `for ... in ./cmd/*/` build step starts with `set -eu
+
+runtime_bases="gcr.io/distroless/static-debian13:nonroot gcr.io/distroless/cc-debian13:nonroot"
+sentinel=supplied-by-mise-run-docker-build
+
+# One logical instruction per line: continuations joined, comments inside a continued
+# instruction dropped, blank lines kept so "the line above" stays the line above.
+instructions() {
+  awk '
+    function out(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); print s }
+    {
+      line = $0
+      if (cont && line ~ /^[ \t]*#/) next
+      sub(/[ \t]+$/, "", line)
+      if (line ~ /\\$/) { sub(/\\$/, "", line); cur = cur " " line; cont = 1; next }
+      cur = cur " " line
+      cont = 0
+      out(cur)
+      cur = ""
+    }
+    END { if (cur != "") out(cur) }
+  ' "$1"
+}
+
+# check_dockerfile <file> <is-image> <cmd-count> <has-migrations>
+# Prints one finding per line, and `port <n>` / `published <path>` lines for the shell.
+check_dockerfile() {
+  instructions "$1" | awk -v main="$2" -v ncmd="$3" -v migrations="$4" -v bases="$runtime_bases" -v sentinel="$sentinel" '
+    function finding(msg) { printf "finding %s\n", msg }
+    function resetstage() { user = ""; stageargs = ""; labels = ""; ports = ""; ep = ""; epprev = ""; hasloop = 0 }
+    BEGIN { nb = split(bases, base, " "); stages = 0; prev = ""; resetstage() }
+    {
+      line = $0
+      kw = toupper($1)
+      if (kw == "FROM") {
+        stages++
+        resetstage()
+        i = 2
+        while (i <= NF && $i ~ /^--/) i++
+        img = $i
+        name = ""
+        if (toupper($(i + 1)) == "AS") name = tolower($(i + 2))
+        last = img
+        exempt = (img == "${NATIVE_STAGE}" || (tolower(img) in names))
+        if (!exempt) {
+          tail = img
+          n = split(img, parts, "/")
+          tail = parts[n]
+          sub(/@.*/, "", tail)
+          if (tail !~ /:/) finding("FROM " img " has no explicit tag")
+          else {
+            tag = tail
+            sub(/^[^:]*:/, "", tag)
+            if (tag == "latest") finding("FROM " img " uses the latest tag")
+          }
+        }
+        if (name != "") names[name] = 1
+      } else if (kw == "ARG") {
+        spec = $2
+        n = index(spec, "=")
+        argname = (n ? substr(spec, 1, n - 1) : spec)
+        argval = (n ? substr(spec, n + 1) : "")
+        gsub(/"/, "", argval)
+        declared[argname] = 1
+        stageargs = stageargs " " argname " "
+        if (n && argval == "latest") finding("ARG " argname " defaults to latest")
+        if ((argname == "GO_VERSION" || argname == "MIGRATE_VERSION") && argval != sentinel)
+          finding("ARG " argname " defaults to \"" argval "\", want the sentinel " sentinel)
+      } else if (kw == "RUN") {
+        if (line ~ /for [A-Za-z_][A-Za-z0-9_]* in [^;]*\.\/cmd\//) {
+          if (line !~ /^RUN set -eu;/) finding("the cmd/ build loop does not start with `set -eu;`")
+          if (line !~ /\.\/cmd\/\*\/([ ;"]|$)/) finding("the cmd/ build loop does not glob ./cmd/*/ (trailing slash)")
+          if (line ~ /done[ ]*(&&|\|\|)/) finding("the cmd/ build loop is closed with && or ||, which turns errexit off inside it")
+        }
+      } else if (kw == "LABEL") {
+        labels = labels " " line
+      } else if (kw == "USER") {
+        user = $2
+      } else if (kw == "EXPOSE") {
+        for (i = 2; i <= NF; i++) { p = $i; sub(/\/.*/, "", p); ports = ports " " p }
+      } else if (kw == "ENTRYPOINT") {
+        ep = line
+        epprev = prev
+      } else if (kw == "ENV") {
+        if (line ~ /(^| )GO(MEMLIMIT|MAXPROCS)[= ]/) finding("the image sets GOMEMLIMIT or GOMAXPROCS, which overrides the limits the binaries set for themselves")
+      }
+      prev = line
+    }
+    END {
+      if (stages == 0) { finding("no FROM"); exit }
+      ok = 0
+      for (i = 1; i <= nb; i++) if (last == base[i]) ok = 1
+      if (!ok) finding("the last stage is FROM " last ", want one of: " bases)
+      if (user != "65532:65532") finding("the last stage ends with USER \"" user "\", want the numeric 65532:65532")
+      if (main != 1) exit
+      if (!("GO_VERSION" in declared)) finding("no ARG GO_VERSION")
+      if (migrations == 1 && !("MIGRATE_VERSION" in declared)) finding("migrations without ARG MIGRATE_VERSION")
+      split("VERSION COMMIT BUILD_TIME", need, " ")
+      for (i = 1; i <= 3; i++) {
+        v = need[i]
+        if (!("VERSION" in declared && "COMMIT" in declared && "BUILD_TIME" in declared)) { finding("no ARG " v); continue }
+        if (index(stageargs, " " v " ") == 0) finding("the last stage does not re-declare ARG " v ", so its label expands to nothing")
+      }
+      if (labels !~ /org\.opencontainers\.image\.version="\$\{VERSION\}"/) finding("label org.opencontainers.image.version is not set from ${VERSION}")
+      if (labels !~ /org\.opencontainers\.image\.revision="\$\{COMMIT\}"/) finding("label org.opencontainers.image.revision is not set from ${COMMIT}")
+      if (labels !~ /org\.opencontainers\.image\.created="\$\{BUILD_TIME\}"/) finding("label org.opencontainers.image.created is not set from ${BUILD_TIME}")
+      n = split(ports, plist, " ")
+      for (i = 1; i <= n; i++) printf "port %s\n", plist[i]
+      if (ep != "" && ncmd != 1) {
+        if (epprev ~ /^# published default: [^ ]+$/) { f = epprev; sub(/^# published default: /, "", f); printf "published %s\n", f }
+        else finding("ENTRYPOINT in an image of " ncmd " binaries without a `# published default: <file>` line above it")
+      }
+    }
+  '
+}
+
+check_dockerignore() { # <file>
+  f=$1
+  for want in .git .env '.env.*' '**/*.pem' '**/*.key' '**/*.p12' '**/.*'; do
+    grep -qxF -- "$want" "$f" || echo "$f: does not exclude $want"
+  done
+  for keep in vendor database mise.lock; do
+    if sed -e 's|^/||' -e 's|/$||' "$f" | grep -qx -- "$keep"; then
+      echo "$f: excludes $keep, which the image build reads"
+    fi
+  done
+}
+
+check() { # <root>
+  (
+    cd "$1"
+    n=0
+    ncmd=0
+    for d in cmd/*/; do [ -d "$d" ] && ncmd=$((ncmd + 1)); done
+    migrations=0
+    [ -d database/postgres/migrations ] && migrations=1
+    files=$(find . -name Dockerfile -not -path '*/vendor/*' -not -path '*/.git/*' -not -path '*/node_modules/*' -not -path '*/.worktrees/*' | sort)
+    for f in $files; do
+      n=$((n + 1))
+      main=0
+      case $f in ./Dockerfile | ./build/Dockerfile) main=1 ;; esac
+      check_dockerfile "$f" "$main" "$ncmd" "$migrations" | while read -r kind a b; do
+        case $kind in
+          finding) echo "$f: $a ${b:-}" ;;
+          port)
+            # Code anywhere counts; a comment counts only in address form (`:8090`),
+            # so prose that happens to contain a number names no port.
+            if ! grep -rhE --include='*.go' --exclude='*_test.go' "(^|[^0-9])$a([^0-9]|\$)" internal/config 2>/dev/null | grep -qvE '^[[:space:]]*//' &&
+              ! grep -rqE --include='*.go' --exclude='*_test.go' "^[[:space:]]*//.*:$a([^0-9]|\$)" internal/config 2>/dev/null; then
+              echo "$f: EXPOSE $a is no port internal/config names"
+            fi
+            ;;
+          published)
+            [ -f "$a" ] || echo "$f: ENTRYPOINT names the published default $a, which does not exist"
+            ;;
+        esac
+      done
+      case $f in
+        ./Dockerfile)
+          if [ -f .dockerignore ]; then check_dockerignore .dockerignore
+          else echo "$f: no .dockerignore beside it"; fi
+          ;;
+        ./build/Dockerfile)
+          if [ -f build/Dockerfile.dockerignore ]; then check_dockerignore build/Dockerfile.dockerignore
+          else echo "$f: no build/Dockerfile.dockerignore beside it"; fi
+          [ ! -f .dockerignore ] || echo ".dockerignore: a root .dockerignore is a no-op beside build/Dockerfile, delete it"
+          ;;
+      esac
+    done
+    [ "$n" -gt 0 ] || echo "no Dockerfile found under $1"
+  )
+}
+
+selftest() {
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  good="$tmp/good"
+  mkdir -p "$good/cmd/api" "$good/cmd/relay" "$good/internal/config" "$good/database/postgres/migrations" "$good/tools/perf"
+  printf 'package config\n\nvar _ = `envDefault:"8080"`\nvar _ = `envDefault:"8002"`\n' > "$good/internal/config/config.go"
+  printf '.git\n.env\n.env.*\n**/*.pem\n**/*.key\n**/*.p12\n**/.*\nbin\n' > "$good/.dockerignore"
+  cat > "$good/Dockerfile" <<'EOF'
+ARG GO_VERSION=supplied-by-mise-run-docker-build
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS build
+ARG VERSION="undefined"
+ARG COMMIT="unknown"
+ARG BUILD_TIME="unknown"
+RUN set -eu; \
+    for dir in ./cmd/*/; do \
+      go build -o "/out/$(basename "$dir")" "$dir"; \
+    done; \
+    go build -o /out/health github.com/gokern/probez/cmd/health
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS migrate-tool
+ARG MIGRATE_VERSION=supplied-by-mise-run-docker-build
+FROM gcr.io/distroless/static-debian13:nonroot
+COPY --from=build /out/ /app/
+ARG VERSION="undefined"
+ARG COMMIT="unknown"
+ARG BUILD_TIME="unknown"
+LABEL org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${COMMIT}" \
+      org.opencontainers.image.created="${BUILD_TIME}"
+ENV HEALTH_PORT=8002
+EXPOSE 8080 8002/tcp
+USER 65532:65532
+HEALTHCHECK CMD ["/app/health"]
+EOF
+  printf 'FROM gcr.io/distroless/static-debian13:nonroot\nCOPY x /app/\nUSER 65532:65532\n' > "$good/tools/perf/Dockerfile"
+  out=$(check "$good") || true
+  [ -z "$out" ] || { echo "selftest: the good fixture reported: $out" >&2; exit 1; }
+
+  mutate() { # name, command rewriting $bad/Dockerfile (or another file)
+    rm -rf "$tmp/bad"; cp -r "$good" "$tmp/bad"
+    (cd "$tmp/bad" && eval "$2")
+    out=$(check "$tmp/bad") || true
+    if [ -z "$out" ]; then echo "selftest: the $1 fixture passed" >&2; exit 1; fi
+  }
+  mutate root-user "sed -i.bak 's|^USER 65532:65532|USER root|' Dockerfile"
+  mutate named-user "sed -i.bak 's|^USER 65532:65532|USER nonroot:nonroot|' Dockerfile"
+  mutate no-user "sed -i.bak '/^USER/d' Dockerfile"
+  mutate and-loop "sed -i.bak 's|    done; \\\\|    done \\&\& \\\\|' Dockerfile"
+  mutate no-errexit "sed -i.bak 's|^RUN set -eu; |RUN |' Dockerfile"
+  mutate loop-glob "sed -i.bak 's|in ./cmd/\\*/;|in ./cmd/*;|' Dockerfile"
+  mutate from-latest "sed -i.bak 's|golang:\${GO_VERSION} AS build|golang:latest AS build|' Dockerfile"
+  mutate from-untagged "sed -i.bak 's|golang:\${GO_VERSION} AS build|golang AS build|' Dockerfile"
+  mutate arg-latest "sed -i.bak 's|^ARG GO_VERSION=.*|ARG GO_VERSION=latest|' Dockerfile"
+  mutate arg-version "sed -i.bak 's|^ARG MIGRATE_VERSION=.*|ARG MIGRATE_VERSION=v4.19.1|' Dockerfile"
+  mutate old-generation "sed -i.bak 's|static-debian13|static-debian12|' Dockerfile"
+  mutate unversioned-base "sed -i.bak 's|static-debian13:nonroot|static:nonroot|' Dockerfile"
+  mutate no-redeclare "awk '/^ARG VERSION/ && ++n == 2 { next } { print }' Dockerfile > Dockerfile.new && mv Dockerfile.new Dockerfile"
+  mutate no-label "sed -i.bak '/image.revision/d;s|image.version=\"\${VERSION}\" \\\\|image.version=\"\${VERSION}\"|' Dockerfile"
+  # A port named only in a comment of the configuration still counts.
+  rm -rf "$tmp/doc"; cp -r "$good" "$tmp/doc"
+  printf 'package config\n\n// HubHTTPAddress is the listen address, for example ":8090".\nvar _ = `envDefault:"8080"`\nvar _ = `envDefault:"8002"`\n' > "$tmp/doc/internal/config/config.go"
+  sed -i.bak 's|^EXPOSE .*|EXPOSE 8080 8002 8090|' "$tmp/doc/Dockerfile"
+  out=$(check "$tmp/doc") || true
+  [ -z "$out" ] || { echo "selftest: a port named in a config comment reported: $out" >&2; exit 1; }
+  printf 'package config\n\n// Routing sends 8090 to the other service.\nvar _ = `envDefault:"8080"`\nvar _ = `envDefault:"8002"`\n' > "$tmp/doc/internal/config/config.go"
+  out=$(check "$tmp/doc") || true
+  [ -n "$out" ] || { echo "selftest: a number in prose passed as a port" >&2; exit 1; }
+  mutate unnamed-port "sed -i.bak 's|^EXPOSE .*|EXPOSE 8080 8000|' Dockerfile"
+  mutate gomemlimit "sed -i.bak 's|^ENV HEALTH_PORT=8002|ENV HEALTH_PORT=8002 GOMEMLIMIT=1GiB|' Dockerfile"
+  mutate entrypoint "echo 'ENTRYPOINT [\"/app/api\"]' >> Dockerfile"
+  mutate entrypoint-missing-file "printf '# published default: deploy/compose.yaml\nENTRYPOINT [\"/app/api\"]\n' >> Dockerfile"
+  mutate missing-exclusion "sed -i.bak '/p12/d' .dockerignore"
+  mutate excluded-vendor "echo vendor >> .dockerignore"
+  mutate no-dockerignore "rm .dockerignore"
+  mutate perf-latest "sed -i.bak 's|nonroot|latest|' tools/perf/Dockerfile"
+  mutate perf-root "sed -i.bak 's|^USER.*|USER root|' tools/perf/Dockerfile"
+  mutate no-dockerfile "rm Dockerfile tools/perf/Dockerfile"
+
+  # A published default is the one allowed entrypoint of a multi-binary image.
+  rm -rf "$tmp/ok"; cp -r "$good" "$tmp/ok"
+  mkdir -p "$tmp/ok/deploy"; : > "$tmp/ok/deploy/compose.yaml"
+  printf '# published default: deploy/compose.yaml\nENTRYPOINT ["/app/api"]\n' >> "$tmp/ok/Dockerfile"
+  out=$(check "$tmp/ok") || true
+  [ -z "$out" ] || { echo "selftest: a published default entrypoint reported: $out" >&2; exit 1; }
+  # ... and a one-binary image needs no marker line.
+  rm -rf "$tmp/one"; cp -r "$good" "$tmp/one"; rm -r "$tmp/one/cmd/relay"
+  printf 'ENTRYPOINT ["/app/api"]\n' >> "$tmp/one/Dockerfile"
+  out=$(check "$tmp/one") || true
+  [ -z "$out" ] || { echo "selftest: a one-binary entrypoint reported: $out" >&2; exit 1; }
+
+  # build/ placement: its own ignore file and no root one.
+  rm -rf "$tmp/build"; cp -r "$good" "$tmp/build"; mkdir "$tmp/build/build"
+  mv "$tmp/build/Dockerfile" "$tmp/build/build/Dockerfile"
+  mv "$tmp/build/.dockerignore" "$tmp/build/build/Dockerfile.dockerignore"
+  out=$(check "$tmp/build") || true
+  [ -z "$out" ] || { echo "selftest: the build/ placement reported: $out" >&2; exit 1; }
+  printf '.git\n.env\n.env.*\n**/*.pem\n**/*.key\n**/*.p12\n**/.*\nbin\n' > "$tmp/build/build/Dockerfile.dockerignore"
+  out=$(check "$tmp/build") || true
+  [ -z "$out" ] || { echo "selftest: the invariant-only ignore file reported: $out" >&2; exit 1; }
+  printf 'vendor\n' >> "$tmp/build/build/Dockerfile.dockerignore"
+  out=$(check "$tmp/build") || true
+  [ -n "$out" ] || { echo "selftest: an ignore file excluding vendor passed" >&2; exit 1; }
+  sed -i.bak '/^vendor$/d;/p12/d' "$tmp/build/build/Dockerfile.dockerignore"
+  out=$(check "$tmp/build") || true
+  [ -n "$out" ] || { echo "selftest: an ignore file missing an exclusion passed" >&2; exit 1; }
+  printf '.git\n' > "$tmp/build/.dockerignore"
+  out=$(check "$tmp/build") || true
+  [ -n "$out" ] || { echo "selftest: a root .dockerignore beside build/Dockerfile passed" >&2; exit 1; }
+}
+
+if [ "${1:-}" = "--selftest" ]; then
+  selftest
+  echo "docker lint selftest OK"
+  exit 0
+fi
+
+selftest
+out=$(check "${1:-.}") || true
+if [ -n "$out" ]; then
+  printf '%s\n' "$out" >&2
+  exit 1
+fi
+
+echo "docker OK: every Dockerfile follows the image rules"

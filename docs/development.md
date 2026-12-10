@@ -69,7 +69,10 @@ Tests that need PostgreSQL start a PostgreSQL container for their package and cr
 mise run build
 mise run docker:build --tag local
 mise run docker:test
+mise run docker:check
 ```
+
+`docker:build` builds for the engine's own platform and loads the result; it never pushes. `docker:check` is the whole local proof of the image: `docker buildx build --check` on the Dockerfile, a build, `docker:prove` on what it built, and removal of the tag it made. `docker:prove <image> [<revision>]` asserts the image contract without a network: numeric user `65532:65532`, no `GOMEMLIMIT` or `GOMAXPROCS`, an environment of `PATH`, `SSL_CERT_FILE` and `HEALTH_PORT` only, a health check that runs `/app/health`, full 40-hex revision label, exactly the `cmd/` binaries plus `/app/health`, `/app/migrate` and the migrations' `*.sql` files under `/app`, and a restricted run (read-only root, no capabilities, no new privileges, no network) of each binary's `--version`, `migrate -version` and `/app/health`. `lint:docker` is the static half and runs in `check`.
 
 Docker uses the same acquisition/build script and pins as local development. Tests requiring PostgreSQL fail when the container cannot start; they are never skipped. Keep API graph, health, gRPC supervision, auth/approval, provider and architecture boundary tests.
 
