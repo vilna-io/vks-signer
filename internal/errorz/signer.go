@@ -9,12 +9,12 @@ var (
 	// format or invisible characters, or the length bounds.
 	SignerNameInvalid = New("signer.name_invalid", InvalidArgument, "the signer name does not satisfy the naming rules")
 
-	// SignerNotFound is part of the task-16 vocabulary: the API's typed
-	// 404s answer request.not_found today, and nothing raises this yet.
+	// SignerNotFound is reserved vocabulary: the API's typed 404s answer
+	// request.not_found today, and nothing raises this yet.
 	SignerNotFound = New("signer.not_found", NotFound, "no such signer")
 
-	// SignerMaxAccountsReached is part of the task-16 vocabulary: the
-	// account limit arrives with the vault/account work this phase adds.
+	// SignerMaxAccountsReached is reserved vocabulary: the account limit
+	// arrives with the vault and account work that follows.
 	SignerMaxAccountsReached = New(
 		"signer.max_accounts_reached",
 		Conflict,
@@ -23,7 +23,7 @@ var (
 
 	// SignerSettingsInvalid: a settings change the storage CHECK would
 	// refuse anyway, answered 400 with a reason rather than 500 from the
-	// constraint (task-16: MaxAccounts bounds).
+	// constraint (the MaxAccounts bounds).
 	SignerSettingsInvalid = New(
 		"signer.settings_invalid",
 		InvalidArgument,

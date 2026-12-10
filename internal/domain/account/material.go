@@ -14,7 +14,7 @@ import (
 // lowercase and match key_material_state_check in the baseline migration.
 // Material never flows between states on its own: pending marks what DKG
 // produced and sealed, active what a certificate activated, retired what a
-// later epoch superseded, quarantined what could not be trusted (R-10g -- the
+// later epoch superseded, quarantined what could not be trusted (the
 // quarantine is a state of its own, not a failure code). abandoned marks a
 // sealed share whose account was retired before any certificate activated it.
 // It is not quarantined -- nothing about it is untrusted -- and it is not

@@ -4,7 +4,7 @@ The API requires an explicit `API_AUTH_ALLOWED_ORIGINS` list even when its clien
 use only HTTP CLI tools. For example, configure the deployment's actual SPA origin
 as `https://signer.example`. Clients without an Origin header remain supported.
 The worker has no authentication settings or auth-table grants. Owner activation,
-node naming and Hub pairing do not gate worker signing.
+node naming and pairing do not gate worker signing.
 
 On a fresh database migration 000015 records `fresh_pending`. The worker creates
 the identity and existing master key; the API only opens them. The API prepares a
@@ -106,7 +106,7 @@ This also handles **explicit local preactivation reissue** after delivery loss;
 restart never performs reissue. Recovery preserves owner UUID, login and policy,
 sets pending/new verifier/expiry, increments credentials version, deletes that
 owner's sessions and TOTP (including drafts), and emits only a technical notice.
-It preserves master key, identity, Hub pairing, shares, decisions and history.
+It preserves master key, identity, pairing, shares, decisions and history.
 Every explicit invocation issues a new generation, including a repeated invocation.
 
 Feed the protected verifier through stdin to COPY, not SQL interpolation. Choose
@@ -177,6 +177,6 @@ nodes fails authentication.
 `GET /v1/status` exposes the same full status projection to fully authenticated
 owners and operators. A bearer is required (anonymous requests return 401);
 activation, TOTP verification and TOTP setup sessions return 403. Pairing state
-reports configured pairing, not live connectivity to the Hub. Settings,
-Hub pairing, invitations, audit, users and authentication policy remain
+reports configured pairing, not live connectivity to the paired coordinator. Settings,
+Pairing, invitations, audit, users and authentication policy remain
 owner-only, including their management mutations.

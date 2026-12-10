@@ -1,7 +1,7 @@
 # The key-material framing of suite cb-mpc/ecdsa-mp-ac/v1, as hex.
 #
 # Captured from internal/spike/mpc's own encodeBlob -- the code that defined
-# this layout in Phase 0 -- by a temporary test deleted in the commit that
+# this layout in an early prototype -- by a temporary test deleted in the commit that
 # added this file. It is the encoding of:
 #
 #	Required:  [urn:vks:signer:00000000-0000-7000-8000-000000000001]

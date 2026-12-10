@@ -28,7 +28,7 @@ import (
 // participant's acceptance in place, and only then does this signer make the
 // epoch active. The rounds exist because a CertificateAcceptance binds the
 // certificate's own hash, which AccountCertificate.Canonical is built to make
-// computable before any acceptance exists (R-24e's fixpoint, kept).
+// computable before any acceptance exists (the fixpoint, kept).
 func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
 	if err != nil {
