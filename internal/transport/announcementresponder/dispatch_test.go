@@ -386,6 +386,19 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
 
+	// No re-announcement here coalesces, so no extension is legitimate: a refusal
+	// leaves the attempt's lease where it was.
+	extended := make(chan struct{}, 1)
+	self.anyExtension.Unset()
+	self.mpc.EXPECT().ExtendLease(mock.Anything, mock.Anything, mock.Anything).
+		Run(func(context.Context, ids.AttemptID, int64) {
+			select {
+			case extended <- struct{}{}:
+			default:
+			}
+		}).
+		Return(nil).Maybe()
+
 	self.start(t)
 
 	stream := dialer.stream(t, 0)
@@ -440,6 +453,8 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 	}, patience, tick/2, "conflicting announcements were accepted silently")
 
 	require.Len(t, self.controls.announced(), 1, "the contradiction was worked as if it were an update")
+	require.Never(t, func() bool { return len(extended) > 0 }, 20*tick, tick,
+		"a conflicting announcement extended the attempt's lease")
 	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
 
 	close(self.controls.block)
@@ -509,7 +524,6 @@ func TestARepeatOfAnInFlightAnnouncementIsNotWorkedTwice(t *testing.T) {
 	self.controls.block = make(chan struct{})
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	self.allowLeaseExtensions(t)
 
 	self.start(t)
 
@@ -544,9 +558,6 @@ func TestARepeatIsWorkedAgainOnceTheReactionHasFinished(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	// The reaction is recorded before its key is released, so the repeat can
-	// still coalesce with it and offer the relay lane a lease extension.
-	self.allowLeaseExtensions(t)
 
 	self.start(t)
 
@@ -554,17 +565,22 @@ func TestARepeatIsWorkedAgainOnceTheReactionHasFinished(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	// Nothing blocks the reactions here, so each announcement is finished
-	// before the next arrives.
 	announcement := controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New()))
 
 	stream.push(t, announcement)
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
 		patience, tick/2, "the first announcement was never worked")
 
-	stream.push(t, announcement)
-	require.Eventually(t, func() bool { return len(self.controls.announced()) == 2 },
-		patience, tick/2, "a re-announcement after a completed reaction was refused forever")
+	// The reaction is recorded when it starts, and its key is released only after
+	// it returns, so a repeat pushed right after the record can still find the key
+	// held and coalesce with the first. The Hub re-announces on every pass, so the
+	// repeat is pushed until a reaction works it: what the test pins is that the
+	// key is released at all, which a key held forever would fail.
+	require.Eventually(t, func() bool {
+		stream.push(t, announcement)
+
+		return len(self.controls.announced()) >= 2
+	}, patience, tick/2, "a re-announcement after a completed reaction was refused forever")
 }
 
 // The Hub restamps starts_at on every reconciliation pass and extends a
@@ -580,7 +596,6 @@ func TestARestampedReAnnouncementOfAnInFlightControlIsSilent(t *testing.T) {
 	self.controls.block = make(chan struct{})
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	self.allowLeaseExtensions(t)
 
 	self.start(t)
 

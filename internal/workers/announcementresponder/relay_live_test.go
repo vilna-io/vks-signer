@@ -801,6 +801,16 @@ func TestASessionDropDoesNotReachTheNativeTransportGate(t *testing.T) {
 		failed <- err
 	}()
 
+	// The native job registers its attempt before it makes its first transport
+	// call, and the goroutine above may not have started yet on a loaded runner:
+	// wait for the registration, not for a guess at how long it takes, or the
+	// abort below finds nothing to abort.
+	require.Eventually(t, func() bool {
+		_, registered := live.parties[0].relay.DeadlineUnixMsForTest(attempt.AttemptID)
+
+		return registered
+	}, 10*time.Second, time.Millisecond, "the native job never registered its attempt")
+
 	// Before the fix this returned almost immediately, wrapping
 	// context.Canceled, from the very first Send: give the native job a
 	// bounded window and require that nothing arrived in it at all.

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -475,17 +476,22 @@ func TestTheHeartbeatDoesNotWaitBehindTheSettingsRead(t *testing.T) {
 //
 // Measured against itself rather than against a constant — the same window,
 // the same cadence, one harness reading instantly and one parked for a whole
-// interval — so a loaded machine slows both sides and the comparison survives.
+// interval. Each side runs in its own synctest bubble: on the wall clock the two
+// runs happen one after the other, and a stall that lands in only one of them
+// shows up as a throttled heartbeat. On the bubble's clock a beat is counted
+// only when the writer's ticker fires, whatever the machine is doing.
 func TestASlowSettingsReadDoesNotThrottleTheHeartbeat(t *testing.T) {
 	t.Parallel()
 
-	const window = 20 * tick
+	// Half a tick past the twentieth tick: a window that ends on a beat counts it
+	// or not by which goroutine the scheduler runs first.
+	const window = 20*tick + tick/2
 
 	instant := beatsUnderReadDelay(t, 0, window)
 	slow := beatsUnderReadDelay(t, 2*tick, window)
 
 	require.Positive(t, instant, "the reference session did not beat at all")
-	require.GreaterOrEqual(t, slow, instant-2,
+	require.Equal(t, instant, slow,
 		"a slow settings read cost %d of %d heartbeats", instant-slow, instant)
 }
 
@@ -494,26 +500,32 @@ func TestASlowSettingsReadDoesNotThrottleTheHeartbeat(t *testing.T) {
 func beatsUnderReadDelay(t *testing.T, delay, window time.Duration) int {
 	t.Helper()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, func(c *announcementresponder.Config) { c.HeartbeatInterval = 2 * tick })
-	self.pairings.appear()
-	self.expectSession(t)
+	var beats int
 
-	self.start(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, func(c *announcementresponder.Config) { c.HeartbeatInterval = 2 * tick })
+		self.pairings.appear()
+		self.expectSession(t)
 
-	stream := dialer.stream(t, 0)
-	self.handshake(t, stream)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.start(t)
 
-	self.settings.parkReads(delay)
+		stream := dialer.stream(t, 0)
+		self.handshake(t, stream)
+		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	before := heartbeatsOn(stream)
+		self.settings.parkReads(delay)
 
-	// A rate is what this measures, so the window is waited out rather than
-	// polled for a condition.
-	time.Sleep(window)
+		before := heartbeatsOn(stream)
 
-	return heartbeatsOn(stream) - before
+		// A rate is what this measures, so the window is waited out rather than
+		// polled for a condition.
+		time.Sleep(window)
+
+		beats = heartbeatsOn(stream) - before
+	})
+
+	return beats
 }
 
 func heartbeatsOn(stream *fakeStream) int {

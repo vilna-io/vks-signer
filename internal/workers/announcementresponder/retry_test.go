@@ -172,35 +172,46 @@ func TestRetryAdmissionRejectsReleasedCancelledAndExpiredCandidates(t *testing.T
 func TestRetryAttachmentReplacementKeepsCadenceAndLateDetachOwnership(t *testing.T) {
 	t.Parallel()
 
-	fixture := newRelayFixture(t)
-	first := &collectingSession{}
-	detachFirst := fixture.relay.Attach(first.link())
-	for range 20 {
-		require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("survives session replacement")))
-	}
-	second := &collectingSession{}
-	detachSecond := fixture.relay.Attach(second.link())
-	defer detachSecond.Withdraw()
-	detachFirst.Withdraw()
-	require.Empty(t, second.sent(), "replacement bypassed the remaining retry cadence")
-	require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("fresh send behind held originals")))
-	require.Eventually(t, retrying(detachSecond, func() bool { return len(second.sent()) >= 21 }),
-		3*time.Second, time.Millisecond, "late old detach cleared the new attachment")
-	second.mu.Lock()
-	frames := append([]pairing.SignerFrame(nil), second.frames[:21]...)
-	second.mu.Unlock()
-	for i, frame := range frames {
-		require.Equal(t, uint64(i+1), frame.Envelope.Sequence, "bounded replay or fresh Send crossed its predecessor")
-		if i < 20 {
-			require.Equal(t, first.frames[i].Envelope, frame.Envelope, "replay changed the sealed original")
+	// The retry cadence runs on the registry's clock, which is the wall clock here.
+	// On the real one, twenty sealed sends on a loaded runner can outlast the 500 ms
+	// cadence, and the replacement's own attach then makes the pass the test says it
+	// must not. On the bubble's clock no time passes between the attach and the check.
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newRelayFixture(t)
+		first := &collectingSession{}
+		detachFirst := fixture.relay.Attach(first.link())
+		for range 20 {
+			require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("survives session replacement")))
 		}
-	}
-	fixture.relay.Stop()
-	detachSecond.Withdraw()
-	third := &collectingSession{}
-	detachThird := fixture.relay.Attach(third.link())
-	detachThird.Withdraw()
-	require.Empty(t, third.sent(), "stopped registry attached another scheduler")
+		second := &collectingSession{}
+		detachSecond := fixture.relay.Attach(second.link())
+		defer detachSecond.Withdraw()
+		detachFirst.Withdraw()
+		require.Empty(t, second.sent(), "replacement bypassed the remaining retry cadence")
+		require.NoError(t, fixture.live.Send(fixture.peer.signerID, []byte("fresh send behind held originals")))
+		require.Eventually(t, retrying(detachSecond, func() bool { return len(second.sent()) >= 21 }),
+			3*time.Second, time.Millisecond, "late old detach cleared the new attachment")
+		second.mu.Lock()
+		frames := append([]pairing.SignerFrame(nil), second.frames[:21]...)
+		second.mu.Unlock()
+		for i, frame := range frames {
+			require.Equal(
+				t,
+				uint64(i+1),
+				frame.Envelope.Sequence,
+				"bounded replay or fresh Send crossed its predecessor",
+			)
+			if i < 20 {
+				require.Equal(t, first.frames[i].Envelope, frame.Envelope, "replay changed the sealed original")
+			}
+		}
+		fixture.relay.Stop()
+		detachSecond.Withdraw()
+		third := &collectingSession{}
+		detachThird := fixture.relay.Attach(third.link())
+		detachThird.Withdraw()
+		require.Empty(t, third.sent(), "stopped registry attached another scheduler")
+	})
 }
 
 func TestRetryWrongReceiptsAndRepeatedPassRequestsDoNotAmplify(t *testing.T) {

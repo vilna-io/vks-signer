@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -1085,67 +1086,76 @@ func TestEveryTerminalStateRefusesASecondOpen(t *testing.T) {
 func TestRunOutlivesTheSessionThatStartedIt(t *testing.T) {
 	t.Parallel()
 
-	fixture := newUnopenedFixture(t, storedAttempts{row: nil})
+	// The fixture's registry has a lease timer, so the test runs on the bubble's clock:
+	// waiting for Receive to block is a wait for the bubble to go quiet, not a sleep.
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newUnopenedFixture(t, storedAttempts{row: nil})
 
-	session, cancelSession := context.WithCancel(t.Context())
-	fixture.openWithContext(session, t)
+		session, cancelSession := context.WithCancel(t.Context())
+		fixture.openWithContext(session, t)
 
-	// Receive starts blocked -- nothing has been delivered yet -- so the
-	// select inside it has exactly one path to take once the session below
-	// is cancelled: whichever the run's context makes ready. Racing delivery
-	// against it after cancellation would leave two paths ready at once and
-	// prove nothing either way.
-	type received struct {
-		payload []byte
-		err     error
-	}
+		// Receive starts blocked -- nothing has been delivered yet -- so the
+		// select inside it has exactly one path to take once the session below
+		// is cancelled: whichever the run's context makes ready. Racing delivery
+		// against it after cancellation would leave two paths ready at once and
+		// prove nothing either way.
+		type received struct {
+			payload []byte
+			err     error
+		}
 
-	results := make(chan received, 1)
-	go func() {
-		payload, err := fixture.live.Receive(fixture.peer.signerID)
-		results <- received{payload: payload, err: err}
-	}()
-	time.Sleep(20 * time.Millisecond)
+		results := make(chan received, 1)
+		go func() {
+			payload, err := fixture.live.Receive(fixture.peer.signerID)
+			results <- received{payload: payload, err: err}
+		}()
+		synctest.Wait()
 
-	// The session that opened the attempt ends -- a dropped stream, in
-	// production -- but the run it started must not notice.
-	cancelSession()
+		// The session that opened the attempt ends -- a dropped stream, in
+		// production -- but the run it started must not notice.
+		cancelSession()
 
-	roundOne := fixture.sealed(t, fixture.header(1), []byte("the round survives"))
-	answer := fixture.admitted(t, roundOne)
-	require.NotNil(t, answer, "the session's cancellation ended a live run before the envelope arrived")
-	require.Equal(t, pairing.SignerFrameRelayAccepted, answer.Kind)
+		roundOne := fixture.sealed(t, fixture.header(1), []byte("the round survives"))
+		answer := fixture.admitted(t, roundOne)
+		require.NotNil(t, answer, "the session's cancellation ended a live run before the envelope arrived")
+		require.Equal(t, pairing.SignerFrameRelayAccepted, answer.Kind)
 
-	select {
-	case result := <-results:
-		require.NoError(t, result.err, "Receive took the run's cancelled-context branch after the session ended")
-		require.Equal(t, []byte("the round survives"), result.payload)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Receive never returned the envelope delivered after the session ended")
-	}
+		select {
+		case result := <-results:
+			require.NoError(t, result.err, "Receive took the run's cancelled-context branch after the session ended")
+			require.Equal(t, []byte("the round survives"), result.payload)
+		case <-time.After(5 * time.Second):
+			t.Fatal("Receive never returned the envelope delivered after the session ended")
+		}
+	})
 }
 
 // Receive must unblock when its attempt lease expires, without an extra timeout.
 func TestReceiveEndsAtTheLeaseNotAFixedMinute(t *testing.T) {
 	t.Parallel()
 
-	fixture := newUnopenedFixture(t, storedAttempts{row: nil})
-	// The lease's DURATION is measured from the fixture's own clock, the same
-	// one settleLive and current() judge this deadline by -- so 50ms here
-	// means 50ms of fixture.now, and time.AfterFunc still fires in real time
-	// that many milliseconds after Open arms it.
-	fixture.binding.ExpiresAtUnixMs = fixture.now.Add(50 * time.Millisecond).UnixMilli()
-	fixture.open(t)
+	// The lease is a timer on a clock the test does not control in real time: on a loaded
+	// runner an elapsed-time bound is a guess. In the bubble the clock moves only when
+	// everything waits, so Receive must end at exactly the lease.
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newUnopenedFixture(t, storedAttempts{row: nil})
+		// The lease's DURATION is measured from the fixture's own clock, the same
+		// one settleLive and current() judge this deadline by -- so 50ms here
+		// means 50ms of fixture.now, and time.AfterFunc still fires in real time
+		// that many milliseconds after Open arms it.
+		fixture.binding.ExpiresAtUnixMs = fixture.now.Add(50 * time.Millisecond).UnixMilli()
+		fixture.open(t)
 
-	started := time.Now()
+		started := time.Now()
 
-	_, err := fixture.live.Receive(fixture.peer.signerID)
+		_, err := fixture.live.Receive(fixture.peer.signerID)
 
-	elapsed := time.Since(started)
+		elapsed := time.Since(started)
 
-	require.ErrorIs(t, err, errorz.CeremonyAborted)
-	require.Less(t, elapsed, time.Second,
-		"Receive waited past the lease -- receiveDeadline or some other fixed bound is still governing it")
+		require.ErrorIs(t, err, errorz.CeremonyAborted)
+		require.Equal(t, 50*time.Millisecond, elapsed,
+			"Receive did not end at the lease -- receiveDeadline or some other fixed bound is still governing it")
+	})
 }
 
 // Renewing the lease must keep Receive alive beyond the original deadline.
@@ -1158,37 +1168,41 @@ func TestReceiveEndsAtTheLeaseNotAFixedMinute(t *testing.T) {
 func TestExtendMovesTheLeaseForward(t *testing.T) {
 	t.Parallel()
 
-	fixture := newUnopenedFixture(t, storedAttempts{row: nil})
-	fixture.binding.ExpiresAtUnixMs = fixture.now.Add(50 * time.Millisecond).UnixMilli()
-	fixture.open(t)
+	// On the wall clock the 50 ms lease can lapse before Extend is even called when the
+	// runner stalls between Open and Extend. On the bubble's clock no time passes there.
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newUnopenedFixture(t, storedAttempts{row: nil})
+		fixture.binding.ExpiresAtUnixMs = fixture.now.Add(50 * time.Millisecond).UnixMilli()
+		fixture.open(t)
 
-	fixture.relay.Extend(fixture.binding.AttemptID, fixture.now.Add(500*time.Millisecond).UnixMilli())
+		fixture.relay.Extend(fixture.binding.AttemptID, fixture.now.Add(500*time.Millisecond).UnixMilli())
 
-	type received struct {
-		payload []byte
-		err     error
-	}
+		type received struct {
+			payload []byte
+			err     error
+		}
 
-	results := make(chan received, 1)
-	go func() {
-		payload, err := fixture.live.Receive(fixture.peer.signerID)
-		results <- received{payload: payload, err: err}
-	}()
+		results := make(chan received, 1)
+		go func() {
+			payload, err := fixture.live.Receive(fixture.peer.signerID)
+			results <- received{payload: payload, err: err}
+		}()
 
-	// Past the ORIGINAL 50ms term, well inside the extended 500ms one.
-	time.Sleep(200 * time.Millisecond)
+		// Past the ORIGINAL 50ms term, well inside the extended 500ms one.
+		time.Sleep(200 * time.Millisecond)
 
-	round := fixture.sealed(t, fixture.header(1), []byte("delivered past the original term"))
-	answer := fixture.admitted(t, round)
-	require.NotNil(t, answer, "the extension did not keep the attempt open past its original term")
+		round := fixture.sealed(t, fixture.header(1), []byte("delivered past the original term"))
+		answer := fixture.admitted(t, round)
+		require.NotNil(t, answer, "the extension did not keep the attempt open past its original term")
 
-	select {
-	case result := <-results:
-		require.NoError(t, result.err, "Receive ended at the original term instead of the extended one")
-		require.Equal(t, []byte("delivered past the original term"), result.payload)
-	case <-time.After(5 * time.Second):
-		t.Fatal("Receive never returned the envelope delivered after the original term")
-	}
+		select {
+		case result := <-results:
+			require.NoError(t, result.err, "Receive ended at the original term instead of the extended one")
+			require.Equal(t, []byte("delivered past the original term"), result.payload)
+		case <-time.After(5 * time.Second):
+			t.Fatal("Receive never returned the envelope delivered after the original term")
+		}
+	})
 }
 
 // Earlier deadlines must neither shorten nor extend an existing lease.
@@ -1197,28 +1211,27 @@ func TestExtendMovesTheLeaseForward(t *testing.T) {
 func TestExtendIgnoresAnEarlierDeadline(t *testing.T) {
 	t.Parallel()
 
-	fixture := newUnopenedFixture(t, storedAttempts{row: nil})
-	fixture.binding.ExpiresAtUnixMs = fixture.now.Add(50 * time.Millisecond).UnixMilli()
+	// The lease fires at exactly its own term on the bubble's clock, so the two bounds a
+	// wall clock needs (not sooner than 30 ms, not later than a second) become one equality.
+	synctest.Test(t, func(t *testing.T) {
+		fixture := newUnopenedFixture(t, storedAttempts{row: nil})
+		fixture.binding.ExpiresAtUnixMs = fixture.now.Add(50 * time.Millisecond).UnixMilli()
 
-	started := time.Now()
-	fixture.open(t)
+		started := time.Now()
+		fixture.open(t)
 
-	fixture.relay.Extend(fixture.binding.AttemptID, fixture.now.Add(-400*time.Millisecond).UnixMilli())
+		fixture.relay.Extend(fixture.binding.AttemptID, fixture.now.Add(-400*time.Millisecond).UnixMilli())
 
-	_, err := fixture.live.Receive(fixture.peer.signerID)
+		_, err := fixture.live.Receive(fixture.peer.signerID)
 
-	elapsed := time.Since(started)
+		elapsed := time.Since(started)
 
-	require.ErrorIs(t, err, errorz.CeremonyAborted)
-	require.Less(t, elapsed, time.Second,
-		"an earlier Extend must not have rearmed the lease at all, let alone sooner than its own term")
-	// The half a bare upper bound cannot catch: dropping
-	// extend's comparison entirely feeds Reset a negative duration, which
-	// fires at once and would still pass the assertion above. A lower bound
-	// close to the ORIGINAL 50ms term is what a passing comparison and a
-	// missing one disagree on.
-	require.GreaterOrEqual(t, elapsed, 30*time.Millisecond,
-		"the lease fired far earlier than its own 50ms term -- an earlier Extend moved it")
+		require.ErrorIs(t, err, errorz.CeremonyAborted)
+		// Dropping extend's comparison entirely feeds Reset a negative duration,
+		// which fires at once: the lease would end at zero, not at its own term.
+		require.Equal(t, 50*time.Millisecond, elapsed,
+			"an earlier Extend moved the lease off its own 50ms term")
+	})
 }
 
 // Admission and Send must observe the renewed deadline, not the original binding.
@@ -1226,67 +1239,72 @@ func TestExtendIgnoresAnEarlierDeadline(t *testing.T) {
 func TestExtendedLeaseAdmitsAnEnvelopePastTheOriginalDeadline(t *testing.T) {
 	t.Parallel()
 
-	self, peer := newRelayParty(t), newRelayParty(t)
+	// The fixture clock follows the wall clock here, so a stall between Extend and the
+	// envelope's sealing could end the 60 ms lease before the property is reached. On the
+	// bubble's clock only the test's own sleep moves it.
+	synctest.Test(t, func(t *testing.T) {
+		self, peer := newRelayParty(t), newRelayParty(t)
 
-	wallStart := time.Now()
-	fixtureStart := time.Date(2026, time.September, 2, 10, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return fixtureStart.Add(time.Since(wallStart)) }
+		wallStart := time.Now()
+		fixtureStart := time.Date(2026, time.September, 2, 10, 0, 0, 0, time.UTC)
+		clock := func() time.Time { return fixtureStart.Add(time.Since(wallStart)) }
 
-	relay := NewRelay(realEnvelopes{party: self}, storedAttempts{row: nil}, clock)
+		relay := NewRelay(realEnvelopes{party: self}, storedAttempts{row: nil}, clock)
 
-	binding := mpc.AttemptBinding{
-		AttemptID:           ids.AttemptID(uuid.New()),
-		AccountID:           ids.AccountID(uuid.New()),
-		AccountManifestHash: hash32(0x00),
-		KeyEpoch:            0,
-		Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
-		Kind:                account.AttemptKindDKG,
-		ExpiresAtUnixMs:     clock().Add(60 * time.Millisecond).UnixMilli(),
-	}
-	roster := pairing.Roster{
-		peer.signerID: {IdentityPublicKey: peer.public, EncryptionPublicKey: peer.encPublic},
-	}
+		binding := mpc.AttemptBinding{
+			AttemptID:           ids.AttemptID(uuid.New()),
+			AccountID:           ids.AccountID(uuid.New()),
+			AccountManifestHash: hash32(0x00),
+			KeyEpoch:            0,
+			Suite:               protocol.SuiteCBMPCEcdsaMPACv1,
+			Kind:                account.AttemptKindDKG,
+			ExpiresAtUnixMs:     clock().Add(60 * time.Millisecond).UnixMilli(),
+		}
+		roster := pairing.Roster{
+			peer.signerID: {IdentityPublicKey: peer.public, EncryptionPublicKey: peer.encPublic},
+		}
 
-	opened, err := relay.Open(t.Context(), binding, roster, self.signerID)
-	require.NoError(t, err)
-	t.Cleanup(opened.Release)
+		opened, err := relay.Open(t.Context(), binding, roster, self.signerID)
+		require.NoError(t, err)
+		t.Cleanup(opened.Release)
 
-	// Extend minutes past the original 60ms term, well before anything below
-	// reads the clock again.
-	relay.Extend(binding.AttemptID, clock().Add(time.Minute).UnixMilli())
+		// Extend minutes past the original 60ms term, well before anything below
+		// reads the clock again.
+		relay.Extend(binding.AttemptID, clock().Add(time.Minute).UnixMilli())
 
-	// Past the ORIGINAL term before this envelope is even sealed: its own
-	// CreatedAtUnixMs is stamped from the clock right here, genuinely after
-	// the term current() would have refused it against before this fix.
-	time.Sleep(120 * time.Millisecond)
+		// Past the ORIGINAL term before this envelope is even sealed: its own
+		// CreatedAtUnixMs is stamped from the clock right here, genuinely after
+		// the term current() would have refused it against before this fix.
+		time.Sleep(120 * time.Millisecond)
 
-	header := envelope.Header{
-		MessageID:           uuid.New(),
-		AccountID:           binding.AccountID.UUID(),
-		AccountManifestHash: binding.AccountManifestHash,
-		KeyEpoch:            binding.KeyEpoch,
-		AttemptID:           binding.AttemptID.UUID(),
-		Suite:               binding.Suite,
-		SenderSignerID:      peer.signerID.UUID(),
-		RecipientSignerID:   self.signerID.UUID(),
-		Round:               1,
-		Sequence:            1,
-		CreatedAtUnixMs:     clock().UnixMilli(),
-		ExpiresAtUnixMs:     clock().Add(time.Second).UnixMilli(),
-	}
+		header := envelope.Header{
+			MessageID:           uuid.New(),
+			AccountID:           binding.AccountID.UUID(),
+			AccountManifestHash: binding.AccountManifestHash,
+			KeyEpoch:            binding.KeyEpoch,
+			AttemptID:           binding.AttemptID.UUID(),
+			Suite:               binding.Suite,
+			SenderSignerID:      peer.signerID.UUID(),
+			RecipientSignerID:   self.signerID.UUID(),
+			Round:               1,
+			Sequence:            1,
+			CreatedAtUnixMs:     clock().UnixMilli(),
+			ExpiresAtUnixMs:     clock().Add(time.Second).UnixMilli(),
+		}
 
-	sealed, err := envelope.Seal(rand.Reader, header, peer.identity, self.encPublic,
-		[]byte("delivered past the original term"))
-	require.NoError(t, err)
+		sealed, err := envelope.Seal(rand.Reader, header, peer.identity, self.encPublic,
+			[]byte("delivered past the original term"))
+		require.NoError(t, err)
 
-	answered, err := relay.deliver(t.Context(), wireEnvelope(sealed))
-	require.NoError(t, err)
-	require.Equal(t, relayLive, answered.Path, "the answer did not come from the live attempt")
-	require.NotNil(t, answered.Frame,
-		"the extended attempt refused an envelope its own renewed deadline still covers")
-	require.Equal(t, pairing.SignerFrameRelayAccepted, answered.Frame.Kind)
+		answered, err := relay.deliver(t.Context(), wireEnvelope(sealed))
+		require.NoError(t, err)
+		require.Equal(t, relayLive, answered.Path, "the answer did not come from the live attempt")
+		require.NotNil(t, answered.Frame,
+			"the extended attempt refused an envelope its own renewed deadline still covers")
+		require.Equal(t, pairing.SignerFrameRelayAccepted, answered.Frame.Kind)
 
-	payload, err := opened.Transport.Receive(peer.signerID)
-	require.NoError(t, err)
-	require.Equal(t, []byte("delivered past the original term"), payload)
+		payload, err := opened.Transport.Receive(peer.signerID)
+		require.NoError(t, err)
+		require.Equal(t, []byte("delivered past the original term"), payload)
+	})
 }
