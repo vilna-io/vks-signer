@@ -8,7 +8,7 @@ min_version = "2026.12.2"
 redactions = ["*_PASSWORD", "*_SECRET", "*_TOKEN", "*_URL", "*_DSN", "*_KEY"]
 
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 
 # Standalone binaries. Pinned releases resolved from the registry — none of
 # these touch the module's own dependency graph, and vendoring one anyway would add
