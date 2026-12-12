@@ -45,9 +45,9 @@ func defaultLevel(status int) zerolog.Level {
 //
 // The method is [KnownMethod] of the request's, so a made-up method token
 // cannot create a new value in the log; the path is the raw URL path, without
-// the query. By default a line is Warn for a 5xx and Info otherwise. The access
-// line is a record, not an alert: a failure is reported once, where it stops,
-// not again here.
+// the query. By default a line is Warn for a 5xx and Info otherwise; [WithLevel]
+// changes that. The line is a record, not an alert: a failure is reported once,
+// where it stops, not again here.
 //
 // The event carries the request context ([zerolog.Event.Ctx]), so a hook
 // installed on logger can add the trace identifiers. The field names are not
@@ -55,9 +55,6 @@ func defaultLevel(status int) zerolog.Level {
 //
 // A request that ends by aborting the connection (a panic with
 // [http.ErrAbortHandler]) writes no line.
-//
-// [WithLevel] chooses the level per response instead, for a service whose
-// alerts read the level of an access line.
 func RequestLogger(logger zerolog.Logger, opts ...LoggerOption) Middleware {
 	levelOf := defaultLevel
 

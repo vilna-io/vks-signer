@@ -7,8 +7,6 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
-
-	"github.com/gokern/werr/v2"
 )
 
 // ErrInvalidOrderBy is returned when an order field is not allowed.
@@ -71,7 +69,7 @@ func (r Rules[T]) MustValid() Rules[T] {
 func (r Rules[T]) New(limit, page int, orderBy string, desc bool) (Pager[T], error) {
 	resolvedOrder, err := r.resolveOrder(orderBy)
 	if err != nil {
-		return Pager[T]{}, werr.Wrap(err)
+		return Pager[T]{}, err
 	}
 
 	return Pager[T]{

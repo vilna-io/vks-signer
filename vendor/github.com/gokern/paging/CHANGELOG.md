@@ -3,9 +3,9 @@
 Notable changes to `paging`. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.1.0 — 2026-12-12
 
-Initial public version.
+Initial release.
 
 ### Added
 
@@ -26,8 +26,8 @@ Initial public version.
 
 ### Behaviour
 
-- `PagerSQL.OrderBy` returns the formatted list (`"created_at DESC"`), not the
-  bare field name; use `PagerSQL.Field` for the name.
+- `PagerSQL.OrderBy` returns the formatted list (`"created_at DESC"`);
+  `PagerSQL.Field` returns the field name alone.
 - A bare direction (`"-"`) is refused by `SortField.Validate`, which runs
   before the default order is applied; it is never read as "default,
   descending". `Rules.New` receives the field already split and is unaffected.
@@ -41,9 +41,7 @@ Initial public version.
   bounded: `Pager.Offset` saturates at `MaxInt64`.
 - `TotalPages(total int64, limit uint64) int` returns at least 1 and
   saturates at the largest `int`.
-- `ErrInvalidOrderBy` reads `"paging: invalid order field"`. Every returned
-  error is wrapped with `werr`.
-- `NewSpec` takes its page-size bounds from `Rules` rather than fixed
-  constants.
-- There is no `OrderBySQL`, and the limit, page and order helpers are
-  unexported.
+- `ErrInvalidOrderBy` reads `"paging: invalid order field"`.
+- `NewSpec` takes its page-size bounds from `Rules`.
+- Errors are returned as they are, never wrapped: `ErrInvalidOrderBy` from
+  `Rules.New`, and what the refusal builder returns from `Spec.Build`.

@@ -34,7 +34,6 @@ linters:
           allow:
             - $gostd
             - github.com/gokern/transition
-            - github.com/gokern/werr/v2
             - github.com/stretchr/testify
     ireturn:
       allow:

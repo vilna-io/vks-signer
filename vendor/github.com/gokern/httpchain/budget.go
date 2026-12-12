@@ -13,10 +13,10 @@ import (
 // budget plus this margin.
 const ResponseWriteMargin = 2 * time.Second
 
-// Budget gives every request a deadline of duration on its context. The budget does
-// not interrupt the handler: whatever it is waiting on observes the expired
-// context, and the service turns that into an answer. It never extends a
-// deadline the request already had.
+// Budget gives every request a deadline of duration on its context. The budget
+// does not interrupt the handler: whatever it is waiting on observes the
+// expired context, and the service turns that into an answer. It never extends
+// a deadline the request already had.
 //
 // A duration that is not positive is [ErrInvalidConfig].
 func Budget(duration time.Duration) (Middleware, error) {

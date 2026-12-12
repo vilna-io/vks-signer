@@ -1,0 +1,57 @@
+# Keep vendored code, migrations and mise.lock: the image build reads them.
+# Exclude repository metadata, local state and host build output.
+.git
+.gitignore
+.github
+.worktrees
+**/.DS_Store
+**/AGENTS.md
+
+# Credentials must not enter any build layer.
+.env
+.env.*
+**/*.pem
+**/*.key
+**/*.p12
+
+# Hidden files and directories at any depth (tool state, editor state, local
+# configuration) are never build inputs.
+**/.*
+
+# Native objects and custody state are local to the host.
+build/.work
+bin
+**/*.test
+**/*.out
+**/*.log
+.signer
+data
+
+# Host-side configuration is not consumed by the image build.
+mise.toml
+mise.local.toml
+mise.*.local.toml
+.golangci.yaml
+.go-arch-lint.yml
+configs
+deploy
+
+# Documentation is not a runtime input.
+docs
+**/*.md
+
+# Legal texts are runtime inputs, including upstream Markdown licenses/notices.
+!**/LICENSE*
+!**/LICENCE*
+!**/COPYING*
+!**/COPYRIGHT*
+!**/NOTICE*
+!**/PATENTS*
+!**/AUTHORS*
+!**/license*
+!**/licence*
+!**/copying*
+!**/copyright*
+!**/notice*
+!**/patents*
+!**/authors*

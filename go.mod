@@ -15,19 +15,19 @@ require (
 	github.com/go-faster/jx v1.2.0
 	github.com/go-logr/logr v1.4.4
 	github.com/go-playground/validator/v10 v10.30.6
-	github.com/gokern/errorz v0.0.0-20261206234611-6aeaa48b2fe7
-	github.com/gokern/httpchain v0.0.0-20261209215841-e828c0078f0b
-	github.com/gokern/null v1.0.1-0.20261206234138-6ffc35c1002a
-	github.com/gokern/paging v0.0.0-20261206234616-e98ac9f74829
-	github.com/gokern/panics v1.0.1-0.20261209215833-c8200f78f557
-	github.com/gokern/probez v0.2.1-0.20261209214055-0d67eabff5bf
-	github.com/gokern/secret v0.0.0-20261206192525-67b0ad19b892
-	github.com/gokern/taskgroup v1.3.1-0.20261209054348-8e3975cdb0a8
-	github.com/gokern/transition v0.0.0-20261207013824-04422acd97e3
-	github.com/gokern/uid v0.0.0-20261206192520-66cc1d05be1b
-	github.com/gokern/watchdog v0.1.1-0.20261209054730-c3e7acd2d705
-	github.com/gokern/watchdog/watchdogprom v0.1.1-0.20261209054730-c3e7acd2d705
-	github.com/gokern/werr/v2 v2.0.1-0.20261206234202-91114087b161
+	github.com/gokern/errorz v0.1.0
+	github.com/gokern/httpchain v0.1.0
+	github.com/gokern/null v1.0.1
+	github.com/gokern/paging v0.1.0
+	github.com/gokern/panics v1.1.0
+	github.com/gokern/probez v0.3.0
+	github.com/gokern/secret v0.1.0
+	github.com/gokern/taskgroup v1.4.0
+	github.com/gokern/transition v0.1.0
+	github.com/gokern/uid v0.1.0
+	github.com/gokern/watchdog v0.1.1
+	github.com/gokern/watchdog/watchdogprom v0.1.1
+	github.com/gokern/werr/v2 v2.0.0
 	github.com/google/uuid v1.6.0
 	github.com/google/wire v0.7.0
 	github.com/jackc/pgx/v5 v5.13.0

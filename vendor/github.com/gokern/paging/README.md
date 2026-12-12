@@ -77,8 +77,8 @@ Call `Rules.MustValid` once at startup; it refuses a zero or inconsistent page
 size and an allowed list that is empty or contains `""`.
 
 **Refusals.** `NewSpec` takes a `func(field, allowed string) error`. `Build`
-returns what it returns, wrapped with `werr`, so the service decides the error
-type and keeps the field and the allowed set as data. If the builder returns
+returns what it returns, so the service decides the error type and keeps the
+field and the allowed set as data. If the builder returns
 nil, `Build` still refuses, with `ErrInvalidOrderBy`.
 
 **Tiebreaks.** `PagerSQL.OrderBy(tiebreak...)` returns the formatted list and
@@ -97,9 +97,8 @@ on it rather than produce `LIMIT 0`.
 **Field name.** `PagerSQL.Field()` returns the allowlisted field alone, for
 queries that select the order by name rather than by an `ORDER BY` fragment.
 
-**Errors.** Every returned error is wrapped with
-[`werr`](https://github.com/gokern/werr), so `errors.Is` finds the sentinel and
-the call site is recorded.
+**Errors.** Errors are returned as they are, never wrapped. Add context where
+you call the package.
 
 ## Development
 
@@ -111,7 +110,6 @@ mise run check   # lint, go mod tidy -diff, go test -race, govulncheck
 
 - [API reference](https://pkg.go.dev/github.com/gokern/paging)
 - [Changelog](CHANGELOG.md)
-- [`werr`](https://github.com/gokern/werr), the error wrapper used here
 
 ## License
 
