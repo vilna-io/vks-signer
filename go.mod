@@ -1,6 +1,6 @@
 module github.com/vilna-io/vks-signer
 
-go 1.27.4
+go 1.27.5
 
 require (
 	buf.build/go/protovalidate v1.4.1
@@ -53,8 +53,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0
 	go.uber.org/goleak v1.3.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.59.0
-	golang.org/x/net v0.63.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
 	google.golang.org/grpc v1.85.0
