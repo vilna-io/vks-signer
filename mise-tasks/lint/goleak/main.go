@@ -10,9 +10,9 @@
 // or names os.Exit, runtime.Goexit, log.Fatal*, log.Panic* or panic, called
 // or taken as a value. The barrier is what runs the tests, so nothing before
 // it needs m. goleak.VerifyTestMain is accepted only without options: the
-// race detector's exit sleep is dropped on the strength of this barrier
-//, and an Ignore* option exempts goroutines from it. A comment, a string, a helper that is not TestMain, a closure,
-// a call under a branch, a barrier followed by more code, or a call handed
+// race detector's exit sleep is dropped on the strength of this barrier, and an
+// Ignore* option exempts goroutines from it. A comment, a string, a helper that
+// is not TestMain, a closure, a call under a branch, a barrier followed by more code, or a call handed
 // another *testing.M does not count.
 //
 // One residual is out of reach and out of scope: a helper called before the

@@ -438,14 +438,20 @@ func TestAWithdrawnAttachmentWaitsAnIntervalAndOffersNothing(t *testing.T) {
 	require.Len(t, session.sent(), sent, "a withdrawn attachment offered an envelope")
 }
 
+// finishedRun is a run that ended with an envelope its session never took.
+type finishedRun struct {
+	attached *relayAttachment
+	session  *collectingSession
+	// accepting makes the session take frames from now on.
+	accepting *bool
+	now       *time.Time
+}
+
 // finishedWithUnofferedEnvelope is the loss this file's retry tests guard
 // against: the session cannot take the last envelope of the run when it is sent,
 // the native run ends right after, and nothing is left running to offer it
-// again. It returns the attachment, what the session received, a switch that
-// makes the session accept frames, and the retry clock.
-func finishedWithUnofferedEnvelope(
-	t *testing.T, fixture *relayFixture,
-) (*relayAttachment, *collectingSession, *bool, *time.Time) {
+// again.
+func finishedWithUnofferedEnvelope(t *testing.T, fixture *relayFixture) finishedRun {
 	t.Helper()
 
 	attached, session, now := manualRetry(t, fixture)
@@ -460,16 +466,17 @@ func finishedWithUnofferedEnvelope(
 	fixture.quiesce()
 	fixture.release()
 
-	return attached, session, &accepting, now
+	return finishedRun{attached: attached, session: session, accepting: &accepting, now: now}
 }
 
 func TestAnEnvelopeTheHubNeverConfirmedIsOfferedAfterTheRunFinishes(t *testing.T) {
 	t.Parallel()
 
 	fixture := newRelayFixture(t)
-	attached, session, accepting, now := finishedWithUnofferedEnvelope(t, fixture)
+	run := finishedWithUnofferedEnvelope(t, fixture)
+	attached, session, now := run.attached, run.session, run.now
 
-	*accepting = true
+	*run.accepting = true
 	*now = now.Add(time.Second)
 	require.Equal(t, 1, fixture.relay.retryPass(attached).offered,
 		"the envelope was lost with the run that sent it")
@@ -495,8 +502,9 @@ func TestAFinishedRunsEnvelopeReachesTheNextSession(t *testing.T) {
 	t.Parallel()
 
 	fixture := newRelayFixture(t)
-	attached, session, _, now := finishedWithUnofferedEnvelope(t, fixture)
-	attached.Withdraw()
+	run := finishedWithUnofferedEnvelope(t, fixture)
+	session, now := run.session, run.now
+	run.attached.Withdraw()
 
 	// Attaching makes the recovery pass itself.
 	*now = now.Add(time.Second)
@@ -513,9 +521,10 @@ func TestAFinishedRunsEnvelopeIsDroppedWhenItsLeaseTermEnds(t *testing.T) {
 	t.Parallel()
 
 	fixture := newRelayFixture(t)
-	attached, session, accepting, now := finishedWithUnofferedEnvelope(t, fixture)
+	run := finishedWithUnofferedEnvelope(t, fixture)
+	attached, session, now := run.attached, run.session, run.now
 
-	*accepting = true
+	*run.accepting = true
 	*now = now.Add(time.Second)
 	fixture.live.now = func() time.Time { return time.UnixMilli(fixture.binding.ExpiresAtUnixMs) }
 
@@ -532,16 +541,19 @@ func TestAnAbortedOrStoppedRelayOffersNothingForAFinishedRun(t *testing.T) {
 			t.Parallel()
 
 			fixture := newRelayFixture(t)
-			attached, session, accepting, now := finishedWithUnofferedEnvelope(t, fixture)
+			run := finishedWithUnofferedEnvelope(t, fixture)
+			attached, session, now := run.attached, run.session, run.now
 
 			switch end {
 			case "abort":
 				require.Nil(t, fixture.relay.Abort(fixture.binding.AttemptID), "the attempt was no longer running")
 			case "shutdown":
 				require.Empty(t, fixture.relay.AbortNativeAttempts())
+			default:
+				t.Fatal("unknown way to end the relay")
 			}
 
-			*accepting = true
+			*run.accepting = true
 			*now = now.Add(time.Second)
 			require.Zero(t, fixture.relay.retryPass(attached).offered)
 			require.Empty(t, session.sent())
