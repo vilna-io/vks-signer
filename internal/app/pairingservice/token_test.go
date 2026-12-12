@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported parseToken and the redactedToken placeholder, so a malformed token's text is shown never to reach an error.
 package pairingservice
 
 import (

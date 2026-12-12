@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported session drain and write pump (drain, adopt, deliverUnderLease, startWritePump) over a gated stream.
 package announcementresponder
 
 import (

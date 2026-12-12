@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported Supervisor.signHello and its challengeBytes framing.
 package announcementresponder
 
 import (

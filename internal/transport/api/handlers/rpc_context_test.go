@@ -1,4 +1,4 @@
-package handlers
+package handlers_test
 
 import (
 	"context"
@@ -27,6 +27,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
+	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 )
 
 const handlerBitcoinChain = "bip122:000000000019d6689c085ae165831e93"
@@ -146,7 +147,7 @@ func rpcHandler(
 	t *testing.T,
 	storage *rpcHandlerStorage,
 	role auth.Role,
-) (*Handler, context.Context, *sourceservice.Service) {
+) (*handlers.Handler, context.Context, *sourceservice.Service) {
 	t.Helper()
 	now := time.Date(2026, time.November, 15, 12, 0, 0, 0, time.UTC)
 	authorizer, ctx := rpcHandlerPrincipal(t, role, now)
@@ -171,7 +172,7 @@ func rpcHandler(
 		Now:          func() time.Time { return now },
 	})
 
-	return New(Dependencies{RPCSources: sources, TransactionContext: consumer}), ctx, sources
+	return handlers.New(handlers.Dependencies{RPCSources: sources, TransactionContext: consumer}), ctx, sources
 }
 func seedHandlerSource(t *testing.T, storage *rpcHandlerStorage) rpcsource.Metadata {
 	t.Helper()

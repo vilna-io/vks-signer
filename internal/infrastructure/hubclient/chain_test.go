@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported Stream internals (newStream, the connection/inbound/done fields) over a scripted wire stream.
 package hubclient
 
 import (

@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported Protector.wrapKey and the kdfVersion and master fields of the protector.
 package keyprotector
 
 import (

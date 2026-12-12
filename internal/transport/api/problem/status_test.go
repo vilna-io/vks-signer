@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported kindStatus, whose panic on an unknown Kind is unreachable through the exported resolvers.
 package problem
 
 import (

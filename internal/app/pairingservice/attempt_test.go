@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported pendingAttempt store (store, take, cancel, deadline, zero): zeroization of a pending attempt's secrets is observable only on the value the exported API never returns.
 package pairingservice
 
 import (

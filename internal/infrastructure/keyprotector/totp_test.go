@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported deriveTOTP, totpAAD, createIdentity and openIdentity key derivation and sealing.
 package keyprotector
 
 import (

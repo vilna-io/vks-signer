@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported intentDecodeClass and canonicalHashShape decode classifier.
 package announcementresponder
 
 import (

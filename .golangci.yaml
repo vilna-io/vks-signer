@@ -841,10 +841,6 @@ linters:
       # cleanups were spelled out.
       - path: "internal/entrypoints"
         linters: [funlen, cyclop, maintidx, gocognit]
-      # --- temporary ---
-      # reason: these packages keep in-package white-box suites (no export_test.go, no reasoned nolint) until their tests are rewritten against the exported surface
-      - path: "^internal/(app/(pairingservice|transactionservice)|infrastructure/(bitcoinrpc|hubclient|hubenrollment|keyprotector|mpcattempt)|transport/(announcementresponder|api/(handlers|problem))|workers/announcementresponder)/[^/]+_test\\.go$"
-        linters: [testpackage]
       - path: "_test\\.go"
         linters:
           - revive

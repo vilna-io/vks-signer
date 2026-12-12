@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported retryStrand of a session over counting and panicking attachments.
 package announcementresponder
 
 import (

@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported write pump (pump, deliverUnderLease, refuseAdmission, errSettingsChanged) of a session.
 package announcementresponder
 
 import (

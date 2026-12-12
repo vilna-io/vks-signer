@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported verifiedTLSFailure classifier and builds the client through clientWithBudget.
 package hubenrollment
 
 import (
