@@ -10,7 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/report"
-	workers "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // A reaction that leaves its control due because of an ordinary state of this
@@ -25,8 +25,12 @@ func TestSettleAnnounceReportsOnlyRealReactionFailures(t *testing.T) {
 	t.Cleanup(func() { report.Register(nil) })
 
 	expected := []error{
-		workers.ErrJobBusy, workers.ErrAttemptRowSettled, workers.ErrRelayStopped,
-		workers.ErrNoHubSession, pairing.ErrDirectoryUnreachable, errRunnerStopped,
+		workersannouncementresponder.ErrJobBusy,
+		workersannouncementresponder.ErrAttemptRowSettled,
+		workersannouncementresponder.ErrRelayStopped,
+		workersannouncementresponder.ErrNoHubSession,
+		pairing.ErrDirectoryUnreachable,
+		errRunnerStopped,
 	}
 	for _, cause := range expected {
 		require.NoError(t, new(session).settleAnnounce(t.Context(), pairing.Control{}, runnerOutcome{err: cause}))

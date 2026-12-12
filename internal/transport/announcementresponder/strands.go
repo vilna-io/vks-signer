@@ -10,7 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/report"
-	workers "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // Session business work runs on fixed control and MPC strands, not one
@@ -99,10 +99,10 @@ func (s *session) announce(ctx context.Context, control pairing.Control) error {
 // running or settled, the process is shutting down, or no Hub session can
 // resolve the participants right now.
 func leavesDue(err error) bool {
-	return errors.Is(err, workers.ErrJobBusy) ||
-		errors.Is(err, workers.ErrAttemptRowSettled) ||
-		errors.Is(err, workers.ErrRelayStopped) ||
-		errors.Is(err, workers.ErrNoHubSession) ||
+	return errors.Is(err, workersannouncementresponder.ErrJobBusy) ||
+		errors.Is(err, workersannouncementresponder.ErrAttemptRowSettled) ||
+		errors.Is(err, workersannouncementresponder.ErrRelayStopped) ||
+		errors.Is(err, workersannouncementresponder.ErrNoHubSession) ||
 		errors.Is(err, pairing.ErrDirectoryUnreachable) ||
 		errors.Is(err, errRunnerStopped)
 }
@@ -130,7 +130,7 @@ func (s *session) settleAnnounce(ctx context.Context, control pairing.Control, r
 			report.Error(ctx, wrapped, "control reaction failed, leaving it due")
 		}
 
-		//nolint:nilerr // deliberate: a reaction failure is logged or reported and left due for the
+		// Deliberate: a reaction failure is logged or reported and left due for the
 		// Hub's own reconciliation to retry (controlStrand's own doc), never a refused announcement.
 		return nil
 	}
