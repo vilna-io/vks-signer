@@ -3,7 +3,10 @@
 version: "2"
 
 run:
-  timeout: 5m
+  # A cold run on a fresh hosted runner has no build or lint cache, and the job that
+  # runs the linter does more than lint. The timeout covers a cold run; a warm cache
+  # only makes it faster.
+  timeout: 12m
   build-tags:
     - wireinject
     - integration
