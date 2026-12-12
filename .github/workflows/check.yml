@@ -16,6 +16,7 @@ jobs:
       source: ${{ steps.paths.outputs.source }}
       native: ${{ steps.paths.outputs.native }}
       database: ${{ steps.paths.outputs.database }}
+      image: ${{ steps.paths.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +28,7 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          source=true; native=true; database=true
+          source=true; native=true; database=true; image=false
           if [[ "$EVENT" == pull_request ]]; then
             [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]
             source=false; native=false; database=false
@@ -47,8 +48,16 @@ jobs:
                 *) source=true; native=true; database=true ;;
               esac
             done < "$RUNNER_TEMP/paths"
+            # The image is qualified on both architectures only when what it is
+            # built from moves.
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                Dockerfile|.dockerignore|build/*|mise.lock|go.mod|go.sum|database/postgres/migrations/*) image=true ;;
+                *) ;;
+              esac
+            done < "$RUNNER_TEMP/paths"
           fi
-          printf 'source=%s\nnative=%s\ndatabase=%s\n' "$source" "$native" "$database" >> "$GITHUB_OUTPUT"
+          printf 'source=%s\nnative=%s\ndatabase=%s\nimage=%s\n' "$source" "$native" "$database" "$image" >> "$GITHUB_OUTPUT"
   docs:
     runs-on: ubuntu-latest
     steps:
@@ -86,9 +95,34 @@ jobs:
           mise run schema:check
           mise run test:cover
           mise run test:qualification
+  image:
+    needs: select
+    if: needs.select.outputs.image == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build and qualify the image on its native architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          mise run docker:test --platform "linux/$ARCH"
+          mise run docker:build --platform "linux/$ARCH" --tag candidate
+          mise run docker:smoke --platform "linux/$ARCH" --tag candidate
   required:
     if: always()
-    needs: [select, docs, source, native, database]
+    needs: [select, docs, source, native, database, image]
     runs-on: ubuntu-latest
     steps:
       - env:
@@ -100,11 +134,13 @@ jobs:
           NATIVE_RESULT: ${{ needs.native.result }}
           DATABASE_SELECTED: ${{ needs.select.outputs.database }}
           DATABASE_RESULT: ${{ needs.database.result }}
+          IMAGE_SELECTED: ${{ needs.select.outputs.image }}
+          IMAGE_RESULT: ${{ needs.image.result }}
         run: |
           set -euo pipefail
           test "$SELECT" = success
           test "$DOCS" = success
-          for job in SOURCE NATIVE DATABASE; do
+          for job in SOURCE NATIVE DATABASE IMAGE; do
             selected="${job}_SELECTED"; result="${job}_RESULT"
             if [[ "${!selected}" == true ]]; then
               test "${!result}" = success
