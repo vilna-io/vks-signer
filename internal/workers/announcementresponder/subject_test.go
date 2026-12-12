@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported manifestSubject of a stored attempt.
 package announcementresponder
 
 import (

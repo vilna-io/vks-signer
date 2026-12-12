@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported vaultDecisionRefusal and transactionDecisionRefusal mappings, which the router cannot tell apart from their fallback.
 package handlers
 
 import (

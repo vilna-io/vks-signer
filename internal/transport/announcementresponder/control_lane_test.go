@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported admission queues (newControlQueue, newMPCQueue, admitControl, admitMPC) and refusal counters of the session writer.
 package announcementresponder
 
 import (

@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported retained-offer path (offerRetained, mpcStrand, newMPCQueue) of the session writer.
 package announcementresponder
 
 import (

@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported relay inbox, dedupe window and live-attempt table (liveAttempt, relayRow, relayShape, inboxCapacity, dedupeCapacity).
 package announcementresponder
 
 import (

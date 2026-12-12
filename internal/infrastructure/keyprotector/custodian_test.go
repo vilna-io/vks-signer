@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported protector fields, the master key file (masterKeyFilename) and the identity store seam of the custodian.
 package keyprotector
 
 import (

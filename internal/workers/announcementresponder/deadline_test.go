@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported announced, announcedDeadline and expired deadline helpers.
 package announcementresponder
 
 import (

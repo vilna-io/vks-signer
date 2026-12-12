@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported refusalMemory (remember, remembered, memoryKey, refusalsCapacity).
 package announcementresponder
 
 import (

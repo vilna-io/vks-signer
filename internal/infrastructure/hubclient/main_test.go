@@ -1,4 +1,4 @@
-package hubclient
+package hubclient_test
 
 import (
 	"testing"

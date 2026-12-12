@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported enrollment-token parser parseToken and verifyBegin, whose refusal ordering the exported Begin only reaches through the Hub.
 package pairingservice
 
 import (

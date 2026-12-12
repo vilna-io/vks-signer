@@ -1,3 +1,4 @@
+//nolint:testpackage // checks the unexported codes registry against both closed error vocabularies.
 package hubclient
 
 import (

@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported Announcements.viewIntent over a hand-built Announcements, to pin which fields a withheld account's view omits.
 package transactionservice
 
 import (

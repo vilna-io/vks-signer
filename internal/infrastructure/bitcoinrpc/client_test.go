@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported satoshi amount parser and the maxResponseBytes bound, which the exported Lookup folds into a generic invalid-response reason.
 package bitcoinrpc
 
 import (

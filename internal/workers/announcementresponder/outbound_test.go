@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported outbound relay path (relayAnswer, wireEnvelope, endLocally, failNative) over collecting sessions.
 package announcementresponder
 
 import (

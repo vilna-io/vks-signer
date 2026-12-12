@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported errorFromRelayCode and relayCodeFor mapping and the errSessionSuperseded sentinel.
 package announcementresponder
 
 import (

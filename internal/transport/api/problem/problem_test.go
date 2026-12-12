@@ -1,4 +1,4 @@
-package problem
+package problem_test
 
 import (
 	"testing"
@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/transport/api/problem"
 )
 
 // A problem's "type" identifier is derived from the registry code, character
@@ -15,7 +16,7 @@ import (
 func TestProblemTypeUsesTheCode(t *testing.T) {
 	t.Parallel()
 
-	got := Type(errorz.SignerNameRequired.Code())
+	got := problem.Type(errorz.SignerNameRequired.Code())
 
 	require.Equal(t, "urn:vks:signer:error:signer.name_required", got.String())
 }

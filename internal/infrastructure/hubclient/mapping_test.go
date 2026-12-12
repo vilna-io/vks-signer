@@ -1,3 +1,4 @@
+//nolint:testpackage // round-trips the unexported frame codecs (decodeHubFrame, decodeHubHello, encodeSignerFrame, encodeErrorCode, decodeErrorCode and the name-status decoder).
 package hubclient
 
 import (

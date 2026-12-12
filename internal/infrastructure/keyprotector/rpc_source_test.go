@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported Protector.deriveRPCSource and sealConfigBytes key derivation.
 package keyprotector
 
 import (

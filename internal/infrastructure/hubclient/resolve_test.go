@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported Stream.acceptLookup answering a pending lookupCall.
 package hubclient
 
 import (

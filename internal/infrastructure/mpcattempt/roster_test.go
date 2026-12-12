@@ -1,4 +1,4 @@
-package mpcattempt
+package mpcattempt_test
 
 import (
 	"testing"

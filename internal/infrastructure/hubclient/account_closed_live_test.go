@@ -1,3 +1,4 @@
+//nolint:testpackage // translates a hand-built Hub frame with the unexported decodeHubFrame to feed the worker the decoded control.
 package hubclient
 
 import (

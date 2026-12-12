@@ -1,3 +1,4 @@
+//nolint:testpackage // exercises the unexported relay retry selection (selectRetry, retryPass, offerRetry, newRelayAttachment).
 package announcementresponder
 
 import (
