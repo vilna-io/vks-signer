@@ -193,8 +193,12 @@ func TestNewPoolBoundsAcquisitionQueryAndCallerDeadline(t *testing.T) {
 	t.Parallel()
 	database := pgtest.New(t, "../../database/postgres/migrations")
 	cfg := testPostgresConfig()
-	// Startup uses the same tracer; do not require a cold connection within milliseconds.
-	cfg.QueryTimeout = cfg.AcquireTimeout
+	// The test waits out the acquisition budget once and the query budget once, so
+	// it pays for the values it sets here, not for the deployed 5 s and 35 s (which
+	// config_test pins). Startup uses the same tracer; do not require a cold
+	// connection within milliseconds.
+	cfg.AcquireTimeout = time.Second
+	cfg.QueryTimeout = time.Second
 	pool, err := NewPool(t.Context(), secret.Value(database.DSN+"&pool_max_conns=1"), cfg, testRegistry(t))
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
