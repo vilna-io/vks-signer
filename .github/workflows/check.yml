@@ -85,6 +85,7 @@ jobs:
       - run: |
           mise run schema:check
           mise run test:cover
+          mise run test:qualification
   required:
     if: always()
     needs: [select, docs, source, native, database]

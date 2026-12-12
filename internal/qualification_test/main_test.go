@@ -1,0 +1,19 @@
+// Package qualification_test holds this service's large tests: proofs that only
+// exist for a whole running process, here the API binary receiving a real
+// SIGTERM. They run in their own task, `test:qualification`; `test` and
+// `test:cover` leave this package out by path, and `check` compiles and links it
+// on every change so it cannot rot unbuilt.
+package qualification_test
+
+import (
+	"testing"
+
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/testinfra"
+)
+
+// TestMain releases the database server the tests started and carries the
+// goroutine-leak barrier.
+func TestMain(m *testing.M) {
+	testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
+}

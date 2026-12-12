@@ -28,6 +28,7 @@ Commit `mise.lock` and its generated `.mise/locks` sidecars together. Locked too
 | `mise run check` | Every static gate: lint, architecture, documentation, catalog, goroutine-leak barriers, module pins and tidiness, vulnerabilities. No Docker, no database, no tracked file rewritten. |
 | `mise run test` | The whole suite, fast: no race detector, no coverage. Packages that need PostgreSQL start their own container. |
 | `mise run test:cover` | The same suite under the race detector with a coverage profile (`coverage.txt`), the one pass CI makes. |
+| `mise run test:qualification` | The large tests in `internal/qualification_test`: the API binary built with `-tags qualification` receives a real SIGTERM, with and without a failing cleanup, and its exit code and log lines are read. Needs Docker. `test` and `test:cover` leave the package out; `check` compiles and links it through `lint:qualification`. |
 | `mise run test:native-provenance` | Rejects a changed public header, archive or input stamp through the real consumer verifier. |
 | `mise run test:quorum` | Ten native protocol runs of the authorized and forbidden quorums. |
 | `mise run generate` | Regenerates enums, Wire injectors, SQL code, the environment reference, mocks and vendor. |

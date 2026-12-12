@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gokern/taskgroup"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
@@ -133,9 +132,6 @@ func TestSignalDuringTheBootIsAFailedBoot(t *testing.T) {
 	select {
 	case err := <-done:
 		require.ErrorIs(t, err, context.Canceled)
-
-		_, signalOnly := taskgroup.SignalOnly(err)
-		require.False(t, signalOnly, "an interrupted boot is a failure, not an operator's stop")
 	case <-time.After(processPatience):
 		t.Fatal("Run did not stop")
 	}

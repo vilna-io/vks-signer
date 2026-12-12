@@ -8,7 +8,6 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/gokern/panics"
-	"github.com/gokern/taskgroup"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/appinfo"
@@ -85,13 +84,6 @@ func reportShutdown(err error) bool {
 
 	if err == nil {
 		log.Info().Msg("process finished cleanly")
-
-		return false
-	}
-
-	sig, ok := taskgroup.SignalOnly(err)
-	if ok {
-		log.Info().Str("signal", sig.String()).Msg("process stopped on signal")
 
 		return false
 	}

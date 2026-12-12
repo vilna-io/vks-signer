@@ -9,6 +9,41 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 13. A finished run keeps offering its envelopes, the funnel takes the signal apart from failures, and the image builds on Debian 13
+
+**Date:** 2026-12-12 · **Status:** accepted
+
+**Context.** The last envelope of a ceremony could be lost. When the session's outbound queue
+was full or a reconnect was under way, the offer of a freshly sealed envelope was refused; if
+the native run then ended, `Quiesce` stopped further offers and `Release` dropped the attempt
+from the retry rotation, so the envelope was never offered again and the other participants
+waited for the whole lease. The exit funnel told a stop from a failure by walking the task
+group's joined error for a signal, and the builder stage ran on an older Debian than the
+runtime.
+
+**Decision.**
+- An attempt whose run has finished stays in the relay's retry rotation after `Release` for as
+  long as the Hub has not confirmed all of its envelopes and its lease term has not ended. It
+  accepts nothing and answers nothing; the registry slot is freed as before. It leaves when
+  the last `RelayStored` arrives, when the term ends, when the attempt is aborted, or when
+  the process stops.
+- `bootstrap.RunTasks` runs the group with `RunWithSignal` and logs the stop once
+  (`process stop requested`, with a `signal` or `cause` field). The result holds failures
+  only, and the funnel exits non-zero exactly when it is not nil. A SIGTERM test runs the
+  built API binary: exit 0 on the signal, exit 1 when a cleanup armed through the
+  `qualification` build tag fails. `mise run test:qualification` runs it, and the ordinary
+  suite leaves `internal/qualification_test` out.
+- The `Dockerfile` and `.dockerignore` sit at the repository root; the native recipes stay in
+  `build/`. Every Go stage is `golang:<version>-trixie`, the runtime stays
+  `distroless/cc-debian13`, and the `qualification` stage runs on both architectures.
+
+This replaces the native-image decision's Debian 12 builder and `build/Dockerfile`
+location, and the exit funnel's `taskgroup.SignalOnly` walk from the relay-retry decision.
+
+**Consequences.** Retransmission after the run costs at most the same bounded passes as before
+and holds ciphertext already sealed, nothing new in memory. No wire, schema or stored byte
+changes.
+
 ## 12. The image is native: how it differs from a pure-Go image
 
 **Date:** 2026-12-10 · **Status:** accepted
