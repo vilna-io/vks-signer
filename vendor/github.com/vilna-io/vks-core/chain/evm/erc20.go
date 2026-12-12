@@ -8,7 +8,7 @@ import (
 
 // erc20TransferSelector and erc20ApproveSelector are the first four bytes of
 // keccak256("transfer(address,uint256)") and
-// keccak256("approve(address,uint256)") -- the two ERC-20 calls wave 1
+// keccak256("approve(address,uint256)") -- the two ERC-20 calls this family
 // builds calldata for. Functions, not package-level vars: a [4]byte array
 // literal is not a Go constant expression, and this repository's own rule
 // is that mutable package state is a call site's job, never a global
