@@ -1032,6 +1032,10 @@ type harness struct {
 	steps      *recorder
 	withdrawn  *atomic.Int64
 
+	// anyExtension is the ExtendLease expectation every harness starts with;
+	// leaseExtensions replaces it with one that records.
+	anyExtension *mock.Call
+
 	tasks   *taskgroup.TaskGroup
 	cancel  context.CancelFunc
 	outcome chan error
@@ -1061,10 +1065,23 @@ func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementrespond
 		config:     config,
 		steps:      steps,
 		withdrawn:  new(atomic.Int64),
-		tasks:      nil,
-		cancel:     nil,
-		outcome:    make(chan error, 1),
+
+		anyExtension: nil,
+		tasks:        nil,
+		cancel:       nil,
+		outcome:      make(chan error, 1),
 	}
+
+	// A re-announcement that lands on a control a strand is still working also
+	// offers the relay lane the deadline the control lane just adopted, and
+	// whether a repeat lands inside that window is up to the scheduler. A test
+	// proving something else about that coalescing cannot know how many such
+	// calls there will be, and an unexpected one fails the test from the relay
+	// goroutine while the mock formats the live session context for its
+	// message, which races with the writer. So the call is always accepted; a
+	// test that wants to see the calls asks leaseExtensions for them.
+	self.anyExtension = self.mpc.EXPECT().ExtendLease(mock.Anything, mock.Anything, mock.Anything).
+		Return(nil).Maybe()
 
 	self.supervisor = announcementresponder.NewSupervisor(announcementresponder.Dependencies{
 		Dialer:       dialer,
@@ -1306,30 +1323,20 @@ func (h *harness) expectMaybeSessions(t *testing.T) {
 	h.mpc.EXPECT().Attach(mock.Anything).Return(sessiontest.IdleAttachment{Withdrawn: nil}).Maybe()
 }
 
-// allowLeaseExtensions arms ExtendLease for however many times a coalesced
-// re-announcement reaches it: a repeat, a restamp or an
-// exact duplicate that lands on a control the strand is already working now
-// also offers the relay lane the deadline the control lane just adopted, and
-// a test proving something else about that coalescing does not care how many
-// times that happened.
-func (h *harness) allowLeaseExtensions(t *testing.T) {
-	t.Helper()
-
-	h.mpc.EXPECT().ExtendLease(mock.Anything, mock.Anything, mock.Anything).Return(nil).Maybe()
-}
-
 // leaseExtension is one recorded ExtendLease call.
 type leaseExtension struct {
 	attemptID       ids.AttemptID
 	announcedUnixMs int64
 }
 
-// leaseExtensions arms the ExtendLease expectation and hands every call back
-// over its own channel, in the order the MPC strand made them, so a test's
-// goroutine reads what a coalesced re-announcement offered without racing
-// that strand for it.
+// leaseExtensions replaces the harness's accept-anything ExtendLease with one
+// that hands every call back over its own channel, in the order the MPC strand
+// made them, so a test's goroutine reads what a coalesced re-announcement
+// offered without racing that strand for it.
 func (h *harness) leaseExtensions(t *testing.T) <-chan leaseExtension {
 	t.Helper()
+
+	h.anyExtension.Unset()
 
 	extended := make(chan leaseExtension, 8)
 	h.mpc.EXPECT().ExtendLease(mock.Anything, mock.Anything, mock.Anything).

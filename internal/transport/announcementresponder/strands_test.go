@@ -85,7 +85,6 @@ func TestARedeliveredControlIsAnsweredFromMemory(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	self.allowLeaseExtensions(t)
 
 	self.controls.reply = &pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,
@@ -138,9 +137,6 @@ func TestControlOverloadIsNotRemembered(t *testing.T) {
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	// The redelivery may land on a control the strand is still working, which
-	// coalesces into a lease extension instead of a second reaction.
-	self.allowLeaseExtensions(t)
 
 	self.controls.reply = &pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,
@@ -188,10 +184,6 @@ func TestAStateDependentRefusalReachesTheReactionAgainOnceTheStateMoved(t *testi
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	// The poll below pushes the same control again while an earlier push may
-	// still hold its key: that coalesces and offers the relay lane a lease
-	// extension, as many times as the poll happens to land in that window.
-	self.allowLeaseExtensions(t)
 
 	self.controls.reply = &pairing.SignerFrame{
 		Kind: pairing.SignerFrameError,

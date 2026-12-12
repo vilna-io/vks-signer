@@ -160,7 +160,6 @@ func TestExactDuplicatesCoalesceToOneWorkerCall(t *testing.T) {
 	self.controls.block = make(chan struct{})
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	self.allowLeaseExtensions(t)
 
 	self.start(t)
 
@@ -343,7 +342,6 @@ func TestAnExtensionReachesAReactionThatIsAlreadyRunning(t *testing.T) {
 	self.controls.block = make(chan struct{})
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	self.allowLeaseExtensions(t)
 
 	self.start(t)
 
