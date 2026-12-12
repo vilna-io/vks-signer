@@ -550,17 +550,22 @@ func TestARepeatIsWorkedAgainOnceTheReactionHasFinished(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	// Nothing blocks the reactions here, so each announcement is finished
-	// before the next arrives.
 	announcement := controlFrame(pairing.ControlAccountManifest, ids.AttemptID(uuid.New()))
 
 	stream.push(t, announcement)
 	require.Eventually(t, func() bool { return len(self.controls.announced()) == 1 },
 		patience, tick/2, "the first announcement was never worked")
 
-	stream.push(t, announcement)
-	require.Eventually(t, func() bool { return len(self.controls.announced()) == 2 },
-		patience, tick/2, "a re-announcement after a completed reaction was refused forever")
+	// The reaction is recorded when it starts, and its key is released only after
+	// it returns, so a repeat pushed right after the record can still find the key
+	// held and coalesce with the first. The Hub re-announces on every pass, so the
+	// repeat is pushed until a reaction works it: what the test pins is that the
+	// key is released at all, which a key held forever would fail.
+	require.Eventually(t, func() bool {
+		stream.push(t, announcement)
+
+		return len(self.controls.announced()) >= 2
+	}, patience, tick/2, "a re-announcement after a completed reaction was refused forever")
 }
 
 // The Hub restamps starts_at on every reconciliation pass and extends a
