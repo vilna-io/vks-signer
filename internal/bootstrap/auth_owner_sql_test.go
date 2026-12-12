@@ -236,42 +236,29 @@ func TestOwnerSQLBootstrapRecovery(t *testing.T) {
 	run("recover-owner.sql", newPHC, false)
 }
 
+// ownerCLIGoldenPHC is the output of the official Argon2 reference CLI
+// (https://github.com/P-H-C/phc-winner-argon2, Debian/Ubuntu package argon2
+// 0~20190702+dfsg-5, reference release 20190702) for the operator recipe in
+// docs/local-auth-operations.md, run once with a fixed synthetic password and
+// salt:
+//
+//	printf '%s' 'synthetic CLI interoperability fixture' |
+//	  argon2 0123456789abcdef0123456789abcdef -id -v 13 -m 16 -t 3 -p 1 -l 32 -e
+//
+// The vector is checked in rather than regenerated so the proof runs without
+// the CLI installed.
+const ownerCLIGoldenPHC = "$argon2id$v=19$m=65536,t=3,p=1$" +
+	"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY$9O0tSHlpdy+TlKomjK3a5v+UGmqMos6yjMXnavfog64"
+
 func TestOwnerCLIProfileInteroperability(t *testing.T) {
 	t.Parallel()
-	cli, err := exec.LookPath("argon2")
-	if err != nil {
-		t.Skip("official upstream Argon2 CLI prerequisite is absent; add it to PATH for operational recipe proof")
-	}
-	saltCommand := exec.CommandContext(t.Context(), "openssl", "rand", "-hex", "16")
-	saltBytes, err := saltCommand.Output()
-	require.NoError(t, err)
-	salt := strings.TrimSuffix(string(saltBytes), "\n")
-	require.Len(t, salt, 32)
-	password := []byte("synthetic CLI interoperability fixture")
-	command := exec.CommandContext(
-		t.Context(),
-		cli,
-		salt,
-		"-id",
-		"-v",
-		"13",
-		"-m",
-		"16",
-		"-t",
-		"3",
-		"-p",
-		"1",
-		"-l",
-		"32",
-		"-e",
-	)
-	command.Stdin = bytes.NewReader(password)
-	output, err := command.Output()
-	require.NoError(t, err)
-	phc := strings.TrimSuffix(string(output), "\n")
-	valid, err := authcrypto.NewPasswordHasher().Verify(t.Context(), phc, password)
+	hasher := authcrypto.NewPasswordHasher()
+	valid, err := hasher.Verify(t.Context(), ownerCLIGoldenPHC, []byte("synthetic CLI interoperability fixture"))
 	require.NoError(t, err)
 	require.True(t, valid)
+	valid, err = hasher.Verify(t.Context(), ownerCLIGoldenPHC, []byte("another synthetic password"))
+	require.NoError(t, err)
+	require.False(t, valid)
 }
 
 func seedPreservedOwnerState(t *testing.T, pool *pgxpool.Pool) {
