@@ -52,7 +52,7 @@ jobs:
             # built from moves.
             while IFS= read -r -d '' path; do
               case "$path" in
-                Dockerfile|.dockerignore|build/*|mise.lock|go.mod|go.sum|database/postgres/migrations/*) image=true ;;
+                Dockerfile|.dockerignore|build/*|mise.toml|mise.lock|mise-tasks/docker/*|go.mod|go.sum|database/postgres/migrations/*) image=true ;;
                 *) ;;
               esac
             done < "$RUNNER_TEMP/paths"

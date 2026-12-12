@@ -2,12 +2,15 @@ package announcementresponder
 
 import (
 	"context"
+	"errors"
 
 	"github.com/gokern/panics"
 	"github.com/gokern/werr/v2"
+	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/report"
+	workers "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // Session business work runs on fixed control and MPC strands, not one
@@ -91,6 +94,19 @@ func (s *session) announce(ctx context.Context, control pairing.Control) error {
 	}
 }
 
+// leavesDue reports the outcomes that are ordinary states of this process and
+// leave the control due without anything having failed: the attempt is already
+// running or settled, the process is shutting down, or no Hub session can
+// resolve the participants right now.
+func leavesDue(err error) bool {
+	return errors.Is(err, workers.ErrJobBusy) ||
+		errors.Is(err, workers.ErrAttemptRowSettled) ||
+		errors.Is(err, workers.ErrRelayStopped) ||
+		errors.Is(err, workers.ErrNoHubSession) ||
+		errors.Is(err, pairing.ErrDirectoryUnreachable) ||
+		errors.Is(err, errRunnerStopped)
+}
+
 // settleAnnounce is the result-arrived half of announce's select. It turns the
 // runner's outcome into the session's result: a caught panic ends the session, an
 // ordinary reaction failure is reported and left due, a deliberate silence
@@ -102,16 +118,19 @@ func (s *session) settleAnnounce(ctx context.Context, control pairing.Control, r
 	}
 
 	if result.err != nil {
-		// The failure stops here: the control stays due at the Hub, whose next
-		// reconciliation pass is the retry, so nothing above this point will
-		// ever see the error. It is reported once, with the control it was for.
-		report.Error(
-			ctx,
-			werr.Wrapf(result.err, "reacting to control %s", control),
-			"control reaction failed, leaving it due",
-		)
+		// The control stays due at the Hub, whose next reconciliation pass is the
+		// retry, so nothing above this point will ever see the error.
+		wrapped := werr.Wrapf(result.err, "reacting to control %s", control)
 
-		//nolint:nilerr // deliberate: an ordinary reaction failure is reported and left due for the
+		if leavesDue(result.err) {
+			// An expected state of this process, not a defect: say so and move on.
+			log.Warn().Ctx(ctx).Err(wrapped).Msg("control reaction deferred, leaving it due")
+		} else {
+			// A real failure stops here, so it is reported once, with the control it was for.
+			report.Error(ctx, wrapped, "control reaction failed, leaving it due")
+		}
+
+		//nolint:nilerr // deliberate: a reaction failure is logged or reported and left due for the
 		// Hub's own reconciliation to retry (controlStrand's own doc), never a refused announcement.
 		return nil
 	}

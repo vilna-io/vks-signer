@@ -202,9 +202,9 @@ tags = ["docker"]
 # The large-test package carries no build tag; it builds the binaries it runs with
 # -tags qualification.
 #
-# It writes coverage.txt although nothing reads a number from it: the workflow
-# step that runs it collects that file afterwards and fails when it is missing.
-run = "go test -count=1 $GO_TEST_FLAGS -coverprofile=coverage.txt ./internal/qualification_test/..."
+# It writes no coverage profile: the number would be the test's own, and
+# `test:cover` is the one pass that produces coverage.txt.
+run = "go test -count=1 $GO_TEST_FLAGS ./internal/qualification_test/..."
 
 [tasks."lint:qualification"]
 description = "Compile what the ordinary build never compiles: vet the qualification build and link the large-test binary without running it"
@@ -216,7 +216,7 @@ run = '''
 set -eu
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-go vet -tags qualification ./...
+go vet -tags=gofuzz,qualification ./...
 go test -c -o "$tmp/qualification.test" ./internal/qualification_test
 '''
 
