@@ -81,6 +81,14 @@ func Parse(address string) (Address, error) {
 		return Address{}, ErrInvalidAddress
 	}
 
+	// address/v2 decodes every 20-byte witness program as P2WPKH and drops the
+	// witness version, so a v1 20-byte program would come back as a v0 address
+	// paying a different script. A decoding that does not encode back to its
+	// input lost information; bech32 case is not part of the address.
+	if !strings.EqualFold(decoded.EncodeAddress(), address) {
+		return Address{}, ErrInvalidAddress
+	}
+
 	return fromBTCUtil(decoded, networkFromParams(params))
 }
 
