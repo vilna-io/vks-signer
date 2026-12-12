@@ -38,7 +38,8 @@ runtime.
   `distroless/cc-debian13`, and the `qualification` stage runs on both architectures.
 
 This replaces the native-image decision's Debian 12 builder and `build/Dockerfile`
-location, and the exit funnel's `taskgroup.SignalOnly` walk from the relay-retry decision.
+location, and the exit funnel of the relay-retry decision, which now runs the group with
+`taskgroup.RunWithSignal`.
 
 **Consequences.** Retransmission after the run costs at most the same bounded passes as before
 and holds ciphertext already sealed, nothing new in memory. No wire, schema or stored byte
@@ -175,7 +176,8 @@ timer, so the unit could not be tested without a clock.
   reconnect, not the process. The supervisor keeps its single liveness track, because a
   wedged strand cannot be restarted away without destroying the native computations of every
   live attempt.
-- The hand-written signal walker in the exit funnel is replaced by `taskgroup.SignalOnly`.
+- The hand-written signal walker in the exit funnel is replaced by `taskgroup.RunWithSignal`, which
+  returns the signal that stopped the run beside the run's failures.
 - `.golangci.yaml` gains a `workers-purity` rule: no `pgx` and no `database/sql` in
   `internal/workers` outside `providers.go` and `wire.go`.
 

@@ -161,7 +161,7 @@ require (
 	github.com/tklauser/go-sysconf v0.4.0 // indirect
 	github.com/tklauser/numcpus v0.12.0 // indirect
 	github.com/urfave/cli/v2 v2.27.7 // indirect
-	github.com/vilna-io/cryptostd/bitcoin v0.3.0 // indirect
+	github.com/vilna-io/cryptostd/bitcoin v0.3.1 // indirect
 	github.com/vilna-io/cryptostd/caip v0.2.0 // indirect
 	github.com/vilna-io/cryptostd/evm v0.4.0 // indirect
 	github.com/vilna-io/cryptostd/tron v0.2.0 // indirect
