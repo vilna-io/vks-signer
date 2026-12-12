@@ -53,7 +53,7 @@ type Payment struct {
 // TransferParams is the structured transfer request NewIntent builds an
 // intent from for Action.Transfer: this package's params type for a plain
 // native-asset transfer, one of the family's three params implementations
-// of chain.Params in wave 1.
+// of chain.Params.
 //
 // The chain id is deliberately absent: it comes from NewIntent's chainGID
 // argument, which is what makes the wrapper and the payload unable to
