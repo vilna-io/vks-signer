@@ -31,6 +31,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/authcrypto"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	apimiddleware "github.com/vilna-io/vks-signer/internal/transport/api/middleware"
 )
@@ -72,7 +73,7 @@ func newAuthHTTPFixture(t *testing.T) *authHTTPFixture {
 		Sessions:  fixture.repo,
 		TOTP:      fixture.repo,
 		Manager:   postgres.NewManager(database),
-		Hasher:    authcrypto.NewPasswordHasher(),
+		Hasher:    authtest.CheapHasher{},
 		Codes:     authcrypto.NewTOTPCodes(),
 		Protector: custody.TOTPProtector(),
 		SignerID:  metadata.SignerID,
