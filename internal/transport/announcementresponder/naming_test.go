@@ -483,7 +483,7 @@ func TestTheHeartbeatDoesNotWaitBehindTheSettingsRead(t *testing.T) {
 func TestASlowSettingsReadDoesNotThrottleTheHeartbeat(t *testing.T) {
 	t.Parallel()
 
-	// Half a beat past the twentieth tick: a window that ends on a beat counts it
+	// Half a tick past the twentieth tick: a window that ends on a beat counts it
 	// or not by which goroutine the scheduler runs first.
 	const window = 20*tick + tick/2
 

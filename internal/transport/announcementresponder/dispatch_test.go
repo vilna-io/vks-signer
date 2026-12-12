@@ -386,6 +386,19 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
 
+	// No re-announcement here coalesces, so no extension is legitimate: a refusal
+	// leaves the attempt's lease where it was.
+	extended := make(chan struct{}, 1)
+	self.anyExtension.Unset()
+	self.mpc.EXPECT().ExtendLease(mock.Anything, mock.Anything, mock.Anything).
+		Run(func(context.Context, ids.AttemptID, int64) {
+			select {
+			case extended <- struct{}{}:
+			default:
+			}
+		}).
+		Return(nil).Maybe()
+
 	self.start(t)
 
 	stream := dialer.stream(t, 0)
@@ -440,6 +453,8 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 	}, patience, tick/2, "conflicting announcements were accepted silently")
 
 	require.Len(t, self.controls.announced(), 1, "the contradiction was worked as if it were an update")
+	require.Never(t, func() bool { return len(extended) > 0 }, 20*tick, tick,
+		"a conflicting announcement extended the attempt's lease")
 	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
 
 	close(self.controls.block)
