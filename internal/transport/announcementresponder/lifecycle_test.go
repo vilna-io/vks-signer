@@ -672,7 +672,7 @@ func TestASecondHelloInsideASessionEndsTheProcess(t *testing.T) {
 	err := self.failure(t)
 
 	require.Error(t, err)
-	require.ErrorContains(t, err, "second hello")
+	require.ErrorIs(t, err, announcementresponder.ErrHubHelloRepeated)
 }
 
 // Local identity that cannot be read is a local invariant failure: reconnecting
@@ -1075,7 +1075,7 @@ func TestAHandshakeWhoseSendNeverDrainsEndsWithinTheBound(t *testing.T) {
 // SESSION_PREEMPTED still drains exactly one session, and it still does so
 // when the refusal is stamped with the identifiers relay 0.3.0 renamed.
 //
-// The rename put an account id where a group id used to sit, on the same
+// The refusal carries an account id beside the attempt id, on the same
 // ProtocolError that carries every attempt-terminal code. The two arms of the
 // closed action table are one switch apart, and the axes beside the code are
 // what an attempt-terminal arm acts on — so a preemption naming an account and

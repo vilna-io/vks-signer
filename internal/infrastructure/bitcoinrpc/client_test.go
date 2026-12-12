@@ -153,7 +153,9 @@ func TestTimeoutRedirectAndOversizeAreSanitized(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				switch mode {
 				case "timeout":
-					time.Sleep(30 * time.Millisecond)
+					// Held until the client gives up and drops the connection, so the
+					// outcome does not depend on how long the handler would have taken.
+					<-request.Context().Done()
 				case "redirect":
 					http.Redirect(writer, request, target.URL, http.StatusFound)
 				case "oversize":
@@ -164,7 +166,10 @@ func TestTimeoutRedirectAndOversizeAreSanitized(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			timeout := time.Second
+			// Only the timeout case wants the client's deadline to fire; the others
+			// finish at once, and a bound a loaded machine cannot reach keeps their
+			// outcome their own.
+			timeout := time.Minute
 			expected := tc.ReasonInvalidResponse
 			if mode == "timeout" {
 				timeout = 10 * time.Millisecond
