@@ -9,7 +9,9 @@
 // statement before that call, at any depth, names m, returns from TestMain,
 // or names os.Exit, runtime.Goexit, log.Fatal*, log.Panic* or panic, called
 // or taken as a value. The barrier is what runs the tests, so nothing before
-// it needs m. A comment, a string, a helper that is not TestMain, a closure,
+// it needs m. goleak.VerifyTestMain is accepted only without options: the
+// race detector's exit sleep is dropped on the strength of this barrier
+//, and an Ignore* option exempts goroutines from it. A comment, a string, a helper that is not TestMain, a closure,
 // a call under a branch, a barrier followed by more code, or a call handed
 // another *testing.M does not count.
 //
@@ -56,7 +58,9 @@ const (
 
 	reasonNoTestMain = "no func TestMain(m *testing.M) in its test files"
 	reasonNoBarrier  = "TestMain does not end with a call to goleak.VerifyTestMain(m, ...) or testinfra.Main(m, ...)"
-	reasonEarlyExit  = "TestMain can run the tests or leave before its barrier (a use of m, return, " +
+	reasonIgnores    = "goleak.VerifyTestMain is given options: an option can exempt a goroutine from the barrier " +
+		"(goleak.Ignore*, goleak.Cleanup), and the race detector's exit sleep is dropped only where none is exempt"
+	reasonEarlyExit = "TestMain can run the tests or leave before its barrier (a use of m, return, " +
 		"os.Exit, runtime.Goexit, log.Fatal*, log.Panic* or panic before the last statement)"
 )
 
@@ -242,10 +246,11 @@ func skipDir(fsys fs.FS, dir string) bool {
 type verdict int
 
 const (
-	noTestMain verdict = iota // the file declares no TestMain
-	noBarrier                 // TestMain does not end with the barrier
-	earlyExit                 // TestMain ends with the barrier but can run or leave before it
-	hasBarrier                // TestMain is canonical
+	noTestMain        verdict = iota // the file declares no TestMain
+	noBarrier                        // TestMain does not end with the barrier
+	ignoresGoroutines                // TestMain ends with goleak.VerifyTestMain given options
+	earlyExit                        // TestMain ends with the barrier but can run or leave before it
+	hasBarrier                       // TestMain is canonical
 )
 
 // reason is what a package reports when v is the best verdict among its files.
@@ -256,6 +261,10 @@ func (v verdict) reason() string {
 
 	if v == earlyExit {
 		return reasonEarlyExit
+	}
+
+	if v == ignoresGoroutines {
+		return reasonIgnores
 	}
 
 	if v == noBarrier {
@@ -327,7 +336,25 @@ func bodyVerdict(body []ast.Stmt, imports map[string]string, param string) verdi
 		}
 	}
 
+	if hasOptions(body[len(body)-1], imports) {
+		return ignoresGoroutines
+	}
+
 	return hasBarrier
+}
+
+// hasOptions reports whether the barrier statement is goleak.VerifyTestMain with
+// anything after the *testing.M. Its options are goleak.Ignore* and
+// goleak.Cleanup, which let a goroutine outlive the tests unseen; the barrier's
+// promise, that none does, is what other tasks rely on. testinfra.Main's further
+// arguments are providers, not options, and are not read.
+func hasOptions(stmt ast.Stmt, imports map[string]string) bool {
+	call, isCall := stmt.(*ast.ExprStmt).X.(*ast.CallExpr)
+	if !isCall {
+		return false
+	}
+
+	return len(call.Args) > 1 && isQualified(call.Fun, imports[goleakPath], "VerifyTestMain")
 }
 
 // escapes reports whether node, at any depth, names param, returns from

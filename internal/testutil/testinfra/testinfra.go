@@ -32,15 +32,8 @@ func Teardown(step func() error) Option {
 	return func(h *harness) { h.teardowns = append(h.teardowns, step) }
 }
 
-// IgnoreLeaks adds goleak options, for goroutines a third-party library keeps
-// by design after its resource is released. Each use needs a reason beside it.
-func IgnoreLeaks(options ...goleak.Option) Option {
-	return func(h *harness) { h.leakOptions = append(h.leakOptions, options...) }
-}
-
 type harness struct {
-	teardowns   []func() error
-	leakOptions []goleak.Option
+	teardowns []func() error
 }
 
 // Main runs the package's tests, releases its resources, checks for leaked
@@ -50,7 +43,7 @@ type harness struct {
 //		testinfra.Main(m, testinfra.Teardown(pgtest.Stop))
 //	}
 func Main(m *testing.M, options ...Option) {
-	h := &harness{teardowns: nil, leakOptions: nil}
+	h := &harness{teardowns: nil}
 	for _, option := range options {
 		option(h)
 	}
@@ -82,7 +75,7 @@ func (h *harness) run(runTests func() int, stderr io.Writer) int {
 		return 1
 	}
 
-	err := goleak.Find(h.leakOptions...)
+	err := goleak.Find()
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "goleak:", err)
 

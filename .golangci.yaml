@@ -492,7 +492,8 @@ linters:
       check:
         - switch
         - mapliteral
-      ignore-types: "ParamKey$"
+      ignore-types:
+        - "ParamKey$"
 
     exhaustruct_v5:
       # Full type names (package path included) the linter never checks. v5's
@@ -523,7 +524,6 @@ linters:
         # or suppressed at the call site, never excluded here.
         - "^github.com/nats-io/nats.go/jetstream.StreamConfig$"
         - "^github.com/nats-io/nats.go/jetstream.ConsumerConfig$"
-        - "^github.com/nats-io/nats.go/micro.Config$"
         - "^github.com/jackc/pgx/v5.TxOptions$"
         - "^github.com/getsentry/sentry-go.ClientOptions$"
         # Protobuf opaque-API builders: the generated code owns every field, and
