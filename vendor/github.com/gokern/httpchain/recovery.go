@@ -18,9 +18,9 @@ func AbortConnection(http.ResponseWriter, *http.Request) {
 
 // Recovery is the panic barrier. A panic in the handler below it is reported
 // once through report, as the [panics.Panic] carrying the value and its stack
-// (read it back with [panics.As]); the request is passed too, so the report can
-// name what it chooses of it (the method, say, without the path), and then answered by respond, which gets
-// the request so the answer can name its path.
+// (read it back with [panics.As]). report also gets the request, so it can
+// name what it chooses of it (the method, say, without the path). respond then
+// answers the client; it gets the request too, so the answer can name its path.
 //
 // The report context is the request's, minus its cancellation, so a client
 // that already left does not stop the report. A report function that panics

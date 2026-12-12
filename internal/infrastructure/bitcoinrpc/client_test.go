@@ -145,6 +145,9 @@ func TestTimeoutRedirectAndOversizeAreSanitized(t *testing.T) {
 	for _, mode := range []string{"timeout", "redirect", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
+			// Closed once the client call has returned, which is what lets the
+			// "timeout" handler finish and the server close.
+			clientDone := make(chan struct{})
 			var targetCalls atomic.Int32
 			target := httptest.NewServer(
 				http.HandlerFunc(func(http.ResponseWriter, *http.Request) { targetCalls.Add(1) }),
@@ -153,7 +156,9 @@ func TestTimeoutRedirectAndOversizeAreSanitized(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 				switch mode {
 				case "timeout":
-					time.Sleep(30 * time.Millisecond)
+					// Held until the client gives up, so the outcome does not depend
+					// on how long the handler would have taken.
+					<-clientDone
 				case "redirect":
 					http.Redirect(writer, request, target.URL, http.StatusFound)
 				case "oversize":
@@ -164,7 +169,10 @@ func TestTimeoutRedirectAndOversizeAreSanitized(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			timeout := time.Second
+			// Only the timeout case wants the client's deadline to fire; the others
+			// finish at once, and a bound a loaded machine cannot reach keeps their
+			// outcome their own.
+			timeout := time.Minute
 			expected := tc.ReasonInvalidResponse
 			if mode == "timeout" {
 				timeout = 10 * time.Millisecond
@@ -176,6 +184,7 @@ func TestTimeoutRedirectAndOversizeAreSanitized(t *testing.T) {
 			got := New(
 				timeout,
 			).Lookup(t.Context(), rpcsource.Config{Endpoint: server.URL}, "bip122:"+genesis[:32], []tc.Outpoint{{}})
+			close(clientDone)
 			require.Equal(t, "unavailable", got[0].Status)
 			require.Zero(t, targetCalls.Load())
 			require.Equal(t, expected, got[0].Reason)

@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-
-	"github.com/gokern/werr/v2"
 )
 
 // ErrForbidden matches, under [errors.Is], every refusal that [Table.Check]
@@ -108,5 +106,5 @@ func (t Table[S]) Check(from, to S) error {
 		return nil
 	}
 
-	return werr.Wrap(&Error[S]{From: from, To: to})
+	return &Error[S]{From: from, To: to}
 }

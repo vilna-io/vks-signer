@@ -46,13 +46,13 @@ Return a definition wrapped like any other error, with params when the client
 needs to know which one:
 
 ```go
-return werr.Wrap(MemberNotFound.WithParam(ParamID, id.String()))
+return fmt.Errorf("find member: %w", MemberNotFound.WithParam(ParamID, id.String()))
 ```
 
 Attach a diagnostic cause by joining it behind the definition:
 
 ```go
-return werr.Wrap(errors.Join(MemberNotFound, cause))
+return errors.Join(MemberNotFound, cause)
 ```
 
 Resolve at the transport boundary:
@@ -103,7 +103,6 @@ mise run check   # lint, tidy, race tests, govulncheck
 ## Links
 
 - [API reference](https://pkg.go.dev/github.com/gokern/errorz)
-- [werr](https://github.com/gokern/werr): the wrapper the examples use
 
 ## License
 

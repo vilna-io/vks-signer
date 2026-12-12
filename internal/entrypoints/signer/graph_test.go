@@ -148,7 +148,7 @@ func TestTheGofuzzTagIsPinnedForEveryGoInvocation(t *testing.T) {
 	require.Contains(t, string(manifest), `GOFLAGS = "-tags=gofuzz"`,
 		"mise.toml no longer pins the tag that keeps go-ethereum off its CGO secp256k1 path")
 
-	docker, err := os.ReadFile("../../../build/Dockerfile")
+	docker, err := os.ReadFile("../../../Dockerfile")
 	require.NoError(t, err)
 
 	require.Contains(t, string(docker), `GOFLAGS="-tags=gofuzz"`,

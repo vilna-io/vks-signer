@@ -248,8 +248,7 @@ func (b liveBindings) Material(
 
 // liveDescriptors is the admission gate's view of the linked backend's own
 // descriptor list. The backend satisfies the exported port directly, so the
-// gate reads exactly what this build links — the field-for-field copy the
-// composition root used to make by hand is gone with the port it served.
+// gate reads exactly what this build links, with no copy in between.
 type liveDescriptors struct{ backend *cbmpc.Backend }
 
 func (d liveDescriptors) Descriptors() []mpc.Descriptor {
@@ -811,10 +810,10 @@ func TestAShutdownMidKeyGenerationEndsTheAttemptAndQuarantinesTheShare(t *testin
 	}
 
 	// The second signer's own run is still live: only stopping's process was
-	// told to shut down. A run no longer answers to a cancelled session (this
-	// task's own fix), so leaving it here would block its goroutine inside
-	// the native call for the rest of the attempt's lease rather than for the
-	// length of this test. A real shutdown stops every process, not just one.
+	// told to shut down. A run does not answer to a cancelled session, so leaving
+	// it here would block its goroutine inside the native call for the rest of
+	// the attempt's lease rather than for the length of this test. A real
+	// shutdown stops every process, not just one.
 	other := live.signers[1]
 	require.Eventually(t, func() bool {
 		require.NoError(t, other.worker.AbortNativeAttempts(t.Context()))

@@ -170,7 +170,7 @@ func runUntilSignal(t *testing.T, task taskgroup.ExecuteFunc, defers ...taskgrou
 	}
 
 	stopped := make(chan error, 1)
-	go func() { stopped <- tasks.Run(t.Context()) }()
+	go func() { stopped <- RunTasks(t.Context(), tasks) }()
 
 	for {
 		require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))

@@ -299,9 +299,9 @@ deps:
   domain_mpc:
     mayDependOn: [domain, domain_secret]
   # --- service-specific ---
-  # reason: a narrowing of the canonical transport component (no app, no view): the responder drives reactions only through domain pairing state and its worker
+  # reason: a narrowing of the canonical transport component (no app, no view): the responder drives reactions only through domain pairing state and its worker, and reports a reaction failure it leaves due through the report seam
   transport_announcementresponder:
-    mayDependOn: [domain, workers]
+    mayDependOn: [domain, report, workers]
   # --- service-specific ---
   # reason: the HTTP root composes handlers, middleware and problem; it implements nothing itself
   transport_api:

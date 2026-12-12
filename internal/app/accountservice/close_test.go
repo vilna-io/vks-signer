@@ -212,7 +212,7 @@ func TestCloseRefusesInvalidReasonBeforePersistence(t *testing.T) {
 	}
 }
 
-func TestCloseAcceptsAndPreservesA256ByteReason(t *testing.T) {
+func TestCloseAcceptsAndPreservesAReasonOf256Bytes(t *testing.T) {
 	t.Parallel()
 
 	stored := closeableAccount(t)

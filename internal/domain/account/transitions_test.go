@@ -66,7 +66,7 @@ func TestAccountCommandsWalkTheWholeTable(t *testing.T) {
 
 // Terminal accounts cannot be revived. Every persistence command must reject
 // moves out of the failed state.
-func TestP41AFailedAccountAnnouncesNothing(t *testing.T) {
+func TestAFailedAccountAnnouncesNothing(t *testing.T) {
 	t.Parallel()
 
 	failed := accountIn(account.StateFailed)
@@ -173,7 +173,7 @@ func TestAttemptCommandsWalkTheWholeTable(t *testing.T) {
 // Terminal attempts replay their recorded outcome and cannot be rewritten or
 // restarted under the same identifier. Replacement requires a fresh identifier
 // and a reason accepted by Attempt.Remintable.
-func TestP51NoCommandRestartsATerminalAttempt(t *testing.T) {
+func TestNoCommandRestartsATerminalAttempt(t *testing.T) {
 	t.Parallel()
 
 	terminal := []account.AttemptState{
@@ -199,7 +199,7 @@ func TestP51NoCommandRestartsATerminalAttempt(t *testing.T) {
 
 // Attempt expiry is evaluated when control arrives, not by a domain timer.
 // Expire records attempt_expired so replacement eligibility remains explicit.
-func TestP57ExpiredIsRecordedOnlyByExpireUnderItsOwnReason(t *testing.T) {
+func TestExpiredIsRecordedOnlyByExpireUnderItsOwnReason(t *testing.T) {
 	t.Parallel()
 
 	for _, from := range []account.AttemptState{account.AttemptStatePending, account.AttemptStateRunning} {
@@ -516,7 +516,7 @@ func TestMaterialActivatesOnlyFromPending(t *testing.T) {
 // Material that no epoch can activate is abandoned, not deleted or left
 // pending. Account closure writes this transition through the repository;
 // entity commands cannot revive abandoned, quarantined or retired material.
-func TestP74P78AnAbandonedShareIsTerminalAndNeverDeleted(t *testing.T) {
+func TestAnAbandonedShareIsTerminalAndNeverDeleted(t *testing.T) {
 	t.Parallel()
 
 	terminal := []account.MaterialState{

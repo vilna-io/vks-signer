@@ -5,13 +5,12 @@ import (
 	"database/sql/driver"
 	"errors"
 
-	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 )
 
-// ErrInvalid is returned, wrapped by werr, for text that is not a UUID in the
-// form the parser accepts. Match it with errors.Is. The error never contains the
-// rejected input.
+// ErrInvalid is returned for text that is not a UUID in the form the parser
+// accepts. Match it with errors.Is. The error never contains the rejected
+// input.
 var ErrInvalid = errors.New("uid: invalid uuid")
 
 // The 8-4-4-4-12 hyphenated form is 36 characters long, with a hyphen after
@@ -59,7 +58,7 @@ func From[T any](u uuid.UUID) UUID[T] {
 func Parse[T any](s string) (UUID[T], error) {
 	u, err := uuid.Parse(s)
 	if err != nil {
-		return UUID[T]{}, werr.Wrap(ErrInvalid)
+		return UUID[T]{}, ErrInvalid
 	}
 
 	return UUID[T](u), nil
@@ -71,12 +70,12 @@ func Parse[T any](s string) (UUID[T], error) {
 // caller's decision.
 func ParseCanonical[T any](s string) (UUID[T], error) {
 	if !isCanonical(s) {
-		return UUID[T]{}, werr.Wrap(ErrInvalid)
+		return UUID[T]{}, ErrInvalid
 	}
 
 	u, err := uuid.Parse(s)
 	if err != nil {
-		return UUID[T]{}, werr.Wrap(ErrInvalid)
+		return UUID[T]{}, ErrInvalid
 	}
 
 	return UUID[T](u), nil
@@ -135,7 +134,7 @@ func (u UUID[T]) MarshalText() ([]byte, error) {
 func (u *UUID[T]) UnmarshalText(text []byte) error {
 	parsed, err := uuid.ParseBytes(text)
 	if err != nil {
-		return werr.Wrap(ErrInvalid)
+		return ErrInvalid
 	}
 
 	*u = UUID[T](parsed)
@@ -170,6 +169,6 @@ func (u *UUID[T]) Scan(src any) error {
 
 		return u.UnmarshalText(val)
 	default:
-		return werr.Wrap(ErrInvalid)
+		return ErrInvalid
 	}
 }

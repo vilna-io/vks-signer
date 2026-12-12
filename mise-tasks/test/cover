@@ -14,8 +14,22 @@ set -eu
 # any failure and before the run starts.
 rm -f coverage.txt
 status=0
-# shellcheck disable=SC2086 # GO_TEST_FLAGS is a list of flags, split on purpose
-go test -count=1 ${GO_TEST_FLAGS:-} -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.txt ./... || status=$?
+# The race detector sleeps one second in every test binary before it exits, so
+# that a goroutine still running at that moment gets to report its race. Here no
+# goroutine can be: every package's TestMain ends in the leak barrier
+# (`lint:goleak`), which fails the package on one that outlives its tests.
+# Dropping the sleep takes a second off each of the suite's packages. Anything
+# the caller set in GORACE is kept after it.
+export GORACE="atexit_sleep_ms=0${GORACE:+ $GORACE}"
+# The large tests in internal/qualification_test are left out by path; they run
+# in `test:qualification`. The selection fails rather than shrinks the suite
+# (mise-tasks/test/.packages.sh).
+# shellcheck source=mise-tasks/test/.packages.sh
+. "$(dirname "$0")/.packages.sh"
+packages=$(suite_packages)
+# shellcheck disable=SC2086 # GO_TEST_FLAGS and the package list are split on purpose
+go test -count=1 ${GO_TEST_FLAGS:-} -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.txt \
+  $packages || status=$?
 if [ "$status" -ne 0 ]; then
   rm -f coverage.txt
 fi

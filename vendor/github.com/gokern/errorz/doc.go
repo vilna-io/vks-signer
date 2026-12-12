@@ -19,7 +19,7 @@
 // Classification plus a diagnostic cause is [errors.Join] with the sentinel
 // first:
 //
-//	return werr.Wrap(errors.Join(errorz.MemberNotFound, cause))
+//	return errors.Join(errorz.MemberNotFound, cause)
 //
 // # Resolving
 //

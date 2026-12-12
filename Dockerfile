@@ -5,11 +5,9 @@
 ARG GO_VERSION=supplied-by-mise-run-docker-build
 ARG NATIVE_STAGE=native-published
 
-# Native compilation uses the target architecture and libc. The builder is on
-# Debian 12 while the runtime is Debian 13: the libc direction holds (the builder's
-# is older), and moving the builder to Debian 13 waits for the qualification stage
-# to pass on both architectures.
-FROM golang:${GO_VERSION}-bookworm AS native-toolchain
+# Native compilation uses the target architecture and libc. The builder and the
+# runtime are both Debian 13 (trixie), so the binaries link the libc they run on.
+FROM golang:${GO_VERSION}-trixie AS native-toolchain
 
 # OpenSSL needs Perl; the upstream public-install script needs rsync.
 # CMake is installed separately from the asset recorded in mise.lock.
@@ -137,7 +135,7 @@ RUN ./build/cbmpc.sh --check \
 
 # Build only the PostgreSQL migration driver with the selected Go toolchain.
 # It is pure Go and can be cross-compiled independently of the native signer.
-FROM --platform=$BUILDPLATFORM golang:${GO_VERSION} AS migrate-tool
+FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-trixie AS migrate-tool
 # MIGRATE_VERSION is supplied from the mise gomigrate pin.
 ARG MIGRATE_VERSION=supplied-by-mise-run-docker-build
 ARG TARGETOS

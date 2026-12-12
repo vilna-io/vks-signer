@@ -180,6 +180,13 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		}
 	}()
 
+	defer func() {
+		cleanupErr := failCleanup()
+		if cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+
 	authService, err := prepareInitialOwner(ctx, pool, custodian, cfg)
 	if err != nil {
 		return err

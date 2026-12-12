@@ -13,8 +13,9 @@ const Redacted = "[REDACTED]"
 // can carry a credential. fmt prints it as [Redacted] under every verb and
 // flag, %v, %+v and %#v included, also as a field of a struct that is printed
 // whole. The exceptions are %p and %w, which fmt handles before it consults any
-// method or as a bad verb; go vet rejects both for a string. encoding/json, every encoder
-// that honours [encoding.TextMarshaler], and log/slog write [Redacted] too.
+// method or as a bad verb; go vet rejects both for a string. encoding/json,
+// every encoder that honours [encoding.TextMarshaler], and log/slog write
+// [Redacted] too.
 //
 // That holds when a Value is printed itself or sits in an exported field. fmt
 // cannot call a method on an unexported field and prints its raw value, so do

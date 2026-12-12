@@ -1,9 +1,5 @@
 package paging
 
-import (
-	"github.com/gokern/werr/v2"
-)
-
 // Pagination is the raw list request as a transport hands it over: a sort
 // field that may carry a leading '-' for descending, and a limit and page
 // that may be absent, zero or negative.
@@ -111,5 +107,5 @@ func (s Spec[T]) refusal(field string) error {
 		err = ErrInvalidOrderBy
 	}
 
-	return werr.Wrap(err)
+	return err
 }

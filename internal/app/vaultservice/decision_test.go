@@ -108,10 +108,9 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 // transaction it ran inside reports success; Decide does not just trust that.
 // A manager that breaks ITS contract -- answering nil without ever running
 // the closure that would have set it -- is what proves the check: the
-// transport boundary this guard used to live in (view.ToVaultView has no nil
-// guard, unlike its HubPairing sibling) would have dereferenced a nil vault,
-// and this pins that Decide answers backend.failure before that boundary is
-// ever reached.
+// transport boundary after Decide (view.ToVaultView has no nil guard, unlike
+// its HubPairing sibling) would dereference a nil vault, so this pins that
+// Decide answers backend.failure before that boundary is ever reached.
 func TestDecideAnswersBackendFailureWhenTheTransactionProducesNoVault(t *testing.T) {
 	t.Parallel()
 

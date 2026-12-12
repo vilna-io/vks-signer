@@ -124,8 +124,7 @@ func (r *Relay) admitOutbound(
 func (r *Relay) lockOutbound(attached *relayAttachment, selected retrySelection) *liveAttempt {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.stopped || r.attachment != attached || selected.attempt == nil ||
-		r.attempts[selected.attempt.binding.AttemptID] != selected.attempt {
+	if r.stopped || r.attachment != attached || selected.attempt == nil || !r.holds(selected.attempt) {
 		return nil
 	}
 	selected.attempt.mu.Lock()
@@ -172,8 +171,12 @@ func (p *outboundPair) selectPending(
 	return p.pending
 }
 
+// outboundEligible says whether an envelope may be offered now. A finished
+// attempt (closed by Quiesce, its run context cancelled with it) still offers
+// what the Hub has not confirmed, until its lease term ends; an aborted one, or
+// one whose lease ran out while its run was live, offers nothing.
 func (a *liveAttempt) outboundEligible(retained *retainedEnvelope, mode outboundMode, now time.Time) bool {
-	if retained == nil || a.closed || a.ctx.Err() != nil {
+	if retained == nil || a.aborted || (!a.closed && a.ctx.Err() != nil) {
 		return false
 	}
 	if mode == outboundRetry && now.Before(retained.nextEligible) {

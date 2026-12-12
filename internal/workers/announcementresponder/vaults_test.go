@@ -194,11 +194,11 @@ func TestAccountManifestForForeignVaultIsRefusedBeforeDKG(t *testing.T) {
 // The hostile shape the foreign-vault test above could not reach: a manifest
 // whose vault hash is the hash of the ZERO vault manifest.
 //
-// A missing vault row used to be stood in for by artifacts.VaultManifest{},
-// and that value has an ordinary, publicly computable hash. A Hub that puts it
-// in an account manifest passes the "does this belong to a vault I accepted"
+// A missing vault row must not be stood in for by artifacts.VaultManifest{}:
+// that value has an ordinary, publicly computable hash. A Hub that puts it in an
+// account manifest would pass the "does this belong to a vault I accepted"
 // comparison against a vault this signer does not hold — and every gate below
-// then runs with no vault at all. Nothing is admitted, nothing is adopted, and
+// would then run with no vault at all. Nothing is admitted, nothing is adopted, and
 // the answer is the same terminal refusal any other unknown vault earns.
 func TestAnAccountManifestNamingTheZeroVaultIsRefusedBeforeAdmission(t *testing.T) {
 	t.Parallel()
@@ -206,8 +206,8 @@ func TestAnAccountManifestNamingTheZeroVaultIsRefusedBeforeAdmission(t *testing.
 	self := newHarness(t)
 	sample := newFixture(t)
 
-	// No accepted vault at all, and a hash that matches the value a missing
-	// row used to be compared as.
+	// No accepted vault at all, and a hash that matches the zero value a missing
+	// row must never be compared as.
 	self.acceptedVaults.byHash = map[string]*vault.Vault{}
 	sample.accountM.VaultHash = artifacts.VaultManifest{}.Hash()
 	require.NoError(t, sample.accountM.Validate(),
@@ -256,9 +256,9 @@ func TestAnAccountManifestNamingTheZeroVaultIsRefusedBeforeAdmission(t *testing.
 // not accepted" refusal could have caught it.
 //
 // It is a separate test because it is a separate failure: with no vault row
-// and a refusal that records evidence, the recording branch used to read the
-// vault this signer does not hold, and the process died on the control strand
-// of one unauthenticated frame.
+// and a refusal that records evidence, a recording branch that read the vault
+// this signer does not hold would kill the process on the control strand with
+// one unauthenticated frame.
 func TestAReusedAttemptUnderAnUnknownVaultIsRefusedRatherThanKillingTheProcess(t *testing.T) {
 	t.Parallel()
 

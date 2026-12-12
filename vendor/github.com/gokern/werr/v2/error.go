@@ -21,15 +21,15 @@ type Error struct {
 }
 
 //nolint:gochecknoglobals,mnd
-var errorArena = arena.New[Error](1024)
+var _arena = arena.New[Error](1024)
 
 func newError(err error, msg string, pc uintptr) error {
-	e := errorArena.Take()
+	e := _arena.Take()
 	e.pc = pc
 	e.err = err
 	e.msg = msg
 
-	return e //nolint:wrapcheck // The arena allocates this package's wrapper; err is already wrapped.
+	return e
 }
 
 // Error renders the chain using the formatter installed via [SetFormatter]
@@ -37,7 +37,7 @@ func newError(err error, msg string, pc uintptr) error {
 // in the chain, is passed to the formatter alongside the collected
 // werr-frames.
 func (e *Error) Error() string {
-	kind := formatterKind(activeKind.Load())
+	kind := formatterKind(_kind.Load())
 	if kind == kindCustom {
 		return errorCustom(e)
 	}
@@ -145,11 +145,10 @@ func (e *Error) PC() uintptr {
 // elements, so `[]uintptr` and pkg/errors' `[]Frame` both work; there is
 // no interface to conform to. CLAUDE.md has the survey behind that.
 //
-// Iteration follows the same path as [Walk] and [Callers]: it continues
-// through errors.Join into the first branch that holds a *werr.Error, and
-// stops at any other non-werr link. Wrapping a werr error with
-// fmt.Errorf("%w", werrErr) hides the chain: sentry sees the outer fmt error
-// and never reaches this method.
+// Iteration stops at the first non-werr link, just like [Walk] and
+// [Callers]. Wrapping a werr error with fmt.Errorf("%w", werrErr) hides
+// the chain: sentry sees the outer fmt error and never reaches this
+// method.
 //
 // Equivalent to Callers(e); see [Callers] for nil and non-werr handling,
 // the zero-PC skip, and the typed-nil guard that catches a typed-nil
@@ -182,5 +181,5 @@ func errorCustom(we *Error) string {
 		cur = we.err
 	}
 
-	return (*activeFormatter.Load())(frames, cur)
+	return (*_formatter.Load())(frames, cur)
 }

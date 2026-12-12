@@ -88,6 +88,7 @@ type relayFixture struct {
 	peer    relayParty
 	relay   *Relay
 	live    *liveAttempt
+	quiesce func()
 	release func()
 	binding mpc.AttemptBinding
 	roster  pairing.Roster
@@ -151,7 +152,7 @@ func newUnopenedFixtureWith(
 	}
 
 	return &relayFixture{
-		self: self, peer: peer, relay: relay, live: nil, release: nil,
+		self: self, peer: peer, relay: relay, live: nil, quiesce: nil, release: nil,
 		binding: binding, roster: roster, now: now,
 	}
 }
@@ -178,6 +179,7 @@ func (r *relayFixture) openWithContext(ctx context.Context, t *testing.T) {
 	require.True(t, isAttempt, "the registry handed back a transport of another shape")
 
 	r.live = live
+	r.quiesce = opened.Quiesce
 	r.release = opened.Release
 
 	t.Cleanup(opened.Release)

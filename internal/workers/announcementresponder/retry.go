@@ -181,6 +181,7 @@ func (r *Relay) retryPass(attached *relayAttachment) retryPassResult {
 func (r *Relay) selectRetry(attached *relayAttachment) (retrySelection, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.retireSpent()
 	if r.stopped || r.attachment != attached || r.retryCursor == nil {
 		return retrySelection{attempt: nil, retained: nil}, false
 	}
@@ -202,6 +203,17 @@ func (r *Relay) selectRetry(attached *relayAttachment) (retrySelection, bool) {
 	}
 
 	return retrySelection{attempt: attempt, retained: retained}, true
+}
+
+// retireSpent drops the finished attempts whose lease term ended or that have
+// nothing left to confirm, so the rotation never spends a pass on them. The
+// caller holds r.mu.
+func (r *Relay) retireSpent() {
+	for _, waiting := range r.lingering {
+		if !waiting.owesEnvelopes() {
+			r.retire(waiting)
+		}
+	}
 }
 
 type retryOfferResult struct {

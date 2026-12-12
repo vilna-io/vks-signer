@@ -51,6 +51,7 @@ func TestCheckDir(t *testing.T) {
 		{dir: "fail_aliased_exit", reason: reasonEarlyExit},
 		{dir: "fail_aliased_exit_without_m", reason: reasonEarlyExit},
 		{dir: "fail_run_before", reason: reasonEarlyExit},
+		{dir: "fail_ignore_option", reason: reasonIgnores},
 		{dir: "fail_log_panic_dead_branch", reason: reasonEarlyExit},
 	} {
 		t.Run(tc.dir, func(t *testing.T) {

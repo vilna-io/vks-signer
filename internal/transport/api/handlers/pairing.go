@@ -96,9 +96,8 @@ func (h *Handler) CancelHubPairing(ctx context.Context,
 // transport detail, never a raise site's own message, and the default branch
 // travels through NewError which renders backend.failure's constant for
 // anything unclassified. The only text that could have carried the credential
-// — the error's own — no longer reaches the wire at all, which is a
-// structural guarantee rather than the per-message check this file used to
-// carry.
+// — the error's own — never reaches the wire, which is a structural guarantee
+// rather than a per-message check.
 func beginRefusal(err error) (oas.BeginHubPairingRes, error) {
 	switch {
 	case errors.Is(err, errorz.SignerNameRequired):

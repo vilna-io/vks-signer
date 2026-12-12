@@ -93,15 +93,11 @@ type liveAttempt struct {
 	// earlier deadline leaves an already-extended term exactly where it is
 
 	//
-	// It used to be two fields that could disagree:
-	// extend moved the lease timer forward while current() and Send
-	// kept reading a.binding.ExpiresAtUnixMs, which extend never touched, so
-	// a renewed run still refused its own peers' envelopes -- and its own
-	// outbound ones -- at the ORIGINAL deadline. One field read through one
-	// method (deadline() below) under a.mu is what makes that impossible: the
-	// control lane's strand calls extend and the MPC strand calls current
-	// and Send from a different goroutine, so the read has to take the same
-	// lock the write does.
+	// It is one field, not a copy beside the binding's own ExpiresAtUnixMs:
+	// a renewed run must not refuse its peers' envelopes, or stamp its own
+	// outbound ones, at the original deadline. The control lane's strand calls
+	// extend while the MPC strand calls current and Send, so every read goes
+	// through deadline() under a.mu, the lock the write takes.
 	deadlineUnixMs int64
 	seen           map[ids.MessageID][32]byte
 	expected       map[ids.SignerID]uint64
@@ -113,6 +109,9 @@ type liveAttempt struct {
 	retryPrev      *liveAttempt
 	retryNext      *liveAttempt
 	closed         bool
+	// aborted is set when the registry ends the attempt instead of its native
+	// run finishing: whatever the Hub has not confirmed is never offered again.
+	aborted bool
 	// Record at most one abort-binding mismatch per live attempt. Replayed
 	// hostile frames must not amplify into unbounded serialized audit writes.
 	mismatchRecorded bool
@@ -199,6 +198,7 @@ func newLiveAttempt(
 		unstored:       make(map[ids.MessageID]*retainedEnvelope, outstandingCapacity),
 		unstoredCursor: nil, retryPrev: nil, retryNext: nil,
 		closed:           false,
+		aborted:          false,
 		mismatchRecorded: false,
 		inbox:            inbox,
 	}
@@ -317,6 +317,28 @@ func (a *liveAttempt) close() {
 
 	a.closed = true
 	close(a.done)
+}
+
+// abort ends the attempt for good. It closes like Quiesce does and also forbids
+// any further offer: the registry, not the native run, ended it, so nothing the
+// Hub has not confirmed is worth resending.
+func (a *liveAttempt) abort() {
+	a.mu.Lock()
+	a.aborted = true
+	a.mu.Unlock()
+
+	a.close()
+}
+
+// owesEnvelopes reports whether a finished attempt still has envelopes to get
+// to the Hub: Quiesce ran and nothing aborted it, the Hub has not confirmed
+// every envelope, and the lease term has not ended. It is what keeps a released
+// attempt in the registry's retry rotation.
+func (a *liveAttempt) owesEnvelopes() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	return a.closed && !a.aborted && len(a.unstored) > 0 && a.now().UnixMilli() < a.deadlineUnixMs
 }
 
 // isClosed reports whether Quiesce has already run for this attempt, under
@@ -539,13 +561,11 @@ func (a *liveAttempt) bound(header envelope.Header, about pairing.EnvelopeCorrel
 // current is the timing half: an envelope whose own window has closed is
 // expired rather than invalid — the Hub's action for the two differs.
 //
-// A free function, not a method: it no longer reads anything of the attempt's
-// own. The attempt's OWN deadline used to be judged here too, but admit now
-// checks it before OpenEnvelope, ahead of authentication rather than after it,
-// and re-checking it here against the same now
-// would only repeat that answer for a window narrower than OpenEnvelope's own
-// latency — not zero, but one this attempt's multi-second lease granularity
-// was never trying to close to the microsecond.
+// A free function, not a method: it reads nothing of the attempt's own. The
+// attempt's own deadline is judged by admit before OpenEnvelope, ahead of
+// authentication, and re-checking it here against the same now would only repeat
+// that answer for a window narrower than OpenEnvelope's own latency — one the
+// attempt's multi-second lease granularity does not try to close.
 func current(
 	header envelope.Header, about pairing.EnvelopeCorrelation, now time.Time,
 ) *pairing.SignerFrame {

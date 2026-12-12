@@ -176,7 +176,16 @@ tags = ["docker"]
 # depends on what the go test cache key leaves out, namely the migrations a
 # test reads at run time, the image a tag resolves to and the Docker daemon, so
 # a cached pass would report a run that did not happen.
-run = "go test -count=1 $GO_TEST_FLAGS ./..."
+#
+# The large tests in internal/qualification_test are left out by path: they start
+# this service's binaries and stop them, and run in `test:qualification` instead.
+run = """
+set -eu
+. mise-tasks/test/.packages.sh
+packages=$(suite_packages)
+# shellcheck disable=SC2086 # GO_TEST_FLAGS and the package list are split on purpose
+go test -count=1 $GO_TEST_FLAGS $packages
+"""
 
 # `test:cover` is the file task mise-tasks/test/cover: the same suite once under
 # the race detector with a coverage profile, the one pass CI makes.
@@ -185,6 +194,31 @@ description = "Run the suite once under the race detector with a coverage profil
 depends = ["cbmpc"]
 tags = ["docker"]
 file = "mise-tasks/test/cover"
+
+[tasks."test:qualification"]
+description = "Run the large tests: the service's real binaries, built with -tags qualification and stopped by a signal; Docker must be running"
+depends = ["cbmpc"]
+tags = ["docker"]
+# The large-test package carries no build tag; it builds the binaries it runs with
+# -tags qualification.
+#
+# It writes no coverage profile: the number would be the test's own, and
+# `test:cover` is the one pass that produces coverage.txt.
+run = "go test -count=1 $GO_TEST_FLAGS ./internal/qualification_test/..."
+
+[tasks."lint:qualification"]
+description = "Compile what the ordinary build never compiles: vet the qualification build and link the large-test binary without running it"
+depends = ["cbmpc"]
+# go vet type-checks every package as the qualification build sees it, so a
+# failpoint file cannot rot unbuilt. go test -c links the large-test binary and
+# runs nothing: no TestMain, no containers.
+run = '''
+set -eu
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+go vet -tags=gofuzz,qualification ./...
+go test -c -o "$tmp/qualification.test" ./internal/qualification_test
+'''
 
 [tasks."test:native-provenance"]
 description = "Reject a changed public header through the actual consumer verifier"
@@ -200,6 +234,12 @@ file = "mise-tasks/test/quorum"
 description = "Run golangci-lint"
 depends = ["cbmpc"]
 run = "golangci-lint run ./..."
+
+[tasks."lint:configs"]
+description = "The linter configuration passes golangci-lint's own schema check"
+# `golangci-lint run` accepts a value of the wrong shape in places the schema
+# rejects, so the schema is verified on its own.
+run = "golangci-lint config verify -c .golangci.yaml"
 
 [tasks.vuln]
 description = "Scan dependencies with govulncheck"
@@ -387,7 +427,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:contracts", "lint:docker", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:history", "lint:locks", "lint:log-text", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "lint:workers", "vuln"]
+depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:configs", "lint:contracts", "lint:docker", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:history", "lint:locks", "lint:log-text", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:qualification", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "lint:workers", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.
@@ -453,7 +493,7 @@ if [ -n "${usage_source_context:-}" ]; then
   args+=(--build-context "cbmpc-source=${usage_source_context}" --build-arg NATIVE_STAGE=native-candidate)
 fi
 if [ -n "${usage_platform:-}" ]; then args+=(--platform "$usage_platform"); fi
-docker buildx build -f build/Dockerfile "${args[@]}" \
+docker buildx build -f Dockerfile "${args[@]}" \
   --build-arg GO_VERSION="{{ tools.go.version }}" \
   --build-arg MIGRATE_VERSION="v{{ tools.gomigrate.version }}" \
   --build-arg VERSION="${RELEASE_VERSION:-{{vars.version}}}" \
@@ -479,7 +519,7 @@ if [ -n "${usage_source_context:-}" ]; then
   args+=(--build-context "cbmpc-source=${usage_source_context}" --build-arg NATIVE_STAGE=native-candidate)
 fi
 if [ -n "${usage_platform:-}" ]; then args+=(--platform "$usage_platform"); fi
-docker buildx build -f build/Dockerfile --target qualification "${args[@]}" \
+docker buildx build -f Dockerfile --target qualification "${args[@]}" \
   --build-arg GO_VERSION="{{ tools.go.version }}" \
   --build-arg VERSION="${RELEASE_VERSION:-{{vars.version}}}" \
   --build-arg COMMIT="${RELEASE_COMMIT:-{{vars.commit}}}" \
@@ -511,7 +551,7 @@ empty=$(mktemp -d)
 tag="check-$$"
 ref="vks-signer:$tag"
 trap 'rm -rf "$empty"; docker image rm "$ref" >/dev/null 2>&1 || true' EXIT
-docker buildx build --check -f build/Dockerfile \
+docker buildx build --check -f Dockerfile \
   --build-context "cbmpc-source=$empty" \
   --build-arg GO_VERSION="{{ tools.go.version }}" \
   --build-arg MIGRATE_VERSION="v{{ tools.gomigrate.version }}" \

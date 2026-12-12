@@ -1,5 +1,5 @@
 // Command app is the program behind `mise run lint:app`: three conventions of the
-// application layer that a reviewer used to carry alone, each a finding with a
+// application layer that review alone cannot hold, each a finding with a
 // directive that says why when the code is right to break it.
 //
 // (a) An exported method of an exported type in internal/app does not return an
