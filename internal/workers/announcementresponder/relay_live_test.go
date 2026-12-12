@@ -757,10 +757,9 @@ func TestAShutdownMidCeremonyEndsTheNativeAttempt(t *testing.T) {
 	}
 
 	// Party 1's own run is still live: nothing above named it, only party 0's.
-	// A run no longer answers to a cancelled session (this task's own fix), so
-	// leaving it here would block the second goroutine inside the native call
-	// for the rest of the attempt's lease rather than for the length of this
-	// test. A real shutdown ends every party's run, not just the one this test
+	// A run does not answer to a cancelled session, so leaving it here would
+	// block the second goroutine inside the native call for the rest of the
+	// attempt's lease rather than for the length of this test. A real shutdown ends every party's run, not just the one this test
 	// asserted on first.
 	require.Eventually(t, func() bool {
 		live.parties[1].relay.AbortNativeAttempts()

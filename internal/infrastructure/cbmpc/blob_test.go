@@ -97,10 +97,9 @@ func TestBlobDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 // TestAPartyNameCannotCarryAFramingSeparator is the property the header's
 // layout rests on, and it is a test rather than a runtime check on purpose.
 //
-// The spike validated every party name against the reserved set, because a
-// name was a free string an operator typed. It no longer is: a name is
-// ids.PartyName of a UUID, so the reserved characters are unreachable by
-// construction -- and a runtime check nothing can trip is worse than no check
+// No runtime check validates a party name against the reserved set, because a
+// name is not a free string an operator types: it is ids.PartyName of a UUID, so
+// the reserved characters are unreachable by construction -- and a runtime check nothing can trip is worse than no check
 // at all, since it is counted as protection while never running. What is left
 // to prove is the construction, which is what this asserts.
 func TestAPartyNameCannotCarryAFramingSeparator(t *testing.T) {

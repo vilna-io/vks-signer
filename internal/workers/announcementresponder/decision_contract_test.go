@@ -507,8 +507,7 @@ type seam struct {
 	ceremonies   *workersannouncementresponder.MockCeremonies
 	evidence     *fakeEvidence
 	execution    *workersannouncementresponder.MockAttemptExecution
-	// signingRequests hands every RunSigning request to the test's goroutine,
-	// replacing the request log the old hand double kept.
+	// signingRequests hands every RunSigning request to the test's goroutine.
 	signingRequests chan workersannouncementresponder.SigningRequest
 	accounts        *fakeAccounts
 	// calls counts what the REAL chain families were asked. A refusal

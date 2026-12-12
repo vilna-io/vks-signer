@@ -37,9 +37,9 @@ func newParty(t *testing.T) party {
 
 	return party{
 		signerID: signerID,
-		// PartyName is no longer a manifest field: v0.3.0 DERIVES it from the
-		// signer id (artifacts.PartyName), so a roster entry states the id and
-		// the two fingerprints and nothing else.
+		// PartyName is not a manifest field: it is derived from the signer id
+		// (artifacts.PartyName), so a roster entry states the id and the two
+		// fingerprints and nothing else.
 		participant: artifacts.Participant{
 			SignerID:                 raw,
 			IdentityKeyFingerprint:   identity.PublicKey(identityPublic).Fingerprint(),

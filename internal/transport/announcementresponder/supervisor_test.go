@@ -70,10 +70,8 @@ func testConfig() announcementresponder.Config {
 	config.PairingPollInterval = tick
 	config.HandshakeTimeout = 20 * tick
 	config.HeartbeatInterval = tick
-	// No test reaches this deadline by default. It used to be five ticks,
-	// which every test that outlived a hundred milliseconds had to widen back
-	// by hand -- 38 identical closures, each one load-bearing only in that
-	// its absence would have ended a session the test was still using.
+	// No test reaches this deadline by default: a short one would end a session
+	// a test is still using as soon as the test outlives a few ticks.
 	config.HeartbeatTimeout = time.Hour
 	config.BackoffInitial = tick
 	config.BackoffMax = 2 * tick
@@ -502,8 +500,8 @@ func (f *fakeSettings) recorded() []hubNameAnswer {
 }
 
 // awaitReads waits for count further reads beyond the ones already made, and
-// answers how many there were before. It carries the message the four tests
-// that watch the tick's own read used to spell out one by one.
+// answers how many there were before. It carries the message shared by the
+// tests that watch the tick's own read.
 func (f *fakeSettings) awaitReads(t *testing.T, count int) {
 	t.Helper()
 

@@ -423,8 +423,8 @@ func (p *Protector) Close() error {
 // usableMaster reports why this protector cannot be used, or nil.
 //
 // An ALL-ZERO master is refused as well as a nil one. That is the state a
-// half-completed Close leaves behind, and it is the state that used to seal
-// silently under a key nothing could reproduce; Create writes crypto/rand
+// half-completed Close leaves behind, and sealing under it would be silent under
+// a key nothing could reproduce; Create writes crypto/rand
 // bytes, so thirty-two zeroes is never a legitimate master key. The caller
 // must hold at least the read lock.
 func (p *Protector) usableMaster() error {
