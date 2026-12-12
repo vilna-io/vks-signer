@@ -453,7 +453,7 @@ if [ -n "${usage_source_context:-}" ]; then
   args+=(--build-context "cbmpc-source=${usage_source_context}" --build-arg NATIVE_STAGE=native-candidate)
 fi
 if [ -n "${usage_platform:-}" ]; then args+=(--platform "$usage_platform"); fi
-docker buildx build -f build/Dockerfile "${args[@]}" \
+docker buildx build -f Dockerfile "${args[@]}" \
   --build-arg GO_VERSION="{{ tools.go.version }}" \
   --build-arg MIGRATE_VERSION="v{{ tools.gomigrate.version }}" \
   --build-arg VERSION="${RELEASE_VERSION:-{{vars.version}}}" \
@@ -479,7 +479,7 @@ if [ -n "${usage_source_context:-}" ]; then
   args+=(--build-context "cbmpc-source=${usage_source_context}" --build-arg NATIVE_STAGE=native-candidate)
 fi
 if [ -n "${usage_platform:-}" ]; then args+=(--platform "$usage_platform"); fi
-docker buildx build -f build/Dockerfile --target qualification "${args[@]}" \
+docker buildx build -f Dockerfile --target qualification "${args[@]}" \
   --build-arg GO_VERSION="{{ tools.go.version }}" \
   --build-arg VERSION="${RELEASE_VERSION:-{{vars.version}}}" \
   --build-arg COMMIT="${RELEASE_COMMIT:-{{vars.commit}}}" \
@@ -511,7 +511,7 @@ empty=$(mktemp -d)
 tag="check-$$"
 ref="vks-signer:$tag"
 trap 'rm -rf "$empty"; docker image rm "$ref" >/dev/null 2>&1 || true' EXIT
-docker buildx build --check -f build/Dockerfile \
+docker buildx build --check -f Dockerfile \
   --build-context "cbmpc-source=$empty" \
   --build-arg GO_VERSION="{{ tools.go.version }}" \
   --build-arg MIGRATE_VERSION="v{{ tools.gomigrate.version }}" \
