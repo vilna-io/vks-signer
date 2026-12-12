@@ -49,6 +49,14 @@ type AdoptedAttempts interface {
 // survives the reconnect and its retained envelopes are resent when the next
 // session attaches. What it never survives is the PROCESS -- there is no
 // persistence here at all, and that absence is what NATIVE_STATE_LOST reports.
+//
+// An attempt whose native run has finished (Quiesce) and was released while the
+// Hub still had not confirmed some envelope it sent stays in the retry rotation,
+// in lingering, with no other role: it is not running, accepts nothing and
+// answers nothing. It leaves when the Hub confirms its last envelope, when its
+// lease term ends, or when the process stops. Without it the last envelope of a
+// ceremony that never reached the Hub would be lost with the run, and the peers
+// waiting on it would wait for the whole lease.
 type Relay struct {
 	envelopes Envelopes
 	adopted   AdoptedAttempts
@@ -56,6 +64,7 @@ type Relay struct {
 
 	mu             sync.Mutex
 	attempts       map[ids.AttemptID]*liveAttempt
+	lingering      map[ids.AttemptID]*liveAttempt
 	link           *Link
 	attachmentMu   sync.Mutex
 	attachment     *relayAttachment
@@ -81,6 +90,7 @@ func NewRelay(envelopes Envelopes, adopted AdoptedAttempts, now func() time.Time
 		envelopes: envelopes, adopted: adopted, now: now,
 		mu:           sync.Mutex{},
 		attempts:     make(map[ids.AttemptID]*liveAttempt),
+		lingering:    make(map[ids.AttemptID]*liveAttempt),
 		link:         nil,
 		stopped:      false,
 		early:        atomic.Int64{},
@@ -173,12 +183,13 @@ func liveAnswer(frame *pairing.SignerFrame) relayAnswer {
 // A receipt naming an attempt or a message this process is not holding changes
 // nothing: it is a repeat, or it belongs to an attempt already over.
 func (r *Relay) Stored(_ context.Context, receipt pairing.RelayReceipt) error {
-	attempt, live := r.attemptFor(receipt.AttemptID)
-	if !live {
+	attempt, held := r.holder(receipt.AttemptID)
+	if !held {
 		return nil
 	}
 
 	attempt.stored(receipt.MessageID)
+	r.retireIfDone(attempt)
 
 	return nil
 }
@@ -246,10 +257,17 @@ func (r *Relay) AbortNativeAttempts() []*AbortedAttempt {
 	// acknowledged a message to a computation that no longer exists — and the
 	// Hub, holding that acknowledgement, would never redeliver it.
 	for _, attempt := range live {
-		attempt.close()
+		attempt.abort()
+	}
+
+	// A finished attempt still waiting for the Hub's confirmation goes with the
+	// process: its envelopes belong to a native state nothing can resume.
+	for _, attempt := range r.lingering {
+		attempt.abort()
 	}
 
 	r.attempts = make(map[ids.AttemptID]*liveAttempt)
+	r.lingering = make(map[ids.AttemptID]*liveAttempt)
 	r.retryCursor = nil
 	r.retryPreferred = nil
 	r.mu.Unlock()
@@ -290,9 +308,12 @@ func (r *Relay) Abort(attemptID ids.AttemptID) *AbortedAttempt {
 		// Closed under the same lock and before the removal, for the reason
 		// AbortNativeAttempts states: once this returns, nothing can still
 		// acknowledge a message into the attempt it ended.
-		attempt.close()
+		attempt.abort()
 		delete(r.attempts, attemptID)
 		r.removeRetryAttempt(attempt)
+	} else if finished, waiting := r.lingering[attemptID]; waiting {
+		finished.abort()
+		r.retire(finished)
 	}
 
 	r.mu.Unlock()
@@ -365,6 +386,11 @@ func (r *Relay) Open(
 		// and fail deep inside it instead of at the call site it ignored.
 		return OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil},
 			werr.Wrapf(ErrJobBusy, "attempt %s is already running in this process", binding.AttemptID)
+	}
+
+	if finished, waiting := r.lingering[binding.AttemptID]; waiting {
+		finished.abort()
+		r.retire(finished)
 	}
 
 	r.attempts[binding.AttemptID] = attempt
@@ -586,11 +612,71 @@ func orderingAgrees(env pairing.Envelope, header envelope.Header) bool {
 		env.ExpiresAtUnixMs == header.ExpiresAtUnixMs
 }
 
+// forgetAttempt frees the registry slot of an attempt whose outcome has been
+// handled. A finished attempt the Hub has not fully confirmed keeps its place in
+// the retry rotation as a lingering one; any other leaves it.
 func (r *Relay) forgetAttempt(attempt *liveAttempt) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.attempts[attempt.binding.AttemptID] == attempt {
-		delete(r.attempts, attempt.binding.AttemptID)
+
+	id := attempt.binding.AttemptID
+	if r.attempts[id] != attempt {
+		return
+	}
+
+	delete(r.attempts, id)
+
+	if attempt.owesEnvelopes() {
+		r.lingering[id] = attempt
+	} else {
 		r.removeRetryAttempt(attempt)
 	}
+
+	r.retireSpent()
+}
+
+// holder finds the attempt a receipt is about: the running one, else the
+// finished one still waiting for the Hub's confirmation.
+func (r *Relay) holder(attemptID ids.AttemptID) (*liveAttempt, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if attempt, live := r.attempts[attemptID]; live {
+		return attempt, true
+	}
+
+	attempt, waiting := r.lingering[attemptID]
+
+	return attempt, waiting
+}
+
+// holds reports whether the registry still has a reason to offer for attempt.
+// The caller holds r.mu.
+func (r *Relay) holds(attempt *liveAttempt) bool {
+	id := attempt.binding.AttemptID
+
+	return r.attempts[id] == attempt || r.lingering[id] == attempt
+}
+
+// retireIfDone ends a finished attempt's stay once the Hub has confirmed its
+// last envelope.
+func (r *Relay) retireIfDone(attempt *liveAttempt) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.lingering[attempt.binding.AttemptID] == attempt && !attempt.owesEnvelopes() {
+		r.retire(attempt)
+	}
+}
+
+// retire removes a finished attempt from the registry and from the retry
+// rotation. The caller holds r.mu.
+func (r *Relay) retire(attempt *liveAttempt) {
+	id := attempt.binding.AttemptID
+	if r.lingering[id] != attempt {
+		return
+	}
+
+	delete(r.lingering, id)
+	r.removeRetryAttempt(attempt)
 }
