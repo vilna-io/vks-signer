@@ -27,7 +27,11 @@ var errTraceExporter = errors.New("invalid trace export destination")
 
 const (
 	// tracerShutdownTimeout bounds ShutdownTracing's flush: a collector torn down
-	// alongside this process must never hold up its exit.
+	// alongside this process must never hold up its exit. It is also the exporter's own request
+	// timeout: when the flush runs out of time the batch processor returns
+	// without stopping the exporter, so an export a collector never answers
+	// would otherwise keep its goroutine for the exporter's default ten seconds
+	// after the provider reported its shutdown.
 	tracerShutdownTimeout = 5 * time.Second
 
 	// meterShutdownTimeout bounds the meter provider's own stop, the same shape
@@ -80,7 +84,10 @@ func ConfigureTracing(
 	// use-as-is option. Its shape was settled at load, because this option would not
 	// have complained about a malformed one.
 	if cfg.Endpoint != "" {
-		exporter, expErr := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(cfg.Endpoint.Reveal()))
+		exporter, expErr := otlptracehttp.New(ctx,
+			otlptracehttp.WithEndpointURL(cfg.Endpoint.Reveal()),
+			otlptracehttp.WithTimeout(tracerShutdownTimeout),
+		)
 		if expErr != nil {
 			// The exporter's own text can quote the endpoint, which may carry a credential.
 			return nil, werr.Wrap(errTraceExporter)

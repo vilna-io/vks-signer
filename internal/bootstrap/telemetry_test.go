@@ -128,10 +128,6 @@ func TestConfigureTracingWritesNoHeaderValueToTheLog(t *testing.T) {
 	for name, shape := range shapes {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", shape.headers)
-			// The exporter retries a refused connection until the processor's export
-			// timeout (milliseconds) ends the attempt; a short one ends the flush inside
-			// the test instead of leaving the retry to write to the log afterwards.
-			t.Setenv("OTEL_BSP_EXPORT_TIMEOUT", "500")
 
 			var logs bytes.Buffer
 
