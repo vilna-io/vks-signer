@@ -19,7 +19,7 @@ import (
 func TestIdentityRepo_PreservesTheEncryptedSingletonWithoutReplacement(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewIdentityRepo(postgres.NewHandle(testDB.owner))
 
 	absent, present, err := repo.Get(t.Context())
@@ -51,7 +51,7 @@ func TestIdentityRepo_PreservesTheEncryptedSingletonWithoutReplacement(t *testin
 func TestIdentityRepo_RejectsAStoredFingerprintMismatch(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewIdentityRepo(postgres.NewHandle(testDB.owner))
 	want := repositoryIdentityBundle(t)
 	inserted, err := repo.Insert(t.Context(), want)

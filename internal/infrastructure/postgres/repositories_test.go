@@ -36,7 +36,7 @@ import (
 func TestHubPairingRepo_Get(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewHubPairingRepo(postgres.NewHandle(testDB.owner))
 
 	found, present, err := repo.Get(t.Context())
@@ -70,7 +70,7 @@ func TestHubPairingRepo_Get(t *testing.T) {
 func TestHubPairingRepo_InsertReportsTheSingletonRatherThanFailing(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewHubPairingRepo(postgres.NewHandle(testDB.owner))
 	now := repositoryTestTime()
 
@@ -107,7 +107,7 @@ func TestHubPairingRepo_InsertReportsTheSingletonRatherThanFailing(t *testing.T)
 func TestHubPairingRepo_LockRequiresATransaction(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewHubPairingRepo(database)
 
@@ -124,7 +124,7 @@ func TestHubPairingRepo_LockRequiresATransaction(t *testing.T) {
 func TestAuditEventRepo_LockChainRequiresATransaction(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuditEventRepo(database)
 
@@ -138,7 +138,7 @@ func TestAuditEventRepo_LockChainRequiresATransaction(t *testing.T) {
 func TestVaultRepo_InsertReportsEveryTakenKeyAsNotInserted(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
 	want := repositoryTestVault(uuid.MustParse("01993c3c-0000-7000-8000-000000000010"))
 
@@ -187,7 +187,7 @@ func TestVaultRepo_InsertReportsEveryTakenKeyAsNotInserted(t *testing.T) {
 func TestVaultRepo_PreservesExactDecisionArtifactBytes(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewVaultRepo(database)
 	manager := postgres.NewManager(database)
@@ -224,7 +224,7 @@ func TestVaultRepo_PreservesExactDecisionArtifactBytes(t *testing.T) {
 func TestVaultRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
 	now := repositoryTestTime()
 
@@ -265,7 +265,7 @@ func TestVaultRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAccountRepo(database)
 	epochRepo := postgres.NewEpochRepo(database)
@@ -339,7 +339,7 @@ func TestAccountRepo_CreateBornsAccountAndFirstEpochTogether(t *testing.T) {
 func TestAccountRepo_CreateReportsTheVaultIndexByItsName(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAccountRepo(database)
 	manager := postgres.NewManager(database)
@@ -378,7 +378,7 @@ func TestAccountRepo_CreateReportsTheVaultIndexByItsName(t *testing.T) {
 func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAccountRepo(database)
 	manager := postgres.NewManager(database)
@@ -429,7 +429,7 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesImmutable(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 
@@ -572,7 +572,7 @@ func TestAccountArtifactRepositories_KeepEpochMaterialCertificateAndAttemptAxesI
 func TestTransactionRepo_PreservesExactIntentArtifactAndResultBytes(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 	now := repositoryTestTime()
@@ -686,7 +686,7 @@ func TestTransactionRepo_PreservesExactIntentArtifactAndResultBytes(t *testing.T
 func TestTransactionRoundTripsTheView(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 
 	_, value := repositoryTestSeededAccount(t, database)
@@ -723,7 +723,7 @@ func TestTransactionRoundTripsTheView(t *testing.T) {
 func TestTransactionRoundTripsTheZeroAttemptIDAsNull(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 
 	_, value := repositoryTestSeededAccount(t, database)
@@ -760,7 +760,7 @@ func TestTransactionRoundTripsTheZeroAttemptIDAsNull(t *testing.T) {
 func TestARefusedTransactionRoundTripsWithNoView(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 
 	_, value := repositoryTestSeededAccount(t, database)
@@ -816,7 +816,7 @@ func repositoryTestView() transactiondomain.StoredView {
 func TestTransactionRepo_StoresAResultOnlyForTheAttemptTheRowHolds(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 	now := repositoryTestTime()
@@ -953,7 +953,7 @@ func updateResult(
 func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewTransactionRepo(database)
 	now := repositoryTestTime()
@@ -996,7 +996,7 @@ func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuditEventRepo(database)
 	now := repositoryTestTime()
@@ -1040,7 +1040,7 @@ func TestAuditEventRepo_IsAppendOnlyAndPreservesEmptyPayloadHash(t *testing.T) {
 func TestVaultRepo_PaginationIsDeterministicAcrossTiedSortKeys(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
 	receivedAt := repositoryTestTime()
 	idsFixed := []uuid.UUID{
@@ -1086,7 +1086,7 @@ func TestVaultRepo_PaginationIsDeterministicAcrossTiedSortKeys(t *testing.T) {
 func TestManager_OwnsWriteAndConsistentReadBoundaries(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	manager := postgres.NewManager(database)
 	repo := postgres.NewVaultRepo(database)
@@ -1273,15 +1273,6 @@ func repositoryTestTransaction(
 		ReceivedAt: now, ExpiresAt: now.Add(time.Hour),
 		CreatedAt: now, UpdatedAt: now,
 	}
-}
-
-func newRepositoryTestDatabase(t *testing.T) *testDatabase {
-	t.Helper()
-
-	testDB := newTestDatabase(t)
-	require.NoError(t, postgres.AfterConnect()(t.Context(), testDB.owner))
-
-	return testDB
 }
 
 func repositoryTestSignerIdentity(t *testing.T, conn *pgx.Conn, signerID uuid.UUID, now time.Time) {

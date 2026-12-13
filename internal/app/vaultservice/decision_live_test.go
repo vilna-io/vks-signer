@@ -185,7 +185,7 @@ func TestTheFirstDecisionResponseRendersIdenticallyToEveryLaterRead(t *testing.T
 	require.NoError(t, err)
 
 	// The premise the first answer rests on, pinned where it is used: the
-	// storage adapter pins every timestamptz scan to UTC (postgres.AfterConnect),
+	// repository decode boundary normalizes every timestamptz to UTC,
 	// so a decoded row never carries this process's local zone. Without it the
 	// in-memory answer and the decoded one would differ by an offset on every
 	// machine that is not UTC.

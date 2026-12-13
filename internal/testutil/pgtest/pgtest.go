@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
-	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgservertest"
 )
 
@@ -210,8 +209,6 @@ func (d *Database) Pool(t *testing.T) *pgxpool.Pool {
 
 	config, err := pgxpool.ParseConfig(d.DSN)
 	require.NoError(t, err)
-
-	config.AfterConnect = postgres.AfterConnect()
 
 	// A throwaway database needs a handful of connections, not one per CPU.
 	//
