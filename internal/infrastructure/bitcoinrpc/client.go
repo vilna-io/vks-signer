@@ -266,6 +266,12 @@ func validEnvelope(reply response) bool {
 		(len(reply.Result) == 0 || bytes.Equal(bytes.TrimSpace(reply.Result), []byte("null")))
 }
 
+// call answers a stable reason and never the transport error. Kept on purpose
+// (leak path): the endpoint and headers are the customer's own RPC credentials,
+// usable from any host, and net/http repeats the endpoint's path and query in the
+// error; the reason is what the transaction-context answer carries to the API
+// caller, and the process log would otherwise carry the credential to its readers.
+// TestTransportFailureCarriesNoEndpoint pins the absence.
 func (c *Client) call(ctx context.Context, config rpcsource.Config, payload any) ([]byte, tc.Reason) {
 	body, err := json.Marshal(payload)
 	if err != nil {

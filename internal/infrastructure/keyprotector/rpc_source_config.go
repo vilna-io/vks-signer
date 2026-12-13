@@ -36,12 +36,18 @@ func (p *RPCSourceProtector) OpenRPCSource(
 ) (rpcsource.Config, error) {
 	plaintext, err := p.openConfigBytes(ctx, binding, ciphertext)
 	if err != nil {
-		return rpcsource.Config{}, errRPCSourceCustody
+		return rpcsource.Config{}, err
 	}
 	defer plaintext.Zero()
 	var stored rpcSourceConfig
 	err = json.Unmarshal(plaintext.Bytes(), &stored)
 	if err != nil {
+		// Kept as a fixed class on purpose (leak path): the plaintext is a customer's
+		// RPC endpoint and request headers, and encoding/json quotes the byte it
+		// stopped at ("invalid character 'x' ...") and the field it could not
+		// assign, so the decoder's error would carry a piece of the decrypted
+		// credential into the process log and the tracker.
+		// TestOpenRPCSourceDecodeFailureQuotesNoPlaintext fails without it.
 		return rpcsource.Config{}, errRPCSourceCustody
 	}
 	// JSON decoding allocates this operation's own map; no retained state aliases it.

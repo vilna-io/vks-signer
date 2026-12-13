@@ -2,7 +2,6 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -19,8 +18,6 @@ import (
 )
 
 const reporterHTTPTimeout = 5 * time.Second
-
-var errReporterDestination = errors.New("invalid error reporting destination")
 
 // InitReporter configures the operator's optional asynchronous error destination.
 //
@@ -48,8 +45,7 @@ func InitReporter(cfg config.ReporterConfig, binaryName string) error {
 
 	err := sentry.Init(clientOptions(cfg, binaryName))
 	if err != nil {
-		// SDK parse errors can contain the supplied destination credential.
-		return werr.Wrap(errReporterDestination)
+		return werr.Wrapf(err, "init error reporting client")
 	}
 
 	log.Info().

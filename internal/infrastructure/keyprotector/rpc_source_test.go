@@ -65,3 +65,29 @@ func TestRPCSourcePurposeAndBinding(t *testing.T) {
 	_, err = protector.OpenRPCSource(t.Context(), binding, sealed)
 	require.Error(t, err)
 }
+
+// A decrypted config that is not valid JSON must not carry a piece of the
+// credential into the error: encoding/json quotes the byte it stopped at.
+func TestOpenRPCSourceDecodeFailureQuotesNoPlaintext(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	require.NoError(t, os.Chmod(directory, 0o700))
+	path := filepath.Join(directory, "master")
+	require.NoError(t, Create(path))
+	root, err := Open(path)
+	require.NoError(t, err)
+	signerID := ids.SignerID(uuid.New())
+	protector, err := root.deriveRPCSource(signerID)
+	require.NoError(t, err)
+	defer protector.close()
+	require.NoError(t, root.Close())
+	binding := rpcsource.Binding{SignerID: signerID, ChainGID: "bip122:000000000019d6689c085ae165831e93",
+		SourceID: ids.RPCSourceID(uuid.New())}
+	sealed, err := protector.sealConfigBytes(t.Context(), binding, []byte(`{"endpoint":Zhttps://x.invalid}`))
+	require.NoError(t, err)
+
+	_, err = protector.OpenRPCSource(t.Context(), binding, sealed)
+
+	require.ErrorIs(t, err, errRPCSourceCustody)
+	require.NotContains(t, err.Error(), "'Z'")
+}
