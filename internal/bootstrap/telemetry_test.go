@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gokern/secret"
@@ -136,8 +138,15 @@ func TestConfigureTracingWritesNoHeaderValueToTheLog(t *testing.T) {
 
 			t.Cleanup(func() { log.Logger = previous })
 
+			// A collector that refuses the export outright: the failure is not retried, so
+			// the flush ends inside Shutdown and nothing reports after the subtest.
+			collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			t.Cleanup(collector.Close)
+
 			provider, err := ConfigureTracing(t.Context(),
-				config.TracingConfig{Endpoint: secret.Value("http://127.0.0.1:1/v1/traces")}, "signer")
+				config.TracingConfig{Endpoint: secret.Value(collector.URL + "/v1/traces")}, "signer")
 			require.NoError(t, err)
 
 			_, span := provider.Tracer("telemetry_test").Start(t.Context(), "probe")

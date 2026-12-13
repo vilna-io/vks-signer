@@ -9,6 +9,7 @@ import (
 	"github.com/go-logr/logr"
 	"github.com/gokern/werr/v2"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
@@ -59,8 +60,13 @@ func ConfigureTracing(
 	cfg config.TracingConfig,
 	binaryName string,
 ) (*sdktrace.TracerProvider, error) {
-	otel.SetLogger(logr.New(otelSink{}))
-	otel.SetErrorHandler(sdkErrorHandler{})
+	// The SDK reports from its own goroutines, some of which outlive the call that
+	// started them, so both sinks write through the logger as it is now and not
+	// through the process-wide one looked up at each report.
+	logger := log.Logger
+
+	otel.SetLogger(logr.New(otelSink{logger: logger}))
+	otel.SetErrorHandler(sdkErrorHandler{logger: logger})
 	otel.SetTextMapPropagator(propagation.NewCompositeTextMapPropagator(
 		propagation.TraceContext{}, propagation.Baggage{},
 	))
@@ -100,9 +106,9 @@ func ConfigureTracing(
 	otel.SetTracerProvider(tp)
 
 	if cfg.Endpoint != "" {
-		log.Info().Msg("trace export enabled")
+		logger.Info().Msg("trace export enabled")
 	} else {
-		log.Info().Msg("trace export disabled")
+		logger.Info().Msg("trace export disabled")
 	}
 
 	return tp, nil
@@ -112,18 +118,18 @@ func ConfigureTracing(
 // category: a fixed message and the error's type, never its text, which can quote
 // the input that failed. A line is Warn: a collector that is down is a degraded
 // condition the process continues past.
-type sdkErrorHandler struct{}
+type sdkErrorHandler struct{ logger zerolog.Logger }
 
 // Handle implements otel.ErrorHandler.
-func (sdkErrorHandler) Handle(err error) {
-	log.Warn().Str("kind", fmt.Sprintf("%T", err)).Msg("OpenTelemetry SDK error")
+func (h sdkErrorHandler) Handle(err error) {
+	h.logger.Warn().Str("kind", fmt.Sprintf("%T", err)).Msg("OpenTelemetry SDK error")
 }
 
 // otelSink is the logr sink the SDK's own diagnostics are routed through: Warn for
 // its errors and warnings and nothing below, with the SDK's own constant text as
 // the diagnostic field and no key or value pair (they can quote the input that
 // failed), and an error as its type only. The message stays one fixed literal.
-type otelSink struct{}
+type otelSink struct{ logger zerolog.Logger }
 
 // otelVerbosityWarn is the highest logr verbosity the SDK uses for a warning.
 const otelVerbosityWarn = 1
@@ -132,12 +138,12 @@ func (otelSink) Init(logr.RuntimeInfo) {}
 
 func (otelSink) Enabled(level int) bool { return level <= otelVerbosityWarn }
 
-func (otelSink) Info(_ int, msg string, _ ...any) {
-	log.Warn().Str("diagnostic", msg).Msg("OpenTelemetry SDK diagnostic")
+func (s otelSink) Info(_ int, msg string, _ ...any) {
+	s.logger.Warn().Str("diagnostic", msg).Msg("OpenTelemetry SDK diagnostic")
 }
 
-func (otelSink) Error(err error, msg string, _ ...any) {
-	event := log.Warn().Str("diagnostic", msg)
+func (s otelSink) Error(err error, msg string, _ ...any) {
+	event := s.logger.Warn().Str("diagnostic", msg)
 	if err != nil {
 		event = event.Str("error", fmt.Sprintf("%T", err))
 	}
