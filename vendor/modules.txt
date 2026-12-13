@@ -299,7 +299,7 @@ github.com/go-playground/validator/v10
 # github.com/gokern/errorz v0.1.0
 ## explicit; go 1.26
 github.com/gokern/errorz
-# github.com/gokern/httpchain v0.1.0
+# github.com/gokern/httpchain v0.1.1-0.20261213202127-46650c8e30d1
 ## explicit; go 1.26.0
 github.com/gokern/httpchain
 # github.com/gokern/null v1.0.1

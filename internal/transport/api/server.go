@@ -103,7 +103,7 @@ func NewHandler(
 	}
 
 	inner := httpchain.Wrap(middleware.CaptureActivity(server),
-		httpchain.RequestLogger(log.Logger, httpchain.WithLevel(middleware.AccessLevel)),
+		httpchain.RequestLogger(log.Logger),
 		admission,
 		budget,
 		barrier,

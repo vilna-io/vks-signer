@@ -16,7 +16,7 @@ require (
 	github.com/go-logr/logr v1.4.4
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/gokern/errorz v0.1.0
-	github.com/gokern/httpchain v0.1.0
+	github.com/gokern/httpchain v0.1.1-0.20261213202127-46650c8e30d1
 	github.com/gokern/null v1.0.1
 	github.com/gokern/paging v0.1.0
 	github.com/gokern/panics v1.1.0

@@ -3,6 +3,12 @@
 Notable changes to `httpchain`. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- `RequestLogger` gives every access line the constant message `request completed` (`AccessLineMessage`). A record with no message is grouped by its whole attribute dump, so each 5xx used to open a group of its own in a log pipeline.
+
 ## 0.1.0 — 2026-12-12
 
 Initial release.
