@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/report"
 )
 
 // problemMediaType is RFC 9457's, and it is what every failure this API
@@ -53,6 +54,12 @@ const (
 func ResolveDefault(ctx context.Context, err error) *oas.ProblemStatusCode {
 	fromContext := unavailableFromContext(err)
 	if fromContext != nil {
+		// An expired budget is a 503 this service sent: reported once. A caller
+		// that left is not a failure to serve and is not reported.
+		if errors.Is(err, context.DeadlineExceeded) {
+			report.Error(ctx, err, "request exceeded its budget")
+		}
+
 		return fromContext
 	}
 
@@ -60,13 +67,22 @@ func ResolveDefault(ctx context.Context, err error) *oas.ProblemStatusCode {
 		return ResolveDefault(ctx, errorz.AuthUnauthorized)
 	}
 	resolved := errorz.Resolve(err)
+	reported := false
 	if resolved == nil {
 		reportUnclassified(ctx, err)
 
+		reported = true
 		resolved = errorz.Resolve(errorz.BackendFailure)
 	}
 
-	return newProblem(kindStatus(resolved.Kind), resolved.Code, resolved.Detail)
+	status := kindStatus(resolved.Kind)
+	if status >= http.StatusInternalServerError && !reported {
+		// A sentinel answered with a 5xx is a failure to serve, however deliberate:
+		// reported once, where the answer is chosen.
+		report.Error(ctx, err, "public server error answered")
+	}
+
+	return newProblem(status, resolved.Code, resolved.Detail)
 }
 
 // ResolveOr returns classified public metadata or the named fallback.
