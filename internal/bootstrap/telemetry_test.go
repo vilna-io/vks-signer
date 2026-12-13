@@ -17,7 +17,7 @@ import (
 	metricapi "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 
 	"github.com/vilna-io/vks-signer/internal/appinfo"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -128,6 +128,10 @@ func TestConfigureTracingWritesNoHeaderValueToTheLog(t *testing.T) {
 	for name, shape := range shapes {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("OTEL_EXPORTER_OTLP_HEADERS", shape.headers)
+			// The exporter retries a refused connection until the processor's export
+			// timeout (milliseconds) ends the attempt; a short one ends the flush inside
+			// the test instead of leaving the retry to write to the log afterwards.
+			t.Setenv("OTEL_BSP_EXPORT_TIMEOUT", "500")
 
 			var logs bytes.Buffer
 
