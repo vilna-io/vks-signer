@@ -191,3 +191,17 @@ func TestReporterDiagnosticsKeepInitializationLogger(t *testing.T) {
 	require.Empty(t, replacement.String(), "an old SDK worker must not use a replacement process logger")
 	require.NotContains(t, initial.String(), "DELIVERY_SECRET")
 }
+
+// The client's own refusal is the boot error: the SDK says why it refused the
+// destination, and scrubbing a DSN from a log line belongs to the sink.
+//
+//nolint:paralleltest // initializes the process-wide SDK hub
+func TestInitReporterRefusalKeepsTheClientError(t *testing.T) {
+	previous := sentry.CurrentHub().Client()
+	t.Cleanup(func() { sentry.CurrentHub().BindClient(previous) })
+
+	err := InitReporter(config.ReporterConfig{DSN: secret.Value("https://pub:key@ho st/1"), SampleRate: 1}, "api")
+
+	require.ErrorContains(t, err, "init error reporting client")
+	require.ErrorContains(t, err, "invalid url", "the SDK's own reason is in the boot error")
+}

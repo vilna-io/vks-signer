@@ -127,6 +127,13 @@ func (c *Client) Complete(
 }
 
 // classify preserves only fixed local classes; an untrusted peer's text never escapes.
+//
+// Kept on purpose (leak path): the request carries the enrollment token, a bearer
+// credential for the Hub that is usable from any host until it expires, and the
+// peer the token names is not ours to trust. A status message is that peer's own
+// text and may repeat the token it received; the process log and the error tracker
+// read by operators are the sinks it would reach. requireNoToken in client_test.go
+// pins the absence against a hostile peer.
 func classify(err error) error {
 	switch status.Code(err) {
 	case codes.InvalidArgument, codes.Unauthenticated, codes.PermissionDenied:

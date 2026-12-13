@@ -22,6 +22,11 @@ const rpcSourcePurpose = "vks-signer/rpc-source/v1"
 
 var errRPCSourceCustody = errors.New("RPC source custody unavailable")
 
+// custodyFailure is the custody class together with the error the crypto
+// primitive returned (a key size, a failed authentication, an entropy failure):
+// those texts name no key or plaintext byte, so the reason stays in the chain.
+func custodyFailure(cause error) error { return werr.Wrap(errors.Join(errRPCSourceCustody, cause)) }
+
 type RPCSourceProtector struct {
 	mu       sync.Mutex
 	key      *secret.Buf
@@ -39,7 +44,7 @@ func (p *Protector) deriveRPCSource(signerID ids.SignerID) (*RPCSourceProtector,
 	if err != nil {
 		key.Zero()
 
-		return nil, werr.Wrap(errRPCSourceCustody)
+		return nil, custodyFailure(err)
 	}
 
 	return &RPCSourceProtector{mu: sync.Mutex{}, key: key, signerID: signerID}, nil
@@ -65,13 +70,13 @@ func (p *RPCSourceProtector) sealConfigBytes(ctx context.Context, b rpcsource.Bi
 	}
 	cipher, err := chacha20poly1305.NewX(p.key.Bytes())
 	if err != nil {
-		return nil, werr.Wrap(errRPCSourceCustody)
+		return nil, custodyFailure(err)
 	}
 	sealed := make([]byte, 1+chacha20poly1305.NonceSizeX)
 	sealed[0] = 1
 	_, err = rand.Read(sealed[1:])
 	if err != nil {
-		return nil, werr.Wrap(errRPCSourceCustody)
+		return nil, custodyFailure(err)
 	}
 
 	return cipher.Seal(sealed, sealed[1:], plain, rpcSourceAAD(b)), nil
@@ -93,11 +98,11 @@ func (p *RPCSourceProtector) openConfigBytes(
 	}
 	cipher, err := chacha20poly1305.NewX(p.key.Bytes())
 	if err != nil {
-		return nil, werr.Wrap(errRPCSourceCustody)
+		return nil, custodyFailure(err)
 	}
 	plain, err := cipher.Open(nil, sealed[1:prefix], sealed[prefix:], rpcSourceAAD(b))
 	if err != nil {
-		return nil, werr.Wrap(errRPCSourceCustody)
+		return nil, custodyFailure(err)
 	}
 
 	return secret.WrapBuf(plain), nil
