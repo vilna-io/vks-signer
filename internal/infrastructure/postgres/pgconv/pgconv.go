@@ -1,5 +1,5 @@
 // Package pgconv builds the pgx carriers the generated queries take and
-// registers the one codec the pool pins.
+// normalizes the timestamps they return to UTC.
 //
 // A carrier is built here and nowhere else in the persistence layer: a hand
 // written pgtype literal at a call site is how a zero value that means "no
@@ -9,12 +9,10 @@
 package pgconv
 
 import (
-	"context"
 	"time"
 
 	"github.com/gokern/null"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -84,14 +82,17 @@ func TimestamptzNullable(value null.Null[time.Time]) pgtype.Timestamptz {
 	return Timestamptz(value.Val)
 }
 
-// RegisterUTCTimestamptz pins timestamptz scans on conn to UTC. It is meant for
-// a pool's AfterConnect hook.
-func RegisterUTCTimestamptz(_ context.Context, conn *pgx.Conn) error {
-	conn.TypeMap().RegisterType(&pgtype.Type{
-		Name:  "timestamptz",
-		OID:   pgtype.TimestamptzOID,
-		Codec: &pgtype.TimestamptzCodec{ScanLocation: time.UTC},
-	})
+// UTC reads a non-NULL timestamptz as an instant in UTC. pgx scans into the
+// process's local zone, so every decoded instant passes through here.
+func UTC(value pgtype.Timestamptz) time.Time {
+	return value.Time.UTC()
+}
 
-	return nil
+// UTCNullable reads a timestamptz that may be NULL as an instant in UTC.
+func UTCNullable(value pgtype.Timestamptz) null.Null[time.Time] {
+	if !value.Valid {
+		return null.Null[time.Time]{}
+	}
+
+	return null.From(UTC(value))
 }

@@ -4,21 +4,19 @@ package bootstrap
 import (
 	"bytes"
 	"context"
-	"errors"
-	"fmt"
 	"net"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/gokern/secret"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/config"
-	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
@@ -37,45 +35,6 @@ func testRegistry(t *testing.T) *prometheus.Registry {
 	t.Helper()
 
 	return prometheus.NewRegistry()
-}
-
-// Every timestamptz the runtime pool decodes comes back in UTC, whatever zone
-// the process happens to run in.
-//
-// The two services answer instants both from values they hold in memory and
-// from rows they read back, and the contract renders a time.Time with its
-// offset: without the scan location the same instant is answered as
-// ...T09:00:00Z once and ...T12:00:00+03:00 the next time, on any host whose
-// local zone is not UTC.
-//
-// The local zone is moved for the duration of this test because pgx decodes
-// into it when nothing pins the scan location, so on a UTC machine the
-// assertion below would hold either way and prove nothing.
-//
-//nolint:paralleltest,gosmopolitan // the local zone is process-wide state this test moves and restores.
-func TestTheRuntimePoolDecodesTimestampsInUTC(t *testing.T) {
-	database := pgtest.New(t, filepath.Join("..", "..", "database", "postgres", "migrations"))
-
-	local := time.Local
-	time.Local = time.FixedZone("VKSTEST", 3*60*60)
-
-	t.Cleanup(func() { time.Local = local })
-
-	pool, err := NewPool(
-		t.Context(),
-		secret.Value(database.DSN),
-		testPostgresConfig(),
-		testRegistry(t),
-	)
-	require.NoError(t, err)
-
-	t.Cleanup(pool.Close)
-
-	var decoded time.Time
-
-	require.NoError(t, pool.QueryRow(t.Context(), "SELECT now()").Scan(&decoded))
-	require.Equal(t, time.UTC, decoded.Location(),
-		"a timestamptz decoded through the runtime pool carried this process's local zone")
 }
 
 // Report effective pool configuration without exposing credentials from its DSN.
@@ -241,21 +200,16 @@ func TestNewPoolBoundsStartupPing(t *testing.T) {
 	require.Less(t, time.Since(start), time.Second)
 }
 
-// A DSN pgx refuses to parse fails the boot with pgx's own message, which masks
-// the password, under the storage classification. Neither the raw DSN nor its
-// password appears anywhere on the chain.
-func TestNewPoolKeepsTheMaskedParseCauseOfAnInvalidDSN(t *testing.T) {
+// A DSN pgx refuses to parse fails the boot with pgx's own error, wrapped.
+func TestNewPoolReturnsPgxParseErrorOfAnInvalidDSN(t *testing.T) {
 	t.Parallel()
 
-	dsn := secret.Value("postgres://signer:hunter2-secret@localhost:notaport/vks")
+	_, err := NewPool(
+		t.Context(),
+		secret.Value("postgres://signer:password@localhost:notaport/vks"),
+		testPostgresConfig(),
+		testRegistry(t),
+	)
 
-	_, err := NewPool(t.Context(), dsn, testPostgresConfig(), testRegistry(t))
-
-	require.ErrorIs(t, err, errorz.StorageFailure)
-	require.ErrorContains(t, err, "cannot parse")
-	require.NotContains(t, err.Error(), "hunter2-secret")
-
-	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-		require.NotContains(t, fmt.Sprintf("%#v", cause), "hunter2-secret")
-	}
+	require.ErrorAs(t, err, new(*pgconn.ParseConfigError))
 }

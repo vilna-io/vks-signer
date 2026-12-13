@@ -53,7 +53,7 @@ func requireCarriesNone(t *testing.T, err error, secrets ...[]byte) {
 func TestIdentityRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewIdentityRepo(postgres.NewHandle(testDB.owner))
 
 	bundle := repositoryIdentityBundle(t)
@@ -77,7 +77,7 @@ func TestIdentityRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 func TestMaterialRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	_, owner := repositoryTestSeededAccount(t, database)
 
@@ -93,7 +93,7 @@ func TestMaterialRepo_InsertFailureCarriesNoSecret(t *testing.T) {
 func TestAuthRepo_InsertFailureCarriesNoCredential(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
@@ -117,7 +117,7 @@ func TestAuthRepo_InsertFailureCarriesNoCredential(t *testing.T) {
 func TestAuthRepo_TOTPInsertFailureCarriesNoCiphertext(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAuthRepo(database)
 	manager := postgres.NewManager(database)
@@ -156,7 +156,7 @@ func TestAuthRepo_TOTPInsertFailureCarriesNoCiphertext(t *testing.T) {
 func TestRPCSourceRepo_ReplaceFailureCarriesNoCiphertext(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewRPCSourceRepo(postgres.NewHandle(testDB.owner))
 	ciphertext := []byte("rpc-config-ciphertext-private-marker")
 

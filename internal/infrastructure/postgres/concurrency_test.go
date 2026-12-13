@@ -52,7 +52,7 @@ func TestImmutableCreates_ConcurrentTransactionsConvergeOrReject(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			testDB := newRepositoryTestDatabase(t)
+			testDB := newTestDatabase(t)
 			fixture := testCase.prepare(t, postgres.NewHandle(testDB.owner))
 			barrier := pgtest.InstallInsertBarrier(t, testDB.shared, fixture.table)
 
@@ -91,7 +91,7 @@ func TestImmutableCreates_ConcurrentTransactionsConvergeOrReject(t *testing.T) {
 func TestAFreshIdentifierThatLostTheLiveSlotInsertsNothing(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	_, seeded := repositoryTestSeededAccount(t, database)
 	attempts := postgres.NewCeremonyAttemptRepo(database)
@@ -167,7 +167,6 @@ func newConcurrentDatabase(t *testing.T, testDB *testDatabase) postgres.Handle {
 
 	conn, err := pgx.Connect(t.Context(), testDB.databaseDSN)
 	require.NoError(t, err)
-	require.NoError(t, postgres.AfterConnect()(t.Context(), conn))
 	cleanupContext := context.WithoutCancel(t.Context())
 	t.Cleanup(func() { require.NoError(t, conn.Close(cleanupContext)) })
 

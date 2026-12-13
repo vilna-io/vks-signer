@@ -158,7 +158,7 @@ func decodeSettings(row sqlc.Setting) (*domainsettings.Settings, error) {
 		row.HubName,
 		status,
 		int(row.MaxAccounts),
-		row.UpdatedAt.Time.UTC(),
+		pgconv.UTC(row.UpdatedAt),
 	)
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "stored signer settings are invalid")

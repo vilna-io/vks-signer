@@ -166,7 +166,7 @@ identities separate even if both clients use one database alias.
 Client budgets remain local: `POSTGRES_CONNECT_TIMEOUT`,
 `POSTGRES_ACQUIRE_TIMEOUT`, `POSTGRES_QUERY_TIMEOUT` and
 `POSTGRES_STARTUP_TIMEOUT` must be positive. Earlier caller cancellation/deadlines
-still win. Startup pings within its budget, timestamps decode in UTC, pool metrics
+still win. Startup pings within its budget, timestamps decode in UTC at the repository boundary, pool metrics
 remain registered, and shutdown is bounded. The service does not send its own
 `statement_timeout` startup setting and does not require a server timeout. Operators
 may provision server timeouts independently; query timeout no longer needs to

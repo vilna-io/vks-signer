@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"time"
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
@@ -21,6 +20,7 @@ import (
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/pgconv"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
@@ -51,8 +51,8 @@ func (*Decoder) HubPairing(row sqlc.HubPairing) *pairing.HubPairing {
 	return &pairing.HubPairing{
 		HubID: ids.HubID(row.HubID), IdentityPublicKey: bytes.Clone(row.IdentityPublicKey),
 		IdentityFingerprint: row.IdentityFingerprint, Endpoint: row.Endpoint,
-		SessionGeneration: row.SessionGeneration, PairedAt: row.PairedAt.Time,
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		SessionGeneration: row.SessionGeneration, PairedAt: pgconv.UTC(row.PairedAt),
+		CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 	}
 }
 
@@ -64,16 +64,16 @@ func (*Decoder) Vault(row sqlc.Vault) (*vault.Vault, error) {
 	result := &vault.Vault{
 		VaultID: ids.VaultID(row.VaultID), State: vault.State(row.State),
 		VaultHash: row.VaultHash, Manifest: *manifest,
-		ReceivedAt: row.ReceivedAt.Time, ExpiresAt: row.ExpiresAt.Time,
-		DecidedAt: timestampNull(row.DecidedAt), Acceptance: nil,
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		ReceivedAt: pgconv.UTC(row.ReceivedAt), ExpiresAt: pgconv.UTC(row.ExpiresAt),
+		DecidedAt: pgconv.UTCNullable(row.DecidedAt), Acceptance: nil,
+		CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 	}
 	if row.Decision.Valid {
 		result.Acceptance = &vault.StoredAcceptance{
 			Source:        vault.DecisionSource(row.DecisionSource.String),
 			ArtifactBytes: bytes.Clone(row.DecisionArtifactBytes),
 			ArtifactHash:  row.DecisionArtifactHash.String,
-			DecidedAt:     row.DecidedAt.Time,
+			DecidedAt:     pgconv.UTC(row.DecidedAt),
 		}
 	}
 
@@ -113,8 +113,8 @@ func (*Decoder) Account(row sqlc.Account) (*account.Account, error) {
 		Address:               textNull(row.Address),
 		ActiveCertificateHash: textNull(row.ActiveCertificateHash),
 		FailureCode:           textNull(row.FailureCode),
-		CreatedAt:             row.CreatedAt.Time,
-		UpdatedAt:             row.UpdatedAt.Time,
+		CreatedAt:             pgconv.UTC(row.CreatedAt),
+		UpdatedAt:             pgconv.UTC(row.UpdatedAt),
 	}, nil
 }
 
@@ -135,8 +135,8 @@ func (*Decoder) Epoch(row sqlc.AccountEpoch) *account.Epoch {
 	return &account.Epoch{
 		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch,
 		State: account.EpochState(row.State), FailureCode: textNull(row.FailureCode),
-		FailureDetail: textNull(row.FailureDetail), CreatedAt: row.CreatedAt.Time,
-		UpdatedAt: row.UpdatedAt.Time,
+		FailureDetail: textNull(row.FailureDetail), CreatedAt: pgconv.UTC(row.CreatedAt),
+		UpdatedAt: pgconv.UTC(row.UpdatedAt),
 	}
 }
 
@@ -162,11 +162,11 @@ func (*Decoder) Attempt(row sqlc.CeremonyAttempt) *account.Attempt {
 		ResponseHash:  textNull(row.ResponseHash),
 		ErrorCode:     textNull(row.ErrorCode),
 		ErrorDetail:   textNull(row.ErrorDetail),
-		ExpiresAt:     row.ExpiresAt.Time,
-		StartedAt:     timestampNull(row.StartedAt),
-		EndedAt:       timestampNull(row.EndedAt),
-		CreatedAt:     row.CreatedAt.Time,
-		UpdatedAt:     row.UpdatedAt.Time,
+		ExpiresAt:     pgconv.UTC(row.ExpiresAt),
+		StartedAt:     pgconv.UTCNullable(row.StartedAt),
+		EndedAt:       pgconv.UTCNullable(row.EndedAt),
+		CreatedAt:     pgconv.UTC(row.CreatedAt),
+		UpdatedAt:     pgconv.UTC(row.UpdatedAt),
 	}
 }
 
@@ -184,7 +184,7 @@ func (*Decoder) Certificate(row sqlc.AccountCertificate) *account.Certificate {
 		AccountID: ids.AccountID(row.AccountID), KeyEpoch: row.KeyEpoch,
 		CertificateBytes: bytes.Clone(row.CertificateBytes), CertificateHash: row.CertificateHash,
 		AcceptanceBytes: bytes.Clone(row.AcceptanceBytes), AcceptanceHash: row.AcceptanceHash,
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 	}
 }
 
@@ -194,7 +194,7 @@ func (*Decoder) Material(row sqlc.KeyMaterial) *account.Material {
 		State:       account.MaterialState(row.State),
 		SealedBytes: bytes.Clone(row.SealedBytes), SealedHash: row.SealedHash,
 		PublicKey: bytes.Clone(row.PublicKey), Suite: protocol.Suite(row.Suite),
-		BackendVersion: row.BackendVersion, CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		BackendVersion: row.BackendVersion, CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 	}
 }
 
@@ -227,8 +227,8 @@ func (*Decoder) Transaction(row sqlc.Transaction) (*transactiondomain.Transactio
 		},
 		SigningAttemptID: attemptIDValue(row.SigningAttemptID), Result: nil,
 		FailureCode: textNull(row.FailureCode), FailureDetail: textNull(row.FailureDetail),
-		ReceivedAt: row.ReceivedAt.Time, ExpiresAt: row.ExpiresAt.Time,
-		CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		ReceivedAt: pgconv.UTC(row.ReceivedAt), ExpiresAt: pgconv.UTC(row.ExpiresAt),
+		CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 	}
 	if row.Decision.Valid {
 		result.Decision = &transactiondomain.StoredDecision{
@@ -236,7 +236,7 @@ func (*Decoder) Transaction(row sqlc.Transaction) (*transactiondomain.Transactio
 			Source:        transactiondomain.DecisionSource(row.DecisionSource.String),
 			ArtifactBytes: bytes.Clone(row.DecisionArtifactBytes),
 			ArtifactHash:  row.DecisionArtifactHash.String,
-			DecidedAt:     row.DecidedAt.Time,
+			DecidedAt:     pgconv.UTC(row.DecidedAt),
 		}
 	}
 	if row.TransactionHash.Valid {
@@ -280,7 +280,7 @@ func (*Decoder) AuditEvent(row sqlc.AuditEvent) *audit.Event {
 		EventType: audit.EventType(row.EventType), EventPayloadHash: row.EventPayloadHash,
 		CanonicalBytes: bytes.Clone(row.CanonicalBytes), CanonicalHash: row.CanonicalHash,
 		IdentitySignature: bytes.Clone(row.IdentitySignature),
-		CreatedAt:         row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+		CreatedAt:         pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 	}
 }
 
@@ -299,14 +299,6 @@ func textNull(value pgtype.Text) null.Null[string] {
 	}
 
 	return null.From(value.String)
-}
-
-func timestampNull(value pgtype.Timestamptz) null.Null[time.Time] {
-	if !value.Valid {
-		return null.Null[time.Time]{}
-	}
-
-	return null.From(value.Time)
 }
 
 func attemptIDValue(value pgtype.UUID) ids.AttemptID {

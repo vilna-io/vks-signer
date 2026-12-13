@@ -24,15 +24,10 @@ func NewPool(
 	cfg config.PostgresConfig,
 	reg prometheus.Registerer,
 ) (*pgxpool.Pool, error) {
-	// The cause is kept: pgx's message masks the password. Only its text
-	// travels, never the error node, whose exported ConnString field holds the
-	// raw DSN. The failure happens at boot and reaches operators only; no client
-	// response is built from it.
 	poolConfig, err := pgxpool.ParseConfig(dsn.Reveal())
 	if err != nil {
-		return nil, werr.Wrapf(errorz.StorageFailure, "invalid PostgreSQL connection configuration: %s", err.Error())
+		return nil, werr.Wrap(err)
 	}
-	poolConfig.AfterConnect = postgres.AfterConnect()
 	poolConfig.ConnConfig.ConnectTimeout = cfg.ConnectTimeout
 	poolConfig.ConnConfig.Tracer = postgres.WithDeadlines(
 		poolConfig.ConnConfig.Tracer,

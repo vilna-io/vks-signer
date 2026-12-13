@@ -26,7 +26,7 @@ import (
 func TestVaultRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
 	base := repositoryTestTime()
 	rows := make([]*vault.Vault, 0, 4)
@@ -50,7 +50,7 @@ func TestVaultRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 func TestAccountRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewAccountRepo(database)
 	manager := postgres.NewManager(database)
@@ -100,7 +100,7 @@ func TestAccountRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 func TestTransactionRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewTransactionRepo(database)
 	base := repositoryTestTime()
@@ -134,7 +134,7 @@ func TestTransactionRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T
 func TestAuditRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewAuditEventRepo(postgres.NewHandle(testDB.owner))
 	base := repositoryTestTime()
 	rawSignerID := testUUID(1400)
@@ -449,7 +449,7 @@ func reversed[T any](values []T) []T {
 func TestListMethodsClampALimitAboveTheDriverRange(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	database := postgres.NewHandle(testDB.owner)
 	repo := postgres.NewVaultRepo(database)
 

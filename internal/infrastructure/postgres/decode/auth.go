@@ -1,13 +1,11 @@
 package decode
 
 import (
-	"time"
-
 	"github.com/gokern/null"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/pgconv"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
@@ -21,10 +19,10 @@ func (*Decoder) AuthUser(row sqlc.AuthUser) auth.User {
 		Role:               auth.Role(row.Role),
 		State:              auth.UserState(row.State),
 		PasswordPHC:        row.PasswordPhc.String,
-		TemporaryExpiresAt: authTimestamp(row.TemporaryExpiresAt),
+		TemporaryExpiresAt: pgconv.UTCNullable(row.TemporaryExpiresAt),
 		CredentialsVersion: row.CredentialsVersion,
-		CreatedAt:          row.CreatedAt.Time.UTC(),
-		UpdatedAt:          row.UpdatedAt.Time.UTC(),
+		CreatedAt:          pgconv.UTC(row.CreatedAt),
+		UpdatedAt:          pgconv.UTC(row.UpdatedAt),
 	}
 }
 
@@ -39,9 +37,9 @@ func (*Decoder) AuthSession(row sqlc.AuthSession) *auth.Session {
 		TokenVerifier:      verifier,
 		State:              auth.SessionState(row.Flow),
 		CredentialsVersion: row.CredentialsVersion,
-		CreatedAt:          row.CreatedAt.Time.UTC(),
-		ExpiresAt:          row.ExpiresAt.Time.UTC(),
-		IdleExpiresAt:      row.IdleExpiresAt.Time.UTC(),
+		CreatedAt:          pgconv.UTC(row.CreatedAt),
+		ExpiresAt:          pgconv.UTC(row.ExpiresAt),
+		IdleExpiresAt:      pgconv.UTC(row.IdleExpiresAt),
 	}
 }
 
@@ -57,7 +55,7 @@ func (*Decoder) AuthTOTP(row sqlc.AuthTotp) *auth.TOTP {
 		UserID:           ids.UserID(row.UserID),
 		SessionID:        ids.SessionID(row.SessionID.Bytes),
 		Ciphertext:       row.Ciphertext,
-		ExpiresAt:        authTimestamp(row.ExpiresAt),
+		ExpiresAt:        pgconv.UTCNullable(row.ExpiresAt),
 		LastAcceptedStep: step,
 	}
 }
@@ -69,14 +67,6 @@ func (*Decoder) AuthSettings(row sqlc.AuthSetting) auth.Settings {
 		PolicyVersion:       row.PolicyVersion,
 		InitializationState: auth.InitializationState(row.InitializationState),
 		InitialOwnerID:      ids.UserID(row.InitialOwnerID.Bytes),
-		ProvisionedAt:       authTimestamp(row.ProvisionedAt),
+		ProvisionedAt:       pgconv.UTCNullable(row.ProvisionedAt),
 	}
-}
-
-func authTimestamp(value pgtype.Timestamptz) null.Null[time.Time] {
-	if !value.Valid {
-		return null.Null[time.Time]{}
-	}
-
-	return null.From(value.Time.UTC())
 }

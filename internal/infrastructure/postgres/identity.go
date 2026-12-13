@@ -122,6 +122,6 @@ func decodeIdentity(row sqlc.SignerIdentity) (*domainsigner.Bundle, error) {
 		EncryptionPublicKey: encryptionPublic,
 		SealedIdentityKey:   sealedIdentity,
 		SealedEncryptionKey: sealedEncryption,
-		CreatedAtUnixMs:     row.CreatedAt.Time.UTC().UnixMilli(),
+		CreatedAtUnixMs:     pgconv.UTC(row.CreatedAt).UnixMilli(),
 	}, nil
 }

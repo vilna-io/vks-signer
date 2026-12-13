@@ -19,7 +19,7 @@ import (
 func TestSettingsRepo_GetWithoutARowReportsAbsence(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 
 	_, present, err := repo.Get(t.Context())
@@ -30,7 +30,7 @@ func TestSettingsRepo_GetWithoutARowReportsAbsence(t *testing.T) {
 func TestSettingsRepo_SetNameUpsertsTheSingleton(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 	now := repositoryTestTime()
 
@@ -52,7 +52,7 @@ func TestSettingsRepo_SetNameUpsertsTheSingleton(t *testing.T) {
 func TestSettingsRepo_SetHubNameDoesNotTouchTheManagerHalf(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 	now := repositoryTestTime()
 
@@ -75,7 +75,7 @@ func TestSettingsRepo_SetHubNameDoesNotTouchTheManagerHalf(t *testing.T) {
 func TestSettingsRepo_FreshRowCarriesTheNeutralHubHalf(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 
 	require.NoError(t, repo.SetName(t.Context(), "signer-01", repositoryTestTime()))
@@ -92,7 +92,7 @@ func TestSettingsRepo_FreshRowCarriesTheNeutralHubHalf(t *testing.T) {
 func TestSettingsRepo_SetHubNameWithoutARowIsANoop(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 
 	err := repo.SetHubName(t.Context(), "anything", domainsettings.HubNameStatusAccepted, repositoryTestTime())
@@ -110,7 +110,7 @@ func TestSettingsRepo_SetHubNameWithoutARowIsANoop(t *testing.T) {
 func TestSettingsRepo_SetHubNameRefusesAnUnknownStatus(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 	require.NoError(t, repo.SetName(t.Context(), "signer-01", repositoryTestTime()))
 
@@ -123,7 +123,7 @@ func TestSettingsRepo_SetHubNameRefusesAnUnknownStatus(t *testing.T) {
 func TestSettingsRepo_SetMaxAccountsMovesTheCeiling(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 	now := repositoryTestTime()
 
@@ -152,7 +152,7 @@ func TestSettingsRepo_SetMaxAccountsMovesTheCeiling(t *testing.T) {
 func TestSettingsRepo_SetMaxAccountsCheckBacksTheSeam(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 	require.NoError(t, repo.SetName(t.Context(), "signer-01", repositoryTestTime()))
 
@@ -171,7 +171,7 @@ func TestSettingsRepo_SetMaxAccountsCheckBacksTheSeam(t *testing.T) {
 func TestSettingsRepo_SetMaxAccountsRefusesAnUnnamedSigner(t *testing.T) {
 	t.Parallel()
 
-	testDB := newRepositoryTestDatabase(t)
+	testDB := newTestDatabase(t)
 	repo := postgres.NewSettingsRepo(postgres.NewHandle(testDB.owner))
 
 	err := repo.SetMaxAccounts(t.Context(), 5, repositoryTestTime())
