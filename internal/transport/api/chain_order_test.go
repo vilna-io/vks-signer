@@ -223,7 +223,7 @@ func TestAnUnclassifiedFailureIsReportedOnce(t *testing.T) {
 	}{
 		{"an unclassified failure", werr.Wrap(errors.New("secret internal detail")), 500, 1},
 		{"a catalog sentinel", werr.Wrap(errorz.SignerNameInvalid), 400, 0},
-		{"a request that ended on its own terms", werr.Wrap(context.Canceled), 503, 0},
+		{"a request that ended on its own terms", werr.Wrap(context.Canceled), 499, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			captureAccessLog(t)
