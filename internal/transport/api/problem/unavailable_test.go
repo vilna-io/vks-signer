@@ -33,7 +33,8 @@ func TestResolveDefaultClassifiesDeadlineAndCancelDistinctly(t *testing.T) {
 
 	canceled := problem.ResolveDefault(t.Context(), werr.Wrapf(context.Canceled, "reading signer identity"))
 	require.NotNil(t, canceled)
-	require.Equal(t, http.StatusServiceUnavailable, canceled.StatusCode)
+	require.Equal(t, 499, canceled.StatusCode)
+	require.Equal(t, "Client Closed Request", canceled.Response.Title)
 	require.Equal(t, "request.canceled", canceled.Response.Code)
 
 	require.NotEqual(t, deadline.Response.Code, canceled.Response.Code)

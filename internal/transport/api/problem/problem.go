@@ -96,6 +96,13 @@ func ResolveOr(err error, fallback *errorz.Error) *errorz.Resolved {
 	return errorz.Resolve(fallback)
 }
 
+// statusClientClosedRequest answers a request the caller abandoned. net/http
+// has no constant and no reason phrase for it.
+const (
+	statusClientClosedRequest = 499
+	clientClosedRequestTitle  = "Client Closed Request"
+)
+
 // unavailableFromContext answers the two ways a request can end without any
 // handler-owned outcome: its own budget expired, or the caller
 // disconnected before the handler finished. Neither is a domain error any
@@ -116,7 +123,7 @@ func unavailableFromContext(err error) *oas.ProblemStatusCode {
 		return newProblem(http.StatusServiceUnavailable, codeRequestTimeout,
 			"the request exceeded its own time budget")
 	case errors.Is(err, context.Canceled):
-		return newProblem(http.StatusServiceUnavailable, codeRequestCanceled,
+		return newProblem(statusClientClosedRequest, codeRequestCanceled,
 			"the caller disconnected before the request finished")
 	default:
 		return nil
@@ -239,11 +246,16 @@ func NotFoundRoute(w http.ResponseWriter, _ *http.Request) {
 }
 
 func newProblem(status int, code, detail string) *oas.ProblemStatusCode {
+	title := http.StatusText(status)
+	if status == statusClientClosedRequest {
+		title = clientClosedRequestTitle
+	}
+
 	return &oas.ProblemStatusCode{
 		StatusCode: status,
 		Response: oas.Problem{
 			Type:     Type(code),
-			Title:    http.StatusText(status),
+			Title:    title,
 			Status:   status,
 			Code:     code,
 			Detail:   detail,

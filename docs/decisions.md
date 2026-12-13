@@ -9,6 +9,16 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 15. A request the caller abandoned is answered 499
+
+**Date:** 2026-12-13 · **Status:** accepted
+
+**Context.** The signer answered a caller that disconnected with `503 request.canceled`. A 503 says the service failed, and a disconnect is not a failure. The status is also what a retry policy reads.
+
+**Decision.** The answer is `499` with the title `Client Closed Request`; the `code` keeps its spelling, and the answer is still not reported. A request whose own time budget expired stays `503 request.timeout`, and a request refused at the in-flight limit stays `503` with `Retry-After: 1`.
+
+**Consequences.** The caller that left never reads the answer, so no client sees the change; a log filter or proxy rule that matched the old 503 for cancellation must match 499. The contract declares neither status, as for the other transport answers.
+
 ## 14. The access line is Warn for a 5xx and carries a constant message
 
 **Date:** 2026-12-13 · **Status:** accepted
