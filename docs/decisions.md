@@ -9,6 +9,16 @@ This log starts on 2026-12-06, so the entries below were written down on one
 day; each records a decision the code already embodied. Everything after them
 is dated when it was decided.
 
+## 14. The access line is Warn for a 5xx and carries a constant message
+
+**Date:** 2026-12-13 · **Status:** accepted
+
+**Context.** Entries 8 and 11 kept a 5xx access line at error level for an alert that matched it. That alert (Uptrace monitor 13907) reads error-level log groups, an unclassified failure is already reported once where it is answered, and the access line had no message, so a log pipeline grouped it by its whole attribute dump and each 5xx opened a group of its own.
+
+**Decision.** `httpchain.RequestLogger` runs with its default policy: Warn from 500 up, Info otherwise, with the constant message `request completed`. The signer's own `AccessLevel` is removed.
+
+**Consequences.** Every error event is a report; a 5xx is still found at Warn with its `status`, `path` and `duration`. Entries 8 and 11 are superseded on this point only.
+
 ## 13. A finished run keeps offering its envelopes, the funnel takes the signal apart from failures, and the image builds on Debian 13
 
 **Date:** 2026-12-12 · **Status:** accepted

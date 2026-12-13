@@ -38,6 +38,12 @@ func defaultLevel(status int) zerolog.Level {
 	return zerolog.InfoLevel
 }
 
+// AccessLineMessage is the constant text of every access line. A log pipeline
+// groups records by their message, and a record with none is grouped by its
+// whole attribute dump, which makes every request a group of its own; the
+// varying parts stay in the fields.
+const AccessLineMessage = "request completed"
+
 // RequestLogger writes one access line per request after the rest of the chain
 // has returned: method, path, the first final status, the bytes written and
 // the duration. A handler that wrote nothing is logged as 200, which is what
@@ -85,7 +91,7 @@ func RequestLogger(logger zerolog.Logger, opts ...LoggerOption) Middleware {
 				Int("status", status).
 				Int64("bytes", recorder.Bytes()).
 				Dur("duration", time.Since(start)).
-				Send()
+				Msg(AccessLineMessage)
 		})
 	}
 }

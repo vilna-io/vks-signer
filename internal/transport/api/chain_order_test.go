@@ -118,7 +118,8 @@ func TestNewHandler_ChainOrder(t *testing.T) {
 			if strings.Contains(line, `"status":500`) && strings.Contains(line, `"path":"/v1/status"`) {
 				accessLines++
 
-				require.Contains(t, line, `"level":"error"`, "a 5xx access line keeps its error level")
+				require.Contains(t, line, `"level":"warn"`, "a 5xx access line is a record, never an error")
+				require.Contains(t, line, `"message":"request completed"`, "a constant message groups the access lines")
 			}
 		}
 
