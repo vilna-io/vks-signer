@@ -126,7 +126,7 @@ linters:
           allow:
             # The one semantic-convention version hand-written code may import:
             # the version the SDK's own resource carries. Raise both together.
-            - go.opentelemetry.io/otel/semconv/v1.43.0
+            - go.opentelemetry.io/otel/semconv/v1.45.0
           deny:
             - pkg: go.opentelemetry.io/otel/semconv
               desc: one semconv version per binary — resource.Merge fails across versions
