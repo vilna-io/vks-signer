@@ -186,11 +186,16 @@ func (r *TransactionRepo) Count(ctx context.Context, states ...transactiondomain
 	return count, nil
 }
 
-// ExpireSweep retires intents whose window elapsed before a decision or a
-// signature landed. It runs on the plain client, not a caller's transaction:
-// the sweep is a background repair over every due row at once.
-func (r *TransactionRepo) ExpireSweep(ctx context.Context, now time.Time) (int64, error) {
-	affected, err := r.sql.TransactionExpireSweep(ctx, r.Client(ctx), pgconv.Timestamptz(now))
+// ExpireSweep retires up to limit intents whose window elapsed before a
+// decision or a signature landed, the longest overdue first, and reports how
+// many it retired: a full batch means more may be due. It runs on the plain
+// client, not a caller's transaction: the sweep is a background repair, and
+// rows another transaction holds are left for the next call.
+func (r *TransactionRepo) ExpireSweep(ctx context.Context, now time.Time, limit int32) (int64, error) {
+	affected, err := r.sql.TransactionExpireSweep(ctx, r.Client(ctx), sqlc.TransactionExpireSweepParams{
+		Now:        pgconv.Timestamptz(now),
+		BatchLimit: int64(limit),
+	})
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "expiring transaction intents")
 	}

@@ -78,9 +78,19 @@ WHERE coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sq
 -- without a manager decision expires in the database, not only in the code
 -- that judges wall-clock time. The decision columns stay empty, which is the
 -- shape vaults_lifecycle_shape_check demands of the expired state.
+--
+-- One call retires at most batch_limit invitations, the longest overdue first,
+-- under SKIP LOCKED for the reasons TransactionExpireSweep gives.
 -- name: VaultExpireSweep :execrows
 UPDATE vaults
 SET state = 'expired',
     updated_at = sqlc.arg('now')
-WHERE state = 'invited'
-  AND expires_at <= sqlc.arg('now');
+WHERE vault_id IN (
+    SELECT due.vault_id
+    FROM vaults AS due
+    WHERE due.state = 'invited'
+      AND due.expires_at <= sqlc.arg('now')
+    ORDER BY due.expires_at, due.vault_id
+    LIMIT sqlc.arg('batch_limit')::bigint
+    FOR UPDATE SKIP LOCKED
+);

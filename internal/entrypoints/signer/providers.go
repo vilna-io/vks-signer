@@ -3,6 +3,7 @@ package signer
 import (
 	"time"
 
+	"github.com/gokern/watchdog"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/chain/bitcoin"
@@ -22,7 +23,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	transportexpirysweep "github.com/vilna-io/vks-signer/internal/transport/expirysweep"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
+	workersexpirysweep "github.com/vilna-io/vks-signer/internal/workers/expirysweep"
 )
 
 // ProvideHandle adapts the pool to the repository handle. The pool itself is
@@ -194,4 +197,31 @@ func ProvideCloser(lifecycle *accountservice.Lifecycle) workersannouncementrespo
 // responder's port.
 func ProvideTransactions(announcements *transactionservice.Announcements) workersannouncementresponder.Transactions {
 	return transactionsAdapter{Announcements: announcements}
+}
+
+// ProvideExpiryTransactions and ProvideExpiryVaults bind each repository to
+// the sweep's port for its own kind.
+func ProvideExpiryTransactions(repo *postgres.TransactionRepo) workersexpirysweep.TransactionStore {
+	return repo
+}
+
+func ProvideExpiryVaults(repo *postgres.VaultRepo) workersexpirysweep.VaultStore { return repo }
+
+// ProvideExpirySweeper hands the worker its two stores and the bounds an
+// operator set.
+func ProvideExpirySweeper(
+	transactions workersexpirysweep.TransactionStore,
+	vaults workersexpirysweep.VaultStore,
+	cfg config.ExpirySweepConfig,
+	now func() time.Time,
+	track *watchdog.Track,
+) *workersexpirysweep.Sweeper {
+	return workersexpirysweep.New(transactions, vaults, now, cfg.BatchSize, cfg.Timeout, track)
+}
+
+// ProvideExpirySweepLoop drives the sweeper at the configured cadence.
+func ProvideExpirySweepLoop(
+	sweeper *workersexpirysweep.Sweeper, cfg config.ExpirySweepConfig,
+) *transportexpirysweep.Loop {
+	return transportexpirysweep.NewLoop(sweeper, cfg.Interval)
 }

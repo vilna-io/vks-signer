@@ -29,16 +29,31 @@ const vaultExpireSweep = `-- name: VaultExpireSweep :execrows
 UPDATE vaults
 SET state = 'expired',
     updated_at = $1
-WHERE state = 'invited'
-  AND expires_at <= $1
+WHERE vault_id IN (
+    SELECT due.vault_id
+    FROM vaults AS due
+    WHERE due.state = 'invited'
+      AND due.expires_at <= $1
+    ORDER BY due.expires_at, due.vault_id
+    LIMIT $2::bigint
+    FOR UPDATE SKIP LOCKED
+)
 `
+
+type VaultExpireSweepParams struct {
+	Now        pgtype.Timestamptz `db:"now"`
+	BatchLimit int64              `db:"batch_limit"`
+}
 
 // The sweep half of the expiry rule: an invitation whose window elapsed
 // without a manager decision expires in the database, not only in the code
 // that judges wall-clock time. The decision columns stay empty, which is the
 // shape vaults_lifecycle_shape_check demands of the expired state.
-func (q *Queries) VaultExpireSweep(ctx context.Context, db DBTX, now pgtype.Timestamptz) (int64, error) {
-	result, err := db.Exec(ctx, vaultExpireSweep, now)
+//
+// One call retires at most batch_limit invitations, the longest overdue first,
+// under SKIP LOCKED for the reasons TransactionExpireSweep gives.
+func (q *Queries) VaultExpireSweep(ctx context.Context, db DBTX, arg VaultExpireSweepParams) (int64, error) {
+	result, err := db.Exec(ctx, vaultExpireSweep, arg.Now, arg.BatchLimit)
 	if err != nil {
 		return 0, err
 	}

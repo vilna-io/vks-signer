@@ -31,9 +31,21 @@ UPDATE transactions
 SET state = 'expired',
     failure_code = 'expired',
     updated_at = $1
-WHERE state IN ('pending_decision', 'approved')
-  AND expires_at <= $1
+WHERE intent_id IN (
+    SELECT due.intent_id
+    FROM transactions AS due
+    WHERE due.state IN ('pending_decision', 'approved')
+      AND due.expires_at <= $1
+    ORDER BY due.expires_at, due.intent_id
+    LIMIT $2::bigint
+    FOR UPDATE SKIP LOCKED
+)
 `
+
+type TransactionExpireSweepParams struct {
+	Now        pgtype.Timestamptz `db:"now"`
+	BatchLimit int64              `db:"batch_limit"`
+}
 
 // The sweep half of the expiry rule, as it applies to a transaction intent:
 // an intent whose window elapsed expires with a failure code, because
@@ -41,8 +53,14 @@ WHERE state IN ('pending_decision', 'approved')
 // expired intent failed to be decided or signed in time, and the code is the
 // reason a reader will see. The decision, attempt and result columns are left
 // exactly as the state's three allowed shapes admit.
-func (q *Queries) TransactionExpireSweep(ctx context.Context, db DBTX, now pgtype.Timestamptz) (int64, error) {
-	result, err := db.Exec(ctx, transactionExpireSweep, now)
+//
+// One call retires at most batch_limit intents, the longest overdue first. The
+// rows are locked SKIP LOCKED, so a decision in flight on an intent (which
+// holds its row) is left for the next sweep rather than waited for, and two
+// sweeps running at once take disjoint batches. The caller repeats while a
+// batch comes back full.
+func (q *Queries) TransactionExpireSweep(ctx context.Context, db DBTX, arg TransactionExpireSweepParams) (int64, error) {
+	result, err := db.Exec(ctx, transactionExpireSweep, arg.Now, arg.BatchLimit)
 	if err != nil {
 		return 0, err
 	}

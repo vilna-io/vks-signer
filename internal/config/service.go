@@ -213,6 +213,24 @@ type HubSessionConfig struct {
 	DrainTimeout time.Duration `env:"SIGNER_SESSION_DRAIN_TIMEOUT" envDefault:"10s" validate:"gt=0"`
 }
 
+// ExpirySweepConfig configures the signer process's expiry sweep: the periodic
+// pass that moves every transaction intent and vault invitation whose window
+// closed without a decision to expired. The sweep is idempotent and safe to run
+// from several processes, so none of these bounds is a correctness setting.
+type ExpirySweepConfig struct {
+	// Interval is the pause between two sweeps. It is also how late a lapsed
+	// window can read as still open on the management API, so keep it short;
+	// the decision endpoints refuse a lapsed window on their own regardless.
+	Interval time.Duration `env:"SIGNER_EXPIRY_SWEEP_INTERVAL" envDefault:"10s" validate:"gt=0"`
+	// BatchSize caps how many rows of each kind one statement retires. A sweep
+	// repeats until a batch comes back short, so this bounds the lock time and
+	// the transaction size of one statement, not the work of one sweep.
+	BatchSize int32 `env:"SIGNER_EXPIRY_SWEEP_BATCH_SIZE" envDefault:"200" validate:"gte=1,lte=10000"`
+	// Timeout bounds one statement of the sweep, so a wedged database ends the
+	// pass and the next interval tries again.
+	Timeout time.Duration `env:"SIGNER_EXPIRY_SWEEP_TIMEOUT" envDefault:"30s" validate:"gt=0"`
+}
+
 // PairingConfig configures the one in-memory enrollment attempt an API
 // process may hold.
 type PairingConfig struct {
@@ -335,6 +353,7 @@ type SignerEnv struct {
 	Postgres     PostgresConfig
 	SignerData   SignerDataConfig
 	HubSession   HubSessionConfig
+	Expiry       ExpirySweepConfig
 	Health       SignerHealthConfig
 	Metrics      SignerMetricsConfig
 	Reporter     ReporterConfig

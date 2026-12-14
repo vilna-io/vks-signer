@@ -82,6 +82,7 @@ Table "vaults" {
   }
 
   Indexes {
+    (expires_at, vault_id) [type: btree, name: "vaults_expiry_sweep_idx"]
     (received_at, vault_id) [type: btree, name: "vaults_page_idx"]
   }
 }
@@ -228,6 +229,7 @@ Table "transactions" {
 
   Indexes {
     (account_id, key_epoch) [type: btree, name: "transactions_epoch_fkey_idx"]
+    (expires_at, intent_id) [type: btree, name: "transactions_expiry_sweep_idx"]
     (received_at, intent_id) [type: btree, name: "transactions_page_idx"]
   }
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	transportexpirysweep "github.com/vilna-io/vks-signer/internal/transport/expirysweep"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
@@ -91,5 +92,27 @@ func WireReconciler(
 
 		ProvideHandle,
 		ProvideClock,
+	))
+}
+
+// WireExpirySweep builds the loop that retires undecided transactions and
+// invitations whose window closed. It needs only the repositories and the
+// clock, so it is its own injector and shares nothing with the supervisor's
+// graph. The watchdog track arrives from the caller for the reason the
+// supervisor's does: it is registered and armed around this call.
+func WireExpirySweep(
+	pool *pgxpool.Pool,
+	cfg config.ExpirySweepConfig,
+	track *watchdog.Track,
+) *transportexpirysweep.Loop {
+	panic(wire.Build(
+		postgres.ProviderSet,
+
+		ProvideHandle,
+		ProvideClock,
+		ProvideExpiryTransactions,
+		ProvideExpiryVaults,
+		ProvideExpirySweeper,
+		ProvideExpirySweepLoop,
 	))
 }

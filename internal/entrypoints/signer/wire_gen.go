@@ -17,6 +17,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	"github.com/vilna-io/vks-signer/internal/transport/expirysweep"
 	announcementresponder2 "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 	"google.golang.org/grpc/credentials"
 )
@@ -215,4 +216,21 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)
 	return ceremonies
+}
+
+// WireExpirySweep builds the loop that retires undecided transactions and
+// invitations whose window closed. It needs only the repositories and the
+// clock, so it is its own injector and shares nothing with the supervisor's
+// graph. The watchdog track arrives from the caller for the reason the
+// supervisor's does: it is registered and armed around this call.
+func WireExpirySweep(pool *pgxpool.Pool, cfg config.ExpirySweepConfig, track *watchdog.Track) *expirysweep.Loop {
+	handle := ProvideHandle(pool)
+	transactionRepo := postgres.NewTransactionRepo(handle)
+	transactionStore := ProvideExpiryTransactions(transactionRepo)
+	vaultRepo := postgres.NewVaultRepo(handle)
+	vaultStore := ProvideExpiryVaults(vaultRepo)
+	v := ProvideClock()
+	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, cfg, v, track)
+	loop := ProvideExpirySweepLoop(sweeper, cfg)
+	return loop
 }
