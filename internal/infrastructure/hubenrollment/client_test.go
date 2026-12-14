@@ -65,7 +65,24 @@ func TestHubRefusalsBecomeTheirOwnClasses(t *testing.T) {
 		sentinel  error
 		transient bool
 	}{
-		{codes.InvalidArgument, pairing.ErrTokenRefused, false}, {codes.Unauthenticated, pairing.ErrTokenRefused, false}, {codes.PermissionDenied, pairing.ErrTokenRefused, false}, {codes.AlreadyExists, pairing.ErrIdentityRejected, false}, {codes.Unavailable, pairing.ErrHubUnavailable, true}, {codes.DeadlineExceeded, pairing.ErrHubUnavailable, true}, {codes.Internal, pairing.ErrHubUnavailable, false}, {codes.Unknown, pairing.ErrHubUnavailable, false}, {codes.Canceled, pairing.ErrHubUnavailable, false},
+		// The Hub answers an unknown, expired or already used token with one code:
+		// FailedPrecondition (enrollment.token_invalid, Precondition kind).
+		{codes.FailedPrecondition, pairing.ErrTokenRefused, false},
+		{codes.InvalidArgument, pairing.ErrTokenRefused, false},
+		{codes.Unauthenticated, pairing.ErrTokenRefused, false},
+		{codes.PermissionDenied, pairing.ErrTokenRefused, false},
+		{codes.AlreadyExists, pairing.ErrIdentityRejected, false},
+		{codes.Unavailable, pairing.ErrHubUnavailable, true},
+		{codes.DeadlineExceeded, pairing.ErrHubUnavailable, true},
+		{codes.Canceled, pairing.ErrHubUnavailable, false},
+		{codes.Unknown, pairing.ErrHubUnavailable, false},
+		{codes.NotFound, pairing.ErrHubUnavailable, false},
+		{codes.Aborted, pairing.ErrHubUnavailable, false},
+		{codes.ResourceExhausted, pairing.ErrHubUnavailable, false},
+		{codes.OutOfRange, pairing.ErrHubUnavailable, false},
+		{codes.Unimplemented, pairing.ErrHubUnavailable, false},
+		{codes.Internal, pairing.ErrHubUnavailable, false},
+		{codes.DataLoss, pairing.ErrHubUnavailable, false},
 	} {
 		t.Run(test.code.String(), func(t *testing.T) {
 			t.Parallel()

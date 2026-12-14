@@ -136,7 +136,9 @@ func (c *Client) Complete(
 // pins the absence against a hostile peer.
 func classify(err error) error {
 	switch status.Code(err) {
-	case codes.InvalidArgument, codes.Unauthenticated, codes.PermissionDenied:
+	case codes.FailedPrecondition, codes.InvalidArgument, codes.Unauthenticated, codes.PermissionDenied:
+		// FailedPrecondition is the Hub's enrollment.token_invalid: the token is unknown,
+		// expired or already used, answered identically for all three.
 		return refused()
 	case codes.AlreadyExists:
 		return werr.Wrapf(pairing.ErrIdentityRejected, "the Hub rejected this signer identity")
@@ -150,7 +152,6 @@ func classify(err error) error {
 		codes.Unknown,
 		codes.NotFound,
 		codes.ResourceExhausted,
-		codes.FailedPrecondition,
 		codes.Aborted,
 		codes.OutOfRange,
 		codes.Unimplemented,
