@@ -140,7 +140,9 @@ func classify(err error) error {
 		// FailedPrecondition is the Hub's enrollment.token_invalid: the token is unknown,
 		// expired or already used, answered identically for all three.
 		return refused()
-	case codes.AlreadyExists:
+	case codes.Aborted:
+		// The Hub's enrollment table answers a conflict as Aborted; on these RPCs it
+		// is a signer identity already enrolled under a different enrollment.
 		return werr.Wrapf(pairing.ErrIdentityRejected, "the Hub rejected this signer identity")
 	case codes.Unavailable, codes.DeadlineExceeded:
 		return werr.Wrapf(
@@ -152,7 +154,7 @@ func classify(err error) error {
 		codes.Unknown,
 		codes.NotFound,
 		codes.ResourceExhausted,
-		codes.Aborted,
+		codes.AlreadyExists,
 		codes.OutOfRange,
 		codes.Unimplemented,
 		codes.Internal,

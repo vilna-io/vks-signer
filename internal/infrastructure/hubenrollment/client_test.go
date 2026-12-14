@@ -71,13 +71,15 @@ func TestHubRefusalsBecomeTheirOwnClasses(t *testing.T) {
 		{codes.InvalidArgument, pairing.ErrTokenRefused, false},
 		{codes.Unauthenticated, pairing.ErrTokenRefused, false},
 		{codes.PermissionDenied, pairing.ErrTokenRefused, false},
-		{codes.AlreadyExists, pairing.ErrIdentityRejected, false},
+		// The Hub answers a signer identity already enrolled under another
+		// enrollment as a conflict, which its enrollment table maps to Aborted.
+		{codes.Aborted, pairing.ErrIdentityRejected, false},
+		{codes.AlreadyExists, pairing.ErrHubUnavailable, false},
 		{codes.Unavailable, pairing.ErrHubUnavailable, true},
 		{codes.DeadlineExceeded, pairing.ErrHubUnavailable, true},
 		{codes.Canceled, pairing.ErrHubUnavailable, false},
 		{codes.Unknown, pairing.ErrHubUnavailable, false},
 		{codes.NotFound, pairing.ErrHubUnavailable, false},
-		{codes.Aborted, pairing.ErrHubUnavailable, false},
 		{codes.ResourceExhausted, pairing.ErrHubUnavailable, false},
 		{codes.OutOfRange, pairing.ErrHubUnavailable, false},
 		{codes.Unimplemented, pairing.ErrHubUnavailable, false},
