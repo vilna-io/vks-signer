@@ -182,7 +182,7 @@ func TestCompleteRetriesLostResponseOverRealTLS(t *testing.T) {
 
 func TestConfirmationFinalRPCFailureDoesNotRetry(t *testing.T) {
 	t.Parallel()
-	for _, code := range []codes.Code{codes.Internal, codes.Unknown, codes.Unauthenticated, codes.AlreadyExists} {
+	for _, code := range []codes.Code{codes.Internal, codes.Unknown, codes.Unauthenticated, codes.Aborted} {
 		t.Run(code.String(), func(t *testing.T) {
 			t.Parallel()
 			exchange := newExchange(t)
