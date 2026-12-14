@@ -2,9 +2,11 @@ package announcementresponder
 
 import (
 	"context"
+	"errors"
 
 	"github.com/gokern/panics"
 	"github.com/gokern/werr/v2"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -106,10 +108,26 @@ func (s *session) deliver(ctx context.Context, item mpcItem) {
 	}
 }
 
+// failureLevel is the level of the log line for a relay unit whose handling failed. A unit
+// whose context ended because the session did -- the Hub closed the stream, or
+// the process is stopping -- was interrupted, not broken: whatever the handler
+// was reading failed with the cancellation, and the unit stays due on the Hub,
+// which redelivers it after the reconnect. That is the ordinary end of a
+// session, logged at debug like the session's own end; any other failure,
+// storage included, is still an error.
+func failureLevel(ctx context.Context, err error) zerolog.Level {
+	ended := ctx.Err()
+	if ended != nil && errors.Is(err, ended) {
+		return zerolog.DebugLevel
+	}
+
+	return zerolog.ErrorLevel
+}
+
 func (s *session) deliverEnvelope(ctx context.Context, envelope pairing.Envelope) {
 	answer, err := s.mpcReactions.Deliver(ctx, envelope)
 	if err != nil {
-		log.Error().Err(err).Str("envelope", envelope.String()).
+		log.WithLevel(failureLevel(ctx, err)).Err(err).Str("envelope", envelope.String()).
 			Msg("relay delivery failed, leaving it unacknowledged")
 
 		return
@@ -125,7 +143,7 @@ func (s *session) deliverEnvelope(ctx context.Context, envelope pairing.Envelope
 func (s *session) deliverTerminal(ctx context.Context, terminal pairing.ProtocolError) {
 	err := s.mpcReactions.Terminate(ctx, terminal)
 	if err != nil {
-		log.Error().Err(err).Str("attempt_id", terminal.AttemptID.String()).
+		log.WithLevel(failureLevel(ctx, err)).Err(err).Str("attempt_id", terminal.AttemptID.String()).
 			Str("code", terminal.Code.String()).
 			Msg("could not end the attempt the Hub reported")
 	}
@@ -134,7 +152,7 @@ func (s *session) deliverTerminal(ctx context.Context, terminal pairing.Protocol
 func (s *session) deliverExtend(ctx context.Context, extend leaseExtension) {
 	err := s.mpcReactions.ExtendLease(ctx, extend.attemptID, extend.announcedUnixMs)
 	if err != nil {
-		log.Error().Err(err).Str("attempt_id", extend.attemptID.String()).
+		log.WithLevel(failureLevel(ctx, err)).Err(err).Str("attempt_id", extend.attemptID.String()).
 			Msg("extending a live attempt's lease failed, leaving it at its current term")
 	}
 }
@@ -146,7 +164,7 @@ func (s *session) deliverExtend(ctx context.Context, extend leaseExtension) {
 func (s *session) deliverAbort(ctx context.Context, abort pairing.CeremonyAbort) {
 	err := s.mpcReactions.Abort(ctx, abort)
 	if err != nil {
-		log.Error().Err(err).Str("attempt_id", abort.AttemptID.String()).
+		log.WithLevel(failureLevel(ctx, err)).Err(err).Str("attempt_id", abort.AttemptID.String()).
 			Msg("ending the attempt the Hub aborted failed")
 	}
 }
@@ -154,7 +172,7 @@ func (s *session) deliverAbort(ctx context.Context, abort pairing.CeremonyAbort)
 func (s *session) deliverStored(ctx context.Context, receipt pairing.RelayReceipt) {
 	err := s.mpcReactions.Stored(ctx, receipt)
 	if err != nil {
-		log.Error().Err(err).Str("message_id", receipt.MessageID.String()).
+		log.WithLevel(failureLevel(ctx, err)).Err(err).Str("message_id", receipt.MessageID.String()).
 			Msg("handling a Hub stored receipt failed")
 	}
 }
