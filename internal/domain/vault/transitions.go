@@ -72,7 +72,8 @@ func (s State) Accepted() bool { return s == StateAccepted }
 // the same reason.
 func (s State) AwaitingDecision() bool { return s == StateInvited }
 
-// Expired reports whether the vault is recorded past its window. Nothing in
-// this signer writes the state; the predicate exists because the decide path
-// answers it distinctly from a still-running window.
+// Expired reports whether the vault is recorded past its window. The state is
+// written by the expiry sweep (workers/expirysweep), not by a domain command, so
+// no transition leads to it; the decide path answers it distinctly from a
+// still-running window.
 func (s State) Expired() bool { return s == StateExpired }

@@ -14,7 +14,9 @@ import (
 // stateTransitions governs manager decisions, signing adoption, and results.
 // Signing can repoint to a replacement attempt without failing the parent.
 // Ingress refusals become terminal records so redelivery receives the same answer.
-// Time-window expiry is checked at decision and adoption boundaries.
+// Time-window expiry is checked at decision and adoption boundaries, and an
+// undecided or unsigned intent past its window is moved to expired by the
+// expiry sweep.
 var stateTransitions = transition.New(map[State][]State{
 	StatePendingDecision:        {StateApproved, StateRejected, StateFailed},
 	StateApproved:               {StateSigning},
@@ -179,7 +181,8 @@ func (t *Transaction) RefusedAtIngress() bool {
 func (s State) AwaitingDecision() bool { return s == StatePendingDecision }
 
 // Expired reports whether the transaction is recorded past its window.
-// Nothing in this signer writes the state; the predicate exists because the
+// The state is written by the expiry sweep (workers/expirysweep), not by a
+// domain command, so no transition leads to it; the predicate exists because the
 // decide path answers it distinctly from a still-running window.
 func (s State) Expired() bool { return s == StateExpired }
 

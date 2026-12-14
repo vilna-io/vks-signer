@@ -136,10 +136,23 @@ WHERE coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sq
 -- expired intent failed to be decided or signed in time, and the code is the
 -- reason a reader will see. The decision, attempt and result columns are left
 -- exactly as the state's three allowed shapes admit.
+--
+-- One call retires at most batch_limit intents, the longest overdue first. The
+-- rows are locked SKIP LOCKED, so a decision in flight on an intent (which
+-- holds its row) is left for the next sweep rather than waited for, and two
+-- sweeps running at once take disjoint batches. The caller repeats while a
+-- batch comes back full.
 -- name: TransactionExpireSweep :execrows
 UPDATE transactions
 SET state = 'expired',
     failure_code = 'expired',
     updated_at = sqlc.arg('now')
-WHERE state IN ('pending_decision', 'approved')
-  AND expires_at <= sqlc.arg('now');
+WHERE intent_id IN (
+    SELECT due.intent_id
+    FROM transactions AS due
+    WHERE due.state IN ('pending_decision', 'approved')
+      AND due.expires_at <= sqlc.arg('now')
+    ORDER BY due.expires_at, due.intent_id
+    LIMIT sqlc.arg('batch_limit')::bigint
+    FOR UPDATE SKIP LOCKED
+);

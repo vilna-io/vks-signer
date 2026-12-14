@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -242,7 +243,7 @@ func TestVaultRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.True(t, inserted)
 
 	sweptAt := now.Add(2 * time.Hour)
-	affected, err := repo.ExpireSweep(t.Context(), sweptAt)
+	affected, err := repo.ExpireSweep(t.Context(), sweptAt, 100)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), affected)
 
@@ -255,6 +256,161 @@ func TestVaultRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	found, _, err = repo.GetByVaultID(t.Context(), open.VaultID)
 	require.NoError(t, err)
 	require.Equal(t, vault.StateInvited, found.State)
+}
+
+// A sweep retires one bounded batch, the longest overdue first, and says how
+// many it took: the caller's loop reads a full batch as "there may be more".
+func TestVaultRepo_ExpireSweepRetiresOneBoundedBatchOldestFirst(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	repo := postgres.NewVaultRepo(postgres.NewHandle(testDB.owner))
+	now := repositoryTestTime()
+
+	// Inserted newest first, so insertion order cannot be what the sweep follows.
+	overdue := make([]*vault.Vault, 0, 3)
+
+	for index, hours := range []int{3, 1, 2} {
+		value := repositoryTestVault(uuid.MustParse(fmt.Sprintf("01993c3c-0000-7000-8000-0000000001%02d", index)))
+		value.ReceivedAt = now
+		value.ExpiresAt = now.Add(time.Duration(hours) * time.Hour)
+
+		inserted, err := repo.Insert(t.Context(), value)
+		require.NoError(t, err)
+		require.True(t, inserted)
+
+		overdue = append(overdue, value)
+	}
+
+	sweptAt := now.Add(4 * time.Hour)
+
+	affected, err := repo.ExpireSweep(t.Context(), sweptAt, 2)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), affected, "the batch was not bounded by its limit")
+
+	states := func() []vault.State {
+		out := make([]vault.State, 0, len(overdue))
+
+		for _, value := range overdue {
+			found, _, getErr := repo.GetByVaultID(t.Context(), value.VaultID)
+			require.NoError(t, getErr)
+
+			out = append(out, found.State)
+		}
+
+		return out
+	}
+
+	require.Equal(t, []vault.State{vault.StateInvited, vault.StateExpired, vault.StateExpired}, states(),
+		"the batch did not take the longest overdue first")
+
+	affected, err = repo.ExpireSweep(t.Context(), sweptAt, 2)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), affected)
+
+	affected, err = repo.ExpireSweep(t.Context(), sweptAt, 2)
+	require.NoError(t, err)
+	require.Zero(t, affected, "a drained sweep still reported work")
+}
+
+// Two sweeps running at once must not wait on each other's rows or take the
+// same ones: a batch another transaction holds is left for it, and the second
+// sweep takes the rest.
+func TestVaultRepo_ExpireSweepSkipsRowsAnotherTransactionHolds(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	database := postgres.NewHandle(testDB.owner)
+	repo := postgres.NewVaultRepo(database)
+	now := repositoryTestTime()
+
+	var held, free *vault.Vault
+
+	for index, hours := range []int{1, 2} {
+		value := repositoryTestVault(uuid.MustParse(fmt.Sprintf("01993c3c-0000-7000-8000-0000000002%02d", index)))
+		value.ReceivedAt = now
+		value.ExpiresAt = now.Add(time.Duration(hours) * time.Hour)
+
+		inserted, err := repo.Insert(t.Context(), value)
+		require.NoError(t, err)
+		require.True(t, inserted)
+
+		if index == 0 {
+			held = value
+		} else {
+			free = value
+		}
+	}
+
+	// A decision in flight holds its vault's row for its whole transaction.
+	locker, err := testDB.owner.Begin(t.Context())
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = locker.Rollback(context.WithoutCancel(t.Context())) })
+
+	_, err = locker.Exec(t.Context(), `SELECT 1 FROM vaults WHERE vault_id = $1 FOR UPDATE`, held.VaultID.UUID())
+	require.NoError(t, err)
+
+	other := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+	sweeper := postgres.NewVaultRepo(postgres.NewHandle(other))
+
+	affected, err := sweeper.ExpireSweep(t.Context(), now.Add(3*time.Hour), 10)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), affected, "the sweep waited on, or took, the row a decision holds")
+
+	found, _, err := repo.GetByVaultID(t.Context(), free.VaultID)
+	require.NoError(t, err)
+	require.Equal(t, vault.StateExpired, found.State)
+}
+
+func TestTransactionRepo_ExpireSweepRetiresOneBoundedBatchOldestFirst(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	database := postgres.NewHandle(testDB.owner)
+	repo := postgres.NewTransactionRepo(database)
+	now := repositoryTestTime()
+
+	_, seeded := repositoryTestSeededAccount(t, database)
+
+	overdue := make([]*transactiondomain.Transaction, 0, 3)
+
+	for index, hours := range []int{3, 1, 2} {
+		value := repositoryTestTransaction(
+			uuid.MustParse(fmt.Sprintf("01993c3c-0000-7000-8000-0000000003%02d", index)),
+			seeded.AccountID, []byte{0x00, byte(index + 1)})
+		value.ReceivedAt = now
+		value.ExpiresAt = now.Add(time.Duration(hours) * time.Hour)
+
+		inserted, err := repo.Insert(t.Context(), value)
+		require.NoError(t, err)
+		require.True(t, inserted)
+
+		overdue = append(overdue, value)
+	}
+
+	sweptAt := now.Add(4 * time.Hour)
+
+	affected, err := repo.ExpireSweep(t.Context(), sweptAt, 2)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), affected, "the batch was not bounded by its limit")
+
+	states := make([]transactiondomain.State, 0, len(overdue))
+
+	for _, value := range overdue {
+		found, _, getErr := repo.GetByIntentID(t.Context(), value.IntentID)
+		require.NoError(t, getErr)
+
+		states = append(states, found.State)
+	}
+
+	require.Equal(t, []transactiondomain.State{
+		transactiondomain.StatePendingDecision, transactiondomain.StateExpired, transactiondomain.StateExpired,
+	}, states, "the batch did not take the longest overdue first")
+
+	affected, err = repo.ExpireSweep(t.Context(), sweptAt, 2)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), affected)
 }
 
 // Create is the one door through the account/first-epoch creation circle, and
@@ -976,7 +1132,7 @@ func TestTransactionRepo_ExpireSweepRetiresUndecidedWindows(t *testing.T) {
 	require.True(t, inserted)
 
 	sweptAt := now.Add(2 * time.Hour)
-	affected, err := repo.ExpireSweep(t.Context(), sweptAt)
+	affected, err := repo.ExpireSweep(t.Context(), sweptAt, 100)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), affected)
 

@@ -142,12 +142,17 @@ func (r *VaultRepo) Count(ctx context.Context, states ...vault.State) (int64, er
 	return count, nil
 }
 
-// ExpireSweep retires invitations whose window elapsed without a manager
-// decision. It runs on the plain client, not a caller's transaction: the
-// sweep is a background repair over every due row at once, and nothing
-// downstream reads the rows it touched inside the same transaction.
-func (r *VaultRepo) ExpireSweep(ctx context.Context, now time.Time) (int64, error) {
-	affected, err := r.sql.VaultExpireSweep(ctx, r.Client(ctx), pgconv.Timestamptz(now))
+// ExpireSweep retires up to limit invitations whose window elapsed without a
+// manager decision, the longest overdue first, and reports how many it retired:
+// a full batch means more may be due. It runs on the plain client, not a
+// caller's transaction: the sweep is a background repair, nothing downstream
+// reads the rows it touched inside the same transaction, and rows another
+// transaction holds are left for the next call.
+func (r *VaultRepo) ExpireSweep(ctx context.Context, now time.Time, limit int32) (int64, error) {
+	affected, err := r.sql.VaultExpireSweep(ctx, r.Client(ctx), sqlc.VaultExpireSweepParams{
+		Now:        pgconv.Timestamptz(now),
+		BatchLimit: int64(limit),
+	})
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "expiring vault invitations")
 	}

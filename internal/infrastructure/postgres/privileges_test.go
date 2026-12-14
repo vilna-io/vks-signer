@@ -83,3 +83,32 @@ func TestTheSignerRoleCannotInsertAForgedManagerDecision(t *testing.T) {
 		intentID, accountID, []byte("exact intent"), hashValue('3'), now, now.Add(time.Hour))
 	require.NoError(t, err, "the signer role can no longer announce a transaction at all")
 }
+
+// The expiry sweep is the signer process's job, and what it needs on a vault is
+// the state and the touch time and nothing else: it can retire an invitation,
+// and it still cannot dress one up as a decision the manager never made.
+func TestTheSignerRoleCanExpireButNotDecideAVault(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	signer := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
+
+	now := time.Date(2026, time.September, 6, 13, 0, 0, 0, time.UTC)
+	vaultID := uuid.Must(uuid.NewV7())
+
+	_, err := signer.Exec(t.Context(), `
+		INSERT INTO vaults (
+			vault_id, vault_hash, state, manifest_canonical,
+			received_at, expires_at, created_at, updated_at
+		) VALUES ($1, $2, 'invited', $3, $4, $5, $4, $4)`,
+		vaultID, hashValue('1'), []byte("manifest canonical"), now, now.Add(time.Hour))
+	require.NoError(t, err)
+
+	_, err = signer.Exec(t.Context(), `UPDATE vaults SET decision = 'accepted' WHERE vault_id = $1`, vaultID)
+	require.Equal(t, "42501", postgresCode(t, err), "the signer role wrote a vault decision")
+
+	tag, err := signer.Exec(t.Context(),
+		`UPDATE vaults SET state = 'expired', updated_at = $2 WHERE vault_id = $1`, vaultID, now.Add(2*time.Hour))
+	require.NoError(t, err, "the signer role cannot retire an invitation whose window closed")
+	require.Equal(t, int64(1), tag.RowsAffected())
+}

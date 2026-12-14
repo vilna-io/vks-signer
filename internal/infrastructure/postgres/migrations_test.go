@@ -461,6 +461,8 @@ func TestFreshSchema(t *testing.T) {
 	}
 	for _, index := range []string{
 		"vaults_page_idx",
+		"vaults_expiry_sweep_idx",
+		"transactions_expiry_sweep_idx",
 		"accounts_page_idx",
 		"account_epochs_one_active_per_account_key",
 		"key_material_one_active_per_account_key",
@@ -1981,8 +1983,12 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 	require.NoError(t, err, "API must mutate manager decision columns")
 	_, err = api.Exec(t.Context(), "UPDATE vaults SET manifest_canonical = manifest_canonical WHERE false")
 	require.Equal(t, "42501", postgresCode(t, err), "API must not rewrite immutable vault bytes")
-	_, err = signer.Exec(t.Context(), "UPDATE vaults SET state = state WHERE false")
-	require.Equal(t, "42501", postgresCode(t, err), "signer must not mutate vault lifecycle columns")
+	_, err = signer.Exec(t.Context(), "UPDATE vaults SET state = state, updated_at = updated_at WHERE false")
+	require.NoError(t, err, "signer must retire an invitation whose window closed")
+	_, err = signer.Exec(t.Context(), "UPDATE vaults SET decision = decision WHERE false")
+	require.Equal(t, "42501", postgresCode(t, err), "signer must not write a vault decision")
+	_, err = signer.Exec(t.Context(), "UPDATE vaults SET expires_at = expires_at WHERE false")
+	require.Equal(t, "42501", postgresCode(t, err), "signer must not move a vault's window")
 
 	assertCrossRoleTransitions(t, testDB.owner, api, signer)
 

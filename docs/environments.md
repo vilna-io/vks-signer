@@ -122,6 +122,15 @@ by the validate tag; the comment above explains why it must hold.
    - `SIGNER_MPC_QUEUE_CAPACITY` (default: `64`) - MPCQueueCapacity bounds the ordered relay ingress.
    - `SIGNER_SESSION_DRAIN_TIMEOUT` (default: `10s`) - DrainTimeout bounds each step of the bounded shutdown sequence.
  - 
+   - `SIGNER_EXPIRY_SWEEP_INTERVAL` (default: `10s`) - Interval is the pause between two sweeps. It is also how late a lapsed
+window can read as still open on the management API, so keep it short;
+the decision endpoints refuse a lapsed window on their own regardless.
+   - `SIGNER_EXPIRY_SWEEP_BATCH_SIZE` (default: `200`) - BatchSize caps how many rows of each kind one statement retires. A sweep
+repeats until a batch comes back short, so this bounds the lock time and
+the transaction size of one statement, not the work of one sweep.
+   - `SIGNER_EXPIRY_SWEEP_TIMEOUT` (default: `30s`) - Timeout bounds one statement of the sweep, so a wedged database ends the
+pass and the next interval tries again.
+ - 
    - `HEALTH_PORT` (default: `8003`) - Port is the probe server's listen port (startupz/livez/readyz). Zero
 binds an ephemeral port, which is what tests use.
  - 

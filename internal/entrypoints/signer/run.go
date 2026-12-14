@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersexpirysweep "github.com/vilna-io/vks-signer/internal/workers/expirysweep"
 )
 
 const binaryName = "signer"
@@ -112,6 +113,18 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	// statement's shape.
 	//nolint:staticcheck // SA4006 false positive, verified above.
 	loopTrack := dog.Track("supervisor_loop", watchdog.NoStuckUnit(livenessWindow))
+
+	// The expiry sweep proves each of its statements against a window derived
+	// from its own cadence and statement bound.
+	//
+	// SA4006 fires here for the reason it fires on loopTrack above: the value
+	// is read at the WireExpirySweep call below, on the one non-error path.
+	//
+	//nolint:staticcheck // SA4006 false positive, see above.
+	expiryTrack := dog.Track(
+		"expiry_sweep",
+		watchdog.MaxSilence(workersexpirysweep.LivenessWindow(cfg.Expiry.Interval, cfg.Expiry.Timeout)),
+	)
 
 	if observe.watchdog != nil {
 		observe.watchdog(dog)
@@ -255,6 +268,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	tasks := taskgroup.New()
 	tasks.Add(taskgroup.SignalTask())
 	tasks.Add(supervisor.Task(withdrawReadiness))
+	tasks.Add(WireExpirySweep(pool, cfg.Expiry, expiryTrack).Task())
 
 	// Step 9: probez.MarkReady() immediately before the root taskgroup runs.
 	// After every local check has passed and the supervisor exists,
