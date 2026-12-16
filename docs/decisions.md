@@ -18,7 +18,7 @@ is dated when it was decided.
 **Decision.**
 - A down is safe to run or it refuses. Safe is the inverse of its own up, or a statement over data that is rebuilt or restored, marked `-- lint:safe-down <reason>`. Refusing is a `DO` block that raises while the data exists. The banner is gone; `000017` carries `lint:safe-down`.
 - Every migration file, up and down, opens with `SET LOCAL lock_timeout = '5s'` and `SET LOCAL statement_timeout = '60s'`; a concurrent index build and a `DO` block that commits its own batches are the exceptions. Applied files take the preamble in place: the migration tool records the version number and never the text, and the preamble changes no object.
-- `mise run lint:persistence` enforces both.
+- `mise run lint:persistence` enforces both. This replaces the down-migration part of entry 7, whose other conventions stand.
 
 **Consequences.** No schema object changes. A migration that cannot take its lock within five seconds fails and is retried instead of stalling the table.
 
@@ -334,7 +334,7 @@ audience in its type, and a new lookup returns a found flag.
 
 ## 5. Domain packages declare a kind, and a refused transition keeps its table error
 
-**Date:** 2026-12-07 · **Status:** accepted; its down-migration convention is superseded by 16
+**Date:** 2026-12-07 · **Status:** accepted
 
 **Context.** The domain packages mix entities, stored values and read models, and the
 rules that fit one do not fit another. Package comments described the errors, but not
