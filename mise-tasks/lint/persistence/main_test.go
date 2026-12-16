@@ -695,8 +695,15 @@ func TestN8InlineStatements(t *testing.T) {
 func TestN7Migrations(t *testing.T) {
 	t.Parallel()
 
-	pair := func(name, up, down string) map[string]string {
+	const timeouts = "SET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '60s';\n"
+
+	// bare writes the pair as given; pair opens both files with the timeouts every
+	// migration carries, so a case about something else reads only its own subject.
+	bare := func(name, up, down string) map[string]string {
 		return map[string]string{migDir + name + ".up.sql": up, migDir + name + ".down.sql": down}
+	}
+	pair := func(name, up, down string) map[string]string {
+		return bare(name, timeouts+up, timeouts+down)
 	}
 
 	merge := func(sets ...map[string]string) map[string]string {
@@ -721,7 +728,10 @@ func TestN7Migrations(t *testing.T) {
 
 		files := merge(
 			pair("000001_things_table", "SELECT 1;", "SELECT 1;"),
-			map[string]string{migDir + "000002_create_other.up.sql": "SELECT 1;", migDir + "notes.sql": "SELECT 1;"},
+			map[string]string{
+				migDir + "000002_create_other.up.sql": timeouts + "SELECT 1;",
+				migDir + "notes.sql":                  "SELECT 1;",
+			},
 		)
 		findings := repository(t, files)
 		require.Len(t, findings, 4, strings.Join(findings, "\n"))
@@ -741,7 +751,7 @@ func TestN7Migrations(t *testing.T) {
 				t,
 				repository(t, pair("000001_create_t", anonymous, "DROP TABLE t;")),
 				"N7",
-				"000001_create_t.up.sql:2",
+				"000001_create_t.up.sql:4",
 				"anonymous CHECK",
 			)
 		},
@@ -754,8 +764,8 @@ func TestN7Migrations(t *testing.T) {
 			map[string]string{highWaterPath: "1\n"})
 		require.Empty(t, repository(t, files))
 
-		files[migDir+"000002_add_u.up.sql"] = "CREATE TABLE u (a int CHECK (a > 0));"
-		files[migDir+"000002_add_u.down.sql"] = "DROP TABLE u;"
+		files[migDir+"000002_add_u.up.sql"] = timeouts + "CREATE TABLE u (a int CHECK (a > 0));"
+		files[migDir+"000002_add_u.down.sql"] = timeouts + "DROP TABLE u;"
 		only(t, repository(t, files), "000002_add_u.up.sql")
 	})
 
@@ -765,7 +775,7 @@ func TestN7Migrations(t *testing.T) {
 		up := "CREATE TABLE t (\n  a int NOT NULL DEFAULT 0,\n  -- lint:default-ok library table vendored contract\n  b int NOT NULL DEFAULT 1\n);\n" +
 			"ALTER TABLE t ADD COLUMN c int NOT NULL DEFAULT 0;\nALTER TABLE t ALTER COLUMN c DROP DEFAULT;\n" +
 			"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO r;\n"
-		only(t, repository(t, pair("000001_create_t", up, "DROP TABLE t;")), "000001_create_t.up.sql:2", "DEFAULT")
+		only(t, repository(t, pair("000001_create_t", up, "DROP TABLE t;")), "000001_create_t.up.sql:4", "DEFAULT")
 	})
 
 	t.Run("identity columns and the short ADD form are not domain defaults", func(t *testing.T) {
@@ -778,54 +788,98 @@ func TestN7Migrations(t *testing.T) {
 	t.Run("DROP without the COLUMN keyword is destructive, DROP CONSTRAINT is not", func(t *testing.T) {
 		t.Parallel()
 
-		findings := repository(t, pair("000002_alter_t", "SELECT 1;", "ALTER TABLE t DROP b;"))
-		require.Len(t, findings, 2, strings.Join(findings, "\n"))
+		only(
+			t,
+			repository(t, pair("000002_alter_t", "SELECT 1;", "ALTER TABLE t DROP b;")),
+			"refuses on populated data",
+		)
 		require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", "ALTER TABLE t DROP CONSTRAINT t_b_check;")))
 	})
 
-	t.Run("a destructive down needs the banner, the inverse of a create does not", func(t *testing.T) {
-		t.Parallel()
+	t.Run(
+		"a destructive down refuses or says why it is safe, the inverse of a create does neither",
+		func(t *testing.T) {
+			t.Parallel()
 
-		inverse := pair("000001_create_t", "CREATE TABLE t (a int);", "DROP TABLE IF EXISTS t;")
-		require.Empty(t, repository(t, inverse))
+			inverse := pair("000001_create_t", "CREATE TABLE t (a int);", "DROP TABLE IF EXISTS t;")
+			require.Empty(t, repository(t, inverse))
 
-		for name, down := range map[string]string{
-			"drop column": "ALTER TABLE t DROP COLUMN IF EXISTS a;",
-			"update":      "UPDATE t SET a = NULL;",
-			"delete":      "DELETE FROM t;",
-			"truncate":    "TRUNCATE t;",
-			"drop other":  "DROP TABLE IF EXISTS other;",
-		} {
-			findings := repository(t, pair("000002_alter_t", "SELECT 1;", down))
-			require.Len(t, findings, 2, name+": "+strings.Join(findings, "\n"))
+			for name, down := range map[string]string{
+				"drop column": "ALTER TABLE t DROP COLUMN IF EXISTS a;",
+				"update":      "UPDATE t SET a = NULL;",
+				"delete":      "DELETE FROM t;",
+				"truncate":    "TRUNCATE t;",
+				"drop other":  "DROP TABLE IF EXISTS other;",
+			} {
+				only(
+					t,
+					repository(t, pair("000002_alter_t", "SELECT 1;", down)),
+					"refuses on populated data",
+					"lint:safe-down",
+				)
 
-			banner := "-- Irreversible data loss: " + name + ". Recover by rolling forward with a new migration.\n"
-			only(t, repository(t, pair("000002_alter_t", "SELECT 1;", banner+down)), "must refuse")
+				refusing := "DO $$ BEGIN IF EXISTS (SELECT 1 FROM t) THEN RAISE EXCEPTION 'refusing'; END IF; END $$;\n"
+				require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", refusing+down)), name)
 
-			refusing := "DO $$ BEGIN IF EXISTS (SELECT 1 FROM t) THEN RAISE EXCEPTION 'refusing'; END IF; END $$;\n"
-			require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", banner+refusing+down)), name)
+				safe := "-- lint:safe-down the loop rewrites this state on its next cycle\n" + down
+				require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", safe)), name)
+			}
+		},
+	)
 
-			lossy := "-- lint:lossy-down a test pins the downgrade\n" + banner + down
-			require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", lossy)), name)
-		}
-	})
-
-	t.Run("a down that refuses carries the banner even when it deletes nothing", func(t *testing.T) {
+	t.Run("a down that refuses and destroys nothing needs no marker", func(t *testing.T) {
 		t.Parallel()
 
 		refusing := "DO $$ BEGIN IF EXISTS (SELECT 1 FROM t) THEN RAISE EXCEPTION 'refusing'; END IF; END $$;\nDROP INDEX t_a_idx;\n"
-		only(t, repository(t, pair("000002_alter_t", "SELECT 1;", refusing)), "banner")
-		require.Empty(
-			t,
-			repository(t, pair("000002_alter_t", "SELECT 1;", "-- Irreversible data loss: x. Recover.\n"+refusing)),
-		)
+		require.Empty(t, repository(t, pair("000002_alter_t", "SELECT 1;", refusing)))
 	})
 
-	t.Run("a lossy-down marker without a reason is not an exception", func(t *testing.T) {
+	t.Run("a safe-down marker without a reason is not an exception", func(t *testing.T) {
 		t.Parallel()
 
-		down := "-- lint:lossy-down\n-- Irreversible data loss: x. Recover.\nUPDATE t SET a = NULL;\n"
-		only(t, repository(t, pair("000002_alter_t", "SELECT 1;", down)), "must refuse")
+		down := "-- lint:safe-down\nUPDATE t SET a = NULL;\n"
+		only(t, repository(t, pair("000002_alter_t", "SELECT 1;", down)), "refuses on populated data")
+	})
+
+	t.Run("a migration opens with both timeouts", func(t *testing.T) {
+		t.Parallel()
+
+		const lock, stmt = "SET LOCAL lock_timeout = '5s';\n", "SET LOCAL statement_timeout = '60s';\n"
+
+		for name, body := range map[string]string{
+			"none":             "CREATE TABLE t (a int);",
+			"lock only":        lock + "CREATE TABLE t (a int);",
+			"statement only":   stmt + "CREATE TABLE t (a int);",
+			"after the change": "CREATE TABLE t (a int);\n" + lock + stmt,
+		} {
+			findings := repository(t, bare("000001_create_t", body, timeouts+"DROP TABLE t;"))
+			require.Len(t, findings, 1, name+": "+strings.Join(findings, "\n"))
+			require.Contains(t, findings[0], "000001_create_t.up.sql")
+			require.Contains(t, findings[0], "SET LOCAL lock_timeout")
+		}
+
+		only(t, repository(t, bare("000001_create_t", timeouts+"CREATE TABLE t (a int);", "DROP TABLE t;")),
+			"000001_create_t.down.sql", "SET LOCAL lock_timeout")
+
+		for name, body := range map[string]string{
+			"either order":             stmt + lock + "CREATE TABLE t (a int);",
+			"inside an explicit block": "BEGIN;\n" + lock + stmt + "CREATE TABLE t (a int);\nCOMMIT;",
+			"under a comment":          "-- why\n" + lock + "-- and\n" + stmt + "CREATE TABLE t (a int);",
+		} {
+			require.Empty(t, repository(t, bare("000001_create_t", body, timeouts+"DROP TABLE t;")), name)
+		}
+	})
+
+	t.Run("the shapes that run outside a transaction block take no timeouts", func(t *testing.T) {
+		t.Parallel()
+
+		concurrent := bare("000002_index_t_a",
+			"CREATE INDEX CONCURRENTLY t_a_idx ON t (a);", "DROP INDEX CONCURRENTLY IF EXISTS t_a_idx;")
+		require.Empty(t, repository(t, concurrent))
+
+		batched := "DO $$ BEGIN LOOP UPDATE t SET a = 0 WHERE a IS NULL; EXIT WHEN NOT FOUND; COMMIT; END LOOP; END $$;"
+		findings := repository(t, bare("000003_backfill_t_a", batched, timeouts+"SELECT 1;"))
+		require.Empty(t, findings, strings.Join(findings, "\n"))
 	})
 
 	t.Run("grants that name UPDATE and DELETE are not statements that destroy data", func(t *testing.T) {

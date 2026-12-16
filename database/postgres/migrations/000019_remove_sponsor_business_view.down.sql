@@ -1,4 +1,4 @@
--- Irreversible data loss: sponsor business projections that cannot be reconstructed (it refuses while any exist). Recover by rolling forward with a new migration.
+-- Sponsor business projections that cannot be reconstructed (it refuses while any exist).
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 LOCK TABLE public.transactions IN SHARE ROW EXCLUSIVE MODE;
