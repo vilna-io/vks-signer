@@ -14,8 +14,7 @@ import (
 
 const (
 	defaultMarker = "lint:default-ok"
-	lossyMarker   = "lint:lossy-down"
-	bannerToken   = "Irreversible data loss:"
+	safeMarker    = "lint:safe-down"
 )
 
 // migrationVerbs are the verbs a migration name may open with.
@@ -32,6 +31,11 @@ var (
 	namedBefore    = regexp.MustCompile(`(?i)\bCONSTRAINT\s+("[^"]+"|\w+)\s*$`)
 	policyCheck    = regexp.MustCompile(`(?i)\bWITH\s+$`)
 	raiseException = regexp.MustCompile(`(?i)\bRAISE\s+EXCEPTION\b`)
+	lockTimeout    = regexp.MustCompile(`(?i)^SET\s+LOCAL\s+lock_timeout\b`)
+	stmtTimeout    = regexp.MustCompile(`(?i)^SET\s+LOCAL\s+statement_timeout\b`)
+	beginWord      = regexp.MustCompile(`(?i)^(BEGIN|START\s+TRANSACTION)\b`)
+	concurrently   = regexp.MustCompile(`(?i)\bINDEX\s+CONCURRENTLY\b`)
+	batchedBlock   = regexp.MustCompile(`(?is)^\s*DO\b.*\bCOMMIT\b`)
 	addWord        = regexp.MustCompile(`\bADD\s+(\w+)`)
 	dropWord       = regexp.MustCompile(`\bDROP\s+(\w+)`)
 	defaultWord    = regexp.MustCompile(`(?i)\bDEFAULT\b`)
@@ -49,8 +53,8 @@ type migration struct {
 	text     string
 }
 
-// checkMigrations is N7: names, named CHECKs, no domain DEFAULT and a banner on a
-// destructive down.
+// checkMigrations is N7: names, named CHECKs, no domain DEFAULT, bounded locks and a
+// destructive down that refuses or says why it is safe.
 func checkMigrations(root string) ([]string, error) {
 	dir := filepath.Join(root, filepath.FromSlash(migrationsRoot))
 
@@ -76,6 +80,8 @@ func checkMigrations(root string) ([]string, error) {
 	findings = append(findings, checkPairs(migrations)...)
 
 	for _, current := range migrations {
+		findings = append(findings, checkTimeouts(current)...)
+
 		switch {
 		case !current.up:
 			findings = append(findings, checkDown(current, migrations)...)
@@ -357,42 +363,75 @@ func lineAt(offsets []int, offset int) int {
 	return line
 }
 
-// checkDown is N7c: a down that destroys data says so in a banner. Dropping a table the
-// matching up created is the up's exact inverse and is plain DDL.
+// checkTimeouts is N7d: a migration opens by bounding its locks and its statements with
+// SET LOCAL lock_timeout and SET LOCAL statement_timeout. The two shapes that run outside
+// a transaction block, where SET LOCAL has nothing to scope to, take no preamble: a
+// concurrent index build and a DO block that commits its own batches.
+func checkTimeouts(current migration) []string {
+	text := codeText(current.text)
+	if concurrently.MatchString(text) || batchedBlock.MatchString(text) {
+		return nil
+	}
+
+	if opensWithTimeouts(splitStatements(text)) {
+		return nil
+	}
+
+	return []string{"N7 " + migrationsRoot + "/" + current.name +
+		": a migration opens with `SET LOCAL lock_timeout` and `SET LOCAL statement_timeout` before" +
+		" its first statement"}
+}
+
+// opensWithTimeouts reports whether both timeouts are set before the first statement that
+// is neither of them nor the opening of an explicit transaction.
+func opensWithTimeouts(statements []statement) bool {
+	var lock, stmt bool
+
+	for _, statement := range statements {
+		head := strings.TrimSpace(statement.text)
+
+		switch {
+		case head == "", beginWord.MatchString(head):
+		case lockTimeout.MatchString(head):
+			lock = true
+		case stmtTimeout.MatchString(head):
+			stmt = true
+		default:
+			return lock && stmt
+		}
+	}
+
+	return lock && stmt
+}
+
+// checkDown is N7c: a down that destroys data refuses to run on it, or says why nothing
+// irreplaceable is lost. Dropping a table the matching up created is the up's exact
+// inverse and is plain DDL.
 func checkDown(current migration, all []migration) []string {
 	created := tablesCreatedBy(current, all)
 	text := codeText(current.text)
-	refuses := raiseException.MatchString(text)
 	destructive := slices.ContainsFunc(splitStatements(text), func(statement statement) bool {
 		return destroys(statement.text, created)
 	})
 
-	var findings []string
-
-	if (destructive || refuses) && !strings.Contains(current.text, bannerToken) {
-		findings = append(findings, "N7 "+migrationsRoot+"/"+current.name+
-			": a down that destroys data or refuses to run without the banner `-- "+bannerToken+
-			" <what>. Recover by rolling forward with a new migration.`")
+	if !destructive || raiseException.MatchString(text) || declaredSafe(current.text) {
+		return nil
 	}
 
-	if destructive && !refuses && !declaredLossy(current.text) {
-		findings = append(findings, "N7 "+migrationsRoot+"/"+current.name+
-			": a data-losing down must refuse on populated data (RAISE EXCEPTION), or say `-- "+lossyMarker+
-			" <reason>` when a test pins its downgrade on purpose")
-	}
-
-	return findings
+	return []string{"N7 " + migrationsRoot + "/" + current.name +
+		": a data-losing down refuses on populated data (RAISE EXCEPTION), or says `-- " + safeMarker +
+		" <reason>` when what it removes is rebuilt or restored"}
 }
 
-// declaredLossy reports whether a down says `-- lint:lossy-down <reason>` with a reason.
-func declaredLossy(text string) bool {
+// declaredSafe reports whether a down says `-- lint:safe-down <reason>` with a reason.
+func declaredSafe(text string) bool {
 	for line := range strings.SplitSeq(text, "\n") {
 		_, rest, found := strings.Cut(line, "--")
 		if !found {
 			continue
 		}
 
-		reason, marked := strings.CutPrefix(strings.TrimSpace(rest), lossyMarker)
+		reason, marked := strings.CutPrefix(strings.TrimSpace(rest), safeMarker)
 		if marked && strings.TrimSpace(reason) != "" {
 			return true
 		}
