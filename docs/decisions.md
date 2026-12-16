@@ -18,7 +18,7 @@ is dated when it was decided.
 **Decision.**
 - A down is safe to run or it refuses. Safe is the inverse of its own up, or a statement over data that is rebuilt or restored, marked `-- lint:safe-down <reason>`. Refusing is a `DO` block that raises while the data exists. The banner is gone; `000017` carries `lint:safe-down`.
 - Every migration file, up and down, opens with `SET LOCAL lock_timeout = '5s'` and `SET LOCAL statement_timeout = '60s'`; a concurrent index build and a `DO` block that commits its own batches are the exceptions. Applied files take the preamble in place: the migration tool records the version number and never the text, and the preamble changes no object.
-- `mise run lint:persistence` enforces both. This replaces the down-migration part of entry 7, whose other conventions stand.
+- `mise run lint:persistence` enforces both. This replaces the down-migration convention of the persistence-layer decision; its other conventions stand.
 
 **Consequences.** No schema object changes. A migration that cannot take its lock within five seconds fails and is retried instead of stalling the table.
 
