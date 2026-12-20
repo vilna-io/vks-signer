@@ -133,6 +133,21 @@ func TestEveryErrorCodeIsNamedDistinctly(t *testing.T) {
 	require.Equal(t, "SESSION_PREEMPTED", pairing.ErrorSessionPreempted.String())
 }
 
+// A code a later contract added is carried as its number and reads as
+// unknown: it must not borrow the name, and so the action, of a declared one.
+func TestACodeThisBuildDoesNotDeclareReadsAsUnknown(t *testing.T) {
+	t.Parallel()
+
+	later := pairing.ErrorCode(99)
+
+	require.NotContains(t, pairing.ErrorCodes(), later)
+	require.Equal(t, "UNKNOWN", later.String())
+
+	for _, code := range pairing.ErrorCodes() {
+		require.NotEqual(t, "UNKNOWN", code.String(), "declared code %d reads as unknown", uint32(code))
+	}
+}
+
 // The name statuses are the third closed vocabulary on this wire, and the
 // only one whose unknown value must be TOLERATED rather than refused: a Hub
 // speaking a later contract may answer with a status this build has no name

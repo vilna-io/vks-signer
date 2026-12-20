@@ -1,8 +1,8 @@
 package pairing
 
-// ControlClass names one Hub control announcement. The set is closed by the V1
-// contract; there is no "other" class, because a frame this signer cannot
-// classify is an unknown required frame and closes the session. Each member
+// ControlClass names one Hub control announcement. There is no "other"
+// class: a frame this signer cannot classify is HubFrameUnknown, never a
+// control. Each member
 // names the wire case it decodes, so a reader holding a frame and a class never
 // has to translate between two vocabularies for one announcement.
 //

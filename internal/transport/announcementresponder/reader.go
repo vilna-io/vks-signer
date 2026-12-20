@@ -100,8 +100,9 @@ func (s *session) refuseFrame(ctx context.Context, frame pairing.HubFrame, cause
 	s.answer(ctx, s.stamped(answer))
 }
 
-// classifyReadFailure treats an unknown required frame as process-terminal,
-// and a refusal that did not decode as the out-of-place refusal it still is.
+// classifyReadFailure treats a session frame the adapter could not map as
+// process-terminal, and a refusal that did not decode as the out-of-place
+// refusal it still is.
 // Clean closure, cancellation, and connection failures remain reconnectable.
 func (*session) classifyReadFailure(ctx context.Context, frame pairing.HubFrame, err error) error {
 	if errors.Is(err, pairing.ErrUnmappableFrame) {
@@ -134,32 +135,72 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 		return s.acceptHeartbeat(frame.Heartbeat)
 	case pairing.HubFrameControl:
 		s.admitControl(ctx, *frame.Control)
+	case pairing.HubFrameEnvelope, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort:
+		s.admitRelayFrame(frame)
+	case pairing.HubFrameError:
+		return s.acceptProtocolError(frame.Error)
+	case pairing.HubFrameDirectoryActivity:
+	case pairing.HubFrameUnknown, "":
+		// A frame this build does not recognise, or one that never said what
+		// it is: the schema only grows, so it is a Hub speaking a newer
+		// contract.
+		s.refuseUnknown(ctx, frame.Kind)
+	default:
+		// No adapter produces a kind outside the enum: this is a bug here,
+		// not something the Hub sent.
+		return terminal("the session was handed frame kind %q, which no adapter produces", frame.Kind)
+	}
 
-		return nil
+	return nil
+}
+
+// admitRelayFrame hands one relay-plane frame to the MPC lane.
+//
+//nolint:exhaustive // route hands this the three relay-plane kinds and nothing else.
+func (s *session) admitRelayFrame(frame pairing.HubFrame) {
+	switch frame.Kind {
 	case pairing.HubFrameEnvelope:
 		s.admitMPC(mpcItem{envelope: frame.Envelope, receipt: nil, terminal: nil, extend: nil, abort: nil}, "envelope")
-
-		return nil
 	case pairing.HubFrameRelayStored:
 		s.admitMPC(
 			mpcItem{envelope: nil, receipt: frame.RelayStored, terminal: nil, extend: nil, abort: nil}, "relay_stored")
-
-		return nil
-	case pairing.HubFrameError:
-		return s.acceptProtocolError(frame.Error)
 	case pairing.HubFrameCeremonyAbort:
 		s.admitMPC(
 			mpcItem{envelope: nil, receipt: nil, terminal: nil, extend: nil, abort: frame.CeremonyAbort},
 			"ceremony_abort")
+	default:
+	}
+}
 
-		return nil
-	case pairing.HubFrameDirectoryActivity:
-		return nil
-	case pairing.HubFrameUnknown, "":
-		return terminal("the Hub sent a frame outside the V1 contract")
+// refuseUnknown answers a frame this build does not recognise with
+// UNSUPPORTED_MESSAGE, and the session goes on.
+//
+// Every such frame is answered, as every undecodable envelope is: the Hub
+// learns about each frame it sent, and the answers wait for the writer like
+// any other refusal, so a Hub sending them faster than the writer drains holds
+// up its own reader rather than growing a queue here. The log line is
+// throttled with the same per-session budget, on a plane of its own, and names
+// only the kind: nothing the Hub wrote reaches it.
+func (s *session) refuseUnknown(ctx context.Context, kind pairing.HubFrameKind) {
+	count, speak := countRefusal(&s.unknownFrames)
+
+	switch {
+	case speak:
+		log.Warn().Str("frame", kind.String()).
+			Msg("the Hub sent a frame this signer does not recognise, answering that it is unsupported")
+	case count%refusalLogInterval == 0:
+		log.Warn().Int64("refused_so_far", count).
+			Msg("the Hub keeps sending frames this signer does not recognise")
+	default:
+		// Past the budget and not on a reporting tick: counted, not spoken
+		// about. The answer still goes out.
 	}
 
-	return terminal("the Hub sent frame kind %q, which is outside the V1 contract", frame.Kind)
+	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
+	s.answer(ctx, s.stamped(pairing.SignerFrame{
+		Kind:  pairing.SignerFrameError,
+		Error: pairing.NewSessionRefusal(pairing.ErrorUnsupportedMessage, "this signer does not recognise the frame"),
+	}))
 }
 
 // handshakeFrameInSession names a frame that may only come during the
@@ -208,7 +249,9 @@ func (s *session) acceptHeartbeat(beat *pairing.Heartbeat) error {
 
 // acceptProtocolError applies the protocol's code-to-action mapping. Trust and
 // contract failures end the process; preemption ends the session; attempt codes
-// are handed to workers without terminating unrelated work.
+// are handed to workers without terminating unrelated work. UNSUPPORTED_MESSAGE
+// and a code this build does not declare are logged and change nothing. No
+// arm answers: a protocol error is never answered with one.
 //
 // Never copy untrusted peer message text into errors or logs. Codes and
 // correlation identifiers provide the required local context. The adapter
@@ -250,6 +293,12 @@ func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
 		event.Msg("the Hub reported a retryable condition")
 
 		return nil
+	case pairing.ErrorUnsupportedMessage:
+		// The Hub did not recognise a frame this signer sent. Nothing here
+		// waits on an answer to it, so there is nothing to undo.
+		event.Msg("the Hub did not recognise a frame this signer sent, carrying on")
+
+		return nil
 	// The adapter refuses an error frame carrying no code at all, so this arm
 	// is unreachable from the wire. It is spelled out rather than left to the
 	// refusal below because the enum's zero value is also what an
@@ -258,11 +307,12 @@ func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
 	case pairing.ErrorUnspecified:
 		return terminalWrap(werr.Wrapf(errorFromRelayCode(peer.Code), "the Hub sent an error frame with no code"))
 	default:
-		return terminalWrap(werr.Wrapf(
-			errorFromRelayCode(peer.Code),
-			"the Hub reported error code %d, which is outside the V1 contract",
-			peer.Code,
-		))
+		// A later contract's code. Its number is all this build can say
+		// about it, and the name would only read UNKNOWN.
+		log.Warn().Uint32("code", uint32(peer.Code)).
+			Msg("the Hub reported an error code this signer does not know, carrying on")
+
+		return nil
 	}
 }
 

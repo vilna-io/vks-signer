@@ -15,11 +15,11 @@ import (
 
 // decodeHubFrame reads one inbound frame into the product vocabulary.
 //
-// An unset payload is refused rather than returned as an unknown kind: on this
-// wire it is the contract's unknown required frame, and the session that
-// receives one closes. Returning it as data would
-// leave that decision to a caller that cannot tell it from a frame it simply
-// does not handle yet.
+// A frame with no payload this build recognises -- none at all, or one a later
+// contract added, which the Protobuf runtime keeps as an unknown field --
+// decodes as HubFrameUnknown without an error. The schema only grows, so such
+// a frame is a peer speaking a newer contract, not a broken one: the session
+// answers it after the handshake and gives up the attempt before it.
 //
 // The two planes are decoded separately because they are separate: the session
 // and relay classes carry their own structure, while the seven control classes
@@ -74,10 +74,10 @@ func decodeSessionFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error)
 	}
 }
 
-// decodeControlAnnouncement handles the seven control classes, and refuses
-// everything the closed contract does not declare.
+// decodeControlAnnouncement handles the seven control classes, and reads
+// everything else as a frame this build does not know.
 //
-//nolint:exhaustive // the session classes are handled before this is reached; the default arm refuses the rest.
+//nolint:exhaustive // the session classes are handled before this is reached; the default arm reads the rest as unknown.
 func decodeControlAnnouncement(frame *relayv1.HubFrame) (pairing.HubFrame, error) {
 	switch frame.WhichPayload() {
 	case relayv1.HubFrame_VaultInvitation_case:
@@ -101,10 +101,9 @@ func decodeControlAnnouncement(frame *relayv1.HubFrame) (pairing.HubFrame, error
 		return decodeSigningAttempt(frame.GetSigningAttemptRequest())
 	case relayv1.HubFrame_AccountClosed_case:
 		return decodeAccountClosed(frame.GetAccountClosed())
-	case relayv1.HubFrame_Payload_not_set_case:
-		return pairing.HubFrame{}, unmappable("hub frame carries no payload")
 	default:
-		return pairing.HubFrame{}, unmappable("hub frame payload %d is not in the V1 contract", frame.WhichPayload())
+		//nolint:exhaustruct_v5 // a tagged union: an unknown frame carries no arm at all.
+		return pairing.HubFrame{Kind: pairing.HubFrameUnknown}, nil
 	}
 }
 
@@ -249,7 +248,7 @@ func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, err
 }
 
 // foldComplaints classifies malformed fields inside a known frame class without
-// turning them into an unknown required frame. Control messages, receipts,
+// turning them into an unmappable frame. Control messages, receipts,
 // protocol errors, and heartbeats retain their frame identity so bad peer input
 // cannot force a process restart and destroy unrelated native attempts.
 func foldComplaints(errs ...error) error {
@@ -456,14 +455,14 @@ func decodeReceipt(rawMessage, rawAttempt []byte) (pairing.RelayReceipt, error) 
 	}, foldComplaints(messageErr, attemptErr)
 }
 
-// decodeErrorFrame rejects missing or unknown protocol codes as unsupported
-// frames. Malformed correlation identifiers instead retain the known frame
-// class and use the undecodable-field sentinel.
+// decodeErrorFrame reads a protocol error. A frame with no code, or with
+// malformed correlation identifiers, keeps its class and reports the
+// undecodable-field sentinel: a protocol error is never answered, so all the
+// session does with one it cannot read is drop it, or give up the attempt
+// during the handshake. A code this build does not declare is not a failure
+// (decodeErrorCode).
 func decodeErrorFrame(wire *relayv1.ProtocolError) (pairing.HubFrame, error) {
-	code, err := decodeErrorCode(wire.GetCode())
-	if err != nil {
-		return pairing.HubFrame{}, err
-	}
+	code, codeErr := decodeErrorCode(wire.GetCode())
 
 	accountID, accountErr := decodeUUID(wire.GetAccountId(), "account_id")
 	attemptID, attemptErr := decodeUUID(wire.GetAttemptId(), "attempt_id")
@@ -489,7 +488,7 @@ func decodeErrorFrame(wire *relayv1.ProtocolError) (pairing.HubFrame, error) {
 			SignerID:          signerID,
 			SessionGeneration: wire.GetSessionGeneration(),
 		}
-	}), foldComplaints(accountErr, attemptErr, messageErr, signerErr)
+	}), foldComplaints(codeErr, accountErr, attemptErr, messageErr, signerErr)
 }
 
 // reportedEpoch reads the optional epoch a Hub refusal carries. An omitted

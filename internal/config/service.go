@@ -199,7 +199,8 @@ type HubSessionConfig struct {
 	// come from different lines of an environment file.
 	HeartbeatTimeout time.Duration `env:"SIGNER_HUB_HEARTBEAT_TIMEOUT" envDefault:"30s" validate:"gt=0"`
 	// BackoffInitial and BackoffMax bound the reconnect delay, which is
-	// exponential between them and jittered inside each step. The maximum
+	// exponential between them and jittered inside each step. It starts over
+	// only after a session that lasted one heartbeat interval. The maximum
 	// must not be below the initial value: the growth stops at the maximum,
 	// so an inverted pair would make the FIRST delay the longest one and the
 	// bound would name a window nothing is inside.

@@ -14,6 +14,8 @@ import (
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -79,6 +81,42 @@ func TestTheAdapterSpeaksToTheContractsOwnServer(t *testing.T) {
 	require.Equal(t, pairing.HubFrameHeartbeat, received.Kind)
 	require.Equal(t, uint64(41), received.Heartbeat.SessionGeneration)
 	require.Equal(t, signerID, received.Heartbeat.SignerID)
+}
+
+// Over the wire, as a newer Hub would send them: a frame whose payload is a
+// case this contract does not declare passes validation and reads as the
+// unknown kind, and a protocol error with no code keeps its class. Neither is
+// the unmappable sentinel that ends the process.
+func TestFramesANewerHubSendsReachTheSessionWithTheirClass(t *testing.T) {
+	t.Parallel()
+
+	relay := relaytest.Start(t)
+
+	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
+		Connect(t.Context(), relay.Address())
+	require.NoError(t, err)
+
+	defer func() { require.NoError(t, stream.Close()) }()
+
+	relay.AwaitConnection(t)
+
+	later := &relayv1.HubFrame{}
+	raw := protowire.AppendTag(nil, 1000, protowire.BytesType)
+	require.NoError(t, proto.Unmarshal(protowire.AppendBytes(raw, []byte("a later frame")), later))
+	relay.Send(t, later)
+
+	received, err := stream.Recv()
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameUnknown, received.Kind)
+
+	codeless := &relayv1.HubFrame{}
+	codeless.SetProtocolError(relayv1.ProtocolError_builder{Message: new("no code")}.Build())
+	relay.Send(t, codeless)
+
+	received, err = stream.Recv()
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.HubFrameError, received.Kind)
 }
 
 // A Hub that ends the stream reports an unwrapped io.EOF, which is what lets

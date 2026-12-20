@@ -35,7 +35,9 @@ type Config struct {
 	// reconnect, never a process failure.
 	HeartbeatTimeout time.Duration
 	// BackoffInitial and BackoffMax bound the reconnect delay, which is
-	// exponential between them and jittered inside each step.
+	// exponential between them and jittered inside each step. It starts over
+	// only after a session that lasted at least HeartbeatInterval: a session
+	// that ended sooner has not shown the Hub is back.
 	BackoffInitial time.Duration
 	BackoffMax     time.Duration
 	// HubRefusedRetry is how long the supervisor waits before the next
@@ -253,7 +255,7 @@ func (s *Supervisor) run(ctx context.Context) error {
 	var attempts reconnects
 
 	for !s.halted(ctx) {
-		established, err := s.connectOnce(ctx)
+		settled, err := s.connectOnce(ctx)
 
 		// A process-terminal failure is reported however the run is ending: a
 		// panic or a trust failure that arrived as the process was already
@@ -263,9 +265,10 @@ func (s *Supervisor) run(ctx context.Context) error {
 			return err
 		}
 
-		// A session that reached the Hub says the backoff has done its job. A
-		// session that never connected must keep widening the window.
-		if established {
+		// A session that held for a heartbeat interval says the backoff has
+		// done its job. One that never connected, or ended at once, must keep
+		// widening the window.
+		if settled {
 			attempts.succeeded()
 		}
 

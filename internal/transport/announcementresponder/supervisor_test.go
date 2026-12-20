@@ -894,6 +894,9 @@ type fakeDialer struct {
 	// hang, when set, makes every dial block until the context it was handed
 	// is cancelled -- a channel that is still connecting.
 	hang chan struct{}
+	// at is when each dial happened, which is how a test reads the delays
+	// the supervisor put between them.
+	at []time.Time
 }
 
 // resolvedIdentities reports every lookup this stream's directory answered.
@@ -905,7 +908,7 @@ func (f *fakeStream) resolvedIdentities() [][]ids.SignerID {
 }
 
 func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fakeDialer {
-	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: nil}
+	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
 }
 
 // alwaysOpens is the ordinary case: every dial gets a fresh stream, recorded
@@ -915,7 +918,7 @@ func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fa
 // the supervisor's goroutine while the test waits for the stream on its own —
 // which `go test -race` reports and an ordinary run does not.
 func alwaysOpens() *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
 	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 
@@ -933,7 +936,7 @@ func alwaysOpens() *fakeDialer {
 // and then answers every one after them. It is how a test widens the reconnect
 // ceiling before the property it is actually about.
 func refusesThenOpens(refusals int) *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
 
 	outcomes := make([]func() (announcementresponder.Stream, error), 0, refusals+1)
 	for range refusals {
@@ -963,7 +966,7 @@ func refusesThenOpens(refusals int) *fakeDialer {
 // go. It is the same hold blockSends models mid-session, applied from the
 // stream's first moment so the HANDSHAKE's own send meets it.
 func alwaysOpensUnread() *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
 	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 		stream.blockSends()
@@ -983,6 +986,7 @@ func (d *fakeDialer) Connect(ctx context.Context, endpoint string) (announcement
 
 	d.calls++
 	d.endpoints = append(d.endpoints, endpoint)
+	d.at = append(d.at, time.Now())
 
 	outcome := d.outcomes[min(d.calls-1, len(d.outcomes)-1)]
 	hang := d.hang
@@ -999,6 +1003,22 @@ func (d *fakeDialer) Connect(ctx context.Context, endpoint string) (announcement
 	}
 
 	return stream, err
+}
+
+// gap is how long after dial number from dial number to happened.
+func (d *fakeDialer) gap(from, to int) time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.at[to].Sub(d.at[from])
+}
+
+// dialedAt is when dial index happened.
+func (d *fakeDialer) dialedAt(index int) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.at[index]
 }
 
 func (d *fakeDialer) callCount() int {

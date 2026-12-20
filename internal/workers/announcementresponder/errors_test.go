@@ -179,6 +179,7 @@ func TestEveryErrorCodeComesFromTheResolverOrTheExclusionList(t *testing.T) {
 		{pairing.ErrorUnsupportedProtocol, "session-terminal, so never derived from a failure"},
 		{pairing.ErrorIdentityMismatch, "a pinned-identity refusal, not a failure class"},
 		{pairing.ErrorAccountStateInvalid, "the account-terminal statement, named at its sites"},
+		{pairing.ErrorUnsupportedMessage, "the session's answer to a frame it does not recognise"},
 	}
 
 	produced := make(map[pairing.ErrorCode]bool, 3)

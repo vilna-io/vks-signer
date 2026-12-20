@@ -665,47 +665,13 @@ func (b *syncBuffer) String() string {
 	return b.buffer.String()
 }
 
-// A frame outside the closed V1 contract closes the session as a terminal
-// process error. The unmappable sentinel is what
-// carries that across the adapter boundary.
-func TestAFrameOutsideTheContractEndsTheProcess(t *testing.T) {
-	t.Parallel()
-
-	// The zero kind is a frame that never said what it is: it ends the session
-	// the same way the explicit unknown kind does.
-	for name, kind := range map[string]pairing.HubFrameKind{
-		"the unknown kind": pairing.HubFrameUnknown,
-		"the zero kind":    "",
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectSession(t)
-
-			self.start(t)
-
-			stream := dialer.stream(t, 0)
-			self.handshake(t, stream)
-			self.awaitStatus(t, announcementresponder.StatusConnected)
-
-			stream.push(t, pairing.HubFrame{Kind: kind})
-
-			err := self.failure(t)
-
-			require.Error(t, err)
-			require.ErrorContains(t, err, "outside the V1 contract")
-		})
-	}
-}
-
-// The same refusal through the other door: the adapter itself could not map
-// the frame. It reaches the session as an ordinary read failure carrying the
-// domain's sentinel, and only the sentinel tells it apart from a broken
-// connection -- which is the difference between ending the process and
+// A session frame the adapter could not map -- a known class whose fields are
+// outside the contract -- reaches the session as an ordinary read failure
+// carrying the domain's sentinel, and only the sentinel tells it apart from a
+// broken connection: the difference between ending the process and
 // reconnecting forever against a Hub speaking something this signer cannot map.
+// A frame of a class this build does not know is not one of these
+// (reader_test.go): it decodes, and it is answered.
 func TestAnUnmappableFrameFromTheAdapterEndsTheProcess(t *testing.T) {
 	t.Parallel()
 
@@ -1013,8 +979,11 @@ func TestAStopDuringTheHandshakeIsPrompt(t *testing.T) {
 		"the stop waited out the handshake bound instead of cancelling it")
 }
 
-// Unknown required frames are process-terminal during the handshake as well
-// as during an established session; reconnecting cannot repair the contract.
+// A session frame the adapter could not map is process-terminal during the
+// handshake as well as during an established session; reconnecting cannot
+// repair the contract. A frame of a class this build does not know is not
+// one of these: before the handshake it ends only the attempt
+// (reader_test.go).
 func TestAnUnmappableFrameDuringTheHandshakeEndsTheProcess(t *testing.T) {
 	t.Parallel()
 
@@ -1029,14 +998,14 @@ func TestAnUnmappableFrameDuringTheHandshakeEndsTheProcess(t *testing.T) {
 	self.awaitHello(t, stream)
 
 	stream.failNextRead(pairing.HubFrame{},
-		werr.Wrapf(pairing.ErrUnmappableFrame, "hub frame carries no payload"))
+		werr.Wrapf(pairing.ErrUnmappableFrame, "decoding hub_release_version"))
 
 	err := self.failure(t)
 
 	require.Error(t, err)
 	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
 	require.Less(t, dialer.callCount(), 3,
-		"an unknown frame during the handshake was retried as if it were a network failure")
+		"an unmappable frame during the handshake was retried as if it were a network failure")
 }
 
 // An attempt-terminal code that names NO attempt is informational, and the

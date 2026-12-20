@@ -113,7 +113,8 @@ interval above, or a single late beat ends a healthy session -- and
 that relation is checked rather than trusted, because the two values
 come from different lines of an environment file.
    - `SIGNER_HUB_BACKOFF_INITIAL` (default: `1s`) - BackoffInitial and BackoffMax bound the reconnect delay, which is
-exponential between them and jittered inside each step. The maximum
+exponential between them and jittered inside each step. It starts over
+only after a session that lasted one heartbeat interval. The maximum
 must not be below the initial value: the growth stops at the maximum,
 so an inverted pair would make the FIRST delay the longest one and the
 bound would name a window nothing is inside.

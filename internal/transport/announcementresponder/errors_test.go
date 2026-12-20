@@ -86,10 +86,10 @@ func TestErrorFromRelayCodeCoversEveryDeclaredCode(t *testing.T) {
 
 			err := errorFromRelayCode(code)
 
-			//nolint:exhaustive // the default arm is the answer for every code besides the two named specially.
+			//nolint:exhaustive // the default arm is the answer for every code besides the three named specially.
 			switch code {
-			case pairing.ErrorControlOverload:
-				require.NoError(t, err, "a retryable condition must not become a Go error")
+			case pairing.ErrorControlOverload, pairing.ErrorUnsupportedMessage:
+				require.NoError(t, err, "a condition that ends nothing must not become a Go error")
 			case pairing.ErrorUnspecified:
 				// Dead on the wire (hubclient.decodeErrorCode refuses it
 				// before a frame reaches here); the defensive answer is
@@ -102,11 +102,11 @@ func TestErrorFromRelayCodeCoversEveryDeclaredCode(t *testing.T) {
 	}
 }
 
-// TestErrorFromRelayCodeUnknownCodeMapsToInternal covers the unknown-code to
-// internal" half the brief asks for: a code outside the thirteen the V1
-// contract declares -- also dead on the wire, for the same reason
-// ErrorUnspecified is -- answers errorz.BackendFailure rather than a code a
-// caller might mistake for a real V1 verdict.
+// TestErrorFromRelayCodeUnknownCodeMapsToInternal pins the defensive answer
+// for a code this build does not declare: errorz.BackendFailure, rather than a
+// cause a caller might mistake for a real verdict. The session logs such a
+// code without asking for a cause, so this is the answer for a caller that
+// does.
 func TestErrorFromRelayCodeUnknownCodeMapsToInternal(t *testing.T) {
 	t.Parallel()
 

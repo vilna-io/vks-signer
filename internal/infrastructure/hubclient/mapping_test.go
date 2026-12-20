@@ -13,6 +13,8 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -390,19 +392,20 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 	require.Len(t, cases, 13, "a class was added to the contract without a case here")
 }
 
-// Everything the closed contract does not declare is refused through the
-// domain's own sentinel, because the session above classifies on it: an
-// unmappable frame ends the process, an ordinary read error does not.
-func TestFramesOutsideTheContractAreRefusedThroughTheSentinel(t *testing.T) {
+// The schema only grows, so a frame whose payload this build does not
+// recognise -- none at all, or a case a later contract added, which the
+// Protobuf runtime keeps as an unknown field -- decodes as the unknown kind,
+// without an error: the session decides what to do with it, and it answers
+// rather than ending anything.
+func TestAFramePayloadThisBuildDoesNotKnowDecodesAsUnknown(t *testing.T) {
 	t.Parallel()
 
-	cases := map[string]func() *relayv1.HubFrame{
-		"no payload at all": func() *relayv1.HubFrame { return &relayv1.HubFrame{} },
-		"an error code outside the closed set": func() *relayv1.HubFrame {
-			frame := &relayv1.HubFrame{}
-			frame.SetProtocolError(relayv1.ProtocolError_builder{Code: relayv1.ProtocolErrorCode(99).Enum()}.Build())
+	cases := map[string]func(t *testing.T) *relayv1.HubFrame{
+		"no payload at all": func(*testing.T) *relayv1.HubFrame { return &relayv1.HubFrame{} },
+		"a payload case a later contract added": func(t *testing.T) *relayv1.HubFrame {
+			t.Helper()
 
-			return frame
+			return laterPayloadFrame(t)
 		},
 	}
 
@@ -410,11 +413,46 @@ func TestFramesOutsideTheContractAreRefusedThroughTheSentinel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := decodeHubFrame(build())
+			frame, err := decodeHubFrame(build(t))
 
-			require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+			require.NoError(t, err)
+			require.Equal(t, pairing.HubFrameUnknown, frame.Kind)
 		})
 	}
+}
+
+// laterPayloadFrame is a hub frame whose only payload is a field number this
+// contract does not declare, as a newer Hub would send one.
+func laterPayloadFrame(t *testing.T) *relayv1.HubFrame {
+	t.Helper()
+
+	raw := protowire.AppendTag(nil, laterPayloadField, protowire.BytesType)
+	raw = protowire.AppendBytes(raw, []byte("a later contract's frame"))
+
+	frame := &relayv1.HubFrame{}
+	require.NoError(t, proto.Unmarshal(raw, frame))
+	require.Equal(t, relayv1.HubFrame_Payload_not_set_case, frame.WhichPayload())
+
+	return frame
+}
+
+// laterPayloadField is far above every field number the hub frame declares.
+const laterPayloadField protowire.Number = 1000
+
+// A code a later contract added is carried as its number and reads as
+// unknown; the frame it arrived on decodes like any other protocol error.
+func TestAnErrorCodeThisBuildDoesNotDeclareIsCarriedAsItsNumber(t *testing.T) {
+	t.Parallel()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetProtocolError(relayv1.ProtocolError_builder{Code: relayv1.ProtocolErrorCode(99).Enum()}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameError, decoded.Kind)
+	require.Equal(t, pairing.ErrorCode(99), decoded.Error.Code)
+	require.NotContains(t, pairing.ErrorCodes(), decoded.Error.Code)
 }
 
 // Malformed payloads in a declared frame class must not acquire the
@@ -596,18 +634,20 @@ func TestEveryActionableErrorCodeRoundTrips(t *testing.T) {
 }
 
 // The unspecified code is also what an error frame whose code was never set
-// looks like on the wire, and it names no action at all — so an error frame
-// carrying it is a frame this signer cannot act on rather than a peer
-// condition it should classify.
-func TestAnErrorFrameWithNoCodeIsRefused(t *testing.T) {
+// looks like on the wire, and it names nothing at all, so the frame does not
+// decode. It keeps its class: a protocol error is never answered, so the
+// session drops it, and before the handshake it ends only the attempt.
+func TestAnErrorFrameWithNoCodeIsUndecodableAndKeepsItsClass(t *testing.T) {
 	t.Parallel()
 
 	frame := &relayv1.HubFrame{}
 	frame.SetProtocolError(relayv1.ProtocolError_builder{Message: new("nothing in particular")}.Build())
 
-	_, err := decodeHubFrame(frame)
+	decoded, err := decodeHubFrame(frame)
 
-	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.HubFrameError, decoded.Kind)
 }
 
 // The peer's own message text never enters this process. It is bytes an

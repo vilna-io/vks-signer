@@ -151,9 +151,11 @@ type Heartbeat struct {
 	SentAtUnixMs      int64
 }
 
-// ErrorCode is the closed V1 peer-error vocabulary. Each value's action is
-// fixed by the contract rather than chosen by the receiver, which is why the
-// set is closed and why an unrecognized code is not silently tolerated.
+// ErrorCode is the peer-error vocabulary. Each declared value's action is
+// fixed by the contract rather than chosen by the receiver. The wire set only
+// grows, so a received code this build does not declare is carried as its
+// number and reads as UNKNOWN: it is logged and acted on in no other way,
+// and it is never answered.
 //
 //lint:wire-enum protobuf mirror: ErrorUnspecified is never a valid state
 type ErrorCode uint32
@@ -174,6 +176,9 @@ const (
 	ErrorIdentityMismatch
 	ErrorAccountStateInvalid
 	ErrorIntentInvalid
+	// ErrorUnsupportedMessage answers a frame whose kind the receiver does not
+	// recognise, after the handshake; the session goes on.
+	ErrorUnsupportedMessage
 )
 
 // String names the code for logs and error messages.
@@ -196,10 +201,11 @@ func (c ErrorCode) String() string {
 		"IDENTITY_MISMATCH",
 		"ACCOUNT_STATE_INVALID",
 		"INTENT_INVALID",
+		"UNSUPPORTED_MESSAGE",
 	}
 
 	if int(c) >= len(names) {
-		return names[ErrorUnspecified]
+		return "UNKNOWN"
 	}
 
 	return names[c]
@@ -223,6 +229,7 @@ func ErrorCodes() []ErrorCode {
 		ErrorIdentityMismatch,
 		ErrorAccountStateInvalid,
 		ErrorIntentInvalid,
+		ErrorUnsupportedMessage,
 	}
 }
 
@@ -373,6 +380,25 @@ func NewEnvelopeRefusal(code ErrorCode, message string, about EnvelopeCorrelatio
 		KeyEpoch:            about.KeyEpoch,
 		AttemptID:           about.AttemptID,
 		MessageID:           about.MessageID,
+		SignerID:            ids.SignerID{},
+		SessionGeneration:   0,
+	}
+}
+
+// NewSessionRefusal builds a protocol error about the session itself rather
+// than about one control or envelope, such as the answer to a frame this signer
+// does not recognise: it names no resource, attempt or message. The identity
+// and the session generation are stamped on by the session.
+func NewSessionRefusal(code ErrorCode, message string) *ProtocolError {
+	return &ProtocolError{
+		Code:                code,
+		Message:             message,
+		ControlResourceID:   nil,
+		AccountID:           ids.AccountID{},
+		AccountManifestHash: nil,
+		KeyEpoch:            nil,
+		AttemptID:           ids.AttemptID{},
+		MessageID:           ids.MessageID{},
 		SignerID:            ids.SignerID{},
 		SessionGeneration:   0,
 	}

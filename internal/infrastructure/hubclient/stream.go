@@ -122,7 +122,9 @@ func (s *Stream) Recv() (pairing.HubFrame, error) {
 
 // refuseInvalid classifies a frame that violates the protobuf contract. A
 // control or an envelope keeps its class, so the session can answer it
-// scoped to that class; any other session frame is outside the contract.
+// scoped to that class, and so does a protocol error, which the session
+// never answers and only drops; any other session frame is outside the
+// contract.
 //
 // A refusal outside the contract is still a refusal this signer cannot
 // verify: one failed connection attempt, never a reason to end the process.
@@ -138,7 +140,8 @@ func refuseInvalid(wire *relayv1.HubFrame) (pairing.HubFrame, error) {
 	if decodeErr != nil {
 		return decoded, decodeErr
 	}
-	if decoded.Kind == pairing.HubFrameControl || decoded.Kind == pairing.HubFrameEnvelope {
+	if decoded.Kind == pairing.HubFrameControl || decoded.Kind == pairing.HubFrameEnvelope ||
+		decoded.Kind == pairing.HubFrameError {
 		return decoded, werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
 	}
 

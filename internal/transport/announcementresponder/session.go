@@ -90,6 +90,9 @@ type session struct {
 	// announcement, which is the line an operator most needs.
 	envelopeRefusals atomic.Int64
 	controlRefusals  atomic.Int64
+	// unknownFrames counts the frames this session did not recognise, for the
+	// same throttle, on a plane of its own.
+	unknownFrames atomic.Int64
 
 	// refusals is the session-scope refusalMemory: a reconnect forgets it,
 	// which costs one re-run per control per session and no more.
@@ -206,8 +209,11 @@ type outbound struct {
 }
 
 // runSession fences, dials, shakes hands and runs the session's own
-// task group. established reports whether the handshake completed, which is what
-// resets the reconnect backoff: a session that never connected must not.
+// task group. settled reports whether the session, once connected, lasted at
+// least one heartbeat interval, which is what resets the reconnect backoff. A
+// session that never connected must not reset it, and neither may one that
+// ended at once: a Hub that accepts every hello and closes the stream would
+// otherwise have this signer reconnecting at the first step forever.
 func (s *Supervisor) runSession(ctx context.Context, pinned *pairing.HubPairing) (bool, error) {
 	s.status.set(StatusConnecting)
 
@@ -255,7 +261,11 @@ func (s *Supervisor) runSession(ctx context.Context, pinned *pairing.HubPairing)
 
 	s.status.set(StatusConnected)
 
-	return true, s.serve(sessionContext, cancel, stream, fenced, metadata, announced)
+	connected := s.clock()
+	err = s.serve(sessionContext, cancel, stream, fenced, metadata, announced)
+	settled := s.clock().Sub(connected) >= s.deps.Config.HeartbeatInterval
+
+	return settled, err
 }
 
 // readAnnouncedName reads the name this session's hello will carry. The name
@@ -335,7 +345,11 @@ func (s *Supervisor) fence(ctx context.Context, pinned *pairing.HubPairing) (*pa
 //
 // The Hub's own refusal of THIS signer's hello is the exception, and it never
 // ends the process (refuse, support.go): one that verifies ends the attempt as
-// refused, and one that does not is an ordinary failed attempt.
+// refused, and one that does not is an ordinary failed attempt. Any other
+// frame in place of the hello -- a protocol error, whatever its code, or a
+// frame this build does not recognise -- ends the attempt the same ordinary
+// way: until the handshake completes, nothing else is a valid answer, and the
+// UNSUPPORTED_MESSAGE answer belongs to an established session.
 func (s *Supervisor) handshake(
 	ctx context.Context,
 	stream Stream,
@@ -383,6 +397,10 @@ func (s *Supervisor) handshake(
 
 	if frame.Kind == pairing.HubFrameUpdateRequired {
 		return s.refuse(bounded, frame, pinned, metadata, challenge)
+	}
+
+	if frame.Kind != pairing.HubFrameHello {
+		return unansweredHello(frame)
 	}
 
 	err = verifyHubHello(frame, pinned, metadata, challenge, s.clock())
@@ -571,10 +589,6 @@ func verifyHubHello(
 	challenge []byte,
 	now time.Time,
 ) error {
-	if frame.Kind != pairing.HubFrameHello {
-		return terminal("expected a hub hello as the first frame, got %s", frame.Kind)
-	}
-
 	hello := frame.Hello
 
 	switch {
@@ -627,6 +641,21 @@ func verifyHubHello(
 	}
 
 	return nil
+}
+
+// errHelloUnanswered ends an attempt whose hello the Hub answered with a
+// frame other than its hello or its refusal. It is an ordinary failed attempt.
+var errHelloUnanswered = errors.New("the Hub did not answer this signer's hello")
+
+// unansweredHello names what came instead of the hello: the frame's kind, and
+// for a protocol error its code's number, and nothing the Hub wrote.
+func unansweredHello(frame pairing.HubFrame) error {
+	if frame.Kind == pairing.HubFrameError && frame.Error != nil {
+		return werr.Wrapf(errHelloUnanswered, "the Hub sent protocol error code %d in place of its hello",
+			uint32(frame.Error.Code))
+	}
+
+	return werr.Wrapf(errHelloUnanswered, "the Hub sent a frame of kind %q in place of its hello", frame.Kind)
 }
 
 // absSkew is how far apart two wall-clock instants are, whichever is ahead.
@@ -801,6 +830,7 @@ func (s *Supervisor) newSession(
 		admission:        atomic.Uint64{},
 		envelopeRefusals: atomic.Int64{},
 		controlRefusals:  atomic.Int64{},
+		unknownFrames:    atomic.Int64{},
 		refusals:         refusalMemory{mu: sync.Mutex{}, answers: nil},
 		sendLease:        make(chan struct{}, 1),
 		cancel:           cancel,
