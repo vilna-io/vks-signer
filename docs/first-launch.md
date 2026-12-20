@@ -67,7 +67,7 @@ Stop API and worker before maintenance or recovery. Back up PostgreSQL, the exis
 
 ## Updates
 
-Install updates promptly after reviewing compatibility and security notes. Stop the writers before taking a [coherent backup](postgres.md#coordinated-backup-and-restore); leave PostgreSQL running for the database dump:
+Install updates promptly after reviewing compatibility and security notes. This is an early version with a short support window, set by the Hub operator and currently about ten days. The Hub announces deadlines in advance, and mandatory updates are also announced in the release notes. `GET /v1/hub-support` shows what the Hub last said about the running release; see [releases and Hub support](overview.md#releases-and-hub-support). Stop the writers before taking a [coherent backup](postgres.md#coordinated-backup-and-restore); leave PostgreSQL running for the database dump:
 
 ```sh
 docker compose stop api signer
@@ -82,7 +82,7 @@ docker compose --profile https up -d --wait
 
 If self-hosting the UI, include `--profile ui` in both update commands. If using your own reverse proxy, omit `--profile https`.
 
-If deployment files changed, use the new image's source revision to download the matching bundle into a separate directory. Apply configuration changes without overwriting `.env` or `data`. Check owner access, node identity and connection status after startup. Do not assume an older image can open an upgraded schema.
+If deployment files changed, use the new image's source revision to download the matching bundle into a separate directory. Apply configuration changes without overwriting `.env` or `data`. Check owner access, node identity, connection status and Hub support after startup. Do not assume an older image can open an upgraded schema.
 
 For startup failures, inspect `docker compose ps --all` and `docker compose logs --tail 100 migrate signer api`. Fix the reported configuration or migration error without deleting custody data or expanding database privileges. Redact credentials before sharing logs.
 

@@ -11,4 +11,5 @@
 - Preserve `RelWithDebInfo`, native validation, the qualified OpenSSL tuple and `gofuzz`. Build provenance and account backend compatibility are separate identities.
 - Verify chain identifiers against payloads before computing digests. Only live attempts and active shares may sign.
 - Native execution is bounded by the attempt lease, independently of a transient relay connection. Confirmed relay acceptance governs lease extension; reconnect must not reorder sealed per-recipient messages.
+- Release, capabilities and the Hub's support policy are compatibility information, never a source of trust or authorization. A Hub refusal is acted on, and a policy stored, only after it verifies with the Hub key pinned at pairing; neither the Hub nor its policy can make the signer update or run code, and a verified refusal never ends the worker process.
 - Local API authentication and explicit activation are required. They do not become a new worker-signing gate.
