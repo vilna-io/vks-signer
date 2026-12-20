@@ -17,6 +17,11 @@ SET LOCAL statement_timeout = '60s';
 -- leading zero, the only form the protocol carries. Times are Unix
 -- milliseconds, the unit the Hub signs them in; observed_at_unix_ms is the
 -- worker's own clock in the same unit.
+--
+-- Every answer the signer accepted must fit, so the writer stores what these
+-- CHECKs cannot hold in a form they can: a negative deadline as 0 (none), and
+-- U+0000, which text cannot hold, in reason or detail as U+FFFD, cut back to
+-- the byte limit at a character boundary.
 CREATE TABLE public.hub_support (
     hub_id uuid NOT NULL,
     announced_release text NOT NULL,
@@ -71,7 +76,14 @@ CREATE TABLE public.hub_support (
         OR (policy_bytes IS NOT NULL AND policy_signature IS NOT NULL AND policy_issued_at_unix_ms IS NOT NULL))
 );
 
-COMMENT ON TABLE public.hub_support IS 'Singleton worker-owned record of the paired Hub''s support for this build: the release and capabilities last announced; the last answer, either an admission (state supported or update_available with hub_release, latest_release, supported_until_unix_ms where 0 is no deadline, update_required, reason and detail; minimum_release NULL) or a verified refusal (state update_required with minimum_release, reason and detail; the admission-only columns NULL); and the latest verified support policy as received (canonical bytes, Hub signature, issue time), replaced only by a strictly newer one and kept across answers';
+COMMENT ON TABLE public.hub_support IS 'Singleton worker-owned record of the paired Hub''s support for this build: the release and capabilities last announced; the last answer, either an admission (state supported or update_available with hub_release, latest_release, supported_until_unix_ms where 0 is no deadline, the update_required flag, reason and detail; minimum_release NULL) or a verified refusal (state update_required with minimum_release, reason and detail; the admission-only columns NULL); and the latest verified support policy as received (canonical bytes, Hub signature, issue time), replaced only by a strictly newer one and kept across answers. The state update_required means the Hub refused this release; the boolean column update_required belongs to an admission and means an update is mandatory while this release still connects, possibly until a scheduled deadline';
 
-GRANT SELECT, INSERT, UPDATE ON TABLE public.hub_support TO vks_signer_signer;
+-- The signer may update every column but the key: a row never moves to
+-- another Hub, it is deleted with its pairing.
+GRANT SELECT, INSERT ON TABLE public.hub_support TO vks_signer_signer;
+GRANT UPDATE (
+    announced_release, announced_capabilities, hub_release, state, latest_release, minimum_release,
+    supported_until_unix_ms, update_required, reason, detail, observed_at_unix_ms,
+    policy_bytes, policy_signature, policy_issued_at_unix_ms
+) ON TABLE public.hub_support TO vks_signer_signer;
 GRANT SELECT ON TABLE public.hub_support TO vks_signer_api;

@@ -34,7 +34,8 @@ func NewHubSupportRepo(handle Handle) *HubSupportRepo {
 // RecordAnswer stores the announcement and the Hub's answer to it, creating
 // the row on the first answer. It replaces every answer column, clearing the
 // ones the other kind of answer carries, and leaves the stored policy as it
-// was. hubID must be the paired Hub's: the row's foreign key refuses any
+// was. A value the table cannot hold is stored in a form it can (see
+// encode.HubSupportAnswer), so every answer the signer accepted is stored. hubID must be the paired Hub's: the row's foreign key refuses any
 // other.
 func (r *HubSupportRepo) RecordAnswer(
 	ctx context.Context,
@@ -56,21 +57,28 @@ func (r *HubSupportRepo) RecordAnswer(
 }
 
 // RecordPolicy stores a verified policy when no policy is stored or the new
-// one was issued strictly later, and reports whether it wrote. The comparison
-// and the write are one statement. It writes nothing before RecordAnswer has
-// created the row: the policy is fetched after a handshake outcome, which is
-// recorded first.
+// one was issued strictly later, and says what it did. The comparison and the
+// write are one statement. It writes nothing before RecordAnswer has created
+// the row (PolicyRecordUnanswered): the policy is fetched after a handshake
+// outcome, which is recorded first.
 func (r *HubSupportRepo) RecordPolicy(
 	ctx context.Context,
 	hubID ids.HubID,
 	policy pairing.SupportPolicy,
-) (bool, error) {
-	rows, err := r.sql.HubSupportRecordPolicy(ctx, r.Client(ctx), r.encoder.HubSupportPolicy(hubID, policy))
+) (pairing.PolicyRecord, error) {
+	row, err := r.sql.HubSupportRecordPolicy(ctx, r.Client(ctx), r.encoder.HubSupportPolicy(hubID, policy))
 	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording the Hub's support policy")
+		return "", werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording the Hub's support policy")
 	}
 
-	return rows > 0, nil
+	switch {
+	case row.Stored:
+		return pairing.PolicyRecordStored, nil
+	case row.Answered:
+		return pairing.PolicyRecordNotNewer, nil
+	default:
+		return pairing.PolicyRecordUnanswered, nil
+	}
 }
 
 // Get reports the stored record, or false while the worker has recorded no

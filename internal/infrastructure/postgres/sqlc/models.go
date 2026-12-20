@@ -145,7 +145,7 @@ type HubPairing struct {
 	UpdatedAt           pgtype.Timestamptz `db:"updated_at"`
 }
 
-// Singleton worker-owned record of the paired Hub's support for this build: the release and capabilities last announced; the last answer, either an admission (state supported or update_available with hub_release, latest_release, supported_until_unix_ms where 0 is no deadline, update_required, reason and detail; minimum_release NULL) or a verified refusal (state update_required with minimum_release, reason and detail; the admission-only columns NULL); and the latest verified support policy as received (canonical bytes, Hub signature, issue time), replaced only by a strictly newer one and kept across answers
+// Singleton worker-owned record of the paired Hub's support for this build: the release and capabilities last announced; the last answer, either an admission (state supported or update_available with hub_release, latest_release, supported_until_unix_ms where 0 is no deadline, the update_required flag, reason and detail; minimum_release NULL) or a verified refusal (state update_required with minimum_release, reason and detail; the admission-only columns NULL); and the latest verified support policy as received (canonical bytes, Hub signature, issue time), replaced only by a strictly newer one and kept across answers. The state update_required means the Hub refused this release; the boolean column update_required belongs to an admission and means an update is mandatory while this release still connects, possibly until a scheduled deadline
 type HubSupport struct {
 	HubID                 uuid.UUID   `db:"hub_id"`
 	AnnouncedRelease      string      `db:"announced_release"`

@@ -260,8 +260,8 @@ func (Support) RecordAnswer(context.Context, ids.HubID, pairing.Announcement, pa
 	return nil
 }
 
-func (Support) RecordPolicy(context.Context, ids.HubID, pairing.SupportPolicy) (bool, error) {
-	return false, nil
+func (Support) RecordPolicy(context.Context, ids.HubID, pairing.SupportPolicy) (pairing.PolicyRecord, error) {
+	return pairing.PolicyRecordUnanswered, nil
 }
 
 // Dialer hands the supervisor the one channel this harness built for it.

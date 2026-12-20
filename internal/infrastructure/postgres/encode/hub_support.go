@@ -1,6 +1,10 @@
 package encode
 
 import (
+	"strings"
+	"time"
+	"unicode/utf8"
+
 	"github.com/gokern/werr/v2"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/vilna-io/vks-core/support"
@@ -27,6 +31,12 @@ var nullText = pgtype.Text{String: "", Valid: false}
 // row describe exactly the last answer. An answer of neither or both kinds,
 // or an admission whose state this build does not name, is a programming
 // error of the caller: the worker builds answers only from what it verified.
+//
+// Every answer the signer accepted must be storable, or the API would keep
+// showing the previous one. The Hub's signed artifacts admit two values the
+// table cannot hold, and they are stored in a form it can: a negative deadline
+// as 0, no deadline; and U+0000 in reason or detail as U+FFFD (storableText).
+// ObservedAt is kept to the millisecond.
 func (*Encoder) HubSupportAnswer(
 	hubID ids.HubID,
 	announcement pairing.Announcement,
@@ -44,7 +54,7 @@ func (*Encoder) HubSupportAnswer(
 		UpdateRequired:        pgtype.Bool{Bool: false, Valid: false},
 		Reason:                "",
 		Detail:                "",
-		ObservedAtUnixMs:      answer.ObservedAt.UnixMilli(),
+		ObservedAtUnixMs:      answer.ObservedAt.Truncate(time.Millisecond).UnixMilli(),
 	}
 
 	switch {
@@ -58,15 +68,15 @@ func (*Encoder) HubSupportAnswer(
 		params.State = state
 		params.HubRelease = pgconv.Text(answer.Admission.HubRelease.String())
 		params.LatestRelease = pgconv.Text(status.LatestRelease.String())
-		params.SupportedUntilUnixMs = pgconv.Int8(status.SupportedUntilUnixMs)
+		params.SupportedUntilUnixMs = pgconv.Int8(max(status.SupportedUntilUnixMs, 0))
 		params.UpdateRequired = pgtype.Bool{Bool: status.UpdateRequired, Valid: true}
-		params.Reason = string(status.Reason)
-		params.Detail = status.Detail
+		params.Reason = storableText(string(status.Reason), support.MaxReasonBytes)
+		params.Detail = storableText(status.Detail, support.MaxDetailBytes)
 	case answer.Refusal != nil && answer.Admission == nil:
 		params.State = SupportStateUpdateRequired
 		params.MinimumRelease = pgconv.Text(answer.Refusal.MinimumRelease.String())
-		params.Reason = string(answer.Refusal.Reason)
-		params.Detail = answer.Refusal.Detail
+		params.Reason = storableText(string(answer.Refusal.Reason), support.MaxReasonBytes)
+		params.Detail = storableText(answer.Refusal.Detail, support.MaxDetailBytes)
 	default:
 		return params, werr.Wrapf(errorz.BackendFailure, "a Hub support answer must be an admission or a refusal")
 	}
@@ -104,4 +114,27 @@ func capabilityNames(capabilities []support.Capability) []string {
 	}
 
 	return names
+}
+
+// storableText replaces U+0000, which PostgreSQL text cannot hold, with
+// U+FFFD. The replacement is three bytes for one, so a text that then exceeds
+// limit, the column's byte CHECK, is cut back at a character boundary. The
+// input is valid UTF-8 (the artifacts' validation guarantees it), so the cut
+// never splits a character. A non-empty text stays non-empty.
+func storableText(text string, limit int) string {
+	if !strings.ContainsRune(text, 0) {
+		return text
+	}
+
+	replaced := strings.ReplaceAll(text, "\x00", "\uFFFD")
+	if len(replaced) <= limit {
+		return replaced
+	}
+
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(replaced[cut]) {
+		cut--
+	}
+
+	return replaced[:cut]
 }

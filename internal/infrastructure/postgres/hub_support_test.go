@@ -1,8 +1,10 @@
 package postgres_test
 
 import (
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -223,6 +225,58 @@ func TestHubSupportRepo_AdmissionAfterRefusalLeavesOnlyTheAdmission(t *testing.T
 	}, storedAnswerColumns(t, testDB.owner), "an admission must clear the refusal's minimum release")
 }
 
+// A Hub's signed artifacts admit a negative deadline and U+0000 in reason or
+// detail; neither fits the table as is. The answer is still stored, in a form
+// the table holds, so the API never keeps showing the answer before it.
+func TestHubSupportRepo_RecordAnswerStoresWhatTheTableCannotHoldAsIs(t *testing.T) {
+	t.Parallel()
+
+	_, repo, hubID := newHubSupportFixture(t)
+	announcement := supportAnnouncement(t)
+
+	admission := admittedAnswer(t)
+	admission.Admission.Status.SupportedUntilUnixMs = -5
+	admission.Admission.Status.Reason = "patch\x00required"
+	admission.Admission.Status.Detail = "line\x00ends"
+	require.NoError(t, repo.RecordAnswer(t.Context(), hubID, announcement, admission))
+
+	stored, _, err := repo.Get(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, int64(0), stored.Answer.Admission.Status.SupportedUntilUnixMs, "a negative deadline is none")
+	require.Equal(t, support.Reason("patch\uFFFDrequired"), stored.Answer.Admission.Status.Reason)
+	require.Equal(t, "line\uFFFDends", stored.Answer.Admission.Status.Detail)
+
+	// At the byte limit, every NUL tripled: the text is cut back to the
+	// limit at a character boundary, never split, never emptied.
+	refusal := refusedAnswer(t)
+	refusal.Refusal.Reason = support.Reason(strings.Repeat("\x00", support.MaxReasonBytes))
+	refusal.Refusal.Detail = strings.Repeat("d\x00", support.MaxDetailBytes/2)
+	require.NoError(t, repo.RecordAnswer(t.Context(), hubID, announcement, refusal))
+
+	stored, _, err = repo.Get(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, support.Reason(strings.Repeat("\uFFFD", support.MaxReasonBytes/3)), stored.Answer.Refusal.Reason)
+	require.LessOrEqual(t, len(stored.Answer.Refusal.Detail), support.MaxDetailBytes)
+	require.True(t, utf8.ValidString(stored.Answer.Refusal.Detail))
+	require.True(t, strings.HasPrefix(stored.Answer.Refusal.Detail, "d\uFFFDd\uFFFD"))
+	require.NotContains(t, stored.Answer.Refusal.Detail, "\x00")
+}
+
+// The observation time is kept to the millisecond, the column's unit.
+func TestHubSupportRepo_RecordAnswerKeepsObservedAtToTheMillisecond(t *testing.T) {
+	t.Parallel()
+
+	_, repo, hubID := newHubSupportFixture(t)
+
+	answer := admittedAnswer(t)
+	answer.ObservedAt = supportObservedAt().Add(456 * time.Microsecond)
+	require.NoError(t, repo.RecordAnswer(t.Context(), hubID, supportAnnouncement(t), answer))
+
+	stored, _, err := repo.Get(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, supportObservedAt(), stored.Answer.ObservedAt)
+}
+
 func TestHubSupportRepo_RecordAnswerReplacesTheAnnouncement(t *testing.T) {
 	t.Parallel()
 
@@ -249,7 +303,7 @@ func TestHubSupportRepo_RecordAnswerKeepsThePolicy(t *testing.T) {
 	policy := supportPolicy(1_790_000_000_000, 0xa1)
 	wrote, err := repo.RecordPolicy(t.Context(), hubID, policy)
 	require.NoError(t, err)
-	require.True(t, wrote)
+	require.Equal(t, pairing.PolicyRecordStored, wrote)
 
 	require.NoError(t, repo.RecordAnswer(t.Context(), hubID, announcement, refusedAnswer(t)))
 	require.NoError(t, repo.RecordAnswer(t.Context(), hubID, announcement, admittedAnswer(t)))
@@ -270,7 +324,7 @@ func TestHubSupportRepo_RecordPolicyWritesOnlyAStrictlyNewerPolicy(t *testing.T)
 	first := supportPolicy(issued, 0x01)
 	wrote, err := repo.RecordPolicy(t.Context(), hubID, first)
 	require.NoError(t, err)
-	require.True(t, wrote, "the first policy must be stored")
+	require.Equal(t, pairing.PolicyRecordStored, wrote, "the first policy must be stored")
 
 	for _, attempt := range []struct {
 		name   string
@@ -281,7 +335,7 @@ func TestHubSupportRepo_RecordPolicyWritesOnlyAStrictlyNewerPolicy(t *testing.T)
 	} {
 		wrote, err = repo.RecordPolicy(t.Context(), hubID, attempt.policy)
 		require.NoError(t, err)
-		require.False(t, wrote, "an %s policy must not be stored", attempt.name)
+		require.Equal(t, pairing.PolicyRecordNotNewer, wrote, "an %s policy must not be stored", attempt.name)
 
 		stored, _, getErr := repo.Get(t.Context())
 		require.NoError(t, getErr)
@@ -291,7 +345,7 @@ func TestHubSupportRepo_RecordPolicyWritesOnlyAStrictlyNewerPolicy(t *testing.T)
 	newer := supportPolicy(issued+1, 0x04)
 	wrote, err = repo.RecordPolicy(t.Context(), hubID, newer)
 	require.NoError(t, err)
-	require.True(t, wrote, "a newer policy must replace the stored one")
+	require.Equal(t, pairing.PolicyRecordStored, wrote, "a newer policy must replace the stored one")
 
 	stored, _, err := repo.Get(t.Context())
 	require.NoError(t, err)
@@ -307,7 +361,7 @@ func TestHubSupportRepo_RecordPolicyWithoutAnAnswerWritesNothing(t *testing.T) {
 
 	wrote, err := repo.RecordPolicy(t.Context(), hubID, supportPolicy(1_790_000_000_000, 0x01))
 	require.NoError(t, err)
-	require.False(t, wrote)
+	require.Equal(t, pairing.PolicyRecordUnanswered, wrote, "no answer is recorded, so nothing was written")
 
 	_, found, err := repo.Get(t.Context())
 	require.NoError(t, err)

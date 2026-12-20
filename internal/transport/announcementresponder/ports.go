@@ -43,9 +43,17 @@ type SettingsRepository interface {
 // and the latest verified support policy.
 //
 // RecordAnswer replaces the previous answer whole and keeps the stored policy.
+// It stores every answer this signer accepted, normalising what the table
+// cannot hold (a negative deadline as none, U+0000 in reason or detail as
+// U+FFFD); ObservedAt is kept to the millisecond. When it fails, the previous
+// answer stays in place and is what the API shows until a later handshake
+// records again.
+//
 // RecordPolicy writes only when no policy is stored or the new one was issued
-// strictly later, and reports whether it wrote; it writes nothing before the
-// first RecordAnswer for the same Hub.
+// strictly later, and reports which happened: PolicyRecordStored,
+// PolicyRecordNotNewer (the stored policy is as new or newer), or
+// PolicyRecordUnanswered (no answer from that Hub is recorded yet, nothing
+// written).
 type SupportRepository interface {
 	RecordAnswer(
 		ctx context.Context,
@@ -53,7 +61,7 @@ type SupportRepository interface {
 		announcement pairing.Announcement,
 		answer pairing.SupportAnswer,
 	) error
-	RecordPolicy(ctx context.Context, hubID ids.HubID, policy pairing.SupportPolicy) (bool, error)
+	RecordPolicy(ctx context.Context, hubID ids.HubID, policy pairing.SupportPolicy) (pairing.PolicyRecord, error)
 }
 
 // TransactionManager owns the transaction boundary the fence increment needs.

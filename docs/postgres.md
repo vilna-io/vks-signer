@@ -45,8 +45,8 @@ running API.
 Migration 000024 adds `hub_support`, the worker's record of the paired Hub's
 support for this build: the release and capabilities the signer last
 announced, the Hub's last answer and the latest verified support policy. The
-signer capability has SELECT/INSERT/UPDATE and the API capability SELECT;
-neither may delete or truncate it. The row is keyed by `hub_id` with a
+signer capability has SELECT/INSERT and UPDATE on every column but `hub_id`;
+the API capability has SELECT; neither may delete or truncate it. The row is keyed by `hub_id` with a
 foreign key to `hub_pairing` and is deleted with the pairing (`ON DELETE
 CASCADE`), so one Hub's answer is never shown as another's. The answer columns
 describe exactly the last answer: an admission (`supported`,
@@ -54,6 +54,12 @@ describe exactly the last answer: an admission (`supported`,
 (`0` for none), the pending-update flag, reason and detail and clears
 `minimum_release`; a verified refusal (`update_required`) sets
 `minimum_release`, reason and detail and clears the admission-only columns.
+The state `update_required` means the Hub refused this release; the boolean
+column `update_required` belongs to an admission and means an update is
+mandatory while this release still connects, possibly until a deadline. Every
+answer the signer accepted is stored: a negative deadline is stored as `0`
+(none), and U+0000 in reason or detail, which PostgreSQL text cannot hold, as
+U+FFFD, cut back to the byte limit at a character boundary.
 Recording an answer never touches the policy. The policy is stored as received
 (canonical bytes and the Hub's signature, so a reader decodes and verifies them
 again) with its issue time, and is replaced only by a policy issued strictly

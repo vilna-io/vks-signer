@@ -123,37 +123,52 @@ func (q *Queries) HubSupportRecordAnswer(ctx context.Context, db DBTX, arg HubSu
 	return err
 }
 
-const hubSupportRecordPolicy = `-- name: HubSupportRecordPolicy :execrows
-UPDATE hub_support
-SET policy_bytes = $1,
-    policy_signature = $2,
-    policy_issued_at_unix_ms = $3
-WHERE hub_id = $4
-  AND (policy_issued_at_unix_ms IS NULL OR policy_issued_at_unix_ms < $3)
+const hubSupportRecordPolicy = `-- name: HubSupportRecordPolicy :one
+WITH answered AS (
+    SELECT row_now.hub_id
+    FROM hub_support AS row_now
+    WHERE row_now.hub_id = $1
+), stored AS (
+    UPDATE hub_support
+    SET policy_bytes = $2,
+        policy_signature = $3,
+        policy_issued_at_unix_ms = $4
+    WHERE hub_support.hub_id = $1
+      AND (hub_support.policy_issued_at_unix_ms IS NULL
+           OR hub_support.policy_issued_at_unix_ms < $4)
+    RETURNING hub_support.hub_id
+)
+SELECT
+    EXISTS (SELECT 1 FROM answered) AS answered,
+    EXISTS (SELECT 1 FROM stored) AS stored
 `
 
 type HubSupportRecordPolicyParams struct {
+	HubID                uuid.UUID   `db:"hub_id"`
 	PolicyBytes          []byte      `db:"policy_bytes"`
 	PolicySignature      []byte      `db:"policy_signature"`
 	PolicyIssuedAtUnixMs pgtype.Int8 `db:"policy_issued_at_unix_ms"`
-	HubID                uuid.UUID   `db:"hub_id"`
+}
+
+type HubSupportRecordPolicyRow struct {
+	Answered bool `db:"answered"`
+	Stored   bool `db:"stored"`
 }
 
 // Stores a verified policy only when none is stored or the new one was issued
-// strictly later. The comparison and the write are one statement: under READ
-// COMMITTED an UPDATE re-evaluates its WHERE against the row it locked, so two
-// concurrent writers cannot leave the older policy behind. Zero rows means
-// nothing was written: the stored policy is as new or newer, or no answer has
-// created the row yet.
-func (q *Queries) HubSupportRecordPolicy(ctx context.Context, db DBTX, arg HubSupportRecordPolicyParams) (int64, error) {
-	result, err := db.Exec(ctx, hubSupportRecordPolicy,
+// strictly later, and says what it did. The comparison and the write are one
+// UPDATE: under READ COMMITTED it re-evaluates its WHERE against the row it
+// locked, so two concurrent writers cannot leave the older policy behind.
+// answered tells "no row yet" from "the stored policy is as new or newer";
+// both read the statement's one snapshot.
+func (q *Queries) HubSupportRecordPolicy(ctx context.Context, db DBTX, arg HubSupportRecordPolicyParams) (HubSupportRecordPolicyRow, error) {
+	row := db.QueryRow(ctx, hubSupportRecordPolicy,
+		arg.HubID,
 		arg.PolicyBytes,
 		arg.PolicySignature,
 		arg.PolicyIssuedAtUnixMs,
-		arg.HubID,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i HubSupportRecordPolicyRow
+	err := row.Scan(&i.Answered, &i.Stored)
+	return i, err
 }

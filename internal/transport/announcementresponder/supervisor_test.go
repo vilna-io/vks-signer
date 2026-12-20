@@ -634,8 +634,8 @@ func (f *fakeSupport) RecordAnswer(
 	return nil
 }
 
-func (*fakeSupport) RecordPolicy(context.Context, ids.HubID, pairing.SupportPolicy) (bool, error) {
-	return false, nil
+func (*fakeSupport) RecordPolicy(context.Context, ids.HubID, pairing.SupportPolicy) (pairing.PolicyRecord, error) {
+	return pairing.PolicyRecordUnanswered, nil
 }
 
 func (f *fakeSupport) fail(err error) {
