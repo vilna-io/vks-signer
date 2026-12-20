@@ -11,6 +11,7 @@ import (
 	"github.com/gokern/taskgroup"
 	"github.com/gokern/watchdog"
 	"github.com/rs/zerolog/log"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
@@ -98,6 +99,19 @@ type Dependencies struct {
 	Drain        SessionDrain
 	Settings     SettingsRepository
 	Config       Config
+	Announcement Announcement
+}
+
+// Announcement is what every hello says about this build: the release it
+// runs and the capabilities it implements. The composition root derives both
+// once, from the build version and the chain families this build serves;
+// the session signs them as given.
+type Announcement struct {
+	// Release is 0.0.0 for a build that is not a release.
+	Release support.Release
+	// Capabilities are strictly ascending by byte order and unique, the form
+	// support.NormalizeCapabilities returns and the signed hello requires.
+	Capabilities []support.Capability
 }
 
 // Supervisor is the process's one long-lived transport task. It owns the

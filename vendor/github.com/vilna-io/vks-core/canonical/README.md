@@ -18,7 +18,10 @@ Set-like ordering belongs to the artifact owner and must be applied on a copy.
 
 `HashString` renders `sha256:<64 hex>`. `Domains()` is the exhaustive domain
 registry. Domains distinguish claim purposes; layout version is the first body
-field, not a reason to rename the domain. See [ADR-003](../docs/adr/003-canonical-artifacts.md).
+field, not a reason to rename the domain. Signed bytes are preserved exactly:
+do not round-trip them through JSON or normalize them before verification or
+storage. Decoders require minimal prefixes and exact field counts, and refuse
+unsupported layouts.
 
 ## Decoding and errors
 

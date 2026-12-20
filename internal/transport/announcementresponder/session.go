@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -495,15 +496,29 @@ func (s *Supervisor) signHello(
 	challenge []byte,
 	announced string,
 ) (*pairing.SignerHello, error) {
+	announcement := s.deps.Announcement
+
 	body := artifacts.SignerHelloBody{
 		Version:           artifacts.SignerHelloBodyVersion,
-		ProtocolVersion:   protocol.SignerProtocolV1,
+		ProtocolVersion:   protocol.SignerProtocolV2,
 		SignerID:          metadata.SignerID.UUID(),
 		HubID:             pinned.HubID.UUID(),
 		HubNonce:          challenge,
 		SessionGeneration: generationOf(pinned),
 		SentAtUnixMs:      s.clock().UnixMilli(),
+		Release:           announcement.Release,
+		Capabilities:      slices.Clone(announcement.Capabilities),
 		IdentitySignature: nil,
+	}
+
+	// The key is behind the custodian, so the body is filled in here rather
+	// than by the constructor, and checked the way the constructor would
+	// check it before anything is signed. A release or capability list it
+	// refuses is a build this process cannot announce, which no reconnect
+	// repairs.
+	err := body.Validate()
+	if err != nil {
+		return nil, terminalWrap(werr.Wrapf(err, "building the signer hello"))
 	}
 
 	signature, err := s.deps.Identity.SignSessionHello(
@@ -519,6 +534,8 @@ func (s *Supervisor) signHello(
 		SessionGeneration: body.SessionGeneration,
 		SentAtUnixMs:      body.SentAtUnixMs,
 		ProtocolVersion:   body.ProtocolVersion,
+		Release:           body.Release,
+		Capabilities:      body.Capabilities,
 		IdentitySignature: signature,
 		Name:              announced,
 	}, nil
@@ -550,9 +567,9 @@ func verifyHubHello(
 		return terminal("hub hello names hub %s, this signer is paired with %s", hello.HubID, pinned.HubID)
 	case !bytes.Equal(hello.HubIdentityPublicKey, pinned.IdentityPublicKey):
 		return terminal("hub hello carries an identity key this signer did not pin")
-	case hello.ProtocolVersion != protocol.SignerProtocolV1:
-		return terminal("hub speaks signer protocol %d, this signer speaks %d",
-			hello.ProtocolVersion, protocol.SignerProtocolV1)
+	case !protocol.SupportsSignerProtocol(hello.ProtocolVersion):
+		return terminal("hub speaks signer protocol %d, this signer speaks %v",
+			hello.ProtocolVersion, protocol.SignerProtocolVersions())
 	case hello.SignerID != metadata.SignerID:
 		return terminal("hub hello is addressed to signer %s, this signer is %s", hello.SignerID, metadata.SignerID)
 
@@ -567,18 +584,29 @@ func verifyHubHello(
 		return terminal("hub hello was sent outside the %s freshness window", helloSkew)
 	}
 
+	// The Hub's release and its support status come from the frame: they
+	// are what the Hub says, and the signature below is what makes them its
+	// words. Validate first, so a malformed status is named as malformed
+	// rather than reported as a signature failure.
 	body := artifacts.HubHelloBody{
 		Version:              artifacts.HubHelloBodyVersion,
-		ProtocolVersion:      protocol.SignerProtocolV1,
+		ProtocolVersion:      hello.ProtocolVersion,
 		HubID:                pinned.HubID.UUID(),
 		SignerID:             metadata.SignerID.UUID(),
 		HubIdentityPublicKey: identity.PublicKey(pinned.IdentityPublicKey),
 		Nonce:                hello.Nonce,
 		SentAtUnixMs:         hello.SentAtUnixMs,
+		HubRelease:           hello.HubRelease,
+		Support:              hello.Support,
 		IdentitySignature:    hello.IdentitySignature,
 	}
 
-	err := body.Verify(identity.PublicKey(pinned.IdentityPublicKey))
+	err := body.Validate()
+	if err != nil {
+		return terminalWrap(werr.Wrapf(err, "validating the hub hello"))
+	}
+
+	err = body.Verify(identity.PublicKey(pinned.IdentityPublicKey))
 	if err != nil {
 		return terminalWrap(werr.Wrapf(err, "verifying the hub hello"))
 	}

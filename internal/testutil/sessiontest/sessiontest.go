@@ -23,7 +23,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
-	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -39,7 +39,20 @@ type Hub struct {
 	ID      ids.HubID
 	Public  identity.PublicKey
 	private identity.PrivateKey
+
+	// Release is the Hub's own release and Support what it tells every
+	// signer about the signer's release. NewHub sets a supported status; a
+	// test about another status sets these on a Hub of its own, never on the
+	// shared Pinned one.
+	Release support.Release
+	Support support.Status
 }
+
+// SupportedRelease is the release a Hub double runs and reports as the newest
+// it knows.
+//
+//nolint:gochecknoglobals // a fixed value, the default of every Hub double.
+var SupportedRelease = support.Release{Major: 1, Minor: 0, Patch: 0}
 
 // NewHub mints a Hub identity.
 func NewHub(t *testing.T) *Hub {
@@ -48,7 +61,14 @@ func NewHub(t *testing.T) *Hub {
 	public, private, err := identity.Generate(rand.Reader)
 	require.NoError(t, err)
 
-	return &Hub{ID: ids.HubID(uuid.New()), Public: public, private: private}
+	return &Hub{
+		ID: ids.HubID(uuid.New()), Public: public, private: private,
+		Release: SupportedRelease,
+		Support: support.Status{
+			State: support.StateSupported, LatestRelease: SupportedRelease,
+			SupportedUntilUnixMs: 0, UpdateRequired: false, Reason: support.ReasonNone, Detail: "",
+		},
+	}
 }
 
 // Pinned is the ONE Hub identity a test process pins. A signer pins the Hub's
@@ -75,20 +95,13 @@ func Pinned(t *testing.T) *Hub {
 // the signer just sent — which is the freshness the signer's own verification
 // rests on.
 func (h *Hub) Hello(signerID ids.SignerID, challenge []byte) *pairing.HubHello {
-	body := artifacts.HubHelloBody{
-		Version:              artifacts.HubHelloBodyVersion,
-		ProtocolVersion:      protocol.SignerProtocolV1,
-		HubID:                h.ID.UUID(),
-		SignerID:             signerID.UUID(),
-		HubIdentityPublicKey: h.Public,
-		Nonce:                challenge,
+	body, err := artifacts.NewHubHelloBody(
+		h.private, h.ID.UUID(), signerID.UUID(), h.Public, challenge,
 		// Real time, not the ceremony's fixed clock: the supervisor reads the
 		// wall clock for freshness, and the two are independent.
-		SentAtUnixMs:      time.Now().UnixMilli(),
-		IdentitySignature: nil,
-	}
-
-	signature, err := identity.Sign(h.private, canonical.DomainHubHello, body.Canonical())
+		time.Now().UnixMilli(),
+		h.Release, h.Support,
+	)
 	if err != nil {
 		// A harness that cannot sign the Hub's half has nothing to test.
 		panic(err)
@@ -101,7 +114,9 @@ func (h *Hub) Hello(signerID ids.SignerID, challenge []byte) *pairing.HubHello {
 		Nonce:                body.Nonce,
 		SentAtUnixMs:         body.SentAtUnixMs,
 		ProtocolVersion:      body.ProtocolVersion,
-		IdentitySignature:    signature,
+		HubRelease:           body.HubRelease,
+		Support:              body.Support,
+		IdentitySignature:    body.IdentitySignature,
 		// This Hub answers nothing about the name: the harnesses built on it
 		// are about the session, and a name never gates one. The tests that
 		// ARE about a name build their own hello.

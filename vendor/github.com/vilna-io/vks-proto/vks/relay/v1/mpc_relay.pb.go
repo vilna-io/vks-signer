@@ -518,10 +518,12 @@ func (x *RelayEnvelope) ClearExpiresAtUnixMs() {
 type RelayEnvelope_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	HeaderCanonical     []byte
-	Encapsulation       []byte
-	Ciphertext          []byte
-	SenderSignature     []byte
+	HeaderCanonical []byte
+	Encapsulation   []byte
+	Ciphertext      []byte
+	SenderSignature []byte
+	// The numeric relay protocol version. The schema does not pin it: the receiver decides
+	// which protocol versions it supports.
 	ProtocolVersion     *uint64
 	MessageId           []byte
 	AccountId           []byte
@@ -852,7 +854,7 @@ const file_vks_relay_v1_mpc_relay_proto_rawDesc = "" +
 	"\x10sender_signature\x18\x04 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h@R\x0fsenderSignature\x125\n" +
 	"\x10protocol_version\x18\x05 \x01(\x04B\n" +
-	"\xbaH\a\xc8\x01\x012\x02\b\x01R\x0fprotocolVersion\x12)\n" +
+	"\xbaH\a\xc8\x01\x012\x02 \x00R\x0fprotocolVersion\x12)\n" +
 	"\n" +
 	"message_id\x18\x06 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\tmessageId\x12)\n" +

@@ -27,6 +27,7 @@ import (
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -108,12 +109,18 @@ type helloShape struct {
 	signing    identity.PrivateKey
 	nonce      []byte
 	sentAt     time.Time
+	hubRelease support.Release
+	status     support.Status
 
 	// The Hub's answer about the announced name. It is outside the signed
 	// body, so a shape carries it beside the fields above rather than among
 	// them, and sign below attaches it after the signature is made.
 	signerName string
 	nameStatus pairing.SignerNameStatus
+
+	// tamper, when set, changes the rendered hello after it was signed: the
+	// shape of a frame altered on the way.
+	tamper func(*pairing.HubHello)
 }
 
 // answering is the same shape with the Hub's verdict on the name attached.
@@ -131,12 +138,18 @@ func (h hubKeys) hello(signerID ids.SignerID, challenge []byte) helloShape {
 		hubID:      h.id,
 		signerID:   signerID,
 		advertised: h.public,
-		version:    protocol.SignerProtocolV1,
+		version:    protocol.SignerProtocolV2,
 		signing:    h.private,
 		nonce:      challenge,
 		sentAt:     time.Now(),
+		hubRelease: sessiontest.SupportedRelease,
+		status: support.Status{
+			State: support.StateSupported, LatestRelease: sessiontest.SupportedRelease,
+			SupportedUntilUnixMs: 0, UpdateRequired: false, Reason: support.ReasonNone, Detail: "",
+		},
 		signerName: "",
 		nameStatus: pairing.SignerNameUnspecified,
+		tamper:     nil,
 	}
 }
 
@@ -152,9 +165,13 @@ func (s helloShape) sign(t *testing.T) pairing.HubHello {
 		HubIdentityPublicKey: s.advertised,
 		Nonce:                s.nonce,
 		SentAtUnixMs:         s.sentAt.UnixMilli(),
+		HubRelease:           s.hubRelease,
+		Support:              s.status,
 		IdentitySignature:    nil,
 	}
 
+	// Signed without Validate on purpose: a hostile Hub signs whatever it
+	// likes, and the signer is the one that has to refuse it.
 	signature, err := identity.Sign(s.signing, canonical.DomainHubHello, body.Canonical())
 	require.NoError(t, err)
 
@@ -162,16 +179,53 @@ func (s helloShape) sign(t *testing.T) pairing.HubHello {
 	// these tests able to say anything about it: nothing in the canonical
 	// body above names it, so a hostile Hub can substitute either field
 	// without disturbing a signature that still verifies.
-	return pairing.HubHello{
+	hello := pairing.HubHello{
 		HubID:                s.hubID,
 		SignerID:             s.signerID,
 		HubIdentityPublicKey: s.advertised,
 		Nonce:                body.Nonce,
 		SentAtUnixMs:         body.SentAtUnixMs,
 		ProtocolVersion:      s.version,
+		HubRelease:           s.hubRelease,
+		Support:              s.status,
 		IdentitySignature:    signature,
 		SignerName:           s.signerName,
 		SignerNameStatus:     s.nameStatus,
+	}
+
+	if s.tamper != nil {
+		s.tamper(&hello)
+	}
+
+	return hello
+}
+
+// signedHelloBody rebuilds the body a signer hello claims to have signed,
+// the way the Hub rebuilds it from the wire.
+func signedHelloBody(hello pairing.SignerHello) artifacts.SignerHelloBody {
+	return artifacts.SignerHelloBody{
+		Version:           artifacts.SignerHelloBodyVersion,
+		ProtocolVersion:   hello.ProtocolVersion,
+		SignerID:          hello.SignerID.UUID(),
+		HubID:             hello.HubID.UUID(),
+		HubNonce:          hello.HubNonce,
+		SessionGeneration: hello.SessionGeneration,
+		SentAtUnixMs:      hello.SentAtUnixMs,
+		Release:           hello.Release,
+		Capabilities:      hello.Capabilities,
+		IdentitySignature: hello.IdentitySignature,
+	}
+}
+
+// testAnnouncement is what the harness's build announces: a release and a
+// capability list in the signed form.
+func testAnnouncement() announcementresponder.Announcement {
+	return announcementresponder.Announcement{
+		Release: support.Release{Major: 0, Minor: 10, Patch: 2},
+		Capabilities: []support.Capability{
+			support.AccountActivateV1, support.AccountDKGV1, support.FamilyV1(protocol.FamilyEVM),
+			support.TransactionSignV1, support.VaultAcceptV1,
+		},
 	}
 }
 
@@ -1091,6 +1145,7 @@ func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementrespond
 		Drain:        self.drain,
 		Settings:     self.settings,
 		Config:       config,
+		Announcement: testAnnouncement(),
 	}, nil)
 
 	return self
@@ -1177,6 +1232,7 @@ func (h *harness) useDialer(t *testing.T, dialer announcementresponder.Dialer) {
 		Drain:        h.drain,
 		Settings:     h.settings,
 		Config:       h.config,
+		Announcement: testAnnouncement(),
 	}, nil)
 }
 
@@ -1195,6 +1251,7 @@ func (h *harness) useControlReactions(control announcementresponder.ControlReact
 		Drain:        h.drain,
 		Settings:     h.settings,
 		Config:       h.config,
+		Announcement: testAnnouncement(),
 	}, nil)
 }
 
@@ -1212,6 +1269,7 @@ func (h *harness) useMPCReactions(mpc announcementresponder.MPCReactions) {
 		Drain:        h.drain,
 		Settings:     h.settings,
 		Config:       h.config,
+		Announcement: testAnnouncement(),
 	}, nil)
 }
 

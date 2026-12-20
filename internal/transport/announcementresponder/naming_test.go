@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
@@ -47,16 +46,7 @@ func TestTheHelloAnnouncesTheManagersNameOutsideItsSignedBody(t *testing.T) {
 
 	require.Equal(t, "owner-node", hello.Name, "the hello did not announce the name its manager set")
 
-	body := artifacts.SignerHelloBody{
-		Version:           artifacts.SignerHelloBodyVersion,
-		ProtocolVersion:   hello.ProtocolVersion,
-		SignerID:          hello.SignerID.UUID(),
-		HubID:             hello.HubID.UUID(),
-		HubNonce:          hello.HubNonce,
-		SessionGeneration: hello.SessionGeneration,
-		SentAtUnixMs:      hello.SentAtUnixMs,
-		IdentitySignature: hello.IdentitySignature,
-	}
+	body := signedHelloBody(hello)
 
 	require.NoError(t, body.Verify(self.identity.meta.IdentityPublicKey),
 		"the announced name reached the signed hello body")

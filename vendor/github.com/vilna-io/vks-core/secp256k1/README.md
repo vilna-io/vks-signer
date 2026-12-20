@@ -19,7 +19,7 @@ not accepted by Ethereum. DER `(r,s)` alone does not determine parity.
 
 The implementation uses dcrd directly, not CGO-switched `go-ethereum/crypto`.
 The non-test import graph guard must remain; a CGO build flag is not a substitute.
-See [ADR-007](../docs/adr/007-secp256k1-implementation.md).
+Verification and recovery give the same result with and without CGO.
 
 ## Errors and vectors
 

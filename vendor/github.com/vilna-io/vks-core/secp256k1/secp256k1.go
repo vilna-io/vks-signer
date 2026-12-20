@@ -17,7 +17,7 @@
 //
 // The dcrd implementation is used consistently with and without CGO.
 // Unlike go-ethereum/crypto, it does not select a different implementation
-// through the cgo build tag; see ADR-007.
+// through the cgo build tag.
 //
 // One asymmetry is intentional and easy to "fix" by mistake: Verify rejects a
 // high-S signature, RecoverParity accepts one. See each function's comment.
@@ -126,7 +126,7 @@ type derSignature struct {
 // SEQUENCE's own slack -- encoding/asn1's struct decoding reads the two
 // INTEGERs and ignores whatever else the SEQUENCE's length covers, so a
 // signature whose SEQUENCE hides extra bytes parses as the untouched
-// original. The gate review's own reproduction: raise the SEQUENCE length by
+// original. Reproduction: raise the SEQUENCE length by
 // one and append 0xFF inside it; every downstream stage saw the original
 // valid r, s and accepted. The non-minimal component and length encodings
 // DER forbids are refused by encoding/asn1's own parsing on this Go

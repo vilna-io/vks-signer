@@ -6,6 +6,7 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -114,6 +115,16 @@ func decodeHubHello(wire *relayv1.HubHello) (pairing.HubFrame, error) {
 		return pairing.HubFrame{}, err
 	}
 
+	hubRelease, err := decodeRelease(wire.GetHubReleaseVersion(), "hub_release_version")
+	if err != nil {
+		return pairing.HubFrame{}, err
+	}
+
+	status, err := decodeSupportStatus(wire.GetSupport())
+	if err != nil {
+		return pairing.HubFrame{}, err
+	}
+
 	return frameOf(pairing.HubFrameHello, func(f *pairing.HubFrame) {
 		f.Hello = &pairing.HubHello{
 			HubID:                ids.HubID(hubID),
@@ -122,6 +133,8 @@ func decodeHubHello(wire *relayv1.HubHello) (pairing.HubFrame, error) {
 			Nonce:                wire.GetNonce(),
 			SentAtUnixMs:         wire.GetSentAtUnixMs(),
 			ProtocolVersion:      decodeProtocolVersion(wire.GetProtocolVersion()),
+			HubRelease:           hubRelease,
+			Support:              status,
 			IdentitySignature:    wire.GetIdentitySignature(),
 			// Read here, verified above this adapter: these two are the Hub's
 			// answer about a display name, so nothing in this decode may fail
@@ -131,6 +144,38 @@ func decodeHubHello(wire *relayv1.HubHello) (pairing.HubFrame, error) {
 			SignerNameStatus: decodeSignerNameStatus(wire.GetSignerNameStatus()),
 		}
 	}), nil
+}
+
+// decodeSupportStatus reads the Hub's support status as the signed body
+// carries it. The state is passed through as a number, known or not: the hub
+// hello's own validation is what decides about a state this build does not
+// name, after the frame is decoded.
+func decodeSupportStatus(wire *relayv1.SupportStatus) (support.Status, error) {
+	latest, err := decodeRelease(wire.GetLatestRelease(), "support.latest_release")
+	if err != nil {
+		return support.Status{}, err
+	}
+
+	return support.Status{
+		State:                support.State(wire.GetState()),
+		LatestRelease:        latest,
+		SupportedUntilUnixMs: wire.GetSupportedUntilUnixMs(),
+		UpdateRequired:       wire.GetUpdateRequired(),
+		Reason:               support.Reason(wire.GetReason()),
+		Detail:               wire.GetDetail(),
+	}, nil
+}
+
+// decodeRelease reads a MAJOR.MINOR.PATCH release field. Structural
+// validation has already checked its form, so a failure here is a frame
+// outside the contract.
+func decodeRelease(raw, field string) (support.Release, error) {
+	release, err := support.ParseRelease(raw)
+	if err != nil {
+		return support.Release{}, unmappable("decoding %s: %s", field, err)
+	}
+
+	return release, nil
 }
 
 func decodeHeartbeatFrame(wire *relayv1.Heartbeat) (pairing.HubFrame, error) {

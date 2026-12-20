@@ -370,7 +370,9 @@ func (b0 SignerBundleResponse_builder) Build() *SignerBundleResponse {
 	return m0
 }
 
-// SignerBundleResult answers exactly one session-local lookup correlation.
+// SignerBundleResult answers exactly one session-local lookup correlation. An empty
+// outcome is how an outcome added by a newer Hub decodes, and readers keep error values
+// they do not know.
 type SignerBundleResult struct {
 	state                  protoimpl.MessageState       `protogen:"opaque.v1"`
 	xxx_hidden_RequestId   []byte                       `protobuf:"bytes,1,opt,name=request_id,json=requestId"`
@@ -592,15 +594,14 @@ const file_vks_relay_v1_signer_catalogue_proto_rawDesc = "" +
 	"\x15encryption_public_key\x18\x03 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h R\x13encryptionPublicKey\"X\n" +
 	"\x14SignerBundleResponse\x12>\n" +
-	"\abundles\x18\x01 \x03(\v2\x1a.vks.relay.v1.SignerBundleB\b\xbaH\x05\x92\x01\x02\x10@R\abundlesX\x02\"\xec\x02\n" +
+	"\abundles\x18\x01 \x03(\v2\x1a.vks.relay.v1.SignerBundleB\b\xbaH\x05\x92\x01\x02\x10@R\abundlesX\x02\"\xe3\x02\n" +
 	"\x12SignerBundleResult\x12\xba\x01\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\fB\x9a\x01\xbaH\x96\x01\xba\x01\x8b\x01\n" +
 	"\x19lookup.request_id.nonzero\x12!request_id must be a nonzero UUID\x1aKthis != b\"\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x00\"\xc8\x01\x01z\x02h\x10R\trequestId\x12@\n" +
-	"\bresponse\x18\x02 \x01(\v2\".vks.relay.v1.SignerBundleResponseH\x00R\bresponse\x12C\n" +
-	"\x05error\x18\x03 \x01(\x0e2\x1f.vks.relay.v1.SignerBundleErrorB\n" +
-	"\xbaH\a\x82\x01\x04\x10\x01 \x00H\x00R\x05errorB\x10\n" +
-	"\aoutcome\x12\x05\xbaH\x02\b\x01X\x02*\xa7\x01\n" +
+	"\bresponse\x18\x02 \x01(\v2\".vks.relay.v1.SignerBundleResponseH\x00R\bresponse\x12A\n" +
+	"\x05error\x18\x03 \x01(\x0e2\x1f.vks.relay.v1.SignerBundleErrorB\b\xbaH\x05\x82\x01\x02 \x00H\x00R\x05errorB\t\n" +
+	"\aoutcomeX\x02*\xa7\x01\n" +
 	"\x11SignerBundleError\x12#\n" +
 	"\x1fSIGNER_BUNDLE_ERROR_UNSPECIFIED\x10\x00\x12(\n" +
 	"$SIGNER_BUNDLE_ERROR_INVALID_ARGUMENT\x10\x01\x12!\n" +

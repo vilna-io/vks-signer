@@ -38,6 +38,14 @@ func TestTheCodeRegistryCoversBothClosedVocabularies(t *testing.T) {
 
 	for value := range relayv1.ProtocolErrorCode_name {
 		wire := relayv1.ProtocolErrorCode(value)
+		// UNSUPPORTED_MESSAGE is the one wire code this build does not map
+		// yet: an inbound one is still refused like any code without a row.
+		if wire == relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE {
+			require.Zero(t, seenWire[wire])
+
+			continue
+		}
+
 		require.Equal(t, 1, seenWire[wire],
 			"wire code %s must appear in the registry exactly once", wire)
 	}

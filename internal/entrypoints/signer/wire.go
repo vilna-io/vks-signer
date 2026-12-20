@@ -33,13 +33,15 @@ import (
 // arrives the same way, from the environment this process already read, and
 // so does the watchdog track: it has to be registered on the health
 // probe and armed before this process claims readiness, both of which happen
-// around this call rather than inside it.
+// around this call rather than inside it. The announcement too: it is
+// composed and logged once at start, before the graph exists.
 func Wire(
 	pool *pgxpool.Pool,
 	custodian *keyprotector.SignerCustodian,
 	session config.HubSessionConfig,
 	track *watchdog.Track,
 	hubTransport credentials.TransportCredentials,
+	announcement announcementresponder.Announcement,
 ) *announcementresponder.Supervisor {
 	panic(wire.Build(
 		postgres.ProviderSet,

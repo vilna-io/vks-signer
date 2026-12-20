@@ -12,8 +12,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
-	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -86,21 +86,59 @@ func TestSupervisorSignsTheGenerationItPersistedBeforeConnecting(t *testing.T) {
 		"the hello signed a generation the database does not hold")
 	require.Equal(t, self.identity.meta.SignerID, hello.SignerID)
 	require.Equal(t, self.hub.id, hello.HubID)
-	require.Equal(t, protocol.SignerProtocolV1, hello.ProtocolVersion)
+	require.Equal(t, protocol.SignerProtocolV2, hello.ProtocolVersion)
+	require.Equal(t, testAnnouncement().Release, hello.Release,
+		"the hello does not announce the release the composition root gave it")
+	require.Equal(t, testAnnouncement().Capabilities, hello.Capabilities,
+		"the hello does not announce the capabilities the composition root gave it")
 
-	body := artifacts.SignerHelloBody{
-		Version:           artifacts.SignerHelloBodyVersion,
-		ProtocolVersion:   hello.ProtocolVersion,
-		SignerID:          hello.SignerID.UUID(),
-		HubID:             hello.HubID.UUID(),
-		HubNonce:          hello.HubNonce,
-		SessionGeneration: hello.SessionGeneration,
-		SentAtUnixMs:      hello.SentAtUnixMs,
-		IdentitySignature: hello.IdentitySignature,
-	}
+	body := signedHelloBody(hello)
 
 	require.NoError(t, body.Verify(self.identity.meta.IdentityPublicKey),
 		"the hello does not verify under this signer's own identity key")
+
+	// The signature covers the release and the capabilities: a hello whose
+	// announcement was changed on the way does not verify.
+	tampered := body
+	tampered.Release = support.Release{Major: 9, Minor: 9, Patch: 9}
+	require.Error(t, tampered.Verify(self.identity.meta.IdentityPublicKey),
+		"the signature does not cover the release")
+
+	tampered = body
+	tampered.Capabilities = body.Capabilities[1:]
+	require.Error(t, tampered.Verify(self.identity.meta.IdentityPublicKey),
+		"the signature does not cover the capabilities")
+}
+
+// The support status is information for the operator, never a reason to end
+// a session: a Hub that says an update is available, or even required, is
+// still served the same way as long as its hello verifies.
+func TestASignedSupportStatusDoesNotChangeTheHandshake(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	hello := self.awaitHello(t, stream)
+
+	shape := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce)
+	shape.hubRelease = support.Release{Major: 2, Minor: 1, Patch: 0}
+	shape.status = support.Status{
+		State:                support.StateUpdateAvailable,
+		LatestRelease:        support.Release{Major: 0, Minor: 10, Patch: 3},
+		SupportedUntilUnixMs: time.Now().Add(24 * time.Hour).UnixMilli(),
+		UpdateRequired:       true,
+		Reason:               support.ReasonPatchRequired,
+		Detail:               "apply 0.10.3",
+	}
+	stream.push(t, helloFrame(shape.sign(t)))
+
+	self.awaitStatus(t, announcementresponder.StatusConnected)
 }
 
 // Every reconnect fences again. A session that reused a generation could not
@@ -188,13 +226,53 @@ func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
 			message: "did not pin",
 		},
 		{
-			name: "speaking protocol version 2",
+			name: "speaking the retired protocol version 1",
 			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
 				t.Helper()
 
-				shape.version = protocol.SignerProtocolV1 + 1
+				shape.version = protocol.SignerProtocolVersion(1)
 			},
 			message: "signer protocol",
+		},
+		{
+			name: "speaking a protocol version newer than this build",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.version = protocol.SignerProtocolV2 + 1
+			},
+			message: "signer protocol",
+		},
+		{
+			name: "changing its support status after signing",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.tamper = func(hello *pairing.HubHello) {
+					hello.Support.State = support.StateUpdateAvailable
+				}
+			},
+			message: "verifying the hub hello",
+		},
+		{
+			name: "changing its release after signing",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.tamper = func(hello *pairing.HubHello) {
+					hello.HubRelease = support.Release{Major: 9, Minor: 0, Patch: 0}
+				}
+			},
+			message: "verifying the hub hello",
+		},
+		{
+			name: "signing a support state no Hub may send",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.State = 0
+			},
+			message: "validating the hub hello",
 		},
 		{
 			name: "addressed to another signer",

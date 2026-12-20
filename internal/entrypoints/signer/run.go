@@ -8,7 +8,9 @@ import (
 	"github.com/gokern/taskgroup"
 	"github.com/gokern/watchdog"
 	"github.com/gokern/werr/v2"
+	"github.com/rs/zerolog/log"
 
+	"github.com/vilna-io/vks-signer/internal/appinfo"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
@@ -243,7 +245,18 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		return werr.Wrapf(transportErr, "configuring Hub transport")
 	}
 
-	supervisor := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport)
+	// What every hello says about this build, composed once and logged once:
+	// the release an operator sees on the Hub is the one this line names.
+	announcement, err := ProvideAnnouncement(appinfo.Version, ProvideChainSet())
+	if err != nil {
+		return werr.Wrapf(err, "composing the hello announcement")
+	}
+
+	log.Info().Str("release", announcement.Release.String()).
+		Strs("capabilities", capabilityNames(announcement.Capabilities)).
+		Msg("announcing this release to the Hub")
+
+	supervisor := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport, announcement)
 
 	if observe.supervisor != nil {
 		observe.supervisor(supervisor)

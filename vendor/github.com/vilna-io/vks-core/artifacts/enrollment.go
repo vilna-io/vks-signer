@@ -42,7 +42,7 @@ func NewEnrollmentChallenge(
 ) (*EnrollmentChallenge, error) {
 	a := &EnrollmentChallenge{
 		Version:             EnrollmentChallengeVersion,
-		ProtocolVersion:     protocol.SignerProtocolV1,
+		ProtocolVersion:     protocol.SignerProtocolV2,
 		SignerID:            signerID,
 		HubID:               hubID,
 		Challenge:           challenge,
@@ -85,7 +85,7 @@ func (e *EnrollmentChallenge) Canonical() []byte {
 // almost always pass e.IdentityPublicKey itself -- see the type's doc
 // comment for why that is not, by itself, a statement of trust.
 func (e *EnrollmentChallenge) Verify(pub identity.PublicKey) error {
-	if e.Version != EnrollmentChallengeVersion || e.ProtocolVersion != protocol.SignerProtocolV1 {
+	if e.Version != EnrollmentChallengeVersion || !protocol.SupportsSignerProtocol(e.ProtocolVersion) {
 		return fmt.Errorf(
 			"%w: enrollment challenge layout %d protocol %d is unsupported",
 			ErrUnsupported,

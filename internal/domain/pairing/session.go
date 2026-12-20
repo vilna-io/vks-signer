@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
@@ -27,6 +28,12 @@ type SignerHello struct {
 	SessionGeneration uint64
 	SentAtUnixMs      int64
 	ProtocolVersion   protocol.SignerProtocolVersion
+	// Release and Capabilities tell the Hub which build is speaking: its
+	// release (0.0.0 for a build that is not a release) and what it can do,
+	// strictly ascending by byte order. Both are signed and both are
+	// compatibility signals only, never a claim to any permission.
+	Release           support.Release
+	Capabilities      []support.Capability
 	IdentitySignature []byte
 
 	// Name is the display name this signer's manager gave it, and it sits
@@ -55,7 +62,13 @@ type HubHello struct {
 	Nonce                []byte
 	SentAtUnixMs         int64
 	ProtocolVersion      protocol.SignerProtocolVersion
-	IdentitySignature    []byte
+	// HubRelease is the Hub's own release and Support is what the Hub says
+	// about the release this signer announced. Both are inside the signed
+	// body, and both are information for this signer's operator: nothing
+	// here decides on them.
+	HubRelease        support.Release
+	Support           support.Status
+	IdentitySignature []byte
 
 	// SignerName and SignerNameStatus are the Hub's answer to the name the
 	// hello above announced, and they are outside the signed body for the

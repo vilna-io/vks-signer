@@ -35,8 +35,9 @@ import (
 // arrives the same way, from the environment this process already read, and
 // so does the watchdog track: it has to be registered on the health
 // probe and armed before this process claims readiness, both of which happen
-// around this call rather than inside it.
-func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials) *announcementresponder.Supervisor {
+// around this call rather than inside it. The announcement too: it is
+// composed and logged once at start, before the graph exists.
+func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, announcement announcementresponder.Announcement) *announcementresponder.Supervisor {
 	backend := ProvideBackend()
 	dialer := ProvideDialer(session, backend, hubTransport)
 	handle := ProvideHandle(pool)
@@ -170,6 +171,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Drain:        sessionDrain,
 		Settings:     settingsRepository,
 		Config:       announcementresponderConfig,
+		Announcement: announcement,
 	}
 	supervisor := announcementresponder.NewSupervisor(announcementresponderDependencies, track)
 	return supervisor

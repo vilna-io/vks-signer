@@ -38,12 +38,12 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
-	github.com/vilna-io/vks-core v0.10.0
+	github.com/vilna-io/vks-core v0.10.1-0.20261220191034-681ed680a8ea
 	github.com/vilna-io/vks-core/chain/bitcoin v0.1.0
 	github.com/vilna-io/vks-core/chain/evm v0.1.0
 	github.com/vilna-io/vks-core/chain/tron v0.1.0
 	github.com/vilna-io/vks-openapi/signer v0.1.0
-	github.com/vilna-io/vks-proto/vks/relay v0.1.0
+	github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261220190744-09e9cf28fc56
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0
 	go.opentelemetry.io/otel/exporters/prometheus v0.70.0
@@ -58,6 +58,7 @@ require (
 	golang.org/x/sys v0.50.0
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
 	google.golang.org/grpc v1.85.0
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
@@ -182,7 +183,6 @@ require (
 	golang.org/x/tools/cmd/cover v0.1.0-deprecated // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
-	google.golang.org/protobuf v1.36.12 // indirect
 )
 
 tool (

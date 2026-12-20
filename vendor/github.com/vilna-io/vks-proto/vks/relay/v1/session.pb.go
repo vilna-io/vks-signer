@@ -69,7 +69,56 @@ func (x SignerNameStatus) Number() protoreflect.EnumNumber {
 	return protoreflect.EnumNumber(x)
 }
 
-// ProtocolErrorCode is the closed V1 peer-error action vocabulary.
+// SupportState is the Hub's verdict on a connected signer's release. Readers keep values
+// they do not know.
+type SupportState int32
+
+const (
+	// Never sent.
+	SupportState_SUPPORT_STATE_UNSPECIFIED SupportState = 0
+	SupportState_SUPPORT_STATE_SUPPORTED   SupportState = 1
+	// The release is still served, and a newer one is available.
+	SupportState_SUPPORT_STATE_UPDATE_AVAILABLE SupportState = 2
+)
+
+// Enum value maps for SupportState.
+var (
+	SupportState_name = map[int32]string{
+		0: "SUPPORT_STATE_UNSPECIFIED",
+		1: "SUPPORT_STATE_SUPPORTED",
+		2: "SUPPORT_STATE_UPDATE_AVAILABLE",
+	}
+	SupportState_value = map[string]int32{
+		"SUPPORT_STATE_UNSPECIFIED":      0,
+		"SUPPORT_STATE_SUPPORTED":        1,
+		"SUPPORT_STATE_UPDATE_AVAILABLE": 2,
+	}
+)
+
+func (x SupportState) Enum() *SupportState {
+	p := new(SupportState)
+	*p = x
+	return p
+}
+
+func (x SupportState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SupportState) Descriptor() protoreflect.EnumDescriptor {
+	return file_vks_relay_v1_session_proto_enumTypes[1].Descriptor()
+}
+
+func (SupportState) Type() protoreflect.EnumType {
+	return &file_vks_relay_v1_session_proto_enumTypes[1]
+}
+
+func (x SupportState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// ProtocolErrorCode is the peer-error action vocabulary. Readers keep codes they do not
+// know.
 type ProtocolErrorCode int32
 
 const (
@@ -97,6 +146,10 @@ const (
 	// family rejects as invalid. The refusal is terminal: the attempt is closed
 	// for that intent, and its redelivery produces no further signing work.
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_INTENT_INVALID ProtocolErrorCode = 12
+	// The receiver does not know the frame it was sent, such as a payload case added by a
+	// newer peer, which decodes as an empty payload. Sent only after the hello exchange
+	// completes; before that, such a frame ends the attempt.
+	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE ProtocolErrorCode = 13
 )
 
 // Enum value maps for ProtocolErrorCode.
@@ -115,6 +168,7 @@ var (
 		10: "PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH",
 		11: "PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID",
 		12: "PROTOCOL_ERROR_CODE_INTENT_INVALID",
+		13: "PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE",
 	}
 	ProtocolErrorCode_value = map[string]int32{
 		"PROTOCOL_ERROR_CODE_UNSPECIFIED":           0,
@@ -130,6 +184,7 @@ var (
 		"PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH":     10,
 		"PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID": 11,
 		"PROTOCOL_ERROR_CODE_INTENT_INVALID":        12,
+		"PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE":   13,
 	}
 )
 
@@ -144,11 +199,11 @@ func (x ProtocolErrorCode) String() string {
 }
 
 func (ProtocolErrorCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_vks_relay_v1_session_proto_enumTypes[1].Descriptor()
+	return file_vks_relay_v1_session_proto_enumTypes[2].Descriptor()
 }
 
 func (ProtocolErrorCode) Type() protoreflect.EnumType {
-	return &file_vks_relay_v1_session_proto_enumTypes[1]
+	return &file_vks_relay_v1_session_proto_enumTypes[2]
 }
 
 func (x ProtocolErrorCode) Number() protoreflect.EnumNumber {
@@ -338,7 +393,8 @@ func (b0 SignerBackendDescriptor_builder) Build() *SignerBackendDescriptor {
 
 // SignerHello carries the exact fields used to reconstruct and verify the signed
 // canonical core SignerHelloBody. Protocol version is the numeric signer protocol version,
-// not the canonical-layout version of that body.
+// not the canonical-layout version of that body. The schema does not pin it: the receiver
+// decides which protocol versions it supports and answers an unsupported one itself.
 type SignerHello struct {
 	state                         protoimpl.MessageState      `protogen:"opaque.v1"`
 	xxx_hidden_SignerId           []byte                      `protobuf:"bytes,1,opt,name=signer_id,json=signerId"`
@@ -350,6 +406,8 @@ type SignerHello struct {
 	xxx_hidden_HubId              []byte                      `protobuf:"bytes,9,opt,name=hub_id,json=hubId"`
 	xxx_hidden_Name               *string                     `protobuf:"bytes,11,opt,name=name"`
 	xxx_hidden_BackendDescriptors *[]*SignerBackendDescriptor `protobuf:"bytes,12,rep,name=backend_descriptors,json=backendDescriptors"`
+	xxx_hidden_ReleaseVersion     *string                     `protobuf:"bytes,13,opt,name=release_version,json=releaseVersion"`
+	xxx_hidden_Capabilities       []string                    `protobuf:"bytes,14,rep,name=capabilities"`
 	XXX_raceDetectHookData        protoimpl.RaceDetectHookData
 	XXX_presence                  [1]uint32
 	unknownFields                 protoimpl.UnknownFields
@@ -449,12 +507,29 @@ func (x *SignerHello) GetBackendDescriptors() []*SignerBackendDescriptor {
 	return nil
 }
 
+func (x *SignerHello) GetReleaseVersion() string {
+	if x != nil {
+		if x.xxx_hidden_ReleaseVersion != nil {
+			return *x.xxx_hidden_ReleaseVersion
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *SignerHello) GetCapabilities() []string {
+	if x != nil {
+		return x.xxx_hidden_Capabilities
+	}
+	return nil
+}
+
 func (x *SignerHello) SetSignerId(v []byte) {
 	if v == nil {
 		v = []byte{}
 	}
 	x.xxx_hidden_SignerId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 11)
 }
 
 func (x *SignerHello) SetHubNonce(v []byte) {
@@ -462,17 +537,17 @@ func (x *SignerHello) SetHubNonce(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_HubNonce = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 11)
 }
 
 func (x *SignerHello) SetSessionGeneration(v uint64) {
 	x.xxx_hidden_SessionGeneration = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 11)
 }
 
 func (x *SignerHello) SetSentAtUnixMs(v int64) {
 	x.xxx_hidden_SentAtUnixMs = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 11)
 }
 
 func (x *SignerHello) SetIdentitySignature(v []byte) {
@@ -480,12 +555,12 @@ func (x *SignerHello) SetIdentitySignature(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_IdentitySignature = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 11)
 }
 
 func (x *SignerHello) SetProtocolVersion(v uint64) {
 	x.xxx_hidden_ProtocolVersion = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 11)
 }
 
 func (x *SignerHello) SetHubId(v []byte) {
@@ -493,16 +568,25 @@ func (x *SignerHello) SetHubId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_HubId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 11)
 }
 
 func (x *SignerHello) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 11)
 }
 
 func (x *SignerHello) SetBackendDescriptors(v []*SignerBackendDescriptor) {
 	x.xxx_hidden_BackendDescriptors = &v
+}
+
+func (x *SignerHello) SetReleaseVersion(v string) {
+	x.xxx_hidden_ReleaseVersion = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 11)
+}
+
+func (x *SignerHello) SetCapabilities(v []string) {
+	x.xxx_hidden_Capabilities = v
 }
 
 func (x *SignerHello) HasSignerId() bool {
@@ -561,6 +645,13 @@ func (x *SignerHello) HasName() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
 }
 
+func (x *SignerHello) HasReleaseVersion() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 9)
+}
+
 func (x *SignerHello) ClearSignerId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_SignerId = nil
@@ -601,6 +692,11 @@ func (x *SignerHello) ClearName() {
 	x.xxx_hidden_Name = nil
 }
 
+func (x *SignerHello) ClearReleaseVersion() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 9)
+	x.xxx_hidden_ReleaseVersion = nil
+}
+
 type SignerHello_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -619,6 +715,14 @@ type SignerHello_builder struct {
 	// recent array it heard per signer and uses it to check that every vault participant
 	// announced the account's address format before minting a DKG attempt.
 	BackendDescriptors []*SignerBackendDescriptor
+	// The signer's release as MAJOR.MINOR.PATCH, without a v prefix or suffix.
+	ReleaseVersion *string
+	// Optional behaviours the signer build implements, such as relay.support.v1. The list is
+	// signed in the order sent, which must be strictly ascending by byte order. The schema
+	// checks only uniqueness; the receiver refuses a list that is not ascending. A reader
+	// keeps well-formed names it does not know. Neither the release nor the capabilities
+	// authorize anything: they only describe the build for compatibility decisions.
+	Capabilities []string
 }
 
 func (b0 SignerHello_builder) Build() *SignerHello {
@@ -626,38 +730,43 @@ func (b0 SignerHello_builder) Build() *SignerHello {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.SignerId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 11)
 		x.xxx_hidden_SignerId = b.SignerId
 	}
 	if b.HubNonce != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 11)
 		x.xxx_hidden_HubNonce = b.HubNonce
 	}
 	if b.SessionGeneration != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 11)
 		x.xxx_hidden_SessionGeneration = *b.SessionGeneration
 	}
 	if b.SentAtUnixMs != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 11)
 		x.xxx_hidden_SentAtUnixMs = *b.SentAtUnixMs
 	}
 	if b.IdentitySignature != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 11)
 		x.xxx_hidden_IdentitySignature = b.IdentitySignature
 	}
 	if b.ProtocolVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 11)
 		x.xxx_hidden_ProtocolVersion = *b.ProtocolVersion
 	}
 	if b.HubId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 11)
 		x.xxx_hidden_HubId = b.HubId
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 11)
 		x.xxx_hidden_Name = b.Name
 	}
 	x.xxx_hidden_BackendDescriptors = &b.BackendDescriptors
+	if b.ReleaseVersion != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 11)
+		x.xxx_hidden_ReleaseVersion = b.ReleaseVersion
+	}
+	x.xxx_hidden_Capabilities = b.Capabilities
 	return m0
 }
 
@@ -675,6 +784,8 @@ type HubHello struct {
 	xxx_hidden_SignerId             []byte                 `protobuf:"bytes,7,opt,name=signer_id,json=signerId"`
 	xxx_hidden_SignerName           *string                `protobuf:"bytes,8,opt,name=signer_name,json=signerName"`
 	xxx_hidden_SignerNameStatus     SignerNameStatus       `protobuf:"varint,9,opt,name=signer_name_status,json=signerNameStatus,enum=vks.relay.v1.SignerNameStatus"`
+	xxx_hidden_HubReleaseVersion    *string                `protobuf:"bytes,10,opt,name=hub_release_version,json=hubReleaseVersion"`
+	xxx_hidden_Support              *SupportStatus         `protobuf:"bytes,11,opt,name=support"`
 	XXX_raceDetectHookData          protoimpl.RaceDetectHookData
 	XXX_presence                    [1]uint32
 	unknownFields                   protoimpl.UnknownFields
@@ -774,12 +885,29 @@ func (x *HubHello) GetSignerNameStatus() SignerNameStatus {
 	return SignerNameStatus_SIGNER_NAME_STATUS_UNSPECIFIED
 }
 
+func (x *HubHello) GetHubReleaseVersion() string {
+	if x != nil {
+		if x.xxx_hidden_HubReleaseVersion != nil {
+			return *x.xxx_hidden_HubReleaseVersion
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *HubHello) GetSupport() *SupportStatus {
+	if x != nil {
+		return x.xxx_hidden_Support
+	}
+	return nil
+}
+
 func (x *HubHello) SetHubIdentityPublicKey(v []byte) {
 	if v == nil {
 		v = []byte{}
 	}
 	x.xxx_hidden_HubIdentityPublicKey = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 11)
 }
 
 func (x *HubHello) SetNonce(v []byte) {
@@ -787,12 +915,12 @@ func (x *HubHello) SetNonce(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_Nonce = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 11)
 }
 
 func (x *HubHello) SetSentAtUnixMs(v int64) {
 	x.xxx_hidden_SentAtUnixMs = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 11)
 }
 
 func (x *HubHello) SetIdentitySignature(v []byte) {
@@ -800,12 +928,12 @@ func (x *HubHello) SetIdentitySignature(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_IdentitySignature = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 11)
 }
 
 func (x *HubHello) SetProtocolVersion(v uint64) {
 	x.xxx_hidden_ProtocolVersion = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 11)
 }
 
 func (x *HubHello) SetHubId(v []byte) {
@@ -813,7 +941,7 @@ func (x *HubHello) SetHubId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_HubId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 11)
 }
 
 func (x *HubHello) SetSignerId(v []byte) {
@@ -821,17 +949,26 @@ func (x *HubHello) SetSignerId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_SignerId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 11)
 }
 
 func (x *HubHello) SetSignerName(v string) {
 	x.xxx_hidden_SignerName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 11)
 }
 
 func (x *HubHello) SetSignerNameStatus(v SignerNameStatus) {
 	x.xxx_hidden_SignerNameStatus = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 9)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 8, 11)
+}
+
+func (x *HubHello) SetHubReleaseVersion(v string) {
+	x.xxx_hidden_HubReleaseVersion = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 9, 11)
+}
+
+func (x *HubHello) SetSupport(v *SupportStatus) {
+	x.xxx_hidden_Support = v
 }
 
 func (x *HubHello) HasHubIdentityPublicKey() bool {
@@ -897,6 +1034,20 @@ func (x *HubHello) HasSignerNameStatus() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 8)
 }
 
+func (x *HubHello) HasHubReleaseVersion() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 9)
+}
+
+func (x *HubHello) HasSupport() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Support != nil
+}
+
 func (x *HubHello) ClearHubIdentityPublicKey() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_HubIdentityPublicKey = nil
@@ -942,6 +1093,15 @@ func (x *HubHello) ClearSignerNameStatus() {
 	x.xxx_hidden_SignerNameStatus = SignerNameStatus_SIGNER_NAME_STATUS_UNSPECIFIED
 }
 
+func (x *HubHello) ClearHubReleaseVersion() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 9)
+	x.xxx_hidden_HubReleaseVersion = nil
+}
+
+func (x *HubHello) ClearSupport() {
+	x.xxx_hidden_Support = nil
+}
+
 type HubHello_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -954,8 +1114,13 @@ type HubHello_builder struct {
 	SignerId             []byte
 	// The name the Hub's catalogue holds for this signer after processing
 	// this SignerHello; empty when none is held.
-	SignerName       *string
+	SignerName *string
+	// Readers keep values they do not know.
 	SignerNameStatus *SignerNameStatus
+	// The Hub's release as MAJOR.MINOR.PATCH, without a v prefix or suffix.
+	HubReleaseVersion *string
+	// The Hub's support verdict for the release the signer announced.
+	Support *SupportStatus
 }
 
 func (b0 HubHello_builder) Build() *HubHello {
@@ -963,40 +1128,615 @@ func (b0 HubHello_builder) Build() *HubHello {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.HubIdentityPublicKey != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 11)
 		x.xxx_hidden_HubIdentityPublicKey = b.HubIdentityPublicKey
 	}
 	if b.Nonce != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 11)
 		x.xxx_hidden_Nonce = b.Nonce
 	}
 	if b.SentAtUnixMs != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 11)
 		x.xxx_hidden_SentAtUnixMs = *b.SentAtUnixMs
 	}
 	if b.IdentitySignature != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 11)
 		x.xxx_hidden_IdentitySignature = b.IdentitySignature
 	}
 	if b.ProtocolVersion != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 11)
 		x.xxx_hidden_ProtocolVersion = *b.ProtocolVersion
 	}
 	if b.HubId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 11)
 		x.xxx_hidden_HubId = b.HubId
 	}
 	if b.SignerId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 11)
 		x.xxx_hidden_SignerId = b.SignerId
 	}
 	if b.SignerName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 11)
 		x.xxx_hidden_SignerName = b.SignerName
 	}
 	if b.SignerNameStatus != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 9)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 8, 11)
 		x.xxx_hidden_SignerNameStatus = *b.SignerNameStatus
+	}
+	if b.HubReleaseVersion != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 9, 11)
+		x.xxx_hidden_HubReleaseVersion = b.HubReleaseVersion
+	}
+	x.xxx_hidden_Support = b.Support
+	return m0
+}
+
+// SupportStatus tells a connected signer how the Hub's support policy treats its release.
+// It is a compatibility notice, not authorization.
+type SupportStatus struct {
+	state                           protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_State                SupportState           `protobuf:"varint,1,opt,name=state,enum=vks.relay.v1.SupportState"`
+	xxx_hidden_LatestRelease        *string                `protobuf:"bytes,2,opt,name=latest_release,json=latestRelease"`
+	xxx_hidden_SupportedUntilUnixMs int64                  `protobuf:"varint,3,opt,name=supported_until_unix_ms,json=supportedUntilUnixMs"`
+	xxx_hidden_UpdateRequired       bool                   `protobuf:"varint,4,opt,name=update_required,json=updateRequired"`
+	xxx_hidden_Reason               *string                `protobuf:"bytes,5,opt,name=reason"`
+	xxx_hidden_Detail               *string                `protobuf:"bytes,6,opt,name=detail"`
+	XXX_raceDetectHookData          protoimpl.RaceDetectHookData
+	XXX_presence                    [1]uint32
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
+}
+
+func (x *SupportStatus) Reset() {
+	*x = SupportStatus{}
+	mi := &file_vks_relay_v1_session_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SupportStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SupportStatus) ProtoMessage() {}
+
+func (x *SupportStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_vks_relay_v1_session_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *SupportStatus) GetState() SupportState {
+	if x != nil {
+		if protoimpl.X.Present(&(x.XXX_presence[0]), 0) {
+			return x.xxx_hidden_State
+		}
+	}
+	return SupportState_SUPPORT_STATE_UNSPECIFIED
+}
+
+func (x *SupportStatus) GetLatestRelease() string {
+	if x != nil {
+		if x.xxx_hidden_LatestRelease != nil {
+			return *x.xxx_hidden_LatestRelease
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *SupportStatus) GetSupportedUntilUnixMs() int64 {
+	if x != nil {
+		return x.xxx_hidden_SupportedUntilUnixMs
+	}
+	return 0
+}
+
+func (x *SupportStatus) GetUpdateRequired() bool {
+	if x != nil {
+		return x.xxx_hidden_UpdateRequired
+	}
+	return false
+}
+
+func (x *SupportStatus) GetReason() string {
+	if x != nil {
+		if x.xxx_hidden_Reason != nil {
+			return *x.xxx_hidden_Reason
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *SupportStatus) GetDetail() string {
+	if x != nil {
+		if x.xxx_hidden_Detail != nil {
+			return *x.xxx_hidden_Detail
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *SupportStatus) SetState(v SupportState) {
+	x.xxx_hidden_State = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
+}
+
+func (x *SupportStatus) SetLatestRelease(v string) {
+	x.xxx_hidden_LatestRelease = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 6)
+}
+
+func (x *SupportStatus) SetSupportedUntilUnixMs(v int64) {
+	x.xxx_hidden_SupportedUntilUnixMs = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
+}
+
+func (x *SupportStatus) SetUpdateRequired(v bool) {
+	x.xxx_hidden_UpdateRequired = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 6)
+}
+
+func (x *SupportStatus) SetReason(v string) {
+	x.xxx_hidden_Reason = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 6)
+}
+
+func (x *SupportStatus) SetDetail(v string) {
+	x.xxx_hidden_Detail = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 6)
+}
+
+func (x *SupportStatus) HasState() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *SupportStatus) HasLatestRelease() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *SupportStatus) HasSupportedUntilUnixMs() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *SupportStatus) HasUpdateRequired() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
+}
+
+func (x *SupportStatus) HasReason() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
+}
+
+func (x *SupportStatus) HasDetail() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
+}
+
+func (x *SupportStatus) ClearState() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_State = SupportState_SUPPORT_STATE_UNSPECIFIED
+}
+
+func (x *SupportStatus) ClearLatestRelease() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_LatestRelease = nil
+}
+
+func (x *SupportStatus) ClearSupportedUntilUnixMs() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_SupportedUntilUnixMs = 0
+}
+
+func (x *SupportStatus) ClearUpdateRequired() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
+	x.xxx_hidden_UpdateRequired = false
+}
+
+func (x *SupportStatus) ClearReason() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
+	x.xxx_hidden_Reason = nil
+}
+
+func (x *SupportStatus) ClearDetail() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 5)
+	x.xxx_hidden_Detail = nil
+}
+
+type SupportStatus_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	State *SupportState
+	// The newest release the Hub's policy knows, or the signer's own release when that is
+	// newer, as MAJOR.MINOR.PATCH. It is never older than the release the signer announced.
+	// A release on a line newer than every line the policy lists is accepted as supported,
+	// and this is then the signer's own release.
+	LatestRelease *string
+	// When support for the signer's release ends. 0 means no deadline.
+	SupportedUntilUnixMs *int64
+	// Set when the Hub asks the signer to update.
+	UpdateRequired *bool
+	// Machine-readable reason. It is empty unless update_required is set, and then it is
+	// patch_required: a mandatory patch is announced and not yet enforced, and
+	// supported_until_unix_ms is the moment it becomes enforced, or the line's end of
+	// support if that comes first. The hub may send other values later. A signer displays
+	// any non-empty reason it receives, as is, without depending on update_required.
+	Reason *string
+	// Human-readable explanation for operators.
+	Detail *string
+}
+
+func (b0 SupportStatus_builder) Build() *SupportStatus {
+	m0 := &SupportStatus{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.State != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
+		x.xxx_hidden_State = *b.State
+	}
+	if b.LatestRelease != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 6)
+		x.xxx_hidden_LatestRelease = b.LatestRelease
+	}
+	if b.SupportedUntilUnixMs != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
+		x.xxx_hidden_SupportedUntilUnixMs = *b.SupportedUntilUnixMs
+	}
+	if b.UpdateRequired != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 6)
+		x.xxx_hidden_UpdateRequired = *b.UpdateRequired
+	}
+	if b.Reason != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 6)
+		x.xxx_hidden_Reason = b.Reason
+	}
+	if b.Detail != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 6)
+		x.xxx_hidden_Detail = b.Detail
+	}
+	return m0
+}
+
+// UpdateRequired is the Hub's signed refusal of a signer hello whose release it does not
+// serve. The identity signature covers a canonical body that includes the hello nonce,
+// which binds the refusal to one connection attempt.
+type UpdateRequired struct {
+	state                        protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_HubId             []byte                 `protobuf:"bytes,1,opt,name=hub_id,json=hubId"`
+	xxx_hidden_SignerId          []byte                 `protobuf:"bytes,2,opt,name=signer_id,json=signerId"`
+	xxx_hidden_HelloNonce        []byte                 `protobuf:"bytes,3,opt,name=hello_nonce,json=helloNonce"`
+	xxx_hidden_MinimumRelease    *string                `protobuf:"bytes,4,opt,name=minimum_release,json=minimumRelease"`
+	xxx_hidden_Reason            *string                `protobuf:"bytes,5,opt,name=reason"`
+	xxx_hidden_Detail            *string                `protobuf:"bytes,6,opt,name=detail"`
+	xxx_hidden_SentAtUnixMs      int64                  `protobuf:"varint,7,opt,name=sent_at_unix_ms,json=sentAtUnixMs"`
+	xxx_hidden_IdentitySignature []byte                 `protobuf:"bytes,8,opt,name=identity_signature,json=identitySignature"`
+	XXX_raceDetectHookData       protoimpl.RaceDetectHookData
+	XXX_presence                 [1]uint32
+	unknownFields                protoimpl.UnknownFields
+	sizeCache                    protoimpl.SizeCache
+}
+
+func (x *UpdateRequired) Reset() {
+	*x = UpdateRequired{}
+	mi := &file_vks_relay_v1_session_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateRequired) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateRequired) ProtoMessage() {}
+
+func (x *UpdateRequired) ProtoReflect() protoreflect.Message {
+	mi := &file_vks_relay_v1_session_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *UpdateRequired) GetHubId() []byte {
+	if x != nil {
+		return x.xxx_hidden_HubId
+	}
+	return nil
+}
+
+func (x *UpdateRequired) GetSignerId() []byte {
+	if x != nil {
+		return x.xxx_hidden_SignerId
+	}
+	return nil
+}
+
+func (x *UpdateRequired) GetHelloNonce() []byte {
+	if x != nil {
+		return x.xxx_hidden_HelloNonce
+	}
+	return nil
+}
+
+func (x *UpdateRequired) GetMinimumRelease() string {
+	if x != nil {
+		if x.xxx_hidden_MinimumRelease != nil {
+			return *x.xxx_hidden_MinimumRelease
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *UpdateRequired) GetReason() string {
+	if x != nil {
+		if x.xxx_hidden_Reason != nil {
+			return *x.xxx_hidden_Reason
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *UpdateRequired) GetDetail() string {
+	if x != nil {
+		if x.xxx_hidden_Detail != nil {
+			return *x.xxx_hidden_Detail
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *UpdateRequired) GetSentAtUnixMs() int64 {
+	if x != nil {
+		return x.xxx_hidden_SentAtUnixMs
+	}
+	return 0
+}
+
+func (x *UpdateRequired) GetIdentitySignature() []byte {
+	if x != nil {
+		return x.xxx_hidden_IdentitySignature
+	}
+	return nil
+}
+
+func (x *UpdateRequired) SetHubId(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_HubId = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+}
+
+func (x *UpdateRequired) SetSignerId(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_SignerId = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+}
+
+func (x *UpdateRequired) SetHelloNonce(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_HelloNonce = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
+}
+
+func (x *UpdateRequired) SetMinimumRelease(v string) {
+	x.xxx_hidden_MinimumRelease = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
+}
+
+func (x *UpdateRequired) SetReason(v string) {
+	x.xxx_hidden_Reason = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
+}
+
+func (x *UpdateRequired) SetDetail(v string) {
+	x.xxx_hidden_Detail = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
+}
+
+func (x *UpdateRequired) SetSentAtUnixMs(v int64) {
+	x.xxx_hidden_SentAtUnixMs = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *UpdateRequired) SetIdentitySignature(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_IdentitySignature = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 8)
+}
+
+func (x *UpdateRequired) HasHubId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *UpdateRequired) HasSignerId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *UpdateRequired) HasHelloNonce() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *UpdateRequired) HasMinimumRelease() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
+}
+
+func (x *UpdateRequired) HasReason() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
+}
+
+func (x *UpdateRequired) HasDetail() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
+}
+
+func (x *UpdateRequired) HasSentAtUnixMs() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
+}
+
+func (x *UpdateRequired) HasIdentitySignature() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
+}
+
+func (x *UpdateRequired) ClearHubId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_HubId = nil
+}
+
+func (x *UpdateRequired) ClearSignerId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_SignerId = nil
+}
+
+func (x *UpdateRequired) ClearHelloNonce() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_HelloNonce = nil
+}
+
+func (x *UpdateRequired) ClearMinimumRelease() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
+	x.xxx_hidden_MinimumRelease = nil
+}
+
+func (x *UpdateRequired) ClearReason() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
+	x.xxx_hidden_Reason = nil
+}
+
+func (x *UpdateRequired) ClearDetail() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 5)
+	x.xxx_hidden_Detail = nil
+}
+
+func (x *UpdateRequired) ClearSentAtUnixMs() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 6)
+	x.xxx_hidden_SentAtUnixMs = 0
+}
+
+func (x *UpdateRequired) ClearIdentitySignature() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 7)
+	x.xxx_hidden_IdentitySignature = nil
+}
+
+type UpdateRequired_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	HubId    []byte
+	SignerId []byte
+	// The nonce of the refused hello.
+	HelloNonce []byte
+	// The minimum release this signer has to run to be served, as MAJOR.MINOR.PATCH. It is
+	// always on the signer's own minor line or a newer one. It is never 0.0.0.
+	MinimumRelease *string
+	// Machine-readable reason, one of:
+	//   line_expired: the signer's minor line is past its end of support.
+	//   line_unknown: the Hub's policy does not list the signer's minor line, and the line
+	//     is older than the newest listed line.
+	//   patch_required: the line is supported, but the signer's patch is below a mandatory
+	//     patch whose enforcement time has passed.
+	// The set may grow; a reader displays a value it does not know as is.
+	Reason *string
+	// Human-readable explanation for operators.
+	Detail            *string
+	SentAtUnixMs      *int64
+	IdentitySignature []byte
+}
+
+func (b0 UpdateRequired_builder) Build() *UpdateRequired {
+	m0 := &UpdateRequired{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.HubId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		x.xxx_hidden_HubId = b.HubId
+	}
+	if b.SignerId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		x.xxx_hidden_SignerId = b.SignerId
+	}
+	if b.HelloNonce != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
+		x.xxx_hidden_HelloNonce = b.HelloNonce
+	}
+	if b.MinimumRelease != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
+		x.xxx_hidden_MinimumRelease = b.MinimumRelease
+	}
+	if b.Reason != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
+		x.xxx_hidden_Reason = b.Reason
+	}
+	if b.Detail != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
+		x.xxx_hidden_Detail = b.Detail
+	}
+	if b.SentAtUnixMs != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		x.xxx_hidden_SentAtUnixMs = *b.SentAtUnixMs
+	}
+	if b.IdentitySignature != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 8)
+		x.xxx_hidden_IdentitySignature = b.IdentitySignature
 	}
 	return m0
 }
@@ -1015,7 +1755,7 @@ type Heartbeat struct {
 
 func (x *Heartbeat) Reset() {
 	*x = Heartbeat{}
-	mi := &file_vks_relay_v1_session_proto_msgTypes[3]
+	mi := &file_vks_relay_v1_session_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1027,7 +1767,7 @@ func (x *Heartbeat) String() string {
 func (*Heartbeat) ProtoMessage() {}
 
 func (x *Heartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_vks_relay_v1_session_proto_msgTypes[3]
+	mi := &file_vks_relay_v1_session_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1163,7 +1903,7 @@ type ProtocolError struct {
 
 func (x *ProtocolError) Reset() {
 	*x = ProtocolError{}
-	mi := &file_vks_relay_v1_session_proto_msgTypes[4]
+	mi := &file_vks_relay_v1_session_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1175,7 +1915,7 @@ func (x *ProtocolError) String() string {
 func (*ProtocolError) ProtoMessage() {}
 
 func (x *ProtocolError) ProtoReflect() protoreflect.Message {
-	mi := &file_vks_relay_v1_session_proto_msgTypes[4]
+	mi := &file_vks_relay_v1_session_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1520,7 +2260,7 @@ const file_vks_relay_v1_session_proto_rawDesc = "" +
 	"\x05suite\x18\x01 \x01(\tR\x05suite\x12\x14\n" +
 	"\x05curve\x18\x02 \x01(\tR\x05curve\x12\x18\n" +
 	"\abackend\x18\x03 \x01(\tR\abackend\x12\x18\n" +
-	"\aversion\x18\x04 \x01(\tR\aversionX\x02\"\xe5\x03\n" +
+	"\aversion\x18\x04 \x01(\tR\aversionX\x02\"\xbd\x05\n" +
 	"\vSignerHello\x12'\n" +
 	"\tsigner_id\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\bsignerId\x12'\n" +
@@ -1532,12 +2272,14 @@ const file_vks_relay_v1_session_proto_rawDesc = "" +
 	"\x12identity_signature\x18\x06 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignature\x125\n" +
 	"\x10protocol_version\x18\b \x01(\x04B\n" +
-	"\xbaH\a\xc8\x01\x012\x02\b\x01R\x0fprotocolVersion\x12!\n" +
+	"\xbaH\a\xc8\x01\x012\x02 \x00R\x0fprotocolVersion\x12!\n" +
 	"\x06hub_id\x18\t \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\x05hubId\x12\x12\n" +
 	"\x04name\x18\v \x01(\tR\x04name\x12`\n" +
-	"\x13backend_descriptors\x18\f \x03(\v2%.vks.relay.v1.SignerBackendDescriptorB\b\xbaH\x05\x92\x01\x02\b\x01R\x12backendDescriptorsJ\x04\b\x02\x10\x03J\x04\b\a\x10\bJ\x04\b\n" +
-	"\x10\vX\x02\"\xcf\x03\n" +
+	"\x13backend_descriptors\x18\f \x03(\v2%.vks.relay.v1.SignerBackendDescriptorB\b\xbaH\x05\x92\x01\x02\b\x01R\x12backendDescriptors\x12r\n" +
+	"\x0frelease_version\x18\r \x01(\tBI\xbaHF\xc8\x01\x01rA2?^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$R\x0ereleaseVersion\x12b\n" +
+	"\fcapabilities\x18\x0e \x03(\tB>\xbaH;\x92\x018\x10@\x18\x01\"2r0(@2,^[a-z][a-z0-9]*(\\.[a-z0-9]+)+\\.v[1-9][0-9]*$R\fcapabilitiesJ\x04\b\x02\x10\x03J\x04\b\a\x10\bJ\x04\b\n" +
+	"\x10\vX\x02\"\xff\x04\n" +
 	"\bHubHello\x12A\n" +
 	"\x17hub_identity_public_key\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h R\x14hubIdentityPublicKey\x12 \n" +
@@ -1547,23 +2289,46 @@ const file_vks_relay_v1_session_proto_rawDesc = "" +
 	"\x12identity_signature\x18\x04 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignature\x125\n" +
 	"\x10protocol_version\x18\x05 \x01(\x04B\n" +
-	"\xbaH\a\xc8\x01\x012\x02\b\x01R\x0fprotocolVersion\x12!\n" +
+	"\xbaH\a\xc8\x01\x012\x02 \x00R\x0fprotocolVersion\x12!\n" +
 	"\x06hub_id\x18\x06 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\x05hubId\x12'\n" +
 	"\tsigner_id\x18\a \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\bsignerId\x12\x1f\n" +
 	"\vsigner_name\x18\b \x01(\tR\n" +
-	"signerName\x12V\n" +
-	"\x12signer_name_status\x18\t \x01(\x0e2\x1e.vks.relay.v1.SignerNameStatusB\b\xbaH\x05\x82\x01\x02\x10\x01R\x10signerNameStatusX\x02\"\x9d\x01\n" +
+	"signerName\x12L\n" +
+	"\x12signer_name_status\x18\t \x01(\x0e2\x1e.vks.relay.v1.SignerNameStatusR\x10signerNameStatus\x12y\n" +
+	"\x13hub_release_version\x18\n" +
+	" \x01(\tBI\xbaHF\xc8\x01\x01rA2?^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$R\x11hubReleaseVersion\x12=\n" +
+	"\asupport\x18\v \x01(\v2\x1b.vks.relay.v1.SupportStatusB\x06\xbaH\x03\xc8\x01\x01R\asupportX\x02\"\xd6\x02\n" +
+	"\rSupportStatus\x120\n" +
+	"\x05state\x18\x01 \x01(\x0e2\x1a.vks.relay.v1.SupportStateR\x05state\x12p\n" +
+	"\x0elatest_release\x18\x02 \x01(\tBI\xbaHF\xc8\x01\x01rA2?^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$R\rlatestRelease\x125\n" +
+	"\x17supported_until_unix_ms\x18\x03 \x01(\x03R\x14supportedUntilUnixMs\x12'\n" +
+	"\x0fupdate_required\x18\x04 \x01(\bR\x0eupdateRequired\x12\x1f\n" +
+	"\x06reason\x18\x05 \x01(\tB\a\xbaH\x04r\x02(@R\x06reason\x12 \n" +
+	"\x06detail\x18\x06 \x01(\tB\b\xbaH\x05r\x03(\x80\x02R\x06detail\"\xa9\x03\n" +
+	"\x0eUpdateRequired\x12!\n" +
+	"\x06hub_id\x18\x01 \x01(\fB\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h\x10R\x05hubId\x12'\n" +
+	"\tsigner_id\x18\x02 \x01(\fB\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h\x10R\bsignerId\x12+\n" +
+	"\vhello_nonce\x18\x03 \x01(\fB\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h R\n" +
+	"helloNonce\x12r\n" +
+	"\x0fminimum_release\x18\x04 \x01(\tBI\xbaHF\xc8\x01\x01rA2?^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$R\x0eminimumRelease\x12$\n" +
+	"\x06reason\x18\x05 \x01(\tB\f\xbaH\t\xc8\x01\x01r\x04\x10\x01(@R\x06reason\x12 \n" +
+	"\x06detail\x18\x06 \x01(\tB\b\xbaH\x05r\x03(\x80\x02R\x06detail\x12%\n" +
+	"\x0fsent_at_unix_ms\x18\a \x01(\x03R\fsentAtUnixMs\x129\n" +
+	"\x12identity_signature\x18\b \x01(\fB\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignatureX\x02\"\x9d\x01\n" +
 	"\tHeartbeat\x12%\n" +
 	"\x0fsent_at_unix_ms\x18\x01 \x01(\x03R\fsentAtUnixMs\x12'\n" +
 	"\tsigner_id\x18\x02 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h\x10R\bsignerId\x12>\n" +
 	"\x12session_generation\x18\x03 \x01(\x04B\x0f\xbaH\f2\n" +
-	"\x18\xff\xff\xff\xff\xff\xff\xff\xff\x7fR\x11sessionGenerationX\x02\"\xcb\t\n" +
-	"\rProtocolError\x12B\n" +
-	"\x04code\x18\x01 \x01(\x0e2\x1f.vks.relay.v1.ProtocolErrorCodeB\r\xbaH\n" +
-	"\xc8\x01\x01\x82\x01\x04\x10\x01 \x00R\x04code\x12\x18\n" +
+	"\x18\xff\xff\xff\xff\xff\xff\xff\xff\x7fR\x11sessionGenerationX\x02\"\xc9\t\n" +
+	"\rProtocolError\x12@\n" +
+	"\x04code\x18\x01 \x01(\x0e2\x1f.vks.relay.v1.ProtocolErrorCodeB\v\xbaH\b\xc8\x01\x01\x82\x01\x02 \x00R\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\xb2\x01\n" +
 	"\x13control_resource_id\x18\x04 \x01(\fB\x81\x01\xbaH~\xba\x01{\n" +
 	"\x1ferror.control_resource_id.shape\x121nonempty correlation must have the declared shape\x1a%this.size() == 0 || this.size() == 16R\x11controlResourceId\x12\x97\x01\n" +
@@ -1586,7 +2351,11 @@ const file_vks_relay_v1_session_proto_rawDesc = "" +
 	"\x10SignerNameStatus\x12\"\n" +
 	"\x1eSIGNER_NAME_STATUS_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bSIGNER_NAME_STATUS_ACCEPTED\x10\x01\x12\x1f\n" +
-	"\x1bSIGNER_NAME_STATUS_CONFLICT\x10\x02*\xb8\x04\n" +
+	"\x1bSIGNER_NAME_STATUS_CONFLICT\x10\x02*n\n" +
+	"\fSupportState\x12\x1d\n" +
+	"\x19SUPPORT_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17SUPPORT_STATE_SUPPORTED\x10\x01\x12\"\n" +
+	"\x1eSUPPORT_STATE_UPDATE_AVAILABLE\x10\x02*\xe5\x04\n" +
 	"\x11ProtocolErrorCode\x12#\n" +
 	"\x1fPROTOCOL_ERROR_CODE_UNSPECIFIED\x10\x00\x12(\n" +
 	"$PROTOCOL_ERROR_CODE_CONTROL_OVERLOAD\x10\x01\x12%\n" +
@@ -1601,29 +2370,35 @@ const file_vks_relay_v1_session_proto_rawDesc = "" +
 	"%PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH\x10\n" +
 	"\x12-\n" +
 	")PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID\x10\v\x12&\n" +
-	"\"PROTOCOL_ERROR_CODE_INTENT_INVALID\x10\fB\xa7\x01\n" +
+	"\"PROTOCOL_ERROR_CODE_INTENT_INVALID\x10\f\x12+\n" +
+	"'PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE\x10\rB\xa7\x01\n" +
 	"\x10com.vks.relay.v1B\fSessionProtoZ2github.com/vilna-io/vks-proto/vks/relay/v1;relayv1\xa2\x02\x03VRX\xaa\x02\fVks.Relay.V1\xca\x02\fVks\\Relay\\V1\xe2\x02\x18Vks\\Relay\\V1\\GPBMetadata\xea\x02\x0eVks::Relay::V1\x92\x03\x00b\beditionsp\xe9\a"
 
-var file_vks_relay_v1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_vks_relay_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_vks_relay_v1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_vks_relay_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_vks_relay_v1_session_proto_goTypes = []any{
 	(SignerNameStatus)(0),           // 0: vks.relay.v1.SignerNameStatus
-	(ProtocolErrorCode)(0),          // 1: vks.relay.v1.ProtocolErrorCode
-	(*SignerBackendDescriptor)(nil), // 2: vks.relay.v1.SignerBackendDescriptor
-	(*SignerHello)(nil),             // 3: vks.relay.v1.SignerHello
-	(*HubHello)(nil),                // 4: vks.relay.v1.HubHello
-	(*Heartbeat)(nil),               // 5: vks.relay.v1.Heartbeat
-	(*ProtocolError)(nil),           // 6: vks.relay.v1.ProtocolError
+	(SupportState)(0),               // 1: vks.relay.v1.SupportState
+	(ProtocolErrorCode)(0),          // 2: vks.relay.v1.ProtocolErrorCode
+	(*SignerBackendDescriptor)(nil), // 3: vks.relay.v1.SignerBackendDescriptor
+	(*SignerHello)(nil),             // 4: vks.relay.v1.SignerHello
+	(*HubHello)(nil),                // 5: vks.relay.v1.HubHello
+	(*SupportStatus)(nil),           // 6: vks.relay.v1.SupportStatus
+	(*UpdateRequired)(nil),          // 7: vks.relay.v1.UpdateRequired
+	(*Heartbeat)(nil),               // 8: vks.relay.v1.Heartbeat
+	(*ProtocolError)(nil),           // 9: vks.relay.v1.ProtocolError
 }
 var file_vks_relay_v1_session_proto_depIdxs = []int32{
-	2, // 0: vks.relay.v1.SignerHello.backend_descriptors:type_name -> vks.relay.v1.SignerBackendDescriptor
+	3, // 0: vks.relay.v1.SignerHello.backend_descriptors:type_name -> vks.relay.v1.SignerBackendDescriptor
 	0, // 1: vks.relay.v1.HubHello.signer_name_status:type_name -> vks.relay.v1.SignerNameStatus
-	1, // 2: vks.relay.v1.ProtocolError.code:type_name -> vks.relay.v1.ProtocolErrorCode
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	6, // 2: vks.relay.v1.HubHello.support:type_name -> vks.relay.v1.SupportStatus
+	1, // 3: vks.relay.v1.SupportStatus.state:type_name -> vks.relay.v1.SupportState
+	2, // 4: vks.relay.v1.ProtocolError.code:type_name -> vks.relay.v1.ProtocolErrorCode
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_vks_relay_v1_session_proto_init() }
@@ -1636,8 +2411,8 @@ func file_vks_relay_v1_session_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_vks_relay_v1_session_proto_rawDesc), len(file_vks_relay_v1_session_proto_rawDesc)),
-			NumEnums:      2,
-			NumMessages:   5,
+			NumEnums:      3,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

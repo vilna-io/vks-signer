@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/protocol"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -52,12 +53,30 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	require.Equal(t, self.identity.meta.SignerID.UUID().String(),
 		mustUUID(t, hello.GetSignerId()), "the wire hello names another signer")
 	require.Equal(t, uint64(self.pairings.generation), hello.GetSessionGeneration())
-	require.Equal(t, uint64(1), hello.GetProtocolVersion())
+	require.Equal(t, uint64(protocol.SignerProtocolV2), hello.GetProtocolVersion())
+	require.Equal(t, testAnnouncement().Release.String(), hello.GetReleaseVersion())
+	require.Len(t, hello.GetCapabilities(), len(testAnnouncement().Capabilities))
+
+	// The Hub's own check over the real wire: the announcement verifies as
+	// sent, and a release or capability list changed on the way does not.
+	require.NoError(t, relaytest.VerifySignerHello(hello, self.identity.meta.IdentityPublicKey))
+
+	tampered, ok := proto.Clone(hello).(*relayv1.SignerHello)
+	require.True(t, ok)
+	tampered.SetReleaseVersion("9.9.9")
+	require.Error(t, relaytest.VerifySignerHello(tampered, self.identity.meta.IdentityPublicKey),
+		"a Hub accepted a hello whose release changed after signing")
+
+	tampered, ok = proto.Clone(hello).(*relayv1.SignerHello)
+	require.True(t, ok)
+	tampered.SetCapabilities(hello.GetCapabilities()[1:])
+	require.Error(t, relaytest.VerifySignerHello(tampered, self.identity.meta.IdentityPublicKey),
+		"a Hub accepted a hello whose capabilities changed after signing")
 	require.Len(t, hello.GetHubNonce(), 32, "the wire hello carries no freshness challenge")
 	require.Equal(t, defaultSignerName, hello.GetName(),
 		"the announced name did not survive real protobuf")
 
-	relay.Send(t, hubHelloFrame(t, self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).
+	relay.Send(t, relaytest.HubHelloFrame(self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).
 		answering(defaultSignerName, pairing.SignerNameAccepted).sign(t)))
 
 	self.awaitStatus(t, announcementresponder.StatusConnected)
@@ -78,47 +97,6 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	require.Equal(t,
 		[]string{"withdraw-readiness", "abort-native-mpc", "quarantine-material"},
 		self.steps.recorded())
-}
-
-// hubHelloFrame renders a product-shaped Hub hello onto the wire. The test
-// builds it here rather than through the adapter, because the adapter maps
-// only the direction a signer sends.
-func hubHelloFrame(t *testing.T, hello pairing.HubHello) *relayv1.HubFrame {
-	t.Helper()
-
-	hubID := hello.HubID.UUID()
-	signerID := hello.SignerID.UUID()
-
-	frame := &relayv1.HubFrame{}
-	frame.SetHubHello(relayv1.HubHello_builder{
-		HubId:                hubID[:],
-		SignerId:             signerID[:],
-		HubIdentityPublicKey: hello.HubIdentityPublicKey,
-		Nonce:                hello.Nonce,
-		SentAtUnixMs:         new(hello.SentAtUnixMs),
-		ProtocolVersion:      new(uint64(hello.ProtocolVersion)),
-		IdentitySignature:    hello.IdentitySignature,
-		SignerName:           new(hello.SignerName),
-		SignerNameStatus:     signerNameStatusOnTheWire(hello.SignerNameStatus).Enum(),
-	}.Build())
-
-	return frame
-}
-
-// signerNameStatusOnTheWire is the one place a TEST has to speak the contract's
-// name-status enum: the production adapter only ever decodes it, so there is no
-// encoder to borrow.
-func signerNameStatusOnTheWire(status pairing.SignerNameStatus) relayv1.SignerNameStatus {
-	switch status {
-	case pairing.SignerNameAccepted:
-		return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_ACCEPTED
-	case pairing.SignerNameConflict:
-		return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_CONFLICT
-	case pairing.SignerNameUnspecified:
-		return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_UNSPECIFIED
-	}
-
-	return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_UNSPECIFIED
 }
 
 func receiveHeartbeat(t *testing.T, relay *relaytest.Relay) *relayv1.Heartbeat {
@@ -179,8 +157,7 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 	hello := relay.ReceiveHello(t)
 	relay.Send(
 		t,
-		hubHelloFrame(
-			t,
+		relaytest.HubHelloFrame(
 			self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).
 				answering(defaultSignerName, pairing.SignerNameAccepted).
 				sign(t),

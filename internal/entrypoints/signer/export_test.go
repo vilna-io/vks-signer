@@ -30,11 +30,12 @@ func holdGraph(t *testing.T) (<-chan struct{}, func()) {
 		session config.HubSessionConfig,
 		track *watchdog.Track,
 		hubTransport credentials.TransportCredentials,
+		announcement announcementresponder.Announcement,
 	) *announcementresponder.Supervisor {
 		close(reached)
 		<-gate
 
-		return previous(pool, custodian, session, track, hubTransport)
+		return previous(pool, custodian, session, track, hubTransport, announcement)
 	}
 
 	var once sync.Once

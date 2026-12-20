@@ -54,21 +54,39 @@ not panics.
 Completeness and signature/agreement checks are separate: empty sets must not
 pass vacuously. An internally consistent key/address replacement must still be
 compared with participant attestations. Verification proves internal consistency,
-not that the roster exists or that identities belong to real operators; trusted
-out-of-band comparison is required. See [ADR-008](../docs/adr/008-vault-account-model.md).
+not that the roster exists or that identities belong to real operators. A
+fabricated roster with valid fabricated signatures verifies. Compare the address
+format, address and certificate hash with trusted local state out of band; Core
+has no network, directory or custody state to do this.
 
 ## Enrollment, decoding and errors
 
 Enrollment binds protocol version, signer/relay IDs, challenge, both public keys
-and time. Signer hello binds the paired relay, its nonce and signer-issued durable
-session generation. Relay hello binds the intended signer, identity key, nonce
-and time; the relay does not issue signer generations.
+and time. Signer hello binds the paired relay, its nonce, signer-issued durable
+session generation, the signer's release and its capabilities, sorted ascending
+by byte order and unique. Relay hello binds the intended signer, identity key,
+nonce, time, the relay's release and the support status it tells the signer:
+state, latest release, deadline, whether an update is required, reason and
+detail. The relay does not issue signer generations. Releases, capabilities and
+support status are compatibility signals, never authorization.
 
-Current artifact and certificate-container layouts are version 1; only signer
-protocol 1 is supported. Strict positional decoders reject truncation, nonminimal
-prefixes, repeated framing errors and tails. There is no dual decoding or fallback.
-Preserve canonical bodies, signatures and raw results exactly; returned bytes
-are owned copies. Clock-based freshness belongs to the caller.
+A signer whose key sits behind a signing function builds a hello body without
+`NewSignerHelloBody` or `NewHubHelloBody`: it fills in the struct, calls
+`Validate`, signs `Canonical()` under `canonical.DomainSignerHello` or
+`canonical.DomainHubHello`, and sets `IdentitySignature`. `Validate` applies
+the constructor's rules and returns `ErrUnsupported` or `ErrInvalid`; a
+receiver may call it before `Verify`, which checks only layout, protocol and
+signature.
+
+Each signed format has a list of supported layouts. A decoder or `Verify`
+refuses any other layout. Hello bodies are layout 2; every other artifact and
+the certificate container are layout 1. A format gains a second layout as a
+separate file with its own vectors, and that file is removed when the layout
+stops being supported. Only signer protocol 2 is supported. Strict positional
+decoders reject truncation, nonminimal prefixes, repeated framing errors and
+tails. A decoder picks the layout by its number; there is no fallback to
+another layout. Preserve canonical bodies, signatures and raw results exactly;
+returned bytes are owned copies. Clock-based freshness belongs to the caller.
 
 Use errors.Is with ErrInvalid (shape/content), ErrUnsupported (layout/profile),
 ErrSignatureInvalid (signature/attestation/audit chain) and ErrIntentInvalid

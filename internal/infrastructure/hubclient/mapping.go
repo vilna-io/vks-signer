@@ -5,6 +5,7 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -74,6 +75,8 @@ func encodeHello(
 		SentAtUnixMs:      new(hello.SentAtUnixMs),
 		ProtocolVersion:   new(uint64(hello.ProtocolVersion)),
 		IdentitySignature: hello.IdentitySignature,
+		ReleaseVersion:    new(hello.Release.String()),
+		Capabilities:      capabilityNames(hello.Capabilities),
 	}.Build()
 
 	wire.SetBackendDescriptors(announced)
@@ -91,6 +94,17 @@ func encodeHello(
 	frame.SetSignerHello(wire)
 
 	return frame, nil
+}
+
+// capabilityNames renders the announced capabilities in the order they were
+// signed: the Hub verifies the signature over exactly this sequence.
+func capabilityNames(capabilities []support.Capability) []string {
+	names := make([]string, len(capabilities))
+	for i, capability := range capabilities {
+		names[i] = string(capability)
+	}
+
+	return names
 }
 
 // completeDescriptors renders every backend this build reports in full, and

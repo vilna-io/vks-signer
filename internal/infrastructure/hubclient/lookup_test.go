@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/protocol"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -172,8 +173,13 @@ func TestInboundHelloSchemaRefusesShortProof(t *testing.T) {
 		HubIdentityPublicKey: make([]byte, 32),
 		Nonce:                make([]byte, 32),
 		SentAtUnixMs:         new(int64(0)),
-		ProtocolVersion:      new(uint64(1)),
+		ProtocolVersion:      new(uint64(protocol.SignerProtocolV2)),
 		IdentitySignature:    make([]byte, 63),
+		HubReleaseVersion:    new("1.0.0"),
+		Support: relayv1.SupportStatus_builder{
+			State:         relayv1.SupportState_SUPPORT_STATE_SUPPORTED.Enum(),
+			LatestRelease: new("1.0.0"),
+		}.Build(),
 	}.Build()
 	frame := &relayv1.HubFrame{}
 	frame.SetHubHello(hello)
