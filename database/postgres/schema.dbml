@@ -347,6 +347,30 @@ Table "rpc_sources" {
   Note: 'API-only owner-selected RPC configuration; versioned ciphertext bound to signer, chain and source UUID'
 }
 
+Table "hub_support" {
+  "hub_id" uuid [pk, not null]
+  "announced_release" text [not null, check: `announced_release ~ '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'::text`]
+  "announced_capabilities" "text[]" [not null, check: `cardinality(announced_capabilities) <= 64`]
+  "hub_release" text [check: `hub_release ~ '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'::text`]
+  "state" text [not null, check: `state = ANY (ARRAY['supported'::text, 'update_available'::text, 'update_required'::text])`]
+  "latest_release" text [check: `latest_release ~ '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'::text`]
+  "minimum_release" text [check: `(minimum_release ~ '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'::text) AND (minimum_release <> '0.0.0'::text)`]
+  "supported_until_unix_ms" int8 [check: `supported_until_unix_ms >= 0`]
+  "update_required" bool
+  "reason" text [not null, check: `octet_length(reason) <= 64`]
+  "detail" text [not null, check: `octet_length(detail) <= 256`]
+  "observed_at_unix_ms" int8 [not null, check: `observed_at_unix_ms > 0`]
+  "policy_bytes" bytea [check: `octet_length(policy_bytes) > 0`]
+  "policy_signature" bytea [check: `octet_length(policy_signature) > 0`]
+  "policy_issued_at_unix_ms" int8 [check: `policy_issued_at_unix_ms > 0`]
+
+  Checks {
+    `((state = 'update_required'::text) AND (hub_release IS NULL) AND (latest_release IS NULL) AND (supported_until_unix_ms IS NULL) AND (update_required IS NULL) AND (minimum_release IS NOT NULL) AND (reason <> ''::text)) OR ((state <> 'update_required'::text) AND (hub_release IS NOT NULL) AND (latest_release IS NOT NULL) AND (supported_until_unix_ms IS NOT NULL) AND (update_required IS NOT NULL) AND (minimum_release IS NULL))` [name: 'hub_support_answer_shape_check']
+    `((policy_bytes IS NULL) AND (policy_signature IS NULL) AND (policy_issued_at_unix_ms IS NULL)) OR ((policy_bytes IS NOT NULL) AND (policy_signature IS NOT NULL) AND (policy_issued_at_unix_ms IS NOT NULL))` [name: 'hub_support_policy_shape_check']
+  }
+  Note: '''Singleton worker-owned record of the paired Hub\'s support for this build: the release and capabilities last announced; the last answer, either an admission (state supported or update_available with hub_release, latest_release, supported_until_unix_ms where 0 is no deadline, update_required, reason and detail; minimum_release NULL) or a verified refusal (state update_required with minimum_release, reason and detail; the admission-only columns NULL); and the latest verified support policy as received (canonical bytes, Hub signature, issue time), replaced only by a strictly newer one and kept across answers'''
+}
+
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]
 
 Ref "account_epochs_account_fkey":"accounts"."account_id" <? "account_epochs"."account_id" [delete: restrict]
@@ -374,6 +398,8 @@ Ref "auth_totp_session_id_user_id_fkey":"auth_sessions".("session_id", "user_id"
 Ref "auth_totp_user_id_fkey":"auth_users"."user_id" <? "auth_totp"."user_id"
 
 Ref "ceremony_attempts_epoch_identity_fkey":"account_epochs".("account_id", "key_epoch") <? "ceremony_attempts".("account_id", "key_epoch") [delete: restrict]
+
+Ref "hub_support_hub_id_fkey":"hub_pairing"."hub_id" <? "hub_support"."hub_id" [delete: cascade]
 
 Ref "key_material_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "key_material".("account_id", "key_epoch") [delete: restrict]
 

@@ -6,6 +6,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
 func TestTheSignerRoleCannotInsertAForgedManagerDecision(t *testing.T) {
@@ -111,4 +113,50 @@ func TestTheSignerRoleCanExpireButNotDecideAVault(t *testing.T) {
 		`UPDATE vaults SET state = 'expired', updated_at = $2 WHERE vault_id = $1`, vaultID, now.Add(2*time.Hour))
 	require.NoError(t, err, "the signer role cannot retire an invitation whose window closed")
 	require.Equal(t, int64(1), tag.RowsAffected())
+}
+
+// hub_support is the worker's record and the API's read: the signer role
+// inserts and updates it, the API role only reads it, and neither deletes or
+// truncates it (the row goes with the pairing, by the foreign key).
+func TestHubSupportIsWrittenByTheSignerAndReadByTheAPI(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+
+	for _, grant := range []struct {
+		role, privilege string
+		held            bool
+	}{
+		{signerRole, "SELECT", true},
+		{signerRole, "INSERT", true},
+		{signerRole, "UPDATE", true},
+		{signerRole, "DELETE", false},
+		{signerRole, "TRUNCATE", false},
+		{apiRole, "SELECT", true},
+		{apiRole, "INSERT", false},
+		{apiRole, "UPDATE", false},
+		{apiRole, "DELETE", false},
+		{apiRole, "TRUNCATE", false},
+	} {
+		require.Equal(t, grant.held, hasTablePrivilege(t, testDB.owner, grant.role, "hub_support", grant.privilege),
+			"%s %s on hub_support", grant.role, grant.privilege)
+	}
+
+	paired := seedHubPairing(t, postgres.NewHandle(testDB.owner))
+	signer := postgres.NewHubSupportRepo(postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)))
+	api := postgres.NewHubSupportRepo(postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)))
+
+	require.NoError(t, signer.RecordAnswer(t.Context(), paired.HubID, supportAnnouncement(t), admittedAnswer(t)))
+	wrote, err := signer.RecordPolicy(t.Context(), paired.HubID, supportPolicy(1_790_000_000_000, 0x01))
+	require.NoError(t, err)
+	require.True(t, wrote)
+
+	_, found, err := api.Get(t.Context())
+	require.NoError(t, err, "the API role must read what the worker recorded")
+	require.True(t, found)
+
+	err = api.RecordAnswer(t.Context(), paired.HubID, supportAnnouncement(t), refusedAnswer(t))
+	require.Equal(t, "42501", postgresCode(t, err), "the API role recorded a Hub answer")
+	_, err = api.RecordPolicy(t.Context(), paired.HubID, supportPolicy(1_790_000_000_001, 0x02))
+	require.Equal(t, "42501", postgresCode(t, err), "the API role recorded a policy")
 }

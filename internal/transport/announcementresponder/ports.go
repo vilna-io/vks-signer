@@ -38,6 +38,24 @@ type SettingsRepository interface {
 	SetHubName(ctx context.Context, name string, status domainsettings.HubNameStatus, now time.Time) error
 }
 
+// SupportRepository records what the paired Hub said about this build, for the
+// API process to read: the announcement with the Hub's verified answer to it,
+// and the latest verified support policy.
+//
+// RecordAnswer replaces the previous answer whole and keeps the stored policy.
+// RecordPolicy writes only when no policy is stored or the new one was issued
+// strictly later, and reports whether it wrote; it writes nothing before the
+// first RecordAnswer for the same Hub.
+type SupportRepository interface {
+	RecordAnswer(
+		ctx context.Context,
+		hubID ids.HubID,
+		announcement pairing.Announcement,
+		answer pairing.SupportAnswer,
+	) error
+	RecordPolicy(ctx context.Context, hubID ids.HubID, policy pairing.SupportPolicy) (bool, error)
+}
+
 // TransactionManager owns the transaction boundary the fence increment needs.
 type TransactionManager interface {
 	Do(ctx context.Context, fn func(context.Context) error) error
