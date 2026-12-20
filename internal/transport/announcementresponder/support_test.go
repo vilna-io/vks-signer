@@ -216,6 +216,72 @@ func TestAVerifiedRefusalIsRecordedAndRetriedAfterTheRefusedInterval(t *testing.
 	require.Equal(t, "line_expired", lines[0]["reason"])
 }
 
+// The record is information for the operator, not the decision: a verified
+// refusal whose record fails still waits the refused interval, because the
+// Hub's answer is the same whether or not it could be written down.
+func TestARefusalWhoseRecordFailsStillWaitsTheRefusedInterval(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.support.fail(errors.New("the database is away"))
+
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		hello := self.awaitHello(t, stream)
+		stream.push(t, self.hub.refusal(self.identity.meta.SignerID, hello.HubNonce).frame(t))
+
+		synctest.Wait()
+		require.Empty(t, self.support.recorded())
+
+		time.Sleep(self.config.HubRefusedRetry - time.Millisecond)
+		synctest.Wait()
+		require.Equal(t, 1, dialer.callCount(), "a refusal that failed to record was retried at the reconnect pace")
+
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		require.Equal(t, 2, dialer.callCount(), "a refused signer did not try again after the refused interval")
+		requireStillRunning(t, self)
+	})
+}
+
+// After a refusal, the next attempt the Hub accepts records its admission
+// over the refusal: what the API shows is the Hub's latest answer, never the
+// stale refusal.
+func TestAnAdmissionAfterARefusalIsWhatStaysRecorded(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+
+		self.start(t)
+
+		stream := dialer.stream(t, 0)
+		hello := self.awaitHello(t, stream)
+		stream.push(t, self.hub.refusal(self.identity.meta.SignerID, hello.HubNonce).frame(t))
+
+		synctest.Wait()
+		time.Sleep(self.config.HubRefusedRetry)
+
+		self.handshake(t, dialer.stream(t, 1))
+		self.awaitStatus(t, announcementresponder.StatusConnected)
+
+		records := self.support.recorded()
+		require.Len(t, records, 2)
+		require.NotNil(t, records[0].answer.Refusal)
+		require.Nil(t, records[1].answer.Refusal)
+		require.NotNil(t, records[1].answer.Admission, "the last recorded answer is not the admission")
+
+		require.NoError(t, self.stop(t))
+	})
+}
+
 // refusalLines returns every log record that reports a verified refusal.
 func refusalLines(t *testing.T, logs string) []map[string]any {
 	t.Helper()

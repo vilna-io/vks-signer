@@ -48,7 +48,7 @@ func (*Encoder) HubSupportAnswer(
 	params := sqlc.HubSupportRecordAnswerParams{
 		HubID:                 hubID.UUID(),
 		AnnouncedRelease:      announcement.Release.String(),
-		AnnouncedCapabilities: capabilityNames(announcement.Capabilities),
+		AnnouncedCapabilities: pairing.CapabilityNames(announcement.Capabilities), // never nil: the column is NOT NULL
 		HubRelease:            nullText,
 		State:                 "",
 		LatestRelease:         nullText,
@@ -104,17 +104,6 @@ func admissionState(state support.State) string {
 	default:
 		return SupportStateUnknown
 	}
-}
-
-// capabilityNames is never nil: the column is NOT NULL, and an announcement
-// without capabilities is the empty array, not an absent one.
-func capabilityNames(capabilities []support.Capability) []string {
-	names := make([]string, len(capabilities))
-	for i, capability := range capabilities {
-		names[i] = string(capability)
-	}
-
-	return names
 }
 
 // storableText replaces U+0000, which PostgreSQL text cannot hold, with

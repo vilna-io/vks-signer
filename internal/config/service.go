@@ -209,12 +209,12 @@ type HubSessionConfig struct {
 	// by the validate tag; the comment above explains why it must hold.
 	BackoffMax time.Duration `env:"SIGNER_HUB_BACKOFF_MAX" envDefault:"30s" validate:"gt=0"`
 	// RefusedRetry is how long the worker waits before connecting again after
-	// the coordinator refused this release with a signed refusal that
-	// verified. The process keeps running and retries at this interval, so a
-	// coordinator whose support policy changed admits it without a restart.
+	// the Hub refused this release with a signed refusal that verified. The
+	// process keeps running and retries at this interval, so a Hub whose
+	// support policy changed admits it without a restart.
 	RefusedRetry time.Duration `env:"SIGNER_HUB_REFUSED_RETRY" envDefault:"1h" validate:"gt=0"`
-	// PolicyMinInterval is the least time between two fetches of the
-	// coordinator's signed support policy. The worker fetches it after each
+	// PolicyMinInterval is the least time between two fetches of the Hub's
+	// signed support policy. The worker fetches it after each
 	// handshake, accepted or refused, and skips a fetch that would start
 	// sooner than this after the last one.
 	PolicyMinInterval time.Duration `env:"SIGNER_HUB_POLICY_MIN_INTERVAL" envDefault:"10m" validate:"gt=0"`

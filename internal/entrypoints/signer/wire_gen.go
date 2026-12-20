@@ -9,6 +9,7 @@ package signer
 import (
 	"github.com/gokern/watchdog"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
@@ -27,8 +28,8 @@ import (
 
 // Wire assembles this process's dependency graph over the pool: every
 // package's own ProviderSet, plus the providers only this composition root can
-// supply — the pool handle, the crypto backend, the chain families this build
-// serves, the outbound dialer and the runtime bounds.
+// supply — the pool handle, the crypto backend, the outbound dialer and the
+// runtime bounds.
 //
 // The custodian arrives as an argument rather than being built here, because
 // its lifetime is the process's rather than the graph's: it is opened before
@@ -37,8 +38,11 @@ import (
 // so does the watchdog track: it has to be registered on the health
 // probe and armed before this process claims readiness, both of which happen
 // around this call rather than inside it. The announcement too: it is
-// composed and logged once at start, before the graph exists.
-func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, announcement pairing.Announcement) *announcementresponder.Supervisor {
+// composed and logged once at start, before the graph exists. The chain set
+// arrives beside it, and it is the one the announcement was composed from:
+// the families this build announces are the families this graph serves, from
+// one ProvideChainSet call rather than two.
+func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, chains chain.Set, announcement pairing.Announcement) *announcementresponder.Supervisor {
 	backend := ProvideBackend()
 	dialer := ProvideDialer(session, backend, hubTransport)
 	handle := ProvideHandle(pool)
@@ -53,8 +57,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	auditEventRepo := postgres.NewAuditEventRepo(handle)
 	chainRepository := auditservice.ProvideChainRepository(auditEventRepo)
 	identity := auditservice.ProvideSignerIdentity(custodian)
-	chain := auditservice.NewChain(chainRepository, identity)
-	auditAppender := vaultservice.ProvideAuditAppender(chain)
+	auditserviceChain := auditservice.NewChain(chainRepository, identity)
+	auditAppender := vaultservice.ProvideAuditAppender(auditserviceChain)
 	announcementIdentity := vaultservice.ProvideAnnouncementIdentity(custodian)
 	v := ProvideClock()
 	announcements := vaultservice.NewAnnouncements(vaultserviceManager, announcementRepository, auditAppender, announcementIdentity, v)
@@ -71,7 +75,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	materials := accountservice.ProvideMaterials(materialRepo)
 	certificateRepo := postgres.NewCertificateRepo(handle)
 	certificates := accountservice.ProvideCertificates(certificateRepo)
-	accountserviceAuditAppender := accountservice.ProvideAuditAppender(chain)
+	accountserviceAuditAppender := accountservice.ProvideAuditAppender(auditserviceChain)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
@@ -114,15 +118,14 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	transactionserviceAnnouncementRepository := transactionservice.ProvideAnnouncementRepository(transactionRepo)
 	attemptRepository := transactionservice.ProvideAttemptRepository(ceremonyAttemptRepo)
 	announcementAccounts := transactionservice.ProvideAnnouncementAccounts(accountRepo)
-	set := ProvideChainSet()
 	transactionserviceAnnouncementIdentity := transactionservice.ProvideAnnouncementIdentity(custodian)
-	transactionserviceAuditAppender := transactionservice.ProvideAuditAppender(chain)
+	transactionserviceAuditAppender := transactionservice.ProvideAuditAppender(auditserviceChain)
 	announcementsParams := transactionservice.AnnouncementsParams{
 		Manager:  transactionserviceManager,
 		Repo:     transactionserviceAnnouncementRepository,
 		Attempts: attemptRepository,
 		Accounts: announcementAccounts,
-		Chains:   set,
+		Chains:   chains,
 		Identity: transactionserviceAnnouncementIdentity,
 		Auditor:  transactionserviceAuditAppender,
 		Now:      v,
@@ -130,7 +133,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	transactionserviceAnnouncements := transactionservice.NewAnnouncements(announcementsParams)
 	transactions := ProvideTransactions(transactionserviceAnnouncements)
 	recordManager := auditservice.ProvideRecordManager(manager)
-	records := auditservice.NewRecords(recordManager, chain)
+	records := auditservice.NewRecords(recordManager, auditserviceChain)
 	evidence := announcementresponder2.ProvideEvidence(records)
 	mpc := ProvideMPCBackend(backend)
 	envelopes := announcementresponder2.ProvideEnvelopes(custodian)
@@ -140,7 +143,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	bindings := ProvideAttemptBindings(accountRepo, vaultRepo, materialRepo)
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
-	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, set, v)
+	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
 	dependencies := announcementresponder2.Dependencies{
 		Vaults:         vaults,
@@ -153,7 +156,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Execution:      attemptExecution,
 		Closer:         closer,
 		Relay:          relay,
-		Chains:         set,
+		Chains:         chains,
 		Now:            v,
 	}
 	worker := announcementresponder2.New(dependencies)
@@ -207,8 +210,8 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	auditEventRepo := postgres.NewAuditEventRepo(handle)
 	chainRepository := auditservice.ProvideChainRepository(auditEventRepo)
 	identity := auditservice.ProvideSignerIdentity(custodian)
-	chain := auditservice.NewChain(chainRepository, identity)
-	auditAppender := accountservice.ProvideAuditAppender(chain)
+	auditserviceChain := auditservice.NewChain(chainRepository, identity)
+	auditAppender := accountservice.ProvideAuditAppender(auditserviceChain)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
 	v := ProvideClock()
 	ceremoniesParams := accountservice.CeremoniesParams{

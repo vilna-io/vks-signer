@@ -2,16 +2,20 @@
 package signer
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/chain/evm"
+	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
 )
 
 // The build version is whatever the build stamped: a release tag, a
-// pre-release tag, a bare commit, a dirty tree or nothing at all. Only the
-// first two built from a clean tree are releases, and only their
-// MAJOR.MINOR.PATCH reaches the wire.
+// pre-release tag, a commit past a tag as git describe names it, a bare
+// commit, a dirty tree or nothing at all. Only the first two built from a
+// clean tree are releases, and only their MAJOR.MINOR.PATCH reaches the wire.
 func TestTheBuildVersionMapsToTheAnnouncedRelease(t *testing.T) {
 	t.Parallel()
 
@@ -24,6 +28,13 @@ func TestTheBuildVersionMapsToTheAnnouncedRelease(t *testing.T) {
 		{version: "v1.2.3-rc.1", want: support.Release{Major: 1, Minor: 2, Patch: 3}},
 		{version: "v1.2.3-dirty", want: support.Release{}},
 		{version: "v1.2.3-rc.1-dirty", want: support.Release{}},
+		// git describe on a commit past a tag: a development build.
+		{version: "v1.2.3-4-gabc1234", want: support.Release{}},
+		{version: "v1.2.3-17-g0123456789ab", want: support.Release{}},
+		{version: "v1.2.3-4-gabc1234-dirty", want: support.Release{}},
+		{version: "v1.2.3-rc.1-2-gabc1234", want: support.Release{}},
+		{version: "v1.2.3-beta", want: support.Release{Major: 1, Minor: 2, Patch: 3}},
+		{version: "v1.2.3-rc-4", want: support.Release{Major: 1, Minor: 2, Patch: 3}},
 		{version: "dev", want: support.Release{}},
 		{version: "undefined", want: support.Release{}},
 		{version: "a1b2c3d", want: support.Release{}},
@@ -64,15 +75,45 @@ func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
 	}, capabilities)
 }
 
-func TestTheAnnouncementCarriesTheMappedReleaseAndTheCapabilities(t *testing.T) {
+// Every family of the set this process serves announces its capability,
+// except the Solana stub, which serves nothing.
+func TestEveryFamilyOfTheServedSetAnnouncesExceptTheSolanaStub(t *testing.T) {
 	t.Parallel()
 
-	announcement, err := ProvideAnnouncement("v0.10.0-rc.1", ProvideChainSet())
+	chains := ProvideChainSet()
+
+	capabilities, err := announcedCapabilities(chains)
 	require.NoError(t, err)
 
-	capabilities, err := announcedCapabilities(ProvideChainSet())
+	for id := range chains {
+		announced := slices.Contains(capabilities, support.FamilyV1(id))
+
+		if id == protocol.FamilySolana {
+			require.False(t, announced, "the Solana stub announced a capability")
+
+			continue
+		}
+
+		require.True(t, announced, "served family %s announced no capability", id)
+	}
+}
+
+// The announcement is composed from the set it is handed and from no other:
+// Run hands it the set the graph serves, so a family left out of that set is
+// left out of the announcement too.
+func TestTheAnnouncementFollowsTheChainSetItIsGiven(t *testing.T) {
+	t.Parallel()
+
+	//nolint:exhaustive // a set serving one family is the point: the others must not be announced.
+	announcement, err := ProvideAnnouncement("v0.10.0-rc.1", chain.Set{protocol.FamilyEVM: evm.Family{}})
 	require.NoError(t, err)
 
 	require.Equal(t, support.Release{Major: 0, Minor: 10, Patch: 0}, announcement.Release)
-	require.Equal(t, capabilities, announcement.Capabilities)
+	require.Equal(t, []support.Capability{
+		"account.activate.v1",
+		"account.dkg.v1",
+		"family.evm.v1",
+		"transaction.sign.v1",
+		"vault.accept.v1",
+	}, announcement.Capabilities)
 }

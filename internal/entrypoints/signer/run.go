@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/appinfo"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -246,17 +247,20 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	}
 
 	// What every hello says about this build, composed once and logged once:
-	// the release an operator sees on the Hub is the one this line names.
-	announcement, err := ProvideAnnouncement(appinfo.Version, ProvideChainSet())
+	// the release an operator sees on the Hub is the one this line names. The
+	// capabilities come from the very chain set the graph below serves.
+	chains := ProvideChainSet()
+
+	announcement, err := ProvideAnnouncement(appinfo.Version, chains)
 	if err != nil {
 		return werr.Wrapf(err, "composing the hello announcement")
 	}
 
 	log.Info().Str("release", announcement.Release.String()).
-		Strs("capabilities", capabilityNames(announcement.Capabilities)).
+		Strs("capabilities", pairing.CapabilityNames(announcement.Capabilities)).
 		Msg("announcing this release to the Hub")
 
-	supervisor := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport, announcement)
+	supervisor := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport, chains, announcement)
 
 	if observe.supervisor != nil {
 		observe.supervisor(supervisor)

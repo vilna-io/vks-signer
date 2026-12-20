@@ -17,6 +17,18 @@ type Announcement struct {
 	Capabilities []support.Capability
 }
 
+// CapabilityNames renders capabilities as their names, in the order given:
+// a hello's capabilities are signed in that order. The result is never nil,
+// so no capabilities is an empty list rather than an absent one.
+func CapabilityNames(capabilities []support.Capability) []string {
+	names := make([]string, len(capabilities))
+	for i, capability := range capabilities {
+		names[i] = string(capability)
+	}
+
+	return names
+}
+
 // SupportAdmission is a Hub hello's answer about the announced release: the
 // Hub's own release and the support status it gave. Both come from a hello
 // whose signature verified under the pinned Hub key.

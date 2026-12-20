@@ -6,6 +6,7 @@ import (
 	"github.com/gokern/watchdog"
 	"github.com/google/wire"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vilna-io/vks-core/chain"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -25,8 +26,8 @@ import (
 
 // Wire assembles this process's dependency graph over the pool: every
 // package's own ProviderSet, plus the providers only this composition root can
-// supply — the pool handle, the crypto backend, the chain families this build
-// serves, the outbound dialer and the runtime bounds.
+// supply — the pool handle, the crypto backend, the outbound dialer and the
+// runtime bounds.
 //
 // The custodian arrives as an argument rather than being built here, because
 // its lifetime is the process's rather than the graph's: it is opened before
@@ -35,13 +36,17 @@ import (
 // so does the watchdog track: it has to be registered on the health
 // probe and armed before this process claims readiness, both of which happen
 // around this call rather than inside it. The announcement too: it is
-// composed and logged once at start, before the graph exists.
+// composed and logged once at start, before the graph exists. The chain set
+// arrives beside it, and it is the one the announcement was composed from:
+// the families this build announces are the families this graph serves, from
+// one ProvideChainSet call rather than two.
 func Wire(
 	pool *pgxpool.Pool,
 	custodian *keyprotector.SignerCustodian,
 	session config.HubSessionConfig,
 	track *watchdog.Track,
 	hubTransport credentials.TransportCredentials,
+	chains chain.Set,
 	announcement pairing.Announcement,
 ) *announcementresponder.Supervisor {
 	panic(wire.Build(
@@ -62,7 +67,6 @@ func Wire(
 
 		ProvideHandle,
 		ProvideBackend,
-		ProvideChainSet,
 		ProvideAccountDescriptors,
 		ProvideDialer,
 		ProvidePolicySource,

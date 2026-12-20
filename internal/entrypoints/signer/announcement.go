@@ -1,6 +1,7 @@
 package signer
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/gokern/werr/v2"
@@ -27,13 +28,14 @@ func ProvideAnnouncement(version string, chains chain.Set) (pairing.Announcement
 
 // announcedRelease maps the stamped build version onto the release the hello
 // announces. A release tag "vX.Y.Z" and a pre-release tag "vX.Y.Z-<suffix>"
-// announce X.Y.Z. Everything else -- "dev", "undefined", a commit, a build of a
-// dirty tree, a number above support.MaxReleaseNumber -- is not a release
-// build and announces 0.0.0.
+// announce X.Y.Z. Everything else -- "dev", "undefined", a commit, a commit
+// past a tag as git describe names it ("vX.Y.Z-N-gHEX"), a build of a dirty
+// tree, a number above support.MaxReleaseNumber -- is not a release build and
+// announces 0.0.0.
 func announcedRelease(version string) support.Release {
 	var notARelease support.Release // 0.0.0
 
-	if strings.HasSuffix(version, "-dirty") {
+	if strings.HasSuffix(version, "-dirty") || pastATag.MatchString(version) {
 		return notARelease
 	}
 
@@ -51,6 +53,11 @@ func announcedRelease(version string) support.Release {
 
 	return release
 }
+
+// pastATag matches the suffix git describe appends to a tag for a commit
+// after it: the number of commits since the tag and "g" with the abbreviated
+// commit hash.
+var pastATag = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+$`)
 
 // announcedCapabilities is the four ceremony capabilities every build
 // implements, and one family capability for each family of chains that
@@ -80,14 +87,4 @@ func announcedCapabilities(chains chain.Set) ([]support.Capability, error) {
 	}
 
 	return capabilities, nil
-}
-
-// capabilityNames renders capabilities for a log line.
-func capabilityNames(capabilities []support.Capability) []string {
-	names := make([]string, len(capabilities))
-	for i, capability := range capabilities {
-		names[i] = string(capability)
-	}
-
-	return names
 }

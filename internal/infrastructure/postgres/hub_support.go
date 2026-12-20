@@ -35,8 +35,8 @@ func NewHubSupportRepo(handle Handle) *HubSupportRepo {
 // the row on the first answer. It replaces every answer column, clearing the
 // ones the other kind of answer carries, and leaves the stored policy as it
 // was. A value the table cannot hold is stored in a form it can (see
-// encode.HubSupportAnswer), so every answer the signer accepted is stored. hubID must be the paired Hub's: the row's foreign key refuses any
-// other.
+// encode.HubSupportAnswer), so every answer the signer accepted is stored.
+// hubID must be the paired Hub's: the row's foreign key refuses any other.
 func (r *HubSupportRepo) RecordAnswer(
 	ctx context.Context,
 	hubID ids.HubID,
