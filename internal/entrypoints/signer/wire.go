@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
@@ -41,7 +42,7 @@ func Wire(
 	session config.HubSessionConfig,
 	track *watchdog.Track,
 	hubTransport credentials.TransportCredentials,
-	announcement announcementresponder.Announcement,
+	announcement pairing.Announcement,
 ) *announcementresponder.Supervisor {
 	panic(wire.Build(
 		postgres.ProviderSet,

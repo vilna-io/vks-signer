@@ -13,7 +13,10 @@ package pairing
 // Directory_activity records a correlated reply already consumed by the
 // adapter.
 //
-// ENUM(unknown, hello, heartbeat, control, envelope, relay_stored, error, ceremony_abort, directory_activity)
+// Update_required is the Hub's signed refusal of this signer's hello. It is
+// valid only in place of the Hub's hello, never inside an established session.
+//
+// ENUM(unknown, hello, update_required, heartbeat, control, envelope, relay_stored, error, ceremony_abort, directory_activity)
 //
 //go:generate go tool go-enum --values --noprefix --prefix HubFrame
 type HubFrameKind string

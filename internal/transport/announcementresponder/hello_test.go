@@ -115,7 +115,7 @@ func TestAHelloThatCannotBeAnnouncedIsNeverSigned(t *testing.T) {
 
 	supervisor := NewSupervisor(Dependencies{
 		Identity: custodian,
-		Announcement: Announcement{
+		Announcement: pairing.Announcement{
 			Release:      support.Release{Major: 1, Minor: 0, Patch: 0},
 			Capabilities: []support.Capability{support.VaultAcceptV1, support.AccountDKGV1},
 		},

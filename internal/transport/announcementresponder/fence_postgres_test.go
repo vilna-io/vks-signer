@@ -66,6 +66,7 @@ func TestTheAdvancedGenerationIsCommittedBeforeTheDialBegins(t *testing.T) {
 		Control: newFakeControls(), MPC: mpc,
 		Drain:    &fakeDrain{into: &recorder{}, stall: false},
 		Settings: newFakeSettings(defaultSignerName),
+		Support:  newFakeSupport(),
 		Config:   testConfig(),
 	}, nil)
 

@@ -111,6 +111,7 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 	runtime.HeartbeatTimeout = cfg.HeartbeatTimeout
 	runtime.BackoffInitial = cfg.BackoffInitial
 	runtime.BackoffMax = cfg.BackoffMax
+	runtime.HubRefusedRetry = cfg.RefusedRetry
 	runtime.MPCQueueCapacity = cfg.MPCQueueCapacity
 	runtime.DrainTimeout = cfg.DrainTimeout
 

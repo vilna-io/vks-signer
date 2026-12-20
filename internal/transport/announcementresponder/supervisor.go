@@ -11,7 +11,6 @@ import (
 	"github.com/gokern/taskgroup"
 	"github.com/gokern/watchdog"
 	"github.com/rs/zerolog/log"
-	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
@@ -39,6 +38,13 @@ type Config struct {
 	// exponential between them and jittered inside each step.
 	BackoffInitial time.Duration
 	BackoffMax     time.Duration
+	// HubRefusedRetry is how long the supervisor waits before the next
+	// connection attempt after the paired Hub refused this build's release
+	// with a refusal that verified. The release does not change while the
+	// process runs, so retrying at the reconnect pace would only ask again
+	// for an answer already given; the slow retry is what notices a Hub
+	// whose policy changed.
+	HubRefusedRetry time.Duration
 	// ControlQueueCapacity bounds queued controls; ControlConcurrency bounds the
 	// workers draining them.
 	ControlQueueCapacity int
@@ -98,20 +104,15 @@ type Dependencies struct {
 	MPC          MPCReactions
 	Drain        SessionDrain
 	Settings     SettingsRepository
+	Support      SupportRepository
 	Config       Config
-	Announcement Announcement
-}
-
-// Announcement is what every hello says about this build: the release it
-// runs and the capabilities it implements. The composition root derives both
-// once, from the build version and the chain families this build serves;
-// the session signs them as given.
-type Announcement struct {
-	// Release is 0.0.0 for a build that is not a release.
-	Release support.Release
-	// Capabilities are strictly ascending by byte order and unique, the form
-	// support.NormalizeCapabilities returns and the signed hello requires.
-	Capabilities []support.Capability
+	// Announcement is what every hello says about this build: the release it
+	// runs (0.0.0 for a build that is not a release) and the capabilities it
+	// implements, strictly ascending by byte order and unique. The
+	// composition root derives both once, from the build version and the
+	// chain families this build serves; the session signs them as given and
+	// records them beside the Hub's answer.
+	Announcement pairing.Announcement
 }
 
 // Supervisor is the process's one long-lived transport task. It owns the
@@ -251,12 +252,27 @@ func (s *Supervisor) run(ctx context.Context) error {
 			attempts.succeeded()
 		}
 
-		if !s.reconnect(ctx, attempts.failed(), err) {
+		if !s.pace(ctx, &attempts, err) {
 			return s.fatalError()
 		}
 	}
 
 	return s.fatalError()
+}
+
+// pace waits out the delay before the next attempt, reporting false when the
+// process stopped instead.
+func (s *Supervisor) pace(ctx context.Context, attempts *reconnects, err error) bool {
+	// A verified refusal is an answer, not a failure to reach the Hub: the
+	// backoff starts over, and the next attempt waits the refused interval
+	// instead.
+	if refused, ok := errors.AsType[hubRefusedError](err); ok {
+		attempts.succeeded()
+
+		return s.awaitRefusedRetry(ctx, refused)
+	}
+
+	return s.reconnect(ctx, attempts.failed(), err)
 }
 
 // reconnects counts consecutive connection attempts that did not establish a

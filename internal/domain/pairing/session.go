@@ -84,6 +84,26 @@ type HubHello struct {
 	SignerNameStatus SignerNameStatus
 }
 
+// UpdateRequired is the Hub's signed refusal of one signer hello, as the wire
+// carried it: the Hub does not serve the release that hello announced. It
+// names the refused hello by that hello's nonce, so it answers one connection
+// attempt and no other. Nothing here is trusted until the signature verifies
+// under the pinned Hub key over a body rebuilt from the pinned Hub id, this
+// signer's id and the nonce this signer sent.
+type UpdateRequired struct {
+	HubID      ids.HubID
+	SignerID   ids.SignerID
+	HelloNonce []byte
+	// MinimumRelease is the oldest release the Hub would serve this signer.
+	MinimumRelease support.Release
+	// Reason is machine-readable and may be one this build has no name for;
+	// Detail is the Hub's explanation for an operator.
+	Reason            support.Reason
+	Detail            string
+	SentAtUnixMs      int64
+	IdentitySignature []byte
+}
+
 // SignerNameStatus is what the Hub said about the name a hello announced. It
 // is display metadata: no decision on either side rests on it, and no value of
 // it ends a session.

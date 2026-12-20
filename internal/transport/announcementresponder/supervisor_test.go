@@ -76,6 +76,10 @@ func testConfig() announcementresponder.Config {
 	config.HeartbeatTimeout = time.Hour
 	config.BackoffInitial = tick
 	config.BackoffMax = 2 * tick
+	// An hour, so an attempt wrongly taken for a verified refusal never comes
+	// back inside this suite's patience; the tests about the refusal itself
+	// run on a synctest clock.
+	config.HubRefusedRetry = time.Hour
 	config.MPCQueueCapacity = 8
 	config.DrainTimeout = drainStep
 
@@ -219,8 +223,8 @@ func signedHelloBody(hello pairing.SignerHello) artifacts.SignerHelloBody {
 
 // testAnnouncement is what the harness's build announces: a release and a
 // capability list in the signed form.
-func testAnnouncement() announcementresponder.Announcement {
-	return announcementresponder.Announcement{
+func testAnnouncement() pairing.Announcement {
+	return pairing.Announcement{
 		Release: support.Release{Major: 0, Minor: 10, Patch: 2},
 		Capabilities: []support.Capability{
 			support.AccountActivateV1, support.AccountDKGV1, support.FamilyV1(protocol.FamilyEVM),
@@ -594,6 +598,58 @@ func waitOut(ctx context.Context, park time.Duration, gate chan struct{}) error 
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// fakeSupport is the Hub support record: every answer the session recorded,
+// in order, and a failure a test can make every write report.
+type fakeSupport struct {
+	mu      sync.Mutex
+	answers []supportRecord
+	failing error
+}
+
+// supportRecord is one RecordAnswer call as the session made it.
+type supportRecord struct {
+	hubID        ids.HubID
+	announcement pairing.Announcement
+	answer       pairing.SupportAnswer
+}
+
+func newFakeSupport() *fakeSupport {
+	return &fakeSupport{mu: sync.Mutex{}, answers: nil, failing: nil}
+}
+
+func (f *fakeSupport) RecordAnswer(
+	_ context.Context, hubID ids.HubID, announcement pairing.Announcement, answer pairing.SupportAnswer,
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.failing != nil {
+		return f.failing
+	}
+
+	f.answers = append(f.answers, supportRecord{hubID: hubID, announcement: announcement, answer: answer})
+
+	return nil
+}
+
+func (*fakeSupport) RecordPolicy(context.Context, ids.HubID, pairing.SupportPolicy) (bool, error) {
+	return false, nil
+}
+
+func (f *fakeSupport) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.failing = err
+}
+
+func (f *fakeSupport) recorded() []supportRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]supportRecord(nil), f.answers...)
 }
 
 // fakeStream is one Hub connection under the test's control: frames it hands
@@ -1080,6 +1136,7 @@ type harness struct {
 	mpc        *announcementresponder.MockMPCReactions
 	drain      *fakeDrain
 	settings   *fakeSettings
+	support    *fakeSupport
 	config     announcementresponder.Config
 	steps      *recorder
 	withdrawn  *atomic.Int64
@@ -1114,6 +1171,7 @@ func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementrespond
 		mpc:        announcementresponder.NewMockMPCReactions(t),
 		drain:      &fakeDrain{into: steps, stall: false},
 		settings:   newFakeSettings(defaultSignerName),
+		support:    newFakeSupport(),
 		config:     config,
 		steps:      steps,
 		withdrawn:  new(atomic.Int64),
@@ -1144,6 +1202,7 @@ func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementrespond
 		MPC:          self.mpc,
 		Drain:        self.drain,
 		Settings:     self.settings,
+		Support:      self.support,
 		Config:       config,
 		Announcement: testAnnouncement(),
 	}, nil)
@@ -1231,6 +1290,7 @@ func (h *harness) useDialer(t *testing.T, dialer announcementresponder.Dialer) {
 		MPC:          h.mpc,
 		Drain:        h.drain,
 		Settings:     h.settings,
+		Support:      h.support,
 		Config:       h.config,
 		Announcement: testAnnouncement(),
 	}, nil)
@@ -1250,6 +1310,7 @@ func (h *harness) useControlReactions(control announcementresponder.ControlReact
 		MPC:          h.mpc,
 		Drain:        h.drain,
 		Settings:     h.settings,
+		Support:      h.support,
 		Config:       h.config,
 		Announcement: testAnnouncement(),
 	}, nil)
@@ -1268,6 +1329,7 @@ func (h *harness) useMPCReactions(mpc announcementresponder.MPCReactions) {
 		MPC:          mpc,
 		Drain:        h.drain,
 		Settings:     h.settings,
+		Support:      h.support,
 		Config:       h.config,
 		Announcement: testAnnouncement(),
 	}, nil)

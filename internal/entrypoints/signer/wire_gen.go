@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
@@ -37,7 +38,7 @@ import (
 // probe and armed before this process claims readiness, both of which happen
 // around this call rather than inside it. The announcement too: it is
 // composed and logged once at start, before the graph exists.
-func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, announcement announcementresponder.Announcement) *announcementresponder.Supervisor {
+func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, announcement pairing.Announcement) *announcementresponder.Supervisor {
 	backend := ProvideBackend()
 	dialer := ProvideDialer(session, backend, hubTransport)
 	handle := ProvideHandle(pool)
@@ -160,6 +161,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	mpcReactions := announcementresponder.ProvideMPCReactions(worker)
 	sessionDrain := announcementresponder.ProvideSessionDrain(worker)
 	settingsRepository := announcementresponder.ProvideSettingsRepository(settingsRepo)
+	hubSupportRepo := postgres.NewHubSupportRepo(handle)
+	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
 	announcementresponderDependencies := announcementresponder.Dependencies{
 		Dialer:       dialer,
@@ -170,6 +173,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		MPC:          mpcReactions,
 		Drain:        sessionDrain,
 		Settings:     settingsRepository,
+		Support:      supportRepository,
 		Config:       announcementresponderConfig,
 		Announcement: announcement,
 	}

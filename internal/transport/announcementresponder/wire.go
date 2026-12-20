@@ -10,6 +10,7 @@ var ProviderSet = wire.NewSet(
 	ProvidePairingRepository,
 	ProvideTransactionManager,
 	ProvideSettingsRepository,
+	ProvideSupportRepository,
 	ProvideSessionIdentity,
 	ProvideControlReactions,
 	ProvideMPCReactions,

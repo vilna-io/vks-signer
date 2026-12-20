@@ -36,10 +36,11 @@ type session struct {
 	outbound chan outbound
 	signerID ids.SignerID
 
-	// The two reaction ports a session calls. Of the supervisor's eight
-	// dependencies a session holds these and the configuration; the five it
-	// does not hold are the point: a session cannot advance the durable fence
-	// it was opened under, and it cannot dial a second stream.
+	// The two reaction ports a session calls. Of the supervisor's
+	// dependencies a session holds these, the settings and the configuration;
+	// the ones it does not hold are the point: a session cannot advance the
+	// durable fence it was opened under, cannot dial a second stream, and
+	// cannot record what the Hub said about this build.
 	controlReactions ControlReactions
 	mpcReactions     MPCReactions
 
@@ -327,10 +328,14 @@ func (s *Supervisor) fence(ctx context.Context, pinned *pairing.HubPairing) (*pa
 // which the Hub fences on, so a replayed SignerHello carries a generation the
 // Hub has already seen.
 //
-// Every refusal below is process-terminal. An invalid signed handshake, a
-// pinned identity that does not match and an unsupported mandatory version all
-// fail closed and end the process; none of
+// Every refusal of the Hub's hello below is process-terminal. An invalid
+// signed handshake, a pinned identity that does not match and an unsupported
+// mandatory version all fail closed and end the process; none of
 // them is something a reconnect could repair.
+//
+// The Hub's own refusal of THIS signer's hello is the exception, and it never
+// ends the process (refuse, support.go): one that verifies ends the attempt as
+// refused, and one that does not is an ordinary failed attempt.
 func (s *Supervisor) handshake(
 	ctx context.Context,
 	stream Stream,
@@ -376,15 +381,22 @@ func (s *Supervisor) handshake(
 		return err
 	}
 
+	if frame.Kind == pairing.HubFrameUpdateRequired {
+		return s.refuse(bounded, frame, pinned, metadata, challenge)
+	}
+
 	err = verifyHubHello(frame, pinned, metadata, challenge, s.clock())
 	if err != nil {
 		return err
 	}
 
-	// Only now, and in this order. What the Hub says about a name is data an
-	// authenticated peer reported; reading it before the body verified would
-	// let anything that can open a socket write a row.
+	// Only now, and in this order. What the Hub says about a name and about
+	// this build's release is data an authenticated peer reported; reading it
+	// before the body verified would let anything that can open a socket
+	// write a row. Both are recorded before the session serves, so the API
+	// never shows an earlier answer beside a session this one replaced.
 	s.recordHubName(bounded, *frame.Hello)
+	s.recordAdmission(bounded, pinned.HubID, *frame.Hello)
 
 	return nil
 }
@@ -707,6 +719,11 @@ func sendWithin(
 // errHubHelloRepeated is what a second hello mid-session reads as. It is
 // terminal wherever it is produced.
 var errHubHelloRepeated = errors.New("the Hub sent a second hello inside an established session")
+
+// errUpdateRequiredInSession is what a refusal inside an established session
+// reads as. A refusal answers a hello and nothing else, so it is handled the
+// way a second hello is.
+var errUpdateRequiredInSession = errors.New("the Hub sent a refusal inside an established session")
 
 // serve runs the session's own task group: one reader, one serialized writer,
 // the control strands, one MPC strand and the relay retry strand.

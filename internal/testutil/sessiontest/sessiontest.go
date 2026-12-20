@@ -252,6 +252,18 @@ func (Settings) SetHubName(
 	return nil
 }
 
+// Support is a support record that keeps nothing: the harnesses here prove
+// the relay, not what the Hub said about this build's release.
+type Support struct{}
+
+func (Support) RecordAnswer(context.Context, ids.HubID, pairing.Announcement, pairing.SupportAnswer) error {
+	return nil
+}
+
+func (Support) RecordPolicy(context.Context, ids.HubID, pairing.SupportPolicy) (bool, error) {
+	return false, nil
+}
+
 // Dialer hands the supervisor the one channel this harness built for it.
 type Dialer struct{ Stream announcementresponder.Stream }
 
@@ -271,6 +283,9 @@ func Config() announcementresponder.Config {
 	config.HeartbeatTimeout = time.Hour
 	config.BackoffInitial = reconnectFloor
 	config.BackoffMax = reconnectCeiling
+	// An hour, because no harness here is refused: a refusal it did not
+	// expect would show up as a session that never comes back.
+	config.HubRefusedRetry = time.Hour
 	config.MPCQueueCapacity = inboundCapacity
 	config.DrainTimeout = drainBudget
 

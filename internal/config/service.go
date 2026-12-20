@@ -207,6 +207,11 @@ type HubSessionConfig struct {
 	// The relation to BackoffInitial that makes this the maximum is enforced
 	// by the validate tag; the comment above explains why it must hold.
 	BackoffMax time.Duration `env:"SIGNER_HUB_BACKOFF_MAX" envDefault:"30s" validate:"gt=0"`
+	// RefusedRetry is how long the worker waits before connecting again after
+	// the coordinator refused this release with a signed refusal that
+	// verified. The process keeps running and retries at this interval, so a
+	// coordinator whose support policy changed admits it without a restart.
+	RefusedRetry time.Duration `env:"SIGNER_HUB_REFUSED_RETRY" envDefault:"1h" validate:"gt=0"`
 	// MPCQueueCapacity bounds the ordered relay ingress.
 	MPCQueueCapacity int `env:"SIGNER_MPC_QUEUE_CAPACITY" envDefault:"64" validate:"gt=0"`
 	// DrainTimeout bounds each step of the bounded shutdown sequence.

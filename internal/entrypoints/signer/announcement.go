@@ -7,19 +7,19 @@ import (
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/support"
 
-	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
 
 // ProvideAnnouncement composes what every hello says about this build: the
 // release mapped from the stamped build version, and the capabilities of the
 // chain set this process serves.
-func ProvideAnnouncement(version string, chains chain.Set) (announcementresponder.Announcement, error) {
+func ProvideAnnouncement(version string, chains chain.Set) (pairing.Announcement, error) {
 	capabilities, err := announcedCapabilities(chains)
 	if err != nil {
-		return announcementresponder.Announcement{}, err
+		return pairing.Announcement{}, err
 	}
 
-	return announcementresponder.Announcement{
+	return pairing.Announcement{
 		Release:      announcedRelease(version),
 		Capabilities: capabilities,
 	}, nil

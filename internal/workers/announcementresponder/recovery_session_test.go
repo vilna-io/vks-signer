@@ -76,7 +76,7 @@ func runRecoverySession(t *testing.T, refusal pairing.ErrorCode) {
 			SignerID: selfID, Public: public, Private: private,
 		},
 		Control: sessiontest.Silent{}, MPC: worker, Drain: sessiontest.NoDrain{},
-		Settings: sessiontest.NewSettings(), Config: sessiontest.Config(),
+		Settings: sessiontest.NewSettings(), Support: sessiontest.Support{}, Config: sessiontest.Config(),
 	}, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	group := taskgroup.New()

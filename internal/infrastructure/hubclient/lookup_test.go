@@ -194,6 +194,30 @@ func TestInboundHelloSchemaRefusesShortProof(t *testing.T) {
 	)
 }
 
+// A refusal outside the contract -- here one carrying no signature at all --
+// is a refusal this signer cannot verify, which is one failed connection
+// attempt. It must not read as a frame outside the contract, which ends the
+// process: anything that can reach the stream could otherwise stop the signer
+// with one frame.
+func TestAnUpdateRequiredOutsideTheContractIsUndecodableNotUnmappable(t *testing.T) {
+	t.Parallel()
+
+	hubID, signerID := uuid.New(), uuid.New()
+	refusal := relayv1.UpdateRequired_builder{
+		HubId: hubID[:], SignerId: signerID[:], HelloNonce: make([]byte, 32),
+		MinimumRelease: new("0.11.0"), Reason: new("line_expired"),
+	}.Build()
+	frame := &relayv1.HubFrame{}
+	frame.SetUpdateRequired(refusal)
+
+	stream := &Stream{stream: &captureLookupStream{frames: []*relayv1.HubFrame{frame}}}
+	decoded, err := stream.Recv()
+
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.HubFrameUpdateRequired, decoded.Kind)
+}
+
 func TestMatchedDirectoryReplyIsVisibleToSessionLiveness(t *testing.T) {
 	t.Parallel()
 	id := uuid.New()

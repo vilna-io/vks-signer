@@ -23,15 +23,17 @@ func (s *session) readLoop(ctx context.Context) error {
 		if err != nil {
 			// A payload that did not decode inside a class this contract DOES
 			// declare is one frame refused, not a session ended: the class
-			// survived the failure, so the answer can be scoped to it.
-			if errors.Is(err, pairing.ErrUndecodableFrame) {
+			// survived the failure, so the answer can be scoped to it. A
+			// refusal is the exception: inside a session it is out of place
+			// whether or not it decoded (classifyReadFailure).
+			if frame.Kind != pairing.HubFrameUpdateRequired && errors.Is(err, pairing.ErrUndecodableFrame) {
 				s.lastInbound.Store(s.clock().UnixNano())
 				s.refuseFrame(ctx, frame, err)
 
 				continue
 			}
 
-			return s.classifyReadFailure(ctx, err)
+			return s.classifyReadFailure(ctx, frame, err)
 		}
 
 		s.lastInbound.Store(s.clock().UnixNano())
@@ -98,11 +100,16 @@ func (s *session) refuseFrame(ctx context.Context, frame pairing.HubFrame, cause
 	s.answer(ctx, s.stamped(answer))
 }
 
-// classifyReadFailure treats an unknown required frame as process-terminal.
+// classifyReadFailure treats an unknown required frame as process-terminal,
+// and a refusal that did not decode as the out-of-place refusal it still is.
 // Clean closure, cancellation, and connection failures remain reconnectable.
-func (*session) classifyReadFailure(ctx context.Context, err error) error {
+func (*session) classifyReadFailure(ctx context.Context, frame pairing.HubFrame, err error) error {
 	if errors.Is(err, pairing.ErrUnmappableFrame) {
 		return terminalWrap(err)
+	}
+
+	if frame.Kind == pairing.HubFrameUpdateRequired {
+		return terminalWrap(handshakeFrameInSession(frame.Kind))
 	}
 
 	// A read that failed because the session was cancelled is the stop, not a
@@ -121,11 +128,8 @@ func (*session) classifyReadFailure(ctx context.Context, err error) error {
 // route hands one frame to its plane.
 func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 	switch frame.Kind {
-	case pairing.HubFrameHello:
-		// The handshake is over; a second hello is not part of an
-		// established session and cannot be told from an attempt to restart
-		// the trust decision inside one.
-		return terminalWrap(errHubHelloRepeated)
+	case pairing.HubFrameHello, pairing.HubFrameUpdateRequired:
+		return terminalWrap(handshakeFrameInSession(frame.Kind))
 	case pairing.HubFrameHeartbeat:
 		return s.acceptHeartbeat(frame.Heartbeat)
 	case pairing.HubFrameControl:
@@ -156,6 +160,20 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 	}
 
 	return terminal("the Hub sent frame kind %q, which is outside the V1 contract", frame.Kind)
+}
+
+// handshakeFrameInSession names a frame that may only come during the
+// handshake. The handshake is over; a second hello is not part of an
+// established session and cannot be told from an attempt to restart the trust
+// decision inside one. A refusal answers a hello, and inside a session there is
+// no hello for it to answer, so it is out of place in the same way and is
+// never acted on or recorded.
+func handshakeFrameInSession(kind pairing.HubFrameKind) error {
+	if kind == pairing.HubFrameUpdateRequired {
+		return errUpdateRequiredInSession
+	}
+
+	return errHubHelloRepeated
 }
 
 // acceptHeartbeat records liveness and checks that the beat is this session's.

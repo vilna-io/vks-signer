@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
@@ -30,7 +31,7 @@ func holdGraph(t *testing.T) (<-chan struct{}, func()) {
 		session config.HubSessionConfig,
 		track *watchdog.Track,
 		hubTransport credentials.TransportCredentials,
-		announcement announcementresponder.Announcement,
+		announcement pairing.Announcement,
 	) *announcementresponder.Supervisor {
 		close(reached)
 		<-gate

@@ -43,6 +43,10 @@ func decodeSessionFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error)
 		decoded, err := decodeHubHello(frame.GetHubHello())
 
 		return decoded, true, err
+	case relayv1.HubFrame_UpdateRequired_case:
+		decoded, err := decodeUpdateRequired(frame.GetUpdateRequired())
+
+		return decoded, true, err
 	case relayv1.HubFrame_Heartbeat_case:
 		decoded, err := decodeHeartbeatFrame(frame.GetHeartbeat())
 
@@ -144,6 +148,35 @@ func decodeHubHello(wire *relayv1.HubHello) (pairing.HubFrame, error) {
 			SignerNameStatus: decodeSignerNameStatus(wire.GetSignerNameStatus()),
 		}
 	}), nil
+}
+
+// decodeUpdateRequired reads the Hub's signed refusal of a hello. A field
+// that does not decode is reported as undecodable, not unmappable, and the
+// frame keeps its kind: a refusal this signer cannot read is one failed
+// connection attempt, and it must never be what ends the process. Whether
+// the refusal is the Hub's at all is decided above this adapter, by its
+// signature.
+func decodeUpdateRequired(wire *relayv1.UpdateRequired) (pairing.HubFrame, error) {
+	hubID, hubErr := decodeUUID(wire.GetHubId(), "hub_id")
+	signerID, signerErr := decodeSignerID(wire.GetSignerId(), "signer_id")
+
+	minimum, releaseErr := support.ParseRelease(wire.GetMinimumRelease())
+	if releaseErr != nil {
+		releaseErr = werr.Wrapf(releaseErr, "decoding minimum_release")
+	}
+
+	return frameOf(pairing.HubFrameUpdateRequired, func(f *pairing.HubFrame) {
+		f.UpdateRequired = &pairing.UpdateRequired{
+			HubID:             ids.HubID(hubID),
+			SignerID:          signerID,
+			HelloNonce:        wire.GetHelloNonce(),
+			MinimumRelease:    minimum,
+			Reason:            support.Reason(wire.GetReason()),
+			Detail:            wire.GetDetail(),
+			SentAtUnixMs:      wire.GetSentAtUnixMs(),
+			IdentitySignature: wire.GetIdentitySignature(),
+		}
+	}), foldComplaints(hubErr, signerErr, releaseErr)
 }
 
 // decodeSupportStatus reads the Hub's support status as the signed body

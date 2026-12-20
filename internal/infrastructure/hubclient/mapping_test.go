@@ -2,6 +2,7 @@
 package hubclient
 
 import (
+	"bytes"
 	"fmt"
 	"reflect"
 	"testing"
@@ -991,9 +992,10 @@ func TestEveryFrameRoundTrips(t *testing.T) {
 		"RelayStored":                roundTripRelayStored,
 		"ProtocolError/inbound":      roundTripErrorIn,
 		"CeremonyAbort":              roundTripCeremonyAbort,
+		"UpdateRequired":             roundTripUpdateRequired,
 	}
 
-	require.Len(t, cases, 24,
+	require.Len(t, cases, 25,
 		"a payload case was added to the contract without a round trip here")
 
 	for name, run := range cases {
@@ -1454,6 +1456,35 @@ func roundTripCeremonyAbort(t *testing.T) {
 	require.Equal(t,
 		"sha256:01ba4719c80b6fe911b091a7c05124b64eeece964e09c058ef8f9805daca546b",
 		decoded.CeremonyAbort.AccountManifestHash)
+}
+
+func roundTripUpdateRequired(t *testing.T) {
+	t.Helper()
+
+	hubID, signerID := uuid.New(), uuid.New()
+	nonce := bytes.Repeat([]byte{0x5a}, 32)
+	signature := bytes.Repeat([]byte{0x01}, 64)
+
+	frame := &relayv1.HubFrame{}
+	frame.SetUpdateRequired(relayv1.UpdateRequired_builder{
+		HubId: hubID[:], SignerId: signerID[:], HelloNonce: nonce,
+		MinimumRelease: new("0.11.0"), Reason: new("line_expired"), Detail: new("line 0.10 ended"),
+		SentAtUnixMs: new(int64(1_700_000_000_000)), IdentitySignature: signature,
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameUpdateRequired, decoded.Kind)
+	require.Equal(t, &pairing.UpdateRequired{
+		HubID:             ids.HubID(hubID),
+		SignerID:          ids.SignerID(signerID),
+		HelloNonce:        nonce,
+		MinimumRelease:    support.Release{Major: 0, Minor: 11, Patch: 0},
+		Reason:            support.ReasonLineExpired,
+		Detail:            "line 0.10 ended",
+		SentAtUnixMs:      1_700_000_000_000,
+		IdentitySignature: signature,
+	}, decoded.UpdateRequired)
 }
 
 func roundTripEnvelopeIn(t *testing.T) {

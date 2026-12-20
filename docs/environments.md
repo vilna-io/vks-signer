@@ -119,6 +119,10 @@ so an inverted pair would make the FIRST delay the longest one and the
 bound would name a window nothing is inside.
    - `SIGNER_HUB_BACKOFF_MAX` (default: `30s`) - The relation to BackoffInitial that makes this the maximum is enforced
 by the validate tag; the comment above explains why it must hold.
+   - `SIGNER_HUB_REFUSED_RETRY` (default: `1h`) - RefusedRetry is how long the worker waits before connecting again after
+the coordinator refused this release with a signed refusal that
+verified. The process keeps running and retries at this interval, so a
+coordinator whose support policy changed admits it without a restart.
    - `SIGNER_MPC_QUEUE_CAPACITY` (default: `64`) - MPCQueueCapacity bounds the ordered relay ingress.
    - `SIGNER_SESSION_DRAIN_TIMEOUT` (default: `10s`) - DrainTimeout bounds each step of the bounded shutdown sequence.
  - 
