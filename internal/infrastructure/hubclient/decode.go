@@ -179,9 +179,9 @@ func decodeUpdateRequired(wire *relayv1.UpdateRequired) (pairing.HubFrame, error
 }
 
 // decodeSupportStatus reads the Hub's support status as the signed body
-// carries it. The state is passed through as a number, known or not: the hub
-// hello's own validation is what decides about a state this build does not
-// name, after the frame is decoded.
+// carries it. The state is passed through as a number, known or not: the
+// signature covers that number, and a state this build does not name is read
+// as unknown above this adapter.
 func decodeSupportStatus(wire *relayv1.SupportStatus) (support.Status, error) {
 	latest, err := decodeRelease(wire.GetLatestRelease(), "support.latest_release")
 	if err != nil {

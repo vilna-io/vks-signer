@@ -266,11 +266,56 @@ func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
 			message: "verifying the hub hello",
 		},
 		{
-			name: "signing a support state no Hub may send",
+			name: "signing a reason longer than any reason may be",
 			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
 				t.Helper()
 
-				shape.status.State = 0
+				shape.status.Reason = support.Reason(strings.Repeat("r", support.MaxReasonBytes+1))
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing a reason that is not UTF-8",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.Reason = "patch\xff"
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing a detail longer than any detail may be",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.Detail = strings.Repeat("d", support.MaxDetailBytes+1)
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing a detail that is not UTF-8",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.Detail = "ends \xc3"
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing a latest release above the release limit",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.LatestRelease = support.Release{Major: support.MaxReleaseNumber + 1}
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing its own release above the release limit",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.hubRelease = support.Release{Patch: support.MaxReleaseNumber + 1}
 			},
 			message: "validating the hub hello",
 		},
@@ -696,14 +741,15 @@ func TestAnUnmappableFrameFromTheAdapterEndsTheProcess(t *testing.T) {
 }
 
 // A second hello inside an established session cannot be told from an attempt
-// to restart the trust decision, so it ends the process too.
-func TestASecondHelloInsideASessionEndsTheProcess(t *testing.T) {
+// to restart the trust decision, so the session ends. The process does not:
+// the next attempt makes the trust decision afresh, on its own challenge.
+func TestASecondHelloInsideASessionEndsOnlyTheSession(t *testing.T) {
 	t.Parallel()
 
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
-	self.expectSession(t)
+	self.expectMaybeSessions(t)
 
 	self.start(t)
 
@@ -713,10 +759,9 @@ func TestASecondHelloInsideASessionEndsTheProcess(t *testing.T) {
 
 	stream.push(t, helloFrame(self.hub.hello(self.identity.meta.SignerID, hello.HubNonce).sign(t)))
 
-	err := self.failure(t)
-
-	require.Error(t, err)
-	require.ErrorIs(t, err, announcementresponder.ErrHubHelloRepeated)
+	self.handshake(t, dialer.stream(t, 1))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+	requireStillRunning(t, self)
 }
 
 // Local identity that cannot be read is a local invariant failure: reconnecting

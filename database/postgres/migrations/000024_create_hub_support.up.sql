@@ -47,7 +47,7 @@ CREATE TABLE public.hub_support (
     CONSTRAINT hub_support_hub_release_check CHECK (
         hub_release ~ '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'),
     CONSTRAINT hub_support_state_check CHECK (
-        state = ANY (ARRAY['supported'::text, 'update_available'::text, 'update_required'::text])),
+        state = ANY (ARRAY['supported'::text, 'update_available'::text, 'unknown'::text, 'update_required'::text])),
     CONSTRAINT hub_support_latest_release_check CHECK (
         latest_release ~ '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'),
     CONSTRAINT hub_support_minimum_release_check CHECK (
@@ -57,7 +57,8 @@ CREATE TABLE public.hub_support (
     CONSTRAINT hub_support_reason_check CHECK (octet_length(reason) <= 64),
     CONSTRAINT hub_support_detail_check CHECK (octet_length(detail) <= 256),
     CONSTRAINT hub_support_observed_at_unix_ms_check CHECK (observed_at_unix_ms > 0),
-    -- An admission (supported, update_available) carries the Hub's release and
+    -- An admission (supported, update_available, or unknown for a state this
+    -- build does not name) carries the Hub's release and
     -- the status; a refusal (update_required) carries the minimum release and
     -- a reason. Each clears the other's columns, so the row says exactly what
     -- the last answer said.
@@ -76,7 +77,7 @@ CREATE TABLE public.hub_support (
         OR (policy_bytes IS NOT NULL AND policy_signature IS NOT NULL AND policy_issued_at_unix_ms IS NOT NULL))
 );
 
-COMMENT ON TABLE public.hub_support IS 'Singleton worker-owned record of the paired Hub''s support for this build: the release and capabilities last announced; the last answer, either an admission (state supported or update_available with hub_release, latest_release, supported_until_unix_ms where 0 is no deadline, the update_required flag, reason and detail; minimum_release NULL) or a verified refusal (state update_required with minimum_release, reason and detail; the admission-only columns NULL); and the latest verified support policy as received (canonical bytes, Hub signature, issue time), replaced only by a strictly newer one and kept across answers. The state update_required means the Hub refused this release; the boolean column update_required belongs to an admission and means an update is mandatory while this release still connects, possibly until a scheduled deadline';
+COMMENT ON TABLE public.hub_support IS 'Singleton worker-owned record of the paired Hub''s support for this build: the release and capabilities last announced; the last answer, either an admission (state supported, update_available, or unknown for a state this build does not name, with hub_release, latest_release, supported_until_unix_ms where 0 is no deadline, the update_required flag, reason and detail; minimum_release NULL) or a verified refusal (state update_required with minimum_release, reason and detail; the admission-only columns NULL); and the latest verified support policy as received (canonical bytes, Hub signature, issue time), replaced only by a strictly newer one and kept across answers. The state update_required means the Hub refused this release; the boolean column update_required belongs to an admission and means an update is mandatory while this release still connects, possibly until a scheduled deadline';
 
 -- The signer may update every column but the key: a row never moves to
 -- another Hub, it is deleted with its pairing.

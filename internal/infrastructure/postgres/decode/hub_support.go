@@ -127,12 +127,17 @@ func supportPolicy(row sqlc.HubSupport) *pairing.SupportPolicy {
 	}
 }
 
+// storedState reads an admission's stored state. Unknown reads as the zero
+// state: the number the Hub sent is not stored, and zero names no state this
+// build knows, which is what unknown says.
 func storedState(value string) (support.State, error) {
 	switch value {
 	case encode.SupportStateSupported:
 		return support.StateSupported, nil
 	case encode.SupportStateUpdateAvailable:
 		return support.StateUpdateAvailable, nil
+	case encode.SupportStateUnknown:
+		return 0, nil
 	default:
 		return 0, werr.Wrapf(errorz.StorageFailure, "stored Hub support state %q is not a known value", value)
 	}

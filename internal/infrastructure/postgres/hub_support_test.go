@@ -389,10 +389,35 @@ func TestHubSupportRepo_RecordAnswerRefusesAnAnswerOfNeitherKind(t *testing.T) {
 	both := admittedAnswer(t)
 	both.Refusal = refusedAnswer(t).Refusal
 	require.ErrorIs(t, repo.RecordAnswer(t.Context(), hubID, supportAnnouncement(t), both), errorz.BackendFailure)
+}
 
-	unknown := admittedAnswer(t)
-	unknown.Admission.Status.State = support.State(7)
-	require.ErrorIs(t, repo.RecordAnswer(t.Context(), hubID, supportAnnouncement(t), unknown), errorz.BackendFailure)
+// A state this build does not name -- a later contract's, or the zero value
+// -- is an admission all the same. It is stored as unknown and reads back as
+// the zero state; everything else the Hub said is kept.
+func TestHubSupportRepo_RecordAnswerStoresAStateThisBuildDoesNotNameAsUnknown(t *testing.T) {
+	t.Parallel()
+
+	for name, state := range map[string]support.State{"a later state": 7, "the zero state": 0} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			testDB, repo, hubID := newHubSupportFixture(t)
+
+			answer := admittedAnswer(t)
+			answer.Admission.Status.State = state
+			require.NoError(t, repo.RecordAnswer(t.Context(), hubID, supportAnnouncement(t), answer))
+
+			require.Equal(t, "unknown", storedAnswerColumns(t, testDB.owner).State)
+
+			stored, found, err := repo.Get(t.Context())
+			require.NoError(t, err)
+			require.True(t, found)
+
+			want := admittedAnswer(t)
+			want.Admission.Status.State = 0
+			require.Equal(t, want, stored.Answer)
+		})
+	}
 }
 
 // Unpairing removes the support row with the pairing: what one Hub said must

@@ -16,11 +16,13 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
-// The hub_support.state values. The two admission states mirror
-// support.State; update_required is a refusal, which has no status of its own.
+// The hub_support.state values. Supported and update_available mirror
+// support.State, and unknown is an admission whose state this build does not
+// name; update_required is a refusal, which has no status of its own.
 const (
 	SupportStateSupported       = "supported"
 	SupportStateUpdateAvailable = "update_available"
+	SupportStateUnknown         = "unknown"
 	SupportStateUpdateRequired  = "update_required"
 )
 
@@ -28,9 +30,10 @@ var nullText = pgtype.Text{String: "", Valid: false}
 
 // HubSupportAnswer encodes an announcement and an answer for the upsert. The
 // columns of the kind of answer not given are NULL, which is what makes the
-// row describe exactly the last answer. An answer of neither or both kinds,
-// or an admission whose state this build does not name, is a programming
-// error of the caller: the worker builds answers only from what it verified.
+// row describe exactly the last answer. An answer of neither or both kinds is
+// a programming error of the caller: the worker builds answers only from what
+// it verified. An admission whose state this build does not name, the zero
+// value included, is stored as unknown.
 //
 // Every answer the signer accepted must be storable, or the API would keep
 // showing the previous one. The Hub's signed artifacts admit two values the
@@ -59,13 +62,8 @@ func (*Encoder) HubSupportAnswer(
 
 	switch {
 	case answer.Admission != nil && answer.Refusal == nil:
-		state, err := admissionState(answer.Admission.Status.State)
-		if err != nil {
-			return params, err
-		}
-
 		status := answer.Admission.Status
-		params.State = state
+		params.State = admissionState(status.State)
 		params.HubRelease = pgconv.Text(answer.Admission.HubRelease.String())
 		params.LatestRelease = pgconv.Text(status.LatestRelease.String())
 		params.SupportedUntilUnixMs = pgconv.Int8(max(status.SupportedUntilUnixMs, 0))
@@ -94,14 +92,17 @@ func (*Encoder) HubSupportPolicy(hubID ids.HubID, policy pairing.SupportPolicy) 
 	}
 }
 
-func admissionState(state support.State) (string, error) {
+// admissionState names the stored state of an admission. The wire set of
+// states only grows, so a state this build does not name is a Hub speaking a
+// newer contract, and it is stored as unknown rather than refused.
+func admissionState(state support.State) string {
 	switch state {
 	case support.StateSupported:
-		return SupportStateSupported, nil
+		return SupportStateSupported
 	case support.StateUpdateAvailable:
-		return SupportStateUpdateAvailable, nil
+		return SupportStateUpdateAvailable
 	default:
-		return "", werr.Wrapf(errorz.BackendFailure, "unknown Hub support state %d", uint64(state))
+		return SupportStateUnknown
 	}
 }
 

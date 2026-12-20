@@ -329,9 +329,50 @@ func requireOrdinaryFailure(t *testing.T, self *harness, dialer *fakeDialer) {
 	}
 }
 
+// A support state this build does not name -- one a later contract added, or
+// the zero value no Hub may send -- is read as unknown. The hello still
+// verifies over the values as received, the session is established, and the
+// answer is recorded with the state as it came, for the storage to show as
+// unknown.
+func TestASupportStateThisBuildDoesNotNameIsReadAsUnknown(t *testing.T) {
+	t.Parallel()
+
+	for name, state := range map[string]support.State{
+		"a later state":  support.State(7),
+		"the zero state": 0,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			dialer := alwaysOpens()
+			self := newHarness(t, dialer, nil)
+			self.pairings.appear()
+			self.expectSession(t)
+
+			self.start(t)
+
+			stream := dialer.stream(t, 0)
+			hello := self.awaitHello(t, stream)
+
+			shape := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce)
+			shape.status.State = state
+			stream.push(t, helloFrame(shape.sign(t)))
+
+			self.awaitStatus(t, announcementresponder.StatusConnected)
+
+			records := self.support.recorded()
+			require.Len(t, records, 1)
+			require.NotNil(t, records[0].answer.Admission)
+			require.Equal(t, state, records[0].answer.Admission.Status.State)
+			requireStillRunning(t, self)
+		})
+	}
+}
+
 // A refusal is only ever the answer to a hello. Inside an established session
 // it is a frame that may only come during the handshake, and it is treated as
-// a second hello is: the session ends, and nothing about it is recorded.
+// a second hello is: the session ends, the process does not, and nothing
+// about it is recorded.
 func TestARefusalInsideAnEstablishedSessionIsNotActedOn(t *testing.T) {
 	t.Parallel()
 
@@ -375,8 +416,11 @@ func TestARefusalInsideAnEstablishedSessionIsNotActedOn(t *testing.T) {
 
 			tc.send(t, self, stream, hello)
 
-			err := self.failure(t)
-			require.ErrorIs(t, err, announcementresponder.ErrUpdateRequiredInSession)
+			// The next attempt is the evidence the session ended; the
+			// refused interval in this suite is an hour, so a refusal taken
+			// for a real one would not reconnect inside the patience.
+			dialer.stream(t, 1)
+			requireStillRunning(t, self)
 
 			records := self.support.recorded()
 			require.Len(t, records, 1, "a refusal inside a session was recorded")

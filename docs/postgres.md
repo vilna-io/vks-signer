@@ -50,7 +50,8 @@ the API capability has SELECT; neither may delete or truncate it. The row is key
 foreign key to `hub_pairing` and is deleted with the pairing (`ON DELETE
 CASCADE`), so one Hub's answer is never shown as another's. The answer columns
 describe exactly the last answer: an admission (`supported`,
-`update_available`) sets the Hub's release, the latest release, the deadline
+`update_available`, or `unknown` for a state this build does not name) sets
+the Hub's release, the latest release, the deadline
 (`0` for none), the pending-update flag, reason and detail and clears
 `minimum_release`; a verified refusal (`update_required`) sets
 `minimum_release`, reason and detail and clears the admission-only columns.

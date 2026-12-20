@@ -110,7 +110,7 @@ func (*session) classifyReadFailure(ctx context.Context, frame pairing.HubFrame,
 	}
 
 	if frame.Kind == pairing.HubFrameUpdateRequired {
-		return terminalWrap(handshakeFrameInSession(frame.Kind))
+		return handshakeFrameInSession(frame.Kind)
 	}
 
 	// A read that failed because the session was cancelled is the stop, not a
@@ -130,7 +130,7 @@ func (*session) classifyReadFailure(ctx context.Context, frame pairing.HubFrame,
 func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 	switch frame.Kind {
 	case pairing.HubFrameHello, pairing.HubFrameUpdateRequired:
-		return terminalWrap(handshakeFrameInSession(frame.Kind))
+		return handshakeFrameInSession(frame.Kind)
 	case pairing.HubFrameHeartbeat:
 		return s.acceptHeartbeat(frame.Heartbeat)
 	case pairing.HubFrameControl:
@@ -204,11 +204,13 @@ func (s *session) refuseUnknown(ctx context.Context, kind pairing.HubFrameKind) 
 }
 
 // handshakeFrameInSession names a frame that may only come during the
-// handshake. The handshake is over; a second hello is not part of an
-// established session and cannot be told from an attempt to restart the trust
-// decision inside one. A refusal answers a hello, and inside a session there is
-// no hello for it to answer, so it is out of place in the same way and is
-// never acted on or recorded.
+// handshake, and ends the session it arrived in. The handshake is over; a
+// second hello is not part of an established session and cannot be told from
+// an attempt to restart the trust decision inside one. A refusal answers a
+// hello, and inside a session there is no hello for it to answer, so it is out
+// of place in the same way and is never acted on or recorded. Neither ends the
+// process: the next attempt makes the trust decision afresh, on a challenge of
+// its own.
 func handshakeFrameInSession(kind pairing.HubFrameKind) error {
 	if kind == pairing.HubFrameUpdateRequired {
 		return errUpdateRequiredInSession

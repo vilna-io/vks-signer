@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gokern/taskgroup"
 	"github.com/gokern/werr/v2"
@@ -16,6 +17,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -615,8 +617,16 @@ func verifyHubHello(
 
 	// The Hub's release and its support status come from the frame: they
 	// are what the Hub says, and the signature below is what makes them its
-	// words. Validate first, so a malformed status is named as malformed
-	// rather than reported as a signature failure.
+	// words. Their wire form is checked first, so a malformed status is named
+	// as malformed rather than reported as a signature failure.
+	err := validHubSupport(hello.HubRelease, hello.Support)
+	if err != nil {
+		return terminalWrap(werr.Wrapf(err, "validating the hub hello"))
+	}
+
+	// The signature covers the values exactly as received, a state this
+	// build does not name included: HubHelloBody.Validate is not called,
+	// because it refuses such a state, and the schema only grows.
 	body := artifacts.HubHelloBody{
 		Version:              artifacts.HubHelloBodyVersion,
 		ProtocolVersion:      hello.ProtocolVersion,
@@ -628,11 +638,6 @@ func verifyHubHello(
 		HubRelease:           hello.HubRelease,
 		Support:              hello.Support,
 		IdentitySignature:    hello.IdentitySignature,
-	}
-
-	err := body.Validate()
-	if err != nil {
-		return terminalWrap(werr.Wrapf(err, "validating the hub hello"))
 	}
 
 	err = body.Verify(identity.PublicKey(pinned.IdentityPublicKey))
@@ -656,6 +661,38 @@ func unansweredHello(frame pairing.HubFrame) error {
 	}
 
 	return werr.Wrapf(errHelloUnanswered, "the Hub sent a frame of kind %q in place of its hello", frame.Kind)
+}
+
+// errSupportMalformed is the leaf of a support status that cannot be a valid
+// wire value.
+var errSupportMalformed = errors.New("the hub hello's support status is malformed")
+
+// validHubSupport refuses only what cannot be a valid wire value: a release
+// with a number above support.MaxReleaseNumber, and a reason or detail beyond
+// its byte limit or not valid UTF-8. The state is not checked: one this build
+// does not name, the zero value included, is read as unknown and recorded so.
+// vks-core keeps these checks inside HubHelloBody.Validate, which refuses an
+// unknown state as well, so the signer spells out the part it needs.
+func validHubSupport(hubRelease support.Release, status support.Status) error {
+	for _, release := range []support.Release{hubRelease, status.LatestRelease} {
+		err := release.Validate()
+		if err != nil {
+			return werr.Wrapf(errors.Join(errSupportMalformed, err), "a release")
+		}
+	}
+
+	switch {
+	case len(status.Reason) > support.MaxReasonBytes:
+		return werr.Wrapf(errSupportMalformed, "the reason is longer than %d bytes", support.MaxReasonBytes)
+	case !utf8.ValidString(string(status.Reason)):
+		return werr.Wrapf(errSupportMalformed, "the reason is not valid UTF-8")
+	case len(status.Detail) > support.MaxDetailBytes:
+		return werr.Wrapf(errSupportMalformed, "the detail is longer than %d bytes", support.MaxDetailBytes)
+	case !utf8.ValidString(status.Detail):
+		return werr.Wrapf(errSupportMalformed, "the detail is not valid UTF-8")
+	}
+
+	return nil
 }
 
 // absSkew is how far apart two wall-clock instants are, whichever is ahead.
@@ -748,8 +785,8 @@ func sendWithin(
 	return werr.Wrapf(cause, "waiting for the send to be admitted")
 }
 
-// errHubHelloRepeated is what a second hello mid-session reads as. It is
-// terminal wherever it is produced.
+// errHubHelloRepeated is what a second hello mid-session reads as. It ends
+// the session; the next attempt makes the trust decision afresh.
 var errHubHelloRepeated = errors.New("the Hub sent a second hello inside an established session")
 
 // errUpdateRequiredInSession is what a refusal inside an established session
