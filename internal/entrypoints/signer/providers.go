@@ -19,6 +19,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/hubsupport"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -93,6 +94,12 @@ func ProvideDialer(
 	return NewHubDialer(hubclient.NewWithTransport(cfg.DialTimeout, descriptorsForPairing(backend), transport))
 }
 
+// ProvidePolicySource builds the adapter that fetches the Hub's signed support
+// policy, over the same process transport as the session.
+func ProvidePolicySource(transport credentials.TransportCredentials) announcementresponder.PolicySource {
+	return hubsupport.NewWithTransport(transport)
+}
+
 // ProvideSupervisorConfig builds the runtime's bounds: the tunable ones from
 // the process environment, the normative ones from the runtime itself.
 //
@@ -112,6 +119,7 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 	runtime.BackoffInitial = cfg.BackoffInitial
 	runtime.BackoffMax = cfg.BackoffMax
 	runtime.HubRefusedRetry = cfg.RefusedRetry
+	runtime.HubPolicyMinInterval = cfg.PolicyMinInterval
 	runtime.MPCQueueCapacity = cfg.MPCQueueCapacity
 	runtime.DrainTimeout = cfg.DrainTimeout
 

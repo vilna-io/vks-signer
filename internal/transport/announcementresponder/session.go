@@ -394,9 +394,12 @@ func (s *Supervisor) handshake(
 	// this build's release is data an authenticated peer reported; reading it
 	// before the body verified would let anything that can open a socket
 	// write a row. Both are recorded before the session serves, so the API
-	// never shows an earlier answer beside a session this one replaced.
+	// never shows an earlier answer beside a session this one replaced. The
+	// policy fetch starts after the answer is recorded, so the policy finds
+	// the record it is stored beside, and runs off the session path.
 	s.recordHubName(bounded, *frame.Hello)
 	s.recordAdmission(bounded, pinned.HubID, *frame.Hello)
+	s.fetchPolicy(bounded, pinned)
 
 	return nil
 }

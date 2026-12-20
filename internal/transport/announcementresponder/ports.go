@@ -209,6 +209,17 @@ type Dialer interface {
 	Connect(ctx context.Context, endpoint string) (Stream, error)
 }
 
+// PolicySource asks the paired Hub for its signed support policy: one unary
+// call to the same relay endpoint, outside the session stream. What comes back
+// is the policy's bytes and the signature over them, as the Hub sent them and
+// unverified; the caller decodes and verifies them against the pinned key.
+// The call is bounded by ctx alone.
+//
+// Implemented in internal/infrastructure/hubsupport.
+type PolicySource interface {
+	FetchPolicy(ctx context.Context, endpoint string) (pairing.SignedArtifact, error)
+}
+
 // DirectoryRequestSource exposes requests to the session's existing single writer.
 // Replies are consumed by the adapter's same reader before business dispatch.
 type DirectoryRequestSource interface {

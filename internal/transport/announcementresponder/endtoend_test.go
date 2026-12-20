@@ -17,6 +17,7 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/hubsupport"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
@@ -97,6 +98,44 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	require.Equal(t,
 		[]string{"withdraw-readiness", "abort-native-mpc", "quarantine-material"},
 		self.steps.recorded())
+}
+
+// The policy travels the real wire too: the contract's own SignerSupportService
+// on the relay listener, the real adapter over the same TLS trust as the
+// session, and the session's verification of what came back.
+func TestThePolicyIsFetchedFromTheContractsOwnSupportService(t *testing.T) {
+	t.Parallel()
+
+	relay := relaytest.Start(t)
+
+	self := newHarness(t, nil, nil)
+	self.pairings.endpoint = relay.Address()
+	self.pairings.appear()
+	self.expectSession(t)
+
+	served := self.hub.policy(t, 1_800_000_000_000)
+	relay.ServePolicy(served.signed.Canonical, served.signed.IdentitySignature)
+
+	self.policy = hubsupport.NewWithTransport(relay.Credentials())
+	self.useDialer(
+		t,
+		entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
+	)
+
+	self.start(t)
+
+	relay.AwaitConnection(t)
+
+	hello := relay.ReceiveHello(t)
+	relay.Send(t, relaytest.HubHelloFrame(self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).sign(t)))
+
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+	require.Eventually(t, func() bool { return self.support.storedPolicy() != nil },
+		patience, tick/2, "the policy the relay served was never stored")
+	require.Equal(t, served.signed, self.support.storedPolicy().Signed)
+	require.Equal(t, 1, relay.PolicyRequests())
+
+	require.NoError(t, self.stop(t))
 }
 
 func receiveHeartbeat(t *testing.T, relay *relaytest.Relay) *relayv1.Heartbeat {

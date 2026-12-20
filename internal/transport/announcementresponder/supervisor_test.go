@@ -5,7 +5,8 @@
 // source files whose behaviour they pin (dispatch_test.go, relay_test.go,
 // lifecycle_test.go, worker_test.go, naming_test.go, shutdown_test.go,
 // watchdog_test.go, composed_test.go, endtoend_test.go, fence_postgres_test.go,
-// and the package-internal in-package test files).
+// policy_test.go, policy_postgres_test.go, and the package-internal in-package
+// test files).
 
 package announcementresponder_test
 
@@ -14,6 +15,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -606,6 +608,12 @@ type fakeSupport struct {
 	mu      sync.Mutex
 	answers []supportRecord
 	failing error
+
+	// policy is the stored policy, written as the repository writes it:
+	// only beside a recorded answer, and only when strictly newer.
+	// policyRecords is every RecordPolicy outcome, in order.
+	policy        *pairing.SupportPolicy
+	policyRecords []pairing.PolicyRecord
 }
 
 // supportRecord is one RecordAnswer call as the session made it.
@@ -616,7 +624,10 @@ type supportRecord struct {
 }
 
 func newFakeSupport() *fakeSupport {
-	return &fakeSupport{mu: sync.Mutex{}, answers: nil, failing: nil}
+	return &fakeSupport{
+		mu: sync.Mutex{}, answers: nil, failing: nil,
+		policy: nil, policyRecords: nil,
+	}
 }
 
 func (f *fakeSupport) RecordAnswer(
@@ -634,8 +645,42 @@ func (f *fakeSupport) RecordAnswer(
 	return nil
 }
 
-func (*fakeSupport) RecordPolicy(context.Context, ids.HubID, pairing.SupportPolicy) (pairing.PolicyRecord, error) {
-	return pairing.PolicyRecordUnanswered, nil
+func (f *fakeSupport) RecordPolicy(
+	_ context.Context, hubID ids.HubID, policy pairing.SupportPolicy,
+) (pairing.PolicyRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	record := pairing.PolicyRecordStored
+
+	switch {
+	case !slices.ContainsFunc(f.answers, func(r supportRecord) bool { return r.hubID == hubID }):
+		record = pairing.PolicyRecordUnanswered
+	case f.policy != nil && f.policy.IssuedAtUnixMs >= policy.IssuedAtUnixMs:
+		record = pairing.PolicyRecordNotNewer
+	default:
+		f.policy = &policy
+	}
+
+	f.policyRecords = append(f.policyRecords, record)
+
+	return record, nil
+}
+
+// storedPolicy is the policy the record holds, nil while none was stored.
+func (f *fakeSupport) storedPolicy() *pairing.SupportPolicy {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.policy
+}
+
+// policyOutcomes is every RecordPolicy outcome, in order.
+func (f *fakeSupport) policyOutcomes() []pairing.PolicyRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]pairing.PolicyRecord(nil), f.policyRecords...)
 }
 
 func (f *fakeSupport) fail(err error) {
@@ -1137,6 +1182,7 @@ type harness struct {
 	drain      *fakeDrain
 	settings   *fakeSettings
 	support    *fakeSupport
+	policy     announcementresponder.PolicySource
 	config     announcementresponder.Config
 	steps      *recorder
 	withdrawn  *atomic.Int64
@@ -1172,6 +1218,7 @@ func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementrespond
 		drain:      &fakeDrain{into: steps, stall: false},
 		settings:   newFakeSettings(defaultSignerName),
 		support:    newFakeSupport(),
+		policy:     nil,
 		config:     config,
 		steps:      steps,
 		withdrawn:  new(atomic.Int64),
@@ -1291,6 +1338,27 @@ func (h *harness) useDialer(t *testing.T, dialer announcementresponder.Dialer) {
 		Drain:        h.drain,
 		Settings:     h.settings,
 		Support:      h.support,
+		Policy:       h.policy,
+		Config:       h.config,
+		Announcement: testAnnouncement(),
+	}, nil)
+}
+
+// usePolicySource composes the supervisor anew with source fetching the
+// Hub's support policy. It belongs before start, like the seams below.
+func (h *harness) usePolicySource(source announcementresponder.PolicySource) {
+	h.policy = source
+	h.supervisor = announcementresponder.NewSupervisor(announcementresponder.Dependencies{
+		Dialer:       h.dialer,
+		Pairings:     h.pairings,
+		Transactions: &passthroughTransactions{inside: atomic.Int64{}},
+		Identity:     h.identity,
+		Control:      h.controls,
+		MPC:          h.mpc,
+		Drain:        h.drain,
+		Settings:     h.settings,
+		Support:      h.support,
+		Policy:       source,
 		Config:       h.config,
 		Announcement: testAnnouncement(),
 	}, nil)

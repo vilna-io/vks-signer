@@ -95,6 +95,7 @@ components:
   infrastructure_postgres:       { in: internal/infrastructure/postgres/** }
   infrastructure_mpcattempt:     { in: internal/infrastructure/mpcattempt/** }
   infrastructure_hubclient:      { in: internal/infrastructure/hubclient/** }
+  infrastructure_hubsupport:     { in: internal/infrastructure/hubsupport/** }
 
 # domain lists domain_ids and nothing else; errorz, domain_ids and domain_shared
 # come from commonComponents, because public-error sentinels, typed identifiers
@@ -342,6 +343,8 @@ deps:
   infrastructure_hubenrollment:
     mayDependOn: [domain]
   infrastructure_hubclient:
+    mayDependOn: [domain]
+  infrastructure_hubsupport:
     mayDependOn: [domain]
   infrastructure_cbmpc:
     mayDependOn: [domain_mpc, domain_secret]

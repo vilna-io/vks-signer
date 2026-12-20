@@ -65,6 +65,7 @@ func Wire(
 		ProvideChainSet,
 		ProvideAccountDescriptors,
 		ProvideDialer,
+		ProvidePolicySource,
 		ProvideSupervisorConfig,
 
 		ProvideAttemptExecution,

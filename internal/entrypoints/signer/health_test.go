@@ -313,6 +313,7 @@ func TestTheNormativeRuntimeValuesComeFromTheRuntimeNotTheEnvironment(t *testing
 		HeartbeatInterval: 3 * time.Second, HeartbeatTimeout: 4 * time.Second,
 		BackoffInitial: 5 * time.Second, BackoffMax: 6 * time.Second,
 		MPCQueueCapacity: 7, DrainTimeout: 8 * time.Second, RefusedRetry: 9 * time.Second,
+		PolicyMinInterval: 10 * time.Second,
 	})
 
 	// Use the production transport bounds.
@@ -332,6 +333,7 @@ func TestTheNormativeRuntimeValuesComeFromTheRuntimeNotTheEnvironment(t *testing
 	require.Equal(t, 7, runtime.MPCQueueCapacity)
 	require.Equal(t, 8*time.Second, runtime.DrainTimeout)
 	require.Equal(t, 9*time.Second, runtime.HubRefusedRetry)
+	require.Equal(t, 10*time.Second, runtime.HubPolicyMinInterval)
 }
 
 // Identity material is zeroized on the way out, and the ORDER is what matters:

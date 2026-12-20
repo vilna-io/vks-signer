@@ -123,6 +123,10 @@ by the validate tag; the comment above explains why it must hold.
 the coordinator refused this release with a signed refusal that
 verified. The process keeps running and retries at this interval, so a
 coordinator whose support policy changed admits it without a restart.
+   - `SIGNER_HUB_POLICY_MIN_INTERVAL` (default: `10m`) - PolicyMinInterval is the least time between two fetches of the
+coordinator's signed support policy. The worker fetches it after each
+handshake, accepted or refused, and skips a fetch that would start
+sooner than this after the last one.
    - `SIGNER_MPC_QUEUE_CAPACITY` (default: `64`) - MPCQueueCapacity bounds the ordered relay ingress.
    - `SIGNER_SESSION_DRAIN_TIMEOUT` (default: `10s`) - DrainTimeout bounds each step of the bounded shutdown sequence.
  - 

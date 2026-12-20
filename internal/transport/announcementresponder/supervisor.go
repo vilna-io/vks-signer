@@ -45,6 +45,11 @@ type Config struct {
 	// for an answer already given; the slow retry is what notices a Hub
 	// whose policy changed.
 	HubRefusedRetry time.Duration
+	// HubPolicyMinInterval is the least time between the starts of two
+	// fetches of the Hub's support policy. A fetch follows each handshake
+	// outcome; one that would start sooner after the last is skipped, so a
+	// signer reconnecting often does not ask for the policy as often.
+	HubPolicyMinInterval time.Duration
 	// ControlQueueCapacity bounds queued controls; ControlConcurrency bounds the
 	// workers draining them.
 	ControlQueueCapacity int
@@ -105,7 +110,11 @@ type Dependencies struct {
 	Drain        SessionDrain
 	Settings     SettingsRepository
 	Support      SupportRepository
-	Config       Config
+	// Policy fetches the Hub's signed support policy after each handshake
+	// outcome. Nil means no policy is fetched; every production composition
+	// wires one, and a test that is not about the policy may leave it out.
+	Policy PolicySource
+	Config Config
 	// Announcement is what every hello says about this build: the release it
 	// runs (0.0.0 for a build that is not a release) and the capabilities it
 	// implements, strictly ascending by byte order and unique. The
@@ -163,6 +172,10 @@ type Supervisor struct {
 	// calls a real function rather than a nil one.
 	runner     *ceremonyRunner
 	withdrawFn func()
+
+	// policy runs the support policy fetch off the session path: at most one
+	// at a time, at most one start per Config.HubPolicyMinInterval.
+	policy *policyFetches
 }
 
 // NewSupervisor builds the supervisor.
@@ -184,6 +197,7 @@ func NewSupervisor(deps Dependencies, track *watchdog.Track) *Supervisor {
 		drainOnce:  sync.Once{},
 		runner:     nil,
 		withdrawFn: func() {},
+		policy:     newPolicyFetches(),
 	}
 
 	supervisor.runner = newCeremonyRunner(supervisor.reportFatal)
@@ -233,6 +247,9 @@ func (s *Supervisor) fatalError() error {
 // run is the supervise loop: wait for a pairing, connect, and classify what
 // came back.
 func (s *Supervisor) run(ctx context.Context) error {
+	// A policy fetch outlives the attempt that started it, never the loop.
+	defer s.policy.stop()
+
 	var attempts reconnects
 
 	for !s.halted(ctx) {

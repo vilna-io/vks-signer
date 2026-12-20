@@ -163,6 +163,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	settingsRepository := announcementresponder.ProvideSettingsRepository(settingsRepo)
 	hubSupportRepo := postgres.NewHubSupportRepo(handle)
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
+	policySource := ProvidePolicySource(hubTransport)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
 	announcementresponderDependencies := announcementresponder.Dependencies{
 		Dialer:       dialer,
@@ -174,6 +175,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Drain:        sessionDrain,
 		Settings:     settingsRepository,
 		Support:      supportRepository,
+		Policy:       policySource,
 		Config:       announcementresponderConfig,
 		Announcement: announcement,
 	}

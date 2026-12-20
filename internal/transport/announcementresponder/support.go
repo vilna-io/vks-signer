@@ -52,6 +52,7 @@ func (s *Supervisor) refuse(
 
 	//nolint:exhaustruct_v5 // a refusal: the admission arm stays unset.
 	s.recordAnswer(ctx, pinned.HubID, pairing.SupportAnswer{Refusal: refusal, ObservedAt: s.clock()})
+	s.fetchPolicy(ctx, pinned)
 
 	return hubRefusedError{refusal: *refusal}
 }

@@ -61,6 +61,13 @@ type Relay struct {
 	bundles    []*relayv1.SignerBundle
 	resolved   [][][]byte
 	resolveErr error
+
+	// The support policy service on the same listener: what it answers, a
+	// gate a test can hold it behind, and how many requests it received.
+	policy         *relayv1.GetSupportPolicyResponse
+	policyErr      error
+	policyGate     chan struct{}
+	policyRequests int
 }
 
 // Start listens on an ephemeral loopback port and serves until the test ends.
@@ -80,6 +87,10 @@ func Start(t *testing.T) *Relay {
 		bundles:                        nil,
 		resolved:                       nil,
 		resolveErr:                     nil,
+		policy:                         nil,
+		policyErr:                      nil,
+		policyGate:                     nil,
+		policyRequests:                 0,
 	}
 
 	var listenConfig net.ListenConfig
@@ -99,6 +110,10 @@ func Start(t *testing.T) *Relay {
 	relay.transport = credentials.NewTLS(&clientTLS)
 	relay.server = grpc.NewServer(grpc.Creds(credentials.NewTLS(serverTLS)))
 	relayv1.RegisterSignerRelayServer(relay.server, relay)
+	relayv1.RegisterSignerSupportServiceServer(relay.server, supportService{
+		UnimplementedSignerSupportServiceServer: relayv1.UnimplementedSignerSupportServiceServer{},
+		relay:                                   relay,
+	})
 
 	served := make(chan struct{})
 
@@ -216,6 +231,50 @@ func (r *Relay) Send(t *testing.T, frame *relayv1.HubFrame) {
 
 // End closes the stream from the Hub's side, which is an ordinary disconnect.
 func (r *Relay) End() { r.endOnce.Do(func() { close(r.ended) }) }
+
+// ServePolicy makes the support policy service answer with policy and
+// signature, exactly as given: whether they verify is the signer's to decide.
+// Until a test calls it, or ServePolicyError, the service answers
+// UNIMPLEMENTED, as a Hub that does not offer it does.
+func (r *Relay) ServePolicy(policy, signature []byte) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.policy = relayv1.GetSupportPolicyResponse_builder{Policy: policy, IdentitySignature: signature}.Build()
+	r.policyErr = nil
+}
+
+// ServePolicyError makes the support policy service fail with err.
+func (r *Relay) ServePolicyError(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.policy = nil
+	r.policyErr = err
+}
+
+// HoldPolicy makes every later policy request wait until the returned release
+// is called, or until the request's own context ends. Release is safe to call
+// more than once.
+func (r *Relay) HoldPolicy() func() {
+	gate := make(chan struct{})
+
+	r.mu.Lock()
+	r.policyGate = gate
+	r.mu.Unlock()
+
+	var once sync.Once
+
+	return func() { once.Do(func() { close(gate) }) }
+}
+
+// PolicyRequests reports how many policy requests the service received.
+func (r *Relay) PolicyRequests() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return r.policyRequests
+}
 
 // collect moves everything the signer sends onto the lane a driving test
 // reads.
@@ -335,5 +394,43 @@ func (r *Relay) answerLookup(ctx context.Context, request *relayv1.SignerBundleR
 		return true
 	case <-ctx.Done():
 		return false
+	}
+}
+
+// supportService is the support policy service of the same double. It is a
+// type of its own because the generated servers of two services cannot both be
+// embedded in one value.
+type supportService struct {
+	relayv1.UnimplementedSignerSupportServiceServer
+
+	relay *Relay
+}
+
+func (s supportService) GetSupportPolicy(
+	ctx context.Context,
+	_ *relayv1.GetSupportPolicyRequest,
+) (*relayv1.GetSupportPolicyResponse, error) {
+	s.relay.mu.Lock()
+	s.relay.policyRequests++
+	gate := s.relay.policyGate
+	policy := s.relay.policy
+	policyErr := s.relay.policyErr
+	s.relay.mu.Unlock()
+
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+	}
+
+	switch {
+	case policyErr != nil:
+		return nil, policyErr
+	case policy == nil:
+		return nil, status.Error(codes.Unimplemented, "the support policy is not offered")
+	default:
+		return policy, nil
 	}
 }

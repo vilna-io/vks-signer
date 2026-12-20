@@ -212,6 +212,11 @@ type HubSessionConfig struct {
 	// verified. The process keeps running and retries at this interval, so a
 	// coordinator whose support policy changed admits it without a restart.
 	RefusedRetry time.Duration `env:"SIGNER_HUB_REFUSED_RETRY" envDefault:"1h" validate:"gt=0"`
+	// PolicyMinInterval is the least time between two fetches of the
+	// coordinator's signed support policy. The worker fetches it after each
+	// handshake, accepted or refused, and skips a fetch that would start
+	// sooner than this after the last one.
+	PolicyMinInterval time.Duration `env:"SIGNER_HUB_POLICY_MIN_INTERVAL" envDefault:"10m" validate:"gt=0"`
 	// MPCQueueCapacity bounds the ordered relay ingress.
 	MPCQueueCapacity int `env:"SIGNER_MPC_QUEUE_CAPACITY" envDefault:"64" validate:"gt=0"`
 	// DrainTimeout bounds each step of the bounded shutdown sequence.
