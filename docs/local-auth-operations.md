@@ -177,6 +177,9 @@ nodes fails authentication.
 `GET /v1/status` exposes the same full status projection to fully authenticated
 owners and operators. A bearer is required (anonymous requests return 401);
 activation, TOTP verification and TOTP setup sessions return 403. Pairing state
-reports configured pairing, not live connectivity to the paired coordinator. Settings,
+reports configured pairing, not live connectivity to the paired coordinator.
+`GET /v1/hub-support` has the same access. It shows what the signer worker
+last announced to the paired coordinator, the coordinator's answer and the
+latest verified support policy, as the worker recorded them. Settings,
 Pairing, invitations, audit, users and authentication policy remain
 owner-only, including their management mutations.

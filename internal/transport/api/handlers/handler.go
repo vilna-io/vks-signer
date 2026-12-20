@@ -8,6 +8,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/hubsupportservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
@@ -71,6 +72,12 @@ type AuthService interface {
 // everything the status shows, so transport only spells it.
 type StatusService interface {
 	Get(ctx context.Context, principal auth.Principal) (statusservice.StatusResp, error)
+}
+
+// HubSupportService is the Hub support read: what this signer announced, the
+// paired Hub's answer and the latest verified policy, in one call.
+type HubSupportService interface {
+	Get(ctx context.Context, principal auth.Principal) (hubsupportservice.GetResp, error)
 }
 
 // PairingService is the whole Hub relationship as this package sees it: the
@@ -184,6 +191,7 @@ type TransactionContextService interface {
 type Dependencies struct {
 	Auth               AuthService
 	Status             StatusService
+	HubSupport         HubSupportService
 	Pairing            PairingService
 	Settings           SettingsService
 	Vaults             VaultService
@@ -205,6 +213,7 @@ type Dependencies struct {
 type Handler struct {
 	auth               AuthService
 	status             StatusService
+	hubSupport         HubSupportService
 	pairing            PairingService
 	settings           SettingsService
 	vaults             VaultService
@@ -224,6 +233,7 @@ func New(deps Dependencies) *Handler {
 	return &Handler{
 		auth:               deps.Auth,
 		status:             deps.Status,
+		hubSupport:         deps.HubSupport,
 		pairing:            deps.Pairing,
 		settings:           deps.Settings,
 		vaults:             deps.Vaults,

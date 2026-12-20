@@ -1891,6 +1891,8 @@ type CancelHubPairingNoContent struct{}
 
 func (*CancelHubPairingNoContent) cancelHubPairingRes() {}
 
+type Capability string
+
 // The blockchain family an account's address format belongs to.
 // Ref: #/components/schemas/ChainFamily
 type ChainFamily string
@@ -4112,6 +4114,7 @@ func (*ForbiddenProblem) getAccountRes()               {}
 func (*ForbiddenProblem) getAuthSettingsRes()          {}
 func (*ForbiddenProblem) getCurrentSessionRes()        {}
 func (*ForbiddenProblem) getHubPairingRes()            {}
+func (*ForbiddenProblem) getHubSupportRes()            {}
 func (*ForbiddenProblem) getInvitationRes()            {}
 func (*ForbiddenProblem) getSettingsRes()              {}
 func (*ForbiddenProblem) getStatusRes()                {}
@@ -4397,6 +4400,299 @@ func (s *HubPairingState) UnmarshalText(data []byte) error {
 	}
 }
 
+// How the coordination hub supports this signer's release. The data comes from the coordination hub,
+// is verified with the hub key pinned at pairing, and is informational: it never changes what the
+// signer runs. Clients ignore unknown members.
+// Ref: #/components/schemas/HubSupport
+type HubSupport struct {
+	// The release this signer announced to the hub. Absent before the first connection attempt that
+	// announced one.
+	ReleaseVersion OptReleaseVersion `json:"release_version"`
+	// The capabilities this signer announced to the hub. Absent before the first connection attempt that
+	// announced them.
+	Capabilities []Capability `json:"capabilities"`
+	// The coordination hub's release from its last accepted hello. Absent until the hub has accepted one.
+	HubReleaseVersion OptReleaseVersion `json:"hub_release_version"`
+	// How the hub rates this signer's release: `supported`, `update_available`, `update_required`, or
+	// `unknown` while the hub has not answered yet. New values may be added; treat an unrecognized value
+	// as `unknown`.
+	State string `json:"state"`
+	// The latest release, as the hub sent it in its last status or refusal.
+	LatestRelease OptReleaseVersion `json:"latest_release"`
+	// The lowest release the hub accepts, from its last refusal. Present when `state` is
+	// `update_required`.
+	MinimumRelease OptReleaseVersion `json:"minimum_release"`
+	// Moment after which the hub refuses this signer's release, from its last status. Absent when no end
+	// is scheduled and when the release is already refused.
+	SupportedUntil OptDateTime `json:"supported_until"`
+	// True when an update is mandatory: the hub already refuses this release (`state` is
+	// `update_required`), or the signer still connects but a mandatory update is scheduled and
+	// `supported_until` is its deadline. Use `state` to tell the two apart.
+	UpdateRequired bool `json:"update_required"`
+	// A short machine-readable reason, as the hub sent it in its last status or refusal.
+	Reason OptString `json:"reason"`
+	// A human-readable explanation, as the hub sent it in its last status or refusal.
+	Detail OptString `json:"detail"`
+	// When the hub last answered. Absent while `state` is `unknown`.
+	ObservedAt OptDateTime         `json:"observed_at"`
+	Policy     OptHubSupportPolicy `json:"policy"`
+}
+
+// GetReleaseVersion returns the value of ReleaseVersion.
+func (s *HubSupport) GetReleaseVersion() OptReleaseVersion {
+	return s.ReleaseVersion
+}
+
+// GetCapabilities returns the value of Capabilities.
+func (s *HubSupport) GetCapabilities() []Capability {
+	return s.Capabilities
+}
+
+// GetHubReleaseVersion returns the value of HubReleaseVersion.
+func (s *HubSupport) GetHubReleaseVersion() OptReleaseVersion {
+	return s.HubReleaseVersion
+}
+
+// GetState returns the value of State.
+func (s *HubSupport) GetState() string {
+	return s.State
+}
+
+// GetLatestRelease returns the value of LatestRelease.
+func (s *HubSupport) GetLatestRelease() OptReleaseVersion {
+	return s.LatestRelease
+}
+
+// GetMinimumRelease returns the value of MinimumRelease.
+func (s *HubSupport) GetMinimumRelease() OptReleaseVersion {
+	return s.MinimumRelease
+}
+
+// GetSupportedUntil returns the value of SupportedUntil.
+func (s *HubSupport) GetSupportedUntil() OptDateTime {
+	return s.SupportedUntil
+}
+
+// GetUpdateRequired returns the value of UpdateRequired.
+func (s *HubSupport) GetUpdateRequired() bool {
+	return s.UpdateRequired
+}
+
+// GetReason returns the value of Reason.
+func (s *HubSupport) GetReason() OptString {
+	return s.Reason
+}
+
+// GetDetail returns the value of Detail.
+func (s *HubSupport) GetDetail() OptString {
+	return s.Detail
+}
+
+// GetObservedAt returns the value of ObservedAt.
+func (s *HubSupport) GetObservedAt() OptDateTime {
+	return s.ObservedAt
+}
+
+// GetPolicy returns the value of Policy.
+func (s *HubSupport) GetPolicy() OptHubSupportPolicy {
+	return s.Policy
+}
+
+// SetReleaseVersion sets the value of ReleaseVersion.
+func (s *HubSupport) SetReleaseVersion(val OptReleaseVersion) {
+	s.ReleaseVersion = val
+}
+
+// SetCapabilities sets the value of Capabilities.
+func (s *HubSupport) SetCapabilities(val []Capability) {
+	s.Capabilities = val
+}
+
+// SetHubReleaseVersion sets the value of HubReleaseVersion.
+func (s *HubSupport) SetHubReleaseVersion(val OptReleaseVersion) {
+	s.HubReleaseVersion = val
+}
+
+// SetState sets the value of State.
+func (s *HubSupport) SetState(val string) {
+	s.State = val
+}
+
+// SetLatestRelease sets the value of LatestRelease.
+func (s *HubSupport) SetLatestRelease(val OptReleaseVersion) {
+	s.LatestRelease = val
+}
+
+// SetMinimumRelease sets the value of MinimumRelease.
+func (s *HubSupport) SetMinimumRelease(val OptReleaseVersion) {
+	s.MinimumRelease = val
+}
+
+// SetSupportedUntil sets the value of SupportedUntil.
+func (s *HubSupport) SetSupportedUntil(val OptDateTime) {
+	s.SupportedUntil = val
+}
+
+// SetUpdateRequired sets the value of UpdateRequired.
+func (s *HubSupport) SetUpdateRequired(val bool) {
+	s.UpdateRequired = val
+}
+
+// SetReason sets the value of Reason.
+func (s *HubSupport) SetReason(val OptString) {
+	s.Reason = val
+}
+
+// SetDetail sets the value of Detail.
+func (s *HubSupport) SetDetail(val OptString) {
+	s.Detail = val
+}
+
+// SetObservedAt sets the value of ObservedAt.
+func (s *HubSupport) SetObservedAt(val OptDateTime) {
+	s.ObservedAt = val
+}
+
+// SetPolicy sets the value of Policy.
+func (s *HubSupport) SetPolicy(val OptHubSupportPolicy) {
+	s.Policy = val
+}
+
+// The latest support policy fetched from the coordination hub and verified with the hub key pinned at
+// pairing. Absent until one is verified.
+// Ref: #/components/schemas/HubSupportPolicy
+type HubSupportPolicy struct {
+	// When the hub issued this policy.
+	IssuedAt time.Time              `json:"issued_at"`
+	Lines    []HubSupportPolicyLine `json:"lines"`
+}
+
+// GetIssuedAt returns the value of IssuedAt.
+func (s *HubSupportPolicy) GetIssuedAt() time.Time {
+	return s.IssuedAt
+}
+
+// GetLines returns the value of Lines.
+func (s *HubSupportPolicy) GetLines() []HubSupportPolicyLine {
+	return s.Lines
+}
+
+// SetIssuedAt sets the value of IssuedAt.
+func (s *HubSupportPolicy) SetIssuedAt(val time.Time) {
+	s.IssuedAt = val
+}
+
+// SetLines sets the value of Lines.
+func (s *HubSupportPolicy) SetLines(val []HubSupportPolicyLine) {
+	s.Lines = val
+}
+
+// The support terms for one minor release line.
+// Ref: #/components/schemas/HubSupportPolicyLine
+type HubSupportPolicyLine struct {
+	// The minor release line as `MAJOR.MINOR`.
+	Line string `json:"line"`
+	// When the first release of this line was published.
+	ReleasedAt time.Time `json:"released_at"`
+	// When support for this line ends. Absent while no end is announced.
+	SupportedUntil OptDateTime `json:"supported_until"`
+	// The latest patch number of this line.
+	LatestPatch int `json:"latest_patch"`
+	// The lowest patch number of this line the hub accepts. Absent when the line has no minimum.
+	MinimumPatch OptInt `json:"minimum_patch"`
+	// When `minimum_patch` takes effect. Present together with `minimum_patch`.
+	MinimumPatchFrom OptDateTime `json:"minimum_patch_from"`
+	// A human-readable note about this line.
+	Detail OptString `json:"detail"`
+}
+
+// GetLine returns the value of Line.
+func (s *HubSupportPolicyLine) GetLine() string {
+	return s.Line
+}
+
+// GetReleasedAt returns the value of ReleasedAt.
+func (s *HubSupportPolicyLine) GetReleasedAt() time.Time {
+	return s.ReleasedAt
+}
+
+// GetSupportedUntil returns the value of SupportedUntil.
+func (s *HubSupportPolicyLine) GetSupportedUntil() OptDateTime {
+	return s.SupportedUntil
+}
+
+// GetLatestPatch returns the value of LatestPatch.
+func (s *HubSupportPolicyLine) GetLatestPatch() int {
+	return s.LatestPatch
+}
+
+// GetMinimumPatch returns the value of MinimumPatch.
+func (s *HubSupportPolicyLine) GetMinimumPatch() OptInt {
+	return s.MinimumPatch
+}
+
+// GetMinimumPatchFrom returns the value of MinimumPatchFrom.
+func (s *HubSupportPolicyLine) GetMinimumPatchFrom() OptDateTime {
+	return s.MinimumPatchFrom
+}
+
+// GetDetail returns the value of Detail.
+func (s *HubSupportPolicyLine) GetDetail() OptString {
+	return s.Detail
+}
+
+// SetLine sets the value of Line.
+func (s *HubSupportPolicyLine) SetLine(val string) {
+	s.Line = val
+}
+
+// SetReleasedAt sets the value of ReleasedAt.
+func (s *HubSupportPolicyLine) SetReleasedAt(val time.Time) {
+	s.ReleasedAt = val
+}
+
+// SetSupportedUntil sets the value of SupportedUntil.
+func (s *HubSupportPolicyLine) SetSupportedUntil(val OptDateTime) {
+	s.SupportedUntil = val
+}
+
+// SetLatestPatch sets the value of LatestPatch.
+func (s *HubSupportPolicyLine) SetLatestPatch(val int) {
+	s.LatestPatch = val
+}
+
+// SetMinimumPatch sets the value of MinimumPatch.
+func (s *HubSupportPolicyLine) SetMinimumPatch(val OptInt) {
+	s.MinimumPatch = val
+}
+
+// SetMinimumPatchFrom sets the value of MinimumPatchFrom.
+func (s *HubSupportPolicyLine) SetMinimumPatchFrom(val OptDateTime) {
+	s.MinimumPatchFrom = val
+}
+
+// SetDetail sets the value of Detail.
+func (s *HubSupportPolicyLine) SetDetail(val OptString) {
+	s.Detail = val
+}
+
+// Ref: #/components/schemas/HubSupportResponse
+type HubSupportResponse struct {
+	Item HubSupport `json:"item"`
+}
+
+// GetItem returns the value of Item.
+func (s *HubSupportResponse) GetItem() HubSupport {
+	return s.Item
+}
+
+// SetItem sets the value of Item.
+func (s *HubSupportResponse) SetItem(val HubSupport) {
+	s.Item = val
+}
+
+func (*HubSupportResponse) getHubSupportRes() {}
+
 // Ref: #/components/schemas/HumanAuditActor
 type HumanAuditActor struct {
 	Kind          HumanAuditActorKind `json:"kind"`
@@ -4569,6 +4865,7 @@ func (*InvalidRequestProblem) getAccountRes()               {}
 func (*InvalidRequestProblem) getAuthSettingsRes()          {}
 func (*InvalidRequestProblem) getCurrentSessionRes()        {}
 func (*InvalidRequestProblem) getHubPairingRes()            {}
+func (*InvalidRequestProblem) getHubSupportRes()            {}
 func (*InvalidRequestProblem) getInvitationRes()            {}
 func (*InvalidRequestProblem) getSettingsRes()              {}
 func (*InvalidRequestProblem) getStatusRes()                {}
@@ -5622,6 +5919,98 @@ func (o OptHash) Or(d Hash) Hash {
 	return d
 }
 
+// NewOptHubSupportPolicy returns new OptHubSupportPolicy with value set to v.
+func NewOptHubSupportPolicy(v HubSupportPolicy) OptHubSupportPolicy {
+	return OptHubSupportPolicy{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptHubSupportPolicy is optional HubSupportPolicy.
+type OptHubSupportPolicy struct {
+	Value HubSupportPolicy
+	Set   bool
+}
+
+// IsSet returns true if OptHubSupportPolicy was set.
+func (o OptHubSupportPolicy) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptHubSupportPolicy) Reset() {
+	var v HubSupportPolicy
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptHubSupportPolicy) SetTo(v HubSupportPolicy) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptHubSupportPolicy) Get() (v HubSupportPolicy, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptHubSupportPolicy) Or(d HubSupportPolicy) HubSupportPolicy {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptInt returns new OptInt with value set to v.
+func NewOptInt(v int) OptInt {
+	return OptInt{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptInt is optional int.
+type OptInt struct {
+	Value int
+	Set   bool
+}
+
+// IsSet returns true if OptInt was set.
+func (o OptInt) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptInt) Reset() {
+	var v int
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptInt) SetTo(v int) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptInt) Get() (v int, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptInt) Or(d int) int {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptInt32 returns new OptInt32 with value set to v.
 func NewOptInt32(v int32) OptInt32 {
 	return OptInt32{
@@ -5800,6 +6189,52 @@ func (o OptLogin) Get() (v Login, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptLogin) Or(d Login) Login {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptReleaseVersion returns new OptReleaseVersion with value set to v.
+func NewOptReleaseVersion(v ReleaseVersion) OptReleaseVersion {
+	return OptReleaseVersion{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptReleaseVersion is optional ReleaseVersion.
+type OptReleaseVersion struct {
+	Value ReleaseVersion
+	Set   bool
+}
+
+// IsSet returns true if OptReleaseVersion was set.
+func (o OptReleaseVersion) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptReleaseVersion) Reset() {
+	var v ReleaseVersion
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptReleaseVersion) SetTo(v ReleaseVersion) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptReleaseVersion) Get() (v ReleaseVersion, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptReleaseVersion) Or(d ReleaseVersion) ReleaseVersion {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -6837,6 +7272,8 @@ func (s *RPCSource) SetSourceID(val uuid.UUID) {
 }
 
 func (*RPCSource) replaceRPCSourceRes() {}
+
+type ReleaseVersion string
 
 // Complete replacement, not a patch. Omitted headers become empty. All endpoint and header values are
 // secrets and must never be echoed in responses, errors, logs or audit events. No probe is performed
@@ -9829,6 +10266,7 @@ func (*UnauthorizedHeaders) getAccountRes()               {}
 func (*UnauthorizedHeaders) getAuthSettingsRes()          {}
 func (*UnauthorizedHeaders) getCurrentSessionRes()        {}
 func (*UnauthorizedHeaders) getHubPairingRes()            {}
+func (*UnauthorizedHeaders) getHubSupportRes()            {}
 func (*UnauthorizedHeaders) getInvitationRes()            {}
 func (*UnauthorizedHeaders) getSettingsRes()              {}
 func (*UnauthorizedHeaders) getStatusRes()                {}
@@ -10045,6 +10483,7 @@ func (*UnavailableProblem) getAccountRes()               {}
 func (*UnavailableProblem) getAuthSettingsRes()          {}
 func (*UnavailableProblem) getCurrentSessionRes()        {}
 func (*UnavailableProblem) getHubPairingRes()            {}
+func (*UnavailableProblem) getHubSupportRes()            {}
 func (*UnavailableProblem) getInvitationRes()            {}
 func (*UnavailableProblem) getSettingsRes()              {}
 func (*UnavailableProblem) getStatusRes()                {}

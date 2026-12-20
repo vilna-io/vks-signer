@@ -214,6 +214,18 @@ func (UnimplementedHandler) GetHubPairing(ctx context.Context, params GetHubPair
 	return r, ht.ErrNotImplemented
 }
 
+// GetHubSupport implements getHubSupport operation.
+//
+// Read how the coordination hub currently supports this signer's release: the release and capabilities
+// the signer announced, the hub's last answer and the latest verified support policy. The data comes
+// from the coordination hub, is verified with the hub key pinned at pairing, and is informational.
+// Access: authenticated owner or operator. Limited sessions forbidden.
+//
+// GET /hub-support
+func (UnimplementedHandler) GetHubSupport(ctx context.Context, params GetHubSupportParams) (r GetHubSupportRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // GetInvitation implements getInvitation operation.
 //
 // Access: authenticated owner only. Operator and limited sessions forbidden. Get one invitation. An

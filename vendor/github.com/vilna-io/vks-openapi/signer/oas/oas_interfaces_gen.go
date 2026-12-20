@@ -77,6 +77,10 @@ type GetHubPairingRes interface {
 	getHubPairingRes()
 }
 
+type GetHubSupportRes interface {
+	getHubSupportRes()
+}
+
 type GetInvitationRes interface {
 	getInvitationRes()
 }

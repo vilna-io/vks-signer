@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/hubsupportservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
@@ -57,6 +58,7 @@ func Wire(
 
 		accountservice.ProviderSet,
 		auditservice.ProviderSet,
+		hubsupportservice.ProviderSet,
 		pairingservice.ProviderSet,
 		settingsservice.ProviderSet,
 		statusservice.ProviderSet,

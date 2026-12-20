@@ -46,6 +46,23 @@ func optDateTime(value time.Time) oas.OptDateTime {
 	return oas.NewOptDateTime(value)
 }
 
+func optReleaseVersion(value string) oas.OptReleaseVersion {
+	if value == "" {
+		return oas.OptReleaseVersion{Value: "", Set: false}
+	}
+
+	return oas.NewOptReleaseVersion(oas.ReleaseVersion(value))
+}
+
+// optPositiveInt leaves out a count whose zero means "none".
+func optPositiveInt(value int) oas.OptInt {
+	if value <= 0 {
+		return oas.OptInt{Value: 0, Set: false}
+	}
+
+	return oas.NewOptInt(value)
+}
+
 func optDecisionSource(value string) oas.OptDecisionSource {
 	if value == "" {
 		return oas.OptDecisionSource{Value: "", Set: false}

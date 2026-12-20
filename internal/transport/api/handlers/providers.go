@@ -4,6 +4,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/hubsupportservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
@@ -19,6 +20,7 @@ import (
 
 var (
 	_ StatusService      = (*statusservice.Service)(nil)
+	_ HubSupportService  = (*hubsupportservice.Service)(nil)
 	_ PairingService     = (*pairingservice.Service)(nil)
 	_ SettingsService    = (*settingsservice.Service)(nil)
 	_ VaultService       = (*vaultservice.Service)(nil)
@@ -30,6 +32,10 @@ var (
 // ProvideStatusService hands the status to transport through the port it
 // declares.
 func ProvideStatusService(service *statusservice.Service) StatusService { return service }
+
+// ProvideHubSupportService hands the Hub support read to transport through the
+// port it declares.
+func ProvideHubSupportService(service *hubsupportservice.Service) HubSupportService { return service }
 
 // ProvidePairingService routes every Hub-pairing question and action through
 // the application service, so transport never touches storage or the Hub.

@@ -11,13 +11,13 @@ import (
 )
 
 var (
-	rn41AllowedHeaders = map[string]string{
+	rn43AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
 	rn30AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
-	rn43AllowedHeaders = map[string]string{
+	rn45AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
 	rn32AllowedHeaders = map[string]string{
@@ -36,7 +36,10 @@ var (
 	rn14AllowedHeaders = map[string]string{
 		"POST": "Authorization,X-Signer-Activity",
 	}
-	rn44AllowedHeaders = map[string]string{
+	rn35AllowedHeaders = map[string]string{
+		"GET": "Authorization,X-Signer-Activity",
+	}
+	rn46AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
 	rn2AllowedHeaders = map[string]string{
@@ -45,7 +48,7 @@ var (
 	rn3AllowedHeaders = map[string]string{
 		"POST": "Authorization,X-Signer-Activity",
 	}
-	rn49AllowedHeaders = map[string]string{
+	rn51AllowedHeaders = map[string]string{
 		"POST": "Authorization,X-Signer-Activity",
 	}
 	rn12AllowedHeaders = map[string]string{
@@ -70,24 +73,24 @@ var (
 	rn5AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type,X-Signer-Activity",
 	}
-	rn55AllowedHeaders = map[string]string{
+	rn57AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type,X-Signer-Activity",
 	}
-	rn34AllowedHeaders = map[string]string{
+	rn36AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 		"PUT": "Authorization,Content-Type,X-Signer-Activity",
 	}
-	rn45AllowedHeaders = map[string]string{
+	rn47AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
 	rn23AllowedHeaders = map[string]string{
 		"DELETE": "Authorization,X-Signer-Activity",
 		"PUT":    "Authorization,Content-Type,X-Signer-Activity",
 	}
-	rn36AllowedHeaders = map[string]string{
+	rn38AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
-	rn46AllowedHeaders = map[string]string{
+	rn48AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
 	rn7AllowedHeaders = map[string]string{
@@ -96,10 +99,10 @@ var (
 	rn8AllowedHeaders = map[string]string{
 		"POST": "Authorization,X-Signer-Activity",
 	}
-	rn51AllowedHeaders = map[string]string{
+	rn53AllowedHeaders = map[string]string{
 		"POST": "Authorization,X-Signer-Activity",
 	}
-	rn38AllowedHeaders = map[string]string{
+	rn40AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
 	rn19AllowedHeaders = map[string]string{
@@ -112,13 +115,13 @@ var (
 	rn26AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type,X-Signer-Activity",
 	}
-	rn53AllowedHeaders = map[string]string{
+	rn55AllowedHeaders = map[string]string{
 		"POST": "Authorization,Content-Type,X-Signer-Activity",
 	}
-	rn47AllowedHeaders = map[string]string{
+	rn49AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
-	rn40AllowedHeaders = map[string]string{
+	rn42AllowedHeaders = map[string]string{
 		"GET": "Authorization,X-Signer-Activity",
 	}
 )
@@ -201,7 +204,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						default:
 							s.notAllowed(w, r, notAllowedParams{
 								allowedMethods: "GET",
-								allowedHeaders: rn41AllowedHeaders,
+								allowedHeaders: rn43AllowedHeaders,
 								acceptPost:     "",
 								acceptPatch:    "",
 							})
@@ -276,7 +279,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 							default:
 								s.notAllowed(w, r, notAllowedParams{
 									allowedMethods: "GET",
-									allowedHeaders: rn43AllowedHeaders,
+									allowedHeaders: rn45AllowedHeaders,
 									acceptPost:     "",
 									acceptPatch:    "",
 								})
@@ -316,70 +319,45 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 				}
 
-			case 'h': // Prefix: "hub-pairing"
+			case 'h': // Prefix: "hub-"
 
-				if l := len("hub-pairing"); len(elem) >= l && elem[0:l] == "hub-pairing" {
+				if l := len("hub-"); len(elem) >= l && elem[0:l] == "hub-" {
 					elem = elem[l:]
 				} else {
 					break
 				}
 
 				if len(elem) == 0 {
-					switch r.Method {
-					case "GET":
-						s.handleGetHubPairingRequest([0]string{}, elemIsEscaped, w, r)
-					default:
-						s.notAllowed(w, r, notAllowedParams{
-							allowedMethods: "GET",
-							allowedHeaders: rn33AllowedHeaders,
-							acceptPost:     "",
-							acceptPatch:    "",
-						})
-					}
-
-					return
+					break
 				}
 				switch elem[0] {
-				case '/': // Prefix: "/actions/"
+				case 'p': // Prefix: "pairing"
 
-					if l := len("/actions/"); len(elem) >= l && elem[0:l] == "/actions/" {
+					if l := len("pairing"); len(elem) >= l && elem[0:l] == "pairing" {
 						elem = elem[l:]
 					} else {
 						break
 					}
 
 					if len(elem) == 0 {
-						break
+						switch r.Method {
+						case "GET":
+							s.handleGetHubPairingRequest([0]string{}, elemIsEscaped, w, r)
+						default:
+							s.notAllowed(w, r, notAllowedParams{
+								allowedMethods: "GET",
+								allowedHeaders: rn33AllowedHeaders,
+								acceptPost:     "",
+								acceptPatch:    "",
+							})
+						}
+
+						return
 					}
 					switch elem[0] {
-					case 'b': // Prefix: "begin"
+					case '/': // Prefix: "/actions/"
 
-						if l := len("begin"); len(elem) >= l && elem[0:l] == "begin" {
-							elem = elem[l:]
-						} else {
-							break
-						}
-
-						if len(elem) == 0 {
-							// Leaf node.
-							switch r.Method {
-							case "POST":
-								s.handleBeginHubPairingRequest([0]string{}, elemIsEscaped, w, r)
-							default:
-								s.notAllowed(w, r, notAllowedParams{
-									allowedMethods: "POST",
-									allowedHeaders: rn9AllowedHeaders,
-									acceptPost:     "application/json",
-									acceptPatch:    "",
-								})
-							}
-
-							return
-						}
-
-					case 'c': // Prefix: "c"
-
-						if l := len("c"); len(elem) >= l && elem[0:l] == "c" {
+						if l := len("/actions/"); len(elem) >= l && elem[0:l] == "/actions/" {
 							elem = elem[l:]
 						} else {
 							break
@@ -389,9 +367,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 							break
 						}
 						switch elem[0] {
-						case 'a': // Prefix: "ancel"
+						case 'b': // Prefix: "begin"
 
-							if l := len("ancel"); len(elem) >= l && elem[0:l] == "ancel" {
+							if l := len("begin"); len(elem) >= l && elem[0:l] == "begin" {
 								elem = elem[l:]
 							} else {
 								break
@@ -401,12 +379,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								// Leaf node.
 								switch r.Method {
 								case "POST":
-									s.handleCancelHubPairingRequest([0]string{}, elemIsEscaped, w, r)
+									s.handleBeginHubPairingRequest([0]string{}, elemIsEscaped, w, r)
 								default:
 									s.notAllowed(w, r, notAllowedParams{
 										allowedMethods: "POST",
-										allowedHeaders: rn11AllowedHeaders,
-										acceptPost:     "",
+										allowedHeaders: rn9AllowedHeaders,
+										acceptPost:     "application/json",
 										acceptPatch:    "",
 									})
 								}
@@ -414,33 +392,97 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								return
 							}
 
-						case 'o': // Prefix: "onfirm"
+						case 'c': // Prefix: "c"
 
-							if l := len("onfirm"); len(elem) >= l && elem[0:l] == "onfirm" {
+							if l := len("c"); len(elem) >= l && elem[0:l] == "c" {
 								elem = elem[l:]
 							} else {
 								break
 							}
 
 							if len(elem) == 0 {
-								// Leaf node.
-								switch r.Method {
-								case "POST":
-									s.handleConfirmHubPairingRequest([0]string{}, elemIsEscaped, w, r)
-								default:
-									s.notAllowed(w, r, notAllowedParams{
-										allowedMethods: "POST",
-										allowedHeaders: rn14AllowedHeaders,
-										acceptPost:     "",
-										acceptPatch:    "",
-									})
+								break
+							}
+							switch elem[0] {
+							case 'a': // Prefix: "ancel"
+
+								if l := len("ancel"); len(elem) >= l && elem[0:l] == "ancel" {
+									elem = elem[l:]
+								} else {
+									break
 								}
 
-								return
+								if len(elem) == 0 {
+									// Leaf node.
+									switch r.Method {
+									case "POST":
+										s.handleCancelHubPairingRequest([0]string{}, elemIsEscaped, w, r)
+									default:
+										s.notAllowed(w, r, notAllowedParams{
+											allowedMethods: "POST",
+											allowedHeaders: rn11AllowedHeaders,
+											acceptPost:     "",
+											acceptPatch:    "",
+										})
+									}
+
+									return
+								}
+
+							case 'o': // Prefix: "onfirm"
+
+								if l := len("onfirm"); len(elem) >= l && elem[0:l] == "onfirm" {
+									elem = elem[l:]
+								} else {
+									break
+								}
+
+								if len(elem) == 0 {
+									// Leaf node.
+									switch r.Method {
+									case "POST":
+										s.handleConfirmHubPairingRequest([0]string{}, elemIsEscaped, w, r)
+									default:
+										s.notAllowed(w, r, notAllowedParams{
+											allowedMethods: "POST",
+											allowedHeaders: rn14AllowedHeaders,
+											acceptPost:     "",
+											acceptPatch:    "",
+										})
+									}
+
+									return
+								}
+
 							}
 
 						}
 
+					}
+
+				case 's': // Prefix: "support"
+
+					if l := len("support"); len(elem) >= l && elem[0:l] == "support" {
+						elem = elem[l:]
+					} else {
+						break
+					}
+
+					if len(elem) == 0 {
+						// Leaf node.
+						switch r.Method {
+						case "GET":
+							s.handleGetHubSupportRequest([0]string{}, elemIsEscaped, w, r)
+						default:
+							s.notAllowed(w, r, notAllowedParams{
+								allowedMethods: "GET",
+								allowedHeaders: rn35AllowedHeaders,
+								acceptPost:     "",
+								acceptPatch:    "",
+							})
+						}
+
+						return
 					}
 
 				}
@@ -460,7 +502,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					default:
 						s.notAllowed(w, r, notAllowedParams{
 							allowedMethods: "GET",
-							allowedHeaders: rn44AllowedHeaders,
+							allowedHeaders: rn46AllowedHeaders,
 							acceptPost:     "",
 							acceptPatch:    "",
 						})
@@ -561,7 +603,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								default:
 									s.notAllowed(w, r, notAllowedParams{
 										allowedMethods: "POST",
-										allowedHeaders: rn49AllowedHeaders,
+										allowedHeaders: rn51AllowedHeaders,
 										acceptPost:     "",
 										acceptPatch:    "",
 									})
@@ -832,7 +874,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 										default:
 											s.notAllowed(w, r, notAllowedParams{
 												allowedMethods: "POST",
-												allowedHeaders: rn55AllowedHeaders,
+												allowedHeaders: rn57AllowedHeaders,
 												acceptPost:     "application/json",
 												acceptPatch:    "",
 											})
@@ -864,7 +906,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 							default:
 								s.notAllowed(w, r, notAllowedParams{
 									allowedMethods: "GET,PUT",
-									allowedHeaders: rn34AllowedHeaders,
+									allowedHeaders: rn36AllowedHeaders,
 									acceptPost:     "",
 									acceptPatch:    "",
 								})
@@ -888,7 +930,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								default:
 									s.notAllowed(w, r, notAllowedParams{
 										allowedMethods: "GET",
-										allowedHeaders: rn45AllowedHeaders,
+										allowedHeaders: rn47AllowedHeaders,
 										acceptPost:     "",
 										acceptPatch:    "",
 									})
@@ -959,7 +1001,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						default:
 							s.notAllowed(w, r, notAllowedParams{
 								allowedMethods: "GET",
-								allowedHeaders: rn36AllowedHeaders,
+								allowedHeaders: rn38AllowedHeaders,
 								acceptPost:     "",
 								acceptPatch:    "",
 							})
@@ -985,7 +1027,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					default:
 						s.notAllowed(w, r, notAllowedParams{
 							allowedMethods: "GET",
-							allowedHeaders: rn46AllowedHeaders,
+							allowedHeaders: rn48AllowedHeaders,
 							acceptPost:     "",
 							acceptPatch:    "",
 						})
@@ -1098,7 +1140,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 									default:
 										s.notAllowed(w, r, notAllowedParams{
 											allowedMethods: "POST",
-											allowedHeaders: rn51AllowedHeaders,
+											allowedHeaders: rn53AllowedHeaders,
 											acceptPost:     "",
 											acceptPatch:    "",
 										})
@@ -1127,7 +1169,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								default:
 									s.notAllowed(w, r, notAllowedParams{
 										allowedMethods: "GET",
-										allowedHeaders: rn38AllowedHeaders,
+										allowedHeaders: rn40AllowedHeaders,
 										acceptPost:     "",
 										acceptPatch:    "",
 									})
@@ -1260,7 +1302,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								default:
 									s.notAllowed(w, r, notAllowedParams{
 										allowedMethods: "POST",
-										allowedHeaders: rn53AllowedHeaders,
+										allowedHeaders: rn55AllowedHeaders,
 										acceptPost:     "application/json",
 										acceptPatch:    "",
 									})
@@ -1290,7 +1332,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					default:
 						s.notAllowed(w, r, notAllowedParams{
 							allowedMethods: "GET",
-							allowedHeaders: rn47AllowedHeaders,
+							allowedHeaders: rn49AllowedHeaders,
 							acceptPost:     "",
 							acceptPatch:    "",
 						})
@@ -1326,7 +1368,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						default:
 							s.notAllowed(w, r, notAllowedParams{
 								allowedMethods: "GET",
-								allowedHeaders: rn40AllowedHeaders,
+								allowedHeaders: rn42AllowedHeaders,
 								acceptPost:     "",
 								acceptPatch:    "",
 							})
@@ -1584,70 +1626,45 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 
 				}
 
-			case 'h': // Prefix: "hub-pairing"
+			case 'h': // Prefix: "hub-"
 
-				if l := len("hub-pairing"); len(elem) >= l && elem[0:l] == "hub-pairing" {
+				if l := len("hub-"); len(elem) >= l && elem[0:l] == "hub-" {
 					elem = elem[l:]
 				} else {
 					break
 				}
 
 				if len(elem) == 0 {
-					switch method {
-					case "GET":
-						r.name = GetHubPairingOperation
-						r.summary = "Get Hub pairing"
-						r.operationID = "getHubPairing"
-						r.operationGroup = ""
-						r.pathPattern = "/hub-pairing"
-						r.args = args
-						r.count = 0
-						return r, true
-					default:
-						return
-					}
+					break
 				}
 				switch elem[0] {
-				case '/': // Prefix: "/actions/"
+				case 'p': // Prefix: "pairing"
 
-					if l := len("/actions/"); len(elem) >= l && elem[0:l] == "/actions/" {
+					if l := len("pairing"); len(elem) >= l && elem[0:l] == "pairing" {
 						elem = elem[l:]
 					} else {
 						break
 					}
 
 					if len(elem) == 0 {
-						break
+						switch method {
+						case "GET":
+							r.name = GetHubPairingOperation
+							r.summary = "Get Hub pairing"
+							r.operationID = "getHubPairing"
+							r.operationGroup = ""
+							r.pathPattern = "/hub-pairing"
+							r.args = args
+							r.count = 0
+							return r, true
+						default:
+							return
+						}
 					}
 					switch elem[0] {
-					case 'b': // Prefix: "begin"
+					case '/': // Prefix: "/actions/"
 
-						if l := len("begin"); len(elem) >= l && elem[0:l] == "begin" {
-							elem = elem[l:]
-						} else {
-							break
-						}
-
-						if len(elem) == 0 {
-							// Leaf node.
-							switch method {
-							case "POST":
-								r.name = BeginHubPairingOperation
-								r.summary = "Begin Hub pairing"
-								r.operationID = "beginHubPairing"
-								r.operationGroup = ""
-								r.pathPattern = "/hub-pairing/actions/begin"
-								r.args = args
-								r.count = 0
-								return r, true
-							default:
-								return
-							}
-						}
-
-					case 'c': // Prefix: "c"
-
-						if l := len("c"); len(elem) >= l && elem[0:l] == "c" {
+						if l := len("/actions/"); len(elem) >= l && elem[0:l] == "/actions/" {
 							elem = elem[l:]
 						} else {
 							break
@@ -1657,9 +1674,9 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 							break
 						}
 						switch elem[0] {
-						case 'a': // Prefix: "ancel"
+						case 'b': // Prefix: "begin"
 
-							if l := len("ancel"); len(elem) >= l && elem[0:l] == "ancel" {
+							if l := len("begin"); len(elem) >= l && elem[0:l] == "begin" {
 								elem = elem[l:]
 							} else {
 								break
@@ -1669,11 +1686,11 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								// Leaf node.
 								switch method {
 								case "POST":
-									r.name = CancelHubPairingOperation
-									r.summary = "Cancel Hub pairing"
-									r.operationID = "cancelHubPairing"
+									r.name = BeginHubPairingOperation
+									r.summary = "Begin Hub pairing"
+									r.operationID = "beginHubPairing"
 									r.operationGroup = ""
-									r.pathPattern = "/hub-pairing/actions/cancel"
+									r.pathPattern = "/hub-pairing/actions/begin"
 									r.args = args
 									r.count = 0
 									return r, true
@@ -1682,33 +1699,97 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								}
 							}
 
-						case 'o': // Prefix: "onfirm"
+						case 'c': // Prefix: "c"
 
-							if l := len("onfirm"); len(elem) >= l && elem[0:l] == "onfirm" {
+							if l := len("c"); len(elem) >= l && elem[0:l] == "c" {
 								elem = elem[l:]
 							} else {
 								break
 							}
 
 							if len(elem) == 0 {
-								// Leaf node.
-								switch method {
-								case "POST":
-									r.name = ConfirmHubPairingOperation
-									r.summary = "Confirm Hub pairing"
-									r.operationID = "confirmHubPairing"
-									r.operationGroup = ""
-									r.pathPattern = "/hub-pairing/actions/confirm"
-									r.args = args
-									r.count = 0
-									return r, true
-								default:
-									return
+								break
+							}
+							switch elem[0] {
+							case 'a': // Prefix: "ancel"
+
+								if l := len("ancel"); len(elem) >= l && elem[0:l] == "ancel" {
+									elem = elem[l:]
+								} else {
+									break
 								}
+
+								if len(elem) == 0 {
+									// Leaf node.
+									switch method {
+									case "POST":
+										r.name = CancelHubPairingOperation
+										r.summary = "Cancel Hub pairing"
+										r.operationID = "cancelHubPairing"
+										r.operationGroup = ""
+										r.pathPattern = "/hub-pairing/actions/cancel"
+										r.args = args
+										r.count = 0
+										return r, true
+									default:
+										return
+									}
+								}
+
+							case 'o': // Prefix: "onfirm"
+
+								if l := len("onfirm"); len(elem) >= l && elem[0:l] == "onfirm" {
+									elem = elem[l:]
+								} else {
+									break
+								}
+
+								if len(elem) == 0 {
+									// Leaf node.
+									switch method {
+									case "POST":
+										r.name = ConfirmHubPairingOperation
+										r.summary = "Confirm Hub pairing"
+										r.operationID = "confirmHubPairing"
+										r.operationGroup = ""
+										r.pathPattern = "/hub-pairing/actions/confirm"
+										r.args = args
+										r.count = 0
+										return r, true
+									default:
+										return
+									}
+								}
+
 							}
 
 						}
 
+					}
+
+				case 's': // Prefix: "support"
+
+					if l := len("support"); len(elem) >= l && elem[0:l] == "support" {
+						elem = elem[l:]
+					} else {
+						break
+					}
+
+					if len(elem) == 0 {
+						// Leaf node.
+						switch method {
+						case "GET":
+							r.name = GetHubSupportOperation
+							r.summary = "Get Hub support state"
+							r.operationID = "getHubSupport"
+							r.operationGroup = ""
+							r.pathPattern = "/hub-support"
+							r.args = args
+							r.count = 0
+							return r, true
+						default:
+							return
+						}
 					}
 
 				}

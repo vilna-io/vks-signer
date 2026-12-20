@@ -1728,6 +1728,85 @@ func decodeGetHubPairingParams(args [0]string, argsEscaped bool, r *http.Request
 	return params, nil
 }
 
+// GetHubSupportParams is parameters of getHubSupport operation.
+type GetHubSupportParams struct {
+	// Only explicit human activity renews idle of a still valid session, bounded by absolute expiry.
+	// Ordinary polling does not renew idle; this signal is not proof of presence.
+	XSignerActivity OptSignerActivity `json:",omitempty,omitzero"`
+}
+
+func unpackGetHubSupportParams(packed middleware.Parameters) (params GetHubSupportParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "X-Signer-Activity",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.XSignerActivity = v.(OptSignerActivity)
+		}
+	}
+	return params
+}
+
+func decodeGetHubSupportParams(args [0]string, argsEscaped bool, r *http.Request) (params GetHubSupportParams, _ error) {
+	h := uri.NewHeaderDecoder(r.Header)
+	// Decode header: X-Signer-Activity.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "X-Signer-Activity",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotXSignerActivityVal SignerActivity
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotXSignerActivityVal = SignerActivity(c)
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.XSignerActivity.SetTo(paramsDotXSignerActivityVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.XSignerActivity.Get(); ok {
+					if err := func() error {
+						if err := value.Validate(); err != nil {
+							return err
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "X-Signer-Activity",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
 // GetInvitationParams is parameters of getInvitation operation.
 type GetInvitationParams struct {
 	// Only explicit human activity renews idle of a still valid session, bounded by absolute expiry.

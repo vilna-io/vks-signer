@@ -25,6 +25,7 @@ const (
 	GetAuthSettingsOperation          OperationName = "GetAuthSettings"
 	GetCurrentSessionOperation        OperationName = "GetCurrentSession"
 	GetHubPairingOperation            OperationName = "GetHubPairing"
+	GetHubSupportOperation            OperationName = "GetHubSupport"
 	GetInvitationOperation            OperationName = "GetInvitation"
 	GetSettingsOperation              OperationName = "GetSettings"
 	GetStatusOperation                OperationName = "GetStatus"
