@@ -21,6 +21,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -89,7 +90,7 @@ func TestAnAcceptedHelloRecordsTheHubsAnswerBeforeServing(t *testing.T) {
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
-	self.expectSession(t)
+	attached := self.expectSession(t)
 
 	self.start(t)
 
@@ -119,6 +120,8 @@ func TestAnAcceptedHelloRecordsTheHubsAnswerBeforeServing(t *testing.T) {
 	require.Equal(t, &pairing.SupportAdmission{HubRelease: shape.hubRelease, Status: shape.status},
 		records[0].answer.Admission)
 	require.False(t, records[0].answer.ObservedAt.IsZero())
+
+	waittest.Within(t, attached, patience, "the connected session never started serving")
 }
 
 // The record is for the operator; the session is the signer's work. A record
@@ -413,7 +416,7 @@ func TestASupportStateThisBuildDoesNotNameIsReadAsUnknown(t *testing.T) {
 			dialer := alwaysOpens()
 			self := newHarness(t, dialer, nil)
 			self.pairings.appear()
-			self.expectSession(t)
+			attached := self.expectSession(t)
 
 			self.start(t)
 
@@ -430,6 +433,7 @@ func TestASupportStateThisBuildDoesNotNameIsReadAsUnknown(t *testing.T) {
 			require.Len(t, records, 1)
 			require.NotNil(t, records[0].answer.Admission)
 			require.Equal(t, state, records[0].answer.Admission.Status.State)
+			waittest.Within(t, attached, patience, "the connected session never started serving")
 			requireStillRunning(t, self)
 		})
 	}

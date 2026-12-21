@@ -37,6 +37,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // The whole suite runs on short intervals: every duration below is chosen so a
@@ -1511,10 +1512,20 @@ func openingDial() func() (announcementresponder.Stream, error) {
 // exactly one per session the test drives to rest, answered with an attachment
 // that does nothing. A test that starts no session sets no expectation, and
 // the mock refuses an unannounced attach by name.
-func (h *harness) expectSession(t *testing.T) {
+//
+// The returned channel receives once the attach has happened. CONNECTED is
+// published before the session's strands start, so a test that checks only
+// what CONNECTED already guarantees and then ends has to wait on it: otherwise
+// cleanup can stop the run before the strand reaches Attach.
+func (h *harness) expectSession(t *testing.T) <-chan struct{} {
 	t.Helper()
 
-	h.mpc.EXPECT().Attach(mock.Anything).Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
+	attached := make(chan struct{}, 1)
+	h.mpc.EXPECT().Attach(mock.Anything).
+		Run(func(workersannouncementresponder.Link) { attached <- struct{}{} }).
+		Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
+
+	return attached
 }
 
 // expectMaybeSessions arms Attach for a session whose strand may never reach
