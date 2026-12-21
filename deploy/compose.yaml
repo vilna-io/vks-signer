@@ -89,7 +89,7 @@ services:
         condition: service_healthy
 
   ui:
-    image: ghcr.io/vilna-io/vks-signer-app:latest
+    image: ${SIGNER_UI_IMAGE:-ghcr.io/vilna-io/vks-signer-app:latest}
     profiles: [ui]
     restart: unless-stopped
     environment:

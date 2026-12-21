@@ -30,9 +30,34 @@ rebuilds each qualified image, refuses existing version tags, pushes
 `:<version>` from their registry digests. Docker metadata preserves the exact
 `v`-prefixed version and also tags normal releases (including `v0.x.y`) as `latest`;
 prereleases receive only their exact version tag. No extra version aliases or Git
-tags are created. Treat partial publication as a failed release: choose a new
-version rather than overwrite an architecture tag. Keep package writes restricted to this path;
-the preflight cannot prevent an external writer racing the workflow.
+tags are created.
+
+The same job then checks that the index lists exactly the two architecture
+digests it pushed and signs the index by its digest with Sigstore keyless
+signing: `cosign sign --yes ghcr.io/<owner>/<repository>@<digest>`, using the job's
+GitHub OIDC token (`id-token: write`). The certificate names the workflow file and
+ref, so the job verifies its own signature with the identity operators check, and
+writes the version, the index digest and that verify command to the job summary:
+
+```sh
+cosign verify ghcr.io/vilna-io/vks-signer@sha256:<digest> \
+  --certificate-identity https://github.com/vilna-io/vks-signer/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Operators install and update by that digest: [first launch](first-launch.md)
+verifies it by hand, and `deploy/update.sh` resolves a release tag, verifies the
+signature and the image's version label, and pins the digest in `.env`. Renaming
+the workflow file or signing from another branch changes the identity and breaks
+both, so either is a change to the operator instructions as well. Images published
+before the first signed release carry no signature: `cosign verify` and
+`update.sh` refuse them. A node running one can still move to a signed release
+with `update.sh`, which reads its running release from the image label.
+
+Treat partial publication, including an index that was pushed but not signed, as
+a failed release: choose a new version rather than overwrite an architecture tag.
+Keep package writes restricted to this path; the preflight cannot prevent an
+external writer racing the workflow.
 
 The default path must acquire independently reachable immutable native inputs from
 `build/versions.env`. A local reviewed candidate can be selected explicitly with

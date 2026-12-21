@@ -6,21 +6,29 @@ VKS Signer is a self-hosted threshold-signing node. It separates the management 
 
 ## Quick start
 
-The [Docker Compose bundle](deploy/compose.yaml) starts PostgreSQL, runs migrations, waits for the signing worker to become ready and starts the management API. Download the bundle that matches the image into a new directory, then configure and start it as [first launch](docs/first-launch.md) describes:
+The [Docker Compose bundle](deploy/compose.yaml) starts PostgreSQL, runs migrations, waits for the signing worker to become ready and starts the management API. Release images are signed. Pick a release tag, verify its image with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and download the bundle that matches it into a new directory, then configure and start it as [first launch](docs/first-launch.md) describes:
 
 ```sh
+VERSION=vX.Y.Z
+REPOSITORY=ghcr.io/vilna-io/vks-signer
+DIGEST="$(docker buildx imagetools inspect "$REPOSITORY:$VERSION" --format '{{.Manifest.Digest}}')"
+cosign verify "$REPOSITORY@$DIGEST" \
+  --certificate-identity https://github.com/vilna-io/vks-signer/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+IMAGE="$REPOSITORY@$DIGEST"
+docker pull "$IMAGE"
+test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$VERSION"
 mkdir -m 0700 vks-signer
 cd vks-signer
-IMAGE=ghcr.io/vilna-io/vks-signer:latest
-docker pull "$IMAGE"
 REVISION="$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
 curl --fail --fail-early --location --remote-name-all \
-  "https://raw.githubusercontent.com/vilna-io/vks-signer/${REVISION}/deploy/{compose.yaml,.env.example,postgres-init.sql,Caddyfile}"
+  "https://raw.githubusercontent.com/vilna-io/vks-signer/${REVISION}/deploy/{compose.yaml,.env.example,postgres-init.sql,Caddyfile,update.sh}"
+chmod 0755 update.sh
 cp .env.example .env
 chmod 0600 .env
 ```
 
-The API requires local authentication. Keep the node up to date using the documented update steps. This is an early version with a short support window: the Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. See [releases and Hub support](docs/overview.md#releases-and-hub-support).
+The API requires local authentication. Images published before the first signed release are unsigned, and both `cosign verify` and `update.sh` refuse them; a node running one can still move to a signed release with `update.sh`. Set `SIGNER_IMAGE` in `.env` to the verified `$IMAGE`, and keep the node up to date with `./update.sh --signer vX.Y.Z`, which verifies the release the same way ([updates](docs/first-launch.md#updates)). This is an early version with a short support window: the Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. See [releases and Hub support](docs/overview.md#releases-and-hub-support).
 
 ## Binaries
 
