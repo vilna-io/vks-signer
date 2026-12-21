@@ -296,7 +296,7 @@ func ClaimedCorrelation(env Envelope) EnvelopeCorrelation {
 // known.
 //
 // It is a type rather than "read them off the frame", because a control frame
-// declares only SOME of them. The V1 contract gives an account id and a key
+// declares only SOME of them. The relay contract gives an account id and a key
 // epoch to the account-manifest announcement alone; an activation or signing
 // request names an attempt and nothing else, and an invitation, a decision
 // request and a certificate name no correlation axis at all. What those

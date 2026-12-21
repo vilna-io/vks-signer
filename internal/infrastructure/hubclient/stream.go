@@ -126,9 +126,10 @@ func (s *Stream) Recv() (pairing.HubFrame, error) {
 // never answers and only drops; any other session frame is outside the
 // contract.
 //
-// A refusal outside the contract is still a refusal this signer cannot
-// verify: one failed connection attempt, never a reason to end the process.
-// Its kind survives so the session can tell it from a frame it does not know.
+// A hello or a refusal outside the contract is still a handshake frame this
+// signer cannot trust: one failed connection attempt (inside a session, the
+// end of that session), never a reason to end the process. Its kind survives
+// so the session can tell it from a frame it does not know.
 func refuseInvalid(wire *relayv1.HubFrame) (pairing.HubFrame, error) {
 	if wire.WhichPayload() == relayv1.HubFrame_UpdateRequired_case {
 		//nolint:exhaustruct_v5 // a tagged union: the kind is all that survives a refusal outside the contract.
@@ -141,7 +142,7 @@ func refuseInvalid(wire *relayv1.HubFrame) (pairing.HubFrame, error) {
 		return decoded, decodeErr
 	}
 	if decoded.Kind == pairing.HubFrameControl || decoded.Kind == pairing.HubFrameEnvelope ||
-		decoded.Kind == pairing.HubFrameError {
+		decoded.Kind == pairing.HubFrameError || decoded.Kind == pairing.HubFrameHello {
 		return decoded, werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
 	}
 

@@ -10,6 +10,7 @@ import (
 	"github.com/gokern/panics"
 	"github.com/gokern/taskgroup"
 	"github.com/gokern/watchdog"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -329,7 +330,15 @@ func (s *Supervisor) reconnect(ctx context.Context, attempt int, cause error) bo
 		return false
 	}
 
-	log.Warn().Err(cause).Int("reconnect_attempt", attempt).Msg("hub session ended, reconnecting")
+	// A hello the Hub got wrong is not a connection that dropped: a
+	// reconnect alone will not repair it, so the line is an Error an
+	// operator sees.
+	level := zerolog.WarnLevel
+	if errors.Is(cause, errHubHelloFailed) {
+		level = zerolog.ErrorLevel
+	}
+
+	log.WithLevel(level).Err(cause).Int("reconnect_attempt", attempt).Msg("hub session ended, reconnecting")
 
 	return s.backoff(ctx, attempt)
 }

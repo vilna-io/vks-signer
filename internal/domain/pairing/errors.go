@@ -94,6 +94,6 @@ var (
 // this distinction across the adapter and session layers, preventing malformed
 // peer input from forcing a signer restart.
 var (
-	ErrUnmappableFrame  = errors.New("frame is not in the V1 contract")
+	ErrUnmappableFrame  = errors.New("frame is not in the relay contract")
 	ErrUndecodableFrame = errors.New("frame payload does not decode")
 )

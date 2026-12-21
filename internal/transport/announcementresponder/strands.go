@@ -154,7 +154,7 @@ func (s *session) settleAnnounce(ctx context.Context, control pairing.Control, r
 // The signer identity and the session generation are facts about the
 // connection, not about the announcement, and the worker has no transport to
 // learn them from. Stamping them here is what lets a refusal carry the full
-// correlation the V1 contract asks for while the worker still names only what
+// correlation the relay contract asks for while the worker still names only what
 // it knows. A committed response carries neither and is passed through
 // untouched.
 func (s *session) stamped(frame pairing.SignerFrame) pairing.SignerFrame {

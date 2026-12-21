@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
@@ -26,6 +27,12 @@ func (e hubRefusedError) Error() string {
 	return fmt.Sprintf("the Hub refused this release: minimum release %s, reason %q",
 		e.refusal.MinimumRelease, e.refusal.Reason)
 }
+
+// answerRecordBound bounds each write of what the Hub answered in a
+// handshake: its verdict on the name, and its answer to the release. Each
+// write gets the whole bound of its own rather than what the handshake left,
+// and the bound is short because the connect phase waits on it.
+const answerRecordBound = 5 * time.Second
 
 // errRefusalUnverified is the leaf of every refusal this signer does not act
 // on. Such a refusal is one failed connection attempt and nothing more.
@@ -130,9 +137,12 @@ func (s *Supervisor) recordAdmission(ctx context.Context, hubID ids.HubID, hello
 // for the API process to show. It is information for the operator, not a
 // decision this signer takes, so a failure is logged and changes nothing
 // else: the session still serves, and a refusal still waits the refused
-// interval. The next handshake records again. The caller's context carries
-// the handshake bound, so a slow database cannot hold the connect phase open.
+// interval. The next handshake records again. The write runs under
+// answerRecordBound, so a slow database cannot hold the connect phase open.
 func (s *Supervisor) recordAnswer(ctx context.Context, hubID ids.HubID, answer pairing.SupportAnswer) {
+	ctx, cancel := context.WithTimeout(ctx, answerRecordBound)
+	defer cancel()
+
 	err := s.deps.Support.RecordAnswer(ctx, hubID, s.deps.Announcement, answer)
 	if err != nil {
 		log.Warn().Err(err).

@@ -23,10 +23,10 @@ func (s *session) readLoop(ctx context.Context) error {
 		if err != nil {
 			// A payload that did not decode inside a class this contract DOES
 			// declare is one frame refused, not a session ended: the class
-			// survived the failure, so the answer can be scoped to it. A
-			// refusal is the exception: inside a session it is out of place
-			// whether or not it decoded (classifyReadFailure).
-			if frame.Kind != pairing.HubFrameUpdateRequired && errors.Is(err, pairing.ErrUndecodableFrame) {
+			// survived the failure, so the answer can be scoped to it. A hello
+			// or a refusal is the exception: inside a session it is out of
+			// place whether or not it decoded (classifyReadFailure).
+			if !handshakeKind(frame.Kind) && errors.Is(err, pairing.ErrUndecodableFrame) {
 				s.lastInbound.Store(s.clock().UnixNano())
 				s.refuseFrame(ctx, frame, err)
 
@@ -100,17 +100,17 @@ func (s *session) refuseFrame(ctx context.Context, frame pairing.HubFrame, cause
 	s.answer(ctx, s.stamped(answer))
 }
 
-// classifyReadFailure treats a session frame the adapter could not map as
-// process-terminal, and a refusal that did not decode as the out-of-place
-// refusal it still is.
+// classifyReadFailure treats a hello or a refusal that did not decode as the
+// out-of-place handshake frame it still is, which ends the session, and any
+// other session frame the adapter could not map as process-terminal.
 // Clean closure, cancellation, and connection failures remain reconnectable.
 func (*session) classifyReadFailure(ctx context.Context, frame pairing.HubFrame, err error) error {
-	if errors.Is(err, pairing.ErrUnmappableFrame) {
-		return terminalWrap(err)
+	if handshakeKind(frame.Kind) {
+		return handshakeFrameInSession(frame.Kind)
 	}
 
-	if frame.Kind == pairing.HubFrameUpdateRequired {
-		return handshakeFrameInSession(frame.Kind)
+	if errors.Is(err, pairing.ErrUnmappableFrame) {
+		return terminalWrap(err)
 	}
 
 	// A read that failed because the session was cancelled is the stop, not a
@@ -203,6 +203,11 @@ func (s *session) refuseUnknown(ctx context.Context, kind pairing.HubFrameKind) 
 	}))
 }
 
+// handshakeKind reports whether a frame may only come during the handshake.
+func handshakeKind(kind pairing.HubFrameKind) bool {
+	return kind == pairing.HubFrameHello || kind == pairing.HubFrameUpdateRequired
+}
+
 // handshakeFrameInSession names a frame that may only come during the
 // handshake, and ends the session it arrived in. The handshake is over; a
 // second hello is not part of an established session and cannot be told from
@@ -238,10 +243,11 @@ func (s *session) acceptHeartbeat(beat *pairing.Heartbeat) error {
 	// Not the same failure as the one above, and the difference is the whole
 	// point of the pinned identity: a beat for ANOTHER generation says this
 	// stream lost a race it is allowed to lose, while a beat for another
-	// SIGNER says the peer believes it is talking to somebody else. Section
-	// 16 puts a pinned session-identity failure in the fail-closed column,
-	// beside an invalid signed handshake -- reconnecting cannot repair it and
-	// would keep this signer attached to a Hub that is confusing identities.
+	// SIGNER says the peer believes it is talking to somebody else, inside a
+	// session whose handshake already verified. That is a pinned
+	// session-identity failure, and it fails closed: reconnecting cannot
+	// repair it and would keep this signer attached to a Hub that is
+	// confusing identities.
 	if beat.SignerID != s.signerID {
 		return terminal("the Hub beat for signer %s on signer %s's stream", beat.SignerID, s.signerID)
 	}
@@ -298,7 +304,7 @@ func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
 	case pairing.ErrorUnsupportedMessage:
 		// The Hub did not recognise a frame this signer sent. Nothing here
 		// waits on an answer to it, so there is nothing to undo.
-		event.Msg("the Hub did not recognise a frame this signer sent, carrying on")
+		s.noteUnsupportedMessage()
 
 		return nil
 	// The adapter refuses an error frame carrying no code at all, so this arm
@@ -311,12 +317,53 @@ func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
 	default:
 		// A later contract's code. Its number is all this build can say
 		// about it, and the name would only read UNKNOWN.
-		log.Warn().Uint32("code", uint32(peer.Code)).
-			Msg("the Hub reported an error code this signer does not know, carrying on")
+		s.noteUnknownCode(peer.Code)
 
 		return nil
 	}
 }
+
+// noteUnsupportedMessage and noteUnknownCode log a protocol error this
+// signer does not act on: UNSUPPORTED_MESSAGE, or a code a later contract
+// added. Nothing about either changes the session, so a Hub repeating one
+// could otherwise turn every frame into a log line: the lines share the
+// per-session budget, on a plane of their own (countIgnoredError), and name
+// the numeric code and the frame kind and nothing the Hub chose beside them.
+func (s *session) noteUnsupportedMessage() {
+	count, speak := s.countIgnoredError()
+
+	switch {
+	case speak:
+		log.Warn().Uint32("code", uint32(pairing.ErrorUnsupportedMessage)).
+			Str("frame", pairing.HubFrameError.String()).
+			Msg("the Hub did not recognise a frame this signer sent, carrying on")
+	case count%refusalLogInterval == 0:
+		log.Warn().Int64("ignored_so_far", count).
+			Msg("the Hub keeps reporting protocol errors this signer does not act on")
+	default:
+		// Past the budget and not on a reporting tick: counted, not spoken
+		// about.
+	}
+}
+
+func (s *session) noteUnknownCode(code pairing.ErrorCode) {
+	count, speak := s.countIgnoredError()
+
+	switch {
+	case speak:
+		log.Warn().Uint32("code", uint32(code)).Str("frame", pairing.HubFrameError.String()).
+			Msg("the Hub reported an error code this signer does not know, carrying on")
+	case count%refusalLogInterval == 0:
+		log.Warn().Int64("ignored_so_far", count).
+			Msg("the Hub keeps reporting protocol errors this signer does not act on")
+	default:
+		// Past the budget and not on a reporting tick: counted, not spoken
+		// about.
+	}
+}
+
+// countIgnoredError counts one protocol error this session does not act on.
+func (s *session) countIgnoredError() (int64, bool) { return countRefusal(&s.ignoredErrors) }
 
 // admitControl queues an announcement or reports retryable overload for a new
 // key. Refusal leaves local state unchanged; shutdown drops new controls.

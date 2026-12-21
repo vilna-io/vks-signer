@@ -107,26 +107,16 @@ func decodeControlAnnouncement(frame *relayv1.HubFrame) (pairing.HubFrame, error
 	}
 }
 
+// decodeHubHello reads the Hub's hello. A field that does not decode is
+// reported as undecodable, not unmappable, and the frame keeps its kind, as a
+// refusal does: a hello this signer cannot read ends one connection attempt
+// (or, inside a session, the session), and it must never be what ends the
+// process.
 func decodeHubHello(wire *relayv1.HubHello) (pairing.HubFrame, error) {
-	hubID, err := decodeUUID(wire.GetHubId(), "hub_id")
-	if err != nil {
-		return pairing.HubFrame{}, err
-	}
-
-	signerID, err := decodeSignerID(wire.GetSignerId(), "signer_id")
-	if err != nil {
-		return pairing.HubFrame{}, err
-	}
-
-	hubRelease, err := decodeRelease(wire.GetHubReleaseVersion(), "hub_release_version")
-	if err != nil {
-		return pairing.HubFrame{}, err
-	}
-
-	status, err := decodeSupportStatus(wire.GetSupport())
-	if err != nil {
-		return pairing.HubFrame{}, err
-	}
+	hubID, hubErr := decodeUUID(wire.GetHubId(), "hub_id")
+	signerID, signerErr := decodeSignerID(wire.GetSignerId(), "signer_id")
+	hubRelease, releaseErr := decodeRelease(wire.GetHubReleaseVersion(), "hub_release_version")
+	status, statusErr := decodeSupportStatus(wire.GetSupport())
 
 	return frameOf(pairing.HubFrameHello, func(f *pairing.HubFrame) {
 		f.Hello = &pairing.HubHello{
@@ -146,7 +136,7 @@ func decodeHubHello(wire *relayv1.HubHello) (pairing.HubFrame, error) {
 			SignerName:       wire.GetSignerName(),
 			SignerNameStatus: decodeSignerNameStatus(wire.GetSignerNameStatus()),
 		}
-	}), nil
+	}), foldComplaints(hubErr, signerErr, releaseErr, statusErr)
 }
 
 // decodeUpdateRequired reads the Hub's signed refusal of a hello. A field
@@ -199,8 +189,8 @@ func decodeSupportStatus(wire *relayv1.SupportStatus) (support.Status, error) {
 }
 
 // decodeRelease reads a MAJOR.MINOR.PATCH release field. Structural
-// validation has already checked its form, so a failure here is a frame
-// outside the contract.
+// validation has already checked its form; the hello folds a failure here
+// into an undecodable complaint, like every field it carries.
 func decodeRelease(raw, field string) (support.Release, error) {
 	release, err := support.ParseRelease(raw)
 	if err != nil {

@@ -132,7 +132,7 @@ func TestAHubThatAnswersNothingAboutTheNameIsRecordedAsUnknown(t *testing.T) {
 }
 
 // The answer is read only AFTER the signed body verifies. A hostile Hub that
-// names this signer whatever it likes writes nothing at all: the process ends
+// names this signer whatever it likes writes nothing at all: the attempt ends
 // on the pinned-identity failure, and the settings row is untouched.
 func TestAHubHelloThatDoesNotVerifyRecordsNothingAboutTheName(t *testing.T) {
 	t.Parallel()
@@ -155,8 +155,7 @@ func TestAHubHelloThatDoesNotVerifyRecordsNothingAboutTheName(t *testing.T) {
 
 	stream.push(t, helloFrame(hostile.sign(t)))
 
-	err := self.failure(t)
-	require.Error(t, err)
+	dialer.stream(t, 1)
 	require.Empty(t, self.settings.recorded(),
 		"a hub hello that did not verify wrote a name to the settings row")
 }
@@ -399,7 +398,7 @@ func TestTheRenameSentinelIsNotProcessTerminal(t *testing.T) {
 	}
 }
 
-// The Hub's answer is written under the HANDSHAKE's deadline, not under the
+// The Hub's answer is written under a bound of its own, not under the
 // session context that has none.
 //
 // The row this write touches is the singleton the api process writes on
@@ -410,22 +409,56 @@ func TestTheRenameSentinelIsNotProcessTerminal(t *testing.T) {
 func TestASlowHubNameWriteDoesNotParkTheHandshake(t *testing.T) {
 	t.Parallel()
 
-	dialer := alwaysOpens()
-	self := newHarness(t, dialer, nil)
-	// Longer than any patience this suite has: on the session context, which
-	// carries no deadline at all, the handshake would still be inside this
-	// write when the test gave up.
-	self.settings.parkWrites(time.Minute)
-	self.pairings.appear()
-	self.expectMaybeSessions(t)
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		// Longer than the bound: on the session context, which carries no
+		// deadline at all, the handshake would still be inside this write.
+		self.settings.parkWrites(time.Minute)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
 
-	self.start(t)
+		self.start(t)
 
-	self.handshakeAnswering(t, dialer.stream(t, 0), "owner", pairing.SignerNameAccepted)
-	self.awaitStatus(t, announcementresponder.StatusConnected)
+		self.handshakeAnswering(t, dialer.stream(t, 0), "owner", pairing.SignerNameAccepted)
 
-	require.Empty(t, self.settings.recorded(),
-		"a write the deadline cut off recorded something anyway")
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+
+		require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
+		require.Empty(t, self.settings.recorded(),
+			"a write the deadline cut off recorded something anyway")
+
+		require.NoError(t, self.stop(t))
+	})
+}
+
+// The bound is the write's own, not what the handshake left of its deadline:
+// a write slower than the whole handshake timeout, but inside the record
+// bound, still lands.
+func TestASlowHubNameWriteGetsABoundOfItsOwn(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		dialer := alwaysOpens()
+		self := newHarness(t, dialer, nil)
+		self.settings.parkWrites(self.config.HandshakeTimeout + time.Second)
+		self.pairings.appear()
+		self.expectMaybeSessions(t)
+
+		self.start(t)
+
+		self.handshakeAnswering(t, dialer.stream(t, 0), "owner", pairing.SignerNameAccepted)
+
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+
+		require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
+		require.Len(t, self.settings.recorded(), 1,
+			"a write inside its own bound was cut off by the handshake's deadline")
+
+		require.NoError(t, self.stop(t))
+	})
 }
 
 // The heartbeat does not wait behind the settings read.

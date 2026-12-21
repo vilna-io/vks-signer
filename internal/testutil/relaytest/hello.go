@@ -102,6 +102,28 @@ func HubHelloFrame(hello pairing.HubHello) *relayv1.HubFrame {
 	return frame
 }
 
+// UpdateRequiredFrame renders a product-shaped refusal onto the wire, as a
+// Hub sends it in place of its hello. Like HubHelloFrame, it exists because
+// the production adapter only decodes this direction.
+func UpdateRequiredFrame(refusal pairing.UpdateRequired) *relayv1.HubFrame {
+	hubID := refusal.HubID.UUID()
+	signerID := refusal.SignerID.UUID()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetUpdateRequired(relayv1.UpdateRequired_builder{
+		HubId:             hubID[:],
+		SignerId:          signerID[:],
+		HelloNonce:        refusal.HelloNonce,
+		MinimumRelease:    new(refusal.MinimumRelease.String()),
+		Reason:            new(string(refusal.Reason)),
+		Detail:            new(refusal.Detail),
+		SentAtUnixMs:      new(refusal.SentAtUnixMs),
+		IdentitySignature: refusal.IdentitySignature,
+	}.Build())
+
+	return frame
+}
+
 // signerNameStatusOnTheWire is the one place a test speaks the contract's
 // name-status enum: the production adapter only ever decodes it.
 func signerNameStatusOnTheWire(status pairing.SignerNameStatus) relayv1.SignerNameStatus {

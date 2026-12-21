@@ -185,13 +185,15 @@ func TestInboundHelloSchemaRefusesShortProof(t *testing.T) {
 	frame.SetHubHello(hello)
 	wire := &captureLookupStream{frames: []*relayv1.HubFrame{frame}}
 	stream := &Stream{stream: wire}
-	_, err := stream.Recv()
+	decoded, err := stream.Recv()
 	require.ErrorIs(
 		t,
 		err,
-		pairing.ErrUnmappableFrame,
+		pairing.ErrUndecodableFrame,
 		"invalid session proof shape must be refused at actual adapter boundary",
 	)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, "a malformed hello must not end the process")
+	require.Equal(t, pairing.HubFrameHello, decoded.Kind)
 }
 
 // A refusal outside the contract -- here one carrying no signature at all --

@@ -1,7 +1,7 @@
 // Package relaytest is a Hub relay test double built on the relay contract's
 // OWN generated server.
 //
-// It exists so the bytes on the wire are the published V1 contract's rather
+// It exists so the bytes on the wire are the published relay contract's rather
 // than a second, hand-written idea of it, and so more than one package can
 // drive the same double: the gRPC adapter's tests, and the session runtime's
 // end-to-end test of that adapter composed underneath the supervisor.
@@ -174,6 +174,10 @@ func (r *Relay) Connect(stream grpc.BidiStreamingServer[relayv1.SignerFrame, rel
 
 	return r.deliver(stream)
 }
+
+// Opened signals each stream a signer opens after the last one a test
+// awaited, for a test that must see that none was opened.
+func (r *Relay) Opened() <-chan struct{} { return r.opened }
 
 // AwaitConnection blocks until a signer has opened the stream.
 func (r *Relay) AwaitConnection(t *testing.T) {

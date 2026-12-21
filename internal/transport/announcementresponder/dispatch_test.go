@@ -409,7 +409,7 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 	accountID := ids.AccountID(uuid.New())
 
 	// An ACCOUNT MANIFEST announcement, because it is the one control class the
-	// V1 contract gives an account id and a key epoch of its own: the refusal
+	// relay contract gives an account id and a key epoch of its own: the refusal
 	// below is checked for both, and a class that declares neither could not
 	// tell a correlation that was dropped from one that was never there.
 	first := controlFrame(pairing.ControlAccountManifest, attempt)
@@ -464,7 +464,7 @@ func TestConflictingBytesUnderOneControlKeyAreRefused(t *testing.T) {
 // own.
 //
 // A signing-attempt frame carries an attempt id and an intent, and nothing
-// about an account or a key epoch — the V1 contract gives those two fields to
+// about an account or a key epoch — the relay contract gives those two fields to
 // the account-manifest announcement alone. A refusal built before any artifact
 // has been read must therefore say nothing about an epoch: a present zero
 // would be this signer claiming the first key epoch of an account it read

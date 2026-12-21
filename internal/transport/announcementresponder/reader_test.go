@@ -1,16 +1,19 @@
 package announcementresponder_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
@@ -333,5 +336,104 @@ func requireStillRunning(t *testing.T, self *harness) {
 	case err := <-self.outcome:
 		t.Fatalf("the process ended: %v", err)
 	default:
+	}
+}
+
+// The two codes that say the Hub will not serve this signer at all still end
+// only the attempt before the handshake, but they are logged at Error with a
+// hint at what an operator has to fix: a reconnect alone will not.
+//
+//nolint:paralleltest // swaps the global zerolog writer for each case.
+func TestARefusingCodeBeforeTheHandshakeIsLoggedWithAHint(t *testing.T) {
+	for _, tc := range []struct {
+		code pairing.ErrorCode
+		hint string
+	}{
+		{code: pairing.ErrorUnsupportedProtocol, hint: "does not speak this signer's protocol"},
+		{code: pairing.ErrorIdentityMismatch, hint: "does not recognise this signer"},
+	} {
+		code, hint := tc.code, tc.hint
+
+		t.Run(code.String(), func(t *testing.T) {
+			logs := captureLogs(t)
+
+			dialer := alwaysOpens()
+			self := newHarness(t, dialer, nil)
+			self.pairings.appear()
+			self.expectMaybeSessions(t)
+
+			self.start(t)
+
+			stream := dialer.stream(t, 0)
+			self.awaitHello(t, stream)
+			stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameError, Error: &pairing.ProtocolError{Code: code}})
+
+			dialer.stream(t, 1)
+			requireStillRunning(t, self)
+			requireErrorLine(t, logs, hint)
+		})
+	}
+}
+
+// A Hub repeating protocol errors this signer does not act on cannot buy a
+// log line per frame: the lines are throttled on a plane of their own, and
+// each names the numeric code and the frame kind and nothing the Hub chose,
+// not even the identifiers it put beside the code.
+//
+//nolint:paralleltest // swaps the global zerolog writer for each case.
+func TestProtocolErrorsThisSignerDoesNotActOnAreLoggedWithinABudget(t *testing.T) {
+	for _, code := range []pairing.ErrorCode{pairing.ErrorUnsupportedMessage, pairing.ErrorCode(99)} {
+		t.Run(code.String(), func(t *testing.T) {
+			logs := captureLogs(t)
+
+			dialer := alwaysOpens()
+			self := newHarness(t, dialer, nil)
+			self.pairings.appear()
+			self.expectSession(t)
+
+			self.start(t)
+
+			stream := dialer.stream(t, 0)
+			self.handshake(t, stream)
+			self.awaitStatus(t, announcementresponder.StatusConnected)
+
+			attempt := ids.AttemptID(uuid.New())
+			account := ids.AccountID(uuid.New())
+
+			const sent = 40
+			for range sent {
+				stream.push(t, pairing.HubFrame{
+					Kind:  pairing.HubFrameError,
+					Error: &pairing.ProtocolError{Code: code, AttemptID: attempt, AccountID: account},
+				})
+			}
+
+			// A heartbeat after them: once it is read, every error before it
+			// was handled.
+			stream.push(t, pairing.HubFrame{Kind: pairing.HubFrameHeartbeat, Heartbeat: &pairing.Heartbeat{
+				SignerID: self.identity.meta.SignerID, SessionGeneration: 8,
+			}})
+			require.Eventually(t, func() bool { return len(stream.inbound) == 0 }, patience, tick/2)
+			time.Sleep(5 * tick)
+
+			wantCode := fmt.Sprintf(`"code":%d`, uint32(code))
+			lines := 0
+
+			for line := range strings.SplitSeq(logs.String(), "\n") {
+				if !strings.Contains(line, wantCode) {
+					continue
+				}
+
+				lines++
+
+				require.Contains(t, line, `"frame":"error"`)
+				require.NotContains(t, line, attempt.String(), "a peer identifier reached the log")
+				require.NotContains(t, line, account.String(), "a peer identifier reached the log")
+			}
+
+			require.Positive(t, lines, "the code was not logged at all")
+			require.Less(t, lines, sent, "every protocol error earned its own log line")
+			requireStillRunning(t, self)
+		})
 	}
 }

@@ -95,6 +95,9 @@ type session struct {
 	// unknownFrames counts the frames this session did not recognise, for the
 	// same throttle, on a plane of its own.
 	unknownFrames atomic.Int64
+	// ignoredErrors counts the protocol errors this session does not act on,
+	// for the same throttle, on a plane of its own.
+	ignoredErrors atomic.Int64
 
 	// refusals is the session-scope refusalMemory: a reconnect forgets it,
 	// which costs one re-run per control per session and no more.
@@ -340,18 +343,22 @@ func (s *Supervisor) fence(ctx context.Context, pinned *pairing.HubPairing) (*pa
 // which the Hub fences on, so a replayed SignerHello carries a generation the
 // Hub has already seen.
 //
-// Every refusal of the Hub's hello below is process-terminal. An invalid
-// signed handshake, a pinned identity that does not match and an unsupported
-// mandatory version all fail closed and end the process; none of
-// them is something a reconnect could repair.
+// Every refusal of the Hub's hello below fails closed: nothing it says is
+// trusted or recorded, and the attempt ends. None of them ends the process --
+// an invalid signed handshake, a pinned identity that does not match, an
+// unsupported protocol version or a hello this signer cannot read all end
+// the attempt (errHubHelloFailed), logged at Error, and the worker connects
+// again at the ordinary backoff. The management API keeps serving, and a Hub
+// that is fixed or replaced is picked up without a restart. Only local
+// invariants -- the fence, the identity read, the signing -- end the process.
 //
-// The Hub's own refusal of THIS signer's hello is the exception, and it never
-// ends the process (refuse, support.go): one that verifies ends the attempt as
-// refused, and one that does not is an ordinary failed attempt. Any other
-// frame in place of the hello -- a protocol error, whatever its code, or a
-// frame this build does not recognise -- ends the attempt the same ordinary
-// way: until the handshake completes, nothing else is a valid answer, and the
-// UNSUPPORTED_MESSAGE answer belongs to an established session.
+// The Hub's own refusal of THIS signer's hello never ends the process either
+// (refuse, support.go): one that verifies ends the attempt as refused, and one
+// that does not is an ordinary failed attempt. Any other frame in place of the
+// hello -- a protocol error, whatever its code, or a frame this build does not
+// recognise -- ends the attempt the same way: until the handshake completes,
+// nothing else is a valid answer, and the UNSUPPORTED_MESSAGE answer belongs
+// to an established session.
 func (s *Supervisor) handshake(
 	ctx context.Context,
 	stream Stream,
@@ -385,20 +392,11 @@ func (s *Supervisor) handshake(
 
 	frame, err := recvWithin(bounded, stream, s.deps.Config.HandshakeTimeout)
 	if err != nil {
-		// A frame outside the contract is the same failure here as it is
-		// mid-session, and it has to be classified the same way (section
-		// 12.1). Left as an ordinary error it would read as a broken
-		// connection, and this signer would reconnect for as long as the Hub
-		// kept speaking something it cannot parse.
-		if errors.Is(err, pairing.ErrUnmappableFrame) {
-			return terminalWrap(err)
-		}
-
-		return err
+		return helloReadFailure(frame, err)
 	}
 
 	if frame.Kind == pairing.HubFrameUpdateRequired {
-		return s.refuse(bounded, frame, pinned, metadata, challenge)
+		return s.refuse(ctx, frame, pinned, metadata, challenge)
 	}
 
 	if frame.Kind != pairing.HubFrameHello {
@@ -416,19 +414,25 @@ func (s *Supervisor) handshake(
 	// write a row. Both are recorded before the session serves, so the API
 	// never shows an earlier answer beside a session this one replaced. The
 	// policy fetch starts after the answer is recorded, so the policy finds
-	// the record it is stored beside, and runs off the session path.
-	s.recordHubName(bounded, *frame.Hello)
-	s.recordAdmission(bounded, pinned.HubID, *frame.Hello)
-	s.fetchPolicy(bounded, pinned)
+	// the record it is stored beside, and runs off the session path. Each
+	// record has a bound of its own (answerRecordBound) rather than what is
+	// left of the handshake's: a slow exchange must not leave the record no
+	// time at all.
+	s.recordHubName(ctx, *frame.Hello)
+	s.recordAdmission(ctx, pinned.HubID, *frame.Hello)
+	s.fetchPolicy(ctx, pinned)
 
 	return nil
 }
 
 // recordHubName stores an authenticated peer's name verdict. Failure is logged
-// without ending the session; the next hello can supply it again.
-// Use the handshake deadline because the shared settings row can be locked by an
-// API request, and this write must not make the connect phase unbounded.
+// without ending the session; the next hello can supply it again. The write
+// runs under answerRecordBound because the shared settings row can be locked
+// by an API request, and this write must not make the connect phase unbounded.
 func (s *Supervisor) recordHubName(ctx context.Context, hello pairing.HubHello) {
+	ctx, cancel := context.WithTimeout(ctx, answerRecordBound)
+	defer cancel()
+
 	name, status := usableHubAnswer(hello)
 
 	err := s.deps.Settings.SetHubName(ctx, name, status, s.clock())
@@ -595,14 +599,14 @@ func verifyHubHello(
 
 	switch {
 	case hello.HubID != pinned.HubID:
-		return terminal("hub hello names hub %s, this signer is paired with %s", hello.HubID, pinned.HubID)
+		return helloFailed("hub hello names hub %s, this signer is paired with %s", hello.HubID, pinned.HubID)
 	case !bytes.Equal(hello.HubIdentityPublicKey, pinned.IdentityPublicKey):
-		return terminal("hub hello carries an identity key this signer did not pin")
+		return helloFailed("hub hello carries an identity key this signer did not pin")
 	case !protocol.SupportsSignerProtocol(hello.ProtocolVersion):
-		return terminal("hub speaks signer protocol %d, this signer speaks %v",
+		return helloFailed("hub speaks signer protocol %d, this signer speaks %v",
 			hello.ProtocolVersion, protocol.SignerProtocolVersions())
 	case hello.SignerID != metadata.SignerID:
-		return terminal("hub hello is addressed to signer %s, this signer is %s", hello.SignerID, metadata.SignerID)
+		return helloFailed("hub hello is addressed to signer %s, this signer is %s", hello.SignerID, metadata.SignerID)
 
 	// The freshness pair. The echo is the load-bearing half: every other
 	// field this body binds is constant across connections, so without it a
@@ -610,9 +614,9 @@ func verifyHubHello(
 	// and it is checked separately so a stale hello is named as stale
 	// rather than reported as a signature failure.
 	case !bytes.Equal(hello.Nonce, challenge):
-		return terminal("hub hello does not echo this session's challenge")
+		return helloFailed("hub hello does not echo this session's challenge")
 	case absSkew(now.UnixMilli(), hello.SentAtUnixMs) > helloSkew:
-		return terminal("hub hello was sent outside the %s freshness window", helloSkew)
+		return helloFailed("hub hello was sent outside the %s freshness window", helloSkew)
 	}
 
 	// The Hub's release and its support status come from the frame: they
@@ -621,7 +625,7 @@ func verifyHubHello(
 	// as malformed rather than reported as a signature failure.
 	err := validHubSupport(hello.HubRelease, hello.Support)
 	if err != nil {
-		return terminalWrap(werr.Wrapf(err, "validating the hub hello"))
+		return werr.Wrapf(errors.Join(errHubHelloFailed, err), "validating the hub hello")
 	}
 
 	// The signature covers the values exactly as received, a state this
@@ -642,10 +646,35 @@ func verifyHubHello(
 
 	err = body.Verify(identity.PublicKey(pinned.IdentityPublicKey))
 	if err != nil {
-		return terminalWrap(werr.Wrapf(err, "verifying the hub hello"))
+		return werr.Wrapf(errors.Join(errHubHelloFailed, err), "verifying the hub hello")
 	}
 
 	return nil
+}
+
+// helloReadFailure classifies a read that failed in place of the Hub's hello.
+// A hello this signer could not read, or a frame outside the contract, is
+// named as the Hub's failure rather than left to read as a broken
+// connection: the attempt ends all the same, but the line says why at Error.
+func helloReadFailure(frame pairing.HubFrame, err error) error {
+	if errors.Is(err, pairing.ErrUnmappableFrame) ||
+		(frame.Kind == pairing.HubFrameHello && errors.Is(err, pairing.ErrUndecodableFrame)) {
+		return werr.Wrapf(errors.Join(errHubHelloFailed, err), "reading the hub hello")
+	}
+
+	return err
+}
+
+// errHubHelloFailed ends an attempt whose hello exchange failed on the Hub's
+// side: a hello that does not verify, does not decode or is not this
+// pairing's, or a protocol error saying the Hub will not serve this signer.
+// It is never process-terminal; the supervisor logs it at Error, because a
+// reconnect alone will not repair it.
+var errHubHelloFailed = errors.New("the Hub's hello failed")
+
+// helloFailed builds an errHubHelloFailed with the reason.
+func helloFailed(format string, args ...any) error {
+	return werr.Wrapf(errHubHelloFailed, format, args...)
 }
 
 // errHelloUnanswered ends an attempt whose hello the Hub answered with a
@@ -653,14 +682,28 @@ func verifyHubHello(
 var errHelloUnanswered = errors.New("the Hub did not answer this signer's hello")
 
 // unansweredHello names what came instead of the hello: the frame's kind, and
-// for a protocol error its code's number, and nothing the Hub wrote.
+// for a protocol error its code's number, and nothing the Hub wrote. The two
+// codes that say the Hub will not serve this signer at all carry a hint and
+// are logged at Error; the attempt ends either way.
 func unansweredHello(frame pairing.HubFrame) error {
-	if frame.Kind == pairing.HubFrameError && frame.Error != nil {
-		return werr.Wrapf(errHelloUnanswered, "the Hub sent protocol error code %d in place of its hello",
-			uint32(frame.Error.Code))
+	if frame.Kind != pairing.HubFrameError || frame.Error == nil {
+		return werr.Wrapf(errHelloUnanswered, "the Hub sent a frame of kind %q in place of its hello", frame.Kind)
 	}
 
-	return werr.Wrapf(errHelloUnanswered, "the Hub sent a frame of kind %q in place of its hello", frame.Kind)
+	code := uint32(frame.Error.Code)
+
+	switch frame.Error.Code { //nolint:exhaustive // only the two codes that refuse the signer outright carry a hint.
+	case pairing.ErrorUnsupportedProtocol:
+		return werr.Wrapf(errors.Join(errHelloUnanswered, errHubHelloFailed),
+			"the Hub answered the hello with protocol error code %d: it does not speak this signer's protocol "+
+				"version, so this release or the Hub needs an update", code)
+	case pairing.ErrorIdentityMismatch:
+		return werr.Wrapf(errors.Join(errHelloUnanswered, errHubHelloFailed),
+			"the Hub answered the hello with protocol error code %d: it does not recognise this signer, "+
+				"which is not enrolled with it or was removed from its catalogue", code)
+	default:
+		return werr.Wrapf(errHelloUnanswered, "the Hub sent protocol error code %d in place of its hello", code)
+	}
 }
 
 // errSupportMalformed is the leaf of a support status that cannot be a valid
@@ -868,6 +911,7 @@ func (s *Supervisor) newSession(
 		envelopeRefusals: atomic.Int64{},
 		controlRefusals:  atomic.Int64{},
 		unknownFrames:    atomic.Int64{},
+		ignoredErrors:    atomic.Int64{},
 		refusals:         refusalMemory{mu: sync.Mutex{}, answers: nil},
 		sendLease:        make(chan struct{}, 1),
 		cancel:           cancel,

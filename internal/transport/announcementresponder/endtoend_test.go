@@ -100,6 +100,56 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 		self.steps.recorded())
 }
 
+// A refusal travels the real wire as well: the Hub's UpdateRequired, signed
+// with the pinned key over this attempt's challenge, decodes through the
+// generated bindings and the adapter, verifies, is recorded, and switches the
+// worker to the refused retry -- no second connection follows inside the
+// ordinary backoff, and the process stays up.
+func TestARefusalOverTheRealWireIsVerifiedAndSlowsTheRetry(t *testing.T) {
+	t.Parallel()
+
+	relay := relaytest.Start(t)
+
+	self := newHarness(t, nil, nil)
+	self.pairings.endpoint = relay.Address()
+	self.pairings.appear()
+	self.useDialer(
+		t,
+		entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
+	)
+
+	self.start(t)
+
+	relay.AwaitConnection(t)
+
+	hello := relay.ReceiveHello(t)
+	shape := self.hub.refusal(self.identity.meta.SignerID, hello.GetHubNonce())
+	relay.Send(t, relaytest.UpdateRequiredFrame(*shape.frame(t).UpdateRequired))
+
+	require.Eventually(t, func() bool { return len(self.support.recorded()) > 0 },
+		patience, tick/2, "the refusal over the wire was not recorded")
+
+	records := self.support.recorded()
+	require.Equal(t, &pairing.SupportRefusal{
+		MinimumRelease: shape.body.MinimumRelease,
+		Reason:         shape.body.Reason,
+		Detail:         shape.body.Detail,
+	}, records[0].answer.Refusal)
+
+	self.awaitStatus(t, announcementresponder.StatusBackoff)
+
+	// The ordinary backoff in this suite is two ticks; the refused interval
+	// is an hour.
+	select {
+	case <-relay.Opened():
+		t.Fatal("a verified refusal over the wire was retried at the reconnect pace")
+	case <-time.After(20 * tick):
+	}
+
+	requireStillRunning(t, self)
+	require.NoError(t, self.stop(t))
+}
+
 // The policy travels the real wire too: the contract's own SignerSupportService
 // on the relay listener, the real adapter over the same TLS trust as the
 // session, and the session's verification of what came back.

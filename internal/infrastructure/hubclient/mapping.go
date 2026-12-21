@@ -44,7 +44,7 @@ func encodeSignerFrame(
 	case pairing.SignerFrameUnknown, "":
 		return nil, unmappable("outbound frame has no class")
 	default:
-		return nil, unmappable("outbound frame class %q is not in the V1 contract", frame.Kind)
+		return nil, unmappable("outbound frame class %q is not in the relay contract", frame.Kind)
 	}
 }
 
@@ -179,7 +179,7 @@ func encodeResponse(response *pairing.ControlResponse) (*relayv1.SignerFrame, er
 	case pairing.ResponseTransactionResult:
 		frame.SetTransactionResult(relayv1.TransactionResult_builder{Canonical: response.Artifact.Canonical}.Build())
 	default:
-		return nil, unmappable("response class %q is not in the V1 contract", response.Class)
+		return nil, unmappable("response class %q is not in the relay contract", response.Class)
 	}
 
 	return frame, nil
@@ -268,7 +268,7 @@ func encodeUUID(value uuid.UUID) []byte {
 	return value[:]
 }
 
-// unmappable reports a frame outside the V1 contract, always through the
+// unmappable reports a frame outside the relay contract, always through the
 // domain's own sentinel: the session above classifies on it, and a mapping
 // failure that did not carry it would be read as an ordinary read error and
 // retried forever against a Hub speaking something this signer cannot map.

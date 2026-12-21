@@ -296,7 +296,7 @@ func TestAnAdmittedEnvelopeIsAcknowledgedAndReachesTheAttempt(t *testing.T) {
 }
 
 // Every hostile envelope, each bending ONE thing about a well-formed one, and
-// each answered with the code whose action the V1 contract fixes. None of them
+// each answered with the code whose action the relay contract fixes. None of them
 // reaches the native computation.
 func TestEveryHostileEnvelopeIsRefusedByItsOwnCode(t *testing.T) {
 	t.Parallel()

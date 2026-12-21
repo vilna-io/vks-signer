@@ -66,7 +66,7 @@ func TestAWorkerAnswerReachesTheHub(t *testing.T) {
 
 // A worker names the announcement it refuses; the SESSION names itself. The
 // worker has no transport to learn its own generation from, so a refusal that
-// carried neither would reach the Hub without the correlation the V1 contract
+// carried neither would reach the Hub without the correlation the relay contract
 // asks for.
 func TestAWorkerRefusalCarriesThisSessionsIdentity(t *testing.T) {
 	t.Parallel()

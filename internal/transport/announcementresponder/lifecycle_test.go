@@ -187,12 +187,14 @@ func TestSupervisorTerminatesWhenTheFenceDoesNotAdvance(t *testing.T) {
 	require.Zero(t, dialer.callCount(), "the supervisor connected under a fence that did not advance")
 }
 
-// The four hostile hellos. Each substitutes exactly one value; every one of
-// them must end the PROCESS, because none of them is something a reconnect
-// could repair.
-func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
-	t.Parallel()
-
+// The hostile hellos. Each substitutes exactly one value, and none of them is
+// trusted: the attempt ends, nothing the hello says is recorded, and the
+// reason is logged at Error. The process stays up and connects again at the
+// ordinary backoff -- a Hub that sends a hello this signer cannot accept is a
+// Hub to keep trying, not a reason to stop serving the management API.
+//
+//nolint:paralleltest // swaps the global zerolog writer for each case.
+func TestAHostileHubHelloEndsOnlyTheAttempt(t *testing.T) {
 	cases := []struct {
 		name    string
 		mutate  func(t *testing.T, self *harness, shape *helloShape)
@@ -368,7 +370,7 @@ func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+			logs := captureLogs(t)
 
 			dialer := alwaysOpens()
 			self := newHarness(t, dialer, nil)
@@ -384,11 +386,41 @@ func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
 			tc.mutate(t, self, &shape)
 			stream.push(t, helloFrame(shape.sign(t)))
 
-			err := self.failure(t)
-			require.Error(t, err)
-			require.ErrorContains(t, err, tc.message)
+			dialer.stream(t, 1)
+			requireStillRunning(t, self)
+			require.Empty(t, self.support.recorded(), "a hostile hello was recorded")
+			require.Empty(t, self.settings.recorded(), "a hostile hello's name answer was recorded")
+			requireErrorLine(t, logs, tc.message)
 		})
 	}
+}
+
+// captureLogs points the global logger at a buffer for the rest of the test.
+func captureLogs(t *testing.T) *syncBuffer {
+	t.Helper()
+
+	logs := &syncBuffer{mu: sync.Mutex{}, buffer: bytes.Buffer{}}
+	previous := log.Logger
+	log.Logger = zerolog.New(logs)
+
+	t.Cleanup(func() { log.Logger = previous })
+
+	return logs
+}
+
+// requireErrorLine waits for an Error-level line whose error names want.
+func requireErrorLine(t *testing.T, logs *syncBuffer, want string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		for line := range strings.SplitSeq(logs.String(), "\n") {
+			if strings.Contains(line, `"level":"error"`) && strings.Contains(line, want) {
+				return true
+			}
+		}
+
+		return false
+	}, patience, tick/2, "no Error line names %q", want)
 }
 
 // oneByteOff returns an identifier that differs from value in its last byte.
@@ -886,10 +918,11 @@ func TestACapturedHubHelloCannotAuthenticateTheNextHandshake(t *testing.T) {
 
 	dialer.stream(t, 1).push(t, helloFrame(captured))
 
-	err := self.failure(t)
-
-	require.Error(t, err)
-	require.ErrorContains(t, err, "does not echo this session's challenge")
+	// Refused: the attempt ends, and the next one draws yet another
+	// challenge.
+	third := self.awaitHello(t, dialer.stream(t, 2))
+	require.NotEqual(t, second.HubNonce, third.HubNonce)
+	requireStillRunning(t, self)
 }
 
 // The challenge is fresh per connection and wide enough to be one.
@@ -1024,13 +1057,13 @@ func TestAStopDuringTheHandshakeIsPrompt(t *testing.T) {
 		"the stop waited out the handshake bound instead of cancelling it")
 }
 
-// A session frame the adapter could not map is process-terminal during the
-// handshake as well as during an established session; reconnecting cannot
-// repair the contract. A frame of a class this build does not know is not
-// one of these: before the handshake it ends only the attempt
-// (reader_test.go).
-func TestAnUnmappableFrameDuringTheHandshakeEndsTheProcess(t *testing.T) {
-	t.Parallel()
+// A frame the adapter could not map during the handshake ends the attempt,
+// as every other failure of the Hub's hello does: the worker connects again
+// at the ordinary backoff and logs why at Error, and the process stays up.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAnUnmappableFrameDuringTheHandshakeEndsOnlyTheAttempt(t *testing.T) {
+	logs := captureLogs(t)
 
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
@@ -1043,14 +1076,61 @@ func TestAnUnmappableFrameDuringTheHandshakeEndsTheProcess(t *testing.T) {
 	self.awaitHello(t, stream)
 
 	stream.failNextRead(pairing.HubFrame{},
-		werr.Wrapf(pairing.ErrUnmappableFrame, "decoding hub_release_version"))
+		werr.Wrapf(pairing.ErrUnmappableFrame, "the Hub session frame violates the protobuf contract"))
 
-	err := self.failure(t)
+	dialer.stream(t, 1)
+	requireStillRunning(t, self)
+	requireErrorLine(t, logs, "violates the protobuf contract")
+}
 
-	require.Error(t, err)
-	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
-	require.Less(t, dialer.callCount(), 3,
-		"an unmappable frame during the handshake was retried as if it were a network failure")
+// A hub hello the adapter could not read keeps its kind, and it is an
+// ordinary failed attempt too, logged at Error.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAnUndecodableHubHelloEndsOnlyTheAttempt(t *testing.T) {
+	logs := captureLogs(t)
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.awaitHello(t, stream)
+
+	stream.failNextRead(pairing.HubFrame{Kind: pairing.HubFrameHello},
+		werr.Wrapf(pairing.ErrUndecodableFrame, "decoding hub_release_version"))
+
+	dialer.stream(t, 1)
+	requireStillRunning(t, self)
+	require.Empty(t, self.support.recorded())
+	requireErrorLine(t, logs, "decoding hub_release_version")
+}
+
+// Inside a session a second hello ends the session whether or not it decoded:
+// a malformed one is out of place exactly as a well-formed one is.
+func TestAnUndecodableSecondHelloEndsOnlyTheSession(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.failNextRead(pairing.HubFrame{Kind: pairing.HubFrameHello},
+		werr.Wrapf(pairing.ErrUndecodableFrame, "decoding hub_id"))
+
+	self.handshake(t, dialer.stream(t, 1))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+	requireStillRunning(t, self)
 }
 
 // An attempt-terminal code that names NO attempt is informational, and the

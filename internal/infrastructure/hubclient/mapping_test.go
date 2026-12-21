@@ -961,22 +961,32 @@ func TestAHubHelloWithNoNameAnswerDecodesAsUnspecified(t *testing.T) {
 	require.Equal(t, pairing.SignerNameUnspecified, decoded.Hello.SignerNameStatus)
 }
 
-// A hub hello whose release field is outside the contract is refused at the
-// decode, like any other field the contract fixes the form of.
-func TestAHubHelloWithAMalformedReleaseIsUnmappable(t *testing.T) {
+// A hub hello with a field outside the contract does not decode, and it keeps
+// its kind, as a refusal does: a hello this signer cannot read is one failed
+// attempt, never a reason to end the process.
+func TestAMalformedHubHelloIsUndecodableAndKeepsItsKind(t *testing.T) {
 	t.Parallel()
 
-	wire := supportedHubHello()
-	wire.SetHubReleaseVersion("v1.0.0")
+	cases := map[string]func(*relayv1.HubHello){
+		"a release with a v":     func(w *relayv1.HubHello) { w.SetHubReleaseVersion("v1.0.0") },
+		"no latest release":      func(w *relayv1.HubHello) { w.GetSupport().SetLatestRelease("") },
+		"a five-byte hub id":     func(w *relayv1.HubHello) { w.SetHubId([]byte{1, 2, 3, 4, 5}) },
+		"a three-byte signer id": func(w *relayv1.HubHello) { w.SetSignerId([]byte{1, 2, 3}) },
+	}
 
-	_, err := decodeHubHello(wire)
-	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 
-	wire = supportedHubHello()
-	wire.GetSupport().SetLatestRelease("")
+			wire := supportedHubHello()
+			mutate(wire)
 
-	_, err = decodeHubHello(wire)
-	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+			decoded, err := decodeHubHello(wire)
+			require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+			require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+			require.Equal(t, pairing.HubFrameHello, decoded.Kind)
+		})
+	}
 }
 
 // supportedHubHello is a hub hello carrying only the fields every protocol 2

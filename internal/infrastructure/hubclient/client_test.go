@@ -119,6 +119,32 @@ func TestFramesANewerHubSendsReachTheSessionWithTheirClass(t *testing.T) {
 	require.Equal(t, pairing.HubFrameError, received.Kind)
 }
 
+// A hub hello that breaks the protobuf contract on the wire keeps its kind and
+// reports the undecodable sentinel, never the unmappable one that ends the
+// process: the session gives up the attempt and connects again.
+func TestAHubHelloOutsideTheContractKeepsItsKindOnTheWire(t *testing.T) {
+	t.Parallel()
+
+	relay := relaytest.Start(t)
+
+	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
+		Connect(t.Context(), relay.Address())
+	require.NoError(t, err)
+
+	defer func() { require.NoError(t, stream.Close()) }()
+
+	relay.AwaitConnection(t)
+
+	frame := &relayv1.HubFrame{}
+	frame.SetHubHello(relayv1.HubHello_builder{HubId: []byte{1, 2, 3, 4, 5}}.Build())
+	relay.Send(t, frame)
+
+	received, err := stream.Recv()
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.HubFrameHello, received.Kind)
+}
+
 // A Hub that ends the stream reports an unwrapped io.EOF, which is what lets
 // the session tell an ordinary end from a failure.
 func TestAnEndedStreamReportsAnOrdinaryEnd(t *testing.T) {
