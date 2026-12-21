@@ -13,7 +13,7 @@ import (
 // that fences out every older stream of the same identity.
 //
 // The direction is worth stating plainly, because the wire field is named
-// hub_nonce and the frozen V1 layout predates the decision: the SIGNER draws
+// hub_nonce, a name older than this direction: the SIGNER draws
 // those bytes and the HUB echoes them back in its own hello, where its
 // signature covers them. That echo is what makes the Hub's signature fresh.
 // The signer's own freshness comes from the session generation instead, which

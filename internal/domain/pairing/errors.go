@@ -85,8 +85,11 @@ var (
 	ErrDirectoryUnreachable = errors.New("the Hub could not be reached to resolve this attempt's participants")
 )
 
-// Malformed session-plane fields are process-terminal: the signer cannot
-// safely continue a session whose own frames it cannot read. A frame class this
+// Malformed session-plane fields inside an established session are
+// process-terminal: the signer cannot safely continue a session whose own
+// frames it cannot read. A Hub hello or refusal that fails to decode is the
+// exception: before the handshake it ends the attempt, inside a session it ends
+// the session. A frame class this
 // build does not know is neither of these: it decodes as HubFrameUnknown.
 //
 // Malformed payloads in known attempt-frame classes are different: they refuse

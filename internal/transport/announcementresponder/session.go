@@ -329,7 +329,7 @@ func (s *Supervisor) fence(ctx context.Context, pinned *pairing.HubPairing) (*pa
 
 // handshake sends this signer's signed hello and validates the Hub's.
 //
-// The signer speaks first, and it speaks a CHALLENGE. The frozen V1 wire gives
+// The signer speaks first, and it speaks a CHALLENGE. The relay contract gives
 // SignerHello a hub_nonce field and HubHello a nonce field; this signer fills
 // the first with fresh random bytes and requires the second to echo them
 // byte-for-byte. Because HubHelloBody signs the nonce, that echo is what makes
@@ -417,7 +417,8 @@ func (s *Supervisor) handshake(
 	// the record it is stored beside, and runs off the session path. Each
 	// record has a bound of its own (answerRecordBound) rather than what is
 	// left of the handshake's: a slow exchange must not leave the record no
-	// time at all.
+	// time at all. The two writes run one after the other, so a slow database
+	// delays the session start by up to twice that bound.
 	s.recordHubName(ctx, *frame.Hello)
 	s.recordAdmission(ctx, pinned.HubID, *frame.Hello)
 	s.fetchPolicy(ctx, pinned)

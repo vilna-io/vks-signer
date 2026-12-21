@@ -177,7 +177,7 @@ type SigningResult struct {
 	Completed bool
 	// Result is the exact canonical TransactionResult and carries no identity
 	// signature: the result payload is not a signed decision artifact,
-	// and the V1 wire message carries the
+	// and the relay message carries the
 	// canonical bytes alone.
 	Result          []byte
 	RawTransaction  []byte
