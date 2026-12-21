@@ -61,10 +61,11 @@ mandatory while this release still connects, possibly until a deadline. Every
 answer the signer accepted is stored: a negative deadline is stored as `0`
 (none), and U+0000 in reason or detail, which PostgreSQL text cannot hold, as
 U+FFFD, cut back to the byte limit at a character boundary.
-Recording an answer never touches the policy. The policy is stored as received
-(canonical bytes and the Hub's signature, so a reader decodes and verifies them
-again) with its issue time, and is replaced only by a policy issued strictly
-later, in a single statement. Times are Unix milliseconds. Its down drops the
+Recording an answer never touches the policy. The worker verifies the policy
+against the pinned Hub key before it stores it, and stores it as received
+(canonical bytes and the Hub's signature) with its issue time; the API decodes
+the stored bytes to render them and does not verify them again. A policy is
+replaced only by one issued strictly later, in a single statement. Times are Unix milliseconds. Its down drops the
 table: the worker records all of it again on its next handshake and policy
 fetch.
 

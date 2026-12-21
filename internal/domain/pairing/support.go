@@ -57,9 +57,10 @@ type SupportAnswer struct {
 }
 
 // SupportPolicy is the latest verified support policy, kept as it arrived:
-// the canonical bytes and the Hub's signature over them, so a reader decodes
-// and verifies them again rather than trusting a projection. IssuedAtUnixMs
-// is the policy's own issue time, the value the "never older" rule compares.
+// the canonical bytes and the Hub's signature over them. The worker verifies
+// it against the pinned Hub key before storing it; a reader decodes the bytes
+// to render them and does not verify them again. IssuedAtUnixMs is the
+// policy's own issue time, the value the "never older" rule compares.
 type SupportPolicy struct {
 	Signed         SignedArtifact
 	IssuedAtUnixMs int64

@@ -67,7 +67,7 @@ Stop API and worker before maintenance or recovery. Back up PostgreSQL, the exis
 
 ## Updates
 
-Install updates promptly after reviewing compatibility and security notes. This is an early version with a short support window, set by the Hub operator and currently about ten days. The Hub announces deadlines in advance, and mandatory updates are also announced in the release notes. `GET /v1/hub-support` shows what the Hub last said about the running release; see [releases and Hub support](overview.md#releases-and-hub-support). Stop the writers before taking a [coherent backup](postgres.md#coordinated-backup-and-restore); leave PostgreSQL running for the database dump:
+Install updates promptly after reviewing compatibility and security notes. This is an early version with a short support window, set by the Hub operator. The Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. `GET /v1/hub-support` shows what the Hub last said about the running release; see [releases and Hub support](overview.md#releases-and-hub-support). Stop the writers before taking a [coherent backup](postgres.md#coordinated-backup-and-restore); leave PostgreSQL running for the database dump:
 
 ```sh
 docker compose stop api signer

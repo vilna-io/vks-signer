@@ -20,7 +20,7 @@ cp .env.example .env
 chmod 0600 .env
 ```
 
-The API requires local authentication. Keep the node up to date using the documented update steps. This is an early version with a short support window: the Hub announces deadlines in advance, and mandatory updates are also announced in the release notes. See [releases and Hub support](docs/overview.md#releases-and-hub-support).
+The API requires local authentication. Keep the node up to date using the documented update steps. This is an early version with a short support window: the Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. See [releases and Hub support](docs/overview.md#releases-and-hub-support).
 
 ## Binaries
 
