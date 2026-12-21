@@ -156,6 +156,13 @@ jobs:
           # The index digest is what gets signed and what operators pin; a tag can move.
           digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{.Manifest.Digest}}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          # Sign only an index that lists exactly the two images this job pushed.
+          listed=$(docker buildx imagetools inspect "$image@$digest" --raw | jq -r '.manifests[].digest' | sort)
+          expected=$(printf '%s\n' "$(cat amd64.digest)" "$(cat arm64.digest)" | sort)
+          if [[ "$listed" != "$expected" ]]; then
+            printf 'Index %s lists:\n%s\nexpected:\n%s\n' "$digest" "$listed" "$expected" >&2
+            exit 1
+          fi
           printf 'image=%s\ndigest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
       - name: Sign the image index and record its digest
         shell: bash

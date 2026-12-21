@@ -17,7 +17,7 @@ test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.open
 echo "SIGNER_IMAGE=$IMAGE"
 ```
 
-Stop if `cosign verify` or the label check fails. Then download the deployment files of that image's source revision into a new directory:
+Stop if `cosign verify` or the label check fails. Images published before the first signed release carry no signature, so `cosign verify` and `update.sh` refuse them; install a signed release instead. Then download the deployment files of that image's source revision into a new directory:
 
 ```sh
 mkdir -m 0700 vks-signer
@@ -84,24 +84,27 @@ Stop API and worker before maintenance or recovery. Back up PostgreSQL, the exis
 
 Install updates promptly after reviewing compatibility and security notes. This is an early version with a short support window, set by the Hub operator. The Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. `GET /v1/hub-support` shows what the Hub last said about the running release; see [releases and Hub support](overview.md#releases-and-hub-support).
 
-Update with `update.sh` from the deployment directory, naming the release tag:
+Update with `update.sh` from the deployment directory, as the owner of `.env`, naming the release tag:
 
 ```sh
 ./update.sh --signer vX.Y.Z
 ```
 
-Add `--ui vA.B.C` to move the self-hosted UI as well, and `--backup-dir DIR` to choose where the backup goes. The script reads nothing from the Hub and changes nothing until every check passes:
+Add `--ui vA.B.C` to move the self-hosted UI as well, and `--backup-dir DIR` to choose where the backup goes. The script reads nothing from the Hub and changes nothing until every check passes. A node running an image published before the first signed release updates the same way: the script reads its release from the image label and refuses only the unsigned target.
 
-1. It reads the running release from the version label of the image `SIGNER_IMAGE` names. An image without a release label, such as one built from source, reads as unknown, and the update goes ahead after confirmation.
-2. It refuses a release lower than the running one, resolves the tag to its image index digest, verifies that digest's signature with the release workflow identity shown in [installation](#first-launch), and requires the verified image's version label to equal the tag. Releases compare by their numbers, without the `v` and any pre-release suffix.
-3. It prints the verified digests and asks for confirmation; `--yes` skips the question.
+1. It reads the running release from the version label of the running `signer` container, or else of the image `SIGNER_IMAGE` names. If neither has a release label, for example an image built from source, a downgrade cannot be ruled out: the script asks a separate question that `--yes` does not answer, and refuses without an answer unless `--allow-downgrade` is given.
+2. It refuses a release lower than the running one, resolves the tag to its image index digest, verifies that digest's signature with the release workflow identity shown in [installation](#first-launch), and requires the verified image's version label to equal the tag. Releases compare by their numbers, without the `v` and any pre-release suffix, so a pre-release of the running release is accepted.
+3. It prints the verified digests and asks for confirmation.
 4. It stops `api` and `signer` and takes the [coordinated backup](postgres.md#coordinated-backup-and-restore): database dump, data directory (with `sudo` unless run as root), deployment files and `.env`, migration table and image list. The backup goes into a new private temporary directory unless `--backup-dir` names one.
-5. It pins `SIGNER_IMAGE` (and `SIGNER_UI_IMAGE`) to `repository@digest` in `.env`.
-6. It pulls the verified images and runs `docker compose up -d --wait` with the profiles in `COMPOSE_PROFILES`; Compose applies migrations before either runtime starts.
+5. It waits until you type `stored`. Encrypt the backup and move it to protected storage first: it holds database passwords and key material. Any other answer stops the update with the node stopped and `.env` unchanged.
+6. It keeps the current `.env` as `.env.previous` (mode 0600; it holds the same passwords) and pins `SIGNER_IMAGE` (and `SIGNER_UI_IMAGE`) to `repository@digest` in `.env`.
+7. It pulls the verified images and runs `docker compose up -d --wait` with the profiles in `COMPOSE_PROFILES`, and warns when `.env` does not set it. Compose applies migrations before either runtime starts.
 
-If a step after the backup started fails, the script stops and prints the way back: restore `.env` from the backup if it was already changed, then `docker compose up -d --wait`. The backup holds database passwords and key material: encrypt it, move it to protected storage and delete the local copy.
+`--yes` skips the questions of steps 3 and 5 and requires `--backup-dir`, since the backup stays where it was written until the update ends; move it to protected storage right after.
 
-`--allow-downgrade` accepts a lower release. Use it only for recovery, together with the backup taken before the update: do not assume an older image can open an upgraded schema.
+If a step after the backup started fails, the script stops and prints the way back: `cp .env.previous .env` if `.env` was already changed, then `docker compose up -d --wait`. If it failed while the node was starting on the new images, stop `api` and `signer` and check `docker compose logs migrate` first. When new migrations were applied, the previous release cannot open the database: restore it from `database.dump` in the backup as [PostgreSQL](postgres.md#coordinated-backup-and-restore) describes before starting the previous images.
+
+`--allow-downgrade` accepts a lower or unreadable running release. Use it only for recovery, together with the backup taken before the update: do not assume an older image can open an upgraded schema.
 
 The script does not change `compose.yaml` or the other deployment files. If a release changes them, use the new image's source revision to download the matching bundle into a separate directory and apply the changes without overwriting `.env` or `data`. Check owner access, node identity, connection status and Hub support after startup.
 

@@ -31,8 +31,10 @@ const (
 
 // The docker stub answers from files in the state directory:
 //   - digests: "<reference> <digest>" lines for `buildx imagetools inspect`;
-//   - labels: "<reference> <version label>" lines for `image inspect`; a missing
-//     reference fails the way an absent local image does;
+//   - labels: "<reference> <version label>" lines for `image inspect` and, by
+//     container id, `inspect`; a missing reference fails the way an absent
+//     image or container does;
+//   - containers: "<service> <container id>" lines for `compose ps -q`;
 //   - fail: substrings; a call whose arguments contain one exits 1.
 //
 // Every call is appended to the calls file first.
@@ -46,10 +48,12 @@ fi
 lookup() {
   awk -v ref="$1" '$1 == ref { print $2; found = 1 } END { exit !found }' "$STUB_STATE/$2" 2>/dev/null
 }
-case "$1 $2 $3" in
-  "buildx imagetools inspect") lookup "$4" digests || { echo "stub: no such tag $4" >&2; exit 1; } ;;
+case "$*" in
+  "buildx imagetools inspect "*) lookup "$4" digests || { echo "stub: no such tag $4" >&2; exit 1; } ;;
   "image inspect "*) lookup "$3" labels || { echo "stub: no such image $3" >&2; exit 1; } ;;
-  "compose exec -T") echo "stub output" ;;
+  "inspect "*) lookup "$2" labels || { echo "stub: no such container $2" >&2; exit 1; } ;;
+  compose*" ps -q "*) for service; do :; done; lookup "$service" containers || true ;;
+  "compose exec -T "*) echo "stub output" ;;
 esac
 exit 0
 `
@@ -206,22 +210,29 @@ func TestUpdate_PinsVerifiedDigestsAndRunsStepsInOrder(t *testing.T) {
 	r := dep.run(t, "", "--signer", "v0.3.0", "--ui", "v0.3.1", "--backup-dir", dep.backup, "--yes")
 
 	require.NoError(t, r.err, r.output)
-	r.requireOrder(t,
-		"docker image inspect "+signerRepo+":latest",
-		"docker buildx imagetools inspect "+signerRepo+":v0.3.0",
-		"cosign verify "+signerRepo+"@"+signerDigest,
-		"docker image inspect "+signerRepo+"@"+signerDigest,
-		"docker buildx imagetools inspect "+uiRepo+":v0.3.1",
-		"cosign verify "+uiRepo+"@"+uiDigest,
-		"docker image inspect "+uiRepo+"@"+uiDigest,
+	steps := []string{
+		"docker compose --profile https --profile ui ps -q signer",
+		"docker image inspect " + signerRepo + ":latest",
+		"docker buildx imagetools inspect " + signerRepo + ":v0.3.0",
+		"cosign verify " + signerRepo + "@" + signerDigest,
+		"docker image inspect " + signerRepo + "@" + signerDigest,
+		"docker buildx imagetools inspect " + uiRepo + ":v0.3.1",
+		"cosign verify " + uiRepo + "@" + uiDigest,
+		"docker image inspect " + uiRepo + "@" + uiDigest,
 		"docker compose stop api signer",
 		"docker compose exec -T postgres pg_dump -U postgres -d vks_signer --format=custom",
-		"sudo cp -a ./data "+dep.backup+"/data",
+	}
+	// As root the data directory is copied without sudo, so no stub records it.
+	if os.Geteuid() != 0 {
+		steps = append(steps, "sudo cp -a ./data "+dep.backup+"/data")
+	}
+	steps = append(steps,
 		"docker compose exec -T postgres psql -U postgres -d vks_signer -c TABLE schema_migrations;",
 		"docker compose images --format json",
-		"docker compose --profile https --profile ui pull",
+		"docker compose --profile https --profile ui pull migrate signer api ui",
 		"docker compose --profile https --profile ui up -d --wait",
 	)
+	r.requireOrder(t, steps...)
 	require.Contains(t, r.calls, "cosign verify "+signerRepo+"@"+signerDigest+
 		" --certificate-identity "+signerIdentity+" --certificate-oidc-issuer "+issuer)
 	require.Contains(t, r.calls, "cosign verify "+uiRepo+"@"+uiDigest+
@@ -250,6 +261,15 @@ func TestUpdate_PinsVerifiedDigestsAndRunsStepsInOrder(t *testing.T) {
 	require.FileExists(t, filepath.Join(dep.backup, "images.json"))
 	require.Contains(t, r.output, signerRepo+"@"+signerDigest)
 	require.Contains(t, r.output, dep.backup)
+	require.NotContains(t, r.output, "type stored", "--yes with --backup-dir must not pause")
+
+	previous := filepath.Join(dep.dir, ".env.previous")
+	b, err := os.ReadFile(previous)
+	require.NoError(t, err)
+	require.Equal(t, baseEnv, string(b))
+	info, err := os.Stat(previous)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 }
 
 func TestUpdate_UnsignedImageStopsBeforeTheNodeIsTouched(t *testing.T) {
@@ -309,15 +329,81 @@ func TestUpdate_ReleaseComparisonIsNumeric(t *testing.T) {
 	require.NoError(t, r.err, r.output)
 }
 
-func TestUpdate_UnknownRunningReleaseIsReportedAndAllowed(t *testing.T) {
+func TestUpdate_UnknownRunningReleaseNeedsTheSwitchOrAnInteractiveYes(t *testing.T) {
+	t.Parallel()
+	unknown := func(t *testing.T) *site {
+		t.Helper()
+		dep := newSite(t)
+		dep.set(t, "labels", signerRepo+"@"+signerDigest+" v0.3.0")
+
+		return dep
+	}
+
+	refused := unknown(t)
+	// --yes never answers this question, even with a "y" waiting on stdin.
+	r := refused.run(t, "y\n", "--signer", "v0.3.0", "--backup-dir", refused.backup, "--yes")
+	r.requireUntouched(t, refused)
+	require.Contains(t, r.output, "unknown")
+	require.Contains(t, r.output, "--allow-downgrade")
+	require.NotContains(t, r.output, "Continue?")
+	require.Equal(t, -1, r.index("cosign verify"))
+
+	declined := unknown(t)
+	r = declined.run(t, "n\n", "--signer", "v0.3.0", "--backup-dir", declined.backup)
+	r.requireUntouched(t, declined)
+
+	switched := unknown(t)
+	r = switched.run(t, "", "--signer", "v0.3.0", "--backup-dir", switched.backup, "--yes", "--allow-downgrade")
+	require.NoError(t, r.err, r.output)
+
+	confirmed := unknown(t)
+	r = confirmed.run(t, "yes\ny\nstored\n", "--signer", "v0.3.0", "--backup-dir", confirmed.backup)
+	require.NoError(t, r.err, r.output)
+}
+
+func TestUpdate_RunningContainerLabelWinsOverTheImageInEnv(t *testing.T) {
 	t.Parallel()
 	dep := newSite(t)
-	dep.set(t, "labels", signerRepo+"@"+signerDigest+" v0.3.0")
+	// .env still names latest, which locally is an old image, while the running
+	// container is a newer release.
+	dep.set(t, "containers", "signer c0ffee")
+	dep.set(t, "labels",
+		"c0ffee v0.4.0",
+		signerRepo+":latest v0.2.0",
+		signerRepo+"@"+signerDigest+" v0.3.0",
+	)
 
 	r := dep.run(t, "", "--signer", "v0.3.0", "--backup-dir", dep.backup, "--yes")
 
-	require.NoError(t, r.err, r.output)
-	require.Contains(t, r.output, "unknown")
+	r.requireUntouched(t, dep)
+	require.Contains(t, r.output, "v0.4.0")
+}
+
+func TestUpdate_PreReleaseComparesByItsRelease(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		running, target string
+		accepted        bool
+	}{
+		"pre-release of the running release": {running: "v0.3.0", target: "v0.3.0-rc.2", accepted: true},
+		"release of the running pre-release": {running: "v0.3.0-rc.1", target: "v0.3.0", accepted: true},
+		"pre-release of a lower release":     {running: "v0.3.1", target: "v0.3.0-rc.1", accepted: false},
+	} {
+		dep := newSite(t)
+		dep.set(t, "digests", signerRepo+":"+tc.target+" "+signerDigest)
+		dep.set(t, "labels",
+			signerRepo+":latest "+tc.running,
+			signerRepo+"@"+signerDigest+" "+tc.target,
+		)
+
+		r := dep.run(t, "", "--signer", tc.target, "--backup-dir", dep.backup, "--yes")
+
+		if tc.accepted {
+			require.NoError(t, r.err, "%s: %s", name, r.output)
+		} else {
+			r.requireUntouched(t, dep)
+		}
+	}
 }
 
 func TestUpdate_BackupFailureLeavesEnvAndPrintsTheWayBack(t *testing.T) {
@@ -331,7 +417,8 @@ func TestUpdate_BackupFailureLeavesEnvAndPrintsTheWayBack(t *testing.T) {
 	require.Equal(t, baseEnv, dep.env(t))
 	require.Equal(t, -1, r.index("docker compose --profile https --profile ui pull"))
 	require.Contains(t, r.output, "docker compose --profile https --profile ui up -d --wait")
-	require.NotContains(t, r.output, "cp "+dep.backup+"/.env .env")
+	require.Contains(t, r.output, ".env is unchanged")
+	require.NotContains(t, r.output, "cp .env.previous .env")
 }
 
 func TestUpdate_FailureAfterPinningPrintsHowToRestoreEnv(t *testing.T) {
@@ -343,8 +430,27 @@ func TestUpdate_FailureAfterPinningPrintsHowToRestoreEnv(t *testing.T) {
 
 	require.Error(t, r.err, r.output)
 	require.Contains(t, dep.env(t), "SIGNER_IMAGE="+signerRepo+"@"+signerDigest+"\n")
-	require.Contains(t, r.output, "cp "+dep.backup+"/.env .env")
+	require.Contains(t, r.output, "cp .env.previous .env")
 	require.Contains(t, r.output, "docker compose --profile https --profile ui up -d --wait")
+	// Migrations may have run: the way back names the database restore and does
+	// not claim a stopped node.
+	require.Contains(t, r.output, "docker compose logs migrate")
+	require.Contains(t, r.output, "database.dump")
+	require.Contains(t, r.output, "docker compose stop api signer")
+	require.NotContains(t, r.output, "node is stopped")
+}
+
+func TestUpdate_PullFailureNamesTheWayBackForAStoppedNode(t *testing.T) {
+	t.Parallel()
+	dep := newSite(t)
+	dep.set(t, "fail", " pull ")
+
+	r := dep.run(t, "", "--signer", "v0.3.0", "--backup-dir", dep.backup, "--yes")
+
+	require.Error(t, r.err, r.output)
+	require.Contains(t, r.output, "node is stopped")
+	require.Contains(t, r.output, "cp .env.previous .env")
+	require.NotContains(t, r.output, "logs migrate")
 }
 
 func TestUpdate_AsksForConfirmationUnlessYes(t *testing.T) {
@@ -360,9 +466,76 @@ func TestUpdate_AsksForConfirmationUnlessYes(t *testing.T) {
 	r.requireUntouched(t, noAnswer)
 
 	accepted := newSite(t)
-	r = accepted.run(t, "y\n", "--signer", "v0.3.0", "--backup-dir", accepted.backup)
+	r = accepted.run(t, "y\nstored\n", "--signer", "v0.3.0", "--backup-dir", accepted.backup)
 	require.NoError(t, r.err, r.output)
 	require.NotEqual(t, -1, r.index("docker compose --profile https --profile ui up -d --wait"))
+}
+
+func TestUpdate_PausesAfterTheBackupUntilStored(t *testing.T) {
+	t.Parallel()
+
+	for name, stdin := range map[string]string{"no answer": "y\n", "another answer": "y\nlater\n"} {
+		dep := newSite(t)
+
+		r := dep.run(t, stdin, "--signer", "v0.3.0", "--backup-dir", dep.backup)
+
+		require.Error(t, r.err, name)
+		require.NotEqual(t, -1, r.index("docker compose images --format json"), name)
+		require.Equal(t, -1, r.index("docker compose --profile https --profile ui pull"), name)
+		require.Equal(t, baseEnv, dep.env(t), name)
+		require.NoFileExists(t, filepath.Join(dep.dir, ".env.previous"), name)
+		require.Contains(t, r.output, "type stored", name)
+		require.Contains(t, r.output, "docker compose --profile https --profile ui up -d --wait", name)
+	}
+}
+
+func TestUpdate_EnvKeepsItsModeAndOtherLines(t *testing.T) {
+	t.Parallel()
+	dep := newSite(t)
+	body := "POSTGRES_PASSWORD=secret\nCOMPOSE_PROFILES=https # the bundled proxy\n"
+	dep.writeEnv(t, body)
+	envPath := filepath.Join(dep.dir, ".env")
+	require.NoError(t, os.Chmod(envPath, 0o640))
+
+	r := dep.run(t, "", "--signer", "v0.3.0", "--backup-dir", dep.backup, "--yes")
+
+	require.NoError(t, r.err, r.output)
+	require.Equal(t, body+"SIGNER_IMAGE="+signerRepo+"@"+signerDigest+"\n", dep.env(t))
+	info, err := os.Stat(envPath)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o640), info.Mode().Perm())
+	require.NotEqual(
+		t,
+		-1,
+		r.index("docker compose --profile https pull"),
+		"the inline comment is not part of the value",
+	)
+	require.NotContains(t, r.output, "does not set COMPOSE_PROFILES")
+}
+
+func TestUpdate_WarnsWhenEnvSetsNoProfiles(t *testing.T) {
+	t.Parallel()
+	dep := newSite(t)
+	dep.writeEnv(t, "SIGNER_IMAGE=ghcr.io/vilna-io/vks-signer:latest\n")
+
+	r := dep.run(t, "", "--signer", "v0.3.0", "--backup-dir", dep.backup, "--yes")
+
+	require.NoError(t, r.err, r.output)
+	require.Contains(t, r.output, "does not set COMPOSE_PROFILES")
+	require.NotEqual(t, -1, r.index("docker compose pull migrate signer api"))
+}
+
+func TestUpdate_ExistingBackupDirIsMadePrivate(t *testing.T) {
+	t.Parallel()
+	dep := newSite(t)
+	require.NoError(t, os.Mkdir(dep.backup, 0o755))
+
+	r := dep.run(t, "", "--signer", "v0.3.0", "--backup-dir", dep.backup, "--yes")
+
+	require.NoError(t, r.err, r.output)
+	info, err := os.Stat(dep.backup)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
 }
 
 func TestUpdate_RefusesBadInputBeforeAnyNetworkCall(t *testing.T) {
@@ -370,6 +543,7 @@ func TestUpdate_RefusesBadInputBeforeAnyNetworkCall(t *testing.T) {
 
 	for name, args := range map[string][]string{
 		"no signer release":  {"--yes"},
+		"yes without backup": {"--signer", "v0.3.0", "--yes"},
 		"not a release tag":  {"--signer", "latest", "--yes"},
 		"no v prefix":        {"--signer", "0.3.0", "--yes"},
 		"unknown option":     {"--signer", "v0.3.0", "--profile", "https"},
@@ -384,7 +558,16 @@ func TestUpdate_RefusesBadInputBeforeAnyNetworkCall(t *testing.T) {
 
 	missingEnv := newSite(t)
 	require.NoError(t, os.Remove(filepath.Join(missingEnv.dir, ".env")))
-	r := missingEnv.run(t, "", "--signer", "v0.3.0", "--yes")
+	r := missingEnv.run(t, "", "--signer", "v0.3.0", "--backup-dir", missingEnv.backup, "--yes")
 	require.Error(t, r.err)
 	require.Contains(t, r.output, ".env")
+
+	linkedEnv := newSite(t)
+	envPath := filepath.Join(linkedEnv.dir, ".env")
+	require.NoError(t, os.Rename(envPath, envPath+".real"))
+	require.NoError(t, os.Symlink(".env.real", envPath))
+	r = linkedEnv.run(t, "", "--signer", "v0.3.0", "--backup-dir", linkedEnv.backup, "--yes")
+	require.Error(t, r.err)
+	require.Contains(t, r.output, "symbolic link")
+	require.Equal(t, -1, r.index("cosign verify"))
 }

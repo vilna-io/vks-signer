@@ -17,6 +17,7 @@ cosign verify "$REPOSITORY@$DIGEST" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
 IMAGE="$REPOSITORY@$DIGEST"
 docker pull "$IMAGE"
+test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$VERSION"
 mkdir -m 0700 vks-signer
 cd vks-signer
 REVISION="$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
@@ -27,7 +28,7 @@ cp .env.example .env
 chmod 0600 .env
 ```
 
-The API requires local authentication. Set `SIGNER_IMAGE` in `.env` to the verified `$IMAGE`, and keep the node up to date with `./update.sh --signer vX.Y.Z`, which verifies the release the same way ([updates](docs/first-launch.md#updates)). This is an early version with a short support window: the Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. See [releases and Hub support](docs/overview.md#releases-and-hub-support).
+The API requires local authentication. Images published before the first signed release are unsigned, and both `cosign verify` and `update.sh` refuse them; a node running one can still move to a signed release with `update.sh`. Set `SIGNER_IMAGE` in `.env` to the verified `$IMAGE`, and keep the node up to date with `./update.sh --signer vX.Y.Z`, which verifies the release the same way ([updates](docs/first-launch.md#updates)). This is an early version with a short support window: the Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. See [releases and Hub support](docs/overview.md#releases-and-hub-support).
 
 ## Binaries
 
