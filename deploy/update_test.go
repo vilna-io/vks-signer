@@ -379,6 +379,23 @@ func TestUpdate_RunningContainerLabelWinsOverTheImageInEnv(t *testing.T) {
 	require.Contains(t, r.output, "v0.4.0")
 }
 
+func TestUpdate_HigherOfContainerAndEnvImageLabelCounts(t *testing.T) {
+	t.Parallel()
+	dep := newSite(t)
+	// .env was pinned by hand to a newer image while an older container still runs.
+	dep.set(t, "containers", "signer c0ffee")
+	dep.set(t, "labels",
+		"c0ffee v0.2.0",
+		signerRepo+":latest v0.4.0",
+		signerRepo+"@"+signerDigest+" v0.3.0",
+	)
+
+	r := dep.run(t, "", "--signer", "v0.3.0", "--backup-dir", dep.backup, "--yes")
+
+	r.requireUntouched(t, dep)
+	require.Contains(t, r.output, "running v0.4.0")
+}
+
 func TestUpdate_PreReleaseComparesByItsRelease(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -435,7 +452,7 @@ func TestUpdate_FailureAfterPinningPrintsHowToRestoreEnv(t *testing.T) {
 	// Migrations may have run: the way back names the database restore and does
 	// not claim a stopped node.
 	require.Contains(t, r.output, "docker compose logs migrate")
-	require.Contains(t, r.output, "database.dump")
+	require.Contains(t, r.output, "restore it from '"+dep.backup+"/database.dump'")
 	require.Contains(t, r.output, "docker compose stop api signer")
 	require.NotContains(t, r.output, "node is stopped")
 }

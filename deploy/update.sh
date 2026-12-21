@@ -132,17 +132,27 @@ image_version() {
   docker image inspect "$1" --format "{{index .Config.Labels \"$version_label\"}}" 2>/dev/null
 }
 
-# The version label of SERVICE's running container, else of IMAGE; empty if neither has one.
+# The release of SERVICE: the higher of its running container's version label and
+# IMAGE's, so a newer image pinned by hand while an older container runs still
+# counts. Empty if neither has a release label.
 running_version() {
   # shellcheck disable=SC2086 # the profile arguments are split on purpose
   container=$(docker compose $profile_args ps -q "$1" 2>/dev/null | head -n 1) || container=
-  version=
+  from_container=
   if [ -n "$container" ]; then
-    version=$(docker inspect "$container" --format "{{index .Config.Labels \"$version_label\"}}" 2>/dev/null) || version=
+    from_container=$(docker inspect "$container" --format "{{index .Config.Labels \"$version_label\"}}" 2>/dev/null) ||
+      from_container=
   fi
-  is_release "$version" || version=$(image_version "$2") || version=
-  is_release "$version" || version=
-  printf '%s' "$version"
+  is_release "$from_container" || from_container=
+  from_image=$(image_version "$2") || from_image=
+  is_release "$from_image" || from_image=
+  if [ -z "$from_container" ]; then
+    printf '%s' "$from_image"
+  elif [ -n "$from_image" ] && lower_than "$(release_core "$from_container")" "$(release_core "$from_image")"; then
+    printf '%s' "$from_image"
+  else
+    printf '%s' "$from_container"
+  fi
 }
 
 # resolve NAME SERVICE REPOSITORY IDENTITY TAG CURRENT_IMAGE sets $resolved to
@@ -274,8 +284,8 @@ on_exit() {
       printf '\nThe update did not finish while the node was starting on the new images;\n'
       printf 'some services may be running. Stop them first:\n  docker compose stop api signer\n'
       printf 'If "docker compose logs migrate" shows that new migrations were applied, the\n'
-      printf 'previous release cannot open this database: restore it from database.dump in\n'
-      printf 'the backup as docs/postgres.md describes before starting the previous images.\n'
+      printf 'previous release cannot open this database: restore it from %s\n' "$(quote "$backup/database.dump")"
+      printf 'as docs/postgres.md describes before starting the previous images.\n'
       printf 'Then return to the previous images and start the node:\n  cp .env.previous .env\n  %s\n' "$start"
     elif [ "$env_written" = 1 ]; then
       printf '\nThe update did not finish and the node is stopped.\n'
