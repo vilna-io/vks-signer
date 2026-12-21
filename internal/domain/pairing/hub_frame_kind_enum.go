@@ -15,6 +15,8 @@ const (
 	HubFrameUnknown HubFrameKind = "unknown"
 	// HubFrameHello is a HubFrameKind of type hello.
 	HubFrameHello HubFrameKind = "hello"
+	// HubFrameUpdateRequired is a HubFrameKind of type update_required.
+	HubFrameUpdateRequired HubFrameKind = "update_required"
 	// HubFrameHeartbeat is a HubFrameKind of type heartbeat.
 	HubFrameHeartbeat HubFrameKind = "heartbeat"
 	// HubFrameControl is a HubFrameKind of type control.
@@ -38,6 +40,7 @@ func HubFrameKindValues() []HubFrameKind {
 	return []HubFrameKind{
 		HubFrameUnknown,
 		HubFrameHello,
+		HubFrameUpdateRequired,
 		HubFrameHeartbeat,
 		HubFrameControl,
 		HubFrameEnvelope,
@@ -63,6 +66,7 @@ func (x HubFrameKind) IsValid() bool {
 var _HubFrameKindValue = map[string]HubFrameKind{
 	"unknown":            HubFrameUnknown,
 	"hello":              HubFrameHello,
+	"update_required":    HubFrameUpdateRequired,
 	"heartbeat":          HubFrameHeartbeat,
 	"control":            HubFrameControl,
 	"envelope":           HubFrameEnvelope,

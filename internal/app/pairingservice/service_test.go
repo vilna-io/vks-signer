@@ -259,7 +259,7 @@ func TestConfirmSignsTheEnrollmentChallengeBoundToBothKeys(t *testing.T) {
 
 	challenge := artifacts.EnrollmentChallenge{
 		Version:             artifacts.EnrollmentChallengeVersion,
-		ProtocolVersion:     protocol.SignerProtocolV1,
+		ProtocolVersion:     protocol.SignerProtocolV2,
 		SignerID:            fixture.identity.metadata.SignerID.UUID(),
 		HubID:               pending.Item.HubID,
 		Challenge:           pending.Item.Challenge,

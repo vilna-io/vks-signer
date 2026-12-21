@@ -1,7 +1,6 @@
 // Package envelope encrypts MPC round messages with HPKE and authenticates their
 // headers and ciphertext with Ed25519. Open verifies the sender's signature
 // before decrypting. Callers enforce expiration and replay protection.
-// See docs/adr/002-e2e-encryption.md for the cryptographic construction.
 package envelope
 
 import (
@@ -281,12 +280,12 @@ func decodeHeaderVersions(dec *canonical.Decoder, h *Header) error {
 		return fmt.Errorf("%w: reading protocol_version: %w", ErrMalformed, err)
 	}
 	h.ProtocolVersion = protocol.SignerProtocolVersion(protocolVersion)
-	if h.ProtocolVersion != protocol.SignerProtocolV1 {
+	if !protocol.SupportsSignerProtocol(h.ProtocolVersion) {
 		return fmt.Errorf(
-			"%w: signer protocol version %d, want %d",
+			"%w: signer protocol version %d, supported versions %v",
 			ErrUnsupportedVersion,
 			h.ProtocolVersion,
-			protocol.SignerProtocolV1,
+			protocol.SignerProtocolVersions(),
 		)
 	}
 
@@ -411,10 +410,8 @@ func signedBody(headerCanonical, encapsulation, ciphertext []byte) []byte {
 // (crypto/internal/rand, not crypto/rand) with no public hook to inject an
 // alternate reader -- unlike crypto/ecdh.Curve.GenerateKey, which genuinely
 // honors the reader passed to GenerateEncryptionKey. The parameter is kept
-// because this signature is part of the module's contract; see
-// docs/adr/002-e2e-encryption.md's key-generation section for the full
-// finding and why testdata/vectors/envelope.json is only partly
-// reproducible as a result.
+// because this signature is part of the module's contract. For this reason
+// testdata/vectors/envelope.json is only partly reproducible.
 func Seal(rand io.Reader, h Header, senderIdentity identity.PrivateKey,
 	recipient EncryptionPublicKey, plaintext []byte,
 ) (*Envelope, error) {
@@ -430,7 +427,7 @@ func Seal(rand io.Reader, h Header, senderIdentity identity.PrivateKey,
 	}
 
 	h.Version = HeaderVersion
-	h.ProtocolVersion = protocol.SignerProtocolV1
+	h.ProtocolVersion = protocol.SignerProtocolV2
 
 	recipientKey, err := ecdh.X25519().NewPublicKey(recipient)
 	if err != nil {
@@ -476,7 +473,7 @@ func Seal(rand io.Reader, h Header, senderIdentity identity.PrivateKey,
 // Callers must enforce expiration and replay protection using ExpiresAtUnixMs
 // and MessageID; this package checks their structure, not their runtime state.
 func Open(env *Envelope, senderIdentity identity.PublicKey, recipientKey EncryptionPrivateKey) ([]byte, error) {
-	if env.Header.Version != HeaderVersion || env.Header.ProtocolVersion != protocol.SignerProtocolV1 {
+	if env.Header.Version != HeaderVersion || !protocol.SupportsSignerProtocol(env.Header.ProtocolVersion) {
 		return nil, fmt.Errorf(
 			"%w: envelope header layout %d protocol %d is unsupported", ErrUnsupportedVersion,
 			env.Header.Version, env.Header.ProtocolVersion)

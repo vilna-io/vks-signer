@@ -10,6 +10,7 @@ import (
 	"github.com/gokern/panics"
 	"github.com/gokern/taskgroup"
 	"github.com/gokern/watchdog"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -35,9 +36,23 @@ type Config struct {
 	// reconnect, never a process failure.
 	HeartbeatTimeout time.Duration
 	// BackoffInitial and BackoffMax bound the reconnect delay, which is
-	// exponential between them and jittered inside each step.
+	// exponential between them and jittered inside each step. It starts over
+	// only after a session that lasted at least HeartbeatInterval: a session
+	// that ended sooner has not shown the Hub is back.
 	BackoffInitial time.Duration
 	BackoffMax     time.Duration
+	// HubRefusedRetry is how long the supervisor waits before the next
+	// connection attempt after the paired Hub refused this build's release
+	// with a refusal that verified. The release does not change while the
+	// process runs, so retrying at the reconnect pace would only ask again
+	// for an answer already given; the slow retry is what notices a Hub
+	// whose policy changed.
+	HubRefusedRetry time.Duration
+	// HubPolicyMinInterval is the least time between the starts of two
+	// fetches of the Hub's support policy. A fetch follows each handshake
+	// outcome; one that would start sooner after the last is skipped, so a
+	// signer reconnecting often does not ask for the policy as often.
+	HubPolicyMinInterval time.Duration
 	// ControlQueueCapacity bounds queued controls; ControlConcurrency bounds the
 	// workers draining them.
 	ControlQueueCapacity int
@@ -97,7 +112,19 @@ type Dependencies struct {
 	MPC          MPCReactions
 	Drain        SessionDrain
 	Settings     SettingsRepository
-	Config       Config
+	Support      SupportRepository
+	// Policy fetches the Hub's signed support policy after each handshake
+	// outcome. Nil means no policy is fetched; every production composition
+	// wires one, and a test that is not about the policy may leave it out.
+	Policy PolicySource
+	Config Config
+	// Announcement is what every hello says about this build: the release it
+	// runs (0.0.0 for a build that is not a release) and the capabilities it
+	// implements, strictly ascending by byte order and unique. The
+	// composition root derives both once, from the build version and the
+	// chain families this build serves; the session signs them as given and
+	// records them beside the Hub's answer.
+	Announcement pairing.Announcement
 }
 
 // Supervisor is the process's one long-lived transport task. It owns the
@@ -148,6 +175,10 @@ type Supervisor struct {
 	// calls a real function rather than a nil one.
 	runner     *ceremonyRunner
 	withdrawFn func()
+
+	// policy runs the support policy fetch off the session path: at most one
+	// at a time, at most one start per Config.HubPolicyMinInterval.
+	policy *policyFetches
 }
 
 // NewSupervisor builds the supervisor.
@@ -169,6 +200,7 @@ func NewSupervisor(deps Dependencies, track *watchdog.Track) *Supervisor {
 		drainOnce:  sync.Once{},
 		runner:     nil,
 		withdrawFn: func() {},
+		policy:     newPolicyFetches(),
 	}
 
 	supervisor.runner = newCeremonyRunner(supervisor.reportFatal)
@@ -218,10 +250,13 @@ func (s *Supervisor) fatalError() error {
 // run is the supervise loop: wait for a pairing, connect, and classify what
 // came back.
 func (s *Supervisor) run(ctx context.Context) error {
+	// A policy fetch outlives the attempt that started it, never the loop.
+	defer s.policy.stop()
+
 	var attempts reconnects
 
 	for !s.halted(ctx) {
-		established, err := s.connectOnce(ctx)
+		settled, err := s.connectOnce(ctx)
 
 		// A process-terminal failure is reported however the run is ending: a
 		// panic or a trust failure that arrived as the process was already
@@ -231,18 +266,34 @@ func (s *Supervisor) run(ctx context.Context) error {
 			return err
 		}
 
-		// A session that reached the Hub says the backoff has done its job. A
-		// session that never connected must keep widening the window.
-		if established {
+		// A session that held for a heartbeat interval says the backoff has
+		// done its job. One that never connected, or ended at once, must keep
+		// widening the window.
+		if settled {
 			attempts.succeeded()
 		}
 
-		if !s.reconnect(ctx, attempts.failed(), err) {
+		if !s.pace(ctx, &attempts, err) {
 			return s.fatalError()
 		}
 	}
 
 	return s.fatalError()
+}
+
+// pace waits out the delay before the next attempt, reporting false when the
+// process stopped instead.
+func (s *Supervisor) pace(ctx context.Context, attempts *reconnects, err error) bool {
+	// A verified refusal is an answer, not a failure to reach the Hub: the
+	// backoff starts over, and the next attempt waits the refused interval
+	// instead.
+	if refused, ok := errors.AsType[hubRefusedError](err); ok {
+		attempts.succeeded()
+
+		return s.awaitRefusedRetry(ctx, refused)
+	}
+
+	return s.reconnect(ctx, attempts.failed(), err)
 }
 
 // reconnects counts consecutive connection attempts that did not establish a
@@ -279,7 +330,15 @@ func (s *Supervisor) reconnect(ctx context.Context, attempt int, cause error) bo
 		return false
 	}
 
-	log.Warn().Err(cause).Int("reconnect_attempt", attempt).Msg("hub session ended, reconnecting")
+	// A hello the Hub got wrong is not a connection that dropped: a
+	// reconnect alone will not repair it, so the line is an Error an
+	// operator sees.
+	level := zerolog.WarnLevel
+	if errors.Is(cause, errHubHelloFailed) {
+		level = zerolog.ErrorLevel
+	}
+
+	log.WithLevel(level).Err(cause).Int("reconnect_attempt", attempt).Msg("hub session ended, reconnecting")
 
 	return s.backoff(ctx, attempt)
 }

@@ -2,6 +2,7 @@
 package hubclient
 
 import (
+	"bytes"
 	"fmt"
 	"reflect"
 	"testing"
@@ -10,7 +11,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -49,7 +53,7 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 			frame: pairing.SignerFrame{
 				Kind: pairing.SignerFrameHello,
 				Hello: &pairing.SignerHello{
-					SignerID: signerID, SessionGeneration: 12, ProtocolVersion: protocol.SignerProtocolV1,
+					SignerID: signerID, SessionGeneration: 12, ProtocolVersion: protocol.SignerProtocolV2,
 					IdentitySignature: []byte("sig"),
 				},
 			},
@@ -201,7 +205,12 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 			build: func() *relayv1.HubFrame {
 				frame := &relayv1.HubFrame{}
 				frame.SetHubHello(relayv1.HubHello_builder{
-					HubId: id[:], SignerId: id[:], ProtocolVersion: new(uint64(1)),
+					HubId: id[:], SignerId: id[:], ProtocolVersion: new(uint64(protocol.SignerProtocolV2)),
+					HubReleaseVersion: new("1.0.0"),
+					Support: relayv1.SupportStatus_builder{
+						State:         relayv1.SupportState_SUPPORT_STATE_SUPPORTED.Enum(),
+						LatestRelease: new("1.0.0"),
+					}.Build(),
 				}.Build())
 
 				return frame
@@ -383,19 +392,20 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 	require.Len(t, cases, 13, "a class was added to the contract without a case here")
 }
 
-// Everything the closed contract does not declare is refused through the
-// domain's own sentinel, because the session above classifies on it: an
-// unmappable frame ends the process, an ordinary read error does not.
-func TestFramesOutsideTheContractAreRefusedThroughTheSentinel(t *testing.T) {
+// The schema only grows, so a frame whose payload this build does not
+// recognise -- none at all, or a case a later contract added, which the
+// Protobuf runtime keeps as an unknown field -- decodes as the unknown kind,
+// without an error: the session decides what to do with it, and it answers
+// rather than ending anything.
+func TestAFramePayloadThisBuildDoesNotKnowDecodesAsUnknown(t *testing.T) {
 	t.Parallel()
 
-	cases := map[string]func() *relayv1.HubFrame{
-		"no payload at all": func() *relayv1.HubFrame { return &relayv1.HubFrame{} },
-		"an error code outside the closed set": func() *relayv1.HubFrame {
-			frame := &relayv1.HubFrame{}
-			frame.SetProtocolError(relayv1.ProtocolError_builder{Code: relayv1.ProtocolErrorCode(99).Enum()}.Build())
+	cases := map[string]func(t *testing.T) *relayv1.HubFrame{
+		"no payload at all": func(*testing.T) *relayv1.HubFrame { return &relayv1.HubFrame{} },
+		"a payload case a later contract added": func(t *testing.T) *relayv1.HubFrame {
+			t.Helper()
 
-			return frame
+			return laterPayloadFrame(t)
 		},
 	}
 
@@ -403,11 +413,46 @@ func TestFramesOutsideTheContractAreRefusedThroughTheSentinel(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := decodeHubFrame(build())
+			frame, err := decodeHubFrame(build(t))
 
-			require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+			require.NoError(t, err)
+			require.Equal(t, pairing.HubFrameUnknown, frame.Kind)
 		})
 	}
+}
+
+// laterPayloadFrame is a hub frame whose only payload is a field number this
+// contract does not declare, as a newer Hub would send one.
+func laterPayloadFrame(t *testing.T) *relayv1.HubFrame {
+	t.Helper()
+
+	raw := protowire.AppendTag(nil, laterPayloadField, protowire.BytesType)
+	raw = protowire.AppendBytes(raw, []byte("a later contract's frame"))
+
+	frame := &relayv1.HubFrame{}
+	require.NoError(t, proto.Unmarshal(raw, frame))
+	require.Equal(t, relayv1.HubFrame_Payload_not_set_case, frame.WhichPayload())
+
+	return frame
+}
+
+// laterPayloadField is far above every field number the hub frame declares.
+const laterPayloadField protowire.Number = 1000
+
+// A code a later contract added is carried as its number and reads as
+// unknown; the frame it arrived on decodes like any other protocol error.
+func TestAnErrorCodeThisBuildDoesNotDeclareIsCarriedAsItsNumber(t *testing.T) {
+	t.Parallel()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetProtocolError(relayv1.ProtocolError_builder{Code: relayv1.ProtocolErrorCode(99).Enum()}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameError, decoded.Kind)
+	require.Equal(t, pairing.ErrorCode(99), decoded.Error.Code)
+	require.NotContains(t, pairing.ErrorCodes(), decoded.Error.Code)
 }
 
 // Malformed payloads in a declared frame class must not acquire the
@@ -589,18 +634,20 @@ func TestEveryActionableErrorCodeRoundTrips(t *testing.T) {
 }
 
 // The unspecified code is also what an error frame whose code was never set
-// looks like on the wire, and it names no action at all — so an error frame
-// carrying it is a frame this signer cannot act on rather than a peer
-// condition it should classify.
-func TestAnErrorFrameWithNoCodeIsRefused(t *testing.T) {
+// looks like on the wire, and it names nothing at all, so the frame does not
+// decode. It keeps its class: a protocol error is never answered, so the
+// session drops it, and before the handshake it ends only the attempt.
+func TestAnErrorFrameWithNoCodeIsUndecodableAndKeepsItsClass(t *testing.T) {
 	t.Parallel()
 
 	frame := &relayv1.HubFrame{}
 	frame.SetProtocolError(relayv1.ProtocolError_builder{Message: new("nothing in particular")}.Build())
 
-	_, err := decodeHubFrame(frame)
+	decoded, err := decodeHubFrame(frame)
 
-	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.HubFrameError, decoded.Kind)
 }
 
 // The peer's own message text never enters this process. It is bytes an
@@ -628,7 +675,7 @@ func TestThePeersMessageTextIsNotCarriedInland(t *testing.T) {
 func decodableHeaderBytes(id uuid.UUID) []byte {
 	return envelope.Header{
 		Version:             envelope.HeaderVersion,
-		ProtocolVersion:     protocol.SignerProtocolV1,
+		ProtocolVersion:     protocol.SignerProtocolV2,
 		MessageID:           id,
 		AccountID:           id,
 		AccountManifestHash: "sha256:0000",
@@ -728,7 +775,7 @@ func helloFrame() pairing.SignerFrame {
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
 			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
-			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"),
+			ProtocolVersion: protocol.SignerProtocolV2, IdentitySignature: []byte("sig"),
 		},
 	}
 }
@@ -820,7 +867,7 @@ func TestTheHelloCarriesTheAnnouncedNameBesideItsUntouchedSignature(t *testing.T
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
 			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
-			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: signature,
+			ProtocolVersion: protocol.SignerProtocolV2, IdentitySignature: signature,
 			Name: "owner-node",
 		},
 	}, testBackends())
@@ -842,7 +889,7 @@ func TestAnUnnamedSignerAnnouncesNoNameAtAll(t *testing.T) {
 		Kind: pairing.SignerFrameHello,
 		Hello: &pairing.SignerHello{
 			SignerID: ids.SignerID(uuid.New()), SessionGeneration: 1,
-			ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"),
+			ProtocolVersion: protocol.SignerProtocolV2, IdentitySignature: []byte("sig"),
 		},
 	}, testBackends())
 	require.NoError(t, err)
@@ -890,7 +937,7 @@ func TestAnUnknownNameStatusIsToleratedAsUnspecified(t *testing.T) {
 func TestTheHubHelloCarriesTheNameAnswer(t *testing.T) {
 	t.Parallel()
 
-	wire := &relayv1.HubHello{}
+	wire := supportedHubHello()
 	wire.SetSignerName("someone-else")
 	wire.SetSignerNameStatus(relayv1.SignerNameStatus_SIGNER_NAME_STATUS_CONFLICT)
 
@@ -907,11 +954,51 @@ func TestTheHubHelloCarriesTheNameAnswer(t *testing.T) {
 func TestAHubHelloWithNoNameAnswerDecodesAsUnspecified(t *testing.T) {
 	t.Parallel()
 
-	decoded, err := decodeHubHello(&relayv1.HubHello{})
+	decoded, err := decodeHubHello(supportedHubHello())
 	require.NoError(t, err)
 
 	require.Empty(t, decoded.Hello.SignerName)
 	require.Equal(t, pairing.SignerNameUnspecified, decoded.Hello.SignerNameStatus)
+}
+
+// A hub hello with a field outside the contract does not decode, and it keeps
+// its kind, as a refusal does: a hello this signer cannot read is one failed
+// attempt, never a reason to end the process.
+func TestAMalformedHubHelloIsUndecodableAndKeepsItsKind(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]func(*relayv1.HubHello){
+		"a release with a v":     func(w *relayv1.HubHello) { w.SetHubReleaseVersion("v1.0.0") },
+		"no latest release":      func(w *relayv1.HubHello) { w.GetSupport().SetLatestRelease("") },
+		"a five-byte hub id":     func(w *relayv1.HubHello) { w.SetHubId([]byte{1, 2, 3, 4, 5}) },
+		"a three-byte signer id": func(w *relayv1.HubHello) { w.SetSignerId([]byte{1, 2, 3}) },
+	}
+
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			wire := supportedHubHello()
+			mutate(wire)
+
+			decoded, err := decodeHubHello(wire)
+			require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+			require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+			require.Equal(t, pairing.HubFrameHello, decoded.Kind)
+		})
+	}
+}
+
+// supportedHubHello is a hub hello carrying only the fields every protocol 2
+// hello must: the Hub's release and a supported status.
+func supportedHubHello() *relayv1.HubHello {
+	return relayv1.HubHello_builder{
+		HubReleaseVersion: new("1.0.0"),
+		Support: relayv1.SupportStatus_builder{
+			State:         relayv1.SupportState_SUPPORT_STATE_SUPPORTED.Enum(),
+			LatestRelease: new("1.0.0"),
+		}.Build(),
+	}.Build()
 }
 
 // Every payload the 0.3.0 inventory declares is driven through this mapping,
@@ -955,9 +1042,10 @@ func TestEveryFrameRoundTrips(t *testing.T) {
 		"RelayStored":                roundTripRelayStored,
 		"ProtocolError/inbound":      roundTripErrorIn,
 		"CeremonyAbort":              roundTripCeremonyAbort,
+		"UpdateRequired":             roundTripUpdateRequired,
 	}
 
-	require.Len(t, cases, 24,
+	require.Len(t, cases, 25,
 		"a payload case was added to the contract without a round trip here")
 
 	for name, run := range cases {
@@ -1050,7 +1138,9 @@ func roundTripSignerHello(t *testing.T) {
 	hello := &pairing.SignerHello{
 		SignerID: signerID, HubID: hubID, HubNonce: []byte("32-byte-challenge"),
 		SessionGeneration: 42, SentAtUnixMs: 1_700_000_000_000,
-		ProtocolVersion: protocol.SignerProtocolV1, IdentitySignature: []byte("sig"), Name: "owner",
+		ProtocolVersion: protocol.SignerProtocolV2, IdentitySignature: []byte("sig"), Name: "owner",
+		Release:      support.Release{Major: 0, Minor: 10, Patch: 2},
+		Capabilities: []support.Capability{support.AccountDKGV1, support.FamilyV1(protocol.FamilyEVM)},
 	}
 
 	frame, err := encodeSignerFrame(
@@ -1066,6 +1156,9 @@ func roundTripSignerHello(t *testing.T) {
 	require.Equal(t, uint64(hello.ProtocolVersion), wire.GetProtocolVersion())
 	require.Equal(t, hello.IdentitySignature, wire.GetIdentitySignature())
 	require.Equal(t, hello.Name, wire.GetName())
+	require.Equal(t, "0.10.2", wire.GetReleaseVersion())
+	require.Equal(t, []string{"account.dkg.v1", "family.evm.v1"}, wire.GetCapabilities(),
+		"the capabilities are signed in this order, so the wire must carry exactly it")
 	require.Len(t, wire.GetBackendDescriptors(), 1)
 }
 
@@ -1189,9 +1282,18 @@ func roundTripHubHello(t *testing.T) {
 	frame.SetHubHello(relayv1.HubHello_builder{
 		HubId: hubID[:], SignerId: signerID[:],
 		HubIdentityPublicKey: []byte("hub-key"), Nonce: []byte("echoed-challenge"),
-		SentAtUnixMs: new(int64(1_700_000_000_000)), ProtocolVersion: new(uint64(1)),
+		SentAtUnixMs: new(int64(1_700_000_000_000)), ProtocolVersion: new(uint64(protocol.SignerProtocolV2)),
 		IdentitySignature: []byte("sig"), SignerName: new("owner"),
-		SignerNameStatus: relayv1.SignerNameStatus_SIGNER_NAME_STATUS_ACCEPTED.Enum(),
+		SignerNameStatus:  relayv1.SignerNameStatus_SIGNER_NAME_STATUS_ACCEPTED.Enum(),
+		HubReleaseVersion: new("1.4.0"),
+		Support: relayv1.SupportStatus_builder{
+			State:                relayv1.SupportState_SUPPORT_STATE_UPDATE_AVAILABLE.Enum(),
+			LatestRelease:        new("0.11.3"),
+			SupportedUntilUnixMs: new(int64(1_800_000_000_000)),
+			UpdateRequired:       new(true),
+			Reason:               new("patch_required"),
+			Detail:               new("apply 0.10.3"),
+		}.Build(),
 	}.Build())
 
 	decoded, err := decodeHubFrame(frame)
@@ -1203,10 +1305,19 @@ func roundTripHubHello(t *testing.T) {
 	require.Equal(t, []byte("hub-key"), decoded.Hello.HubIdentityPublicKey)
 	require.Equal(t, []byte("echoed-challenge"), decoded.Hello.Nonce)
 	require.Equal(t, int64(1_700_000_000_000), decoded.Hello.SentAtUnixMs)
-	require.Equal(t, protocol.SignerProtocolV1, decoded.Hello.ProtocolVersion)
+	require.Equal(t, protocol.SignerProtocolV2, decoded.Hello.ProtocolVersion)
 	require.Equal(t, []byte("sig"), decoded.Hello.IdentitySignature)
 	require.Equal(t, "owner", decoded.Hello.SignerName)
 	require.Equal(t, pairing.SignerNameAccepted, decoded.Hello.SignerNameStatus)
+	require.Equal(t, support.Release{Major: 1, Minor: 4, Patch: 0}, decoded.Hello.HubRelease)
+	require.Equal(t, support.Status{
+		State:                support.StateUpdateAvailable,
+		LatestRelease:        support.Release{Major: 0, Minor: 11, Patch: 3},
+		SupportedUntilUnixMs: 1_800_000_000_000,
+		UpdateRequired:       true,
+		Reason:               support.ReasonPatchRequired,
+		Detail:               "apply 0.10.3",
+	}, decoded.Hello.Support)
 }
 
 func roundTripHeartbeatIn(t *testing.T) {
@@ -1397,6 +1508,35 @@ func roundTripCeremonyAbort(t *testing.T) {
 		decoded.CeremonyAbort.AccountManifestHash)
 }
 
+func roundTripUpdateRequired(t *testing.T) {
+	t.Helper()
+
+	hubID, signerID := uuid.New(), uuid.New()
+	nonce := bytes.Repeat([]byte{0x5a}, 32)
+	signature := bytes.Repeat([]byte{0x01}, 64)
+
+	frame := &relayv1.HubFrame{}
+	frame.SetUpdateRequired(relayv1.UpdateRequired_builder{
+		HubId: hubID[:], SignerId: signerID[:], HelloNonce: nonce,
+		MinimumRelease: new("0.11.0"), Reason: new("line_expired"), Detail: new("line 0.10 ended"),
+		SentAtUnixMs: new(int64(1_700_000_000_000)), IdentitySignature: signature,
+	}.Build())
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameUpdateRequired, decoded.Kind)
+	require.Equal(t, &pairing.UpdateRequired{
+		HubID:             ids.HubID(hubID),
+		SignerID:          ids.SignerID(signerID),
+		HelloNonce:        nonce,
+		MinimumRelease:    support.Release{Major: 0, Minor: 11, Patch: 0},
+		Reason:            support.ReasonLineExpired,
+		Detail:            "line 0.10 ended",
+		SentAtUnixMs:      1_700_000_000_000,
+		IdentitySignature: signature,
+	}, decoded.UpdateRequired)
+}
+
 func roundTripEnvelopeIn(t *testing.T) {
 	t.Helper()
 
@@ -1497,7 +1637,7 @@ func fullEnvelope(t *testing.T) pairing.Envelope {
 		Encapsulation:   []byte("encapsulation"),
 		Ciphertext:      []byte("opaque"),
 		SenderSignature: []byte("sender-signature"),
-		ProtocolVersion: protocol.SignerProtocolV1,
+		ProtocolVersion: protocol.SignerProtocolV2,
 		MessageID:       ids.MessageID(uuid.New()),
 		AccountID:       ids.AccountID(uuid.New()),
 		// The prefixed hash form, as bytes: this is a projection of the string
@@ -1526,9 +1666,9 @@ func mustUUIDBytes(t *testing.T, raw []byte) uuid.UUID {
 	return value
 }
 
-// HubHello is the one message the 0.3.0 break deliberately left alone, and
-// "left alone" is a claim about the WHOLE message rather than about the fields
-// this adapter happens to read.
+// HubHello's field list is pinned as a whole, not just the fields this
+// adapter happens to read; signer protocol 2 added the Hub's release and its
+// support status, which the decoder reads.
 //
 // A field ADDED to it is the failure this guards: the Hub would be saying
 // something on every handshake that this signer silently drops, and nothing
@@ -1549,6 +1689,8 @@ func TestHubHelloUnchanged(t *testing.T) {
 		"SignerId",
 		"SignerName",
 		"SignerNameStatus",
+		"HubReleaseVersion",
+		"Support",
 	}
 
 	var declared []string
@@ -1564,7 +1706,7 @@ func TestHubHelloUnchanged(t *testing.T) {
 	}
 
 	require.Equal(t, frozen, declared,
-		"HubHello changed; relay 0.3.0 declares it unchanged, so either the contract or this list is wrong")
+		"HubHello changed; this list is what the decoder reads, so either the contract or this list is wrong")
 
 	// And the case it occupies on the Hub's oneof is still the first one: a
 	// renumbering would be a wire break every bit as much as a new field.

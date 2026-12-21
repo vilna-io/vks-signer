@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -102,4 +103,29 @@ func TestTwoHellosDifferingOnlyInNameSignTheSameBytes(t *testing.T) {
 		"the announced name reached the bytes this signer signed")
 	require.Equal(t, first.IdentitySignature, second.IdentitySignature,
 		"changing the announced name changed the hello signature")
+}
+
+// The custodian holds the key, so the session fills in the body itself and
+// has to check it the way the constructor would: a capability list that is
+// not in signed form is refused before anything is signed.
+func TestAHelloThatCannotBeAnnouncedIsNeverSigned(t *testing.T) {
+	t.Parallel()
+
+	custodian := newRecordingIdentity(t)
+
+	supervisor := NewSupervisor(Dependencies{
+		Identity: custodian,
+		Announcement: pairing.Announcement{
+			Release:      support.Release{Major: 1, Minor: 0, Patch: 0},
+			Capabilities: []support.Capability{support.VaultAcceptV1, support.AccountDKGV1},
+		},
+	}, nil)
+
+	pinned := &pairing.HubPairing{HubID: ids.HubID(uuid.New()), SessionGeneration: 1}
+
+	_, err := supervisor.signHello(t.Context(), pinned, custodian.meta, make([]byte, challengeBytes), "alpha")
+	require.Error(t, err)
+	require.ErrorContains(t, err, "building the signer hello")
+	require.True(t, endsProcess(err), "a build that cannot announce itself cannot repair that by reconnecting")
+	require.Empty(t, custodian.bodies(), "a hello that failed validation was signed")
 }

@@ -136,6 +136,7 @@ func TestOnlyAdaptersAndTestDoublesImportTheProtoContract(t *testing.T) {
 			[]string{
 				thisPackage,
 				modulePath + "/internal/infrastructure/hubclient",
+				modulePath + "/internal/infrastructure/hubsupport",
 				modulePath + "/internal/testutil/hubtest",
 				modulePath + "/internal/testutil/relaytest",
 			},

@@ -52,6 +52,7 @@ var operationRolesAuth = map[string][]string{
 	GetAuthSettingsOperation:          []string{},
 	GetCurrentSessionOperation:        []string{},
 	GetHubPairingOperation:            []string{},
+	GetHubSupportOperation:            []string{},
 	GetInvitationOperation:            []string{},
 	GetSettingsOperation:              []string{},
 	GetStatusOperation:                []string{},

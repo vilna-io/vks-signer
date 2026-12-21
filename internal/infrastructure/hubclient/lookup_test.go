@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/protocol"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -172,20 +173,51 @@ func TestInboundHelloSchemaRefusesShortProof(t *testing.T) {
 		HubIdentityPublicKey: make([]byte, 32),
 		Nonce:                make([]byte, 32),
 		SentAtUnixMs:         new(int64(0)),
-		ProtocolVersion:      new(uint64(1)),
+		ProtocolVersion:      new(uint64(protocol.SignerProtocolV2)),
 		IdentitySignature:    make([]byte, 63),
+		HubReleaseVersion:    new("1.0.0"),
+		Support: relayv1.SupportStatus_builder{
+			State:         relayv1.SupportState_SUPPORT_STATE_SUPPORTED.Enum(),
+			LatestRelease: new("1.0.0"),
+		}.Build(),
 	}.Build()
 	frame := &relayv1.HubFrame{}
 	frame.SetHubHello(hello)
 	wire := &captureLookupStream{frames: []*relayv1.HubFrame{frame}}
 	stream := &Stream{stream: wire}
-	_, err := stream.Recv()
+	decoded, err := stream.Recv()
 	require.ErrorIs(
 		t,
 		err,
-		pairing.ErrUnmappableFrame,
+		pairing.ErrUndecodableFrame,
 		"invalid session proof shape must be refused at actual adapter boundary",
 	)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, "a malformed hello must not end the process")
+	require.Equal(t, pairing.HubFrameHello, decoded.Kind)
+}
+
+// A refusal outside the contract -- here one carrying no signature at all --
+// is a refusal this signer cannot verify, which is one failed connection
+// attempt. It must not read as a frame outside the contract, which ends the
+// process: anything that can reach the stream could otherwise stop the signer
+// with one frame.
+func TestAnUpdateRequiredOutsideTheContractIsUndecodableNotUnmappable(t *testing.T) {
+	t.Parallel()
+
+	hubID, signerID := uuid.New(), uuid.New()
+	refusal := relayv1.UpdateRequired_builder{
+		HubId: hubID[:], SignerId: signerID[:], HelloNonce: make([]byte, 32),
+		MinimumRelease: new("0.11.0"), Reason: new("line_expired"),
+	}.Build()
+	frame := &relayv1.HubFrame{}
+	frame.SetUpdateRequired(refusal)
+
+	stream := &Stream{stream: &captureLookupStream{frames: []*relayv1.HubFrame{frame}}}
+	decoded, err := stream.Recv()
+
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.HubFrameUpdateRequired, decoded.Kind)
 }
 
 func TestMatchedDirectoryReplyIsVisibleToSessionLiveness(t *testing.T) {

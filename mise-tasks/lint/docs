@@ -3,10 +3,12 @@
 
 # One script for every repository. The profile is read from the tree: a repository
 # with a cmd/ directory and an internal/config/ directory is a service and needs the five documents; one without it is
-# a library and needs the README, and every other check runs on whatever exists.
+# a library and needs the README, and every other check runs on whatever exists. A public
+# service needs four: its decision log is kept outside the repository.
 #
 # Checks, in the order they run:
-#   D1  required documents; docs/overview.md carries the label "What it does not own"
+#   D1  required documents; docs/overview.md carries the label "What it does not own"; a
+#       public repository (PUBLIC=1) keeps no decision log, so it does not require one
 #   D2  README.md at most 120 lines, AGENTS.md at most 150 and no tree characters, no
 #       toolchain pin in either, a License last section in a public repository (PUBLIC=1)
 #   D3  every link, reference definition and heading fragment resolves; a link from a
@@ -42,7 +44,8 @@ if [ -f mkdocs.yml ]; then
 fi
 
 if [ "$profile" = service ]; then
-  required="README.md docs/overview.md docs/development.md docs/decisions.md docs/environments.md"
+  required="README.md docs/overview.md docs/development.md docs/environments.md"
+  [ "${PUBLIC:-}" = 1 ] || required="$required docs/decisions.md"
 else
   required="README.md"
 fi

@@ -113,12 +113,21 @@ interval above, or a single late beat ends a healthy session -- and
 that relation is checked rather than trusted, because the two values
 come from different lines of an environment file.
    - `SIGNER_HUB_BACKOFF_INITIAL` (default: `1s`) - BackoffInitial and BackoffMax bound the reconnect delay, which is
-exponential between them and jittered inside each step. The maximum
+exponential between them and jittered inside each step. It starts over
+only after a session that lasted one heartbeat interval. The maximum
 must not be below the initial value: the growth stops at the maximum,
 so an inverted pair would make the FIRST delay the longest one and the
 bound would name a window nothing is inside.
    - `SIGNER_HUB_BACKOFF_MAX` (default: `30s`) - The relation to BackoffInitial that makes this the maximum is enforced
 by the validate tag; the comment above explains why it must hold.
+   - `SIGNER_HUB_REFUSED_RETRY` (default: `1h`) - RefusedRetry is how long the worker waits before connecting again after
+the Hub refused this release with a signed refusal that verified. The
+process keeps running and retries at this interval, so a Hub whose
+support policy changed admits it without a restart.
+   - `SIGNER_HUB_POLICY_MIN_INTERVAL` (default: `10m`) - PolicyMinInterval is the least time between two fetches of the Hub's
+signed support policy. The worker fetches it after each
+handshake, accepted or refused, and skips a fetch that would start
+sooner than this after the last one.
    - `SIGNER_MPC_QUEUE_CAPACITY` (default: `64`) - MPCQueueCapacity bounds the ordered relay ingress.
    - `SIGNER_SESSION_DRAIN_TIMEOUT` (default: `10s`) - DrainTimeout bounds each step of the bounded shutdown sequence.
  - 

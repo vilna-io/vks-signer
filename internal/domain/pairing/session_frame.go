@@ -9,14 +9,15 @@ import (
 // because every consumer here switches on the tag and none of them dispatches
 // through behaviour the payloads would have to share.
 type HubFrame struct {
-	Kind          HubFrameKind
-	Hello         *HubHello
-	Heartbeat     *Heartbeat
-	Control       *Control
-	Envelope      *Envelope
-	RelayStored   *RelayReceipt
-	Error         *ProtocolError
-	CeremonyAbort *CeremonyAbort
+	Kind           HubFrameKind
+	Hello          *HubHello
+	UpdateRequired *UpdateRequired
+	Heartbeat      *Heartbeat
+	Control        *Control
+	Envelope       *Envelope
+	RelayStored    *RelayReceipt
+	Error          *ProtocolError
+	CeremonyAbort  *CeremonyAbort
 }
 
 // CeremonyAbort is the Hub's own statement that one ceremony attempt is over:

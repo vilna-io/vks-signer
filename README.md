@@ -20,7 +20,7 @@ cp .env.example .env
 chmod 0600 .env
 ```
 
-The API requires local authentication. Keep the node up to date using the documented update steps.
+The API requires local authentication. Keep the node up to date using the documented update steps. This is an early version with a short support window: the Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. See [releases and Hub support](docs/overview.md#releases-and-hub-support).
 
 ## Binaries
 
@@ -45,7 +45,6 @@ Native compilation supports Linux and macOS on amd64 and arm64. Docker builds ta
 | [Overview](docs/overview.md) | What the node is for, who calls it, what it owns and promises, and what it does not do |
 | [First launch](docs/first-launch.md) | Installing, starting, updating and recovering a node |
 | [Development](docs/development.md) | Tasks, the native library, tests and generated files |
-| [Decision log](docs/decisions.md) | The choices this project made for itself, and what each one cost |
 | [Environment reference](docs/environments.md) | Every variable each binary declares, generated from the config structs |
 | [PostgreSQL and recovery](docs/postgres.md) | Roles, grants, provisioning, backup and restore |
 | [Owner provisioning and recovery](docs/local-auth-operations.md) | Local owner activation, credentials and recovery |

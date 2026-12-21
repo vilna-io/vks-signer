@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
@@ -12,7 +13,7 @@ import (
 // that fences out every older stream of the same identity.
 //
 // The direction is worth stating plainly, because the wire field is named
-// hub_nonce and the frozen V1 layout predates the decision: the SIGNER draws
+// hub_nonce, a name older than this direction: the SIGNER draws
 // those bytes and the HUB echoes them back in its own hello, where its
 // signature covers them. That echo is what makes the Hub's signature fresh.
 // The signer's own freshness comes from the session generation instead, which
@@ -27,6 +28,12 @@ type SignerHello struct {
 	SessionGeneration uint64
 	SentAtUnixMs      int64
 	ProtocolVersion   protocol.SignerProtocolVersion
+	// Release and Capabilities tell the Hub which build is speaking: its
+	// release (0.0.0 for a build that is not a release) and what it can do,
+	// strictly ascending by byte order. Both are signed and both are
+	// compatibility signals only, never a claim to any permission.
+	Release           support.Release
+	Capabilities      []support.Capability
 	IdentitySignature []byte
 
 	// Name is the display name this signer's manager gave it, and it sits
@@ -55,7 +62,13 @@ type HubHello struct {
 	Nonce                []byte
 	SentAtUnixMs         int64
 	ProtocolVersion      protocol.SignerProtocolVersion
-	IdentitySignature    []byte
+	// HubRelease is the Hub's own release and Support is what the Hub says
+	// about the release this signer announced. Both are inside the signed
+	// body, and both are information for this signer's operator: nothing
+	// here decides on them.
+	HubRelease        support.Release
+	Support           support.Status
+	IdentitySignature []byte
 
 	// SignerName and SignerNameStatus are the Hub's answer to the name the
 	// hello above announced, and they are outside the signed body for the
@@ -69,6 +82,26 @@ type HubHello struct {
 	// the name this signer did not get.
 	SignerName       string
 	SignerNameStatus SignerNameStatus
+}
+
+// UpdateRequired is the Hub's signed refusal of one signer hello, as the wire
+// carried it: the Hub does not serve the release that hello announced. It
+// names the refused hello by that hello's nonce, so it answers one connection
+// attempt and no other. Nothing here is trusted until the signature verifies
+// under the pinned Hub key over a body rebuilt from the pinned Hub id, this
+// signer's id and the nonce this signer sent.
+type UpdateRequired struct {
+	HubID      ids.HubID
+	SignerID   ids.SignerID
+	HelloNonce []byte
+	// MinimumRelease is the oldest release the Hub would serve this signer.
+	MinimumRelease support.Release
+	// Reason is machine-readable and may be one this build has no name for;
+	// Detail is the Hub's explanation for an operator.
+	Reason            support.Reason
+	Detail            string
+	SentAtUnixMs      int64
+	IdentitySignature []byte
 }
 
 // SignerNameStatus is what the Hub said about the name a hello announced. It
@@ -118,9 +151,11 @@ type Heartbeat struct {
 	SentAtUnixMs      int64
 }
 
-// ErrorCode is the closed V1 peer-error vocabulary. Each value's action is
-// fixed by the contract rather than chosen by the receiver, which is why the
-// set is closed and why an unrecognized code is not silently tolerated.
+// ErrorCode is the peer-error vocabulary. Each declared value's action is
+// fixed by the contract rather than chosen by the receiver. The wire set only
+// grows, so a received code this build does not declare is carried as its
+// number and reads as UNKNOWN: it is logged and acted on in no other way,
+// and it is never answered.
 //
 //lint:wire-enum protobuf mirror: ErrorUnspecified is never a valid state
 type ErrorCode uint32
@@ -141,6 +176,9 @@ const (
 	ErrorIdentityMismatch
 	ErrorAccountStateInvalid
 	ErrorIntentInvalid
+	// ErrorUnsupportedMessage answers a frame whose kind the receiver does not
+	// recognise, after the handshake; the session goes on.
+	ErrorUnsupportedMessage
 )
 
 // String names the code for logs and error messages.
@@ -163,10 +201,11 @@ func (c ErrorCode) String() string {
 		"IDENTITY_MISMATCH",
 		"ACCOUNT_STATE_INVALID",
 		"INTENT_INVALID",
+		"UNSUPPORTED_MESSAGE",
 	}
 
 	if int(c) >= len(names) {
-		return names[ErrorUnspecified]
+		return "UNKNOWN"
 	}
 
 	return names[c]
@@ -190,6 +229,7 @@ func ErrorCodes() []ErrorCode {
 		ErrorIdentityMismatch,
 		ErrorAccountStateInvalid,
 		ErrorIntentInvalid,
+		ErrorUnsupportedMessage,
 	}
 }
 
@@ -256,7 +296,7 @@ func ClaimedCorrelation(env Envelope) EnvelopeCorrelation {
 // known.
 //
 // It is a type rather than "read them off the frame", because a control frame
-// declares only SOME of them. The V1 contract gives an account id and a key
+// declares only SOME of them. The relay contract gives an account id and a key
 // epoch to the account-manifest announcement alone; an activation or signing
 // request names an attempt and nothing else, and an invitation, a decision
 // request and a certificate name no correlation axis at all. What those
@@ -340,6 +380,25 @@ func NewEnvelopeRefusal(code ErrorCode, message string, about EnvelopeCorrelatio
 		KeyEpoch:            about.KeyEpoch,
 		AttemptID:           about.AttemptID,
 		MessageID:           about.MessageID,
+		SignerID:            ids.SignerID{},
+		SessionGeneration:   0,
+	}
+}
+
+// NewSessionRefusal builds a protocol error about the session itself rather
+// than about one control or envelope, such as the answer to a frame this signer
+// does not recognise: it names no resource, attempt or message. The identity
+// and the session generation are stamped on by the session.
+func NewSessionRefusal(code ErrorCode, message string) *ProtocolError {
+	return &ProtocolError{
+		Code:                code,
+		Message:             message,
+		ControlResourceID:   nil,
+		AccountID:           ids.AccountID{},
+		AccountManifestHash: nil,
+		KeyEpoch:            nil,
+		AttemptID:           ids.AttemptID{},
+		MessageID:           ids.MessageID{},
 		SignerID:            ids.SignerID{},
 		SessionGeneration:   0,
 	}

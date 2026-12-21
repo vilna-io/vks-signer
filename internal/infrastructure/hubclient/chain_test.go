@@ -21,6 +21,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -165,6 +166,7 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 		MPC:          unusedRelayPlane{},
 		Drain:        sessiontest.NoDrain{},
 		Settings:     sessiontest.NewSettings(),
+		Support:      sessiontest.Support{},
 		Config:       sessiontest.Config(),
 	}, nil)
 
@@ -190,7 +192,7 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 	// The handshake, over the real codec in both directions.
 	sent := wire.hello(t)
 	answered := hub.Hello(signerID, sent.GetHubNonce())
-	wire.inbound <- helloWire(t, answered)
+	wire.inbound <- relaytest.HubHelloFrame(*answered)
 
 	require.Eventually(t, func() bool {
 		return supervisor.Status() == announcementresponder.StatusConnected
@@ -228,24 +230,6 @@ func TestARefusalForAnUndecodableFrameCarriesNoKeyEpochToTheHub(t *testing.T) {
 	// what makes the absence a decision rather than an empty answer.
 	require.Equal(t, attemptID[:], refusal.GetAttemptId())
 	require.Equal(t, accountID[:], refusal.GetAccountId())
-}
-
-func helloWire(t *testing.T, hello *pairing.HubHello) *relayv1.HubFrame {
-	t.Helper()
-
-	hubID, signerID := hello.HubID.UUID(), hello.SignerID.UUID()
-	frame := &relayv1.HubFrame{}
-	frame.SetHubHello(relayv1.HubHello_builder{
-		HubId:                hubID[:],
-		SignerId:             signerID[:],
-		HubIdentityPublicKey: hello.HubIdentityPublicKey,
-		Nonce:                hello.Nonce,
-		SentAtUnixMs:         new(hello.SentAtUnixMs),
-		ProtocolVersion:      new(uint64(hello.ProtocolVersion)),
-		IdentitySignature:    hello.IdentitySignature,
-	}.Build())
-
-	return frame
 }
 
 // unusedRelayPlane is the relay plane for a test that drives no attempt: an

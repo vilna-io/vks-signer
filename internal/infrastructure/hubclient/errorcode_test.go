@@ -10,7 +10,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
 
-// The mapping must cover both closed error vocabularies exactly once.
+// The mapping must cover both error vocabularies exactly once.
 // Round trips over domain codes alone would miss a newly added wire code or a
 // duplicate row that silently overwrote another mapping.
 func TestTheCodeRegistryCoversBothClosedVocabularies(t *testing.T) {

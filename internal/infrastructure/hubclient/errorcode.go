@@ -29,6 +29,7 @@ var codes = []struct {
 	{pairing.ErrorIdentityMismatch, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_IDENTITY_MISMATCH},
 	{pairing.ErrorAccountStateInvalid, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_ACCOUNT_STATE_INVALID},
 	{pairing.ErrorIntentInvalid, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_INTENT_INVALID},
+	{pairing.ErrorUnsupportedMessage, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE},
 }
 
 func encodeErrorCode(code pairing.ErrorCode) *relayv1.ProtocolErrorCode {
@@ -41,19 +42,17 @@ func encodeErrorCode(code pairing.ErrorCode) *relayv1.ProtocolErrorCode {
 	return relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSPECIFIED.Enum()
 }
 
-// decodeErrorCode refuses a code outside the closed set rather than folding it
-// into "unspecified": every V1 code names the action its receiver must take,
-// so a code with no action is a contract this signer does not implement, and
-// silently downgrading it would take an unknown action instead of none.
+// decodeErrorCode reads a received code. A code outside this build's table is
+// carried as its number, which pairing reads as unknown: the wire set only
+// grows, and a later contract's code is logged and otherwise ignored, never a
+// reason to refuse the frame.
 //
-// UNSPECIFIED itself is refused for exactly the same reason, and that is the
-// one arm worth spelling out: it is the proto3 zero value, so it is also what
-// an error frame whose code field was never set looks like on the wire. It
-// names no action, so an error frame carrying it is a frame this signer cannot
-// act on -- an invalid frame, not a peer condition.
+// UNSPECIFIED alone is refused. It is the proto3 zero value, so it is what an
+// error frame whose code was never set looks like, and the contract rejects
+// it: it names nothing, not even an unknown condition.
 func decodeErrorCode(wire relayv1.ProtocolErrorCode) (pairing.ErrorCode, error) {
 	if wire == relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSPECIFIED {
-		return pairing.ErrorUnspecified, unmappable("protocol error frame carries no code")
+		return pairing.ErrorUnspecified, undecodable("protocol error frame carries no code")
 	}
 
 	for _, pair := range codes {
@@ -62,5 +61,7 @@ func decodeErrorCode(wire relayv1.ProtocolErrorCode) (pairing.ErrorCode, error) 
 		}
 	}
 
-	return pairing.ErrorUnspecified, unmappable("protocol error code %d is not in the V1 contract", wire)
+	// A negative wire value wraps to a number no build declares, which still
+	// reads as unknown.
+	return pairing.ErrorCode(wire), nil
 }

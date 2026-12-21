@@ -10,7 +10,7 @@ one-shot migrator before starting the worker and API.
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
 | Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Cannot read `key_material`. |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state and signing results. Cannot insert or update manager verdicts. |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. Cannot insert or update manager verdicts. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -41,6 +41,33 @@ derives a separate `vks-signer/rpc-source/v1` key before destroying root custody
 versioned ciphertext binds signer identity, chain and source UUID. Shutdown
 zeroizes the narrow key. This protects a database-only leak, not a compromised
 running API.
+
+Migration 000024 adds `hub_support`, the worker's record of the paired Hub's
+support for this build: the release and capabilities the signer last
+announced, the Hub's last answer and the latest verified support policy. The
+signer capability has SELECT/INSERT and UPDATE on every column but `hub_id`;
+the API capability has SELECT; neither may delete or truncate it. The row is keyed by `hub_id` with a
+foreign key to `hub_pairing` and is deleted with the pairing (`ON DELETE
+CASCADE`), so one Hub's answer is never shown as another's. The answer columns
+describe exactly the last answer: an admission (`supported`,
+`update_available`, or `unknown` for a state this build does not name) sets
+the Hub's release, the latest release, the deadline
+(`0` for none), the pending-update flag, reason and detail and clears
+`minimum_release`; a verified refusal (`update_required`) sets
+`minimum_release`, reason and detail and clears the admission-only columns.
+The state `update_required` means the Hub refused this release; the boolean
+column `update_required` belongs to an admission and means an update is
+mandatory while this release still connects, possibly until a deadline. Every
+answer the signer accepted is stored: a negative deadline is stored as `0`
+(none), and U+0000 in reason or detail, which PostgreSQL text cannot hold, as
+U+FFFD, cut back to the byte limit at a character boundary.
+Recording an answer never touches the policy. The worker verifies the policy
+against the pinned Hub key before it stores it, and stores it as received
+(canonical bytes and the Hub's signature) with its issue time; the API decodes
+the stored bytes to render them and does not verify them again. A policy is
+replaced only by one issued strictly later, in a single statement. Times are Unix milliseconds. Its down drops the
+table: the worker records all of it again on its next handshake and policy
+fetch.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion
 at `/v1/settings/rpc-sources/{chain_gid}`. Any valid CAIP-2 identifier is accepted,

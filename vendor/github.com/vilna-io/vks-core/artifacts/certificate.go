@@ -283,7 +283,7 @@ func (r VerifyResult) FirstFailure() (Check, bool) {
 
 // VerifyDraft runs checks 1 through 13 — everything Verify runs except the
 // two acceptance checks (14, 15), which cannot hold before any acceptance
-// exists (R-24e's fixpoint). A draft that passes is exactly as trustworthy
+// exists (the fixpoint). A draft that passes is exactly as trustworthy
 // as a full certificate minus its acceptances: still entirely internal
 // (see Verify's doc comment on what NO check compares against).
 //

@@ -102,30 +102,51 @@ func (s *Stream) Recv() (pairing.HubFrame, error) {
 		}
 
 		return pairing.HubFrame{
-			Kind:          pairing.HubFrameDirectoryActivity,
-			Hello:         nil,
-			Heartbeat:     nil,
-			Control:       nil,
-			Envelope:      nil,
-			RelayStored:   nil,
-			Error:         nil,
-			CeremonyAbort: nil,
+			Kind:           pairing.HubFrameDirectoryActivity,
+			Hello:          nil,
+			UpdateRequired: nil,
+			Heartbeat:      nil,
+			Control:        nil,
+			Envelope:       nil,
+			RelayStored:    nil,
+			Error:          nil,
+			CeremonyAbort:  nil,
 		}, nil
 	}
-	validationErr := protovalidate.Validate(wire)
-	if validationErr != nil {
-		decoded, decodeErr := decodeHubFrame(wire)
-		if decodeErr != nil {
-			return decoded, decodeErr
-		}
-		if decoded.Kind == pairing.HubFrameControl || decoded.Kind == pairing.HubFrameEnvelope {
-			return decoded, werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
-		}
-
-		return pairing.HubFrame{}, unmappable("the Hub session frame violates the protobuf contract")
+	if protovalidate.Validate(wire) != nil {
+		return refuseInvalid(wire)
 	}
 
 	return decodeHubFrame(wire)
+}
+
+// refuseInvalid classifies a frame that violates the protobuf contract. A
+// control or an envelope keeps its class, so the session can answer it
+// scoped to that class, and so does a protocol error, which the session
+// never answers and only drops; any other session frame is outside the
+// contract.
+//
+// A hello or a refusal outside the contract is still a handshake frame this
+// signer cannot trust: one failed connection attempt (inside a session, the
+// end of that session), never a reason to end the process. Its kind survives
+// so the session can tell it from a frame it does not know.
+func refuseInvalid(wire *relayv1.HubFrame) (pairing.HubFrame, error) {
+	if wire.WhichPayload() == relayv1.HubFrame_UpdateRequired_case {
+		//nolint:exhaustruct_v5 // a tagged union: the kind is all that survives a refusal outside the contract.
+		return pairing.HubFrame{Kind: pairing.HubFrameUpdateRequired},
+			werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub's refusal violates the protobuf contract")
+	}
+
+	decoded, decodeErr := decodeHubFrame(wire)
+	if decodeErr != nil {
+		return decoded, decodeErr
+	}
+	if decoded.Kind == pairing.HubFrameControl || decoded.Kind == pairing.HubFrameEnvelope ||
+		decoded.Kind == pairing.HubFrameError || decoded.Kind == pairing.HubFrameHello {
+		return decoded, werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
+	}
+
+	return pairing.HubFrame{}, unmappable("the Hub session frame violates the protobuf contract")
 }
 
 // Close ends the stream and the channel under it. It is safe to call from any

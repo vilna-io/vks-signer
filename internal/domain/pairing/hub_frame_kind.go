@@ -1,9 +1,10 @@
 package pairing
 
 // HubFrameKind classifies one inbound Hub frame into the plane that handles
-// it. HubFrameUnknown is the contract's unknown required frame, which closes
-// the session rather than being ignored; a frame that carries no kind at all
-// is treated the same way.
+// it. HubFrameUnknown is a frame whose payload this build does not recognise,
+// as a Hub speaking a newer contract sends one: after the handshake it is
+// answered with UNSUPPORTED_MESSAGE and the session goes on, and before it the
+// attempt ends. A frame that carries no kind at all is treated the same way.
 //
 // Ceremony_abort is the Hub's own statement that one ceremony attempt is over.
 // It travels the MPC lane rather than the control one (route(),
@@ -13,7 +14,10 @@ package pairing
 // Directory_activity records a correlated reply already consumed by the
 // adapter.
 //
-// ENUM(unknown, hello, heartbeat, control, envelope, relay_stored, error, ceremony_abort, directory_activity)
+// Update_required is the Hub's signed refusal of this signer's hello. It is
+// valid only in place of the Hub's hello, never inside an established session.
+//
+// ENUM(unknown, hello, update_required, heartbeat, control, envelope, relay_stored, error, ceremony_abort, directory_activity)
 //
 //go:generate go tool go-enum --values --noprefix --prefix HubFrame
 type HubFrameKind string

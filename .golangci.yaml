@@ -239,7 +239,7 @@ linters:
             - github.com/vilna-io/vks-signer/internal/domain
             - github.com/vilna-io/vks-signer/internal/errorz
             # --- service-specific ---
-            # reason: in-house public leaf modules of identity values, canonical artifacts and protocol constants; no I/O; each entry names the subpackages the domain imports
+            # reason: in-house public leaf modules of identity values, canonical artifacts, protocol constants and release support values; no I/O; each entry names the subpackages the domain imports
             - github.com/vilna-io/vks-core/accessrule
             - github.com/vilna-io/vks-core/artifacts
             - github.com/vilna-io/vks-core/canonical
@@ -247,6 +247,7 @@ linters:
             - github.com/vilna-io/vks-core/envelope
             - github.com/vilna-io/vks-core/identity
             - github.com/vilna-io/vks-core/protocol
+            - github.com/vilna-io/vks-core/support
             # --- service-specific ---
             # reason: a pure token validator for the RPC source header values
             - golang.org/x/net/http/httpguts

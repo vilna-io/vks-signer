@@ -38,6 +38,32 @@ type SettingsRepository interface {
 	SetHubName(ctx context.Context, name string, status domainsettings.HubNameStatus, now time.Time) error
 }
 
+// SupportRepository records what the paired Hub said about this build, for the
+// API process to read: the announcement with the Hub's verified answer to it,
+// and the latest verified support policy.
+//
+// RecordAnswer replaces the previous answer whole and keeps the stored policy.
+// It stores every answer this signer accepted, normalising what the table
+// cannot hold (a negative deadline as none, U+0000 in reason or detail as
+// U+FFFD); ObservedAt is kept to the millisecond. When it fails, the previous
+// answer stays in place and is what the API shows until a later handshake
+// records again.
+//
+// RecordPolicy writes only when no policy is stored or the new one was issued
+// strictly later, and reports which happened: PolicyRecordStored,
+// PolicyRecordNotNewer (the stored policy is as new or newer), or
+// PolicyRecordUnanswered (no answer from that Hub is recorded yet, nothing
+// written).
+type SupportRepository interface {
+	RecordAnswer(
+		ctx context.Context,
+		hubID ids.HubID,
+		announcement pairing.Announcement,
+		answer pairing.SupportAnswer,
+	) error
+	RecordPolicy(ctx context.Context, hubID ids.HubID, policy pairing.SupportPolicy) (pairing.PolicyRecord, error)
+}
+
 // TransactionManager owns the transaction boundary the fence increment needs.
 type TransactionManager interface {
 	Do(ctx context.Context, fn func(context.Context) error) error
@@ -181,6 +207,17 @@ type Stream interface {
 // Implemented in internal/infrastructure/hubclient.
 type Dialer interface {
 	Connect(ctx context.Context, endpoint string) (Stream, error)
+}
+
+// PolicySource asks the paired Hub for its signed support policy: one unary
+// call to the same relay endpoint, outside the session stream. What comes back
+// is the policy's bytes and the signature over them, as the Hub sent them and
+// unverified; the caller decodes and verifies them against the pinned key.
+// The call is bounded by ctx alone.
+//
+// Implemented in internal/infrastructure/hubsupport.
+type PolicySource interface {
+	FetchPolicy(ctx context.Context, endpoint string) (pairing.SignedArtifact, error)
 }
 
 // DirectoryRequestSource exposes requests to the session's existing single writer.

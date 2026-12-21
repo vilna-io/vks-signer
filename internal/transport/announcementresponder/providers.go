@@ -13,6 +13,7 @@ import (
 var (
 	_ PairingRepository  = (*postgres.HubPairingRepo)(nil)
 	_ SettingsRepository = (*postgres.SettingsRepo)(nil)
+	_ SupportRepository  = (*postgres.HubSupportRepo)(nil)
 	_ TransactionManager = (*postgres.Manager)(nil)
 	_ SessionIdentity    = (*keyprotector.SignerCustodian)(nil)
 	_ ControlReactions   = (*workersannouncementresponder.Worker)(nil)
@@ -30,6 +31,10 @@ func ProvideTransactionManager(manager *postgres.Manager) TransactionManager { r
 // process's capability; the interface is what keeps it out of this process's
 // reach, exactly as ProvideSessionIdentity narrows the custodian.
 func ProvideSettingsRepository(repo *postgres.SettingsRepo) SettingsRepository { return repo }
+
+// ProvideSupportRepository hands the Hub support record to the session, which
+// writes what the Hub answered to each hello for the API process to read.
+func ProvideSupportRepository(repo *postgres.HubSupportRepo) SupportRepository { return repo }
 
 // ProvideSessionIdentity hands the signer custodian to the session as the two
 // capabilities it needs and no more: this signer's public metadata, and a

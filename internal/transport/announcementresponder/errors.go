@@ -98,14 +98,15 @@ func relayCodeFor(err error) pairing.ErrorCode {
 }
 
 // errorFromRelayCode maps an incoming protocol code to a local cause.
-// ErrorControlOverload has no terminal cause. Unspecified or unknown codes
-// map defensively to BackendFailure; the wire adapter normally rejects them
-// before this layer.
+// ErrorControlOverload and ErrorUnsupportedMessage have no terminal cause.
+// Unspecified or unknown codes map defensively to BackendFailure: the wire
+// adapter refuses the first, and the session logs the second without asking
+// for a cause.
 //
 //nolint:revive // one arm per V1 code; a map would hide which codes this table deliberately covers.
 func errorFromRelayCode(code pairing.ErrorCode) error {
 	switch code {
-	case pairing.ErrorControlOverload:
+	case pairing.ErrorControlOverload, pairing.ErrorUnsupportedMessage:
 		return nil
 	case pairing.ErrorStaleAttempt:
 		return werr.Wrapf(errorz.CeremonyStaleAttempt, "%s", code)
@@ -134,6 +135,6 @@ func errorFromRelayCode(code pairing.ErrorCode) error {
 	case pairing.ErrorUnspecified:
 		fallthrough
 	default:
-		return werr.Wrapf(errorz.BackendFailure, "relay code %s is outside the V1 contract", code)
+		return werr.Wrapf(errorz.BackendFailure, "relay code %d is not one this signer acts on", uint32(code))
 	}
 }

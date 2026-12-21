@@ -85,14 +85,18 @@ var (
 	ErrDirectoryUnreachable = errors.New("the Hub could not be reached to resolve this attempt's participants")
 )
 
-// Unknown frame classes and malformed session-plane fields are process-terminal:
-// the signer cannot safely continue an unsupported session contract.
+// Malformed session-plane fields inside an established session are
+// process-terminal: the signer cannot safely continue a session whose own
+// frames it cannot read. A Hub hello or refusal that fails to decode is the
+// exception: before the handshake it ends the attempt, inside a session it ends
+// the session. A frame class this
+// build does not know is neither of these: it decodes as HubFrameUnknown.
 //
 // Malformed payloads in known attempt-frame classes are different: they refuse
 // a frame or attempt without ending the process. Separate sentinels preserve
 // this distinction across the adapter and session layers, preventing malformed
 // peer input from forcing a signer restart.
 var (
-	ErrUnmappableFrame  = errors.New("frame is not in the V1 contract")
+	ErrUnmappableFrame  = errors.New("frame is not in the relay contract")
 	ErrUndecodableFrame = errors.New("frame payload does not decode")
 )

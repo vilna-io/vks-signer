@@ -16,11 +16,12 @@ import (
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
-// relayContract is the generated V1 vocabulary, and hubclient is the one
-// package allowed to speak it.
+// relayContract is the generated V1 vocabulary. hubclient (the session) and
+// hubsupport (the support policy fetch) are the packages allowed to speak it.
 const (
 	relayContract = "github.com/vilna-io/vks-proto/vks/relay/v1"
 	relayAdapter  = "github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
+	policyAdapter = "github.com/vilna-io/vks-signer/internal/infrastructure/hubsupport"
 	testFixtures  = "github.com/vilna-io/vks-signer/internal/testutil/"
 )
 
@@ -60,8 +61,8 @@ func TestTheSignerBinarySpeaksTheRelayContractOnlyThroughItsAdapter(t *testing.T
 		}
 	}
 
-	require.Equal(t, []string{relayAdapter}, speakers,
-		"the generated relay contract is confined to the transport adapter in production code")
+	require.ElementsMatch(t, []string{relayAdapter, policyAdapter}, speakers,
+		"the generated relay contract is confined to the relay adapters in production code")
 }
 
 // The binary also carries the runtime whose supervisor it composes — a check

@@ -63,20 +63,24 @@ func TestNoBinaryLinksTheTestingPackage(t *testing.T) {
 		"a shipped binary links the testing package")
 }
 
-// The Hub's generated contract is reached through exactly one adapter.
+// The Hub's generated contract is reached only through its adapters.
 //
-// hubenrollment is the API process's only outbound Hub call.
-// A second importer inside a binary's graph would be a second
-// place that speaks HTTP to a Hub, which is the thing having one adapter
-// exists to prevent. The sibling assertion in hubenrollment's own tests covers
-// the whole module including test doubles; this one covers what ships.
+// hubenrollment is the API process's only outbound Hub call; hubclient (the
+// session) and hubsupport (the support policy fetch) are the worker's. A
+// further importer inside a binary's graph would be another place that speaks
+// to a Hub, which is the thing having named adapters exists to prevent. The
+// sibling assertion in hubenrollment's own tests covers the whole module
+// including test doubles; this one covers what ships.
 func TestOnlyTheEnrollmentAdapterReachesTheHubContractInABinary(t *testing.T) {
 	t.Parallel()
 
 	importers := binaryImportersOf(t, hubContract)
 
-	require.ElementsMatch(t, []string{hubAdapter, modulePath + "/internal/infrastructure/hubclient"}, importers,
-		"a shipped binary reaches the Hub contract other than through the enrollment adapter")
+	require.ElementsMatch(t, []string{
+		hubAdapter,
+		modulePath + "/internal/infrastructure/hubclient",
+		modulePath + "/internal/infrastructure/hubsupport",
+	}, importers, "a shipped binary reaches the Hub contract other than through its adapters")
 }
 
 // Generated OpenAPI types belong to the transport/api adapter, not the

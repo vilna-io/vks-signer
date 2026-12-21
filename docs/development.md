@@ -36,7 +36,7 @@ Commit `mise.lock` and its generated `.mise/locks` sidecars together. Locked too
 | `mise run schema:dbml`, `mise run schema:check` | Regenerate or verify `database/postgres/schema.dbml` from a disposable PostgreSQL started for the run. |
 | `mise run migrate -- up\|down\|version` | Apply, roll back or inspect migrations against `POSTGRES_MIGRATE_URL` (for example in `.env.local`). |
 | `mise run db:create` | Creates the persistent developer database `vks_signer` with public toy credentials; needs `psql` and a server named by `VKS_SIGNER_POSTGRES_ADMIN_URL`. It is not production provisioning, and no other task depends on it. |
-| `mise run build [name]` | Builds `./cmd/<name>` (all commands without a name) into `./bin`. |
+| `mise run build [name]` | Builds `./cmd/<name>` (all commands without a name) into `./bin`, stamped with `git describe` and a `-dirty` suffix for a modified tree. Only a build of a release or pre-release tag announces its release to the Hub; any other build announces `0.0.0` ([releases and Hub support](overview.md#releases-and-hub-support)). |
 
 A few tasks have no name because the native command is the same command:
 

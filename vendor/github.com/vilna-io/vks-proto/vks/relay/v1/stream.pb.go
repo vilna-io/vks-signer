@@ -7,7 +7,6 @@
 package relayv1
 
 import (
-	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	reflect "reflect"
@@ -21,7 +20,9 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// SignerFrame is one signer-to-Hub stream operation.
+// SignerFrame is one signer-to-Hub stream operation. An empty payload is how a case added
+// by a newer signer decodes. After the hello exchange completes, the Hub answers it instead
+// of closing the stream; before that, such a frame ends the attempt.
 type SignerFrame struct {
 	state              protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Payload isSignerFrame_Payload  `protobuf_oneof:"payload"`
@@ -633,7 +634,9 @@ func (*signerFrame_RelayAccepted) isSignerFrame_Payload() {}
 
 func (*signerFrame_SignerBundleRequest) isSignerFrame_Payload() {}
 
-// HubFrame is one Hub-to-signer stream operation.
+// HubFrame is one Hub-to-signer stream operation. An empty payload is how a case added
+// by a newer Hub decodes. After the hello exchange completes, the signer answers it instead
+// of closing the stream; before that, such a frame ends the attempt.
 type HubFrame struct {
 	state              protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Payload isHubFrame_Payload     `protobuf_oneof:"payload"`
@@ -792,6 +795,15 @@ func (x *HubFrame) GetSignerBundleResult() *SignerBundleResult {
 	return nil
 }
 
+func (x *HubFrame) GetUpdateRequired() *UpdateRequired {
+	if x != nil {
+		if x, ok := x.xxx_hidden_Payload.(*hubFrame_UpdateRequired); ok {
+			return x.UpdateRequired
+		}
+	}
+	return nil
+}
+
 func (x *HubFrame) SetHubHello(v *HubHello) {
 	if v == nil {
 		x.xxx_hidden_Payload = nil
@@ -902,6 +914,14 @@ func (x *HubFrame) SetSignerBundleResult(v *SignerBundleResult) {
 		return
 	}
 	x.xxx_hidden_Payload = &hubFrame_SignerBundleResult{v}
+}
+
+func (x *HubFrame) SetUpdateRequired(v *UpdateRequired) {
+	if v == nil {
+		x.xxx_hidden_Payload = nil
+		return
+	}
+	x.xxx_hidden_Payload = &hubFrame_UpdateRequired{v}
 }
 
 func (x *HubFrame) HasPayload() bool {
@@ -1023,6 +1043,14 @@ func (x *HubFrame) HasSignerBundleResult() bool {
 	return ok
 }
 
+func (x *HubFrame) HasUpdateRequired() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.xxx_hidden_Payload.(*hubFrame_UpdateRequired)
+	return ok
+}
+
 func (x *HubFrame) ClearPayload() {
 	x.xxx_hidden_Payload = nil
 }
@@ -1111,6 +1139,12 @@ func (x *HubFrame) ClearSignerBundleResult() {
 	}
 }
 
+func (x *HubFrame) ClearUpdateRequired() {
+	if _, ok := x.xxx_hidden_Payload.(*hubFrame_UpdateRequired); ok {
+		x.xxx_hidden_Payload = nil
+	}
+}
+
 const HubFrame_Payload_not_set_case case_HubFrame_Payload = 0
 const HubFrame_HubHello_case case_HubFrame_Payload = 1
 const HubFrame_Heartbeat_case case_HubFrame_Payload = 2
@@ -1126,6 +1160,7 @@ const HubFrame_SigningAttemptRequest_case case_HubFrame_Payload = 14
 const HubFrame_AccountClosed_case case_HubFrame_Payload = 15
 const HubFrame_CeremonyAbort_case case_HubFrame_Payload = 16
 const HubFrame_SignerBundleResult_case case_HubFrame_Payload = 17
+const HubFrame_UpdateRequired_case case_HubFrame_Payload = 18
 
 func (x *HubFrame) WhichPayload() case_HubFrame_Payload {
 	if x == nil {
@@ -1160,6 +1195,8 @@ func (x *HubFrame) WhichPayload() case_HubFrame_Payload {
 		return HubFrame_CeremonyAbort_case
 	case *hubFrame_SignerBundleResult:
 		return HubFrame_SignerBundleResult_case
+	case *hubFrame_UpdateRequired:
+		return HubFrame_UpdateRequired_case
 	default:
 		return HubFrame_Payload_not_set_case
 	}
@@ -1183,6 +1220,7 @@ type HubFrame_builder struct {
 	AccountClosed              *AccountClosed
 	CeremonyAbort              *CeremonyAbort
 	SignerBundleResult         *SignerBundleResult
+	UpdateRequired             *UpdateRequired
 	// -- end of xxx_hidden_Payload
 }
 
@@ -1231,6 +1269,9 @@ func (b0 HubFrame_builder) Build() *HubFrame {
 	}
 	if b.SignerBundleResult != nil {
 		x.xxx_hidden_Payload = &hubFrame_SignerBundleResult{b.SignerBundleResult}
+	}
+	if b.UpdateRequired != nil {
+		x.xxx_hidden_Payload = &hubFrame_UpdateRequired{b.UpdateRequired}
 	}
 	return m0
 }
@@ -1305,6 +1346,10 @@ type hubFrame_SignerBundleResult struct {
 	SignerBundleResult *SignerBundleResult `protobuf:"bytes,17,opt,name=signer_bundle_result,json=signerBundleResult,oneof"`
 }
 
+type hubFrame_UpdateRequired struct {
+	UpdateRequired *UpdateRequired `protobuf:"bytes,18,opt,name=update_required,json=updateRequired,oneof"`
+}
+
 func (*hubFrame_HubHello) isHubFrame_Payload() {}
 
 func (*hubFrame_Heartbeat) isHubFrame_Payload() {}
@@ -1333,11 +1378,13 @@ func (*hubFrame_CeremonyAbort) isHubFrame_Payload() {}
 
 func (*hubFrame_SignerBundleResult) isHubFrame_Payload() {}
 
+func (*hubFrame_UpdateRequired) isHubFrame_Payload() {}
+
 var File_vks_relay_v1_stream_proto protoreflect.FileDescriptor
 
 const file_vks_relay_v1_stream_proto_rawDesc = "" +
 	"\n" +
-	"\x19vks/relay/v1/stream.proto\x12\fvks.relay.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1avks/relay/v1/control.proto\x1a\x1cvks/relay/v1/mpc_relay.proto\x1a\x1avks/relay/v1/session.proto\x1a#vks/relay/v1/signer_catalogue.proto\"\xbc\a\n" +
+	"\x19vks/relay/v1/stream.proto\x12\fvks.relay.v1\x1a\x1avks/relay/v1/control.proto\x1a\x1cvks/relay/v1/mpc_relay.proto\x1a\x1avks/relay/v1/session.proto\x1a#vks/relay/v1/signer_catalogue.proto\"\xb5\a\n" +
 	"\vSignerFrame\x12>\n" +
 	"\fsigner_hello\x18\x01 \x01(\v2\x19.vks.relay.v1.SignerHelloH\x00R\vsignerHello\x127\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x17.vks.relay.v1.HeartbeatH\x00R\theartbeat\x12J\n" +
@@ -1351,8 +1398,8 @@ const file_vks_relay_v1_stream_proto_rawDesc = "" +
 	" \x01(\v2\x1b.vks.relay.v1.ProtocolErrorH\x00R\rprotocolError\x12P\n" +
 	"\x12transaction_result\x18\v \x01(\v2\x1f.vks.relay.v1.TransactionResultH\x00R\x11transactionResult\x12D\n" +
 	"\x0erelay_accepted\x18\f \x01(\v2\x1b.vks.relay.v1.RelayAcceptedH\x00R\rrelayAccepted\x12W\n" +
-	"\x15signer_bundle_request\x18\r \x01(\v2!.vks.relay.v1.SignerBundleRequestH\x00R\x13signerBundleRequestB\x10\n" +
-	"\apayload\x12\x05\xbaH\x02\b\x01J\x04\b\x05\x10\x06X\x02\"\xd0\b\n" +
+	"\x15signer_bundle_request\x18\r \x01(\v2!.vks.relay.v1.SignerBundleRequestH\x00R\x13signerBundleRequestB\t\n" +
+	"\apayloadJ\x04\b\x05\x10\x06X\x02\"\x92\t\n" +
 	"\bHubFrame\x125\n" +
 	"\thub_hello\x18\x01 \x01(\v2\x16.vks.relay.v1.HubHelloH\x00R\bhubHello\x127\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x17.vks.relay.v1.HeartbeatH\x00R\theartbeat\x12J\n" +
@@ -1367,8 +1414,9 @@ const file_vks_relay_v1_stream_proto_rawDesc = "" +
 	"\x17signing_attempt_request\x18\x0e \x01(\v2#.vks.relay.v1.SigningAttemptRequestH\x00R\x15signingAttemptRequest\x12D\n" +
 	"\x0eaccount_closed\x18\x0f \x01(\v2\x1b.vks.relay.v1.AccountClosedH\x00R\raccountClosed\x12D\n" +
 	"\x0eceremony_abort\x18\x10 \x01(\v2\x1b.vks.relay.v1.CeremonyAbortH\x00R\rceremonyAbort\x12T\n" +
-	"\x14signer_bundle_result\x18\x11 \x01(\v2 .vks.relay.v1.SignerBundleResultH\x00R\x12signerBundleResultB\x10\n" +
-	"\apayload\x12\x05\xbaH\x02\b\x01J\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\n" +
+	"\x14signer_bundle_result\x18\x11 \x01(\v2 .vks.relay.v1.SignerBundleResultH\x00R\x12signerBundleResult\x12G\n" +
+	"\x0fupdate_required\x18\x12 \x01(\v2\x1c.vks.relay.v1.UpdateRequiredH\x00R\x0eupdateRequiredB\t\n" +
+	"\apayloadJ\x04\b\x06\x10\aJ\x04\b\a\x10\bJ\x04\b\n" +
 	"\x10\vX\x02B\xa6\x01\n" +
 	"\x10com.vks.relay.v1B\vStreamProtoZ2github.com/vilna-io/vks-proto/vks/relay/v1;relayv1\xa2\x02\x03VRX\xaa\x02\fVks.Relay.V1\xca\x02\fVks\\Relay\\V1\xe2\x02\x18Vks\\Relay\\V1\\GPBMetadata\xea\x02\x0eVks::Relay::V1\x92\x03\x00b\beditionsp\xe9\a"
 
@@ -1399,6 +1447,7 @@ var file_vks_relay_v1_stream_proto_goTypes = []any{
 	(*AccountClosed)(nil),              // 22: vks.relay.v1.AccountClosed
 	(*CeremonyAbort)(nil),              // 23: vks.relay.v1.CeremonyAbort
 	(*SignerBundleResult)(nil),         // 24: vks.relay.v1.SignerBundleResult
+	(*UpdateRequired)(nil),             // 25: vks.relay.v1.UpdateRequired
 }
 var file_vks_relay_v1_stream_proto_depIdxs = []int32{
 	2,  // 0: vks.relay.v1.SignerFrame.signer_hello:type_name -> vks.relay.v1.SignerHello
@@ -1427,11 +1476,12 @@ var file_vks_relay_v1_stream_proto_depIdxs = []int32{
 	22, // 23: vks.relay.v1.HubFrame.account_closed:type_name -> vks.relay.v1.AccountClosed
 	23, // 24: vks.relay.v1.HubFrame.ceremony_abort:type_name -> vks.relay.v1.CeremonyAbort
 	24, // 25: vks.relay.v1.HubFrame.signer_bundle_result:type_name -> vks.relay.v1.SignerBundleResult
-	26, // [26:26] is the sub-list for method output_type
-	26, // [26:26] is the sub-list for method input_type
-	26, // [26:26] is the sub-list for extension type_name
-	26, // [26:26] is the sub-list for extension extendee
-	0,  // [0:26] is the sub-list for field type_name
+	25, // 26: vks.relay.v1.HubFrame.update_required:type_name -> vks.relay.v1.UpdateRequired
+	27, // [27:27] is the sub-list for method output_type
+	27, // [27:27] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_vks_relay_v1_stream_proto_init() }
@@ -1472,6 +1522,7 @@ func file_vks_relay_v1_stream_proto_init() {
 		(*hubFrame_AccountClosed)(nil),
 		(*hubFrame_CeremonyAbort)(nil),
 		(*hubFrame_SignerBundleResult)(nil),
+		(*hubFrame_UpdateRequired)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

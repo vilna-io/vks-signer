@@ -11,7 +11,10 @@ The native compatibility identity stored with accounts is distinct from build pr
 Run the **Release image** workflow manually with a candidate version such as
 `v0.2.0-rc.1`. `publish` defaults to false. Qualification has read-only repository
 permissions and uses the dispatch commit (`github.sha`), one UTC timestamp and
-the supplied version in both binaries and OCI labels.
+the supplied version in both binaries and OCI labels. The worker announces that
+version to the Hub without its `v` and pre-release suffix, so `v0.2.0-rc.1`
+announces `0.2.0`; a build without a release or pre-release tag announces
+`0.0.0`.
 
 Linux amd64 and arm64 qualify on separate native Linux runners. Each runs native
 adapter tests, provenance corruption checks and ten authorized/forbidden quorum

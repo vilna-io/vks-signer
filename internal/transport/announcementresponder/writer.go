@@ -138,7 +138,7 @@ func (s *session) onTick(ctx context.Context) error {
 // no queue, no command table -- so the only way a manager's PUT reaches a live
 // session is for the session to look. Ending is what makes the change take
 // effect: the hello of the session that replaces this one announces the new
-// name, and there is no other frame in the V1 contract that could.
+// name, and there is no other frame in the relay contract that could.
 //
 // It ends the session and NOT the process (errSettingsChanged is wrapped by
 // nothing terminal), so the supervisor reconnects with the backoff of an

@@ -12,8 +12,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
-	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -86,21 +86,59 @@ func TestSupervisorSignsTheGenerationItPersistedBeforeConnecting(t *testing.T) {
 		"the hello signed a generation the database does not hold")
 	require.Equal(t, self.identity.meta.SignerID, hello.SignerID)
 	require.Equal(t, self.hub.id, hello.HubID)
-	require.Equal(t, protocol.SignerProtocolV1, hello.ProtocolVersion)
+	require.Equal(t, protocol.SignerProtocolV2, hello.ProtocolVersion)
+	require.Equal(t, testAnnouncement().Release, hello.Release,
+		"the hello does not announce the release the composition root gave it")
+	require.Equal(t, testAnnouncement().Capabilities, hello.Capabilities,
+		"the hello does not announce the capabilities the composition root gave it")
 
-	body := artifacts.SignerHelloBody{
-		Version:           artifacts.SignerHelloBodyVersion,
-		ProtocolVersion:   hello.ProtocolVersion,
-		SignerID:          hello.SignerID.UUID(),
-		HubID:             hello.HubID.UUID(),
-		HubNonce:          hello.HubNonce,
-		SessionGeneration: hello.SessionGeneration,
-		SentAtUnixMs:      hello.SentAtUnixMs,
-		IdentitySignature: hello.IdentitySignature,
-	}
+	body := signedHelloBody(hello)
 
 	require.NoError(t, body.Verify(self.identity.meta.IdentityPublicKey),
 		"the hello does not verify under this signer's own identity key")
+
+	// The signature covers the release and the capabilities: a hello whose
+	// announcement was changed on the way does not verify.
+	tampered := body
+	tampered.Release = support.Release{Major: 9, Minor: 9, Patch: 9}
+	require.Error(t, tampered.Verify(self.identity.meta.IdentityPublicKey),
+		"the signature does not cover the release")
+
+	tampered = body
+	tampered.Capabilities = body.Capabilities[1:]
+	require.Error(t, tampered.Verify(self.identity.meta.IdentityPublicKey),
+		"the signature does not cover the capabilities")
+}
+
+// The support status is information for the operator, never a reason to end
+// a session: a Hub that says an update is available, or even required, is
+// still served the same way as long as its hello verifies.
+func TestASignedSupportStatusDoesNotChangeTheHandshake(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	hello := self.awaitHello(t, stream)
+
+	shape := self.hub.hello(self.identity.meta.SignerID, hello.HubNonce)
+	shape.hubRelease = support.Release{Major: 2, Minor: 1, Patch: 0}
+	shape.status = support.Status{
+		State:                support.StateUpdateAvailable,
+		LatestRelease:        support.Release{Major: 0, Minor: 10, Patch: 3},
+		SupportedUntilUnixMs: time.Now().Add(24 * time.Hour).UnixMilli(),
+		UpdateRequired:       true,
+		Reason:               support.ReasonPatchRequired,
+		Detail:               "apply 0.10.3",
+	}
+	stream.push(t, helloFrame(shape.sign(t)))
+
+	self.awaitStatus(t, announcementresponder.StatusConnected)
 }
 
 // Every reconnect fences again. A session that reused a generation could not
@@ -149,12 +187,14 @@ func TestSupervisorTerminatesWhenTheFenceDoesNotAdvance(t *testing.T) {
 	require.Zero(t, dialer.callCount(), "the supervisor connected under a fence that did not advance")
 }
 
-// The four hostile hellos. Each substitutes exactly one value; every one of
-// them must end the PROCESS, because none of them is something a reconnect
-// could repair.
-func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
-	t.Parallel()
-
+// The hostile hellos. Each substitutes exactly one value, and none of them is
+// trusted: the attempt ends, nothing the hello says is recorded, and the
+// reason is logged at Error. The process stays up and connects again at the
+// ordinary backoff -- a Hub that sends a hello this signer cannot accept is a
+// Hub to keep trying, not a reason to stop serving the management API.
+//
+//nolint:paralleltest // swaps the global zerolog writer for each case.
+func TestAHostileHubHelloEndsOnlyTheAttempt(t *testing.T) {
 	cases := []struct {
 		name    string
 		mutate  func(t *testing.T, self *harness, shape *helloShape)
@@ -188,13 +228,98 @@ func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
 			message: "did not pin",
 		},
 		{
-			name: "speaking protocol version 2",
+			name: "speaking the retired protocol version 1",
 			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
 				t.Helper()
 
-				shape.version = protocol.SignerProtocolV1 + 1
+				shape.version = protocol.SignerProtocolVersion(1)
 			},
 			message: "signer protocol",
+		},
+		{
+			name: "speaking a protocol version newer than this build",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.version = protocol.SignerProtocolV2 + 1
+			},
+			message: "signer protocol",
+		},
+		{
+			name: "changing its support status after signing",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.tamper = func(hello *pairing.HubHello) {
+					hello.Support.State = support.StateUpdateAvailable
+				}
+			},
+			message: "verifying the hub hello",
+		},
+		{
+			name: "changing its release after signing",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.tamper = func(hello *pairing.HubHello) {
+					hello.HubRelease = support.Release{Major: 9, Minor: 0, Patch: 0}
+				}
+			},
+			message: "verifying the hub hello",
+		},
+		{
+			name: "signing a reason longer than any reason may be",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.Reason = support.Reason(strings.Repeat("r", support.MaxReasonBytes+1))
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing a reason that is not UTF-8",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.Reason = "patch\xff"
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing a detail longer than any detail may be",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.Detail = strings.Repeat("d", support.MaxDetailBytes+1)
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing a detail that is not UTF-8",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.Detail = "ends \xc3"
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing a latest release above the release limit",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.status.LatestRelease = support.Release{Major: support.MaxReleaseNumber + 1}
+			},
+			message: "validating the hub hello",
+		},
+		{
+			name: "signing its own release above the release limit",
+			mutate: func(t *testing.T, _ *harness, shape *helloShape) {
+				t.Helper()
+
+				shape.hubRelease = support.Release{Patch: support.MaxReleaseNumber + 1}
+			},
+			message: "validating the hub hello",
 		},
 		{
 			name: "addressed to another signer",
@@ -245,7 +370,7 @@ func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+			logs := captureLogs(t)
 
 			dialer := alwaysOpens()
 			self := newHarness(t, dialer, nil)
@@ -261,11 +386,41 @@ func TestAHostileHubHelloEndsTheProcess(t *testing.T) {
 			tc.mutate(t, self, &shape)
 			stream.push(t, helloFrame(shape.sign(t)))
 
-			err := self.failure(t)
-			require.Error(t, err)
-			require.ErrorContains(t, err, tc.message)
+			dialer.stream(t, 1)
+			requireStillRunning(t, self)
+			require.Empty(t, self.support.recorded(), "a hostile hello was recorded")
+			require.Empty(t, self.settings.recorded(), "a hostile hello's name answer was recorded")
+			requireErrorLine(t, logs, tc.message)
 		})
 	}
+}
+
+// captureLogs points the global logger at a buffer for the rest of the test.
+func captureLogs(t *testing.T) *syncBuffer {
+	t.Helper()
+
+	logs := &syncBuffer{mu: sync.Mutex{}, buffer: bytes.Buffer{}}
+	previous := log.Logger
+	log.Logger = zerolog.New(logs)
+
+	t.Cleanup(func() { log.Logger = previous })
+
+	return logs
+}
+
+// requireErrorLine waits for an Error-level line whose error names want.
+func requireErrorLine(t *testing.T, logs *syncBuffer, want string) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		for line := range strings.SplitSeq(logs.String(), "\n") {
+			if strings.Contains(line, `"level":"error"`) && strings.Contains(line, want) {
+				return true
+			}
+		}
+
+		return false
+	}, patience, tick/2, "no Error line names %q", want)
 }
 
 // oneByteOff returns an identifier that differs from value in its last byte.
@@ -587,47 +742,13 @@ func (b *syncBuffer) String() string {
 	return b.buffer.String()
 }
 
-// A frame outside the closed V1 contract closes the session as a terminal
-// process error. The unmappable sentinel is what
-// carries that across the adapter boundary.
-func TestAFrameOutsideTheContractEndsTheProcess(t *testing.T) {
-	t.Parallel()
-
-	// The zero kind is a frame that never said what it is: it ends the session
-	// the same way the explicit unknown kind does.
-	for name, kind := range map[string]pairing.HubFrameKind{
-		"the unknown kind": pairing.HubFrameUnknown,
-		"the zero kind":    "",
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-
-			dialer := alwaysOpens()
-			self := newHarness(t, dialer, nil)
-			self.pairings.appear()
-			self.expectSession(t)
-
-			self.start(t)
-
-			stream := dialer.stream(t, 0)
-			self.handshake(t, stream)
-			self.awaitStatus(t, announcementresponder.StatusConnected)
-
-			stream.push(t, pairing.HubFrame{Kind: kind})
-
-			err := self.failure(t)
-
-			require.Error(t, err)
-			require.ErrorContains(t, err, "outside the V1 contract")
-		})
-	}
-}
-
-// The same refusal through the other door: the adapter itself could not map
-// the frame. It reaches the session as an ordinary read failure carrying the
-// domain's sentinel, and only the sentinel tells it apart from a broken
-// connection -- which is the difference between ending the process and
+// A session frame the adapter could not map -- a known class whose fields are
+// outside the contract -- reaches the session as an ordinary read failure
+// carrying the domain's sentinel, and only the sentinel tells it apart from a
+// broken connection: the difference between ending the process and
 // reconnecting forever against a Hub speaking something this signer cannot map.
+// A frame of a class this build does not know is not one of these
+// (reader_test.go): it decodes, and it is answered.
 func TestAnUnmappableFrameFromTheAdapterEndsTheProcess(t *testing.T) {
 	t.Parallel()
 
@@ -652,14 +773,15 @@ func TestAnUnmappableFrameFromTheAdapterEndsTheProcess(t *testing.T) {
 }
 
 // A second hello inside an established session cannot be told from an attempt
-// to restart the trust decision, so it ends the process too.
-func TestASecondHelloInsideASessionEndsTheProcess(t *testing.T) {
+// to restart the trust decision, so the session ends. The process does not:
+// the next attempt makes the trust decision afresh, on its own challenge.
+func TestASecondHelloInsideASessionEndsOnlyTheSession(t *testing.T) {
 	t.Parallel()
 
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
-	self.expectSession(t)
+	self.expectMaybeSessions(t)
 
 	self.start(t)
 
@@ -669,10 +791,9 @@ func TestASecondHelloInsideASessionEndsTheProcess(t *testing.T) {
 
 	stream.push(t, helloFrame(self.hub.hello(self.identity.meta.SignerID, hello.HubNonce).sign(t)))
 
-	err := self.failure(t)
-
-	require.Error(t, err)
-	require.ErrorIs(t, err, announcementresponder.ErrHubHelloRepeated)
+	self.handshake(t, dialer.stream(t, 1))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+	requireStillRunning(t, self)
 }
 
 // Local identity that cannot be read is a local invariant failure: reconnecting
@@ -797,10 +918,11 @@ func TestACapturedHubHelloCannotAuthenticateTheNextHandshake(t *testing.T) {
 
 	dialer.stream(t, 1).push(t, helloFrame(captured))
 
-	err := self.failure(t)
-
-	require.Error(t, err)
-	require.ErrorContains(t, err, "does not echo this session's challenge")
+	// Refused: the attempt ends, and the next one draws yet another
+	// challenge.
+	third := self.awaitHello(t, dialer.stream(t, 2))
+	require.NotEqual(t, second.HubNonce, third.HubNonce)
+	requireStillRunning(t, self)
 }
 
 // The challenge is fresh per connection and wide enough to be one.
@@ -935,10 +1057,13 @@ func TestAStopDuringTheHandshakeIsPrompt(t *testing.T) {
 		"the stop waited out the handshake bound instead of cancelling it")
 }
 
-// Unknown required frames are process-terminal during the handshake as well
-// as during an established session; reconnecting cannot repair the contract.
-func TestAnUnmappableFrameDuringTheHandshakeEndsTheProcess(t *testing.T) {
-	t.Parallel()
+// A frame the adapter could not map during the handshake ends the attempt,
+// as every other failure of the Hub's hello does: the worker connects again
+// at the ordinary backoff and logs why at Error, and the process stays up.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAnUnmappableFrameDuringTheHandshakeEndsOnlyTheAttempt(t *testing.T) {
+	logs := captureLogs(t)
 
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
@@ -951,14 +1076,61 @@ func TestAnUnmappableFrameDuringTheHandshakeEndsTheProcess(t *testing.T) {
 	self.awaitHello(t, stream)
 
 	stream.failNextRead(pairing.HubFrame{},
-		werr.Wrapf(pairing.ErrUnmappableFrame, "hub frame carries no payload"))
+		werr.Wrapf(pairing.ErrUnmappableFrame, "the Hub session frame violates the protobuf contract"))
 
-	err := self.failure(t)
+	dialer.stream(t, 1)
+	requireStillRunning(t, self)
+	requireErrorLine(t, logs, "violates the protobuf contract")
+}
 
-	require.Error(t, err)
-	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
-	require.Less(t, dialer.callCount(), 3,
-		"an unknown frame during the handshake was retried as if it were a network failure")
+// A hub hello the adapter could not read keeps its kind, and it is an
+// ordinary failed attempt too, logged at Error.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAnUndecodableHubHelloEndsOnlyTheAttempt(t *testing.T) {
+	logs := captureLogs(t)
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.awaitHello(t, stream)
+
+	stream.failNextRead(pairing.HubFrame{Kind: pairing.HubFrameHello},
+		werr.Wrapf(pairing.ErrUndecodableFrame, "decoding hub_release_version"))
+
+	dialer.stream(t, 1)
+	requireStillRunning(t, self)
+	require.Empty(t, self.support.recorded())
+	requireErrorLine(t, logs, "decoding hub_release_version")
+}
+
+// Inside a session a second hello ends the session whether or not it decoded:
+// a malformed one is out of place exactly as a well-formed one is.
+func TestAnUndecodableSecondHelloEndsOnlyTheSession(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.failNextRead(pairing.HubFrame{Kind: pairing.HubFrameHello},
+		werr.Wrapf(pairing.ErrUndecodableFrame, "decoding hub_id"))
+
+	self.handshake(t, dialer.stream(t, 1))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+	requireStillRunning(t, self)
 }
 
 // An attempt-terminal code that names NO attempt is informational, and the

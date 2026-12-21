@@ -5,7 +5,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
 func TestTheSignerRoleCannotInsertAForgedManagerDecision(t *testing.T) {
@@ -111,4 +115,90 @@ func TestTheSignerRoleCanExpireButNotDecideAVault(t *testing.T) {
 		`UPDATE vaults SET state = 'expired', updated_at = $2 WHERE vault_id = $1`, vaultID, now.Add(2*time.Hour))
 	require.NoError(t, err, "the signer role cannot retire an invitation whose window closed")
 	require.Equal(t, int64(1), tag.RowsAffected())
+}
+
+// hub_support is the worker's record and the API's read: the signer role
+// inserts and updates it, the API role only reads it, and neither deletes or
+// truncates it (the row goes with the pairing, by the foreign key).
+func TestHubSupportIsWrittenByTheSignerAndReadByTheAPI(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+
+	for _, grant := range []struct {
+		role, privilege string
+		held            bool
+	}{
+		{signerRole, "SELECT", true},
+		{signerRole, "INSERT", true},
+		{signerRole, "UPDATE", false}, // column-scoped below, never the key
+		{signerRole, "DELETE", false},
+		{signerRole, "TRUNCATE", false},
+		{signerRole, "REFERENCES", false},
+		{signerRole, "TRIGGER", false},
+		{apiRole, "SELECT", true},
+		{apiRole, "INSERT", false},
+		{apiRole, "UPDATE", false},
+		{apiRole, "DELETE", false},
+		{apiRole, "TRUNCATE", false},
+		{apiRole, "REFERENCES", false},
+		{apiRole, "TRIGGER", false},
+	} {
+		require.Equal(t, grant.held, hasTablePrivilege(t, testDB.owner, grant.role, "hub_support", grant.privilege),
+			"%s %s on hub_support", grant.role, grant.privilege)
+	}
+
+	// Column privileges, read from the catalog for every column, so a stray
+	// column-level grant shows up as well as a table-level one.
+	rows, err := testDB.owner.Query(t.Context(), `
+		SELECT column_name FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = 'hub_support'`)
+	require.NoError(t, err)
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	require.Len(t, columns, 15)
+
+	for _, column := range columns {
+		for _, privilege := range []string{"INSERT", "UPDATE", "REFERENCES"} {
+			require.False(t, hasColumnPrivilege(t, testDB.owner, apiRole, "hub_support", column, privilege),
+				"API %s on hub_support.%s", privilege, column)
+		}
+		require.Equal(t, column != "hub_id", hasColumnUpdate(t, testDB.owner, signerRole, "hub_support", column),
+			"signer UPDATE on hub_support.%s", column)
+		require.False(t, hasColumnPrivilege(t, testDB.owner, signerRole, "hub_support", column, "REFERENCES"),
+			"signer REFERENCES on hub_support.%s", column)
+	}
+
+	paired := seedHubPairing(t, postgres.NewHandle(testDB.owner))
+	signer := postgres.NewHubSupportRepo(postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)))
+	api := postgres.NewHubSupportRepo(postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)))
+
+	require.NoError(t, signer.RecordAnswer(t.Context(), paired.HubID, supportAnnouncement(t), admittedAnswer(t)))
+	wrote, err := signer.RecordPolicy(t.Context(), paired.HubID, supportPolicy(1_790_000_000_000, 0x01))
+	require.NoError(t, err)
+	require.Equal(t, pairing.PolicyRecordStored, wrote)
+
+	_, found, err := api.Get(t.Context())
+	require.NoError(t, err, "the API role must read what the worker recorded")
+	require.True(t, found)
+
+	err = api.RecordAnswer(t.Context(), paired.HubID, supportAnnouncement(t), refusedAnswer(t))
+	require.Equal(t, "42501", postgresCode(t, err), "the API role recorded a Hub answer")
+	_, err = api.RecordPolicy(t.Context(), paired.HubID, supportPolicy(1_790_000_000_001, 0x02))
+	require.Equal(t, "42501", postgresCode(t, err), "the API role recorded a policy")
+}
+
+// hasColumnPrivilege answers whether one role holds one privilege on one
+// column, granted on the column or on the whole table.
+func hasColumnPrivilege(t *testing.T, conn *pgx.Conn, role, table, column, privilege string) bool {
+	t.Helper()
+
+	var got bool
+	err := conn.QueryRow(
+		t.Context(), "SELECT has_column_privilege($1, $2, $3, $4)",
+		role, "public."+table, column, privilege,
+	).Scan(&got)
+	require.NoError(t, err)
+
+	return got
 }

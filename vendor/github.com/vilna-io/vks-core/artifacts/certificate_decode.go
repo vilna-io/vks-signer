@@ -12,7 +12,7 @@ import (
 
 // DecodeAccountCertificate reverses AccountCertificate.Canonical: it
 // rebuilds a certificate from exact received or recorded bytes without a
-// second reader of this field order existing anywhere else (ADR-003).
+// second reader of this field order existing anywhere else.
 //
 // Acceptances always comes back nil, and that is not a limitation of this
 // function: Canonical deliberately excludes Acceptances so a signer can

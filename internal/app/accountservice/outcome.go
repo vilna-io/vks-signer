@@ -62,7 +62,7 @@ func (c *Ceremonies) Succeed(ctx context.Context, outcome Outcome) (*account.Att
 
 // Fail commits one attempt's terminal failure, reporting whether THIS call is
 // the one that recorded it. It never touches the account projection: an
-// account the Hub failed announces nothing under the V1 contract, and inventing
+// account the Hub failed announces nothing under the relay contract, and inventing
 // a local transition for it would be signer-side orchestration the
 // architecture puts on the Hub.
 //

@@ -10,12 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/protocol"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/hubsupport"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
@@ -52,12 +54,30 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 	require.Equal(t, self.identity.meta.SignerID.UUID().String(),
 		mustUUID(t, hello.GetSignerId()), "the wire hello names another signer")
 	require.Equal(t, uint64(self.pairings.generation), hello.GetSessionGeneration())
-	require.Equal(t, uint64(1), hello.GetProtocolVersion())
+	require.Equal(t, uint64(protocol.SignerProtocolV2), hello.GetProtocolVersion())
+	require.Equal(t, testAnnouncement().Release.String(), hello.GetReleaseVersion())
+	require.Len(t, hello.GetCapabilities(), len(testAnnouncement().Capabilities))
+
+	// The Hub's own check over the real wire: the announcement verifies as
+	// sent, and a release or capability list changed on the way does not.
+	require.NoError(t, relaytest.VerifySignerHello(hello, self.identity.meta.IdentityPublicKey))
+
+	tampered, ok := proto.Clone(hello).(*relayv1.SignerHello)
+	require.True(t, ok)
+	tampered.SetReleaseVersion("9.9.9")
+	require.Error(t, relaytest.VerifySignerHello(tampered, self.identity.meta.IdentityPublicKey),
+		"a Hub accepted a hello whose release changed after signing")
+
+	tampered, ok = proto.Clone(hello).(*relayv1.SignerHello)
+	require.True(t, ok)
+	tampered.SetCapabilities(hello.GetCapabilities()[1:])
+	require.Error(t, relaytest.VerifySignerHello(tampered, self.identity.meta.IdentityPublicKey),
+		"a Hub accepted a hello whose capabilities changed after signing")
 	require.Len(t, hello.GetHubNonce(), 32, "the wire hello carries no freshness challenge")
 	require.Equal(t, defaultSignerName, hello.GetName(),
 		"the announced name did not survive real protobuf")
 
-	relay.Send(t, hubHelloFrame(t, self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).
+	relay.Send(t, relaytest.HubHelloFrame(self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).
 		answering(defaultSignerName, pairing.SignerNameAccepted).sign(t)))
 
 	self.awaitStatus(t, announcementresponder.StatusConnected)
@@ -80,45 +100,92 @@ func TestTheSupervisorRunsAgainstTheContractsOwnRelayServer(t *testing.T) {
 		self.steps.recorded())
 }
 
-// hubHelloFrame renders a product-shaped Hub hello onto the wire. The test
-// builds it here rather than through the adapter, because the adapter maps
-// only the direction a signer sends.
-func hubHelloFrame(t *testing.T, hello pairing.HubHello) *relayv1.HubFrame {
-	t.Helper()
+// A refusal travels the real wire as well: the Hub's UpdateRequired, signed
+// with the pinned key over this attempt's challenge, decodes through the
+// generated bindings and the adapter, verifies, is recorded, and switches the
+// worker to the refused retry -- no second connection follows inside the
+// ordinary backoff, and the process stays up.
+func TestARefusalOverTheRealWireIsVerifiedAndSlowsTheRetry(t *testing.T) {
+	t.Parallel()
 
-	hubID := hello.HubID.UUID()
-	signerID := hello.SignerID.UUID()
+	relay := relaytest.Start(t)
 
-	frame := &relayv1.HubFrame{}
-	frame.SetHubHello(relayv1.HubHello_builder{
-		HubId:                hubID[:],
-		SignerId:             signerID[:],
-		HubIdentityPublicKey: hello.HubIdentityPublicKey,
-		Nonce:                hello.Nonce,
-		SentAtUnixMs:         new(hello.SentAtUnixMs),
-		ProtocolVersion:      new(uint64(hello.ProtocolVersion)),
-		IdentitySignature:    hello.IdentitySignature,
-		SignerName:           new(hello.SignerName),
-		SignerNameStatus:     signerNameStatusOnTheWire(hello.SignerNameStatus).Enum(),
-	}.Build())
+	self := newHarness(t, nil, nil)
+	self.pairings.endpoint = relay.Address()
+	self.pairings.appear()
+	self.useDialer(
+		t,
+		entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
+	)
 
-	return frame
-}
+	self.start(t)
 
-// signerNameStatusOnTheWire is the one place a TEST has to speak the contract's
-// name-status enum: the production adapter only ever decodes it, so there is no
-// encoder to borrow.
-func signerNameStatusOnTheWire(status pairing.SignerNameStatus) relayv1.SignerNameStatus {
-	switch status {
-	case pairing.SignerNameAccepted:
-		return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_ACCEPTED
-	case pairing.SignerNameConflict:
-		return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_CONFLICT
-	case pairing.SignerNameUnspecified:
-		return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_UNSPECIFIED
+	relay.AwaitConnection(t)
+
+	hello := relay.ReceiveHello(t)
+	shape := self.hub.refusal(self.identity.meta.SignerID, hello.GetHubNonce())
+	relay.Send(t, relaytest.UpdateRequiredFrame(*shape.frame(t).UpdateRequired))
+
+	require.Eventually(t, func() bool { return len(self.support.recorded()) > 0 },
+		patience, tick/2, "the refusal over the wire was not recorded")
+
+	records := self.support.recorded()
+	require.Equal(t, &pairing.SupportRefusal{
+		MinimumRelease: shape.body.MinimumRelease,
+		Reason:         shape.body.Reason,
+		Detail:         shape.body.Detail,
+	}, records[0].answer.Refusal)
+
+	self.awaitStatus(t, announcementresponder.StatusBackoff)
+
+	// The ordinary backoff in this suite is two ticks; the refused interval
+	// is an hour.
+	select {
+	case <-relay.Opened():
+		t.Fatal("a verified refusal over the wire was retried at the reconnect pace")
+	case <-time.After(20 * tick):
 	}
 
-	return relayv1.SignerNameStatus_SIGNER_NAME_STATUS_UNSPECIFIED
+	requireStillRunning(t, self)
+	require.NoError(t, self.stop(t))
+}
+
+// The policy travels the real wire too: the contract's own SignerSupportService
+// on the relay listener, the real adapter over the same TLS trust as the
+// session, and the session's verification of what came back.
+func TestThePolicyIsFetchedFromTheContractsOwnSupportService(t *testing.T) {
+	t.Parallel()
+
+	relay := relaytest.Start(t)
+
+	self := newHarness(t, nil, nil)
+	self.pairings.endpoint = relay.Address()
+	self.pairings.appear()
+	self.expectSession(t)
+
+	served := self.hub.policy(t, 1_800_000_000_000)
+	relay.ServePolicy(served.signed.Canonical, served.signed.IdentitySignature)
+
+	self.policy = hubsupport.NewWithTransport(relay.Credentials())
+	self.useDialer(
+		t,
+		entrypoint.NewHubDialer(hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
+	)
+
+	self.start(t)
+
+	relay.AwaitConnection(t)
+
+	hello := relay.ReceiveHello(t)
+	relay.Send(t, relaytest.HubHelloFrame(self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).sign(t)))
+
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+	require.Eventually(t, func() bool { return self.support.storedPolicy() != nil },
+		patience, tick/2, "the policy the relay served was never stored")
+	require.Equal(t, served.signed, self.support.storedPolicy().Signed)
+	require.Equal(t, 1, relay.PolicyRequests())
+
+	require.NoError(t, self.stop(t))
 }
 
 func receiveHeartbeat(t *testing.T, relay *relaytest.Relay) *relayv1.Heartbeat {
@@ -179,8 +246,7 @@ func TestDirectoryReplyBypassesBusyControlStrandsOnAuthenticatedStream(t *testin
 	hello := relay.ReceiveHello(t)
 	relay.Send(
 		t,
-		hubHelloFrame(
-			t,
+		relaytest.HubHelloFrame(
 			self.hub.hello(self.identity.meta.SignerID, hello.GetHubNonce()).
 				answering(defaultSignerName, pairing.SignerNameAccepted).
 				sign(t),

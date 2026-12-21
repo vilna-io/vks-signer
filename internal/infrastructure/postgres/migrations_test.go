@@ -41,7 +41,10 @@ const (
 )
 
 func currentProductTables() []string {
-	tables := append(productTables(), "auth_settings", "auth_users", "auth_sessions", "auth_totp", "rpc_sources")
+	tables := append(
+		productTables(),
+		"auth_settings", "auth_users", "auth_sessions", "auth_totp", "rpc_sources", "hub_support",
+	)
 	slices.Sort(tables)
 
 	return tables

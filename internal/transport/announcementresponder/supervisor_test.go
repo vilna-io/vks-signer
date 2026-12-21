@@ -5,7 +5,8 @@
 // source files whose behaviour they pin (dispatch_test.go, relay_test.go,
 // lifecycle_test.go, worker_test.go, naming_test.go, shutdown_test.go,
 // watchdog_test.go, composed_test.go, endtoend_test.go, fence_postgres_test.go,
-// and the package-internal in-package test files).
+// policy_test.go, policy_postgres_test.go, and the package-internal in-package
+// test files).
 
 package announcementresponder_test
 
@@ -14,6 +15,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -27,6 +29,7 @@ import (
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -75,6 +78,10 @@ func testConfig() announcementresponder.Config {
 	config.HeartbeatTimeout = time.Hour
 	config.BackoffInitial = tick
 	config.BackoffMax = 2 * tick
+	// An hour, so an attempt wrongly taken for a verified refusal never comes
+	// back inside this suite's patience; the tests about the refusal itself
+	// run on a synctest clock.
+	config.HubRefusedRetry = time.Hour
 	config.MPCQueueCapacity = 8
 	config.DrainTimeout = drainStep
 
@@ -108,12 +115,18 @@ type helloShape struct {
 	signing    identity.PrivateKey
 	nonce      []byte
 	sentAt     time.Time
+	hubRelease support.Release
+	status     support.Status
 
 	// The Hub's answer about the announced name. It is outside the signed
 	// body, so a shape carries it beside the fields above rather than among
 	// them, and sign below attaches it after the signature is made.
 	signerName string
 	nameStatus pairing.SignerNameStatus
+
+	// tamper, when set, changes the rendered hello after it was signed: the
+	// shape of a frame altered on the way.
+	tamper func(*pairing.HubHello)
 }
 
 // answering is the same shape with the Hub's verdict on the name attached.
@@ -131,12 +144,18 @@ func (h hubKeys) hello(signerID ids.SignerID, challenge []byte) helloShape {
 		hubID:      h.id,
 		signerID:   signerID,
 		advertised: h.public,
-		version:    protocol.SignerProtocolV1,
+		version:    protocol.SignerProtocolV2,
 		signing:    h.private,
 		nonce:      challenge,
 		sentAt:     time.Now(),
+		hubRelease: sessiontest.SupportedRelease,
+		status: support.Status{
+			State: support.StateSupported, LatestRelease: sessiontest.SupportedRelease,
+			SupportedUntilUnixMs: 0, UpdateRequired: false, Reason: support.ReasonNone, Detail: "",
+		},
 		signerName: "",
 		nameStatus: pairing.SignerNameUnspecified,
+		tamper:     nil,
 	}
 }
 
@@ -152,9 +171,13 @@ func (s helloShape) sign(t *testing.T) pairing.HubHello {
 		HubIdentityPublicKey: s.advertised,
 		Nonce:                s.nonce,
 		SentAtUnixMs:         s.sentAt.UnixMilli(),
+		HubRelease:           s.hubRelease,
+		Support:              s.status,
 		IdentitySignature:    nil,
 	}
 
+	// Signed without Validate on purpose: a hostile Hub signs whatever it
+	// likes, and the signer is the one that has to refuse it.
 	signature, err := identity.Sign(s.signing, canonical.DomainHubHello, body.Canonical())
 	require.NoError(t, err)
 
@@ -162,16 +185,53 @@ func (s helloShape) sign(t *testing.T) pairing.HubHello {
 	// these tests able to say anything about it: nothing in the canonical
 	// body above names it, so a hostile Hub can substitute either field
 	// without disturbing a signature that still verifies.
-	return pairing.HubHello{
+	hello := pairing.HubHello{
 		HubID:                s.hubID,
 		SignerID:             s.signerID,
 		HubIdentityPublicKey: s.advertised,
 		Nonce:                body.Nonce,
 		SentAtUnixMs:         body.SentAtUnixMs,
 		ProtocolVersion:      s.version,
+		HubRelease:           s.hubRelease,
+		Support:              s.status,
 		IdentitySignature:    signature,
 		SignerName:           s.signerName,
 		SignerNameStatus:     s.nameStatus,
+	}
+
+	if s.tamper != nil {
+		s.tamper(&hello)
+	}
+
+	return hello
+}
+
+// signedHelloBody rebuilds the body a signer hello claims to have signed,
+// the way the Hub rebuilds it from the wire.
+func signedHelloBody(hello pairing.SignerHello) artifacts.SignerHelloBody {
+	return artifacts.SignerHelloBody{
+		Version:           artifacts.SignerHelloBodyVersion,
+		ProtocolVersion:   hello.ProtocolVersion,
+		SignerID:          hello.SignerID.UUID(),
+		HubID:             hello.HubID.UUID(),
+		HubNonce:          hello.HubNonce,
+		SessionGeneration: hello.SessionGeneration,
+		SentAtUnixMs:      hello.SentAtUnixMs,
+		Release:           hello.Release,
+		Capabilities:      hello.Capabilities,
+		IdentitySignature: hello.IdentitySignature,
+	}
+}
+
+// testAnnouncement is what the harness's build announces: a release and a
+// capability list in the signed form.
+func testAnnouncement() pairing.Announcement {
+	return pairing.Announcement{
+		Release: support.Release{Major: 0, Minor: 10, Patch: 2},
+		Capabilities: []support.Capability{
+			support.AccountActivateV1, support.AccountDKGV1, support.FamilyV1(protocol.FamilyEVM),
+			support.TransactionSignV1, support.VaultAcceptV1,
+		},
 	}
 }
 
@@ -542,6 +602,101 @@ func waitOut(ctx context.Context, park time.Duration, gate chan struct{}) error 
 	}
 }
 
+// fakeSupport is the Hub support record: every answer the session recorded,
+// in order, and a failure a test can make every write report.
+type fakeSupport struct {
+	mu      sync.Mutex
+	answers []supportRecord
+	failing error
+
+	// policy is the stored policy, written as the repository writes it:
+	// only beside a recorded answer, and only when strictly newer.
+	// policyRecords is every RecordPolicy outcome, in order.
+	policy        *pairing.SupportPolicy
+	policyRecords []pairing.PolicyRecord
+}
+
+// supportRecord is one RecordAnswer call as the session made it.
+type supportRecord struct {
+	hubID        ids.HubID
+	announcement pairing.Announcement
+	answer       pairing.SupportAnswer
+}
+
+func newFakeSupport() *fakeSupport {
+	return &fakeSupport{
+		mu: sync.Mutex{}, answers: nil, failing: nil,
+		policy: nil, policyRecords: nil,
+	}
+}
+
+func (f *fakeSupport) RecordAnswer(
+	_ context.Context, hubID ids.HubID, announcement pairing.Announcement, answer pairing.SupportAnswer,
+) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.failing != nil {
+		return f.failing
+	}
+
+	f.answers = append(f.answers, supportRecord{hubID: hubID, announcement: announcement, answer: answer})
+
+	return nil
+}
+
+func (f *fakeSupport) RecordPolicy(
+	_ context.Context, hubID ids.HubID, policy pairing.SupportPolicy,
+) (pairing.PolicyRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	record := pairing.PolicyRecordStored
+
+	switch {
+	case !slices.ContainsFunc(f.answers, func(r supportRecord) bool { return r.hubID == hubID }):
+		record = pairing.PolicyRecordUnanswered
+	case f.policy != nil && f.policy.IssuedAtUnixMs >= policy.IssuedAtUnixMs:
+		record = pairing.PolicyRecordNotNewer
+	default:
+		f.policy = &policy
+	}
+
+	f.policyRecords = append(f.policyRecords, record)
+
+	return record, nil
+}
+
+// storedPolicy is the policy the record holds, nil while none was stored.
+func (f *fakeSupport) storedPolicy() *pairing.SupportPolicy {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return f.policy
+}
+
+// policyOutcomes is every RecordPolicy outcome, in order.
+func (f *fakeSupport) policyOutcomes() []pairing.PolicyRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]pairing.PolicyRecord(nil), f.policyRecords...)
+}
+
+func (f *fakeSupport) fail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.failing = err
+}
+
+func (f *fakeSupport) recorded() []supportRecord {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]supportRecord(nil), f.answers...)
+}
+
 // fakeStream is one Hub connection under the test's control: frames it hands
 // down, frames the session wrote, and a Close that unblocks a blocked read the
 // way a real stream's does.
@@ -739,6 +894,9 @@ type fakeDialer struct {
 	// hang, when set, makes every dial block until the context it was handed
 	// is cancelled -- a channel that is still connecting.
 	hang chan struct{}
+	// at is when each dial happened, which is how a test reads the delays
+	// the supervisor put between them.
+	at []time.Time
 }
 
 // resolvedIdentities reports every lookup this stream's directory answered.
@@ -750,7 +908,7 @@ func (f *fakeStream) resolvedIdentities() [][]ids.SignerID {
 }
 
 func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fakeDialer {
-	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: nil}
+	return &fakeDialer{mu: sync.Mutex{}, outcomes: outcomes, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
 }
 
 // alwaysOpens is the ordinary case: every dial gets a fresh stream, recorded
@@ -760,7 +918,7 @@ func newFakeDialer(outcomes ...func() (announcementresponder.Stream, error)) *fa
 // the supervisor's goroutine while the test waits for the stream on its own —
 // which `go test -race` reports and an ordinary run does not.
 func alwaysOpens() *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
 	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 
@@ -778,7 +936,7 @@ func alwaysOpens() *fakeDialer {
 // and then answers every one after them. It is how a test widens the reconnect
 // ceiling before the property it is actually about.
 func refusesThenOpens(refusals int) *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
 
 	outcomes := make([]func() (announcementresponder.Stream, error), 0, refusals+1)
 	for range refusals {
@@ -808,7 +966,7 @@ func refusesThenOpens(refusals int) *fakeDialer {
 // go. It is the same hold blockSends models mid-session, applied from the
 // stream's first moment so the HANDSHAKE's own send meets it.
 func alwaysOpensUnread() *fakeDialer {
-	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil}
+	dialer := &fakeDialer{mu: sync.Mutex{}, outcomes: nil, calls: 0, endpoints: nil, opened: nil, hang: nil, at: nil}
 	dialer.outcomes = []func() (announcementresponder.Stream, error){func() (announcementresponder.Stream, error) {
 		stream := newFakeStream()
 		stream.blockSends()
@@ -828,6 +986,7 @@ func (d *fakeDialer) Connect(ctx context.Context, endpoint string) (announcement
 
 	d.calls++
 	d.endpoints = append(d.endpoints, endpoint)
+	d.at = append(d.at, time.Now())
 
 	outcome := d.outcomes[min(d.calls-1, len(d.outcomes)-1)]
 	hang := d.hang
@@ -844,6 +1003,22 @@ func (d *fakeDialer) Connect(ctx context.Context, endpoint string) (announcement
 	}
 
 	return stream, err
+}
+
+// gap is how long after dial number from dial number to happened.
+func (d *fakeDialer) gap(from, to int) time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.at[to].Sub(d.at[from])
+}
+
+// dialedAt is when dial index happened.
+func (d *fakeDialer) dialedAt(index int) time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.at[index]
 }
 
 func (d *fakeDialer) callCount() int {
@@ -1026,6 +1201,8 @@ type harness struct {
 	mpc        *announcementresponder.MockMPCReactions
 	drain      *fakeDrain
 	settings   *fakeSettings
+	support    *fakeSupport
+	policy     announcementresponder.PolicySource
 	config     announcementresponder.Config
 	steps      *recorder
 	withdrawn  *atomic.Int64
@@ -1060,6 +1237,8 @@ func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementrespond
 		mpc:        announcementresponder.NewMockMPCReactions(t),
 		drain:      &fakeDrain{into: steps, stall: false},
 		settings:   newFakeSettings(defaultSignerName),
+		support:    newFakeSupport(),
+		policy:     nil,
 		config:     config,
 		steps:      steps,
 		withdrawn:  new(atomic.Int64),
@@ -1090,7 +1269,9 @@ func newHarness(t *testing.T, dialer *fakeDialer, tune func(*announcementrespond
 		MPC:          self.mpc,
 		Drain:        self.drain,
 		Settings:     self.settings,
+		Support:      self.support,
 		Config:       config,
+		Announcement: testAnnouncement(),
 	}, nil)
 
 	return self
@@ -1176,7 +1357,30 @@ func (h *harness) useDialer(t *testing.T, dialer announcementresponder.Dialer) {
 		MPC:          h.mpc,
 		Drain:        h.drain,
 		Settings:     h.settings,
+		Support:      h.support,
+		Policy:       h.policy,
 		Config:       h.config,
+		Announcement: testAnnouncement(),
+	}, nil)
+}
+
+// usePolicySource composes the supervisor anew with source fetching the
+// Hub's support policy. It belongs before start, like the seams below.
+func (h *harness) usePolicySource(source announcementresponder.PolicySource) {
+	h.policy = source
+	h.supervisor = announcementresponder.NewSupervisor(announcementresponder.Dependencies{
+		Dialer:       h.dialer,
+		Pairings:     h.pairings,
+		Transactions: &passthroughTransactions{inside: atomic.Int64{}},
+		Identity:     h.identity,
+		Control:      h.controls,
+		MPC:          h.mpc,
+		Drain:        h.drain,
+		Settings:     h.settings,
+		Support:      h.support,
+		Policy:       source,
+		Config:       h.config,
+		Announcement: testAnnouncement(),
 	}, nil)
 }
 
@@ -1194,7 +1398,9 @@ func (h *harness) useControlReactions(control announcementresponder.ControlReact
 		MPC:          h.mpc,
 		Drain:        h.drain,
 		Settings:     h.settings,
+		Support:      h.support,
 		Config:       h.config,
+		Announcement: testAnnouncement(),
 	}, nil)
 }
 
@@ -1211,7 +1417,9 @@ func (h *harness) useMPCReactions(mpc announcementresponder.MPCReactions) {
 		MPC:          mpc,
 		Drain:        h.drain,
 		Settings:     h.settings,
+		Support:      h.support,
 		Config:       h.config,
+		Announcement: testAnnouncement(),
 	}, nil)
 }
 

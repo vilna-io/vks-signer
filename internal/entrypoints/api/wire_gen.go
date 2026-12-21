@@ -11,6 +11,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/authservice"
+	"github.com/vilna-io/vks-signer/internal/app/hubsupportservice"
 	"github.com/vilna-io/vks-signer/internal/app/pairingservice"
 	"github.com/vilna-io/vks-signer/internal/app/rpcsourceservice"
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
@@ -100,6 +101,17 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 	}
 	statusserviceService := statusservice.New(statusserviceParams)
 	statusService := handlers.ProvideStatusService(statusserviceService)
+	hubsupportserviceManager := hubsupportservice.ProvideManager(manager)
+	hubsupportserviceAuthorizer := hubsupportservice.ProvideAuthorizer(authService)
+	hubSupportRepo := postgres.NewHubSupportRepo(handle)
+	repository := hubsupportservice.ProvideRepository(hubSupportRepo)
+	hubsupportserviceParams := hubsupportservice.Params{
+		Manager:    hubsupportserviceManager,
+		Authorizer: hubsupportserviceAuthorizer,
+		Repository: repository,
+	}
+	hubsupportserviceService := hubsupportservice.New(hubsupportserviceParams)
+	hubSupportService := handlers.ProvideHubSupportService(hubsupportserviceService)
 	pairingService := handlers.ProvidePairingService(service)
 	settingsService := handlers.ProvideSettingsService(settingsserviceService)
 	vaultserviceAuthorizer := vaultservice.ProvideAuthorizer(authService)
@@ -108,7 +120,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 	vaultserviceIdentity := vaultservice.ProvideIdentity(custodian)
 	vaultserviceManager := vaultservice.ProvideManager(manager)
 	vaultRepo := postgres.NewVaultRepo(handle)
-	repository := vaultservice.ProvideRepository(vaultRepo)
+	vaultserviceRepository := vaultservice.ProvideRepository(vaultRepo)
 	vaultserviceRespMapper := vaultservice.NewRespMapper()
 	vaultserviceParams := vaultservice.Params{
 		Authorizer:   vaultserviceAuthorizer,
@@ -116,7 +128,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 		DomainMapper: domainMapper,
 		Identity:     vaultserviceIdentity,
 		Manager:      vaultserviceManager,
-		Repo:         repository,
+		Repo:         vaultserviceRepository,
 		RespMapper:   vaultserviceRespMapper,
 		Now:          v,
 	}
@@ -210,6 +222,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 	dependencies := handlers.Dependencies{
 		Auth:               handlersAuthService,
 		Status:             statusService,
+		HubSupport:         hubSupportService,
 		Pairing:            pairingService,
 		Settings:           settingsService,
 		Vaults:             vaultService,

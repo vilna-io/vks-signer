@@ -237,6 +237,7 @@ func managementOperations() []struct{ method, path string } {
 		{"GET", "/settings"},
 		{"PUT", "/settings"},
 		{"GET", "/hub-pairing"},
+		{"GET", "/hub-support"},
 		{"POST", "/hub-pairing/actions/begin"},
 		{"POST", "/hub-pairing/actions/confirm"},
 		{"POST", "/hub-pairing/actions/cancel"},
@@ -295,7 +296,7 @@ func TestRealHTTPRoleAndFlowMatrix(t *testing.T) {
 	t.Parallel()
 	fixture := newAuthHTTPFixture(t)
 	owner := fixture.owner(t)
-	for _, path := range []string{"/status", "/hub-pairing", "/invitations", "/vaults", "/accounts", "/transactions", "/audit-events", "/users", "/auth-settings"} {
+	for _, path := range []string{"/status", "/hub-pairing", "/hub-support", "/invitations", "/vaults", "/accounts", "/transactions", "/audit-events", "/users", "/auth-settings"} {
 		require.Equal(t, 200, fixture.call(t, "GET", path, owner, nil).status, path)
 	}
 	bad := fixture.call(

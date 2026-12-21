@@ -7,9 +7,11 @@ import (
 
 	"github.com/gokern/watchdog"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/vilna-io/vks-core/chain"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
@@ -30,11 +32,13 @@ func holdGraph(t *testing.T) (<-chan struct{}, func()) {
 		session config.HubSessionConfig,
 		track *watchdog.Track,
 		hubTransport credentials.TransportCredentials,
+		chains chain.Set,
+		announcement pairing.Announcement,
 	) *announcementresponder.Supervisor {
 		close(reached)
 		<-gate
 
-		return previous(pool, custodian, session, track, hubTransport)
+		return previous(pool, custodian, session, track, hubTransport, chains, announcement)
 	}
 
 	var once sync.Once

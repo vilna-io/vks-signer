@@ -217,6 +217,7 @@ func newWireSignerWith(t *testing.T, attemptID ids.AttemptID, deliveries deliver
 		MPC:      worker,
 		Drain:    sessiontest.NoDrain{},
 		Settings: sessiontest.NewSettings(),
+		Support:  sessiontest.Support{},
 		Config:   sessiontest.Config(),
 	}, nil)
 

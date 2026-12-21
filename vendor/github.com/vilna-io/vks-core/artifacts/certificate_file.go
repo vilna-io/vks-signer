@@ -36,7 +36,7 @@ const CertificateFileVersion uint64 = 1
 // wire frame carry an acceptance the same way rather than two ways.
 //
 // The container is NOT hashed and NOT signed, and it has no domain separator
-// of its own: ADR-003's artifact domains stand as they are.
+// of its own: the artifact domains stand as they are.
 // Nothing needs one. The certificate's identity is still Hash() over
 // Canonical(), each acceptance's signature still stands over its own
 // canonical bytes, and Verify's check 15 still binds the two together -- a

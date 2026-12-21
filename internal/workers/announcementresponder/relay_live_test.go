@@ -418,6 +418,7 @@ func (p *relayParty) connect(
 		MPC:      p.worker,
 		Drain:    sessiontest.NoDrain{},
 		Settings: sessiontest.NewSettings(),
+		Support:  sessiontest.Support{},
 		Config:   sessiontest.Config(),
 	}, nil)
 

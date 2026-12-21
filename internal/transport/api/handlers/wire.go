@@ -9,6 +9,7 @@ import "github.com/google/wire"
 // around it is the parent package's set; nothing here builds one.
 var ProviderSet = wire.NewSet(
 	ProvideStatusService,
+	ProvideHubSupportService,
 	ProvideAuthService,
 	ProvidePairingService,
 	ProvideSettingsService,

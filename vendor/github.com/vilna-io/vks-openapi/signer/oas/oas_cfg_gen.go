@@ -18,6 +18,8 @@ import (
 )
 
 var regexMap = map[string]ogenregex.Regexp{
+	"^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$":                       ogenregex.MustCompile("^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$"),
+	"^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$": ogenregex.MustCompile("^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$"),
 	"^([0-9a-f]{2})*$":                     ogenregex.MustCompile("^([0-9a-f]{2})*$"),
 	"^(sha256:[0-9a-f]{64})?$":             ogenregex.MustCompile("^(sha256:[0-9a-f]{64})?$"),
 	"^0x([0-9a-fA-F]{2})*$":                ogenregex.MustCompile("^0x([0-9a-fA-F]{2})*$"),
@@ -32,8 +34,9 @@ var regexMap = map[string]ogenregex.Regexp{
 	"^[0-9a-f]{64}$":                       ogenregex.MustCompile("^[0-9a-f]{64}$"),
 	"^[1-9][0-9]*$":                        ogenregex.MustCompile("^[1-9][0-9]*$"),
 	"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$":    ogenregex.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"),
-	"^https?://":                           ogenregex.MustCompile("^https?://"),
-	"^sha256:[0-9a-f]{64}$":                ogenregex.MustCompile("^sha256:[0-9a-f]{64}$"),
+	"^[a-z][a-z0-9]*(\\.[a-z0-9]+)+\\.v[1-9][0-9]*$": ogenregex.MustCompile("^[a-z][a-z0-9]*(\\.[a-z0-9]+)+\\.v[1-9][0-9]*$"),
+	"^https?://":            ogenregex.MustCompile("^https?://"),
+	"^sha256:[0-9a-f]{64}$": ogenregex.MustCompile("^sha256:[0-9a-f]{64}$"),
 }
 var (
 	// Allocate option closure once.
