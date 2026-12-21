@@ -2,23 +2,38 @@
 
 The [deployment bundle](https://github.com/vilna-io/vks-signer/blob/main/deploy/compose.yaml) runs one node on Linux amd64 or arm64 with Docker Engine and the Compose plugin. It includes PostgreSQL, the signing worker and the management API. The host does not need Go, native build tools or mise.
 
-The default image is `ghcr.io/vilna-io/vks-signer:latest`. Download its matching deployment files into a new directory:
+Every published release is signed with Sigstore keyless signing by the project's release workflow. Pick a release tag from the [package page](https://github.com/vilna-io/vks-signer/pkgs/container/vks-signer), resolve it to its image index digest and verify that digest before running it. This needs the Docker buildx plugin and [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or later:
+
+```sh
+VERSION=vX.Y.Z
+REPOSITORY=ghcr.io/vilna-io/vks-signer
+DIGEST="$(docker buildx imagetools inspect "$REPOSITORY:$VERSION" --format '{{.Manifest.Digest}}')"
+cosign verify "$REPOSITORY@$DIGEST" \
+  --certificate-identity https://github.com/vilna-io/vks-signer/.github/workflows/release.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+IMAGE="$REPOSITORY@$DIGEST"
+docker pull "$IMAGE"
+test "$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.version"}}')" = "$VERSION"
+echo "SIGNER_IMAGE=$IMAGE"
+```
+
+Stop if `cosign verify` or the label check fails. Then download the deployment files of that image's source revision into a new directory:
 
 ```sh
 mkdir -m 0700 vks-signer
 cd vks-signer
-IMAGE=ghcr.io/vilna-io/vks-signer:latest
-docker pull "$IMAGE"
 REVISION="$(docker image inspect "$IMAGE" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
 curl --fail --fail-early --location --remote-name-all \
-  "https://raw.githubusercontent.com/vilna-io/vks-signer/${REVISION}/deploy/{compose.yaml,.env.example,postgres-init.sql,Caddyfile}"
+  "https://raw.githubusercontent.com/vilna-io/vks-signer/${REVISION}/deploy/{compose.yaml,.env.example,postgres-init.sql,Caddyfile,update.sh}"
+chmod 0755 update.sh
 cp .env.example .env
 chmod 0600 .env
 ```
 
 ## 1. Configure a new node
 
-- Keep `SIGNER_IMAGE` at its default `latest`. API, worker and migrator use the same image.
+- Set `SIGNER_IMAGE` to the verified `repository@digest` printed above. API, worker and migrator use the same image. A digest names one image for good; a tag such as `latest` can move.
+- `COMPOSE_PROFILES` lists the optional services Compose starts: `https` for the bundled proxy, `ui` for the self-hosted UI. Set it here rather than passing `--profile` by hand: the [update script](#updates) starts the profiles named in `.env`.
 - Generate four independent passwords with `openssl rand -hex 32`. Hex values work in the supplied database URLs without additional encoding. Protect `.env` with mode `0600`; it contains credentials.
 - Set `API_AUTH_ALLOWED_ORIGINS` to the exact management UI origin. The default is `https://signer.vilna.io`. Origins contain a scheme and host, optionally a port, but no path or trailing slash.
 - Set `SIGNER_DOMAIN` to your API hostname, point DNS to this server and allow inbound TCP ports 80 and 443 for the bundled HTTPS proxy.
@@ -34,7 +49,7 @@ From the directory containing `compose.yaml` and `.env`:
 
 ```sh
 sudo install -d -o 65532 -g 65532 -m 0700 data
-docker compose --profile https up -d --wait
+docker compose up -d --wait
 ```
 
 Use your configured directory instead of `data` if you changed `SIGNER_DATA_PATH`. Compose waits for PostgreSQL, runs the one-shot migrator, waits for worker readiness and starts the API and HTTPS proxy. Neither runtime runs migrations itself. A failed migration prevents the runtimes from starting.
@@ -47,13 +62,13 @@ The API and probe ports are bound to host loopback. Metrics and PostgreSQL have 
 
 ## Browser access and optional UI
 
-The bundled [Caddyfile](https://github.com/vilna-io/vks-signer/blob/main/deploy/Caddyfile) provides HTTPS for `SIGNER_DOMAIN`. If you already operate an HTTPS reverse proxy, omit `--profile https` when starting the node and configure your proxy to reach its API.
+The bundled [Caddyfile](https://github.com/vilna-io/vks-signer/blob/main/deploy/Caddyfile) provides HTTPS for `SIGNER_DOMAIN`. If you already operate an HTTPS reverse proxy, remove `https` from `COMPOSE_PROFILES` and configure your proxy to reach its API.
 
 Keep the probe ports private and restrict access to the management endpoint to the operators who need it.
 
 Open [signer.vilna.io](https://signer.vilna.io) and enter your node's HTTPS address **without** `/v1`. Your browser connects to that API; the hosted UI does not provide a signing worker or hold its key shares.
 
-For an optional self-hosted UI, set `SIGNER_UI_API_URL` to the browser-reachable API base URL **including** `/v1`, add that UI's origin to `API_AUTH_ALLOWED_ORIGINS`, and run `docker compose --profile ui up -d api ui` to apply the API's updated origin list as well. Its local port is `127.0.0.1:8081`; put your own HTTPS proxy in front of it for remote use. See the [Signer App runtime configuration](https://github.com/vilna-io/vks-signer-app) for its deployment contract.
+For an optional self-hosted UI, set `SIGNER_UI_API_URL` to the browser-reachable API base URL **including** `/v1`, add that UI's origin to `API_AUTH_ALLOWED_ORIGINS`, add `ui` to `COMPOSE_PROFILES`, and run `docker compose up -d api ui` to apply the API's updated origin list as well. `SIGNER_UI_IMAGE` names the UI image; verify a UI release the same way as the signer, with the identity `https://github.com/vilna-io/vks-signer-app/.github/workflows/release.yml@refs/heads/main`, and pin its digest there. Its local port is `127.0.0.1:8081`; put your own HTTPS proxy in front of it for remote use. See the [Signer App runtime configuration](https://github.com/vilna-io/vks-signer-app) for its deployment contract.
 
 For an isolated local check, forward API and UI loopback ports over SSH and use a local HTTP UI origin. Do not open the API publicly over HTTP or attempt to connect the hosted HTTPS UI to an HTTP API: browsers block mixed content.
 
@@ -67,22 +82,28 @@ Stop API and worker before maintenance or recovery. Back up PostgreSQL, the exis
 
 ## Updates
 
-Install updates promptly after reviewing compatibility and security notes. This is an early version with a short support window, set by the Hub operator. The Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. `GET /v1/hub-support` shows what the Hub last said about the running release; see [releases and Hub support](overview.md#releases-and-hub-support). Stop the writers before taking a [coherent backup](postgres.md#coordinated-backup-and-restore); leave PostgreSQL running for the database dump:
+Install updates promptly after reviewing compatibility and security notes. This is an early version with a short support window, set by the Hub operator. The Hub may announce a deadline in its answer, and the project's practice is to announce mandatory updates in the release notes as well. `GET /v1/hub-support` shows what the Hub last said about the running release; see [releases and Hub support](overview.md#releases-and-hub-support).
+
+Update with `update.sh` from the deployment directory, naming the release tag:
 
 ```sh
-docker compose stop api signer
+./update.sh --signer vX.Y.Z
 ```
 
-After the backup, fetch the latest images and start the node; Compose applies migrations before either runtime starts:
+Add `--ui vA.B.C` to move the self-hosted UI as well, and `--backup-dir DIR` to choose where the backup goes. The script reads nothing from the Hub and changes nothing until every check passes:
 
-```sh
-docker compose pull
-docker compose --profile https up -d --wait
-```
+1. It reads the running release from the version label of the image `SIGNER_IMAGE` names. An image without a release label, such as one built from source, reads as unknown, and the update goes ahead after confirmation.
+2. It refuses a release lower than the running one, resolves the tag to its image index digest, verifies that digest's signature with the release workflow identity shown in [installation](#first-launch), and requires the verified image's version label to equal the tag. Releases compare by their numbers, without the `v` and any pre-release suffix.
+3. It prints the verified digests and asks for confirmation; `--yes` skips the question.
+4. It stops `api` and `signer` and takes the [coordinated backup](postgres.md#coordinated-backup-and-restore): database dump, data directory (with `sudo` unless run as root), deployment files and `.env`, migration table and image list. The backup goes into a new private temporary directory unless `--backup-dir` names one.
+5. It pins `SIGNER_IMAGE` (and `SIGNER_UI_IMAGE`) to `repository@digest` in `.env`.
+6. It pulls the verified images and runs `docker compose up -d --wait` with the profiles in `COMPOSE_PROFILES`; Compose applies migrations before either runtime starts.
 
-If self-hosting the UI, include `--profile ui` in both update commands. If using your own reverse proxy, omit `--profile https`.
+If a step after the backup started fails, the script stops and prints the way back: restore `.env` from the backup if it was already changed, then `docker compose up -d --wait`. The backup holds database passwords and key material: encrypt it, move it to protected storage and delete the local copy.
 
-If deployment files changed, use the new image's source revision to download the matching bundle into a separate directory. Apply configuration changes without overwriting `.env` or `data`. Check owner access, node identity, connection status and Hub support after startup. Do not assume an older image can open an upgraded schema.
+`--allow-downgrade` accepts a lower release. Use it only for recovery, together with the backup taken before the update: do not assume an older image can open an upgraded schema.
+
+The script does not change `compose.yaml` or the other deployment files. If a release changes them, use the new image's source revision to download the matching bundle into a separate directory and apply the changes without overwriting `.env` or `data`. Check owner access, node identity, connection status and Hub support after startup.
 
 For startup failures, inspect `docker compose ps --all` and `docker compose logs --tail 100 migrate signer api`. Fix the reported configuration or migration error without deleting custody data or expanding database privileges. Redact credentials before sharing logs.
 

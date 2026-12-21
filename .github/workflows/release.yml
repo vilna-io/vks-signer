@@ -74,6 +74,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Keyless signing: cosign exchanges the job's OIDC token for a short-lived
+      # certificate that names this workflow file and ref.
+      id-token: write
     env:
       VERSION: ${{ inputs.version }}
       REPOSITORY: ${{ github.repository }}
@@ -94,7 +97,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          # The installer checks this release against a digest it carries itself.
+          cosign-release: v3.1.5
       - name: Promote checked images without rebuilding
+        id: promote
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -145,3 +153,32 @@ jobs:
           done <<< "$IMAGE_TAGS"
           docker buildx imagetools create "${tags[@]}" \
             "$image@$(cat amd64.digest)" "$image@$(cat arm64.digest)"
+          # The index digest is what gets signed and what operators pin; a tag can move.
+          digest=$(docker buildx imagetools inspect "$image:$VERSION" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'image=%s\ndigest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign the image index and record its digest
+        shell: bash
+        env:
+          IMAGE: ${{ steps.promote.outputs.image }}
+          DIGEST: ${{ steps.promote.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "$IMAGE@$DIGEST"
+          # Verify with the identity operators are told to expect, not the one
+          # this run happens to have.
+          identity="https://github.com/$REPOSITORY/.github/workflows/release.yml@refs/heads/main"
+          issuer=https://token.actions.githubusercontent.com
+          cosign verify "$IMAGE@$DIGEST" --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$issuer" > /dev/null
+          {
+            echo "## $IMAGE $VERSION"
+            echo
+            echo "Index digest: \`$DIGEST\`"
+            echo
+            echo '```sh'
+            echo "cosign verify $IMAGE@$DIGEST \\"
+            echo "  --certificate-identity $identity \\"
+            echo "  --certificate-oidc-issuer $issuer"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

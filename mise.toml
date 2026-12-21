@@ -253,6 +253,12 @@ description = "Lint the workflow files themselves"
 # them.
 run = "actionlint .github/workflows/*.yml"
 
+[tasks."lint:shell"]
+description = "Lint the shell scripts operators run from the deployment bundle"
+# actionlint covers the shell inside workflows only; deploy/ ships to operators
+# as files, so it is checked here. The script's behaviour is tested in deploy/.
+run = "shellcheck deploy/*.sh"
+
 [tasks."lint:docs"]
 description = "The document set, its links and its public README order"
 env = { PUBLIC = "1" }
@@ -427,7 +433,7 @@ run = "go run ./mise-tasks/lint/testinfra"
 
 [tasks.check]
 description = "Every static gate in one command: lint, arch, docs, catalog, tidy, vuln. No Docker, no database; the test tasks run on demand and in CI"
-depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:configs", "lint:contracts", "lint:docker", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:history", "lint:locks", "lint:log-text", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:qualification", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "lint:workers", "vuln"]
+depends = ["lint", "lint:actions", "lint:app", "lint:arch", "lint:catalog", "lint:configs", "lint:contracts", "lint:docker", "lint:docs", "lint:entityliteral", "lint:enums", "lint:errwrap", "lint:exporttest", "lint:goleak", "lint:handlers", "lint:history", "lint:locks", "lint:log-text", "lint:migrate", "lint:nullptr", "lint:persistence", "lint:pins", "lint:pkg", "lint:providers", "lint:qualification", "lint:shell", "lint:structure", "lint:tags", "lint:testinfra", "lint:tidy", "lint:view", "lint:workers", "vuln"]
 
 # `cbmpc` is the file task mise-tasks/cbmpc: it builds the native library the
 # first time and is skipped while its inputs are older than the installed library.
