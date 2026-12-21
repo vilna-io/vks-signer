@@ -4405,19 +4405,21 @@ func (s *HubPairingState) UnmarshalText(data []byte) error {
 // signer runs. Clients ignore unknown members.
 // Ref: #/components/schemas/HubSupport
 type HubSupport struct {
-	// The release this signer announced to the hub. Absent before the first connection attempt that
+	// The release this signer announced to the hub. Absent until the hub has answered a hello that
 	// announced one.
 	ReleaseVersion OptReleaseVersion `json:"release_version"`
-	// The capabilities this signer announced to the hub. Absent before the first connection attempt that
+	// The capabilities this signer announced to the hub. Absent until the hub has answered a hello that
 	// announced them.
 	Capabilities []Capability `json:"capabilities"`
-	// The coordination hub's release from its last accepted hello. Absent until the hub has accepted one.
+	// The coordination hub's release, from its last answer when that answer accepted the signer. Absent
+	// until the hub has accepted it and after a refusal.
 	HubReleaseVersion OptReleaseVersion `json:"hub_release_version"`
 	// How the hub rates this signer's release: `supported`, `update_available`, `update_required`, or
-	// `unknown` while the hub has not answered yet. New values may be added; treat an unrecognized value
-	// as `unknown`.
+	// `unknown` while the hub has not answered yet or when its last answer carries a state this signer
+	// does not recognize (`observed_at` tells the two apart). New values may be added; treat an
+	// unrecognized value as `unknown`.
 	State string `json:"state"`
-	// The latest release, as the hub sent it in its last status or refusal.
+	// The latest release, as the hub sent it in its last status. Absent after a refusal.
 	LatestRelease OptReleaseVersion `json:"latest_release"`
 	// The lowest release the hub accepts, from its last refusal. Present when `state` is
 	// `update_required`.
@@ -4433,7 +4435,7 @@ type HubSupport struct {
 	Reason OptString `json:"reason"`
 	// A human-readable explanation, as the hub sent it in its last status or refusal.
 	Detail OptString `json:"detail"`
-	// When the hub last answered. Absent while `state` is `unknown`.
+	// When the hub last answered. Absent until the hub has answered.
 	ObservedAt OptDateTime         `json:"observed_at"`
 	Policy     OptHubSupportPolicy `json:"policy"`
 }

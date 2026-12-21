@@ -5,14 +5,17 @@ package handlers_test
 // and which it leaves out.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/support"
@@ -225,7 +228,7 @@ func TestHandler_GetHubSupport(t *testing.T) {
 				"reason":"line_expired","detail":"line 1.4 ended",
 				"observed_at":"2026-12-20T10:30:00Z"}}`,
 		},
-		"a stored state this build does not name": {
+		"a stored state this build does not name, with observed_at": {
 			record: hubSupportRecord(t, allCapabilities, hubSupportAdmission(t, support.Status{
 				State: 0, LatestRelease: hubSupportRelease(t, "2.0.0"),
 				SupportedUntilUnixMs: 0, UpdateRequired: false, Reason: support.ReasonNone, Detail: "",
@@ -233,7 +236,19 @@ func TestHandler_GetHubSupport(t *testing.T) {
 			want: `{"item":{
 				"release_version":"1.4.2","capabilities":["account.activate.v1","transaction.sign.v1"],
 				"hub_release_version":"3.1.0","state":"unknown","latest_release":"2.0.0",
-				"update_required":false}}`,
+				"update_required":false,"observed_at":"2026-12-20T10:30:00Z"}}`,
+		},
+		"update available with a deadline and no update required": {
+			record: hubSupportRecord(t, allCapabilities, hubSupportAdmission(t, support.Status{
+				State: support.StateUpdateAvailable, LatestRelease: hubSupportRelease(t, "1.5.0"),
+				SupportedUntilUnixMs: time.Date(2027, time.March, 1, 0, 0, 0, 0, time.UTC).UnixMilli(),
+				UpdateRequired:       false, Reason: support.ReasonNone, Detail: "line 1.4 ends in March",
+			})),
+			want: `{"item":{
+				"release_version":"1.4.2","capabilities":["account.activate.v1","transaction.sign.v1"],
+				"hub_release_version":"3.1.0","state":"update_available","latest_release":"1.5.0",
+				"supported_until":"2027-03-01T00:00:00Z","update_required":false,
+				"detail":"line 1.4 ends in March","observed_at":"2026-12-20T10:30:00Z"}}`,
 		},
 		"a stored policy": {
 			record: func() *pairing.HubSupport {
@@ -323,4 +338,45 @@ func TestHandler_GetHubSupport(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, handler.NewError(ctx, err).StatusCode)
 		require.False(t, storage.read, "a refused read must not reach the record")
 	})
+}
+
+// A stored policy that no longer decodes is left out of every read and
+// reported once, not on every read: a dashboard polling the endpoint must not
+// turn one bad row into a log line per request. A different stored policy is
+// reported again.
+func TestAnUndecodableStoredPolicyIsLoggedOnce(t *testing.T) {
+	t.Parallel()
+
+	record := hubSupportRecord(t, nil, hubSupportAdmission(t, support.Status{
+		State: support.StateSupported, LatestRelease: hubSupportRelease(t, "1.4.2"),
+		SupportedUntilUnixMs: 0, UpdateRequired: false, Reason: support.ReasonNone, Detail: "",
+	}))
+	record.Policy = &pairing.SupportPolicy{
+		Signed:         pairing.SignedArtifact{Canonical: []byte{0xff}, IdentitySignature: []byte{1}},
+		IssuedAtUnixMs: 1,
+	}
+
+	storage := &hubSupportStorage{record: record, err: nil, active: false, read: false}
+	handler, ctx := hubSupportHandler(t, storage, auth.RoleOperator, auth.SessionStateAuthenticated)
+
+	var logs bytes.Buffer
+	ctx = zerolog.New(&logs).WithContext(ctx)
+
+	for range 3 {
+		_, err := handler.GetHubSupport(ctx, oas.GetHubSupportParams{})
+		require.NoError(t, err)
+	}
+
+	require.Equal(t, 1, strings.Count(logs.String(), "does not decode"),
+		"one stored policy was reported more than once")
+
+	record.Policy = &pairing.SupportPolicy{
+		Signed:         pairing.SignedArtifact{Canonical: []byte{0xfe}, IdentitySignature: []byte{1}},
+		IssuedAtUnixMs: 2,
+	}
+
+	_, err := handler.GetHubSupport(ctx, oas.GetHubSupportParams{})
+	require.NoError(t, err)
+	require.Equal(t, 2, strings.Count(logs.String(), "does not decode"),
+		"a different stored policy was not reported")
 }

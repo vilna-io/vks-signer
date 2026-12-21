@@ -121,7 +121,8 @@ func unanswered() GetResp {
 // answered reads the record's announcement and answer. A refusal carries the
 // minimum release; an admission carries the Hub's release, the latest
 // release and the deadline. An admission whose state this build does not
-// name is unknown and, as the contract says of unknown, has no observed_at.
+// name is unknown; observed_at is set whenever the Hub answered, whatever the
+// state.
 func answered(stored *pairing.HubSupport) GetResp {
 	resp := unanswered()
 	resp.ReleaseVersion = stored.Announcement.Release.String()
@@ -145,9 +146,7 @@ func answered(stored *pairing.HubSupport) GetResp {
 		resp.UpdateRequired = status.UpdateRequired
 		resp.Reason = string(status.Reason)
 		resp.Detail = status.Detail
-		if resp.State != StateUnknown {
-			resp.ObservedAt = answer.ObservedAt
-		}
+		resp.ObservedAt = answer.ObservedAt
 	default:
 		// The repository answers exactly one of the two; a record with
 		// neither says nothing about the Hub's answer and reads as none.
