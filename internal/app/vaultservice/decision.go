@@ -193,7 +193,7 @@ func (s *Service) commit(
 	stored *vault.StoredAcceptance,
 	actor audit.Actor,
 ) (*vault.Vault, error) {
-	locked, present, err := s.repo.GetLockByVaultID(ctx, proposed.VaultID)
+	locked, present, err := s.lockDecidable(ctx, proposed.VaultID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "locking the vault")
 	}
@@ -401,6 +401,23 @@ func effectsOf(decision vault.Decision) (decisionEffects, error) {
 	}
 }
 
+// lockDecidable locks the vault a manager decision is about, the one read
+// both halves of a decision go through. A vault this signer is only joining
+// through a later version is no vault of its own: it reads as absent, so the
+// answer for its id is the answer for an id this signer never saw.
+func (s *Service) lockDecidable(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	value, present, err := s.repo.GetLockByVaultID(ctx, vaultID)
+	if err != nil {
+		return nil, false, werr.Wrapf(err, "locking the vault")
+	}
+
+	if !present || value.State == vault.StateJoining {
+		return nil, false, nil
+	}
+
+	return value, true, nil
+}
+
 // readAuthenticated authorizes and settles under one short transaction before signing.
 func (s *Service) readAuthenticated(
 	ctx context.Context,
@@ -419,7 +436,7 @@ func (s *Service) readAuthenticated(
 			return authErr
 		}
 		var readErr error
-		current, present, readErr = s.repo.GetLockByVaultID(ctx, vaultID)
+		current, present, readErr = s.lockDecidable(ctx, vaultID)
 		if readErr != nil {
 			return werr.Wrapf(readErr, "reading decision under authorization")
 		}

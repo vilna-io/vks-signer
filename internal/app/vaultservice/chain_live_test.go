@@ -50,7 +50,7 @@ func (l *chainLive) refused(t *testing.T, vaultID ids.VaultID, fn chainChange) {
 	var refusal error
 
 	require.NoError(t, l.change(t, vaultID,
-		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (
+		func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 			vaultservice.ChainOutcome, error,
 		) {
 			outcome, err := fn(ctx, unit, m)
@@ -187,7 +187,7 @@ func TestAChangeOnAStaleMemoryChangesNothing(t *testing.T) {
 	before := live.snapshot(t)
 
 	err := live.change(t, vlt.vaultID,
-		func(ctx context.Context, unit vaultservice.ChainUnit, _ vault.Memory) (vaultservice.ChainOutcome, error) {
+		func(ctx context.Context, unit vaultservice.VaultUnit, _ vault.Memory) (vaultservice.ChainOutcome, error) {
 			return vaultservice.MakeFinal(ctx, unit, stale, sibling)
 		})
 	require.ErrorIs(t, err, errorz.BackendFailure)
@@ -228,7 +228,7 @@ func TestMakeFinalRefusesAnInvalidSuccessor(t *testing.T) {
 		"a first version":                           rootEntry(vlt.first),
 	} {
 		t.Run(name, func(t *testing.T) {
-			live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (
+			live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 				vaultservice.ChainOutcome, error,
 			) {
 				return vaultservice.MakeFinal(ctx, unit, m, entry)
@@ -358,7 +358,7 @@ func TestANewcomerJoinsOnlyThroughAProposalItsManagersAccepted(t *testing.T) {
 	live.newcomerProposal(t, undecided, live.entry(t, joining.v1), live.entry(t, joining.v2b))
 
 	entry := live.entry(t, undecided)
-	live.refused(t, joining.vaultID, func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (
+	live.refused(t, joining.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 		vaultservice.ChainOutcome, error,
 	) {
 		return vaultservice.MakeFinal(ctx, unit, m, entry)
@@ -381,7 +381,7 @@ func TestANewcomerLineageIsReverifiedAtFinality(t *testing.T) {
 	require.NoError(t, err)
 
 	entry := live.entry(t, joining.p2)
-	live.refused(t, joining.vaultID, func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (
+	live.refused(t, joining.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 		vaultservice.ChainOutcome, error,
 	) {
 		return vaultservice.MakeFinal(ctx, unit, m, entry)
@@ -648,7 +648,7 @@ func TestWithdrawRefusesWhatCannotBeWithdrawn(t *testing.T) {
 		"for the node's rejection": {version.Hash(), vault.WithdrawalCauseOwnRejection},
 	} {
 		t.Run(name, func(t *testing.T) {
-			live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (
+			live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 				vaultservice.ChainOutcome, error,
 			) {
 				return vaultservice.Withdraw(ctx, unit, m, attempt.hash, attempt.cause)
@@ -840,7 +840,7 @@ func TestAChainUnitInsideAnOpenTransactionIsRefused(t *testing.T) {
 
 	require.NoError(t, live.workerUnit.Do(t.Context(), func(ctx context.Context) error {
 		_, err := vaultservice.RunChain(ctx, live.service, vlt.vaultID,
-			func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+			func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
 				t.Error("a refused unit ran its change")
 
 				return vaultservice.RecordConflict(ctx, unit, m, entry)
@@ -934,7 +934,7 @@ func TestTheUnitReadsTheMemoryUnderTheVaultLock(t *testing.T) {
 
 	go func() {
 		unit <- live.change(t, vlt.vaultID,
-			func(_ context.Context, _ vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+			func(_ context.Context, _ vaultservice.VaultUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
 				seen <- m
 
 				return vaultservice.ChainOutcome{}, nil
@@ -977,7 +977,7 @@ func TestAnUnverifiedConflictIsNotStored(t *testing.T) {
 	forged := live.entry(t, conflicting)
 	forged.Acceptances[1].Acceptance.IdentitySignature[0] ^= 0xff
 
-	live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (
+	live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 		vaultservice.ChainOutcome, error,
 	) {
 		return vaultservice.RecordConflict(ctx, unit, m, forged)
@@ -1318,7 +1318,7 @@ func TestAnUnverifiedLineageChangesNothing(t *testing.T) {
 	fork := live.entry(t, successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)}))
 	fork.Acceptances[0].Acceptance.IdentitySignature[0] ^= 0xff
 
-	live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (
+	live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
 		vaultservice.ChainOutcome, error,
 	) {
 		return vaultservice.ApplyMemberLineage(ctx, unit, m,

@@ -226,7 +226,7 @@ func versionUnitBound(
 			_ = versions.InsertHashOnly(ctx, vaultID, vault.HashOnly{}, nil, now)
 		}},
 		{"VaultVersionRepo.SetHashOnlySequence", func(ctx context.Context) {
-			_, _ = versions.SetHashOnlySequence(ctx, hash, 1)
+			_, _ = versions.SetHashOnlySequence(ctx, vaultID, hash, 1)
 		}},
 		{"VaultVersionRepo.DeleteHashOnly", func(ctx context.Context) {
 			_, _ = versions.DeleteHashOnly(ctx, vaultID, hash)

@@ -136,11 +136,14 @@ INSERT INTO vault_hash_only_acceptances (
 ON CONFLICT DO NOTHING;
 
 -- The depth of a version known only by hash is filled once, when a manifest
--- with that hash is seen.
+-- with that hash is seen, and only in the vault the caller locked: a hash is
+-- no vault's own until a manifest names it, so another vault's row with the
+-- same hash is never touched.
 -- name: VaultHashOnlySetSequence :execrows
 UPDATE vault_hash_only_acceptances
 SET sequence = sqlc.arg('sequence')
-WHERE vault_hash = sqlc.arg('vault_hash')
+WHERE vault_id = sqlc.arg('vault_id')
+  AND vault_hash = sqlc.arg('vault_hash')
   AND sequence IS NULL;
 
 -- name: VaultHashOnlyDelete :execrows

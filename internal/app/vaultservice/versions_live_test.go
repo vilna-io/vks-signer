@@ -2,6 +2,8 @@ package vaultservice_test
 
 import (
 	"context"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -909,6 +912,14 @@ func TestHostileOwnDecisionsStoreNothing(t *testing.T) {
 
 	other := live.holder(t)
 
+	// Another vault of the node's, with a later version stored: a decision
+	// names a version by hash alone, so the hub can return one of its
+	// decisions as one of this vault.
+	elsewhere := live.memberVault(t)
+	elsewhereVersion := successor(t, elsewhere.first, live.now,
+		map[uuid.UUID]chainHolder{elsewhere.c.id: live.holder(t)})
+	live.stored(t, elsewhereVersion, vault.VersionStatusPending)
+
 	cases := []struct {
 		name      string
 		decisions []artifact.Signed
@@ -928,6 +939,13 @@ func TestHostileOwnDecisionsStoreNothing(t *testing.T) {
 		{"of the first version", []artifact.Signed{live.own(t, vlt.first.Hash(), artifacts.DecisionAccepted)}},
 		{"of a final version", []artifact.Signed{live.own(t, final.Hash(), artifacts.DecisionAccepted)}},
 		{"of a withdrawn version", []artifact.Signed{live.own(t, withdrawn.Hash(), artifacts.DecisionAccepted)}},
+		{"of another vault's later version", []artifact.Signed{
+			live.own(t, elsewhereVersion.Hash(), artifacts.DecisionAccepted),
+		}},
+		{"of another vault's first version", []artifact.Signed{
+			live.own(t, elsewhere.first.Hash(), artifacts.DecisionAccepted),
+		}},
+		{"an own acceptance with a trailing byte", []artifact.Signed{nonCanonical(t, accepted)}},
 	}
 
 	for _, hostile := range cases {
@@ -1174,4 +1192,175 @@ func TestANewProposalLetsTheEarlierLineageEntriesGo(t *testing.T) {
 	lineage, ok := memory.NewcomerLineage(next.Hash())
 	require.True(t, ok)
 	require.Equal(t, hashes(branchLineage), hashes(lineage))
+}
+
+// nonCanonical is a signed decision with a trailing byte after its canonical
+// fields: not the bytes the node signed, whatever a decoder makes of them.
+func nonCanonical(t *testing.T, signed artifact.Signed) artifact.Signed {
+	t.Helper()
+
+	return artifact.Signed{
+		Canonical: append(slices.Clone(signed.Canonical), 0x00), IdentitySignature: signed.IdentitySignature,
+	}
+}
+
+// The node's own acceptance of a hash it knows nowhere is kept in each
+// restored vault it was returned for; once the version arrives in one of
+// them, only that vault's row takes its depth.
+func TestAHashOnlyDepthIsFilledOnlyInItsOwnVault(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	own := live.memberVault(t)
+	other := live.memberVault(t)
+	live.markRestored(t, own.vaultID)
+	live.markRestored(t, other.vaultID)
+
+	later := successor(t, own.first, live.now, map[uuid.UUID]chainHolder{own.c.id: live.holder(t)})
+	acceptance := live.own(t, later.Hash(), artifacts.DecisionAccepted)
+
+	require.Equal(t, vault.HandlingDecisionsApplied, live.sendOwn(t, own.vaultID, acceptance).Handling)
+	require.Equal(t, vault.HandlingDecisionsApplied, live.sendOwn(t, other.vaultID, acceptance).Handling)
+
+	require.Equal(t, vault.HandlingHashOnlyUpdated, live.invite(t, later).Handling)
+
+	require.Equal(t, []vault.HashOnly{{VaultHash: later.Hash(), Sequence: null.From(uint64(1))}},
+		live.memory(t, own.vaultID).HashOnly)
+	require.Equal(t, []vault.HashOnly{{VaultHash: later.Hash(), Sequence: null.Null[uint64]{}}},
+		live.memory(t, other.vaultID).HashOnly, "another vault's row took the depth")
+}
+
+// A lineage whose binding a held lineage another unit is changing cannot
+// complete keeps nothing it wrote: the lineage entries it stored for the
+// proposal are rolled back, the lineage held for the vault stays as it was,
+// and the next delivery binds and holds it.
+func TestALineageThatCannotBeHeldKeepsNothingItWrote(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	path := live.joinPath(t, uuid.Must(uuid.NewV7()), live.now)
+
+	branch := successor(t, path.root, live.now.Add(time.Millisecond),
+		map[uuid.UUID]chainHolder{path.y.id: path.w})
+	branchLineage := []artifacts.LineageEntry{rootEntry(path.root), live.entry(t, branch)}
+	late := successor(t, branch, live.now.Add(-2*time.Hour), map[uuid.UUID]chainHolder{path.w.id: live.self})
+
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, branchLineage...).Handling)
+	require.Equal(t, vault.HandlingStoredExpiredOnly, live.invite(t, late).Handling)
+
+	before := live.snapshot(t)
+
+	// Another unit holds the lineage held for the vault until released.
+	locked, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+
+	go func() {
+		done <- live.ownerUnit.Do(context.WithoutCancel(t.Context()), func(ctx context.Context) error {
+			_, err := live.owner.Client(ctx).Exec(ctx,
+				`SELECT 1 FROM vault_pending_lineages WHERE vault_id = $1 FOR UPDATE`, path.vaultID.UUID())
+			close(locked)
+			<-release
+
+			return err
+		})
+	}()
+
+	var once sync.Once
+
+	unblock := func() error {
+		once.Do(func() { close(release) })
+
+		return <-done
+	}
+
+	// Released on every way out, so a failing assertion never leaves the
+	// blocking unit holding a connection the database's teardown waits for.
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
+
+	<-locked
+
+	handled, err := live.service.Lineage(t.Context(), path.vaultID, branchLineage)
+
+	require.NoError(t, unblock())
+	require.NoError(t, err)
+
+	busy := handled
+
+	require.Equal(t, vault.DroppedFor(vault.DropReasonHeldLineageBusy), busy)
+	require.Equal(t, before, live.snapshot(t), "a lineage that could not be held kept what it wrote")
+
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, branchLineage...).Handling)
+
+	_, bound := live.memory(t, path.vaultID).NewcomerLineage(late.Hash())
+	require.True(t, bound, "the next delivery did not bind the lineage")
+}
+
+// A proposal that follows the node's own earlier proposal -- one its
+// managers accepted and revoked, so it is decided and kept -- is never one
+// the node joins through as a newcomer: the node already holds its seat in
+// the version the proposal follows. It is refused before anything is
+// written, so a lineage entry stored as a proposal of its own is never
+// reached.
+func TestAProposalOnTheNodesOwnProposalIsNotANewcomers(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	path := live.joinPath(t, uuid.Must(uuid.NewV7()), live.now)
+
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
+	live.managersAccept(t, live.invitationOf(t, path.proposal.Hash()))
+	live.managersRevoke(t, live.invitationOf(t, path.proposal.Hash()))
+
+	extended := append(slices.Clone(path.lineage), live.entry(t, path.proposal))
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, extended...).Handling)
+
+	after := successor(t, path.proposal, live.now, map[uuid.UUID]chainHolder{path.x.id: live.holder(t)})
+
+	before := live.snapshot(t)
+	refused := live.invite(t, after)
+	require.Equal(t, vault.HandlingRefused, refused.Handling)
+	require.Equal(t, vault.ReasonNewcomerMisnamed, refused.Reason)
+	require.Equal(t, before, live.snapshot(t))
+}
+
+// joinRacer creates the vault's row in a transaction of its own just before
+// the unit that found no row inserts one, as a concurrent unit would.
+type joinRacer struct {
+	vaultservice.ChainVaults
+
+	race func()
+}
+
+func (r *joinRacer) InsertJoining(ctx context.Context, v *vault.Vault) (bool, error) {
+	if r.race != nil {
+		race := r.race
+		r.race = nil
+		race()
+	}
+
+	return r.ChainVaults.InsertJoining(ctx, v)
+}
+
+// When another unit creates a vault's row between this unit finding none and
+// inserting it, the proposal is taken again in a unit of its own, on the row
+// that is there now.
+func TestAProposalRacedToTheVaultRowIsTakenAgain(t *testing.T) {
+	t.Parallel()
+
+	racer := &joinRacer{}
+	live := newChainLive(t, withVaults(func(vaults vaultservice.ChainVaults) vaultservice.ChainVaults {
+		racer.ChainVaults = vaults
+
+		return racer
+	}))
+	path := live.joinPath(t, uuid.Must(uuid.NewV7()), live.now)
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
+
+	racer.race = func() { live.joiningVault(t, path.root) }
+
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
+	require.Equal(t, 1, live.rows(t, "vaults", "vault_id = $1", path.vaultID.UUID()))
+	require.Equal(t, vault.VersionStatusPending, live.status(t, path.proposal.Hash()))
 }

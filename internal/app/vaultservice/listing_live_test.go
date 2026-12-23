@@ -173,4 +173,25 @@ func TestAJoiningVaultIsNoVaultOfTheNode(t *testing.T) {
 
 	_, err = live.service.Find(t.Context(), joining)
 	require.ErrorIs(t, err, errorz.VaultNotFound, "a vault the node is only joining was read as a vault")
+
+	never := ids.VaultID(uuid.MustParse("01993c3c-0000-7000-8000-000000000303"))
+
+	for _, decision := range []vault.Decision{vault.DecisionAccepted, vault.DecisionRejected} {
+		_, joiningErr := live.service.Decide(t.Context(), vaultservice.DecideDTO{
+			VaultID: joining.UUID(), Decision: string(decision),
+		})
+		_, neverErr := live.service.Decide(t.Context(), vaultservice.DecideDTO{
+			VaultID: never.UUID(), Decision: string(decision),
+		})
+
+		require.ErrorIs(t, joiningErr, errorz.VaultNotFound, "a manager decided on a vault the node is only joining")
+		require.Equal(t, neverErr.Error(), joiningErr.Error(),
+			"a decision tells a vault the node is only joining from one it never saw")
+	}
+
+	stored, found, err := live.repo.GetByVaultID(t.Context(), joining)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, vault.StateJoining, stored.State)
+	require.Nil(t, stored.Acceptance)
 }

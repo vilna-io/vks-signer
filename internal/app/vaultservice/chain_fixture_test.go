@@ -110,6 +110,7 @@ type chainLive struct {
 	auditor    vaultservice.AuditAppender
 	reportTo   vaultservice.ConflictReporter
 	manager    vaultservice.ChainManager
+	vaults     vaultservice.ChainVaults
 	service    *vaultservice.Versions
 
 	// outcome is what the last change a helper below ran did.
@@ -118,7 +119,7 @@ type chainLive struct {
 
 // chainChange is one change run in a unit of chain changes.
 type chainChange func(
-	ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory,
+	ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory,
 ) (vaultservice.ChainOutcome, error)
 
 // chainOption changes what newChainLive composes.
@@ -127,6 +128,11 @@ type chainOption func(*chainLive)
 // withManager wraps the signer process's transaction manager.
 func withManager(wrap func(vaultservice.ChainManager) vaultservice.ChainManager) chainOption {
 	return func(live *chainLive) { live.manager = wrap(live.manager) }
+}
+
+// withVaults wraps the vaults table the signer process uses.
+func withVaults(wrap func(vaultservice.ChainVaults) vaultservice.ChainVaults) chainOption {
+	return func(live *chainLive) { live.vaults = wrap(live.vaults) }
 }
 
 // withAuditor wraps the real audit chain.
@@ -167,6 +173,7 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 	}
 	live.reportTo = live.reporter
 	live.manager = live.workerUnit
+	live.vaults = postgres.NewVaultRepo(worker)
 
 	for _, option := range options {
 		option(live)
@@ -176,7 +183,7 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 		Manager:  live.manager,
 		Versions: postgres.NewVaultVersionRepo(worker), Records: postgres.NewVaultVersionRepo(worker),
 		Lineages: postgres.NewVaultVersionRepo(worker),
-		Vaults:   postgres.NewVaultRepo(worker),
+		Vaults:   live.vaults,
 		Auditor:  live.auditor, Identity: identity, Reporter: live.reportTo, Requester: live.requester,
 		Now: func() time.Time { return live.now },
 	})
@@ -210,7 +217,7 @@ func (l *chainLive) makeFinal(t *testing.T, entry artifacts.LineageEntry) error 
 	t.Helper()
 
 	return l.change(t, ids.VaultID(entry.Manifest.VaultID),
-		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+		func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
 			return vaultservice.MakeFinal(ctx, unit, m, entry)
 		})
 }
@@ -219,7 +226,7 @@ func (l *chainLive) recordConflict(t *testing.T, entry artifacts.LineageEntry) e
 	t.Helper()
 
 	return l.change(t, ids.VaultID(entry.Manifest.VaultID),
-		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+		func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
 			return vaultservice.RecordConflict(ctx, unit, m, entry)
 		})
 }
@@ -228,7 +235,7 @@ func (l *chainLive) withdraw(t *testing.T, version artifacts.VaultManifest, caus
 	t.Helper()
 
 	return l.change(t, ids.VaultID(version.VaultID),
-		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+		func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
 			return vaultservice.Withdraw(ctx, unit, m, version.Hash(), cause)
 		})
 }
@@ -237,7 +244,7 @@ func (l *chainLive) applyLineage(t *testing.T, entries ...artifacts.LineageEntry
 	t.Helper()
 
 	return l.change(t, ids.VaultID(entries[0].Manifest.VaultID),
-		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+		func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
 			return vaultservice.ApplyMemberLineage(ctx, unit, m, entries)
 		})
 }

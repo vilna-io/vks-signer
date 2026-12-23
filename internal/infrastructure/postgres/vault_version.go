@@ -266,6 +266,25 @@ func (r *VaultVersionRepo) SetVersionStatus(
 	return affected, nil
 }
 
+// HashesOfOtherVaults reports which of the hashes name a version of another
+// vault than vaultID: one stored as a later version of it, or its first
+// version. One read for every hash, locking nothing of the other vaults.
+func (r *VaultVersionRepo) HashesOfOtherVaults(
+	ctx context.Context, vaultID ids.VaultID, hashes []string,
+) ([]string, error) {
+	if len(hashes) == 0 {
+		return nil, nil
+	}
+
+	others, err := r.sql.VaultVersionHashesOfOtherVaults(ctx, r.Client(ctx),
+		sqlc.VaultVersionHashesOfOtherVaultsParams{VaultHashes: hashes, VaultID: vaultID.UUID()})
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the hashes of other vaults")
+	}
+
+	return others, nil
+}
+
 // MakeRoomOnPredecessor keeps the versions of one previous version that carry
 // no decision of either kind below vault.MaxUndecidedPerPredecessor: while at
 // or above the bound it evicts the oldest received one, with its invitation,

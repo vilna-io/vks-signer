@@ -405,11 +405,11 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 	})
 
 	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
-		filled, err := store.versions.SetHashOnlySequence(ctx, unknown, 2)
+		filled, err := store.versions.SetHashOnlySequence(ctx, parent.VaultID, unknown, 2)
 		require.Equal(t, int64(1), filled)
 		require.NoError(t, err)
 
-		filled, err = store.versions.SetHashOnlySequence(ctx, unknown, 3)
+		filled, err = store.versions.SetHashOnlySequence(ctx, parent.VaultID, unknown, 3)
 		require.Equal(t, int64(0), filled, "the depth is filled once")
 
 		return err

@@ -201,8 +201,11 @@ func (r *VaultVersionRepo) InsertHashOnly(
 	return nil
 }
 
-// SetHashOnlySequence fills the depth of a version known only by hash, once.
-func (r *VaultVersionRepo) SetHashOnlySequence(ctx context.Context, vaultHash string, sequence uint64) (int64, error) {
+// SetHashOnlySequence fills the depth of a version known only by hash in one
+// vault, once. A row of another vault with the same hash is left as it is.
+func (r *VaultVersionRepo) SetHashOnlySequence(
+	ctx context.Context, vaultID ids.VaultID, vaultHash string, sequence uint64,
+) (int64, error) {
 	client := r.TxClient(ctx)
 
 	depth, err := r.encoder.Sequence(sequence)
@@ -211,7 +214,7 @@ func (r *VaultVersionRepo) SetHashOnlySequence(ctx context.Context, vaultHash st
 	}
 
 	affected, err := r.sql.VaultHashOnlySetSequence(ctx, client, sqlc.VaultHashOnlySetSequenceParams{
-		Sequence: pgconv.Int8(depth), VaultHash: vaultHash,
+		Sequence: pgconv.Int8(depth), VaultID: vaultID.UUID(), VaultHash: vaultHash,
 	})
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording hash-only depth")

@@ -239,19 +239,23 @@ func (q *Queries) VaultHashOnlySelectByVault(ctx context.Context, db DBTX, vault
 const vaultHashOnlySetSequence = `-- name: VaultHashOnlySetSequence :execrows
 UPDATE vault_hash_only_acceptances
 SET sequence = $1
-WHERE vault_hash = $2
+WHERE vault_id = $2
+  AND vault_hash = $3
   AND sequence IS NULL
 `
 
 type VaultHashOnlySetSequenceParams struct {
 	Sequence  pgtype.Int8 `db:"sequence"`
+	VaultID   uuid.UUID   `db:"vault_id"`
 	VaultHash string      `db:"vault_hash"`
 }
 
 // The depth of a version known only by hash is filled once, when a manifest
-// with that hash is seen.
+// with that hash is seen, and only in the vault the caller locked: a hash is
+// no vault's own until a manifest names it, so another vault's row with the
+// same hash is never touched.
 func (q *Queries) VaultHashOnlySetSequence(ctx context.Context, db DBTX, arg VaultHashOnlySetSequenceParams) (int64, error) {
-	result, err := db.Exec(ctx, vaultHashOnlySetSequence, arg.Sequence, arg.VaultHash)
+	result, err := db.Exec(ctx, vaultHashOnlySetSequence, arg.Sequence, arg.VaultID, arg.VaultHash)
 	if err != nil {
 		return 0, err
 	}

@@ -416,6 +416,46 @@ func (q *Queries) VaultVersionFindFinalAt(ctx context.Context, db DBTX, arg Vaul
 	return i, err
 }
 
+const vaultVersionHashesOfOtherVaults = `-- name: VaultVersionHashesOfOtherVaults :many
+SELECT v.vault_hash
+FROM vault_versions AS v
+WHERE v.vault_hash = ANY ($1::text[])
+  AND v.vault_id <> $2
+UNION
+SELECT a.vault_hash
+FROM vaults AS a
+WHERE a.vault_hash = ANY ($1::text[])
+  AND a.vault_id <> $2
+`
+
+type VaultVersionHashesOfOtherVaultsParams struct {
+	VaultHashes []string  `db:"vault_hashes"`
+	VaultID     uuid.UUID `db:"vault_id"`
+}
+
+// The hashes among the given ones that name a version of another vault than
+// the one given: a later version stored for it, or its first version. A plain
+// read: the other vaults are not locked.
+func (q *Queries) VaultVersionHashesOfOtherVaults(ctx context.Context, db DBTX, arg VaultVersionHashesOfOtherVaultsParams) ([]string, error) {
+	rows, err := db.Query(ctx, vaultVersionHashesOfOtherVaults, arg.VaultHashes, arg.VaultID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var vault_hash string
+		if err := rows.Scan(&vault_hash); err != nil {
+			return nil, err
+		}
+		items = append(items, vault_hash)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const vaultVersionInsert = `-- name: VaultVersionInsert :exec
 INSERT INTO vault_versions (
     vault_hash,

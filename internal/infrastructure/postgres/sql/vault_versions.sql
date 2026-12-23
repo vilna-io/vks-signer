@@ -376,3 +376,17 @@ SELECT count(*)
 FROM vault_versions
 WHERE vault_id = sqlc.arg('vault_id')
   AND status <> 'provisional';
+
+-- The hashes among the given ones that name a version of another vault than
+-- the one given: a later version stored for it, or its first version. A plain
+-- read: the other vaults are not locked.
+-- name: VaultVersionHashesOfOtherVaults :many
+SELECT v.vault_hash
+FROM vault_versions AS v
+WHERE v.vault_hash = ANY (sqlc.arg('vault_hashes')::text[])
+  AND v.vault_id <> sqlc.arg('vault_id')
+UNION
+SELECT a.vault_hash
+FROM vaults AS a
+WHERE a.vault_hash = ANY (sqlc.arg('vault_hashes')::text[])
+  AND a.vault_id <> sqlc.arg('vault_id');
