@@ -55,7 +55,7 @@ func TestTheBuildVersionMapsToTheAnnouncedRelease(t *testing.T) {
 	}
 }
 
-// The capability list is the four actions plus one family capability for each
+// The capability list is the five actions plus one family capability for each
 // family this build serves. The Solana stub is in the chain set and serves
 // nothing, so it announces nothing.
 func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
@@ -72,6 +72,7 @@ func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
 		"family.tron.v1",
 		"transaction.sign.v1",
 		"vault.accept.v1",
+		"vault.revise.v1",
 	}, capabilities)
 }
 
@@ -115,5 +116,41 @@ func TestTheAnnouncementFollowsTheChainSetItIsGiven(t *testing.T) {
 		"family.evm.v1",
 		"transaction.sign.v1",
 		"vault.accept.v1",
+		"vault.revise.v1",
 	}, announcement.Capabilities)
+}
+
+// The hello promises later vault versions once, beside the capabilities it
+// already announced, and promises nothing the node does not handle yet:
+// share backup and restore stay out until their frames have handlers.
+func TestTheHelloAnnouncesVaultRevision(t *testing.T) {
+	t.Parallel()
+
+	announcement, err := ProvideAnnouncement("v1.2.3", ProvideChainSet())
+	require.NoError(t, err)
+
+	revisions := 0
+
+	for _, capability := range announcement.Capabilities {
+		if capability == support.VaultReviseV1 {
+			revisions++
+		}
+	}
+
+	require.Equal(t, 1, revisions, "the hello must announce later vault versions exactly once")
+
+	others := slices.DeleteFunc(slices.Clone(announcement.Capabilities), func(capability support.Capability) bool {
+		return capability == support.VaultReviseV1
+	})
+	require.Equal(t, []support.Capability{
+		support.AccountActivateV1,
+		support.AccountDKGV1,
+		"family.bitcoin.v1",
+		"family.evm.v1",
+		"family.tron.v1",
+		support.TransactionSignV1,
+		support.VaultAcceptV1,
+	}, others)
+	require.NotContains(t, announcement.Capabilities, support.AccountBackupV1)
+	require.NotContains(t, announcement.Capabilities, support.AccountRestoreV1)
 }

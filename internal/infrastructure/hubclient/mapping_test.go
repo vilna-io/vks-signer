@@ -3,10 +3,14 @@ package hubclient
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"buf.build/go/protovalidate"
 	"github.com/google/uuid"
@@ -14,15 +18,19 @@ import (
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/envelope"
+	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
+	signed "github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // Both directions are total. A class silently missing from a mapping is a
@@ -2431,4 +2439,273 @@ func TestAnIncompleteLineageRequestOrConflictReportIsNotSent(t *testing.T) {
 			require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
 		})
 	}
+}
+
+// framePlane is what this build does with one payload the relay contract
+// declares for a hub frame.
+type framePlane string
+
+const (
+	// planeHandled payloads have handlers that predate later vault versions.
+	planeHandled framePlane = "handled"
+	// planeRevision payloads are the ones announcing later vault versions
+	// makes a hub send: each must reach the later-version path.
+	planeRevision framePlane = "revision"
+	// planeUnsupported payloads belong to work this build does not do: they
+	// decode as unknown, the session answers them as unsupported, and their
+	// capabilities are not announced.
+	planeUnsupported framePlane = "unsupported"
+)
+
+// hubFramePlanes sorts every payload the contract declares. A payload the
+// contract adds later is missing here, and the tests below fail until it is
+// placed: a capability is a promise, and a frame it brings must not arrive
+// unhandled.
+func hubFramePlanes() map[protoreflect.Name]framePlane {
+	return map[protoreflect.Name]framePlane{
+		"hub_hello":                    planeHandled,
+		"heartbeat":                    planeHandled,
+		"account_manifest":             planeHandled,
+		"mpc_relay":                    planeHandled,
+		"activation_request":           planeHandled,
+		"account_certificate":          planeHandled,
+		"protocol_error":               planeHandled,
+		"relay_stored":                 planeHandled,
+		"transaction_decision_request": planeHandled,
+		"signing_attempt_request":      planeHandled,
+		"account_closed":               planeHandled,
+		"ceremony_abort":               planeHandled,
+		"signer_bundle_result":         planeHandled,
+		"update_required":              planeHandled,
+		"vault_invitation":             planeRevision,
+		"vault_revision_notice":        planeRevision,
+		"vault_lineage":                planeRevision,
+		"own_decisions":                planeRevision,
+		"backup_inventory_request":     planeUnsupported,
+		"backup_round_start":           planeUnsupported,
+		"share_backups":                planeUnsupported,
+		"share_restore_request":        planeUnsupported,
+		"share_restore_bundle":         planeUnsupported,
+		"backup_round_result":          planeUnsupported,
+	}
+}
+
+// hubFramePayloads is every payload field of the contract's hub frame, read
+// from the contract's own descriptor rather than from a list kept here.
+func hubFramePayloads(t *testing.T) []protoreflect.FieldDescriptor {
+	t.Helper()
+
+	oneof := (&relayv1.HubFrame{}).ProtoReflect().Descriptor().Oneofs().ByName("payload")
+	require.NotNil(t, oneof, "the hub frame has no payload in this contract")
+
+	fields := make([]protoreflect.FieldDescriptor, 0, oneof.Fields().Len())
+	for i := range oneof.Fields().Len() {
+		fields = append(fields, oneof.Fields().Get(i))
+	}
+
+	return fields
+}
+
+// payloadsOf is the payloads of one plane, each checked to be placed.
+func payloadsOf(t *testing.T, plane framePlane) []protoreflect.FieldDescriptor {
+	t.Helper()
+
+	declared := hubFramePayloads(t)
+	planes := hubFramePlanes()
+	require.Len(t, planes, len(declared), "a payload is placed that the contract does not declare")
+
+	var matching []protoreflect.FieldDescriptor
+
+	for _, field := range declared {
+		placed, ok := planes[field.Name()]
+		require.True(t, ok, "the contract's payload %s is not placed: decide what this build does with it",
+			field.Name())
+
+		if placed == plane {
+			matching = append(matching, field)
+		}
+	}
+
+	return matching
+}
+
+// Announcing later vault versions makes a hub send four payloads: a proposal
+// of a later version, a notice of where one stands, a vault's lineage and the
+// node's own decisions. Each one is decoded and reaches the later-version
+// path through the worker's own dispatch -- not a stub, not a refusal.
+func TestEveryRevisionFrameHasAHandler(t *testing.T) {
+	t.Parallel()
+
+	vaultID := uuid.Must(uuid.NewV7())
+
+	frames := map[protoreflect.Name]struct {
+		build func(t *testing.T) *relayv1.HubFrame
+		want  string
+	}{
+		"vault_invitation": {
+			build: func(t *testing.T) *relayv1.HubFrame {
+				t.Helper()
+
+				frame := &relayv1.HubFrame{}
+				frame.SetVaultInvitation(relayv1.VaultInvitation_builder{
+					ManifestCanonical: laterVaultManifest(t, vaultID).Canonical(),
+				}.Build())
+
+				return frame
+			},
+			want: "Invited",
+		},
+		"vault_revision_notice": {
+			build: func(t *testing.T) *relayv1.HubFrame {
+				t.Helper()
+
+				return noticeFrame(relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: laterVaultManifest(t, vaultID).Canonical(),
+					ClientStopped:     relayv1.VaultRevisionStopped_builder{}.Build(),
+				}.Build())
+			},
+			want: "Notice",
+		},
+		"vault_lineage": {
+			build: func(t *testing.T) *relayv1.HubFrame {
+				t.Helper()
+
+				return lineageFrame(vaultID[:], []*relayv1.VaultVersion{
+					wireVersion(laterVaultManifest(t, vaultID).Canonical(), 0),
+				})
+			},
+			want: "Lineage",
+		},
+		"own_decisions": {
+			build: func(*testing.T) *relayv1.HubFrame { return ownDecisionsFrame(vaultID[:], wireOwnDecisions(1)) },
+			want:  "OwnDecisions",
+		},
+	}
+
+	revision := payloadsOf(t, planeRevision)
+	require.Len(t, frames, len(revision), "a revision payload has no case here")
+
+	for _, field := range revision {
+		tc, ok := frames[field.Name()]
+		require.True(t, ok, "the revision payload %s has no case here", field.Name())
+
+		t.Run(string(field.Name()), func(t *testing.T) {
+			t.Parallel()
+
+			wire := tc.build(t)
+			require.Equal(t, field.Number(), wire.ProtoReflect().WhichOneof(field.ContainingOneof()).Number())
+
+			decoded, err := decodeHubFrame(wire)
+			require.NoError(t, err)
+			require.Equal(t, pairing.HubFrameControl, decoded.Kind, "the payload was not decoded as a control")
+
+			versions := &recordingVersions{}
+			worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{Versions: versions})
+
+			_, err = worker.Announce(t.Context(), *decoded.Control, nil)
+			require.NoError(t, err)
+			require.Equal(t, []string{tc.want}, versions.calls, "the payload did not reach the later-version path")
+		})
+	}
+}
+
+// The contract already declares the payloads of share backup and restore.
+// This build does not handle them: each decodes as a frame it does not know,
+// which the session answers as unsupported, and the hello announces neither
+// capability (pinned beside the announcement).
+func TestShareBackupAndRestoreFramesStayUnsupported(t *testing.T) {
+	t.Parallel()
+
+	unsupported := payloadsOf(t, planeUnsupported)
+	require.NotEmpty(t, unsupported)
+
+	for _, field := range unsupported {
+		t.Run(string(field.Name()), func(t *testing.T) {
+			t.Parallel()
+
+			wire := &relayv1.HubFrame{}
+			message := wire.ProtoReflect()
+			message.Set(field, protoreflect.ValueOfMessage(message.NewField(field).Message()))
+			require.Equal(t, field.Number(), message.WhichOneof(field.ContainingOneof()).Number())
+
+			decoded, err := decodeHubFrame(wire)
+			require.NoError(t, err)
+			require.Equal(t, pairing.HubFrameUnknown, decoded.Kind)
+		})
+	}
+}
+
+// laterVaultManifest is a valid version 1 of a vault: what a hub proposes
+// after the first version.
+func laterVaultManifest(t *testing.T, vaultID uuid.UUID) artifacts.VaultManifest {
+	t.Helper()
+
+	signers := []uuid.UUID{
+		uuid.MustParse("11111111-1111-4111-8111-111111111111"),
+		uuid.MustParse("22222222-2222-4222-8222-222222222222"),
+		uuid.MustParse("33333333-3333-4333-8333-333333333333"),
+	}
+
+	participants := make([]artifacts.Participant, 0, len(signers))
+	for index, signer := range signers {
+		participants = append(participants, artifacts.Participant{
+			SignerID:                 signer,
+			IdentityKeyFingerprint:   testFingerprint(byte(index) + 0x10),
+			EncryptionKeyFingerprint: testFingerprint(byte(index) + 0x40),
+			Seat:                     artifacts.NewSeat(uuid.Must(uuid.NewV7())),
+		})
+	}
+
+	created := time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC)
+	manifest := artifacts.VaultManifest{
+		Version:           artifacts.VaultManifestVersion2,
+		VaultID:           vaultID,
+		Sequence:          1,
+		PreviousVaultHash: "sha256:" + strings.Repeat("ab", 32),
+		Change:            artifacts.ChangeReplacement,
+		Participants:      participants,
+		AccessRule: accessrule.Rule{
+			Required: []accessrule.SignerID{signers[0]}, Optional: []accessrule.SignerID{signers[1], signers[2]},
+			Threshold: 1,
+		},
+		CreatedAtUnixMs: created.UnixMilli(),
+		ExpiresAtUnixMs: created.Add(time.Hour).UnixMilli(),
+	}
+	require.NoError(t, manifest.Validate())
+
+	return manifest
+}
+
+func testFingerprint(seed byte) identity.Fingerprint {
+	return identity.Fingerprint("sha256:" + hex.EncodeToString(bytes.Repeat([]byte{seed}, 32)))
+}
+
+// recordingVersions is the later-version path as the worker sees it, keeping
+// the name of every method a frame reached.
+type recordingVersions struct {
+	calls []string
+}
+
+func (r *recordingVersions) Invited(context.Context, artifacts.VaultManifest) (vault.Handled, error) {
+	r.calls = append(r.calls, "Invited")
+
+	return vault.HandledAs(vault.HandlingIgnored), nil
+}
+
+func (r *recordingVersions) Lineage(context.Context, ids.VaultID, []artifacts.LineageEntry) (vault.Handled, error) {
+	r.calls = append(r.calls, "Lineage")
+
+	return vault.HandledAs(vault.HandlingIgnored), nil
+}
+
+func (r *recordingVersions) Notice(context.Context, pairing.VaultNotice) (vault.Handled, error) {
+	r.calls = append(r.calls, "Notice")
+
+	return vault.HandledAs(vault.HandlingIgnored), nil
+}
+
+func (r *recordingVersions) OwnDecisions(context.Context, ids.VaultID, []signed.Signed) (vault.Handled, error) {
+	r.calls = append(r.calls, "OwnDecisions")
+
+	return vault.HandledAs(vault.HandlingIgnored), nil
 }
