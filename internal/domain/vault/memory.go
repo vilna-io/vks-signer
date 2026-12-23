@@ -40,8 +40,11 @@ type KnownParticipant struct {
 	PreviousVaultHash     string
 }
 
-// RemovedParticipant is a participant a version on the node's chain removed
-// from the vault. A removed participant is never let back in.
+// RemovedParticipant is a participant the node knows was removed from the
+// vault, with the version that removed it: a version of the node's chain, a
+// version of the lineage a newcomer joined through or the proposal it joined
+// with, or a withdrawn version one deeper than the node's current final
+// version. A removed participant is never let back in.
 type RemovedParticipant struct {
 	SignerID              ids.SignerID
 	IdentityFingerprint   identity.Fingerprint
@@ -118,7 +121,8 @@ type LiveAcceptance struct {
 // CurrentFinal is the node's current final version of the vault: the last
 // version of its chain, at the depth the vault row records. It answers false
 // when the vault is not on the node's chain (no row, a row in any state but
-// accepted or joined), or when the chain is not one the memory understands:
+// accepted or joined, or a joined row whose chain ends at its first version),
+// or when the chain is not one the memory understands:
 // not exactly FinalSequence+1 links, a first link other than the vault row, a
 // link out of sequence, not final, not following its predecessor, not stored
 // as that final version, or a stored final version the chain leaves out.
@@ -130,8 +134,8 @@ func (m Memory) CurrentFinal() (Version, bool) {
 		return none, false
 	}
 
-	depth := m.Vault.FinalSequence
-	if depth > MaxSequence || uint64(len(m.Chain)) != depth+1 {
+	depth, ok := m.chainDepth()
+	if !ok {
 		return none, false
 	}
 
@@ -156,8 +160,12 @@ func (m Memory) CurrentFinal() (Version, bool) {
 // this node: it is stored withdrawn, or the managers revoked their acceptance
 // of it. A first version the managers rejected is withdrawn as well. A hash
 // the memory holds more than once, or a first version in a state the package
-// does not declare, answers withdrawn; a hash the memory does not hold at all
-// does not.
+// does not declare, answers withdrawn.
+//
+// A hash the memory does not hold at all is not withdrawn: a version the node
+// never stored has not been withdrawn for it. The answer says nothing about
+// existence, so a caller that needs a version that is stored and still able to
+// become final establishes that it is stored separately.
 func (m Memory) WithdrawnForNode(vaultHash string) bool {
 	matches, withdrawn := m.versionsWithHash(vaultHash)
 	if matches > 1 || withdrawn {
@@ -282,6 +290,19 @@ func (m Memory) HasManagerDecision() bool {
 	}
 
 	return false
+}
+
+// chainDepth is the depth the vault row records for the node's chain, when
+// the chain holds exactly that many links after the first version. A joined
+// vault's first version is the root of the lineage the node joined through,
+// a version it never took part in, so its depth is at least 1.
+func (m Memory) chainDepth() (uint64, bool) {
+	depth := m.Vault.FinalSequence
+	if depth > MaxSequence || uint64(len(m.Chain)) != depth+1 {
+		return 0, false
+	}
+
+	return depth, m.Vault.State != StateJoined || depth >= 1
 }
 
 // storedChainLink reports whether link is a final version at this sequence

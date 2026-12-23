@@ -4,7 +4,6 @@
 // domain twin — so the ladder below matches by identity against errorz and
 // never needs the resolveOr fallback the dual-sentinel vocabularies carry.
 
-//nolint:dupl // the same pair as accounts.go: one list and one get over a different aggregate.
 package handlers
 
 import (
@@ -31,7 +30,12 @@ func (h *Handler) ListVaults(
 		return nil, werr.Wrapf(err, "reading the vault page")
 	}
 
-	return encode.ToVaultList(resp.Items, resp.Pager, resp.Total), nil
+	response, err := encode.ToVaultList(resp.Items, resp.Pager, resp.Total)
+	if err != nil {
+		return nil, werr.Wrapf(err, "rendering the vault page")
+	}
+
+	return response, nil
 }
 
 // GetVault serves one vault by the id the collection published. The resource
@@ -50,5 +54,10 @@ func (h *Handler) GetVault(
 		return nil, werr.Wrapf(err, "reading the vault")
 	}
 
-	return encode.ToVaultResponse(found.Item), nil
+	response, err := encode.ToVaultResponse(found.Item)
+	if err != nil {
+		return nil, werr.Wrapf(err, "rendering the vault")
+	}
+
+	return response, nil
 }

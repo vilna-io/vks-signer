@@ -238,6 +238,13 @@ func TestLiveAcceptancesTable(t *testing.T) {
 			want: liveOn("", proposal, vault.LiveKindInvitation),
 		},
 		{
+			name: "the same version accepted on two invitations: each acceptance counts",
+			memory: withInvitations(memberMemory(pending),
+				managerAccepted(proposal), managerAccepted(proposal)),
+			want: append(liveOn(previous, proposal, vault.LiveKindInvitation),
+				liveOn(previous, proposal, vault.LiveKindInvitation)...),
+		},
+		{
 			name:   "derived state accepted without the manager columns: still live",
 			memory: withInvitations(memberMemory(pending), acceptedNoManagerColumns),
 			want:   liveOn(previous, proposal, vault.LiveKindInvitation),
@@ -277,6 +284,8 @@ func TestWithdrawnForNode(t *testing.T) {
 
 	rejectedFirst := firstVersionRow(vault.StateRejected)
 	undeclaredFirst := firstVersionRow("bogus")
+	joiningRoot := firstVersionRow(vault.StateJoining)
+	invitedFirst := firstVersionRow(vault.StateInvited)
 
 	cases := []struct {
 		name   string
@@ -309,6 +318,8 @@ func TestWithdrawnForNode(t *testing.T) {
 			vault.Memory{Vault: undeclaredFirst}, undeclaredFirst.VaultHash, true,
 		},
 		{"an accepted first version", memberMemory(), firstVersionRow(vault.StateAccepted).VaultHash, false},
+		{"the root a joining vault holds", vault.Memory{Vault: joiningRoot}, joiningRoot.VaultHash, false},
+		{"an invited first version", vault.Memory{Vault: invitedFirst}, invitedFirst.VaultHash, false},
 	}
 
 	for _, tc := range cases {
@@ -334,6 +345,7 @@ func TestCurrentFinalIsTheEndOfAnUnbrokenChain(t *testing.T) {
 	strayLink := laterVersion(hashOf("v2"), 2, hashOf("elsewhere"), vault.VersionStatusFinal)
 	deepLink := laterVersion(hashOf("v1"), 2, zero.VaultHash, vault.VersionStatusFinal)
 	pendingLink := laterVersion(hashOf("v1"), 1, zero.VaultHash, vault.VersionStatusPending)
+	rival := laterVersion(hashOf("v1-rival"), 1, zero.VaultHash, vault.VersionStatusFinal)
 
 	memoryOf := func(
 		state vault.State, finalSequence uint64, links []vault.Version, stored ...vault.Version,
@@ -356,6 +368,8 @@ func TestCurrentFinalIsTheEndOfAnUnbrokenChain(t *testing.T) {
 		{"the first version", memoryOf(accepted, 0, chain(zero)), zero.VaultHash},
 		{"a later version", memoryOf(accepted, 2, chain(zero, first, second), first, second), second.VaultHash},
 		{"a joined vault", memoryOf(joined, 1, chain(zero, first), first), first.VaultHash},
+		{"a joined vault whose chain ends at the lineage root", memoryOf(joined, 0, chain(zero)), ""},
+		{"two final versions at one depth", memoryOf(accepted, 1, chain(zero, first), first, rival), ""},
 		{"no vault row", vault.Memory{Chain: chain(zero)}, ""},
 		{"a vault off the chain", memoryOf(vault.StateInvited, 0, chain(zero)), ""},
 		{"a joining vault", memoryOf(vault.StateJoining, 0, chain(zero)), ""},

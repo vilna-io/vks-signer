@@ -2,7 +2,6 @@
 // account is born from a vault this signer accepted and moves through
 // provisioning on its own; there is nothing a manager does TO one from here.
 
-//nolint:dupl // the account and vault reads are the same list-and-get shape over different aggregates, services and projections; a generic helper would hide which service each operation reaches and what its not-found is, the facts these files state.
 package handlers
 
 import (

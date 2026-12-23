@@ -51,7 +51,12 @@ func (h *Handler) ListInvitations(
 		return nil, werr.Wrapf(err, "reading the invitation page")
 	}
 
-	return encode.ToInvitationList(resp.Items, resp.Pager, resp.Total), nil
+	response, err := encode.ToInvitationList(resp.Items, resp.Pager, resp.Total)
+	if err != nil {
+		return nil, werr.Wrapf(err, "rendering the invitation page")
+	}
+
+	return response, nil
 }
 
 // GetInvitation serves one invitation by the vault's own id: the two are one
@@ -81,7 +86,12 @@ func (h *Handler) GetInvitation(
 		return problem.NotFound(), nil
 	}
 
-	return encode.ToVaultResponse(found.Item), nil
+	response, err := encode.ToVaultResponse(found.Item)
+	if err != nil {
+		return nil, werr.Wrapf(err, "rendering the invitation")
+	}
+
+	return response, nil
 }
 
 // AcceptInvitation and RejectInvitation commit a manager's decision.
@@ -130,7 +140,12 @@ func (h *Handler) decideInvitation(
 		return vaultDecisionRefusal(err)
 	}
 
-	return encode.ToVaultResponse(decided.Item), nil
+	response, err := encode.ToVaultResponse(decided.Item)
+	if err != nil {
+		return nil, werr.Wrapf(err, "rendering the decided invitation")
+	}
+
+	return response, nil
 }
 
 // vaultDecisionRefusal maps the vault decision vocabulary onto the responses

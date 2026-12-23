@@ -9,9 +9,10 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// InvitationState is the state the database derives for the invitation to a
-// later version from its decision columns: accepted or rejected by the
-// managers, rejected by the node itself, expired with no decision, or pending.
+// InvitationState is the state of an invitation: accepted or rejected by the
+// managers, rejected by the node itself, expired with no decision, or
+// pending. For the invitation to a later version the database derives it from
+// the invitation's decision columns.
 //
 // ENUM(pending, accepted, rejected, expired)
 //
@@ -24,8 +25,11 @@ type InvitationState string
 // ENUM(vault, replacement)
 type InvitationKind string
 
-// Invitation is this node's record of a later version: what its managers and
-// the node itself decided on it.
+// Invitation is this node's record of what its managers and the node itself
+// decided on one version of a vault. The invitation to a vault's first
+// version (kind vault) is read from the vault row; the invitation to a later
+// version (kind replacement) is a row of its own, and only it can carry a
+// revocation, the node's own rejection or an expiry notice.
 //
 // Manager is the managers' acceptance or rejection; Revocation the managers'
 // revocation of their acceptance; NodeRejection the node's own signed
