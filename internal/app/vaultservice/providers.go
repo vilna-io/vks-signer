@@ -25,6 +25,8 @@ var (
 	_ DeadlineStore          = (*postgres.VaultVersionRepo)(nil)
 	_ VaultLocker            = (*postgres.VaultRepo)(nil)
 	_ RejectionSigner        = (*keyprotector.SignerCustodian)(nil)
+	_ InvitationStore        = (*postgres.VaultVersionRepo)(nil)
+	_ VaultAccounts          = (*postgres.AccountRepo)(nil)
 )
 
 func ProvideRepository(repo *postgres.VaultRepo) Repository { return repo }
@@ -53,6 +55,14 @@ func ProvideAuditAppender(chain *auditservice.Chain) AuditAppender { return chai
 func ProvideHumanAuditAppender(chain *auditservice.Chain) HumanAuditAppender { return chain }
 
 func ProvideAuthorizer(service *authservice.Service) Authorizer { return service }
+
+// ProvideInvitationStore binds the managers' invitation list and the node's
+// memory of a vault, read under the API process's role.
+func ProvideInvitationStore(repo *postgres.VaultVersionRepo) InvitationStore { return repo }
+
+// ProvideVaultAccounts binds the accounts a later version could leave unable
+// to sign.
+func ProvideVaultAccounts(repo *postgres.AccountRepo) VaultAccounts { return repo }
 
 // The later versions of vaults and their chain, in the signer process: one
 // unit of work per frame, over the version storage and the vaults table.

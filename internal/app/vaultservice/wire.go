@@ -17,6 +17,8 @@ var ProviderSet = wire.NewSet(
 	ProvideManager,
 	ProvideHumanAuditAppender,
 	ProvideIdentity,
+	ProvideInvitationStore,
+	ProvideVaultAccounts,
 )
 
 // AnnouncementsProviderSet is the signer process's graph: the Hub-announcement

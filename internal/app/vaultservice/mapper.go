@@ -15,28 +15,48 @@ import (
 // so no method here can fail. It exposes only what Service calls; the
 // per-vault conversion stays unexported.
 type RespMapper interface {
-	ToOneResp(value *vault.Vault) OneResp
-	ToListAndCountResp(values []*vault.Vault, pager paging.PagerParams, total int64) ListAndCountResp
+	ToOneResp(standing VaultStanding) OneResp
+	ToListAndCountResp(standings []VaultStanding, pager paging.PagerParams, total int64) ListAndCountResp
+}
+
+// VaultStanding is a vault as one consistent read holds it: the node's memory
+// of it, this signer's seat there, and whether one of its later versions is
+// open or accepted by the invitation list's own rule.
+type VaultStanding struct {
+	Memory          vault.Memory
+	OwnSeat         string
+	ReplacementOpen bool
 }
 
 type respMapper struct{}
 
 func NewRespMapper() RespMapper { return &respMapper{} }
 
-func (*respMapper) ToOneResp(value *vault.Vault) OneResp {
-	return OneResp{Item: view.ToVaultView(value)}
+func (*respMapper) ToOneResp(standing VaultStanding) OneResp {
+	return OneResp{Item: toVaultView(standing)}
 }
 
 func (*respMapper) ToListAndCountResp(
-	values []*vault.Vault,
+	standings []VaultStanding,
 	pager paging.PagerParams,
 	total int64,
 ) ListAndCountResp {
+	items := make([]view.VaultView, len(standings))
+	for index, standing := range standings {
+		items[index] = toVaultView(standing)
+	}
+
 	return ListAndCountResp{
-		Items: view.ToVaultViews(values),
+		Items: items,
 		Pager: pager,
 		Total: int(total),
 	}
+}
+
+func toVaultView(standing VaultStanding) view.VaultView {
+	return view.ToVaultView(view.VaultStandingInput{
+		Memory: standing.Memory, OwnSeat: standing.OwnSeat, ReplacementOpen: standing.ReplacementOpen,
+	})
 }
 
 // DomainMapper validates filters and decisions through the domain parsers
@@ -44,6 +64,7 @@ func (*respMapper) ToListAndCountResp(
 type DomainMapper interface {
 	ToDecision(dto DecideDTO) (vault.Decision, error)
 	ToFilter(dto Filter) ([]vault.State, error)
+	ToShownFilter(dto Filter) ([]vault.ShownState, error)
 }
 
 type domainMapper struct{}
@@ -73,6 +94,22 @@ func (*domainMapper) ToFilter(dto Filter) ([]vault.State, error) {
 		state, err := vault.ParseState(raw)
 		if err != nil {
 			return nil, werr.Wrapf(errors.Join(errorz.VaultStateInvalid, err), "invalid collection state")
+		}
+		states = append(states, state)
+	}
+
+	return states, nil
+}
+
+// ToShownFilter validates each raw state as a state the invitation list
+// shows. The transport refuses an unknown one first; one that reaches here
+// anyway is the request's fault.
+func (*domainMapper) ToShownFilter(dto Filter) ([]vault.ShownState, error) {
+	states := make([]vault.ShownState, 0, len(dto.States))
+	for _, raw := range dto.States {
+		state, err := vault.ParseShownState(raw)
+		if err != nil {
+			return nil, werr.Wrapf(errors.Join(errorz.RequestInvalid, err), "invalid invitation state")
 		}
 		states = append(states, state)
 	}

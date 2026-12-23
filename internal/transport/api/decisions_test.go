@@ -40,13 +40,14 @@ func TestEachDecisionRouteFixesItsOwnVerdict(t *testing.T) {
 		vaults := &stubVaults{decided: decidedVault(t, invitationID, vault.DecisionAccepted)}
 		_, client := newServerAndClient(t, &deps{vaults: vaults})
 
-		answer, err := client.AcceptInvitation(t.Context(),
+		answer, err := client.AcceptInvitation(t.Context(), oas.OptAcceptInvitationRequest{},
 			oas.AcceptInvitationParams{InvitationID: invitationID})
 		require.NoError(t, err)
 
-		got, ok := answer.(*oas.VaultResponse)
+		got, ok := answer.(*oas.InvitationResponse)
 		require.True(t, ok, "unexpected response %T", answer)
-		require.Equal(t, oas.VaultStateAccepted, got.Item.State)
+		require.Equal(t, oas.InvitationState("accepted"), got.Item.State)
+		require.Equal(t, "accepted", got.Item.Decision.Value)
 		require.True(t, got.Item.DecidedAt.Set, "the decision time is committed with the state")
 
 		require.Equal(t, []vaultservice.DecideDTO{
@@ -64,9 +65,9 @@ func TestEachDecisionRouteFixesItsOwnVerdict(t *testing.T) {
 			oas.RejectInvitationParams{InvitationID: invitationID})
 		require.NoError(t, err)
 
-		got, ok := answer.(*oas.VaultResponse)
+		got, ok := answer.(*oas.InvitationResponse)
 		require.True(t, ok, "unexpected response %T", answer)
-		require.Equal(t, oas.VaultStateRejected, got.Item.State)
+		require.Equal(t, oas.InvitationState("rejected"), got.Item.State)
 
 		require.Equal(t, []vaultservice.DecideDTO{
 			{VaultID: invitationID, Decision: string(vault.DecisionRejected)},
@@ -118,9 +119,10 @@ func TestEachDecisionRouteFixesItsOwnVerdict(t *testing.T) {
 	})
 }
 
-// The decision routes take no body. A caller that sends one is not refused for
-// it — there is nothing to decode — and, more importantly, nothing it sends
-// can reach the application service: the verdict comes from the path.
+// A decision on a first version needs no body. A well-formed one is not
+// refused for it and, more importantly, nothing it sends reaches the
+// application service: the verdict comes from the path. A body with a field
+// the contract does not declare is refused before any service runs.
 func TestADecisionRouteIgnoresAnyBodyACallerSends(t *testing.T) {
 	t.Parallel()
 
@@ -130,12 +132,19 @@ func TestADecisionRouteIgnoresAnyBodyACallerSends(t *testing.T) {
 
 	got := do(t, server, http.MethodPost,
 		"/v1/invitations/"+invitationID.String()+"/actions/accept",
-		"application/json", `{"decision":"rejected","decision_source":"automatic"}`)
+		"application/json", `{"new_holders_confirmed":false,"removed_participants_confirmed":[]}`)
 
 	require.Equal(t, http.StatusOK, got.status)
 	require.Equal(t, []vaultservice.DecideDTO{
 		{VaultID: invitationID, Decision: string(vault.DecisionAccepted)},
 	}, vaults.decisions)
+
+	refused := do(t, server, http.MethodPost,
+		"/v1/invitations/"+invitationID.String()+"/actions/accept",
+		"application/json", `{"decision":"rejected","decision_source":"automatic"}`)
+
+	require.Equal(t, http.StatusBadRequest, refused.status)
+	require.Len(t, vaults.decisions, 1, "a refused body reaches no application service")
 }
 
 // Every refusal the vault decision vocabulary can produce becomes the status

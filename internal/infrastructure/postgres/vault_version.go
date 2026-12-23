@@ -734,20 +734,26 @@ func (r *VaultVersionRepo) ExpireUnsignable(ctx context.Context, now time.Time, 
 var invitationOrder = map[string]bool{"received_at": true, "expires_at": true}
 
 // SelectInvitations pages the managers' invitation list across the first
-// versions of vaults and the later versions' invitations, filtered by the
-// shown states (none: every state) and ordered by received_at or expires_at,
-// either way, with the invitation id breaking ties.
+// versions of vaults and the later versions' invitations, narrowed by query
+// (the shown states, an invitation id, a vault, a kind) and ordered by
+// received_at or expires_at, either way, with the invitation id and then the
+// kind breaking ties. One statement holds both kinds, so a page boundary
+// falls in one place for both.
 func (r *VaultVersionRepo) SelectInvitations(
 	ctx context.Context,
 	pager paging.PagerSQL,
-	shown ...string,
+	query vault.InvitationQuery,
 ) ([]vault.InvitationRow, error) {
 	if !invitationOrder[pager.Field()] {
 		return nil, werr.Wrapf(errorz.StorageFailure, "invitations cannot be ordered by %q", pager.Field())
 	}
 
+	narrowing := narrowingOf(query)
+
 	rows, err := r.sql.InvitationSelectShown(ctx, r.Client(ctx), sqlc.InvitationSelectShownParams{
-		States: stateNames(shown), OrderBy: pager.Field(), OrderDesc: pager.Desc(),
+		States: stateNames(query.Shown), InvitationIds: narrowing.invitationIDs, VaultIds: narrowing.vaultIDs,
+		Kinds:   narrowing.kinds,
+		OrderBy: pager.Field(), OrderDesc: pager.Desc(),
 		PageOffset: postgresInt64(pager.Offset()), PageLimit: postgresInt64(pager.Limit()),
 	})
 	if err != nil {
@@ -762,14 +768,44 @@ func (r *VaultVersionRepo) SelectInvitations(
 	return invitations, nil
 }
 
-// CountInvitations counts the managers' invitation list under the same filter.
-func (r *VaultVersionRepo) CountInvitations(ctx context.Context, shown ...string) (int64, error) {
-	count, err := r.sql.InvitationCountShown(ctx, r.Client(ctx), stateNames(shown))
+// CountInvitations counts the managers' invitation list under the same query.
+func (r *VaultVersionRepo) CountInvitations(ctx context.Context, query vault.InvitationQuery) (int64, error) {
+	narrowing := narrowingOf(query)
+
+	count, err := r.sql.InvitationCountShown(ctx, r.Client(ctx), sqlc.InvitationCountShownParams{
+		States: stateNames(query.Shown), InvitationIds: narrowing.invitationIDs, VaultIds: narrowing.vaultIDs,
+		Kinds: narrowing.kinds,
+	})
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting invitations")
 	}
 
 	return count, nil
+}
+
+// invitationNarrowing is the optional parts of a query as the arrays the
+// statements bind, identifiers as text the statements cast back: an empty
+// array narrows nothing.
+type invitationNarrowing struct {
+	invitationIDs, vaultIDs, kinds []string
+}
+
+func narrowingOf(query vault.InvitationQuery) invitationNarrowing {
+	narrowing := invitationNarrowing{invitationIDs: []string{}, vaultIDs: []string{}, kinds: []string{}}
+
+	if id, ok := query.InvitationID.Get(); ok {
+		narrowing.invitationIDs = append(narrowing.invitationIDs, id.UUID().String())
+	}
+
+	if id, ok := query.VaultID.Get(); ok {
+		narrowing.vaultIDs = append(narrowing.vaultIDs, id.UUID().String())
+	}
+
+	if kind, ok := query.Kind.Get(); ok {
+		narrowing.kinds = append(narrowing.kinds, string(kind))
+	}
+
+	return narrowing
 }
 
 // RemovalOffers lists the stored versions of a vault that remove this node

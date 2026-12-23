@@ -101,3 +101,61 @@ func ParseInvitationState(name string) (InvitationState, error) {
 	}
 	return InvitationState(""), fmt.Errorf("%s is %w", name, ErrInvalidInvitationState)
 }
+
+const (
+	// ShownStatePending is a ShownState of type pending.
+	ShownStatePending ShownState = "pending"
+	// ShownStateAccepted is a ShownState of type accepted.
+	ShownStateAccepted ShownState = "accepted"
+	// ShownStateRejected is a ShownState of type rejected.
+	ShownStateRejected ShownState = "rejected"
+	// ShownStateExpired is a ShownState of type expired.
+	ShownStateExpired ShownState = "expired"
+	// ShownStateFinal is a ShownState of type final.
+	ShownStateFinal ShownState = "final"
+	// ShownStateWithdrawn is a ShownState of type withdrawn.
+	ShownStateWithdrawn ShownState = "withdrawn"
+)
+
+var ErrInvalidShownState = errors.New("not a valid ShownState")
+
+// ShownStateValues returns a list of the values for ShownState
+func ShownStateValues() []ShownState {
+	return []ShownState{
+		ShownStatePending,
+		ShownStateAccepted,
+		ShownStateRejected,
+		ShownStateExpired,
+		ShownStateFinal,
+		ShownStateWithdrawn,
+	}
+}
+
+// String implements the Stringer interface.
+func (x ShownState) String() string {
+	return string(x)
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x ShownState) IsValid() bool {
+	_, err := ParseShownState(string(x))
+	return err == nil
+}
+
+var _ShownStateValue = map[string]ShownState{
+	"pending":   ShownStatePending,
+	"accepted":  ShownStateAccepted,
+	"rejected":  ShownStateRejected,
+	"expired":   ShownStateExpired,
+	"final":     ShownStateFinal,
+	"withdrawn": ShownStateWithdrawn,
+}
+
+// ParseShownState attempts to convert a string to a ShownState.
+func ParseShownState(name string) (ShownState, error) {
+	if x, ok := _ShownStateValue[name]; ok {
+		return x, nil
+	}
+	return ShownState(""), fmt.Errorf("%s is %w", name, ErrInvalidShownState)
+}

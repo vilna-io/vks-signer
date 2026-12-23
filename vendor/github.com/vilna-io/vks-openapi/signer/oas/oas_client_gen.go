@@ -31,11 +31,20 @@ func trimTrailingSlashes(u *url.URL) {
 type Invoker interface {
 	// AcceptInvitation invokes acceptInvitation operation.
 	//
-	// Commit the local owner's acceptance of a pending vault invitation and return its updated projection.
-	// Access: authenticated owner only. Operator and limited sessions forbidden.
+	// Commit the local owner's acceptance of a pending invitation and return it updated. An acceptance
+	// cannot be taken back. It stays signed even if this signer later revokes it. For kind `replacement`
+	// the body and every confirmation in it are required; for kind `vault` the body may be omitted, and a
+	// well-formed body is ignored. An unknown field or a malformed value is refused with 400
+	// `request.invalid` for either kind. Problems: 404 `invitation.not_found`; 409
+	// `invitation.not_pending`, `invitation.withdrawn`, `invitation.sibling_live` (this signer already
+	// holds a live acceptance or removal record for another version replacing the same previous version),
+	// `vault.restored_from_backup`, and for kind `vault` `vault.decision_conflict`, `vault.not_invited`,
+	// `vault.immutable_mismatch`; 422 `invitation.expired`, `invitation.marks_missing`,
+	// `invitation.accounts_unconfirmed`, and for kind `vault` `vault.expired`. Access: authenticated owner
+	// only. Operator and limited sessions forbidden.
 	//
 	// POST /invitations/{invitation_id}/actions/accept
-	AcceptInvitation(ctx context.Context, params AcceptInvitationParams) (AcceptInvitationRes, error)
+	AcceptInvitation(ctx context.Context, request OptAcceptInvitationRequest, params AcceptInvitationParams) (AcceptInvitationRes, error)
 	// ActivateCurrentSession invokes activateCurrentSession operation.
 	//
 	// Access: activation_required. Atomically set permanent password different from temporary password and
@@ -93,6 +102,22 @@ type Invoker interface {
 	//
 	// POST /me/totp/setup/actions/confirm
 	ConfirmMeTOTPSetup(ctx context.Context, request *ConfirmMeTOTPSetupRequest, params ConfirmMeTOTPSetupParams) (ConfirmMeTOTPSetupRes, error)
+	// ConfirmVaultRemoval invokes confirmVaultRemoval operation.
+	//
+	// Record that this signer leaves the vault with the version whose hash the owner enters, after
+	// confirming it with the administrators of the other participants. The hash must be one of the vault's
+	// `removal_offers`, replace this signer's current version and not be withdrawn, and this signer must
+	// hold no live acceptance or removal record for another version replacing the same previous version.
+	// The confirmation commits this signer: the owner cannot withdraw it, and it lapses only if that
+	// version is rejected. While it stands, this signer accepts no other version that follows the same
+	// previous version. Once that version takes effect, this signer is no longer a participant of the
+	// vault, and the other signers refuse signing sessions that include it. Problems: 404
+	// `vault.not_found`; 409 `vault.restored_from_backup`; 422 `vault.removal_not_allowed`, whose `detail`
+	// equals exactly one of the tokens `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`.
+	// Access: authenticated owner only. Operator and limited sessions forbidden.
+	//
+	// POST /vaults/{vault_id}/actions/confirm-removal
+	ConfirmVaultRemoval(ctx context.Context, request *ConfirmRemovalRequest, params ConfirmVaultRemovalParams) (ConfirmVaultRemovalRes, error)
 	// CreateMeTOTPSetup invokes createMeTOTPSetup operation.
 	//
 	// Access: activation_required, totp_setup_required or authenticated. No request body. Draft expires
@@ -184,8 +209,8 @@ type Invoker interface {
 	GetHubSupport(ctx context.Context, params GetHubSupportParams) (GetHubSupportRes, error)
 	// GetInvitation invokes getInvitation operation.
 	//
-	// Access: authenticated owner only. Operator and limited sessions forbidden. Get one invitation. An
-	// invitation is a vault projection in the `invited` state, so the invitation's id is the vault's id.
+	// Get one invitation by its id. An unknown id is refused with 404 `invitation.not_found`. Access:
+	// authenticated owner only. Operator and limited sessions forbidden.
 	//
 	// GET /invitations/{invitation_id}
 	GetInvitation(ctx context.Context, params GetInvitationParams) (GetInvitationRes, error)
@@ -251,8 +276,9 @@ type Invoker interface {
 	ListAuditEvents(ctx context.Context, params ListAuditEventsParams) (ListAuditEventsRes, error)
 	// ListInvitations invokes listInvitations operation.
 	//
-	// List incoming vault invitations with typed pagination and stable ordering. Access: authenticated
-	// owner only. Operator and limited sessions forbidden.
+	// List the vault versions this signer was asked to decide on, both kinds in one list, newest first by
+	// default, with typed pagination and stable ordering. A request naming an unknown state is refused
+	// with `request.invalid`. Access: authenticated owner only. Operator and limited sessions forbidden.
 	//
 	// GET /invitations
 	ListInvitations(ctx context.Context, params ListInvitationsParams) (ListInvitationsRes, error)
@@ -287,8 +313,11 @@ type Invoker interface {
 	ListVaults(ctx context.Context, params ListVaultsParams) (ListVaultsRes, error)
 	// RejectInvitation invokes rejectInvitation operation.
 	//
-	// Commit the local manager's rejection of a pending vault invitation and return its updated
-	// projection. Access: authenticated owner only. Operator and limited sessions forbidden.
+	// Commit the local owner's rejection of a pending invitation and return it updated. Problems: 404
+	// `invitation.not_found`; 409 `invitation.not_pending`, `invitation.withdrawn`, and for kind `vault`
+	// `vault.decision_conflict`, `vault.not_invited`, `vault.immutable_mismatch`; 422
+	// `invitation.expired`, and for kind `vault` `vault.expired`. Access: authenticated owner only.
+	// Operator and limited sessions forbidden.
 	//
 	// POST /invitations/{invitation_id}/actions/reject
 	RejectInvitation(ctx context.Context, params RejectInvitationParams) (RejectInvitationRes, error)
@@ -316,6 +345,21 @@ type Invoker interface {
 	//
 	// POST /users/{user_id}/actions/reset-access
 	ResetUserAccess(ctx context.Context, request *ResetUserAccessRequest, params ResetUserAccessParams) (ResetUserAccessRes, error)
+	// RevokeInvitation invokes revokeInvitation operation.
+	//
+	// Revoke this signer's acceptance of a version that cannot become final because a participant did not
+	// accept it and will not. The signer signs a rejection and the version is withdrawn for it. The
+	// acceptance itself stays signed: if the hub holds every acceptance, the version can still become
+	// final for participants that never see the rejection. Never revoke a version that every participant
+	// in fact accepted; wait for it to become final instead. Allowed only for an accepted invitation that
+	// is neither final nor withdrawn, after the hub's expiry notice arrived and from `revocable_from` on.
+	// Problems: 404 `invitation.not_found`; 422 `invitation.marks_missing` when `participants_checked` is
+	// not `true`, and `invitation.revocation_not_allowed`, whose `detail` equals exactly one of the tokens
+	// `final`, `withdrawn`, `no_expiry_notice`, `too_early` or `not_accepted`. Access: authenticated owner
+	// only. Operator and limited sessions forbidden.
+	//
+	// POST /invitations/{invitation_id}/actions/revoke
+	RevokeInvitation(ctx context.Context, request *RevokeInvitationRequest, params RevokeInvitationParams) (RevokeInvitationRes, error)
 	// UpdateAuthSettings invokes updateAuthSettings operation.
 	//
 	// Access: authenticated owner. Real change requires current factor under pretransition policy. Same
@@ -389,16 +433,25 @@ func (c *Client) requestURL(ctx context.Context) *url.URL {
 
 // AcceptInvitation invokes acceptInvitation operation.
 //
-// Commit the local owner's acceptance of a pending vault invitation and return its updated projection.
-// Access: authenticated owner only. Operator and limited sessions forbidden.
+// Commit the local owner's acceptance of a pending invitation and return it updated. An acceptance
+// cannot be taken back. It stays signed even if this signer later revokes it. For kind `replacement`
+// the body and every confirmation in it are required; for kind `vault` the body may be omitted, and a
+// well-formed body is ignored. An unknown field or a malformed value is refused with 400
+// `request.invalid` for either kind. Problems: 404 `invitation.not_found`; 409
+// `invitation.not_pending`, `invitation.withdrawn`, `invitation.sibling_live` (this signer already
+// holds a live acceptance or removal record for another version replacing the same previous version),
+// `vault.restored_from_backup`, and for kind `vault` `vault.decision_conflict`, `vault.not_invited`,
+// `vault.immutable_mismatch`; 422 `invitation.expired`, `invitation.marks_missing`,
+// `invitation.accounts_unconfirmed`, and for kind `vault` `vault.expired`. Access: authenticated owner
+// only. Operator and limited sessions forbidden.
 //
 // POST /invitations/{invitation_id}/actions/accept
-func (c *Client) AcceptInvitation(ctx context.Context, params AcceptInvitationParams) (AcceptInvitationRes, error) {
-	res, err := c.sendAcceptInvitation(ctx, params)
+func (c *Client) AcceptInvitation(ctx context.Context, request OptAcceptInvitationRequest, params AcceptInvitationParams) (AcceptInvitationRes, error) {
+	res, err := c.sendAcceptInvitation(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendAcceptInvitation(ctx context.Context, params AcceptInvitationParams) (res AcceptInvitationRes, err error) {
+func (c *Client) sendAcceptInvitation(ctx context.Context, request OptAcceptInvitationRequest, params AcceptInvitationParams) (res AcceptInvitationRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("acceptInvitation"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -462,6 +515,9 @@ func (c *Client) sendAcceptInvitation(ctx context.Context, params AcceptInvitati
 	r, err := ht.NewRequest(ctx, "POST", u)
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeAcceptInvitationRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
 	}
 
 	stage = "EncodeHeaderParams"
@@ -1486,6 +1542,168 @@ func (c *Client) sendConfirmMeTOTPSetup(ctx context.Context, request *ConfirmMeT
 
 	stage = "DecodeResponse"
 	result, err := decodeConfirmMeTOTPSetupResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// ConfirmVaultRemoval invokes confirmVaultRemoval operation.
+//
+// Record that this signer leaves the vault with the version whose hash the owner enters, after
+// confirming it with the administrators of the other participants. The hash must be one of the vault's
+// `removal_offers`, replace this signer's current version and not be withdrawn, and this signer must
+// hold no live acceptance or removal record for another version replacing the same previous version.
+// The confirmation commits this signer: the owner cannot withdraw it, and it lapses only if that
+// version is rejected. While it stands, this signer accepts no other version that follows the same
+// previous version. Once that version takes effect, this signer is no longer a participant of the
+// vault, and the other signers refuse signing sessions that include it. Problems: 404
+// `vault.not_found`; 409 `vault.restored_from_backup`; 422 `vault.removal_not_allowed`, whose `detail`
+// equals exactly one of the tokens `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`.
+// Access: authenticated owner only. Operator and limited sessions forbidden.
+//
+// POST /vaults/{vault_id}/actions/confirm-removal
+func (c *Client) ConfirmVaultRemoval(ctx context.Context, request *ConfirmRemovalRequest, params ConfirmVaultRemovalParams) (ConfirmVaultRemovalRes, error) {
+	res, err := c.sendConfirmVaultRemoval(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendConfirmVaultRemoval(ctx context.Context, request *ConfirmRemovalRequest, params ConfirmVaultRemovalParams) (res ConfirmVaultRemovalRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("confirmVaultRemoval"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/vaults/{vault_id}/actions/confirm-removal"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, ConfirmVaultRemovalOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/vaults/"
+	{
+		// Encode "vault_id" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "vault_id",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.UUIDToString(params.VaultID))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/actions/confirm-removal"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeConfirmVaultRemovalRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "EncodeHeaderParams"
+	h := uri.NewHeaderEncoder(r.Header)
+	{
+		cfg := uri.HeaderParameterEncodingConfig{
+			Name:    "X-Signer-Activity",
+			Explode: false,
+		}
+		if err := h.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.XSignerActivity.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode header")
+		}
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:Auth"
+			switch err := c.securityAuth(ctx, ConfirmVaultRemovalOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"Auth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeConfirmVaultRemovalResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}
@@ -3089,8 +3307,8 @@ func (c *Client) sendGetHubSupport(ctx context.Context, params GetHubSupportPara
 
 // GetInvitation invokes getInvitation operation.
 //
-// Access: authenticated owner only. Operator and limited sessions forbidden. Get one invitation. An
-// invitation is a vault projection in the `invited` state, so the invitation's id is the vault's id.
+// Get one invitation by its id. An unknown id is refused with 404 `invitation.not_found`. Access:
+// authenticated owner only. Operator and limited sessions forbidden.
 //
 // GET /invitations/{invitation_id}
 func (c *Client) GetInvitation(ctx context.Context, params GetInvitationParams) (GetInvitationRes, error) {
@@ -4473,8 +4691,9 @@ func (c *Client) sendListAuditEvents(ctx context.Context, params ListAuditEvents
 
 // ListInvitations invokes listInvitations operation.
 //
-// List incoming vault invitations with typed pagination and stable ordering. Access: authenticated
-// owner only. Operator and limited sessions forbidden.
+// List the vault versions this signer was asked to decide on, both kinds in one list, newest first by
+// default, with typed pagination and stable ordering. A request naming an unknown state is refused
+// with `request.invalid`. Access: authenticated owner only. Operator and limited sessions forbidden.
 //
 // GET /invitations
 func (c *Client) ListInvitations(ctx context.Context, params ListInvitationsParams) (ListInvitationsRes, error) {
@@ -4570,6 +4789,32 @@ func (c *Client) sendListInvitations(ctx context.Context, params ListInvitations
 		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
 			if val, ok := params.Sort.Get(); ok {
 				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "state" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "state",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if params.State != nil {
+				return e.EncodeArray(func(e uri.Encoder) error {
+					for i, item := range params.State {
+						if err := func() error {
+							return e.EncodeValue(conv.StringToString(string(item)))
+						}(); err != nil {
+							return errors.Wrapf(err, "[%d]", i)
+						}
+					}
+					return nil
+				})
 			}
 			return nil
 		}); err != nil {
@@ -5401,8 +5646,11 @@ func (c *Client) sendListVaults(ctx context.Context, params ListVaultsParams) (r
 
 // RejectInvitation invokes rejectInvitation operation.
 //
-// Commit the local manager's rejection of a pending vault invitation and return its updated
-// projection. Access: authenticated owner only. Operator and limited sessions forbidden.
+// Commit the local owner's rejection of a pending invitation and return it updated. Problems: 404
+// `invitation.not_found`; 409 `invitation.not_pending`, `invitation.withdrawn`, and for kind `vault`
+// `vault.decision_conflict`, `vault.not_invited`, `vault.immutable_mismatch`; 422
+// `invitation.expired`, and for kind `vault` `vault.expired`. Access: authenticated owner only.
+// Operator and limited sessions forbidden.
 //
 // POST /invitations/{invitation_id}/actions/reject
 func (c *Client) RejectInvitation(ctx context.Context, params RejectInvitationParams) (RejectInvitationRes, error) {
@@ -6000,6 +6248,167 @@ func (c *Client) sendResetUserAccess(ctx context.Context, request *ResetUserAcce
 
 	stage = "DecodeResponse"
 	result, err := decodeResetUserAccessResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// RevokeInvitation invokes revokeInvitation operation.
+//
+// Revoke this signer's acceptance of a version that cannot become final because a participant did not
+// accept it and will not. The signer signs a rejection and the version is withdrawn for it. The
+// acceptance itself stays signed: if the hub holds every acceptance, the version can still become
+// final for participants that never see the rejection. Never revoke a version that every participant
+// in fact accepted; wait for it to become final instead. Allowed only for an accepted invitation that
+// is neither final nor withdrawn, after the hub's expiry notice arrived and from `revocable_from` on.
+// Problems: 404 `invitation.not_found`; 422 `invitation.marks_missing` when `participants_checked` is
+// not `true`, and `invitation.revocation_not_allowed`, whose `detail` equals exactly one of the tokens
+// `final`, `withdrawn`, `no_expiry_notice`, `too_early` or `not_accepted`. Access: authenticated owner
+// only. Operator and limited sessions forbidden.
+//
+// POST /invitations/{invitation_id}/actions/revoke
+func (c *Client) RevokeInvitation(ctx context.Context, request *RevokeInvitationRequest, params RevokeInvitationParams) (RevokeInvitationRes, error) {
+	res, err := c.sendRevokeInvitation(ctx, request, params)
+	return res, err
+}
+
+func (c *Client) sendRevokeInvitation(ctx context.Context, request *RevokeInvitationRequest, params RevokeInvitationParams) (res RevokeInvitationRes, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("revokeInvitation"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.URLTemplateKey.String("/invitations/{invitation_id}/actions/revoke"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, RevokeInvitationOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/invitations/"
+	{
+		// Encode "invitation_id" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "invitation_id",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.UUIDToString(params.InvitationID))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/actions/revoke"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "POST", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeRevokeInvitationRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
+
+	stage = "EncodeHeaderParams"
+	h := uri.NewHeaderEncoder(r.Header)
+	{
+		cfg := uri.HeaderParameterEncodingConfig{
+			Name:    "X-Signer-Activity",
+			Explode: false,
+		}
+		if err := h.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.XSignerActivity.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode header")
+		}
+	}
+
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			stage = "Security:Auth"
+			switch err := c.securityAuth(ctx, RevokeInvitationOperation, r); {
+			case err == nil: // if NO error
+				satisfied[0] |= 1 << 0
+			case errors.Is(err, ogenerrors.ErrSkipClientSecurity):
+				// Skip this security.
+			default:
+				return res, errors.Wrap(err, "security \"Auth\"")
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			return res, ogenerrors.ErrSecurityRequirementIsNotSatisfied
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeRevokeInvitationResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

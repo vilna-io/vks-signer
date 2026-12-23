@@ -12,6 +12,7 @@ import (
 
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
+	ht "github.com/ogen-go/ogen/http"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -25,23 +26,25 @@ import (
 // parityVault is one projected vault: the smallest rule the contract spells
 // (one required signer, one optional, threshold 1) with the roster the
 // projection derives its required-ness from.
-func parityVault(vaultID uuid.UUID, state string) view.VaultView {
+func parityVault(vaultID uuid.UUID) view.VaultView {
 	owner := uuid.MustParse("01993c3c-0000-7000-8000-000000000701")
 	limits := uuid.MustParse("01993c3c-0000-7000-8000-000000000702")
 
 	return view.VaultView{
 		VaultID:   vaultID,
-		State:     state,
+		State:     "accepted",
 		VaultHash: "sha256:" + hex32(0x71),
 		Participants: []view.VaultParticipantView{
 			{
 				SignerID:              owner,
+				Seat:                  "urn:vks:signer:" + owner.String(),
 				Required:              true,
 				IdentityFingerprint:   "sha256:" + hex32(0x81),
 				EncryptionFingerprint: "sha256:" + hex32(0x82),
 			},
 			{
 				SignerID:              limits,
+				Seat:                  "urn:vks:signer:" + limits.String(),
 				Required:              false,
 				IdentityFingerprint:   "sha256:" + hex32(0x83),
 				EncryptionFingerprint: "sha256:" + hex32(0x84),
@@ -58,16 +61,21 @@ func parityVault(vaultID uuid.UUID, state string) view.VaultView {
 }
 
 // stubVaults is the vault port as the vault and invitation parity tests see
-// it: Find answers one canned row, ListAndCount one canned page, Decide
-// records the verdict it was given and answers the decided row.
+// it: Find answers one canned vault, ListAndCount one canned page, the
+// invitation reads one canned invitation and page, Decide records the
+// verdict it was given and answers the decided invitation.
 type stubVaults struct {
-	item     view.VaultView
-	items    []view.VaultView
-	pager    paging.PagerParams
-	decided  view.VaultView
-	asked    uuid.UUID
-	verdicts []string
-	filtered []string
+	item        view.VaultView
+	items       []view.VaultView
+	invitation  view.InvitationView
+	invitations []view.InvitationView
+	findErr     error
+	pager       paging.PagerParams
+	decided     view.InvitationView
+	asked       uuid.UUID
+	verdicts    []string
+	filtered    []string
+	sorted      paging.SortField
 }
 
 func (s *stubVaults) Find(_ context.Context, _ auth.Principal, vaultID ids.VaultID) (vaultservice.FindResp, error) {
@@ -90,6 +98,31 @@ func (s *stubVaults) ListAndCount(
 	return vaultservice.ListAndCountResp{Items: s.items, Pager: s.pager, Total: parityTotal}, nil
 }
 
+func (s *stubVaults) FindInvitation(
+	_ context.Context,
+	_ auth.Principal,
+	id ids.InvitationID,
+) (vaultservice.InvitationResp, error) {
+	s.asked = id.UUID()
+
+	if s.findErr != nil {
+		return vaultservice.InvitationResp{}, s.findErr
+	}
+
+	return vaultservice.InvitationResp{Item: s.invitation}, nil
+}
+
+func (s *stubVaults) ListInvitations(
+	_ context.Context,
+	_ auth.Principal,
+	dto vaultservice.ListDTO,
+) (vaultservice.ListInvitationsResp, error) {
+	s.filtered = append(s.filtered, dto.Filter.States...)
+	s.sorted = dto.Pagination.SortBy
+
+	return vaultservice.ListInvitationsResp{Items: s.invitations, Pager: s.pager, Total: parityTotal}, nil
+}
+
 func (s *stubVaults) DecideAuthenticated(
 	_ context.Context,
 	_ auth.Principal,
@@ -108,7 +141,7 @@ func TestHandler_GetVault(t *testing.T) {
 	t.Parallel()
 
 	vaultID := uuid.MustParse("01993c3c-0000-7000-8000-000000000711")
-	service := &stubVaults{item: parityVault(vaultID, "accepted")}
+	service := &stubVaults{item: parityVault(vaultID)}
 	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.GetVault(t.Context(), oas.GetVaultParams{VaultID: vaultID})
@@ -131,7 +164,7 @@ func TestHandler_ListVaults(t *testing.T) {
 	t.Parallel()
 
 	service := &stubVaults{
-		items: []view.VaultView{parityVault(uuid.Must(uuid.NewV7()), "accepted")},
+		items: []view.VaultView{parityVault(uuid.Must(uuid.NewV7()))},
 		pager: parityPager(t),
 	}
 	handler := handlers.New(handlers.Dependencies{Vaults: service})
@@ -147,18 +180,18 @@ func TestHandler_ListVaults(t *testing.T) {
 		"the vault list must ask for the whole collection, not a state filter")
 }
 
-func (s *stubVaults) FindInvitation(
-	ctx context.Context,
-	p auth.Principal,
-	id ids.VaultID,
-) (vaultservice.FindResp, error) {
-	return s.Find(ctx, p, id)
-}
+// TestHandler_ConfirmVaultRemoval pins that this build records no removal:
+// the route answers not implemented and reaches no application service.
+func TestHandler_ConfirmVaultRemoval(t *testing.T) {
+	t.Parallel()
 
-func (s *stubVaults) ListInvitations(
-	ctx context.Context,
-	p auth.Principal,
-	dto vaultservice.ListDTO,
-) (vaultservice.ListAndCountResp, error) {
-	return s.ListAndCount(ctx, p, dto)
+	service := &stubVaults{}
+	handler := handlers.New(handlers.Dependencies{Vaults: service})
+
+	answer, err := handler.ConfirmVaultRemoval(t.Context(),
+		&oas.ConfirmRemovalRequest{VaultHash: oas.Hash("sha256:" + hex32(0x71))},
+		oas.ConfirmVaultRemovalParams{VaultID: uuid.Must(uuid.NewV7())})
+	require.Nil(t, answer)
+	require.ErrorIs(t, err, ht.ErrNotImplemented)
+	require.Equal(t, uuid.Nil, service.asked)
 }

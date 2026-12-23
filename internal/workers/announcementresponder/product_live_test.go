@@ -306,6 +306,8 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Identity:     self,
 		Manager:      manager,
 		Repo:         vaultRepo,
+		Invitations:  versionRepo,
+		Accounts:     accounts,
 		RespMapper:   vaultservice.NewRespMapper(),
 		Now:          productNow,
 	})

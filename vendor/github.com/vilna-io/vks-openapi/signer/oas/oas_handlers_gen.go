@@ -35,8 +35,17 @@ func (c *codeRecorder) Unwrap() http.ResponseWriter {
 
 // handleAcceptInvitationRequest handles acceptInvitation operation.
 //
-// Commit the local owner's acceptance of a pending vault invitation and return its updated projection.
-// Access: authenticated owner only. Operator and limited sessions forbidden.
+// Commit the local owner's acceptance of a pending invitation and return it updated. An acceptance
+// cannot be taken back. It stays signed even if this signer later revokes it. For kind `replacement`
+// the body and every confirmation in it are required; for kind `vault` the body may be omitted, and a
+// well-formed body is ignored. An unknown field or a malformed value is refused with 400
+// `request.invalid` for either kind. Problems: 404 `invitation.not_found`; 409
+// `invitation.not_pending`, `invitation.withdrawn`, `invitation.sibling_live` (this signer already
+// holds a live acceptance or removal record for another version replacing the same previous version),
+// `vault.restored_from_backup`, and for kind `vault` `vault.decision_conflict`, `vault.not_invited`,
+// `vault.immutable_mismatch`; 422 `invitation.expired`, `invitation.marks_missing`,
+// `invitation.accounts_unconfirmed`, and for kind `vault` `vault.expired`. Access: authenticated owner
+// only. Operator and limited sessions forbidden.
 //
 // POST /invitations/{invitation_id}/actions/accept
 func (s *Server) handleAcceptInvitationRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -171,6 +180,21 @@ func (s *Server) handleAcceptInvitationRequest(args [1]string, argsEscaped bool,
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeAcceptInvitationRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response AcceptInvitationRes
 	if m := s.cfg.Middleware; m != nil {
@@ -179,7 +203,7 @@ func (s *Server) handleAcceptInvitationRequest(args [1]string, argsEscaped bool,
 			OperationName:    AcceptInvitationOperation,
 			OperationSummary: "Accept invitation",
 			OperationID:      "acceptInvitation",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -196,7 +220,7 @@ func (s *Server) handleAcceptInvitationRequest(args [1]string, argsEscaped bool,
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptAcceptInvitationRequest
 			Params   = AcceptInvitationParams
 			Response = AcceptInvitationRes
 		)
@@ -209,12 +233,12 @@ func (s *Server) handleAcceptInvitationRequest(args [1]string, argsEscaped bool,
 			mreq,
 			unpackAcceptInvitationParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.AcceptInvitation(ctx, params)
+				response, err = s.h.AcceptInvitation(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.AcceptInvitation(ctx, params)
+		response, err = s.h.AcceptInvitation(ctx, request, params)
 	}
 	if err != nil {
 		if errRes, ok := errors.Into[*ProblemStatusCode](err); ok {
@@ -1741,6 +1765,239 @@ func (s *Server) handleConfirmMeTOTPSetupRequest(args [0]string, argsEscaped boo
 	}
 
 	if err := encodeConfirmMeTOTPSetupResponse(response, w, span); err != nil {
+		defer recordError("EncodeResponse", err)
+		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+		}
+		return
+	}
+}
+
+// handleConfirmVaultRemovalRequest handles confirmVaultRemoval operation.
+//
+// Record that this signer leaves the vault with the version whose hash the owner enters, after
+// confirming it with the administrators of the other participants. The hash must be one of the vault's
+// `removal_offers`, replace this signer's current version and not be withdrawn, and this signer must
+// hold no live acceptance or removal record for another version replacing the same previous version.
+// The confirmation commits this signer: the owner cannot withdraw it, and it lapses only if that
+// version is rejected. While it stands, this signer accepts no other version that follows the same
+// previous version. Once that version takes effect, this signer is no longer a participant of the
+// vault, and the other signers refuse signing sessions that include it. Problems: 404
+// `vault.not_found`; 409 `vault.restored_from_backup`; 422 `vault.removal_not_allowed`, whose `detail`
+// equals exactly one of the tokens `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`.
+// Access: authenticated owner only. Operator and limited sessions forbidden.
+//
+// POST /vaults/{vault_id}/actions/confirm-removal
+func (s *Server) handleConfirmVaultRemovalRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
+	// Set the matched route, so that instrumentation like otelhttp can use it
+	// as http.route.
+	r.Pattern = "/vaults/{vault_id}/actions/confirm-removal"
+	statusWriter := &codeRecorder{ResponseWriter: w}
+	w = statusWriter
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("confirmVaultRemoval"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.HTTPRouteKey.String("/vaults/{vault_id}/actions/confirm-removal"),
+	}
+	// Add attributes from config.
+	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
+
+	// Start a span for this request.
+	ctx, span := s.cfg.Tracer.Start(r.Context(), ConfirmVaultRemovalOperation,
+		trace.WithAttributes(otelAttrs...),
+		serverSpanKind,
+	)
+	defer span.End()
+
+	// Add Labeler to context.
+	labeler := &Labeler{attrs: otelAttrs}
+	ctx = contextWithLabeler(ctx, labeler)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		elapsedDuration := time.Since(startTime)
+
+		attrSet := labeler.AttributeSet()
+		attrs := attrSet.ToSlice()
+		code := statusWriter.status
+		if code != 0 {
+			codeAttr := semconv.HTTPResponseStatusCode(code)
+			attrs = append(attrs, codeAttr)
+			span.SetAttributes(attrs...)
+		}
+		attrOpt := metric.WithAttributes(attrs...)
+
+		// Increment request counter.
+		s.requests.Add(ctx, 1, attrOpt)
+
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		s.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), attrOpt)
+	}()
+
+	var (
+		recordError = func(stage string, err error) {
+			span.RecordError(err)
+
+			// https://opentelemetry.io/docs/specs/semconv/http/http-spans/#status
+			// Span Status MUST be left unset if HTTP status code was in the 1xx, 2xx or 3xx ranges,
+			// unless there was another error (e.g., network error receiving the response body; or 3xx codes with
+			// max redirects exceeded), in which case status MUST be set to Error.
+			code := statusWriter.status
+			if code < 100 || code >= 500 {
+				span.SetStatus(codes.Error, stage)
+			}
+
+			attrSet := labeler.AttributeSet()
+			attrs := attrSet.ToSlice()
+			if code != 0 {
+				attrs = append(attrs, semconv.HTTPResponseStatusCode(code))
+			}
+
+			s.errors.Add(ctx, 1, metric.WithAttributes(attrs...))
+		}
+		err          error
+		opErrContext = ogenerrors.OperationContext{
+			Name: ConfirmVaultRemovalOperation,
+			ID:   "confirmVaultRemoval",
+		}
+	)
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			sctx, ok, err := s.securityAuth(ctx, ConfirmVaultRemovalOperation, r)
+			if err != nil {
+				err = &ogenerrors.SecurityError{
+					OperationContext: opErrContext,
+					Security:         "Auth",
+					Err:              err,
+				}
+				if encodeErr := encodeErrorResponse(s.h.NewError(ctx, err), w, span); encodeErr != nil {
+					defer recordError("Security:Auth", err)
+				}
+				return
+			}
+			if ok {
+				satisfied[0] |= 1 << 0
+				ctx = sctx
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			err = &ogenerrors.SecurityError{
+				OperationContext: opErrContext,
+				Err:              ogenerrors.ErrSecurityRequirementIsNotSatisfied,
+			}
+			if encodeErr := encodeErrorResponse(s.h.NewError(ctx, err), w, span); encodeErr != nil {
+				defer recordError("Security", err)
+			}
+			return
+		}
+	}
+	params, err := decodeConfirmVaultRemovalParams(args, argsEscaped, r)
+	if err != nil {
+		err = &ogenerrors.DecodeParamsError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeParams", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+
+	var rawBody []byte
+	request, rawBody, close, err := s.decodeConfirmVaultRemovalRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
+
+	var response ConfirmVaultRemovalRes
+	if m := s.cfg.Middleware; m != nil {
+		mreq := middleware.Request{
+			Context:          ctx,
+			OperationName:    ConfirmVaultRemovalOperation,
+			OperationSummary: "Confirm removal",
+			OperationID:      "confirmVaultRemoval",
+			Body:             request,
+			RawBody:          rawBody,
+			Params: middleware.Parameters{
+				{
+					Name: "X-Signer-Activity",
+					In:   "header",
+				}: params.XSignerActivity,
+				{
+					Name: "vault_id",
+					In:   "path",
+				}: params.VaultID,
+			},
+			ParamsStruct: params,
+			Raw:          r,
+		}
+
+		type (
+			Request  = *ConfirmRemovalRequest
+			Params   = ConfirmVaultRemovalParams
+			Response = ConfirmVaultRemovalRes
+		)
+		response, err = middleware.HookMiddleware[
+			Request,
+			Params,
+			Response,
+		](
+			m,
+			mreq,
+			unpackConfirmVaultRemovalParams,
+			func(ctx context.Context, request Request, params Params) (response Response, err error) {
+				response, err = s.h.ConfirmVaultRemoval(ctx, request, params)
+				return response, err
+			},
+		)
+	} else {
+		response, err = s.h.ConfirmVaultRemoval(ctx, request, params)
+	}
+	if err != nil {
+		if errRes, ok := errors.Into[*ProblemStatusCode](err); ok {
+			if err := encodeErrorResponse(errRes, w, span); err != nil {
+				defer recordError("Internal", err)
+			}
+			return
+		}
+		if errors.Is(err, ht.ErrNotImplemented) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+			return
+		}
+		if err := encodeErrorResponse(s.h.NewError(ctx, err), w, span); err != nil {
+			defer recordError("Internal", err)
+		}
+		return
+	}
+
+	if err := encodeConfirmVaultRemovalResponse(response, w, span); err != nil {
 		defer recordError("EncodeResponse", err)
 		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
 			s.cfg.ErrorHandler(ctx, w, r, err)
@@ -4227,8 +4484,8 @@ func (s *Server) handleGetHubSupportRequest(args [0]string, argsEscaped bool, w 
 
 // handleGetInvitationRequest handles getInvitation operation.
 //
-// Access: authenticated owner only. Operator and limited sessions forbidden. Get one invitation. An
-// invitation is a vault projection in the `invited` state, so the invitation's id is the vault's id.
+// Get one invitation by its id. An unknown id is refused with 404 `invitation.not_found`. Access:
+// authenticated owner only. Operator and limited sessions forbidden.
 //
 // GET /invitations/{invitation_id}
 func (s *Server) handleGetInvitationRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -6120,8 +6377,9 @@ func (s *Server) handleListAuditEventsRequest(args [0]string, argsEscaped bool, 
 
 // handleListInvitationsRequest handles listInvitations operation.
 //
-// List incoming vault invitations with typed pagination and stable ordering. Access: authenticated
-// owner only. Operator and limited sessions forbidden.
+// List the vault versions this signer was asked to decide on, both kinds in one list, newest first by
+// default, with typed pagination and stable ordering. A request naming an unknown state is refused
+// with `request.invalid`. Access: authenticated owner only. Operator and limited sessions forbidden.
 //
 // GET /invitations
 func (s *Server) handleListInvitationsRequest(args [0]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -6283,6 +6541,10 @@ func (s *Server) handleListInvitationsRequest(args [0]string, argsEscaped bool, 
 					Name: "sort",
 					In:   "query",
 				}: params.Sort,
+				{
+					Name: "state",
+					In:   "query",
+				}: params.State,
 			},
 			ParamsStruct: params,
 			Raw:          r,
@@ -7202,8 +7464,11 @@ func (s *Server) handleListVaultsRequest(args [0]string, argsEscaped bool, w htt
 
 // handleRejectInvitationRequest handles rejectInvitation operation.
 //
-// Commit the local manager's rejection of a pending vault invitation and return its updated
-// projection. Access: authenticated owner only. Operator and limited sessions forbidden.
+// Commit the local owner's rejection of a pending invitation and return it updated. Problems: 404
+// `invitation.not_found`; 409 `invitation.not_pending`, `invitation.withdrawn`, and for kind `vault`
+// `vault.decision_conflict`, `vault.not_invited`, `vault.immutable_mismatch`; 422
+// `invitation.expired`, and for kind `vault` `vault.expired`. Access: authenticated owner only.
+// Operator and limited sessions forbidden.
 //
 // POST /invitations/{invitation_id}/actions/reject
 func (s *Server) handleRejectInvitationRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -8061,6 +8326,238 @@ func (s *Server) handleResetUserAccessRequest(args [1]string, argsEscaped bool, 
 	}
 
 	if err := encodeResetUserAccessResponse(response, w, span); err != nil {
+		defer recordError("EncodeResponse", err)
+		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+		}
+		return
+	}
+}
+
+// handleRevokeInvitationRequest handles revokeInvitation operation.
+//
+// Revoke this signer's acceptance of a version that cannot become final because a participant did not
+// accept it and will not. The signer signs a rejection and the version is withdrawn for it. The
+// acceptance itself stays signed: if the hub holds every acceptance, the version can still become
+// final for participants that never see the rejection. Never revoke a version that every participant
+// in fact accepted; wait for it to become final instead. Allowed only for an accepted invitation that
+// is neither final nor withdrawn, after the hub's expiry notice arrived and from `revocable_from` on.
+// Problems: 404 `invitation.not_found`; 422 `invitation.marks_missing` when `participants_checked` is
+// not `true`, and `invitation.revocation_not_allowed`, whose `detail` equals exactly one of the tokens
+// `final`, `withdrawn`, `no_expiry_notice`, `too_early` or `not_accepted`. Access: authenticated owner
+// only. Operator and limited sessions forbidden.
+//
+// POST /invitations/{invitation_id}/actions/revoke
+func (s *Server) handleRevokeInvitationRequest(args [1]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
+	// Set the matched route, so that instrumentation like otelhttp can use it
+	// as http.route.
+	r.Pattern = "/invitations/{invitation_id}/actions/revoke"
+	statusWriter := &codeRecorder{ResponseWriter: w}
+	w = statusWriter
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("revokeInvitation"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.HTTPRouteKey.String("/invitations/{invitation_id}/actions/revoke"),
+	}
+	// Add attributes from config.
+	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
+
+	// Start a span for this request.
+	ctx, span := s.cfg.Tracer.Start(r.Context(), RevokeInvitationOperation,
+		trace.WithAttributes(otelAttrs...),
+		serverSpanKind,
+	)
+	defer span.End()
+
+	// Add Labeler to context.
+	labeler := &Labeler{attrs: otelAttrs}
+	ctx = contextWithLabeler(ctx, labeler)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		elapsedDuration := time.Since(startTime)
+
+		attrSet := labeler.AttributeSet()
+		attrs := attrSet.ToSlice()
+		code := statusWriter.status
+		if code != 0 {
+			codeAttr := semconv.HTTPResponseStatusCode(code)
+			attrs = append(attrs, codeAttr)
+			span.SetAttributes(attrs...)
+		}
+		attrOpt := metric.WithAttributes(attrs...)
+
+		// Increment request counter.
+		s.requests.Add(ctx, 1, attrOpt)
+
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		s.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), attrOpt)
+	}()
+
+	var (
+		recordError = func(stage string, err error) {
+			span.RecordError(err)
+
+			// https://opentelemetry.io/docs/specs/semconv/http/http-spans/#status
+			// Span Status MUST be left unset if HTTP status code was in the 1xx, 2xx or 3xx ranges,
+			// unless there was another error (e.g., network error receiving the response body; or 3xx codes with
+			// max redirects exceeded), in which case status MUST be set to Error.
+			code := statusWriter.status
+			if code < 100 || code >= 500 {
+				span.SetStatus(codes.Error, stage)
+			}
+
+			attrSet := labeler.AttributeSet()
+			attrs := attrSet.ToSlice()
+			if code != 0 {
+				attrs = append(attrs, semconv.HTTPResponseStatusCode(code))
+			}
+
+			s.errors.Add(ctx, 1, metric.WithAttributes(attrs...))
+		}
+		err          error
+		opErrContext = ogenerrors.OperationContext{
+			Name: RevokeInvitationOperation,
+			ID:   "revokeInvitation",
+		}
+	)
+	{
+		type bitset = [1]uint8
+		var satisfied bitset
+		{
+			sctx, ok, err := s.securityAuth(ctx, RevokeInvitationOperation, r)
+			if err != nil {
+				err = &ogenerrors.SecurityError{
+					OperationContext: opErrContext,
+					Security:         "Auth",
+					Err:              err,
+				}
+				if encodeErr := encodeErrorResponse(s.h.NewError(ctx, err), w, span); encodeErr != nil {
+					defer recordError("Security:Auth", err)
+				}
+				return
+			}
+			if ok {
+				satisfied[0] |= 1 << 0
+				ctx = sctx
+			}
+		}
+
+		if ok := func() bool {
+		nextRequirement:
+			for _, requirement := range []bitset{
+				{0b00000001},
+			} {
+				for i, mask := range requirement {
+					if satisfied[i]&mask != mask {
+						continue nextRequirement
+					}
+				}
+				return true
+			}
+			return false
+		}(); !ok {
+			err = &ogenerrors.SecurityError{
+				OperationContext: opErrContext,
+				Err:              ogenerrors.ErrSecurityRequirementIsNotSatisfied,
+			}
+			if encodeErr := encodeErrorResponse(s.h.NewError(ctx, err), w, span); encodeErr != nil {
+				defer recordError("Security", err)
+			}
+			return
+		}
+	}
+	params, err := decodeRevokeInvitationParams(args, argsEscaped, r)
+	if err != nil {
+		err = &ogenerrors.DecodeParamsError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeParams", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+
+	var rawBody []byte
+	request, rawBody, close, err := s.decodeRevokeInvitationRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
+
+	var response RevokeInvitationRes
+	if m := s.cfg.Middleware; m != nil {
+		mreq := middleware.Request{
+			Context:          ctx,
+			OperationName:    RevokeInvitationOperation,
+			OperationSummary: "Revoke acceptance",
+			OperationID:      "revokeInvitation",
+			Body:             request,
+			RawBody:          rawBody,
+			Params: middleware.Parameters{
+				{
+					Name: "X-Signer-Activity",
+					In:   "header",
+				}: params.XSignerActivity,
+				{
+					Name: "invitation_id",
+					In:   "path",
+				}: params.InvitationID,
+			},
+			ParamsStruct: params,
+			Raw:          r,
+		}
+
+		type (
+			Request  = *RevokeInvitationRequest
+			Params   = RevokeInvitationParams
+			Response = RevokeInvitationRes
+		)
+		response, err = middleware.HookMiddleware[
+			Request,
+			Params,
+			Response,
+		](
+			m,
+			mreq,
+			unpackRevokeInvitationParams,
+			func(ctx context.Context, request Request, params Params) (response Response, err error) {
+				response, err = s.h.RevokeInvitation(ctx, request, params)
+				return response, err
+			},
+		)
+	} else {
+		response, err = s.h.RevokeInvitation(ctx, request, params)
+	}
+	if err != nil {
+		if errRes, ok := errors.Into[*ProblemStatusCode](err); ok {
+			if err := encodeErrorResponse(errRes, w, span); err != nil {
+				defer recordError("Internal", err)
+			}
+			return
+		}
+		if errors.Is(err, ht.ErrNotImplemented) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+			return
+		}
+		if err := encodeErrorResponse(s.h.NewError(ctx, err), w, span); err != nil {
+			defer recordError("Internal", err)
+		}
+		return
+	}
+
+	if err := encodeRevokeInvitationResponse(response, w, span); err != nil {
 		defer recordError("EncodeResponse", err)
 		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
 			s.cfg.ErrorHandler(ctx, w, r, err)

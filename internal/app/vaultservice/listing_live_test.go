@@ -16,16 +16,16 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 )
 
-// The invitation collection is the vaults in `invited` and nothing else,
-// so the state filter belongs BEFORE the count and
-// before the page — in the database.
+// A state filter on the vault list keeps the vaults in that state and
+// nothing else, so it belongs BEFORE the count and before the page — in the
+// database.
 //
 // The hostile shape is a page boundary: one row per page, an accepted vault
 // ordered first, one invited vault behind it. Filtered after the page came
-// back, page 1 holds a decided vault, answers zero invitations, and reports a
-// total of two — an empty invitation screen beside an outstanding decision,
-// which is what a manager with one invitation among fifty would see for as
-// many pages as it took to reach it.
+// back, page 1 holds a decided vault, answers zero invited vaults, and
+// reports a total of two — an empty screen beside an outstanding decision,
+// which is what a manager with one invited vault among fifty would see for
+// as many pages as it took to reach it.
 //
 //nolint:paralleltest // one throwaway database per test; the harness owns it.
 func TestTheInvitedSliceIsPagedAndCountedOnItsOwnRows(t *testing.T) {
@@ -68,7 +68,7 @@ func seedVaultAt(
 ) ids.VaultID {
 	t.Helper()
 
-	manifest := testManifest()
+	manifest := live.manifest()
 	manifest.VaultID = vaultID
 	require.NoError(t, manifest.Validate())
 

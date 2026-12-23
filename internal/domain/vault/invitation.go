@@ -83,16 +83,59 @@ type ExpiryNotice struct {
 	ReceivedAt time.Time
 }
 
+// ShownState is where an invitation stands for the node's managers, as their
+// list shows it. It adds final and withdrawn to the invitation's own state:
+//
+//   - pending: it waits on the managers and they can decide it;
+//   - accepted: the managers accepted it and its version is not final yet;
+//   - rejected: the managers rejected it, or the node rejected it on its own;
+//   - expired: its deadline passed with no decision of this node;
+//   - final: the managers accepted it and the node verified that every
+//     participant did;
+//   - withdrawn: its version can no longer become the node's version.
+//
+// The storage derives it, with one rule for the list, its filter and its
+// count; nothing else derives it again.
+//
+// ENUM(pending, accepted, rejected, expired, final, withdrawn)
+type ShownState string
+
 // InvitationRow is one line of the managers' list of invitations, across the
-// first versions of vaults and their later versions. ShownState is the state
-// the list shows, which adds final and withdrawn to the invitation's own.
+// first versions of vaults and their later versions.
 type InvitationRow struct {
 	InvitationID ids.InvitationID
 	Kind         InvitationKind
 	VaultID      ids.VaultID
 	VaultHash    string
 	Sequence     uint64
-	ShownState   string
+	ShownState   ShownState
 	ReceivedAt   time.Time
 	ExpiresAt    time.Time
+}
+
+// InvitationQuery narrows the managers' list of invitations: to the shown
+// states named (none: every state), and, when set, to one invitation id, to
+// the invitations of one vault and to one kind.
+type InvitationQuery struct {
+	Shown        []ShownState
+	InvitationID null.Null[ids.InvitationID]
+	VaultID      null.Null[ids.VaultID]
+	Kind         null.Null[InvitationKind]
+}
+
+// InvitationDetail is one line of the managers' list with what the node
+// stores about its version: the version's manifest, the manifest of the
+// version it follows (none for a first version), and what this node decided
+// on it and when, the revocation and the notice that the version expired.
+//
+// Decision is the node's own decision, its managers' or its own rejection
+// alike: the two are one decision of this signer.
+type InvitationDetail struct {
+	Row          InvitationRow
+	Manifest     artifacts.VaultManifest
+	Previous     null.Null[artifacts.VaultManifest]
+	Decision     null.Null[Decision]
+	DecidedAt    null.Null[time.Time]
+	RevokedAt    null.Null[time.Time]
+	ExpiryNotice *ExpiryNotice
 }

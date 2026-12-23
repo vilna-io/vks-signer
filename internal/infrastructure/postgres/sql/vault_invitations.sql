@@ -148,11 +148,25 @@ WHERE invitation_id IN (
 
 -- The managers' list of invitations: the first versions of vaults (the
 -- vaults row, in the states an invitation to it can be in) and every later
--- version's invitation, under one filter and one order. A joining vault is
--- not an invitation of its own; its proposals are listed as later versions.
--- The shown state adds final and withdrawn to the invitation's own: a later
--- version the managers accepted that became final, and one withdrawn for this
--- node (its status, or the managers' revocation).
+-- version's invitation, under one filter and one order, in one statement, so
+-- the page boundary falls in the same place for both kinds. A joining vault
+-- is not an invitation of its own; its proposals are listed as later
+-- versions. Ties are broken by the invitation id, then the kind, in the
+-- direction of the sort.
+--
+-- The shown state of a later version's invitation is, in order:
+--   * final: the node made its version final;
+--   * rejected: this signer rejected it, its managers or the node itself;
+--   * withdrawn: its version is withdrawn or the managers revoked their
+--     acceptance;
+--   * withdrawn: undecided (pending, or expired with no decision) and no
+--     longer one the node can take. It can take an undecided version of a
+--     vault it is joining, or of a vault it holds a seat in, has recorded no
+--     conflict in, and whose current final version the version follows one
+--     deeper; nothing else;
+--   * the invitation's own state otherwise.
+-- InvitationCountShown repeats this rule word for word; the two change
+-- together.
 -- name: InvitationSelectShown :many
 WITH shown AS (
     SELECT a.vault_id AS invitation_id,
@@ -171,18 +185,38 @@ WITH shown AS (
            i.vault_id,
            i.vault_hash,
            w.sequence,
-           (CASE WHEN i.state = 'accepted' AND w.status = 'final' THEN 'final'
+           (CASE WHEN w.status = 'final' THEN 'final'
+                 WHEN i.state = 'rejected' THEN 'rejected'
                  WHEN w.status = 'withdrawn' OR i.revoked_at IS NOT NULL THEN 'withdrawn'
+                 WHEN i.state IN ('pending', 'expired') AND NOT COALESCE(
+                     a.state = 'joining'
+                     OR (a.state IN ('accepted', 'joined')
+                         AND a.membership = 'member'
+                         AND w.sequence = a.final_sequence + 1
+                         AND w.previous_vault_hash IS NOT DISTINCT FROM (
+                             CASE WHEN a.final_sequence = 0 THEN a.vault_hash
+                                  ELSE (SELECT f.vault_hash
+                                        FROM vault_versions AS f
+                                        WHERE f.vault_id = a.vault_id
+                                          AND f.sequence = a.final_sequence
+                                          AND f.status = 'final') END)
+                         AND NOT EXISTS (SELECT 1 FROM vault_conflicts AS c WHERE c.vault_id = a.vault_id)),
+                     false) THEN 'withdrawn'
                  ELSE i.state END)::text,
            i.received_at,
            i.expires_at
     FROM vault_invitations AS i
-    JOIN vault_versions AS w ON w.vault_hash = i.vault_hash
+    JOIN vault_versions AS w ON w.vault_id = i.vault_id AND w.vault_hash = i.vault_hash
+    JOIN vaults AS a ON a.vault_id = i.vault_id
 )
 SELECT shown.invitation_id, shown.kind, shown.vault_id, shown.vault_hash, shown.sequence,
        shown.shown_state, shown.received_at, shown.expires_at
 FROM shown
-WHERE cardinality(sqlc.arg('states')::text[]) = 0 OR shown.shown_state = ANY (sqlc.arg('states')::text[])
+WHERE (cardinality(sqlc.arg('states')::text[]) = 0 OR shown.shown_state = ANY (sqlc.arg('states')::text[]))
+  AND (cardinality(sqlc.arg('invitation_ids')::text[]::uuid[]) = 0
+       OR shown.invitation_id = ANY (sqlc.arg('invitation_ids')::text[]::uuid[]))
+  AND (cardinality(sqlc.arg('vault_ids')::text[]::uuid[]) = 0 OR shown.vault_id = ANY (sqlc.arg('vault_ids')::text[]::uuid[]))
+  AND (cardinality(sqlc.arg('kinds')::text[]) = 0 OR shown.kind = ANY (sqlc.arg('kinds')::text[]))
 ORDER BY
     CASE WHEN sqlc.arg('order_by')::text = 'received_at' AND NOT sqlc.arg('order_desc')::boolean
         THEN shown.received_at END ASC,
@@ -193,21 +227,51 @@ ORDER BY
     CASE WHEN sqlc.arg('order_by')::text = 'expires_at' AND sqlc.arg('order_desc')::boolean
         THEN shown.expires_at END DESC,
     CASE WHEN NOT sqlc.arg('order_desc')::boolean THEN shown.invitation_id END ASC,
-    CASE WHEN sqlc.arg('order_desc')::boolean THEN shown.invitation_id END DESC
+    CASE WHEN sqlc.arg('order_desc')::boolean THEN shown.invitation_id END DESC,
+    CASE WHEN NOT sqlc.arg('order_desc')::boolean THEN shown.kind END ASC,
+    CASE WHEN sqlc.arg('order_desc')::boolean THEN shown.kind END DESC
 LIMIT sqlc.arg('page_limit')::bigint OFFSET sqlc.arg('page_offset')::bigint;
 
+-- The managers' list counted under the same filter, with InvitationSelectShown's
+-- rule for the shown state.
 -- name: InvitationCountShown :one
 WITH shown AS (
-    SELECT (CASE WHEN a.state = 'invited' THEN 'pending' ELSE a.state END)::text AS shown_state
+    SELECT a.vault_id AS invitation_id,
+           'vault'::text AS kind,
+           a.vault_id,
+           (CASE WHEN a.state = 'invited' THEN 'pending' ELSE a.state END)::text AS shown_state
     FROM vaults AS a
     WHERE a.state IN ('invited', 'accepted', 'rejected', 'expired')
     UNION ALL
-    SELECT (CASE WHEN i.state = 'accepted' AND w.status = 'final' THEN 'final'
+    SELECT i.invitation_id,
+           'replacement'::text,
+           i.vault_id,
+           (CASE WHEN w.status = 'final' THEN 'final'
+                 WHEN i.state = 'rejected' THEN 'rejected'
                  WHEN w.status = 'withdrawn' OR i.revoked_at IS NOT NULL THEN 'withdrawn'
+                 WHEN i.state IN ('pending', 'expired') AND NOT COALESCE(
+                     a.state = 'joining'
+                     OR (a.state IN ('accepted', 'joined')
+                         AND a.membership = 'member'
+                         AND w.sequence = a.final_sequence + 1
+                         AND w.previous_vault_hash IS NOT DISTINCT FROM (
+                             CASE WHEN a.final_sequence = 0 THEN a.vault_hash
+                                  ELSE (SELECT f.vault_hash
+                                        FROM vault_versions AS f
+                                        WHERE f.vault_id = a.vault_id
+                                          AND f.sequence = a.final_sequence
+                                          AND f.status = 'final') END)
+                         AND NOT EXISTS (SELECT 1 FROM vault_conflicts AS c WHERE c.vault_id = a.vault_id)),
+                     false) THEN 'withdrawn'
                  ELSE i.state END)::text
     FROM vault_invitations AS i
-    JOIN vault_versions AS w ON w.vault_hash = i.vault_hash
+    JOIN vault_versions AS w ON w.vault_id = i.vault_id AND w.vault_hash = i.vault_hash
+    JOIN vaults AS a ON a.vault_id = i.vault_id
 )
 SELECT count(*)
 FROM shown
-WHERE cardinality(sqlc.arg('states')::text[]) = 0 OR shown.shown_state = ANY (sqlc.arg('states')::text[]);
+WHERE (cardinality(sqlc.arg('states')::text[]) = 0 OR shown.shown_state = ANY (sqlc.arg('states')::text[]))
+  AND (cardinality(sqlc.arg('invitation_ids')::text[]::uuid[]) = 0
+       OR shown.invitation_id = ANY (sqlc.arg('invitation_ids')::text[]::uuid[]))
+  AND (cardinality(sqlc.arg('vault_ids')::text[]::uuid[]) = 0 OR shown.vault_id = ANY (sqlc.arg('vault_ids')::text[]::uuid[]))
+  AND (cardinality(sqlc.arg('kinds')::text[]) = 0 OR shown.kind = ANY (sqlc.arg('kinds')::text[]));

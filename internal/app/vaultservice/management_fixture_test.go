@@ -5,9 +5,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/paging"
+
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
 )
 
@@ -33,13 +37,17 @@ type managementFixture struct {
 	configure     func(vaultservice.Authorizer) (*vaultservice.Service, error)
 }
 
-// testDeps names the dependencies a test hands the service under test.
+// testDeps names the dependencies a test hands the service under test. A
+// test that names no invitation store reads invitations and memories off
+// repo (repoInvitations), and one that names no accounts holds none.
 type testDeps struct {
 	auditor      auditing
 	domainMapper vaultservice.DomainMapper
 	identity     vaultservice.Identity
 	manager      vaultservice.Manager
 	repo         repository
+	invitations  vaultservice.InvitationStore
+	accounts     vaultservice.VaultAccounts
 	respMapper   vaultservice.RespMapper
 	now          func() time.Time
 }
@@ -51,6 +59,13 @@ func testNew(tb testing.TB, deps testDeps) *managementFixture {
 	if configuredAuditor == nil {
 		configuredAuditor = &testAuditor{}
 	}
+	invitations, accounts := deps.invitations, deps.accounts
+	if invitations == nil {
+		invitations = repoInvitations{repo: repo}
+	}
+	if accounts == nil {
+		accounts = noAccounts{}
+	}
 	rows, principal, clock := authtest.NewRows(tb, now)
 	authorizer := authtest.NewAuthorizer(rows, nil, clock)
 	configure := func(authorizer vaultservice.Authorizer) (*vaultservice.Service, error) {
@@ -61,6 +76,8 @@ func testNew(tb testing.TB, deps testDeps) *managementFixture {
 			Identity:     identity,
 			Manager:      manager,
 			Repo:         repo,
+			Invitations:  invitations,
+			Accounts:     accounts,
 			RespMapper:   respMapper,
 			Now:          now,
 		})
@@ -95,4 +112,65 @@ func (f *managementFixture) Decide(ctx context.Context, dto vaultservice.DecideD
 
 func (f *managementFixture) withAuthorizer(a vaultservice.Authorizer) (*vaultservice.Service, error) {
 	return f.configure(a)
+}
+
+// repoInvitations reads the invitation list and the node's memory of a vault
+// off the vaults table alone: a vault's memory is its row and its first
+// version, and the list holds the invitation to each first version.
+type repoInvitations struct {
+	repo repository
+}
+
+func (r repoInvitations) LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error) {
+	value, found, err := r.repo.GetByVaultID(ctx, vaultID)
+	if err != nil || !found {
+		return vault.Memory{}, err
+	}
+
+	memory := vault.Memory{Vault: value}
+	if zero, onChain := vault.VersionZero(value); onChain {
+		memory.Chain = []vault.Version{zero}
+	}
+
+	return memory, nil
+}
+
+func (r repoInvitations) SelectInvitations(
+	ctx context.Context, _ paging.PagerSQL, query vault.InvitationQuery,
+) ([]vault.InvitationRow, error) {
+	id, named := query.InvitationID.Get()
+	if !named {
+		return nil, nil
+	}
+
+	value, found, err := r.repo.GetByVaultID(ctx, ids.VaultID(id))
+	if err != nil || !found || value.VaultID != ids.VaultID(id) {
+		return nil, err
+	}
+
+	state := vault.ShownState(value.State)
+	if value.State == vault.StateInvited {
+		state = vault.ShownStatePending
+	}
+
+	// A vault the node joins through a later version is no invitation.
+	if value.State == vault.StateJoining || value.State == vault.StateJoined {
+		return nil, nil
+	}
+
+	return []vault.InvitationRow{{
+		InvitationID: id, Kind: vault.InvitationKindVault, VaultID: value.VaultID, VaultHash: value.VaultHash,
+		Sequence: 0, ShownState: state, ReceivedAt: value.ReceivedAt, ExpiresAt: value.ExpiresAt,
+	}}, nil
+}
+
+func (repoInvitations) CountInvitations(context.Context, vault.InvitationQuery) (int64, error) {
+	return 0, nil
+}
+
+// noAccounts is a node that holds no account.
+type noAccounts struct{}
+
+func (noAccounts) SelectByVaultID(context.Context, ids.VaultID) ([]*account.Account, error) {
+	return nil, nil
 }

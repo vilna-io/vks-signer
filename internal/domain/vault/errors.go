@@ -35,3 +35,9 @@ var ErrLineageEntryStored = errors.New("a lineage entry is already stored as a v
 // holds as a vault it is joining through a later version: a vault has one
 // first version, and the one the node holds came with the lineage.
 var ErrVaultJoining = errors.New("the vault id names a vault this node is joining through a later version")
+
+// ErrIncompleteMemory reports a read the node's memory of a vault cannot
+// answer in full: a decision or an invitation names a version, or a version
+// names a previous version, the memory does not hold exactly once. Nothing
+// is answered with less than the node holds.
+var ErrIncompleteMemory = errors.New("the vault's memory does not hold a version it names")

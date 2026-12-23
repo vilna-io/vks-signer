@@ -90,4 +90,21 @@ var (
 		Conflict,
 		"the vault changed since it was read",
 	)
+
+	// VaultRestoredFromBackup: this signer was restored from its own backup
+	// and does not remember all its earlier decisions in the vault, so it
+	// takes no new decision on a later version while the mark is set.
+	VaultRestoredFromBackup = New(
+		"vault.restored_from_backup",
+		Conflict,
+		"this signer was restored from a backup and takes no decision on a later version of this vault",
+	)
+
+	// VaultRemovalNotAllowed: the version named cannot be recorded as the one
+	// this signer leaves the vault with.
+	VaultRemovalNotAllowed = New(
+		"vault.removal_not_allowed",
+		Precondition,
+		"the removal cannot be recorded for this version",
+	)
 )

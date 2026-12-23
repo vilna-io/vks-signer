@@ -93,25 +93,29 @@ type PairingService interface {
 	CancelAuthenticated(ctx context.Context, principal auth.Principal) error
 }
 
-// VaultService is the vault half of the manager's surface: the two reads and
-// the one action that commits a decision.
+// VaultService is the vault half of the manager's surface: the vault reads,
+// the invitation reads and the one action that commits a decision on a
+// vault's first version.
 //
 // Decide takes a verdict rather than a request body. The route fixes which
 // verdict it is, and everything else the artifact is built from comes from the
 // aggregate the application service loads — there is nothing a caller could
 // send that this boundary would be allowed to pass through.
 //
-// The list takes a state filter rather than carrying a second method for the
-// invitation collection: an invitation IS a vault in `invited`,
-// and the filter is applied in the database so the page and the
-// total are both decided over that slice.
+// The invitation list is its own read, over the first versions of vaults and
+// the later versions' invitations, filtered by the shown state in the
+// database so the page and the total are both decided over that slice.
 type VaultService interface {
-	FindInvitation(ctx context.Context, principal auth.Principal, vaultID ids.VaultID) (vaultservice.FindResp, error)
+	FindInvitation(
+		ctx context.Context,
+		principal auth.Principal,
+		invitationID ids.InvitationID,
+	) (vaultservice.InvitationResp, error)
 	ListInvitations(
 		ctx context.Context,
 		principal auth.Principal,
 		dto vaultservice.ListDTO,
-	) (vaultservice.ListAndCountResp, error)
+	) (vaultservice.ListInvitationsResp, error)
 	Find(ctx context.Context, principal auth.Principal, vaultID ids.VaultID) (vaultservice.FindResp, error)
 	ListAndCount(
 		ctx context.Context,

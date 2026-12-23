@@ -181,6 +181,46 @@ type seamStore struct {
 	writes int
 }
 
+// ── the invitation reads ─────────────────────────────────────────────────
+
+// seamInvitations reads the one vault row as the managers' list and the
+// node's memory see it: the invitation to its first version, and no account.
+type seamInvitations struct {
+	store *seamStore
+}
+
+func (s seamInvitations) LoadMemory(context.Context, ids.VaultID) (vault.Memory, error) {
+	return vault.Memory{Vault: s.store.vault.Clone()}, nil
+}
+
+func (s seamInvitations) SelectInvitations(
+	context.Context, paging.PagerSQL, vault.InvitationQuery,
+) ([]vault.InvitationRow, error) {
+	value := s.store.vault
+	if value == nil {
+		return nil, nil
+	}
+
+	shown := vault.ShownState(value.State)
+	if value.State == vault.StateInvited {
+		shown = vault.ShownStatePending
+	}
+
+	return []vault.InvitationRow{{
+		InvitationID: ids.InvitationID(value.VaultID), Kind: vault.InvitationKindVault, VaultID: value.VaultID,
+		VaultHash: value.VaultHash, Sequence: 0, ShownState: shown,
+		ReceivedAt: value.ReceivedAt, ExpiresAt: value.ExpiresAt,
+	}}, nil
+}
+
+func (seamInvitations) CountInvitations(context.Context, vault.InvitationQuery) (int64, error) {
+	return 0, nil
+}
+
+func (seamInvitations) SelectByVaultID(context.Context, ids.VaultID) ([]*account.Account, error) {
+	return nil, nil
+}
+
 // ── the vault repository ─────────────────────────────────────────────────
 
 // Insert answers the ways the real repository does: a fresh row is written, a
@@ -548,6 +588,8 @@ func newSeam(t *testing.T) *seam {
 		Identity:     identity,
 		Manager:      manager,
 		Repo:         store,
+		Invitations:  seamInvitations{store: store},
+		Accounts:     seamInvitations{store: store},
 		RespMapper:   vaultservice.NewRespMapper(),
 		Now:          seamNow,
 	})

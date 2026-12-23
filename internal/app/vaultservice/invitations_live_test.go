@@ -1,0 +1,543 @@
+package vaultservice_test
+
+import (
+	"bytes"
+	"context"
+	"net/url"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/gokern/paging"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakeaccount"
+	"github.com/vilna-io/vks-signer/internal/view"
+)
+
+// The managers' reads of invitations and vaults run against a real database
+// under the API process's own role, over what the signer process stored
+// under its own: every grant a read needs is the one production has.
+
+// apiReads is the management service over the fixture's database, as the API
+// process composes it, with an owner's principal.
+type apiReads struct {
+	service   *vaultservice.Service
+	principal auth.Principal
+}
+
+// reads composes the management service under the API role. accounts, when
+// set, stands in for the accounts table.
+func (l *chainLive) reads(t *testing.T, accounts vaultservice.VaultAccounts) apiReads {
+	t.Helper()
+
+	dsn, err := url.Parse(l.dsn)
+	require.NoError(t, err)
+	dsn.User = url.UserPassword("signer_dev_api", "signer_dev_api")
+
+	config, err := pgxpool.ParseConfig(dsn.String())
+	require.NoError(t, err)
+	config.MaxConns = 2
+
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	api := postgres.NewHandle(pool)
+	if accounts == nil {
+		accounts = postgres.NewAccountRepo(api)
+	}
+
+	authorizer, principal := businessPrincipal(t, l.owner, l.ownerUnit, "fixture-owner")
+
+	service, err := vaultservice.New(vaultservice.Params{
+		Authorizer: authorizer, Auditor: &testAuditor{}, DomainMapper: vaultservice.NewDomainMapper(),
+		Identity: l.identity, Manager: postgres.NewManager(api), Repo: postgres.NewVaultRepo(api),
+		Invitations: postgres.NewVaultVersionRepo(api), Accounts: accounts,
+		RespMapper: vaultservice.NewRespMapper(), Now: func() time.Time { return l.now },
+	})
+	require.NoError(t, err)
+
+	return apiReads{service: service, principal: principal}
+}
+
+func (r apiReads) list(t *testing.T, sort string, limit, page int, states ...string) vaultservice.ListInvitationsResp {
+	t.Helper()
+
+	resp, err := r.service.ListInvitations(t.Context(), r.principal, vaultservice.ListDTO{
+		Filter:     vaultservice.Filter{States: states},
+		Pagination: vaultservice.Pagination{SortBy: paging.SortField(sort), Limit: limit, Page: page},
+	})
+	require.NoError(t, err)
+
+	return resp
+}
+
+func (r apiReads) invitation(t *testing.T, id ids.InvitationID) view.InvitationView {
+	t.Helper()
+
+	found, err := r.service.FindInvitation(t.Context(), r.principal, id)
+	require.NoError(t, err)
+
+	return found.Item
+}
+
+func (r apiReads) vault(t *testing.T, id ids.VaultID) view.VaultView {
+	t.Helper()
+
+	found, err := r.service.Find(t.Context(), r.principal, id)
+	require.NoError(t, err)
+
+	return found.Item
+}
+
+// invitedAt stores the invitation to a first version, received at an
+// instant of its own, as the signer process stores an announced vault.
+func (l *chainLive) invitedAt(t *testing.T, received time.Time) ids.VaultID {
+	t.Helper()
+
+	first := l.firstVersion(t, l.self, l.holder(t), l.holder(t))
+	stored, err := vault.NewVault(vault.Params{
+		VaultID: ids.VaultID(first.VaultID), Manifest: first, ExpiresAt: received.Add(2 * time.Hour),
+	}, received)
+	require.NoError(t, err)
+
+	inserted, err := postgres.NewVaultRepo(l.owner).Insert(t.Context(), stored)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	return stored.VaultID
+}
+
+// invitedLaterAt stores a later version pending with its invitation,
+// received at an instant of its own.
+func (l *chainLive) invitedLaterAt(
+	t *testing.T, manifest artifacts.VaultManifest, received time.Time,
+) vault.Invitation {
+	t.Helper()
+
+	version := l.storedValue(manifest)
+	version.ReceivedAt, version.StatusAt = received, received
+	invitation := vault.Invitation{
+		InvitationID: ids.NewInvitationID(), VaultID: version.VaultID, VaultHash: version.VaultHash,
+		Kind: vault.InvitationKindReplacement, State: vault.InvitationStatePending,
+		ExpiresAt: version.ExpiresAt, ReceivedAt: received, CreatedAt: received, UpdatedAt: received,
+	}
+
+	l.seed(t, version.VaultID, func(ctx context.Context) error {
+		versions := postgres.NewVaultVersionRepo(l.owner)
+
+		err := versions.InsertVersion(ctx, version)
+		if err != nil {
+			return err
+		}
+
+		return versions.InsertInvitation(ctx, invitation)
+	})
+
+	return invitation
+}
+
+func reversed[T any](values []T) []T {
+	out := slices.Clone(values)
+	slices.Reverse(out)
+
+	return out
+}
+
+func listedIDs(items []view.InvitationView) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(items))
+	for _, item := range items {
+		out = append(out, item.InvitationID)
+	}
+
+	return out
+}
+
+// The managers' list holds both kinds in one order: the invitations to
+// first versions and to later versions interleave by when they arrived, a
+// tie is broken by the invitation id in the direction of the sort, every
+// page is cut from that one order with the total of the whole list, and the
+// descending order and the deadline order hold across both kinds too.
+func TestTheInvitationListSpansBothKinds(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+	base := live.now.Add(-3 * time.Hour)
+	minute := func(minutes int) time.Time { return base.Add(time.Duration(minutes) * time.Minute) }
+
+	member := live.memberVault(t)
+	first := live.invitedAt(t, minute(1))
+	later := live.invitedLaterAt(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}), minute(2))
+	tied := live.invitedAt(t, minute(3))
+	tiedLater := live.invitedLaterAt(t,
+		successor(t, member.first, live.now.Add(time.Second), map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}),
+		minute(3))
+	last := live.invitedAt(t, minute(4))
+
+	received := map[uuid.UUID]time.Time{
+		first.UUID(): minute(1), later.InvitationID.UUID(): minute(2), tied.UUID(): minute(3),
+		tiedLater.InvitationID.UUID(): minute(3), last.UUID(): minute(4),
+		member.vaultID.UUID(): live.now.Add(-time.Minute),
+	}
+
+	want := make([]uuid.UUID, 0, len(received))
+	for id := range received {
+		want = append(want, id)
+	}
+
+	slices.SortFunc(want, func(a, b uuid.UUID) int {
+		if order := received[a].Compare(received[b]); order != 0 {
+			return order
+		}
+
+		return bytes.Compare(a[:], b[:])
+	})
+
+	var paged []uuid.UUID
+
+	for page := 1; page <= 3; page++ {
+		resp := reads.list(t, "received_at", 2, page)
+		require.Len(t, resp.Items, 2, "page %d", page)
+		require.Equal(t, len(want), resp.Total, "every page counts the whole list")
+		paged = append(paged, listedIDs(resp.Items)...)
+	}
+
+	require.Equal(t, want, paged, "both kinds in one order, cut into pages at the same boundaries")
+	require.Empty(t, reads.list(t, "received_at", 2, 4).Items)
+
+	descending := listedIDs(reads.list(t, "-received_at", 100, 1).Items)
+	require.Equal(t, want, reversed(descending), "the descending order is the ascending one reversed, ties included")
+	require.Equal(t, descending, listedIDs(reads.list(t, "", 100, 1).Items), "newest first by default")
+
+	byDeadline := reads.list(t, "expires_at", 100, 1).Items
+	require.Len(t, byDeadline, len(want))
+	require.True(t, slices.IsSortedFunc(byDeadline, func(a, b view.InvitationView) int {
+		if order := a.ExpiresAt.Compare(b.ExpiresAt); order != 0 {
+			return order
+		}
+
+		return bytes.Compare(a.InvitationID[:], b.InvitationID[:])
+	}), "earliest deadline first across both kinds")
+	require.Equal(t, listedIDs(byDeadline), reversed(listedIDs(reads.list(t, "-expires_at", 100, 1).Items)))
+
+	kinds := map[uuid.UUID]string{}
+	for _, item := range byDeadline {
+		kinds[item.InvitationID] = item.Kind
+	}
+
+	require.Equal(t, "replacement", kinds[later.InvitationID.UUID()])
+	require.Equal(t, "vault", kinds[first.UUID()])
+	require.Equal(t, "vault", kinds[member.vaultID.UUID()], "a decided first version stays in the list")
+
+	_, err := reads.service.ListInvitations(t.Context(), reads.principal, vaultservice.ListDTO{
+		Pagination: vaultservice.Pagination{SortBy: "state", Limit: 0, Page: 0},
+	})
+	require.ErrorIs(t, err, errorz.VaultSortInvalid, "the list has no state order")
+}
+
+// The state filter is the shown state: one rule decides what a line shows,
+// what the filter keeps and what the total counts. The node's own rejection
+// is a rejection of this signer, with its own time; a revoked acceptance is
+// withdrawn; an undecided invitation in a vault with a recorded conflict is
+// one the node can no longer take, and is withdrawn too.
+func TestTheStatesFilterUsesTheShownState(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	member := live.memberVault(t)
+	invited := live.invitedAt(t, live.now.Add(-2*time.Hour))
+	open := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+	ownRejected := live.invited(t,
+		successor(t, member.first, live.now.Add(time.Second), map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+	live.nodeRejects(t, ownRejected)
+	revoked := live.invited(t,
+		successor(t, member.first, live.now.Add(2*time.Second), map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+	live.managersAccept(t, revoked)
+	live.managersRevoke(t, revoked)
+
+	conflicted := live.memberVault(t)
+	stuck := live.invited(t,
+		successor(t, conflicted.first, live.now, map[uuid.UUID]chainHolder{conflicted.b.id: live.holder(t)}))
+	live.seed(t, conflicted.vaultID, func(ctx context.Context) error {
+		own := rootEntry(conflicted.first)
+		other := rootEntry(live.firstVersionOf(t, conflicted.vaultID.UUID(), live.self, live.holder(t)))
+		_, err := postgres.NewVaultVersionRepo(live.owner).InsertConflict(ctx, conflicted.vaultID, vault.Conflict{
+			OwnVaultHash: own.Manifest.Hash(), ConflictingVaultHash: other.Manifest.Hash(),
+			Own: own, Conflicting: other, RecordedAt: live.now,
+		})
+
+		return err
+	})
+
+	want := map[string][]uuid.UUID{
+		"pending":   {invited.UUID(), open.InvitationID.UUID()},
+		"accepted":  {member.vaultID.UUID(), conflicted.vaultID.UUID()},
+		"rejected":  {ownRejected.InvitationID.UUID()},
+		"withdrawn": {revoked.InvitationID.UUID(), stuck.InvitationID.UUID()},
+	}
+
+	all := reads.list(t, "received_at", 100, 1)
+	require.Equal(t, 7, all.Total)
+
+	for state, listed := range want {
+		resp := reads.list(t, "received_at", 100, 1, state)
+		require.ElementsMatch(t, listed, listedIDs(resp.Items), "state %s", state)
+		require.Equal(t, len(listed), resp.Total, "the total of state %s", state)
+
+		for _, item := range resp.Items {
+			require.Equal(t, state, item.State, "a line the filter keeps shows the state it was kept for")
+		}
+	}
+
+	both := reads.list(t, "received_at", 100, 1, "rejected", "withdrawn")
+	require.Equal(t, 3, both.Total, "states are OR-ed")
+
+	rejected := reads.invitation(t, ownRejected.InvitationID)
+	require.Equal(t, "rejected", rejected.Decision, "the node's own rejection is this signer's decision")
+	require.True(t, rejected.DecidedAt.Valid)
+	require.False(t, rejected.RevocableFrom.Valid)
+
+	withdrawn := reads.invitation(t, revoked.InvitationID)
+	require.Equal(t, "accepted", withdrawn.Decision, "a revoked acceptance stays signed")
+	require.True(t, withdrawn.RevokedAt.Valid)
+	require.False(t, withdrawn.RevocableFrom.Valid, "a withdrawn version cannot be revoked")
+
+	_, err := reads.service.ListInvitations(t.Context(), reads.principal, vaultservice.ListDTO{
+		Filter: vaultservice.Filter{States: []string{"invited"}},
+	})
+	require.ErrorIs(t, err, errorz.RequestInvalid, "a state the list does not show is refused")
+}
+
+// A vault this node is only joining is no vault of its own: it is not read,
+// listed or counted as a vault, and its id is no invitation. Its proposal is
+// listed as a later version's invitation, with the lineage's last version as
+// the one it follows.
+func TestAJoiningVaultIsOnlyAReplacementInvitation(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	path := live.joinPath(t, uuid.Must(uuid.NewV7()), live.now)
+	live.sendLineage(t, path.vaultID, path.lineage...)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
+
+	all := reads.list(t, "received_at", 100, 1)
+	require.Len(t, all.Items, 1)
+	require.Equal(t, 1, all.Total)
+
+	proposal := all.Items[0]
+	require.Equal(t, "replacement", proposal.Kind)
+	require.Equal(t, path.vaultID.UUID(), proposal.VaultID)
+	require.NotEqual(t, path.vaultID.UUID(), proposal.InvitationID)
+	require.Equal(t, uint64(2), proposal.Sequence)
+	require.Equal(t, path.proposal.Hash(), proposal.VaultHash)
+	require.Equal(t, path.v1.Hash(), proposal.PreviousVaultHash)
+	require.Equal(t, "pending", proposal.State)
+	require.Equal(t, []uuid.UUID{path.w.id}, proposal.RemovedParticipants)
+	require.Empty(t, proposal.AccountsLosingSigning)
+
+	var seated view.InvitationSeatView
+
+	for _, seat := range proposal.Seats {
+		if seat.Holder.SignerID == live.self.id {
+			seated = seat
+		}
+	}
+
+	previous, ok := seated.PreviousHolder.Get()
+	require.True(t, ok, "this node is new on its seat")
+	require.Equal(t, path.w.id, previous.SignerID)
+
+	require.Equal(t, proposal, reads.invitation(t, ids.InvitationID(proposal.InvitationID)))
+
+	_, err := reads.service.FindInvitation(t.Context(), reads.principal, ids.InvitationID(path.vaultID))
+	require.ErrorIs(t, err, errorz.InvitationNotFound, "a joining vault's id is no invitation")
+
+	_, err = reads.service.Find(t.Context(), reads.principal, path.vaultID)
+	require.ErrorIs(t, err, errorz.VaultNotFound)
+
+	vaults, err := reads.service.ListAndCount(t.Context(), reads.principal, vaultservice.ListDTO{})
+	require.NoError(t, err)
+	require.Empty(t, vaults.Items)
+	require.Zero(t, vaults.Total)
+
+	_, err = reads.service.FindInvitation(t.Context(), reads.principal, ids.NewInvitationID())
+	require.ErrorIs(t, err, errorz.InvitationNotFound)
+}
+
+// The vault shows where it stands now, from the node's own records: its
+// current version, its seat, a later version in progress and the removal
+// offers it can confirm, with the seat each one gives away.
+func TestTheVaultReadShowsItsRemovalOffersAndItsOwnSeat(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	member := live.memberVault(t)
+	calm := reads.vault(t, member.vaultID)
+	require.Equal(t, artifacts.PartyName(live.self.id), calm.OwnSeat)
+	require.Equal(t, "member", calm.Membership)
+	require.Equal(t, member.first.Hash(), calm.CurrentVaultHash)
+	require.Zero(t, calm.Sequence)
+	require.False(t, calm.ReplacementInProgress)
+	require.Empty(t, calm.RemovalOffers)
+
+	newcomer := live.holder(t)
+	offer := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{live.self.id: newcomer})
+	live.stored(t, offer, vault.VersionStatusRemovalOffer)
+
+	offered := reads.vault(t, member.vaultID)
+	require.True(t, offered.ReplacementInProgress, "an offer is a later version in progress")
+	require.Len(t, offered.RemovalOffers, 1)
+	require.Equal(t, offer.Hash(), offered.RemovalOffers[0].VaultHash)
+	require.Equal(t, member.first.Hash(), offered.RemovalOffers[0].PreviousVaultHash)
+	require.Equal(t, uint64(1), offered.RemovalOffers[0].Sequence)
+
+	gives := 0
+
+	for _, seat := range offered.RemovalOffers[0].Seats {
+		if previous, ok := seat.PreviousHolder.Get(); ok {
+			gives++
+			require.Equal(t, live.self.id, previous.SignerID)
+			require.Equal(t, newcomer.id, seat.Holder.SignerID)
+			require.Equal(t, artifacts.PartyName(live.self.id), seat.Seat)
+		}
+	}
+
+	require.Equal(t, 1, gives, "the offer gives this node's seat away and no other")
+
+	other := live.memberVault(t)
+	live.invited(t, successor(t, other.first, live.now, map[uuid.UUID]chainHolder{other.b.id: live.holder(t)}))
+
+	page, err := reads.service.ListAndCount(t.Context(), reads.principal, vaultservice.ListDTO{})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2)
+
+	for _, item := range page.Items {
+		require.True(t, item.ReplacementInProgress, "vault %s", item.VaultID)
+	}
+}
+
+// A warning names a participant that a version these managers accepted
+// removes and that another proposal still seats. A proposal nobody here
+// decided removes nobody, whatever it says.
+func TestWarningsNameKeptRemovedParticipantsFromTheManagersOwnAcceptance(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	member := live.memberVault(t)
+	accepted := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+	live.managersAccept(t, accepted)
+
+	keeping := live.invited(t,
+		successor(t, member.first, live.now.Add(time.Second), map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+	undecided := live.invited(t, successor(t, member.first, live.now.Add(2*time.Second),
+		map[uuid.UUID]chainHolder{live.self.id: live.holder(t)}))
+
+	require.Equal(t, []view.InvitationWarningView{{Kind: "keeps_removed_participant", SignerID: member.c.id}},
+		reads.invitation(t, keeping.InvitationID).Warnings)
+	require.Empty(t, reads.invitation(t, accepted.InvitationID).Warnings,
+		"the accepted version seats nobody it removes")
+
+	for _, warning := range reads.invitation(t, keeping.InvitationID).Warnings {
+		require.NotEqual(t, live.self.id, warning.SignerID,
+			"the undecided proposal %s that removes this node raises no warning", undecided.InvitationID)
+	}
+
+	revocable := reads.invitation(t, accepted.InvitationID)
+	require.Equal(t, "accepted", revocable.State)
+	require.Equal(t, accepted.ExpiresAt.Add(vault.RevocationDelay), revocable.RevocableFrom.Val)
+}
+
+// The accounts at risk are computed when the invitation is read, each account
+// judged under the version its manifest names. An account on the first
+// version of a vault whose next version already replaced one holder loses
+// signing when a proposal replaces a second holder of that version, and keeps
+// it when the proposal replaces only the newcomer. When the accounts cannot be
+// read, the invitation read fails; it is never shown as "no account at risk".
+func TestTheAccountsAtRiskAreComputedAtReadTimeAndAFailedReadFails(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+
+	member := live.memberVault(t)
+	newcomer := live.holder(t)
+	next := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: newcomer})
+	live.invited(t, next)
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	onFirst := live.account(t, member.vaultID, member.first.Hash())
+	losing := live.invited(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+	keeping := live.invited(t,
+		successor(t, next, live.now.Add(time.Second), map[uuid.UUID]chainHolder{newcomer.id: live.holder(t)}))
+
+	reads := live.reads(t, nil)
+	require.Equal(t, []uuid.UUID{onFirst.UUID()}, reads.invitation(t, losing.InvitationID).AccountsLosingSigning,
+		"the account keeps one holder of its version's two")
+	require.Empty(t, reads.invitation(t, keeping.InvitationID).AccountsLosingSigning,
+		"the account keeps both holders of its version that are still seated")
+
+	failing := live.reads(t, failingAccounts{})
+
+	_, err := failing.service.FindInvitation(t.Context(), failing.principal, losing.InvitationID)
+	require.ErrorIs(t, err, errTestDouble)
+
+	_, err = failing.service.ListInvitations(t.Context(), failing.principal, vaultservice.ListDTO{})
+	require.ErrorIs(t, err, errTestDouble, "the page fails rather than show a line without its accounts")
+
+	first, err := failing.service.FindInvitation(t.Context(), failing.principal, ids.InvitationID(member.vaultID))
+	require.NoError(t, err, "a first version reads no accounts")
+	require.Empty(t, first.Item.AccountsLosingSigning)
+}
+
+// account stores an account of the vault created under the version with this
+// hash, as key generation stores one.
+func (l *chainLive) account(t *testing.T, vaultID ids.VaultID, versionHash string) ids.AccountID {
+	t.Helper()
+
+	manifest := fakeaccount.Manifest()
+	manifest.VaultHash = versionHash
+	require.NoError(t, manifest.Validate())
+
+	value, err := account.NewAccount(vaultID, *manifest, l.now)
+	require.NoError(t, err)
+
+	require.NoError(t, l.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, _, createErr := postgres.NewAccountRepo(l.owner).Create(ctx, value, &account.Epoch{
+			AccountID: value.AccountID, KeyEpoch: value.KeyEpoch,
+			State: account.EpochStatePreparing, CreatedAt: l.now, UpdatedAt: l.now,
+		})
+
+		return createErr
+	}))
+
+	return value.AccountID
+}
+
+// failingAccounts is an accounts table that cannot be read.
+type failingAccounts struct{}
+
+func (failingAccounts) SelectByVaultID(context.Context, ids.VaultID) ([]*account.Account, error) {
+	return nil, errTestDouble
+}

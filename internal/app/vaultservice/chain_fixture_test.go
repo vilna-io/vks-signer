@@ -98,6 +98,7 @@ func (h chainHolder) participant(seat string) artifacts.Participant {
 // it was handed.
 type chainLive struct {
 	now        time.Time
+	dsn        string
 	owner      postgres.Handle
 	ownerUnit  *postgres.Manager
 	worker     postgres.Handle
@@ -166,6 +167,7 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 
 	live := &chainLive{
 		now:   time.Now().UTC().Truncate(time.Millisecond),
+		dsn:   database.DSN,
 		owner: owner, ownerUnit: postgres.NewManager(owner),
 		worker: worker, workerUnit: postgres.NewManager(worker),
 		identity: identity, self: self, holders: map[uuid.UUID]chainHolder{self.id: self},

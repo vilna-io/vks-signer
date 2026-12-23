@@ -1,4 +1,5 @@
-// The vault half of the manager's surface: two reads.
+// The vault half of the manager's surface: two reads, and the owner's
+// confirmation of this signer's own removal, which this build does not serve.
 //
 // The vault service raises errorz only — single-sentinel refusals with no
 // domain twin — so the ladder below matches by identity against errorz and
@@ -11,6 +12,7 @@ import (
 	"errors"
 
 	"github.com/gokern/werr/v2"
+	ht "github.com/ogen-go/ogen/http"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -40,7 +42,7 @@ func (h *Handler) ListVaults(
 
 // GetVault serves one vault by the id the collection published. The resource
 // {vault_id} maps onto the domain VaultID — the same identifier the manifest
-// carries and the invitation routes project.
+// carries and the invitation to its first version has.
 func (h *Handler) GetVault(
 	ctx context.Context,
 	params oas.GetVaultParams,
@@ -60,4 +62,14 @@ func (h *Handler) GetVault(
 	}
 
 	return response, nil
+}
+
+// ConfirmVaultRemoval is not served by this build: it answers 501 before
+// reading anything, so no removal record is ever written here.
+func (*Handler) ConfirmVaultRemoval(
+	_ context.Context,
+	_ *oas.ConfirmRemovalRequest,
+	_ oas.ConfirmVaultRemovalParams,
+) (oas.ConfirmVaultRemovalRes, error) {
+	return nil, werr.Wrapf(ht.ErrNotImplemented, "recording this signer's removal")
 }

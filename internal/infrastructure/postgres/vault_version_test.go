@@ -1337,7 +1337,7 @@ func (s *versionStore) invitationPage(
 	t *testing.T,
 	order string,
 	limit, page int,
-	shown ...string,
+	shown ...vault.ShownState,
 ) []vault.InvitationRow {
 	t.Helper()
 
@@ -1349,10 +1349,22 @@ func (s *versionStore) invitationPage(
 
 	pager := collectionPager(t, []string{"received_at", "expires_at"}, field, desc, limit, page)
 
-	rows, err := s.apiVersions.SelectInvitations(t.Context(), pager, shown...)
+	rows, err := s.apiVersions.SelectInvitations(t.Context(), pager, vault.InvitationQuery{Shown: shown})
 	require.NoError(t, err)
 
 	return rows
+}
+
+// shownOf is the shown state of every invitation of the managers' list.
+func (s *versionStore) shownOf(t *testing.T) map[ids.InvitationID]vault.ShownState {
+	t.Helper()
+
+	shown := map[ids.InvitationID]vault.ShownState{}
+	for _, row := range s.invitationPage(t, "received_at", 100, 1) {
+		shown[row.InvitationID] = row.ShownState
+	}
+
+	return shown
 }
 
 func invitationIDs(rows []vault.InvitationRow) []ids.InvitationID {
@@ -1412,11 +1424,11 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	store.managerDecides(t, rejected, vault.InvitationStateRejected)
 	newcomer := store.newcomerProposal(t, joining, nil, minute(8))
 
-	shown := map[ids.InvitationID]string{
+	shown := map[ids.InvitationID]vault.ShownState{
 		ids.InvitationID(invited.VaultID): "pending", ids.InvitationID(accepted.VaultID): "accepted",
 		pending.invitation.InvitationID: "pending", final.invitation.InvitationID: "final",
 		withdrawn.invitation.InvitationID: "withdrawn", revoked.invitation.InvitationID: "withdrawn",
-		ownRejection.invitation.InvitationID: "withdrawn", expired.invitation.InvitationID: "expired",
+		ownRejection.invitation.InvitationID: "rejected", expired.invitation.InvitationID: "expired",
 		rejected.invitation.InvitationID: "rejected", newcomer.invitation.InvitationID: "pending",
 	}
 
@@ -1441,15 +1453,20 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 
 	filtered := store.invitationPage(t, "-received_at", 100, 1, "final", "withdrawn")
 	require.Equal(t, []ids.InvitationID{
-		ownRejection.invitation.InvitationID, revoked.invitation.InvitationID,
-		withdrawn.invitation.InvitationID, final.invitation.InvitationID,
-	}, invitationIDs(filtered), "the node's own rejection withdraws the version for the node")
+		revoked.invitation.InvitationID, withdrawn.invitation.InvitationID, final.invitation.InvitationID,
+	}, invitationIDs(filtered))
 
-	count, err := store.apiVersions.CountInvitations(t.Context(), "final", "withdrawn")
+	rejections := store.invitationPage(t, "-received_at", 100, 1, "rejected")
+	require.Equal(t, []ids.InvitationID{rejected.invitation.InvitationID, ownRejection.invitation.InvitationID},
+		invitationIDs(rejections), "the node's own rejection is shown as a rejection of this signer")
+
+	count, err := store.apiVersions.CountInvitations(t.Context(), vault.InvitationQuery{
+		Shown: []vault.ShownState{"final", "withdrawn"},
+	})
 	require.NoError(t, err)
-	require.Equal(t, int64(4), count)
+	require.Equal(t, int64(3), count)
 
-	count, err = store.apiVersions.CountInvitations(t.Context())
+	count, err = store.apiVersions.CountInvitations(t.Context(), vault.InvitationQuery{})
 	require.NoError(t, err)
 	require.Equal(t, int64(len(shown)), count)
 
@@ -1496,8 +1513,144 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	require.Equal(t, invitationIDs(byDeadline), invitationIDs(paged), "pages partition the list")
 
 	_, err = store.apiVersions.SelectInvitations(t.Context(),
-		collectionPager(t, []string{"state"}, "state", false, 10, 1))
+		collectionPager(t, []string{"state"}, "state", false, 10, 1), vault.InvitationQuery{})
 	require.ErrorIs(t, err, errorz.StorageFailure, "the list has no state order")
+}
+
+// A stored invitation is open only while the node could still take its
+// version: in a vault the node holds, the version follows the node's current
+// final version one deeper, no conflict is recorded in the vault and the node
+// still holds its seat; in a vault it is joining, the proposal it stored. An
+// undecided invitation the node can no longer take -- a version on an earlier
+// version of its chain, one in a vault with a conflict, one in a vault it
+// left -- is shown withdrawn, whatever its deadline did; one it decided keeps
+// its decision.
+func TestAnInvitationTheNodeCanNoLongerTakeIsShownWithdrawn(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
+
+	moved := store.acceptedVault(t)
+	behind := store.proposal(t, moved.VaultID, moved.VaultHash, 1, vault.VersionStatusPending, minute(1))
+	behindExpired := store.proposal(t, moved.VaultID, moved.VaultHash, 1, vault.VersionStatusExpiredOnly, minute(2))
+	store.asWorker(t, moved.VaultID, func(ctx context.Context) error {
+		affected, err := store.versions.MarkExpired(ctx, moved.VaultID, behindExpired.version.VaultHash, minute(2))
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+	behindAccepted := store.proposal(t, moved.VaultID, moved.VaultHash, 1, vault.VersionStatusPending, minute(3))
+	store.managerDecides(t, behindAccepted, vault.InvitationStateAccepted)
+	final := store.proposal(t, moved.VaultID, moved.VaultHash, 1, vault.VersionStatusFinal, minute(4))
+	store.asWorker(t, moved.VaultID, func(ctx context.Context) error {
+		affected, err := store.vaults.AdvanceFinal(ctx, moved.VaultID, 1, minute(4))
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+	next := store.proposal(t, moved.VaultID, final.version.VaultHash, 2, vault.VersionStatusPending, minute(5))
+	deeper := store.proposal(t, moved.VaultID, next.version.VaultHash, 3, vault.VersionStatusPending, minute(6))
+
+	conflicted := store.acceptedVault(t)
+	beforeConflict := store.proposal(t, conflicted.VaultID, conflicted.VaultHash, 1, vault.VersionStatusPending,
+		minute(7))
+	own := lineageEntry(conflicted.VaultID, 1, conflicted.VaultHash, store.now)
+	other := lineageEntry(conflicted.VaultID, 1, conflicted.VaultHash, store.now)
+	store.asWorker(t, conflicted.VaultID, func(ctx context.Context) error {
+		recorded, err := store.versions.InsertConflict(ctx, conflicted.VaultID, vault.Conflict{
+			OwnVaultHash: own.Manifest.Hash(), ConflictingVaultHash: other.Manifest.Hash(),
+			Own: own, Conflicting: other, RecordedAt: store.now,
+		})
+		require.True(t, recorded)
+
+		return err
+	})
+
+	left := store.acceptedVault(t)
+	beforeLeaving := store.proposal(t, left.VaultID, left.VaultHash, 1, vault.VersionStatusPending, minute(8))
+	store.asWorker(t, left.VaultID, func(ctx context.Context) error {
+		affected, err := store.vaults.SetMembership(ctx, left.VaultID, vault.MembershipReplaced, minute(8))
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+
+	joining := store.joiningVault(t, store.now)
+	newcomer := store.newcomerProposal(t, joining, nil, minute(9))
+
+	shown := store.shownOf(t)
+	require.Equal(t, vault.ShownStateWithdrawn, shown[behind.invitation.InvitationID],
+		"a version on an earlier version of the chain")
+	require.Equal(t, vault.ShownStateWithdrawn, shown[behindExpired.invitation.InvitationID],
+		"an expired version on an earlier version of the chain")
+	require.Equal(t, vault.ShownStateAccepted, shown[behindAccepted.invitation.InvitationID],
+		"a decided version keeps the managers' decision")
+	require.Equal(t, vault.ShownStateFinal, shown[final.invitation.InvitationID],
+		"a final version is final, whoever decided its invitation")
+	require.Equal(t, vault.ShownStatePending, shown[next.invitation.InvitationID], "the next version")
+	require.Equal(t, vault.ShownStateWithdrawn, shown[deeper.invitation.InvitationID],
+		"a version deeper than the next one")
+	require.Equal(t, vault.ShownStateWithdrawn, shown[beforeConflict.invitation.InvitationID],
+		"a vault with a recorded conflict takes no later version")
+	require.Equal(t, vault.ShownStateWithdrawn, shown[beforeLeaving.invitation.InvitationID],
+		"a vault the node left takes no later version")
+	require.Equal(t, vault.ShownStatePending, shown[newcomer.invitation.InvitationID],
+		"a joining vault's stored proposal")
+
+	open, err := store.apiVersions.CountInvitations(t.Context(), vault.InvitationQuery{
+		Shown: []vault.ShownState{vault.ShownStatePending},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), open, "the count applies the same rule")
+}
+
+// The list narrows to one invitation, to one vault and to one kind, before
+// the page and the count, under the same shown state.
+func TestTheInvitationListNarrowsToAnInvitationAVaultAndAKind(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+
+	accepted := store.acceptedVault(t)
+	pending := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, store.now)
+	other := store.acceptedVault(t)
+	store.proposal(t, other.VaultID, other.VaultHash, 1, vault.VersionStatusPending, store.now)
+
+	pager := collectionPager(t, []string{"received_at", "expires_at"}, "received_at", true, 10, 1)
+
+	one, err := store.apiVersions.SelectInvitations(t.Context(), pager, vault.InvitationQuery{
+		InvitationID: null.From(pending.invitation.InvitationID),
+	})
+	require.NoError(t, err)
+	require.Equal(t, []ids.InvitationID{pending.invitation.InvitationID}, invitationIDs(one))
+
+	first, err := store.apiVersions.SelectInvitations(t.Context(), pager, vault.InvitationQuery{
+		InvitationID: null.From(ids.InvitationID(accepted.VaultID)),
+	})
+	require.NoError(t, err)
+	require.Len(t, first, 1)
+	require.Equal(t, vault.InvitationKindVault, first[0].Kind, "a first version's invitation has the vault's id")
+
+	ofVault, err := store.apiVersions.SelectInvitations(t.Context(), pager, vault.InvitationQuery{
+		VaultID: null.From(accepted.VaultID),
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []ids.InvitationID{ids.InvitationID(accepted.VaultID), pending.invitation.InvitationID},
+		invitationIDs(ofVault))
+
+	replacements, err := store.apiVersions.CountInvitations(t.Context(), vault.InvitationQuery{
+		VaultID: null.From(accepted.VaultID), Kind: null.From(vault.InvitationKindReplacement),
+		Shown: []vault.ShownState{vault.ShownStatePending, vault.ShownStateAccepted},
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), replacements)
+
+	none, err := store.apiVersions.SelectInvitations(t.Context(), pager, vault.InvitationQuery{
+		InvitationID: null.From(ids.NewInvitationID()),
+	})
+	require.NoError(t, err)
+	require.Empty(t, none)
 }
 
 // The deadline sweep finds every invitation still pending whose deadline has

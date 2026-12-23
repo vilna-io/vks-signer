@@ -213,7 +213,13 @@ func (r *testRepository) Insert(_ context.Context, value *vault.Vault) (bool, er
 	return true, nil
 }
 
+// GetByVaultID reads the row as it stands: the row the lock found, once a
+// test moved it there.
 func (r *testRepository) GetByVaultID(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
+	if r.locked != nil {
+		return r.locked.Clone(), true, nil
+	}
+
 	return r.item.Clone(), r.item.Clone() != nil, nil
 }
 

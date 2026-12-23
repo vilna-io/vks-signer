@@ -21,8 +21,8 @@ type AcceptInvitationParams struct {
 	// Only explicit human activity renews idle of a still valid session, bounded by absolute expiry.
 	// Ordinary polling does not renew idle; this signal is not proof of presence.
 	XSignerActivity OptSignerActivity `json:",omitempty,omitzero"`
-	// The invitation's id. An invitation is represented by the vault it invites to, so this is the vault's
-	// id.
+	// The invitation's id. The invitation to a vault's first version has the vault's id; a later version's
+	// invitation has its own.
 	InvitationID uuid.UUID
 }
 
@@ -751,6 +751,139 @@ func decodeConfirmMeTOTPSetupParams(args [0]string, argsEscaped bool, r *http.Re
 		return params, &ogenerrors.DecodeParamError{
 			Name: "X-Signer-Activity",
 			In:   "header",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
+// ConfirmVaultRemovalParams is parameters of confirmVaultRemoval operation.
+type ConfirmVaultRemovalParams struct {
+	// Only explicit human activity renews idle of a still valid session, bounded by absolute expiry.
+	// Ordinary polling does not renew idle; this signal is not proof of presence.
+	XSignerActivity OptSignerActivity `json:",omitempty,omitzero"`
+	// The vault's id.
+	VaultID uuid.UUID
+}
+
+func unpackConfirmVaultRemovalParams(packed middleware.Parameters) (params ConfirmVaultRemovalParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "X-Signer-Activity",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.XSignerActivity = v.(OptSignerActivity)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "vault_id",
+			In:   "path",
+		}
+		params.VaultID = packed[key].(uuid.UUID)
+	}
+	return params
+}
+
+func decodeConfirmVaultRemovalParams(args [1]string, argsEscaped bool, r *http.Request) (params ConfirmVaultRemovalParams, _ error) {
+	h := uri.NewHeaderDecoder(r.Header)
+	// Decode header: X-Signer-Activity.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "X-Signer-Activity",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotXSignerActivityVal SignerActivity
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotXSignerActivityVal = SignerActivity(c)
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.XSignerActivity.SetTo(paramsDotXSignerActivityVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.XSignerActivity.Get(); ok {
+					if err := func() error {
+						if err := value.Validate(); err != nil {
+							return err
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "X-Signer-Activity",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode path: vault_id.
+	if err := func() error {
+		param := args[0]
+		if argsEscaped {
+			unescaped, err := url.PathUnescape(args[0])
+			if err != nil {
+				return errors.Wrap(err, "unescape path")
+			}
+			param = unescaped
+		}
+		if len(param) > 0 {
+			d := uri.NewPathDecoder(uri.PathDecoderConfig{
+				Param:   "vault_id",
+				Value:   param,
+				Style:   uri.PathStyleSimple,
+				Explode: false,
+			})
+
+			if err := func() error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToUUID(val)
+				if err != nil {
+					return err
+				}
+
+				params.VaultID = c
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return validate.ErrFieldRequired
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "vault_id",
+			In:   "path",
 			Err:  err,
 		}
 	}
@@ -1812,8 +1945,8 @@ type GetInvitationParams struct {
 	// Only explicit human activity renews idle of a still valid session, bounded by absolute expiry.
 	// Ordinary polling does not renew idle; this signal is not proof of presence.
 	XSignerActivity OptSignerActivity `json:",omitempty,omitzero"`
-	// The invitation's id. An invitation is represented by the vault it invites to, so this is the vault's
-	// id.
+	// The invitation's id. The invitation to a vault's first version has the vault's id; a later version's
+	// invitation has its own.
 	InvitationID uuid.UUID
 }
 
@@ -3274,9 +3407,13 @@ type ListInvitationsParams struct {
 	Limit OptInt32 `json:",omitempty,omitzero"`
 	// The 1-based page number for this manager-facing offset-paginated collection.
 	Page OptInt32 `json:",omitempty,omitzero"`
-	// Sort field, optionally prefixed with "-" for descending. Defaults to "-received_at"; storage appends
-	// vault ID as the unique tiebreaker.
+	// Sort field, optionally prefixed with "-" for descending. Defaults to "-received_at", newest first;
+	// storage appends invitation ID as the unique tiebreaker.
 	Sort OptInvitationSort `json:",omitempty,omitzero"`
+	// Filter by invitation state. Repeated values use OR semantics; duplicates do not duplicate rows. An
+	// absent or empty array imposes no state restriction. An empty string or unknown state value is
+	// invalid. Filtering applies before pagination, and pager totals describe the filtered collection.
+	State []InvitationStatesItem `json:",omitempty"`
 }
 
 func unpackListInvitationsParams(packed middleware.Parameters) (params ListInvitationsParams) {
@@ -3314,6 +3451,15 @@ func unpackListInvitationsParams(packed middleware.Parameters) (params ListInvit
 		}
 		if v, ok := packed[key]; ok {
 			params.Sort = v.(OptInvitationSort)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "state",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.State = v.([]InvitationStatesItem)
 		}
 	}
 	return params
@@ -3575,6 +3721,83 @@ func decodeListInvitationsParams(args [0]string, argsEscaped bool, r *http.Reque
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "sort",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Decode query: state.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "state",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				params.State = nil
+				return d.DecodeArray(func(d uri.Decoder) error {
+					var paramsDotStateVal InvitationStatesItem
+					if err := func() error {
+						val, err := d.DecodeValue()
+						if err != nil {
+							return err
+						}
+
+						c, err := conv.ToString(val)
+						if err != nil {
+							return err
+						}
+
+						paramsDotStateVal = InvitationStatesItem(c)
+						return nil
+					}(); err != nil {
+						return err
+					}
+					params.State = append(params.State, paramsDotStateVal)
+					return nil
+				})
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if params.State == nil {
+					return nil // optional
+				}
+				if err := (validate.Array{
+					MinLength:    0,
+					MinLengthSet: false,
+					MaxLength:    6,
+					MaxLengthSet: true,
+				}).ValidateLength(len(params.State)); err != nil {
+					return errors.Wrap(err, "array")
+				}
+				var failures []validate.FieldError
+				for i, elem := range params.State {
+					if err := func() error {
+						if err := elem.Validate(); err != nil {
+							return err
+						}
+						return nil
+					}(); err != nil {
+						failures = append(failures, validate.FieldError{
+							Name:  fmt.Sprintf("[%d]", i),
+							Error: err,
+						})
+					}
+				}
+				if len(failures) > 0 {
+					return &validate.Error{Fields: failures}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "state",
 			In:   "query",
 			Err:  err,
 		}
@@ -4796,8 +5019,8 @@ type RejectInvitationParams struct {
 	// Only explicit human activity renews idle of a still valid session, bounded by absolute expiry.
 	// Ordinary polling does not renew idle; this signal is not proof of presence.
 	XSignerActivity OptSignerActivity `json:",omitempty,omitzero"`
-	// The invitation's id. An invitation is represented by the vault it invites to, so this is the vault's
-	// id.
+	// The invitation's id. The invitation to a vault's first version has the vault's id; a later version's
+	// invitation has its own.
 	InvitationID uuid.UUID
 }
 
@@ -5336,6 +5559,140 @@ func decodeResetUserAccessParams(args [1]string, argsEscaped bool, r *http.Reque
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "user_id",
+			In:   "path",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
+// RevokeInvitationParams is parameters of revokeInvitation operation.
+type RevokeInvitationParams struct {
+	// Only explicit human activity renews idle of a still valid session, bounded by absolute expiry.
+	// Ordinary polling does not renew idle; this signal is not proof of presence.
+	XSignerActivity OptSignerActivity `json:",omitempty,omitzero"`
+	// The invitation's id. The invitation to a vault's first version has the vault's id; a later version's
+	// invitation has its own.
+	InvitationID uuid.UUID
+}
+
+func unpackRevokeInvitationParams(packed middleware.Parameters) (params RevokeInvitationParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "X-Signer-Activity",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.XSignerActivity = v.(OptSignerActivity)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "invitation_id",
+			In:   "path",
+		}
+		params.InvitationID = packed[key].(uuid.UUID)
+	}
+	return params
+}
+
+func decodeRevokeInvitationParams(args [1]string, argsEscaped bool, r *http.Request) (params RevokeInvitationParams, _ error) {
+	h := uri.NewHeaderDecoder(r.Header)
+	// Decode header: X-Signer-Activity.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "X-Signer-Activity",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotXSignerActivityVal SignerActivity
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotXSignerActivityVal = SignerActivity(c)
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.XSignerActivity.SetTo(paramsDotXSignerActivityVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.XSignerActivity.Get(); ok {
+					if err := func() error {
+						if err := value.Validate(); err != nil {
+							return err
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "X-Signer-Activity",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode path: invitation_id.
+	if err := func() error {
+		param := args[0]
+		if argsEscaped {
+			unescaped, err := url.PathUnescape(args[0])
+			if err != nil {
+				return errors.Wrap(err, "unescape path")
+			}
+			param = unescaped
+		}
+		if len(param) > 0 {
+			d := uri.NewPathDecoder(uri.PathDecoderConfig{
+				Param:   "invitation_id",
+				Value:   param,
+				Style:   uri.PathStyleSimple,
+				Explode: false,
+			})
+
+			if err := func() error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToUUID(val)
+				if err != nil {
+					return err
+				}
+
+				params.InvitationID = c
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return validate.ErrFieldRequired
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "invitation_id",
 			In:   "path",
 			Err:  err,
 		}

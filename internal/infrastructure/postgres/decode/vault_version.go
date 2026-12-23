@@ -30,13 +30,6 @@ import (
 // lowercase hex.
 var hashPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
-// shownStates are the states the managers' invitation list shows.
-var shownStates = map[string]bool{
-	string(vault.InvitationStatePending): true, string(vault.InvitationStateAccepted): true,
-	string(vault.InvitationStateRejected): true, string(vault.InvitationStateExpired): true,
-	"final": true, "withdrawn": true,
-}
-
 func storedHash(value, what string) error {
 	if !hashPattern.MatchString(value) {
 		return werr.Wrapf(errorz.StorageFailure, "stored %s is not a hash", what)
@@ -341,13 +334,15 @@ func invitationRow(row sqlc.InvitationSelectShownRow) (vault.InvitationRow, erro
 		return none, err
 	}
 
-	if !shownStates[row.ShownState] {
-		return none, werr.Wrapf(errorz.StorageFailure, "listed invitation state is not one the list shows")
+	shown, err := vault.ParseShownState(row.ShownState)
+	if err != nil {
+		return none, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
+			"listed invitation state is not one the list shows")
 	}
 
 	return vault.InvitationRow{
 		InvitationID: ids.InvitationID(row.InvitationID), Kind: kind, VaultID: ids.VaultID(row.VaultID),
-		VaultHash: row.VaultHash, Sequence: sequence, ShownState: row.ShownState,
+		VaultHash: row.VaultHash, Sequence: sequence, ShownState: shown,
 		ReceivedAt: pgconv.UTC(row.ReceivedAt), ExpiresAt: pgconv.UTC(row.ExpiresAt),
 	}, nil
 }

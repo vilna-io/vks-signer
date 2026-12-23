@@ -58,4 +58,18 @@ func TestManagementServiceNeedsAnAuthorizerAndAHumanAuditor(t *testing.T) {
 		Now:          testNow,
 	})
 	require.ErrorIs(t, err, errorz.BackendFailure)
+
+	_, err = vaultservice.New(vaultservice.Params{
+		Authorizer:   refusingAuthorizer{},
+		Auditor:      humanAuditor{},
+		DomainMapper: vaultservice.NewDomainMapper(),
+		Identity:     nil,
+		Manager:      nil,
+		Repo:         nil,
+		Invitations:  nil,
+		Accounts:     nil,
+		RespMapper:   vaultservice.NewRespMapper(),
+		Now:          testNow,
+	})
+	require.ErrorIs(t, err, errorz.BackendFailure, "a vault read needs the invitation store and the accounts")
 }

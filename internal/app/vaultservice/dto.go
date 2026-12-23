@@ -7,7 +7,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-// Filter carries raw OR state values; an empty slice selects all vaults.
+// Filter carries raw OR state values; an empty slice selects every state. The
+// vault list reads them as vault states, the invitation list as the states
+// it shows.
 type Filter struct {
 	States []string
 }
@@ -36,18 +38,31 @@ type DecideDTO struct {
 
 // OneResp carries no References field: a vault view composes nothing from
 // another aggregate — the roster and the rule are the manifest's own, stored
-// with the row.
+// with the row, and the rest is the node's own memory of the vault.
 type OneResp struct {
 	Item view.VaultView
 }
 
-// FindResp and DecideResp share OneResp's exact shape through aliases:
-// both answer with this signer's own row, and each operation
-// keeps its own name on the signature.
-type (
-	FindResp   = OneResp
-	DecideResp = OneResp
-)
+// FindResp is OneResp under the read's own name.
+type FindResp = OneResp
+
+// InvitationResp is one invitation: the managers' list's line with what the
+// node stores and computes for it.
+type InvitationResp struct {
+	Item view.InvitationView
+}
+
+// DecideResp answers a decision with the invitation it decided, as the
+// managers' list now shows it.
+type DecideResp = InvitationResp
+
+// ListInvitationsResp is one page of the managers' invitation list, with the
+// resolved page and the total of the filtered list.
+type ListInvitationsResp struct {
+	Items []view.InvitationView
+	Pager paging.PagerParams
+	Total int
+}
 
 // ListAndCountResp is one page of the collection.
 //

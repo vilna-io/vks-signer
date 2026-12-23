@@ -120,6 +120,12 @@ type stubVaults struct {
 	vaultID   ids.VaultID
 	decided   *vault.Vault
 	decideErr error
+	// invitations is the invitation page the invitation list answers, and
+	// invitationsAsked every query it was asked with; invitationID is the id
+	// the invitation read was asked for.
+	invitations      vaultservice.ListInvitationsResp
+	invitationsAsked []vaultservice.ListDTO
+	invitationID     ids.InvitationID
 	// decisions records every DTO the transport asked a decision with, so a
 	// route that fixes the wrong verdict is a failure rather than a response
 	// that happens to look right.
@@ -360,8 +366,8 @@ func testNamedSettings() *stubSettings {
 	return &stubSettings{value: &domainsettings.Settings{Name: "signer-01"}}
 }
 
-// fixtureVault is an INVITED vault — the state the invitation projection
-// exists to show. Its manifest carries a two-signer roster with a one-required
+// fixtureVault is an INVITED vault — the state in which the invitation to its
+// first version waits on a decision. Its manifest carries a two-signer roster with a one-required
 // one-optional rule, which is the shape every projection axis below exercises.
 func fixtureVault(t *testing.T, vaultID uuid.UUID) *vault.Vault {
 	t.Helper()
@@ -604,7 +610,7 @@ func (s *stubVaults) Find(_ context.Context, _ auth.Principal, vaultID ids.Vault
 		return vaultservice.FindResp{}, errorz.VaultNotFound
 	}
 
-	return vaultservice.FindResp{Item: view.ToVaultView(s.item)}, nil
+	return vaultservice.FindResp{Item: vaultViewOf(s.item)}, nil
 }
 
 // ListAndCount records the whole DTO, filter included: what keeps the
@@ -635,7 +641,7 @@ func (s *stubVaults) DecideAuthenticated(
 		return vaultservice.DecideResp{}, s.decideErr
 	}
 
-	return vaultservice.DecideResp{Item: view.ToVaultView(s.decided)}, nil
+	return vaultservice.DecideResp{Item: invitationViewOf(s.decided)}, nil
 }
 
 func (s *stubAccounts) Find(
@@ -732,19 +738,67 @@ func (boundarySecurity) Auth(context.Context, oas.OperationName) (oas.Auth, erro
 }
 
 func (s *stubVaults) FindInvitation(
-	ctx context.Context,
-	p auth.Principal,
-	id ids.VaultID,
-) (vaultservice.FindResp, error) {
-	return s.Find(ctx, p, id)
+	_ context.Context,
+	_ auth.Principal,
+	id ids.InvitationID,
+) (vaultservice.InvitationResp, error) {
+	s.invitationID = id
+
+	if s.err != nil {
+		return vaultservice.InvitationResp{}, s.err
+	}
+
+	if s.item == nil {
+		return vaultservice.InvitationResp{}, errorz.InvitationNotFound
+	}
+
+	return vaultservice.InvitationResp{Item: invitationViewOf(s.item)}, nil
 }
 
+// ListInvitations records the whole DTO, filter included, and answers the
+// canned invitation page.
 func (s *stubVaults) ListInvitations(
-	ctx context.Context,
-	p auth.Principal,
+	_ context.Context,
+	_ auth.Principal,
 	dto vaultservice.ListDTO,
-) (vaultservice.ListAndCountResp, error) {
-	return s.ListAndCount(ctx, p, dto)
+) (vaultservice.ListInvitationsResp, error) {
+	s.invitationsAsked = append(s.invitationsAsked, dto)
+
+	return s.invitations, s.err
+}
+
+// vaultViewOf is a stored vault as the vault read projects one this signer
+// holds on its first version alone, seated as its first participant.
+func vaultViewOf(value *vault.Vault) view.VaultView {
+	zero, _ := vault.VersionZero(value)
+
+	return view.ToVaultView(view.VaultStandingInput{
+		Memory:          vault.Memory{Vault: value, Chain: []vault.Version{zero}},
+		OwnSeat:         artifacts.PartyName(value.Manifest.Participants[0].SignerID),
+		ReplacementOpen: false,
+	})
+}
+
+// invitationViewOf is the invitation to a stored vault's first version, as
+// the invitation read projects it.
+func invitationViewOf(value *vault.Vault) view.InvitationView {
+	shown := vault.ShownState(value.State)
+	if value.State == vault.StateInvited {
+		shown = vault.ShownStatePending
+	}
+
+	detail, err := vault.Memory{Vault: value}.InvitationDetail(vault.InvitationRow{
+		InvitationID: ids.InvitationID(value.VaultID), Kind: vault.InvitationKindVault, VaultID: value.VaultID,
+		VaultHash: value.VaultHash, Sequence: 0, ShownState: shown,
+		ReceivedAt: value.ReceivedAt, ExpiresAt: value.ExpiresAt,
+	})
+	if err != nil {
+		panic(err)
+	}
+
+	return view.ToInvitationView(detail, view.InvitationFactsInput{
+		AccountsLosingSigning: nil, RemovedByAcceptances: nil,
+	})
 }
 
 func (s *stubPairing) state() pairing.State {
@@ -765,19 +819,6 @@ func (s *stubSettings) storedRow() settingsservice.OneResp {
 	}
 
 	return settingsservice.OneResp{Item: view.ToSettingsView(s.value)}
-}
-
-// askedStates is what the invitation surface filtered ON, in the order it
-// asked. A whole-collection page contributes nothing.
-func (s *stubVaults) askedStates() []string {
-	states := make([]string, 0, len(s.asked))
-	for _, dto := range s.asked {
-		if len(dto.Filter.States) > 0 {
-			states = append(states, dto.Filter.States...)
-		}
-	}
-
-	return states
 }
 
 func (d *deps) complete(t *testing.T) apihandlers.Dependencies {
@@ -803,6 +844,9 @@ func (d *deps) complete(t *testing.T) apihandlers.Dependencies {
 		d.vaults = &stubVaults{
 			page:      vaultservice.ListAndCountResp{Pager: emptyPager[vault.OrderBy](t, "-received_at"), Total: 0},
 			statePage: vaultservice.ListAndCountResp{Pager: emptyPager[vault.OrderBy](t, "-received_at"), Total: 0},
+			invitations: vaultservice.ListInvitationsResp{
+				Pager: emptyPager[vault.OrderBy](t, "-received_at"), Total: 0,
+			},
 		}
 	}
 

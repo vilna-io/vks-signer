@@ -1,9 +1,11 @@
 package view_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -48,7 +50,7 @@ func TestVaultMirrorsTheManifestRosterAndRule(t *testing.T) {
 
 	value := testVault(t)
 
-	got := view.ToVaultView(value)
+	got := view.ToVaultView(standing(value))
 
 	require.Equal(t, value.VaultID.UUID(), got.VaultID)
 	require.Equal(t, "accepted", got.State)
@@ -77,7 +79,7 @@ func TestVaultProjectionCarriesNoDecisionArtifactBytes(t *testing.T) {
 	value := testVault(t)
 	value.Acceptance.ArtifactBytes = []byte("DECISION-ARTIFACT-BYTES-MUST-NOT-BE-PROJECTED")
 
-	requireNoBytes(t, view.ToVaultView(value), value.Acceptance.ArtifactBytes)
+	requireNoBytes(t, view.ToVaultView(standing(value)), value.Acceptance.ArtifactBytes)
 }
 
 // An invited vault has no decision time at all, rather than a zero a client
@@ -90,7 +92,7 @@ func TestVaultLeavesTheDecisionTimeEmptyWhileInvited(t *testing.T) {
 	value.DecidedAt = null.Null[time.Time]{}
 	value.Acceptance = nil
 
-	got := view.ToVaultView(value)
+	got := view.ToVaultView(standing(value))
 
 	require.Equal(t, "invited", got.State)
 	require.True(t, got.DecidedAt.IsZero())
@@ -328,6 +330,17 @@ func TestTheHubPairingProjectionsTolerateAnAbsentValue(t *testing.T) {
 
 // ── fixtures ──────────────────────────────────────────────────────────────
 
+// standing is a vault the node holds on its first version alone, as the
+// manager reads it.
+func standing(value *vault.Vault) view.VaultStandingInput {
+	zero, _ := vault.VersionZero(value)
+
+	return view.VaultStandingInput{
+		Memory:  vault.Memory{Vault: value, Chain: []vault.Version{zero}},
+		OwnSeat: artifacts.PartyName(value.Manifest.Participants[0].SignerID), ReplacementOpen: false,
+	}
+}
+
 func testVault(t *testing.T) *vault.Vault {
 	t.Helper()
 
@@ -551,4 +564,348 @@ func TestAuditActorProjectionIsLocalToAudit(t *testing.T) {
 			require.NotContains(t, strings.ToLower(name), "userid")
 		}
 	}
+}
+
+// ── invitations and the vault's version fields ───────────────────────────
+
+// versionCast is a vault whose first version A (required), B and D hold, A
+// and one other signing, and a later version in which C takes B's seat.
+type versionCast struct {
+	a, b, c, d  artifacts.Participant
+	first, next artifacts.VaultManifest
+}
+
+func newVersionCast(t *testing.T) versionCast {
+	t.Helper()
+
+	participant := func(seed byte) artifacts.Participant {
+		return artifacts.Participant{
+			SignerID:                 uuid.Must(uuid.NewV7()),
+			IdentityKeyFingerprint:   protocolFingerprint(t, seed),
+			EncryptionKeyFingerprint: protocolFingerprint(t, seed+1),
+		}
+	}
+
+	sorted := func(participants ...artifacts.Participant) []artifacts.Participant {
+		slices.SortFunc(participants, func(x, y artifacts.Participant) int {
+			return bytes.Compare(x.SignerID[:], y.SignerID[:])
+		})
+
+		return participants
+	}
+
+	signerIDs := func(participants ...artifacts.Participant) []accessrule.SignerID {
+		out := make([]accessrule.SignerID, 0, len(participants))
+		for _, participant := range sorted(participants...) {
+			out = append(out, participant.SignerID)
+		}
+
+		return out
+	}
+
+	cast := versionCast{a: participant(10), b: participant(20), c: participant(30), d: participant(40)}
+
+	cast.first = artifacts.VaultManifest{
+		Version: artifacts.VaultManifestVersion1, VaultID: uuid.Must(uuid.NewV7()),
+		Participants: sorted(cast.a, cast.b, cast.d),
+		AccessRule: accessrule.Rule{
+			Required: []accessrule.SignerID{cast.a.SignerID}, Optional: signerIDs(cast.b, cast.d), Threshold: 1,
+		},
+		CreatedAtUnixMs: 1_700_000_100_000, ExpiresAtUnixMs: 1_700_000_400_000,
+	}
+	require.NoError(t, cast.first.Validate())
+
+	keptA, keptD, newC := cast.a, cast.d, cast.c
+	keptA.Seat = artifacts.PartyName(cast.a.SignerID)
+	keptD.Seat = artifacts.PartyName(cast.d.SignerID)
+	newC.Seat = artifacts.PartyName(cast.b.SignerID)
+
+	cast.next = artifacts.VaultManifest{
+		Version: artifacts.VaultManifestVersion2, VaultID: cast.first.VaultID, Sequence: 1,
+		PreviousVaultHash: cast.first.Hash(), Change: artifacts.ChangeReplacement,
+		Participants: sorted(keptA, keptD, newC),
+		AccessRule: accessrule.Rule{
+			Required: []accessrule.SignerID{cast.a.SignerID}, Optional: signerIDs(cast.c, cast.d), Threshold: 1,
+		},
+		CreatedAtUnixMs: 1_700_000_500_000, ExpiresAtUnixMs: 1_700_000_900_000,
+	}
+	require.NoError(t, cast.next.Validate())
+	require.NoError(t, artifacts.CheckSuccessor(cast.first, cast.next))
+
+	return cast
+}
+
+func (c versionCast) laterDetail(shown vault.ShownState) vault.InvitationDetail {
+	return vault.InvitationDetail{
+		Row: vault.InvitationRow{
+			InvitationID: ids.NewInvitationID(), Kind: vault.InvitationKindReplacement,
+			VaultID: ids.VaultID(c.next.VaultID), VaultHash: c.next.Hash(), Sequence: 1, ShownState: shown,
+			ReceivedAt: time.UnixMilli(c.next.CreatedAtUnixMs).UTC(),
+			ExpiresAt:  time.UnixMilli(c.next.ExpiresAtUnixMs).UTC(),
+		},
+		Manifest: c.next, Previous: null.From(c.first),
+	}
+}
+
+// A later version's invitation shows every seat with its holder, and the
+// previous holder exactly where the seat changes hands; the participants it
+// removes; and only what the node itself computed or recorded beside them.
+func TestInvitationShowsSeatsTheirPreviousHoldersAndTheRemovedParticipants(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	atRisk := uuid.Must(uuid.NewV7())
+
+	got := view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), view.InvitationFactsInput{
+		AccountsLosingSigning: []ids.AccountID{ids.AccountID(atRisk)},
+		RemovedByAcceptances:  nil,
+	})
+
+	require.Equal(t, "replacement", got.Kind)
+	require.Equal(t, cast.next.VaultID, got.VaultID)
+	require.Equal(t, uint64(1), got.Sequence)
+	require.Equal(t, cast.next.Hash(), got.VaultHash)
+	require.Equal(t, cast.first.Hash(), got.PreviousVaultHash)
+	require.Equal(t, "pending", got.State)
+	require.Equal(t, []uuid.UUID{cast.b.SignerID}, got.RemovedParticipants)
+	require.Equal(t, []uuid.UUID{atRisk}, got.AccountsLosingSigning)
+	require.Empty(t, got.Warnings)
+	require.NotNil(t, got.Warnings)
+
+	require.Len(t, got.Seats, 3)
+
+	for _, seat := range got.Seats {
+		switch seat.Holder.SignerID {
+		case cast.d.SignerID:
+			require.False(t, seat.Required)
+			require.False(t, seat.PreviousHolder.Valid)
+		case cast.a.SignerID:
+			require.Equal(t, artifacts.PartyName(cast.a.SignerID), seat.Seat)
+			require.True(t, seat.Required)
+			require.False(t, seat.PreviousHolder.Valid, "a seat that keeps its holder names no previous holder")
+		case cast.c.SignerID:
+			require.Equal(t, artifacts.PartyName(cast.b.SignerID), seat.Seat, "the seat keeps its name")
+			require.False(t, seat.Required)
+			previous, ok := seat.PreviousHolder.Get()
+			require.True(t, ok)
+			require.Equal(t, cast.b.SignerID, previous.SignerID)
+			require.Equal(t, string(cast.b.IdentityKeyFingerprint), previous.IdentityFingerprint)
+		default:
+			t.Fatalf("unexpected holder %s", seat.Holder.SignerID)
+		}
+	}
+
+	require.False(t, got.RevocableFrom.Valid, "a pending invitation cannot be revoked")
+	require.False(t, got.DecidedAt.Valid)
+	require.Empty(t, got.Decision)
+}
+
+// A warning names a participant that a version these managers accepted
+// removes and that this version still seats, and nobody else.
+func TestWarningsNameKeptRemovedParticipants(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	elsewhere := uuid.Must(uuid.NewV7())
+
+	got := view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), view.InvitationFactsInput{
+		AccountsLosingSigning: []ids.AccountID{},
+		RemovedByAcceptances:  []ids.SignerID{ids.SignerID(cast.a.SignerID), ids.SignerID(elsewhere)},
+	})
+
+	require.Equal(t, []view.InvitationWarningView{
+		{Kind: "keeps_removed_participant", SignerID: cast.a.SignerID},
+	}, got.Warnings, "A is kept although an accepted version removed it; a participant not seated here is no warning")
+
+	removedOnly := view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), view.InvitationFactsInput{
+		AccountsLosingSigning: []ids.AccountID{},
+		RemovedByAcceptances:  []ids.SignerID{ids.SignerID(cast.b.SignerID)},
+	})
+	require.Empty(t, removedOnly.Warnings, "a participant this version removes too is not kept")
+}
+
+// The revocation window opens twenty minutes after the deadline, and only
+// for an acceptance whose version is neither final nor withdrawn.
+func TestRevocableFromIsShownOnlyForAnOpenAcceptance(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	facts := view.InvitationFactsInput{AccountsLosingSigning: []ids.AccountID{}, RemovedByAcceptances: nil}
+
+	accepted := cast.laterDetail(vault.ShownStateAccepted)
+	accepted.Decision = null.From(vault.DecisionAccepted)
+	accepted.DecidedAt = null.From(time.Unix(1_700_000_600, 0).UTC())
+
+	got := view.ToInvitationView(accepted, facts)
+	require.Equal(t, null.From(accepted.Row.ExpiresAt.Add(vault.RevocationDelay)), got.RevocableFrom)
+	require.Equal(t, "accepted", got.Decision)
+	require.Equal(t, accepted.DecidedAt, got.DecidedAt)
+
+	for _, shown := range []vault.ShownState{
+		vault.ShownStateFinal, vault.ShownStateWithdrawn, vault.ShownStatePending, vault.ShownStateRejected,
+		vault.ShownStateExpired,
+	} {
+		other := accepted
+		other.Row.ShownState = shown
+		require.False(t, view.ToInvitationView(other, facts).RevocableFrom.Valid, "shown %s", shown)
+	}
+}
+
+// The expiry notice names only the participants whose acceptance the node
+// verified on it; a notice with none names nobody.
+func TestTheExpiryNoticeNamesOnlyVerifiedAcceptances(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	facts := view.InvitationFactsInput{AccountsLosingSigning: []ids.AccountID{}, RemovedByAcceptances: nil}
+	received := time.Unix(1_700_001_000, 0).UTC()
+
+	empty := cast.laterDetail(vault.ShownStateAccepted)
+	empty.ExpiryNotice = &vault.ExpiryNotice{
+		Entry: artifacts.LineageEntry{Manifest: cast.next, Acceptances: nil}, ReceivedAt: received,
+	}
+
+	notice, ok := view.ToInvitationView(empty, facts).ExpiryNotice.Get()
+	require.True(t, ok)
+	require.Equal(t, received, notice.ReceivedAt)
+	require.NotNil(t, notice.AcceptedBy)
+	require.Empty(t, notice.AcceptedBy)
+
+	signed := cast.laterDetail(vault.ShownStateAccepted)
+	signed.ExpiryNotice = &vault.ExpiryNotice{
+		Entry: artifacts.LineageEntry{Manifest: cast.next, Acceptances: []artifacts.SignedVaultDecision{
+			{Acceptance: &artifacts.VaultAcceptance{SignerID: cast.c.SignerID, Decision: artifacts.DecisionAccepted}},
+			{Acceptance: &artifacts.VaultAcceptance{SignerID: cast.a.SignerID, Decision: artifacts.DecisionRejected}},
+		}},
+		ReceivedAt: received,
+	}
+
+	notice, ok = view.ToInvitationView(signed, facts).ExpiryNotice.Get()
+	require.True(t, ok)
+	require.Equal(t, []uuid.UUID{cast.c.SignerID}, notice.AcceptedBy, "only an acceptance names its signer")
+
+	require.False(t, view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), facts).ExpiryNotice.Valid)
+}
+
+// The invitation to a first version is the vault's own: its id is the vault
+// id, it follows nothing, removes nobody and puts no account at risk.
+func TestTheFirstVersionInvitationIsTheVaultsOwn(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	decided := time.Unix(1_700_000_200, 0).UTC()
+
+	got := view.ToInvitationView(vault.InvitationDetail{
+		Row: vault.InvitationRow{
+			InvitationID: ids.InvitationID(cast.first.VaultID), Kind: vault.InvitationKindVault,
+			VaultID: ids.VaultID(cast.first.VaultID), VaultHash: cast.first.Hash(), Sequence: 0,
+			ShownState: vault.ShownStateAccepted, ReceivedAt: time.Unix(1_700_000_100, 0).UTC(),
+			ExpiresAt: time.Unix(1_700_000_400, 0).UTC(),
+		},
+		Manifest: cast.first, Decision: null.From(vault.DecisionAccepted), DecidedAt: null.From(decided),
+	}, view.InvitationFactsInput{AccountsLosingSigning: nil, RemovedByAcceptances: nil})
+
+	require.Equal(t, "vault", got.Kind)
+	require.Equal(t, cast.first.VaultID, got.InvitationID)
+	require.Empty(t, got.PreviousVaultHash)
+	require.NotNil(t, got.RemovedParticipants)
+	require.Empty(t, got.RemovedParticipants)
+	require.NotNil(t, got.AccountsLosingSigning)
+	require.Empty(t, got.AccountsLosingSigning)
+	require.False(t, got.RevocableFrom.Valid, "a first version is never revoked")
+	require.Equal(t, "accepted", got.Decision)
+	require.Len(t, got.Seats, 3)
+
+	for _, seat := range got.Seats {
+		require.Equal(t, artifacts.PartyName(seat.Holder.SignerID), seat.Seat)
+		require.False(t, seat.PreviousHolder.Valid)
+	}
+}
+
+// The vault shows where it stands now: the depth and hash of the node's
+// current version, the node's seat, its membership and the marks the node
+// keeps; the first version's fields stay the first version's.
+func TestTheVaultShowsWhereItStandsNow(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	row := &vault.Vault{
+		VaultID: ids.VaultID(cast.first.VaultID), State: vault.StateJoined, VaultHash: cast.first.Hash(),
+		Manifest: cast.first, ReceivedAt: time.Unix(100, 0).UTC(), ExpiresAt: time.Unix(400, 0).UTC(),
+		FinalSequence: 1, Membership: vault.MembershipReplaced, RestoredFromBackup: true,
+	}
+	zero, _ := vault.VersionZero(row)
+	final := vault.Version{
+		VaultID: row.VaultID, VaultHash: cast.next.Hash(), Sequence: 1, PreviousVaultHash: cast.first.Hash(),
+		Manifest: cast.next, Status: vault.VersionStatusFinal, Entry: &artifacts.LineageEntry{Manifest: cast.next},
+	}
+	memory := vault.Memory{
+		Vault: row, Chain: []vault.Version{zero, final}, Versions: []vault.Version{final},
+		Conflicts: []vault.Conflict{{OwnVaultHash: cast.next.Hash(), ConflictingVaultHash: previousHash}},
+		Removals: []vault.RemovalRecord{{
+			PreviousVaultHash: cast.first.Hash(), RemovingVaultHash: cast.next.Hash(),
+			RecordedAt: time.Unix(500, 0).UTC(),
+		}},
+	}
+
+	got := view.ToVaultView(view.VaultStandingInput{
+		Memory: memory, OwnSeat: artifacts.PartyName(cast.b.SignerID), ReplacementOpen: false,
+	})
+
+	require.Equal(t, "joined", got.State, "the encoder shows a joined vault as accepted")
+	require.Equal(t, cast.first.Hash(), got.VaultHash)
+	require.Len(t, got.Participants, 3, "the first version's participants")
+	require.Equal(t, uint64(1), got.Sequence)
+	require.Equal(t, cast.next.Hash(), got.CurrentVaultHash)
+	require.Equal(t, artifacts.PartyName(cast.b.SignerID), got.OwnSeat)
+	require.Equal(t, "replaced", got.Membership)
+	require.True(t, got.VersionConflict)
+	require.True(t, got.RestoredFromBackup)
+	require.False(t, got.ReplacementInProgress)
+
+	record, ok := got.RemovalRecord.Get()
+	require.True(t, ok)
+	require.Equal(t, cast.next.Hash(), record.VaultHash)
+	require.Equal(t, time.Unix(500, 0).UTC(), record.RecordedAt)
+	require.NotNil(t, got.RemovalOffers)
+	require.Empty(t, got.RemovalOffers)
+}
+
+// The vault shows the removal offers that follow its current version, with
+// the seats each one changes; an offer on a version the chain has left
+// behind is not one the owner can confirm, and is not shown.
+func TestTheVaultShowsItsRemovalOffers(t *testing.T) {
+	t.Parallel()
+
+	cast := newVersionCast(t)
+	row := &vault.Vault{
+		VaultID: ids.VaultID(cast.first.VaultID), State: vault.StateAccepted, VaultHash: cast.first.Hash(),
+		Manifest: cast.first, ReceivedAt: time.Unix(100, 0).UTC(), ExpiresAt: time.Unix(400, 0).UTC(),
+		Membership: vault.MembershipMember,
+	}
+	zero, _ := vault.VersionZero(row)
+	received := time.Unix(600, 0).UTC()
+	offer := vault.Version{
+		VaultID: row.VaultID, VaultHash: cast.next.Hash(), Sequence: 1, PreviousVaultHash: cast.first.Hash(),
+		Manifest: cast.next, Status: vault.VersionStatusRemovalOffer, ReceivedAt: received,
+	}
+	stale := offer
+	stale.VaultHash, stale.PreviousVaultHash, stale.Sequence = previousHash, vaultHash, 2
+
+	got := view.ToVaultView(view.VaultStandingInput{
+		Memory:  vault.Memory{Vault: row, Chain: []vault.Version{zero}, Versions: []vault.Version{offer, stale}},
+		OwnSeat: artifacts.PartyName(cast.b.SignerID), ReplacementOpen: false,
+	})
+
+	require.Len(t, got.RemovalOffers, 1)
+	shown := got.RemovalOffers[0]
+	require.Equal(t, cast.next.Hash(), shown.VaultHash)
+	require.Equal(t, cast.first.Hash(), shown.PreviousVaultHash)
+	require.Equal(t, uint64(1), shown.Sequence)
+	require.Equal(t, received, shown.ReceivedAt)
+	require.Len(t, shown.Seats, 3)
+	require.True(t, got.ReplacementInProgress, "an offer is a later version in progress")
+	require.Equal(t, cast.first.Hash(), got.CurrentVaultHash)
+	require.Equal(t, uint64(0), got.Sequence)
+	require.False(t, got.RemovalRecord.Valid)
 }

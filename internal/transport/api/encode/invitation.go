@@ -1,0 +1,143 @@
+package encode
+
+import (
+	"time"
+
+	"github.com/gokern/null"
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
+	"github.com/vilna-io/vks-openapi/signer/oas"
+
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/view"
+)
+
+// ToInvitation renders one invitation as the manager reads it. Kind, state,
+// decision and warning kind are open strings in the contract and are written
+// as the view spells them; a depth the domain could never store is refused,
+// so no value outside the contract's bounds is ever written.
+func ToInvitation(value view.InvitationView) (oas.Invitation, error) {
+	sequence, err := depth(value.Sequence)
+	if err != nil {
+		return oas.Invitation{}, err
+	}
+
+	return oas.Invitation{
+		InvitationID:          value.InvitationID,
+		Kind:                  value.Kind,
+		VaultID:               value.VaultID,
+		Sequence:              sequence,
+		VaultHash:             oas.Hash(value.VaultHash),
+		PreviousVaultHash:     optHash(value.PreviousVaultHash),
+		State:                 oas.InvitationState(value.State),
+		Seats:                 invitationSeats(value.Seats),
+		RemovedParticipants:   uuidsFrom(value.RemovedParticipants),
+		Warnings:              invitationWarnings(value.Warnings),
+		AccountsLosingSigning: uuidsFrom(value.AccountsLosingSigning),
+		AccessRule:            accessRule(value.AccessRule),
+		ReceivedAt:            value.ReceivedAt,
+		ExpiresAt:             value.ExpiresAt,
+		Decision:              optString(value.Decision),
+		DecidedAt:             optDateTimeNull(value.DecidedAt),
+		RevokedAt:             optDateTimeNull(value.RevokedAt),
+		ExpiryNotice:          optExpiryNotice(value.ExpiryNotice),
+		RevocableFrom:         optDateTimeNull(value.RevocableFrom),
+	}, nil
+}
+
+// ToInvitationResponse renders one invitation.
+func ToInvitationResponse(value view.InvitationView) (*oas.InvitationResponse, error) {
+	item, err := ToInvitation(value)
+	if err != nil {
+		return nil, err
+	}
+
+	return &oas.InvitationResponse{Item: item}, nil
+}
+
+// ToInvitationList renders one page of invitations of both kinds with the
+// resolved page it came from, and fails rather than publish a partial page
+// when one invitation cannot be shown.
+func ToInvitationList(
+	items []view.InvitationView,
+	pager paging.PagerParams,
+	total int,
+) (*oas.ListInvitationsResponse, error) {
+	rendered := make([]oas.Invitation, len(items))
+
+	for index, item := range items {
+		invitation, err := ToInvitation(item)
+		if err != nil {
+			return nil, err
+		}
+
+		rendered[index] = invitation
+	}
+
+	return &oas.ListInvitationsResponse{Items: rendered, Pager: ToPager(pager, total)}, nil
+}
+
+func invitationSeats(values []view.InvitationSeatView) []oas.InvitationSeat {
+	seats := make([]oas.InvitationSeat, len(values))
+
+	for index, value := range values {
+		var previousHolder oas.OptVaultParticipant
+		if previous, ok := value.PreviousHolder.Get(); ok {
+			previousHolder = oas.NewOptVaultParticipant(vaultParticipant(previous))
+		}
+
+		seats[index] = oas.InvitationSeat{
+			Seat:           value.Seat,
+			Required:       value.Required,
+			Holder:         vaultParticipant(value.Holder),
+			PreviousHolder: previousHolder,
+		}
+	}
+
+	return seats
+}
+
+func invitationWarnings(values []view.InvitationWarningView) []oas.InvitationWarning {
+	warnings := make([]oas.InvitationWarning, len(values))
+	for index, value := range values {
+		warnings[index] = oas.InvitationWarning{Kind: value.Kind, SignerID: value.SignerID}
+	}
+
+	return warnings
+}
+
+func optExpiryNotice(value null.Null[view.ExpiryNoticeView]) oas.OptExpiryNotice {
+	notice, ok := value.Get()
+	if !ok {
+		var none oas.OptExpiryNotice
+
+		return none
+	}
+
+	accepted := uuidsFrom(notice.AcceptedBy)
+	if accepted == nil {
+		accepted = []uuid.UUID{}
+	}
+
+	return oas.NewOptExpiryNotice(oas.ExpiryNotice{ReceivedAt: notice.ReceivedAt, AcceptedBy: accepted})
+}
+
+func optDateTimeNull(value null.Null[time.Time]) oas.OptDateTime {
+	if !value.Valid {
+		return oas.OptDateTime{Value: time.Time{}, Set: false}
+	}
+
+	return oas.NewOptDateTime(value.Val)
+}
+
+// depth is a version's depth as the contract writes it, refused past the
+// deepest version the node stores.
+func depth(value uint64) (int64, error) {
+	if value > vault.MaxSequence {
+		return 0, werr.Wrapf(errorz.BackendFailure, "version depth %d is deeper than any the node stores", value)
+	}
+
+	return int64(value), nil
+}

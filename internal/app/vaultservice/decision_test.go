@@ -92,7 +92,7 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 	// The answer a manager receives is the row that was committed, projected:
 	// the acceptance bytes and the artifact hash are storage and stay there.
 	require.Equal(t, string(vault.StateAccepted), result.Item.State)
-	require.Equal(t, testNow(), result.Item.DecidedAt)
+	require.Equal(t, null.From(testNow()), result.Item.DecidedAt)
 
 	require.Equal(t, 2, manager.doCalls, "authorization and the atomic decision each use one transaction")
 	require.Equal(t, 1, identity.signCalls)
@@ -186,7 +186,7 @@ func TestDecideSignsAcceptanceOverVaultHash(t *testing.T) {
 			require.Equal(t, want, decoded.Decision)
 			require.Equal(t, repo.updated.Acceptance.DecidedAt.UnixMilli(), decoded.DecidedAtUnixMs,
 				"the signed decision time is not the one the row stores")
-			require.Equal(t, repo.updated.Acceptance.DecidedAt, result.Item.DecidedAt,
+			require.Equal(t, null.From(repo.updated.Acceptance.DecidedAt), result.Item.DecidedAt,
 				"the answer is not the decision the row committed")
 		})
 	}
@@ -343,7 +343,7 @@ func TestDecideDiscardsTheUnusedSignatureWhenTheRowWasDecidedFirst(t *testing.T)
 	)
 	require.NoError(t, err)
 
-	require.Equal(t, winner.Acceptance.DecidedAt, result.Item.DecidedAt,
+	require.Equal(t, null.From(winner.Acceptance.DecidedAt), result.Item.DecidedAt,
 		"the answer is not the decision the winning row committed")
 	require.Equal(t, string(vault.StateAccepted), result.Item.State)
 	require.Equal(t, 1, identity.signCalls, "the signature was produced, and then discarded")
@@ -518,9 +518,9 @@ func TestTheAuditEventIsTimedByTheArtifactNotByTheCommit(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	require.Equal(t, testNow(), result.Item.DecidedAt)
+	require.Equal(t, null.From(testNow()), result.Item.DecidedAt)
 	require.Len(t, auditor.appends, 1)
-	require.Equal(t, result.Item.DecidedAt, auditor.appends[0].occurredAt,
+	require.Equal(t, result.Item.DecidedAt.Val, auditor.appends[0].occurredAt,
 		"the audit link is timed by the commit rather than by the artifact it records")
 	require.NotEqual(t, clock.instant, auditor.appends[0].occurredAt,
 		"the clock did not move during signing — the test proves nothing")

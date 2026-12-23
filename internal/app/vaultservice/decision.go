@@ -2,8 +2,10 @@ package vaultservice
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
@@ -67,7 +69,7 @@ func (s *Service) DecideAuthenticated(
 	}
 
 	if settled {
-		return s.respMapper.ToOneResp(current), nil
+		return s.decidedInvitation(ctx, vaultID)
 	}
 
 	proposed := newProposedDecision(current, decision, signedAt)
@@ -106,7 +108,19 @@ func (s *Service) DecideAuthenticated(
 		)
 	}
 
-	return s.respMapper.ToOneResp(updated), nil
+	return s.decidedInvitation(ctx, vaultID)
+}
+
+// decidedInvitation answers a decision on a first version with its
+// invitation as the managers' list shows it once the decision is committed:
+// this signer's own row, read back.
+func (s *Service) decidedInvitation(ctx context.Context, vaultID ids.VaultID) (DecideResp, error) {
+	decided, err := s.readInvitation(ctx, ids.InvitationID(vaultID), null.From(vault.InvitationKindVault))
+	if err != nil {
+		return DecideResp{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "reading the decided invitation")
+	}
+
+	return decided, nil
 }
 
 // settle answers every situation in which no new decision is written.

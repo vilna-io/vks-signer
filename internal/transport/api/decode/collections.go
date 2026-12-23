@@ -41,10 +41,19 @@ func ToVaultListDTO(params oas.ListVaultsParams) vaultservice.ListDTO {
 	}
 }
 
-// ToInvitationListDTO fixes the invitation projection to invited vaults.
+// ToInvitationListDTO reads the invitation page request: the shown states to
+// filter by, the page and the sort.
 func ToInvitationListDTO(params oas.ListInvitationsParams) vaultservice.ListDTO {
+	var states []string
+	if len(params.State) > 0 {
+		states = make([]string, len(params.State))
+		for index, state := range params.State {
+			states[index] = string(state)
+		}
+	}
+
 	return vaultservice.ListDTO{
-		Filter: vaultservice.Filter{States: []string{"invited"}},
+		Filter: vaultservice.Filter{States: states},
 		Pagination: vaultservice.Pagination{
 			SortBy: invitationSort(params.Sort.Or("")),
 			Limit:  int(params.Limit.Or(0)),
@@ -103,10 +112,6 @@ func invitationSort(value oas.InvitationSort) paging.SortField {
 		return "expires_at"
 	case oas.InvitationSortMinusExpiresAt:
 		return "-expires_at"
-	case oas.InvitationSortState:
-		return sortState
-	case oas.InvitationSortMinusState:
-		return sortStateDesc
 	default:
 		return sortInvalid
 	}

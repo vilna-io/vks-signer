@@ -58,6 +58,68 @@ func (s *APIState) UnmarshalText(data []byte) error {
 	}
 }
 
+// The managers' confirmations for accepting a later vault version. For kind `replacement` every field
+// is required, and a missing field is refused with `invitation.marks_missing`. For kind `vault` the
+// body may be omitted, and a well-formed body is ignored; an unknown field or a malformed value is
+// refused with 400 `request.invalid` for either kind.
+// Ref: #/components/schemas/AcceptInvitationRequest
+type AcceptInvitationRequest struct {
+	// The version hash the managers confirmed with the administrators of every other participant. Must
+	// equal the invitation's `vault_hash`; a different hash is refused with `invitation.marks_missing`.
+	VersionHashConfirmed OptHash `json:"version_hash_confirmed"`
+	// Must be `true`: the managers confirmed with their administrators that the fingerprints of every new
+	// holder are the ones those nodes show. Any other value is refused with `invitation.marks_missing`.
+	NewHoldersConfirmed OptBool `json:"new_holders_confirmed"`
+	// Exactly the invitation's `removed_participants`: for each one, its administrator, or the vault owner
+	// when that administrator is unreachable, confirmed that the node is lost or leaves with this version.
+	// A list that differs from the removed set is refused with `invitation.marks_missing`.
+	RemovedParticipantsConfirmed []uuid.UUID `json:"removed_participants_confirmed"`
+	// Exactly the invitation's `accounts_losing_signing`: the managers confirm that these accounts lose
+	// signing once this version is in force. A list that differs is refused with
+	// `invitation.accounts_unconfirmed`.
+	AccountsLosingSigningConfirmed []uuid.UUID `json:"accounts_losing_signing_confirmed"`
+}
+
+// GetVersionHashConfirmed returns the value of VersionHashConfirmed.
+func (s *AcceptInvitationRequest) GetVersionHashConfirmed() OptHash {
+	return s.VersionHashConfirmed
+}
+
+// GetNewHoldersConfirmed returns the value of NewHoldersConfirmed.
+func (s *AcceptInvitationRequest) GetNewHoldersConfirmed() OptBool {
+	return s.NewHoldersConfirmed
+}
+
+// GetRemovedParticipantsConfirmed returns the value of RemovedParticipantsConfirmed.
+func (s *AcceptInvitationRequest) GetRemovedParticipantsConfirmed() []uuid.UUID {
+	return s.RemovedParticipantsConfirmed
+}
+
+// GetAccountsLosingSigningConfirmed returns the value of AccountsLosingSigningConfirmed.
+func (s *AcceptInvitationRequest) GetAccountsLosingSigningConfirmed() []uuid.UUID {
+	return s.AccountsLosingSigningConfirmed
+}
+
+// SetVersionHashConfirmed sets the value of VersionHashConfirmed.
+func (s *AcceptInvitationRequest) SetVersionHashConfirmed(val OptHash) {
+	s.VersionHashConfirmed = val
+}
+
+// SetNewHoldersConfirmed sets the value of NewHoldersConfirmed.
+func (s *AcceptInvitationRequest) SetNewHoldersConfirmed(val OptBool) {
+	s.NewHoldersConfirmed = val
+}
+
+// SetRemovedParticipantsConfirmed sets the value of RemovedParticipantsConfirmed.
+func (s *AcceptInvitationRequest) SetRemovedParticipantsConfirmed(val []uuid.UUID) {
+	s.RemovedParticipantsConfirmed = val
+}
+
+// SetAccountsLosingSigningConfirmed sets the value of AccountsLosingSigningConfirmed.
+func (s *AcceptInvitationRequest) SetAccountsLosingSigningConfirmed(val []uuid.UUID) {
+	s.AccountsLosingSigningConfirmed = val
+}
+
 // The vault access structure carried by the manifest, exposed for display. The signer does not
 // re-derive quorums from this projection.
 // Ref: #/components/schemas/AccessRule
@@ -2023,6 +2085,22 @@ func (s *ConfirmMeTOTPSetupRequest) SetSetupID(val uuid.UUID) {
 	s.SetupID = val
 }
 
+// Ref: #/components/schemas/ConfirmRemovalRequest
+type ConfirmRemovalRequest struct {
+	// The hash of the version that removes this signer, as the administrators confirmed it.
+	VaultHash Hash `json:"vault_hash"`
+}
+
+// GetVaultHash returns the value of VaultHash.
+func (s *ConfirmRemovalRequest) GetVaultHash() Hash {
+	return s.VaultHash
+}
+
+// SetVaultHash sets the value of VaultHash.
+func (s *ConfirmRemovalRequest) SetVaultHash(val Hash) {
+	s.VaultHash = val
+}
+
 // Ref: #/components/schemas/Confirmation
 // Confirmation represents sum type.
 type Confirmation struct {
@@ -2169,6 +2247,7 @@ func (*ConflictProblem) beginHubPairingRes()          {}
 func (*ConflictProblem) changeMePasswordRes()         {}
 func (*ConflictProblem) confirmHubPairingRes()        {}
 func (*ConflictProblem) confirmMeTOTPSetupRes()       {}
+func (*ConflictProblem) confirmVaultRemovalRes()      {}
 func (*ConflictProblem) createMeTOTPSetupRes()        {}
 func (*ConflictProblem) createSessionRes()            {}
 func (*ConflictProblem) createUserRes()               {}
@@ -4023,6 +4102,36 @@ func (s *EVMTransferViewKind) UnmarshalText(data []byte) error {
 
 type EnrollmentChallenge []byte
 
+// The hub's notice that the version's deadline passed before every participant accepted it, with the
+// participants whose acceptances the hub holds. A revocation is possible only after this notice
+// arrived.
+// Ref: #/components/schemas/ExpiryNotice
+type ExpiryNotice struct {
+	ReceivedAt time.Time `json:"received_at"`
+	// Signer ids of the participants whose acceptances the hub reported.
+	AcceptedBy []uuid.UUID `json:"accepted_by"`
+}
+
+// GetReceivedAt returns the value of ReceivedAt.
+func (s *ExpiryNotice) GetReceivedAt() time.Time {
+	return s.ReceivedAt
+}
+
+// GetAcceptedBy returns the value of AcceptedBy.
+func (s *ExpiryNotice) GetAcceptedBy() []uuid.UUID {
+	return s.AcceptedBy
+}
+
+// SetReceivedAt sets the value of ReceivedAt.
+func (s *ExpiryNotice) SetReceivedAt(val time.Time) {
+	s.ReceivedAt = val
+}
+
+// SetAcceptedBy sets the value of AcceptedBy.
+func (s *ExpiryNotice) SetAcceptedBy(val []uuid.UUID) {
+	s.AcceptedBy = val
+}
+
 type Fingerprint string
 
 // Ref: #/components/schemas/ForbiddenProblem
@@ -4103,6 +4212,7 @@ func (*ForbiddenProblem) cancelHubPairingRes()         {}
 func (*ForbiddenProblem) changeMePasswordRes()         {}
 func (*ForbiddenProblem) confirmHubPairingRes()        {}
 func (*ForbiddenProblem) confirmMeTOTPSetupRes()       {}
+func (*ForbiddenProblem) confirmVaultRemovalRes()      {}
 func (*ForbiddenProblem) createMeTOTPSetupRes()        {}
 func (*ForbiddenProblem) createSessionRes()            {}
 func (*ForbiddenProblem) createUserRes()               {}
@@ -4133,6 +4243,7 @@ func (*ForbiddenProblem) rejectInvitationRes()         {}
 func (*ForbiddenProblem) rejectTransactionRes()        {}
 func (*ForbiddenProblem) replaceRPCSourceRes()         {}
 func (*ForbiddenProblem) resetUserAccessRes()          {}
+func (*ForbiddenProblem) revokeInvitationRes()         {}
 func (*ForbiddenProblem) updateAuthSettingsRes()       {}
 func (*ForbiddenProblem) updateSettingsRes()           {}
 func (*ForbiddenProblem) verifyCurrentSessionTOTPRes() {}
@@ -4856,6 +4967,7 @@ func (*InvalidRequestProblem) cancelHubPairingRes()         {}
 func (*InvalidRequestProblem) changeMePasswordRes()         {}
 func (*InvalidRequestProblem) confirmHubPairingRes()        {}
 func (*InvalidRequestProblem) confirmMeTOTPSetupRes()       {}
+func (*InvalidRequestProblem) confirmVaultRemovalRes()      {}
 func (*InvalidRequestProblem) createMeTOTPSetupRes()        {}
 func (*InvalidRequestProblem) createSessionRes()            {}
 func (*InvalidRequestProblem) createUserRes()               {}
@@ -4886,9 +4998,326 @@ func (*InvalidRequestProblem) rejectInvitationRes()         {}
 func (*InvalidRequestProblem) rejectTransactionRes()        {}
 func (*InvalidRequestProblem) replaceRPCSourceRes()         {}
 func (*InvalidRequestProblem) resetUserAccessRes()          {}
+func (*InvalidRequestProblem) revokeInvitationRes()         {}
 func (*InvalidRequestProblem) updateAuthSettingsRes()       {}
 func (*InvalidRequestProblem) updateSettingsRes()           {}
 func (*InvalidRequestProblem) verifyCurrentSessionTOTPRes() {}
+
+// One vault version this signer was asked to decide on. Kind `vault` is the first version of a vault,
+// the invitation to join it; its `invitation_id` equals its `vault_id`. Kind `replacement` is a later
+// version that changes holders of some seats of the previous version, including one that brings this
+// signer into an existing vault; it has its own `invitation_id`. A version is in force only once every
+// participant accepted it. Clients ignore unknown members.
+// Ref: #/components/schemas/Invitation
+type Invitation struct {
+	InvitationID uuid.UUID `json:"invitation_id"`
+	// Known values: `vault` (the first version of a vault) and `replacement` (a later version). New values
+	// may be added; do not offer a decision on an unrecognized kind.
+	Kind    string    `json:"kind"`
+	VaultID uuid.UUID `json:"vault_id"`
+	// The version's depth in the vault's chain of versions; 0 for the first version.
+	Sequence int64 `json:"sequence"`
+	// The hash of this version's manifest. Before accepting, confirm with the administrators of the other
+	// participants that every one of them shows the same hash.
+	VaultHash Hash `json:"vault_hash"`
+	// The hash of the version this one replaces. Present for kind `replacement`.
+	PreviousVaultHash OptHash         `json:"previous_vault_hash"`
+	State             InvitationState `json:"state"`
+	// Every seat of this version with its holder, and its previous holder where it changes.
+	Seats []InvitationSeat `json:"seats"`
+	// Signer ids of the participants of the previous version that this version removes. Empty for kind
+	// `vault`.
+	RemovedParticipants []uuid.UUID         `json:"removed_participants"`
+	Warnings            []InvitationWarning `json:"warnings"`
+	// Ids of this vault's accounts that would lose signing once this version is in force: the holders that
+	// keep their seats would no longer satisfy the access rule of the account's own version. This signer
+	// computes the list from the vault versions and accounts it holds. Accepting requires confirming
+	// exactly this list. Empty for kind `vault`.
+	AccountsLosingSigning []uuid.UUID `json:"accounts_losing_signing"`
+	AccessRule            AccessRule  `json:"access_rule"`
+	ReceivedAt            time.Time   `json:"received_at"`
+	// The deadline for decisions on this version, by this signer's clock.
+	ExpiresAt time.Time `json:"expires_at"`
+	// This signer's decision on the version. Known values: `accepted` and `rejected`. Absent until one is
+	// recorded. New values may be added; clients must accept values not listed here.
+	Decision OptString `json:"decision"`
+	// When this signer's decision was recorded. Absent until one is recorded.
+	DecidedAt OptDateTime `json:"decided_at"`
+	// When this signer's managers revoked the acceptance. The acceptance itself stays signed.
+	RevokedAt    OptDateTime     `json:"revoked_at"`
+	ExpiryNotice OptExpiryNotice `json:"expiry_notice"`
+	// The earliest moment, 20 minutes after `expires_at`, at which this signer allows its managers to
+	// revoke the acceptance. Present while the invitation is accepted, not final and not withdrawn; a
+	// revocation also needs the hub's expiry notice.
+	RevocableFrom OptDateTime `json:"revocable_from"`
+}
+
+// GetInvitationID returns the value of InvitationID.
+func (s *Invitation) GetInvitationID() uuid.UUID {
+	return s.InvitationID
+}
+
+// GetKind returns the value of Kind.
+func (s *Invitation) GetKind() string {
+	return s.Kind
+}
+
+// GetVaultID returns the value of VaultID.
+func (s *Invitation) GetVaultID() uuid.UUID {
+	return s.VaultID
+}
+
+// GetSequence returns the value of Sequence.
+func (s *Invitation) GetSequence() int64 {
+	return s.Sequence
+}
+
+// GetVaultHash returns the value of VaultHash.
+func (s *Invitation) GetVaultHash() Hash {
+	return s.VaultHash
+}
+
+// GetPreviousVaultHash returns the value of PreviousVaultHash.
+func (s *Invitation) GetPreviousVaultHash() OptHash {
+	return s.PreviousVaultHash
+}
+
+// GetState returns the value of State.
+func (s *Invitation) GetState() InvitationState {
+	return s.State
+}
+
+// GetSeats returns the value of Seats.
+func (s *Invitation) GetSeats() []InvitationSeat {
+	return s.Seats
+}
+
+// GetRemovedParticipants returns the value of RemovedParticipants.
+func (s *Invitation) GetRemovedParticipants() []uuid.UUID {
+	return s.RemovedParticipants
+}
+
+// GetWarnings returns the value of Warnings.
+func (s *Invitation) GetWarnings() []InvitationWarning {
+	return s.Warnings
+}
+
+// GetAccountsLosingSigning returns the value of AccountsLosingSigning.
+func (s *Invitation) GetAccountsLosingSigning() []uuid.UUID {
+	return s.AccountsLosingSigning
+}
+
+// GetAccessRule returns the value of AccessRule.
+func (s *Invitation) GetAccessRule() AccessRule {
+	return s.AccessRule
+}
+
+// GetReceivedAt returns the value of ReceivedAt.
+func (s *Invitation) GetReceivedAt() time.Time {
+	return s.ReceivedAt
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *Invitation) GetExpiresAt() time.Time {
+	return s.ExpiresAt
+}
+
+// GetDecision returns the value of Decision.
+func (s *Invitation) GetDecision() OptString {
+	return s.Decision
+}
+
+// GetDecidedAt returns the value of DecidedAt.
+func (s *Invitation) GetDecidedAt() OptDateTime {
+	return s.DecidedAt
+}
+
+// GetRevokedAt returns the value of RevokedAt.
+func (s *Invitation) GetRevokedAt() OptDateTime {
+	return s.RevokedAt
+}
+
+// GetExpiryNotice returns the value of ExpiryNotice.
+func (s *Invitation) GetExpiryNotice() OptExpiryNotice {
+	return s.ExpiryNotice
+}
+
+// GetRevocableFrom returns the value of RevocableFrom.
+func (s *Invitation) GetRevocableFrom() OptDateTime {
+	return s.RevocableFrom
+}
+
+// SetInvitationID sets the value of InvitationID.
+func (s *Invitation) SetInvitationID(val uuid.UUID) {
+	s.InvitationID = val
+}
+
+// SetKind sets the value of Kind.
+func (s *Invitation) SetKind(val string) {
+	s.Kind = val
+}
+
+// SetVaultID sets the value of VaultID.
+func (s *Invitation) SetVaultID(val uuid.UUID) {
+	s.VaultID = val
+}
+
+// SetSequence sets the value of Sequence.
+func (s *Invitation) SetSequence(val int64) {
+	s.Sequence = val
+}
+
+// SetVaultHash sets the value of VaultHash.
+func (s *Invitation) SetVaultHash(val Hash) {
+	s.VaultHash = val
+}
+
+// SetPreviousVaultHash sets the value of PreviousVaultHash.
+func (s *Invitation) SetPreviousVaultHash(val OptHash) {
+	s.PreviousVaultHash = val
+}
+
+// SetState sets the value of State.
+func (s *Invitation) SetState(val InvitationState) {
+	s.State = val
+}
+
+// SetSeats sets the value of Seats.
+func (s *Invitation) SetSeats(val []InvitationSeat) {
+	s.Seats = val
+}
+
+// SetRemovedParticipants sets the value of RemovedParticipants.
+func (s *Invitation) SetRemovedParticipants(val []uuid.UUID) {
+	s.RemovedParticipants = val
+}
+
+// SetWarnings sets the value of Warnings.
+func (s *Invitation) SetWarnings(val []InvitationWarning) {
+	s.Warnings = val
+}
+
+// SetAccountsLosingSigning sets the value of AccountsLosingSigning.
+func (s *Invitation) SetAccountsLosingSigning(val []uuid.UUID) {
+	s.AccountsLosingSigning = val
+}
+
+// SetAccessRule sets the value of AccessRule.
+func (s *Invitation) SetAccessRule(val AccessRule) {
+	s.AccessRule = val
+}
+
+// SetReceivedAt sets the value of ReceivedAt.
+func (s *Invitation) SetReceivedAt(val time.Time) {
+	s.ReceivedAt = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *Invitation) SetExpiresAt(val time.Time) {
+	s.ExpiresAt = val
+}
+
+// SetDecision sets the value of Decision.
+func (s *Invitation) SetDecision(val OptString) {
+	s.Decision = val
+}
+
+// SetDecidedAt sets the value of DecidedAt.
+func (s *Invitation) SetDecidedAt(val OptDateTime) {
+	s.DecidedAt = val
+}
+
+// SetRevokedAt sets the value of RevokedAt.
+func (s *Invitation) SetRevokedAt(val OptDateTime) {
+	s.RevokedAt = val
+}
+
+// SetExpiryNotice sets the value of ExpiryNotice.
+func (s *Invitation) SetExpiryNotice(val OptExpiryNotice) {
+	s.ExpiryNotice = val
+}
+
+// SetRevocableFrom sets the value of RevocableFrom.
+func (s *Invitation) SetRevocableFrom(val OptDateTime) {
+	s.RevocableFrom = val
+}
+
+// Ref: #/components/schemas/InvitationResponse
+type InvitationResponse struct {
+	Item Invitation `json:"item"`
+}
+
+// GetItem returns the value of Item.
+func (s *InvitationResponse) GetItem() Invitation {
+	return s.Item
+}
+
+// SetItem sets the value of Item.
+func (s *InvitationResponse) SetItem(val Invitation) {
+	s.Item = val
+}
+
+func (*InvitationResponse) acceptInvitationRes() {}
+func (*InvitationResponse) getInvitationRes()    {}
+func (*InvitationResponse) rejectInvitationRes() {}
+func (*InvitationResponse) revokeInvitationRes() {}
+
+// One seat of the proposed vault version and who holds it. A seat is the name a share of the vault's
+// key is bound to; it outlives the signer holding it.
+// Ref: #/components/schemas/InvitationSeat
+type InvitationSeat struct {
+	// The seat's name: `urn:vks:seat:` followed by a UUID, or `urn:vks:signer:` followed by the signer id
+	// of the participant a first version gave it to.
+	Seat string `json:"seat"`
+	// Whether the access rule names this seat as mandatory.
+	Required bool `json:"required"`
+	// The participant holding this seat in the proposed version.
+	Holder VaultParticipant `json:"holder"`
+	// The participant that held this seat in the previous version. Present only when the proposed version
+	// gives the seat to a new holder; compare both holders' fingerprints with their administrators before
+	// accepting.
+	PreviousHolder OptVaultParticipant `json:"previous_holder"`
+}
+
+// GetSeat returns the value of Seat.
+func (s *InvitationSeat) GetSeat() string {
+	return s.Seat
+}
+
+// GetRequired returns the value of Required.
+func (s *InvitationSeat) GetRequired() bool {
+	return s.Required
+}
+
+// GetHolder returns the value of Holder.
+func (s *InvitationSeat) GetHolder() VaultParticipant {
+	return s.Holder
+}
+
+// GetPreviousHolder returns the value of PreviousHolder.
+func (s *InvitationSeat) GetPreviousHolder() OptVaultParticipant {
+	return s.PreviousHolder
+}
+
+// SetSeat sets the value of Seat.
+func (s *InvitationSeat) SetSeat(val string) {
+	s.Seat = val
+}
+
+// SetRequired sets the value of Required.
+func (s *InvitationSeat) SetRequired(val bool) {
+	s.Required = val
+}
+
+// SetHolder sets the value of Holder.
+func (s *InvitationSeat) SetHolder(val VaultParticipant) {
+	s.Holder = val
+}
+
+// SetPreviousHolder sets the value of PreviousHolder.
+func (s *InvitationSeat) SetPreviousHolder(val OptVaultParticipant) {
+	s.PreviousHolder = val
+}
 
 type InvitationSort string
 
@@ -4897,8 +5326,6 @@ const (
 	InvitationSortMinusReceivedAt InvitationSort = "-received_at"
 	InvitationSortExpiresAt       InvitationSort = "expires_at"
 	InvitationSortMinusExpiresAt  InvitationSort = "-expires_at"
-	InvitationSortState           InvitationSort = "state"
-	InvitationSortMinusState      InvitationSort = "-state"
 )
 
 // AllValues returns all InvitationSort values.
@@ -4908,8 +5335,6 @@ func (InvitationSort) AllValues() []InvitationSort {
 		InvitationSortMinusReceivedAt,
 		InvitationSortExpiresAt,
 		InvitationSortMinusExpiresAt,
-		InvitationSortState,
-		InvitationSortMinusState,
 	}
 }
 
@@ -4923,10 +5348,6 @@ func (s InvitationSort) MarshalText() ([]byte, error) {
 	case InvitationSortExpiresAt:
 		return []byte(s), nil
 	case InvitationSortMinusExpiresAt:
-		return []byte(s), nil
-	case InvitationSortState:
-		return []byte(s), nil
-	case InvitationSortMinusState:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -4948,15 +5369,111 @@ func (s *InvitationSort) UnmarshalText(data []byte) error {
 	case InvitationSortMinusExpiresAt:
 		*s = InvitationSortMinusExpiresAt
 		return nil
-	case InvitationSortState:
-		*s = InvitationSortState
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+type InvitationState string
+
+type InvitationStatesItem string
+
+const (
+	InvitationStatesItemPending   InvitationStatesItem = "pending"
+	InvitationStatesItemAccepted  InvitationStatesItem = "accepted"
+	InvitationStatesItemRejected  InvitationStatesItem = "rejected"
+	InvitationStatesItemExpired   InvitationStatesItem = "expired"
+	InvitationStatesItemFinal     InvitationStatesItem = "final"
+	InvitationStatesItemWithdrawn InvitationStatesItem = "withdrawn"
+)
+
+// AllValues returns all InvitationStatesItem values.
+func (InvitationStatesItem) AllValues() []InvitationStatesItem {
+	return []InvitationStatesItem{
+		InvitationStatesItemPending,
+		InvitationStatesItemAccepted,
+		InvitationStatesItemRejected,
+		InvitationStatesItemExpired,
+		InvitationStatesItemFinal,
+		InvitationStatesItemWithdrawn,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s InvitationStatesItem) MarshalText() ([]byte, error) {
+	switch s {
+	case InvitationStatesItemPending:
+		return []byte(s), nil
+	case InvitationStatesItemAccepted:
+		return []byte(s), nil
+	case InvitationStatesItemRejected:
+		return []byte(s), nil
+	case InvitationStatesItemExpired:
+		return []byte(s), nil
+	case InvitationStatesItemFinal:
+		return []byte(s), nil
+	case InvitationStatesItemWithdrawn:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *InvitationStatesItem) UnmarshalText(data []byte) error {
+	switch InvitationStatesItem(data) {
+	case InvitationStatesItemPending:
+		*s = InvitationStatesItemPending
 		return nil
-	case InvitationSortMinusState:
-		*s = InvitationSortMinusState
+	case InvitationStatesItemAccepted:
+		*s = InvitationStatesItemAccepted
+		return nil
+	case InvitationStatesItemRejected:
+		*s = InvitationStatesItemRejected
+		return nil
+	case InvitationStatesItemExpired:
+		*s = InvitationStatesItemExpired
+		return nil
+	case InvitationStatesItemFinal:
+		*s = InvitationStatesItemFinal
+		return nil
+	case InvitationStatesItemWithdrawn:
+		*s = InvitationStatesItemWithdrawn
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// Something the managers must weigh before deciding.
+// Ref: #/components/schemas/InvitationWarning
+type InvitationWarning struct {
+	// What the warning is about. Known value: `keeps_removed_participant`, the version keeps a participant
+	// that a version already accepted by this signer's managers removed. New values may be added; show an
+	// unrecognized value as a generic warning.
+	Kind string `json:"kind"`
+	// The participant the warning concerns.
+	SignerID uuid.UUID `json:"signer_id"`
+}
+
+// GetKind returns the value of Kind.
+func (s *InvitationWarning) GetKind() string {
+	return s.Kind
+}
+
+// GetSignerID returns the value of SignerID.
+func (s *InvitationWarning) GetSignerID() uuid.UUID {
+	return s.SignerID
+}
+
+// SetKind sets the value of Kind.
+func (s *InvitationWarning) SetKind(val string) {
+	s.Kind = val
+}
+
+// SetSignerID sets the value of SignerID.
+func (s *InvitationWarning) SetSignerID(val uuid.UUID) {
+	s.SignerID = val
 }
 
 // Ref: #/components/schemas/IssuanceCacheControl
@@ -5050,16 +5567,15 @@ func (s *ListAuditEventsResponse) SetPager(val Pager) {
 
 func (*ListAuditEventsResponse) listAuditEventsRes() {}
 
-// One page of open invitations — vaults in state `invited`, the only state this route lists.
-// Accepted, rejected and expired vaults live on `GET /vaults`, not here.
+// One page of invitations of both kinds, in every state the filter admits.
 // Ref: #/components/schemas/ListInvitationsResponse
 type ListInvitationsResponse struct {
-	Items []Vault `json:"items"`
-	Pager Pager   `json:"pager"`
+	Items []Invitation `json:"items"`
+	Pager Pager        `json:"pager"`
 }
 
 // GetItems returns the value of Items.
-func (s *ListInvitationsResponse) GetItems() []Vault {
+func (s *ListInvitationsResponse) GetItems() []Invitation {
 	return s.Items
 }
 
@@ -5069,7 +5585,7 @@ func (s *ListInvitationsResponse) GetPager() Pager {
 }
 
 // SetItems sets the value of Items.
-func (s *ListInvitationsResponse) SetItems(val []Vault) {
+func (s *ListInvitationsResponse) SetItems(val []Invitation) {
 	s.Items = val
 }
 
@@ -5577,6 +6093,7 @@ func (*NotFoundProblem) activateCurrentSessionRes()   {}
 func (*NotFoundProblem) approveTransactionRes()       {}
 func (*NotFoundProblem) changeMePasswordRes()         {}
 func (*NotFoundProblem) confirmMeTOTPSetupRes()       {}
+func (*NotFoundProblem) confirmVaultRemovalRes()      {}
 func (*NotFoundProblem) createMeTOTPSetupRes()        {}
 func (*NotFoundProblem) createSessionRes()            {}
 func (*NotFoundProblem) createUserRes()               {}
@@ -5596,8 +6113,55 @@ func (*NotFoundProblem) listUsersRes()                {}
 func (*NotFoundProblem) rejectInvitationRes()         {}
 func (*NotFoundProblem) rejectTransactionRes()        {}
 func (*NotFoundProblem) resetUserAccessRes()          {}
+func (*NotFoundProblem) revokeInvitationRes()         {}
 func (*NotFoundProblem) updateAuthSettingsRes()       {}
 func (*NotFoundProblem) verifyCurrentSessionTOTPRes() {}
+
+// NewOptAcceptInvitationRequest returns new OptAcceptInvitationRequest with value set to v.
+func NewOptAcceptInvitationRequest(v AcceptInvitationRequest) OptAcceptInvitationRequest {
+	return OptAcceptInvitationRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptAcceptInvitationRequest is optional AcceptInvitationRequest.
+type OptAcceptInvitationRequest struct {
+	Value AcceptInvitationRequest
+	Set   bool
+}
+
+// IsSet returns true if OptAcceptInvitationRequest was set.
+func (o OptAcceptInvitationRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptAcceptInvitationRequest) Reset() {
+	var v AcceptInvitationRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptAcceptInvitationRequest) SetTo(v AcceptInvitationRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptAcceptInvitationRequest) Get() (v AcceptInvitationRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptAcceptInvitationRequest) Or(d AcceptInvitationRequest) AcceptInvitationRequest {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
 
 // NewOptAccountSort returns new OptAccountSort with value set to v.
 func NewOptAccountSort(v AccountSort) OptAccountSort {
@@ -5737,6 +6301,52 @@ func (o OptAuditEventSort) Or(d AuditEventSort) AuditEventSort {
 	return d
 }
 
+// NewOptBool returns new OptBool with value set to v.
+func NewOptBool(v bool) OptBool {
+	return OptBool{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptBool is optional bool.
+type OptBool struct {
+	Value bool
+	Set   bool
+}
+
+// IsSet returns true if OptBool was set.
+func (o OptBool) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptBool) Reset() {
+	var v bool
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptBool) SetTo(v bool) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptBool) Get() (v bool, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptBool) Or(d bool) bool {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptConfirmation returns new OptConfirmation with value set to v.
 func NewOptConfirmation(v Confirmation) OptConfirmation {
 	return OptConfirmation{
@@ -5869,6 +6479,52 @@ func (o OptDecisionSource) Get() (v DecisionSource, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptDecisionSource) Or(d DecisionSource) DecisionSource {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptExpiryNotice returns new OptExpiryNotice with value set to v.
+func NewOptExpiryNotice(v ExpiryNotice) OptExpiryNotice {
+	return OptExpiryNotice{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptExpiryNotice is optional ExpiryNotice.
+type OptExpiryNotice struct {
+	Value ExpiryNotice
+	Set   bool
+}
+
+// IsSet returns true if OptExpiryNotice was set.
+func (o OptExpiryNotice) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptExpiryNotice) Reset() {
+	var v ExpiryNotice
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptExpiryNotice) SetTo(v ExpiryNotice) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptExpiryNotice) Get() (v ExpiryNotice, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptExpiryNotice) Or(d ExpiryNotice) ExpiryNotice {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -6243,6 +6899,52 @@ func (o OptReleaseVersion) Or(d ReleaseVersion) ReleaseVersion {
 	return d
 }
 
+// NewOptRemovalRecord returns new OptRemovalRecord with value set to v.
+func NewOptRemovalRecord(v RemovalRecord) OptRemovalRecord {
+	return OptRemovalRecord{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptRemovalRecord is optional RemovalRecord.
+type OptRemovalRecord struct {
+	Value RemovalRecord
+	Set   bool
+}
+
+// IsSet returns true if OptRemovalRecord was set.
+func (o OptRemovalRecord) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptRemovalRecord) Reset() {
+	var v RemovalRecord
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptRemovalRecord) SetTo(v RemovalRecord) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptRemovalRecord) Get() (v RemovalRecord, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptRemovalRecord) Or(d RemovalRecord) RemovalRecord {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptReplaceRPCSourceRequestHeaders returns new OptReplaceRPCSourceRequestHeaders with value set to v.
 func NewOptReplaceRPCSourceRequestHeaders(v ReplaceRPCSourceRequestHeaders) OptReplaceRPCSourceRequestHeaders {
 	return OptReplaceRPCSourceRequestHeaders{
@@ -6605,6 +7307,52 @@ func (o OptUserSort) Get() (v UserSort, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptUserSort) Or(d UserSort) UserSort {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptVaultParticipant returns new OptVaultParticipant with value set to v.
+func NewOptVaultParticipant(v VaultParticipant) OptVaultParticipant {
+	return OptVaultParticipant{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptVaultParticipant is optional VaultParticipant.
+type OptVaultParticipant struct {
+	Value VaultParticipant
+	Set   bool
+}
+
+// IsSet returns true if OptVaultParticipant was set.
+func (o OptVaultParticipant) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptVaultParticipant) Reset() {
+	var v VaultParticipant
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptVaultParticipant) SetTo(v VaultParticipant) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptVaultParticipant) Get() (v VaultParticipant, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptVaultParticipant) Or(d VaultParticipant) VaultParticipant {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -7102,6 +7850,7 @@ func (*PreconditionProblem) beginHubPairingRes()          {}
 func (*PreconditionProblem) changeMePasswordRes()         {}
 func (*PreconditionProblem) confirmHubPairingRes()        {}
 func (*PreconditionProblem) confirmMeTOTPSetupRes()       {}
+func (*PreconditionProblem) confirmVaultRemovalRes()      {}
 func (*PreconditionProblem) createMeTOTPSetupRes()        {}
 func (*PreconditionProblem) createSessionRes()            {}
 func (*PreconditionProblem) createUserRes()               {}
@@ -7115,6 +7864,7 @@ func (*PreconditionProblem) listUsersRes()                {}
 func (*PreconditionProblem) rejectInvitationRes()         {}
 func (*PreconditionProblem) rejectTransactionRes()        {}
 func (*PreconditionProblem) resetUserAccessRes()          {}
+func (*PreconditionProblem) revokeInvitationRes()         {}
 func (*PreconditionProblem) updateAuthSettingsRes()       {}
 func (*PreconditionProblem) verifyCurrentSessionTOTPRes() {}
 
@@ -7277,6 +8027,97 @@ func (*RPCSource) replaceRPCSourceRes() {}
 
 type ReleaseVersion string
 
+// A later version that removes this signer from the vault, as the hub sent it: its hash, the version
+// it replaces and what it changes. The owner can confirm the removal with this hash.
+// Ref: #/components/schemas/RemovalOffer
+type RemovalOffer struct {
+	VaultHash         Hash `json:"vault_hash"`
+	PreviousVaultHash Hash `json:"previous_vault_hash"`
+	// The version's depth in the vault's chain of versions.
+	Sequence   int64            `json:"sequence"`
+	ReceivedAt time.Time        `json:"received_at"`
+	Seats      []InvitationSeat `json:"seats"`
+}
+
+// GetVaultHash returns the value of VaultHash.
+func (s *RemovalOffer) GetVaultHash() Hash {
+	return s.VaultHash
+}
+
+// GetPreviousVaultHash returns the value of PreviousVaultHash.
+func (s *RemovalOffer) GetPreviousVaultHash() Hash {
+	return s.PreviousVaultHash
+}
+
+// GetSequence returns the value of Sequence.
+func (s *RemovalOffer) GetSequence() int64 {
+	return s.Sequence
+}
+
+// GetReceivedAt returns the value of ReceivedAt.
+func (s *RemovalOffer) GetReceivedAt() time.Time {
+	return s.ReceivedAt
+}
+
+// GetSeats returns the value of Seats.
+func (s *RemovalOffer) GetSeats() []InvitationSeat {
+	return s.Seats
+}
+
+// SetVaultHash sets the value of VaultHash.
+func (s *RemovalOffer) SetVaultHash(val Hash) {
+	s.VaultHash = val
+}
+
+// SetPreviousVaultHash sets the value of PreviousVaultHash.
+func (s *RemovalOffer) SetPreviousVaultHash(val Hash) {
+	s.PreviousVaultHash = val
+}
+
+// SetSequence sets the value of Sequence.
+func (s *RemovalOffer) SetSequence(val int64) {
+	s.Sequence = val
+}
+
+// SetReceivedAt sets the value of ReceivedAt.
+func (s *RemovalOffer) SetReceivedAt(val time.Time) {
+	s.ReceivedAt = val
+}
+
+// SetSeats sets the value of Seats.
+func (s *RemovalOffer) SetSeats(val []InvitationSeat) {
+	s.Seats = val
+}
+
+// This signer's record that it leaves the vault with one version. The owner cannot withdraw it; it
+// lapses only if that version is rejected. While it stands, this signer accepts no other version that
+// follows the same previous version.
+// Ref: #/components/schemas/RemovalRecord
+type RemovalRecord struct {
+	VaultHash  Hash      `json:"vault_hash"`
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
+// GetVaultHash returns the value of VaultHash.
+func (s *RemovalRecord) GetVaultHash() Hash {
+	return s.VaultHash
+}
+
+// GetRecordedAt returns the value of RecordedAt.
+func (s *RemovalRecord) GetRecordedAt() time.Time {
+	return s.RecordedAt
+}
+
+// SetVaultHash sets the value of VaultHash.
+func (s *RemovalRecord) SetVaultHash(val Hash) {
+	s.VaultHash = val
+}
+
+// SetRecordedAt sets the value of RecordedAt.
+func (s *RemovalRecord) SetRecordedAt(val time.Time) {
+	s.RecordedAt = val
+}
+
 // Complete replacement, not a patch. Omitted headers become empty. All endpoint and header values are
 // secrets and must never be echoed in responses, errors, logs or audit events. No probe is performed
 // on save.
@@ -7377,6 +8218,24 @@ func (s *ResultForm) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// Ref: #/components/schemas/RevokeInvitationRequest
+type RevokeInvitationRequest struct {
+	// Must be `true`: the managers confirmed with the other administrators that at least one participant
+	// did not accept this version, as its own node shows, or is lost and missing from the hub's expiry
+	// notice. `false` is refused with `invitation.marks_missing`.
+	ParticipantsChecked bool `json:"participants_checked"`
+}
+
+// GetParticipantsChecked returns the value of ParticipantsChecked.
+func (s *RevokeInvitationRequest) GetParticipantsChecked() bool {
+	return s.ParticipantsChecked
+}
+
+// SetParticipantsChecked sets the value of ParticipantsChecked.
+func (s *RevokeInvitationRequest) SetParticipantsChecked(val bool) {
+	s.ParticipantsChecked = val
 }
 
 // Configured defaults: full 12h, idle 30m, limited 10m. Absolute expiry never extends. Reads never
@@ -10257,6 +11116,7 @@ func (*UnauthorizedHeaders) cancelHubPairingRes()         {}
 func (*UnauthorizedHeaders) changeMePasswordRes()         {}
 func (*UnauthorizedHeaders) confirmHubPairingRes()        {}
 func (*UnauthorizedHeaders) confirmMeTOTPSetupRes()       {}
+func (*UnauthorizedHeaders) confirmVaultRemovalRes()      {}
 func (*UnauthorizedHeaders) createMeTOTPSetupRes()        {}
 func (*UnauthorizedHeaders) createSessionRes()            {}
 func (*UnauthorizedHeaders) createUserRes()               {}
@@ -10287,6 +11147,7 @@ func (*UnauthorizedHeaders) rejectInvitationRes()         {}
 func (*UnauthorizedHeaders) rejectTransactionRes()        {}
 func (*UnauthorizedHeaders) replaceRPCSourceRes()         {}
 func (*UnauthorizedHeaders) resetUserAccessRes()          {}
+func (*UnauthorizedHeaders) revokeInvitationRes()         {}
 func (*UnauthorizedHeaders) updateAuthSettingsRes()       {}
 func (*UnauthorizedHeaders) updateSettingsRes()           {}
 func (*UnauthorizedHeaders) verifyCurrentSessionTOTPRes() {}
@@ -10474,6 +11335,7 @@ func (*UnavailableProblem) cancelHubPairingRes()         {}
 func (*UnavailableProblem) changeMePasswordRes()         {}
 func (*UnavailableProblem) confirmHubPairingRes()        {}
 func (*UnavailableProblem) confirmMeTOTPSetupRes()       {}
+func (*UnavailableProblem) confirmVaultRemovalRes()      {}
 func (*UnavailableProblem) createMeTOTPSetupRes()        {}
 func (*UnavailableProblem) createSessionRes()            {}
 func (*UnavailableProblem) createUserRes()               {}
@@ -10504,6 +11366,7 @@ func (*UnavailableProblem) rejectInvitationRes()         {}
 func (*UnavailableProblem) rejectTransactionRes()        {}
 func (*UnavailableProblem) replaceRPCSourceRes()         {}
 func (*UnavailableProblem) resetUserAccessRes()          {}
+func (*UnavailableProblem) revokeInvitationRes()         {}
 func (*UnavailableProblem) updateAuthSettingsRes()       {}
 func (*UnavailableProblem) updateSettingsRes()           {}
 func (*UnavailableProblem) verifyCurrentSessionTOTPRes() {}
@@ -10939,15 +11802,20 @@ func (s *UserStatus) UnmarshalText(data []byte) error {
 	}
 }
 
-// One vault this signer was invited to. The invitation routes return this resource in state `invited`;
-// their `invitation_id` equals `vault_id`.
+// One vault this signer was invited to or holds a share in. The fields from `vault_hash` to
+// `decided_at` describe the vault's first version: its hash, its participants and access rule, and
+// this signer's decision on it. A signer that joined through a later version never decided on the
+// first version; for it these fields describe the first version as this signer received it with the
+// version it joined by. They never show later holders. `current_vault_hash`, `sequence` and `own_seat`
+// describe where the vault stands now. Clients ignore unknown members.
 // Ref: #/components/schemas/Vault
 type Vault struct {
-	// The vault's id, identical to the hub's `vault_id` and to the `invitation_id` in the routes.
+	// The vault's id, identical to the hub's `vault_id` and to the `invitation_id` of its first version.
 	VaultID uuid.UUID  `json:"vault_id"`
 	State   VaultState `json:"state"`
-	// The vault manifest's hash — what the owner compares out of band before accepting.
-	VaultHash    Hash               `json:"vault_hash"`
+	// The first version's manifest hash — what the owner compares out of band before accepting.
+	VaultHash Hash `json:"vault_hash"`
+	// The first version's participants, not the current holders.
 	Participants []VaultParticipant `json:"participants"`
 	AccessRule   AccessRule         `json:"access_rule"`
 	ReceivedAt   time.Time          `json:"received_at"`
@@ -10955,6 +11823,29 @@ type Vault struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	// When this signer's acceptance or rejection was committed. Absent while `invited`.
 	DecidedAt OptDateTime `json:"decided_at"`
+	// The depth of this signer's current version of the vault; 0 until a later version is in force.
+	Sequence int64 `json:"sequence"`
+	// The hash of this signer's current version, the latest one in force for it. Absent while no version
+	// is in force for this signer.
+	CurrentVaultHash OptHash `json:"current_vault_hash"`
+	// The seat this signer holds in the vault, in the same form as `InvitationSeat.seat`.
+	OwnSeat string `json:"own_seat"`
+	// Known values: `member`, this signer holds its seat in the current version; `replaced`, a version in
+	// force gave this signer's seat to another holder and this signer no longer takes part in the vault.
+	// New values may be added.
+	Membership string `json:"membership"`
+	// A later version of this vault is proposed and is neither final nor withdrawn for this signer.
+	ReplacementInProgress bool `json:"replacement_in_progress"`
+	// This signer saw proof that a version it had withdrawn became final for other participants. It keeps
+	// signing with its own current version and considers no later version of this vault.
+	VersionConflict bool `json:"version_conflict"`
+	// This signer was restored from its own backup and does not remember all its earlier decisions. While
+	// the mark is set it considers no later version of this vault and refuses to accept one or to confirm
+	// a removal.
+	RestoredFromBackup bool             `json:"restored_from_backup"`
+	RemovalRecord      OptRemovalRecord `json:"removal_record"`
+	// Later versions the hub sent that remove this signer from the vault. Possibly empty.
+	RemovalOffers []RemovalOffer `json:"removal_offers"`
 }
 
 // GetVaultID returns the value of VaultID.
@@ -10997,6 +11888,51 @@ func (s *Vault) GetDecidedAt() OptDateTime {
 	return s.DecidedAt
 }
 
+// GetSequence returns the value of Sequence.
+func (s *Vault) GetSequence() int64 {
+	return s.Sequence
+}
+
+// GetCurrentVaultHash returns the value of CurrentVaultHash.
+func (s *Vault) GetCurrentVaultHash() OptHash {
+	return s.CurrentVaultHash
+}
+
+// GetOwnSeat returns the value of OwnSeat.
+func (s *Vault) GetOwnSeat() string {
+	return s.OwnSeat
+}
+
+// GetMembership returns the value of Membership.
+func (s *Vault) GetMembership() string {
+	return s.Membership
+}
+
+// GetReplacementInProgress returns the value of ReplacementInProgress.
+func (s *Vault) GetReplacementInProgress() bool {
+	return s.ReplacementInProgress
+}
+
+// GetVersionConflict returns the value of VersionConflict.
+func (s *Vault) GetVersionConflict() bool {
+	return s.VersionConflict
+}
+
+// GetRestoredFromBackup returns the value of RestoredFromBackup.
+func (s *Vault) GetRestoredFromBackup() bool {
+	return s.RestoredFromBackup
+}
+
+// GetRemovalRecord returns the value of RemovalRecord.
+func (s *Vault) GetRemovalRecord() OptRemovalRecord {
+	return s.RemovalRecord
+}
+
+// GetRemovalOffers returns the value of RemovalOffers.
+func (s *Vault) GetRemovalOffers() []RemovalOffer {
+	return s.RemovalOffers
+}
+
 // SetVaultID sets the value of VaultID.
 func (s *Vault) SetVaultID(val uuid.UUID) {
 	s.VaultID = val
@@ -11037,11 +11973,58 @@ func (s *Vault) SetDecidedAt(val OptDateTime) {
 	s.DecidedAt = val
 }
 
+// SetSequence sets the value of Sequence.
+func (s *Vault) SetSequence(val int64) {
+	s.Sequence = val
+}
+
+// SetCurrentVaultHash sets the value of CurrentVaultHash.
+func (s *Vault) SetCurrentVaultHash(val OptHash) {
+	s.CurrentVaultHash = val
+}
+
+// SetOwnSeat sets the value of OwnSeat.
+func (s *Vault) SetOwnSeat(val string) {
+	s.OwnSeat = val
+}
+
+// SetMembership sets the value of Membership.
+func (s *Vault) SetMembership(val string) {
+	s.Membership = val
+}
+
+// SetReplacementInProgress sets the value of ReplacementInProgress.
+func (s *Vault) SetReplacementInProgress(val bool) {
+	s.ReplacementInProgress = val
+}
+
+// SetVersionConflict sets the value of VersionConflict.
+func (s *Vault) SetVersionConflict(val bool) {
+	s.VersionConflict = val
+}
+
+// SetRestoredFromBackup sets the value of RestoredFromBackup.
+func (s *Vault) SetRestoredFromBackup(val bool) {
+	s.RestoredFromBackup = val
+}
+
+// SetRemovalRecord sets the value of RemovalRecord.
+func (s *Vault) SetRemovalRecord(val OptRemovalRecord) {
+	s.RemovalRecord = val
+}
+
+// SetRemovalOffers sets the value of RemovalOffers.
+func (s *Vault) SetRemovalOffers(val []RemovalOffer) {
+	s.RemovalOffers = val
+}
+
 // One co-participant of a vault as its manifest names it.
 // Ref: #/components/schemas/VaultParticipant
 type VaultParticipant struct {
 	SignerID uuid.UUID `json:"signer_id"`
-	// Whether the access rule names this participant as mandatory.
+	// The seat this participant holds, in the same form as `InvitationSeat.seat`.
+	Seat string `json:"seat"`
+	// Whether this participant holds a seat the access rule requires.
 	Required              bool        `json:"required"`
 	IdentityFingerprint   Fingerprint `json:"identity_fingerprint"`
 	EncryptionFingerprint Fingerprint `json:"encryption_fingerprint"`
@@ -11050,6 +12033,11 @@ type VaultParticipant struct {
 // GetSignerID returns the value of SignerID.
 func (s *VaultParticipant) GetSignerID() uuid.UUID {
 	return s.SignerID
+}
+
+// GetSeat returns the value of Seat.
+func (s *VaultParticipant) GetSeat() string {
+	return s.Seat
 }
 
 // GetRequired returns the value of Required.
@@ -11070,6 +12058,11 @@ func (s *VaultParticipant) GetEncryptionFingerprint() Fingerprint {
 // SetSignerID sets the value of SignerID.
 func (s *VaultParticipant) SetSignerID(val uuid.UUID) {
 	s.SignerID = val
+}
+
+// SetSeat sets the value of Seat.
+func (s *VaultParticipant) SetSeat(val string) {
+	s.Seat = val
 }
 
 // SetRequired sets the value of Required.
@@ -11102,10 +12095,8 @@ func (s *VaultResponse) SetItem(val Vault) {
 	s.Item = val
 }
 
-func (*VaultResponse) acceptInvitationRes() {}
-func (*VaultResponse) getInvitationRes()    {}
-func (*VaultResponse) getVaultRes()         {}
-func (*VaultResponse) rejectInvitationRes() {}
+func (*VaultResponse) confirmVaultRemovalRes() {}
+func (*VaultResponse) getVaultRes()            {}
 
 type VaultSort string
 
@@ -11162,9 +12153,12 @@ func (s *VaultSort) UnmarshalText(data []byte) error {
 	}
 }
 
-// The signer-local lifecycle of one incoming vault invitation. The signer sees a vault only when its
-// hub sends the invitation, and its own accept or reject is the only transition it ever drives;
-// everything after `accepted` is ceremony progress the accounts list carries instead.
+// The signer-local lifecycle of one vault. The signer sees a vault when its hub sends the invitation
+// to its first version, or the invitation to a later version that brings this signer into the vault;
+// its own accept or reject is the only transition it ever drives. A signer that joined through a later
+// version shows `accepted` once that version is in force, without having decided on the first version.
+// Everything after `accepted` is ceremony progress the accounts list and the vault's version fields
+// carry instead.
 // Ref: #/components/schemas/VaultState
 type VaultState string
 

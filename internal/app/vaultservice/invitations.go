@@ -1,0 +1,318 @@
+package vaultservice
+
+import (
+	"context"
+	"errors"
+
+	"github.com/gokern/null"
+	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/view"
+)
+
+// InvitationStore is the managers' list of invitations and the node's memory
+// of a vault, as the API process reads them. The list's shown state is the
+// storage's one rule; the memory is read in the caller's consistent read.
+type InvitationStore interface {
+	SelectInvitations(
+		ctx context.Context, pager paging.PagerSQL, query vault.InvitationQuery,
+	) ([]vault.InvitationRow, error)
+	CountInvitations(ctx context.Context, query vault.InvitationQuery) (int64, error)
+	LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error)
+}
+
+// VaultAccounts is the accounts of a vault that can still sign or are being
+// created: the ones a later version could leave unable to sign.
+type VaultAccounts interface {
+	SelectByVaultID(ctx context.Context, vaultID ids.VaultID) ([]*account.Account, error)
+}
+
+// invitationListSpec is the invitation list's paging: the vault list's sizes,
+// ordered by when an invitation arrived or by its deadline, newest first by
+// default.
+var invitationListSpec = paging.NewSpec(
+	paging.Rules[vault.OrderBy]{
+		DefaultLimit: defaultLimit,
+		MaxLimit:     maxLimit,
+		DefaultOrder: vault.OrderByReceivedAt,
+		AllowedOrder: []vault.OrderBy{vault.OrderByReceivedAt, vault.OrderByExpiresAt},
+	},
+	func(field, allowed string) error {
+		return werr.Wrapf(errorz.VaultSortInvalid, "invitation sort field %q is invalid; allowed: %s", field, allowed)
+	},
+)
+
+// lookupLimit is the page an invitation is looked up by its id in: the id of
+// a first version's invitation is its vault's id, a later version's is minted
+// on its own, so two lines can carry one id only by a collision, and the
+// later version's is the one looked up first.
+const lookupLimit = 2
+
+// ListInvitations serves the managers' list of invitations: the first
+// versions of vaults and the later versions' invitations in one ordered,
+// paged and counted list, filtered by the shown state before the page and the
+// count. Owners only.
+//
+// The page, the total and everything shown about each line come from one
+// consistent read: each vault's memory is read once per page, and so are its
+// accounts. A line the node cannot show in full (its memory incomplete, the
+// accounts at risk not computable) fails the read rather than showing less.
+func (s *Service) ListInvitations(
+	ctx context.Context,
+	principal auth.Principal,
+	dto ListDTO,
+) (ListInvitationsResp, error) {
+	err := s.authorizeInvitationRead(ctx, principal)
+	if err != nil {
+		return ListInvitationsResp{}, err
+	}
+
+	shown, err := s.domainMapper.ToShownFilter(dto.Filter)
+	if err != nil {
+		return ListInvitationsResp{}, werr.Wrapf(err, "reading the invitation filter")
+	}
+
+	pager, err := invitationListSpec.Build(paging.Pagination(dto.Pagination))
+	if err != nil {
+		return ListInvitationsResp{}, werr.Wrapf(err, "validating invitation pagination")
+	}
+
+	query := vault.InvitationQuery{
+		Shown: shown, InvitationID: null.Null[ids.InvitationID]{}, VaultID: null.Null[ids.VaultID]{},
+		Kind: null.Null[vault.InvitationKind]{},
+	}
+
+	var (
+		items []view.InvitationView
+		total int64
+	)
+
+	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		rows, selectErr := s.invitations.SelectInvitations(ctx, pager.ToPagerSQL(), query)
+		if selectErr != nil {
+			return werr.Wrapf(selectErr, "listing invitations")
+		}
+
+		total, selectErr = s.invitations.CountInvitations(ctx, query)
+		if selectErr != nil {
+			return werr.Wrapf(selectErr, "counting invitations")
+		}
+
+		items, selectErr = newInvitationReader(s).views(ctx, rows)
+
+		return selectErr
+	})
+	if err != nil {
+		return ListInvitationsResp{}, werr.Wrapf(err, "reading the invitation page")
+	}
+
+	return ListInvitationsResp{Items: items, Pager: pager.ToPagerParams(), Total: int(total)}, nil
+}
+
+// FindInvitation serves one invitation by its id: a later version's
+// invitation first, then the invitation to a vault's first version, whose id
+// is the vault's. A vault this node is only joining is no invitation of its
+// own, and an invitation whose vault or version is gone is not found. Owners
+// only.
+func (s *Service) FindInvitation(
+	ctx context.Context,
+	principal auth.Principal,
+	invitationID ids.InvitationID,
+) (InvitationResp, error) {
+	err := s.authorizeInvitationRead(ctx, principal)
+	if err != nil {
+		return InvitationResp{}, err
+	}
+
+	return s.readInvitation(ctx, invitationID, null.Null[vault.InvitationKind]{})
+}
+
+// readInvitation reads one invitation by its id, of one kind when kind is
+// set, in one consistent read.
+func (s *Service) readInvitation(
+	ctx context.Context,
+	invitationID ids.InvitationID,
+	kind null.Null[vault.InvitationKind],
+) (InvitationResp, error) {
+	pager, err := invitationListSpec.Build(paging.Pagination{SortBy: "", Limit: lookupLimit, Page: 1})
+	if err != nil {
+		return InvitationResp{}, werr.Wrapf(err, "building the invitation lookup")
+	}
+
+	query := vault.InvitationQuery{
+		Shown: nil, InvitationID: null.From(invitationID), VaultID: null.Null[ids.VaultID]{}, Kind: kind,
+	}
+
+	var item view.InvitationView
+
+	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		rows, selectErr := s.invitations.SelectInvitations(ctx, pager.ToPagerSQL(), query)
+		if selectErr != nil {
+			return werr.Wrapf(selectErr, "looking the invitation up")
+		}
+
+		row, found := laterFirst(rows)
+		if !found {
+			return werr.Wrapf(errorz.InvitationNotFound, "this signer has no invitation with that identifier")
+		}
+
+		views, viewErr := newInvitationReader(s).views(ctx, []vault.InvitationRow{row})
+		if viewErr != nil {
+			return viewErr
+		}
+
+		item = views[0]
+
+		return nil
+	})
+	if err != nil {
+		return InvitationResp{}, werr.Wrapf(err, "reading the invitation")
+	}
+
+	return InvitationResp{Item: item}, nil
+}
+
+// laterFirst picks the line a lookup by id answers with: a later version's
+// invitation before a first version's.
+func laterFirst(rows []vault.InvitationRow) (vault.InvitationRow, bool) {
+	for _, row := range rows {
+		if row.Kind == vault.InvitationKindReplacement {
+			return row, true
+		}
+	}
+
+	if len(rows) == 0 {
+		var none vault.InvitationRow
+
+		return none, false
+	}
+
+	return rows[0], true
+}
+
+// invitationReader shows the lines of one consistent read, reading each
+// vault's memory and accounts once.
+type invitationReader struct {
+	service  *Service
+	memories map[ids.VaultID]vault.Memory
+	accounts map[ids.VaultID][]*account.Account
+}
+
+func newInvitationReader(s *Service) *invitationReader {
+	return &invitationReader{
+		service: s, memories: map[ids.VaultID]vault.Memory{}, accounts: map[ids.VaultID][]*account.Account{},
+	}
+}
+
+func (r *invitationReader) views(ctx context.Context, rows []vault.InvitationRow) ([]view.InvitationView, error) {
+	items := make([]view.InvitationView, 0, len(rows))
+
+	for _, row := range rows {
+		item, err := r.view(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+
+		items = append(items, item)
+	}
+
+	return items, nil
+}
+
+// view shows one line. A first version needs the vault row alone; a later
+// version also what the node computes now: the accounts of the vault that
+// would lose signing under it and the participants its managers' own
+// decisions removed.
+func (r *invitationReader) view(ctx context.Context, row vault.InvitationRow) (view.InvitationView, error) {
+	memory, err := r.memory(ctx, row.VaultID)
+	if err != nil {
+		return view.InvitationView{}, err
+	}
+
+	detail, err := memory.InvitationDetail(row)
+	if err != nil {
+		return view.InvitationView{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "placing the invitation")
+	}
+
+	facts := view.InvitationFactsInput{AccountsLosingSigning: nil, RemovedByAcceptances: nil}
+
+	if row.Kind != vault.InvitationKindReplacement {
+		return view.ToInvitationView(detail, facts), nil
+	}
+
+	facts.RemovedByAcceptances, err = memory.RemovedByAcceptances()
+	if err != nil {
+		return view.InvitationView{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err),
+			"reading what the managers' decisions removed")
+	}
+
+	facts.AccountsLosingSigning, err = r.accountsLosingSigning(ctx, memory, detail.Manifest)
+	if err != nil {
+		return view.InvitationView{}, err
+	}
+
+	return view.ToInvitationView(detail, facts), nil
+}
+
+func (r *invitationReader) memory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error) {
+	if memory, read := r.memories[vaultID]; read {
+		return memory, nil
+	}
+
+	memory, err := r.service.invitations.LoadMemory(ctx, vaultID)
+	if err != nil {
+		return vault.Memory{}, werr.Wrapf(err, "reading the vault of an invitation")
+	}
+
+	r.memories[vaultID] = memory
+
+	return memory, nil
+}
+
+// accountsLosingSigning names the vault's accounts that the proposal would
+// leave unable to sign, each judged under the version its manifest names by
+// hash. An account whose version the memory does not hold fails the read: an
+// empty answer would read as "no account at risk".
+func (r *invitationReader) accountsLosingSigning(
+	ctx context.Context, memory vault.Memory, proposed artifacts.VaultManifest,
+) ([]ids.AccountID, error) {
+	vaultID := memory.Vault.VaultID
+
+	held, read := r.accounts[vaultID]
+	if !read {
+		var err error
+
+		held, err = r.service.accounts.SelectByVaultID(ctx, vaultID)
+		if err != nil {
+			return nil, werr.Wrapf(err, "reading the vault's accounts")
+		}
+
+		r.accounts[vaultID] = held
+	}
+
+	versions := make([]vault.AccountVersion, 0, len(held))
+
+	for _, stored := range held {
+		version, ok := memory.ManifestOf(stored.Manifest.VaultHash)
+		if !ok {
+			return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, vault.ErrIncompleteMemory),
+				"the vault version of account %s is not stored", stored.AccountID)
+		}
+
+		versions = append(versions, vault.AccountVersion{AccountID: stored.AccountID, Version: version})
+	}
+
+	losing, err := vault.AccountsLosingSigning(versions, proposed, memory.Removed)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "naming the accounts that would lose signing")
+	}
+
+	return losing, nil
+}

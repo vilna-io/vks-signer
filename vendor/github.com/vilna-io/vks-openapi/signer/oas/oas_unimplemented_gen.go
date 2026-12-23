@@ -15,11 +15,20 @@ var _ Handler = UnimplementedHandler{}
 
 // AcceptInvitation implements acceptInvitation operation.
 //
-// Commit the local owner's acceptance of a pending vault invitation and return its updated projection.
-// Access: authenticated owner only. Operator and limited sessions forbidden.
+// Commit the local owner's acceptance of a pending invitation and return it updated. An acceptance
+// cannot be taken back. It stays signed even if this signer later revokes it. For kind `replacement`
+// the body and every confirmation in it are required; for kind `vault` the body may be omitted, and a
+// well-formed body is ignored. An unknown field or a malformed value is refused with 400
+// `request.invalid` for either kind. Problems: 404 `invitation.not_found`; 409
+// `invitation.not_pending`, `invitation.withdrawn`, `invitation.sibling_live` (this signer already
+// holds a live acceptance or removal record for another version replacing the same previous version),
+// `vault.restored_from_backup`, and for kind `vault` `vault.decision_conflict`, `vault.not_invited`,
+// `vault.immutable_mismatch`; 422 `invitation.expired`, `invitation.marks_missing`,
+// `invitation.accounts_unconfirmed`, and for kind `vault` `vault.expired`. Access: authenticated owner
+// only. Operator and limited sessions forbidden.
 //
 // POST /invitations/{invitation_id}/actions/accept
-func (UnimplementedHandler) AcceptInvitation(ctx context.Context, params AcceptInvitationParams) (r AcceptInvitationRes, _ error) {
+func (UnimplementedHandler) AcceptInvitation(ctx context.Context, req OptAcceptInvitationRequest, params AcceptInvitationParams) (r AcceptInvitationRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -98,6 +107,25 @@ func (UnimplementedHandler) ConfirmHubPairing(ctx context.Context, params Confir
 //
 // POST /me/totp/setup/actions/confirm
 func (UnimplementedHandler) ConfirmMeTOTPSetup(ctx context.Context, req *ConfirmMeTOTPSetupRequest, params ConfirmMeTOTPSetupParams) (r ConfirmMeTOTPSetupRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// ConfirmVaultRemoval implements confirmVaultRemoval operation.
+//
+// Record that this signer leaves the vault with the version whose hash the owner enters, after
+// confirming it with the administrators of the other participants. The hash must be one of the vault's
+// `removal_offers`, replace this signer's current version and not be withdrawn, and this signer must
+// hold no live acceptance or removal record for another version replacing the same previous version.
+// The confirmation commits this signer: the owner cannot withdraw it, and it lapses only if that
+// version is rejected. While it stands, this signer accepts no other version that follows the same
+// previous version. Once that version takes effect, this signer is no longer a participant of the
+// vault, and the other signers refuse signing sessions that include it. Problems: 404
+// `vault.not_found`; 409 `vault.restored_from_backup`; 422 `vault.removal_not_allowed`, whose `detail`
+// equals exactly one of the tokens `unknown_hash`, `not_current`, `withdrawn` or `sibling_live`.
+// Access: authenticated owner only. Operator and limited sessions forbidden.
+//
+// POST /vaults/{vault_id}/actions/confirm-removal
+func (UnimplementedHandler) ConfirmVaultRemoval(ctx context.Context, req *ConfirmRemovalRequest, params ConfirmVaultRemovalParams) (r ConfirmVaultRemovalRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -228,8 +256,8 @@ func (UnimplementedHandler) GetHubSupport(ctx context.Context, params GetHubSupp
 
 // GetInvitation implements getInvitation operation.
 //
-// Access: authenticated owner only. Operator and limited sessions forbidden. Get one invitation. An
-// invitation is a vault projection in the `invited` state, so the invitation's id is the vault's id.
+// Get one invitation by its id. An unknown id is refused with 404 `invitation.not_found`. Access:
+// authenticated owner only. Operator and limited sessions forbidden.
 //
 // GET /invitations/{invitation_id}
 func (UnimplementedHandler) GetInvitation(ctx context.Context, params GetInvitationParams) (r GetInvitationRes, _ error) {
@@ -322,8 +350,9 @@ func (UnimplementedHandler) ListAuditEvents(ctx context.Context, params ListAudi
 
 // ListInvitations implements listInvitations operation.
 //
-// List incoming vault invitations with typed pagination and stable ordering. Access: authenticated
-// owner only. Operator and limited sessions forbidden.
+// List the vault versions this signer was asked to decide on, both kinds in one list, newest first by
+// default, with typed pagination and stable ordering. A request naming an unknown state is refused
+// with `request.invalid`. Access: authenticated owner only. Operator and limited sessions forbidden.
 //
 // GET /invitations
 func (UnimplementedHandler) ListInvitations(ctx context.Context, params ListInvitationsParams) (r ListInvitationsRes, _ error) {
@@ -373,8 +402,11 @@ func (UnimplementedHandler) ListVaults(ctx context.Context, params ListVaultsPar
 
 // RejectInvitation implements rejectInvitation operation.
 //
-// Commit the local manager's rejection of a pending vault invitation and return its updated
-// projection. Access: authenticated owner only. Operator and limited sessions forbidden.
+// Commit the local owner's rejection of a pending invitation and return it updated. Problems: 404
+// `invitation.not_found`; 409 `invitation.not_pending`, `invitation.withdrawn`, and for kind `vault`
+// `vault.decision_conflict`, `vault.not_invited`, `vault.immutable_mismatch`; 422
+// `invitation.expired`, and for kind `vault` `vault.expired`. Access: authenticated owner only.
+// Operator and limited sessions forbidden.
 //
 // POST /invitations/{invitation_id}/actions/reject
 func (UnimplementedHandler) RejectInvitation(ctx context.Context, params RejectInvitationParams) (r RejectInvitationRes, _ error) {
@@ -411,6 +443,24 @@ func (UnimplementedHandler) ReplaceRPCSource(ctx context.Context, req *ReplaceRP
 //
 // POST /users/{user_id}/actions/reset-access
 func (UnimplementedHandler) ResetUserAccess(ctx context.Context, req *ResetUserAccessRequest, params ResetUserAccessParams) (r ResetUserAccessRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// RevokeInvitation implements revokeInvitation operation.
+//
+// Revoke this signer's acceptance of a version that cannot become final because a participant did not
+// accept it and will not. The signer signs a rejection and the version is withdrawn for it. The
+// acceptance itself stays signed: if the hub holds every acceptance, the version can still become
+// final for participants that never see the rejection. Never revoke a version that every participant
+// in fact accepted; wait for it to become final instead. Allowed only for an accepted invitation that
+// is neither final nor withdrawn, after the hub's expiry notice arrived and from `revocable_from` on.
+// Problems: 404 `invitation.not_found`; 422 `invitation.marks_missing` when `participants_checked` is
+// not `true`, and `invitation.revocation_not_allowed`, whose `detail` equals exactly one of the tokens
+// `final`, `withdrawn`, `no_expiry_notice`, `too_early` or `not_accepted`. Access: authenticated owner
+// only. Operator and limited sessions forbidden.
+//
+// POST /invitations/{invitation_id}/actions/revoke
+func (UnimplementedHandler) RevokeInvitation(ctx context.Context, req *RevokeInvitationRequest, params RevokeInvitationParams) (r RevokeInvitationRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

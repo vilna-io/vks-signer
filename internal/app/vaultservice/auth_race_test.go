@@ -361,7 +361,7 @@ func TestAuthenticatedReadsRecheckRevokedSession(t *testing.T) {
 	require.NoError(t, resetBusinessUser(t.Context(), live.handle, live.manager, principal))
 	_, err = secured.Find(t.Context(), principal, invitedVault(t).VaultID)
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
-	_, err = secured.FindInvitation(t.Context(), principal, invitedVault(t).VaultID)
+	_, err = secured.FindInvitation(t.Context(), principal, ids.InvitationID(invitedVault(t).VaultID))
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
 	_, err = secured.ListAndCount(t.Context(), principal, service.ListDTO{})
 	require.ErrorIs(t, err, auth.ErrUnauthorized)
