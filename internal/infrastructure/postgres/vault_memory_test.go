@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -12,6 +13,9 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 func (s *versionStore) vaultPresent(t *testing.T, vaultID ids.VaultID) bool {
@@ -441,4 +445,299 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 
 		return deleteErr
 	})
+}
+
+// Two writers of the joining bound, each making room for and inserting a
+// joining vault of its own: the second waits on the bound's lock until the
+// first commits, counts the first's vault and evicts for its own, so the
+// bound holds after both.
+func TestTwoWritersOfTheJoiningBoundKeepIt(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+
+	for index := range vault.MaxUndecidedJoining - 1 {
+		store.joiningVault(t, store.now.Add(time.Duration(index)*time.Minute))
+	}
+
+	write := func(handle postgres.Handle, value *vault.Vault) func(ctx context.Context) error {
+		vaults := postgres.NewVaultRepo(handle)
+
+		return func(ctx context.Context) error {
+			room, err := vaults.MakeRoomForJoining(ctx)
+			if err != nil || !room {
+				return errors.Join(err, errNoRoom)
+			}
+
+			_, err = vaults.InsertJoining(ctx, value)
+
+			return err
+		}
+	}
+
+	second := store.secondWorker(t)
+	release, first := heldUnit(t, store.worker, write(store.worker, joiningValue(store.now.Add(time.Hour))))
+	waiting := unitResult(t, second, write(second, joiningValue(store.now.Add(2*time.Hour))))
+
+	pgtest.AwaitBlockedWriters(t, store.testDB.shared, 1, 5*time.Second,
+		"the second writer must wait on the joining bound's lock")
+	release()
+
+	require.NoError(t, <-first)
+	require.NoError(t, <-waiting)
+	require.Equal(t, vault.MaxUndecidedJoining,
+		store.countRows(t, `SELECT count(*) FROM vaults WHERE state = 'joining'`))
+}
+
+var errNoRoom = errors.New("no room")
+
+// Two writers of the newcomer-rejection bound, each rejecting a proposal in
+// its own joining vault under that vault's lock: the second waits on the
+// bound's lock, counts the first's rejection and evicts the one rejection
+// past its margin, so the bound holds after both.
+func TestTwoWritersOfTheNewcomerRejectionBoundKeepIt(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	old := store.now.Add(-72 * time.Hour)
+
+	evictable := store.joiningVault(t, old)
+	store.rejectedNewcomer(t, evictable, nil, old, old, old)
+
+	for vaultIndex := range 2 {
+		joining := store.joiningVault(t, store.now.Add(time.Duration(vaultIndex)*time.Minute))
+
+		for range 7 {
+			store.rejectedNewcomer(t, joining, nil, store.now, store.now.Add(time.Hour), store.now)
+		}
+	}
+
+	// Fifteen rejections: the first writer finds room without evicting.
+	rejectingA := store.joiningVault(t, store.now)
+	proposalA := store.newcomerProposal(t, rejectingA, nil, store.now)
+	rejectingB := store.joiningVault(t, store.now)
+	proposalB := store.newcomerProposal(t, rejectingB, nil, store.now)
+
+	write := func(handle postgres.Handle, joining *vault.Vault, proposal stored) func(ctx context.Context) error {
+		versions := postgres.NewVaultVersionRepo(handle)
+
+		return func(ctx context.Context) error {
+			_, _, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, joining.VaultID)
+			if err != nil {
+				return err
+			}
+
+			room, err := versions.MakeRoomForNewcomerRejection(ctx, joining.VaultID, store.now)
+			if err != nil || !room {
+				return errors.Join(err, errNoRoom)
+			}
+
+			_, err = versions.SetNodeRejection(ctx, rejectionOf(proposal, store.now))
+
+			return err
+		}
+	}
+
+	second := store.secondWorker(t)
+	release, first := heldUnit(t, store.worker, write(store.worker, rejectingA, proposalA))
+	waiting := unitResult(t, second, write(second, rejectingB, proposalB))
+
+	pgtest.AwaitBlockedWriters(t, store.testDB.shared, 1, 5*time.Second,
+		"the second writer must wait on the newcomer-rejection bound's lock")
+	release()
+
+	require.NoError(t, <-first)
+	require.NoError(t, <-waiting)
+	require.Equal(t, vault.MaxRejectedNewcomerProposals, store.countRows(t, `
+		SELECT count(*) FROM vault_invitations AS i JOIN vaults AS a ON a.vault_id = i.vault_id
+		WHERE a.state = 'joining' AND i.node_rejected_at IS NOT NULL`))
+	require.False(t, store.vaultPresent(t, evictable.VaultID), "the second writer evicted to make room")
+}
+
+// Two writers holding lineages for vaults of their own: the second waits on
+// the bound's lock, sees the first's lineage and evicts the oldest, so the
+// bound holds after both.
+func TestTwoWritersOfTheHeldLineageBoundKeepIt(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+
+	for index := range vault.MaxHeldLineages - 1 {
+		store.holdLineage(t, ids.VaultID(uuid.Must(uuid.NewV7())), store.now.Add(time.Duration(index)*time.Minute))
+	}
+
+	write := func(handle postgres.Handle, heldAt time.Time) func(ctx context.Context) error {
+		vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+		root := repositoryTestVaultManifest(vaultID.UUID())
+		entries := []artifacts.LineageEntry{{Manifest: root, Acceptances: nil}}
+
+		return func(ctx context.Context) error {
+			return postgres.NewVaultVersionRepo(handle).HoldLineage(ctx, vaultID, entries, heldAt)
+		}
+	}
+
+	second := store.secondWorker(t)
+	release, first := heldUnit(t, store.worker, write(store.worker, store.now.Add(time.Hour)))
+	waiting := unitResult(t, second, write(second, store.now.Add(2*time.Hour)))
+
+	pgtest.AwaitBlockedWriters(t, store.testDB.shared, 1, 5*time.Second,
+		"the second writer must wait on the held-lineage bound's lock")
+	release()
+
+	require.NoError(t, <-first)
+	require.NoError(t, <-waiting)
+	require.Equal(t, vault.MaxHeldLineages, store.countRows(t, `SELECT count(*) FROM vault_pending_lineages`))
+}
+
+// A proposal chosen for eviction whose vault the managers decided on before
+// the choice is checked again is kept, and the next candidate goes instead.
+func TestANewcomerRejectionDecidedOnceChosenIsKeptAndTheNextTried(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	old := store.now.Add(-72 * time.Hour)
+
+	first := store.joiningVault(t, old)
+	firstRejection := store.rejectedNewcomer(t, first, nil, old, old, old)
+	firstPending := store.newcomerProposal(t, first, nil, store.now)
+
+	next := store.joiningVault(t, old)
+	nextRejection := store.rejectedNewcomer(t, next, nil, old.Add(time.Minute), old, old)
+
+	// Fifteen fresh rejections: seventeen counted, sixteen once the first
+	// vault's managers decided, so a slot still needs the next candidate.
+	fresh := make([]stored, 0, 15)
+
+	for vaultIndex := range 3 {
+		joining := store.joiningVault(t, store.now.Add(time.Duration(vaultIndex)*time.Minute))
+
+		for range 5 {
+			fresh = append(fresh, store.rejectedNewcomer(t, joining, nil, store.now, store.now.Add(time.Hour),
+				store.now))
+		}
+	}
+
+	rejecting := store.joiningVault(t, store.now)
+	store.newcomerProposal(t, rejecting, nil, store.now)
+
+	var locked []ids.VaultID
+
+	postgres.SetVictimLocked(store.versions, func(vaultID ids.VaultID) {
+		locked = append(locked, vaultID)
+		if len(locked) > 1 {
+			return
+		}
+
+		// The managers' decision, committed before the eviction checks its
+		// choice again.
+		_, err := store.owner.Exec(t.Context(), `
+			UPDATE vault_invitations
+			SET manager_decision = 'accepted', manager_artifact_bytes = 'manager acceptance',
+			    manager_artifact_hash = $2, manager_decided_at = $3, updated_at = $3
+			WHERE invitation_id = $1`,
+			firstPending.invitation.InvitationID.UUID(), hashOf("manager acceptance"), store.now)
+		require.NoError(t, err)
+	})
+
+	require.True(t, store.roomForNewcomerRejection(t, rejecting.VaultID, store.now))
+	require.Equal(t, []ids.VaultID{first.VaultID, next.VaultID}, locked, "the first choice, then the next")
+
+	store.requireKept(t, firstRejection, firstPending)
+	store.requireGone(t, nextRejection)
+	require.False(t, store.vaultPresent(t, next.VaultID))
+	store.requireKept(t, fresh...)
+}
+
+// A victim whose vault another transaction holds is passed over at once: the
+// eviction neither waits for it nor fails, and takes the next oldest.
+func TestALockedVictimVaultIsPassedOverWithoutWaiting(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	joining := make([]*vault.Vault, 0, vault.MaxUndecidedJoining)
+
+	for index := range vault.MaxUndecidedJoining {
+		joining = append(joining, store.joiningVault(t, store.now.Add(time.Duration(index)*time.Minute)))
+	}
+
+	holder := store.secondWorker(t)
+	release, held := heldUnit(t, holder, func(ctx context.Context) error {
+		_, _, err := postgres.NewVaultRepo(holder).GetLockByVaultID(ctx, joining[0].VaultID)
+
+		return err
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	var room bool
+
+	require.NoError(t, store.workerUnit.Do(ctx, func(ctx context.Context) error {
+		var err error
+		room, err = store.vaults.MakeRoomForJoining(ctx)
+
+		return err
+	}), "the eviction does not wait for the held vault")
+	require.True(t, room)
+
+	release()
+	require.NoError(t, <-held)
+
+	require.True(t, store.vaultPresent(t, joining[0].VaultID), "the held vault is passed over")
+	require.False(t, store.vaultPresent(t, joining[1].VaultID), "the next oldest goes instead")
+}
+
+// A held lineage or a conflict holds versions of the vault it is filed under
+// only: the encoder refuses another vault's, and so does the decoder when
+// storage holds one.
+func TestHeldLineagesAndConflictsOfAnotherVaultAreRefused(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	other := store.acceptedVault(t)
+	foreign := lineageEntry(other.VaultID, 1, other.VaultHash, store.now)
+	own := lineageEntry(parent.VaultID, 1, parent.VaultHash, store.now)
+
+	err := store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		return store.versions.HoldLineage(ctx, parent.VaultID, []artifacts.LineageEntry{foreign}, store.now)
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.False(t, store.heldLineage(t, parent.VaultID))
+
+	err = store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, insertErr := store.versions.InsertConflict(ctx, parent.VaultID, vault.Conflict{
+			OwnVaultHash: own.Manifest.Hash(), ConflictingVaultHash: foreign.Manifest.Hash(),
+			Own: own, Conflicting: foreign, RecordedAt: store.now,
+		})
+
+		return insertErr
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	// Rows filed under another vault than their entries name, as storage
+	// might hold them.
+	store.holdLineage(t, other.VaultID, store.now)
+	store.asWorker(t, other.VaultID, func(ctx context.Context) error {
+		conflicting := lineageEntry(other.VaultID, 1, other.VaultHash, store.now)
+		_, insertErr := store.versions.InsertConflict(ctx, other.VaultID, vault.Conflict{
+			OwnVaultHash: foreign.Manifest.Hash(), ConflictingVaultHash: conflicting.Manifest.Hash(),
+			Own: foreign, Conflicting: conflicting, RecordedAt: store.now,
+		})
+
+		return insertErr
+	})
+
+	_, err = store.owner.Exec(t.Context(), `UPDATE vault_pending_lineages SET vault_id = $2 WHERE vault_id = $1`,
+		other.VaultID.UUID(), parent.VaultID.UUID())
+	require.NoError(t, err)
+	_, err = store.owner.Exec(t.Context(), `UPDATE vault_conflicts SET vault_id = $2 WHERE vault_id = $1`,
+		other.VaultID.UUID(), parent.VaultID.UUID())
+	require.NoError(t, err)
+
+	_, _, err = store.versions.HeldLineage(t.Context(), parent.VaultID)
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	_, err = store.versions.Conflicts(t.Context())
+	require.ErrorIs(t, err, errorz.StorageFailure)
 }

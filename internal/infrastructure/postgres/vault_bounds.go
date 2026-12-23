@@ -1,0 +1,40 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+
+	"github.com/gokern/werr/v2"
+
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
+)
+
+// The keys of the transaction locks that order the writers of each node-wide
+// bound: the undecided joining vaults, the node's own rejections in joining
+// vaults and the held lineages. These bounds count rows across vaults, so no
+// vault lock orders two writers of one of them, and without a lock each
+// writer could count the other's insert as not yet there and both insert.
+//
+// One key per bound rather than one for all three: they count different
+// rows, so a writer of one bound never has to wait for a writer of another.
+//
+// The lock is taken after at most the one vault lock the caller holds, and
+// under it the victims are locked with SKIP LOCKED, never waited for, so two
+// writers holding different vaults and waiting for one bound cannot deadlock.
+const (
+	joiningBoundLockKey           int64 = 0x5653_474e_4a4e_0001
+	newcomerRejectionBoundLockKey int64 = 0x5653_474e_4e52_0001
+	heldLineageBoundLockKey       int64 = 0x5653_474e_484c_0001
+)
+
+// lockBound takes the transaction lock of one node-wide bound. It runs on the
+// open unit's client: outside a unit the lock would be released at once.
+func lockBound(ctx context.Context, queries *sqlc.Queries, client sqlc.DBTX, key int64) error {
+	err := queries.VaultBoundLock(ctx, client, key)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "ordering the writers of a vault bound")
+	}
+
+	return nil
+}

@@ -348,7 +348,7 @@ func invitationRow(row sqlc.InvitationSelectShownRow) (vault.InvitationRow, erro
 	return vault.InvitationRow{
 		InvitationID: ids.InvitationID(row.InvitationID), Kind: kind, VaultID: ids.VaultID(row.VaultID),
 		VaultHash: row.VaultHash, Sequence: sequence, ShownState: row.ShownState,
-		ReceivedAt: pgconv.UTC(row.ReceivedAt),
+		ReceivedAt: pgconv.UTC(row.ReceivedAt), ExpiresAt: pgconv.UTC(row.ExpiresAt),
 	}, nil
 }
 
@@ -432,6 +432,10 @@ func (*Decoder) Conflict(row sqlc.VaultConflict) (vault.VaultConflict, error) {
 		return none, err
 	}
 
+	if own.Manifest.VaultID != row.VaultID || conflicting.Manifest.VaultID != row.VaultID {
+		return none, werr.Wrapf(errorz.StorageFailure, "stored conflict holds versions of another vault")
+	}
+
 	return vault.VaultConflict{VaultID: ids.VaultID(row.VaultID), Conflict: vault.Conflict{
 		OwnVaultHash: row.OwnVaultHash, ConflictingVaultHash: row.ConflictingVaultHash,
 		Own: *own, Conflicting: *conflicting, RecordedAt: pgconv.UTC(row.RecordedAt),
@@ -513,6 +517,27 @@ func (*Decoder) HashOnly(rows []sqlc.VaultHashOnlyAcceptance) ([]vault.HashOnly,
 	return result, nil
 }
 
+// heldEntries decodes the entries of a held lineage, each a version of the
+// vault the lineage is held for.
+func heldEntries(elems [][]byte, row sqlc.VaultPendingLineage) ([]artifacts.LineageEntry, error) {
+	entries := make([]artifacts.LineageEntry, 0, len(elems))
+
+	for _, raw := range elems {
+		entry, err := artifacts.DecodeLineageEntry(raw)
+		if err != nil {
+			return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding held lineage entry")
+		}
+
+		if entry.Manifest.VaultID != row.VaultID {
+			return nil, werr.Wrapf(errorz.StorageFailure, "held lineage holds a version of another vault")
+		}
+
+		entries = append(entries, *entry)
+	}
+
+	return entries, nil
+}
+
 // HeldLineage decodes a held lineage: a non-empty list of entries whose last
 // one is the version the row names.
 func (*Decoder) HeldLineage(row sqlc.VaultPendingLineage) ([]artifacts.LineageEntry, error) {
@@ -535,15 +560,9 @@ func (*Decoder) HeldLineage(row sqlc.VaultPendingLineage) ([]artifacts.LineageEn
 		return nil, werr.Wrapf(errorz.StorageFailure, "held lineage holds %d entries", len(elems))
 	}
 
-	entries := make([]artifacts.LineageEntry, 0, len(elems))
-
-	for _, raw := range elems {
-		entry, entryErr := artifacts.DecodeLineageEntry(raw)
-		if entryErr != nil {
-			return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, entryErr), "decoding held lineage entry")
-		}
-
-		entries = append(entries, *entry)
+	entries, err := heldEntries(elems, row)
+	if err != nil {
+		return nil, err
 	}
 
 	if entries[len(entries)-1].Manifest.Hash() != row.LastVaultHash {

@@ -221,6 +221,7 @@ func (r *VaultVersionRepo) DeleteHashOnlyAtDepth(
 // HoldLineage holds a verified lineage for a vault until the version it leads
 // to arrives, replacing the one held for the vault, and keeps the newest
 // vault.MaxHeldLineages, this one among them: the oldest received go.
+// Writers of this bound are ordered by its own lock.
 func (r *VaultVersionRepo) HoldLineage(
 	ctx context.Context,
 	vaultID ids.VaultID,
@@ -228,6 +229,11 @@ func (r *VaultVersionRepo) HoldLineage(
 	changedAt time.Time,
 ) error {
 	client := r.TxClient(ctx)
+
+	err := lockBound(ctx, r.sql, client, heldLineageBoundLockKey)
+	if err != nil {
+		return err
+	}
 
 	params, err := r.encoder.HeldLineage(vaultID, entries, changedAt)
 	if err != nil {

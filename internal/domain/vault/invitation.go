@@ -94,4 +94,5 @@ type InvitationRow struct {
 	Sequence     uint64
 	ShownState   string
 	ReceivedAt   time.Time
+	ExpiresAt    time.Time
 }

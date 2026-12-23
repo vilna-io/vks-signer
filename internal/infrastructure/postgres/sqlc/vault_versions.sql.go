@@ -82,6 +82,27 @@ func (q *Queries) VaultVersionCountProposals(ctx context.Context, db DBTX, vault
 	return count, err
 }
 
+const vaultVersionCountStoredOtherwise = `-- name: VaultVersionCountStoredOtherwise :one
+SELECT count(*)
+FROM vault_versions
+WHERE vault_hash = ANY ($1::text[])
+  AND (status <> 'provisional' OR vault_id <> $2)
+`
+
+type VaultVersionCountStoredOtherwiseParams struct {
+	VaultHashes []string  `db:"vault_hashes"`
+	VaultID     uuid.UUID `db:"vault_id"`
+}
+
+// Hashes among the given ones already stored as anything but a lineage entry
+// of this vault: a lineage entry is never stored over such a row.
+func (q *Queries) VaultVersionCountStoredOtherwise(ctx context.Context, db DBTX, arg VaultVersionCountStoredOtherwiseParams) (int64, error) {
+	row := db.QueryRow(ctx, vaultVersionCountStoredOtherwise, arg.VaultHashes, arg.VaultID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const vaultVersionCountUndecided = `-- name: VaultVersionCountUndecided :one
 SELECT count(*)
 FROM vault_versions AS v
@@ -136,7 +157,6 @@ WITH victim AS (
       AND NOT EXISTS (
           SELECT 1 FROM vault_removal_records AS r
           WHERE r.vault_id = v.vault_id
-            AND r.previous_vault_hash = v.previous_vault_hash
             AND r.removing_vault_hash = v.vault_hash)
 ), gone AS (
     DELETE FROM vault_invitations
@@ -180,7 +200,6 @@ WITH victim AS (
       AND NOT EXISTS (
           SELECT 1 FROM vault_removal_records AS r
           WHERE r.vault_id = v.vault_id
-            AND r.previous_vault_hash = v.previous_vault_hash
             AND r.removing_vault_hash = v.vault_hash)
       AND NOT EXISTS (
           SELECT 1
@@ -241,7 +260,6 @@ WITH counted AS (
       AND NOT EXISTS (
           SELECT 1 FROM vault_removal_records AS r
           WHERE r.vault_id = v.vault_id
-            AND r.previous_vault_hash = v.previous_vault_hash
             AND r.removing_vault_hash = v.vault_hash)
       AND (SELECT counted.n FROM counted) >= $4::bigint
     ORDER BY v.received_at, v.vault_hash
@@ -303,7 +321,6 @@ WITH counted AS (
       AND NOT EXISTS (
           SELECT 1 FROM vault_removal_records AS r
           WHERE r.vault_id = v.vault_id
-            AND r.previous_vault_hash = v.previous_vault_hash
             AND r.removing_vault_hash = v.vault_hash)
       AND (SELECT counted.n FROM counted) >= $3::bigint
     ORDER BY v.received_at, v.vault_hash
@@ -325,8 +342,8 @@ type VaultVersionEvictOldestUndecidedParams struct {
 
 // When the bound is reached, the oldest received version of the previous
 // version with no decision of either kind goes, with its invitation. A
-// version a removal record names is never chosen; at most one per previous
-// version is, so with the bound above one there is always another.
+// version a removal record names is never chosen, whatever previous version
+// the record was filed under: the record keeps the version it names.
 func (q *Queries) VaultVersionEvictOldestUndecided(ctx context.Context, db DBTX, arg VaultVersionEvictOldestUndecidedParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultVersionEvictOldestUndecided, arg.VaultID, arg.Previous, arg.Bound)
 	if err != nil {
@@ -467,12 +484,13 @@ JOIN vault_versions AS v ON v.vault_id = a.vault_id
 JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
 WHERE a.state = 'joining'
   AND a.vault_id <> $1
+  AND NOT (v.vault_hash = ANY ($2::text[]))
   AND v.status NOT IN ('final', 'provisional')
   AND i.node_rejected_at IS NOT NULL
   AND i.manager_decision IS NULL
   AND i.revoked_at IS NULL
-  AND v.expires_at <= $2
-  AND i.node_rejected_at <= $2
+  AND v.expires_at <= $3
+  AND i.node_rejected_at <= $3
   AND NOT EXISTS (
       SELECT 1
       FROM vault_versions AS dv
@@ -488,6 +506,7 @@ FOR UPDATE OF a SKIP LOCKED
 
 type VaultVersionNewcomerRejectionVictimParams struct {
 	Rejecting uuid.UUID          `db:"rejecting"`
+	Tried     []string           `db:"tried"`
 	Cutoff    pgtype.Timestamptz `db:"cutoff"`
 }
 
@@ -499,9 +518,15 @@ type VaultVersionNewcomerRejectionVictimRow struct {
 // The oldest received of those proposals that may go: in a vault other than
 // the one being rejected, with its deadline and rejection both at or before
 // the cutoff. Its vault row is locked; a vault another transaction holds is
-// passed over.
+// passed over, and so is a proposal this call already tried and kept.
+//
+// "The managers decided" is wider here than for replacing a joining vault's
+// first version: eviction also spares a vault with a removal record or an
+// acceptance known only by hash, since each is a decision about the vault
+// that deleting it would lose, while the first version only has to stay
+// fixed once a manager decided on one of its invitations.
 func (q *Queries) VaultVersionNewcomerRejectionVictim(ctx context.Context, db DBTX, arg VaultVersionNewcomerRejectionVictimParams) (VaultVersionNewcomerRejectionVictimRow, error) {
-	row := db.QueryRow(ctx, vaultVersionNewcomerRejectionVictim, arg.Rejecting, arg.Cutoff)
+	row := db.QueryRow(ctx, vaultVersionNewcomerRejectionVictim, arg.Rejecting, arg.Tried, arg.Cutoff)
 	var i VaultVersionNewcomerRejectionVictimRow
 	err := row.Scan(&i.VaultID, &i.VaultHash)
 	return i, err
@@ -627,7 +652,7 @@ SET status = $1,
     bound_to_hash = NULL,
     status_at = $4
 WHERE vault_hash = $5
-  AND status <> 'final'
+  AND status NOT IN ('final', 'withdrawn')
 `
 
 type VaultVersionUpdateStatusParams struct {
@@ -638,9 +663,11 @@ type VaultVersionUpdateStatusParams struct {
 	VaultHash       string             `db:"vault_hash"`
 }
 
-// A final version stays final: the node's chain is never rewritten, so the
-// statement leaves a final row alone. Only a provisional row names the
-// proposal it leads to, so every move clears that name.
+// A final version stays final: the node's chain is never rewritten. A
+// withdrawn version stays withdrawn: it can no longer become final, and
+// moving it back would let a version the node gave up be decided again. The
+// statement leaves both alone. Only a provisional row names the proposal it
+// leads to, so every move clears that name.
 func (q *Queries) VaultVersionUpdateStatus(ctx context.Context, db DBTX, arg VaultVersionUpdateStatusParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultVersionUpdateStatus,
 		arg.Status,

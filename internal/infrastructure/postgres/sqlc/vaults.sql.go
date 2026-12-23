@@ -42,6 +42,19 @@ func (q *Queries) VaultAdvanceFinal(ctx context.Context, db DBTX, arg VaultAdvan
 	return result.RowsAffected(), nil
 }
 
+const vaultBoundLock = `-- name: VaultBoundLock :exec
+SELECT pg_advisory_xact_lock($1::bigint)
+`
+
+// The node-wide bounds (undecided joining vaults, the node's own rejections
+// in joining vaults, held lineages) count rows across vaults, so the vault
+// lock does not order two writers of one bound. Each bound has a transaction
+// lock of its own, taken before it counts.
+func (q *Queries) VaultBoundLock(ctx context.Context, db DBTX, lockKey int64) error {
+	_, err := db.Exec(ctx, vaultBoundLock, lockKey)
+	return err
+}
+
 const vaultCount = `-- name: VaultCount :one
 SELECT count(*)
 FROM vaults
@@ -390,6 +403,10 @@ type VaultReplaceJoiningRootParams struct {
 
 // A joining vault whose managers decided nothing takes a different first
 // version, and loses every lineage entry it stored on the previous one.
+// "Decided" means a manager decision on one of its invitations: that is when
+// the managers anchored the first version. The eviction statements spare more
+// (removal records, acceptances known only by hash), because they delete the
+// vault, and with it those decisions, rather than replace its root.
 func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg VaultReplaceJoiningRootParams) (int64, error) {
 	row := db.QueryRow(ctx, vaultReplaceJoiningRoot,
 		arg.VaultHash,
@@ -561,15 +578,16 @@ WHERE a.state = 'joining'
         AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
   AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
   AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
+  AND NOT (a.vault_id::text = ANY ($1::text[]))
 ORDER BY a.created_at, a.vault_id
 LIMIT 1
 FOR UPDATE OF a SKIP LOCKED
 `
 
 // The oldest created of those vaults; its row is locked, and a vault another
-// transaction holds is passed over.
-func (q *Queries) VaultUndecidedJoiningVictim(ctx context.Context, db DBTX) (uuid.UUID, error) {
-	row := db.QueryRow(ctx, vaultUndecidedJoiningVictim)
+// transaction holds, or this call already tried and kept, is passed over.
+func (q *Queries) VaultUndecidedJoiningVictim(ctx context.Context, db DBTX, tried []string) (uuid.UUID, error) {
+	row := db.QueryRow(ctx, vaultUndecidedJoiningVictim, tried)
 	var vault_id uuid.UUID
 	err := row.Scan(&vault_id)
 	return vault_id, err

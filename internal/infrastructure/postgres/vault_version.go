@@ -42,10 +42,23 @@ type VaultVersionRepo struct {
 	sql     *sqlc.Queries
 	decoder *decode.Decoder
 	encoder *encode.Encoder
+
+	// victimLocked runs once a vault chosen for eviction is locked, before
+	// the eviction checks it again. Nil outside the tests that need to
+	// commit a decision in that interval.
+	victimLocked func(vaultID ids.VaultID)
 }
 
+// ErrLineageEntryAlreadyStored is returned, wrapped, by UpsertProvisional
+// when an entry of the lineage is already stored as a version of its own (a
+// proposal, a final version, anything but a lineage entry of this vault).
+// Nothing is stored then: an entry is never written over such a row.
+var ErrLineageEntryAlreadyStored = errors.New("a lineage entry is already stored as a version of its own")
+
 func NewVaultVersionRepo(handle Handle) *VaultVersionRepo {
-	return &VaultVersionRepo{Handle: handle, sql: sqlc.New(), decoder: decode.New(), encoder: encode.New()}
+	return &VaultVersionRepo{
+		Handle: handle, sql: sqlc.New(), decoder: decode.New(), encoder: encode.New(), victimLocked: nil,
+	}
 }
 
 // LoadMemory reads everything the node knows about one vault. It reads
@@ -221,7 +234,8 @@ func (r *VaultVersionRepo) InsertVersion(ctx context.Context, v vault.Version) e
 }
 
 // SetVersionStatus moves a stored version and reports whether it moved. A
-// final version never moves; a provisional row loses the proposal it named.
+// final version and a withdrawn version never move; a provisional row loses
+// the proposal it named.
 func (r *VaultVersionRepo) SetVersionStatus(
 	ctx context.Context,
 	vaultHash string,
@@ -246,9 +260,9 @@ func (r *VaultVersionRepo) SetVersionStatus(
 }
 
 // MakeRoomOnPredecessor keeps the versions of one previous version that carry
-// no decision of either kind below vault.MaxUndecidedPerPredecessor: at the
-// bound it evicts the oldest received one, with its invitation, that no
-// removal record names. It reports whether there is room for one more.
+// no decision of either kind below vault.MaxUndecidedPerPredecessor: while at
+// or above the bound it evicts the oldest received one, with its invitation,
+// that no removal record names. It reports whether there is room for one more.
 func (r *VaultVersionRepo) MakeRoomOnPredecessor(
 	ctx context.Context,
 	vaultID ids.VaultID,
@@ -256,11 +270,17 @@ func (r *VaultVersionRepo) MakeRoomOnPredecessor(
 ) (bool, error) {
 	client := r.TxClient(ctx)
 
-	_, err := r.sql.VaultVersionEvictOldestUndecided(ctx, client, sqlc.VaultVersionEvictOldestUndecidedParams{
-		VaultID: vaultID.UUID(), Previous: previous, Bound: vault.MaxUndecidedPerPredecessor,
-	})
-	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting undecided vault version")
+	// Each pass deletes one row or ends the loop, so the loop ends.
+	for {
+		evicted, err := r.sql.VaultVersionEvictOldestUndecided(ctx, client, sqlc.VaultVersionEvictOldestUndecidedParams{
+			VaultID: vaultID.UUID(), Previous: previous, Bound: vault.MaxUndecidedPerPredecessor,
+		})
+		if err != nil {
+			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting undecided vault version")
+		}
+		if evicted == 0 {
+			break
+		}
 	}
 
 	count, err := r.sql.VaultVersionCountUndecided(ctx, client, sqlc.VaultVersionCountUndecidedParams{
@@ -274,9 +294,10 @@ func (r *VaultVersionRepo) MakeRoomOnPredecessor(
 }
 
 // MakeRoomForOwnRejection keeps the versions of one previous version that
-// the node itself rejected below vault.MaxOwnRejectionsPerPredecessor: at the
-// bound it evicts the oldest received one whose deadline and rejection both
-// lie at least vault.OwnRejectionRetention before now, with its invitation.
+// the node itself rejected below vault.MaxOwnRejectionsPerPredecessor: while
+// at or above the bound it evicts the oldest received one whose deadline and
+// rejection both lie at least vault.OwnRejectionRetention before now, with
+// its invitation.
 // It reports whether the node may sign one more rejection there.
 func (r *VaultVersionRepo) MakeRoomForOwnRejection(
 	ctx context.Context,
@@ -286,12 +307,19 @@ func (r *VaultVersionRepo) MakeRoomForOwnRejection(
 ) (bool, error) {
 	client := r.TxClient(ctx)
 
-	_, err := r.sql.VaultVersionEvictOldestOwnRejection(ctx, client, sqlc.VaultVersionEvictOldestOwnRejectionParams{
-		VaultID: vaultID.UUID(), Previous: previous, Cutoff: pgconv.Timestamptz(retentionCutoff(now)),
-		Bound: vault.MaxOwnRejectionsPerPredecessor,
-	})
-	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting own vault rejection")
+	// Each pass deletes one row or ends the loop, so the loop ends.
+	for {
+		evicted, err := r.sql.VaultVersionEvictOldestOwnRejection(ctx, client,
+			sqlc.VaultVersionEvictOldestOwnRejectionParams{
+				VaultID: vaultID.UUID(), Previous: previous, Cutoff: pgconv.Timestamptz(retentionCutoff(now)),
+				Bound: vault.MaxOwnRejectionsPerPredecessor,
+			})
+		if err != nil {
+			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting own vault rejection")
+		}
+		if evicted == 0 {
+			break
+		}
 	}
 
 	count, err := r.sql.VaultVersionCountOwnRejections(ctx, client, sqlc.VaultVersionCountOwnRejectionsParams{
@@ -316,8 +344,10 @@ func retentionCutoff(now time.Time) time.Time {
 // vaults. At the bound it evicts the oldest received one whose deadline and
 // rejection both lie at least vault.OwnRejectionRetention before now, never
 // one in the vault being rejected and never one in a vault another
-// transaction holds; a vault left without a proposal is deleted whole. It
-// reports whether the node may sign one more such rejection.
+// transaction holds; a vault left without a proposal is deleted whole. A
+// proposal that may no longer go once its vault is locked is kept, and the
+// next one is tried. It reports whether the node may sign one more such
+// rejection. Writers of this bound are ordered by its own lock.
 func (r *VaultVersionRepo) MakeRoomForNewcomerRejection(
 	ctx context.Context,
 	rejecting ids.VaultID,
@@ -326,25 +356,12 @@ func (r *VaultVersionRepo) MakeRoomForNewcomerRejection(
 	client := r.TxClient(ctx)
 	cutoff := pgconv.Timestamptz(retentionCutoff(now))
 
-	// Each pass evicts one proposal or ends the call, and each eviction
-	// lowers the count, so the loop ends; the cap only guards a count that
-	// evictions do not lower.
-	for range vault.MaxRejectedNewcomerProposals + 1 {
-		count, err := r.sql.VaultVersionCountNewcomerRejections(ctx, client)
-		if err != nil {
-			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting newcomer rejections")
-		}
-		if count < vault.MaxRejectedNewcomerProposals {
-			return true, nil
-		}
-
-		evicted, err := r.evictNewcomerRejection(ctx, client, rejecting, cutoff)
-		if err != nil || !evicted {
-			return false, err
-		}
+	err := lockBound(ctx, r.sql, client, newcomerRejectionBoundLockKey)
+	if err != nil {
+		return false, err
 	}
 
-	return false, nil
+	return r.evictNewcomerRejectionsBelowBound(ctx, client, rejecting, cutoff)
 }
 
 // DropProposal deletes an undecided proposal with its invitation: one with no
@@ -365,8 +382,9 @@ func (r *VaultVersionRepo) DropProposal(ctx context.Context, vaultID ids.VaultID
 
 // UpsertProvisional stores the later entries of the lineage that leads a
 // joining node to proposalHash: an entry not stored yet is inserted, and one
-// stored already is reused and now names proposalHash as the newest proposal
-// that uses it.
+// stored already as a lineage entry of this vault is reused and now names
+// proposalHash as the newest proposal that uses it. An entry stored as
+// anything else stores nothing at all: ErrLineageEntryAlreadyStored.
 func (r *VaultVersionRepo) UpsertProvisional(
 	ctx context.Context,
 	vaultID ids.VaultID,
@@ -376,8 +394,25 @@ func (r *VaultVersionRepo) UpsertProvisional(
 ) error {
 	client := r.TxClient(ctx)
 
+	hashes := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		params, err := r.encoder.ProvisionalUpsert(vaultID, entry, proposalHash, changedAt)
+		hashes = append(hashes, entry.Manifest.Hash())
+	}
+
+	stored, err := r.sql.VaultVersionCountStoredOtherwise(ctx, client, sqlc.VaultVersionCountStoredOtherwiseParams{
+		VaultHashes: hashes, VaultID: vaultID.UUID(),
+	})
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "checking lineage entries")
+	}
+	if stored > 0 {
+		return werr.Wrapf(ErrLineageEntryAlreadyStored, "storing lineage entries")
+	}
+
+	for _, entry := range entries {
+		var params sqlc.VaultVersionUpsertProvisionalParams
+
+		params, err = r.encoder.ProvisionalUpsert(vaultID, entry, proposalHash, changedAt)
 		if err != nil {
 			return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding lineage entry")
 		}
@@ -667,52 +702,96 @@ func (r *VaultVersionRepo) RemovalOffers(ctx context.Context, vaultID ids.VaultI
 	return versions, nil
 }
 
-// evictNewcomerRejection chooses the oldest evictable proposal outside the
-// vault being rejected and locks its vault, deletes it with its invitation
-// after checking again under that lock that it may still go, prunes the
-// vault's lineage entries and deletes the vault whole once it holds no
-// proposal. False: nothing could go, so no slot was freed.
-func (r *VaultVersionRepo) evictNewcomerRejection(
+// evictNewcomerRejectionsBelowBound evicts newcomer rejections until fewer
+// than the bound remain, and reports whether that was reached. Each pass
+// deletes a proposal or adds one to the kept ones, which are not chosen
+// again, so the loop ends.
+func (r *VaultVersionRepo) evictNewcomerRejectionsBelowBound(
 	ctx context.Context,
 	client sqlc.DBTX,
 	rejecting ids.VaultID,
 	cutoff pgtype.Timestamptz,
 ) (bool, error) {
+	tried := []string{}
+
+	for {
+		count, err := r.sql.VaultVersionCountNewcomerRejections(ctx, client)
+		if err != nil {
+			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting newcomer rejections")
+		}
+		if count < vault.MaxRejectedNewcomerProposals {
+			return true, nil
+		}
+
+		chosen, evicted, err := r.evictNewcomerRejection(ctx, client, rejecting, tried, cutoff)
+		if err != nil || chosen == "" {
+			return false, err
+		}
+		if !evicted {
+			tried = append(tried, chosen)
+		}
+	}
+}
+
+// evictNewcomerRejection chooses the oldest evictable proposal outside the
+// vault being rejected and not among tried, and locks its vault. It deletes
+// the proposal with its invitation after checking again under that lock that
+// it may still go, prunes the vault's lineage entries and deletes the vault
+// whole once it holds no proposal. It returns the chosen proposal ("" when
+// none could be chosen) and whether it was deleted.
+func (r *VaultVersionRepo) evictNewcomerRejection(
+	ctx context.Context,
+	client sqlc.DBTX,
+	rejecting ids.VaultID,
+	tried []string,
+	cutoff pgtype.Timestamptz,
+) (string, bool, error) {
 	victim, found, err := lookup(r.sql.VaultVersionNewcomerRejectionVictim(ctx, client,
-		sqlc.VaultVersionNewcomerRejectionVictimParams{Rejecting: rejecting.UUID(), Cutoff: cutoff}))
+		sqlc.VaultVersionNewcomerRejectionVictimParams{Rejecting: rejecting.UUID(), Tried: tried, Cutoff: cutoff}))
 	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "choosing newcomer rejection to evict")
+		return "", false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "choosing newcomer rejection to evict")
 	}
 	if !found {
-		return false, nil
+		return "", false, nil
+	}
+
+	if r.victimLocked != nil {
+		r.victimLocked(ids.VaultID(victim.VaultID))
 	}
 
 	deleted, err := r.sql.VaultVersionEvictNewcomerRejection(ctx, client, sqlc.VaultVersionEvictNewcomerRejectionParams{
 		VaultID: victim.VaultID, VaultHash: victim.VaultHash, Cutoff: cutoff,
 	})
 	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting newcomer rejection")
+		return "", false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting newcomer rejection")
 	}
 	if deleted == 0 {
-		return false, nil
+		return victim.VaultHash, false, nil
 	}
 
-	_, err = r.sql.VaultVersionPruneProvisional(ctx, client, victim.VaultID)
+	return victim.VaultHash, true, r.dropEmptiedJoining(ctx, client, ids.VaultID(victim.VaultID))
+}
+
+// dropEmptiedJoining prunes the lineage entries of a joining vault an
+// eviction took a proposal from, and deletes the vault whole once it holds no
+// proposal.
+func (r *VaultVersionRepo) dropEmptiedJoining(ctx context.Context, client sqlc.DBTX, vaultID ids.VaultID) error {
+	_, err := r.sql.VaultVersionPruneProvisional(ctx, client, vaultID.UUID())
 	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "pruning lineage entries after eviction")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "pruning lineage entries after eviction")
 	}
 
-	proposals, err := r.sql.VaultVersionCountProposals(ctx, client, victim.VaultID)
+	proposals, err := r.sql.VaultVersionCountProposals(ctx, client, vaultID.UUID())
 	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting proposals after eviction")
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting proposals after eviction")
 	}
 
 	if proposals == 0 {
-		_, err = r.sql.VaultDeleteUndecidedJoining(ctx, client, victim.VaultID)
+		_, err = r.sql.VaultDeleteUndecidedJoining(ctx, client, vaultID.UUID())
 		if err != nil {
-			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting joining vault left empty")
+			return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting joining vault left empty")
 		}
 	}
 
-	return true, nil
+	return nil
 }

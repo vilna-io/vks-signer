@@ -7,6 +7,7 @@ import (
 
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -251,31 +252,20 @@ func (r *VaultRepo) InsertJoining(ctx context.Context, v *vault.Vault) (bool, er
 }
 
 // MakeRoomForJoining keeps the joining vaults with no decision of either
-// kind below vault.MaxUndecidedJoining: at the bound it deletes the oldest
-// created ones whole (invitations, versions, held lineage and row), passing
-// over a vault another transaction holds. It reports whether there is room
-// for one more.
+// kind below vault.MaxUndecidedJoining: while at or above the bound it
+// deletes the oldest created ones whole (invitations, versions, held lineage
+// and row), passing over a vault another transaction holds and one that may
+// no longer go once locked. It reports whether there is room for one more.
+// Writers of this bound are ordered by its own lock.
 func (r *VaultRepo) MakeRoomForJoining(ctx context.Context) (bool, error) {
 	client := r.TxClient(ctx)
 
-	// Each pass deletes one vault or ends the call, and each deletion lowers
-	// the count; the cap only guards a count that deletions do not lower.
-	for range vault.MaxUndecidedJoining + 1 {
-		count, err := r.sql.VaultCountUndecidedJoining(ctx, client)
-		if err != nil {
-			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting undecided joining vaults")
-		}
-		if count < vault.MaxUndecidedJoining {
-			return true, nil
-		}
-
-		evicted, err := r.evictUndecidedJoining(ctx, client)
-		if err != nil || !evicted {
-			return false, err
-		}
+	err := lockBound(ctx, r.sql, client, joiningBoundLockKey)
+	if err != nil {
+		return false, err
 	}
 
-	return false, nil
+	return r.evictJoiningBelowBound(ctx, client)
 }
 
 // ReplaceJoiningRoot gives a joining vault whose managers decided nothing a
@@ -349,22 +339,54 @@ func (r *VaultRepo) SetRestoredFromBackup(
 	return affected, nil
 }
 
-// evictUndecidedJoining deletes the oldest created joining vault with no
-// decision of either kind that no other transaction holds, checking again
-// under its lock that it may still go. False: none could go.
-func (r *VaultRepo) evictUndecidedJoining(ctx context.Context, client sqlc.DBTX) (bool, error) {
-	victim, found, err := lookup(r.sql.VaultUndecidedJoiningVictim(ctx, client))
+// evictJoiningBelowBound deletes undecided joining vaults until fewer than
+// the bound remain, and reports whether that was reached. Each pass deletes
+// a vault or adds one to the kept ones, which are not chosen again, so the
+// loop ends.
+func (r *VaultRepo) evictJoiningBelowBound(ctx context.Context, client sqlc.DBTX) (bool, error) {
+	tried := []string{}
+
+	for {
+		count, err := r.sql.VaultCountUndecidedJoining(ctx, client)
+		if err != nil {
+			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting undecided joining vaults")
+		}
+		if count < vault.MaxUndecidedJoining {
+			return true, nil
+		}
+
+		chosen, evicted, err := r.evictUndecidedJoining(ctx, client, tried)
+		if err != nil || chosen == uuid.Nil {
+			return false, err
+		}
+		if !evicted {
+			tried = append(tried, chosen.String())
+		}
+	}
+}
+
+// evictUndecidedJoining chooses the oldest created joining vault with no
+// decision of either kind that no other transaction holds and that is not
+// among tried, and deletes it whole after checking again under its lock that
+// it may still go. It returns the chosen vault (uuid.Nil when none could be
+// chosen) and whether it was deleted.
+func (r *VaultRepo) evictUndecidedJoining(
+	ctx context.Context,
+	client sqlc.DBTX,
+	tried []string,
+) (uuid.UUID, bool, error) {
+	victim, found, err := lookup(r.sql.VaultUndecidedJoiningVictim(ctx, client, tried))
 	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "choosing joining vault to evict")
+		return uuid.Nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "choosing joining vault to evict")
 	}
 	if !found {
-		return false, nil
+		return uuid.Nil, false, nil
 	}
 
 	deleted, err := r.sql.VaultDeleteUndecidedJoining(ctx, client, victim)
 	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting joining vault")
+		return uuid.Nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting joining vault")
 	}
 
-	return deleted == 1, nil
+	return victim, deleted == 1, nil
 }

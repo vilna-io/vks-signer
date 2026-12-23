@@ -55,9 +55,11 @@ INSERT INTO vault_versions (
     sqlc.arg('status_at')
 );
 
--- A final version stays final: the node's chain is never rewritten, so the
--- statement leaves a final row alone. Only a provisional row names the
--- proposal it leads to, so every move clears that name.
+-- A final version stays final: the node's chain is never rewritten. A
+-- withdrawn version stays withdrawn: it can no longer become final, and
+-- moving it back would let a version the node gave up be decided again. The
+-- statement leaves both alone. Only a provisional row names the proposal it
+-- leads to, so every move clears that name.
 -- name: VaultVersionUpdateStatus :execrows
 UPDATE vault_versions
 SET status = sqlc.arg('status'),
@@ -66,7 +68,15 @@ SET status = sqlc.arg('status'),
     bound_to_hash = NULL,
     status_at = sqlc.arg('status_at')
 WHERE vault_hash = sqlc.arg('vault_hash')
-  AND status <> 'final';
+  AND status NOT IN ('final', 'withdrawn');
+
+-- Hashes among the given ones already stored as anything but a lineage entry
+-- of this vault: a lineage entry is never stored over such a row.
+-- name: VaultVersionCountStoredOtherwise :one
+SELECT count(*)
+FROM vault_versions
+WHERE vault_hash = ANY (sqlc.arg('vault_hashes')::text[])
+  AND (status <> 'provisional' OR vault_id <> sqlc.arg('vault_id'));
 
 -- A lineage entry a joining node stores on the way to a proposal. An entry
 -- already stored is reused: it now leads to the newest proposal.
@@ -149,7 +159,6 @@ WITH victim AS (
       AND NOT EXISTS (
           SELECT 1 FROM vault_removal_records AS r
           WHERE r.vault_id = v.vault_id
-            AND r.previous_vault_hash = v.previous_vault_hash
             AND r.removing_vault_hash = v.vault_hash)
 ), gone AS (
     DELETE FROM vault_invitations
@@ -172,8 +181,8 @@ WHERE v.vault_id = sqlc.arg('vault_id')
 
 -- When the bound is reached, the oldest received version of the previous
 -- version with no decision of either kind goes, with its invitation. A
--- version a removal record names is never chosen; at most one per previous
--- version is, so with the bound above one there is always another.
+-- version a removal record names is never chosen, whatever previous version
+-- the record was filed under: the record keeps the version it names.
 -- name: VaultVersionEvictOldestUndecided :execrows
 WITH counted AS (
     SELECT count(*) AS n
@@ -197,7 +206,6 @@ WITH counted AS (
       AND NOT EXISTS (
           SELECT 1 FROM vault_removal_records AS r
           WHERE r.vault_id = v.vault_id
-            AND r.previous_vault_hash = v.previous_vault_hash
             AND r.removing_vault_hash = v.vault_hash)
       AND (SELECT counted.n FROM counted) >= sqlc.arg('bound')::bigint
     ORDER BY v.received_at, v.vault_hash
@@ -252,7 +260,6 @@ WITH counted AS (
       AND NOT EXISTS (
           SELECT 1 FROM vault_removal_records AS r
           WHERE r.vault_id = v.vault_id
-            AND r.previous_vault_hash = v.previous_vault_hash
             AND r.removing_vault_hash = v.vault_hash)
       AND (SELECT counted.n FROM counted) >= sqlc.arg('bound')::bigint
     ORDER BY v.received_at, v.vault_hash
@@ -289,7 +296,13 @@ WHERE a.state = 'joining'
 -- The oldest received of those proposals that may go: in a vault other than
 -- the one being rejected, with its deadline and rejection both at or before
 -- the cutoff. Its vault row is locked; a vault another transaction holds is
--- passed over.
+-- passed over, and so is a proposal this call already tried and kept.
+--
+-- "The managers decided" is wider here than for replacing a joining vault's
+-- first version: eviction also spares a vault with a removal record or an
+-- acceptance known only by hash, since each is a decision about the vault
+-- that deleting it would lose, while the first version only has to stay
+-- fixed once a manager decided on one of its invitations.
 -- name: VaultVersionNewcomerRejectionVictim :one
 SELECT v.vault_id, v.vault_hash
 FROM vaults AS a
@@ -297,6 +310,7 @@ JOIN vault_versions AS v ON v.vault_id = a.vault_id
 JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
 WHERE a.state = 'joining'
   AND a.vault_id <> sqlc.arg('rejecting')
+  AND NOT (v.vault_hash = ANY (sqlc.arg('tried')::text[]))
   AND v.status NOT IN ('final', 'provisional')
   AND i.node_rejected_at IS NOT NULL
   AND i.manager_decision IS NULL
@@ -336,7 +350,6 @@ WITH victim AS (
       AND NOT EXISTS (
           SELECT 1 FROM vault_removal_records AS r
           WHERE r.vault_id = v.vault_id
-            AND r.previous_vault_hash = v.previous_vault_hash
             AND r.removing_vault_hash = v.vault_hash)
       AND NOT EXISTS (
           SELECT 1

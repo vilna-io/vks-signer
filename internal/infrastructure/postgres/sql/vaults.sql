@@ -157,7 +157,7 @@ WHERE a.state = 'joining'
   AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id);
 
 -- The oldest created of those vaults; its row is locked, and a vault another
--- transaction holds is passed over.
+-- transaction holds, or this call already tried and kept, is passed over.
 -- name: VaultUndecidedJoiningVictim :one
 SELECT a.vault_id
 FROM vaults AS a
@@ -170,6 +170,7 @@ WHERE a.state = 'joining'
         AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
   AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
   AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
+  AND NOT (a.vault_id::text = ANY (sqlc.arg('tried')::text[]))
 ORDER BY a.created_at, a.vault_id
 LIMIT 1
 FOR UPDATE OF a SKIP LOCKED;
@@ -209,6 +210,10 @@ WHERE vaults.vault_id IN (SELECT target.vault_id FROM target);
 
 -- A joining vault whose managers decided nothing takes a different first
 -- version, and loses every lineage entry it stored on the previous one.
+-- "Decided" means a manager decision on one of its invitations: that is when
+-- the managers anchored the first version. The eviction statements spare more
+-- (removal records, acceptances known only by hash), because they delete the
+-- vault, and with it those decisions, rather than replace its root.
 -- name: VaultReplaceJoiningRoot :one
 WITH replaced AS (
     UPDATE vaults
@@ -249,3 +254,10 @@ SET restored_from_backup = sqlc.arg('restored_from_backup'),
     updated_at = sqlc.arg('updated_at')
 WHERE vault_id = sqlc.arg('vault_id')
   AND restored_from_backup <> sqlc.arg('restored_from_backup');
+
+-- The node-wide bounds (undecided joining vaults, the node's own rejections
+-- in joining vaults, held lineages) count rows across vaults, so the vault
+-- lock does not order two writers of one bound. Each bound has a transaction
+-- lock of its own, taken before it counts.
+-- name: VaultBoundLock :exec
+SELECT pg_advisory_xact_lock(sqlc.arg('lock_key')::bigint);

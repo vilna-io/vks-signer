@@ -1,9 +1,12 @@
 package postgres_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -137,13 +140,7 @@ func (s *versionStore) acceptedVault(t *testing.T) *vault.Vault {
 func (s *versionStore) joiningVault(t *testing.T, createdAt time.Time) *vault.Vault {
 	t.Helper()
 
-	vaultID := uuid.Must(uuid.NewV7())
-	root := repositoryTestVaultManifest(vaultID)
-	value := &vault.Vault{
-		VaultID: ids.VaultID(vaultID), State: vault.StateJoining, VaultHash: root.Hash(), Manifest: root,
-		ReceivedAt: createdAt, ExpiresAt: createdAt.Add(time.Hour), CreatedAt: createdAt, UpdatedAt: createdAt,
-		Membership: vault.MembershipMember,
-	}
+	value := joiningValue(createdAt)
 
 	require.NoError(t, s.workerUnit.Do(t.Context(), func(ctx context.Context) error {
 		inserted, err := s.vaults.InsertJoining(ctx, value)
@@ -153,6 +150,18 @@ func (s *versionStore) joiningVault(t *testing.T, createdAt time.Time) *vault.Va
 	}))
 
 	return s.reload(t, value.VaultID)
+}
+
+// joiningValue is the row of a vault this node joins, not stored yet.
+func joiningValue(createdAt time.Time) *vault.Vault {
+	vaultID := uuid.Must(uuid.NewV7())
+	root := repositoryTestVaultManifest(vaultID)
+
+	return &vault.Vault{
+		VaultID: ids.VaultID(vaultID), State: vault.StateJoining, VaultHash: root.Hash(), Manifest: root,
+		ReceivedAt: createdAt, ExpiresAt: createdAt.Add(time.Hour), CreatedAt: createdAt, UpdatedAt: createdAt,
+		Membership: vault.MembershipMember,
+	}
 }
 
 func (s *versionStore) reload(t *testing.T, vaultID ids.VaultID) *vault.Vault {
@@ -309,12 +318,7 @@ func (s *versionStore) managerDecides(t *testing.T, row stored, state vault.Invi
 func (s *versionStore) nodeRejects(t *testing.T, row stored, rejectedAt time.Time) {
 	t.Helper()
 
-	invitation := row.invitation
-	invitation.NodeRejection = &vault.StoredAcceptance{
-		Source: "", ArtifactBytes: []byte("node rejection"),
-		ArtifactHash: hashOf("node rejection " + row.version.VaultHash), DecidedAt: rejectedAt,
-	}
-	invitation.UpdatedAt = rejectedAt
+	invitation := rejectionOf(row, rejectedAt)
 
 	s.asWorker(t, row.version.VaultID, func(ctx context.Context) error {
 		affected, err := s.versions.SetNodeRejection(ctx, invitation)
@@ -322,6 +326,70 @@ func (s *versionStore) nodeRejects(t *testing.T, row stored, rejectedAt time.Tim
 
 		return err
 	})
+}
+
+// rejectionOf is the invitation of row carrying the node's own rejection.
+func rejectionOf(row stored, rejectedAt time.Time) vault.Invitation {
+	invitation := row.invitation
+	invitation.NodeRejection = &vault.StoredAcceptance{
+		Source: "", ArtifactBytes: []byte("node rejection"),
+		ArtifactHash: hashOf("node rejection " + row.version.VaultHash), DecidedAt: rejectedAt,
+	}
+	invitation.UpdatedAt = rejectedAt
+
+	return invitation
+}
+
+// heldUnit runs fn in a unit on handle, in a goroutine of its own, and keeps
+// the unit open, with every lock fn took, until release is called. A cleanup
+// releases it too, so a test that fails before releasing does not leave the
+// goroutine blocked. done receives the unit's result.
+func heldUnit(
+	t *testing.T,
+	handle postgres.Handle,
+	fn func(ctx context.Context) error,
+) (func(), <-chan error) {
+	t.Helper()
+
+	ready := make(chan struct{})
+	hold := make(chan struct{})
+	done := make(chan error, 1)
+
+	var once sync.Once
+
+	release := func() { once.Do(func() { close(hold) }) }
+	t.Cleanup(release)
+
+	go func() {
+		done <- postgres.NewManager(handle).Do(context.WithoutCancel(t.Context()), func(ctx context.Context) error {
+			err := fn(ctx)
+			close(ready)
+
+			if err != nil {
+				return err
+			}
+
+			<-hold
+
+			return nil
+		})
+	}()
+
+	<-ready
+
+	return release, done
+}
+
+// unitResult runs fn in a unit on handle in a goroutine of its own, for a
+// writer the test expects to wait on a lock.
+func unitResult(t *testing.T, handle postgres.Handle, fn func(ctx context.Context) error) <-chan error {
+	t.Helper()
+
+	done := make(chan error, 1)
+
+	go func() { done <- postgres.NewManager(handle).Do(context.WithoutCancel(t.Context()), fn) }()
+
+	return done
 }
 
 // nodeRejected stores a version on previous that the node rejected on its
@@ -336,8 +404,10 @@ func (s *versionStore) nodeRejected(
 
 	version := versionOf(laterManifest(vaultID, 1, previous, receivedAt), vault.VersionStatusWithdrawn, receivedAt)
 	version.WithdrawalCause = null.From(vault.WithdrawalCauseOwnRejection)
-	version.ExpiresAt = deadline
+	// The invitation keeps the manifest's window, received before its end;
+	// the version's deadline, which the eviction reads, is set apart.
 	invitation := invitationOf(version)
+	version.ExpiresAt = deadline
 
 	s.asWorker(t, vaultID, func(ctx context.Context) error {
 		err := s.versions.InsertVersion(ctx, version)
@@ -579,13 +649,26 @@ func TestEvictionSkipsDecidedFinalAndReferencedRows(t *testing.T) {
 		return err
 	})
 
-	undecided := make([]stored, 0, 7)
-	for index := range 7 {
+	// A record keeps the version it names whatever previous version it was
+	// filed under.
+	misfiled := store.proposal(t, parent.VaultID, previous, 1, vault.VersionStatusRemovalOffer, minute(6))
+	store.asAPI(t, parent.VaultID, func(ctx context.Context) error {
+		recorded, err := store.apiVersions.InsertRemovalRecord(ctx, parent.VaultID, vault.RemovalRecord{
+			PreviousVaultHash: hashOf("another previous version"),
+			RemovingVaultHash: misfiled.version.VaultHash, RecordedAt: minute(6),
+		})
+		require.True(t, recorded)
+
+		return err
+	})
+
+	undecided := make([]stored, 0, 6)
+	for index := range 6 {
 		undecided = append(undecided, store.admitted(t, parent.VaultID, previous,
 			vault.VersionStatusPending, minute(10+index)))
 	}
 
-	// Eight undecided now, the named offer the oldest of them.
+	// Eight undecided now, the two named offers the oldest of them.
 	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
 		room, err := store.versions.MakeRoomOnPredecessor(ctx, parent.VaultID, previous)
 		require.True(t, room)
@@ -595,8 +678,106 @@ func TestEvictionSkipsDecidedFinalAndReferencedRows(t *testing.T) {
 
 	store.requireGone(t, undecided[0])
 	store.requireKept(t, undecided[1:]...)
-	store.requireKept(t, accepted, rejected, ownRejection, final, offer)
+	store.requireKept(t, accepted, rejected, ownRejection, final, offer, misfiled)
 	require.True(t, store.present(t, entry.VaultHash), "a lineage entry is not counted or evicted")
+}
+
+// A population already past the bound, which no insert made (a bound that
+// was lower, a restore), does not answer "no room" while rows may go: one
+// call evicts the oldest until the population is below the bound.
+func TestAPopulationPastTheBoundIsBroughtBelowItInOneCall(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	previous := parent.VaultHash
+
+	rows := make([]stored, 0, 10)
+	for index := range 10 {
+		rows = append(rows, store.proposal(t, parent.VaultID, previous, 1, vault.VersionStatusPending,
+			store.now.Add(time.Duration(index)*time.Minute)))
+	}
+
+	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+		room, err := store.versions.MakeRoomOnPredecessor(ctx, parent.VaultID, previous)
+		require.True(t, room)
+
+		return err
+	})
+
+	store.requireGone(t, rows[:3]...)
+	store.requireKept(t, rows[3:]...)
+}
+
+// A final version stays final and a withdrawn version stays withdrawn: a
+// status write leaves both where they are.
+func TestAFinalOrWithdrawnVersionDoesNotMove(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	final := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusFinal, store.now)
+	withdrawn := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusWithdrawn, store.now)
+
+	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+		for _, row := range []stored{final, withdrawn} {
+			moved, err := store.versions.SetVersionStatus(ctx, row.version.VaultHash, vault.VersionStatusPending,
+				null.Null[vault.WithdrawalCause]{}, nil, store.now)
+			require.NoError(t, err)
+			require.Equal(t, int64(0), moved, "%s moved", row.version.Status)
+		}
+
+		return nil
+	})
+
+	for _, row := range []stored{final, withdrawn} {
+		version, found, err := store.versions.VersionByHash(t.Context(), row.version.VaultHash)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, row.version.Status, version.Status)
+	}
+}
+
+// An invitation received at or after its deadline is stored expired or not
+// at all: stored pending, nothing would ever answer it.
+func TestAnInvitationReceivedAtItsDeadlineIsStoredOnlyExpired(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+
+	for _, lateBy := range []time.Duration{0, time.Second} {
+		version := versionOf(laterManifest(parent.VaultID, 1, parent.VaultHash, store.now),
+			vault.VersionStatusExpiredOnly, store.now)
+		invitation := invitationOf(version)
+		invitation.ReceivedAt = invitation.ExpiresAt.Add(lateBy)
+
+		err := store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+			insertErr := store.versions.InsertVersion(ctx, version)
+			if insertErr != nil {
+				return insertErr
+			}
+
+			return store.versions.InsertInvitation(ctx, invitation)
+		})
+		require.ErrorIs(t, err, errorz.StorageFailure, "received %s after its deadline and pending", lateBy)
+		require.False(t, store.present(t, version.VaultHash), "nothing of the unit was stored")
+
+		invitation.ExpiredAt = null.From(invitation.ReceivedAt)
+		store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+			insertErr := store.versions.InsertVersion(ctx, version)
+			if insertErr != nil {
+				return insertErr
+			}
+
+			return store.versions.InsertInvitation(ctx, invitation)
+		})
+
+		stored, found, err := store.versions.InvitationByHash(t.Context(), version.VaultHash)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, vault.InvitationStateExpired, stored.State)
+	}
 }
 
 // The node's own rejections have a budget of their own: eight of them on a
@@ -650,58 +831,85 @@ func (s *versionStore) ownRejectionSlot(t *testing.T, vaultID ids.VaultID, previ
 
 // Eight own rejections on one previous version fill the budget. A ninth slot
 // is refused while each of them has its deadline or its rejection less than
-// a day before the node's clock; once the oldest has both a day in the past
-// to the instant, it and its invitation go and the slot is granted.
+// a day before the node's clock, by as little as one tick; once a row has
+// both a day in the past to the instant, it and its invitation go and the
+// slot is granted. Both sides of the cutoff are pinned: the rejection side on
+// the oldest row, the deadline side on the next.
 func TestOwnRejectionSlotsAreBoundedPerPredecessor(t *testing.T) {
 	t.Parallel()
+
+	const tick = time.Microsecond
 
 	store := newVersionStore(t)
 	parent := store.acceptedVault(t)
 	previous := parent.VaultHash
 	base := store.now
+	cutoff := base.Add(-vault.OwnRejectionRetention)
 
-	// The oldest: deadline two days back, rejection exactly a day before
-	// base. The second: rejection two days back, deadline a day before base
-	// plus a second. The rest: recent.
-	oldest := store.nodeRejected(t, parent.VaultID, previous,
-		base.Add(-72*time.Hour), base.Add(-48*time.Hour), base.Add(-vault.OwnRejectionRetention))
+	// The oldest: deadline two days back, rejection exactly at the cutoff of
+	// base. The second: rejection two days back, deadline one tick after the
+	// cutoff of base. The rest: recent.
+	oldest := store.nodeRejected(t, parent.VaultID, previous, base.Add(-72*time.Hour), base.Add(-48*time.Hour), cutoff)
 	second := store.nodeRejected(t, parent.VaultID, previous,
-		base.Add(-71*time.Hour), base.Add(-vault.OwnRejectionRetention+time.Second), base.Add(-48*time.Hour))
+		base.Add(-71*time.Hour), cutoff.Add(tick), base.Add(-48*time.Hour))
 
-	rest := make([]stored, 0, 6)
-	for index := range 6 {
+	fresh := func(index int) stored {
 		received := base.Add(-time.Hour + time.Duration(index)*time.Minute)
-		rest = append(rest, store.nodeRejected(t, parent.VaultID, previous, received, received, received))
+
+		return store.nodeRejected(t, parent.VaultID, previous, received, base.Add(time.Hour), received.Add(time.Second))
+	}
+
+	rest := make([]stored, 0, 7)
+	for index := range 6 {
+		rest = append(rest, fresh(index))
 	}
 
 	require.True(t, store.ownRejectionSlot(t, parent.VaultID, hashOf("an empty previous version"), base),
 		"another previous version has its own budget")
 
-	require.False(t, store.ownRejectionSlot(t, parent.VaultID, previous, base.Add(-time.Second)),
-		"the oldest rejection is one second inside its margin")
+	require.False(t, store.ownRejectionSlot(t, parent.VaultID, previous, base.Add(-tick)),
+		"the oldest rejection is one tick inside its margin")
 	store.requireKept(t, append([]stored{oldest, second}, rest...)...)
 
-	require.True(t, store.ownRejectionSlot(t, parent.VaultID, previous, base))
+	require.True(t, store.ownRejectionSlot(t, parent.VaultID, previous, base),
+		"a rejection exactly at the cutoff may go")
 	store.requireGone(t, oldest)
 	store.requireKept(t, append([]stored{second}, rest...)...)
 
-	// Seven left: the next slot needs no eviction.
-	require.True(t, store.ownRejectionSlot(t, parent.VaultID, previous, base))
+	// Eight again: the second row's deadline is one tick inside at base and
+	// exactly at the cutoff one tick later.
+	rest = append(rest, fresh(6))
+
+	require.False(t, store.ownRejectionSlot(t, parent.VaultID, previous, base),
+		"the deadline is one tick inside its margin")
 	store.requireKept(t, append([]stored{second}, rest...)...)
+
+	require.True(t, store.ownRejectionSlot(t, parent.VaultID, previous, base.Add(tick)),
+		"a deadline exactly at the cutoff may go")
+	store.requireGone(t, second)
+	store.requireKept(t, rest...)
+
+	// Seven left: the next slot needs no eviction.
+	require.True(t, store.ownRejectionSlot(t, parent.VaultID, previous, base.Add(tick)))
+	store.requireKept(t, rest...)
 }
 
 // A rejection whose deadline is not yet a day in the past is kept however
-// old the rejection is, and so is one whose deadline is still ahead: the
-// margin protects against a node clock that steps back across the deadline.
+// old the rejection is, by as little as one tick, and so is one whose
+// deadline is still ahead: the margin protects against a node clock that
+// steps back across the deadline. At the cutoff to the instant it may go.
 func TestANodeRejectedRowInsideItsMarginIsNeverEvicted(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
 		name     string
 		deadline time.Duration
+		evicted  bool
 	}{
-		{"deadline 23h59m in the past", -(23*time.Hour + 59*time.Minute)},
-		{"deadline ahead", time.Hour},
+		{"deadline one tick inside the margin", -vault.OwnRejectionRetention + time.Microsecond, false},
+		{"deadline exactly at the cutoff", -vault.OwnRejectionRetention, true},
+		{"deadline 23h59m in the past", -(23*time.Hour + 59*time.Minute), false},
+		{"deadline ahead", time.Hour, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -720,8 +928,14 @@ func TestANodeRejectedRowInsideItsMarginIsNeverEvicted(t *testing.T) {
 					received, store.now.Add(time.Hour), store.now))
 			}
 
-			require.False(t, store.ownRejectionSlot(t, parent.VaultID, previous, store.now))
-			store.requireKept(t, append([]stored{old}, fresh...)...)
+			require.Equal(t, tc.evicted, store.ownRejectionSlot(t, parent.VaultID, previous, store.now))
+			store.requireKept(t, fresh...)
+
+			if tc.evicted {
+				store.requireGone(t, old)
+			} else {
+				store.requireKept(t, old)
+			}
 		})
 	}
 }
@@ -741,25 +955,15 @@ func TestTwoWritersOnOnePredecessorKeepTheBound(t *testing.T) {
 			store.now.Add(time.Duration(index)*time.Minute))
 	}
 
-	second := postgres.NewHandle(connectAsRole(t, store.testDB.adminDSN, store.testDB.name, signerRole))
-	locked := make(chan struct{})
-	release := make(chan struct{})
-	done := make(chan error, 2)
-
-	write := func(handle postgres.Handle, receivedAt time.Time, hold bool) {
+	write := func(handle postgres.Handle, receivedAt time.Time) func(ctx context.Context) error {
 		repo := postgres.NewVaultVersionRepo(handle)
 		version := versionOf(laterManifest(parent.VaultID, 1, previous, receivedAt), vault.VersionStatusPending,
 			receivedAt)
 
-		done <- postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
+		return func(ctx context.Context) error {
 			_, _, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, parent.VaultID)
 			if err != nil {
 				return err
-			}
-
-			if hold {
-				close(locked)
-				<-release
 			}
 
 			_, err = repo.MakeRoomOnPredecessor(ctx, parent.VaultID, previous)
@@ -773,22 +977,30 @@ func TestTwoWritersOnOnePredecessorKeepTheBound(t *testing.T) {
 			}
 
 			return repo.InsertInvitation(ctx, invitationOf(version))
-		})
+		}
 	}
 
-	go write(store.worker, store.now.Add(time.Hour), true)
-	<-locked
-	go write(second, store.now.Add(2*time.Hour), false)
+	second := store.secondWorker(t)
+	release, first := heldUnit(t, store.worker, write(store.worker, store.now.Add(time.Hour)))
+	waiting := unitResult(t, second, write(second, store.now.Add(2*time.Hour)))
 
 	pgtest.AwaitRowLockWaiters(t, store.testDB.shared, 1, 5*time.Second,
 		"the second writer must wait on the vault lock the first holds")
-	close(release)
+	release()
 
-	require.NoError(t, <-done)
-	require.NoError(t, <-done)
+	require.NoError(t, <-first)
+	require.NoError(t, <-waiting)
 	require.Equal(t, vault.MaxUndecidedPerPredecessor, store.countRows(t,
 		`SELECT count(*) FROM vault_versions WHERE vault_id = $1 AND previous_vault_hash = $2`,
 		parent.VaultID.UUID(), previous))
+}
+
+// secondWorker is another connection of the signer process, for a writer
+// racing the first.
+func (s *versionStore) secondWorker(t *testing.T) postgres.Handle {
+	t.Helper()
+
+	return postgres.NewHandle(connectAsRole(t, s.testDB.adminDSN, s.testDB.name, signerRole))
 }
 
 // What the decoders read was stored from a hub's input: a row they do not
@@ -963,6 +1175,34 @@ func TestProvisionalRowsAreReusedAcrossProposals(t *testing.T) {
 	drop(secondProposal)
 	require.Equal(t, int64(2), prune())
 	require.Empty(t, store.provisionalRows(t, joining.VaultID))
+}
+
+// A lineage entry is never written over a version stored as anything else:
+// the whole call stores nothing and answers with a sentinel the caller can
+// tell apart from a storage failure.
+func TestALineageEntryStoredAsAProposalIsNotOverwritten(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	joining := store.joiningVault(t, store.now)
+	proposal := store.newcomerProposal(t, joining, nil, store.now)
+	asEntry := artifacts.LineageEntry{Manifest: proposal.version.Manifest, Acceptances: nil}
+	next := lineageEntry(joining.VaultID, 2, proposal.version.VaultHash, store.now)
+
+	err := store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		return store.versions.UpsertProvisional(ctx, joining.VaultID,
+			[]artifacts.LineageEntry{asEntry, next}, hashOf("a later proposal"), store.now)
+	})
+	require.ErrorIs(t, err, postgres.ErrLineageEntryAlreadyStored)
+	require.NotErrorIs(t, err, errorz.StorageFailure)
+
+	require.False(t, store.present(t, next.Manifest.Hash()), "no entry of the call is stored")
+
+	version, found, err := store.versions.VersionByHash(t.Context(), proposal.version.VaultHash)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, vault.VersionStatusPending, version.Status)
+	require.Empty(t, version.BoundTo)
 }
 
 // A joining vault whose managers decided nothing may take a different first
@@ -1218,10 +1458,38 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	require.Equal(t, ascending[len(ascending)-1], newcomer.invitation.InvitationID, "the newest is received last")
 	require.Equal(t, descending[0], newcomer.invitation.InvitationID)
 
+	deadlines := map[ids.InvitationID]time.Time{
+		ids.InvitationID(invited.VaultID): invited.ExpiresAt, ids.InvitationID(accepted.VaultID): accepted.ExpiresAt,
+	}
+	for _, row := range []stored{pending, final, withdrawn, revoked, ownRejection, expired, rejected, newcomer} {
+		deadlines[row.invitation.InvitationID] = row.invitation.ExpiresAt
+	}
+
 	byDeadline := store.invitationPage(t, "expires_at", 100, 1)
 	byDeadlineDesc := store.invitationPage(t, "-expires_at", 100, 1)
-	require.Len(t, byDeadline, len(shown))
-	require.Len(t, byDeadlineDesc, len(shown))
+
+	for _, row := range byDeadline {
+		require.Equal(t, deadlines[row.InvitationID], row.ExpiresAt, "invitation %s", row.InvitationID)
+	}
+
+	wantByDeadline := make([]ids.InvitationID, 0, len(deadlines))
+	for id := range deadlines {
+		wantByDeadline = append(wantByDeadline, id)
+	}
+
+	slices.SortFunc(wantByDeadline, func(a, b ids.InvitationID) int {
+		if order := deadlines[a].Compare(deadlines[b]); order != 0 {
+			return order
+		}
+
+		left, right := a.UUID(), b.UUID()
+
+		return bytes.Compare(left[:], right[:])
+	})
+
+	require.Equal(t, wantByDeadline, invitationIDs(byDeadline), "earliest deadline first, then by id")
+	require.Equal(t, invitationIDs(byDeadline), reversed(invitationIDs(byDeadlineDesc)),
+		"the descending order is the ascending one reversed, ties included")
 
 	paged := append(store.invitationPage(t, "expires_at", 4, 1), store.invitationPage(t, "expires_at", 4, 2)...)
 	paged = append(paged, store.invitationPage(t, "expires_at", 4, 3)...)
