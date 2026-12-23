@@ -140,32 +140,24 @@ func (*Encoder) ProvisionalUpsert(
 }
 
 // InvitationInsert stores the invitation to a later version as the signer
-// process writes it: with no decision of any kind. An invitation that carries
-// one is refused rather than stored without it.
-//
-// ExpiredAt is accepted: an invitation that arrives with its deadline passed
-// is stored expired at once. The expiry notice is refused here: it is the
-// notice as a hub sent it, recorded on its own by RecordExpiryNotice. An
-// invitation received at or after its deadline must arrive expired; stored
-// pending, nothing would ever answer it, so it is refused, not corrected.
+// process writes it: undecided and open. An invitation that carries a
+// decision of any kind, or an expiry, is refused rather than stored without
+// it. One received at or after its deadline is stored open all the same: the
+// deadline sweep rejects it on the node's behalf, or records that it expired
+// with nothing signed. The expiry notice is refused here too: it is the
+// notice as a hub sent it, recorded on its own by RecordExpiryNotice.
 func (*Encoder) InvitationInsert(value vault.Invitation) (sqlc.VaultInvitationInsertParams, error) {
 	var none sqlc.VaultInvitationInsertParams
 
 	if value.Kind != vault.InvitationKindReplacement || value.Manager != nil || value.NodeRejection != nil ||
-		value.Revocation != nil || value.ExpiryNotice != nil {
+		value.Revocation != nil || value.ExpiryNotice != nil || value.ExpiredAt.Valid {
 		return none, werr.Wrapf(errorz.StorageFailure, "an invitation is stored undecided, as a later version's")
-	}
-
-	if !value.ExpiredAt.Valid && !value.ReceivedAt.Before(value.ExpiresAt) {
-		return none, werr.Wrapf(errorz.StorageFailure,
-			"an invitation received at or after its deadline is stored expired")
 	}
 
 	return sqlc.VaultInvitationInsertParams{
 		InvitationID: value.InvitationID.UUID(), VaultHash: value.VaultHash, VaultID: value.VaultID.UUID(),
-		ExpiredAt: pgconv.TimestamptzNullable(value.ExpiredAt), ExpiresAt: pgconv.Timestamptz(value.ExpiresAt),
-		ReceivedAt: pgconv.Timestamptz(value.ReceivedAt), CreatedAt: pgconv.Timestamptz(value.CreatedAt),
-		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
+		ExpiresAt: pgconv.Timestamptz(value.ExpiresAt), ReceivedAt: pgconv.Timestamptz(value.ReceivedAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}, nil
 }
 

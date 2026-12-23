@@ -6,13 +6,13 @@ import "slices"
 // version of a vault, about a vault's lineage, about where a version stands
 // or about the node's own earlier decisions in a vault:
 //
-//   - stored_pending: a considered version, stored with an invitation its
-//     managers have not decided;
+//   - stored_pending: a version stored with an invitation nobody decided: a
+//     considered version for its managers, or one whose deadline had passed
+//     when it arrived, which the node rejects on its own at its next deadline
+//     sweep;
 //   - answered_stored: a version the node stored before, answered with the
 //     latest decision on it (none while it is undecided) and judged no
 //     further;
-//   - stored_expired_only: a version whose deadline had passed when it
-//     arrived, stored as expired so its managers see it and cannot accept it;
 //   - hash_only_updated: a version the node knew only by the hash of its own
 //     acceptance, whose depth is now recorded;
 //   - no_room: a version the bound on stored versions left no room for;
@@ -45,7 +45,6 @@ import "slices"
 // ENUM(
 // stored_pending,
 // answered_stored,
-// stored_expired_only,
 // hash_only_updated,
 // no_room,
 // refused,
@@ -137,7 +136,7 @@ type Handled struct {
 // conflict or a lost seat, or the node rejected a version on its own.
 func (h Handled) Quiet() bool {
 	switch h.Handling {
-	case HandlingStoredPending, HandlingAnsweredStored, HandlingStoredExpiredOnly, HandlingHashOnlyUpdated,
+	case HandlingStoredPending, HandlingAnsweredStored, HandlingHashOnlyUpdated,
 		HandlingLineageRequested, HandlingLineageHeld, HandlingDecisionsApplied, HandlingExpiryRecorded,
 		HandlingRemovalOfferStored, HandlingHashOnlyCleared, HandlingRejectedByNode:
 		return true

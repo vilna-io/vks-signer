@@ -306,7 +306,7 @@ func TestAFinalVersionCannotBeDeleted(t *testing.T) {
 		})
 	}
 
-	for _, status := range []string{"provisional", "pending", "expired_only", "removal_offer", "withdrawn"} {
+	for _, status := range []string{"provisional", "pending", "removal_offer", "withdrawn"} {
 		hash := schema.version(t, vaultID, 2, status)
 		t.Run(status+" as signer", func(t *testing.T) {
 			affected, err := execInRollback(t, schema.signer, `DELETE FROM vault_versions WHERE vault_hash = $1`, hash)

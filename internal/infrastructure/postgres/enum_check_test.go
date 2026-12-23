@@ -31,7 +31,10 @@ func TestEnumCheckConstraints(t *testing.T) {
 	}{
 		{"vaults_state_check", "state", stringValues(vault.StateValues())},
 		{"vaults_membership_check", "membership", stringValues(vault.MembershipValues())},
-		{"vault_versions_status_check", "status", stringValues(vault.VersionStatusValues())},
+		// expired_only is the status of a first version whose invitation
+		// expired, read from the vaults row; no later version is stored in it.
+		{"vault_versions_status_check", "status", stringValues(slices.DeleteFunc(vault.VersionStatusValues(),
+			func(status vault.VersionStatus) bool { return status == vault.VersionStatusExpiredOnly }))},
 		{"vault_versions_withdrawal_cause_check", "withdrawal_cause", stringValues(vault.WithdrawalCauseValues())},
 		{"vault_invitations_manager_decision_check", "manager_decision", stringValues(vault.DecisionValues())},
 		{"vault_known_participants_origin_check", "origin", stringValues(vault.KnownOriginValues())},

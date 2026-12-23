@@ -109,8 +109,6 @@ const (
 	HandlingStoredPending Handling = "stored_pending"
 	// HandlingAnsweredStored is a Handling of type answered_stored.
 	HandlingAnsweredStored Handling = "answered_stored"
-	// HandlingStoredExpiredOnly is a Handling of type stored_expired_only.
-	HandlingStoredExpiredOnly Handling = "stored_expired_only"
 	// HandlingHashOnlyUpdated is a Handling of type hash_only_updated.
 	HandlingHashOnlyUpdated Handling = "hash_only_updated"
 	// HandlingNoRoom is a Handling of type no_room.
@@ -152,7 +150,6 @@ func HandlingValues() []Handling {
 	return []Handling{
 		HandlingStoredPending,
 		HandlingAnsweredStored,
-		HandlingStoredExpiredOnly,
 		HandlingHashOnlyUpdated,
 		HandlingNoRoom,
 		HandlingRefused,
@@ -187,7 +184,6 @@ func (x Handling) IsValid() bool {
 var _HandlingValue = map[string]Handling{
 	"stored_pending":       HandlingStoredPending,
 	"answered_stored":      HandlingAnsweredStored,
-	"stored_expired_only":  HandlingStoredExpiredOnly,
 	"hash_only_updated":    HandlingHashOnlyUpdated,
 	"no_room":              HandlingNoRoom,
 	"refused":              HandlingRefused,

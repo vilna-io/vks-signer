@@ -1,13 +1,13 @@
 -- The invitations to the later versions of a vault, one per version. The
 -- invitation to a first version is the vaults row itself.
 
--- The signer process inserts an invitation without any decision column.
+-- The signer process inserts an invitation without any decision column and
+-- open: that its deadline passed is recorded later, by the node's own clock.
 -- name: VaultInvitationInsert :exec
 INSERT INTO vault_invitations (
     invitation_id,
     vault_hash,
     vault_id,
-    expired_at,
     expires_at,
     received_at,
     created_at,
@@ -16,7 +16,6 @@ INSERT INTO vault_invitations (
     sqlc.arg('invitation_id'),
     sqlc.arg('vault_hash'),
     sqlc.arg('vault_id'),
-    sqlc.narg('expired_at'),
     sqlc.arg('expires_at'),
     sqlc.arg('received_at'),
     sqlc.arg('created_at'),
@@ -105,16 +104,16 @@ WHERE vault_id = sqlc.arg('vault_id')
 
 -- Invitations still pending whose deadline has come, the longest overdue
 -- first, outside the vaults marked as restored from a backup and the vaults
--- this node gave up its seat in: the node signs nothing in those. An
--- invitation received after its own deadline is not one the node rejects. A
--- joining vault is no exception: a joining node rejects like any participant.
+-- this node gave up its seat in: the node signs nothing in those. The
+-- deadline alone decides: an invitation received after its own deadline is
+-- rejected like one whose deadline came while it was stored. A joining vault
+-- is no exception: a joining node rejects like any participant.
 -- name: VaultInvitationSelectDue :many
 SELECT i.*
 FROM vault_invitations AS i
 JOIN vaults AS a ON a.vault_id = i.vault_id
 WHERE i.state = 'pending'
   AND i.expires_at <= sqlc.arg('now')
-  AND i.received_at < i.expires_at
   AND NOT a.restored_from_backup
   AND a.membership = 'member'
 ORDER BY i.expires_at, i.invitation_id
@@ -164,6 +163,10 @@ WHERE invitation_id IN (
 --     vault it is joining, or of a vault it holds a seat in, has recorded no
 --     conflict in, and whose current final version the version follows one
 --     deeper; nothing else;
+--   * expired: pending, and its deadline has come by the caller's clock (now)
+--     though the expiry sweep has not taken it yet -- a version the node
+--     first saw after its deadline included, until the node's own rejection
+--     of it is stored;
 --   * the invitation's own state otherwise.
 -- InvitationCountShown repeats this rule word for word; the two change
 -- together, and a storage test holds them to one answer per invitation. The
@@ -205,6 +208,7 @@ WITH shown AS (
                                           AND f.status = 'final') END)
                          AND NOT EXISTS (SELECT 1 FROM vault_conflicts AS c WHERE c.vault_id = a.vault_id)),
                      false) THEN 'withdrawn'
+                 WHEN i.state = 'pending' AND i.expires_at <= sqlc.arg('now') THEN 'expired'
                  ELSE i.state END)::text,
            i.received_at,
            i.expires_at
@@ -266,6 +270,7 @@ WITH shown AS (
                                           AND f.status = 'final') END)
                          AND NOT EXISTS (SELECT 1 FROM vault_conflicts AS c WHERE c.vault_id = a.vault_id)),
                      false) THEN 'withdrawn'
+                 WHEN i.state = 'pending' AND i.expires_at <= sqlc.arg('now') THEN 'expired'
                  ELSE i.state END)::text
     FROM vault_invitations AS i
     JOIN vault_versions AS w ON w.vault_id = i.vault_id AND w.vault_hash = i.vault_hash

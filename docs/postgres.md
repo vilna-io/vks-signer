@@ -87,8 +87,9 @@ these constraints alone keep the runtime roles from creating a decided or
 migrations attach. Its down refuses while any vault uses what it adds.
 
 Migration 000026 adds `vault_versions`, the later versions with their status
-(`provisional`, `pending`, `expired_only`, `removal_offer`, `final`,
-`withdrawn`). The signer capability inserts, moves and deletes them; the API
+(`provisional`, `pending`, `removal_offer`, `final`, `withdrawn`). A version
+whose deadline passes undecided stays `pending` until the node rejects it,
+and an expiry the node signs nothing for is recorded on its invitation. The signer capability inserts, moves and deletes them; the API
 reads them. At most one version per vault and depth is `final`, and a final
 version cannot be deleted by any role. Every row that refers to a version
 references the version together with its vault, so a version is never filed

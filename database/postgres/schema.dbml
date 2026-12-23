@@ -382,7 +382,7 @@ Table "vault_versions" {
   "sequence" int8 [not null, check: `(sequence >= 1) AND (sequence <= 63)`]
   "previous_vault_hash" text [not null, check: `(char_length(previous_vault_hash) = 71) AND ("left"(previous_vault_hash, 7) = 'sha256:'::text)`]
   "manifest_canonical" bytea [not null, check: `octet_length(manifest_canonical) > 0`]
-  "status" text [not null, check: `status = ANY (ARRAY['provisional'::text, 'pending'::text, 'expired_only'::text, 'removal_offer'::text, 'final'::text, 'withdrawn'::text])`]
+  "status" text [not null, check: `status = ANY (ARRAY['provisional'::text, 'pending'::text, 'removal_offer'::text, 'final'::text, 'withdrawn'::text])`]
   "bound_to_hash" text [check: `(bound_to_hash IS NULL) OR ((char_length(bound_to_hash) = 71) AND ("left"(bound_to_hash, 7) = 'sha256:'::text))`]
   "entry_canonical" bytea
   "withdrawal_cause" text [check: `(withdrawal_cause IS NULL) OR (withdrawal_cause = ANY (ARRAY['rejected'::text, 'sibling_final'::text, 'own_rejection'::text]))`]

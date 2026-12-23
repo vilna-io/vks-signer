@@ -58,8 +58,9 @@ type DeadlineStore interface {
 
 // OwnRejections is the one decision on a vault the node takes without its
 // managers: it rejects a later version on its own when the version's window
-// closed undecided by the node's clock, or when the hub reports that the
-// client stopped the revision.
+// closed undecided by the node's clock -- while the node held it, or before
+// the node first saw it -- or when the hub reports that the client stopped
+// the revision.
 //
 // The hub is not trusted and can send a stop for any version any number of
 // times, so this is bounded so that it cannot become a way to have the node
@@ -148,8 +149,8 @@ type rejection struct {
 //     check again that the invitation is stored, undecided and pending, that
 //     an undecided version of sequence 1 or above stands behind it, that no
 //     acceptance of this node binds that version, that the vault is neither
-//     marked restored nor one this node left, and for the deadline that it
-//     was received before its deadline and the deadline has come; then take
+//     marked restored nor one this node left, and for the deadline that the
+//     deadline has come; then take
 //     the slot (MakeRoomForOwnRejection, then for a joining vault whose
 //     managers decided nothing MakeRoomForNewcomerRejection), store the
 //     rejection on the invitation, withdraw the version for it and append
@@ -172,8 +173,9 @@ func (o *OwnRejections) Reject(
 }
 
 // ExpireSweep rejects, at the deadline, up to limit invitations whose
-// deadline has come (vault invitations still pending, received before their
-// deadline, outside the vaults marked restored and the vaults this node left)
+// deadline has come (vault invitations still pending, outside the vaults
+// marked restored and the vaults this node left, received before or after
+// their deadline alike)
 // and then marks expired, with no decision, up to limit pending invitations
 // past their deadline in those vaults, in the same pass. Each invitation is a
 // unit of its own: one that fails is left for the next pass, and the others
@@ -620,8 +622,8 @@ func noSlot() rejectionVerdict {
 //
 // The node never signs for: a version with no stored invitation, or with an
 // invitation of another vault; an invitation its managers or the node itself
-// decided (answered with the stored decision), one marked expired, or one
-// received at or after its deadline; at the deadline, an invitation whose
+// decided (answered with the stored decision), or one marked expired; at the
+// deadline, an invitation whose
 // deadline has not come; a vault this node gave up its seat in or a vault
 // marked restored; a version not stored exactly once as pending at sequence
 // 1 or above (a first version, a removal offer, an expired, withdrawn or
@@ -667,8 +669,7 @@ func judgeInvitation(
 		answered := vault.HandledAs(vault.HandlingAnsweredStored)
 		answered.Answer = invitation.Latest()
 		verdict = refusedRejection(answered, false)
-	case invitation.State != vault.InvitationStatePending || invitation.ExpiredAt.Valid ||
-		!invitation.ReceivedAt.Before(invitation.ExpiresAt):
+	case invitation.State != vault.InvitationStatePending || invitation.ExpiredAt.Valid:
 		verdict = refusedRejection(refusedFor(vault.ReasonDeadlinePassed), false)
 	default:
 		return invitation, judgeDeadlineAndVault(memory, invitation, cause, decidedAt)

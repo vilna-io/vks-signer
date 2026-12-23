@@ -275,8 +275,8 @@ func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 			signerRole: {
 				selects: true,
 				insert: []string{
-					"invitation_id", "vault_hash", "vault_id", "expired_at", "expires_at", "received_at",
-					"created_at", "updated_at",
+					"invitation_id", "vault_hash", "vault_id", "expires_at", "received_at", "created_at",
+					"updated_at",
 				},
 				update: []string{
 					"node_rejection_bytes", "node_rejection_hash", "node_rejected_at", "expired_at",

@@ -9,13 +9,18 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// VersionStatus says where a later version of a vault stands for this node
-// and matches vault_versions_status_check:
+// VersionStatus says where a version of a vault stands for this node. Every
+// status but expired_only matches vault_versions_status_check:
 //
 //   - provisional: an entry of a lineage that leads a joining node to a
 //     proposal, shared by every stored proposal whose lineage contains it;
-//   - pending: stored and awaiting the managers' decision;
-//   - expired_only: its deadline passed before it was decided;
+//   - pending: stored and undecided: awaiting the managers' decision, or,
+//     once its deadline has come, the node's own rejection;
+//   - expired_only: a first version whose invitation expired undecided (the
+//     vault row in state expired), as VersionZero reads it. A later version
+//     is never stored in it: one whose deadline passes undecided stays
+//     pending until the node rejects it on its own, and its invitation
+//     records an expiry the node signed nothing for;
 //   - removal_offer: a version that removes this node, offered for its
 //     managers to confirm;
 //   - final: accepted by all its participants, as the node verified;
@@ -88,7 +93,8 @@ func (v Version) HeldAsVault() bool {
 // The status follows the row's state: on the chain it is final; the root a
 // joining row holds is provisional, as every entry of the lineage that leads
 // to the proposal; an invitation still open is pending; one whose window
-// closed undecided is expired_only; one the managers rejected is withdrawn,
+// closed undecided is expired_only, the one status only a first version
+// takes; one the managers rejected is withdrawn,
 // since it can no longer become final. A final or provisional first version
 // carries its lineage entry, which for a first version holds the manifest and
 // no acceptances. A nil row has no first version and is not on the chain. A

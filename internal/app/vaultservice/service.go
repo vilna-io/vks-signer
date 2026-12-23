@@ -259,6 +259,7 @@ func (s *Service) standing(ctx context.Context, memory vault.Memory) (VaultStand
 		InvitationID: null.Null[ids.InvitationID]{},
 		VaultID:      null.From(memory.Vault.VaultID),
 		Kind:         null.From(vault.InvitationKindReplacement),
+		Now:          s.now(),
 	})
 	if err != nil {
 		return VaultStanding{}, werr.Wrapf(err, "counting the vault's open later versions")

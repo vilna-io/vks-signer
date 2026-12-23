@@ -539,14 +539,12 @@ func judgeStoredDecision(invitation vault.Invitation, decision vault.Decision) (
 }
 
 // judgeVersionStatus refuses a version the node no longer decides on: one in
-// force already, withdrawn for the node, expired, or anything but a pending
-// proposal.
+// force already, withdrawn for the node, or anything but a pending proposal.
+// Its deadline is the invitation's to judge.
 func judgeVersionStatus(memory vault.Memory, version vault.Version) error {
 	switch {
 	case version.Status == vault.VersionStatusFinal:
 		return werr.Wrapf(errorz.InvitationNotPending, "the version is in force already")
-	case version.Status == vault.VersionStatusExpiredOnly:
-		return werr.Wrapf(errorz.InvitationExpired, "the version's deadline has passed")
 	case version.Status != vault.VersionStatusPending || memory.WithdrawnForNode(version.VaultHash):
 		return werr.Wrapf(errorz.InvitationWithdrawn, "the version can no longer become final for this signer")
 	default:

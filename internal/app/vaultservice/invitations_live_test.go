@@ -852,7 +852,8 @@ func TestALookupByIDPrefersTheLaterVersionsInvitation(t *testing.T) {
 }
 
 // A later version first seen after its deadline, on the version the node
-// could take next, is shown expired: no decision, nothing to revoke.
+// could take next, is shown expired until the node's rejection of it is
+// stored: no decision, nothing to revoke.
 func TestAnExpiredLaterVersionIsShownExpired(t *testing.T) {
 	t.Parallel()
 
@@ -862,7 +863,7 @@ func TestAnExpiredLaterVersionIsShownExpired(t *testing.T) {
 	member := live.memberVault(t)
 	late := successor(t, member.first, live.now.Add(-2*time.Hour),
 		map[uuid.UUID]chainHolder{member.b.id: live.holder(t)})
-	require.Equal(t, vault.HandlingStoredExpiredOnly, live.invite(t, late).Handling)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, late).Handling)
 
 	listed := reads.list(t, "", 100, 1, "expired")
 	require.Len(t, listed.Items, 1)

@@ -595,8 +595,7 @@ func TestUndecidedVersionsAreBoundedPerPredecessor(t *testing.T) {
 	}
 
 	statuses := []vault.VersionStatus{
-		vault.VersionStatusPending, vault.VersionStatusExpiredOnly,
-		vault.VersionStatusRemovalOffer, vault.VersionStatusWithdrawn,
+		vault.VersionStatusPending, vault.VersionStatusRemovalOffer, vault.VersionStatusWithdrawn,
 	}
 
 	rows := make([]stored, 0, 10)
@@ -738,32 +737,35 @@ func TestAFinalOrWithdrawnVersionDoesNotMove(t *testing.T) {
 	}
 }
 
-// An invitation received at or after its deadline is stored expired or not
-// at all: stored pending, nothing would ever answer it.
-func TestAnInvitationReceivedAtItsDeadlineIsStoredOnlyExpired(t *testing.T) {
+// An invitation received at or after its deadline is stored open, like one
+// whose deadline came while it was stored, so the deadline sweep finds it.
+// One that arrives closed, expired already, is refused.
+func TestAnInvitationReceivedAtItsDeadlineIsStoredOpen(t *testing.T) {
 	t.Parallel()
 
 	store := newVersionStore(t)
 	parent := store.acceptedVault(t)
 
-	for _, lateBy := range []time.Duration{0, time.Second} {
-		version := versionOf(laterManifest(parent.VaultID, 1, parent.VaultHash, store.now),
-			vault.VersionStatusExpiredOnly, store.now)
+	for index, lateBy := range []time.Duration{0, time.Second} {
+		created := store.now.Add(-time.Hour - time.Duration(index)*time.Minute)
+		version := versionOf(laterManifest(parent.VaultID, 1, parent.VaultHash, created),
+			vault.VersionStatusPending, store.now)
 		invitation := invitationOf(version)
 		invitation.ReceivedAt = invitation.ExpiresAt.Add(lateBy)
 
+		closed := invitation
+		closed.ExpiredAt = null.From(invitation.ReceivedAt)
 		err := store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
 			insertErr := store.versions.InsertVersion(ctx, version)
 			if insertErr != nil {
 				return insertErr
 			}
 
-			return store.versions.InsertInvitation(ctx, invitation)
+			return store.versions.InsertInvitation(ctx, closed)
 		})
-		require.ErrorIs(t, err, errorz.StorageFailure, "received %s after its deadline and pending", lateBy)
+		require.ErrorIs(t, err, errorz.StorageFailure, "an invitation was stored expired")
 		require.False(t, store.present(t, version.VaultHash), "nothing of the unit was stored")
 
-		invitation.ExpiredAt = null.From(invitation.ReceivedAt)
 		store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
 			insertErr := store.versions.InsertVersion(ctx, version)
 			if insertErr != nil {
@@ -776,7 +778,7 @@ func TestAnInvitationReceivedAtItsDeadlineIsStoredOnlyExpired(t *testing.T) {
 		stored, found, err := store.versions.InvitationByHash(t.Context(), version.VaultHash)
 		require.NoError(t, err)
 		require.True(t, found)
-		require.Equal(t, vault.InvitationStateExpired, stored.State)
+		require.Equal(t, vault.InvitationStatePending, stored.State)
 	}
 }
 
@@ -1349,7 +1351,7 @@ func (s *versionStore) invitationPage(
 
 	pager := collectionPager(t, []string{"received_at", "expires_at"}, field, desc, limit, page)
 
-	rows, err := s.apiVersions.SelectInvitations(t.Context(), pager, vault.InvitationQuery{Shown: shown})
+	rows, err := s.apiVersions.SelectInvitations(t.Context(), pager, vault.InvitationQuery{Shown: shown, Now: s.now})
 	require.NoError(t, err)
 
 	return rows
@@ -1366,7 +1368,7 @@ func (s *versionStore) requireListAndCountAgree(t *testing.T) {
 		for _, state := range vault.ShownStateValues() {
 			count, err := s.apiVersions.CountInvitations(t.Context(), vault.InvitationQuery{
 				Shown: []vault.ShownState{state}, InvitationID: null.From(row.InvitationID),
-				Kind: null.From(row.Kind),
+				Kind: null.From(row.Kind), Now: s.now,
 			})
 			require.NoError(t, err)
 
@@ -1405,7 +1407,8 @@ func invitationIDs(rows []vault.InvitationRow) []ids.InvitationID {
 // The managers' list is one list over both kinds: the first versions of
 // vaults and the later versions' invitations, under one filter on the shown
 // state and one order. A joining vault is not listed as a vault; its
-// proposal is listed as a later version.
+// proposal is listed as a later version. A pending invitation whose deadline
+// came by the reader's clock is listed expired before the sweep records it.
 func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	t.Parallel()
 
@@ -1439,7 +1442,7 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 		return err
 	})
 	ownRejection := store.nodeRejected(t, accepted.VaultID, accepted.VaultHash, minute(5), minute(5), minute(6))
-	expired := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusExpiredOnly, minute(6))
+	expired := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(6))
 	store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
 		affected, err := store.versions.MarkExpired(ctx, accepted.VaultID, expired.version.VaultHash, minute(7))
 		require.Equal(t, int64(1), affected)
@@ -1449,6 +1452,7 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	rejected := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(7))
 	store.managerDecides(t, rejected, vault.InvitationStateRejected)
 	newcomer := store.newcomerProposal(t, joining, nil, minute(8))
+	overdue := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(-61))
 
 	shown := map[ids.InvitationID]vault.ShownState{
 		ids.InvitationID(invited.VaultID): "pending", ids.InvitationID(accepted.VaultID): "accepted",
@@ -1456,6 +1460,7 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 		withdrawn.invitation.InvitationID: "withdrawn", revoked.invitation.InvitationID: "withdrawn",
 		ownRejection.invitation.InvitationID: "rejected", expired.invitation.InvitationID: "expired",
 		rejected.invitation.InvitationID: "rejected", newcomer.invitation.InvitationID: "pending",
+		overdue.invitation.InvitationID: "expired",
 	}
 
 	all := store.invitationPage(t, "received_at", 100, 1)
@@ -1504,7 +1509,7 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	deadlines := map[ids.InvitationID]time.Time{
 		ids.InvitationID(invited.VaultID): invited.ExpiresAt, ids.InvitationID(accepted.VaultID): accepted.ExpiresAt,
 	}
-	for _, row := range []stored{pending, final, withdrawn, revoked, ownRejection, expired, rejected, newcomer} {
+	for _, row := range []stored{pending, final, withdrawn, revoked, ownRejection, expired, rejected, newcomer, overdue} {
 		deadlines[row.invitation.InvitationID] = row.invitation.ExpiresAt
 	}
 
@@ -1561,7 +1566,7 @@ func TestAnInvitationTheNodeCanNoLongerTakeIsShownWithdrawn(t *testing.T) {
 
 	moved := store.acceptedVault(t)
 	behind := store.proposal(t, moved.VaultID, moved.VaultHash, 1, vault.VersionStatusPending, minute(1))
-	behindExpired := store.proposal(t, moved.VaultID, moved.VaultHash, 1, vault.VersionStatusExpiredOnly, minute(2))
+	behindExpired := store.proposal(t, moved.VaultID, moved.VaultHash, 1, vault.VersionStatusPending, minute(2))
 	store.asWorker(t, moved.VaultID, func(ctx context.Context) error {
 		affected, err := store.versions.MarkExpired(ctx, moved.VaultID, behindExpired.version.VaultHash, minute(2))
 		require.Equal(t, int64(1), affected)
@@ -1728,7 +1733,8 @@ func TestDueInvitationsSkipRestoredAndReplacedVaults(t *testing.T) {
 	require.NoError(t, err)
 	require.ElementsMatch(t, []ids.InvitationID{
 		inJoining.invitation.InvitationID, inMember.invitation.InvitationID, atDeadline.invitation.InvitationID,
-	}, invitationIDsOf(due), "a deadline equal to the sweep instant is due; one received at its deadline is not")
+		lateArrival.invitation.InvitationID,
+	}, invitationIDsOf(due), "a deadline equal to the sweep instant is due, and so is one received at its deadline")
 
 	var expired int64
 

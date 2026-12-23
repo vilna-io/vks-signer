@@ -8,8 +8,10 @@ SET LOCAL statement_timeout = '60s';
 --   provisional  an entry of a lineage that leads a joining node to a
 --                proposal; bound_to_hash names the newest proposal that
 --                uses it, entry_canonical the entry as it was signed;
---   pending      stored and awaiting the managers' decision;
---   expired_only its deadline passed before it was decided;
+--   pending      stored and undecided: awaiting the managers' decision, or,
+--                once its deadline has come, the node's own rejection (an
+--                expiry the node signed nothing for is recorded on the
+--                invitation, not here);
 --   removal_offer a version that removes this node, offered for its
 --                managers to confirm;
 --   final        accepted by all its participants, as the node verified;
@@ -38,7 +40,7 @@ CREATE TABLE public.vault_versions (
     CONSTRAINT vault_versions_bound_to_hash_check CHECK (((bound_to_hash IS NULL) OR ((char_length(bound_to_hash) = 71) AND ("left"(bound_to_hash, 7) = 'sha256:'::text)))),
     CONSTRAINT vault_versions_sequence_check CHECK (((sequence >= 1) AND (sequence <= 63))),
     CONSTRAINT vault_versions_manifest_canonical_check CHECK ((octet_length(manifest_canonical) > 0)),
-    CONSTRAINT vault_versions_status_check CHECK ((status = ANY (ARRAY['provisional'::text, 'pending'::text, 'expired_only'::text, 'removal_offer'::text, 'final'::text, 'withdrawn'::text]))),
+    CONSTRAINT vault_versions_status_check CHECK ((status = ANY (ARRAY['provisional'::text, 'pending'::text, 'removal_offer'::text, 'final'::text, 'withdrawn'::text]))),
     CONSTRAINT vault_versions_withdrawal_cause_check CHECK (((withdrawal_cause IS NULL) OR (withdrawal_cause = ANY (ARRAY['rejected'::text, 'sibling_final'::text, 'own_rejection'::text])))),
     CONSTRAINT vault_versions_shape_check CHECK ((
         ((status = ANY (ARRAY['final'::text, 'provisional'::text])) = (entry_canonical IS NOT NULL))

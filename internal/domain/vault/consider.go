@@ -15,8 +15,9 @@ import (
 // Outcome is what the node does with a later version a hub proposes:
 //
 //   - considered: it is shown to the node's managers for a decision;
-//   - expired_only: it passes every rule but its deadline has passed, so it
-//     is shown as expired and can no longer be accepted;
+//   - expired_only: it passes every rule but its deadline has passed: it can
+//     no longer be accepted, and the node, which did not decide it in time,
+//     rejects it on its own;
 //   - deferred: another acceptance of this node is live on the same previous
 //     version, so the version is not shown while that one binds the node;
 //   - need_lineage: the node cannot judge it without the vault's lineage, and
@@ -626,7 +627,8 @@ func noLiveAcceptanceInVault(run *evaluation) (Verdict, bool) {
 }
 
 // beforeDeadline: a proposal whose deadline has passed by the node's clock is
-// shown as expired only; the deadline instant itself has passed.
+// expired_only: never accepted, and rejected by the node on its own; the
+// deadline instant itself has passed.
 func beforeDeadline(run *evaluation) (Verdict, bool) {
 	if !run.in.Now.Before(time.UnixMilli(run.in.Proposed.ExpiresAtUnixMs)) {
 		return run.shown(OutcomeExpiredOnly, ReasonDeadlinePassed), false

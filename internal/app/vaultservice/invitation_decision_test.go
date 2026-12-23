@@ -868,15 +868,15 @@ func TestEachRefusalOfADecisionOnALaterVersion(t *testing.T) {
 
 				return invitation.InvitationID, nil
 			}},
-		{"a version stored as expired", errorz.InvitationExpired, accept,
+		{"accepting an invitation marked expired", errorz.InvitationExpired, accept,
 			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
 				t.Helper()
 
 				_, invitation := pending(t, live)
 				body := decisions.marks(t, invitation.InvitationID)
 				live.seed(t, invitation.VaultID, func(ctx context.Context) error {
-					_, err := postgres.NewVaultVersionRepo(live.owner).SetVersionStatus(ctx, invitation.VaultHash,
-						vault.VersionStatusExpiredOnly, null.Null[vault.WithdrawalCause]{}, nil, live.now)
+					_, err := postgres.NewVaultVersionRepo(live.owner).MarkExpired(ctx, invitation.VaultID,
+						invitation.VaultHash, live.now)
 
 					return err
 				})

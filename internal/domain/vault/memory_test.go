@@ -166,12 +166,6 @@ func TestLiveAcceptancesTable(t *testing.T) {
 			want:   liveOn(previous, proposal, vault.LiveKindInvitation),
 		},
 		{
-			name: "manager-accepted, expired only: still live",
-			memory: withInvitations(memberMemory(laterVersion(proposal, 1, previous, vault.VersionStatusExpiredOnly)),
-				managerAccepted(proposal)),
-			want: liveOn(previous, proposal, vault.LiveKindInvitation),
-		},
-		{
 			name:   "accepted, then revoked: not live",
 			memory: withInvitations(memberMemory(pending), revoked),
 			want:   nil,

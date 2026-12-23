@@ -621,7 +621,7 @@ func TestConsider(t *testing.T) {
 				valid(t, ver1B, seats{seatC: who.member(newcomerE)}), self),
 			vault.OutcomeRefused, vault.ReasonHolderNotFresh},
 		{"same new node after an expired proposal nobody accepted",
-			member(proposed(base, acceptedE, vault.VersionStatusExpiredOnly,
+			member(proposed(base, acceptedE, vault.VersionStatusPending,
 				invitationFor(acceptedE.Hash(), vault.InvitationStateExpired)), sibling(acceptedE), self),
 			vault.OutcomeConsidered, ""},
 		{"roles swapped", member(chainMemory(requiredA), rolesSwapped, self),

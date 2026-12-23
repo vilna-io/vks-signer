@@ -86,18 +86,20 @@ type ExpiryNotice struct {
 // ShownState is where an invitation stands for the node's managers, as their
 // list shows it. It adds final and withdrawn to the invitation's own state:
 //
-//   - pending: no decision of this signer, and the version is one the node
-//     could still take: it follows the node's current final version one
-//     deeper in a vault with no recorded conflict that the node still holds a
-//     seat in, or it is a proposal of a vault the node is joining. That is not
-//     a promise that a decision is accepted now: a live acceptance of another
-//     version on the same previous version, the restore mark and a deadline
-//     the expiry sweep has not recorded yet are refused when deciding;
+//   - pending: no decision of this signer, its deadline has not come by the
+//     reader's clock, and the version is one the node could still take: it
+//     follows the node's current final version one deeper in a vault with no
+//     recorded conflict that the node still holds a seat in, or it is a
+//     proposal of a vault the node is joining. That is not a promise that a
+//     decision is accepted now: a live acceptance of another version on the
+//     same previous version and the restore mark are refused when deciding;
 //   - accepted: the managers accepted it and its version is neither final nor
 //     withdrawn;
 //   - rejected: this signer rejected it, its managers or the node on its own;
 //   - expired: its deadline passed with no decision of this signer, on a
-//     version the node could otherwise still take;
+//     version the node could otherwise still take: recorded by the expiry
+//     sweep, or not yet. A version the node first saw after its deadline is
+//     shown so until the node's own rejection of it is stored;
 //   - final: the node made its version final, whoever decided the invitation;
 //   - withdrawn: its version is withdrawn, the managers revoked their
 //     acceptance, or it is undecided and no longer one the node could take.
@@ -123,12 +125,14 @@ type InvitationRow struct {
 
 // InvitationQuery narrows the managers' list of invitations: to the shown
 // states named (none: every state), and, when set, to one invitation id, to
-// the invitations of one vault and to one kind.
+// the invitations of one vault and to one kind. Now is the reader's clock,
+// against which a pending invitation's deadline is judged.
 type InvitationQuery struct {
 	Shown        []ShownState
 	InvitationID null.Null[ids.InvitationID]
 	VaultID      null.Null[ids.VaultID]
 	Kind         null.Null[InvitationKind]
+	Now          time.Time
 }
 
 // InvitationDetail is one line of the managers' list with what the node

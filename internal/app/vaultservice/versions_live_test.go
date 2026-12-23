@@ -226,29 +226,6 @@ func TestAConsideredVersionIsStoredWithAPendingInvitationAndNoAuditEvent(t *test
 	require.Empty(t, live.requester.calls())
 }
 
-// A version whose deadline passed before it arrived is shown as expired: it
-// is stored expired-only with an invitation already marked expired, and the
-// node signs nothing for it.
-func TestAVersionFirstSeenAfterItsDeadlineIsShownExpired(t *testing.T) {
-	t.Parallel()
-
-	live := newChainLive(t)
-	vlt := live.memberVault(t)
-	late := successor(t, vlt.first, live.now.Add(-2*time.Hour),
-		map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-
-	handled := live.invite(t, late)
-	require.Equal(t, vault.HandlingStoredExpiredOnly, handled.Handling)
-
-	require.Equal(t, vault.VersionStatusExpiredOnly, live.status(t, late.Hash()))
-
-	invitation := live.invitationOf(t, late.Hash())
-	require.Equal(t, vault.InvitationStateExpired, invitation.State)
-	require.Equal(t, null.From(live.now), invitation.ExpiredAt)
-	require.Nil(t, invitation.NodeRejection, "the node signed a rejection of a version it first saw expired")
-	require.Empty(t, live.events(t))
-}
-
 // A version the rules refuse leaves no trace at all: not a row in any table,
 // not an audit event, not a request to the hub.
 func TestARefusedVersionLeavesNoTrace(t *testing.T) {
@@ -631,18 +608,23 @@ func TestANewcomerWhoseAcceptanceWasWithdrawnTakesTheNextProposal(t *testing.T) 
 	})
 }
 
-// A joining node's expired proposal for a vault it holds no row of -- never
-// seen, or evicted since -- stores nothing: there is no vault to show it in.
-func TestANewcomerExpiredOnlyProposalWithoutAVaultStoresNothing(t *testing.T) {
+// A joining node's late proposal for a vault it holds no row of -- never
+// seen, or evicted since -- stores nothing and signs nothing: there is no
+// vault to show it in, and a hub cannot make the node keep anything for a
+// vault it does not take part in.
+func TestANewcomerWithoutAVaultRowStoresNothingOnALateVersion(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
 	path := live.joinPath(t, uuid.Must(uuid.NewV7()), live.now.Add(-2*time.Hour))
 	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
 
-	before := live.snapshot(t)
-	require.Equal(t, vault.DroppedFor(vault.DropReasonNoVault), live.invite(t, path.proposal))
-	require.Equal(t, before, live.snapshot(t))
+	live.requireNothingWritten(t, func() {
+		handled := live.invite(t, path.proposal)
+		require.Equal(t, vault.DroppedFor(vault.DropReasonNoVault), handled)
+		require.Nil(t, handled.Answer)
+		require.Zero(t, live.sweep(t, 10))
+	})
 }
 
 // ── the node's own decisions after a restore ─────────────────────────────
@@ -962,9 +944,9 @@ func TestHostileOwnDecisionsStoreNothing(t *testing.T) {
 }
 
 // Whatever a hub sends, the node keeps no more than its bounds: considered
-// and expired versions per previous version, joining vaults with no
-// decision, held lineages, and nothing at all for the decisions of a vault
-// it does not take its decisions back in.
+// and late versions per previous version and the rejections it signs for
+// late ones, joining vaults with no decision, held lineages, and nothing at
+// all for the decisions of a vault it does not take its decisions back in.
 func TestHubInputCannotGrowVaultStorage(t *testing.T) {
 	t.Parallel()
 
@@ -988,22 +970,36 @@ func TestHubInputCannotGrowVaultStorage(t *testing.T) {
 			vlt.vaultID.UUID()))
 	})
 
-	t.Run("expired versions on one previous version", func(t *testing.T) {
+	t.Run("late versions on one previous version", func(t *testing.T) {
 		t.Parallel()
 
 		live := newChainLive(t)
 		vlt := live.memberVault(t)
+		bound := vault.MaxUndecidedPerPredecessor + vault.MaxOwnRejectionsPerPredecessor
+		late := make([]artifacts.VaultManifest, 0, sent)
 
 		for index := range sent {
-			late := successor(t, vlt.first, live.now.Add(-2*time.Hour+time.Duration(index)*time.Millisecond),
-				map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
-			require.Equal(t, vault.HandlingStoredExpiredOnly, live.invite(t, late).Handling)
+			late = append(late, successor(t, vlt.first,
+				live.now.Add(-2*time.Hour+time.Duration(index)*time.Millisecond),
+				map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)}))
 		}
 
-		require.Equal(t, vault.MaxUndecidedPerPredecessor, live.rows(t, "vault_versions", "vault_id = $1",
-			vlt.vaultID.UUID()))
-		require.Equal(t, vault.MaxUndecidedPerPredecessor, live.rows(t, "vault_invitations", "vault_id = $1",
-			vlt.vaultID.UUID()))
+		// Each late version is stored and swept in turn, then every one of
+		// them is announced again, the evicted ones included.
+		for range 2 {
+			for _, version := range late {
+				live.invite(t, version)
+				live.sweep(t, 10)
+				require.LessOrEqual(t, live.rows(t, "vault_versions", "vault_id = $1", vlt.vaultID.UUID()), bound)
+			}
+		}
+
+		require.Equal(t, bound, live.rows(t, "vault_versions", "vault_id = $1", vlt.vaultID.UUID()))
+		require.Equal(t, bound, live.rows(t, "vault_invitations", "vault_id = $1", vlt.vaultID.UUID()))
+		require.Equal(t, vault.MaxOwnRejectionsPerPredecessor,
+			live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"))
+		require.Equal(t, vault.MaxOwnRejectionsPerPredecessor, live.signer.calls())
+		require.Len(t, live.rejectionEvents(t), vault.MaxOwnRejectionsPerPredecessor)
 	})
 
 	t.Run("newcomer proposals for vaults never seen", func(t *testing.T) {

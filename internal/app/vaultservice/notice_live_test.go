@@ -1240,7 +1240,7 @@ func TestAJoiningNodeJoinsOnlyThroughTheProposalItsManagersAccepted(t *testing.T
 	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
 
 	expired := path.next(t, live.self, live.now.Add(-2*time.Hour))
-	require.Equal(t, vault.HandlingStoredExpiredOnly, live.invite(t, expired).Handling)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, expired).Handling)
 
 	live.requireNothingChanged(t, unplaced(), path.proposal, pairing.NoticeOutcomeAcceptedByAll,
 		live.acceptedByAll(t, path.proposal)...)

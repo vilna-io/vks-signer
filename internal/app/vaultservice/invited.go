@@ -40,13 +40,19 @@ var errJoinRaced = errors.New("another unit created the vault's row first")
 //     yet in the vault on the lineage held for the vault when it ends at the
 //     version's predecessor, else on the lineage the node stored for that
 //     predecessor. A considered version is stored pending with an undecided
-//     invitation, an expired one expired-only, after the bound made room;
-//     a node joining the vault gets its row and the lineage's entries. A
-//     version with no room, or deferred, refused or needing a lineage, stores
-//     nothing; for the last the vault's lineage is asked for after the unit.
+//     invitation after the bound made room; a node joining the vault gets its
+//     row and the lineage's entries. A version that passes every rule but
+//     its deadline is stored the same way, undecided, in a vault the node
+//     holds a row of: the node rejects it on its own at the next deadline
+//     sweep (OwnRejections), like a version whose deadline came while it was
+//     stored, and its managers can no longer decide it. A version with no
+//     room, or deferred, refused or needing a lineage, stores nothing; for
+//     the last the vault's lineage is asked for after the unit.
 //
-// No audit event is written: only decisions are audited, and nothing here is
-// one. The outcome says what happened, for the caller's log.
+// Nothing is signed here: the node's own rejection is signed outside any
+// transaction, after this unit committed. No audit event is written: only
+// decisions are audited, and nothing here is one. The outcome says what
+// happened, for the caller's log.
 func (s *Versions) Invited(ctx context.Context, manifest artifacts.VaultManifest) (vault.Handled, error) {
 	vaultID := ids.VaultID(manifest.VaultID)
 
@@ -129,9 +135,9 @@ func (u vaultUnit) consider(
 	case verdict.Outcome == vault.OutcomeConsidered && newcomer:
 		return u.storeNewcomer(ctx, memory, manifest, lineage)
 	case verdict.Outcome == vault.OutcomeConsidered:
-		return u.storeVersion(ctx, memory, manifest, vault.VersionStatusPending)
+		return u.storeVersion(ctx, memory, manifest)
 	case verdict.Outcome == vault.OutcomeExpiredOnly:
-		return u.storeExpired(ctx, memory, manifest)
+		return u.storeLate(ctx, memory, manifest)
 	default:
 		return judged(verdict), nil
 	}
@@ -236,24 +242,24 @@ func storedPath(memory vault.Memory, manifest artifacts.VaultManifest, now time.
 	return lineage
 }
 
-// storeVersion stores a version of a vault the node has a row of, in the
-// status the evaluator gave it, with its invitation: undecided, or already
-// expired. The bound on undecided versions per previous version makes room
-// first; with no room nothing is kept. In a vault the node is joining the
-// versions it keeps are bounded across previous versions too: an expired
-// proposal on one previous version gives up the undecided proposals on every
-// other, and the lineage entries no stored proposal reaches any more go.
+// storeVersion stores a version of a vault the node has a row of, pending,
+// with its undecided invitation. The bound on undecided versions per previous
+// version makes room first; with no room nothing is kept. In a vault the node
+// is joining the versions it keeps are bounded across previous versions too:
+// a late proposal on one previous version gives up the undecided proposals on
+// every other, and the lineage entries no stored proposal reaches any more go.
 //
-// That path stores the expired proposal alone, without the lineage it was
-// judged on, and only when the version it follows is stored already: a
-// proposal is never stored without what it rests on (the caller drops one
-// that follows a version the vault does not hold). An expired proposal can
-// never be accepted, so nothing else of its lineage is needed; the proposals
-// it gives up are ones a considered proposal would give up as well; and once
-// the managers decided anything in the vault, a proposal on another first
-// version is refused before it reaches here.
+// That path stores the late proposal alone, without the lineage it was judged
+// on, and only when the version it follows is stored already: a proposal is
+// never stored without what it rests on (the caller drops one that follows a
+// version the vault does not hold). A late proposal can never be accepted and
+// the node's own rejection of it reads only the version and its invitation,
+// so nothing else of its lineage is needed; the proposals it gives up are
+// ones a considered proposal would give up as well; and once the managers
+// decided anything in the vault, a proposal on another first version is
+// refused before it reaches here.
 func (u vaultUnit) storeVersion(
-	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest, status vault.VersionStatus,
+	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest,
 ) (vault.Handled, error) {
 	joining := memory.Vault.State == vault.StateJoining
 
@@ -274,7 +280,7 @@ func (u vaultUnit) storeVersion(
 		return vault.HandledAs(vault.HandlingNoRoom), errDiscard
 	}
 
-	err = u.insertProposal(ctx, manifest, status, u.now())
+	err = u.insertProposal(ctx, manifest, u.now())
 	if err != nil {
 		return vault.Handled{}, err
 	}
@@ -286,7 +292,7 @@ func (u vaultUnit) storeVersion(
 		}
 	}
 
-	return storedAs(status), nil
+	return vault.HandledAs(vault.HandlingStoredPending), nil
 }
 
 // dropOtherPredecessors gives up, in a vault the node is joining, the
@@ -303,10 +309,16 @@ func (u vaultUnit) dropOtherPredecessors(
 	})
 }
 
-// storeExpired stores a version first seen after its deadline, expired-only,
-// in a vault the node holds a row of, when the version it follows is one the
-// vault holds: a proposal is never stored without what it rests on.
-func (u vaultUnit) storeExpired(
+// storeLate stores a version first seen after its deadline, in a vault the
+// node holds a row of, when the version it follows is one the vault holds: a
+// proposal is never stored without what it rests on. It is stored pending
+// with an undecided invitation whose deadline has passed, the very rows a
+// version whose deadline came while it was stored leaves, so the deadline
+// sweep rejects it on the node's behalf, within the node's budget and with
+// its exceptions. A vault with no row gets none: a hub cannot make the node
+// keep anything for a vault it does not take part in by sending it versions
+// that are already over.
+func (u vaultUnit) storeLate(
 	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest,
 ) (vault.Handled, error) {
 	switch {
@@ -315,17 +327,8 @@ func (u vaultUnit) storeExpired(
 	case !followsHeldVersion(memory, manifest):
 		return vault.DroppedFor(vault.DropReasonLineageNotHeld), nil
 	default:
-		return u.storeVersion(ctx, memory, manifest, vault.VersionStatusExpiredOnly)
+		return u.storeVersion(ctx, memory, manifest)
 	}
-}
-
-// storedAs is the outcome of storing a version in a status.
-func storedAs(status vault.VersionStatus) vault.Handled {
-	if status == vault.VersionStatusExpiredOnly {
-		return vault.HandledAs(vault.HandlingStoredExpiredOnly)
-	}
-
-	return vault.HandledAs(vault.HandlingStoredPending)
 }
 
 // storeNewcomer stores a proposal a node not yet in the vault considered, on
@@ -375,7 +378,7 @@ func (u vaultUnit) storeNewcomer(
 		return vault.Handled{}, werr.Wrapf(err, "storing the lineage entries of the proposal")
 	}
 
-	err = u.insertProposal(ctx, manifest, vault.VersionStatusPending, changedAt)
+	err = u.insertProposal(ctx, manifest, changedAt)
 	if err != nil {
 		return vault.Handled{}, err
 	}
@@ -518,27 +521,21 @@ func (u vaultUnit) prune(ctx context.Context, vaultID ids.VaultID) error {
 	return nil
 }
 
-// insertProposal stores a version and its invitation, undecided; an
-// expired-only version's invitation is marked expired at once.
+// insertProposal stores a version pending and its invitation, undecided.
 func (u vaultUnit) insertProposal(
-	ctx context.Context, manifest artifacts.VaultManifest, status vault.VersionStatus, receivedAt time.Time,
+	ctx context.Context, manifest artifacts.VaultManifest, receivedAt time.Time,
 ) error {
-	version := laterRow(manifest, status, receivedAt)
+	version := laterRow(manifest, vault.VersionStatusPending, receivedAt)
 
 	err := u.versions.InsertVersion(ctx, version)
 	if err != nil {
 		return werr.Wrapf(err, "storing the proposed version")
 	}
 
-	expiredAt := null.Null[time.Time]{}
-	if status == vault.VersionStatusExpiredOnly {
-		expiredAt = null.From(receivedAt)
-	}
-
 	err = u.versions.InsertInvitation(ctx, vault.Invitation{
 		InvitationID: ids.NewInvitationID(), VaultID: version.VaultID, VaultHash: version.VaultHash,
 		Kind: vault.InvitationKindReplacement, State: vault.InvitationStatePending,
-		Manager: nil, NodeRejection: nil, Revocation: nil, ExpiredAt: expiredAt, ExpiryNotice: nil,
+		Manager: nil, NodeRejection: nil, Revocation: nil, ExpiredAt: null.Null[time.Time]{}, ExpiryNotice: nil,
 		ExpiresAt: version.ExpiresAt, ReceivedAt: receivedAt, CreatedAt: receivedAt, UpdatedAt: receivedAt,
 	})
 	if err != nil {

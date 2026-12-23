@@ -667,7 +667,7 @@ func TestKeyGenerationInAVaultWithAConflictIsRefused(t *testing.T) {
 }
 
 // An account naming a vault version off this signer's chain — a later
-// version in any status but final, or the first version of a vault this
+// version in any status it is stored in but final, or the first version of a vault this
 // signer is still joining — is refused with exactly the answer a vault hash
 // this signer never stored gets.
 func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
@@ -682,7 +682,9 @@ func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
 	names := map[string]string{"the first version of a joining vault": live.joiningVault(t)}
 
 	for index, status := range vault.VersionStatusValues() {
-		if status == vault.VersionStatusFinal {
+		// A final version is on the chain; no later version is stored
+		// expired_only, the status of a first version whose invitation expired.
+		if status == vault.VersionStatusFinal || status == vault.VersionStatusExpiredOnly {
 			continue
 		}
 
@@ -743,8 +745,10 @@ func (l *admitLive) laterVersion(t *testing.T, firstHash string, status vault.Ve
 		version.BoundTo = artifact.Hash([]byte("the proposal this lineage leads to"))
 	case vault.VersionStatusWithdrawn:
 		version.WithdrawalCause = null.From(vault.WithdrawalCauseRejected)
-	case vault.VersionStatusPending, vault.VersionStatusExpiredOnly, vault.VersionStatusRemovalOffer:
+	case vault.VersionStatusPending, vault.VersionStatusRemovalOffer:
 		// Stored with the manifest alone.
+	case vault.VersionStatusExpiredOnly:
+		require.Fail(t, "a later version is never stored expired_only")
 	default:
 		require.Failf(t, "a status the fixture does not know", "%s", status)
 	}

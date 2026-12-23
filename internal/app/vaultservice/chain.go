@@ -1104,8 +1104,7 @@ func storedTimes(memory vault.Memory, vaultHash string) int {
 // undecidedStatus reports whether a stored version can still be decided:
 // neither final, withdrawn nor a lineage entry.
 func undecidedStatus(status vault.VersionStatus) bool {
-	return status == vault.VersionStatusPending || status == vault.VersionStatusExpiredOnly ||
-		status == vault.VersionStatusRemovalOffer
+	return status == vault.VersionStatusPending || status == vault.VersionStatusRemovalOffer
 }
 
 // knownFrom lists the participants of a version as known from the node's

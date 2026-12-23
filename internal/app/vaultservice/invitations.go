@@ -93,7 +93,7 @@ func (s *Service) ListInvitations(
 
 	query := vault.InvitationQuery{
 		Shown: shown, InvitationID: null.Null[ids.InvitationID]{}, VaultID: null.Null[ids.VaultID]{},
-		Kind: null.Null[vault.InvitationKind]{},
+		Kind: null.Null[vault.InvitationKind]{}, Now: s.now(),
 	}
 
 	var (
@@ -178,6 +178,7 @@ func (s *Service) lookupInvitation(
 
 	query := vault.InvitationQuery{
 		Shown: nil, InvitationID: null.From(invitationID), VaultID: null.Null[ids.VaultID]{}, Kind: kind,
+		Now: s.now(),
 	}
 
 	rows, err := s.invitations.SelectInvitations(ctx, pager.ToPagerSQL(), query)

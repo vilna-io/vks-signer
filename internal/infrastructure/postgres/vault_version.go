@@ -737,7 +737,7 @@ func (r *VaultVersionRepo) SelectInvitations(
 
 	rows, err := r.sql.InvitationSelectShown(ctx, r.Client(ctx), sqlc.InvitationSelectShownParams{
 		States: stateNames(query.Shown), InvitationIds: narrowing.invitationIDs, VaultIds: narrowing.vaultIDs,
-		Kinds:   narrowing.kinds,
+		Kinds: narrowing.kinds, Now: pgconv.Timestamptz(query.Now),
 		OrderBy: pager.Field(), OrderDesc: pager.Desc(),
 		PageOffset: postgresInt64(pager.Offset()), PageLimit: postgresInt64(pager.Limit()),
 	})
@@ -759,7 +759,7 @@ func (r *VaultVersionRepo) CountInvitations(ctx context.Context, query vault.Inv
 
 	count, err := r.sql.InvitationCountShown(ctx, r.Client(ctx), sqlc.InvitationCountShownParams{
 		States: stateNames(query.Shown), InvitationIds: narrowing.invitationIDs, VaultIds: narrowing.vaultIDs,
-		Kinds: narrowing.kinds,
+		Kinds: narrowing.kinds, Now: pgconv.Timestamptz(query.Now),
 	})
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting invitations")

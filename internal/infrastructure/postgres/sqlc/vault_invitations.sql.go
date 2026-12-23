@@ -41,6 +41,7 @@ WITH shown AS (
                                           AND f.status = 'final') END)
                          AND NOT EXISTS (SELECT 1 FROM vault_conflicts AS c WHERE c.vault_id = a.vault_id)),
                      false) THEN 'withdrawn'
+                 WHEN i.state = 'pending' AND i.expires_at <= $5 THEN 'expired'
                  ELSE i.state END)::text
     FROM vault_invitations AS i
     JOIN vault_versions AS w ON w.vault_id = i.vault_id AND w.vault_hash = i.vault_hash
@@ -56,10 +57,11 @@ WHERE (cardinality($1::text[]) = 0 OR shown.shown_state = ANY ($1::text[]))
 `
 
 type InvitationCountShownParams struct {
-	States        []string `db:"states"`
-	InvitationIds []string `db:"invitation_ids"`
-	VaultIds      []string `db:"vault_ids"`
-	Kinds         []string `db:"kinds"`
+	States        []string           `db:"states"`
+	InvitationIds []string           `db:"invitation_ids"`
+	VaultIds      []string           `db:"vault_ids"`
+	Kinds         []string           `db:"kinds"`
+	Now           pgtype.Timestamptz `db:"now"`
 }
 
 // The managers' list counted under the same filter, with InvitationSelectShown's
@@ -70,6 +72,7 @@ func (q *Queries) InvitationCountShown(ctx context.Context, db DBTX, arg Invitat
 		arg.InvitationIds,
 		arg.VaultIds,
 		arg.Kinds,
+		arg.Now,
 	)
 	var count int64
 	err := row.Scan(&count)
@@ -111,6 +114,7 @@ WITH shown AS (
                                           AND f.status = 'final') END)
                          AND NOT EXISTS (SELECT 1 FROM vault_conflicts AS c WHERE c.vault_id = a.vault_id)),
                      false) THEN 'withdrawn'
+                 WHEN i.state = 'pending' AND i.expires_at <= $9 THEN 'expired'
                  ELSE i.state END)::text,
            i.received_at,
            i.expires_at
@@ -143,14 +147,15 @@ LIMIT $8::bigint OFFSET $7::bigint
 `
 
 type InvitationSelectShownParams struct {
-	States        []string `db:"states"`
-	InvitationIds []string `db:"invitation_ids"`
-	VaultIds      []string `db:"vault_ids"`
-	Kinds         []string `db:"kinds"`
-	OrderBy       string   `db:"order_by"`
-	OrderDesc     bool     `db:"order_desc"`
-	PageOffset    int64    `db:"page_offset"`
-	PageLimit     int64    `db:"page_limit"`
+	States        []string           `db:"states"`
+	InvitationIds []string           `db:"invitation_ids"`
+	VaultIds      []string           `db:"vault_ids"`
+	Kinds         []string           `db:"kinds"`
+	OrderBy       string             `db:"order_by"`
+	OrderDesc     bool               `db:"order_desc"`
+	PageOffset    int64              `db:"page_offset"`
+	PageLimit     int64              `db:"page_limit"`
+	Now           pgtype.Timestamptz `db:"now"`
 }
 
 type InvitationSelectShownRow struct {
@@ -182,6 +187,10 @@ type InvitationSelectShownRow struct {
 //     vault it is joining, or of a vault it holds a seat in, has recorded no
 //     conflict in, and whose current final version the version follows one
 //     deeper; nothing else;
+//   - expired: pending, and its deadline has come by the caller's clock (now)
+//     though the expiry sweep has not taken it yet -- a version the node
+//     first saw after its deadline included, until the node's own rejection
+//     of it is stored;
 //   - the invitation's own state otherwise.
 //
 // InvitationCountShown repeats this rule word for word; the two change
@@ -199,6 +208,7 @@ func (q *Queries) InvitationSelectShown(ctx context.Context, db DBTX, arg Invita
 		arg.OrderDesc,
 		arg.PageOffset,
 		arg.PageLimit,
+		arg.Now,
 	)
 	if err != nil {
 		return nil, err
@@ -343,7 +353,6 @@ INSERT INTO vault_invitations (
     invitation_id,
     vault_hash,
     vault_id,
-    expired_at,
     expires_at,
     received_at,
     created_at,
@@ -355,8 +364,7 @@ INSERT INTO vault_invitations (
     $4,
     $5,
     $6,
-    $7,
-    $8
+    $7
 )
 `
 
@@ -364,7 +372,6 @@ type VaultInvitationInsertParams struct {
 	InvitationID uuid.UUID          `db:"invitation_id"`
 	VaultHash    string             `db:"vault_hash"`
 	VaultID      uuid.UUID          `db:"vault_id"`
-	ExpiredAt    pgtype.Timestamptz `db:"expired_at"`
 	ExpiresAt    pgtype.Timestamptz `db:"expires_at"`
 	ReceivedAt   pgtype.Timestamptz `db:"received_at"`
 	CreatedAt    pgtype.Timestamptz `db:"created_at"`
@@ -373,13 +380,13 @@ type VaultInvitationInsertParams struct {
 
 // The invitations to the later versions of a vault, one per version. The
 // invitation to a first version is the vaults row itself.
-// The signer process inserts an invitation without any decision column.
+// The signer process inserts an invitation without any decision column and
+// open: that its deadline passed is recorded later, by the node's own clock.
 func (q *Queries) VaultInvitationInsert(ctx context.Context, db DBTX, arg VaultInvitationInsertParams) error {
 	_, err := db.Exec(ctx, vaultInvitationInsert,
 		arg.InvitationID,
 		arg.VaultHash,
 		arg.VaultID,
-		arg.ExpiredAt,
 		arg.ExpiresAt,
 		arg.ReceivedAt,
 		arg.CreatedAt,
@@ -503,7 +510,6 @@ FROM vault_invitations AS i
 JOIN vaults AS a ON a.vault_id = i.vault_id
 WHERE i.state = 'pending'
   AND i.expires_at <= $1
-  AND i.received_at < i.expires_at
   AND NOT a.restored_from_backup
   AND a.membership = 'member'
 ORDER BY i.expires_at, i.invitation_id
@@ -517,9 +523,10 @@ type VaultInvitationSelectDueParams struct {
 
 // Invitations still pending whose deadline has come, the longest overdue
 // first, outside the vaults marked as restored from a backup and the vaults
-// this node gave up its seat in: the node signs nothing in those. An
-// invitation received after its own deadline is not one the node rejects. A
-// joining vault is no exception: a joining node rejects like any participant.
+// this node gave up its seat in: the node signs nothing in those. The
+// deadline alone decides: an invitation received after its own deadline is
+// rejected like one whose deadline came while it was stored. A joining vault
+// is no exception: a joining node rejects like any participant.
 func (q *Queries) VaultInvitationSelectDue(ctx context.Context, db DBTX, arg VaultInvitationSelectDueParams) ([]VaultInvitation, error) {
 	rows, err := db.Query(ctx, vaultInvitationSelectDue, arg.Now, arg.BatchLimit)
 	if err != nil {

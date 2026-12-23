@@ -134,7 +134,7 @@ GRANT DELETE ON TABLE public.vaults TO vks_signer_signer;
 -- API writes only the managers' decision and revocation. Neither can write
 -- the other's columns, and neither can write state.
 GRANT SELECT ON TABLE public.vault_invitations TO vks_signer_api, vks_signer_signer;
-GRANT INSERT(invitation_id, vault_hash, vault_id, expired_at, expires_at, received_at, created_at, updated_at) ON TABLE public.vault_invitations TO vks_signer_signer;
+GRANT INSERT(invitation_id, vault_hash, vault_id, expires_at, received_at, created_at, updated_at) ON TABLE public.vault_invitations TO vks_signer_signer;
 GRANT UPDATE(node_rejection_bytes), UPDATE(node_rejection_hash), UPDATE(node_rejected_at), UPDATE(expired_at), UPDATE(expiry_notice_canonical), UPDATE(expiry_notice_at), UPDATE(updated_at) ON TABLE public.vault_invitations TO vks_signer_signer;
 GRANT DELETE ON TABLE public.vault_invitations TO vks_signer_signer;
 GRANT UPDATE(manager_decision), UPDATE(manager_artifact_bytes), UPDATE(manager_artifact_hash), UPDATE(manager_decided_at), UPDATE(revocation_artifact_bytes), UPDATE(revocation_artifact_hash), UPDATE(revoked_at), UPDATE(updated_at) ON TABLE public.vault_invitations TO vks_signer_api;
