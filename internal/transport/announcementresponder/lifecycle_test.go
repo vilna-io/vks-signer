@@ -1056,6 +1056,44 @@ func TestAStopDuringTheHandshakeIsPrompt(t *testing.T) {
 		"the stop waited out the handshake bound instead of cancelling it")
 }
 
+// Any frame the contract refuses in place of the Hub's hello -- a frame of
+// any class whose payload breaks the rules, or one this build does not know --
+// ends the attempt as the Hub's failure, logged at Error, as an unreadable
+// hello does: a reconnect alone will not repair it. The process stays up.
+//
+//nolint:paralleltest // swaps the global zerolog writer for each case.
+func TestARefusedFrameInPlaceOfTheHelloEndsTheAttemptAtError(t *testing.T) {
+	for name, frame := range map[string]pairing.HubFrame{
+		"a heartbeat":                {Kind: pairing.HubFrameHeartbeat},
+		"a relay receipt":            {Kind: pairing.HubFrameRelayStored},
+		"a control":                  {Kind: pairing.HubFrameControl, Control: &pairing.Control{Class: pairing.ControlVaultLineage}},
+		"a frame of an unknown kind": {Kind: pairing.HubFrameUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+
+			dialer := alwaysOpens()
+			self := newHarness(t, dialer, nil)
+			self.pairings.appear()
+			self.expectMaybeSessions(t)
+
+			self.start(t)
+
+			stream := dialer.stream(t, 0)
+			self.awaitHello(t, stream)
+
+			stream.failNextRead(
+				frame,
+				werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract"),
+			)
+
+			dialer.stream(t, 1)
+			requireStillRunning(t, self)
+			requireErrorLine(t, logs, "violates the protobuf contract")
+		})
+	}
+}
+
 // A frame the adapter could not map during the handshake ends the attempt,
 // as every other failure of the Hub's hello does: the worker connects again
 // at the ordinary backoff and logs why at Error, and the process stays up.

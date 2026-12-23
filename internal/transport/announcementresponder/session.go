@@ -662,12 +662,13 @@ func verifyHubHello(
 }
 
 // helloReadFailure classifies a read that failed in place of the Hub's hello.
-// A hello this signer could not read, or a frame outside the contract, is
-// named as the Hub's failure rather than left to read as a broken
-// connection: the attempt ends all the same, but the line says why at Error.
+// A frame the contract refuses -- a hello this signer could not read, a frame
+// of any other class whose payload breaks the contract, or a failed read of a
+// frame of a kind this build does not know -- is named as the Hub's failure
+// rather than left to read as a broken connection: the attempt ends all the
+// same, but the line says why at Error.
 func helloReadFailure(frame pairing.HubFrame, err error) error {
-	if errors.Is(err, pairing.ErrUnmappableFrame) ||
-		(frame.Kind == pairing.HubFrameHello && errors.Is(err, pairing.ErrUndecodableFrame)) {
+	if frame.Kind == pairing.HubFrameUnknown || refusedByContract(err) {
 		return werr.Wrapf(errors.Join(errHubHelloFailed, err), "reading the hub hello")
 	}
 

@@ -259,11 +259,11 @@ func (s *Service) storeRevocation(
 // answered with the first that fails:
 //
 //   - the invitation is stored for this vault (invitation.not_found);
+//   - the node did not give up its seat in the vault: nothing more is
+//     recorded there (withdrawn);
 //   - the vault is not marked as restored from a backup: such a node cannot
 //     tell whether the version took effect while it was away, so it revokes
 //     nothing there, whatever else it recorded (vault.restored_from_backup);
-//   - the node did not give up its seat in the vault: nothing more is
-//     recorded there (withdrawn);
 //   - a revocation stored already is answered as it stands (settled), to a
 //     request with the managers' confirmation (else
 //     invitation.marks_missing);

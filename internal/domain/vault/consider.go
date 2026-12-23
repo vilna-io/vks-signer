@@ -191,7 +191,7 @@ func CheckLaterVersion(memory Memory, version artifacts.VaultManifest) Verdict {
 // Whether the version removes this node is the caller's to check.
 func ConsiderRemovalOffer(memory Memory, version artifacts.VaultManifest) Verdict {
 	return evaluate(ConsiderInput{Memory: memory, Proposed: version, Lineage: nil, Self: nobody(), Now: time.Time{}},
-		laterVersionRules([]rule{notWithdrawnForNode, notRestoredFromBackup, noConflictRecorded}))
+		laterVersionRules(decisionGates()))
 }
 
 // nobody is the empty Self of a check that reads nothing about the node's
@@ -222,21 +222,17 @@ func evaluate(input ConsiderInput, rules []rule) Verdict {
 // that decides.
 type rule func(*evaluation) (Verdict, bool)
 
+// memberRules is the rules about the version itself (laterVersionRules) with
+// the gates of a decision in their place, then the rules about the node's own
+// decision: its seat, the creation time, a sibling acceptance, the deadline.
 func memberRules() []rule {
-	return []rule{
-		validLaterVersion,
-		stillHoldsASeat,
-		notWithdrawnForNode,
-		notRestoredFromBackup,
-		noConflictRecorded,
-		followsCurrentFinal,
-		validSuccessor,
-		freshHolders,
-		keepsOwnSeat,
-		notCreatedInFuture,
-		noSiblingLive,
-		beforeDeadline,
-	}
+	return append(laterVersionRules(decisionGates()), keepsOwnSeat, notCreatedInFuture, noSiblingLive, beforeDeadline)
+}
+
+// decisionGates keep the node from deciding anything in a vault: a version
+// withdrawn for it, a restore mark, a recorded conflict.
+func decisionGates() []rule {
+	return []rule{notWithdrawnForNode, notRestoredFromBackup, noConflictRecorded}
 }
 
 // laterVersionRules is CheckLaterVersion's rules, with gates run after the
