@@ -18,6 +18,7 @@ type (
 	Session    struct{}
 	Generation struct{}
 	RPCSource  struct{}
+	Invitation struct{}
 
 	// DirectoryRequest correlates one Hub directory lookup with its reply.
 	DirectoryRequest struct{}
@@ -41,6 +42,7 @@ type (
 	SessionID    = uid.UUID[Session]
 	GenerationID = uid.UUID[Generation]
 	RPCSourceID  = uid.UUID[RPCSource]
+	InvitationID = uid.UUID[Invitation]
 
 	DirectoryRequestID = uid.UUID[DirectoryRequest]
 )
@@ -65,6 +67,11 @@ func NewSessionID() SessionID { return uid.New[Session]() }
 
 // NewGenerationID returns a signer-owned UUIDv7 TOTP-generation identity.
 func NewGenerationID() GenerationID { return uid.New[Generation]() }
+
+// NewInvitationID returns a signer-owned UUIDv7 identity for the invitation to
+// a later version of a vault. The invitation to a vault's first version keeps
+// the vault's own identifier.
+func NewInvitationID() InvitationID { return uid.New[Invitation]() }
 
 // There is deliberately no NewVaultID or NewAccountID: both identifiers are
 // minted inside vks-core artifacts (a VaultManifest names its own vault, an

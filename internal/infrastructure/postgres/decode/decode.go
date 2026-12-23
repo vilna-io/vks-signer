@@ -61,12 +61,18 @@ func (*Decoder) Vault(row sqlc.Vault) (*vault.Vault, error) {
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding stored vault manifest")
 	}
+	if row.FinalSequence < 0 || row.FinalSequence > vault.MaxSequence {
+		return nil, werr.Wrapf(errorz.StorageFailure,
+			"stored vault final sequence %d is out of range", row.FinalSequence)
+	}
 	result := &vault.Vault{
 		VaultID: ids.VaultID(row.VaultID), State: vault.State(row.State),
 		VaultHash: row.VaultHash, Manifest: *manifest,
 		ReceivedAt: pgconv.UTC(row.ReceivedAt), ExpiresAt: pgconv.UTC(row.ExpiresAt),
 		DecidedAt: pgconv.UTCNullable(row.DecidedAt), Acceptance: nil,
 		CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
+		FinalSequence: uint64(row.FinalSequence), Membership: vault.Membership(row.Membership),
+		RestoredFromBackup: row.RestoredFromBackup,
 	}
 	if row.Decision.Valid {
 		result.Acceptance = &vault.StoredAcceptance{

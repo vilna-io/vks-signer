@@ -17,7 +17,15 @@ import (
 // The members read as lifecycles. The vault events open with vault_invited
 // (the Hub's manifest arrived), are decided by the manager's acceptance or
 // rejection, and end in vault_expired when the window closed on an undecided
-// one. The account events open with account_created (an accepted vault's
+// one. A later version of a vault has its own events: the managers' acceptance,
+// rejection or revocation of it (vault_version_accepted, vault_version_rejected,
+// vault_version_revoked), its finality (vault_version_final), its withdrawal
+// once this node had decided it (vault_version_withdrawn), two versions of one
+// depth that both claim finality (vault_conflict_recorded), the managers'
+// confirmation of a version that removes this node (vault_removal_recorded),
+// and the node giving up its seat when such a version became final
+// (vault_replaced). No event records the mere receipt of a later version. The
+// account events open with account_created (an accepted vault's
 // manifest was admitted as an account), record every projection move as
 // account_state_changed, and refuse before any ceremony starts with
 // account_refused_max_accounts (the ceiling) or account_refused_in_progress
@@ -31,7 +39,11 @@ import (
 // ENUM(SignerInitialized=signer_initialized, HubPaired=hub_paired, HubUnpaired=hub_unpaired,
 // RPCSourceReplaced=rpc_source_replaced, RPCSourceDeleted=rpc_source_deleted,
 // VaultInvited=vault_invited, VaultAccepted=vault_accepted, VaultRejected=vault_rejected,
-// VaultExpired=vault_expired, AccountCreated=account_created,
+// VaultExpired=vault_expired, VaultVersionAccepted=vault_version_accepted,
+// VaultVersionRejected=vault_version_rejected, VaultVersionRevoked=vault_version_revoked,
+// VaultVersionFinal=vault_version_final, VaultVersionWithdrawn=vault_version_withdrawn,
+// VaultConflictRecorded=vault_conflict_recorded, VaultRemovalRecorded=vault_removal_recorded,
+// VaultReplaced=vault_replaced, AccountCreated=account_created,
 // AccountStateChanged=account_state_changed,
 // AccountRefusedMaxAccounts=account_refused_max_accounts,
 // AccountRefusedInProgress=account_refused_in_progress, AccountClosed=account_closed,

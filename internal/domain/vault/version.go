@@ -1,0 +1,122 @@
+package vault
+
+import (
+	"time"
+
+	"github.com/gokern/null"
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+)
+
+// VersionStatus says where a later version of a vault stands for this node
+// and matches vault_versions_status_check:
+//
+//   - provisional: an entry of a lineage that leads a joining node to a
+//     proposal, shared by every stored proposal whose lineage contains it;
+//   - pending: stored and awaiting the managers' decision;
+//   - expired_only: its deadline passed before it was decided;
+//   - removal_offer: a version that removes this node, offered for its
+//     managers to confirm;
+//   - final: accepted by all its participants, as the node verified;
+//   - withdrawn: it can no longer become final; WithdrawalCause says why.
+//
+// A revocation is not a status: an accepted version whose invitation carries
+// a revocation is withdrawn for this node all the same (Memory.WithdrawnForNode).
+//
+// ENUM(provisional, pending, expired_only, removal_offer, final, withdrawn)
+//
+//go:generate go tool go-enum --values
+type VersionStatus string
+
+// WithdrawalCause says why a version was withdrawn and matches
+// vault_versions_withdrawal_cause_check: a participant's verified rejection,
+// a sibling of the same previous version that became final, or this node's
+// own rejection.
+//
+// ENUM(rejected, sibling_final, own_rejection)
+type WithdrawalCause string
+
+// Version is one version of a vault as this node stores it. Versions with a
+// sequence of 1 and above are rows of their own; the first version is the
+// vault row, read through VersionZero.
+//
+// BoundTo is set on a provisional version only: the newest stored proposal
+// whose lineage contains it. Entry is set on final and provisional versions:
+// the lineage entry with the acceptances as they were signed.
+type Version struct {
+	VaultID           ids.VaultID
+	VaultHash         string
+	Sequence          uint64
+	PreviousVaultHash string
+	Manifest          artifacts.VaultManifest
+	Status            VersionStatus
+	BoundTo           string
+	Entry             *artifacts.LineageEntry
+	WithdrawalCause   null.Null[WithdrawalCause]
+	ExpiresAt         time.Time
+	ReceivedAt        time.Time
+	StatusAt          time.Time
+}
+
+// VersionZero reads the first version of a vault from its row. It is on the
+// node's chain only when the managers accepted it (accepted) or the node
+// joined the vault through a later version (joined); it is the current final
+// version only when, in addition, the row's FinalSequence is 0.
+//
+// The status follows the row's state: on the chain it is final; the root a
+// joining row holds is provisional, as every entry of the lineage that leads
+// to the proposal; an invitation still open is pending; one whose window
+// closed undecided is expired_only; one the managers rejected is withdrawn,
+// since it can no longer become final. A final or provisional first version
+// carries its lineage entry, which for a first version holds the manifest and
+// no acceptances. A nil row has no first version and is not on the chain. A
+// row in a state the package does not declare is not on the chain either, and
+// its first version reads as withdrawn, with no cause.
+func VersionZero(v *Vault) (Version, bool) {
+	if v == nil {
+		var none Version
+
+		return none, false
+	}
+
+	version := Version{
+		VaultID:           v.VaultID,
+		VaultHash:         v.VaultHash,
+		Sequence:          0,
+		PreviousVaultHash: "",
+		Manifest:          v.Manifest,
+		Status:            VersionStatusPending,
+		BoundTo:           "",
+		Entry:             nil,
+		WithdrawalCause:   null.Null[WithdrawalCause]{},
+		ExpiresAt:         v.ExpiresAt,
+		ReceivedAt:        v.ReceivedAt,
+		StatusAt:          v.UpdatedAt,
+	}
+
+	onChain := false
+
+	switch v.State {
+	case StateAccepted, StateJoined:
+		onChain = true
+		version.Status = VersionStatusFinal
+		version.Entry = &artifacts.LineageEntry{Manifest: v.Manifest, Acceptances: nil}
+	case StateJoining:
+		version.Status = VersionStatusProvisional
+		version.Entry = &artifacts.LineageEntry{Manifest: v.Manifest, Acceptances: nil}
+	case StateRejected:
+		version.Status = VersionStatusWithdrawn
+		version.WithdrawalCause = null.From(WithdrawalCauseRejected)
+	case StateExpired:
+		version.Status = VersionStatusExpiredOnly
+	case StateInvited:
+		version.Status = VersionStatusPending
+	default:
+		// A state the package does not declare: off the chain, and nothing
+		// that could still become final.
+		version.Status = VersionStatusWithdrawn
+	}
+
+	return version, onChain
+}

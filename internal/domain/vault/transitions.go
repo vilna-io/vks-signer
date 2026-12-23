@@ -8,16 +8,21 @@ import (
 	"github.com/gokern/werr/v2"
 )
 
-// stateTransitions is the vault's table. invited is the only state a command
-// leaves: the manager's verdict carries the decision artifact it signed, and
-// nothing else moves the row. accepted and rejected are ends, and expired has
-// no writer at all -- a vault whose window closed is refused at the decide
-// door, never rewritten over.
+// stateTransitions is the vault's table. invited is left by the manager's
+// verdict, which carries the decision artifact it signed. accepted and
+// rejected are ends, and expired has no writer at all -- a vault whose window
+// closed is refused at the decide door, never rewritten over. A vault this
+// node joins through a later version is created joining and leaves it only
+// to become joined, once the proposal its managers accepted became final;
+// joined is an end. Nothing else enters joining or joined: no first-version
+// state leads to them, and the database refuses the same moves.
 var stateTransitions = transition.New(map[State][]State{
 	StateInvited:  {StateAccepted, StateRejected},
 	StateAccepted: nil,
 	StateRejected: nil,
 	StateExpired:  nil,
+	StateJoining:  {StateJoined},
+	StateJoined:   nil,
 })
 
 // allow asks the table whether the move is declared. The refusal carries both

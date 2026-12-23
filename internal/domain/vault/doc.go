@@ -1,4 +1,13 @@
-// Package vault owns Hub vault-invitation state and its exact signed decision artifact.
+// Package vault owns the vaults this signer takes part in: the invitation to a
+// vault's first version and its exact signed decision artifact, the later
+// versions of the vault with their invitations, and Memory, the node's view of
+// everything it knows about one vault (its chain of final versions, the
+// versions it stored, its live acceptances, the participants it knows and the
+// ones it removed). A later version never rewrites the vault row: the row stays
+// the first version, and every later version is a Version beside it.
+//
+// The package reads no clock: whatever depends on time takes the instant as a
+// parameter.
 //
 // Kind: entity.
 //

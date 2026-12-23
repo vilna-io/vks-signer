@@ -53,6 +53,48 @@ func ParseDecision(name string) (Decision, error) {
 }
 
 const (
+	// MembershipMember is a Membership of type member.
+	MembershipMember Membership = "member"
+	// MembershipReplaced is a Membership of type replaced.
+	MembershipReplaced Membership = "replaced"
+)
+
+var ErrInvalidMembership = errors.New("not a valid Membership")
+
+// MembershipValues returns a list of the values for Membership
+func MembershipValues() []Membership {
+	return []Membership{
+		MembershipMember,
+		MembershipReplaced,
+	}
+}
+
+// String implements the Stringer interface.
+func (x Membership) String() string {
+	return string(x)
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x Membership) IsValid() bool {
+	_, err := ParseMembership(string(x))
+	return err == nil
+}
+
+var _MembershipValue = map[string]Membership{
+	"member":   MembershipMember,
+	"replaced": MembershipReplaced,
+}
+
+// ParseMembership attempts to convert a string to a Membership.
+func ParseMembership(name string) (Membership, error) {
+	if x, ok := _MembershipValue[name]; ok {
+		return x, nil
+	}
+	return Membership(""), fmt.Errorf("%s is %w", name, ErrInvalidMembership)
+}
+
+const (
 	// StateInvited is a State of type invited.
 	StateInvited State = "invited"
 	// StateAccepted is a State of type accepted.
@@ -61,6 +103,10 @@ const (
 	StateRejected State = "rejected"
 	// StateExpired is a State of type expired.
 	StateExpired State = "expired"
+	// StateJoining is a State of type joining.
+	StateJoining State = "joining"
+	// StateJoined is a State of type joined.
+	StateJoined State = "joined"
 )
 
 var ErrInvalidState = errors.New("not a valid State")
@@ -72,6 +118,8 @@ func StateValues() []State {
 		StateAccepted,
 		StateRejected,
 		StateExpired,
+		StateJoining,
+		StateJoined,
 	}
 }
 
@@ -92,6 +140,8 @@ var _StateValue = map[string]State{
 	"accepted": StateAccepted,
 	"rejected": StateRejected,
 	"expired":  StateExpired,
+	"joining":  StateJoining,
+	"joined":   StateJoined,
 }
 
 // ParseState attempts to convert a string to a State.

@@ -26,6 +26,7 @@ func TestEveryOwnedConstructorProducesAUUIDv7(t *testing.T) {
 	assertUUIDv7(t, "NewUserID", ids.NewUserID)
 	assertUUIDv7(t, "NewSessionID", ids.NewSessionID)
 	assertUUIDv7(t, "NewGenerationID", ids.NewGenerationID)
+	assertUUIDv7(t, "NewInvitationID", ids.NewInvitationID)
 }
 
 func assertUUIDv7[T interface{ UUID() uuid.UUID }](t *testing.T, name string, newID func() T) {

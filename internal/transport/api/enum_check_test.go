@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,8 +23,14 @@ import (
 func TestTheDomainStateVocabulariesMatchTheContract(t *testing.T) {
 	t.Parallel()
 
+	// A vault this node joins through a later version has no state of its own
+	// in the contract: while joining it is listed only through the invitation
+	// to the proposal, and once joined it is shown as accepted.
+	shownVaultStates := slices.DeleteFunc(vault.StateValues(), func(state vault.State) bool {
+		return state == vault.StateJoining || state == vault.StateJoined
+	})
 	require.ElementsMatch(t,
-		stringValues(vault.StateValues()),
+		stringValues(shownVaultStates),
 		stringValues(oas.VaultState("").AllValues()))
 
 	require.ElementsMatch(t,
