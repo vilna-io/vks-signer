@@ -79,6 +79,15 @@ SELECT count(*)
 FROM accounts
 WHERE vault_id = sqlc.arg('vault_id') AND state = 'provisioning';
 
+-- name: AccountSelectByVaultID :many
+-- Lists the accounts of one vault that hold or are generating a key:
+-- provisioning and active. A failed account has no key a later vault version
+-- could leave unsigned. Ordered by account id so every reader sees one order.
+SELECT *
+FROM accounts
+WHERE vault_id = sqlc.arg('vault_id') AND state IN ('provisioning', 'active')
+ORDER BY account_id;
+
 -- The projection update names exactly the columns the signer process holds
 -- UPDATE privilege on (migration 000002): state, key_epoch, public_key,
 -- address, active_certificate_hash, failure_code, updated_at. The manager's half of the

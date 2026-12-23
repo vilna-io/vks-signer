@@ -171,6 +171,24 @@ func (r *AccountRepo) CountUnfinishedByVault(ctx context.Context, vaultID ids.Va
 	return count, nil
 }
 
+// SelectByVaultID lists the accounts of one vault in state provisioning or
+// active, ordered by account id. A failed account is left out: it holds no
+// key a later version of the vault could leave unsigned. It reads under the
+// caller's unit, like the other account reads.
+func (r *AccountRepo) SelectByVaultID(ctx context.Context, vaultID ids.VaultID) ([]*account.Account, error) {
+	rows, err := r.sql.AccountSelectByVaultID(ctx, r.Client(ctx), vaultID.UUID())
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing the vault's accounts")
+	}
+
+	stored, err := r.decoder.Accounts(rows)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding the vault's accounts")
+	}
+
+	return stored, nil
+}
+
 func (r *AccountRepo) Count(ctx context.Context) (int64, error) {
 	count, err := r.sql.AccountCount(ctx, r.Client(ctx))
 	if err != nil {
