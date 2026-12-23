@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/panics"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -123,6 +124,8 @@ type planeStore struct {
 	reading      chan struct{}
 	hold         chan struct{}
 	held         atomic.Bool
+	// panicking makes every read of the conflicts panic with this value.
+	panicking string
 }
 
 func (s *planeStore) RestoredVaults(context.Context) ([]ids.VaultID, error) {
@@ -135,6 +138,10 @@ func (s *planeStore) RestoredVaults(context.Context) ([]ids.VaultID, error) {
 }
 
 func (s *planeStore) Conflicts(context.Context) ([]vault.VaultConflict, error) {
+	if s.panicking != "" {
+		panic(s.panicking)
+	}
+
 	return s.conflicts, s.conflictsErr
 }
 
@@ -732,4 +739,21 @@ func TestTheVaultClassesAreUnderstoodAndLeftUnanswered(t *testing.T) {
 		require.NoError(t, err, "class %s", control.Class)
 		require.Nil(t, answer, "class %s", control.Class)
 	}
+}
+
+// A panic in the attach pass is contained like a strand's own: it reaches
+// Failed as a contained panic, and Withdraw still returns.
+func TestAPanickingAttachPassIsContained(t *testing.T) {
+	t.Parallel()
+
+	plane := workersannouncementresponder.NewVaultPlane(
+		&planeStore{panicking: "the conflict read panicked"}, newPlaneClock().read)
+
+	attached := plane.Attach(t.Context(), (&planeLink{}).link())
+
+	failure := <-attached.Failed()
+	require.True(t, panics.Is(failure), "the pass's panic was not delivered as a contained panic")
+	require.ErrorContains(t, failure, "the conflict read panicked")
+
+	attached.Withdraw()
 }

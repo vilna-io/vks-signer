@@ -212,6 +212,9 @@ func (IdleAttachment) Retry() {}
 
 func (IdleAttachment) Due() time.Duration { return time.Hour }
 
+// Failed never delivers: an idle attachment has no attach pass to fail.
+func (IdleAttachment) Failed() <-chan error { return nil }
+
 func (a IdleAttachment) Withdraw() {
 	if a.Withdrawn != nil {
 		a.Withdrawn()

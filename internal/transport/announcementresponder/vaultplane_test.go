@@ -6,12 +6,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/panics"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/sessiontest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -238,4 +240,39 @@ func TestASessionWithoutAVaultPlaneRuns(t *testing.T) {
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
 	require.NoError(t, self.stop(t))
+}
+
+// panickingVaultStore is a vault plane store whose conflict read panics.
+type panickingVaultStore struct{}
+
+func (panickingVaultStore) RestoredVaults(context.Context) ([]ids.VaultID, error) { return nil, nil }
+
+func (panickingVaultStore) Conflicts(context.Context) ([]vault.VaultConflict, error) {
+	panic("a vault attach pass panicked")
+}
+
+// A panic in the vault plane's attach pass, which runs on a goroutine of its
+// own, ends the process through the supervisor's own sequence, as a strand's
+// panic does, rather than killing it where it stands: the supervisor returns
+// the contained panic, the session's withdrawal returned, and nothing was
+// retried as a network failure.
+func TestAPanicInTheVaultAttachPassEndsTheProcessRatherThanCrashingIt(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectSession(t)
+	self.useVaultSessions(workersannouncementresponder.NewVaultPlane(panickingVaultStore{}, time.Now))
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+
+	err := self.failure(t)
+
+	require.True(t, panics.Is(err), "the attach pass's panic did not end the process as a contained panic")
+	require.ErrorContains(t, err, "a vault attach pass panicked")
+	require.Equal(t, 1, dialer.callCount(), "the panic was retried as if it were a network failure")
 }

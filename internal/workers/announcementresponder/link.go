@@ -23,8 +23,10 @@ type Directory interface {
 type FrameSink func(frame pairing.SignerFrame) bool
 
 // FrameAwait hands one frame to the session's writer, waiting for room until
-// the writer takes it, the session ends or ctx ends, and reports whether the
-// writer took it.
+// the writer takes it, the session ends or ctx ends. True means the writer
+// took the frame, not that it reached the Hub: a frame taken while the
+// session's admission is being withdrawn can still be dropped by the writer,
+// and then the next session's attach pass sends it again.
 type FrameAwait func(ctx context.Context, frame pairing.SignerFrame) bool
 
 // Link is the live session as the relay plane uses it: the one path an

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gokern/panics"
 	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -59,8 +60,14 @@ func (r VaultPlaneReads) Conflicts(ctx context.Context) ([]vault.VaultConflict, 
 // unpublishes it: every later request and report answers false until the next
 // session attaches. Withdrawing twice, or after a later session attached, is
 // harmless.
+//
+// Failed delivers the contained panic of the attachment's attach pass, if the
+// pass panicked, and nothing otherwise. The pass runs on a goroutine of its
+// own, so this is how a defect in it reaches the session's strand and ends
+// the session the way a strand's own panic does.
 type VaultAttachment interface {
 	Withdraw()
+	Failed() <-chan error
 }
 
 // VaultPlane is how the node asks the Hub about its vaults and reports what it
@@ -102,6 +109,7 @@ func (p *VaultPlane) Attach(ctx context.Context, link Link) VaultAttachment {
 	passCtx, cancel := context.WithCancel(ctx)
 	attached := &vaultAttachment{
 		plane: p, link: link, asked: make(map[ids.VaultID]askedAt), cancel: cancel, done: make(chan struct{}),
+		failed: make(chan error, 1),
 	}
 
 	p.mu.Lock()
@@ -343,9 +351,11 @@ type vaultAttachment struct {
 	link  Link
 	asked map[ids.VaultID]askedAt
 
-	// cancel stops the attach pass; done is closed when it has returned.
+	// cancel stops the attach pass; done is closed when it has returned, a
+	// panic included; failed holds the pass's contained panic, if any.
 	cancel context.CancelFunc
 	done   chan struct{}
+	failed chan error
 }
 
 // askReason is why a lineage request is made: on the Hub's prompting, which
@@ -380,11 +390,29 @@ func (a *vaultAttachment) Withdraw() {
 	<-a.done
 }
 
-// pass is the attach pass. It waits for the writer when the session offers a
-// waiting path, and otherwise offers each frame once.
+// Failed delivers the attach pass's contained panic, if it panicked.
+func (a *vaultAttachment) Failed() <-chan error { return a.failed }
+
+// pass runs the attach pass contained, as the session's strands run their
+// work: a panic in it -- a store read, the link -- is recovered here and
+// handed to Failed instead of killing the process where it stands, and done
+// is closed either way, so Withdraw never waits on a pass that died.
 func (a *vaultAttachment) pass(ctx context.Context) {
 	defer close(a.done)
 
+	caught := panics.CatchError(func() error {
+		a.run(ctx)
+
+		return nil
+	})
+	if caught != nil {
+		a.failed <- caught
+	}
+}
+
+// run sends the attach pass. It waits for the writer when the session offers
+// a waiting path, and otherwise offers each frame once.
+func (a *vaultAttachment) run(ctx context.Context) {
 	send := a.link.Send
 	if a.link.Await != nil {
 		send = func(frame pairing.SignerFrame) bool { return a.link.Await(ctx, frame) }

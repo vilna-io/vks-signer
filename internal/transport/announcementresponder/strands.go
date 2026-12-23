@@ -181,7 +181,14 @@ func (s *session) stamped(frame pairing.SignerFrame) pairing.SignerFrame {
 // the attach pass's: it parks until the writer takes the frame, through a
 // hand-over of its own (offerPaced) rather than the outbound lane, so a long
 // pass shares the writer with the workers' frames instead of filling their
-// lane. Contained for the reason the other strands are.
+// lane.
+//
+// Contained for the reason the other strands are, in two places: Attach runs
+// under this strand's own containment, and the attach pass, which runs on a
+// goroutine of the plane's, contains its own panic and hands it to Failed.
+// The strand returns that error as it would its own, so the session ends
+// through the supervisor's orderly path; the deferred Withdraw still returns,
+// because the pass has already ended.
 func (s *session) vaultStrand(ctx context.Context) error {
 	var attachment workersannouncementresponder.VaultAttachment
 
@@ -202,9 +209,12 @@ func (s *session) vaultStrand(ctx context.Context) error {
 
 	defer attachment.Withdraw()
 
-	<-ctx.Done()
-
-	return nil
+	select {
+	case <-ctx.Done():
+		return nil
+	case failure := <-attachment.Failed():
+		return werr.Wrapf(failure, "running the vault attach pass")
+	}
 }
 
 // offerAtOnce hands one frame to the writer if the outbound lane has room
