@@ -252,6 +252,8 @@ func TestAdmitRefusesUnacceptedVault(t *testing.T) {
 
 		_, err := harness.service.Admit(t.Context(), manifest)
 		require.ErrorIs(t, err, errorz.VaultStateInvalid, "state %s was admitted", state)
+		require.ErrorContains(t, err, "is "+string(state)+", not accepted",
+			"the refusal does not name the vault's own state")
 
 		require.Empty(t, harness.accounts.stored, "a refused admission created an account")
 		require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")

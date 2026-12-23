@@ -881,9 +881,6 @@ func newWorker(deps workersannouncementresponder.Dependencies) *workersannouncem
 	return workersannouncementresponder.New(deps)
 }
 
-// ---------------------------------------------------------------------------
-// harness wires one Worker over the fakes above, and the three helpers below
-// it are how every test in this package reads its answer.
 // laterVersion is version 1 of the fixture vault in a status: the same
 // holders in their seats, so the account checks read it as they read the
 // first version.
@@ -910,6 +907,9 @@ func (f *fixture) laterVersion(t *testing.T, status vault.VersionStatus) vault.V
 	}
 }
 
+// ---------------------------------------------------------------------------
+// harness wires one Worker over the fakes above, and the three helpers below
+// it are how every test in this package reads its answer.
 // ---------------------------------------------------------------------------
 
 type harness struct {

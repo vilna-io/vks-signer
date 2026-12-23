@@ -160,8 +160,9 @@ func converge(
 }
 
 // admittedVault resolves the manifest's vault hash to a vault version on this
-// signer's chain: the first version of a vault its manager accepted, or a
-// later version it stored as final. The consent is the whole point of the
+// signer's chain: the first version of a vault its manager accepted or that
+// the node joined through a later version, or a later version it stored as
+// final. The consent is the whole point of the
 // door: a vault that is merely invited, or one the manager rejected or let
 // expire, is not a foundation for an account, whatever its roster promises.
 // A version that is not on the chain does not become one by being named.
@@ -186,11 +187,31 @@ func (s *Lifecycle) admittedVault(
 	case found && owner.HeldAsVault():
 		return nil, werr.Wrapf(
 			errorz.VaultStateInvalid,
-			"the vault behind the account manifest is not accepted: its first version is %s",
-			owner.Status,
+			"the vault behind the account manifest is %s, not accepted",
+			firstVersionState(owner),
 		)
 	default:
 		return nil, werr.Wrapf(errorz.VaultNotFound, "the account manifest names a vault this signer does not hold")
+	}
+}
+
+// firstVersionState names the vault state a first version that is not on the
+// chain was read from, in the word the vault row uses: VersionZero reads an
+// invited vault as pending, an expired one as expired_only and a rejected one
+// as withdrawn by rejection. A first version in a state the package does not
+// declare keeps its version status.
+func firstVersionState(first vault.Version) string {
+	cause, withdrawn := first.WithdrawalCause.Get()
+
+	switch {
+	case first.Status == vault.VersionStatusPending:
+		return string(vault.StateInvited)
+	case first.Status == vault.VersionStatusExpiredOnly:
+		return string(vault.StateExpired)
+	case withdrawn && cause == vault.WithdrawalCauseRejected:
+		return string(vault.StateRejected)
+	default:
+		return string(first.Status)
 	}
 }
 

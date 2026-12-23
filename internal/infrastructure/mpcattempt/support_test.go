@@ -250,10 +250,6 @@ func (b *memoryBindings) Account(_ context.Context, _ ids.AccountID) (*account.A
 	return b.account, b.account != nil, nil
 }
 
-func (b *memoryBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
-	return b.vault, b.vault != nil, nil
-}
-
 // VersionByHash answers a later version stored under the hash; any other hash
 // reads the first version from the one vault row, whatever hash the row
 // carries, so a row that drifted from its own manifest is still handed to
