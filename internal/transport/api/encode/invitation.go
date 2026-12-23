@@ -9,41 +9,66 @@ import (
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
+	"github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-// ToInvitation renders one invitation as the manager reads it. Kind, state,
-// decision and warning kind are open strings in the contract and are written
-// as the view spells them; a depth the domain could never store is refused,
-// so no value outside the contract's bounds is ever written.
+// ToInvitation renders one invitation as the manager reads it on its own:
+// with the ids of the accounts that would lose signing, which accepting it
+// confirms, beside their count. Kind, state, decision and warning kind are
+// open strings in the contract and are written as the view spells them; a
+// depth the domain could never store, or more accounts than the contract
+// counts, is refused, so no value outside the contract's bounds is ever
+// written.
 func ToInvitation(value view.InvitationView) (oas.Invitation, error) {
+	item, err := toListedInvitation(value)
+	if err != nil {
+		return oas.Invitation{}, err
+	}
+
+	item.AccountsLosingSigning = make([]uuid.UUID, len(value.AccountsLosingSigning))
+	copy(item.AccountsLosingSigning, value.AccountsLosingSigning)
+
+	return item, nil
+}
+
+// toListedInvitation renders one invitation as a line of the managers' list:
+// the count of the accounts that would lose signing and not their ids, so a
+// page's size does not grow with a vault's accounts.
+func toListedInvitation(value view.InvitationView) (oas.Invitation, error) {
 	sequence, err := depth(value.Sequence)
 	if err != nil {
 		return oas.Invitation{}, err
 	}
 
+	atRisk, err := accountCount(len(value.AccountsLosingSigning))
+	if err != nil {
+		return oas.Invitation{}, err
+	}
+
 	return oas.Invitation{
-		InvitationID:          value.InvitationID,
-		Kind:                  value.Kind,
-		VaultID:               value.VaultID,
-		Sequence:              sequence,
-		VaultHash:             oas.Hash(value.VaultHash),
-		PreviousVaultHash:     optHash(value.PreviousVaultHash),
-		State:                 oas.InvitationState(value.State),
-		Seats:                 invitationSeats(value.Seats),
-		RemovedParticipants:   uuidsFrom(value.RemovedParticipants),
-		Warnings:              invitationWarnings(value.Warnings),
-		AccountsLosingSigning: uuidsFrom(value.AccountsLosingSigning),
-		AccessRule:            accessRule(value.AccessRule),
-		ReceivedAt:            value.ReceivedAt,
-		ExpiresAt:             value.ExpiresAt,
-		Decision:              optString(value.Decision),
-		DecidedAt:             optDateTimeNull(value.DecidedAt),
-		RevokedAt:             optDateTimeNull(value.RevokedAt),
-		ExpiryNotice:          optExpiryNotice(value.ExpiryNotice),
-		RevocableFrom:         optDateTimeNull(value.RevocableFrom),
+		InvitationID:               value.InvitationID,
+		Kind:                       value.Kind,
+		VaultID:                    value.VaultID,
+		Sequence:                   sequence,
+		VaultHash:                  oas.Hash(value.VaultHash),
+		PreviousVaultHash:          optHash(value.PreviousVaultHash),
+		State:                      oas.InvitationState(value.State),
+		Seats:                      invitationSeats(value.Seats),
+		RemovedParticipants:        uuidsFrom(value.RemovedParticipants),
+		Warnings:                   invitationWarnings(value.Warnings),
+		AccountsLosingSigningCount: atRisk,
+		AccountsLosingSigning:      nil,
+		AccessRule:                 accessRule(value.AccessRule),
+		ReceivedAt:                 value.ReceivedAt,
+		ExpiresAt:                  value.ExpiresAt,
+		Decision:                   optString(value.Decision),
+		DecidedAt:                  optDateTimeNull(value.DecidedAt),
+		RevokedAt:                  optDateTimeNull(value.RevokedAt),
+		ExpiryNotice:               optExpiryNotice(value.ExpiryNotice),
+		RevocableFrom:              optDateTimeNull(value.RevocableFrom),
 	}, nil
 }
 
@@ -58,8 +83,8 @@ func ToInvitationResponse(value view.InvitationView) (*oas.InvitationResponse, e
 }
 
 // ToInvitationList renders one page of invitations of both kinds with the
-// resolved page it came from, and fails rather than publish a partial page
-// when one invitation cannot be shown.
+// resolved page it came from, each as a line of the list, and fails rather
+// than publish a partial page when one invitation cannot be shown.
 func ToInvitationList(
 	items []view.InvitationView,
 	pager paging.PagerParams,
@@ -68,7 +93,7 @@ func ToInvitationList(
 	rendered := make([]oas.Invitation, len(items))
 
 	for index, item := range items {
-		invitation, err := ToInvitation(item)
+		invitation, err := toListedInvitation(item)
 		if err != nil {
 			return nil, err
 		}
@@ -130,6 +155,16 @@ func optDateTimeNull(value null.Null[time.Time]) oas.OptDateTime {
 	}
 
 	return oas.NewOptDateTime(value.Val)
+}
+
+// accountCount is a count of accounts as the contract writes it, refused past
+// the most it counts: as many as a signer may hold.
+func accountCount(count int) (int64, error) {
+	if count > settings.MaxMaxAccounts {
+		return 0, werr.Wrapf(errorz.BackendFailure, "%d accounts are more than the contract counts", count)
+	}
+
+	return int64(count), nil
 }
 
 // depth is a version's depth as the contract writes it, refused past the

@@ -5029,10 +5029,14 @@ type Invitation struct {
 	// `vault`.
 	RemovedParticipants []uuid.UUID         `json:"removed_participants"`
 	Warnings            []InvitationWarning `json:"warnings"`
-	// Ids of this vault's accounts that would lose signing once this version is in force: the holders that
+	// How many of this vault's accounts would lose signing once this version is in force: the holders that
 	// keep their seats would no longer satisfy the access rule of the account's own version. This signer
-	// computes the list from the vault versions and accounts it holds. Accepting requires confirming
-	// exactly this list. Empty for kind `vault`.
+	// computes it from the vault versions and accounts it holds. 0 for kind `vault`.
+	AccountsLosingSigningCount int64 `json:"accounts_losing_signing_count"`
+	// Ids of the accounts counted by `accounts_losing_signing_count`. Present when one invitation is
+	// returned: by `GET /invitations/{invitation_id}` and by the accept, reject and revoke actions. Absent
+	// from the items of `GET /invitations`, which carry only the count. Accepting requires confirming
+	// exactly this list, so read the invitation itself before accepting it. Empty for kind `vault`.
 	AccountsLosingSigning []uuid.UUID `json:"accounts_losing_signing"`
 	AccessRule            AccessRule  `json:"access_rule"`
 	ReceivedAt            time.Time   `json:"received_at"`
@@ -5100,6 +5104,11 @@ func (s *Invitation) GetRemovedParticipants() []uuid.UUID {
 // GetWarnings returns the value of Warnings.
 func (s *Invitation) GetWarnings() []InvitationWarning {
 	return s.Warnings
+}
+
+// GetAccountsLosingSigningCount returns the value of AccountsLosingSigningCount.
+func (s *Invitation) GetAccountsLosingSigningCount() int64 {
+	return s.AccountsLosingSigningCount
 }
 
 // GetAccountsLosingSigning returns the value of AccountsLosingSigning.
@@ -5195,6 +5204,11 @@ func (s *Invitation) SetRemovedParticipants(val []uuid.UUID) {
 // SetWarnings sets the value of Warnings.
 func (s *Invitation) SetWarnings(val []InvitationWarning) {
 	s.Warnings = val
+}
+
+// SetAccountsLosingSigningCount sets the value of AccountsLosingSigningCount.
+func (s *Invitation) SetAccountsLosingSigningCount(val int64) {
+	s.AccountsLosingSigningCount = val
 }
 
 // SetAccountsLosingSigning sets the value of AccountsLosingSigning.
@@ -5567,7 +5581,8 @@ func (s *ListAuditEventsResponse) SetPager(val Pager) {
 
 func (*ListAuditEventsResponse) listAuditEventsRes() {}
 
-// One page of invitations of both kinds, in every state the filter admits.
+// One page of invitations of both kinds, in every state the filter admits. Items carry
+// `accounts_losing_signing_count` without the `accounts_losing_signing` ids.
 // Ref: #/components/schemas/ListInvitationsResponse
 type ListInvitationsResponse struct {
 	Items []Invitation `json:"items"`

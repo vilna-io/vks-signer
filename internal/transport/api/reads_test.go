@@ -3,6 +3,7 @@ package api_test
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -659,6 +660,84 @@ func TestAnInvitationIDOfTheWrongShapeIsRefusedBeforeTheService(t *testing.T) {
 
 	require.Equal(t, ids.InvitationID{}, vaults.invitationID)
 	require.Empty(t, vaults.decisions)
+}
+
+// A page of the invitation list carries, for every line, how many accounts
+// would lose signing and not which: its size does not grow with a vault's
+// accounts. Reading one invitation carries the ids with a matching count, the
+// list accepting it confirms. A read that fails answers a server error for
+// either, never a zero.
+func TestTheListCountsTheAccountsAtRiskAndOneInvitationNamesThem(t *testing.T) {
+	t.Parallel()
+
+	atRisk := []uuid.UUID{
+		uuid.MustParse("01993c3c-0000-7000-8000-0000000000e7"),
+		uuid.MustParse("01993c3c-0000-7000-8000-0000000000e8"),
+	}
+	line := func(seed byte) view.InvitationView {
+		return view.InvitationView{
+			InvitationID: uuid.Must(uuid.NewV7()), Kind: "replacement",
+			VaultID: uuid.MustParse("01993c3c-0000-7000-8000-0000000000e9"), Sequence: 1,
+			VaultHash: "sha256:" + strings.Repeat(string("0123456789abcdef"[seed%16]), 64),
+			State:     "pending", AccountsLosingSigning: atRisk,
+		}
+	}
+
+	pager, err := (vaultservice.Pagination{Limit: 30, Page: 1}).Build()
+	require.NoError(t, err)
+
+	single := line(3)
+	vaults := &stubVaults{
+		invitations: vaultservice.ListInvitationsResp{
+			Items: []view.InvitationView{line(1), line(2), single}, Pager: pager.ToPagerParams(), Total: 3,
+		},
+		invitation: &single,
+	}
+	server := newTestServer(t, &deps{vaults: vaults})
+
+	page := do(t, server, http.MethodGet, "/v1/invitations", "", "")
+	require.Equal(t, http.StatusOK, page.status)
+
+	var listed struct {
+		Items []map[string]any `json:"items"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(page.body), &listed))
+	require.Len(t, listed.Items, 3)
+
+	for _, item := range listed.Items {
+		_, named := item["accounts_losing_signing"]
+		require.False(t, named, "a line of the list names the accounts at risk")
+		require.InDelta(t, 2, item["accounts_losing_signing_count"], 0)
+	}
+
+	one := do(t, server, http.MethodGet, "/v1/invitations/"+single.InvitationID.String(), "", "")
+	require.Equal(t, http.StatusOK, one.status)
+
+	var read accountsAtRiskWire
+
+	require.NoError(t, json.Unmarshal([]byte(one.body), &read))
+	require.Equal(t, atRisk, read.Item.IDs)
+	require.Equal(t, len(read.Item.IDs), read.Item.Count)
+
+	failing := newTestServer(t, &deps{vaults: &stubVaults{err: errors.New("the accounts could not be read")}})
+
+	for _, path := range []string{"/v1/invitations", "/v1/invitations/" + single.InvitationID.String()} {
+		refused := do(t, failing, http.MethodGet, path, "", "")
+		require.Equal(t, http.StatusInternalServerError, refused.status, path)
+		require.NotContains(t, refused.body, "accounts_losing_signing", path)
+	}
+}
+
+// accountsAtRiskWire is one invitation's accounts at risk as the wire carries
+// them.
+type accountsAtRiskWire struct {
+	Item accountsAtRiskItem `json:"item"`
+}
+
+type accountsAtRiskItem struct {
+	Count int         `json:"accounts_losing_signing_count"`
+	IDs   []uuid.UUID `json:"accounts_losing_signing"`
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────

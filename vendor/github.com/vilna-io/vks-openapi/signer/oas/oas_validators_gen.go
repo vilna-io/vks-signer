@@ -4520,13 +4520,23 @@ func (s *Invitation) Validate() error {
 		})
 	}
 	if err := func() error {
-		if s.AccountsLosingSigning == nil {
-			return errors.New("nil is invalid value")
+		if err := (validate.Int{
+			MinSet:        true,
+			Min:           0,
+			MaxSet:        true,
+			Max:           100000,
+			MinExclusive:  false,
+			MaxExclusive:  false,
+			MultipleOfSet: false,
+			MultipleOf:    0,
+			Pattern:       nil,
+		}).Validate(int64(s.AccountsLosingSigningCount)); err != nil {
+			return errors.Wrap(err, "int")
 		}
 		return nil
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
-			Name:  "accounts_losing_signing",
+			Name:  "accounts_losing_signing_count",
 			Error: err,
 		})
 	}

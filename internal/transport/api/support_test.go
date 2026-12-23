@@ -126,6 +126,9 @@ type stubVaults struct {
 	invitations      vaultservice.ListInvitationsResp
 	invitationsAsked []vaultservice.ListDTO
 	invitationID     ids.InvitationID
+	// invitation, when set, is what the invitation read answers instead of
+	// the invitation to item's first version.
+	invitation *view.InvitationView
 	// decisions records every DTO the transport asked a decision with, so a
 	// route that fixes the wrong verdict is a failure rather than a response
 	// that happens to look right.
@@ -746,6 +749,10 @@ func (s *stubVaults) FindInvitation(
 
 	if s.err != nil {
 		return vaultservice.InvitationResp{}, s.err
+	}
+
+	if s.invitation != nil {
+		return vaultservice.InvitationResp{Item: *s.invitation}, nil
 	}
 
 	if s.item == nil {
