@@ -14,7 +14,8 @@
 // code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
 // consumer classifies with errors.Is; class 3 is an internal contract violation,
 // never public. Class 2 here: ErrForbiddenQuorum, ErrManifestMismatch,
-// ErrAccessRuleInvalid, ErrSuiteUnsupported, ErrMaterialUnusable.
+// ErrAccessRuleInvalid, ErrSuiteUnsupported, ErrMaterialUnusable,
+// ErrShareRefused.
 package mpc
 
 import (

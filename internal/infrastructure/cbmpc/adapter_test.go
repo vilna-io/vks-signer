@@ -971,7 +971,16 @@ func runDKGUnder(
 ) map[ids.SignerID]cbmpc.CreateShareResult {
 	t.Helper()
 
-	backend := cbmpc.New()
+	return runDKGOn(t, roster, version, cbmpc.New)
+}
+
+// runDKGOn is runDKGUnder with each party's backend taken from backendFor,
+// which may hand every party the same one.
+func runDKGOn(
+	t *testing.T, roster []ids.SignerID, version artifacts.VaultManifest, backendFor func() *cbmpc.Backend,
+) map[ids.SignerID]cbmpc.CreateShareResult {
+	t.Helper()
+
 	mesh := newMesh(roster)
 	results := make([]cbmpc.CreateShareResult, len(roster))
 	errs := make([]error, len(roster))
@@ -979,6 +988,8 @@ func runDKGUnder(
 	var workers sync.WaitGroup
 
 	for i, id := range roster {
+		backend := backendFor()
+
 		workers.Go(func() {
 			results[i], errs[i] = backend.CreateShare(t.Context(), cbmpc.CreateShareRequest{
 				Self:    id,
@@ -1037,7 +1048,20 @@ func runSignUnder(
 ) signRun {
 	t.Helper()
 
-	backend := cbmpc.New()
+	return runSignOn(t, shares, quorum, version, requests, cbmpc.New)
+}
+
+// runSignOn is runSignUnder with each party's backend taken from backendFor.
+func runSignOn(
+	t *testing.T,
+	shares map[ids.SignerID]cbmpc.CreateShareResult,
+	quorum []ids.SignerID,
+	version artifacts.VaultManifest,
+	requests []chain.SigningRequest,
+	backendFor func() *cbmpc.Backend,
+) signRun {
+	t.Helper()
+
 	mesh := newMesh(quorum)
 	sigs := make([][]chain.Signature, len(quorum))
 	errs := make([]error, len(quorum))
@@ -1045,6 +1069,8 @@ func runSignUnder(
 	var workers sync.WaitGroup
 
 	for i, id := range quorum {
+		backend := backendFor()
+
 		workers.Go(func() {
 			sigs[i], errs[i] = backend.SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 				Self:          id,

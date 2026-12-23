@@ -92,3 +92,15 @@ func TestBackendErrorMapsEveryCategoryCbMpcGoDeclares(t *testing.T) {
 		})
 	}
 }
+
+// A share backup call runs under no quorum, so a protocol failure there is
+// the backend refusing the call's values and never a refused quorum.
+func TestABackupProtocolFailureIsNoRefusedQuorum(t *testing.T) {
+	t.Parallel()
+
+	got := backendError(opBackupVerify, cbmpc.ErrProtocolFailure)
+
+	require.ErrorIs(t, got, ErrRefusedByBackend)
+	require.ErrorIs(t, got, cbmpc.ErrProtocolFailure)
+	require.NotErrorIs(t, got, mpc.ErrForbiddenQuorum)
+}

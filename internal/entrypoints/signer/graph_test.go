@@ -3,6 +3,9 @@ package signer
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"os/exec"
 	"slices"
@@ -285,4 +288,72 @@ func TestTheReportedBackendIsExactlyTheFrozenLiterals(t *testing.T) {
 	require.Equal(t, curve, string(admitted[0].Curve))
 	require.Equal(t, linkedList[0].Version, admitted[0].Version,
 		"admission preserves the backend compatibility identity")
+}
+
+// TestTheWorkerGraphHoldsOneBackend pins that the worker builds one cb-mpc
+// backend and runs its ceremonies on it. A backend carries the process's one
+// library gate, so a second backend in the graph would be a second gate, and
+// two library calls could run at once.
+//
+// It reads the generated graph rather than running it: Wire needs a database,
+// a custodian and a Hub, and the property is a property of the wiring.
+func TestTheWorkerGraphHoldsOneBackend(t *testing.T) {
+	t.Parallel()
+
+	file, err := parser.ParseFile(token.NewFileSet(), "wire_gen.go", nil, 0)
+	require.NoError(t, err)
+
+	// Each provider call of the generated graph, by the variable it assigns.
+	calls := map[string][]*ast.CallExpr{}
+	assigned := map[*ast.CallExpr]string{}
+
+	ast.Inspect(file, func(node ast.Node) bool {
+		assign, ok := node.(*ast.AssignStmt)
+		if !ok || len(assign.Rhs) != 1 {
+			return true
+		}
+
+		call, ok := assign.Rhs[0].(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+
+		name, ok := call.Fun.(*ast.Ident)
+		if !ok {
+			return true
+		}
+
+		calls[name.Name] = append(calls[name.Name], call)
+
+		if target, isIdent := assign.Lhs[0].(*ast.Ident); isIdent {
+			assigned[call] = target.Name
+		}
+
+		return true
+	})
+
+	require.Len(t, calls["ProvideBackend"], 1, "the worker graph builds more than one backend")
+	backend := assigned[calls["ProvideBackend"][0]]
+	require.NotEmpty(t, backend)
+
+	require.Len(t, calls["ProvideMPCBackend"], 1)
+	mpcBackend := calls["ProvideMPCBackend"][0]
+	require.Equal(t, backend, argument(t, mpcBackend, 0),
+		"the ceremony backend is not built from the graph's one backend")
+
+	require.Len(t, calls["ProvideAttemptExecution"], 1)
+	require.Equal(t, assigned[mpcBackend], argument(t, calls["ProvideAttemptExecution"][0], 0),
+		"the attempt executor runs on another backend than the graph's one")
+}
+
+// argument is the name of the variable a call passes at position i.
+func argument(t *testing.T, call *ast.CallExpr, i int) string {
+	t.Helper()
+
+	require.Greater(t, len(call.Args), i)
+
+	ident, ok := call.Args[i].(*ast.Ident)
+	require.True(t, ok, "argument %d is not a variable", i)
+
+	return ident.Name
 }

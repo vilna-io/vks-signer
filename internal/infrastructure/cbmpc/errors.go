@@ -159,7 +159,9 @@ var (
 	// context.Canceled, cb-mpc reports a network failure back across the CGO
 	// boundary, and cb-mpc-go's categorizedError keeps the Go callback's error
 	// VALUE as its detail rather than only its text -- so errors.Is(err,
-	// context.Canceled) answers true after the native round trip.
+	// context.Canceled) answers true after the native round trip. A ceremony
+	// whose context ends while it still waits for the library gate is
+	// reported the same way.
 	//
 	// This paragraph shipped with the opposite claim once and was measured
 	// false, which is why TestACancelledCeremonyKeepsItsCancellation pins it
@@ -191,6 +193,15 @@ const (
 	opKeygen    mpcOperation = "keygen"
 	opSign      mpcOperation = "sign"
 	opPublicKey mpcOperation = "public key"
+
+	// The share backup calls. Their refusals are verdicts about a copy's
+	// values (mpc.ErrShareRefused), not about a signing quorum.
+	opBackupRecoveryKey mpcOperation = "backup recovery key"
+	opBackupPublicShare mpcOperation = "backup public share"
+	opBackupPublicKey   mpcOperation = "backup public key"
+	opBackupDetach      mpcOperation = "backup detach scalar"
+	opBackupEncrypt     mpcOperation = "backup encrypt"
+	opBackupVerify      mpcOperation = "backup verify"
 )
 
 // passesKeyMaterial reports whether this call hands cb-mpc a key blob, which is
@@ -204,6 +215,13 @@ func (o mpcOperation) passesKeyMaterial() bool {
 	return o == opSign || o == opPublicKey
 }
 
+// runsUnderARule reports whether a protocol failure of this call may be the
+// access structure refusing a quorum (mpc.ErrForbiddenQuorum). The share backup
+// calls run no quorum, so their protocol failures carry no such tag.
+func (o mpcOperation) runsUnderARule() bool {
+	return o == opKeygen || o == opSign || o == opPublicKey
+}
+
 // backendError maps cb-mpc's error categories onto this package's sentinels.
 // The original error stays in the chain: nothing is summarised away, and
 // cb-mpc-go's errors carry an operation name, a fixed message and a numeric
@@ -213,22 +231,25 @@ func (o mpcOperation) passesKeyMaterial() bool {
 // categories are exported sentinels; its messages are not part of any contract
 // and its native half prints a numeric code whose meaning it does not export.
 //
-// Exactly one row asks WHICH call is reporting, and it is the invalid-parameter
-// row: what that category means depends on which arguments the call passed, and
-// the DKG passes no key blob. Every other row is the same answer whoever asks.
-//
-// The order of the cases is not significant: cb-mpc-go's categorizeError picks
-// exactly one category per error, so no error satisfies two of these tests.
+// Two rows ask WHICH call is reporting. The invalid-parameter row: what that
+// category means depends on which arguments the call passed, and the DKG
+// passes no key blob. And the protocol-failure row, which tags a refusal of a
+// quorum only for the calls that run under an access rule. Every other row is
+// the same answer whoever asks. Apart from the two protocol-failure rows,
+// which the operation splits, the order of the cases is not significant:
+// cb-mpc-go's categorizeError picks exactly one category per error.
 func backendError(operation mpcOperation, err error) error {
 	switch {
 	case errors.Is(err, cbmpc.ErrNetworkFailure), errors.Is(err, cbmpc.ErrTransportClosed):
 		return werr.Wrapf(errors.Join(ErrTransport, err), "%s", operation)
 	case errors.Is(err, cbmpc.ErrInvalidKeyShare), errors.Is(err, cbmpc.ErrInvalidData):
 		return werr.Wrapf(errors.Join(ErrInvalidBlob, err), "%s", operation)
-	case errors.Is(err, cbmpc.ErrProtocolFailure):
+	case errors.Is(err, cbmpc.ErrProtocolFailure) && operation.runsUnderARule():
 		// Expose E_INSUFFICIENT through the domain tag so workers can classify an
 		// access refusal without importing the concrete native adapter.
 		return werr.Wrapf(errors.Join(ErrRefusedByBackend, mpc.ErrForbiddenQuorum, err), "%s", operation)
+	case errors.Is(err, cbmpc.ErrProtocolFailure):
+		return werr.Wrapf(errors.Join(ErrRefusedByBackend, err), "%s", operation)
 	case errors.Is(err, cbmpc.ErrInvalidParameter) && operation.passesKeyMaterial():
 		return werr.Wrapf(
 			errors.Join(ErrKeyMaterialMismatch, errorz.CeremonyPublicKeyMismatch, err),

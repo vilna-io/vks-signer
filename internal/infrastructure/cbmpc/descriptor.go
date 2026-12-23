@@ -43,7 +43,11 @@ const ecdsaMessageLen = 32
 //
 // Scheme names the signature scheme each Suite actually runs -- the same value
 // an account manifest's own ProtocolBlock.Scheme carries.
-func (*Backend) Descriptors() []mpc.Descriptor {
+func (*Backend) Descriptors() []mpc.Descriptor { return builtDescriptors() }
+
+// builtDescriptors is the list Descriptors reports. It needs no backend: which
+// suites a build links is a property of the binary, not of a library gate.
+func builtDescriptors() []mpc.Descriptor {
 	return []mpc.Descriptor{{
 		Suite:   protocol.SuiteCBMPCEcdsaMPACv1,
 		Scheme:  protocol.SchemeECDSAMPC,
@@ -61,7 +65,7 @@ func (*Backend) Descriptors() []mpc.Descriptor {
 // cannot do that at all", which is the same answer whichever package asks, and
 // workers/announcementresponder reads it without importing this package.
 func descriptorFor(suite protocol.Suite) (mpc.Descriptor, error) {
-	for _, descriptor := range (&Backend{}).Descriptors() {
+	for _, descriptor := range builtDescriptors() {
 		if descriptor.Suite == suite {
 			return descriptor, nil
 		}
