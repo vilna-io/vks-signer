@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 // previousBuildStatements reads the statements the previous release runs on
@@ -117,5 +119,76 @@ func TestThePreviousBuildsWritesStayReadable(t *testing.T) {
 			"a row of the previous release keeps its first version as the current final one")
 		require.Equal(t, "member", membership)
 		require.False(t, restored)
+	}
+}
+
+// The rows the previous release writes read back through this release's
+// repositories as the first version of their vault, in the state that
+// release left them: an accepted invitation is the current final version, an
+// expired one stays off the chain, an open one is pending.
+func TestThePreviousBuildsRowsReadBackAsTheirFirstVersion(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	statements := previousBuildStatements(t)
+	signer := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, signerRole)
+	api := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, apiRole)
+
+	insert := func(t *testing.T, receivedAt time.Time) *vault.Vault {
+		t.Helper()
+
+		value := repositoryTestVault(uuid.Must(uuid.NewV7()))
+		rows, err := signer.Query(t.Context(), statements["VaultInsert"],
+			value.VaultID.UUID(), value.VaultHash, "invited", value.Manifest.Canonical(),
+			receivedAt, receivedAt.Add(time.Hour), receivedAt, receivedAt)
+		require.NoError(t, err)
+		rows.Close()
+		require.NoError(t, rows.Err())
+
+		return value
+	}
+
+	decided := insert(t, store.now)
+	swept := insert(t, store.now.Add(-2*time.Hour))
+	pending := insert(t, store.now)
+
+	tag, err := api.Exec(t.Context(), statements["VaultUpdateDecision"],
+		"accepted", "accepted", "manager", []byte("manager decision artifact"), hashOf("decision"),
+		store.now, store.now, decided.VaultID.UUID())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tag.RowsAffected())
+
+	tag, err = signer.Exec(t.Context(), statements["VaultExpireSweep"], store.now, int64(10))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tag.RowsAffected())
+
+	for _, tc := range []struct {
+		row    *vault.Vault
+		state  vault.State
+		status vault.VersionStatus
+		final  bool
+	}{
+		{decided, vault.StateAccepted, vault.VersionStatusFinal, true},
+		{swept, vault.StateExpired, vault.VersionStatusExpiredOnly, false},
+		{pending, vault.StateInvited, vault.VersionStatusPending, false},
+	} {
+		row, found, getErr := store.apiVaults.GetByVaultID(t.Context(), tc.row.VaultID)
+		require.NoError(t, getErr)
+		require.True(t, found)
+		require.Equal(t, tc.state, row.State)
+		require.Equal(t, uint64(0), row.FinalSequence)
+		require.Equal(t, vault.MembershipMember, row.Membership)
+		require.False(t, row.RestoredFromBackup)
+
+		version, found, getErr := store.apiVersions.VersionByHash(t.Context(), tc.row.VaultHash)
+		require.NoError(t, getErr)
+		require.True(t, found)
+		require.Equal(t, uint64(0), version.Sequence)
+		require.Equal(t, tc.status, version.Status)
+		require.Equal(t, tc.row.Manifest.Hash(), version.Manifest.Hash())
+
+		_, onChain, getErr := store.apiVersions.CurrentFinal(t.Context(), tc.row.VaultID)
+		require.NoError(t, getErr)
+		require.Equal(t, tc.final, onChain)
 	}
 }

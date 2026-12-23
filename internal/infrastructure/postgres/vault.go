@@ -7,6 +7,7 @@ import (
 
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -158,4 +159,212 @@ func (r *VaultRepo) ExpireSweep(ctx context.Context, now time.Time, limit int32)
 	}
 
 	return affected, nil
+}
+
+// RestoredVaults lists the vaults marked as restored from a backup.
+func (r *VaultRepo) RestoredVaults(ctx context.Context) ([]ids.VaultID, error) {
+	rows, err := r.sql.VaultSelectRestored(ctx, r.Client(ctx))
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing restored vaults")
+	}
+
+	vaultIDs := make([]ids.VaultID, 0, len(rows))
+	for _, row := range rows {
+		vaultIDs = append(vaultIDs, ids.VaultID(row))
+	}
+
+	return vaultIDs, nil
+}
+
+// AdvanceFinal moves the node's chain of a vault one version deeper, onto the
+// final version stored at sequence. Zero rows: the vault is not on the node's
+// chain, its chain does not end one version short of sequence, or no final
+// version is stored there.
+func (r *VaultRepo) AdvanceFinal(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	sequence uint64,
+	changedAt time.Time,
+) (int64, error) {
+	client := r.TxClient(ctx)
+
+	depth, err := r.encoder.Sequence(sequence)
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding vault depth")
+	}
+
+	affected, err := r.sql.VaultAdvanceFinal(ctx, client, sqlc.VaultAdvanceFinalParams{
+		Sequence: depth, UpdatedAt: pgconv.Timestamptz(changedAt), VaultID: vaultID.UUID(),
+	})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "advancing vault chain")
+	}
+
+	return affected, nil
+}
+
+// JoinChain makes a joining vault joined at the depth of its proposal that
+// became final, state and depth in one statement. Zero rows: the vault is not
+// joining, already holds a depth, has no final version at sequence or no
+// invitation carrying the managers' unrevoked acceptance.
+func (r *VaultRepo) JoinChain(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	sequence uint64,
+	changedAt time.Time,
+) (int64, error) {
+	client := r.TxClient(ctx)
+
+	depth, err := r.encoder.Sequence(sequence)
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding vault depth")
+	}
+
+	affected, err := r.sql.VaultJoinChain(ctx, client, sqlc.VaultJoinChainParams{
+		Sequence: depth, UpdatedAt: pgconv.Timestamptz(changedAt), VaultID: vaultID.UUID(),
+	})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "joining vault chain")
+	}
+
+	return affected, nil
+}
+
+// InsertJoining creates the row of a vault this node joins through a later
+// version, holding the first version of the lineage that leads to it. False:
+// a row holds the vault id or hash already; the caller locks and reloads it.
+func (r *VaultRepo) InsertJoining(ctx context.Context, v *vault.Vault) (bool, error) {
+	client := r.TxClient(ctx)
+
+	if v == nil || v.State != vault.StateJoining {
+		return false, werr.Wrapf(errorz.StorageFailure, "a vault is joined as a joining row")
+	}
+
+	_, err := r.sql.VaultInsert(ctx, client, r.encoder.VaultInsert(v))
+
+	created, err := inserted(err)
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "inserting joining vault")
+	}
+
+	return created, nil
+}
+
+// MakeRoomForJoining keeps the joining vaults with no decision of either
+// kind below vault.MaxUndecidedJoining: at the bound it deletes the oldest
+// created ones whole (invitations, versions, held lineage and row), passing
+// over a vault another transaction holds. It reports whether there is room
+// for one more.
+func (r *VaultRepo) MakeRoomForJoining(ctx context.Context) (bool, error) {
+	client := r.TxClient(ctx)
+
+	// Each pass deletes one vault or ends the call, and each deletion lowers
+	// the count; the cap only guards a count that deletions do not lower.
+	for range vault.MaxUndecidedJoining + 1 {
+		count, err := r.sql.VaultCountUndecidedJoining(ctx, client)
+		if err != nil {
+			return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting undecided joining vaults")
+		}
+		if count < vault.MaxUndecidedJoining {
+			return true, nil
+		}
+
+		evicted, err := r.evictUndecidedJoining(ctx, client)
+		if err != nil || !evicted {
+			return false, err
+		}
+	}
+
+	return false, nil
+}
+
+// ReplaceJoiningRoot gives a joining vault whose managers decided nothing a
+// different first version and deletes every lineage entry it stored, in one
+// statement. A proposal still stored loses its lineage, which is harmless: it
+// can no longer be accepted on a lineage the vault does not hold. Zero rows:
+// the vault is not joining, holds this root already, or a manager decided on
+// one of its invitations.
+func (r *VaultRepo) ReplaceJoiningRoot(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	root artifacts.VaultManifest,
+	changedAt time.Time,
+) (int64, error) {
+	client := r.TxClient(ctx)
+
+	params, err := r.encoder.JoiningRoot(vaultID, root, changedAt)
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding joining vault root")
+	}
+
+	affected, err := r.sql.VaultReplaceJoiningRoot(ctx, client, params)
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "replacing joining vault root")
+	}
+
+	return affected, nil
+}
+
+// SetMembership records whether the node still holds a seat in the vault. A
+// seat given up is not taken back: zero rows then, and when nothing changes.
+func (r *VaultRepo) SetMembership(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	membership vault.Membership,
+	changedAt time.Time,
+) (int64, error) {
+	client := r.TxClient(ctx)
+
+	if !membership.IsValid() {
+		return 0, werr.Wrapf(errorz.StorageFailure, "membership %q is not declared", membership)
+	}
+
+	affected, err := r.sql.VaultSetMembership(ctx, client, sqlc.VaultSetMembershipParams{
+		Membership: string(membership), UpdatedAt: pgconv.Timestamptz(changedAt), VaultID: vaultID.UUID(),
+	})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording vault membership")
+	}
+
+	return affected, nil
+}
+
+// SetRestoredFromBackup marks or clears a vault as restored from a backup.
+// Zero rows when nothing changes.
+func (r *VaultRepo) SetRestoredFromBackup(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	marked bool,
+	changedAt time.Time,
+) (int64, error) {
+	client := r.TxClient(ctx)
+
+	affected, err := r.sql.VaultSetRestoredFromBackup(ctx, client, sqlc.VaultSetRestoredFromBackupParams{
+		RestoredFromBackup: marked, UpdatedAt: pgconv.Timestamptz(changedAt), VaultID: vaultID.UUID(),
+	})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording vault restore mark")
+	}
+
+	return affected, nil
+}
+
+// evictUndecidedJoining deletes the oldest created joining vault with no
+// decision of either kind that no other transaction holds, checking again
+// under its lock that it may still go. False: none could go.
+func (r *VaultRepo) evictUndecidedJoining(ctx context.Context, client sqlc.DBTX) (bool, error) {
+	victim, found, err := lookup(r.sql.VaultUndecidedJoiningVictim(ctx, client))
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "choosing joining vault to evict")
+	}
+	if !found {
+		return false, nil
+	}
+
+	deleted, err := r.sql.VaultDeleteUndecidedJoining(ctx, client, victim)
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "evicting joining vault")
+	}
+
+	return deleted == 1, nil
 }

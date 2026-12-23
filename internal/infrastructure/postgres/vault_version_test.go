@@ -1,0 +1,1311 @@
+package postgres_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"testing"
+	"time"
+
+	"github.com/gokern/null"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/identity"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
+)
+
+// versionStore is a migrated database with the repositories of both runtime
+// roles: every statement runs under the role that runs it in production. The
+// signer process (worker) stores versions, invitations and the node's own
+// rejections and evicts; the API records the managers' decisions,
+// revocations and removal records.
+type versionStore struct {
+	testDB *testDatabase
+	owner  *pgx.Conn
+
+	worker      postgres.Handle
+	workerUnit  *postgres.Manager
+	versions    *postgres.VaultVersionRepo
+	vaults      *postgres.VaultRepo
+	api         postgres.Handle
+	apiUnit     *postgres.Manager
+	apiVersions *postgres.VaultVersionRepo
+	apiVaults   *postgres.VaultRepo
+
+	now time.Time
+}
+
+func newVersionStore(t *testing.T) *versionStore {
+	t.Helper()
+
+	testDB := newTestDatabase(t)
+	worker := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, signerRole))
+	api := postgres.NewHandle(connectAsRole(t, testDB.adminDSN, testDB.name, apiRole))
+
+	return &versionStore{
+		testDB: testDB, owner: testDB.owner,
+		worker: worker, workerUnit: postgres.NewManager(worker),
+		versions: postgres.NewVaultVersionRepo(worker), vaults: postgres.NewVaultRepo(worker),
+		api: api, apiUnit: postgres.NewManager(api),
+		apiVersions: postgres.NewVaultVersionRepo(api), apiVaults: postgres.NewVaultRepo(api),
+		now: time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC),
+	}
+}
+
+// asWorker runs fn in one signer-process unit after locking the vault, as
+// every write of the signer process does.
+func (s *versionStore) asWorker(t *testing.T, vaultID ids.VaultID, fn func(ctx context.Context) error) {
+	t.Helper()
+
+	require.NoError(t, s.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, _, err := s.vaults.GetLockByVaultID(ctx, vaultID)
+		if err != nil {
+			return err
+		}
+
+		return fn(ctx)
+	}))
+}
+
+// asAPI runs fn in one API unit after locking the vault.
+func (s *versionStore) asAPI(t *testing.T, vaultID ids.VaultID, fn func(ctx context.Context) error) {
+	t.Helper()
+
+	require.NoError(t, s.apiUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, _, err := s.apiVaults.GetLockByVaultID(ctx, vaultID)
+		if err != nil {
+			return err
+		}
+
+		return fn(ctx)
+	}))
+}
+
+// read runs fn in one consistent read of the API.
+func (s *versionStore) read(t *testing.T, fn func(ctx context.Context) error) {
+	t.Helper()
+
+	require.NoError(t, s.apiUnit.DoConsistentRead(t.Context(), fn))
+}
+
+// invitedVault stores a first-version invitation as the signer process does.
+func (s *versionStore) invitedVault(t *testing.T) *vault.Vault {
+	t.Helper()
+
+	value := repositoryTestVault(uuid.Must(uuid.NewV7()))
+	inserted, err := s.vaults.Insert(t.Context(), value)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	return value
+}
+
+// acceptedVault is a vault whose first version its managers accepted through
+// the API: the node's chain is its first version.
+func (s *versionStore) acceptedVault(t *testing.T) *vault.Vault {
+	t.Helper()
+
+	value := s.invitedVault(t)
+	value.State = vault.StateAccepted
+	value.DecidedAt = null.From(s.now)
+	value.Acceptance = &vault.StoredAcceptance{
+		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager acceptance"),
+		ArtifactHash: hashOf("manager acceptance " + value.VaultHash), DecidedAt: s.now,
+	}
+	value.UpdatedAt = s.now
+
+	s.asAPI(t, value.VaultID, func(ctx context.Context) error {
+		affected, err := s.apiVaults.UpdateDecision(ctx, value)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+
+	return s.reload(t, value.VaultID)
+}
+
+// joiningVault is a vault this node joins through a later version, created at
+// the given instant with a layout-1 first version.
+func (s *versionStore) joiningVault(t *testing.T, createdAt time.Time) *vault.Vault {
+	t.Helper()
+
+	vaultID := uuid.Must(uuid.NewV7())
+	root := repositoryTestVaultManifest(vaultID)
+	value := &vault.Vault{
+		VaultID: ids.VaultID(vaultID), State: vault.StateJoining, VaultHash: root.Hash(), Manifest: root,
+		ReceivedAt: createdAt, ExpiresAt: createdAt.Add(time.Hour), CreatedAt: createdAt, UpdatedAt: createdAt,
+		Membership: vault.MembershipMember,
+	}
+
+	require.NoError(t, s.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		inserted, err := s.vaults.InsertJoining(ctx, value)
+		require.True(t, inserted)
+
+		return err
+	}))
+
+	return s.reload(t, value.VaultID)
+}
+
+func (s *versionStore) reload(t *testing.T, vaultID ids.VaultID) *vault.Vault {
+	t.Helper()
+
+	stored, found, err := s.vaults.GetByVaultID(t.Context(), vaultID)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	return stored
+}
+
+func hashOf(label string) string {
+	digest := sha256.Sum256([]byte(label))
+
+	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
+// laterManifest is a layout-2 version of the vault. Its single participant is
+// fresh, so every call is a version of its own with its own hash.
+func laterManifest(vaultID ids.VaultID, sequence uint64, previous string, created time.Time) artifacts.VaultManifest {
+	signer := uuid.Must(uuid.NewV7())
+
+	return artifacts.VaultManifest{
+		Version: artifacts.VaultManifestVersion2, VaultID: vaultID.UUID(), Sequence: sequence,
+		PreviousVaultHash: previous, Change: artifacts.ChangeReplacement,
+		Participants: []artifacts.Participant{{
+			SignerID: signer, Seat: "seat-1", IdentityKeyFingerprint: repositoryTestFingerprint(signer),
+			EncryptionKeyFingerprint: identity.Fingerprint(hashOf("encryption " + signer.String())),
+		}},
+		AccessRule:      accessrule.Rule{Required: []uuid.UUID{signer}, Optional: nil, Threshold: 0},
+		CreatedAtUnixMs: created.UnixMilli(), ExpiresAtUnixMs: created.Add(time.Hour).UnixMilli(),
+	}
+}
+
+// versionOf builds the stored form of a later version in a status, with what
+// that status carries.
+func versionOf(manifest artifacts.VaultManifest, status vault.VersionStatus, receivedAt time.Time) vault.Version {
+	version := vault.Version{
+		VaultID: ids.VaultID(manifest.VaultID), VaultHash: manifest.Hash(), Sequence: manifest.Sequence,
+		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: status,
+		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), ReceivedAt: receivedAt, StatusAt: receivedAt,
+	}
+
+	if status == vault.VersionStatusFinal {
+		version.Entry = &artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
+	}
+
+	if status == vault.VersionStatusWithdrawn {
+		version.WithdrawalCause = null.From(vault.WithdrawalCauseRejected)
+	}
+
+	return version
+}
+
+func invitationOf(version vault.Version) vault.Invitation {
+	return vault.Invitation{
+		InvitationID: ids.NewInvitationID(), VaultID: version.VaultID, VaultHash: version.VaultHash,
+		Kind: vault.InvitationKindReplacement, State: vault.InvitationStatePending,
+		ExpiresAt: version.ExpiresAt, ReceivedAt: version.ReceivedAt,
+		CreatedAt: version.ReceivedAt, UpdatedAt: version.ReceivedAt,
+	}
+}
+
+// stored is one later version the test stored, with its invitation.
+type stored struct {
+	version    vault.Version
+	invitation vault.Invitation
+}
+
+// proposal stores a later version in a status and its invitation, received
+// at receivedAt, as the signer process does after making room for it.
+func (s *versionStore) proposal(
+	t *testing.T,
+	vaultID ids.VaultID,
+	previous string,
+	sequence uint64,
+	status vault.VersionStatus,
+	receivedAt time.Time,
+) stored {
+	t.Helper()
+
+	version := versionOf(laterManifest(vaultID, sequence, previous, receivedAt), status, receivedAt)
+	invitation := invitationOf(version)
+
+	s.asWorker(t, vaultID, func(ctx context.Context) error {
+		err := s.versions.InsertVersion(ctx, version)
+		if err != nil {
+			return err
+		}
+
+		return s.versions.InsertInvitation(ctx, invitation)
+	})
+
+	return stored{version: version, invitation: invitation}
+}
+
+// admitted stores an undecided version on previous the way the signer
+// process admits one: room first, then the version and its invitation.
+func (s *versionStore) admitted(
+	t *testing.T,
+	vaultID ids.VaultID,
+	previous string,
+	status vault.VersionStatus,
+	receivedAt time.Time,
+) stored {
+	t.Helper()
+
+	version := versionOf(laterManifest(vaultID, 1, previous, receivedAt), status, receivedAt)
+	invitation := invitationOf(version)
+
+	s.asWorker(t, vaultID, func(ctx context.Context) error {
+		room, err := s.versions.MakeRoomOnPredecessor(ctx, vaultID, previous)
+		require.True(t, room, "the bound never refuses a new version")
+
+		if err != nil {
+			return err
+		}
+
+		err = s.versions.InsertVersion(ctx, version)
+		if err != nil {
+			return err
+		}
+
+		return s.versions.InsertInvitation(ctx, invitation)
+	})
+
+	return stored{version: version, invitation: invitation}
+}
+
+// managerDecides records the managers' decision through the API.
+func (s *versionStore) managerDecides(t *testing.T, row stored, state vault.InvitationState) vault.Invitation {
+	t.Helper()
+
+	invitation := row.invitation
+	invitation.State = state
+	invitation.Manager = &vault.StoredAcceptance{
+		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager " + string(state)),
+		ArtifactHash: hashOf("manager " + row.version.VaultHash), DecidedAt: s.now,
+	}
+	invitation.UpdatedAt = s.now
+
+	s.asAPI(t, row.version.VaultID, func(ctx context.Context) error {
+		affected, err := s.apiVersions.SetManagerDecision(ctx, invitation)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+
+	return invitation
+}
+
+// nodeRejects records the node's own rejection at rejectedAt.
+func (s *versionStore) nodeRejects(t *testing.T, row stored, rejectedAt time.Time) {
+	t.Helper()
+
+	invitation := row.invitation
+	invitation.NodeRejection = &vault.StoredAcceptance{
+		Source: "", ArtifactBytes: []byte("node rejection"),
+		ArtifactHash: hashOf("node rejection " + row.version.VaultHash), DecidedAt: rejectedAt,
+	}
+	invitation.UpdatedAt = rejectedAt
+
+	s.asWorker(t, row.version.VaultID, func(ctx context.Context) error {
+		affected, err := s.versions.SetNodeRejection(ctx, invitation)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+}
+
+// nodeRejected stores a version on previous that the node rejected on its
+// own, with the given deadline and rejection instant.
+func (s *versionStore) nodeRejected(
+	t *testing.T,
+	vaultID ids.VaultID,
+	previous string,
+	receivedAt, deadline, rejectedAt time.Time,
+) stored {
+	t.Helper()
+
+	version := versionOf(laterManifest(vaultID, 1, previous, receivedAt), vault.VersionStatusWithdrawn, receivedAt)
+	version.WithdrawalCause = null.From(vault.WithdrawalCauseOwnRejection)
+	version.ExpiresAt = deadline
+	invitation := invitationOf(version)
+
+	s.asWorker(t, vaultID, func(ctx context.Context) error {
+		err := s.versions.InsertVersion(ctx, version)
+		if err != nil {
+			return err
+		}
+
+		return s.versions.InsertInvitation(ctx, invitation)
+	})
+
+	row := stored{version: version, invitation: invitation}
+	s.nodeRejects(t, row, rejectedAt)
+
+	return row
+}
+
+func (s *versionStore) present(t *testing.T, vaultHash string) bool {
+	t.Helper()
+
+	_, found, err := s.versions.VersionByHash(t.Context(), vaultHash)
+	require.NoError(t, err)
+
+	return found
+}
+
+func (s *versionStore) invitationPresent(t *testing.T, vaultHash string) bool {
+	t.Helper()
+
+	_, found, err := s.versions.InvitationByHash(t.Context(), vaultHash)
+	require.NoError(t, err)
+
+	return found
+}
+
+// requireKept asserts each version and, when it has one, its invitation are
+// still stored.
+func (s *versionStore) requireKept(t *testing.T, rows ...stored) {
+	t.Helper()
+
+	for _, row := range rows {
+		require.True(t, s.present(t, row.version.VaultHash), "version %s was evicted", row.version.VaultHash)
+		require.True(t, s.invitationPresent(t, row.version.VaultHash),
+			"invitation of %s was evicted", row.version.VaultHash)
+	}
+}
+
+// requireGone asserts each version and its invitation are deleted.
+func (s *versionStore) requireGone(t *testing.T, rows ...stored) {
+	t.Helper()
+
+	for _, row := range rows {
+		require.False(t, s.present(t, row.version.VaultHash), "version %s was kept", row.version.VaultHash)
+		require.False(t, s.invitationPresent(t, row.version.VaultHash),
+			"invitation of %s was kept", row.version.VaultHash)
+	}
+}
+
+func (s *versionStore) countRows(t *testing.T, statement string, arguments ...any) int {
+	t.Helper()
+
+	var count int
+	require.NoError(t, s.owner.QueryRow(t.Context(), statement, arguments...).Scan(&count))
+
+	return count
+}
+
+// The first version of a vault is its row: the resolver reads it from there,
+// as the current final version while the chain reaches no further, and a
+// joining vault's first version as the root of its lineage.
+func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	accepted := store.acceptedVault(t)
+	invited := store.invitedVault(t)
+	joining := store.joiningVault(t, store.now)
+
+	for _, tc := range []struct {
+		row    *vault.Vault
+		status vault.VersionStatus
+		final  bool
+	}{
+		{accepted, vault.VersionStatusFinal, true},
+		{invited, vault.VersionStatusPending, false},
+		{joining, vault.VersionStatusProvisional, false},
+	} {
+		version, found, err := store.apiVersions.VersionByHash(t.Context(), tc.row.VaultHash)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, uint64(0), version.Sequence)
+		require.Equal(t, tc.status, version.Status)
+		require.Equal(t, tc.row.VaultHash, version.VaultHash)
+		require.Equal(t, tc.row.VaultHash, version.Manifest.Hash())
+
+		current, onChain, err := store.apiVersions.CurrentFinal(t.Context(), tc.row.VaultID)
+		require.NoError(t, err)
+		require.Equal(t, tc.final, onChain)
+
+		if tc.final {
+			require.Equal(t, version, current)
+		}
+	}
+
+	store.read(t, func(ctx context.Context) error {
+		memory, err := store.apiVersions.LoadMemory(ctx, accepted.VaultID)
+		require.NoError(t, err)
+		require.Equal(t, accepted, memory.Vault)
+		require.Len(t, memory.Chain, 1)
+
+		current, onChain := memory.CurrentFinal()
+		require.True(t, onChain)
+		require.Equal(t, accepted.VaultHash, current.VaultHash)
+
+		return nil
+	})
+
+	_, found, err := store.apiVersions.VersionByHash(t.Context(), hashOf("never stored"))
+	require.NoError(t, err)
+	require.False(t, found)
+}
+
+// A later version reads back as it was stored, from its own row, and once the
+// chain advances onto it, as the current final version.
+func TestTheResolverReadsALaterVersion(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	final := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusFinal, store.now)
+
+	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+		affected, err := store.vaults.AdvanceFinal(ctx, parent.VaultID, 1, store.now)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+
+	version, found, err := store.apiVersions.VersionByHash(t.Context(), final.version.VaultHash)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, final.version.VaultHash, version.VaultHash)
+	require.Equal(t, final.version.Manifest.Canonical(), version.Manifest.Canonical())
+	require.Equal(t, final.version.Entry.Canonical(), version.Entry.Canonical())
+	require.Equal(t, vault.VersionStatusFinal, version.Status)
+	require.Equal(t, uint64(1), version.Sequence)
+	require.Equal(t, parent.VaultHash, version.PreviousVaultHash)
+	require.Equal(t, final.version.ExpiresAt, version.ExpiresAt)
+	require.Equal(t, final.version.ReceivedAt, version.ReceivedAt)
+
+	current, onChain, err := store.apiVersions.CurrentFinal(t.Context(), parent.VaultID)
+	require.NoError(t, err)
+	require.True(t, onChain)
+	require.Equal(t, version, current)
+
+	store.read(t, func(ctx context.Context) error {
+		memory, err := store.apiVersions.LoadMemory(ctx, parent.VaultID)
+		require.NoError(t, err)
+		require.Len(t, memory.Chain, 2)
+		require.Len(t, memory.Versions, 1)
+		require.Len(t, memory.Invitations, 1)
+		require.Equal(t, final.invitation.InvitationID, memory.Invitations[0].InvitationID)
+
+		fromMemory, ok := memory.CurrentFinal()
+		require.True(t, ok)
+		require.Equal(t, version, fromMemory)
+
+		return nil
+	})
+}
+
+// Ten undecided versions of one previous version, in every status without a
+// decision, admitted one after another: the bound keeps the eight newest and
+// evicts the two oldest with their invitations. Versions of another previous
+// version, older than all of them, are not touched.
+func TestUndecidedVersionsAreBoundedPerPredecessor(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	other := hashOf("another previous version")
+
+	elsewhere := []stored{
+		store.admitted(t, parent.VaultID, other, vault.VersionStatusPending, store.now.Add(-time.Hour)),
+		store.admitted(t, parent.VaultID, other, vault.VersionStatusPending, store.now.Add(-time.Hour+time.Second)),
+	}
+
+	statuses := []vault.VersionStatus{
+		vault.VersionStatusPending, vault.VersionStatusExpiredOnly,
+		vault.VersionStatusRemovalOffer, vault.VersionStatusWithdrawn,
+	}
+
+	rows := make([]stored, 0, 10)
+	for index := range 10 {
+		rows = append(rows, store.admitted(t, parent.VaultID, parent.VaultHash,
+			statuses[index%len(statuses)], store.now.Add(time.Duration(index)*time.Minute)))
+	}
+
+	store.requireGone(t, rows[0], rows[1])
+	store.requireKept(t, rows[2:]...)
+	store.requireKept(t, elsewhere...)
+	require.Equal(t, vault.MaxUndecidedPerPredecessor, store.countRows(t,
+		`SELECT count(*) FROM vault_versions WHERE vault_id = $1 AND previous_vault_hash = $2`,
+		parent.VaultID.UUID(), parent.VaultHash))
+}
+
+// Eviction removes only a version nothing protects. A version the managers
+// accepted or rejected, one the node rejected, a final version, a lineage
+// entry and a removal offer a removal record names all survive, even when
+// older than every undecided version; with eight undecided versions of which
+// one is the named offer, room is still made, from the others.
+func TestEvictionSkipsDecidedFinalAndReferencedRows(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	previous := parent.VaultHash
+	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
+
+	accepted := store.proposal(t, parent.VaultID, previous, 1, vault.VersionStatusPending, minute(0))
+	store.managerDecides(t, accepted, vault.InvitationStateAccepted)
+	rejected := store.proposal(t, parent.VaultID, previous, 1, vault.VersionStatusPending, minute(1))
+	store.managerDecides(t, rejected, vault.InvitationStateRejected)
+	ownRejection := store.nodeRejected(t, parent.VaultID, previous, minute(2), minute(2), minute(3))
+	final := store.proposal(t, parent.VaultID, previous, 1, vault.VersionStatusFinal, minute(3))
+
+	entry := versionOf(laterManifest(parent.VaultID, 1, previous, minute(4)), vault.VersionStatusFinal, minute(4))
+	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+		return store.versions.UpsertProvisional(ctx, parent.VaultID,
+			[]artifacts.LineageEntry{*entry.Entry}, hashOf("a proposal"), minute(4))
+	})
+
+	offer := store.proposal(t, parent.VaultID, previous, 1, vault.VersionStatusRemovalOffer, minute(5))
+	store.asAPI(t, parent.VaultID, func(ctx context.Context) error {
+		recorded, err := store.apiVersions.InsertRemovalRecord(ctx, parent.VaultID, vault.RemovalRecord{
+			PreviousVaultHash: previous, RemovingVaultHash: offer.version.VaultHash, RecordedAt: minute(5),
+		})
+		require.True(t, recorded)
+
+		return err
+	})
+
+	undecided := make([]stored, 0, 7)
+	for index := range 7 {
+		undecided = append(undecided, store.admitted(t, parent.VaultID, previous,
+			vault.VersionStatusPending, minute(10+index)))
+	}
+
+	// Eight undecided now, the named offer the oldest of them.
+	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+		room, err := store.versions.MakeRoomOnPredecessor(ctx, parent.VaultID, previous)
+		require.True(t, room)
+
+		return err
+	})
+
+	store.requireGone(t, undecided[0])
+	store.requireKept(t, undecided[1:]...)
+	store.requireKept(t, accepted, rejected, ownRejection, final, offer)
+	require.True(t, store.present(t, entry.VaultHash), "a lineage entry is not counted or evicted")
+}
+
+// The node's own rejections have a budget of their own: eight of them on a
+// previous version neither count toward the undecided bound nor are evicted
+// to make room for an undecided version.
+func TestNodeRejectedRowsDoNotCountTowardTheUndecidedBound(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	previous := parent.VaultHash
+
+	rejections := make([]stored, 0, 8)
+	for index := range 8 {
+		received := store.now.Add(-48*time.Hour + time.Duration(index)*time.Minute)
+		rejections = append(rejections, store.nodeRejected(t, parent.VaultID, previous,
+			received, received, received.Add(time.Minute)))
+	}
+
+	undecided := make([]stored, 0, 8)
+	for index := range 8 {
+		undecided = append(undecided, store.admitted(t, parent.VaultID, previous,
+			vault.VersionStatusPending, store.now.Add(time.Duration(index)*time.Minute)))
+	}
+
+	store.requireKept(t, undecided...)
+	store.requireKept(t, rejections...)
+
+	newest := store.admitted(t, parent.VaultID, previous, vault.VersionStatusPending, store.now.Add(time.Hour))
+
+	store.requireGone(t, undecided[0])
+	store.requireKept(t, append(undecided[1:], newest)...)
+	store.requireKept(t, rejections...)
+}
+
+// ownRejectionSlot asks for room for one more own rejection at now.
+func (s *versionStore) ownRejectionSlot(t *testing.T, vaultID ids.VaultID, previous string, now time.Time) bool {
+	t.Helper()
+
+	var room bool
+
+	s.asWorker(t, vaultID, func(ctx context.Context) error {
+		var err error
+		room, err = s.versions.MakeRoomForOwnRejection(ctx, vaultID, previous, now)
+
+		return err
+	})
+
+	return room
+}
+
+// Eight own rejections on one previous version fill the budget. A ninth slot
+// is refused while each of them has its deadline or its rejection less than
+// a day before the node's clock; once the oldest has both a day in the past
+// to the instant, it and its invitation go and the slot is granted.
+func TestOwnRejectionSlotsAreBoundedPerPredecessor(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	previous := parent.VaultHash
+	base := store.now
+
+	// The oldest: deadline two days back, rejection exactly a day before
+	// base. The second: rejection two days back, deadline a day before base
+	// plus a second. The rest: recent.
+	oldest := store.nodeRejected(t, parent.VaultID, previous,
+		base.Add(-72*time.Hour), base.Add(-48*time.Hour), base.Add(-vault.OwnRejectionRetention))
+	second := store.nodeRejected(t, parent.VaultID, previous,
+		base.Add(-71*time.Hour), base.Add(-vault.OwnRejectionRetention+time.Second), base.Add(-48*time.Hour))
+
+	rest := make([]stored, 0, 6)
+	for index := range 6 {
+		received := base.Add(-time.Hour + time.Duration(index)*time.Minute)
+		rest = append(rest, store.nodeRejected(t, parent.VaultID, previous, received, received, received))
+	}
+
+	require.True(t, store.ownRejectionSlot(t, parent.VaultID, hashOf("an empty previous version"), base),
+		"another previous version has its own budget")
+
+	require.False(t, store.ownRejectionSlot(t, parent.VaultID, previous, base.Add(-time.Second)),
+		"the oldest rejection is one second inside its margin")
+	store.requireKept(t, append([]stored{oldest, second}, rest...)...)
+
+	require.True(t, store.ownRejectionSlot(t, parent.VaultID, previous, base))
+	store.requireGone(t, oldest)
+	store.requireKept(t, append([]stored{second}, rest...)...)
+
+	// Seven left: the next slot needs no eviction.
+	require.True(t, store.ownRejectionSlot(t, parent.VaultID, previous, base))
+	store.requireKept(t, append([]stored{second}, rest...)...)
+}
+
+// A rejection whose deadline is not yet a day in the past is kept however
+// old the rejection is, and so is one whose deadline is still ahead: the
+// margin protects against a node clock that steps back across the deadline.
+func TestANodeRejectedRowInsideItsMarginIsNeverEvicted(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+	}{
+		{"deadline 23h59m in the past", -(23*time.Hour + 59*time.Minute)},
+		{"deadline ahead", time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newVersionStore(t)
+			parent := store.acceptedVault(t)
+			previous := parent.VaultHash
+
+			old := store.nodeRejected(t, parent.VaultID, previous,
+				store.now.Add(-72*time.Hour), store.now.Add(tc.deadline), store.now.Add(-48*time.Hour))
+
+			fresh := make([]stored, 0, 7)
+			for index := range 7 {
+				received := store.now.Add(-time.Hour + time.Duration(index)*time.Minute)
+				fresh = append(fresh, store.nodeRejected(t, parent.VaultID, previous,
+					received, store.now.Add(time.Hour), store.now))
+			}
+
+			require.False(t, store.ownRejectionSlot(t, parent.VaultID, previous, store.now))
+			store.requireKept(t, append([]stored{old}, fresh...)...)
+		})
+	}
+}
+
+// The undecided bound is kept under two writers of one previous version: the
+// second waits on the vault lock the first holds, then counts what the first
+// committed, so the bound holds after both.
+func TestTwoWritersOnOnePredecessorKeepTheBound(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	previous := parent.VaultHash
+
+	for index := range vault.MaxUndecidedPerPredecessor {
+		store.admitted(t, parent.VaultID, previous, vault.VersionStatusPending,
+			store.now.Add(time.Duration(index)*time.Minute))
+	}
+
+	second := postgres.NewHandle(connectAsRole(t, store.testDB.adminDSN, store.testDB.name, signerRole))
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 2)
+
+	write := func(handle postgres.Handle, receivedAt time.Time, hold bool) {
+		repo := postgres.NewVaultVersionRepo(handle)
+		version := versionOf(laterManifest(parent.VaultID, 1, previous, receivedAt), vault.VersionStatusPending,
+			receivedAt)
+
+		done <- postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
+			_, _, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, parent.VaultID)
+			if err != nil {
+				return err
+			}
+
+			if hold {
+				close(locked)
+				<-release
+			}
+
+			_, err = repo.MakeRoomOnPredecessor(ctx, parent.VaultID, previous)
+			if err != nil {
+				return err
+			}
+
+			err = repo.InsertVersion(ctx, version)
+			if err != nil {
+				return err
+			}
+
+			return repo.InsertInvitation(ctx, invitationOf(version))
+		})
+	}
+
+	go write(store.worker, store.now.Add(time.Hour), true)
+	<-locked
+	go write(second, store.now.Add(2*time.Hour), false)
+
+	pgtest.AwaitRowLockWaiters(t, store.testDB.shared, 1, 5*time.Second,
+		"the second writer must wait on the vault lock the first holds")
+	close(release)
+
+	require.NoError(t, <-done)
+	require.NoError(t, <-done)
+	require.Equal(t, vault.MaxUndecidedPerPredecessor, store.countRows(t,
+		`SELECT count(*) FROM vault_versions WHERE vault_id = $1 AND previous_vault_hash = $2`,
+		parent.VaultID.UUID(), previous))
+}
+
+// What the decoders read was stored from a hub's input: a row they do not
+// understand is a storage failure, never a zero value.
+func TestAStoredVersionThatIsNotItsManifestIsAStorageFailure(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		manifest func(vault.Version) []byte
+	}{
+		{"another version's manifest", func(row vault.Version) []byte {
+			return laterManifest(row.VaultID, 1, row.PreviousVaultHash, row.ReceivedAt).Canonical()
+		}},
+		{"bytes that are no manifest", func(vault.Version) []byte { return []byte("not a manifest") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newVersionStore(t)
+			parent := store.acceptedVault(t)
+			row := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusPending, store.now)
+
+			_, err := store.owner.Exec(t.Context(),
+				`UPDATE vault_versions SET manifest_canonical = $2 WHERE vault_hash = $1`,
+				row.version.VaultHash, tc.manifest(row.version))
+			require.NoError(t, err)
+
+			_, _, err = store.versions.VersionByHash(t.Context(), row.version.VaultHash)
+			require.ErrorIs(t, err, errorz.StorageFailure)
+		})
+	}
+}
+
+// lineageEntry is a later entry of a joining vault's lineage.
+func lineageEntry(vaultID ids.VaultID, sequence uint64, previous string, created time.Time) artifacts.LineageEntry {
+	return artifacts.LineageEntry{Manifest: laterManifest(vaultID, sequence, previous, created), Acceptances: nil}
+}
+
+func (s *versionStore) provisionalRows(t *testing.T, vaultID ids.VaultID) map[string]string {
+	t.Helper()
+
+	rows, err := s.owner.Query(t.Context(),
+		`SELECT vault_hash, bound_to_hash FROM vault_versions WHERE vault_id = $1 AND status = 'provisional'`,
+		vaultID.UUID())
+	require.NoError(t, err)
+
+	bound := map[string]string{}
+
+	for rows.Next() {
+		var hash, boundTo string
+		require.NoError(t, rows.Scan(&hash, &boundTo))
+		bound[hash] = boundTo
+	}
+
+	require.NoError(t, rows.Err())
+
+	return bound
+}
+
+// newcomerProposal stores a joining node's proposal after its lineage
+// entries, as the signer process does.
+func (s *versionStore) newcomerProposal(
+	t *testing.T,
+	joining *vault.Vault,
+	entries []artifacts.LineageEntry,
+	receivedAt time.Time,
+) stored {
+	t.Helper()
+
+	previous, sequence := joining.VaultHash, uint64(1)
+	if len(entries) > 0 {
+		last := entries[len(entries)-1].Manifest
+		previous, sequence = last.Hash(), last.Sequence+1
+	}
+
+	version := versionOf(laterManifest(joining.VaultID, sequence, previous, receivedAt), vault.VersionStatusPending,
+		receivedAt)
+	invitation := invitationOf(version)
+
+	s.asWorker(t, joining.VaultID, func(ctx context.Context) error {
+		err := s.versions.UpsertProvisional(ctx, joining.VaultID, entries, version.VaultHash, receivedAt)
+		if err != nil {
+			return err
+		}
+
+		err = s.versions.InsertVersion(ctx, version)
+		if err != nil {
+			return err
+		}
+
+		return s.versions.InsertInvitation(ctx, invitation)
+	})
+
+	return stored{version: version, invitation: invitation}
+}
+
+// Two proposals over the same lineage share one set of lineage rows, which
+// name the newest of them; a third on a fork adds only the entry that
+// differs. Pruning keeps every row some stored proposal reaches and deletes
+// a row once no proposal reaches it.
+func TestProvisionalRowsAreReusedAcrossProposals(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	joining := store.joiningVault(t, store.now)
+	first := lineageEntry(joining.VaultID, 1, joining.VaultHash, store.now)
+	second := lineageEntry(joining.VaultID, 2, first.Manifest.Hash(), store.now)
+	fork := lineageEntry(joining.VaultID, 2, first.Manifest.Hash(), store.now.Add(time.Minute))
+
+	shared := []artifacts.LineageEntry{first, second}
+	firstProposal := store.newcomerProposal(t, joining, shared, store.now)
+	secondProposal := store.newcomerProposal(t, joining, shared, store.now.Add(time.Second))
+
+	require.Equal(t, map[string]string{
+		first.Manifest.Hash():  secondProposal.version.VaultHash,
+		second.Manifest.Hash(): secondProposal.version.VaultHash,
+	}, store.provisionalRows(t, joining.VaultID))
+
+	store.read(t, func(ctx context.Context) error {
+		memory, err := store.apiVersions.LoadMemory(ctx, joining.VaultID)
+		require.NoError(t, err)
+
+		for _, proposal := range []stored{firstProposal, secondProposal} {
+			lineage, ok := memory.NewcomerLineage(proposal.version.VaultHash)
+			require.True(t, ok)
+			require.Len(t, lineage, 3)
+			require.Equal(t, second.Canonical(), lineage[2].Canonical())
+		}
+
+		return nil
+	})
+
+	forkProposal := store.newcomerProposal(t, joining, []artifacts.LineageEntry{first, fork},
+		store.now.Add(2*time.Second))
+	require.Len(t, store.provisionalRows(t, joining.VaultID), 3)
+
+	prune := func() int64 {
+		var pruned int64
+
+		store.asWorker(t, joining.VaultID, func(ctx context.Context) error {
+			var err error
+			pruned, err = store.versions.PruneProvisional(ctx, joining.VaultID)
+
+			return err
+		})
+
+		return pruned
+	}
+
+	require.Equal(t, int64(0), prune(), "every row is on a stored proposal's path")
+
+	drop := func(row stored) {
+		store.asWorker(t, joining.VaultID, func(ctx context.Context) error {
+			dropped, err := store.versions.DropProposal(ctx, joining.VaultID, row.version.VaultHash)
+			require.Equal(t, int64(1), dropped)
+
+			return err
+		})
+	}
+
+	drop(forkProposal)
+	store.requireGone(t, forkProposal)
+	require.Equal(t, int64(1), prune())
+	require.Equal(t, map[string]string{
+		first.Manifest.Hash(): forkProposal.version.VaultHash, second.Manifest.Hash(): secondProposal.version.VaultHash,
+	}, store.provisionalRows(t, joining.VaultID), "the shared entry is kept, the fork's own entry goes")
+
+	drop(firstProposal)
+	require.Equal(t, int64(0), prune(), "secondProposal still reaches both entries")
+
+	drop(secondProposal)
+	require.Equal(t, int64(2), prune())
+	require.Empty(t, store.provisionalRows(t, joining.VaultID))
+}
+
+// A joining vault whose managers decided nothing may take a different first
+// version, and loses its lineage entries with it; once a manager decided on
+// one of its invitations its first version is fixed.
+func TestReplaceJoiningRootRefusedOnceDecided(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	joining := store.joiningVault(t, store.now)
+	entry := lineageEntry(joining.VaultID, 1, joining.VaultHash, store.now)
+	proposal := store.newcomerProposal(t, joining, []artifacts.LineageEntry{entry}, store.now)
+
+	replace := func(root artifacts.VaultManifest) int64 {
+		var affected int64
+
+		store.asWorker(t, joining.VaultID, func(ctx context.Context) error {
+			var err error
+			affected, err = store.vaults.ReplaceJoiningRoot(ctx, joining.VaultID, root, store.now.Add(time.Minute))
+
+			return err
+		})
+
+		return affected
+	}
+
+	require.Equal(t, int64(0), replace(joining.Manifest), "the same root is no replacement")
+
+	root := repositoryTestVaultManifest(joining.VaultID.UUID())
+	require.Equal(t, int64(1), replace(root))
+	require.Equal(t, root.Hash(), store.reload(t, joining.VaultID).VaultHash)
+	require.Empty(t, store.provisionalRows(t, joining.VaultID))
+	store.requireKept(t, proposal)
+
+	store.managerDecides(t, proposal, vault.InvitationStateRejected)
+
+	require.Equal(t, int64(0), replace(repositoryTestVaultManifest(joining.VaultID.UUID())))
+	require.Equal(t, root.Hash(), store.reload(t, joining.VaultID).VaultHash)
+}
+
+// The chain grows one version at a time, onto a final version stored at the
+// next depth, and only in a vault on the node's chain.
+func TestAdvanceFinalMovesOnlyFromThePreviousSequence(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	joining := store.joiningVault(t, store.now)
+
+	advance := func(vaultID ids.VaultID, sequence uint64) int64 {
+		var affected int64
+
+		store.asWorker(t, vaultID, func(ctx context.Context) error {
+			var err error
+			affected, err = store.vaults.AdvanceFinal(ctx, vaultID, sequence, store.now)
+
+			return err
+		})
+
+		return affected
+	}
+
+	first := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusFinal, store.now)
+	require.Equal(t, int64(0), advance(parent.VaultID, 2), "no final version at depth 2, and the chain is at 0")
+	require.Equal(t, int64(1), advance(parent.VaultID, 1))
+	require.Equal(t, int64(0), advance(parent.VaultID, 1), "the chain is at 1 already")
+	require.Equal(t, int64(0), advance(parent.VaultID, 2), "no final version stored at depth 2")
+
+	store.proposal(t, parent.VaultID, first.version.VaultHash, 2, vault.VersionStatusFinal, store.now)
+	require.Equal(t, int64(1), advance(parent.VaultID, 2))
+	require.Equal(t, uint64(2), store.reload(t, parent.VaultID).FinalSequence)
+
+	store.proposal(t, joining.VaultID, joining.VaultHash, 1, vault.VersionStatusFinal, store.now)
+	require.Equal(t, int64(0), advance(joining.VaultID, 1), "a joining vault is not on the node's chain")
+}
+
+// Only a joining vault joins the chain, once, at the depth of a final
+// proposal its managers accepted and did not revoke; state and depth move in
+// one statement.
+func TestJoinChainMovesOnlyAJoiningVault(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	joining := store.joiningVault(t, store.now)
+	parent := store.acceptedVault(t)
+
+	join := func(vaultID ids.VaultID, sequence uint64) int64 {
+		var affected int64
+
+		store.asWorker(t, vaultID, func(ctx context.Context) error {
+			var err error
+			affected, err = store.vaults.JoinChain(ctx, vaultID, sequence, store.now)
+
+			return err
+		})
+
+		return affected
+	}
+
+	proposal := store.proposal(t, joining.VaultID, joining.VaultHash, 1, vault.VersionStatusPending, store.now)
+	store.asWorker(t, joining.VaultID, func(ctx context.Context) error {
+		moved, err := store.versions.SetVersionStatus(ctx, proposal.version.VaultHash, vault.VersionStatusFinal,
+			null.Null[vault.WithdrawalCause]{}, &artifacts.LineageEntry{Manifest: proposal.version.Manifest},
+			store.now)
+		require.Equal(t, int64(1), moved)
+
+		return err
+	})
+
+	require.Equal(t, int64(0), join(joining.VaultID, 1), "no manager accepted the proposal")
+
+	store.managerDecides(t, proposal, vault.InvitationStateAccepted)
+	require.Equal(t, int64(0), join(joining.VaultID, 2), "no final version at depth 2")
+	require.Equal(t, int64(1), join(joining.VaultID, 1))
+
+	joined := store.reload(t, joining.VaultID)
+	require.Equal(t, vault.StateJoined, joined.State)
+	require.Equal(t, uint64(1), joined.FinalSequence)
+	require.Equal(t, int64(0), join(joining.VaultID, 1), "a joined vault does not join again")
+
+	current, onChain, err := store.versions.CurrentFinal(t.Context(), joining.VaultID)
+	require.NoError(t, err)
+	require.True(t, onChain)
+	require.Equal(t, proposal.version.VaultHash, current.VaultHash)
+
+	store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusFinal, store.now)
+	require.Equal(t, int64(0), join(parent.VaultID, 1), "an accepted vault is not joining")
+}
+
+// invitationPage lists one page of the managers' invitations.
+func (s *versionStore) invitationPage(
+	t *testing.T,
+	order string,
+	limit, page int,
+	shown ...string,
+) []vault.InvitationRow {
+	t.Helper()
+
+	desc := order[0] == '-'
+	field := order
+	if desc {
+		field = order[1:]
+	}
+
+	pager := collectionPager(t, []string{"received_at", "expires_at"}, field, desc, limit, page)
+
+	rows, err := s.apiVersions.SelectInvitations(t.Context(), pager, shown...)
+	require.NoError(t, err)
+
+	return rows
+}
+
+func invitationIDs(rows []vault.InvitationRow) []ids.InvitationID {
+	result := make([]ids.InvitationID, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, row.InvitationID)
+	}
+
+	return result
+}
+
+// The managers' list is one list over both kinds: the first versions of
+// vaults and the later versions' invitations, under one filter on the shown
+// state and one order. A joining vault is not listed as a vault; its
+// proposal is listed as a later version.
+func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
+
+	invited := store.invitedVault(t)
+	accepted := store.acceptedVault(t)
+	joining := store.joiningVault(t, minute(0))
+
+	pending := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(1))
+	final := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(2))
+	store.managerDecides(t, final, vault.InvitationStateAccepted)
+	store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
+		_, err := store.versions.SetVersionStatus(ctx, final.version.VaultHash, vault.VersionStatusFinal,
+			null.Null[vault.WithdrawalCause]{}, &artifacts.LineageEntry{Manifest: final.version.Manifest}, minute(2))
+
+		return err
+	})
+	withdrawn := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusWithdrawn, minute(3))
+	revoked := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(4))
+	revokedInvitation := store.managerDecides(t, revoked, vault.InvitationStateAccepted)
+	revokedInvitation.Revocation = &vault.StoredAcceptance{
+		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("revocation"),
+		ArtifactHash: hashOf("revocation"), DecidedAt: minute(5),
+	}
+	store.asAPI(t, accepted.VaultID, func(ctx context.Context) error {
+		affected, err := store.apiVersions.SetRevocation(ctx, revokedInvitation)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+	ownRejection := store.nodeRejected(t, accepted.VaultID, accepted.VaultHash, minute(5), minute(5), minute(6))
+	expired := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusExpiredOnly, minute(6))
+	store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
+		affected, err := store.versions.MarkExpired(ctx, expired.version.VaultHash, minute(7))
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+	rejected := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(7))
+	store.managerDecides(t, rejected, vault.InvitationStateRejected)
+	newcomer := store.newcomerProposal(t, joining, nil, minute(8))
+
+	shown := map[ids.InvitationID]string{
+		ids.InvitationID(invited.VaultID): "pending", ids.InvitationID(accepted.VaultID): "accepted",
+		pending.invitation.InvitationID: "pending", final.invitation.InvitationID: "final",
+		withdrawn.invitation.InvitationID: "withdrawn", revoked.invitation.InvitationID: "withdrawn",
+		ownRejection.invitation.InvitationID: "withdrawn", expired.invitation.InvitationID: "expired",
+		rejected.invitation.InvitationID: "rejected", newcomer.invitation.InvitationID: "pending",
+	}
+
+	all := store.invitationPage(t, "received_at", 100, 1)
+	require.Len(t, all, len(shown))
+
+	for _, row := range all {
+		require.Equal(t, shown[row.InvitationID], row.ShownState, "invitation %s", row.InvitationID)
+		require.NotEqual(t, ids.InvitationID(joining.VaultID), row.InvitationID, "a joining vault is not listed")
+
+		wantKind := vault.InvitationKindReplacement
+		firstVersion := row.InvitationID == ids.InvitationID(invited.VaultID) ||
+			row.InvitationID == ids.InvitationID(accepted.VaultID)
+
+		if firstVersion {
+			wantKind = vault.InvitationKindVault
+			require.Equal(t, uint64(0), row.Sequence)
+		}
+
+		require.Equal(t, wantKind, row.Kind)
+	}
+
+	filtered := store.invitationPage(t, "-received_at", 100, 1, "final", "withdrawn")
+	require.Equal(t, []ids.InvitationID{
+		ownRejection.invitation.InvitationID, revoked.invitation.InvitationID,
+		withdrawn.invitation.InvitationID, final.invitation.InvitationID,
+	}, invitationIDs(filtered), "the node's own rejection withdraws the version for the node")
+
+	count, err := store.apiVersions.CountInvitations(t.Context(), "final", "withdrawn")
+	require.NoError(t, err)
+	require.Equal(t, int64(4), count)
+
+	count, err = store.apiVersions.CountInvitations(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, int64(len(shown)), count)
+
+	ascending := invitationIDs(store.invitationPage(t, "received_at", 100, 1))
+	descending := invitationIDs(store.invitationPage(t, "-received_at", 100, 1))
+	require.Equal(t, ascending[len(ascending)-1], newcomer.invitation.InvitationID, "the newest is received last")
+	require.Equal(t, descending[0], newcomer.invitation.InvitationID)
+
+	byDeadline := store.invitationPage(t, "expires_at", 100, 1)
+	byDeadlineDesc := store.invitationPage(t, "-expires_at", 100, 1)
+	require.Len(t, byDeadline, len(shown))
+	require.Len(t, byDeadlineDesc, len(shown))
+
+	paged := append(store.invitationPage(t, "expires_at", 4, 1), store.invitationPage(t, "expires_at", 4, 2)...)
+	paged = append(paged, store.invitationPage(t, "expires_at", 4, 3)...)
+	require.Equal(t, invitationIDs(byDeadline), invitationIDs(paged), "pages partition the list")
+
+	_, err = store.apiVersions.SelectInvitations(t.Context(),
+		collectionPager(t, []string{"state"}, "state", false, 10, 1))
+	require.ErrorIs(t, err, errorz.StorageFailure, "the list has no state order")
+}
+
+// The deadline sweep finds every invitation still pending whose deadline has
+// come, a joining vault's and a given-up seat's included, but none in a vault
+// marked as restored: those are recorded expired with no decision instead.
+func TestDueInvitationsIgnoreMembershipButSkipRestoredVaults(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	joining := store.joiningVault(t, store.now)
+	replaced := store.acceptedVault(t)
+	restored := store.acceptedVault(t)
+	sweep := store.now.Add(2 * time.Hour)
+
+	store.asWorker(t, replaced.VaultID, func(ctx context.Context) error {
+		affected, err := store.vaults.SetMembership(ctx, replaced.VaultID, vault.MembershipReplaced, store.now)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+	store.asWorker(t, restored.VaultID, func(ctx context.Context) error {
+		affected, err := store.vaults.SetRestoredFromBackup(ctx, restored.VaultID, true, store.now)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+
+	inJoining := store.newcomerProposal(t, joining, nil, store.now)
+	inReplaced := store.proposal(t, replaced.VaultID, replaced.VaultHash, 1, vault.VersionStatusPending, store.now)
+	inRestored := store.proposal(t, restored.VaultID, restored.VaultHash, 1, vault.VersionStatusPending, store.now)
+	notYet := store.proposal(t, replaced.VaultID, replaced.VaultHash, 1, vault.VersionStatusPending, sweep)
+	atDeadline := store.proposal(t, replaced.VaultID, replaced.VaultHash, 1, vault.VersionStatusPending,
+		sweep.Add(-time.Hour))
+
+	lateArrival := store.proposal(t, replaced.VaultID, replaced.VaultHash, 1, vault.VersionStatusPending,
+		sweep.Add(-90*time.Minute))
+	_, err := store.owner.Exec(t.Context(),
+		`UPDATE vault_invitations SET received_at = expires_at WHERE vault_hash = $1`, lateArrival.version.VaultHash)
+	require.NoError(t, err)
+
+	due, err := store.versions.DueInvitations(t.Context(), sweep, 10)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []ids.InvitationID{
+		inJoining.invitation.InvitationID, inReplaced.invitation.InvitationID, atDeadline.invitation.InvitationID,
+	}, invitationIDsOf(due), "a deadline equal to the sweep instant is due; one received at its deadline is not")
+
+	restoredVaults, err := store.vaults.RestoredVaults(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []ids.VaultID{restored.VaultID}, restoredVaults)
+
+	var expired int64
+
+	require.NoError(t, store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		expired, err = store.versions.ExpireUnsignable(ctx, sweep, 10)
+
+		return err
+	}))
+	require.Equal(t, int64(1), expired)
+
+	invitation, found, err := store.versions.InvitationByHash(t.Context(), inRestored.version.VaultHash)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, vault.InvitationStateExpired, invitation.State)
+	require.Nil(t, invitation.Latest(), "no decision is recorded")
+
+	pendingLater, found, err := store.versions.InvitationByHash(t.Context(), notYet.version.VaultHash)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, vault.InvitationStatePending, pendingLater.State)
+}
+
+func invitationIDsOf(invitations []vault.Invitation) []ids.InvitationID {
+	result := make([]ids.InvitationID, 0, len(invitations))
+	for _, invitation := range invitations {
+		result = append(result, invitation.InvitationID)
+	}
+
+	return result
+}

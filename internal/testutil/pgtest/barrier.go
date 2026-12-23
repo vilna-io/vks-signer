@@ -115,3 +115,32 @@ func AwaitBlockedWriters(
 		return err == nil && waiters == count
 	}, timeout, barrierPollInterval, message)
 }
+
+// AwaitRowLockWaiters waits until count backends of the database are waiting
+// on a row lock another transaction holds: a SELECT ... FOR UPDATE, UPDATE or
+// DELETE stopped behind the holder's transaction. It is how a test knows a
+// second writer has reached the lock the first one holds, without sleeping.
+// It reads pg_locks, as AwaitBlockedWriters does: the wait columns of
+// pg_stat_activity are hidden from a role that does not own the session.
+func AwaitRowLockWaiters(
+	t *testing.T,
+	database *Database,
+	count int,
+	timeout time.Duration,
+	message string,
+) {
+	t.Helper()
+
+	require.Eventually(t, func() bool {
+		var waiters int
+		err := database.Owner.QueryRow(t.Context(), `
+			SELECT count(DISTINCT locks.pid)
+			FROM pg_catalog.pg_locks AS locks
+			JOIN pg_catalog.pg_stat_activity AS activity ON activity.pid = locks.pid
+			WHERE activity.datname = $1
+			  AND locks.locktype IN ('transactionid', 'tuple')
+			  AND NOT locks.granted`, database.Name).Scan(&waiters)
+
+		return err == nil && waiters == count
+	}, timeout, barrierPollInterval, message)
+}

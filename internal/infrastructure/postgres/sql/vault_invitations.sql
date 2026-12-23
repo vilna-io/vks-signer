@@ -1,0 +1,201 @@
+-- The invitations to the later versions of a vault, one per version. The
+-- invitation to a first version is the vaults row itself.
+
+-- The signer process inserts an invitation without any decision column.
+-- name: VaultInvitationInsert :exec
+INSERT INTO vault_invitations (
+    invitation_id,
+    vault_hash,
+    vault_id,
+    expired_at,
+    expires_at,
+    received_at,
+    created_at,
+    updated_at
+) VALUES (
+    sqlc.arg('invitation_id'),
+    sqlc.arg('vault_hash'),
+    sqlc.arg('vault_id'),
+    sqlc.narg('expired_at'),
+    sqlc.arg('expires_at'),
+    sqlc.arg('received_at'),
+    sqlc.arg('created_at'),
+    sqlc.arg('updated_at')
+);
+
+-- name: VaultInvitationFindByID :one
+SELECT *
+FROM vault_invitations
+WHERE invitation_id = sqlc.arg('invitation_id');
+
+-- name: VaultInvitationFindByHash :one
+SELECT *
+FROM vault_invitations
+WHERE vault_hash = sqlc.arg('vault_hash');
+
+-- The invitations of a vault, reached through its versions.
+-- name: VaultInvitationSelectByVault :many
+SELECT i.*
+FROM vault_versions AS v
+JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+WHERE v.vault_id = sqlc.arg('vault_id')
+ORDER BY i.received_at, i.invitation_id;
+
+-- The managers decide once, and only on an invitation nobody decided and
+-- whose deadline was not recorded as passed.
+-- name: VaultInvitationSetManagerDecision :execrows
+UPDATE vault_invitations
+SET manager_decision = sqlc.arg('manager_decision'),
+    manager_artifact_bytes = sqlc.arg('manager_artifact_bytes'),
+    manager_artifact_hash = sqlc.arg('manager_artifact_hash'),
+    manager_decided_at = sqlc.arg('manager_decided_at'),
+    updated_at = sqlc.arg('updated_at')
+WHERE invitation_id = sqlc.arg('invitation_id')
+  AND manager_decision IS NULL
+  AND node_rejected_at IS NULL
+  AND expired_at IS NULL;
+
+-- The managers revoke an acceptance of theirs once.
+-- name: VaultInvitationSetRevocation :execrows
+UPDATE vault_invitations
+SET revocation_artifact_bytes = sqlc.arg('revocation_artifact_bytes'),
+    revocation_artifact_hash = sqlc.arg('revocation_artifact_hash'),
+    revoked_at = sqlc.arg('revoked_at'),
+    updated_at = sqlc.arg('updated_at')
+WHERE invitation_id = sqlc.arg('invitation_id')
+  AND manager_decision = 'accepted'
+  AND revoked_at IS NULL;
+
+-- The node rejects on its own once, and only an invitation nobody decided and
+-- whose deadline was not recorded as passed.
+-- name: VaultInvitationSetNodeRejection :execrows
+UPDATE vault_invitations
+SET node_rejection_bytes = sqlc.arg('node_rejection_bytes'),
+    node_rejection_hash = sqlc.arg('node_rejection_hash'),
+    node_rejected_at = sqlc.arg('node_rejected_at'),
+    updated_at = sqlc.arg('updated_at')
+WHERE invitation_id = sqlc.arg('invitation_id')
+  AND manager_decision IS NULL
+  AND node_rejected_at IS NULL
+  AND expired_at IS NULL;
+
+-- The deadline passed with no decision.
+-- name: VaultInvitationMarkExpired :execrows
+UPDATE vault_invitations
+SET expired_at = sqlc.arg('at'),
+    updated_at = sqlc.arg('at')
+WHERE vault_hash = sqlc.arg('vault_hash')
+  AND manager_decision IS NULL
+  AND node_rejected_at IS NULL
+  AND expired_at IS NULL;
+
+-- The first notice that the version expired is kept; later ones are not.
+-- name: VaultInvitationRecordExpiryNotice :execrows
+UPDATE vault_invitations
+SET expiry_notice_canonical = sqlc.arg('expiry_notice_canonical'),
+    expiry_notice_at = sqlc.arg('expiry_notice_at'),
+    updated_at = sqlc.arg('expiry_notice_at')
+WHERE vault_hash = sqlc.arg('vault_hash')
+  AND expiry_notice_canonical IS NULL;
+
+-- Invitations still pending whose deadline has come, the longest overdue
+-- first, outside the vaults marked as restored from a backup: the node signs
+-- nothing in those. An invitation received after its own deadline is not
+-- one the node rejects. Membership does not matter: a joining node rejects
+-- like any participant.
+-- name: VaultInvitationSelectDue :many
+SELECT i.*
+FROM vault_invitations AS i
+JOIN vaults AS a ON a.vault_id = i.vault_id
+WHERE i.state = 'pending'
+  AND i.expires_at <= sqlc.arg('now')
+  AND i.received_at < i.expires_at
+  AND NOT a.restored_from_backup
+ORDER BY i.expires_at, i.invitation_id
+LIMIT sqlc.arg('batch_limit')::bigint;
+
+-- Invitations still pending past their deadline in the vaults marked as
+-- restored are recorded as expired with no decision, at most batch_limit of
+-- them, the longest overdue first; rows another transaction holds are left
+-- for the next call.
+-- name: VaultInvitationExpireUnsignable :execrows
+UPDATE vault_invitations
+SET expired_at = sqlc.arg('now'),
+    updated_at = sqlc.arg('now')
+WHERE invitation_id IN (
+    SELECT due.invitation_id
+    FROM vault_invitations AS due
+    JOIN vaults AS a ON a.vault_id = due.vault_id
+    WHERE due.state = 'pending'
+      AND due.expires_at <= sqlc.arg('now')
+      AND a.restored_from_backup
+    ORDER BY due.expires_at, due.invitation_id
+    LIMIT sqlc.arg('batch_limit')::bigint
+    FOR UPDATE OF due SKIP LOCKED
+);
+
+-- The managers' list of invitations: the first versions of vaults (the
+-- vaults row, in the states an invitation to it can be in) and every later
+-- version's invitation, under one filter and one order. A joining vault is
+-- not an invitation of its own; its proposals are listed as later versions.
+-- The shown state adds final and withdrawn to the invitation's own: a later
+-- version the managers accepted that became final, and one withdrawn for this
+-- node (its status, or the managers' revocation).
+-- name: InvitationSelectShown :many
+WITH shown AS (
+    SELECT a.vault_id AS invitation_id,
+           'vault'::text AS kind,
+           a.vault_id,
+           a.vault_hash,
+           0::bigint AS sequence,
+           (CASE WHEN a.state = 'invited' THEN 'pending' ELSE a.state END)::text AS shown_state,
+           a.received_at,
+           a.expires_at
+    FROM vaults AS a
+    WHERE a.state IN ('invited', 'accepted', 'rejected', 'expired')
+    UNION ALL
+    SELECT i.invitation_id,
+           'replacement'::text,
+           i.vault_id,
+           i.vault_hash,
+           w.sequence,
+           (CASE WHEN i.state = 'accepted' AND w.status = 'final' THEN 'final'
+                 WHEN w.status = 'withdrawn' OR i.revoked_at IS NOT NULL THEN 'withdrawn'
+                 ELSE i.state END)::text,
+           i.received_at,
+           i.expires_at
+    FROM vault_invitations AS i
+    JOIN vault_versions AS w ON w.vault_hash = i.vault_hash
+)
+SELECT shown.invitation_id, shown.kind, shown.vault_id, shown.vault_hash, shown.sequence,
+       shown.shown_state, shown.received_at, shown.expires_at
+FROM shown
+WHERE cardinality(sqlc.arg('states')::text[]) = 0 OR shown.shown_state = ANY (sqlc.arg('states')::text[])
+ORDER BY
+    CASE WHEN sqlc.arg('order_by')::text = 'received_at' AND NOT sqlc.arg('order_desc')::boolean
+        THEN shown.received_at END ASC,
+    CASE WHEN sqlc.arg('order_by')::text = 'received_at' AND sqlc.arg('order_desc')::boolean
+        THEN shown.received_at END DESC,
+    CASE WHEN sqlc.arg('order_by')::text = 'expires_at' AND NOT sqlc.arg('order_desc')::boolean
+        THEN shown.expires_at END ASC,
+    CASE WHEN sqlc.arg('order_by')::text = 'expires_at' AND sqlc.arg('order_desc')::boolean
+        THEN shown.expires_at END DESC,
+    CASE WHEN NOT sqlc.arg('order_desc')::boolean THEN shown.invitation_id END ASC,
+    CASE WHEN sqlc.arg('order_desc')::boolean THEN shown.invitation_id END DESC
+LIMIT sqlc.arg('page_limit')::bigint OFFSET sqlc.arg('page_offset')::bigint;
+
+-- name: InvitationCountShown :one
+WITH shown AS (
+    SELECT (CASE WHEN a.state = 'invited' THEN 'pending' ELSE a.state END)::text AS shown_state
+    FROM vaults AS a
+    WHERE a.state IN ('invited', 'accepted', 'rejected', 'expired')
+    UNION ALL
+    SELECT (CASE WHEN i.state = 'accepted' AND w.status = 'final' THEN 'final'
+                 WHEN w.status = 'withdrawn' OR i.revoked_at IS NOT NULL THEN 'withdrawn'
+                 ELSE i.state END)::text
+    FROM vault_invitations AS i
+    JOIN vault_versions AS w ON w.vault_hash = i.vault_hash
+)
+SELECT count(*)
+FROM shown
+WHERE cardinality(sqlc.arg('states')::text[]) = 0 OR shown.shown_state = ANY (sqlc.arg('states')::text[]);

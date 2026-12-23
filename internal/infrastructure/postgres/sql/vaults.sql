@@ -94,3 +94,158 @@ WHERE vault_id IN (
     LIMIT sqlc.arg('batch_limit')::bigint
     FOR UPDATE SKIP LOCKED
 );
+
+-- name: VaultSelectRestored :many
+SELECT vault_id
+FROM vaults
+WHERE restored_from_backup
+ORDER BY vault_id;
+
+-- The node's chain grows one version at a time, and only onto a final
+-- version the node stored at that depth.
+-- name: VaultAdvanceFinal :execrows
+UPDATE vaults
+SET final_sequence = sqlc.arg('sequence')::bigint,
+    updated_at = sqlc.arg('updated_at')
+WHERE vaults.vault_id = sqlc.arg('vault_id')
+  AND vaults.state IN ('accepted', 'joined')
+  AND vaults.final_sequence = sqlc.arg('sequence')::bigint - 1
+  AND EXISTS (
+      SELECT 1 FROM vault_versions AS v
+      WHERE v.vault_id = sqlc.arg('vault_id')
+        AND v.sequence = sqlc.arg('sequence')::bigint
+        AND v.status = 'final');
+
+-- A joining vault joins the node's chain at the depth of the proposal that
+-- became final: state and depth move together, as the vaults constraints
+-- require, and only while an invitation of the vault carries the managers'
+-- acceptance and no revocation, as the vaults guard requires.
+-- name: VaultJoinChain :execrows
+UPDATE vaults
+SET state = 'joined',
+    final_sequence = sqlc.arg('sequence')::bigint,
+    updated_at = sqlc.arg('updated_at')
+WHERE vaults.vault_id = sqlc.arg('vault_id')
+  AND vaults.state = 'joining'
+  AND vaults.final_sequence = 0
+  AND EXISTS (
+      SELECT 1 FROM vault_versions AS v
+      WHERE v.vault_id = sqlc.arg('vault_id')
+        AND v.sequence = sqlc.arg('sequence')::bigint
+        AND v.status = 'final')
+  AND EXISTS (
+      SELECT 1 FROM vault_versions AS v
+      JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+      WHERE v.vault_id = sqlc.arg('vault_id')
+        AND i.manager_decision = 'accepted'
+        AND i.revoked_at IS NULL);
+
+-- The joining vaults whose managers decided nothing and that the node did
+-- not reject anything in: no decision of either kind on any invitation, no
+-- removal record and no acceptance known only by hash.
+-- name: VaultCountUndecidedJoining :one
+SELECT count(*)
+FROM vaults AS a
+WHERE a.state = 'joining'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM vault_versions AS v
+      JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+      WHERE v.vault_id = a.vault_id
+        AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
+  AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
+  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id);
+
+-- The oldest created of those vaults; its row is locked, and a vault another
+-- transaction holds is passed over.
+-- name: VaultUndecidedJoiningVictim :one
+SELECT a.vault_id
+FROM vaults AS a
+WHERE a.state = 'joining'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM vault_versions AS v
+      JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+      WHERE v.vault_id = a.vault_id
+        AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
+  AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
+  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
+ORDER BY a.created_at, a.vault_id
+LIMIT 1
+FOR UPDATE OF a SKIP LOCKED;
+
+-- Deletes a joining vault whole (its invitations, versions and held lineage,
+-- then the row), checking again, once its row is locked, that it is still
+-- joining and carries no decision of either kind.
+-- name: VaultDeleteUndecidedJoining :execrows
+WITH target AS (
+    SELECT a.vault_id
+    FROM vaults AS a
+    WHERE a.vault_id = sqlc.arg('vault_id')
+      AND a.state = 'joining'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vault_versions AS v
+          JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+          WHERE v.vault_id = a.vault_id
+            AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
+      AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
+      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
+), invitations AS (
+    DELETE FROM vault_invitations
+    WHERE vault_invitations.vault_id IN (SELECT target.vault_id FROM target)
+    RETURNING vault_invitations.vault_hash
+), versions AS (
+    DELETE FROM vault_versions
+    WHERE vault_versions.vault_id IN (SELECT target.vault_id FROM target)
+    RETURNING vault_versions.vault_hash
+), lineage AS (
+    DELETE FROM vault_pending_lineages
+    WHERE vault_pending_lineages.vault_id IN (SELECT target.vault_id FROM target)
+    RETURNING vault_pending_lineages.vault_id
+)
+DELETE FROM vaults
+WHERE vaults.vault_id IN (SELECT target.vault_id FROM target);
+
+-- A joining vault whose managers decided nothing takes a different first
+-- version, and loses every lineage entry it stored on the previous one.
+-- name: VaultReplaceJoiningRoot :one
+WITH replaced AS (
+    UPDATE vaults
+    SET vault_hash = sqlc.arg('vault_hash'),
+        manifest_canonical = sqlc.arg('manifest_canonical'),
+        received_at = sqlc.arg('updated_at'),
+        expires_at = sqlc.arg('expires_at'),
+        updated_at = sqlc.arg('updated_at')
+    WHERE vaults.vault_id = sqlc.arg('vault_id')
+      AND vaults.state = 'joining'
+      AND vaults.vault_hash <> sqlc.arg('vault_hash')
+      AND NOT EXISTS (
+          SELECT 1 FROM vault_versions AS v
+          JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+          WHERE v.vault_id = sqlc.arg('vault_id')
+            AND i.manager_decision IS NOT NULL)
+    RETURNING vaults.vault_id
+), dropped AS (
+    DELETE FROM vault_versions
+    WHERE vault_versions.vault_id IN (SELECT replaced.vault_id FROM replaced)
+      AND vault_versions.status = 'provisional'
+    RETURNING vault_versions.vault_hash
+)
+SELECT count(*) FROM replaced;
+
+-- A seat given up stays given up.
+-- name: VaultSetMembership :execrows
+UPDATE vaults
+SET membership = sqlc.arg('membership'),
+    updated_at = sqlc.arg('updated_at')
+WHERE vault_id = sqlc.arg('vault_id')
+  AND membership <> sqlc.arg('membership')
+  AND membership <> 'replaced';
+
+-- name: VaultSetRestoredFromBackup :execrows
+UPDATE vaults
+SET restored_from_backup = sqlc.arg('restored_from_backup'),
+    updated_at = sqlc.arg('updated_at')
+WHERE vault_id = sqlc.arg('vault_id')
+  AND restored_from_backup <> sqlc.arg('restored_from_backup');

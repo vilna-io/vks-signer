@@ -187,3 +187,38 @@ func queryCheckValues(t *testing.T, conn *pgx.Conn, constraintName, column strin
 
 	return values
 }
+
+// The invitation's state is not a CHECK but a generated column: the values
+// its expression produces are the domain's invitation states, no more and no
+// fewer. Every literal of the expression is one of them, since it compares
+// the decision columns against the same words.
+func TestTheGeneratedInvitationStateIsTheDomainVocabulary(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+
+	var expression string
+	require.NoError(t, testDB.owner.QueryRow(t.Context(), `
+		SELECT pg_get_expr(d.adbin, d.adrelid)
+		FROM pg_catalog.pg_attrdef AS d
+		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+		WHERE d.adrelid = 'public.vault_invitations'::regclass AND a.attname = 'state' AND a.attgenerated = 's'`,
+	).Scan(&expression))
+
+	values := map[string]bool{}
+	for _, member := range reCheckValues.FindAllStringSubmatch(expression, -1) {
+		values[member[1]] = true
+	}
+
+	generated := make([]string, 0, len(values))
+	for value := range values {
+		generated = append(generated, value)
+	}
+
+	slices.Sort(generated)
+
+	domain := stringValues(vault.InvitationStateValues())
+	slices.Sort(domain)
+
+	require.Equal(t, domain, generated, "the generated invitation state and the domain's differ")
+}
