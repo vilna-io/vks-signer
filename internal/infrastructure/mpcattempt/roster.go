@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -30,6 +31,7 @@ import (
 // account says which key, and a caller holding one of them is a caller that
 // can derive an address for a party set nobody authorised.
 type commitment struct {
+	vaultID             ids.VaultID
 	vault               artifacts.VaultManifest
 	account             artifacts.AccountManifest
 	accountManifestHash string
@@ -66,6 +68,11 @@ func (e *Execution) attempt(
 		return none, err
 	}
 
+	err = e.seated(ctx, committed.vaultID, participants)
+	if err != nil {
+		return none, err
+	}
+
 	roster, err := e.resolve(ctx, expected, self.SignerID)
 	if err != nil {
 		return none, err
@@ -85,6 +92,47 @@ func (e *Execution) attempt(
 	}
 
 	return opened, nil
+}
+
+// seated refuses a session of a vault this signer no longer holds a seat in,
+// and one that names a participant this signer knows a version of the vault
+// removed, before any peer is resolved or any frame sent.
+//
+// Both are refused exactly as a signer the account's vault version never
+// named is (expectedParticipants): PUBLIC_KEY_MISMATCH, with nothing in the
+// answer saying which participant it was or why. A removed participant still
+// holds a working share of every account created before its removal, and so
+// does this signer when it is the one removed; these refusals, on every node
+// that remains, are what keep such a holder out of the session.
+//
+// A conflict between two versions the vault recorded refuses nothing here by
+// itself: what it changes for a session is the participants it removed.
+//
+// Both reads follow the read of the account's version and see storage at
+// least as new as it, so a removal recorded before this point refuses the
+// session; one recorded after it refuses the next.
+func (e *Execution) seated(ctx context.Context, vaultID ids.VaultID, participants []ids.SignerID) error {
+	untrusted := errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch)
+
+	membership, held, err := e.bindings.Membership(ctx, vaultID)
+	if err != nil {
+		return werr.Wrapf(err, "reading this signer's seat in vault %s", vaultID)
+	}
+
+	if !held || membership != vault.MembershipMember {
+		return werr.Wrapf(untrusted, "this signer holds no seat in vault %s", vaultID)
+	}
+
+	removed, err := e.bindings.RemovedParticipants(ctx, vaultID)
+	if err != nil {
+		return werr.Wrapf(err, "reading the participants removed from vault %s", vaultID)
+	}
+
+	if signer, named := vault.FirstRemoved(participants, removed); named {
+		return werr.Wrapf(untrusted, "signer %s was removed from vault %s", signer, vaultID)
+	}
+
+	return nil
 }
 
 // resolve asks the live session's directory for exactly the peers this attempt
@@ -280,6 +328,7 @@ func (e *Execution) committed(ctx context.Context, adopted *account.Attempt) (co
 	}
 
 	return commitment{
+		vaultID:             stored.VaultID,
 		vault:               authorising,
 		account:             stored.Manifest,
 		accountManifestHash: account.PrefixedHash(manifestHash),

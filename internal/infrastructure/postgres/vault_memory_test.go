@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -444,6 +445,66 @@ func TestTheVaultMemoryReadsBackWhatEachRoleRecorded(t *testing.T) {
 		require.Equal(t, int64(1), deleted)
 
 		return deleteErr
+	})
+}
+
+// The removed participants a session is checked against read back under the
+// signer process's role, inside a unit and without one: exactly the vault's
+// own, none from another vault, and a conflict the vault recorded adds none.
+func TestTheRemovedParticipantsOfAVaultReadBackForASession(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	other := store.acceptedVault(t)
+	own := lineageEntry(parent.VaultID, 1, parent.VaultHash, store.now)
+	conflicting := lineageEntry(parent.VaultID, 1, parent.VaultHash, store.now)
+
+	removed := func(vaultID ids.VaultID) vault.RemovedParticipant {
+		signer := uuid.Must(uuid.NewV7())
+
+		return vault.RemovedParticipant{
+			SignerID: ids.SignerID(signer), IdentityFingerprint: repositoryTestFingerprint(signer),
+			EncryptionFingerprint: identity.Fingerprint(hashOf("encryption " + signer.String())),
+			RemovedByVaultHash:    hashOf("the version that removed it from " + vaultID.String()),
+		}
+	}
+
+	read := func(ctx context.Context, vaultID ids.VaultID) []vault.RemovedParticipant {
+		participants, err := store.versions.RemovedParticipants(ctx, vaultID)
+		require.NoError(t, err)
+
+		return participants
+	}
+
+	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+		recorded, err := store.versions.InsertConflict(ctx, parent.VaultID, vault.Conflict{
+			OwnVaultHash: own.Manifest.Hash(), ConflictingVaultHash: conflicting.Manifest.Hash(),
+			Own: own, Conflicting: conflicting, RecordedAt: store.now,
+		})
+		require.True(t, recorded)
+
+		return err
+	})
+
+	require.Empty(t, read(t.Context(), parent.VaultID), "a conflict alone removed a participant")
+
+	gone := removed(parent.VaultID)
+	elsewhere := removed(other.VaultID)
+
+	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+		return store.versions.AddRemoved(ctx, parent.VaultID, []vault.RemovedParticipant{gone}, store.now)
+	})
+	store.asWorker(t, other.VaultID, func(ctx context.Context) error {
+		return store.versions.AddRemoved(ctx, other.VaultID, []vault.RemovedParticipant{elsewhere}, store.now)
+	})
+
+	require.Equal(t, []vault.RemovedParticipant{gone}, read(t.Context(), parent.VaultID))
+
+	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
+		require.Equal(t, []vault.RemovedParticipant{gone}, read(ctx, parent.VaultID))
+
+		return nil
 	})
 }
 

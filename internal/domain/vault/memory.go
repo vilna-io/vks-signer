@@ -219,15 +219,7 @@ func (m Memory) LiveAcceptances() []LiveAcceptance {
 
 // IsRemoved reports whether a version on the node's chain removed the
 // participant from the vault.
-func (m Memory) IsRemoved(id ids.SignerID) bool {
-	for _, removed := range m.Removed {
-		if removed.SignerID == id {
-			return true
-		}
-	}
-
-	return false
-}
+func (m Memory) IsRemoved(id ids.SignerID) bool { return isRemoved(m.Removed, id) }
 
 // NewcomerLineage reads back the lineage that leads a joining node to a
 // stored proposal, root entry first: the first version the vault row holds,

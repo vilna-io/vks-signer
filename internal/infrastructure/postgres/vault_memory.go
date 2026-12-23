@@ -62,6 +62,26 @@ func (r *VaultVersionRepo) AddRemoved(
 	return nil
 }
 
+// RemovedParticipants reads every participant the node knows was removed
+// from a vault. It is one statement, read inside the caller's unit when one is
+// open, so a session check reads it in the same unit as the version it runs
+// under.
+func (r *VaultVersionRepo) RemovedParticipants(
+	ctx context.Context, vaultID ids.VaultID,
+) ([]vault.RemovedParticipant, error) {
+	rows, err := r.sql.VaultRemovedParticipantSelectByVault(ctx, r.Client(ctx), vaultID.UUID())
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading removed participants")
+	}
+
+	removed, err := r.decoder.RemovedParticipants(rows)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding removed participants")
+	}
+
+	return removed, nil
+}
+
 // InsertConflict records a conflict and reports whether it did: false when
 // the vault holds vault.MaxConflictsPerVault conflicts already or this pair
 // is recorded.

@@ -44,10 +44,12 @@ type CloseEpochs interface {
 
 // VersionReader resolves a vault hash to the vault version this signer
 // holds: the first version from the vault row, a later one from the versions
-// it stored. The admission gate needs exactly one read — the version behind
-// the manifest's hash — so the port carries exactly that.
+// it stored. The admission gate needs two reads — the version behind the
+// manifest's hash, and the vault's current final version, the only one a new
+// account's key is generated under — so the port carries exactly those.
 type VersionReader interface {
 	VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error)
+	CurrentFinal(ctx context.Context, vaultID ids.VaultID) (vault.Version, bool, error)
 }
 
 // SettingsReader reads the manager-owned singleton. Admit consumes one field

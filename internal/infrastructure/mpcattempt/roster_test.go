@@ -207,10 +207,9 @@ func seatedVersion() artifacts.VaultManifest {
 
 // TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal checks that
 // an account keeps working under the vault version its manifest names once a
-// later version becomes final: a ceremony runs under the version the account
-// was created with, and an account of the later version runs under that
-// one. A vault the node joined through a later version authorises the same
-// way.
+// later version becomes final: its key was generated while the first version
+// was current, and a signature runs under the version the account names. A
+// vault the node joined through a later version authorises the same way.
 func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T) {
 	t.Parallel()
 
@@ -220,15 +219,6 @@ func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T)
 				t.Parallel()
 
 				live := newMPCVault(t)
-				live.parties[0].bindings.vault.State = state
-
-				later := live.laterVersion(t, vault.VersionStatusFinal)
-
-				want := live.vault
-				if names == "later" {
-					want = later.Manifest
-					live.nameVersion(t, later.VaultHash)
-				}
 
 				var (
 					created []mpc.CreateShareRequest
@@ -255,6 +245,15 @@ func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T)
 				live.parties[0].bindings.material = generated.Material
 				live.parties[0].bindings.material.State = account.MaterialStateActive
 
+				live.parties[0].bindings.vault.State = state
+				later := live.laterVersion(t, vault.VersionStatusFinal)
+
+				want := live.vault
+				if names == "later" {
+					want = later.Manifest
+					live.nameVersion(t, later.VaultHash)
+				}
+
 				_, _, err = execution.RunSigning(t.Context(), mpc.SigningRequest{
 					Attempt: live.attempt(account.AttemptKindSigning),
 					Intent:  live.intent(t, "eip155:11155111", 11155111),
@@ -264,7 +263,7 @@ func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T)
 
 				require.Len(t, created, 1)
 				require.Len(t, signed, 1)
-				require.Equal(t, want, created[0].Version, "key generation did not run under the account's version")
+				require.Equal(t, live.vault, created[0].Version, "key generation did not run under the current version")
 				require.Equal(t, want, signed[0].Version, "signing did not run under the account's version")
 			})
 		}
@@ -386,6 +385,10 @@ func (v *mpcVault) laterVersion(t *testing.T, status vault.VersionStatus) vault.
 
 	for _, party := range v.parties {
 		party.bindings.later[version.VaultHash] = version
+
+		if status == vault.VersionStatusFinal {
+			party.bindings.vault.FinalSequence = version.Sequence
+		}
 	}
 
 	return version

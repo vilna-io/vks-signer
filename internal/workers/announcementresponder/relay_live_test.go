@@ -245,6 +245,26 @@ func (b *relayBindings) Material(
 	return b.material, b.material != nil, nil
 }
 
+// Membership, RemovedParticipants and CurrentFinal answer for the one vault
+// row: a seat held, no one removed, its first version current.
+func (b *relayBindings) Membership(context.Context, ids.VaultID) (vault.Membership, bool, error) {
+	if b.vault == nil {
+		return "", false, nil
+	}
+
+	return b.vault.Membership, true, nil
+}
+
+func (*relayBindings) RemovedParticipants(context.Context, ids.VaultID) ([]vault.RemovedParticipant, error) {
+	return nil, nil
+}
+
+func (b *relayBindings) CurrentFinal(context.Context, ids.VaultID) (vault.Version, bool, error) {
+	zero, onChain := vault.VersionZero(b.vault)
+
+	return zero, onChain, nil
+}
+
 // relayVault is three parties, one Hub double, the vault manifest they all
 // accepted and the one account inside it these ceremonies run for.
 type relayVault struct {

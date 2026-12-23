@@ -9,6 +9,7 @@ import (
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -77,16 +78,32 @@ func statelessVaultHash(state vault.State) string {
 	return "sha256:" + repeatedDigit(state[0])
 }
 
-// admitVault answers the one read the gate makes: the vault version behind
-// the manifest's hash, here always the first version of the one vault row.
+// admitVault answers the two reads the gate makes: the vault version behind
+// the manifest's hash, here always the first version of the one vault row,
+// and the vault's current final version, the first one unless current names
+// a later one.
 type admitVaults struct {
-	vault *vault.Vault
+	vault   *vault.Vault
+	current *vault.Version
 }
 
 func (v *admitVaults) VersionByHash(context.Context, string) (vault.Version, bool, error) {
 	zero, _ := vault.VersionZero(v.vault)
 
 	return zero, v.vault != nil, nil
+}
+
+// CurrentFinal reads the current final version as the repository does: the
+// first version of an accepted vault whose chain reaches no further, the
+// later version current names otherwise.
+func (v *admitVaults) CurrentFinal(context.Context, ids.VaultID) (vault.Version, bool, error) {
+	if v.current != nil {
+		return *v.current, true, nil
+	}
+
+	zero, onChain := vault.VersionZero(v.vault)
+
+	return zero, onChain && v.vault.FinalSequence == 0 && v.vault.State == vault.StateAccepted, nil
 }
 
 type admitSettings struct{ settings *domainsettings.Settings }
@@ -214,12 +231,14 @@ func (admitTestManager) DoConsistentRead(ctx context.Context, fn func(context.Co
 	return fn(ctx)
 }
 
-// admittedVault is one vault row behind the manifest's own hash.
+// admittedVault is one vault row behind the manifest's own hash, its first
+// version of the first layout.
 func admittedVault(manifestVaultHash string, state vault.State) *vault.Vault {
 	return &vault.Vault{
 		VaultID:   ids.VaultID(uuid.Must(uuid.NewV7())),
 		State:     state,
 		VaultHash: manifestVaultHash,
+		Manifest:  artifacts.VaultManifest{Version: artifacts.VaultManifestVersion1},
 	}
 }
 
@@ -261,18 +280,27 @@ func TestAdmitRefusesUnacceptedVault(t *testing.T) {
 }
 
 // A vault this signer joined through a later version is on its chain from
-// its first version on, so an account naming that first version is admitted
-// as one of an accepted vault is.
-func TestAdmitAcceptsTheFirstVersionOfAJoinedVault(t *testing.T) {
+// its first version on, but this signer never took part in that first
+// version: its current final version is the one it joined with, so an account
+// naming the first version is refused as one naming any earlier version is.
+func TestKeyGenerationUnderTheFirstVersionOfAJoinedVaultIsRefused(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateJoined, 1000)
 	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
 	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateJoined)
+	harness.vaults.vault.FinalSequence = 1
+	harness.vaults.current = &vault.Version{
+		VaultID: harness.vaults.vault.VaultID, VaultHash: "sha256:" + repeatedDigit('7'), Sequence: 1,
+		Manifest: artifacts.VaultManifest{Version: artifacts.VaultManifestVersion2}, Status: vault.VersionStatusFinal,
+	}
 
-	admitted, err := harness.service.Admit(t.Context(), manifest)
-	require.NoError(t, err)
-	require.Equal(t, harness.vaults.vault.VaultID, admitted.VaultID)
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.VaultStateInvalid)
+	require.ErrorContains(t, err, "not this signer's current one")
+
+	require.Empty(t, harness.accounts.stored, "a refused admission created an account")
+	require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")
 }
 
 // The suite gate names this build, not the manifest: a suite this signer has

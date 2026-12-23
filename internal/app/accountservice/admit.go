@@ -16,8 +16,9 @@ import (
 )
 
 // Admit is the manager's explicit act that starts an account: the manifest is
-// judged against the vault version it names, which must be on this signer's
-// chain, the suites this build runs and the ceiling the manager set, and only
+// judged against the vault version it names, which must be this signer's
+// current final version of the vault, the suites this build runs and the
+// ceiling the manager set, and only
 // then does the account and its first epoch appear — together, in one
 // transaction, as PROVISIONING and PREPARING.
 //
@@ -165,7 +166,9 @@ func converge(
 // final. The consent is the whole point of the
 // door: a vault that is merely invited, or one the manager rejected or let
 // expire, is not a foundation for an account, whatever its roster promises.
-// A version that is not on the chain does not become one by being named.
+// A version that is not on the chain does not become one by being named. Of
+// the versions on the chain, only the current final one takes a new account
+// (currentVersion).
 //
 // A later version off the chain, and the first version of a vault this
 // signer is still joining, are answered as a hash this signer does not hold:
@@ -183,7 +186,7 @@ func (s *Lifecycle) admittedVault(
 
 	switch {
 	case found && owner.OnChain():
-		return &owner, nil
+		return s.currentVersion(ctx, owner)
 	case found && owner.HeldAsVault():
 		return nil, werr.Wrapf(
 			errorz.VaultStateInvalid,
@@ -193,6 +196,31 @@ func (s *Lifecycle) admittedVault(
 	default:
 		return nil, werr.Wrapf(errorz.VaultNotFound, "the account manifest names a vault this signer does not hold")
 	}
+}
+
+// currentVersion admits a new account only under the vault's current final
+// version, and only while that version is of the first layout
+// (vault.AdmitsKeyGeneration). An account under an earlier version of the
+// vault — the first version of a vault this signer joined later included,
+// one it never took part in — would get its key from holders the vault no
+// longer has. Once a holder of the vault was replaced, its current final
+// version is of the later layout and the vault takes no new account. Such a
+// version is on the chain, so the refusal names the version rather than
+// passing for a hash this signer does not hold.
+func (s *Lifecycle) currentVersion(ctx context.Context, owner vault.Version) (*vault.Version, error) {
+	current, isCurrent, err := s.vaults.CurrentFinal(ctx, owner.VaultID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the current version of the vault behind the account manifest")
+	}
+
+	if !vault.AdmitsKeyGeneration(current, isCurrent, owner.VaultHash) {
+		return nil, werr.Wrapf(
+			errorz.VaultStateInvalid,
+			"the account names a vault version that is not this signer's current one",
+		)
+	}
+
+	return &owner, nil
 }
 
 // firstVersionState names the vault state a first version that is not on the

@@ -234,16 +234,55 @@ func (d *fakeDirectory) Substitute(id ids.SignerID, key envelope.EncryptionPubli
 
 // memoryBindings is the committed state an attempt reads: the account, the
 // vault row whose first version authorised it, the later versions of that
-// vault the node stored, and the sealed share of one epoch.
+// vault the node stored, the participants it knows were removed from the
+// vault, and the sealed share of one epoch.
 type memoryBindings struct {
 	account  *account.Account
 	vault    *vault.Vault
 	later    map[string]vault.Version
+	removed  []vault.RemovedParticipant
 	material *account.Material
 }
 
 func newMemoryBindings() *memoryBindings {
-	return &memoryBindings{account: nil, vault: nil, later: map[string]vault.Version{}, material: nil}
+	return &memoryBindings{account: nil, vault: nil, later: map[string]vault.Version{}, removed: nil, material: nil}
+}
+
+// Membership answers the seat the one vault row records.
+func (b *memoryBindings) Membership(context.Context, ids.VaultID) (vault.Membership, bool, error) {
+	if b.vault == nil {
+		return "", false, nil
+	}
+
+	return b.vault.Membership, true, nil
+}
+
+func (b *memoryBindings) RemovedParticipants(context.Context, ids.VaultID) ([]vault.RemovedParticipant, error) {
+	return slices.Clone(b.removed), nil
+}
+
+// CurrentFinal reads the current final version the way the repository does:
+// the first version while the row's chain reaches no further and the vault was
+// accepted, the final later version at the row's depth otherwise.
+func (b *memoryBindings) CurrentFinal(context.Context, ids.VaultID) (vault.Version, bool, error) {
+	var none vault.Version
+
+	zero, onChain := vault.VersionZero(b.vault)
+	if !onChain {
+		return none, false, nil
+	}
+
+	if b.vault.FinalSequence == 0 {
+		return zero, b.vault.State == vault.StateAccepted, nil
+	}
+
+	for _, later := range b.later {
+		if later.Sequence == b.vault.FinalSequence && later.OnChain() {
+			return later, true, nil
+		}
+	}
+
+	return none, false, nil
 }
 
 func (b *memoryBindings) Account(_ context.Context, _ ids.AccountID) (*account.Account, bool, error) {

@@ -127,9 +127,21 @@ type MPC interface {
 // first and the suite, epoch and address format from the second.
 type Bindings interface {
 	VersionReader
+	SessionGuard
 
 	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
+}
+
+// SessionGuard is what decides whether this node may take part in a session
+// of a vault at all, beyond the version the account names: whether the node
+// still holds a seat in the vault, the participants it knows a version of the
+// vault removed, and the vault's current final version, the only one a key
+// is generated under.
+type SessionGuard interface {
+	Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error)
+	RemovedParticipants(ctx context.Context, vaultID ids.VaultID) ([]vault.RemovedParticipant, error)
+	CurrentFinal(ctx context.Context, vaultID ids.VaultID) (vault.Version, bool, error)
 }
 
 // VersionReader resolves a vault version by its hash: the first version from
@@ -230,12 +242,7 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		return none, nil, werr.Wrapf(err, "reading this signer's identity")
 	}
 
-	committed, err := e.committed(ctx, request.Attempt)
-	if err != nil {
-		return none, nil, err
-	}
-
-	err = announcedUnder(request, committed)
+	committed, err := e.keyGenerationUnder(ctx, request)
 	if err != nil {
 		return none, nil, err
 	}
@@ -286,6 +293,55 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 	}
 
 	return mpc.DKGResult{Attestation: attestation, Material: material}, release, nil
+}
+
+// keyGenerationUnder reads what one key generation runs under and refuses it
+// unless the Hub announced it under the manifest this signer admitted
+// (announcedUnder) and that manifest names the vault's current version
+// (currentVersion).
+func (e *Execution) keyGenerationUnder(ctx context.Context, request mpc.DKGRequest) (commitment, error) {
+	committed, err := e.committed(ctx, request.Attempt)
+	if err != nil {
+		return commitment{}, err
+	}
+
+	err = announcedUnder(request, committed)
+	if err != nil {
+		return commitment{}, err
+	}
+
+	err = e.currentVersion(ctx, committed)
+	if err != nil {
+		return commitment{}, err
+	}
+
+	return committed, nil
+}
+
+// currentVersion refuses a key generation under any vault version but this
+// signer's current final one of the first layout (vault.AdmitsKeyGeneration).
+//
+// Admission already refused an account naming such a version, and this is
+// the same rule where the native work starts: an account admitted while its
+// version was current keeps its key generation slot, and a later attempt for
+// it, after a later version became final, would otherwise generate a share
+// under holders the vault no longer has. It is MANIFEST_MISMATCH, like every
+// other committed vault this signer may not run a ceremony under.
+func (e *Execution) currentVersion(ctx context.Context, committed commitment) error {
+	current, isCurrent, err := e.bindings.CurrentFinal(ctx, committed.vaultID)
+	if err != nil {
+		return werr.Wrapf(err, "reading the current version of the vault this key generation runs in")
+	}
+
+	if !vault.AdmitsKeyGeneration(current, isCurrent, committed.account.VaultHash) {
+		return werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"account %s names a vault version that is not this signer's current one",
+			committed.account.AccountID,
+		)
+	}
+
+	return nil
 }
 
 // runnable refuses an account whose protocol block this build does not

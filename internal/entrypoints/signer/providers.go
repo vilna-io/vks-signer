@@ -126,16 +126,19 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 	return runtime
 }
 
-// ProvideAttemptBindings hands the native executor the three reads an adopted
+// ProvideAttemptBindings hands the native executor the reads an adopted
 // attempt runs under — the account it belongs to, the vault version that
-// authorised that account, and the sealed share of its epoch. The adapter carrying them
-// is attemptBindings in bindings.go, a normal file the arch linter can read.
+// authorised that account, the sealed share of its epoch, and what decides
+// whether this signer may take part in a session of the vault at all. The
+// adapter carrying them is attemptBindings in bindings.go, a normal file the
+// arch linter can read.
 func ProvideAttemptBindings(
 	accounts *postgres.AccountRepo,
+	vaults *postgres.VaultRepo,
 	versions *postgres.VaultVersionRepo,
 	materials *postgres.MaterialRepo,
 ) mpcattempt.Bindings {
-	return attemptBindings{accounts: accounts, versions: versions, materials: materials}
+	return attemptBindings{accounts: accounts, vaults: vaults, versions: versions, materials: materials}
 }
 
 // ProvideMaterialCustody and ProvideAttestor split the signer custodian into
