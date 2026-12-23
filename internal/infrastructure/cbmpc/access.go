@@ -1,13 +1,12 @@
 package cbmpc
 
 import (
+	"errors"
 	"slices"
 
 	cbmpc "github.com/coinbase/cb-mpc-go/pkg/mpc"
 	"github.com/gokern/werr/v2"
-	"github.com/vilna-io/vks-core/accessrule"
-
-	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-core/artifacts"
 )
 
 // accessStructure is an access rule in the vocabulary cb-mpc speaks: party
@@ -15,8 +14,14 @@ import (
 // authorization state to the name and requires the access tree's leaves to be
 // the job's party names exactly.
 //
-// It is unexported and it stays that way. accessrule.Rule is what this
-// signer's ceremonies are described in -- it is what a manifest carries, what
+// The names are vault seats. A seat is the position a share of the key is
+// bound to, and it outlives the signer holding it: when a vault version hands
+// a seat to a new signer, the share made for that seat is still named by it.
+// In a layout-1 vault the seat of a signer is "urn:vks:signer:" followed by
+// its id, which is the name every party of such a vault has always had.
+//
+// It is unexported and it stays that way. The vault manifest is what this
+// signer's ceremonies are described in -- it is what managers accept, what
 // vks-core validates and what the whole repository can spell; this type is the
 // translation of one, and a second spelling of an access structure crossing a
 // package boundary is how two of them start to disagree.
@@ -26,24 +31,41 @@ type accessStructure struct {
 	threshold int
 }
 
-// accessFrom translates a manifest rule into canonical cb-mpc access entries.
-// Party names are derived from signer identifiers, matching manifest validation
-// without a separate name-mapping table.
-func accessFrom(rule accessrule.Rule) accessStructure {
-	return canonicalAccess(accessStructure{
-		required:  partyNames(rule.Required),
-		optional:  partyNames(rule.Optional),
-		threshold: rule.Threshold,
-	})
-}
-
-func partyNames(signers []accessrule.SignerID) []string {
-	names := make([]string, len(signers))
-	for i, id := range signers {
-		names[i] = ids.PartyName(ids.SignerID(id))
+// accessFrom translates a vault version's access rule into canonical cb-mpc
+// access entries named by seat.
+//
+// The version is validated first, and nothing is read from it before that
+// succeeds: a seat is only meaningful in a version that passed Validate, and
+// an invalid one can give two parties one seat or carry a seat its hash does
+// not cover.
+func accessFrom(version artifacts.VaultManifest) (accessStructure, error) {
+	err := validVersion(version)
+	if err != nil {
+		return accessStructure{required: nil, optional: nil, threshold: 0}, err
 	}
 
-	return names
+	rule, err := version.SeatRule()
+	if err != nil {
+		return accessStructure{required: nil, optional: nil, threshold: 0},
+			werr.Wrapf(errors.Join(ErrInvalidAccess, err), "translating the vault version's rule to seats")
+	}
+
+	return canonicalAccess(accessStructure{
+		required:  rule.Required,
+		optional:  rule.Optional,
+		threshold: rule.Threshold,
+	}), nil
+}
+
+// validVersion refuses a vault version that does not pass vks-core's own
+// validation, keeping vks-core's error beside this package's sentinel.
+func validVersion(version artifacts.VaultManifest) error {
+	err := version.Validate()
+	if err != nil {
+		return werr.Wrapf(errors.Join(ErrInvalidAccess, err), "the vault version is invalid")
+	}
+
+	return nil
 }
 
 // canonicalAccess sorts both lists so that every party builds the same tree
@@ -126,8 +148,8 @@ func leafNode(party string) cbmpc.AccessStructureNode {
 	}
 }
 
-// validateThreshold checks untrusted framing read by PublicKey. Manifest rules
-// are already validated by vks-core. Signing instead compares the framing with
+// validateThreshold checks untrusted framing read by PublicKey. Vault versions
+// are validated by vks-core (accessFrom). Signing instead compares the framing with
 // the accepted manifest, reporting a mismatch before running the protocol.
 func validateThreshold(access accessStructure) error {
 	if len(access.optional) == 0 {

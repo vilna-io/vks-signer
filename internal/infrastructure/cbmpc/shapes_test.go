@@ -232,10 +232,10 @@ func assertCreateShareRefusesTheRule(t *testing.T, roster []ids.SignerID, rule a
 	for i, id := range roster {
 		workers.Go(func() {
 			results[i], errs[i] = backend.CreateShare(t.Context(), cbmpc.CreateShareRequest{
-				Self:   id,
-				Roster: roster,
-				Access: rule,
-				Suite:  builtSuite,
+				Self:    id,
+				Roster:  roster,
+				Version: versionOf(rule),
+				Suite:   builtSuite,
 			}, mesh[id])
 		})
 	}

@@ -180,6 +180,23 @@ func NewExecution(deps ExecutionDependencies) *Execution {
 	}
 }
 
+// announcedUnder compares the manifest the Hub announced a key generation
+// under against the one this signer admitted, rather than trusting it:
+// without it a drifted announcement would resolve peers against one manifest
+// and stamp every envelope with the hash of another, which peers refuse as
+// invalid with no diagnosable cause anywhere.
+func announcedUnder(request mpc.DKGRequest, committed commitment) error {
+	if request.Manifest == nil || request.Manifest.Hash() != committed.accountManifestHash {
+		return werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the announced manifest of account %s is not the one this attempt runs under",
+			request.Attempt.AccountID,
+		)
+	}
+
+	return nil
+}
+
 // RunDKG runs one adopted key generation and returns what it produced: this
 // signer's own sealed share, and its signed statement about the result.
 //
@@ -208,17 +225,9 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		return none, nil, err
 	}
 
-	// The manifest the Hub announced this ceremony under is compared against
-	// the one this signer admitted, rather than trusted: without it a drifted
-	// announcement would resolve peers against one manifest and stamp every
-	// envelope with the hash of another, which peers refuse as invalid with no
-	// diagnosable cause anywhere.
-	if request.Manifest == nil || request.Manifest.Hash() != committed.accountManifestHash {
-		return none, nil, werr.Wrapf(
-			mpc.ErrManifestMismatch,
-			"the announced manifest of account %s is not the one this attempt runs under",
-			request.Attempt.AccountID,
-		)
+	err = announcedUnder(request, committed)
+	if err != nil {
+		return none, nil, err
 	}
 
 	descriptor, err := e.runnable(committed.account.Protocol)
@@ -226,7 +235,10 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		return none, nil, err
 	}
 
-	roster := rosterOrder(committed.vault.Participants)
+	roster, err := rosterOrder(committed.vault)
+	if err != nil {
+		return none, nil, err
+	}
 
 	opened, err := e.attempt(ctx, request.Attempt, committed, roster, account.AttemptKindDKG)
 	if err != nil {
@@ -240,10 +252,10 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 
 	// opened.Context, not ctx, from here down (see the doc above).
 	result, err := e.backend.CreateShare(opened.Context, mpc.CreateShareRequest{
-		Self:   self.SignerID,
-		Roster: roster,
-		Access: committed.vault.AccessRule,
-		Suite:  descriptor.Suite,
+		Self:    self.SignerID,
+		Roster:  roster,
+		Version: committed.vault,
+		Suite:   descriptor.Suite,
 	}, opened.Transport)
 	if err != nil {
 		return none, release, werr.Wrapf(err, "running the distributed key generation")
@@ -441,12 +453,12 @@ func materialBinding(material *account.Material) domainsigner.MaterialBinding {
 }
 
 // signRequest is the backend call both signing paths make: this signer, the
-// quorum in the Hub's own order, the access rule from the accepted vault, the
-// suite from the accepted account, the suite the share was actually sealed
-// under, and messages this process computed.
+// quorum in the Hub's own order, the accepted vault version the account's key
+// belongs to, the suite from the accepted account, the suite the share was
+// actually sealed under, and messages this process computed.
 //
-// The access rule comes from the VAULT MANIFEST rather than from the
-// material's own header, and the adapter compares the two before a single
+// The access rule and the seats come from the VAULT MANIFEST rather than from
+// the material's own header, and the adapter compares the two before a single
 // message is sent: the header is bytes on a disk an attacker may rewrite, and
 // the manifest is what every participant signed.
 //
@@ -467,7 +479,7 @@ func signRequest(
 	return mpc.SignDigestsRequest{
 		Self:          self,
 		Quorum:        quorum,
-		Access:        committed.vault.AccessRule,
+		Version:       committed.vault,
 		Suite:         committed.account.Protocol.Suite,
 		MaterialSuite: material.Suite,
 		Requests:      requests,

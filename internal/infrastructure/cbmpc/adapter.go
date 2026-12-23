@@ -9,6 +9,7 @@ import (
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/accessrule"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/keyprofile"
 	"github.com/vilna-io/vks-core/protocol"
@@ -39,22 +40,24 @@ func New() *Backend { return &Backend{} }
 //
 // Every member of the roster must run it concurrently, and every member must
 // pass the same roster IN THE SAME ORDER: cb-mpc addresses parties by their
-// position in it. The names it is told are ids.PartyName of each roster
-// entry, which is the URN form a vault manifest's participant list carries --
-// and the access tree's leaves are those same names, because cb-mpc requires
-// the two to agree.
+// position in it. The name each party is told is the seat its signer holds in
+// the vault version, and the access tree's leaves are those same seats,
+// because cb-mpc requires the two to agree. The share is bound to the seat,
+// which is what lets a later holder of the seat sign with it.
 //
-// The suite is checked FIRST, before the rule, the roster or the transport:
-// this build either implements the protocol the account manifest names or it
-// does not, and a signer that discovered that after opening a job would have
-// its peers waiting for messages that are never coming.
+// The suite is checked FIRST, before the version, the roster or the
+// transport: this build either implements the protocol the account manifest
+// names or it does not, and a signer that discovered that after opening a job
+// would have its peers waiting for messages that are never coming.
 //
-// The rule is then checked twice. vks-core checks it against the roster, so an
-// access rule that does not describe its own party set fails here rather than
-// inside the protocol; mpc.ValidateSignable then refuses a rule whose smallest
+// The version is then validated before any seat is read from it, and its rule
+// is checked twice more. mpc.ValidateSignable refuses a rule whose smallest
 // authorized quorum is a single signer, which vks-core accepts and which would
 // otherwise complete a DKG and fail at the first signature -- leaving an
-// account key that exists and can never be used.
+// account key that exists and can never be used. After every roster member
+// has been given its seat, vks-core checks the rule against the roster, so a
+// roster that leaves out a party of the version fails here rather than inside
+// the protocol.
 //
 // The Material it returns belongs to the caller, which seals it, stores it
 // and zeroes it; this package keeps no reference (Material's ownership note).
@@ -68,12 +71,9 @@ func (*Backend) CreateShare(
 		return empty, werr.Wrapf(err, "keygen")
 	}
 
-	// The access rule's own vks-core classification is left to propagate
-	// untouched: it is a genuine vks-core boundary (accessrule.Validate is
-	// the library's own check), and nothing here relabels it.
-	err = req.Access.Validate(coreSignerIDs(req.Roster))
+	access, err := accessFrom(req.Version)
 	if err != nil {
-		return empty, werr.Wrapf(err, "keygen: checking the access rule against the roster")
+		return empty, werr.Wrapf(err, "keygen")
 	}
 
 	// The domain error comes FIRST and the sentinel second, because that is
@@ -84,17 +84,23 @@ func (*Backend) CreateShare(
 	// error's own message. Written the other way round the pair still
 	// satisfies errors.Is against both sentinels; only which one a search
 	// visits first would change.
-	err = mpc.ValidateSignable(req.Access)
+	err = mpc.ValidateSignable(req.Version.AccessRule)
 	if err != nil {
 		return empty, werr.Wrapf(errors.Join(err, ErrInvalidAccess), "keygen")
 	}
 
-	job, err := newJob(req.Self, req.Roster, transport)
+	job, err := newJob(req.Self, req.Roster, req.Version, transport)
 	if err != nil {
 		return empty, werr.Wrapf(err, "keygen")
 	}
 
-	access := accessFrom(req.Access)
+	// The access rule's own vks-core classification is left to propagate
+	// untouched: it is a genuine vks-core boundary (accessrule.Validate is
+	// the library's own check), and nothing here relabels it.
+	err = req.Version.AccessRule.Validate(coreSignerIDs(req.Roster))
+	if err != nil {
+		return empty, werr.Wrapf(err, "keygen: checking the access rule against the roster")
+	}
 
 	tree, err := accessTree(access)
 	if err != nil {
@@ -132,14 +138,18 @@ func (*Backend) CreateShare(
 // cb-mpc enforces the key material's access structure cryptographically. This
 // adapter checks that the material belongs to the accepted manifests before
 // sending any protocol message:
-//   - The framing's untrusted access header must match req.Access from the
-//     signed vault manifest.
+//   - The framing's untrusted access header must match the seat rule of
+//     req.Version, the signed vault version the account's key belongs to.
 //   - req.MaterialSuite, authenticated in the sealed material's AAD, must match
 //     req.Suite from the account manifest. Framing carries no suite field.
 //
 // Either mismatch returns MANIFEST_MISMATCH. The access rule was validated
 // against the roster at key generation; decodeBlob still validates its numeric
 // header field. Material is borrowed, never retained or zeroed here.
+//
+// The quorum is used in the order given, not sorted: every member is handed
+// the same list by the Hub, and each party's position in it is its index in
+// the protocol. Each member is named by the seat it holds in req.Version.
 func (*Backend) SignDigests(
 	ctx context.Context,
 	req SignDigestsRequest,
@@ -156,14 +166,7 @@ func (*Backend) SignDigests(
 		return nil, err
 	}
 
-	header, keyBlob, err := decodeBlob(material.Bytes())
-	if err != nil {
-		return nil, werr.Wrapf(err, "sign")
-	}
-
-	access := accessFrom(req.Access)
-
-	err = sameCeremony(header, access)
+	access, keyBlob, err := ceremonyOf(material, req.Version)
 	if err != nil {
 		return nil, err
 	}
@@ -177,12 +180,12 @@ func (*Backend) SignDigests(
 		return nil, werr.Wrapf(err, "sign")
 	}
 
-	job, err := newJob(req.Self, req.Quorum, transport)
+	err = validateQuorum(req.Quorum, req.Version)
 	if err != nil {
 		return nil, werr.Wrapf(err, "sign")
 	}
 
-	err = validateQuorum(req.Quorum, req.Access)
+	job, err := newJob(req.Self, req.Quorum, req.Version, transport)
 	if err != nil {
 		return nil, werr.Wrapf(err, "sign")
 	}
@@ -220,6 +223,30 @@ func sameSuite(material, declared protocol.Suite) error {
 		material,
 		declared,
 	)
+}
+
+// ceremonyOf reads borrowed material and checks it belongs to version: its
+// header must name the version's seat rule. It returns that access structure
+// and the key blob, which aliases the material (decodeBlob's note).
+func ceremonyOf(material Material, version artifacts.VaultManifest) (accessStructure, []byte, error) {
+	none := accessStructure{required: nil, optional: nil, threshold: 0}
+
+	header, keyBlob, err := decodeBlob(material.Bytes())
+	if err != nil {
+		return none, nil, werr.Wrapf(err, "sign")
+	}
+
+	access, err := accessFrom(version)
+	if err != nil {
+		return none, nil, werr.Wrapf(err, "sign")
+	}
+
+	err = sameCeremony(header, access)
+	if err != nil {
+		return none, nil, err
+	}
+
+	return access, keyBlob, nil
 }
 
 // sameCeremony compares what the material's header claims about the access
@@ -407,13 +434,23 @@ func publicKeySEC1(keyBlob []byte) ([]byte, error) {
 }
 
 // newJob maps a roster of signer ids onto cb-mpc's index-addressed job, and
-// is where a signer id becomes a party name.
+// is where a signer id becomes a party name: the seat it holds in version.
+//
+// The version is validated before a seat is read from it, and a roster member
+// the version does not seat is refused rather than given a name of its own:
+// the shares of this vault are bound to its seats, and a party called
+// anything else is a party no share belongs to.
 func newJob(
-	self ids.SignerID, roster []ids.SignerID, transport Transport,
+	self ids.SignerID, roster []ids.SignerID, version artifacts.VaultManifest, transport Transport,
 ) (cbmpc.JobMP, error) {
 	empty := cbmpc.JobMP{Self: 0, PartyNames: nil, Transport: nil}
 
-	err := validateRoster(roster)
+	err := validVersion(version)
+	if err != nil {
+		return empty, err
+	}
+
+	err = validateRoster(roster)
 	if err != nil {
 		return empty, err
 	}
@@ -428,8 +465,14 @@ func newJob(
 	}
 
 	names := make([]string, len(roster))
+
 	for i, party := range roster {
-		names[i] = ids.PartyName(party)
+		seat, seated := version.SeatOf(party.UUID())
+		if !seated {
+			return empty, werr.Wrapf(ErrInvalidRoster, "signer %s holds no seat in this vault version", party)
+		}
+
+		names[i] = seat
 	}
 
 	return cbmpc.JobMP{
@@ -464,12 +507,16 @@ func validateRoster(roster []ids.SignerID) error {
 	return nil
 }
 
-// validateQuorum checks membership in the rule's party set. Authorization to
-// sign remains cb-mpc's cryptographic decision, not an adapter policy check.
-func validateQuorum(quorum []ids.SignerID, rule accessrule.Rule) error {
+// validateQuorum checks that every quorum member is a participant of the
+// vault version, and so holds one of its seats: a valid version covers every
+// participant by its rule and seats every one of them. Authorization to sign
+// remains cb-mpc's cryptographic decision, not an adapter policy check.
+func validateQuorum(quorum []ids.SignerID, version artifacts.VaultManifest) error {
+	participants := version.ParticipantIDs()
+
 	for _, party := range quorum {
-		if !slices.Contains(rule.Required, party.UUID()) && !slices.Contains(rule.Optional, party.UUID()) {
-			return werr.Wrapf(ErrNotAParty, "signer %s", party)
+		if !slices.Contains(participants, party.UUID()) {
+			return werr.Wrapf(ErrNotAParty, "signer %s is not a participant of this vault version", party)
 		}
 	}
 

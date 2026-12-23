@@ -90,7 +90,7 @@ func errFromForbiddenQuorum(t *testing.T, shares map[ids.SignerID]cbmpc.CreateSh
 	_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 		Self:          roster[limits],
 		Quorum:        []ids.SignerID{roster[limits], roster[manager]},
-		Access:        demoRule(),
+		Version:       demoVersion(),
 		Suite:         builtSuite,
 		MaterialSuite: builtSuite,
 		Requests:      oneRequest("forbidden quorum"),
@@ -117,7 +117,7 @@ func errFromMismatchedMaterial(t *testing.T, shares map[ids.SignerID]cbmpc.Creat
 	_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 		Self:          roster[owner],
 		Quorum:        []ids.SignerID{roster[owner], roster[limits]},
-		Access:        demoRule(),
+		Version:       demoVersion(),
 		Suite:         builtSuite,
 		MaterialSuite: builtSuite,
 		Requests:      oneRequest("mismatched material"),
@@ -171,10 +171,10 @@ func TestACancelledCeremonyKeepsItsCancellation(t *testing.T) {
 			}
 
 			_, err := cbmpc.New().CreateShare(ctx, cbmpc.CreateShareRequest{
-				Self:   roster[owner],
-				Roster: roster,
-				Access: demoRule(),
-				Suite:  builtSuite,
+				Self:    roster[owner],
+				Roster:  roster,
+				Version: demoVersion(),
+				Suite:   builtSuite,
 			}, transport)
 			if err == nil {
 				require.FailNow(t, "assertion failed", "a cancelled DKG produced key material")
@@ -240,7 +240,7 @@ func TestNoErrorMessageCarriesKeyMaterial(t *testing.T) {
 	// otherwise keep passing while sweeping less than it claims to, which is
 	// the failure mode this whole test exists to prevent in the code it
 	// audits.
-	const wantPaths = 18
+	const wantPaths = 20
 
 	if len(paths) != wantPaths {
 		require.FailNow(
@@ -349,6 +349,8 @@ func everyErrorPathThisPackageCanProduce(
 		{"sign: the framing carries no key blob", signWith(t,
 			secret.WrapBuf([]byte("VKSK1\n"+string(builtSuite)+"\n1\na\nb\n")), roster[owner],
 			quorum, demoRule(), requests)},
+		{"sign: the vault version is invalid", signWith(t, ours, roster[owner],
+			quorum, impossible, requests)},
 		{"sign: there is nothing to sign", signWith(t, ours, roster[owner],
 			quorum, demoRule(), nil)},
 		{"sign: a message is not an ECDSA digest", signWith(t, ours, roster[owner], quorum, demoRule(),
@@ -362,11 +364,13 @@ func everyErrorPathThisPackageCanProduce(
 		{"sign: the wire failed with this signer holding real material",
 			signOverAFailingWire(t, ours, roster[owner], quorum, requests)},
 		{"public key: the header describes no party set", publicKeyOf(t, backend,
-			secret.WrapBuf(cbmpc.EncodeBlobForTest(impossible, keyBlobOf(t, ours))))},
+			secret.WrapBuf(framedUnder(impossible, keyBlobOf(t, ours))))},
 		{"public key: the framing magic is wrong", publicKeyOf(t, backend,
 			mutateHeaderLine(t, ours, 0, "VKSK9"))},
-		{"keygen: the rule does not describe the roster", createShareWith(t, roster[owner], roster,
+		{"keygen: the roster names a signer the version does not seat", createShareWith(t, roster[owner], roster,
 			otherRule, refusingTransport{t: t})},
+		{"keygen: the vault version is invalid", createShareWith(t, roster[owner], roster,
+			impossible, refusingTransport{t: t})},
 		{"keygen: this signer is not one of the parties", createShareWith(t, stranger, roster,
 			demoRule(), refusingTransport{t: t})},
 		{"keygen: the rule's smallest authorized quorum is one signer", createShareWith(t, roster[owner],
@@ -397,7 +401,7 @@ func signWith(
 	_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 		Self:          self,
 		Quorum:        quorum,
-		Access:        rule,
+		Version:       versionOf(rule),
 		Suite:         builtSuite,
 		MaterialSuite: builtSuite,
 		Requests:      requests,
@@ -421,7 +425,7 @@ func signOverAFailingWire(
 	_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 		Self:          self,
 		Quorum:        quorum,
-		Access:        demoRule(),
+		Version:       demoVersion(),
 		Suite:         builtSuite,
 		MaterialSuite: builtSuite,
 		Requests:      requests,
@@ -445,10 +449,10 @@ func createShareWith(
 	t.Helper()
 
 	result, err := cbmpc.New().CreateShare(t.Context(), cbmpc.CreateShareRequest{
-		Self:   self,
-		Roster: roster,
-		Access: rule,
-		Suite:  builtSuite,
+		Self:    self,
+		Roster:  roster,
+		Version: versionOf(rule),
+		Suite:   builtSuite,
 	}, transport)
 	if err == nil {
 		t.Cleanup(result.Material.Zero)

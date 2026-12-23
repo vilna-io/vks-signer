@@ -1,10 +1,10 @@
 package mpcattempt
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -163,26 +163,64 @@ func expectedParticipants(
 }
 
 // rosterOrder is the party order every participant of a key generation derives
-// independently: sorted by signer id.
+// independently: sorted by the seat each signer holds in the vault version.
 //
 // cb-mpc addresses parties by their position, so the order is part of the
-// protocol rather than a presentation choice. Sorting here rather than reading
-// the manifest's own slice order is what makes it derivable: the canonical
-// encoding already sorts participants, so two nodes decoding the same bytes
-// agree either way — and a node that ever built its list from somewhere else
-// still agrees with them.
-func rosterOrder(participants []artifacts.Participant) []ids.SignerID {
-	sorted := slices.Clone(participants)
-	slices.SortFunc(sorted, func(left, right artifacts.Participant) int {
-		return bytes.Compare(left.SignerID[:], right.SignerID[:])
-	})
-
-	roster := make([]ids.SignerID, len(sorted))
-	for index, participant := range sorted {
-		roster[index] = ids.SignerID(participant.SignerID)
+// protocol rather than a presentation choice. Deriving it from the version
+// rather than reading the manifest's own slice order is what makes it
+// derivable: two nodes decoding the same bytes agree, and a node that ever
+// built its list from somewhere else still agrees with them.
+//
+// Seats rather than signer ids, because a seat is what a share is bound to and
+// it keeps its name when its holder changes. In a layout-1 vault the seat is
+// "urn:vks:signer:" followed by the signer id, and the canonical text of a
+// UUID sorts as its bytes do, so the order is the signer-id order key
+// generation has always used.
+//
+// Only key generation is ordered here. A signing or activation quorum keeps
+// the order the Hub named it in, which every member of it was given.
+//
+// The version is validated before a seat is read from it; a version that
+// fails is MANIFEST_MISMATCH, like every other way the committed vault can
+// fail to be one this signer may run a ceremony under.
+func rosterOrder(version artifacts.VaultManifest) ([]ids.SignerID, error) {
+	err := version.Validate()
+	if err != nil {
+		return nil, werr.Wrapf(
+			errors.Join(mpc.ErrManifestMismatch, err),
+			"the vault version of this key generation is invalid",
+		)
 	}
 
-	return roster
+	type seated struct {
+		signer ids.SignerID
+		seat   string
+	}
+
+	parties := make([]seated, len(version.Participants))
+
+	for index, participant := range version.Participants {
+		seat, ok := version.SeatOf(participant.SignerID)
+		if !ok {
+			// Unreachable for a version that passed Validate, which seats
+			// every participant; refused rather than given an empty name.
+			return nil, werr.Wrapf(
+				mpc.ErrManifestMismatch, "participant %s holds no seat in this vault version", participant.SignerID)
+		}
+
+		parties[index] = seated{signer: ids.SignerID(participant.SignerID), seat: seat}
+	}
+
+	slices.SortFunc(parties, func(left, right seated) int {
+		return strings.Compare(left.seat, right.seat)
+	})
+
+	roster := make([]ids.SignerID, len(parties))
+	for index, party := range parties {
+		roster[index] = party.signer
+	}
+
+	return roster, nil
 }
 
 // committed reads the two immutable manifests one adopted attempt runs under

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/gokern/werr/v2"
-	"github.com/vilna-io/vks-core/accessrule"
 )
 
 // Blob is one party's key material as this adapter frames it: opaque, secret,
@@ -46,8 +45,16 @@ func (Blob) MarshalJSON() ([]byte, error) {
 // material is framed is an implementation detail of this adapter, and the
 // only reason it is reachable at all is that testdata/blob_framing.golden has
 // to be able to see it. A production caller has a Material, never a Blob.
-func EncodeBlobForTest(rule accessrule.Rule, keyBlob []byte) Blob {
-	return encodeBlob(accessFrom(rule), keyBlob)
+//
+// It takes party names rather than a vault version so that a test can frame
+// a header no valid version describes, which is what an attacker with disk
+// access writes. The names are canonicalised exactly as CreateShare's are.
+func EncodeBlobForTest(required, optional []string, threshold int, keyBlob []byte) Blob {
+	return encodeBlob(canonicalAccess(accessStructure{
+		required:  required,
+		optional:  optional,
+		threshold: threshold,
+	}), keyBlob)
 }
 
 // Key material framing stores the access structure before cb-mpc's key blob:
