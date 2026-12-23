@@ -621,8 +621,15 @@ func (l *chainLive) nodeRejects(t *testing.T, invitation vault.Invitation) {
 			return err
 		}
 
-		affected, err = versions.SetVersionStatus(ctx, invitation.VaultHash, vault.VersionStatusWithdrawn,
-			null.From(vault.WithdrawalCauseOwnRejection), nil, l.now.Add(-time.Minute))
+		affected, err = versions.SetVersionStatus(
+			ctx,
+			invitation.VaultID,
+			invitation.VaultHash,
+			vault.VersionStatusWithdrawn,
+			null.From(vault.WithdrawalCauseOwnRejection),
+			nil,
+			l.now.Add(-time.Minute),
+		)
 		require.Equal(t, int64(1), affected)
 
 		return err

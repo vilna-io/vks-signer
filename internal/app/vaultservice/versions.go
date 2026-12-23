@@ -88,6 +88,7 @@ type VersionStore interface {
 	HashesOfOtherVaults(ctx context.Context, vaultID ids.VaultID, hashes []string) ([]string, error)
 	SetVersionStatus(
 		ctx context.Context,
+		vaultID ids.VaultID,
 		vaultHash string,
 		status vault.VersionStatus,
 		cause null.Null[vault.WithdrawalCause],

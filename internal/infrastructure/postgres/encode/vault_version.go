@@ -86,6 +86,7 @@ func (*Encoder) VersionInsert(value vault.Version) (sqlc.VaultVersionInsertParam
 // when it is stored as a lineage entry, never by a move; the statement leaves
 // a final or a withdrawn version where it is.
 func (*Encoder) VersionStatus(
+	vaultID ids.VaultID,
 	vaultHash string,
 	status vault.VersionStatus,
 	cause null.Null[vault.WithdrawalCause],
@@ -105,7 +106,7 @@ func (*Encoder) VersionStatus(
 
 	return sqlc.VaultVersionUpdateStatusParams{
 		Status: string(status), WithdrawalCause: pgconv.TextNullable(cause), EntryCanonical: encoded,
-		StatusAt: pgconv.Timestamptz(changedAt), VaultHash: vaultHash,
+		StatusAt: pgconv.Timestamptz(changedAt), VaultHash: vaultHash, VaultID: vaultID.UUID(),
 	}, nil
 }
 
@@ -176,6 +177,7 @@ func (*Encoder) ManagerDecision(value vault.Invitation) (sqlc.VaultInvitationSet
 		ManagerArtifactHash: pgconv.Text(value.Manager.ArtifactHash),
 		ManagerDecidedAt:    pgconv.Timestamptz(value.Manager.DecidedAt),
 		UpdatedAt:           pgconv.Timestamptz(value.UpdatedAt), InvitationID: value.InvitationID.UUID(),
+		VaultID: value.VaultID.UUID(),
 	}, nil
 }
 
@@ -192,6 +194,7 @@ func (*Encoder) Revocation(value vault.Invitation) (sqlc.VaultInvitationSetRevoc
 		RevocationArtifactHash:  pgconv.Text(value.Revocation.ArtifactHash),
 		RevokedAt:               pgconv.Timestamptz(value.Revocation.DecidedAt),
 		UpdatedAt:               pgconv.Timestamptz(value.UpdatedAt), InvitationID: value.InvitationID.UUID(),
+		VaultID: value.VaultID.UUID(),
 	}, nil
 }
 

@@ -172,7 +172,7 @@ func versionUnitBound(
 		{"VaultVersionRepo.LoadMemory", func(ctx context.Context) { _, _ = versions.LoadMemory(ctx, vaultID) }},
 		{"VaultVersionRepo.InsertVersion", func(ctx context.Context) { _ = versions.InsertVersion(ctx, version) }},
 		{"VaultVersionRepo.SetVersionStatus", func(ctx context.Context) {
-			_, _ = versions.SetVersionStatus(ctx, hash, vault.VersionStatusPending, none, nil, now)
+			_, _ = versions.SetVersionStatus(ctx, vaultID, hash, vault.VersionStatusPending, none, nil, now)
 		}},
 		{"VaultVersionRepo.MakeRoomOnPredecessor", func(ctx context.Context) {
 			_, _ = versions.MakeRoomOnPredecessor(ctx, vaultID, hash)

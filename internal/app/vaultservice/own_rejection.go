@@ -40,6 +40,7 @@ type RejectionStore interface {
 	MarkExpired(ctx context.Context, vaultID ids.VaultID, vaultHash string, changedAt time.Time) (int64, error)
 	SetVersionStatus(
 		ctx context.Context,
+		vaultID ids.VaultID,
 		vaultHash string,
 		status vault.VersionStatus,
 		cause null.Null[vault.WithdrawalCause],
@@ -447,9 +448,11 @@ func (o *OwnRejections) storeRejection(
 
 	// A joining vault whose managers decided nothing stays deletable, so the
 	// event names no vault: the chain names the node, and its payload is the
-	// rejection itself.
+	// rejection itself. The test is the one a withdrawal uses (namesNoVault),
+	// not the newcomer budget's, which also counts the records the node keeps
+	// there.
 	subject, payload := audit.VaultSubject(vaultID), verdict.invitation.VaultHash
-	if verdict.newcomer {
+	if namesNoVault(memory.Vault.State, memory) {
 		subject, payload = audit.NoSubject(), stored.ArtifactHash
 	}
 
@@ -511,7 +514,8 @@ func (o *OwnRejections) record(
 		return err
 	}
 
-	affected, err = o.store.SetVersionStatus(ctx, invitation.VaultHash, vault.VersionStatusWithdrawn,
+	affected, err = o.store.SetVersionStatus(ctx, invitation.VaultID, invitation.VaultHash,
+		vault.VersionStatusWithdrawn,
 		null.From(vault.WithdrawalCauseOwnRejection), nil, decidedAt)
 	if err != nil {
 		return werr.Wrapf(err, "withdrawing the version the node rejected")

@@ -794,6 +794,7 @@ SET status = $1,
     bound_to_hash = NULL,
     status_at = $4
 WHERE vault_hash = $5
+  AND vault_id = $6
   AND status NOT IN ('final', 'withdrawn')
 `
 
@@ -803,13 +804,15 @@ type VaultVersionUpdateStatusParams struct {
 	EntryCanonical  []byte             `db:"entry_canonical"`
 	StatusAt        pgtype.Timestamptz `db:"status_at"`
 	VaultHash       string             `db:"vault_hash"`
+	VaultID         uuid.UUID          `db:"vault_id"`
 }
 
 // A final version stays final: the node's chain is never rewritten. A
 // withdrawn version stays withdrawn: it can no longer become final, and
 // moving it back would let a version the node gave up be decided again. The
-// statement leaves both alone. Only a provisional row names the proposal it
-// leads to, so every move clears that name.
+// statement leaves both alone (and the guard refuses moving either). Only a
+// provisional row names the proposal it leads to, so every move clears that
+// name. The version moves only within the vault the caller locked.
 func (q *Queries) VaultVersionUpdateStatus(ctx context.Context, db DBTX, arg VaultVersionUpdateStatusParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultVersionUpdateStatus,
 		arg.Status,
@@ -817,6 +820,7 @@ func (q *Queries) VaultVersionUpdateStatus(ctx context.Context, db DBTX, arg Vau
 		arg.EntryCanonical,
 		arg.StatusAt,
 		arg.VaultHash,
+		arg.VaultID,
 	)
 	if err != nil {
 		return 0, err

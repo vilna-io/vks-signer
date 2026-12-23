@@ -115,6 +115,7 @@ Table "accounts" {
 
   Indexes {
     (created_at, account_id) [type: btree, name: "accounts_page_idx"]
+    (vault_id, account_id) [type: btree, name: "accounts_vault_live_idx"]
   }
 }
 
@@ -436,6 +437,7 @@ Table "vault_invitations" {
   Indexes {
     (expires_at, invitation_id) [type: btree, name: "vault_invitations_due_idx"]
     (received_at, invitation_id) [type: btree, name: "vault_invitations_page_idx"]
+    vault_id [type: btree, name: "vault_invitations_vault_idx"]
   }
 }
 

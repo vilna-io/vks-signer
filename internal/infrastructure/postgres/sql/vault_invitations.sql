@@ -40,8 +40,9 @@ JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
 WHERE v.vault_id = sqlc.arg('vault_id')
 ORDER BY i.received_at, i.invitation_id;
 
--- The managers decide once, and only on an invitation nobody decided and
--- whose deadline was not recorded as passed.
+-- The managers decide once, and only on an invitation of the vault the
+-- caller locked that nobody decided and whose deadline was not recorded as
+-- passed.
 -- name: VaultInvitationSetManagerDecision :execrows
 UPDATE vault_invitations
 SET manager_decision = sqlc.arg('manager_decision'),
@@ -50,11 +51,13 @@ SET manager_decision = sqlc.arg('manager_decision'),
     manager_decided_at = sqlc.arg('manager_decided_at'),
     updated_at = sqlc.arg('updated_at')
 WHERE invitation_id = sqlc.arg('invitation_id')
+  AND vault_id = sqlc.arg('vault_id')
   AND manager_decision IS NULL
   AND node_rejected_at IS NULL
   AND expired_at IS NULL;
 
--- The managers revoke an acceptance of theirs once.
+-- The managers revoke an acceptance of theirs once, on an invitation of the
+-- vault the caller locked.
 -- name: VaultInvitationSetRevocation :execrows
 UPDATE vault_invitations
 SET revocation_artifact_bytes = sqlc.arg('revocation_artifact_bytes'),
@@ -62,6 +65,7 @@ SET revocation_artifact_bytes = sqlc.arg('revocation_artifact_bytes'),
     revoked_at = sqlc.arg('revoked_at'),
     updated_at = sqlc.arg('updated_at')
 WHERE invitation_id = sqlc.arg('invitation_id')
+  AND vault_id = sqlc.arg('vault_id')
   AND manager_decision = 'accepted'
   AND revoked_at IS NULL;
 

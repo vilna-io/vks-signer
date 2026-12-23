@@ -61,6 +61,7 @@ ALTER TABLE public.vaults DROP CONSTRAINT vaults_expiry_check,
 --     the vault carries the managers' acceptance and no revocation; a joined
 --     row stays joined;
 --   * a seat given up (membership replaced) is not taken back;
+--   * the chain only grows: final_sequence never goes back;
 --   * only a joining row whose managers have decided nothing may be deleted:
 --     a joining node may give up a proposal it only stored;
 --   * the first version (hash, manifest, received and expiry times) never
@@ -99,6 +100,9 @@ BEGIN
     END IF;
     IF OLD.membership = 'replaced' AND NEW.membership <> 'replaced' THEN
         RAISE EXCEPTION 'a seat given up is not taken back' USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.final_sequence < OLD.final_sequence THEN
+        RAISE EXCEPTION 'the chain of a vault never shortens' USING ERRCODE = 'check_violation';
     END IF;
     IF (NEW.vault_hash, NEW.manifest_canonical, NEW.received_at, NEW.expires_at)
        IS DISTINCT FROM (OLD.vault_hash, OLD.manifest_canonical, OLD.received_at, OLD.expires_at) THEN

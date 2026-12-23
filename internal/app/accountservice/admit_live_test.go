@@ -847,7 +847,7 @@ func (l *admitLive) joinedVault(t *testing.T) string {
 
 		entry := &artifacts.LineageEntry{Manifest: proposal.Manifest, Acceptances: nil}
 
-		affected, err = versions.SetVersionStatus(ctx, proposal.VaultHash, vault.VersionStatusFinal,
+		affected, err = versions.SetVersionStatus(ctx, proposal.VaultID, proposal.VaultHash, vault.VersionStatusFinal,
 			null.Null[vault.WithdrawalCause]{}, entry, now)
 		if err == nil && affected != 1 {
 			return werr.Wrapf(errSeedRows, "%d versions made final", affected)

@@ -194,6 +194,9 @@ const (
 	refusedRootChange      = "the first version of a vault is immutable"
 	refusedSeatTakenBack   = "a seat given up is not taken back"
 	refusedFinalDelete     = "a final vault version cannot be deleted"
+	refusedTerminalStatus  = "a final or withdrawn vault version keeps its status"
+	refusedFinalEntry      = "the entry of a final vault version does not change"
+	refusedChainShortened  = "the chain of a vault never shortens"
 	refusedDecidedDelete   = "an invitation with a manager decision cannot be deleted"
 	refusedManagerRewrite  = "a manager decision on an invitation does not change"
 	refusedRevokeRewrite   = "a revocation of an invitation does not change"
@@ -314,6 +317,86 @@ func TestAFinalVersionCannotBeDeleted(t *testing.T) {
 			require.Equal(t, int64(1), affected)
 		})
 	}
+}
+
+// final and withdrawn are terminal statuses, and a final version's entry is
+// the one it was made final with, whoever writes: the signer's grants and the
+// owner alike. A version that is neither moves as before.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestATerminalVersionKeepsItsStatusAndAFinalOneItsEntry(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t)
+	vaultID := schema.vault(t, "accepted")
+	final := schema.version(t, vaultID, 1, "final")
+	withdrawn := schema.version(t, vaultID, 2, "withdrawn")
+	pending := schema.version(t, vaultID, 2, "pending")
+
+	moves := map[string]struct {
+		hash, statement string
+		arguments       []any
+	}{
+		"a final version withdrawn": {final, `UPDATE vault_versions
+			SET status = 'withdrawn', withdrawal_cause = 'rejected', entry_canonical = NULL WHERE vault_hash = $1`, nil},
+		"a withdrawn version pending": {withdrawn, `UPDATE vault_versions
+			SET status = 'pending', withdrawal_cause = NULL WHERE vault_hash = $1`, nil},
+		"a withdrawn version final": {withdrawn, `UPDATE vault_versions
+			SET status = 'final', withdrawal_cause = NULL, entry_canonical = $2 WHERE vault_hash = $1`,
+			[]any{[]byte("another entry")}},
+	}
+
+	for name, move := range moves {
+		for role, conn := range map[string]*pgx.Conn{"signer": schema.signer, "owner": schema.owner} {
+			t.Run(name+" as "+role, func(t *testing.T) {
+				_, err := execInRollback(t, conn, move.statement, append([]any{move.hash}, move.arguments...)...)
+				requireRefusedBy(t, err, refusedTerminalStatus)
+			})
+		}
+	}
+
+	for role, conn := range map[string]*pgx.Conn{"signer": schema.signer, "owner": schema.owner} {
+		t.Run("a final entry rewritten as "+role, func(t *testing.T) {
+			_, err := execInRollback(t, conn,
+				`UPDATE vault_versions SET entry_canonical = $2 WHERE vault_hash = $1`, final, []byte("another entry"))
+			requireRefusedBy(t, err, refusedFinalEntry)
+		})
+	}
+
+	t.Run("an undecided version is made final", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.signer, `UPDATE vault_versions
+			SET status = 'final', entry_canonical = $2, status_at = $3 WHERE vault_hash = $1`,
+			pending, []byte("final entry"), schema.now)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
+}
+
+// A vault's chain only grows: its final sequence never goes back, whoever
+// writes it.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestAVaultChainNeverShortens(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t)
+	vaultID := schema.vault(t, "accepted")
+	_, err := schema.owner.Exec(t.Context(), `UPDATE vaults SET final_sequence = 2 WHERE vault_id = $1`, vaultID)
+	require.NoError(t, err)
+
+	for role, conn := range map[string]*pgx.Conn{"signer": schema.signer, "owner": schema.owner} {
+		t.Run("shortened as "+role, func(t *testing.T) {
+			_, err := execInRollback(t, conn, `UPDATE vaults SET final_sequence = 1 WHERE vault_id = $1`, vaultID)
+			requireRefusedBy(t, err, refusedChainShortened)
+		})
+	}
+
+	t.Run("grown by the signer", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.signer,
+			`UPDATE vaults SET final_sequence = 3 WHERE vault_id = $1`, vaultID)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
 }
 
 func TestAVersionWithADecidedInvitationCannotBeDeleted(t *testing.T) {

@@ -798,8 +798,9 @@ func TestEachRefusalOfADecisionOnALaterVersion(t *testing.T) {
 				_, invitation := pending(t, live)
 				body := decisions.marks(t, invitation.InvitationID)
 				live.seed(t, invitation.VaultID, func(ctx context.Context) error {
-					_, err := postgres.NewVaultVersionRepo(live.owner).SetVersionStatus(ctx, invitation.VaultHash,
-						vault.VersionStatusWithdrawn, null.From(vault.WithdrawalCauseRejected), nil, live.now)
+					_, err := postgres.NewVaultVersionRepo(live.owner).
+						SetVersionStatus(ctx, invitation.VaultID, invitation.VaultHash,
+							vault.VersionStatusWithdrawn, null.From(vault.WithdrawalCauseRejected), nil, live.now)
 
 					return err
 				})
@@ -812,8 +813,9 @@ func TestEachRefusalOfADecisionOnALaterVersion(t *testing.T) {
 
 				_, invitation := pending(t, live)
 				live.seed(t, invitation.VaultID, func(ctx context.Context) error {
-					_, err := postgres.NewVaultVersionRepo(live.owner).SetVersionStatus(ctx, invitation.VaultHash,
-						vault.VersionStatusWithdrawn, null.From(vault.WithdrawalCauseSiblingFinal), nil, live.now)
+					_, err := postgres.NewVaultVersionRepo(live.owner).
+						SetVersionStatus(ctx, invitation.VaultID, invitation.VaultHash,
+							vault.VersionStatusWithdrawn, null.From(vault.WithdrawalCauseSiblingFinal), nil, live.now)
 
 					return err
 				})

@@ -75,16 +75,31 @@ COMMENT ON INDEX public.vault_versions_predecessor_idx IS 'Serves the siblings o
 -- the version. Provisional rows have no invitation and stay deletable; a
 -- lineage that lost an entry no longer leads to its proposal, so finality is
 -- refused rather than granted on a broken lineage.
+--
+-- final and withdrawn are terminal: a version in either keeps its status, so
+-- the node's chain is never rewritten and a version it gave up is never
+-- decided again. A final version keeps the entry it was made final with, the
+-- acceptances it rests on. Every other status moves as the signer's
+-- statements move it.
 CREATE FUNCTION public.vault_versions_guard() RETURNS trigger LANGUAGE plpgsql AS $function$
 BEGIN
-    IF OLD.status = 'final' THEN
-        RAISE EXCEPTION 'a final vault version cannot be deleted' USING ERRCODE = 'check_violation';
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.status = 'final' THEN
+            RAISE EXCEPTION 'a final vault version cannot be deleted' USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN OLD;
     END IF;
-    RETURN OLD;
+    IF OLD.status IN ('final', 'withdrawn') AND NEW.status <> OLD.status THEN
+        RAISE EXCEPTION 'a final or withdrawn vault version keeps its status' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.status = 'final' AND NEW.entry_canonical IS DISTINCT FROM OLD.entry_canonical THEN
+        RAISE EXCEPTION 'the entry of a final vault version does not change' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
 END
 $function$;
 
-CREATE TRIGGER vault_versions_guard BEFORE DELETE ON public.vault_versions FOR EACH ROW EXECUTE FUNCTION public.vault_versions_guard();
+CREATE TRIGGER vault_versions_guard BEFORE UPDATE OR DELETE ON public.vault_versions FOR EACH ROW EXECUTE FUNCTION public.vault_versions_guard();
 
 -- The signer process stores versions and moves them; the API reads them. The
 -- API records a manager's decision on the invitation, never on the version.

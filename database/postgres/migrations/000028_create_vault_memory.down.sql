@@ -19,6 +19,7 @@ BEGIN
 END;
 $$;
 
+DROP INDEX public.accounts_vault_live_idx;
 DROP TABLE public.vault_pending_lineages;
 DROP TABLE public.vault_hash_only_acceptances;
 DROP TABLE public.vault_removal_records;

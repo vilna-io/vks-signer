@@ -1379,3 +1379,27 @@ func TestADeadlineRefusalThatNoLongerHoldsUnderTheLockSaysSo(t *testing.T) {
 	require.Zero(t, live.signer.calls())
 	require.Empty(t, live.events(t))
 }
+
+// A joining vault whose managers decided nothing stays deletable whatever
+// else the node keeps there -- here its own acceptance, known only by hash,
+// of a version it never saw -- so the node's own rejection in it names no
+// vault in the audit chain, exactly as a withdrawal there does.
+func TestAnOwnRejectionInADeletableJoiningVaultNamesNoVault(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	path := live.newcomer(t)
+
+	unseen := hashOf("a version the node never saw")
+	live.seed(t, path.vaultID, func(ctx context.Context) error {
+		return postgres.NewVaultVersionRepo(live.owner).InsertHashOnly(ctx, path.vaultID,
+			vault.HashOnly{VaultHash: unseen, Sequence: null.Null[uint64]{}},
+			[]byte("the node's acceptance of "+unseen), live.now)
+	})
+	require.False(t, live.memory(t, path.vaultID).HasManagerDecision())
+
+	live.now = live.now.Add(time.Minute)
+	require.Equal(t, vault.HandlingRejectedByNode, live.stop(t, path.proposal).Handling)
+
+	require.Empty(t, live.eventsOf(t, path.vaultID), "a rejection in a deletable joining vault named the vault")
+}

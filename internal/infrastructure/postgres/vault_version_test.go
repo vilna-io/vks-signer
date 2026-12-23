@@ -720,8 +720,15 @@ func TestAFinalOrWithdrawnVersionDoesNotMove(t *testing.T) {
 
 	store.asWorker(t, parent.VaultID, func(ctx context.Context) error {
 		for _, row := range []stored{final, withdrawn} {
-			moved, err := store.versions.SetVersionStatus(ctx, row.version.VaultHash, vault.VersionStatusPending,
-				null.Null[vault.WithdrawalCause]{}, nil, store.now)
+			moved, err := store.versions.SetVersionStatus(
+				ctx,
+				row.version.VaultID,
+				row.version.VaultHash,
+				vault.VersionStatusPending,
+				null.Null[vault.WithdrawalCause]{},
+				nil,
+				store.now,
+			)
 			require.NoError(t, err)
 			require.Equal(t, int64(0), moved, "%s moved", row.version.Status)
 		}
@@ -735,6 +742,59 @@ func TestAFinalOrWithdrawnVersionDoesNotMove(t *testing.T) {
 		require.True(t, found)
 		require.Equal(t, row.version.Status, version.Status)
 	}
+}
+
+// The statements that move a version, record the managers' decision and
+// record their revocation act only within the vault the caller names: given
+// another vault's identifier, each writes nothing.
+func TestAVersionAndItsInvitationMoveOnlyUnderTheirOwnVault(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	parent := store.acceptedVault(t)
+	other := store.acceptedVault(t)
+	pending := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusPending, store.now)
+	accepted := store.proposal(t, parent.VaultID, parent.VaultHash, 1, vault.VersionStatusPending, store.now)
+	acceptedInvitation := store.managerDecides(t, accepted, vault.InvitationStateAccepted)
+
+	store.asWorker(t, other.VaultID, func(ctx context.Context) error {
+		moved, err := store.versions.SetVersionStatus(ctx, other.VaultID, pending.version.VaultHash,
+			vault.VersionStatusWithdrawn, null.From(vault.WithdrawalCauseRejected), nil, store.now)
+		require.Equal(t, int64(0), moved, "a version moved under another vault")
+
+		return err
+	})
+
+	decided := pending.invitation
+	decided.VaultID = other.VaultID
+	decided.State = vault.InvitationStateAccepted
+	decided.Manager = &vault.StoredAcceptance{
+		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager accepted"),
+		ArtifactHash: hashOf("manager accepted"), DecidedAt: store.now,
+	}
+
+	revoked := acceptedInvitation
+	revoked.VaultID = other.VaultID
+	revoked.Revocation = &vault.StoredAcceptance{
+		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("revocation"),
+		ArtifactHash: hashOf("revocation"), DecidedAt: store.now,
+	}
+
+	store.asAPI(t, other.VaultID, func(ctx context.Context) error {
+		affected, err := store.apiVersions.SetManagerDecision(ctx, decided)
+		require.NoError(t, err)
+		require.Equal(t, int64(0), affected, "a decision was recorded under another vault")
+
+		affected, err = store.apiVersions.SetRevocation(ctx, revoked)
+		require.Equal(t, int64(0), affected, "a revocation was recorded under another vault")
+
+		return err
+	})
+
+	version, found, err := store.versions.VersionByHash(t.Context(), pending.version.VaultHash)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, vault.VersionStatusPending, version.Status)
 }
 
 // An invitation received at or after its deadline is stored open, like one
@@ -1306,9 +1366,15 @@ func TestJoinChainMovesOnlyAJoiningVault(t *testing.T) {
 
 	proposal := store.proposal(t, joining.VaultID, joining.VaultHash, 1, vault.VersionStatusPending, store.now)
 	store.asWorker(t, joining.VaultID, func(ctx context.Context) error {
-		moved, err := store.versions.SetVersionStatus(ctx, proposal.version.VaultHash, vault.VersionStatusFinal,
-			null.Null[vault.WithdrawalCause]{}, &artifacts.LineageEntry{Manifest: proposal.version.Manifest},
-			store.now)
+		moved, err := store.versions.SetVersionStatus(
+			ctx,
+			proposal.version.VaultID,
+			proposal.version.VaultHash,
+			vault.VersionStatusFinal,
+			null.Null[vault.WithdrawalCause]{},
+			&artifacts.LineageEntry{Manifest: proposal.version.Manifest},
+			store.now,
+		)
 		require.Equal(t, int64(1), moved)
 
 		return err
@@ -1423,8 +1489,15 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	final := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusPending, minute(2))
 	store.managerDecides(t, final, vault.InvitationStateAccepted)
 	store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
-		_, err := store.versions.SetVersionStatus(ctx, final.version.VaultHash, vault.VersionStatusFinal,
-			null.Null[vault.WithdrawalCause]{}, &artifacts.LineageEntry{Manifest: final.version.Manifest}, minute(2))
+		_, err := store.versions.SetVersionStatus(
+			ctx,
+			final.version.VaultID,
+			final.version.VaultHash,
+			vault.VersionStatusFinal,
+			null.Null[vault.WithdrawalCause]{},
+			&artifacts.LineageEntry{Manifest: final.version.Manifest},
+			minute(2),
+		)
 
 		return err
 	})

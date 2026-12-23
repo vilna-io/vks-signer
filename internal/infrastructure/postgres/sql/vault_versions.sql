@@ -58,8 +58,9 @@ INSERT INTO vault_versions (
 -- A final version stays final: the node's chain is never rewritten. A
 -- withdrawn version stays withdrawn: it can no longer become final, and
 -- moving it back would let a version the node gave up be decided again. The
--- statement leaves both alone. Only a provisional row names the proposal it
--- leads to, so every move clears that name.
+-- statement leaves both alone (and the guard refuses moving either). Only a
+-- provisional row names the proposal it leads to, so every move clears that
+-- name. The version moves only within the vault the caller locked.
 -- name: VaultVersionUpdateStatus :execrows
 UPDATE vault_versions
 SET status = sqlc.arg('status'),
@@ -68,6 +69,7 @@ SET status = sqlc.arg('status'),
     bound_to_hash = NULL,
     status_at = sqlc.arg('status_at')
 WHERE vault_hash = sqlc.arg('vault_hash')
+  AND vault_id = sqlc.arg('vault_id')
   AND status NOT IN ('final', 'withdrawn');
 
 -- Hashes among the given ones already stored as anything but a lineage entry

@@ -240,11 +240,12 @@ func (r *VaultVersionRepo) InsertVersion(ctx context.Context, v vault.Version) e
 	return nil
 }
 
-// SetVersionStatus moves a stored version and reports whether it moved. A
-// final version and a withdrawn version never move; a provisional row loses
-// the proposal it named.
+// SetVersionStatus moves a stored version of vaultID and reports whether it
+// moved. A final version and a withdrawn version never move; a provisional
+// row loses the proposal it named. A version of another vault never moves.
 func (r *VaultVersionRepo) SetVersionStatus(
 	ctx context.Context,
+	vaultID ids.VaultID,
 	vaultHash string,
 	status vault.VersionStatus,
 	cause null.Null[vault.WithdrawalCause],
@@ -253,7 +254,7 @@ func (r *VaultVersionRepo) SetVersionStatus(
 ) (int64, error) {
 	client := r.TxClient(ctx)
 
-	params, err := r.encoder.VersionStatus(vaultHash, status, cause, entry, changedAt)
+	params, err := r.encoder.VersionStatus(vaultID, vaultHash, status, cause, entry, changedAt)
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding vault version status")
 	}

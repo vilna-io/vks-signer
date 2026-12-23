@@ -577,6 +577,7 @@ SET manager_decision = $1,
     manager_decided_at = $4,
     updated_at = $5
 WHERE invitation_id = $6
+  AND vault_id = $7
   AND manager_decision IS NULL
   AND node_rejected_at IS NULL
   AND expired_at IS NULL
@@ -589,10 +590,12 @@ type VaultInvitationSetManagerDecisionParams struct {
 	ManagerDecidedAt     pgtype.Timestamptz `db:"manager_decided_at"`
 	UpdatedAt            pgtype.Timestamptz `db:"updated_at"`
 	InvitationID         uuid.UUID          `db:"invitation_id"`
+	VaultID              uuid.UUID          `db:"vault_id"`
 }
 
-// The managers decide once, and only on an invitation nobody decided and
-// whose deadline was not recorded as passed.
+// The managers decide once, and only on an invitation of the vault the
+// caller locked that nobody decided and whose deadline was not recorded as
+// passed.
 func (q *Queries) VaultInvitationSetManagerDecision(ctx context.Context, db DBTX, arg VaultInvitationSetManagerDecisionParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultInvitationSetManagerDecision,
 		arg.ManagerDecision,
@@ -601,6 +604,7 @@ func (q *Queries) VaultInvitationSetManagerDecision(ctx context.Context, db DBTX
 		arg.ManagerDecidedAt,
 		arg.UpdatedAt,
 		arg.InvitationID,
+		arg.VaultID,
 	)
 	if err != nil {
 		return 0, err
@@ -655,6 +659,7 @@ SET revocation_artifact_bytes = $1,
     revoked_at = $3,
     updated_at = $4
 WHERE invitation_id = $5
+  AND vault_id = $6
   AND manager_decision = 'accepted'
   AND revoked_at IS NULL
 `
@@ -665,9 +670,11 @@ type VaultInvitationSetRevocationParams struct {
 	RevokedAt               pgtype.Timestamptz `db:"revoked_at"`
 	UpdatedAt               pgtype.Timestamptz `db:"updated_at"`
 	InvitationID            uuid.UUID          `db:"invitation_id"`
+	VaultID                 uuid.UUID          `db:"vault_id"`
 }
 
-// The managers revoke an acceptance of theirs once.
+// The managers revoke an acceptance of theirs once, on an invitation of the
+// vault the caller locked.
 func (q *Queries) VaultInvitationSetRevocation(ctx context.Context, db DBTX, arg VaultInvitationSetRevocationParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultInvitationSetRevocation,
 		arg.RevocationArtifactBytes,
@@ -675,6 +682,7 @@ func (q *Queries) VaultInvitationSetRevocation(ctx context.Context, db DBTX, arg
 		arg.RevokedAt,
 		arg.UpdatedAt,
 		arg.InvitationID,
+		arg.VaultID,
 	)
 	if err != nil {
 		return 0, err

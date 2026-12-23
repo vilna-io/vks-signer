@@ -140,6 +140,15 @@ CREATE INDEX vault_pending_lineages_received_idx ON public.vault_pending_lineage
 
 COMMENT ON INDEX public.vault_pending_lineages_received_idx IS 'Serves the eviction of the oldest held lineage.';
 
+-- The accounts of one vault that hold or are generating a key, by account:
+-- the read that names the accounts a later version would leave unable to
+-- sign. The predicate is the read's own. accounts holds one row per account
+-- of this node, so the index is built inside the file's lock and statement
+-- timeouts; a write to accounts waits for it at most that long.
+CREATE INDEX accounts_vault_live_idx ON public.accounts USING btree (vault_id, account_id) WHERE (state = ANY (ARRAY['provisioning'::text, 'active'::text]));
+
+COMMENT ON INDEX public.accounts_vault_live_idx IS 'Serves the provisioning and active accounts of one vault, by account.';
+
 -- The API reads the vault memory, records the participants of a version its
 -- managers accept and records a confirmed removal. The signer process records
 -- the rest; it deletes only what it may evict or clear. Neither role may

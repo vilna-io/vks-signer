@@ -432,7 +432,8 @@ func (s *Versions) join(
 
 // finalEntry makes one stored lineage entry final with the entry it holds.
 func (s *Versions) finalEntry(ctx context.Context, entry artifacts.LineageEntry, changedAt time.Time) error {
-	moved, err := s.versions.SetVersionStatus(ctx, entry.Manifest.Hash(), vault.VersionStatusFinal,
+	moved, err := s.versions.SetVersionStatus(ctx, ids.VaultID(entry.Manifest.VaultID), entry.Manifest.Hash(),
+		vault.VersionStatusFinal,
 		null.Null[vault.WithdrawalCause]{}, &entry, changedAt)
 	if err != nil {
 		return werr.Wrapf(err, "making a lineage entry final")
@@ -452,7 +453,7 @@ func (s *Versions) finalRow(
 	switch storedTimes(memory, hash) {
 	case 0:
 	case 1:
-		moved, err := s.versions.SetVersionStatus(ctx, hash, vault.VersionStatusFinal,
+		moved, err := s.versions.SetVersionStatus(ctx, ids.VaultID(version.VaultID), hash, vault.VersionStatusFinal,
 			null.Null[vault.WithdrawalCause]{}, &entry, changedAt)
 		if err != nil {
 			return werr.Wrapf(err, "making the version final")
@@ -650,7 +651,7 @@ func (s *Versions) withdrawRow(
 	cause vault.WithdrawalCause,
 	changedAt time.Time,
 ) (change, error) {
-	moved, err := s.versions.SetVersionStatus(ctx, version.VaultHash, vault.VersionStatusWithdrawn,
+	moved, err := s.versions.SetVersionStatus(ctx, row.VaultID, version.VaultHash, vault.VersionStatusWithdrawn,
 		null.From(cause), nil, changedAt)
 	if err != nil {
 		return change{}, werr.Wrapf(err, "withdrawing the version")
@@ -676,7 +677,7 @@ func (s *Versions) withdrawRow(
 	// A joining vault whose managers decided nothing stays deletable, so
 	// nothing that cannot be deleted names it: the link names the node, and
 	// its payload is the node's own rejection.
-	if row.State == vault.StateJoining && !memory.HasManagerDecision() {
+	if namesNoVault(row.State, memory) {
 		payload := version.VaultHash
 		if rejection != nil {
 			payload = rejection.ArtifactHash
@@ -690,6 +691,13 @@ func (s *Versions) withdrawRow(
 	pending.record(audit.VaultSubject(row.VaultID), audit.EventTypeVaultVersionWithdrawn, version.VaultHash)
 
 	return pending, nil
+}
+
+// namesNoVault reports a vault in state that the node may still delete -- one
+// it is joining whose managers decided nothing -- which no audit link may name,
+// since a link cannot be deleted with it.
+func namesNoVault(state vault.State, memory vault.Memory) bool {
+	return state == vault.StateJoining && !memory.HasManagerDecision()
 }
 
 // placement is where a conflicting version stands against the node's chain:

@@ -72,6 +72,10 @@ CREATE INDEX vault_invitations_page_idx ON public.vault_invitations USING btree 
 
 COMMENT ON INDEX public.vault_invitations_page_idx IS 'Serves deterministic manager invitation pages ordered by received time and identifier.';
 
+CREATE INDEX vault_invitations_vault_idx ON public.vault_invitations USING btree (vault_id);
+
+COMMENT ON INDEX public.vault_invitations_vault_idx IS 'Serves the invitations of one vault, read with its memory and by the vault guard.';
+
 CREATE INDEX vault_invitations_due_idx ON public.vault_invitations USING btree (expires_at, invitation_id) WHERE (state = 'pending'::text);
 
 COMMENT ON INDEX public.vault_invitations_due_idx IS 'Serves the deadline sweep: invitations still pending, by deadline.';
