@@ -393,9 +393,11 @@ func TestALayoutTwoFirstVersionIsNotStored(t *testing.T) {
 	require.Empty(t, auditor.appends)
 }
 
-// A later version of a vault this signer does not know is not mistaken for a
-// new vault's first version.
-func TestALayoutTwoLaterVersionIsNotStoredAsAFirstVersion(t *testing.T) {
+// A later version takes the version path (Versions.Invited, which the signer
+// process routes every second-layout version of sequence 1 and above to),
+// never the first-version path: announced here it is refused, so it is not
+// mistaken for a new vault's first version.
+func TestALayoutTwoLaterVersionTakesTheVersionPath(t *testing.T) {
 	t.Parallel()
 
 	manager := &testManager{}

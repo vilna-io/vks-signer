@@ -41,8 +41,9 @@ import (
 // composed and logged once at start, before the graph exists. The chain set
 // arrives beside it, and it is the one the announcement was composed from:
 // the families this build announces are the families this graph serves, from
-// one ProvideChainSet call rather than two.
-func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, chains chain.Set, announcement pairing.Announcement) *announcementresponder.Supervisor {
+// one ProvideChainSet call rather than two. A service that refuses to be
+// composed (a dependency it requires is missing) is an error of the boot.
+func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, chains chain.Set, announcement pairing.Announcement) (*announcementresponder.Supervisor, error) {
 	backend := ProvideBackend()
 	dialer := ProvideDialer(session, backend, hubTransport)
 	handle := ProvideHandle(pool)
@@ -63,7 +64,33 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	v := ProvideClock()
 	announcements := vaultservice.NewAnnouncements(vaultserviceManager, announcementRepository, auditAppender, announcementIdentity, v)
 	vaults := announcementresponder2.ProvideVaults(announcements)
+	chainManager := vaultservice.ProvideChainManager(manager)
 	vaultVersionRepo := postgres.NewVaultVersionRepo(handle)
+	versionStore := vaultservice.ProvideVersionStore(vaultVersionRepo)
+	vaultRecords := vaultservice.ProvideVaultRecords(vaultVersionRepo)
+	heldLineages := vaultservice.ProvideHeldLineages(vaultVersionRepo)
+	chainVaults := vaultservice.ProvideChainVaults(vaultRepo)
+	vaultPlaneStore := announcementresponder2.ProvideVaultPlaneStore(vaultRepo, vaultVersionRepo)
+	vaultPlane := announcementresponder2.NewVaultPlane(vaultPlaneStore, v)
+	conflictReporter := announcementresponder2.ProvideConflictReporter(vaultPlane)
+	lineageRequester := announcementresponder2.ProvideLineageRequester(vaultPlane)
+	versionsParams := vaultservice.VersionsParams{
+		Manager:   chainManager,
+		Versions:  versionStore,
+		Records:   vaultRecords,
+		Lineages:  heldLineages,
+		Vaults:    chainVaults,
+		Auditor:   auditAppender,
+		Identity:  announcementIdentity,
+		Reporter:  conflictReporter,
+		Requester: lineageRequester,
+		Now:       v,
+	}
+	versions, err := vaultservice.NewVersions(versionsParams)
+	if err != nil {
+		return nil, err
+	}
+	vaultVersions := announcementresponder2.ProvideVaultVersions(versions)
 	versionReader := announcementresponder2.ProvideVersionReader(vaultVersionRepo)
 	accountserviceManager := accountservice.ProvideManager(manager)
 	accountRepo := postgres.NewAccountRepo(handle)
@@ -148,6 +175,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	closer := ProvideCloser(lifecycle)
 	dependencies := announcementresponder2.Dependencies{
 		Vaults:         vaults,
+		Versions:       vaultVersions,
 		AcceptedVaults: versionReader,
 		Accounts:       announcementresponderAccounts,
 		Admissions:     announcementresponderAdmissions,
@@ -168,8 +196,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	hubSupportRepo := postgres.NewHubSupportRepo(handle)
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
-	vaultPlaneStore := announcementresponder2.ProvideVaultPlaneStore(vaultRepo, vaultVersionRepo)
-	vaultPlane := announcementresponder2.NewVaultPlane(vaultPlaneStore, v)
 	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
 	announcementresponderDependencies := announcementresponder.Dependencies{
@@ -188,7 +214,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Announcement: announcement,
 	}
 	supervisor := announcementresponder.NewSupervisor(announcementresponderDependencies, track)
-	return supervisor
+	return supervisor, nil
 }
 
 // WireReconciler builds only the ceremony service needed before readiness.

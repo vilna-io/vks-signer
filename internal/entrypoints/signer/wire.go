@@ -39,7 +39,8 @@ import (
 // composed and logged once at start, before the graph exists. The chain set
 // arrives beside it, and it is the one the announcement was composed from:
 // the families this build announces are the families this graph serves, from
-// one ProvideChainSet call rather than two.
+// one ProvideChainSet call rather than two. A service that refuses to be
+// composed (a dependency it requires is missing) is an error of the boot.
 func Wire(
 	pool *pgxpool.Pool,
 	custodian *keyprotector.SignerCustodian,
@@ -48,7 +49,7 @@ func Wire(
 	hubTransport credentials.TransportCredentials,
 	chains chain.Set,
 	announcement pairing.Announcement,
-) *announcementresponder.Supervisor {
+) (*announcementresponder.Supervisor, error) {
 	panic(wire.Build(
 		postgres.ProviderSet,
 
@@ -56,6 +57,7 @@ func Wire(
 		auditservice.SignerProviderSet,
 		transactionservice.AnnouncementsProviderSet,
 		vaultservice.AnnouncementsProviderSet,
+		vaultservice.VersionsProviderSet,
 
 		ProvideAdmissions,
 		ProvideCeremonies,

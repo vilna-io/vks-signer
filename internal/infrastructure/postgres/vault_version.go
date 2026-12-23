@@ -51,14 +51,16 @@ type VaultVersionRepo struct {
 
 // ErrHeldLineageBusy is returned, wrapped, by HoldLineage when another unit
 // holds the lineage already held for the vault, which it is deleting. Nothing
-// is held; the lineage may be held again once that unit has ended.
-var ErrHeldLineageBusy = errors.New("the lineage held for the vault is being changed by another unit")
+// is held; the lineage may be held again once that unit has ended. It is the
+// domain's sentinel, so the application layer recognises it.
+var ErrHeldLineageBusy = vault.ErrHeldLineageBusy
 
 // ErrLineageEntryAlreadyStored is returned, wrapped, by UpsertProvisional
 // when an entry of the lineage is already stored as a version of its own (a
 // proposal, a final version, anything but a lineage entry of this vault).
-// Nothing is stored then: an entry is never written over such a row.
-var ErrLineageEntryAlreadyStored = errors.New("a lineage entry is already stored as a version of its own")
+// Nothing is stored then: an entry is never written over such a row. It is
+// the domain's sentinel, so the application layer recognises it.
+var ErrLineageEntryAlreadyStored = vault.ErrLineageEntryStored
 
 func NewVaultVersionRepo(handle Handle) *VaultVersionRepo {
 	return &VaultVersionRepo{

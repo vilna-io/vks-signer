@@ -741,6 +741,52 @@ func (f *fakeVaults) Announce(_ context.Context, manifest artifacts.VaultManifes
 	return f.value, nil
 }
 
+// fakeVersions records what reaches the later-version path and answers with
+// a canned outcome.
+type fakeVersions struct {
+	mu sync.Mutex
+
+	invited   []artifacts.VaultManifest
+	lineages  [][]artifacts.LineageEntry
+	decisions [][]artifact.Signed
+	vaultIDs  []ids.VaultID
+	handled   vault.Handled
+	err       error
+}
+
+func (f *fakeVersions) Invited(_ context.Context, manifest artifacts.VaultManifest) (vault.Handled, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.invited = append(f.invited, manifest)
+
+	return f.handled, f.err
+}
+
+func (f *fakeVersions) Lineage(
+	_ context.Context, vaultID ids.VaultID, entries []artifacts.LineageEntry,
+) (vault.Handled, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.vaultIDs = append(f.vaultIDs, vaultID)
+	f.lineages = append(f.lineages, entries)
+
+	return f.handled, f.err
+}
+
+func (f *fakeVersions) OwnDecisions(
+	_ context.Context, vaultID ids.VaultID, decisions []artifact.Signed,
+) (vault.Handled, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.vaultIDs = append(f.vaultIDs, vaultID)
+	f.decisions = append(f.decisions, decisions)
+
+	return f.handled, f.err
+}
+
 // fakeAcceptedVaults resolves vault versions by hash: byHash holds vault rows,
 // read as their first version, and later the later versions the node stored.
 type fakeAcceptedVaults struct {
@@ -914,6 +960,7 @@ func (f *fixture) laterVersion(t *testing.T, status vault.VersionStatus) vault.V
 
 type harness struct {
 	vaults         *fakeVaults
+	versions       *fakeVersions
 	acceptedVaults *fakeAcceptedVaults
 	accounts       *fakeAccounts
 	admissions     *stubAdmissions
@@ -933,6 +980,7 @@ func newHarness(t *testing.T) *harness {
 	// test, and the zero value is what each of them starts from.
 	h := &harness{
 		vaults:         new(fakeVaults),
+		versions:       new(fakeVersions),
 		acceptedVaults: new(fakeAcceptedVaults),
 		accounts:       new(fakeAccounts),
 		admissions:     new(stubAdmissions),
@@ -949,6 +997,7 @@ func newHarness(t *testing.T) *harness {
 	h.relay = workersannouncementresponder.NewRelay(fakeEnvelopes{}, h.ceremonies, testNow)
 	h.worker = newWorker(workersannouncementresponder.Dependencies{
 		Vaults:         h.vaults,
+		Versions:       h.versions,
 		AcceptedVaults: h.acceptedVaults,
 		Accounts:       h.accounts,
 		Admissions:     h.admissions,

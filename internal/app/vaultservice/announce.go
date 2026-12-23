@@ -187,12 +187,8 @@ func (a *Announcements) settleLostInsert(ctx context.Context, candidate *vault.V
 		return werr.Wrapf(err, "reading the vault that took the identifier")
 	}
 
-	if found && existing.SameImmutableInput(candidate) {
-		return nil
-	}
-
 	if found {
-		return werr.Wrapf(errorz.VaultImmutableMismatch, "vault id was reused with different immutable input")
+		return settledByID(existing, candidate)
 	}
 
 	existing, found, err = a.repo.GetByVaultHash(ctx, candidate.VaultHash)
@@ -211,6 +207,30 @@ func (a *Announcements) settleLostInsert(ctx context.Context, candidate *vault.V
 	return werr.Wrapf(errorz.StorageFailure, "vault insert conflicted with a row no longer readable")
 }
 
+// settledByID settles a vault insert the vault id refused: nil when the row
+// is this manifest's own, a conflict otherwise.
+func settledByID(existing, candidate *vault.Vault) error {
+	switch {
+	case existing.State == vault.StateJoining:
+		return joiningRefusal()
+	case existing.SameImmutableInput(candidate):
+		return nil
+	default:
+		return werr.Wrapf(errorz.VaultImmutableMismatch, "vault id was reused with different immutable input")
+	}
+}
+
+// joiningRefusal refuses a first version announced for a vault the node is
+// joining through a later version. The row holds the first version of the
+// lineage the node joins through, not a vault of the node's, so it is never
+// answered as one; the refusal is the conflict the announce path records,
+// marked so that its record names no vault: nothing that cannot be deleted
+// may name a vault whose managers have not decided.
+func joiningRefusal() error {
+	return werr.Wrapf(errors.Join(errorz.VaultImmutableMismatch, vault.ErrVaultJoining),
+		"the vault id names a vault this signer is joining through a later version")
+}
+
 // findMatchingManifest answers the vault a manifest's hash names, or nil.
 // SameManifest is compared rather than trusted: the find is by hash, so a
 // row that matches the hash but not the bytes would be a collision survivor
@@ -222,6 +242,9 @@ func (a *Announcements) findMatchingManifest(
 	existing, found, err := a.repo.GetByVaultHash(ctx, manifest.Hash())
 	if err != nil {
 		return nil, werr.Wrapf(err, "finding vault manifest")
+	}
+	if found && existing.State == vault.StateJoining {
+		return nil, joiningRefusal()
 	}
 	if found && !existing.HoldsManifest(manifest) {
 		// workers/announcementresponder's Announce escape path (conflicting()) classifies
@@ -246,7 +269,9 @@ func (a *Announcements) findMatchingManifest(
 //
 // A vault's first version is stored in the first layout only: the vault row
 // keeps no seats, sequence or predecessor, and a later version announced here
-// would otherwise be taken for the first version of a vault never seen.
+// would otherwise be taken for the first version of a vault never seen. The
+// signer process routes a later version to Versions.Invited instead, so one
+// that reaches this gate is refused.
 func (a *Announcements) gateManifest(ctx context.Context, manifest artifacts.VaultManifest) error {
 	if manifest.Version != artifacts.VaultManifestVersion1 {
 		return werr.Wrapf(errorz.VaultManifestInvalid, "the announced vault manifest is not in the first layout")

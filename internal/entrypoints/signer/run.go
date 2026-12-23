@@ -260,7 +260,10 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		Strs("capabilities", pairing.CapabilityNames(announcement.Capabilities)).
 		Msg("announcing this release to the Hub")
 
-	supervisor := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport, chains, announcement)
+	supervisor, err := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport, chains, announcement)
+	if err != nil {
+		return werr.Wrapf(err, "composing the signer process")
+	}
 
 	if observe.supervisor != nil {
 		observe.supervisor(supervisor)

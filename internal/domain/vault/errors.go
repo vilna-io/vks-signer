@@ -20,3 +20,18 @@ var ErrInvalidProposal = errors.New("the proposed vault version cannot be judged
 // first-layout first version, or it does not end at the version the proposal
 // follows.
 var ErrLineageMismatch = errors.New("the lineage does not lead to the proposed version")
+
+// ErrHeldLineageBusy reports that another unit holds the lineage already held
+// for the vault, which it is deleting. Nothing is held; the lineage may be
+// held again once that unit has ended.
+var ErrHeldLineageBusy = errors.New("the lineage held for the vault is being changed by another unit")
+
+// ErrLineageEntryStored reports a lineage entry already stored as a version
+// of its own (a proposal, a final version, anything but a lineage entry of
+// the vault). Nothing is stored: an entry is never written over such a row.
+var ErrLineageEntryStored = errors.New("a lineage entry is already stored as a version of its own")
+
+// ErrVaultJoining reports a first version announced for a vault id the node
+// holds as a vault it is joining through a later version: a vault has one
+// first version, and the one the node holds came with the lineage.
+var ErrVaultJoining = errors.New("the vault id names a vault this node is joining through a later version")

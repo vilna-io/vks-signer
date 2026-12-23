@@ -48,10 +48,14 @@ SET state = sqlc.arg('state'),
     updated_at = sqlc.arg('updated_at')
 WHERE vault_id = sqlc.arg('vault_id');
 
+-- The managers' vault list and its total. A vault this node is only joining
+-- through a later version is not one of its vaults: it is listed only through
+-- the invitations to its proposals, whatever states the filter names.
 -- name: VaultSelectAll :many
 SELECT *
 FROM vaults
-WHERE coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[])
+WHERE state <> 'joining'
+  AND (coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[]))
 ORDER BY
     CASE WHEN sqlc.arg('order_by')::text = 'received_at' AND NOT sqlc.arg('order_desc')::boolean
         THEN received_at END ASC,
@@ -72,7 +76,8 @@ LIMIT sqlc.arg('page_limit')::bigint OFFSET sqlc.arg('page_offset')::bigint;
 -- name: VaultCount :one
 SELECT count(*)
 FROM vaults
-WHERE coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[]);
+WHERE state <> 'joining'
+  AND (coalesce(cardinality(sqlc.arg('states')::text[]), 0) = 0 OR state = ANY(sqlc.arg('states')::text[]));
 
 -- The sweep half of the expiry rule: an invitation whose window elapsed
 -- without a manager decision expires in the database, not only in the code

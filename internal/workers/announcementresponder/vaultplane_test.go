@@ -716,13 +716,15 @@ func TestTheVaultPlaneIsSafeWhileSessionsComeAndGo(t *testing.T) {
 	group.Wait()
 }
 
-// The three vault classes reach the worker and are understood, and nothing
-// is answered for them yet: an unanswered control stays due at the Hub.
-func TestTheVaultClassesAreUnderstoodAndLeftUnanswered(t *testing.T) {
+// The vault revision classes are never answered: a notice reaches no
+// dependency of the worker yet, and a lineage and the node's own decisions
+// reach the later-version path and nothing else.
+func TestTheVaultClassesAreLeftUnanswered(t *testing.T) {
 	t.Parallel()
 
-	// These classes reach no dependency of the worker.
-	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{})
+	versions := new(fakeVersions)
+	versions.handled = vault.HandledAs(vault.HandlingIgnored)
+	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{Versions: versions})
 
 	vaultID := newVault()
 
@@ -739,6 +741,9 @@ func TestTheVaultClassesAreUnderstoodAndLeftUnanswered(t *testing.T) {
 		require.NoError(t, err, "class %s", control.Class)
 		require.Nil(t, answer, "class %s", control.Class)
 	}
+
+	require.Equal(t, []ids.VaultID{vaultID, vaultID}, versions.vaultIDs)
+	require.Empty(t, versions.invited)
 }
 
 // A panic in the attach pass is contained like a strand's own: it reaches

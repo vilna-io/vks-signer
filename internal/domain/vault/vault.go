@@ -127,6 +127,30 @@ func NewVault(params Params, now time.Time) (*Vault, error) {
 	}, nil
 }
 
+// NewJoining is the row of a vault this node takes part in only from a later
+// version on: state joining, holding root -- the first version of the lineage
+// that leads it to a proposal -- received now, with no decision, a member
+// whose chain reaches nothing yet. The first version's own window may have
+// closed long ago; the row keeps it as it is.
+func NewJoining(root artifacts.VaultManifest, now time.Time) *Vault {
+	return &Vault{
+		VaultID:    ids.VaultID(root.VaultID),
+		State:      StateJoining,
+		VaultHash:  root.Hash(),
+		Manifest:   root,
+		ReceivedAt: now,
+		ExpiresAt:  time.UnixMilli(root.ExpiresAtUnixMs).UTC(),
+		DecidedAt:  null.Null[time.Time]{},
+		Acceptance: nil,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+
+		FinalSequence:      0,
+		Membership:         MembershipMember,
+		RestoredFromBackup: false,
+	}
+}
+
 // Clone returns a deep copy, safe to hand to a path that mutates decision
 // fields without exposing the caller's copy to the change.
 func (v *Vault) Clone() *Vault {

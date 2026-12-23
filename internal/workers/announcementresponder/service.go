@@ -3,6 +3,7 @@ package announcementresponder
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/gokern/werr/v2"
@@ -11,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-core/chain"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -23,6 +25,16 @@ import (
 // manifest commits.
 type Vaults interface {
 	Announce(ctx context.Context, manifest artifacts.VaultManifest) (*vault.Vault, error)
+}
+
+// VaultVersions is the later-version half of the vault plane: what a hub's
+// proposal of a later version, a vault's lineage and the node's own earlier
+// decisions in a vault commit. Each answers what it did, which this worker
+// logs; only a proposal can carry a stored decision to answer with.
+type VaultVersions interface {
+	Invited(ctx context.Context, manifest artifacts.VaultManifest) (vault.Handled, error)
+	Lineage(ctx context.Context, vaultID ids.VaultID, entries []artifacts.LineageEntry) (vault.Handled, error)
+	OwnDecisions(ctx context.Context, vaultID ids.VaultID, decisions []artifact.Signed) (vault.Handled, error)
 }
 
 // VersionReader resolves a vault version by its own hash: the first version
@@ -166,6 +178,7 @@ type Evidence interface {
 // package doc states the rules it holds to.
 type Worker struct {
 	vaults         Vaults
+	versions       VaultVersions
 	acceptedVaults VersionReader
 	accounts       Accounts
 	admissions     Admissions
@@ -177,6 +190,10 @@ type Worker struct {
 	relay          *Relay
 	chains         chain.Set
 	now            func() time.Time
+
+	// vaultFrames counts the vault-version frames not taken as ordinary
+	// work, for the budget of their log lines.
+	vaultFrames atomic.Int64
 }
 
 // Dependencies is Worker's constructor argument. It is a struct because ten
@@ -184,6 +201,7 @@ type Worker struct {
 // transposed pair of them would compile.
 type Dependencies struct {
 	Vaults         Vaults
+	Versions       VaultVersions
 	AcceptedVaults VersionReader
 	Accounts       Accounts
 	Admissions     Admissions
@@ -200,6 +218,7 @@ type Dependencies struct {
 func New(deps Dependencies) *Worker {
 	return &Worker{
 		vaults:         deps.Vaults,
+		versions:       deps.Versions,
 		acceptedVaults: deps.AcceptedVaults,
 		accounts:       deps.Accounts,
 		admissions:     deps.Admissions,
@@ -211,6 +230,7 @@ func New(deps Dependencies) *Worker {
 		relay:          deps.Relay,
 		chains:         deps.Chains,
 		now:            deps.Now,
+		vaultFrames:    atomic.Int64{},
 	}
 }
 
@@ -272,10 +292,7 @@ func (w *Worker) Announce(
 	case pairing.ControlAccountClosed:
 		return w.accountClosed(ctx, about)
 	case pairing.ControlVaultRevisionNotice, pairing.ControlVaultLineage, pairing.ControlOwnDecisions:
-		// This build stores nothing and answers nothing for them, which
-		// leaves the frame due at the Hub exactly as an unanswered control
-		// already is. The Hub repeats each of them on connect.
-		return nil, nil //nolint:nilnil // the deliberate silence explained above.
+		return w.vaultRevision(ctx, about)
 	default:
 		return nil, werr.Wrapf(errorz.BackendFailure, "control class %q is not one this signer handles", control.Class)
 	}

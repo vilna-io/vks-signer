@@ -58,7 +58,8 @@ func (q *Queries) VaultBoundLock(ctx context.Context, db DBTX, lockKey int64) er
 const vaultCount = `-- name: VaultCount :one
 SELECT count(*)
 FROM vaults
-WHERE coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[])
+WHERE state <> 'joining'
+  AND (coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[]))
 `
 
 func (q *Queries) VaultCount(ctx context.Context, db DBTX, states []string) (int64, error) {
@@ -430,7 +431,8 @@ func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg Vaul
 const vaultSelectAll = `-- name: VaultSelectAll :many
 SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
-WHERE coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[])
+WHERE state <> 'joining'
+  AND (coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[]))
 ORDER BY
     CASE WHEN $2::text = 'received_at' AND NOT $3::boolean
         THEN received_at END ASC,
@@ -457,6 +459,9 @@ type VaultSelectAllParams struct {
 	PageLimit  int64    `db:"page_limit"`
 }
 
+// The managers' vault list and its total. A vault this node is only joining
+// through a later version is not one of its vaults: it is listed only through
+// the invitations to its proposals, whatever states the filter names.
 func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAllParams) ([]Vault, error) {
 	rows, err := db.Query(ctx, vaultSelectAll,
 		arg.States,

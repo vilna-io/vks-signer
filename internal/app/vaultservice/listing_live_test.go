@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakevault"
 )
 
@@ -123,4 +124,53 @@ func zeroHash() string {
 	}
 
 	return string(out)
+}
+
+// A vault this node is only joining through a later version is not a vault
+// it holds: the managers' vault list and its total leave it out, a filter
+// naming its state finds nothing, and reading it by id is not found.
+//
+//nolint:paralleltest // one throwaway database per test; the harness owns it.
+func TestAJoiningVaultIsNoVaultOfTheNode(t *testing.T) {
+	live := newLiveVaults(t, nil, testNow)
+
+	invited := seedVaultAt(t, live, uuid.MustParse("01993c3c-0000-7000-8000-000000000301"),
+		testNow().Add(-2*time.Hour), vault.StateInvited)
+
+	root := testManifest()
+	root.VaultID = uuid.MustParse("01993c3c-0000-7000-8000-000000000302")
+	require.NoError(t, root.Validate())
+
+	joining := ids.VaultID(root.VaultID)
+	received := testNow().Add(-time.Hour)
+
+	require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {
+		inserted, err := live.repo.InsertJoining(ctx, &vault.Vault{
+			VaultID: joining, State: vault.StateJoining, VaultHash: root.Hash(), Manifest: root,
+			ReceivedAt: received, ExpiresAt: time.UnixMilli(root.ExpiresAtUnixMs).UTC(),
+			CreatedAt: received, UpdatedAt: received, Membership: vault.MembershipMember,
+		})
+		require.True(t, inserted)
+
+		return err
+	}))
+
+	page := vaultservice.Pagination{SortBy: "received_at", Limit: 10, Page: 1}
+
+	whole, err := live.service.ListAndCount(t.Context(), vaultservice.ListDTO{Pagination: page})
+	require.NoError(t, err)
+	require.Len(t, whole.Items, 1, "the vault list holds a vault the node is only joining")
+	require.Equal(t, invited.UUID(), whole.Items[0].VaultID)
+	require.Equal(t, 1, whole.Total, "the vault total counts a vault the node is only joining")
+
+	named, err := live.service.ListAndCount(t.Context(), vaultservice.ListDTO{
+		Filter:     vaultservice.Filter{States: []string{string(vault.StateJoining)}},
+		Pagination: page,
+	})
+	require.NoError(t, err)
+	require.Empty(t, named.Items)
+	require.Zero(t, named.Total)
+
+	_, err = live.service.Find(t.Context(), joining)
+	require.ErrorIs(t, err, errorz.VaultNotFound, "a vault the node is only joining was read as a vault")
 }

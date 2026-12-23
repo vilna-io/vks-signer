@@ -124,7 +124,9 @@ func New(params Params) (*Service, error) {
 	}, nil
 }
 
-// Find returns a vault or the public NotFound sentinel when no row exists.
+// Find returns a vault or the public NotFound sentinel when no row exists. A
+// vault this signer is only joining through a later version is not one of
+// its vaults, and is not found either.
 func (s *Service) Find(ctx context.Context, principal auth.Principal, vaultID ids.VaultID) (FindResp, error) {
 	authorizationErr := s.authorizeRead(ctx, principal)
 	if authorizationErr != nil {
@@ -135,7 +137,7 @@ func (s *Service) Find(ctx context.Context, principal auth.Principal, vaultID id
 		return FindResp{}, werr.Wrapf(err, "getting vault")
 	}
 
-	if !found {
+	if !found || value.State == vault.StateJoining {
 		return FindResp{}, werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
 	}
 

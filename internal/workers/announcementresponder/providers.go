@@ -17,6 +17,7 @@ var (
 	_ vaultservice.ConflictReporter = (*VaultPlane)(nil)
 
 	_ Vaults          = (*vaultservice.Announcements)(nil)
+	_ VaultVersions   = (*vaultservice.Versions)(nil)
 	_ VersionReader   = (*postgres.VaultVersionRepo)(nil)
 	_ Accounts        = (*accountservice.Ceremonies)(nil)
 	_ Evidence        = (*auditservice.Records)(nil)
@@ -27,6 +28,15 @@ var (
 // The application seams this worker reacts through.
 
 func ProvideVaults(announcements *vaultservice.Announcements) Vaults { return announcements }
+
+func ProvideVaultVersions(versions *vaultservice.Versions) VaultVersions { return versions }
+
+// The vault plane is how the later-version service reaches the Hub: it asks
+// for lineages and reports conflicts through whichever session is attached.
+
+func ProvideLineageRequester(plane *VaultPlane) vaultservice.LineageRequester { return plane }
+
+func ProvideConflictReporter(plane *VaultPlane) vaultservice.ConflictReporter { return plane }
 
 // ProvideVersionReader hands the worker the vault version repository
 // directly: the one read this port names — a vault version by its own hash —

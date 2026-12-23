@@ -19,6 +19,7 @@ var (
 	_ ChainManager           = (*postgres.Manager)(nil)
 	_ VersionStore           = (*postgres.VaultVersionRepo)(nil)
 	_ VaultRecords           = (*postgres.VaultVersionRepo)(nil)
+	_ HeldLineages           = (*postgres.VaultVersionRepo)(nil)
 	_ ChainVaults            = (*postgres.VaultRepo)(nil)
 )
 
@@ -48,3 +49,16 @@ func ProvideAuditAppender(chain *auditservice.Chain) AuditAppender { return chai
 func ProvideHumanAuditAppender(chain *auditservice.Chain) HumanAuditAppender { return chain }
 
 func ProvideAuthorizer(service *authservice.Service) Authorizer { return service }
+
+// The later versions of vaults and their chain, in the signer process: one
+// unit of work per frame, over the version storage and the vaults table.
+
+func ProvideChainManager(manager *postgres.Manager) ChainManager { return manager }
+
+func ProvideVersionStore(repo *postgres.VaultVersionRepo) VersionStore { return repo }
+
+func ProvideVaultRecords(repo *postgres.VaultVersionRepo) VaultRecords { return repo }
+
+func ProvideHeldLineages(repo *postgres.VaultVersionRepo) HeldLineages { return repo }
+
+func ProvideChainVaults(repo *postgres.VaultRepo) ChainVaults { return repo }

@@ -106,6 +106,7 @@ type chainLive struct {
 	self       chainHolder
 	holders    map[uuid.UUID]chainHolder
 	reporter   *recordingReporter
+	requester  *recordingRequester
 	auditor    vaultservice.AuditAppender
 	reportTo   vaultservice.ConflictReporter
 	manager    vaultservice.ChainManager
@@ -160,8 +161,9 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 		owner: owner, ownerUnit: postgres.NewManager(owner),
 		worker: worker, workerUnit: postgres.NewManager(worker),
 		identity: identity, self: self, holders: map[uuid.UUID]chainHolder{self.id: self},
-		reporter: &recordingReporter{},
-		auditor:  auditservice.NewChain(postgres.NewAuditEventRepo(worker), identity),
+		reporter:  &recordingReporter{},
+		requester: &recordingRequester{},
+		auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(worker), identity),
 	}
 	live.reportTo = live.reporter
 	live.manager = live.workerUnit
@@ -173,8 +175,9 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 	live.service, err = vaultservice.NewVersions(vaultservice.VersionsParams{
 		Manager:  live.manager,
 		Versions: postgres.NewVaultVersionRepo(worker), Records: postgres.NewVaultVersionRepo(worker),
-		Vaults:  postgres.NewVaultRepo(worker),
-		Auditor: live.auditor, Identity: identity, Reporter: live.reportTo,
+		Lineages: postgres.NewVaultVersionRepo(worker),
+		Vaults:   postgres.NewVaultRepo(worker),
+		Auditor:  live.auditor, Identity: identity, Reporter: live.reportTo, Requester: live.requester,
 		Now: func() time.Time { return live.now },
 	})
 	require.NoError(t, err)
@@ -716,4 +719,26 @@ func (r *recordingReporter) calls() []vault.VaultConflict {
 	defer r.mu.Unlock()
 
 	return slices.Clone(r.reports)
+}
+
+// recordingRequester records every vault whose lineage it was asked for.
+type recordingRequester struct {
+	mu    sync.Mutex
+	asked []ids.VaultID
+}
+
+func (r *recordingRequester) RequestLineage(vaultID ids.VaultID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.asked = append(r.asked, vaultID)
+
+	return true
+}
+
+func (r *recordingRequester) calls() []ids.VaultID {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return slices.Clone(r.asked)
 }
