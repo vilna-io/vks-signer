@@ -19,6 +19,8 @@
 // was given input it cannot judge) and the ErrInvalid<Type> parse refusals of
 // the generated enums.
 //
+// Class 2 here: ErrLineageMismatch (CheckNewcomerLineage refused a lineage).
+//
 // A refused state edge has no client path: it stays a wrapped *transition.Error
 // (class 2), matched by errors.Is(err, transition.ErrForbidden), with no package
 // sentinel.

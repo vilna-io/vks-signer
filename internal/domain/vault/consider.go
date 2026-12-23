@@ -1,0 +1,624 @@
+package vault
+
+import (
+	"bytes"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/identity"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+)
+
+// Outcome is what the node does with a later version a hub proposes:
+//
+//   - considered: it is shown to the node's managers for a decision;
+//   - expired_only: it passes every rule but its deadline has passed, so it
+//     is shown as expired and can no longer be accepted;
+//   - deferred: another acceptance of this node is live on the same previous
+//     version, so the version is not shown while that one binds the node;
+//   - need_lineage: the node cannot judge it without the vault's lineage, and
+//     asks for it;
+//   - refused: it is never shown; Reason says which rule refused it.
+//
+// ENUM(considered, expired_only, deferred, need_lineage, refused)
+//
+//go:generate go tool go-enum --values
+type Outcome string
+
+// Reason names the rule that decided a verdict other than considered. The
+// names of the conditions the vault library checks on two manifests are the
+// library's own (artifacts.SuccessorRule).
+//
+// ENUM(
+// manifest_invalid,
+// first_version,
+// not_next,
+// fork_below,
+// shape_changed,
+// holder_not_fresh,
+// quorum_lost,
+// no_change,
+// window_too_long,
+// created_in_future,
+// own_seat_lost,
+// newcomer_misnamed,
+// conflict_recorded,
+// restored_from_backup,
+// sibling_live,
+// deadline_passed,
+// lineage_mismatch,
+// root_mismatch,
+// membership_replaced,
+// withdrawn
+// )
+type Reason string
+
+// Self is this node as the evaluator needs it: its signer id and the
+// fingerprints of its identity and encryption keys.
+type Self struct {
+	SignerID              ids.SignerID
+	IdentityFingerprint   identity.Fingerprint
+	EncryptionFingerprint identity.Fingerprint
+}
+
+// Verdict is the answer of Consider. Reason is empty for considered. Removed
+// and Newcomers are set for considered and expired_only only: the holders of
+// the version the proposal follows that it replaces, as that version names
+// them, and the holders it seats in their place, as the proposal names them,
+// each ascending by signer id.
+type Verdict struct {
+	Outcome   Outcome
+	Reason    Reason
+	Removed   []artifacts.Participant
+	Newcomers []artifacts.Participant
+}
+
+// ConsiderInput is what Consider judges: the node's memory of the vault, the
+// proposed version, the node itself and the instant by its clock. Lineage is
+// read only for a node that is not yet in the vault: the lineage bound to the
+// proposal, rebuilt from the node's own storage.
+type ConsiderInput struct {
+	Memory   Memory
+	Proposed artifacts.VaultManifest
+	Lineage  []artifacts.LineageEntry
+	Self     Self
+	Now      time.Time
+}
+
+// Consider decides whether the node shows a later version of a vault,
+// proposed by a hub it does not trust, to its managers. It reads nothing but
+// its input and never panics on what a hub can send.
+//
+// The rules run in a fixed order and the first that fails decides, because a
+// later rule can only answer more softly: a version refused for who it seats
+// must never come back as deferred or expired. For a node that holds the
+// vault (a row in any state but joining) they are, in order:
+//
+//   - the proposal is a valid later version within the deepest sequence the
+//     node stores (manifest_invalid; a first version is first_version);
+//   - the node still holds a seat in the vault (membership_replaced);
+//   - the proposal is not withdrawn for the node (withdrawn);
+//   - the vault is not marked as restored from a backup (restored_from_backup);
+//   - the node recorded no conflict in the vault (conflict_recorded);
+//   - the proposal follows the node's current final version, one sequence
+//     deeper. A proposal on an earlier version of the node's chain is a fork
+//     below it (fork_below); one deeper still on a version the node never
+//     saw needs the lineage (need_lineage, not_next); anything else, a node
+//     with no current final version included, is not_next;
+//   - the library's successor conditions between the current final version
+//     and the proposal (artifacts.CheckSuccessor, its rule as the reason);
+//   - every holder new on its seat is fresh to the node's memory of the
+//     vault (holder_not_fresh);
+//   - the node keeps its own seat with its own keys (own_seat_lost);
+//   - the proposal was not created more than artifacts.RevisionMaxFutureSkewMs
+//     ahead of the node's clock (created_in_future);
+//   - no other acceptance of this node is live on the same previous version
+//     (deferred, sibling_live);
+//   - its deadline has not passed (expired_only, deadline_passed).
+//
+// A node that is not yet in the vault (no row, or a row in state joining)
+// judges the proposal on Lineage instead of a chain of its own, in order: the
+// proposal is a valid later version, not withdrawn for the node, in a vault
+// not marked as restored; the lineage leads to the proposal
+// (CheckNewcomerLineage: with no lineage need_lineage, otherwise refused, both
+// lineage_mismatch); its root is the one the row holds unless the managers
+// decided nothing in the vault yet (root_mismatch); the successor conditions
+// and fresh holders against the lineage's last version, every version of the
+// lineage counting as seen; the node is named exactly once, with its own
+// keys, as a holder new on its seat (newcomer_misnamed); the creation time;
+// no other acceptance of this node is live anywhere in the vault (deferred,
+// sibling_live); the deadline.
+func Consider(input ConsiderInput) Verdict {
+	rules := memberRules()
+	if input.Memory.Vault == nil || input.Memory.Vault.State == StateJoining {
+		rules = newcomerRules()
+	}
+
+	var run evaluation
+
+	run.in = input
+
+	for _, check := range rules {
+		verdict, passed := check(&run)
+		if !passed {
+			return verdict
+		}
+	}
+
+	return run.shown(OutcomeConsidered, "")
+}
+
+// rule is one check of Consider: it passes, or it fails with the verdict
+// that decides.
+type rule func(*evaluation) (Verdict, bool)
+
+func memberRules() []rule {
+	return []rule{
+		validLaterVersion,
+		stillHoldsASeat,
+		notWithdrawnForNode,
+		notRestoredFromBackup,
+		noConflictRecorded,
+		followsCurrentFinal,
+		validSuccessor,
+		freshHolders,
+		keepsOwnSeat,
+		notCreatedInFuture,
+		noSiblingLive,
+		beforeDeadline,
+	}
+}
+
+func newcomerRules() []rule {
+	return []rule{
+		validLaterVersion,
+		notWithdrawnForNode,
+		notRestoredFromBackup,
+		leadsFromLineage,
+		sameRoot,
+		validSuccessor,
+		freshHolders,
+		namedOnceAsNewcomer,
+		notCreatedInFuture,
+		noLiveAcceptanceInVault,
+		beforeDeadline,
+	}
+}
+
+// evaluation is one run of Consider: its input, the proposal's hash once it
+// is valid, the version the proposal must follow once it is found, and the
+// manifests of the versions the node relies on for it (its chain, or the
+// lineage it joins through).
+type evaluation struct {
+	in      ConsiderInput
+	hash    string
+	current artifacts.VaultManifest
+	seen    []artifacts.VaultManifest
+}
+
+func passed() (Verdict, bool) {
+	var none Verdict
+
+	return none, true
+}
+
+func decided(outcome Outcome, reason Reason) (Verdict, bool) {
+	return Verdict{Outcome: outcome, Reason: reason, Removed: nil, Newcomers: nil}, false
+}
+
+func refused(reason Reason) (Verdict, bool) { return decided(OutcomeRefused, reason) }
+
+// shown is a verdict that shows the proposal to the managers, with what it
+// changes against the version it follows.
+func (e *evaluation) shown(outcome Outcome, reason Reason) Verdict {
+	var removed, newcomers []artifacts.Participant
+
+	for _, held := range e.current.Participants {
+		seat, _ := e.current.SeatOf(held.SignerID)
+
+		holder, _ := e.in.Proposed.HolderOf(seat)
+		if !sameHolder(held, holder) {
+			removed = append(removed, held)
+			newcomers = append(newcomers, holder)
+		}
+	}
+
+	slices.SortFunc(removed, bySignerID)
+	slices.SortFunc(newcomers, bySignerID)
+
+	return Verdict{Outcome: outcome, Reason: reason, Removed: removed, Newcomers: newcomers}
+}
+
+// validLaterVersion: the proposal passes the library's validation, is of the
+// layout of later versions and lies within the deepest sequence the node
+// stores. It runs first, so every later rule reads seats and holders of a
+// manifest that is valid.
+func validLaterVersion(run *evaluation) (Verdict, bool) {
+	proposed := run.in.Proposed
+
+	if proposed.Validate() != nil {
+		return refused(ReasonManifestInvalid)
+	}
+
+	if proposed.Sequence == 0 {
+		return refused(ReasonFirstVersion)
+	}
+
+	if proposed.Version != artifacts.VaultManifestVersion2 || proposed.Sequence > MaxSequence {
+		return refused(ReasonManifestInvalid)
+	}
+
+	run.hash = proposed.Hash()
+
+	return passed()
+}
+
+// stillHoldsASeat: a node a final version left out of the vault never takes
+// part in it again.
+func stillHoldsASeat(run *evaluation) (Verdict, bool) {
+	if run.in.Memory.Vault == nil || run.in.Memory.Vault.Membership == MembershipReplaced {
+		return refused(ReasonMembershipReplaced)
+	}
+
+	return passed()
+}
+
+// notWithdrawnForNode: a version that can no longer become final for the
+// node is not offered to it again.
+func notWithdrawnForNode(run *evaluation) (Verdict, bool) {
+	if run.in.Memory.WithdrawnForNode(run.hash) {
+		return refused(ReasonWithdrawn)
+	}
+
+	return passed()
+}
+
+// notRestoredFromBackup: a node restored from a backup may have forgotten
+// decisions it signed, so it takes part in no later version of the vault.
+func notRestoredFromBackup(run *evaluation) (Verdict, bool) {
+	if run.in.Memory.Vault != nil && run.in.Memory.Vault.RestoredFromBackup {
+		return refused(ReasonRestoredFromBackup)
+	}
+
+	return passed()
+}
+
+// noConflictRecorded: once two versions of one depth both claimed to be final,
+// the node follows no later version of the vault.
+func noConflictRecorded(run *evaluation) (Verdict, bool) {
+	if len(run.in.Memory.Conflicts) > 0 {
+		return refused(ReasonConflictRecorded)
+	}
+
+	return passed()
+}
+
+// followsCurrentFinal: the proposal names the node's current final version as
+// its predecessor and is one sequence deeper. A node with no current final
+// version follows nothing. A proposal on an earlier version of the chain
+// would fork the vault's history below the node; a deeper proposal on a
+// version the memory does not hold at all may follow versions that became
+// final without the node, which only the lineage can show.
+func followsCurrentFinal(run *evaluation) (Verdict, bool) {
+	memory, proposed := run.in.Memory, run.in.Proposed
+
+	current, ok := memory.CurrentFinal()
+	if !ok {
+		return refused(ReasonNotNext)
+	}
+
+	if proposed.PreviousVaultHash == current.VaultHash && proposed.Sequence == current.Sequence+1 {
+		run.current = current.Manifest
+		run.seen = make([]artifacts.VaultManifest, 0, len(memory.Chain))
+
+		for _, link := range memory.Chain {
+			run.seen = append(run.seen, link.Manifest)
+		}
+
+		return passed()
+	}
+
+	// CurrentFinal holds the chain to exactly current.Sequence+1 links.
+	for _, link := range memory.Chain[:current.Sequence] {
+		if link.VaultHash == proposed.PreviousVaultHash {
+			return refused(ReasonForkBelow)
+		}
+	}
+
+	if held, _ := memory.versionsWithHash(proposed.PreviousVaultHash); held == 0 &&
+		proposed.Sequence > current.Sequence+1 {
+		return decided(OutcomeNeedLineage, ReasonNotNext)
+	}
+
+	return refused(ReasonNotNext)
+}
+
+// validSuccessor: the conditions two manifests decide on their own, checked
+// by the vault library between the version the proposal follows and the
+// proposal: the next version of the vault, the same shape and access rule,
+// newcomers unknown to the version before, a kept quorum, at least one
+// change and a window of at most artifacts.RevisionMaxWindowMs.
+func validSuccessor(run *evaluation) (Verdict, bool) {
+	err := artifacts.CheckSuccessor(run.current, run.in.Proposed)
+	if err == nil {
+		return passed()
+	}
+
+	refusal, ok := errors.AsType[*artifacts.SuccessorError](err)
+	if !ok {
+		return refused(ReasonManifestInvalid)
+	}
+
+	return refused(successorReason(refusal.Rule))
+}
+
+// successorReason names the library's successor rule; a rule this node does
+// not know refuses as an invalid manifest.
+func successorReason(successor artifacts.SuccessorRule) Reason {
+	switch successor {
+	case artifacts.SuccessorManifestInvalid:
+		return ReasonManifestInvalid
+	case artifacts.SuccessorNotNext:
+		return ReasonNotNext
+	case artifacts.SuccessorShapeChanged:
+		return ReasonShapeChanged
+	case artifacts.SuccessorHolderNotFresh:
+		return ReasonHolderNotFresh
+	case artifacts.SuccessorQuorumLost:
+		return ReasonQuorumLost
+	case artifacts.SuccessorNoChange:
+		return ReasonNoChange
+	case artifacts.SuccessorWindowTooLong:
+		return ReasonWindowTooLong
+	}
+
+	return ReasonManifestInvalid
+}
+
+// freshHolders: no holder new on its seat is, or reuses a key of, a
+// participant the node has seen in the vault, so a current or former
+// participant is never seated again. A participant is seen when a version the
+// node relies on names it, when the memory knows it or when the memory holds
+// it as removed; it is matched by its signer id or by either fingerprint,
+// whatever its kind.
+//
+// The one exception is a holder the node's managers already accepted in a
+// sibling proposal that did not complete: it is fresh when every match is
+// such an acceptance on the same previous version, the same seat, with the
+// same signer id and both fingerprints.
+func freshHolders(run *evaluation) (Verdict, bool) {
+	proposed := run.in.Proposed
+
+	for _, holder := range proposed.Participants {
+		seat, _ := proposed.SeatOf(holder.SignerID)
+		if held, ok := run.current.HolderOf(seat); ok && sameHolder(held, holder) {
+			continue
+		}
+
+		if !run.fresh(holder, seat) {
+			return refused(ReasonHolderNotFresh)
+		}
+	}
+
+	return passed()
+}
+
+func (e *evaluation) fresh(holder artifacts.Participant, seat string) bool {
+	return !e.seenInRelied(holder) && !e.seenRemoved(holder) && e.knownOnlyAsAcceptedHere(holder, seat)
+}
+
+// seenInRelied reports whether a version the node relies on names holder.
+func (e *evaluation) seenInRelied(holder artifacts.Participant) bool {
+	for _, version := range e.seen {
+		for _, participant := range version.Participants {
+			if matches(holder, ids.SignerID(participant.SignerID), participant.IdentityKeyFingerprint,
+				participant.EncryptionKeyFingerprint) {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// seenRemoved reports whether the memory holds holder as removed.
+func (e *evaluation) seenRemoved(holder artifacts.Participant) bool {
+	for _, removed := range e.in.Memory.Removed {
+		if matches(holder, removed.SignerID, removed.IdentityFingerprint, removed.EncryptionFingerprint) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// knownOnlyAsAcceptedHere reports whether every participant the memory knows
+// that matches holder is the managers' acceptance of exactly this holder on
+// this seat after the proposal's previous version; no match at all answers
+// true.
+func (e *evaluation) knownOnlyAsAcceptedHere(holder artifacts.Participant, seat string) bool {
+	holderID := ids.SignerID(holder.SignerID)
+
+	for _, known := range e.in.Memory.Known {
+		if !matches(holder, known.SignerID, known.IdentityFingerprint, known.EncryptionFingerprint) {
+			continue
+		}
+
+		sameHolderHere := known.SignerID == holderID &&
+			known.IdentityFingerprint == holder.IdentityKeyFingerprint &&
+			known.EncryptionFingerprint == holder.EncryptionKeyFingerprint &&
+			known.Seat == seat
+		if known.Origin != KnownOriginAcceptedProposal ||
+			known.PreviousVaultHash != e.in.Proposed.PreviousVaultHash || !sameHolderHere {
+			return false
+		}
+	}
+
+	return true
+}
+
+// matches reports whether holder has this signer id or uses either of the
+// two fingerprints, as either kind of key.
+func matches(holder artifacts.Participant, id ids.SignerID, identityKey, encryptionKey identity.Fingerprint) bool {
+	holderID := ids.SignerID(holder.SignerID)
+
+	return holderID == id ||
+		holder.IdentityKeyFingerprint == identityKey || holder.IdentityKeyFingerprint == encryptionKey ||
+		holder.EncryptionKeyFingerprint == identityKey || holder.EncryptionKeyFingerprint == encryptionKey
+}
+
+// keepsOwnSeat: the proposal seats the node on the seat it holds in the
+// current final version, with its own signer id and both its fingerprints.
+func keepsOwnSeat(run *evaluation) (Verdict, bool) {
+	self := run.in.Self
+
+	seat, ok := run.current.SeatOf(self.SignerID.UUID())
+	if !ok {
+		return refused(ReasonOwnSeatLost)
+	}
+
+	holder, ok := run.in.Proposed.HolderOf(seat)
+	if !ok || !isSelf(holder, self) {
+		return refused(ReasonOwnSeatLost)
+	}
+
+	return passed()
+}
+
+// namedOnceAsNewcomer: a node joining the vault is named exactly once, by its
+// signer id or either of its fingerprints, and that once with its own signer
+// id and both its fingerprints, on a seat whose holder changes.
+func namedOnceAsNewcomer(run *evaluation) (Verdict, bool) {
+	self := run.in.Self
+
+	var named []artifacts.Participant
+
+	for _, participant := range run.in.Proposed.Participants {
+		if matches(participant, self.SignerID, self.IdentityFingerprint, self.EncryptionFingerprint) {
+			named = append(named, participant)
+		}
+	}
+
+	if len(named) != 1 || !isSelf(named[0], self) {
+		return refused(ReasonNewcomerMisnamed)
+	}
+
+	seat, _ := run.in.Proposed.SeatOf(named[0].SignerID)
+	if held, ok := run.current.HolderOf(seat); ok && sameHolder(held, named[0]) {
+		return refused(ReasonNewcomerMisnamed)
+	}
+
+	return passed()
+}
+
+// notCreatedInFuture: a proposal dated more than
+// artifacts.RevisionMaxFutureSkewMs after the node's clock would stretch its
+// window past what the node can check.
+func notCreatedInFuture(run *evaluation) (Verdict, bool) {
+	latest := run.in.Now.Add(time.Duration(artifacts.RevisionMaxFutureSkewMs) * time.Millisecond)
+	if time.UnixMilli(run.in.Proposed.CreatedAtUnixMs).After(latest) {
+		return refused(ReasonCreatedInFuture)
+	}
+
+	return passed()
+}
+
+// noSiblingLive: at most one acceptance of this node is live per previous
+// version, so while another one binds the node on the proposal's previous
+// version (or on every previous version) the proposal waits.
+func noSiblingLive(run *evaluation) (Verdict, bool) {
+	for _, live := range run.in.Memory.LiveAcceptances() {
+		if live.VaultHash == run.hash {
+			continue
+		}
+
+		if live.PreviousVaultHash == "" || live.PreviousVaultHash == run.in.Proposed.PreviousVaultHash {
+			return decided(OutcomeDeferred, ReasonSiblingLive)
+		}
+	}
+
+	return passed()
+}
+
+// noLiveAcceptanceInVault: a node joining the vault holds at most one live
+// acceptance in it, whatever version it follows.
+func noLiveAcceptanceInVault(run *evaluation) (Verdict, bool) {
+	for _, live := range run.in.Memory.LiveAcceptances() {
+		if live.VaultHash != run.hash {
+			return decided(OutcomeDeferred, ReasonSiblingLive)
+		}
+	}
+
+	return passed()
+}
+
+// beforeDeadline: a proposal whose deadline has passed by the node's clock is
+// shown as expired only; the deadline instant itself has passed.
+func beforeDeadline(run *evaluation) (Verdict, bool) {
+	if !run.in.Now.Before(time.UnixMilli(run.in.Proposed.ExpiresAtUnixMs)) {
+		return run.shown(OutcomeExpiredOnly, ReasonDeadlinePassed), false
+	}
+
+	return passed()
+}
+
+// leadsFromLineage: a node joining the vault judges the proposal on the
+// lineage bound to it, which must verify and end at the proposal's previous
+// version. With no lineage at all it asks for one.
+func leadsFromLineage(run *evaluation) (Verdict, bool) {
+	lineage := run.in.Lineage
+	if len(lineage) == 0 {
+		return decided(OutcomeNeedLineage, ReasonLineageMismatch)
+	}
+
+	if CheckNewcomerLineage(lineage, run.in.Proposed) != nil {
+		return refused(ReasonLineageMismatch)
+	}
+
+	run.current = lineage[len(lineage)-1].Manifest
+	run.seen = make([]artifacts.VaultManifest, 0, len(lineage))
+
+	for _, entry := range lineage {
+		run.seen = append(run.seen, entry.Manifest)
+	}
+
+	return passed()
+}
+
+// sameRoot: a vault has one first version. Once the managers decided anything
+// in the vault, they did so on the root the row holds, and a lineage from
+// another root is refused; before that, the root may still be replaced.
+func sameRoot(run *evaluation) (Verdict, bool) {
+	memory := run.in.Memory
+	if memory.Vault == nil || run.in.Lineage[0].Manifest.Hash() == memory.Vault.VaultHash {
+		return passed()
+	}
+
+	if memory.HasManagerDecision() {
+		return refused(ReasonRootMismatch)
+	}
+
+	return passed()
+}
+
+func isSelf(participant artifacts.Participant, self Self) bool {
+	participantID := ids.SignerID(participant.SignerID)
+
+	return participantID == self.SignerID &&
+		participant.IdentityKeyFingerprint == self.IdentityFingerprint &&
+		participant.EncryptionKeyFingerprint == self.EncryptionFingerprint
+}
+
+// sameHolder reports whether two participants are one holder: the same signer
+// id and both fingerprints. The seat is not compared; a first-layout
+// participant stores none.
+func sameHolder(a, b artifacts.Participant) bool {
+	return a.SignerID == b.SignerID &&
+		a.IdentityKeyFingerprint == b.IdentityKeyFingerprint &&
+		a.EncryptionKeyFingerprint == b.EncryptionKeyFingerprint
+}
+
+func bySignerID(a, b artifacts.Participant) int { return bytes.Compare(a.SignerID[:], b.SignerID[:]) }
