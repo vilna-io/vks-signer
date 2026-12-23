@@ -1,0 +1,99 @@
+package postgres_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+)
+
+// previousBuildStatements reads the statements the previous release runs on
+// vaults, keyed by their sqlc names.
+func previousBuildStatements(t *testing.T) map[string]string {
+	t.Helper()
+
+	raw, err := os.ReadFile("testdata/previous_build_vault_statements.sql")
+	require.NoError(t, err)
+
+	statements := map[string]string{}
+
+	for _, part := range strings.Split(string(raw), "-- name: ")[1:] {
+		header, body, found := strings.Cut(part, "\n")
+		require.True(t, found)
+
+		name, _, _ := strings.Cut(header, " ")
+		statements[name] = strings.TrimSpace(body)
+	}
+
+	require.Len(t, statements, 3)
+
+	return statements
+}
+
+// A build of the previous release keeps running against this schema until
+// both processes are replaced: its worker announces and sweeps invitations,
+// its API records the managers' decisions, all on vaults. Its statements name
+// their columns, so the new columns take their defaults, and every row it
+// writes is a first version the new constraints and guards accept.
+func TestThePreviousBuildsWritesStayReadable(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t)
+	statements := previousBuildStatements(t)
+
+	insert := func(t *testing.T, receivedAt time.Time) uuid.UUID {
+		t.Helper()
+
+		vaultID := uuid.Must(uuid.NewV7())
+		rows, err := schema.signer.Query(t.Context(), statements["VaultInsert"],
+			vaultID, randomHash(t), "invited", []byte("first version manifest"),
+			receivedAt, receivedAt.Add(time.Hour), receivedAt, receivedAt)
+		require.NoError(t, err)
+
+		returned := 0
+		for rows.Next() {
+			values, valuesErr := rows.Values()
+			require.NoError(t, valuesErr)
+			require.Len(t, values, 13, "the previous release reads back the columns it knows")
+
+			returned++
+		}
+
+		require.NoError(t, rows.Err())
+		require.Equal(t, 1, returned)
+
+		return vaultID
+	}
+
+	decided := insert(t, schema.now)
+	swept := insert(t, schema.now.Add(-2*time.Hour))
+	pending := insert(t, schema.now)
+
+	tag, err := schema.api.Exec(t.Context(), statements["VaultUpdateDecision"],
+		"accepted", "accepted", "manager", []byte("manager decision artifact"), randomHash(t),
+		schema.now, schema.now, decided)
+	require.NoError(t, err, "the previous API records a decision")
+	require.Equal(t, int64(1), tag.RowsAffected())
+
+	tag, err = schema.signer.Exec(t.Context(), statements["VaultExpireSweep"], schema.now, int64(10))
+	require.NoError(t, err, "the previous worker sweeps")
+	require.Equal(t, int64(1), tag.RowsAffected())
+
+	for vaultID, state := range map[uuid.UUID]string{decided: "accepted", swept: "expired", pending: "invited"} {
+		var (
+			stored, membership string
+			finalSequence      int64
+			restored           bool
+		)
+		require.NoError(t, schema.owner.QueryRow(t.Context(), `
+			SELECT state, final_sequence, membership, restored_from_backup FROM vaults WHERE vault_id = $1`,
+			vaultID).Scan(&stored, &finalSequence, &membership, &restored))
+		require.Equal(t, state, stored)
+		require.Zero(t, finalSequence)
+		require.Equal(t, "member", membership)
+		require.False(t, restored)
+	}
+}

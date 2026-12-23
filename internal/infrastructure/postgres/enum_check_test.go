@@ -29,7 +29,18 @@ func TestEnumCheckConstraints(t *testing.T) {
 		column     string
 		goValues   []string
 	}{
-		{"vaults_state_check", "state", stringValues(vault.StateValues())},
+		// The domain does not read the two states of a vault this node joins
+		// through a later version yet; until it does, they are written out.
+		{"vaults_state_check", "state", append(stringValues(vault.StateValues()), "joining", "joined")},
+		{"vaults_membership_check", "membership", []string{"member", "replaced"}},
+		{"vault_versions_status_check", "status", []string{
+			"provisional", "pending", "expired_only", "removal_offer", "final", "withdrawn",
+		}},
+		{"vault_versions_withdrawal_cause_check", "withdrawal_cause", []string{
+			"rejected", "sibling_final", "own_rejection",
+		}},
+		{"vault_invitations_manager_decision_check", "manager_decision", stringValues(vault.DecisionValues())},
+		{"vault_known_participants_origin_check", "origin", []string{"chain", "accepted_proposal"}},
 		{"vaults_decision_check", "decision", stringValues(vault.DecisionValues())},
 		{"vaults_decision_source_check", "decision_source", stringValues(vault.DecisionSources())},
 		{"accounts_state_check", "state", stringValues(account.StateValues())},

@@ -61,7 +61,7 @@ func (q *Queries) VaultExpireSweep(ctx context.Context, db DBTX, arg VaultExpire
 }
 
 const vaultFindByVaultHash = `-- name: VaultFindByVaultHash :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
 WHERE vault_hash = $1
 `
@@ -83,12 +83,15 @@ func (q *Queries) VaultFindByVaultHash(ctx context.Context, db DBTX, vaultHash s
 		&i.DecidedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FinalSequence,
+		&i.Membership,
+		&i.RestoredFromBackup,
 	)
 	return i, err
 }
 
 const vaultFindByVaultID = `-- name: VaultFindByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
 WHERE vault_id = $1
 `
@@ -110,12 +113,15 @@ func (q *Queries) VaultFindByVaultID(ctx context.Context, db DBTX, vaultID uuid.
 		&i.DecidedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FinalSequence,
+		&i.Membership,
+		&i.RestoredFromBackup,
 	)
 	return i, err
 }
 
 const vaultGetLockByVaultID = `-- name: VaultGetLockByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
 WHERE vault_id = $1
 FOR UPDATE
@@ -138,6 +144,9 @@ func (q *Queries) VaultGetLockByVaultID(ctx context.Context, db DBTX, vaultID uu
 		&i.DecidedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FinalSequence,
+		&i.Membership,
+		&i.RestoredFromBackup,
 	)
 	return i, err
 }
@@ -163,7 +172,7 @@ INSERT INTO vaults (
     $8
 )
 ON CONFLICT DO NOTHING
-RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 `
 
 type VaultInsertParams struct {
@@ -203,12 +212,15 @@ func (q *Queries) VaultInsert(ctx context.Context, db DBTX, arg VaultInsertParam
 		&i.DecidedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FinalSequence,
+		&i.Membership,
+		&i.RestoredFromBackup,
 	)
 	return i, err
 }
 
 const vaultSelectAll = `-- name: VaultSelectAll :many
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
 WHERE coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[])
 ORDER BY
@@ -266,6 +278,9 @@ func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAl
 			&i.DecidedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.FinalSequence,
+			&i.Membership,
+			&i.RestoredFromBackup,
 		); err != nil {
 			return nil, err
 		}

@@ -10,7 +10,7 @@ one-shot migrator before starting the worker and API.
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
 | Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Cannot read `key_material`. |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. Cannot insert or update manager verdicts. |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record; also writes the node's own rejection of a later vault version. Cannot insert or update manager verdicts. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -68,6 +68,50 @@ the stored bytes to render them and does not verify them again. A policy is
 replaced only by one issued strictly later, in a single statement. Times are Unix milliseconds. Its down drops the
 table: the worker records all of it again on its next handshake and policy
 fetch.
+
+Migrations 000025 to 000028 keep the later versions of a vault. The `vaults`
+row stays the vault's record and its first version; nothing a previous release
+wrote is rewritten.
+
+Migration 000025 adds three `vaults` columns with defaults, so that the
+previous release's insert keeps working: `final_sequence` (how far the node's
+chain of the vault reaches, `0` while the first version is the current final
+one), `membership` (`member` or `replaced`) and `restored_from_backup`. It adds
+the states `joining`, for a vault this node takes part in only from a later
+version on, and `joined`, once that version is final; neither carries a
+decision on the first version. The signer capability may update the three new
+columns and, through the `vaults_guard` trigger, delete a vault or replace its
+first version only while it is `joining` and its managers decided nothing.
+No vault moves into `joining` after it is created, a `joined` vault stays
+`joined`, and every other first version is immutable to every role. Its down
+refuses while any vault uses what it adds.
+
+Migration 000026 adds `vault_versions`, the later versions with their status
+(`provisional`, `pending`, `expired_only`, `removal_offer`, `final`,
+`withdrawn`). The signer capability inserts, moves and deletes them; the API
+reads them. At most one version per vault and depth is `final`, and a final
+version cannot be deleted by any role.
+
+Migration 000027 adds `vault_invitations`, one per later version. The API
+capability writes only the managers' decision and revocation columns; the
+signer capability inserts an invitation without them and writes only the
+node's own rejection, the expiry and the expiry notice. The invitation's
+`state` is generated from those columns and nobody writes it. An invitation
+with a manager decision or a revocation cannot be deleted, so neither can its
+version.
+
+Migration 000028 adds what the node remembers about a vault: known and
+removed participants, conflicts between final versions, the managers'
+removal records, the node's acceptances of versions it knows only by hash,
+and lineages held until their version arrives. The API capability reads them
+(held lineages excepted), and inserts known participants and removal records;
+no role updates or deletes a known or removed participant or a conflict.
+
+The downs of 000026 to 000028 refuse while their tables hold rows.
+
+Where the bundled update script is not used, upgrade to these migrations in
+this order: stop the API and the signer, apply the migrations, start the
+signer, then the API.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion
 at `/v1/settings/rpc-sources/{chain_gid}`. Any valid CAIP-2 identifier is accepted,
