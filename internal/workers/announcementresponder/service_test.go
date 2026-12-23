@@ -147,7 +147,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:         artifacts.VaultManifestVersion,
+		Version:         artifacts.VaultManifestVersion1,
 		VaultID:         vaultID,
 		Participants:    participants,
 		AccessRule:      rule,
@@ -546,7 +546,7 @@ func (f *fixture) certificate(t *testing.T) *artifacts.AccountCertificate {
 	}
 
 	return &artifacts.AccountCertificate{
-		Version:             artifacts.AccountCertificateVersion,
+		Version:             artifacts.AccountCertificateVersion1,
 		AccountID:           f.accountID,
 		VaultManifest:       f.vaultManifest,
 		VaultHash:           f.vaultManifest.Hash(),

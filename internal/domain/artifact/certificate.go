@@ -43,6 +43,11 @@ func VerifyDraftCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
 	}
 
+	err := firstLayout(certificate)
+	if err != nil {
+		return err
+	}
+
 	return verified(certificate, local, certificate.VerifyDraft(chains))
 }
 
@@ -63,7 +68,23 @@ func VerifyCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
 	}
 
+	err := firstLayout(certificate)
+	if err != nil {
+		return err
+	}
+
 	return verified(certificate, local, certificate.Verify(chains))
+}
+
+// firstLayout refuses every certificate layout but the first before any core
+// check runs. A later layout continues a key across vault versions, and this
+// signer keeps no record of a version after its vault's first.
+func firstLayout(certificate *artifacts.AccountCertificate) error {
+	if certificate.Version != artifacts.AccountCertificateVersion1 {
+		return werr.Wrapf(ErrCertificateInvalid, "it is not a first-layout certificate")
+	}
+
+	return nil
 }
 
 // verified reports the first failing core check, then runs the local ones.

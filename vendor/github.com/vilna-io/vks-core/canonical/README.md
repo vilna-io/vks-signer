@@ -23,6 +23,19 @@ do not round-trip them through JSON or normalize them before verification or
 storage. Decoders require minimal prefixes and exact field counts, and refuse
 unsupported layouts.
 
+Each signed artifact has its own domain. The signing domains of key
+attestations, recovery keys, share backups, backup attestations, restore parts
+and restore attestations are `VKS_KEY_ATTESTATION_V1`, `VKS_RECOVERY_KEY_V1`,
+`VKS_SHARE_BACKUP_V1`, `VKS_BACKUP_ATTESTATION_V1`,
+`VKS_SHARE_RESTORE_PART_V1` and `VKS_SHARE_RESTORE_ATTESTATION_V1`. Three
+domains are used for hashes only: `VKS_RECOVERY_KEY_SET_V1` names a recovery
+key set, which is hashed and not signed; `VKS_SHARE_BACKUP_HASH_V1` names a
+backup, distinct from the signing domain so a backup's hash is never the
+digest its signature covers; and `VKS_SHARE_BACKUP_LABEL_V1` derives the label
+a backup's ciphertext is bound to. `VKS_RESTORE_PART_ENVELOPE_V1` signs an
+envelope that carries a restore part and is the first field of its HPKE info,
+so a restore part and an MPC round message never open as each other.
+
 ## Decoding and errors
 
 `Decoder` is positional, not self-describing. Callers must read the declared

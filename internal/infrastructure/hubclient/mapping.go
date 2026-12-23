@@ -160,6 +160,7 @@ func encodeResponse(response *pairing.ControlResponse) (*relayv1.SignerFrame, er
 			IdentitySignature:   response.Artifact.IdentitySignature,
 		}.Build())
 	case pairing.ResponseDKGAttestation:
+		//nolint:staticcheck // key generation still reports its attestation in this frame
 		frame.SetDkgAttestation(relayv1.DKGAttestation_builder{
 			Canonical: response.Artifact.Canonical, IdentitySignature: response.Artifact.IdentitySignature,
 		}.Build())

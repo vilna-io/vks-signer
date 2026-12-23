@@ -346,7 +346,7 @@ func newMPCVault(t *testing.T) *mpcVault {
 	accountID := ids.AccountID(uuid.New())
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion,
+		Version:      artifacts.VaultManifestVersion1,
 		VaultID:      vaultID.UUID(),
 		Participants: participants,
 		AccessRule: accessrule.Rule{

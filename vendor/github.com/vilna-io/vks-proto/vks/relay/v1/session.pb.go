@@ -147,8 +147,9 @@ const (
 	// for that intent, and its redelivery produces no further signing work.
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_INTENT_INVALID ProtocolErrorCode = 12
 	// The receiver does not know the frame it was sent, such as a payload case added by a
-	// newer peer, which decodes as an empty payload. Sent only after the hello exchange
-	// completes; before that, such a frame ends the attempt.
+	// newer peer, which decodes as an empty payload, or the frame is a case the receiver no
+	// longer accepts, such as a deprecated one. Sent only after the hello exchange completes;
+	// before that, such a frame ends the attempt.
 	ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE ProtocolErrorCode = 13
 )
 

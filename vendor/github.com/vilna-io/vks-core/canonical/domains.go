@@ -20,6 +20,24 @@ const (
 	DomainEnrollmentChallenge   Domain = "VKS_ENROLLMENT_CHALLENGE_V1"
 	DomainSupportPolicy         Domain = "VKS_SUPPORT_POLICY_V1"
 	DomainSupportRefusal        Domain = "VKS_SUPPORT_REFUSAL_V1"
+	DomainKeyAttestation        Domain = "VKS_KEY_ATTESTATION_V1"
+	DomainRecoveryKey           Domain = "VKS_RECOVERY_KEY_V1"
+	DomainRecoveryKeySet        Domain = "VKS_RECOVERY_KEY_SET_V1"
+	DomainShareBackup           Domain = "VKS_SHARE_BACKUP_V1"
+	// DomainShareBackupHash names a share backup by its hash. It differs
+	// from DomainShareBackup so that a backup's hash is never the digest its
+	// signature stands over.
+	DomainShareBackupHash   Domain = "VKS_SHARE_BACKUP_HASH_V1"
+	DomainShareBackupLabel  Domain = "VKS_SHARE_BACKUP_LABEL_V1"
+	DomainBackupAttestation Domain = "VKS_BACKUP_ATTESTATION_V1"
+	// DomainRestorePartEnvelope is the domain of the sender signature of
+	// an envelope that carries a restore part, and the first field of its
+	// HPKE info. It differs from DomainRelayEnvelope so that a restore part
+	// never opens as a round message and a round message never opens as a
+	// restore part.
+	DomainRestorePartEnvelope     Domain = "VKS_RESTORE_PART_ENVELOPE_V1"
+	DomainShareRestorePart        Domain = "VKS_SHARE_RESTORE_PART_V1"
+	DomainShareRestoreAttestation Domain = "VKS_SHARE_RESTORE_ATTESTATION_V1"
 )
 
 // Domains lists every registered separator. Adding or changing one changes
@@ -45,5 +63,15 @@ func Domains() []Domain {
 		DomainEnrollmentChallenge,
 		DomainSupportPolicy,
 		DomainSupportRefusal,
+		DomainKeyAttestation,
+		DomainRecoveryKey,
+		DomainRecoveryKeySet,
+		DomainShareBackup,
+		DomainShareBackupHash,
+		DomainShareBackupLabel,
+		DomainBackupAttestation,
+		DomainRestorePartEnvelope,
+		DomainShareRestorePart,
+		DomainShareRestoreAttestation,
 	}
 }

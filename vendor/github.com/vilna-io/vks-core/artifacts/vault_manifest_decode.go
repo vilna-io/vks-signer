@@ -2,14 +2,16 @@ package artifacts
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
 )
 
-// DecodeVaultManifest reverses VaultManifest.Canonical and explicitly
-// rejects every unsupported layout version.
+// DecodeVaultManifest reverses VaultManifest.Canonical: it reads the layout
+// version first, decodes the rest in that layout, and explicitly rejects
+// every unsupported layout version.
 //
 // It validates nothing beyond the shape of the encoding: a decoded manifest
 // is untrusted input that has been parsed, not one anyone has accepted.
@@ -47,13 +49,21 @@ func decodeVaultManifestHeader(dec *canonical.Decoder) (VaultManifest, error) {
 		return manifest, fmt.Errorf(
 			"%w: reading the vault manifest version: %w", ErrInvalid, err)
 	}
-	if version != VaultManifestVersion {
+	layout := slices.Index(vaultManifestLayouts, version)
+	if layout < 0 {
 		return manifest, fmt.Errorf(
-			"%w: vault manifest version %d, want %d", ErrUnsupported, version, VaultManifestVersion)
+			"%w: vault manifest version %d, want one of %v", ErrUnsupported, version, vaultManifestLayouts)
 	}
-	manifest.Version = VaultManifestVersion
+	manifest.Version = vaultManifestLayouts[layout]
 
 	manifest.VaultID, err = decodeUUIDField(dec, "vault_id")
+	if err != nil {
+		return manifest, err
+	}
+
+	if manifest.Version == VaultManifestVersion2 {
+		err = decodeVaultLineagePosition(dec, &manifest)
+	}
 
 	return manifest, err
 }
@@ -63,7 +73,13 @@ func decodeVaultManifestBody(dec *canonical.Decoder, manifest *VaultManifest) er
 	if err != nil {
 		return fmt.Errorf("%w: reading the participant list: %w", ErrInvalid, err)
 	}
-	manifest.Participants, err = decodeVaultParticipants(elements)
+
+	decodeParticipant := decodeVaultParticipant
+	if manifest.Version == VaultManifestVersion2 {
+		decodeParticipant = decodeVaultParticipantV2
+	}
+
+	manifest.Participants, err = decodeVaultParticipants(elements, decodeParticipant)
 	if err != nil {
 		return err
 	}
@@ -89,14 +105,16 @@ func decodeVaultManifestBody(dec *canonical.Decoder, manifest *VaultManifest) er
 	return nil
 }
 
-func decodeVaultParticipants(elements [][]byte) ([]Participant, error) {
+func decodeVaultParticipants(
+	elements [][]byte, decodeParticipant func([]byte) (Participant, error),
+) ([]Participant, error) {
 	if len(elements) == 0 {
 		return nil, nil
 	}
 
 	participants := make([]Participant, len(elements))
 	for i, raw := range elements {
-		participant, err := decodeVaultParticipant(raw)
+		participant, err := decodeParticipant(raw)
 		if err != nil {
 			return nil, fmt.Errorf("decoding participant %d: %w", i, err)
 		}

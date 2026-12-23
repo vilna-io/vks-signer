@@ -1293,7 +1293,7 @@ func repositoryTestVaultManifest(vaultID uuid.UUID) artifacts.VaultManifest {
 	second := uuid.Must(uuid.NewV7())
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion,
+		Version: artifacts.VaultManifestVersion1,
 		VaultID: vaultID,
 		Participants: []artifacts.Participant{
 			{SignerID: first, IdentityKeyFingerprint: repositoryTestFingerprint(first)},

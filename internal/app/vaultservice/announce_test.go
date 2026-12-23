@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -343,4 +344,68 @@ func TestAnnounceRefusesAStoredHashWhoseBytesDisagree(t *testing.T) {
 
 	require.Zero(t, repo.insertCalls)
 	require.Empty(t, auditor.appends)
+}
+
+// layoutTwoManifest re-encodes the fixture in the second manifest layout at
+// the given position in its vault's history: seats of its own, a change kind,
+// and for a later version the hash of the one before. The result is a value
+// the core accepts, so a refusal below is the signer's own.
+func layoutTwoManifest(t *testing.T, sequence uint64) artifacts.VaultManifest {
+	t.Helper()
+
+	manifest := testManifest()
+	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Sequence = sequence
+	manifest.Change = artifacts.ChangeCreated
+
+	if sequence > 0 {
+		manifest.Change = artifacts.ChangeReplacement
+		manifest.PreviousVaultHash = testManifest().Hash()
+	}
+
+	participants := slices.Clone(manifest.Participants)
+	for index := range participants {
+		participants[index].Seat = artifacts.SeatPrefix + uuid.NewString()
+	}
+
+	manifest.Participants = participants
+
+	require.NoError(t, manifest.Validate(), "the fixture must stay well-formed for the core")
+
+	return manifest
+}
+
+// A first version in the second layout is not stored: the vault record holds
+// first versions in the first layout only, and a seat it cannot keep would be
+// lost from the hash it stores.
+func TestALayoutTwoFirstVersionIsNotStored(t *testing.T) {
+	t.Parallel()
+
+	manager := &testManager{}
+	repo := &testRepository{manager: manager}
+	auditor := &testAuditor{manager: manager}
+	announcements := newAnnouncements(t, repo, manager, newTestIdentity(t, manager), auditor, nil)
+
+	_, err := announcements.Announce(t.Context(), layoutTwoManifest(t, 0))
+	require.ErrorIs(t, err, errorz.VaultManifestInvalid)
+
+	require.Zero(t, repo.insertCalls, "a second-layout first version was stored")
+	require.Empty(t, auditor.appends)
+}
+
+// A later version of a vault this signer does not know is not mistaken for a
+// new vault's first version.
+func TestALayoutTwoLaterVersionIsNotStoredAsAFirstVersion(t *testing.T) {
+	t.Parallel()
+
+	manager := &testManager{}
+	repo := &testRepository{manager: manager}
+	auditor := &testAuditor{manager: manager}
+	announcements := newAnnouncements(t, repo, manager, newTestIdentity(t, manager), auditor, nil)
+
+	_, err := announcements.Announce(t.Context(), layoutTwoManifest(t, 1))
+	require.ErrorIs(t, err, errorz.VaultManifestInvalid)
+
+	require.Zero(t, repo.insertCalls, "a later version was stored as a first version")
+	require.Empty(t, auditor.appends, "a later version left an audit event")
 }

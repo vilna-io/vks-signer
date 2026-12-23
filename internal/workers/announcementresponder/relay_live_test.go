@@ -287,7 +287,7 @@ func newRelayVault(t *testing.T, how relayWiring) *relayVault {
 	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion,
+		Version:      artifacts.VaultManifestVersion1,
 		VaultID:      vaultID.UUID(),
 		Participants: participants,
 		AccessRule: accessrule.Rule{

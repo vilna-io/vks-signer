@@ -205,7 +205,7 @@ func liveVaultManifest() artifacts.VaultManifest {
 	received := liveNow().Add(-time.Hour)
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion,
+		Version: artifacts.VaultManifestVersion1,
 		VaultID: uuid.Must(uuid.NewV7()),
 		Participants: []artifacts.Participant{
 			{

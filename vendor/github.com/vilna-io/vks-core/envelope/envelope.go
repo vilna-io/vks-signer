@@ -1,6 +1,9 @@
-// Package envelope encrypts MPC round messages with HPKE and authenticates their
-// headers and ciphertext with Ed25519. Open verifies the sender's signature
-// before decrypting. Callers enforce expiration and replay protection.
+// Package envelope encrypts MPC round messages, and the restore parts that
+// help restore a seat's share, with HPKE and authenticates their headers and
+// ciphertext with Ed25519. Open and OpenRestorePart verify the sender's
+// signature before decrypting; the two kinds use separate signature domains
+// and HPKE info, so neither opens as the other. Callers enforce expiration
+// and replay protection.
 package envelope
 
 import (
@@ -417,6 +420,39 @@ func Seal(rand io.Reader, h Header, senderIdentity identity.PrivateKey,
 ) (*Envelope, error) {
 	_ = rand // see the doc comment above
 
+	return sealKind(h, senderIdentity, recipient, plaintext, mpcKind())
+}
+
+// kind is one kind of envelope: the domain its sender signature is made
+// under and the HPKE info derived from its header's canonical encoding. The
+// header, the HPKE suite and the AAD (the header's canonical encoding) are
+// the same for every kind, so the kinds differ only where a ciphertext or a
+// signature of one kind is refused as the other.
+type kind struct {
+	signDomain canonical.Domain
+	info       func(headerCanonical []byte) []byte
+}
+
+// mpcKind is the kind Seal and Open speak: signed under
+// canonical.DomainRelayEnvelope, with the header's canonical encoding as
+// the HPKE info.
+func mpcKind() kind {
+	return kind{signDomain: canonical.DomainRelayEnvelope, info: mpcInfo}
+}
+
+// mpcInfo is the HPKE info of a round message: the header's canonical
+// encoding itself.
+func mpcInfo(headerCanonical []byte) []byte {
+	return headerCanonical
+}
+
+// sealKind is Seal for any kind: it sets the header layout and signer protocol,
+// encrypts plaintext to recipient with the kind's HPKE info and the header
+// as AAD, and signs the header, encapsulation and ciphertext under the
+// kind's signature domain.
+func sealKind(h Header, senderIdentity identity.PrivateKey, recipient EncryptionPublicKey, plaintext []byte,
+	envelopeKind kind,
+) (*Envelope, error) {
 	if len(plaintext) > MaxPlaintextSize {
 		return nil, fmt.Errorf(
 			"%w: plaintext is %d bytes, exceeds the %d byte MaxPlaintextSize",
@@ -442,7 +478,7 @@ func Seal(rand io.Reader, h Header, senderIdentity identity.PrivateKey,
 	headerCanonical := h.Canonical()
 
 	encapsulation, sender, err := hpke.NewSender(
-		hpkeRecipient, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), headerCanonical)
+		hpkeRecipient, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), envelopeKind.info(headerCanonical))
 	if err != nil {
 		return nil, fmt.Errorf("%w: setting up HPKE sender: %w", ErrBackend, err)
 	}
@@ -452,7 +488,7 @@ func Seal(rand io.Reader, h Header, senderIdentity identity.PrivateKey,
 		return nil, fmt.Errorf("%w: encrypting envelope payload: %w", ErrBackend, err)
 	}
 
-	signature, err := identity.Sign(senderIdentity, canonical.DomainRelayEnvelope,
+	signature, err := identity.Sign(senderIdentity, envelopeKind.signDomain,
 		signedBody(headerCanonical, encapsulation, ciphertext))
 	if err != nil {
 		return nil, fmt.Errorf("%w: signing envelope: %w", ErrMalformed, err)
@@ -468,11 +504,25 @@ func Seal(rand io.Reader, h Header, senderIdentity identity.PrivateKey,
 
 // Open verifies the sender's signature over the header, encapsulation and
 // ciphertext before attempting HPKE decryption. Decryption errors do not expose
-// the ciphertext or its length.
+// the ciphertext or its length. A nil env is refused with ErrMalformed.
 //
 // Callers must enforce expiration and replay protection using ExpiresAtUnixMs
 // and MessageID; this package checks their structure, not their runtime state.
 func Open(env *Envelope, senderIdentity identity.PublicKey, recipientKey EncryptionPrivateKey) ([]byte, error) {
+	return openKind(env, senderIdentity, recipientKey, mpcKind())
+}
+
+// openKind is Open for any kind: it refuses a nil envelope and an unsupported
+// header, verifies the sender signature under the kind's domain, and only
+// then decrypts with the kind's HPKE info and the header as AAD. Every
+// decryption failure is the same ErrDecryptionFailed, with no detail.
+func openKind(env *Envelope, senderIdentity identity.PublicKey, recipientKey EncryptionPrivateKey,
+	envelopeKind kind,
+) ([]byte, error) {
+	if env == nil {
+		return nil, fmt.Errorf("%w: no envelope", ErrMalformed)
+	}
+
 	if env.Header.Version != HeaderVersion || !protocol.SupportsSignerProtocol(env.Header.ProtocolVersion) {
 		return nil, fmt.Errorf(
 			"%w: envelope header layout %d protocol %d is unsupported", ErrUnsupportedVersion,
@@ -481,7 +531,7 @@ func Open(env *Envelope, senderIdentity identity.PublicKey, recipientKey Encrypt
 
 	headerCanonical := env.Header.Canonical()
 
-	err := identity.Verify(senderIdentity, canonical.DomainRelayEnvelope,
+	err := identity.Verify(senderIdentity, envelopeKind.signDomain,
 		signedBody(headerCanonical, env.Encapsulation, env.Ciphertext), env.SenderSignature)
 	if err != nil {
 		return nil, fmt.Errorf("%w: verifying envelope signature: %w", ErrSignatureInvalid, err)
@@ -498,7 +548,12 @@ func Open(env *Envelope, senderIdentity identity.PublicKey, recipientKey Encrypt
 	}
 
 	recipient, err := hpke.NewRecipient(
-		env.Encapsulation, hpkeRecipient, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), headerCanonical)
+		env.Encapsulation,
+		hpkeRecipient,
+		hpke.HKDFSHA256(),
+		hpke.ChaCha20Poly1305(),
+		envelopeKind.info(headerCanonical),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("%w: setting up HPKE recipient", ErrDecryptionFailed)
 	}

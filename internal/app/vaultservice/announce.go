@@ -236,13 +236,22 @@ func (a *Announcements) findMatchingManifest(
 	return existing.Clone(), nil
 }
 
-// gateManifest validates a new manifest before storage: core structure,
-// a signable access rule (len(required) + K >= 2), this signer's identity and
-// key fingerprints in the roster, then expiry against the wall clock.
+// gateManifest validates a new manifest before storage: the first layout,
+// core structure, a signable access rule (len(required) + K >= 2), this
+// signer's identity and key fingerprints in the roster, then expiry against
+// the wall clock.
 //
 // Existing rows are returned before these checks so identical redelivery after
 // expiry still receives the committed state.
+//
+// A vault's first version is stored in the first layout only: the vault row
+// keeps no seats, sequence or predecessor, and a later version announced here
+// would otherwise be taken for the first version of a vault never seen.
 func (a *Announcements) gateManifest(ctx context.Context, manifest artifacts.VaultManifest) error {
+	if manifest.Version != artifacts.VaultManifestVersion1 {
+		return werr.Wrapf(errorz.VaultManifestInvalid, "the announced vault manifest is not in the first layout")
+	}
+
 	err := manifest.Validate()
 	if err != nil {
 		return werr.Wrapf(

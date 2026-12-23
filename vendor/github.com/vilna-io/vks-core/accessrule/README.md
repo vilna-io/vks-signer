@@ -21,6 +21,8 @@ positive threshold. Threshold zero requires a nonempty required set. At most
 combination. Members and quorums are sorted lexicographically by raw UUID bytes.
 `Authorizes` accepts supersets containing all required members and enough optional
 members. Removing any member of a minimal quorum must break authorization.
+`MinSigningSetSize` is the size every minimal quorum shares: the number of
+required members plus the threshold.
 
 For `owner AND 1-of(a,b)`, the minimal quorums are `{owner,a}` and `{owner,b}`;
 `{a,b}` is never authorized.

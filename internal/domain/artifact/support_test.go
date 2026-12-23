@@ -96,7 +96,7 @@ func newCertFixture(t *testing.T) *certFixture {
 	// threshold 1, so there are two minimal quorums and the certificate needs
 	// an activation test for each.
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion,
+		Version:      artifacts.VaultManifestVersion1,
 		VaultID:      uuid.New(),
 		Participants: participants,
 		AccessRule: accessrule.Rule{
@@ -198,7 +198,7 @@ func (f *certFixture) draft(t *testing.T) *artifacts.AccountCertificate {
 	}
 
 	return &artifacts.AccountCertificate{
-		Version:             artifacts.AccountCertificateVersion,
+		Version:             artifacts.AccountCertificateVersion1,
 		AccountID:           f.account.AccountID,
 		VaultManifest:       f.vault,
 		VaultHash:           f.vault.Hash(),

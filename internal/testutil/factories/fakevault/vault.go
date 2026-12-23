@@ -47,9 +47,12 @@ func Manifest() *artifacts.VaultManifest {
 	createdAt := time.Now()
 
 	manifest := &artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion,
-		VaultID:      vaultID,
-		Participants: participants,
+		Version:           artifacts.VaultManifestVersion1,
+		VaultID:           vaultID,
+		Sequence:          0,
+		PreviousVaultHash: "",
+		Change:            "",
+		Participants:      participants,
 		AccessRule: accessrule.Rule{
 			Required:  []accessrule.SignerID{participants[0].SignerID},
 			Optional:  []accessrule.SignerID{participants[1].SignerID, participants[2].SignerID},
@@ -99,6 +102,7 @@ func participant() artifacts.Participant {
 
 	return artifacts.Participant{
 		SignerID:                 signerID.UUID(),
+		Seat:                     "",
 		IdentityKeyFingerprint:   fingerprint(signerID.UUID(), "identity"),
 		EncryptionKeyFingerprint: fingerprint(signerID.UUID(), "encryption"),
 	}

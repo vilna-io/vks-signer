@@ -7,7 +7,8 @@
 // is zero, negative, or wider than 32 bytes -- ErrSignatureInvalid means the
 // input parsed as a well-formed signature but did not check out, against the
 // given key and digest for Verify or against either recovery candidate for
-// RecoverParity, and ErrKeyMalformed belongs to ValidatePublicKey alone.
+// RecoverParity, and ErrKeyMalformed belongs to ValidatePublicKey and
+// ValidateCompressedPoint alone.
 //
 // Both Verify and RecoverParity accept exactly one public key encoding,
 // 65-byte uncompressed SEC1 -- the encoding an account's key is stored and

@@ -185,8 +185,9 @@ func TestAnArtifactTravelsByteForByte(t *testing.T) {
 	}, testBackends())
 	require.NoError(t, err)
 
-	require.Equal(t, canonical, wire.GetDkgAttestation().GetCanonical())
-	require.Equal(t, signature, wire.GetDkgAttestation().GetIdentitySignature())
+	attestation := wire.GetDkgAttestation() //nolint:staticcheck // key generation still reports its attestation in this frame
+	require.Equal(t, canonical, attestation.GetCanonical())
+	require.Equal(t, signature, attestation.GetIdentitySignature())
 }
 
 func TestEveryInboundClassIsMapped(t *testing.T) {
@@ -1107,9 +1108,11 @@ func vaultAcceptanceBytes(f *relayv1.SignerFrame) wireArtifact {
 }
 
 func dkgAttestationBytes(f *relayv1.SignerFrame) wireArtifact {
+	attestation := f.GetDkgAttestation() //nolint:staticcheck // key generation still reports its attestation in this frame
+
 	return wireArtifact{
-		Canonical: f.GetDkgAttestation().GetCanonical(),
-		Signature: f.GetDkgAttestation().GetIdentitySignature(),
+		Canonical: attestation.GetCanonical(),
+		Signature: attestation.GetIdentitySignature(),
 	}
 }
 
