@@ -203,6 +203,22 @@ func TestAccountsLosingSigning(t *testing.T) {
 		seatOf(t, first, holderC): atRiskParticipant(newcomerD),
 	})
 
+	// B keeps its id and seat but presents another identity key.
+	reidentifiedB := atRiskParticipant(holderB)
+	reidentifiedB.IdentityKeyFingerprint = fingerprintOf(signer(holderB), "another identity key")
+	reidentified := successor(t, first, map[string]artifacts.Participant{
+		seatOf(t, first, holderB): reidentifiedB,
+		seatOf(t, first, holderC): atRiskParticipant(newcomerD),
+	})
+
+	// Every seat keeps its holder and D takes a seat of its own.
+	addedSeat := successor(t, first, nil)
+	addedD := atRiskParticipant(newcomerD)
+	addedD.Seat = artifacts.PartyName(signer(newcomerD))
+	addedSeat.Participants = append(slices.Clone(addedSeat.Participants), addedD)
+	addedSeat.AccessRule.Optional = append(slices.Clone(addedSeat.AccessRule.Optional), signer(newcomerD))
+	require.NoError(t, addedSeat.Validate(), "the fixture must stay well-formed for the core")
+
 	// A and B trade seats; C's seat goes to D. Every original holder is still
 	// named, but none on the seat its share is bound to.
 	swapped := successor(t, first, map[string]artifacts.Participant{
@@ -250,11 +266,25 @@ func TestAccountsLosingSigning(t *testing.T) {
 			want:     accountIDs(accountOne),
 		},
 		{
-			name:     "a holder with the same id and another fingerprint does not count",
+			name:     "a holder with the same id and seat and another encryption key does not count",
 			accounts: []vault.AccountVersion{accountOn(accountOne, first)},
 			proposed: rekeyed,
 			removed:  nil,
 			want:     accountIDs(accountOne),
+		},
+		{
+			name:     "a holder with the same id and seat and another identity key does not count",
+			accounts: []vault.AccountVersion{accountOn(accountOne, first)},
+			proposed: reidentified,
+			removed:  nil,
+			want:     accountIDs(accountOne),
+		},
+		{
+			name:     "a proposal that only adds a seat lists no account",
+			accounts: []vault.AccountVersion{accountOn(accountOne, first)},
+			proposed: addedSeat,
+			removed:  nil,
+			want:     []ids.AccountID{},
 		},
 		{
 			name:     "a holder moved to another seat does not count",

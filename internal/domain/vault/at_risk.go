@@ -30,8 +30,9 @@ type AccountVersion struct {
 //     the same identity and encryption key fingerprints. A share is bound to
 //     its seat, so a holder the proposal names on another seat, or with
 //     another key, holds no share of the account there;
-//   - it is not among removed (matched by signer id, as a removed participant
-//     is never let back in).
+//   - it is not among removed. A removed participant is matched by signer id
+//     alone: that can only exclude more holders, so it can only list more
+//     accounts, never fewer.
 //
 // An account is listed when its counting holders no longer satisfy the access
 // rule of the account's own version, not the proposal's: that rule is the one
