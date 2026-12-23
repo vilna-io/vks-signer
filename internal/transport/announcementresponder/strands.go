@@ -175,18 +175,22 @@ func (s *session) stamped(frame pairing.SignerFrame) pairing.SignerFrame {
 // vaultStrand publishes this session to the vault plane for exactly as long as
 // the session runs, and does nothing else.
 //
-// It is a strand of its own because attaching reads the node's recorded
-// conflicts and restored vaults and sends what it found, work the reader must
-// never wait on. Its link never waits either: the plane is driven from worker
-// goroutines, and a Hub that stopped reading must not stall them, so a frame
-// the outbound lane cannot take at once is refused rather than queued
-// (offerAtOnce). Contained for the reason the other strands are.
+// The link has two paths. Send never waits: the plane's workers call it, and
+// a Hub that stopped reading must not stall them, so a frame the outbound lane
+// cannot take at once is refused rather than queued (offerAtOnce). Await is
+// the attach pass's: it parks until the writer takes the frame, through a
+// hand-over of its own (offerPaced) rather than the outbound lane, so a long
+// pass shares the writer with the workers' frames instead of filling their
+// lane. Contained for the reason the other strands are.
 func (s *session) vaultStrand(ctx context.Context) error {
 	var attachment workersannouncementresponder.VaultAttachment
 
 	caught := panics.CatchError(func() error {
 		attachment = s.vaultSessions.Attach(ctx, workersannouncementresponder.Link{
-			Send:      func(frame pairing.SignerFrame) bool { return s.offerAtOnce(ctx, frame) },
+			Send: func(frame pairing.SignerFrame) bool { return s.offerAtOnce(ctx, frame) },
+			Await: func(waitCtx context.Context, frame pairing.SignerFrame) bool {
+				return s.offerPaced(ctx, waitCtx, frame)
+			},
 			Directory: s.stream,
 		})
 
@@ -215,6 +219,23 @@ func (s *session) offerAtOnce(ctx context.Context, frame pairing.SignerFrame) bo
 	case s.outbound <- outbound{frame: s.stamped(frame), admission: s.admission.Load()}:
 		return true
 	default:
+		return false
+	}
+}
+
+// offerPaced hands one frame to the writer through the paced hand-over,
+// waiting until the writer takes it, the session ends or waitCtx ends.
+func (s *session) offerPaced(ctx, waitCtx context.Context, frame pairing.SignerFrame) bool {
+	if ctx.Err() != nil || waitCtx.Err() != nil || !s.admits() {
+		return false
+	}
+
+	select {
+	case s.paced <- outbound{frame: s.stamped(frame), admission: s.admission.Load()}:
+		return true
+	case <-ctx.Done():
+		return false
+	case <-waitCtx.Done():
 		return false
 	}
 }

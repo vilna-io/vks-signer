@@ -22,11 +22,21 @@ type Directory interface {
 // capacity; unretained answers keep their enqueue-or-cancellation semantics.
 type FrameSink func(frame pairing.SignerFrame) bool
 
+// FrameAwait hands one frame to the session's writer, waiting for room until
+// the writer takes it, the session ends or ctx ends, and reports whether the
+// writer took it.
+type FrameAwait func(ctx context.Context, frame pairing.SignerFrame) bool
+
 // Link is the live session as the relay plane uses it: the one path an
 // outbound frame takes, and the directory on the same channel. It exists for
 // exactly one session and is withdrawn when that session ends.
+//
+// Await is the waiting path for a sender that runs on a goroutine of its own
+// and may park there; nil where the session offers none, and the relay plane
+// never uses it.
 type Link struct {
 	Send      FrameSink
+	Await     FrameAwait
 	Directory Directory
 }
 

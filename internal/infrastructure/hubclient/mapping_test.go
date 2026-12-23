@@ -2233,9 +2233,10 @@ func hostileOwnDecisions() map[string]hostileCase {
 	return map[string]hostileCase{
 		"an empty own-decision list":   refused(own, ownDecisionsFrame(nil, nil)),
 		"an own-decision list of none": kept(own, ownDecisionsFrame(vaultID[:], nil)),
-		"the most own decisions":       kept(own, ownDecisionsFrame(vaultID[:], wireOwnDecisions(maxOwnDecisions))),
+		"the most own decisions": kept(own,
+			ownDecisionsFrame(vaultID[:], wireOwnDecisions(vault.MaxOwnDecisions))),
 		"one own decision too many": refused(own,
-			ownDecisionsFrame(vaultID[:], wireOwnDecisions(maxOwnDecisions+1))),
+			ownDecisionsFrame(vaultID[:], wireOwnDecisions(vault.MaxOwnDecisions+1))),
 		"an own decision at its bound":   kept(own, one(make([]byte, vault.MaxDecisionCanonicalBytes), signature)),
 		"an own decision past its bound": refused(own, one(overLong(vault.MaxDecisionCanonicalBytes, 'd'), signature)),
 		"an own decision with no bytes":  refused(own, one(nil, signature)),
@@ -2254,24 +2255,69 @@ func TestAVaultFrameOutsideTheContractIsRefusedWhole(t *testing.T) {
 
 	vaultID := uuid.New()
 
-	for name, wire := range map[string]*relayv1.HubFrame{
-		"a lineage one version too long": lineageFrame(vaultID[:], wireVersions(artifacts.MaxLineageLength+1)),
-		"an empty notice":                noticeFrame(&relayv1.VaultRevisionNotice{}),
-		"own decisions naming no vault":  ownDecisionsFrame(nil, nil),
-	} {
+	cases := map[string]struct {
+		wire *relayv1.HubFrame
+		// decodable says the decoder alone would accept the frame: only the
+		// contract's own validation refuses it.
+		decodable bool
+	}{
+		"a lineage one version too long": {
+			lineageFrame(vaultID[:], wireVersions(artifacts.MaxLineageLength+1)), false,
+		},
+		"an empty notice":               {noticeFrame(&relayv1.VaultRevisionNotice{}), false},
+		"own decisions naming no vault": {ownDecisionsFrame(nil, nil), false},
+		"own decisions with an empty recovery key": {
+			withRecoveryKeys(vaultID, recoveryKey(nil, make([]byte, 64))), true,
+		},
+		"own decisions with a recovery key signed short": {
+			withRecoveryKeys(vaultID, recoveryKey([]byte("key"), make([]byte, 63))), true,
+		},
+		"own decisions with more recovery keys than the contract allows": {
+			withRecoveryKeys(vaultID, recoveryKeys(vault.MaxOwnDecisions+1)...), true,
+		},
+	}
+
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			require.Error(t, protovalidate.Validate(wire))
+			require.Error(t, protovalidate.Validate(tc.wire))
 
-			frame, err := refuseInvalid(wire)
+			_, decodeErr := decodeHubFrame(tc.wire)
+			require.Equal(t, tc.decodable, decodeErr == nil, "the fixture is not the shape its name says")
+
+			frame, err := refuseInvalid(tc.wire)
 			require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
 			require.Equal(t, pairing.HubFrameControl, frame.Kind)
-			require.Nil(t, frame.Control.Notice)
-			require.Nil(t, frame.Control.Lineage)
-			require.Nil(t, frame.Control.OwnDecisions)
+			require.Nil(t, frame.Control.Notice, "a frame outside the contract carried its notice inland")
+			require.Nil(t, frame.Control.Lineage, "a frame outside the contract carried its lineage inland")
+			require.Nil(t, frame.Control.OwnDecisions, "a frame outside the contract carried its decisions inland")
 		})
 	}
+}
+
+// withRecoveryKeys is a well-formed own-decision list of one vault beside the
+// given recovery key announcements, which this signer's decoder does not read.
+func withRecoveryKeys(vaultID uuid.UUID, keys ...*relayv1.RecoveryKeyAnnouncement) *relayv1.HubFrame {
+	frame := &relayv1.HubFrame{}
+	frame.SetOwnDecisions(relayv1.OwnDecisions_builder{
+		VaultId: vaultID[:], Decisions: wireOwnDecisions(2), RecoveryKeys: keys,
+	}.Build())
+
+	return frame
+}
+
+func recoveryKey(canonical, signature []byte) *relayv1.RecoveryKeyAnnouncement {
+	return relayv1.RecoveryKeyAnnouncement_builder{Canonical: canonical, IdentitySignature: signature}.Build()
+}
+
+func recoveryKeys(count int) []*relayv1.RecoveryKeyAnnouncement {
+	keys := make([]*relayv1.RecoveryKeyAnnouncement, 0, count)
+	for range count {
+		keys = append(keys, recoveryKey([]byte("key"), make([]byte, 64)))
+	}
+
+	return keys
 }
 
 func signedDecision(tag byte) pairing.SignedVaultDecision {

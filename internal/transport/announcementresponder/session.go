@@ -123,6 +123,11 @@ type session struct {
 	// waits on the run itself.
 	runner *ceremonyRunner
 
+	// paced is the vault plane's attach pass handing frames to the writer one
+	// at a time. It is unbuffered and apart from outbound, so the pass waits
+	// on the writer itself and never takes the room the workers' frames need.
+	paced chan outbound
+
 	// attached carries the relay attachment the MPC strand published to the
 	// retry strand, which drives its later passes. It holds the one hand-over.
 	attached chan workersannouncementresponder.Attachment
@@ -928,6 +933,7 @@ func (s *Supervisor) newSession(
 		clock:            s.clock,
 		runner:           s.runner,
 		attached:         make(chan workersannouncementresponder.Attachment, 1),
+		paced:            make(chan outbound),
 	}
 
 	sess.admission.Store(sessionOpen)

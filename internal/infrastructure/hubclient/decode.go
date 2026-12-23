@@ -545,12 +545,6 @@ func controlFrame(control pairing.Control) pairing.HubFrame {
 	return frameOf(pairing.HubFrameControl, func(f *pairing.HubFrame) { f.Control = &control })
 }
 
-// maxOwnDecisions is the most decisions one own-decision list may carry, as
-// the relay contract fixes it. The node has no tighter bound of its own: the
-// list returns every decision this signer ever made in one vault, and the
-// contract's limit keeps the frame within the transport's message size.
-const maxOwnDecisions = 1024
-
 // The vault revision frames are read whole or not at all. Every count and
 // every length is checked against its bound before anything proportional to
 // it is allocated, and long before anything is hashed or verified; a frame
@@ -691,8 +685,8 @@ func decodeOwnDecisions(wire *relayv1.OwnDecisions) (pairing.HubFrame, error) {
 	}
 
 	listed := wire.GetDecisions()
-	if len(listed) > maxOwnDecisions {
-		return refused, undecodable("an own-decision list must carry at most %d decisions", maxOwnDecisions)
+	if len(listed) > vault.MaxOwnDecisions {
+		return refused, undecodable("an own-decision list must carry at most %d decisions", vault.MaxOwnDecisions)
 	}
 
 	decisions := make([]pairing.SignedArtifact, 0, len(listed))

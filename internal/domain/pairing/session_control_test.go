@@ -275,6 +275,11 @@ func TestOwnDecisionsIdentityDigestCoversItsDecisions(t *testing.T) {
 // digest must also say WHICH arm it read: a lineage and an own-decision list
 // of one vault with nothing else in them are still two different frames, and
 // so are a notice with no decisions and a control with no notice at all.
+//
+// Both controls of the first pair carry the same class on purpose: the class
+// is the digest's first field, so with two classes the pair would differ there
+// and the test could not see whether the arms themselves are told apart. The
+// decoder never builds such a value; the digest must not depend on that.
 func TestTheVaultFrameArmsCannotBeConfusedWithEachOther(t *testing.T) {
 	t.Parallel()
 

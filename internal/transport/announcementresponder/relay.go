@@ -34,6 +34,7 @@ import (
 func (s *session) mpcStrand(ctx context.Context) error {
 	attachment := s.mpcReactions.Attach(workersannouncementresponder.Link{
 		Send:      func(frame pairing.SignerFrame) bool { return s.offerRetained(ctx, frame) },
+		Await:     nil,
 		Directory: s.stream,
 	})
 	defer attachment.Withdraw()

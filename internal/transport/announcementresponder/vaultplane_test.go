@@ -91,6 +91,16 @@ func TestTheVaultStrandAttachesForTheSessionsLifetime(t *testing.T) {
 	}, "the request never reached the Hub")
 	require.Equal(t, vaultID, sent.LineageRequest.VaultID)
 
+	require.NotNil(t, published.link.Await, "the published session carries no waiting path")
+
+	paced := ids.VaultID(uuid.New())
+	require.True(t, published.link.Await(t.Context(), lineageRequest(paced)))
+
+	sent = awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
+		return frame.Kind == pairing.SignerFrameVaultLineageRequest && frame.LineageRequest.VaultID == paced
+	}, "the waiting path never reached the Hub")
+	require.Equal(t, paced, sent.LineageRequest.VaultID)
+
 	_ = self.stop(t)
 
 	select {
@@ -101,6 +111,62 @@ func TestTheVaultStrandAttachesForTheSessionsLifetime(t *testing.T) {
 
 	require.Error(t, published.ctx.Err(), "the plane was attached under a context that outlived the session")
 	require.False(t, published.link.Send(lineageRequest(vaultID)), "an ended session's link still takes frames")
+	require.False(t, published.link.Await(t.Context(), lineageRequest(vaultID)),
+		"an ended session's waiting path still takes frames")
+}
+
+// The waiting path parks on the writer, not on the workers' lane: with a Hub
+// that stopped reading it waits until its own context ends, and the workers'
+// lane keeps the room it had.
+func TestTheVaultWaitingPathParksOnTheWriterAlone(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	attached := make(chan workersannouncementresponder.Link, 1)
+
+	sessions := announcementresponder.NewMockVaultSessions(t)
+	sessions.EXPECT().Attach(mock.Anything, mock.Anything).
+		Run(func(_ context.Context, link workersannouncementresponder.Link) { attached <- link }).
+		Return(sessiontest.IdleAttachment{Withdrawn: nil}).Once()
+	self.useVaultSessions(sessions)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	link := <-attached
+
+	stream.blockSends()
+
+	waitCtx, stopWaiting := context.WithCancel(t.Context())
+	parked := make(chan bool, 1)
+
+	// The pump holds one frame in flight; the next waits on the writer.
+	go func() {
+		taken := true
+		for taken {
+			taken = link.Await(waitCtx, lineageRequest(ids.VaultID(uuid.New())))
+		}
+
+		parked <- true
+	}()
+
+	require.True(t, link.Send(lineageRequest(ids.VaultID(uuid.New()))),
+		"a parked waiting path took the room of the workers' lane")
+
+	stopWaiting()
+
+	select {
+	case <-parked:
+	case <-time.After(patience):
+		t.Fatal("the waiting path did not end with its context")
+	}
 }
 
 // A worker that asks through the vault link never waits for a Hub that has

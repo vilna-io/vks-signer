@@ -168,14 +168,13 @@ type MPCReactions interface {
 // vault's lineage and reports a conflict, through whichever session is
 // attached.
 //
-// Attach publishes ONE session for as long as it runs and returns the
-// attachment whose Withdraw ends that publication. It reads what the node must
-// tell the Hub on every connect and sends it before returning, so it is called
-// from a strand of its own, never the reader. The link it is given never
-// waits: its Send answers at once whether the session's outbound lane took
-// the frame, because the plane is driven from worker goroutines that must not
-// stall on a Hub that has stopped reading. ctx is the session's own and ends
-// with it.
+// Attach publishes ONE session for as long as it runs and returns at once
+// with the attachment whose Withdraw ends that publication; Withdraw returns
+// only once nothing of the attachment is still running. What the node must
+// tell the Hub on every connect is sent by a pass of its own through the
+// link's Await, which waits for the writer and ends with ctx -- the session's
+// own. The link's Send never waits: the plane is driven from worker
+// goroutines that must not stall on a Hub that has stopped reading.
 //
 // Implemented in internal/workers/announcementresponder.
 type VaultSessions interface {

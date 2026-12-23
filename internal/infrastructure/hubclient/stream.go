@@ -141,6 +141,14 @@ func refuseInvalid(wire *relayv1.HubFrame) (pairing.HubFrame, error) {
 	if decodeErr != nil {
 		return decoded, decodeErr
 	}
+	if decoded.Kind == pairing.HubFrameControl && carriesVaultArm(decoded.Control.Class) {
+		// A vault revision frame the contract refuses carries nothing inland
+		// but its class, exactly as one the decoder refuses: whatever part of
+		// it the decoder could read is still part of a frame outside the
+		// contract.
+		return refusedControl(decoded.Control.Class),
+			werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
+	}
 	if decoded.Kind == pairing.HubFrameControl || decoded.Kind == pairing.HubFrameEnvelope ||
 		decoded.Kind == pairing.HubFrameError || decoded.Kind == pairing.HubFrameHello {
 		return decoded, werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
@@ -167,4 +175,11 @@ func (s *Stream) Close() error {
 	})
 
 	return s.closeErr
+}
+
+// carriesVaultArm reports the control classes whose content travels in an
+// arm of its own rather than as correlation axes.
+func carriesVaultArm(class pairing.ControlClass) bool {
+	return class == pairing.ControlVaultRevisionNotice || class == pairing.ControlVaultLineage ||
+		class == pairing.ControlOwnDecisions
 }

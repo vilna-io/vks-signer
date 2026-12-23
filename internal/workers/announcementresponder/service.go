@@ -272,10 +272,9 @@ func (w *Worker) Announce(
 	case pairing.ControlAccountClosed:
 		return w.accountClosed(ctx, about)
 	case pairing.ControlVaultRevisionNotice, pairing.ControlVaultLineage, pairing.ControlOwnDecisions:
-		// Understood and not acted on yet: nothing is stored and nothing is
-		// answered, which leaves the frame due at the Hub exactly as an
-		// unanswered control already is. The Hub repeats each of them on
-		// connect.
+		// This build stores nothing and answers nothing for them, which
+		// leaves the frame due at the Hub exactly as an unanswered control
+		// already is. The Hub repeats each of them on connect.
 		return nil, nil //nolint:nilnil // the deliberate silence explained above.
 	default:
 		return nil, werr.Wrapf(errorz.BackendFailure, "control class %q is not one this signer handles", control.Class)

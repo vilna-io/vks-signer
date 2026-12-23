@@ -59,3 +59,14 @@ func (p *VaultPlane) TrackedLineageRequests() int {
 
 	return len(p.current.asked)
 }
+
+// AwaitAttachPass waits until the attach pass of attachment has returned, so
+// a test reads what it sent without polling.
+func AwaitAttachPass(attachment VaultAttachment) {
+	attached, ok := attachment.(*vaultAttachment)
+	if !ok {
+		panic("not an attachment of the vault plane")
+	}
+
+	<-attached.done
+}

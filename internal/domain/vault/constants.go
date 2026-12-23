@@ -69,4 +69,11 @@ const (
 	// genuine one is about 120 bytes: a layout number, a version hash, a
 	// signer id, the decision word and a timestamp.
 	MaxDecisionCanonicalBytes = 1024
+
+	// MaxOwnDecisions is the most decisions one relay frame returning this
+	// node's own decisions of a vault may carry, as the relay contract fixes
+	// it. The node has no tighter bound of its own: the list is every
+	// decision it made in that vault, and the contract's limit keeps the
+	// frame within the transport's message size.
+	MaxOwnDecisions = 1024
 )
