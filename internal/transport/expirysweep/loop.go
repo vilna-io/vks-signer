@@ -60,6 +60,7 @@ func (l *Loop) pass(ctx context.Context) {
 		log.Info().
 			Int64("transactions", result.Transactions).
 			Int64("vaults", result.Vaults).
+			Int64("versions", result.Versions).
 			Msg("expired undecided work whose window closed")
 	}
 

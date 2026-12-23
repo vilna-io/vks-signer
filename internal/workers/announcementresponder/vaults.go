@@ -105,10 +105,10 @@ func (w *Worker) laterVersion(ctx context.Context, manifest artifacts.VaultManif
 	return answer(pairing.ResponseVaultAcceptance, handled.Answer.ArtifactBytes)
 }
 
-// vaultRevision reacts to the vault revision classes, none of which is
-// answered by this build: a notice, a lineage and the node's own decisions
-// each reach the later-version path, and no answer leaves the frame due at
-// the Hub exactly as an unanswered control already is.
+// vaultRevision reacts to the vault revision classes: a notice, a lineage and
+// the node's own decisions each reach the later-version path. Only a
+// client's stop of a version is answered (vaultNotice); no answer leaves the
+// frame due at the Hub exactly as an unanswered control already is.
 func (w *Worker) vaultRevision(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	if frame.Class == pairing.ControlVaultLineage {
 		return w.vaultLineage(ctx, frame)
@@ -122,9 +122,11 @@ func (w *Worker) vaultRevision(ctx context.Context, frame announcement) (*pairin
 }
 
 // vaultNotice hands a hub's notice of where a vault version stands to the
-// later-version path, which verifies the decisions in it itself. A notice is
-// not answered: the node's own answer to one -- a rejection it signs when
-// the client stopped a version -- is not made by this build.
+// later-version path, which verifies the decisions in it itself. Only a
+// client's stop is answered, and only with a decision of this node on the
+// version: the rejection the later-version path signed and stored for it, or
+// the decision stored before -- the stored bytes, sent once the path's unit
+// committed. Every other notice is not answered.
 func (w *Worker) vaultNotice(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	if frame.Notice == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "a vault revision notice control carries no notice")
@@ -137,7 +139,12 @@ func (w *Worker) vaultNotice(ctx context.Context, frame announcement) (*pairing.
 
 	w.logVaultFrame(noticedVault(*frame.Notice), "a vault revision notice", handled)
 
-	return nil, nil //nolint:nilnil // a notice is not answered by this build.
+	if frame.Notice.Outcome != pairing.NoticeOutcomeClientStopped || handled.Answer == nil ||
+		(handled.Handling != vault.HandlingRejectedByNode && handled.Handling != vault.HandlingAnsweredStored) {
+		return nil, nil //nolint:nilnil // nothing of this node's to answer; the control stays due on the Hub.
+	}
+
+	return answer(pairing.ResponseVaultAcceptance, handled.Answer.ArtifactBytes)
 }
 
 // noticedVault is the vault a notice is about, for the log line: the vault

@@ -57,6 +57,7 @@ type Versions struct {
 	identity  AnnouncementIdentity
 	reporter  ConflictReporter
 	requester LineageRequester
+	rejecter  *OwnRejections
 	now       func() time.Time
 }
 
@@ -151,6 +152,7 @@ type VersionsParams struct {
 	Identity  AnnouncementIdentity
 	Reporter  ConflictReporter
 	Requester LineageRequester
+	Rejecter  *OwnRejections
 	Now       func() time.Time
 }
 
@@ -172,6 +174,7 @@ func NewVersions(p VersionsParams) (*Versions, error) {
 		{p.Identity == nil, "the signer identity"},
 		{p.Reporter == nil, "the conflict reporter"},
 		{p.Requester == nil, "the lineage requester"},
+		{p.Rejecter == nil, "the node's own rejections"},
 		{p.Now == nil, "the clock"},
 	} {
 		if dependency.missing {
@@ -181,6 +184,7 @@ func NewVersions(p VersionsParams) (*Versions, error) {
 
 	return &Versions{
 		manager: p.Manager, versions: p.Versions, records: p.Records, lineages: p.Lineages, vaults: p.Vaults,
-		auditor: p.Auditor, identity: p.Identity, reporter: p.Reporter, requester: p.Requester, now: p.Now,
+		auditor: p.Auditor, identity: p.Identity, reporter: p.Reporter, requester: p.Requester,
+		rejecter: p.Rejecter, now: p.Now,
 	}, nil
 }

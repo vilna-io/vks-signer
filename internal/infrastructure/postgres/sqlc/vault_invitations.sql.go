@@ -151,7 +151,7 @@ WHERE invitation_id IN (
     JOIN vaults AS a ON a.vault_id = due.vault_id
     WHERE due.state = 'pending'
       AND due.expires_at <= $1
-      AND a.restored_from_backup
+      AND (a.restored_from_backup OR a.membership = 'replaced')
     ORDER BY due.expires_at, due.invitation_id
     LIMIT $2::bigint
     FOR UPDATE OF due, a SKIP LOCKED
@@ -164,9 +164,12 @@ type VaultInvitationExpireUnsignableParams struct {
 }
 
 // Invitations still pending past their deadline in the vaults marked as
-// restored are recorded as expired with no decision, at most batch_limit of
-// them, the longest overdue first; rows another transaction holds are left
-// for the next call. The vault row is locked with the invitation, as every
+// restored, and in the vaults this node gave up its seat in, are recorded as
+// expired with no decision, at most batch_limit of them, the longest overdue
+// first; rows another transaction holds are left for the next call. In a
+// vault the node left this is the one thing still written: it records no
+// decision and nothing the hub sent, only that the node's own clock passed
+// the deadline, so the managers no longer see the invitation as open. The vault row is locked with the invitation, as every
 // other writer of a vault's invitations does first, so a unit holding the
 // vault (one evicting it under a bound lock) never waits on this sweep.
 func (q *Queries) VaultInvitationExpireUnsignable(ctx context.Context, db DBTX, arg VaultInvitationExpireUnsignableParams) (int64, error) {
@@ -302,7 +305,8 @@ const vaultInvitationMarkExpired = `-- name: VaultInvitationMarkExpired :execrow
 UPDATE vault_invitations
 SET expired_at = $1,
     updated_at = $1
-WHERE vault_hash = $2
+WHERE vault_id = $2
+  AND vault_hash = $3
   AND manager_decision IS NULL
   AND node_rejected_at IS NULL
   AND expired_at IS NULL
@@ -310,12 +314,14 @@ WHERE vault_hash = $2
 
 type VaultInvitationMarkExpiredParams struct {
 	At        pgtype.Timestamptz `db:"at"`
+	VaultID   uuid.UUID          `db:"vault_id"`
 	VaultHash string             `db:"vault_hash"`
 }
 
-// The deadline passed with no decision.
+// The deadline passed with no decision, on an invitation of the vault the
+// caller locked.
 func (q *Queries) VaultInvitationMarkExpired(ctx context.Context, db DBTX, arg VaultInvitationMarkExpiredParams) (int64, error) {
-	result, err := db.Exec(ctx, vaultInvitationMarkExpired, arg.At, arg.VaultHash)
+	result, err := db.Exec(ctx, vaultInvitationMarkExpired, arg.At, arg.VaultID, arg.VaultHash)
 	if err != nil {
 		return 0, err
 	}
@@ -412,6 +418,7 @@ WHERE i.state = 'pending'
   AND i.expires_at <= $1
   AND i.received_at < i.expires_at
   AND NOT a.restored_from_backup
+  AND a.membership = 'member'
 ORDER BY i.expires_at, i.invitation_id
 LIMIT $2::bigint
 `
@@ -422,10 +429,10 @@ type VaultInvitationSelectDueParams struct {
 }
 
 // Invitations still pending whose deadline has come, the longest overdue
-// first, outside the vaults marked as restored from a backup: the node signs
-// nothing in those. An invitation received after its own deadline is not
-// one the node rejects. Membership does not matter: a joining node rejects
-// like any participant.
+// first, outside the vaults marked as restored from a backup and the vaults
+// this node gave up its seat in: the node signs nothing in those. An
+// invitation received after its own deadline is not one the node rejects. A
+// joining vault is no exception: a joining node rejects like any participant.
 func (q *Queries) VaultInvitationSelectDue(ctx context.Context, db DBTX, arg VaultInvitationSelectDueParams) ([]VaultInvitation, error) {
 	rows, err := db.Query(ctx, vaultInvitationSelectDue, arg.Now, arg.BatchLimit)
 	if err != nil {
@@ -514,6 +521,7 @@ SET node_rejection_bytes = $1,
     node_rejected_at = $3,
     updated_at = $4
 WHERE invitation_id = $5
+  AND vault_id = $6
   AND manager_decision IS NULL
   AND node_rejected_at IS NULL
   AND expired_at IS NULL
@@ -525,10 +533,12 @@ type VaultInvitationSetNodeRejectionParams struct {
 	NodeRejectedAt     pgtype.Timestamptz `db:"node_rejected_at"`
 	UpdatedAt          pgtype.Timestamptz `db:"updated_at"`
 	InvitationID       uuid.UUID          `db:"invitation_id"`
+	VaultID            uuid.UUID          `db:"vault_id"`
 }
 
-// The node rejects on its own once, and only an invitation nobody decided and
-// whose deadline was not recorded as passed.
+// The node rejects on its own once, and only an invitation of the vault the
+// caller locked that nobody decided and whose deadline was not recorded as
+// passed.
 func (q *Queries) VaultInvitationSetNodeRejection(ctx context.Context, db DBTX, arg VaultInvitationSetNodeRejectionParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultInvitationSetNodeRejection,
 		arg.NodeRejectionBytes,
@@ -536,6 +546,7 @@ func (q *Queries) VaultInvitationSetNodeRejection(ctx context.Context, db DBTX, 
 		arg.NodeRejectedAt,
 		arg.UpdatedAt,
 		arg.InvitationID,
+		arg.VaultID,
 	)
 	if err != nil {
 		return 0, err

@@ -438,6 +438,52 @@ func TestAFirstVersionInvitationKeepsTheFirstVersionPath(t *testing.T) {
 	require.Empty(t, self.versions.invited, "a first version took the later-version path")
 }
 
+// A client's stop is answered with the node's own decision on the version:
+// the rejection the later-version path stored for it, or the decision stored
+// before it, as stored bytes. Every other notice, and a stop that left no
+// decision of this node, is answered with nothing.
+func TestAClientStopIsAnsweredWithTheNodesStoredDecision(t *testing.T) {
+	t.Parallel()
+
+	sample := newFixture(t)
+	later := sample.laterManifest(t, 1)
+	stored := storedVaultAcceptance([]byte("the node's rejection"), []byte("its signature"))
+	notice := func(outcome pairing.NoticeOutcome) pairing.Control {
+		return pairing.Control{Class: pairing.ControlVaultRevisionNotice, Notice: &pairing.VaultNotice{
+			ManifestCanonical: later.Canonical(), Outcome: outcome, Decisions: nil,
+		}}
+	}
+
+	for _, answered := range []vault.Handling{vault.HandlingRejectedByNode, vault.HandlingAnsweredStored} {
+		self := newHarness(t)
+		self.versions.handled = vault.Handled{Handling: answered, Answer: stored}
+
+		frame := self.announce(t, notice(pairing.NoticeOutcomeClientStopped))
+
+		response := requireResponse(t, frame, pairing.ResponseVaultAcceptance)
+		require.Equal(t, []byte("the node's rejection"), response.Artifact.Canonical)
+		require.Equal(t, []byte("its signature"), response.Artifact.IdentitySignature)
+		require.Len(t, self.versions.notices, 1)
+	}
+
+	for _, unanswered := range []struct {
+		outcome pairing.NoticeOutcome
+		handled vault.Handled
+	}{
+		{pairing.NoticeOutcomeClientStopped, vault.HandledAs(vault.HandlingNoRejectionSlot)},
+		{pairing.NoticeOutcomeClientStopped, vault.HandledAs(vault.HandlingAnsweredStored)},
+		{pairing.NoticeOutcomeClientStopped, vault.Handled{Handling: vault.HandlingRefused, Answer: stored}},
+		{pairing.NoticeOutcomeRejected, vault.Handled{Handling: vault.HandlingAnsweredStored, Answer: stored}},
+		{pairing.NoticeOutcomeAcceptedByAll, vault.Handled{Handling: vault.HandlingRejectedByNode, Answer: stored}},
+	} {
+		self := newHarness(t)
+		self.versions.handled = unanswered.handled
+
+		require.Nil(t, self.announce(t, notice(unanswered.outcome)),
+			"%s handled as %s was answered", unanswered.outcome, unanswered.handled.Handling)
+	}
+}
+
 // A lineage frame reaches the later-version path decoded, the first version
 // first, each version with its decisions and the keys the hub names; one
 // whose artifacts do not decode reaches nothing. Neither is answered.

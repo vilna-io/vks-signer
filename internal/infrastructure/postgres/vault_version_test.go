@@ -1403,7 +1403,7 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	ownRejection := store.nodeRejected(t, accepted.VaultID, accepted.VaultHash, minute(5), minute(5), minute(6))
 	expired := store.proposal(t, accepted.VaultID, accepted.VaultHash, 1, vault.VersionStatusExpiredOnly, minute(6))
 	store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
-		affected, err := store.versions.MarkExpired(ctx, expired.version.VaultHash, minute(7))
+		affected, err := store.versions.MarkExpired(ctx, accepted.VaultID, expired.version.VaultHash, minute(7))
 		require.Equal(t, int64(1), affected)
 
 		return err
@@ -1501,13 +1501,15 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 }
 
 // The deadline sweep finds every invitation still pending whose deadline has
-// come, a joining vault's and a given-up seat's included, but none in a vault
-// marked as restored: those are recorded expired with no decision instead.
-func TestDueInvitationsIgnoreMembershipButSkipRestoredVaults(t *testing.T) {
+// come, a joining vault's included, but none in a vault marked as restored or
+// in a vault this node gave up its seat in: the node signs nothing there, so
+// those are recorded expired with no decision instead.
+func TestDueInvitationsSkipRestoredAndReplacedVaults(t *testing.T) {
 	t.Parallel()
 
 	store := newVersionStore(t)
 	joining := store.joiningVault(t, store.now)
+	member := store.acceptedVault(t)
 	replaced := store.acceptedVault(t)
 	restored := store.acceptedVault(t)
 	sweep := store.now.Add(2 * time.Hour)
@@ -1526,13 +1528,14 @@ func TestDueInvitationsIgnoreMembershipButSkipRestoredVaults(t *testing.T) {
 	})
 
 	inJoining := store.newcomerProposal(t, joining, nil, store.now)
+	inMember := store.proposal(t, member.VaultID, member.VaultHash, 1, vault.VersionStatusPending, store.now)
 	inReplaced := store.proposal(t, replaced.VaultID, replaced.VaultHash, 1, vault.VersionStatusPending, store.now)
 	inRestored := store.proposal(t, restored.VaultID, restored.VaultHash, 1, vault.VersionStatusPending, store.now)
-	notYet := store.proposal(t, replaced.VaultID, replaced.VaultHash, 1, vault.VersionStatusPending, sweep)
-	atDeadline := store.proposal(t, replaced.VaultID, replaced.VaultHash, 1, vault.VersionStatusPending,
+	notYet := store.proposal(t, member.VaultID, member.VaultHash, 1, vault.VersionStatusPending, sweep)
+	atDeadline := store.proposal(t, member.VaultID, member.VaultHash, 1, vault.VersionStatusPending,
 		sweep.Add(-time.Hour))
 
-	lateArrival := store.proposal(t, replaced.VaultID, replaced.VaultHash, 1, vault.VersionStatusPending,
+	lateArrival := store.proposal(t, member.VaultID, member.VaultHash, 1, vault.VersionStatusPending,
 		sweep.Add(-90*time.Minute))
 	_, err := store.owner.Exec(t.Context(),
 		`UPDATE vault_invitations SET received_at = expires_at WHERE vault_hash = $1`, lateArrival.version.VaultHash)
@@ -1541,12 +1544,8 @@ func TestDueInvitationsIgnoreMembershipButSkipRestoredVaults(t *testing.T) {
 	due, err := store.versions.DueInvitations(t.Context(), sweep, 10)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []ids.InvitationID{
-		inJoining.invitation.InvitationID, inReplaced.invitation.InvitationID, atDeadline.invitation.InvitationID,
+		inJoining.invitation.InvitationID, inMember.invitation.InvitationID, atDeadline.invitation.InvitationID,
 	}, invitationIDsOf(due), "a deadline equal to the sweep instant is due; one received at its deadline is not")
-
-	restoredVaults, err := store.vaults.RestoredVaults(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, []ids.VaultID{restored.VaultID}, restoredVaults)
 
 	var expired int64
 
@@ -1555,18 +1554,24 @@ func TestDueInvitationsIgnoreMembershipButSkipRestoredVaults(t *testing.T) {
 
 		return err
 	}))
-	require.Equal(t, int64(1), expired)
+	require.Equal(t, int64(2), expired)
 
-	invitation, found, err := store.versions.InvitationByHash(t.Context(), inRestored.version.VaultHash)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, vault.InvitationStateExpired, invitation.State)
-	require.Nil(t, invitation.Latest(), "no decision is recorded")
+	for _, unsignable := range []string{inRestored.version.VaultHash, inReplaced.version.VaultHash} {
+		invitation, found, findErr := store.versions.InvitationByHash(t.Context(), unsignable)
+		require.NoError(t, findErr)
+		require.True(t, found)
+		require.Equal(t, vault.InvitationStateExpired, invitation.State)
+		require.Nil(t, invitation.Latest(), "no decision is recorded")
+	}
 
 	pendingLater, found, err := store.versions.InvitationByHash(t.Context(), notYet.version.VaultHash)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, vault.InvitationStatePending, pendingLater.State)
+
+	restoredVaults, err := store.vaults.RestoredVaults(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []ids.VaultID{restored.VaultID}, restoredVaults)
 
 	// A vault the node gave up its seat in is not listed as restored: the node
 	// asks a hub nothing more about it.

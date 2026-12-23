@@ -112,6 +112,8 @@ type chainLive struct {
 	manager    vaultservice.ChainManager
 	vaults     vaultservice.ChainVaults
 	service    *vaultservice.Versions
+	signer     *recordingSigner
+	rejections *vaultservice.OwnRejections
 
 	// outcome is what the last change a helper below ran did.
 	outcome vaultservice.ChainOutcome
@@ -175,21 +177,80 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 	live.manager = live.workerUnit
 	live.vaults = postgres.NewVaultRepo(worker)
 
+	live.signer = &recordingSigner{self: self}
+
 	for _, option := range options {
 		option(live)
 	}
 
-	live.service, err = vaultservice.NewVersions(vaultservice.VersionsParams{
-		Manager:  live.manager,
-		Versions: postgres.NewVaultVersionRepo(worker), Records: postgres.NewVaultVersionRepo(worker),
-		Lineages: postgres.NewVaultVersionRepo(worker),
-		Vaults:   live.vaults,
-		Auditor:  live.auditor, Identity: identity, Reporter: live.reportTo, Requester: live.requester,
-		Now: func() time.Time { return live.now },
+	live.compose(t)
+
+	return live
+}
+
+// compose builds the signer process's services over the fixture's database,
+// as a process does when it starts.
+func (l *chainLive) compose(t *testing.T) {
+	t.Helper()
+
+	var err error
+
+	l.rejections, err = vaultservice.NewOwnRejections(vaultservice.OwnRejectionsParams{
+		Manager: l.manager, Store: postgres.NewVaultVersionRepo(l.worker),
+		Deadlines: postgres.NewVaultVersionRepo(l.worker), Vaults: l.vaults,
+		Auditor: l.auditor, Signer: l.signer, Now: func() time.Time { return l.now },
 	})
 	require.NoError(t, err)
 
-	return live
+	l.service, err = vaultservice.NewVersions(vaultservice.VersionsParams{
+		Manager:  l.manager,
+		Versions: postgres.NewVaultVersionRepo(l.worker), Records: postgres.NewVaultVersionRepo(l.worker),
+		Lineages: postgres.NewVaultVersionRepo(l.worker),
+		Vaults:   l.vaults,
+		Auditor:  l.auditor, Identity: l.identity, Reporter: l.reportTo, Requester: l.requester,
+		Rejecter: l.rejections,
+		Now:      func() time.Time { return l.now },
+	})
+	require.NoError(t, err)
+}
+
+// recordingSigner signs this node's own rejection with its identity key, as
+// the signer custodian does, counts what it signed, and runs afterSign, when
+// set, once it signed and before the rejection is stored.
+type recordingSigner struct {
+	mu        sync.Mutex
+	self      chainHolder
+	signed    []string
+	afterSign func(vaultHash string)
+}
+
+func (s *recordingSigner) SignOwnVaultRejection(_ context.Context, vaultHash string, at int64) ([]byte, error) {
+	rejection, err := artifacts.NewVaultAcceptance(s.self.private, vaultHash, s.self.id,
+		artifacts.DecisionRejected, at)
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	s.signed = append(s.signed, vaultHash)
+	hook := s.afterSign
+	s.mu.Unlock()
+
+	if hook != nil {
+		hook(vaultHash)
+	}
+
+	signed := artifact.Signed{Canonical: rejection.Canonical(), IdentitySignature: rejection.IdentitySignature}
+
+	return signed.Encode(), nil
+}
+
+// calls is how many rejections the signer signed.
+func (s *recordingSigner) calls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return len(s.signed)
 }
 
 // holder makes a new holder the fixture can sign for.

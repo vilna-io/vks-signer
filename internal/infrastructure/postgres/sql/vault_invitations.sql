@@ -66,8 +66,9 @@ WHERE invitation_id = sqlc.arg('invitation_id')
   AND manager_decision = 'accepted'
   AND revoked_at IS NULL;
 
--- The node rejects on its own once, and only an invitation nobody decided and
--- whose deadline was not recorded as passed.
+-- The node rejects on its own once, and only an invitation of the vault the
+-- caller locked that nobody decided and whose deadline was not recorded as
+-- passed.
 -- name: VaultInvitationSetNodeRejection :execrows
 UPDATE vault_invitations
 SET node_rejection_bytes = sqlc.arg('node_rejection_bytes'),
@@ -75,16 +76,19 @@ SET node_rejection_bytes = sqlc.arg('node_rejection_bytes'),
     node_rejected_at = sqlc.arg('node_rejected_at'),
     updated_at = sqlc.arg('updated_at')
 WHERE invitation_id = sqlc.arg('invitation_id')
+  AND vault_id = sqlc.arg('vault_id')
   AND manager_decision IS NULL
   AND node_rejected_at IS NULL
   AND expired_at IS NULL;
 
--- The deadline passed with no decision.
+-- The deadline passed with no decision, on an invitation of the vault the
+-- caller locked.
 -- name: VaultInvitationMarkExpired :execrows
 UPDATE vault_invitations
 SET expired_at = sqlc.arg('at'),
     updated_at = sqlc.arg('at')
-WHERE vault_hash = sqlc.arg('vault_hash')
+WHERE vault_id = sqlc.arg('vault_id')
+  AND vault_hash = sqlc.arg('vault_hash')
   AND manager_decision IS NULL
   AND node_rejected_at IS NULL
   AND expired_at IS NULL;
@@ -100,10 +104,10 @@ WHERE vault_id = sqlc.arg('vault_id')
   AND expiry_notice_canonical IS NULL;
 
 -- Invitations still pending whose deadline has come, the longest overdue
--- first, outside the vaults marked as restored from a backup: the node signs
--- nothing in those. An invitation received after its own deadline is not
--- one the node rejects. Membership does not matter: a joining node rejects
--- like any participant.
+-- first, outside the vaults marked as restored from a backup and the vaults
+-- this node gave up its seat in: the node signs nothing in those. An
+-- invitation received after its own deadline is not one the node rejects. A
+-- joining vault is no exception: a joining node rejects like any participant.
 -- name: VaultInvitationSelectDue :many
 SELECT i.*
 FROM vault_invitations AS i
@@ -112,13 +116,17 @@ WHERE i.state = 'pending'
   AND i.expires_at <= sqlc.arg('now')
   AND i.received_at < i.expires_at
   AND NOT a.restored_from_backup
+  AND a.membership = 'member'
 ORDER BY i.expires_at, i.invitation_id
 LIMIT sqlc.arg('batch_limit')::bigint;
 
 -- Invitations still pending past their deadline in the vaults marked as
--- restored are recorded as expired with no decision, at most batch_limit of
--- them, the longest overdue first; rows another transaction holds are left
--- for the next call. The vault row is locked with the invitation, as every
+-- restored, and in the vaults this node gave up its seat in, are recorded as
+-- expired with no decision, at most batch_limit of them, the longest overdue
+-- first; rows another transaction holds are left for the next call. In a
+-- vault the node left this is the one thing still written: it records no
+-- decision and nothing the hub sent, only that the node's own clock passed
+-- the deadline, so the managers no longer see the invitation as open. The vault row is locked with the invitation, as every
 -- other writer of a vault's invitations does first, so a unit holding the
 -- vault (one evicting it under a bound lock) never waits on this sweep.
 -- name: VaultInvitationExpireUnsignable :execrows
@@ -131,7 +139,7 @@ WHERE invitation_id IN (
     JOIN vaults AS a ON a.vault_id = due.vault_id
     WHERE due.state = 'pending'
       AND due.expires_at <= sqlc.arg('now')
-      AND a.restored_from_backup
+      AND (a.restored_from_backup OR a.membership = 'replaced')
     ORDER BY due.expires_at, due.invitation_id
     LIMIT sqlc.arg('batch_limit')::bigint
     FOR UPDATE OF due, a SKIP LOCKED

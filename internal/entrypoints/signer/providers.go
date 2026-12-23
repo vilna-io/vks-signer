@@ -15,6 +15,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
@@ -218,16 +219,24 @@ func ProvideExpiryTransactions(repo *postgres.TransactionRepo) workersexpiryswee
 
 func ProvideExpiryVaults(repo *postgres.VaultRepo) workersexpirysweep.VaultStore { return repo }
 
-// ProvideExpirySweeper hands the worker its two stores and the bounds an
+// ProvideExpiryVersions binds the node's own rejections to the sweep's port
+// for the invitations to later versions: at their deadline it rejects them
+// within its budget, or marks them expired.
+func ProvideExpiryVersions(rejections *vaultservice.OwnRejections) workersexpirysweep.VersionStore {
+	return rejections
+}
+
+// ProvideExpirySweeper hands the worker its three stores and the bounds an
 // operator set.
 func ProvideExpirySweeper(
 	transactions workersexpirysweep.TransactionStore,
 	vaults workersexpirysweep.VaultStore,
+	versions workersexpirysweep.VersionStore,
 	cfg config.ExpirySweepConfig,
 	now func() time.Time,
 	track *watchdog.Track,
 ) *workersexpirysweep.Sweeper {
-	return workersexpirysweep.New(transactions, vaults, now, cfg.BatchSize, cfg.Timeout, track)
+	return workersexpirysweep.New(transactions, vaults, versions, now, cfg.BatchSize, cfg.Timeout, track)
 }
 
 // ProvideExpirySweepLoop drives the sweeper at the configured cadence.

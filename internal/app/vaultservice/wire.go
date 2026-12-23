@@ -40,10 +40,25 @@ var AnnouncementsProviderSet = wire.NewSet(
 var VersionsProviderSet = wire.NewSet(
 	NewVersions,
 	wire.Struct(new(VersionsParams), "*"),
+	OwnRejectionsProviderSet,
 
 	ProvideChainManager,
 	ProvideVersionStore,
 	ProvideVaultRecords,
 	ProvideHeldLineages,
 	ProvideChainVaults,
+)
+
+// OwnRejectionsProviderSet is the signer process's own rejection of a later
+// version, at its deadline or after a client stop: the one vault decision the
+// node takes without its managers, signed by the signer custodian. It needs
+// the chain manager and the audit appender of the graph that includes it.
+var OwnRejectionsProviderSet = wire.NewSet(
+	NewOwnRejections,
+	wire.Struct(new(OwnRejectionsParams), "*"),
+
+	ProvideRejectionStore,
+	ProvideDeadlineStore,
+	ProvideVaultLocker,
+	ProvideRejectionSigner,
 )

@@ -204,7 +204,9 @@ func versionUnitBound(
 		{"VaultVersionRepo.SetNodeRejection", func(ctx context.Context) {
 			_, _ = versions.SetNodeRejection(ctx, invitation)
 		}},
-		{"VaultVersionRepo.MarkExpired", func(ctx context.Context) { _, _ = versions.MarkExpired(ctx, hash, now) }},
+		{"VaultVersionRepo.MarkExpired", func(ctx context.Context) {
+			_, _ = versions.MarkExpired(ctx, vaultID, hash, now)
+		}},
 		{"VaultVersionRepo.RecordExpiryNotice", func(ctx context.Context) {
 			_, _ = versions.RecordExpiryNotice(ctx, vaultID, hash, vault.ExpiryNotice{})
 		}},

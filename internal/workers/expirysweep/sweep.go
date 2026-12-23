@@ -12,45 +12,52 @@ import (
 const LivenessMargin = 30 * time.Second
 
 // LivenessWindow is the longest legitimate silence of a sweep loop: the pause
-// between two passes plus the two statements one pass runs at the least, each
-// bounded by timeout, plus the margin. Every statement proves progress when it
-// returns, so a pass that drains a large backlog never goes silent.
+// between two passes plus the three statements one pass runs at the least,
+// one per kind, each bounded by timeout, plus the margin. Every statement
+// proves progress when it returns, so a pass that drains a large backlog never
+// goes silent.
 func LivenessWindow(interval, timeout time.Duration) time.Duration {
-	return interval + 2*timeout + LivenessMargin
+	return interval + 3*timeout + LivenessMargin
 }
 
 // Store is one kind of row the sweep retires. ExpireSweep retires up to limit
 // of the rows whose window ended at or before now, the longest overdue first,
 // and reports how many it retired.
 //
-//nolint:iface // Store, TransactionStore and VaultStore share one shape on purpose, see below.
+//nolint:iface // Store and the three kinds below share one shape on purpose, see below.
 type Store interface {
 	ExpireSweep(ctx context.Context, now time.Time, limit int32) (int64, error)
 }
 
-// TransactionStore and VaultStore are the two kinds the sweep retires. They are
-// two ports of one shape so the composition root binds each repository to the
-// port of its own kind.
+// TransactionStore, VaultStore and VersionStore are the three kinds the sweep
+// retires: transaction intents, invitations to a vault's first version, and
+// invitations to its later versions, which the node rejects on its own at
+// their deadline within its budget and otherwise marks expired. They are
+// ports of one shape so the composition root binds each to the port of its
+// own kind.
 //
-//nolint:iface // wire keys providers by type, so the two kinds need two names.
+//nolint:iface // wire keys providers by type, so the kinds need names of their own.
 type (
 	TransactionStore interface{ Store }
 	VaultStore       interface{ Store }
+	VersionStore     interface{ Store }
 )
 
 // Result is what one sweep retired.
 type Result struct {
 	Transactions int64
 	Vaults       int64
+	Versions     int64
 }
 
 // Total is every row the sweep retired.
-func (r Result) Total() int64 { return r.Transactions + r.Vaults }
+func (r Result) Total() int64 { return r.Transactions + r.Vaults + r.Versions }
 
 // Sweeper retires due transactions and vault invitations.
 type Sweeper struct {
 	transactions TransactionStore
 	vaults       VaultStore
+	versions     VersionStore
 	now          func() time.Time
 	batchSize    int32
 	timeout      time.Duration
@@ -65,6 +72,7 @@ type Sweeper struct {
 func New(
 	transactions TransactionStore,
 	vaults VaultStore,
+	versions VersionStore,
 	now func() time.Time,
 	batchSize int32,
 	timeout time.Duration,
@@ -73,6 +81,7 @@ func New(
 	return &Sweeper{
 		transactions: transactions,
 		vaults:       vaults,
+		versions:     versions,
 		now:          now,
 		batchSize:    batchSize,
 		timeout:      timeout,
@@ -80,12 +89,12 @@ func New(
 	}
 }
 
-// Sweep retires every due row of both kinds, one bounded batch at a time, until
+// Sweep retires every due row of each kind, one bounded batch at a time, until
 // a batch comes back short or ctx ends. The result carries what was retired
 // even when an error ends the sweep early.
 //
-// The two kinds are independent: a failure on transactions does not stop the
-// vaults, and the first failure is the one returned.
+// The kinds are independent: a failure on one does not stop the others, and
+// the first failure is the one returned.
 func (s *Sweeper) Sweep(ctx context.Context) (Result, error) {
 	var result Result
 
@@ -95,12 +104,19 @@ func (s *Sweeper) Sweep(ctx context.Context) (Result, error) {
 	vaults, vaultErr := s.drain(ctx, s.vaults)
 	result.Vaults = vaults
 
+	versions, versionErr := s.drain(ctx, s.versions)
+	result.Versions = versions
+
 	if txErr != nil {
 		return result, werr.Wrapf(txErr, "expiring transaction intents")
 	}
 
 	if vaultErr != nil {
 		return result, werr.Wrapf(vaultErr, "expiring vault invitations")
+	}
+
+	if versionErr != nil {
+		return result, werr.Wrapf(versionErr, "rejecting or expiring the invitations to later vault versions")
 	}
 
 	return result, nil

@@ -14,10 +14,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
@@ -498,4 +500,58 @@ func (s failingIdentityStore) Get(context.Context) (*domainsigner.Bundle, bool, 
 
 func (s failingIdentityStore) Insert(context.Context, *domainsigner.Bundle) (bool, error) {
 	return false, s.err
+}
+
+// The worker's own vault decision is a rejection by this signer and nothing
+// else: the decision word, the signer id and the signing domain are fixed by
+// the custodian, and only the version hash and the instant are the caller's.
+func TestOwnVaultRejectionIsARejectionByThisSigner(t *testing.T) {
+	t.Parallel()
+
+	store := &memoryIdentityStore{}
+	custodian, err := OpenSigner(t.Context(), newSignerDataDir(t), store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, custodian.Close(context.WithoutCancel(t.Context()))) })
+	bundle, _ := store.snapshot()
+
+	vaultHash := artifact.Hash([]byte("a later version of a vault"))
+	decidedAt := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC).UnixMilli()
+
+	stored, err := custodian.SignOwnVaultRejection(t.Context(), vaultHash, decidedAt)
+	require.NoError(t, err)
+
+	signed, err := artifact.Decode(stored)
+	require.NoError(t, err)
+
+	decision, err := artifacts.DecodeVaultAcceptance(signed.Canonical)
+	require.NoError(t, err)
+	require.Equal(t, artifacts.DecisionRejected, decision.Decision)
+	require.Equal(t, bundle.SignerID.UUID(), decision.SignerID)
+	require.Equal(t, vaultHash, decision.VaultHash)
+	require.Equal(t, decidedAt, decision.DecidedAtUnixMs)
+	require.Equal(t, artifacts.VaultAcceptanceVersion, decision.Version)
+
+	decision.IdentitySignature = signed.IdentitySignature
+	require.NoError(t, decision.Verify(bundle.IdentityPublicKey))
+	require.Error(t, identity.Verify(
+		bundle.IdentityPublicKey, canonical.DomainAuditEvent, signed.Canonical, signed.IdentitySignature,
+	), "the rejection verifies under another domain")
+
+	for _, refused := range []struct {
+		name string
+		hash string
+		at   int64
+	}{
+		{name: "a hash that is no version hash", hash: "not a hash", at: decidedAt},
+		{name: "no hash at all", hash: "", at: decidedAt},
+		{name: "no instant", hash: vaultHash, at: 0},
+		{name: "an instant before the epoch", hash: vaultHash, at: -1},
+	} {
+		_, err = custodian.SignOwnVaultRejection(t.Context(), refused.hash, refused.at)
+		require.Error(t, err, refused.name)
+	}
+
+	require.NoError(t, custodian.Close(t.Context()))
+	_, err = custodian.SignOwnVaultRejection(t.Context(), vaultHash, decidedAt)
+	require.Error(t, err, "a closed custodian signed")
 }

@@ -74,6 +74,23 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	vaultPlane := announcementresponder2.NewVaultPlane(vaultPlaneStore, v)
 	conflictReporter := announcementresponder2.ProvideConflictReporter(vaultPlane)
 	lineageRequester := announcementresponder2.ProvideLineageRequester(vaultPlane)
+	rejectionStore := vaultservice.ProvideRejectionStore(vaultVersionRepo)
+	deadlineStore := vaultservice.ProvideDeadlineStore(vaultVersionRepo)
+	vaultLocker := vaultservice.ProvideVaultLocker(vaultRepo)
+	rejectionSigner := vaultservice.ProvideRejectionSigner(custodian)
+	ownRejectionsParams := vaultservice.OwnRejectionsParams{
+		Manager:   chainManager,
+		Store:     rejectionStore,
+		Deadlines: deadlineStore,
+		Vaults:    vaultLocker,
+		Auditor:   auditAppender,
+		Signer:    rejectionSigner,
+		Now:       v,
+	}
+	ownRejections, err := vaultservice.NewOwnRejections(ownRejectionsParams)
+	if err != nil {
+		return nil, err
+	}
 	versionsParams := vaultservice.VersionsParams{
 		Manager:   chainManager,
 		Versions:  versionStore,
@@ -84,6 +101,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Identity:  announcementIdentity,
 		Reporter:  conflictReporter,
 		Requester: lineageRequester,
+		Rejecter:  ownRejections,
 		Now:       v,
 	}
 	versions, err := vaultservice.NewVersions(versionsParams)
@@ -261,18 +279,47 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations whose window closed. It needs only the repositories and the
-// clock, so it is its own injector and shares nothing with the supervisor's
-// graph. The watchdog track arrives from the caller for the reason the
-// supervisor's does: it is registered and armed around this call.
-func WireExpirySweep(pool *pgxpool.Pool, cfg config.ExpirySweepConfig, track *watchdog.Track) *expirysweep.Loop {
+// invitations whose window closed. It needs the repositories, the clock and,
+// for the node's own rejection of a later version at its deadline, the
+// custodian and the audit chain it signs, so it is its own injector and
+// shares nothing with the supervisor's graph. The watchdog track arrives from
+// the caller for the reason the supervisor's does: it is registered and armed
+// around this call. A service that refuses to be composed is an error of the
+// boot.
+func WireExpirySweep(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, cfg config.ExpirySweepConfig, track *watchdog.Track) (*expirysweep.Loop, error) {
 	handle := ProvideHandle(pool)
 	transactionRepo := postgres.NewTransactionRepo(handle)
 	transactionStore := ProvideExpiryTransactions(transactionRepo)
 	vaultRepo := postgres.NewVaultRepo(handle)
 	vaultStore := ProvideExpiryVaults(vaultRepo)
+	manager := postgres.NewManager(handle)
+	chainManager := vaultservice.ProvideChainManager(manager)
+	vaultVersionRepo := postgres.NewVaultVersionRepo(handle)
+	rejectionStore := vaultservice.ProvideRejectionStore(vaultVersionRepo)
+	deadlineStore := vaultservice.ProvideDeadlineStore(vaultVersionRepo)
+	vaultLocker := vaultservice.ProvideVaultLocker(vaultRepo)
+	auditEventRepo := postgres.NewAuditEventRepo(handle)
+	chainRepository := auditservice.ProvideChainRepository(auditEventRepo)
+	identity := auditservice.ProvideSignerIdentity(custodian)
+	auditserviceChain := auditservice.NewChain(chainRepository, identity)
+	auditAppender := vaultservice.ProvideAuditAppender(auditserviceChain)
+	rejectionSigner := vaultservice.ProvideRejectionSigner(custodian)
 	v := ProvideClock()
-	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, cfg, v, track)
+	ownRejectionsParams := vaultservice.OwnRejectionsParams{
+		Manager:   chainManager,
+		Store:     rejectionStore,
+		Deadlines: deadlineStore,
+		Vaults:    vaultLocker,
+		Auditor:   auditAppender,
+		Signer:    rejectionSigner,
+		Now:       v,
+	}
+	ownRejections, err := vaultservice.NewOwnRejections(ownRejectionsParams)
+	if err != nil {
+		return nil, err
+	}
+	versionStore := ProvideExpiryVersions(ownRejections)
+	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, cfg, v, track)
 	loop := ProvideExpirySweepLoop(sweeper, cfg)
-	return loop
+	return loop, nil
 }

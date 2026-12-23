@@ -364,6 +364,44 @@ func retentionCutoff(now time.Time) time.Time {
 	return now.Add(-vault.OwnRejectionRetention)
 }
 
+// OwnRejectionSlot reports, without locking or deleting anything, whether
+// MakeRoomForOwnRejection would find room for one more rejection of a version
+// of previous in the vault. It is read before the node signs; the unit that
+// stores the rejection makes the room under the vault lock and may still find
+// none.
+func (r *VaultVersionRepo) OwnRejectionSlot(
+	ctx context.Context, vaultID ids.VaultID, previous string, now time.Time,
+) (bool, error) {
+	free, err := r.sql.VaultVersionOwnRejectionSlot(ctx, r.Client(ctx), sqlc.VaultVersionOwnRejectionSlotParams{
+		VaultID: vaultID.UUID(), Previous: previous, Bound: vault.MaxOwnRejectionsPerPredecessor,
+		Cutoff: pgconv.Timestamptz(retentionCutoff(now)),
+	})
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the own vault rejection budget")
+	}
+
+	return free, nil
+}
+
+// NewcomerRejectionSlot reports, without locking or deleting anything,
+// whether MakeRoomForNewcomerRejection would find room for one more rejection
+// of a proposal in a joining vault whose managers decided nothing, for the
+// vault being rejected. Read before the node signs, like OwnRejectionSlot.
+func (r *VaultVersionRepo) NewcomerRejectionSlot(
+	ctx context.Context, rejecting ids.VaultID, now time.Time,
+) (bool, error) {
+	free, err := r.sql.VaultVersionNewcomerRejectionSlot(ctx, r.Client(ctx),
+		sqlc.VaultVersionNewcomerRejectionSlotParams{
+			Bound: vault.MaxRejectedNewcomerProposals, Rejecting: rejecting.UUID(),
+			Cutoff: pgconv.Timestamptz(retentionCutoff(now)),
+		})
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the newcomer rejection budget")
+	}
+
+	return free, nil
+}
+
 // MakeRoomForNewcomerRejection keeps the proposals the node rejected on its
 // own in joining vaults whose managers decided nothing below
 // vault.MaxRejectedNewcomerProposals, counted per proposal across all such
@@ -596,7 +634,8 @@ func (r *VaultVersionRepo) SetRevocation(ctx context.Context, inv vault.Invitati
 }
 
 // SetNodeRejection records the node's own rejection, once, on an invitation
-// nobody decided whose deadline was not recorded as passed.
+// of the invitation's vault nobody decided whose deadline was not recorded as
+// passed.
 func (r *VaultVersionRepo) SetNodeRejection(ctx context.Context, inv vault.Invitation) (int64, error) {
 	client := r.TxClient(ctx)
 
@@ -613,12 +652,15 @@ func (r *VaultVersionRepo) SetNodeRejection(ctx context.Context, inv vault.Invit
 	return affected, nil
 }
 
-// MarkExpired records that a version's deadline passed with no decision.
-func (r *VaultVersionRepo) MarkExpired(ctx context.Context, vaultHash string, changedAt time.Time) (int64, error) {
+// MarkExpired records that the deadline of a version of the vault passed
+// with no decision. Zero rows: the invitation was decided or expired first.
+func (r *VaultVersionRepo) MarkExpired(
+	ctx context.Context, vaultID ids.VaultID, vaultHash string, changedAt time.Time,
+) (int64, error) {
 	client := r.TxClient(ctx)
 
 	affected, err := r.sql.VaultInvitationMarkExpired(ctx, client, sqlc.VaultInvitationMarkExpiredParams{
-		At: pgconv.Timestamptz(changedAt), VaultHash: vaultHash,
+		At: pgconv.Timestamptz(changedAt), VaultID: vaultID.UUID(), VaultHash: vaultHash,
 	})
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "marking vault invitation expired")
@@ -651,8 +693,9 @@ func (r *VaultVersionRepo) RecordExpiryNotice(
 }
 
 // DueInvitations lists up to limit invitations still pending whose deadline
-// has come, received before it, outside the vaults marked as restored, the
-// longest overdue first. A joining vault's invitation is due like any other.
+// has come, received before it, outside the vaults marked as restored and the
+// vaults this node gave up its seat in, the longest overdue first. A joining
+// vault's invitation is due like any other.
 func (r *VaultVersionRepo) DueInvitations(ctx context.Context, now time.Time, limit int32) ([]vault.Invitation, error) {
 	rows, err := r.sql.VaultInvitationSelectDue(ctx, r.Client(ctx), sqlc.VaultInvitationSelectDueParams{
 		Now: pgconv.Timestamptz(now), BatchLimit: int64(limit),
@@ -671,8 +714,8 @@ func (r *VaultVersionRepo) DueInvitations(ctx context.Context, now time.Time, li
 
 // ExpireUnsignable records as expired, with no decision, up to limit
 // invitations still pending past their deadline in the vaults marked as
-// restored, where the node signs nothing, and reports how many: a full batch
-// means more may be due.
+// restored and the vaults this node gave up its seat in, where the node signs
+// nothing, and reports how many: a full batch means more may be due.
 func (r *VaultVersionRepo) ExpireUnsignable(ctx context.Context, now time.Time, limit int32) (int64, error) {
 	client := r.TxClient(ctx)
 

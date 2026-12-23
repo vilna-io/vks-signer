@@ -34,6 +34,11 @@ import "slices"
 //     vault, kept for its managers to confirm;
 //   - hash_only_cleared: a verified rejection of a version the node knew
 //     only by the hash of its own acceptance, which it let go;
+//   - rejected_by_node: a version the node rejected on its own, at its
+//     deadline or after the client stopped the revision, within the bound on
+//     such rejections; Answer is the rejection as stored;
+//   - no_rejection_slot: a version the node would have rejected on its own,
+//     but the bound on such rejections left no room: nothing was signed;
 //   - dropped: a frame the node acts on in no way; Drop says why;
 //   - ignored: a frame the node does not read at all.
 //
@@ -53,6 +58,8 @@ import "slices"
 // expiry_recorded,
 // removal_offer_stored,
 // hash_only_cleared,
+// rejected_by_node,
+// no_rejection_slot,
 // dropped,
 // ignored
 // )
@@ -108,7 +115,8 @@ type DropReason string
 // Handled is what the node did with one frame about a vault's versions.
 // Reason is set for refused and deferred, and for lineage_requested the rule
 // that asked; Drop for dropped; Answer for answered_stored when a decision is
-// stored; Changes and Replaced for lineage_applied and notice_applied.
+// stored, and for rejected_by_node; Changes and Replaced for lineage_applied
+// and notice_applied.
 type Handled struct {
 	Handling Handling
 	Reason   Reason
@@ -122,16 +130,17 @@ type Handled struct {
 // work and needs no line of its own: something was stored or answered, a
 // lineage was asked for or placed without a conflict or a lost seat, or the
 // node's own decisions were taken back, or a notice was acted on without a
-// conflict or a lost seat.
+// conflict or a lost seat, or the node rejected a version on its own.
 func (h Handled) Quiet() bool {
 	switch h.Handling {
 	case HandlingStoredPending, HandlingAnsweredStored, HandlingStoredExpiredOnly, HandlingHashOnlyUpdated,
 		HandlingLineageRequested, HandlingLineageHeld, HandlingDecisionsApplied, HandlingExpiryRecorded,
-		HandlingRemovalOfferStored, HandlingHashOnlyCleared:
+		HandlingRemovalOfferStored, HandlingHashOnlyCleared, HandlingRejectedByNode:
 		return true
 	case HandlingLineageApplied, HandlingNoticeApplied:
 		return !h.Replaced && !h.conflicting()
-	case HandlingNoRoom, HandlingRefused, HandlingDeferred, HandlingDropped, HandlingIgnored:
+	case HandlingNoRoom, HandlingRefused, HandlingDeferred, HandlingDropped, HandlingIgnored,
+		HandlingNoRejectionSlot:
 		return false
 	}
 

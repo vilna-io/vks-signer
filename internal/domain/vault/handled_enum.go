@@ -131,6 +131,10 @@ const (
 	HandlingRemovalOfferStored Handling = "removal_offer_stored"
 	// HandlingHashOnlyCleared is a Handling of type hash_only_cleared.
 	HandlingHashOnlyCleared Handling = "hash_only_cleared"
+	// HandlingRejectedByNode is a Handling of type rejected_by_node.
+	HandlingRejectedByNode Handling = "rejected_by_node"
+	// HandlingNoRejectionSlot is a Handling of type no_rejection_slot.
+	HandlingNoRejectionSlot Handling = "no_rejection_slot"
 	// HandlingDropped is a Handling of type dropped.
 	HandlingDropped Handling = "dropped"
 	// HandlingIgnored is a Handling of type ignored.
@@ -157,6 +161,8 @@ func HandlingValues() []Handling {
 		HandlingExpiryRecorded,
 		HandlingRemovalOfferStored,
 		HandlingHashOnlyCleared,
+		HandlingRejectedByNode,
+		HandlingNoRejectionSlot,
 		HandlingDropped,
 		HandlingIgnored,
 	}
@@ -190,6 +196,8 @@ var _HandlingValue = map[string]Handling{
 	"expiry_recorded":      HandlingExpiryRecorded,
 	"removal_offer_stored": HandlingRemovalOfferStored,
 	"hash_only_cleared":    HandlingHashOnlyCleared,
+	"rejected_by_node":     HandlingRejectedByNode,
+	"no_rejection_slot":    HandlingNoRejectionSlot,
 	"dropped":              HandlingDropped,
 	"ignored":              HandlingIgnored,
 }

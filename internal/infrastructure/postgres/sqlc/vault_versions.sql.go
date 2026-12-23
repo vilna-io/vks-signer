@@ -519,6 +519,70 @@ func (q *Queries) VaultVersionInsert(ctx context.Context, db DBTX, arg VaultVers
 	return err
 }
 
+const vaultVersionNewcomerRejectionSlot = `-- name: VaultVersionNewcomerRejectionSlot :one
+SELECT ((
+    SELECT count(*)
+    FROM vaults AS a
+    JOIN vault_versions AS v ON v.vault_id = a.vault_id
+    JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+    WHERE a.state = 'joining'
+      AND v.status NOT IN ('final', 'provisional')
+      AND i.node_rejected_at IS NOT NULL
+      AND i.manager_decision IS NULL
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vault_versions AS dv
+          JOIN vault_invitations AS di ON di.vault_hash = dv.vault_hash
+          WHERE dv.vault_id = a.vault_id
+            AND di.manager_decision IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
+      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
+) < $1::bigint OR EXISTS (
+    SELECT 1
+    FROM vaults AS a
+    JOIN vault_versions AS v ON v.vault_id = a.vault_id
+    JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+    WHERE a.state = 'joining'
+      AND a.vault_id <> $2
+      AND v.status NOT IN ('final', 'provisional')
+      AND i.node_rejected_at IS NOT NULL
+      AND i.manager_decision IS NULL
+      AND i.revoked_at IS NULL
+      AND v.expires_at <= $3
+      AND i.node_rejected_at <= $3
+      AND NOT EXISTS (
+          SELECT 1 FROM vault_removal_records AS r
+          WHERE r.vault_id = v.vault_id
+            AND r.removing_vault_hash = v.vault_hash)
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vault_versions AS dv
+          JOIN vault_invitations AS di ON di.vault_hash = dv.vault_hash
+          WHERE dv.vault_id = a.vault_id
+            AND di.manager_decision IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS dr WHERE dr.vault_id = a.vault_id)
+      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS dh WHERE dh.vault_id = a.vault_id)
+))::boolean AS free
+`
+
+type VaultVersionNewcomerRejectionSlotParams struct {
+	Bound     int64              `db:"bound"`
+	Rejecting uuid.UUID          `db:"rejecting"`
+	Cutoff    pgtype.Timestamptz `db:"cutoff"`
+}
+
+// Whether the node may sign one more rejection of a proposal in a joining
+// vault whose managers decided nothing, read before it signs: fewer such
+// rejections than the bound are kept across those vaults, or one of them may
+// go under the same conditions as VaultVersionNewcomerRejectionVictim. A
+// plain read that locks and deletes nothing.
+func (q *Queries) VaultVersionNewcomerRejectionSlot(ctx context.Context, db DBTX, arg VaultVersionNewcomerRejectionSlotParams) (bool, error) {
+	row := db.QueryRow(ctx, vaultVersionNewcomerRejectionSlot, arg.Bound, arg.Rejecting, arg.Cutoff)
+	var free bool
+	err := row.Scan(&free)
+	return free, err
+}
+
 const vaultVersionNewcomerRejectionVictim = `-- name: VaultVersionNewcomerRejectionVictim :one
 SELECT v.vault_id, v.vault_hash
 FROM vaults AS a
@@ -572,6 +636,60 @@ func (q *Queries) VaultVersionNewcomerRejectionVictim(ctx context.Context, db DB
 	var i VaultVersionNewcomerRejectionVictimRow
 	err := row.Scan(&i.VaultID, &i.VaultHash)
 	return i, err
+}
+
+const vaultVersionOwnRejectionSlot = `-- name: VaultVersionOwnRejectionSlot :one
+SELECT ((
+    SELECT count(*)
+    FROM vault_versions AS v
+    JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+    WHERE v.vault_id = $1
+      AND v.previous_vault_hash = $2
+      AND v.status NOT IN ('final', 'provisional')
+      AND i.node_rejected_at IS NOT NULL
+      AND i.manager_decision IS NULL
+) < $3::bigint OR EXISTS (
+    SELECT 1
+    FROM vault_versions AS v
+    JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+    WHERE v.vault_id = $1
+      AND v.previous_vault_hash = $2
+      AND v.status NOT IN ('final', 'provisional')
+      AND i.node_rejected_at IS NOT NULL
+      AND i.manager_decision IS NULL
+      AND i.revoked_at IS NULL
+      AND v.expires_at <= $4
+      AND i.node_rejected_at <= $4
+      AND NOT EXISTS (
+          SELECT 1 FROM vault_removal_records AS r
+          WHERE r.vault_id = v.vault_id
+            AND r.removing_vault_hash = v.vault_hash)
+))::boolean AS free
+`
+
+type VaultVersionOwnRejectionSlotParams struct {
+	VaultID  uuid.UUID          `db:"vault_id"`
+	Previous string             `db:"previous"`
+	Bound    int64              `db:"bound"`
+	Cutoff   pgtype.Timestamptz `db:"cutoff"`
+}
+
+// Whether the node may sign one more rejection of a version of the previous
+// version, read before it signs: fewer rejections of its own than the bound
+// are kept there, or one of them may go under the same conditions as
+// VaultVersionEvictOldestOwnRejection. A plain read that locks and deletes
+// nothing; the unit that stores the rejection makes the room under the vault
+// lock.
+func (q *Queries) VaultVersionOwnRejectionSlot(ctx context.Context, db DBTX, arg VaultVersionOwnRejectionSlotParams) (bool, error) {
+	row := db.QueryRow(ctx, vaultVersionOwnRejectionSlot,
+		arg.VaultID,
+		arg.Previous,
+		arg.Bound,
+		arg.Cutoff,
+	)
+	var free bool
+	err := row.Scan(&free)
+	return free, err
 }
 
 const vaultVersionPruneProvisional = `-- name: VaultVersionPruneProvisional :execrows

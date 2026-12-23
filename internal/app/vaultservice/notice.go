@@ -64,11 +64,19 @@ import (
 //     of a seat it holds there; it shares the bound of that previous
 //     version with the versions pending on it. It is information for the
 //     managers, never a decision;
-//   - stopped by the client, and an outcome this build does not know: nothing.
+//   - an outcome this build does not know: nothing.
 //
 // A version that is final for the node stays as it is whatever decision
-// arrives later. Nothing here signs or answers; no audit event is written but
-// those of the chain changes themselves.
+// arrives later. No audit event is written but those of the chain changes
+// themselves.
+//
+// A stop by the client is the hub's word alone and carries no decisions. The
+// unit above takes it like any notice -- a vault with no row, or one this
+// node left, ends it there, and a depth known only by hash is recorded --
+// and once that unit committed, it goes to the node's own rejection
+// (OwnRejections.Reject), which signs outside any transaction and stores in
+// a unit of its own, never inside this one. Its outcome answers the hub: the
+// rejection it stored, or the decision stored before it.
 func (s *Versions) Notice(ctx context.Context, notice pairing.VaultNotice) (vault.Handled, error) {
 	manifest, refusal := noticedVersion(notice.ManifestCanonical)
 	if refusal != nil {
@@ -101,6 +109,18 @@ func (s *Versions) Notice(ctx context.Context, notice pairing.VaultNotice) (vaul
 	})
 	if err != nil {
 		return vault.Handled{}, werr.Wrapf(err, "taking a vault revision notice")
+	}
+
+	// The unit committed and read the stop no further; the node's own
+	// rejection runs after it, in units of its own.
+	if notice.Outcome == pairing.NoticeOutcomeClientStopped && handled.Handling == vault.HandlingIgnored {
+		done, rejectErr := s.rejecter.rejectAt(ctx, vaultID, manifest.Hash(), vault.RejectionCauseStopped,
+			s.rejecter.now())
+		if rejectErr != nil {
+			return vault.Handled{}, werr.Wrapf(rejectErr, "rejecting a version the client stopped")
+		}
+
+		return done.handled, nil
 	}
 
 	return handled, nil
@@ -168,9 +188,8 @@ func (u vaultUnit) byOutcome(
 	case pairing.NoticeOutcomeProposed:
 		return noEffects(u.proposed(ctx, memory, entry.Manifest))
 	case pairing.NoticeOutcomeClientStopped, pairing.NoticeOutcomeUnknown:
-		// A client's stop asks the participants that have not decided to
-		// reject, which is the node's own decision and not taken here; an
-		// outcome the contract added later acts on nothing.
+		// A client's stop is the node's own rejection to make, after this
+		// unit (Notice); an outcome the contract added later acts on nothing.
 		return noEffects(vault.HandledAs(vault.HandlingIgnored), nil)
 	default:
 		// An outcome this package does not know acts on nothing either.

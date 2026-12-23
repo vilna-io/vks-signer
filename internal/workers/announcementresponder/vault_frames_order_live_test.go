@@ -101,6 +101,21 @@ func (i framesIdentity) SignAuditEvent(_ context.Context, value domainsigner.Aud
 	return coreidentity.Sign(i.self.private, canonical.DomainAuditEvent, value)
 }
 
+// SignOwnVaultRejection signs this node's own rejection with its identity
+// key, as the signer custodian does. The runs here send no stop, so it is
+// never called; it completes the node's identity.
+func (i framesIdentity) SignOwnVaultRejection(_ context.Context, vaultHash string, at int64) ([]byte, error) {
+	rejection, err := artifacts.NewVaultAcceptance(i.self.private, vaultHash, i.self.id,
+		artifacts.DecisionRejected, at)
+	if err != nil {
+		return nil, err
+	}
+
+	signed := artifact.Signed{Canonical: rejection.Canonical(), IdentitySignature: rejection.IdentitySignature}
+
+	return signed.Encode(), nil
+}
+
 // framesHub records what the node handed to the hub: conflict reports and
 // lineage requests.
 type framesHub struct {
@@ -208,12 +223,20 @@ func (s *framesStore) lane(t *testing.T) *framesLane {
 	hub := &framesHub{}
 	identity := framesIdentity{self: s.self}
 
+	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(s.worker), identity)
+
+	rejecter, err := vaultservice.NewOwnRejections(vaultservice.OwnRejectionsParams{
+		Manager: postgres.NewManager(s.worker), Store: postgres.NewVaultVersionRepo(s.worker),
+		Deadlines: postgres.NewVaultVersionRepo(s.worker),
+		Vaults:    postgres.NewVaultRepo(s.worker), Auditor: auditor, Signer: identity, Now: now,
+	})
+	require.NoError(t, err)
+
 	versions, err := vaultservice.NewVersions(vaultservice.VersionsParams{
 		Manager:  postgres.NewManager(s.worker),
 		Versions: postgres.NewVaultVersionRepo(s.worker), Records: postgres.NewVaultVersionRepo(s.worker),
 		Lineages: postgres.NewVaultVersionRepo(s.worker), Vaults: postgres.NewVaultRepo(s.worker),
-		Auditor:  auditservice.NewChain(postgres.NewAuditEventRepo(s.worker), identity),
-		Identity: identity, Reporter: hub, Requester: hub, Now: now,
+		Auditor: auditor, Identity: identity, Reporter: hub, Requester: hub, Rejecter: rejecter, Now: now,
 	})
 	require.NoError(t, err)
 

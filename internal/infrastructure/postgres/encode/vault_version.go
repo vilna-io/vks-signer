@@ -216,6 +216,7 @@ func (*Encoder) NodeRejection(value vault.Invitation) (sqlc.VaultInvitationSetNo
 		NodeRejectionHash:  pgconv.Text(value.NodeRejection.ArtifactHash),
 		NodeRejectedAt:     pgconv.Timestamptz(value.NodeRejection.DecidedAt),
 		UpdatedAt:          pgconv.Timestamptz(value.UpdatedAt), InvitationID: value.InvitationID.UUID(),
+		VaultID: value.VaultID.UUID(),
 	}, nil
 }
 

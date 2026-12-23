@@ -21,6 +21,10 @@ var (
 	_ VaultRecords           = (*postgres.VaultVersionRepo)(nil)
 	_ HeldLineages           = (*postgres.VaultVersionRepo)(nil)
 	_ ChainVaults            = (*postgres.VaultRepo)(nil)
+	_ RejectionStore         = (*postgres.VaultVersionRepo)(nil)
+	_ DeadlineStore          = (*postgres.VaultVersionRepo)(nil)
+	_ VaultLocker            = (*postgres.VaultRepo)(nil)
+	_ RejectionSigner        = (*keyprotector.SignerCustodian)(nil)
 )
 
 func ProvideRepository(repo *postgres.VaultRepo) Repository { return repo }
@@ -62,3 +66,17 @@ func ProvideVaultRecords(repo *postgres.VaultVersionRepo) VaultRecords { return 
 func ProvideHeldLineages(repo *postgres.VaultVersionRepo) HeldLineages { return repo }
 
 func ProvideChainVaults(repo *postgres.VaultRepo) ChainVaults { return repo }
+
+// The node's own rejections, in the signer process: the version storage, the
+// vault row lock, and the one signing method of the signer custodian that
+// produces a vault decision -- always a rejection by this signer.
+
+func ProvideRejectionStore(repo *postgres.VaultVersionRepo) RejectionStore { return repo }
+
+func ProvideDeadlineStore(repo *postgres.VaultVersionRepo) DeadlineStore { return repo }
+
+func ProvideVaultLocker(repo *postgres.VaultRepo) VaultLocker { return repo }
+
+func ProvideRejectionSigner(custodian *keyprotector.SignerCustodian) RejectionSigner {
+	return custodian
+}

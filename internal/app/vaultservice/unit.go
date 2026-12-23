@@ -55,11 +55,8 @@ func (s *Versions) inUnit(
 ) error {
 	var effects afterCommit
 
-	err := s.manager.DoOutermost(ctx, func(ctx context.Context) error {
-		row, _, err := s.vaults.GetLockByVaultID(ctx, vaultID)
-		if err != nil {
-			return werr.Wrapf(err, "locking the vault")
-		}
+	err := lockedUnit(ctx, s.manager, s.vaults, vaultID, func(ctx context.Context, row *vault.Vault) error {
+		var err error
 
 		effects, err = fn(ctx, vaultUnit{Versions: s}, row)
 
@@ -113,4 +110,36 @@ func (s *Versions) runChain(
 	}
 
 	return outcome, nil
+}
+
+// VaultLocker takes a vault's row lock inside the open unit.
+type VaultLocker interface {
+	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
+}
+
+// lockedUnit is the transaction every unit of work on a vault runs in: it is
+// refused inside an open unit (DoOutermost) before anything runs, takes the
+// vault's row lock first and hands the locked row to fn -- nil when the vault
+// has no row. An error from fn rolls the unit back. What a unit hands to the
+// hub, it hands after this returns.
+func lockedUnit(
+	ctx context.Context,
+	manager ChainManager,
+	vaults VaultLocker,
+	vaultID ids.VaultID,
+	fn func(ctx context.Context, row *vault.Vault) error,
+) error {
+	err := manager.DoOutermost(ctx, func(ctx context.Context) error {
+		row, _, err := vaults.GetLockByVaultID(ctx, vaultID)
+		if err != nil {
+			return werr.Wrapf(err, "locking the vault")
+		}
+
+		return fn(ctx, row)
+	})
+	if err != nil {
+		return werr.Wrap(err)
+	}
+
+	return nil
 }

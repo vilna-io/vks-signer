@@ -43,8 +43,13 @@ func (b *backlog) ExpireSweep(_ context.Context, _ time.Time, limit int32) (int6
 
 const batchSize = 10
 
-func sweeper(transactions, vaults *backlog) *expirysweep.Sweeper {
-	return expirysweep.New(transactions, vaults, time.Now, batchSize, time.Second, nil)
+func sweeper(transactions, vaults *backlog, versions ...*backlog) *expirysweep.Sweeper {
+	later := &backlog{}
+	if len(versions) > 0 {
+		later = versions[0]
+	}
+
+	return expirysweep.New(transactions, vaults, later, time.Now, batchSize, time.Second, nil)
 }
 
 // A backlog larger than one batch is drained by bounded statements: no
@@ -105,4 +110,33 @@ func TestASweepStopsDrainingWhenItsContextEnds(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, int64(10), result.Transactions, "the drain went on after its context ended")
 	require.Len(t, transactions.limits, 1)
+}
+
+// The later versions of vaults are the sweep's third kind: drained like the
+// others, independent of them, and counted in the total.
+func TestASweepDrainsTheLaterVersionsAndCountsThemInTheTotal(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("the database is away")
+	versions := &backlog{due: 13}
+
+	result, err := sweeper(&backlog{err: failure}, &backlog{due: 2}, versions).Sweep(t.Context())
+
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, expirysweep.Result{Transactions: 0, Vaults: 2, Versions: 13}, result)
+	require.Equal(t, int64(15), result.Total())
+	require.Equal(t, []int32{10, 10}, versions.limits)
+
+	result, err = sweeper(&backlog{}, &backlog{}, &backlog{err: failure}).Sweep(t.Context())
+	require.ErrorIs(t, err, failure)
+	require.ErrorContains(t, err, "later vault versions")
+	require.Zero(t, result.Total())
+}
+
+// The liveness window leaves room for one statement of each kind.
+func TestTheLivenessWindowCoversOneStatementOfEachKind(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, time.Minute+3*time.Second+expirysweep.LivenessMargin,
+		expirysweep.LivenessWindow(time.Minute, time.Second))
 }

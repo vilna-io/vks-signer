@@ -105,6 +105,12 @@ const (
 	ReasonMembershipReplaced Reason = "membership_replaced"
 	// ReasonWithdrawn is a Reason of type withdrawn.
 	ReasonWithdrawn Reason = "withdrawn"
+	// ReasonNotPending is a Reason of type not_pending.
+	ReasonNotPending Reason = "not_pending"
+	// ReasonNotDue is a Reason of type not_due.
+	ReasonNotDue Reason = "not_due"
+	// ReasonOwnAcceptance is a Reason of type own_acceptance.
+	ReasonOwnAcceptance Reason = "own_acceptance"
 )
 
 var ErrInvalidReason = errors.New("not a valid Reason")
@@ -132,6 +138,9 @@ func ReasonValues() []Reason {
 		ReasonRootMismatch,
 		ReasonMembershipReplaced,
 		ReasonWithdrawn,
+		ReasonNotPending,
+		ReasonNotDue,
+		ReasonOwnAcceptance,
 	}
 }
 
@@ -168,6 +177,9 @@ var _ReasonValue = map[string]Reason{
 	"root_mismatch":        ReasonRootMismatch,
 	"membership_replaced":  ReasonMembershipReplaced,
 	"withdrawn":            ReasonWithdrawn,
+	"not_pending":          ReasonNotPending,
+	"not_due":              ReasonNotDue,
+	"own_acceptance":       ReasonOwnAcceptance,
 }
 
 // ParseReason attempts to convert a string to a Reason.
