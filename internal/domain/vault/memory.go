@@ -308,8 +308,11 @@ func (m Memory) RetainsOwnRejection(now time.Time) bool {
 // managers decided something in the vault, or the node rejected on its own a
 // proposal resting on them that it must still remember. A hub that sends
 // another first version for the vault meanwhile is refused; an honest one
-// never does, and one that does delays this node's joining the vault by at
-// most the retention after the node's last such rejection.
+// never does. One that does delays this node's joining the vault until the
+// retention has passed after the later of each such rejection and that
+// proposal's deadline -- a rejection after a client stop can come long
+// before the deadline -- and every new rejection of a proposal on the same
+// first version starts that wait again.
 func (m Memory) RootFixed(now time.Time) bool {
 	return m.HasManagerDecision() || m.RetainsOwnRejection(now)
 }

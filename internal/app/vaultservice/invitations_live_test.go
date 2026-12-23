@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -595,6 +596,7 @@ func TestAProposalTheNodeRejectedKeepsWhatItRestsOnUntilTheRejectionIsForgotten(
 
 	rejected := live.invitationOf(t, first.proposal.Hash())
 	require.Equal(t, 1, live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"))
+	require.Equal(t, 1, live.newcomerRejections(t))
 
 	second := live.joinPath(t, vaultID, live.now)
 	require.NotEqual(t, first.root.Hash(), second.root.Hash(), "the premise fails: one first version")
@@ -605,7 +607,13 @@ func TestAProposalTheNodeRejectedKeepsWhatItRestsOnUntilTheRejectionIsForgotten(
 
 	require.Equal(t, vault.DroppedFor(vault.DropReasonRootMismatch),
 		live.sendLineage(t, second.vaultID, second.lineage...))
-	require.NotEqual(t, vault.HandlingStoredPending, live.invite(t, second.proposal).Handling)
+	// The lineage was refused, so the invitation has none to be judged on: the
+	// node asks for it again and stores nothing.
+	asked := len(live.requester.calls())
+	invited := live.invite(t, second.proposal)
+	require.Equal(t, vault.HandlingLineageRequested, invited.Handling)
+	require.Equal(t, vault.ReasonLineageMismatch, invited.Reason)
+	require.Len(t, live.requester.calls(), asked+1)
 	require.Equal(t, before, live.snapshot(t), "a proposal under another first version changed the vault")
 
 	reads := live.reads(t, nil)
@@ -638,6 +646,7 @@ func TestAProposalTheNodeRejectedKeepsWhatItRestsOnUntilTheRejectionIsForgotten(
 	require.ElementsMatch(t, []string{second.v1.Hash(), again.Hash()}, stored,
 		"a row of the old first version's lineage was kept")
 	require.Zero(t, live.rows(t, "vault_invitations", "vault_hash = $1", first.proposal.Hash()))
+	require.Zero(t, live.newcomerRejections(t), "the forgotten rejection still counts against the node-wide bound")
 	require.Zero(t, live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"))
 	require.Equal(t, 1, live.rows(t, "vault_versions", "status = 'provisional'"))
 
@@ -659,6 +668,151 @@ func TestAProposalTheNodeRejectedKeepsWhatItRestsOnUntilTheRejectionIsForgotten(
 	live.now = time.UnixMilli(again.ExpiresAtUnixMs).UTC().Add(time.Minute)
 	live.rejectAtDeadline(t, again)
 	require.Equal(t, 1, live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"))
+	require.Equal(t, 1, live.newcomerRejections(t))
+}
+
+// newcomerRejectionsCounted counts what the node-wide bound on its own
+// rejections in joining vaults counts: proposals it rejected on its own in a
+// joining vault whose managers decided nothing.
+const newcomerRejectionsCounted = `
+SELECT count(*)
+FROM vaults AS a
+JOIN vault_invitations AS i ON i.vault_id = a.vault_id
+WHERE a.state = 'joining'
+  AND i.node_rejected_at IS NOT NULL
+  AND i.manager_decision IS NULL
+  AND NOT EXISTS (
+      SELECT 1 FROM vault_invitations AS d
+      WHERE d.vault_id = a.vault_id AND d.manager_decision IS NOT NULL)`
+
+func (l *chainLive) newcomerRejections(t *testing.T) int {
+	t.Helper()
+
+	var count int
+
+	require.NoError(t, l.owner.Client(t.Context()).QueryRow(t.Context(), newcomerRejectionsCounted).Scan(&count))
+
+	return count
+}
+
+// undecidedJoiningVaults is how many joining vaults hold no decision of either
+// kind.
+func (l *chainLive) undecidedJoiningVaults(t *testing.T) int {
+	t.Helper()
+
+	var count int
+
+	require.NoError(t, l.owner.Client(t.Context()).QueryRow(t.Context(), undecidedJoining).Scan(&count))
+
+	return count
+}
+
+// forgettableRetake is a joining vault whose only proposal the node rejected
+// at its deadline, a retention ago, and a proposal on another first version
+// that retaking the vault would store; the bound on joining vaults holds as
+// many other undecided joining vaults as it keeps.
+type forgettableRetake struct {
+	vaultID ids.VaultID
+	again   artifacts.VaultManifest
+	others  []ids.VaultID
+}
+
+func (l *chainLive) forgettableRetake(t *testing.T) forgettableRetake {
+	t.Helper()
+
+	vaultID := uuid.Must(uuid.NewV7())
+	first := l.joinPath(t, vaultID, l.now)
+	l.sendLineage(t, first.vaultID, first.lineage...)
+	require.Equal(t, vault.HandlingStoredPending, l.invite(t, first.proposal).Handling)
+
+	deadline := time.UnixMilli(first.proposal.ExpiresAtUnixMs).UTC()
+	l.now = deadline.Add(time.Minute)
+	l.rejectAtDeadline(t, first.proposal)
+
+	l.now = deadline.Add(time.Minute).Add(vault.OwnRejectionRetention)
+	second := l.joinPath(t, vaultID, l.now)
+	require.Equal(t, vault.HandlingLineageHeld, l.sendLineage(t, second.vaultID, second.lineage...).Handling)
+
+	retake := forgettableRetake{vaultID: first.vaultID, again: second.proposal}
+	for range vault.MaxUndecidedJoining {
+		retake.others = append(retake.others, l.joiningVault(t, l.firstVersion(t, l.holder(t), l.holder(t))))
+	}
+
+	require.Equal(t, vault.MaxUndecidedJoining, l.undecidedJoiningVaults(t), "the premise fails: the bound is not full")
+
+	return retake
+}
+
+// Retaking a joining vault forgets its old rejections, after which the vault
+// holds no decision and counts against the bound on joining vaults again, so
+// room is made there first: the oldest undecided joining vault goes, and the
+// bound is never exceeded. With none that may go, the retake is refused for
+// want of room and nothing changes.
+func TestRetakingAJoiningVaultMakesRoomInTheJoiningBoundFirst(t *testing.T) {
+	t.Parallel()
+
+	t.Run("room is made", func(t *testing.T) {
+		t.Parallel()
+
+		live := newChainLive(t)
+		retake := live.forgettableRetake(t)
+
+		require.Equal(t, vault.HandlingStoredPending, live.invite(t, retake.again).Handling)
+		require.Equal(t, vault.MaxUndecidedJoining, live.undecidedJoiningVaults(t), "the bound was exceeded")
+
+		gone := 0
+
+		for _, other := range retake.others {
+			if live.rows(t, "vaults", "vault_id = $1", other.UUID()) == 0 {
+				gone++
+			}
+		}
+
+		require.Equal(t, 1, gone, "exactly one undecided joining vault made room")
+		require.Equal(t, 1, live.rows(t, "vaults", "vault_id = $1", retake.vaultID.UUID()))
+	})
+
+	t.Run("no room", func(t *testing.T) {
+		t.Parallel()
+
+		live := newChainLive(t)
+		retake := live.forgettableRetake(t)
+
+		// Another unit holds every undecided joining vault, so none may go.
+		locked, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		others := make([]string, 0, len(retake.others))
+
+		for _, other := range retake.others {
+			others = append(others, other.UUID().String())
+		}
+
+		go func() {
+			done <- live.ownerUnit.Do(context.WithoutCancel(t.Context()), func(ctx context.Context) error {
+				_, err := live.owner.Client(ctx).Exec(ctx,
+					`SELECT 1 FROM vaults WHERE vault_id = ANY ($1::text[]::uuid[]) FOR UPDATE`, others)
+				close(locked)
+				<-release
+
+				return err
+			})
+		}()
+
+		var once sync.Once
+
+		t.Cleanup(func() { once.Do(func() { close(release) }) })
+
+		<-locked
+
+		before := live.snapshot(t)
+		handled := live.invite(t, retake.again)
+
+		once.Do(func() { close(release) })
+		require.NoError(t, <-done)
+
+		require.Equal(t, vault.HandlingNoRoom, handled.Handling)
+		require.Equal(t, before, live.snapshot(t), "a retake with no room changed what the node holds")
+		require.Equal(t, vault.MaxUndecidedJoining, live.undecidedJoiningVaults(t))
+	})
 }
 
 // An invitation id names one invitation. Should a later version's invitation
