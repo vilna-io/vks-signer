@@ -25,8 +25,18 @@ import (
 // was signed. The version is then withdrawn for the node. If every
 // participant did accept the version after all, a participant that never
 // sees the rejection can still make it final while this node does not, so
-// the revocation is allowed only on what the node stored itself, never on
-// anything in the request or freshly asserted by the hub (judgeRevocation).
+// the revocation is allowed only on what the node stored itself
+// (judgeRevocation). The expiry notice it needs is the hub's assertion that
+// the version expired short of an acceptance by every participant, kept as
+// received; the safety does not rest on it. It rests on the waiting period,
+// counted on the node's own clock from the deadline the version itself
+// carries, and on the managers' confirmation that a participant did not
+// accept.
+//
+// A repeated revocation follows the rule a repeated acceptance does
+// (judgeLater): the request's own requirement, participants_checked, is
+// checked on every request, a repeat included; the stored revocation is then
+// the answer.
 //
 // It follows the order of every decision of this signer (decideLater): a
 // first look that answers a refusal before a signature is spent, the
@@ -145,7 +155,12 @@ func (s *Service) judgeRevocationIn(
 		return none, werr.Wrapf(err, "reading the vault of the invitation")
 	}
 
+	// The seat first, then the restore mark, in the order every decision of
+	// this signer refuses them (judgeVaultDecides); the seat's refusal is the
+	// revocation's own word for a version this node can no longer revoke.
 	switch {
+	case leftVault(memory):
+		return none, revocationRefused(vault.RevocationRefusalWithdrawn, "this signer gave up its seat in the vault")
 	case memory.Vault != nil && memory.Vault.RestoredFromBackup:
 		return none, werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
 	case invitation.Kind == vault.InvitationKindVault:
@@ -298,18 +313,19 @@ func judgeRevocation(memory vault.Memory, request revocationRequest, now time.Ti
 }
 
 // judgeRevocationStanding is the part of judgeRevocation about the vault and
-// the decisions on the invitation: a vault not marked restored, which the
-// node holds a seat in, and an acceptance of the managers that stands, or a
+// the decisions on the invitation: a vault the node holds a seat in, not
+// marked restored -- the seat first, as every decision of this signer asks
+// (judgeVaultDecides) -- and an acceptance of the managers that stands, or a
 // revocation stored already (settled), answered only to a request that
 // carries the managers' confirmation as every revocation must.
 func judgeRevocationStanding(
 	memory vault.Memory, invitation vault.Invitation, request revocationRequest,
 ) (bool, error) {
 	switch {
-	case memory.Vault.RestoredFromBackup:
-		return false, werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
 	case leftVault(memory):
 		return false, revocationRefused(vault.RevocationRefusalWithdrawn, "this signer gave up its seat in the vault")
+	case memory.Vault.RestoredFromBackup:
+		return false, werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
 	case invitation.Revocation != nil && !request.participantsChecked:
 		return false, werr.Wrapf(errorz.InvitationMarksMissing,
 			"the managers did not confirm that a participant did not accept the version")

@@ -327,6 +327,12 @@ func (u vaultUnit) clearHashOnly(ctx context.Context, memory vault.Memory, hash 
 // before every participant accepted it, with the acceptances the node
 // verified, on the version's invitation. A version final for the node keeps
 // nothing: it can no longer be revoked.
+//
+// The notice's presence is the hub's assertion, and that is all it is: the
+// managers' revocation it allows is safe because of the waiting period
+// counted on the node's own clock from the deadline the version carries, and
+// the managers' confirmation that a participant did not accept, not because
+// of anything the notice says.
 func (u vaultUnit) expiredIncomplete(
 	ctx context.Context, memory vault.Memory, entry artifacts.LineageEntry,
 ) (vault.Handled, error) {

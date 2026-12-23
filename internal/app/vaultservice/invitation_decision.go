@@ -380,7 +380,8 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 //     its own acceptance of outside the invitation (known only by hash, or a
 //     removal record), which only a revocation can take back;
 //   - the version is not in force already (invitation.not_pending), not
-//     withdrawn for the node (invitation.withdrawn), not expired;
+//     withdrawn for the node and in a vault with no recorded conflict
+//     (invitation.withdrawn), not expired;
 //   - the invitation was not marked expired and its deadline has not come by
 //     the clock (invitation.expired).
 //
@@ -399,6 +400,15 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 //     exactly the accounts that would lose signing
 //     (invitation.accounts_unconfirmed). A mark not given at all is
 //     invitation.marks_missing.
+//
+// A repeated request follows one rule for both paths of a decision. A
+// requirement of the request itself is checked on every request, a repeat
+// included (a revocation's participants_checked). A comparison with what
+// the node computes is made only when the request decides something: once
+// the decision is stored, a repeated acceptance is answered with it whatever
+// marks it carries, because after the decision the computed sets -- the
+// removed participants, the accounts that would lose signing -- no longer
+// mean what the managers confirmed.
 func (s *Service) judgeLater(
 	ctx context.Context, memory vault.Memory, request laterRequest, now time.Time,
 ) (laterJudgement, error) {
@@ -539,7 +549,8 @@ func judgeStoredDecision(invitation vault.Invitation, decision vault.Decision) (
 }
 
 // judgeVersionStatus refuses a version the node no longer decides on: one in
-// force already, withdrawn for the node, or anything but a pending proposal.
+// force already, withdrawn for the node, anything but a pending proposal, or
+// any version of a vault with a recorded conflict.
 // Its deadline is the invitation's to judge.
 func judgeVersionStatus(memory vault.Memory, version vault.Version) error {
 	switch {
@@ -547,6 +558,11 @@ func judgeVersionStatus(memory vault.Memory, version vault.Version) error {
 		return werr.Wrapf(errorz.InvitationNotPending, "the version is in force already")
 	case version.Status != vault.VersionStatusPending || memory.WithdrawnForNode(version.VaultHash):
 		return werr.Wrapf(errorz.InvitationWithdrawn, "the version can no longer become final for this signer")
+	case len(memory.Conflicts) > 0:
+		// Two versions of one depth both claimed to be final: the node follows
+		// no later version of the vault, and its managers' list shows the
+		// version as withdrawn. Neither decision is signed for it.
+		return werr.Wrapf(errorz.InvitationWithdrawn, "a conflict is recorded in the vault")
 	default:
 		return nil
 	}

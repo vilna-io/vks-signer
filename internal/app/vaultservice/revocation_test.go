@@ -486,7 +486,9 @@ func TestEachRefusalOfARevocation(t *testing.T) {
 
 				return ids.InvitationID(member.vaultID)
 			}},
-		{"a vault marked restored that the node gave up its seat in", errorz.VaultRestoredFromBackup, "",
+		// The seat first, as every decision refuses: a vault the node left
+		// answers as left, marked restored or not.
+		{"a vault marked restored that the node gave up its seat in", nil, vault.RevocationRefusalWithdrawn,
 			func(t *testing.T, live *chainLive, decisions *apiDecisions) ids.InvitationID {
 				t.Helper()
 
