@@ -142,7 +142,8 @@ func revokeBy(t *testing.T, decisions *apiDecisions, id ids.InvitationID, checke
 // acceptance of the node binds it on the previous version any more. The
 // revocation is audited by its hash, answered with the invitation as
 // committed, and is the answer to the hub's next invitation of the version.
-// A repeat answers the stored revocation. A later proof that every
+// A repeat answers the stored revocation, with the managers' confirmation
+// as any revocation needs it. A later proof that every
 // participant accepted the version does not move the node to it.
 func TestRevocationKeepsTheAcceptanceAndWithdrawsTheVersion(t *testing.T) {
 	t.Parallel()
@@ -187,8 +188,10 @@ func TestRevocationKeepsTheAcceptanceAndWithdrawsTheVersion(t *testing.T) {
 
 	before := live.snapshot(t)
 
-	again, err := decisions.revoke(t.Context(), id, false)
-	require.NoError(t, err, "a repeated revocation is answered before its mark is read")
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationMarksMissing, revokeBy(t, decisions, id, false))
+
+	again, err := decisions.revoke(t.Context(), id, true)
+	require.NoError(t, err)
 	require.Equal(t, answer, again)
 	require.Equal(t, before, live.snapshot(t), "a repeated revocation wrote something")
 	require.Equal(t, 2, decisions.identity.calls(), "a repeated revocation was signed")
@@ -389,8 +392,9 @@ func TestRevocationWithoutTheMarkIsRefused(t *testing.T) {
 // invitation undecided past its deadline, one the managers or the node
 // rejected, a version the node accepted only by its hash and a vault's first
 // version still waiting are not, even with the expiry notice stored and the
-// delay passed. An invitation the node
-// does not hold is not found, and a vault marked restored revokes nothing.
+// delay passed. An invitation the node does not hold is not found, and a
+// vault marked restored revokes nothing, whatever the invitation and
+// whatever else the node recorded there.
 func TestEachRefusalOfARevocation(t *testing.T) {
 	t.Parallel()
 
@@ -469,6 +473,30 @@ func TestEachRefusalOfARevocation(t *testing.T) {
 				t.Helper()
 
 				run := live.revocable(t, decisions)
+				live.markRestored(t, run.member.vaultID)
+
+				return run.invitation.InvitationID
+			}},
+		{"a vault's first version in a vault marked restored", errorz.VaultRestoredFromBackup, "",
+			func(t *testing.T, live *chainLive, _ *apiDecisions) ids.InvitationID {
+				t.Helper()
+
+				member := live.memberVault(t)
+				live.markRestored(t, member.vaultID)
+
+				return ids.InvitationID(member.vaultID)
+			}},
+		{"a vault marked restored that the node gave up its seat in", errorz.VaultRestoredFromBackup, "",
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) ids.InvitationID {
+				t.Helper()
+
+				run := live.revocable(t, decisions)
+				live.seed(t, run.member.vaultID, func(ctx context.Context) error {
+					_, err := postgres.NewVaultRepo(live.owner).SetMembership(ctx, run.member.vaultID,
+						vault.MembershipReplaced, live.now)
+
+					return err
+				})
 				live.markRestored(t, run.member.vaultID)
 
 				return run.invitation.InvitationID
@@ -777,4 +805,137 @@ func TestTwoRevocationsAtOnceStoreOneSignature(t *testing.T) {
 		require.Equal(t, null.From(signedFirst), answer.RevokedAt)
 		require.Len(t, live.eventsOf(t, run.member.vaultID), 2, "one acceptance and one revocation are audited")
 	})
+}
+
+// markingRestored marks the vault as restored from a backup in the signer
+// process's own unit, after the vault lock, as a restore does.
+func (l *chainLive) markingRestored(t *testing.T, vaultID ids.VaultID) func() error {
+	t.Helper()
+
+	return func() error {
+		ctx := context.WithoutCancel(t.Context())
+
+		return l.workerUnit.Do(ctx, func(ctx context.Context) error {
+			_, _, err := l.vaults.GetLockByVaultID(ctx, vaultID)
+			if err != nil {
+				return err
+			}
+
+			_, err = postgres.NewVaultRepo(l.worker).SetRestoredFromBackup(ctx, vaultID, true, l.now)
+
+			return err
+		})
+	}
+}
+
+// A revocation and the restore mark set on the same vault. Marked first --
+// between the revocation's first look and its lock -- the revocation finds
+// the mark under the lock and is refused: its signature is discarded,
+// nothing is stored, and the hub has nothing to receive. Revoked first: the
+// revocation is stored, and the mark set after it changes nothing about it;
+// it is still the hub's answer.
+func TestARevocationRacingTheRestoreMarkEndsInOneOutcome(t *testing.T) {
+	t.Parallel()
+
+	t.Run("marked first", func(t *testing.T) {
+		t.Parallel()
+
+		live, holding := newHoldingLive(t)
+		decisions := live.decisions(t, nil)
+		run := live.revocable(t, decisions)
+
+		hold := holding.hold(t, run.member.vaultID)
+		outcome := race(t, live, live.markingRestored(t, run.member.vaultID),
+			revokeBy(t, decisions, run.invitation.InvitationID, true), hold)
+		markErr, revokeErr := outcome.first, outcome.second
+
+		require.NoError(t, markErr)
+		require.ErrorIs(t, revokeErr, errorz.VaultRestoredFromBackup)
+		require.Equal(t, 2, decisions.identity.calls(), "the revocation was signed before the mark was set")
+
+		stored := live.invitationOf(t, run.next.Hash())
+		require.Nil(t, stored.Revocation, "a discarded revocation was stored")
+
+		invited, err := live.service.Invited(t.Context(), run.next)
+		require.NoError(t, err)
+		require.Equal(t, stored.Manager, invited.Answer, "the hub is answered with anything but the acceptance")
+		require.Len(t, live.eventsOf(t, run.member.vaultID), 1, "a discarded revocation was audited")
+	})
+
+	t.Run("revoked first", func(t *testing.T) {
+		t.Parallel()
+
+		live := newChainLive(t)
+		decisions := live.decisions(t, nil)
+		run := live.revocable(t, decisions)
+
+		hold := atTheAuditBarrier(t, live)
+		outcome := race(t, live, revokeBy(t, decisions, run.invitation.InvitationID, true),
+			live.markingRestored(t, run.member.vaultID), hold)
+		revokeErr, markErr := outcome.first, outcome.second
+
+		require.NoError(t, revokeErr)
+		require.NoError(t, markErr)
+		require.True(t, live.vault(t, run.member.vaultID).RestoredFromBackup)
+
+		stored := live.invitationOf(t, run.next.Hash())
+		require.NotNil(t, stored.Revocation)
+
+		invited, err := live.service.Invited(t.Context(), run.next)
+		require.NoError(t, err)
+		require.Equal(t, stored.Revocation, invited.Answer, "the mark changed the hub's answer")
+		require.Equal(t, "withdrawn", decisions.invitation(t, run.invitation.InvitationID).State)
+	})
+}
+
+// A node joining a vault revokes its managers' acceptance of the proposal
+// it joins with like any participant: the gate passes, the rejection is
+// signed once and stored beside the acceptance, which stays as it was. The
+// hub's later proof that every participant accepted the proposal does not
+// make the node a member of the vault: the row stays joining, nothing is
+// made final, and the node can take another proposal on the same lineage.
+func TestANodeJoiningAVaultRevokesAndDoesNotJoinWithTheRevokedVersion(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	path := live.newcomer(t)
+	invitation := live.invitationOf(t, path.proposal.Hash())
+
+	_, err := decisions.accept(t.Context(), invitation.InvitationID, decisions.marks(t, invitation.InvitationID))
+	require.NoError(t, err)
+
+	accepted := live.invitationOf(t, path.proposal.Hash())
+
+	require.Equal(t, vault.HandledAs(vault.HandlingExpiryRecorded),
+		live.notify(t, path.proposal, pairing.NoticeOutcomeExpiredIncomplete,
+			live.acceptedBy(t, path.proposal, path.x, path.y)...))
+	decisions.clock.set(vault.RevocableFrom(invitation.ExpiresAt))
+
+	answer, err := decisions.revoke(t.Context(), invitation.InvitationID, true)
+	require.NoError(t, err)
+	require.Equal(t, "withdrawn", answer.State)
+	require.Equal(t, 2, decisions.identity.calls(), "the acceptance and the revocation are signed once each")
+
+	stored := live.invitationOf(t, path.proposal.Hash())
+	require.Equal(t, accepted.Manager, stored.Manager, "the managers' acceptance changed")
+	require.Equal(t, artifacts.DecisionRejected, live.revocationVerdict(t, path.proposal.Hash()).Decision)
+	require.Equal(t, event(audit.EventTypeVaultVersionRevoked, stored.Revocation.ArtifactHash, path.vaultID),
+		live.eventsOf(t, path.vaultID)[len(live.eventsOf(t, path.vaultID))-1])
+
+	before := live.snapshot(t)
+
+	live.notify(t, path.proposal, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, path.proposal)...)
+
+	row := live.vault(t, path.vaultID)
+	require.Equal(t, vault.StateJoining, row.State, "the node joined the vault with a version its managers revoked")
+	require.Zero(t, row.FinalSequence)
+	require.Equal(t, vault.VersionStatusPending, live.status(t, path.proposal.Hash()))
+	require.Empty(t, live.finals(t, path.vaultID), "a version of a revoked lineage was made final")
+	require.Equal(t, before, live.snapshot(t), "the proof of a revoked version wrote something")
+
+	next := path.next(t, live.self, live.now.Add(time.Second))
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, next).Handling,
+		"the node cannot take another proposal after the revocation")
 }

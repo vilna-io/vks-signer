@@ -97,45 +97,62 @@ type revocationJudgement struct {
 }
 
 // judgeRevocationUnlocked authorizes the caller and judges the revocation on
-// the memory as it stands, before anything is signed. The invitation to a
-// vault's first version is never revoked: it is refused here.
+// the memory as it stands, before anything is signed. A vault marked as
+// restored from a backup revokes nothing, the first version included; the
+// invitation to a vault's first version is never revoked: it is refused
+// here.
 func (s *Service) judgeRevocationUnlocked(
 	ctx context.Context, principal auth.Principal, request revocationRequest, now time.Time,
 ) (revocationJudgement, error) {
 	var judged revocationJudgement
 
 	err := s.manager.Do(ctx, func(ctx context.Context) error {
-		_, err := s.authorize(ctx, principal)
-		if err != nil {
-			return err
-		}
+		var judgeErr error
 
-		invitation, found, err := s.invitations.GetInvitation(ctx, request.invitationID)
-		if err != nil {
-			return werr.Wrapf(err, "reading the invitation to revoke")
-		}
+		judged, judgeErr = s.judgeRevocationIn(ctx, principal, request, now)
 
-		switch {
-		case !found:
-			return werr.Wrapf(errorz.InvitationNotFound, "this signer has no invitation with that identifier")
-		case invitation.Kind == vault.InvitationKindVault:
-			return firstVersionRevocation(invitation)
-		}
-
-		memory, err := s.invitations.LoadMemory(ctx, invitation.VaultID)
-		if err != nil {
-			return werr.Wrapf(err, "reading the vault of the invitation")
-		}
-
-		judged, err = judgeRevocation(memory, request, now)
-
-		return err
+		return judgeErr
 	})
 	if err != nil {
 		return revocationJudgement{}, werr.Wrapf(err, "judging the revocation")
 	}
 
 	return judged, nil
+}
+
+// judgeRevocationIn is judgeRevocationUnlocked inside its transaction.
+func (s *Service) judgeRevocationIn(
+	ctx context.Context, principal auth.Principal, request revocationRequest, now time.Time,
+) (revocationJudgement, error) {
+	var none revocationJudgement
+
+	_, err := s.authorize(ctx, principal)
+	if err != nil {
+		return none, err
+	}
+
+	invitation, found, err := s.invitations.GetInvitation(ctx, request.invitationID)
+	if err != nil {
+		return none, werr.Wrapf(err, "reading the invitation to revoke")
+	}
+
+	if !found {
+		return none, werr.Wrapf(errorz.InvitationNotFound, "this signer has no invitation with that identifier")
+	}
+
+	memory, err := s.invitations.LoadMemory(ctx, invitation.VaultID)
+	if err != nil {
+		return none, werr.Wrapf(err, "reading the vault of the invitation")
+	}
+
+	switch {
+	case memory.Vault != nil && memory.Vault.RestoredFromBackup:
+		return none, werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
+	case invitation.Kind == vault.InvitationKindVault:
+		return none, firstVersionRevocation(invitation)
+	}
+
+	return judgeRevocation(memory, request, now)
 }
 
 // commitRevocationIn is the revocation's transaction: authorize, lock the
@@ -227,12 +244,14 @@ func (s *Service) storeRevocation(
 // answered with the first that fails:
 //
 //   - the invitation is stored for this vault (invitation.not_found);
+//   - the vault is not marked as restored from a backup: such a node cannot
+//     tell whether the version took effect while it was away, so it revokes
+//     nothing there, whatever else it recorded (vault.restored_from_backup);
 //   - the node did not give up its seat in the vault: nothing more is
 //     recorded there (withdrawn);
-//   - the vault is not marked as restored from a backup: such a node cannot
-//     tell whether the version took effect while it was away
-//     (vault.restored_from_backup);
-//   - a revocation stored already is answered as it stands (settled);
+//   - a revocation stored already is answered as it stands (settled), to a
+//     request with the managers' confirmation (else
+//     invitation.marks_missing);
 //   - the managers' acceptance is stored on the invitation (not_accepted): an
 //     undecided or expired invitation, a rejection of the managers or of
 //     the node, and an acceptance known only by the version's hash are none;
@@ -253,7 +272,7 @@ func judgeRevocation(memory vault.Memory, request revocationRequest, now time.Ti
 		return none, werr.Wrapf(errorz.InvitationNotFound, "this signer has no invitation with that identifier")
 	}
 
-	settled, err := judgeRevocationStanding(memory, invitation)
+	settled, err := judgeRevocationStanding(memory, invitation, request)
 	if err != nil || settled {
 		return revocationJudgement{settled: settled, invitation: invitation}, err
 	}
@@ -279,15 +298,21 @@ func judgeRevocation(memory vault.Memory, request revocationRequest, now time.Ti
 }
 
 // judgeRevocationStanding is the part of judgeRevocation about the vault and
-// the decisions on the invitation: a vault the node holds a seat in, not
-// marked restored, and an acceptance of the managers that stands, or a
-// revocation stored already (settled).
-func judgeRevocationStanding(memory vault.Memory, invitation vault.Invitation) (bool, error) {
+// the decisions on the invitation: a vault not marked restored, which the
+// node holds a seat in, and an acceptance of the managers that stands, or a
+// revocation stored already (settled), answered only to a request that
+// carries the managers' confirmation as every revocation must.
+func judgeRevocationStanding(
+	memory vault.Memory, invitation vault.Invitation, request revocationRequest,
+) (bool, error) {
 	switch {
-	case leftVault(memory):
-		return false, revocationRefused(vault.RevocationRefusalWithdrawn, "this signer gave up its seat in the vault")
 	case memory.Vault.RestoredFromBackup:
 		return false, werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
+	case leftVault(memory):
+		return false, revocationRefused(vault.RevocationRefusalWithdrawn, "this signer gave up its seat in the vault")
+	case invitation.Revocation != nil && !request.participantsChecked:
+		return false, werr.Wrapf(errorz.InvitationMarksMissing,
+			"the managers did not confirm that a participant did not accept the version")
 	case invitation.Revocation != nil:
 		return true, nil
 	case invitation.Manager == nil || invitation.State != vault.InvitationStateAccepted:
