@@ -1075,7 +1075,9 @@ func TestARemovingVersionWithdrawnForTheNodeStillReplacesIt(t *testing.T) {
 }
 
 // A fork below the node's current version whose versions removed this node
-// leaves the node replaced, and the chain where it was.
+// leaves the node replaced, and the chain where it was. Each forking version
+// is at a depth the node's chain holds a final version at, so each is
+// recorded as a conflict with it.
 func TestAForkThatRemovedThisNodeReplacesIt(t *testing.T) {
 	t.Parallel()
 
@@ -1091,7 +1093,7 @@ func TestAForkThatRemovedThisNodeReplacesIt(t *testing.T) {
 
 	require.True(t, live.outcome.Replaced)
 	require.Equal(t, map[string]vault.ChainChange{
-		fork1.Hash(): vault.ChainChangeRemovedOnly, fork2.Hash(): vault.ChainChangeRemovedOnly,
+		fork1.Hash(): vault.ChainChangeConflictRecorded, fork2.Hash(): vault.ChainChangeConflictRecorded,
 	}, live.changed())
 
 	row := live.vault(t, vlt.vaultID)
@@ -1101,11 +1103,16 @@ func TestAForkThatRemovedThisNodeReplacesIt(t *testing.T) {
 
 	memory := live.memory(t, vlt.vaultID)
 	require.Equal(t, signerIDs(vlt.a, vlt.b, vlt.c, firstNewcomer), removedIDs(memory))
-	require.Empty(t, memory.Conflicts)
+	require.ElementsMatch(t, []string{fork1.Hash(), fork2.Hash()}, conflictingHashes(memory))
+	require.Len(t, live.reporter.calls(), 2)
 
 	events := live.events(t)
-	require.Equal(t, event(audit.EventTypeVaultReplaced, fork2.Hash(), vlt.vaultID), events[len(events)-1])
-	require.Len(t, events, 3, "a fork left more than the one link of the seat given up")
+	require.ElementsMatch(t, []string{
+		event(audit.EventTypeVaultConflictRecorded, fork1.Hash(), vlt.vaultID),
+		event(audit.EventTypeVaultReplaced, fork2.Hash(), vlt.vaultID),
+		event(audit.EventTypeVaultConflictRecorded, fork2.Hash(), vlt.vaultID),
+	}, events[len(events)-3:])
+	require.Len(t, events, 5, "a fork left more than its conflicts and the one link of the seat given up")
 }
 
 // A conflict with the node's own final version whose conflicting version
@@ -1279,7 +1286,8 @@ func TestALineageStopsAtAVersionWithdrawnForTheNode(t *testing.T) {
 
 // A lineage that forks below the node's current final version never moves
 // the node's chain: the holders every forking version removed are removed,
-// and a forking version withdrawn for the node is recorded as a conflict.
+// and each forking version at a depth the chain holds a final version at --
+// withdrawn for the node or never stored -- is recorded as a conflict.
 func TestAForkBelowTheCurrentVersionNeverMovesTheNode(t *testing.T) {
 	t.Parallel()
 
@@ -1305,10 +1313,32 @@ func TestAForkBelowTheCurrentVersionNeverMovesTheNode(t *testing.T) {
 	require.Equal(t, vault.MembershipMember, live.vault(t, vlt.vaultID).Membership,
 		"a fork that removed other holders gave up this node's seat")
 	require.False(t, live.outcome.Replaced)
-	require.Len(t, memory.Conflicts, 1)
-	require.Equal(t, fork1.Hash(), memory.Conflicts[0].ConflictingVaultHash)
-	require.Equal(t, lineage[1].Manifest.Hash(), memory.Conflicts[0].OwnVaultHash)
-	require.Len(t, live.reporter.calls(), 1)
+	require.ElementsMatch(t, []string{
+		lineage[1].Manifest.Hash() + " " + fork1.Hash(), lineage[2].Manifest.Hash() + " " + fork2.Hash(),
+	}, conflictPairs(memory))
+	require.Len(t, live.reporter.calls(), 2)
+}
+
+// conflictingHashes is the conflicting version of every conflict the memory
+// holds.
+func conflictingHashes(memory vault.Memory) []string {
+	hashes := make([]string, 0, len(memory.Conflicts))
+	for _, recorded := range memory.Conflicts {
+		hashes = append(hashes, recorded.ConflictingVaultHash)
+	}
+
+	return hashes
+}
+
+// conflictPairs is every conflict the memory holds as its own version and
+// the conflicting one.
+func conflictPairs(memory vault.Memory) []string {
+	pairs := make([]string, 0, len(memory.Conflicts))
+	for _, recorded := range memory.Conflicts {
+		pairs = append(pairs, recorded.OwnVaultHash+" "+recorded.ConflictingVaultHash)
+	}
+
+	return pairs
 }
 
 // A lineage that does not verify changes nothing, even where it forks.

@@ -832,11 +832,11 @@ func TestTwoFinalVersionsOfOneDepthRecordAConflictAndSigningWorks(t *testing.T) 
 	require.True(t, looked)
 }
 
-// A version accepted by all its participants that follows an earlier version
-// of the node's chain than its current one forks off the chain: the holders
-// it removed are removed, and the chain does not move. The node never stored
-// it, so there is nothing withdrawn for a conflict to record.
-func TestAVersionOffAnEarlierChainVersionRecordsOnlyItsRemovedHolders(t *testing.T) {
+// A version accepted by all its participants at a depth the node's chain
+// holds a final version at forks off the chain, even when the node never
+// stored it: the holders it removed are removed, the chain does not move, and
+// the two versions of one depth are a conflict, recorded and reported.
+func TestAVersionOffAnEarlierChainVersionRecordsAConflict(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
@@ -847,14 +847,102 @@ func TestAVersionOffAnEarlierChainVersionRecordsOnlyItsRemovedHolders(t *testing
 	live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
 
 	handled := live.notify(t, fork, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, fork)...)
-	require.Equal(t, []vault.ChainChange{vault.ChainChangeRemovedOnly}, changesOf(handled))
+	require.Equal(t, []vault.ChainChange{vault.ChainChangeConflictRecorded}, changesOf(handled))
 	require.False(t, handled.Quiet())
 
 	require.Equal(t, map[uint64]string{1: next.Hash()}, live.finals(t, vlt.vaultID))
 	require.Empty(t, live.status(t, fork.Hash()), "a forking version was stored")
 	require.Equal(t, signerIDs(vlt.b, vlt.c), removedIDs(live.memory(t, vlt.vaultID)))
-	require.Zero(t, live.rows(t, "vault_conflicts", ""))
-	require.Empty(t, live.reporter.calls())
+	require.Equal(t, 1, live.rows(t, "vault_conflicts", ""))
+
+	reports := live.reporter.calls()
+	require.Len(t, reports, 1)
+	require.Equal(t, next.Hash(), reports[0].Conflict.OwnVaultHash)
+	require.Equal(t, fork.Hash(), reports[0].Conflict.ConflictingVaultHash)
+}
+
+// One piece of verified evidence -- a sibling of the node's final version,
+// accepted by every participant -- ends in the same rows whatever the order
+// it was delivered in: invited before its depth became final, invited after,
+// or never invited at all. Each records one conflict and one report, the same
+// removed holders and the same final chain.
+func TestAConflictIsRecordedWhateverTheDeliveryOrder(t *testing.T) {
+	t.Parallel()
+
+	orders := map[string]func(t *testing.T, live *chainLive, next, sibling artifacts.VaultManifest){
+		"invited before the depth was final": func(t *testing.T, live *chainLive, next, sibling artifacts.VaultManifest) {
+			t.Helper()
+			live.invited(t, sibling)
+			live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
+		},
+		"invited after the depth was final": func(t *testing.T, live *chainLive, next, sibling artifacts.VaultManifest) {
+			t.Helper()
+			live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
+			live.invite(t, sibling)
+		},
+		"never invited": func(t *testing.T, live *chainLive, next, _ artifacts.VaultManifest) {
+			t.Helper()
+			live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
+		},
+	}
+
+	want := deliveryOutcome{
+		changes:   []vault.ChainChange{vault.ChainChangeConflictRecorded},
+		conflicts: []string{"own final against its sibling"},
+		reports:   1, finals: 1, removed: 2, member: vault.MembershipMember,
+	}
+
+	// One subtest per order: each holds one of the package's throwaway
+	// databases only while it runs.
+	for name, deliver := range orders {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, want, deliveredInOrder(t, deliver))
+		})
+	}
+}
+
+// deliveryOutcome is what one delivery order of a sibling's evidence left.
+type deliveryOutcome struct {
+	changes   []vault.ChainChange
+	conflicts []string
+	reports   int
+	finals    int
+	removed   int
+	member    vault.Membership
+}
+
+// deliveredInOrder delivers, after deliver, a sibling of the node's final
+// version accepted by every participant, and reads what it left.
+func deliveredInOrder(
+	t *testing.T, deliver func(t *testing.T, live *chainLive, next, sibling artifacts.VaultManifest),
+) deliveryOutcome {
+	t.Helper()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+	next, _ := live.nextOf(t, vlt)
+	sibling := successor(t, vlt.first, live.now.Add(-time.Second), map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+
+	deliver(t, live, next, sibling)
+
+	handled := live.notify(t, sibling, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, sibling)...)
+	memory := live.memory(t, vlt.vaultID)
+
+	conflicts := make([]string, 0, len(memory.Conflicts))
+
+	for _, recorded := range memory.Conflicts {
+		require.Equal(t, next.Hash(), recorded.OwnVaultHash)
+		require.Equal(t, sibling.Hash(), recorded.ConflictingVaultHash)
+
+		conflicts = append(conflicts, "own final against its sibling")
+	}
+
+	return deliveryOutcome{
+		changes: changesOf(handled), conflicts: conflicts, reports: len(live.reporter.calls()),
+		finals: len(live.finals(t, vlt.vaultID)), removed: len(removedIDs(memory)),
+		member: live.vault(t, vlt.vaultID).Membership,
+	}
 }
 
 // gaveUpSeat is a member vault in which this node gave up its seat through a

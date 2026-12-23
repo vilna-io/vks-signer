@@ -863,8 +863,9 @@ func (s *Versions) extend(
 
 // fork walks the versions of the lineage from the first that differs from
 // the chain, in order: each removes the holders it removed from the version
-// before it, records a conflict when it is withdrawn for the node, and gives
-// up this node's seat when it is among them. The version that removes this
+// before it, records a conflict when the node holds a final version of its
+// own at that depth or withdrew it, and gives up this node's seat when it is
+// among them. The version that removes this
 // node is the last one walked: nothing after it is recorded. The memory is
 // read again after each version, so the next one is judged on what this
 // unit wrote.
@@ -898,8 +899,14 @@ func (s *Versions) fork(
 }
 
 // forkStep records one forking version: the holders it removed from previous,
-// a conflict when it is withdrawn for the node, and this node's seat given up
-// when it is among the removed.
+// a conflict, and this node's seat given up when it is among the removed.
+//
+// The conflict is recorded for every verified forking version at a depth the
+// node's own chain holds a final version at, whether the node ever stored the
+// forking one: one piece of verified evidence ends in the same rows whatever
+// order the Hub delivered it in, and the cap per vault bounds them. A version
+// one step past the node's current final version has no own final to conflict
+// with; when the node withdrew it, conflict records its removed holders only.
 func (s *Versions) forkStep(
 	ctx context.Context, memory vault.Memory, previous artifacts.VaultManifest, entry artifacts.LineageEntry,
 	changedAt time.Time,
@@ -914,7 +921,10 @@ func (s *Versions) forkStep(
 
 	pending := noChange(memory.Vault.VaultID)
 
-	if memory.WithdrawnForNode(hash) {
+	current, onChain := memory.CurrentFinal()
+	ownAtDepth := onChain && entry.Manifest.Sequence <= current.Sequence
+
+	if ownAtDepth || memory.WithdrawnForNode(hash) {
 		recorded, conflictErr := s.conflict(ctx, memory, entry, changedAt)
 
 		switch {
