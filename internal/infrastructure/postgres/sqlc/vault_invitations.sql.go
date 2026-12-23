@@ -327,19 +327,26 @@ UPDATE vault_invitations
 SET expiry_notice_canonical = $1,
     expiry_notice_at = $2,
     updated_at = $2
-WHERE vault_hash = $3
+WHERE vault_id = $3
+  AND vault_hash = $4
   AND expiry_notice_canonical IS NULL
 `
 
 type VaultInvitationRecordExpiryNoticeParams struct {
 	ExpiryNoticeCanonical []byte             `db:"expiry_notice_canonical"`
 	ExpiryNoticeAt        pgtype.Timestamptz `db:"expiry_notice_at"`
+	VaultID               uuid.UUID          `db:"vault_id"`
 	VaultHash             string             `db:"vault_hash"`
 }
 
 // The first notice that the version expired is kept; later ones are not.
 func (q *Queries) VaultInvitationRecordExpiryNotice(ctx context.Context, db DBTX, arg VaultInvitationRecordExpiryNoticeParams) (int64, error) {
-	result, err := db.Exec(ctx, vaultInvitationRecordExpiryNotice, arg.ExpiryNoticeCanonical, arg.ExpiryNoticeAt, arg.VaultHash)
+	result, err := db.Exec(ctx, vaultInvitationRecordExpiryNotice,
+		arg.ExpiryNoticeCanonical,
+		arg.ExpiryNoticeAt,
+		arg.VaultID,
+		arg.VaultHash,
+	)
 	if err != nil {
 		return 0, err
 	}

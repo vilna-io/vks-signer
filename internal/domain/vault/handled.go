@@ -3,8 +3,8 @@ package vault
 import "slices"
 
 // Handling says what the node did with one frame a hub sent about a later
-// version of a vault, about a vault's lineage or about the node's own
-// earlier decisions in a vault:
+// version of a vault, about a vault's lineage, about where a version stands
+// or about the node's own earlier decisions in a vault:
 //
 //   - stored_pending: a considered version, stored with an invitation its
 //     managers have not decided;
@@ -25,6 +25,15 @@ import "slices"
 //   - lineage_applied: a lineage placed against the node's own chain;
 //     Changes and Replaced say what it did;
 //   - decisions_applied: the node's own decisions, verified and taken back;
+//   - notice_applied: a notice of where a version stands, proven by the
+//     decisions in it the node verified and acted on against its chain;
+//     Changes and Replaced say what it did;
+//   - expiry_recorded: a notice that a version expired before all its
+//     participants accepted it, kept with its invitation;
+//   - removal_offer_stored: a version that removes this node from the
+//     vault, kept for its managers to confirm;
+//   - hash_only_cleared: a verified rejection of a version the node knew
+//     only by the hash of its own acceptance, which it let go;
 //   - dropped: a frame the node acts on in no way; Drop says why;
 //   - ignored: a frame the node does not read at all.
 //
@@ -40,6 +49,10 @@ import "slices"
 // lineage_held,
 // lineage_applied,
 // decisions_applied,
+// notice_applied,
+// expiry_recorded,
+// removal_offer_stored,
+// hash_only_cleared,
 // dropped,
 // ignored
 // )
@@ -61,9 +74,18 @@ type Handling string
 //   - held_lineage_busy: another unit was changing the lineage held for the
 //     vault; nothing was held, and the next delivery tries again;
 //   - entry_stored: a lineage entry is stored as a version of its own;
-//   - version_stored: the version is stored as a lineage entry or as a final
-//     version, with no invitation of its own;
-//   - no_vault: an expired version for a vault the node holds no row of.
+//   - version_stored: the version is stored already with no invitation of
+//     its own: as a lineage entry, a final version or a removal offer;
+//   - no_vault: an expired version, or a notice, for a vault the node holds
+//     no row of;
+//   - unproven: the decisions in a notice that the node verified do not
+//     prove what the notice says;
+//   - unplaced: the version the notice is about stands nowhere the outcome
+//     changes anything for the node: not stored, not one the node's chain
+//     can take, or not a proposal the node may join through;
+//   - not_offered: a proposed version that is not the next version after
+//     the node's current one, does not follow it validly, or does not
+//     remove this node from it.
 //
 // ENUM(
 // undecodable,
@@ -76,14 +98,17 @@ type Handling string
 // held_lineage_busy,
 // entry_stored,
 // version_stored,
-// no_vault
+// no_vault,
+// unproven,
+// unplaced,
+// not_offered
 // )
 type DropReason string
 
 // Handled is what the node did with one frame about a vault's versions.
 // Reason is set for refused and deferred, and for lineage_requested the rule
 // that asked; Drop for dropped; Answer for answered_stored when a decision is
-// stored; Changes and Replaced for lineage_applied.
+// stored; Changes and Replaced for lineage_applied and notice_applied.
 type Handled struct {
 	Handling Handling
 	Reason   Reason
@@ -96,13 +121,15 @@ type Handled struct {
 // Quiet reports whether the outcome is one the node expects in ordinary
 // work and needs no line of its own: something was stored or answered, a
 // lineage was asked for or placed without a conflict or a lost seat, or the
-// node's own decisions were taken back.
+// node's own decisions were taken back, or a notice was acted on without a
+// conflict or a lost seat.
 func (h Handled) Quiet() bool {
 	switch h.Handling {
 	case HandlingStoredPending, HandlingAnsweredStored, HandlingStoredExpiredOnly, HandlingHashOnlyUpdated,
-		HandlingLineageRequested, HandlingLineageHeld, HandlingDecisionsApplied:
+		HandlingLineageRequested, HandlingLineageHeld, HandlingDecisionsApplied, HandlingExpiryRecorded,
+		HandlingRemovalOfferStored, HandlingHashOnlyCleared:
 		return true
-	case HandlingLineageApplied:
+	case HandlingLineageApplied, HandlingNoticeApplied:
 		return !h.Replaced && !h.conflicting()
 	case HandlingNoRoom, HandlingRefused, HandlingDeferred, HandlingDropped, HandlingIgnored:
 		return false

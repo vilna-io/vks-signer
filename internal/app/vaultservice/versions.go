@@ -97,8 +97,9 @@ type VersionStore interface {
 }
 
 // VaultRecords is what the node remembers about a vault beyond its versions:
-// known and removed participants, conflicts, the managers' removal records and
-// acceptances known only by hash.
+// known and removed participants, conflicts, the managers' removal records,
+// acceptances known only by hash, and the notices that a version expired
+// before all its participants accepted it.
 type VaultRecords interface {
 	AddKnown(ctx context.Context, vaultID ids.VaultID, p []vault.KnownParticipant, changedAt time.Time) error
 	AddRemoved(ctx context.Context, vaultID ids.VaultID, p []vault.RemovedParticipant, changedAt time.Time) error
@@ -110,6 +111,7 @@ type VaultRecords interface {
 		ctx context.Context, vaultID ids.VaultID, h vault.HashOnly, acceptance []byte, changedAt time.Time,
 	) error
 	SetHashOnlySequence(ctx context.Context, vaultID ids.VaultID, vaultHash string, sequence uint64) (int64, error)
+	RecordExpiryNotice(ctx context.Context, vaultID ids.VaultID, vaultHash string, n vault.ExpiryNotice) (int64, error)
 }
 
 // HeldLineages is where a verified lineage waits for the version it leads to:

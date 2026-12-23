@@ -28,12 +28,14 @@ type Vaults interface {
 }
 
 // VaultVersions is the later-version half of the vault plane: what a hub's
-// proposal of a later version, a vault's lineage and the node's own earlier
-// decisions in a vault commit. Each answers what it did, which this worker
-// logs; only a proposal can carry a stored decision to answer with.
+// proposal of a later version, a vault's lineage, a notice of where a version
+// stands and the node's own earlier decisions in a vault commit. Each answers
+// what it did, which this worker logs; only a proposal can carry a stored
+// decision to answer with.
 type VaultVersions interface {
 	Invited(ctx context.Context, manifest artifacts.VaultManifest) (vault.Handled, error)
 	Lineage(ctx context.Context, vaultID ids.VaultID, entries []artifacts.LineageEntry) (vault.Handled, error)
+	Notice(ctx context.Context, notice pairing.VaultNotice) (vault.Handled, error)
 	OwnDecisions(ctx context.Context, vaultID ids.VaultID, decisions []artifact.Signed) (vault.Handled, error)
 }
 

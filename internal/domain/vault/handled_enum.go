@@ -33,6 +33,12 @@ const (
 	DropReasonVersionStored DropReason = "version_stored"
 	// DropReasonNoVault is a DropReason of type no_vault.
 	DropReasonNoVault DropReason = "no_vault"
+	// DropReasonUnproven is a DropReason of type unproven.
+	DropReasonUnproven DropReason = "unproven"
+	// DropReasonUnplaced is a DropReason of type unplaced.
+	DropReasonUnplaced DropReason = "unplaced"
+	// DropReasonNotOffered is a DropReason of type not_offered.
+	DropReasonNotOffered DropReason = "not_offered"
 )
 
 var ErrInvalidDropReason = errors.New("not a valid DropReason")
@@ -51,6 +57,9 @@ func DropReasonValues() []DropReason {
 		DropReasonEntryStored,
 		DropReasonVersionStored,
 		DropReasonNoVault,
+		DropReasonUnproven,
+		DropReasonUnplaced,
+		DropReasonNotOffered,
 	}
 }
 
@@ -78,6 +87,9 @@ var _DropReasonValue = map[string]DropReason{
 	"entry_stored":      DropReasonEntryStored,
 	"version_stored":    DropReasonVersionStored,
 	"no_vault":          DropReasonNoVault,
+	"unproven":          DropReasonUnproven,
+	"unplaced":          DropReasonUnplaced,
+	"not_offered":       DropReasonNotOffered,
 }
 
 // ParseDropReason attempts to convert a string to a DropReason.
@@ -111,6 +123,14 @@ const (
 	HandlingLineageApplied Handling = "lineage_applied"
 	// HandlingDecisionsApplied is a Handling of type decisions_applied.
 	HandlingDecisionsApplied Handling = "decisions_applied"
+	// HandlingNoticeApplied is a Handling of type notice_applied.
+	HandlingNoticeApplied Handling = "notice_applied"
+	// HandlingExpiryRecorded is a Handling of type expiry_recorded.
+	HandlingExpiryRecorded Handling = "expiry_recorded"
+	// HandlingRemovalOfferStored is a Handling of type removal_offer_stored.
+	HandlingRemovalOfferStored Handling = "removal_offer_stored"
+	// HandlingHashOnlyCleared is a Handling of type hash_only_cleared.
+	HandlingHashOnlyCleared Handling = "hash_only_cleared"
 	// HandlingDropped is a Handling of type dropped.
 	HandlingDropped Handling = "dropped"
 	// HandlingIgnored is a Handling of type ignored.
@@ -133,6 +153,10 @@ func HandlingValues() []Handling {
 		HandlingLineageHeld,
 		HandlingLineageApplied,
 		HandlingDecisionsApplied,
+		HandlingNoticeApplied,
+		HandlingExpiryRecorded,
+		HandlingRemovalOfferStored,
+		HandlingHashOnlyCleared,
 		HandlingDropped,
 		HandlingIgnored,
 	}
@@ -151,19 +175,23 @@ func (x Handling) IsValid() bool {
 }
 
 var _HandlingValue = map[string]Handling{
-	"stored_pending":      HandlingStoredPending,
-	"answered_stored":     HandlingAnsweredStored,
-	"stored_expired_only": HandlingStoredExpiredOnly,
-	"hash_only_updated":   HandlingHashOnlyUpdated,
-	"no_room":             HandlingNoRoom,
-	"refused":             HandlingRefused,
-	"deferred":            HandlingDeferred,
-	"lineage_requested":   HandlingLineageRequested,
-	"lineage_held":        HandlingLineageHeld,
-	"lineage_applied":     HandlingLineageApplied,
-	"decisions_applied":   HandlingDecisionsApplied,
-	"dropped":             HandlingDropped,
-	"ignored":             HandlingIgnored,
+	"stored_pending":       HandlingStoredPending,
+	"answered_stored":      HandlingAnsweredStored,
+	"stored_expired_only":  HandlingStoredExpiredOnly,
+	"hash_only_updated":    HandlingHashOnlyUpdated,
+	"no_room":              HandlingNoRoom,
+	"refused":              HandlingRefused,
+	"deferred":             HandlingDeferred,
+	"lineage_requested":    HandlingLineageRequested,
+	"lineage_held":         HandlingLineageHeld,
+	"lineage_applied":      HandlingLineageApplied,
+	"decisions_applied":    HandlingDecisionsApplied,
+	"notice_applied":       HandlingNoticeApplied,
+	"expiry_recorded":      HandlingExpiryRecorded,
+	"removal_offer_stored": HandlingRemovalOfferStored,
+	"hash_only_cleared":    HandlingHashOnlyCleared,
+	"dropped":              HandlingDropped,
+	"ignored":              HandlingIgnored,
 }
 
 // ParseHandling attempts to convert a string to a Handling.

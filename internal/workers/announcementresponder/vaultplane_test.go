@@ -716,9 +716,9 @@ func TestTheVaultPlaneIsSafeWhileSessionsComeAndGo(t *testing.T) {
 	group.Wait()
 }
 
-// The vault revision classes are never answered: a notice reaches no
-// dependency of the worker yet, and a lineage and the node's own decisions
-// reach the later-version path and nothing else.
+// The vault revision classes are never answered: a notice, a lineage and
+// the node's own decisions each reach the later-version path and nothing
+// else.
 func TestTheVaultClassesAreLeftUnanswered(t *testing.T) {
 	t.Parallel()
 
@@ -728,10 +728,12 @@ func TestTheVaultClassesAreLeftUnanswered(t *testing.T) {
 
 	vaultID := newVault()
 
+	notice := pairing.VaultNotice{
+		ManifestCanonical: []byte("manifest"), Outcome: pairing.NoticeOutcomeUnknown, Decisions: nil,
+	}
+
 	for _, control := range []pairing.Control{
-		{Class: pairing.ControlVaultRevisionNotice, Notice: &pairing.VaultNotice{
-			ManifestCanonical: []byte("manifest"), Outcome: pairing.NoticeOutcomeUnknown, Decisions: nil,
-		}},
+		{Class: pairing.ControlVaultRevisionNotice, Notice: &notice},
 		{Class: pairing.ControlVaultLineage, Lineage: &pairing.VaultLineageFrame{VaultID: vaultID, Versions: nil}},
 		{Class: pairing.ControlOwnDecisions, OwnDecisions: &pairing.OwnDecisionsFrame{
 			VaultID: vaultID, Decisions: nil,
@@ -743,7 +745,22 @@ func TestTheVaultClassesAreLeftUnanswered(t *testing.T) {
 	}
 
 	require.Equal(t, []ids.VaultID{vaultID, vaultID}, versions.vaultIDs)
+	require.Equal(t, []pairing.VaultNotice{notice}, versions.notices)
 	require.Empty(t, versions.invited)
+}
+
+// A notice control without its notice is a fault of the frame layer, not of
+// the hub: it is an error, and nothing is reached.
+func TestANoticeControlWithoutANoticeIsAnError(t *testing.T) {
+	t.Parallel()
+
+	versions := new(fakeVersions)
+	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{Versions: versions})
+
+	answer, err := worker.Announce(t.Context(), pairing.Control{Class: pairing.ControlVaultRevisionNotice}, nil)
+	require.Error(t, err)
+	require.Nil(t, answer)
+	require.Empty(t, versions.notices)
 }
 
 // A panic in the attach pass is contained like a strand's own: it reaches

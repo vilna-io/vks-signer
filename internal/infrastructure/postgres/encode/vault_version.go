@@ -222,6 +222,7 @@ func (*Encoder) NodeRejection(value vault.Invitation) (sqlc.VaultInvitationSetNo
 // ExpiryNotice keeps the notice that a version expired as its lineage entry,
 // refusing a notice about another version.
 func (*Encoder) ExpiryNotice(
+	vaultID ids.VaultID,
 	vaultHash string,
 	notice vault.ExpiryNotice,
 ) (sqlc.VaultInvitationRecordExpiryNoticeParams, error) {
@@ -233,7 +234,8 @@ func (*Encoder) ExpiryNotice(
 	}
 
 	return sqlc.VaultInvitationRecordExpiryNoticeParams{
-		ExpiryNoticeCanonical: encoded, ExpiryNoticeAt: pgconv.Timestamptz(notice.ReceivedAt), VaultHash: vaultHash,
+		ExpiryNoticeCanonical: encoded, ExpiryNoticeAt: pgconv.Timestamptz(notice.ReceivedAt),
+		VaultID: vaultID.UUID(), VaultHash: vaultHash,
 	}, nil
 }
 

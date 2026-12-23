@@ -105,10 +105,10 @@ func (w *Worker) laterVersion(ctx context.Context, manifest artifacts.VaultManif
 	return answer(pairing.ResponseVaultAcceptance, handled.Answer.ArtifactBytes)
 }
 
-// vaultRevision reacts to the vault revision classes, none of which is ever
-// answered. A notice is not acted on by this build: it stores nothing and
-// answers nothing, which leaves the frame due at the Hub exactly as an
-// unanswered control already is, and the Hub repeats it on connect.
+// vaultRevision reacts to the vault revision classes, none of which is
+// answered by this build: a notice, a lineage and the node's own decisions
+// each reach the later-version path, and no answer leaves the frame due at
+// the Hub exactly as an unanswered control already is.
 func (w *Worker) vaultRevision(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	if frame.Class == pairing.ControlVaultLineage {
 		return w.vaultLineage(ctx, frame)
@@ -118,7 +118,37 @@ func (w *Worker) vaultRevision(ctx context.Context, frame announcement) (*pairin
 		return w.ownDecisions(ctx, frame)
 	}
 
-	return nil, nil //nolint:nilnil // the deliberate silence explained above.
+	return w.vaultNotice(ctx, frame)
+}
+
+// vaultNotice hands a hub's notice of where a vault version stands to the
+// later-version path, which verifies the decisions in it itself. A notice is
+// not answered: the node's own answer to one -- a rejection it signs when
+// the client stopped a version -- is not made by this build.
+func (w *Worker) vaultNotice(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
+	if frame.Notice == nil {
+		return nil, werr.Wrapf(errorz.BackendFailure, "a vault revision notice control carries no notice")
+	}
+
+	handled, err := w.versions.Notice(ctx, *frame.Notice)
+	if err != nil {
+		return nil, werr.Wrapf(err, "taking the vault revision notice")
+	}
+
+	w.logVaultFrame(noticedVault(*frame.Notice), "a vault revision notice", handled)
+
+	return nil, nil //nolint:nilnil // a notice is not answered by this build.
+}
+
+// noticedVault is the vault a notice is about, for the log line: the vault
+// its manifest names, or none when the manifest does not decode.
+func noticedVault(notice pairing.VaultNotice) ids.VaultID {
+	manifest, err := artifacts.DecodeVaultManifest(notice.ManifestCanonical)
+	if err != nil {
+		return ids.VaultID{}
+	}
+
+	return ids.VaultID(manifest.VaultID)
 }
 
 // vaultLineage decodes a vault's lineage and hands it to the later-version

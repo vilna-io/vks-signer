@@ -206,7 +206,7 @@ func versionUnitBound(
 		}},
 		{"VaultVersionRepo.MarkExpired", func(ctx context.Context) { _, _ = versions.MarkExpired(ctx, hash, now) }},
 		{"VaultVersionRepo.RecordExpiryNotice", func(ctx context.Context) {
-			_, _ = versions.RecordExpiryNotice(ctx, hash, vault.ExpiryNotice{})
+			_, _ = versions.RecordExpiryNotice(ctx, vaultID, hash, vault.ExpiryNotice{})
 		}},
 		{"VaultVersionRepo.ExpireUnsignable", func(ctx context.Context) {
 			_, _ = versions.ExpireUnsignable(ctx, now, 1)

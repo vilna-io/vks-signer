@@ -749,6 +749,7 @@ type fakeVersions struct {
 	invited   []artifacts.VaultManifest
 	lineages  [][]artifacts.LineageEntry
 	decisions [][]artifact.Signed
+	notices   []pairing.VaultNotice
 	vaultIDs  []ids.VaultID
 	handled   vault.Handled
 	err       error
@@ -771,6 +772,15 @@ func (f *fakeVersions) Lineage(
 
 	f.vaultIDs = append(f.vaultIDs, vaultID)
 	f.lineages = append(f.lineages, entries)
+
+	return f.handled, f.err
+}
+
+func (f *fakeVersions) Notice(_ context.Context, notice pairing.VaultNotice) (vault.Handled, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.notices = append(f.notices, notice)
 
 	return f.handled, f.err
 }

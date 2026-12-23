@@ -627,15 +627,17 @@ func (r *VaultVersionRepo) MarkExpired(ctx context.Context, vaultHash string, ch
 	return affected, nil
 }
 
-// RecordExpiryNotice keeps the first notice that a version expired.
+// RecordExpiryNotice keeps the first notice that a version of the vault
+// expired.
 func (r *VaultVersionRepo) RecordExpiryNotice(
 	ctx context.Context,
+	vaultID ids.VaultID,
 	vaultHash string,
 	n vault.ExpiryNotice,
 ) (int64, error) {
 	client := r.TxClient(ctx)
 
-	params, err := r.encoder.ExpiryNotice(vaultHash, n)
+	params, err := r.encoder.ExpiryNotice(vaultID, vaultHash, n)
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding expiry notice")
 	}

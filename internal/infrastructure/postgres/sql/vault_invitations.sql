@@ -95,7 +95,8 @@ UPDATE vault_invitations
 SET expiry_notice_canonical = sqlc.arg('expiry_notice_canonical'),
     expiry_notice_at = sqlc.arg('expiry_notice_at'),
     updated_at = sqlc.arg('expiry_notice_at')
-WHERE vault_hash = sqlc.arg('vault_hash')
+WHERE vault_id = sqlc.arg('vault_id')
+  AND vault_hash = sqlc.arg('vault_hash')
   AND expiry_notice_canonical IS NULL;
 
 -- Invitations still pending whose deadline has come, the longest overdue
