@@ -37,8 +37,60 @@ type commitment struct {
 	accountManifestHash string
 }
 
-// attempt resolves this attempt's participants, verifies them, and registers
-// the live native attempt they will run in.
+// admittedSession is a signer set this signer agreed to run a session with:
+// the participants of the account's vault version it names, none of them
+// removed from the vault, in a vault where this signer still holds a seat.
+// Only admitSession builds one with admitted set, and attempt refuses any
+// other, so no peer is resolved and no attempt registered for a set that did
+// not pass both checks.
+type admittedSession struct {
+	admitted bool
+	expected []artifacts.Participant
+}
+
+// admitSession checks the signer set of one session against the account's
+// vault version (expectedParticipants) and against the vault itself (seated),
+// and is the first thing every run does with its signer set once the
+// commitment is read: before this signer's share is opened, before any peer
+// is resolved and before any frame is sent.
+func (e *Execution) admitSession(
+	ctx context.Context, committed commitment, participants []ids.SignerID,
+) (admittedSession, error) {
+	var none admittedSession
+
+	expected, err := expectedParticipants(committed.vault, participants)
+	if err != nil {
+		return none, err
+	}
+
+	err = e.seated(ctx, committed.vaultID, participants)
+	if err != nil {
+		return none, err
+	}
+
+	return admittedSession{admitted: true, expected: expected}, nil
+}
+
+// quorumUnder reads what a signing or activation attempt runs under and
+// admits the Hub's quorum for it, before anything else of the run.
+func (e *Execution) quorumUnder(
+	ctx context.Context, adopted *account.Attempt, quorum []ids.SignerID,
+) (commitment, admittedSession, error) {
+	committed, err := e.committed(ctx, adopted)
+	if err != nil {
+		return commitment{}, admittedSession{}, err
+	}
+
+	session, err := e.admitSession(ctx, committed, quorum)
+	if err != nil {
+		return commitment{}, admittedSession{}, err
+	}
+
+	return committed, session, nil
+}
+
+// attempt resolves an admitted session's participants, verifies them, and
+// registers the live native attempt they will run in.
 //
 // The order is the safety property: nothing is registered — and so no envelope
 // can be sealed to anyone — until the roster has passed VerifyRoster. A
@@ -53,27 +105,27 @@ func (e *Execution) attempt(
 	ctx context.Context,
 	adopted *account.Attempt,
 	committed commitment,
-	participants []ids.SignerID,
+	session admittedSession,
 	kind account.AttemptKind,
 ) (OpenedAttempt, error) {
 	var none OpenedAttempt
+
+	if !session.admitted {
+		// Unreachable from the three runs, each of which admits its signer
+		// set first; refused rather than resolved, so a caller that skipped
+		// the checks can never reach the directory.
+		return none, werr.Wrapf(
+			errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+			"this attempt's signer set was never admitted",
+		)
+	}
 
 	self, err := e.identity.Metadata(ctx)
 	if err != nil {
 		return none, werr.Wrapf(err, "reading this signer's identity")
 	}
 
-	expected, err := expectedParticipants(committed.vault, participants)
-	if err != nil {
-		return none, err
-	}
-
-	err = e.seated(ctx, committed.vaultID, participants)
-	if err != nil {
-		return none, err
-	}
-
-	roster, err := e.resolve(ctx, expected, self.SignerID)
+	roster, err := e.resolve(ctx, session.expected, self.SignerID)
 	if err != nil {
 		return none, err
 	}
@@ -96,7 +148,7 @@ func (e *Execution) attempt(
 
 // seated refuses a session of a vault this signer no longer holds a seat in,
 // and one that names a participant this signer knows a version of the vault
-// removed, before any peer is resolved or any frame sent.
+// removed, before its share is opened, any peer resolved or any frame sent.
 //
 // Both are refused exactly as a signer the account's vault version never
 // named is (expectedParticipants): PUBLIC_KEY_MISMATCH, with nothing in the

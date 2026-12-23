@@ -62,6 +62,27 @@ func (r *VaultVersionRepo) AddRemoved(
 	return nil
 }
 
+// Membership reads whether the node still holds a seat in a vault, from its
+// row; false when the vault has no row. One statement, read inside the
+// caller's unit when one is open.
+func (r *VaultVersionRepo) Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error) {
+	row, found, err := lookup(r.sql.VaultFindByVaultID(ctx, r.Client(ctx), vaultID.UUID()))
+	if err != nil {
+		return "", false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading vault membership")
+	}
+
+	if !found {
+		return "", false, nil
+	}
+
+	stored, err := r.decoder.Vault(row)
+	if err != nil {
+		return "", false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault membership")
+	}
+
+	return stored.Membership, true, nil
+}
+
 // RemovedParticipants reads every participant the node knows was removed
 // from a vault. It is one statement, read inside the caller's unit when one is
 // open, so a session check reads it in the same unit as the version it runs

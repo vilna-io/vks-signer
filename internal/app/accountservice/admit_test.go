@@ -85,6 +85,7 @@ func statelessVaultHash(state vault.State) string {
 type admitVaults struct {
 	vault   *vault.Vault
 	current *vault.Version
+	removed []vault.RemovedParticipant
 }
 
 func (v *admitVaults) VersionByHash(context.Context, string) (vault.Version, bool, error) {
@@ -95,15 +96,34 @@ func (v *admitVaults) VersionByHash(context.Context, string) (vault.Version, boo
 
 // CurrentFinal reads the current final version as the repository does: the
 // first version of an accepted vault whose chain reaches no further, the
-// later version current names otherwise.
+// later version current names when it is final at the row's depth.
 func (v *admitVaults) CurrentFinal(context.Context, ids.VaultID) (vault.Version, bool, error) {
-	if v.current != nil {
-		return *v.current, true, nil
-	}
+	var none vault.Version
 
 	zero, onChain := vault.VersionZero(v.vault)
 
-	return zero, onChain && v.vault.FinalSequence == 0 && v.vault.State == vault.StateAccepted, nil
+	switch {
+	case !onChain:
+		return none, false, nil
+	case v.vault.FinalSequence == 0:
+		return zero, v.vault.State == vault.StateAccepted, nil
+	case v.current != nil && v.current.Sequence == v.vault.FinalSequence && v.current.OnChain():
+		return *v.current, true, nil
+	default:
+		return none, false, nil
+	}
+}
+
+func (v *admitVaults) Membership(context.Context, ids.VaultID) (vault.Membership, bool, error) {
+	if v.vault == nil {
+		return "", false, nil
+	}
+
+	return v.vault.Membership, true, nil
+}
+
+func (v *admitVaults) RemovedParticipants(context.Context, ids.VaultID) ([]vault.RemovedParticipant, error) {
+	return v.removed, nil
 }
 
 type admitSettings struct{ settings *domainsettings.Settings }
@@ -238,7 +258,11 @@ func admittedVault(manifestVaultHash string, state vault.State) *vault.Vault {
 		VaultID:   ids.VaultID(uuid.Must(uuid.NewV7())),
 		State:     state,
 		VaultHash: manifestVaultHash,
-		Manifest:  artifacts.VaultManifest{Version: artifacts.VaultManifestVersion1},
+		Manifest: artifacts.VaultManifest{
+			Version:      artifacts.VaultManifestVersion1,
+			Participants: []artifacts.Participant{{SignerID: uuid.Must(uuid.NewV7())}},
+		},
+		Membership: vault.MembershipMember,
 	}
 }
 
@@ -294,6 +318,46 @@ func TestKeyGenerationUnderTheFirstVersionOfAJoinedVaultIsRefused(t *testing.T) 
 		VaultID: harness.vaults.vault.VaultID, VaultHash: "sha256:" + repeatedDigit('7'), Sequence: 1,
 		Manifest: artifacts.VaultManifest{Version: artifacts.VaultManifestVersion2}, Status: vault.VersionStatusFinal,
 	}
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.VaultStateInvalid)
+	require.ErrorContains(t, err, "not this signer's current one")
+
+	require.Empty(t, harness.accounts.stored, "a refused admission created an account")
+	require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")
+}
+
+// A vault this signer no longer holds a seat in takes no new account from it,
+// even while its first version is still the current final one: the answer is
+// the one an account naming a version that is not current gets.
+func TestKeyGenerationInAVaultThisSignerWasReplacedInIsRefused(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+	harness.vaults.vault.Membership = vault.MembershipReplaced
+
+	_, err := harness.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, err, errorz.VaultStateInvalid)
+	require.ErrorContains(t, err, "not this signer's current one")
+
+	require.Empty(t, harness.accounts.stored, "a refused admission created an account")
+	require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")
+}
+
+// An account whose version names a participant this signer knows was removed
+// from the vault is refused before it takes the vault's key-generation slot,
+// with the same answer.
+func TestKeyGenerationNamingARemovedParticipantIsRefused(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateAccepted, 1000)
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateAccepted)
+	harness.vaults.removed = []vault.RemovedParticipant{{
+		SignerID: ids.SignerID(harness.vaults.vault.Manifest.Participants[0].SignerID),
+	}}
 
 	_, err := harness.service.Admit(t.Context(), manifest)
 	require.ErrorIs(t, err, errorz.VaultStateInvalid)

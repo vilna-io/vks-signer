@@ -127,20 +127,25 @@ type MPC interface {
 // first and the suite, epoch and address format from the second.
 type Bindings interface {
 	VersionReader
-	SessionGuard
+	SeatReader
+	CurrentVersionReader
 
 	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
 }
 
-// SessionGuard is what decides whether this node may take part in a session
-// of a vault at all, beyond the version the account names: whether the node
-// still holds a seat in the vault, the participants it knows a version of the
-// vault removed, and the vault's current final version, the only one a key
-// is generated under.
-type SessionGuard interface {
+// SeatReader is what decides whether this signer may take part in a session
+// of a vault at all, beyond the version the account names: whether it still
+// holds a seat in the vault, and the participants it knows a version of the
+// vault removed.
+type SeatReader interface {
 	Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error)
 	RemovedParticipants(ctx context.Context, vaultID ids.VaultID) ([]vault.RemovedParticipant, error)
+}
+
+// CurrentVersionReader reads the vault's current final version, the only
+// one a key is generated under.
+type CurrentVersionReader interface {
 	CurrentFinal(ctx context.Context, vaultID ids.VaultID) (vault.Version, bool, error)
 }
 
@@ -257,7 +262,12 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		return none, nil, err
 	}
 
-	opened, err := e.attempt(ctx, request.Attempt, committed, roster, account.AttemptKindDKG)
+	session, err := e.admitSession(ctx, committed, roster)
+	if err != nil {
+		return none, nil, err
+	}
+
+	opened, err := e.attempt(ctx, request.Attempt, committed, session, account.AttemptKindDKG)
 	if err != nil {
 		return none, nil, err
 	}

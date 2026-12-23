@@ -33,7 +33,9 @@ func (e *Execution) RunSigning(ctx context.Context, request mpc.SigningRequest) 
 		return none, nil, werr.Wrapf(err, "reading this signer's identity")
 	}
 
-	committed, err := e.committed(ctx, request.Attempt)
+	// The signer set is admitted before this signer's share is opened: a
+	// session this signer refuses never has its share in memory.
+	committed, session, err := e.quorumUnder(ctx, request.Attempt, request.Quorum)
 	if err != nil {
 		return none, nil, err
 	}
@@ -55,7 +57,7 @@ func (e *Execution) RunSigning(ctx context.Context, request mpc.SigningRequest) 
 		return none, nil, err
 	}
 
-	opened, err := e.attempt(ctx, request.Attempt, committed, request.Quorum,
+	opened, err := e.attempt(ctx, request.Attempt, committed, session,
 		account.AttemptKindSigning)
 	if err != nil {
 		return none, nil, err

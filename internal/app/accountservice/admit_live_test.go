@@ -585,7 +585,9 @@ func TestKeyGenerationUnderALayoutTwoVersionIsRefused(t *testing.T) {
 }
 
 // A node a final version replaced holds no seat in the vault, and the vault
-// takes no new account from it under any version it holds.
+// takes no new account from it under any version it holds: not under the
+// later version nor the first one, and not under a first version that is
+// still the vault's current final one, which the version rules alone admit.
 func TestAReplacedNodeRefusesKeyGeneration(t *testing.T) {
 	t.Parallel()
 
@@ -593,10 +595,54 @@ func TestAReplacedNodeRefusesKeyGeneration(t *testing.T) {
 	later := live.laterVersion(t, live.vaultHash, vault.VersionStatusFinal, 0)
 	live.giveUpSeat(t, later.VaultID)
 
-	for _, named := range []string{live.vaultHash, later.VaultHash} {
+	stillFirst := live.anotherVault(t)
+	stillFirstRow, found, err := postgres.NewVaultRepo(live.handle).GetByVaultHash(t.Context(), stillFirst)
+	require.NoError(t, err)
+	require.True(t, found)
+	live.giveUpSeat(t, stillFirstRow.VaultID)
+
+	for _, named := range []string{live.vaultHash, later.VaultHash, stillFirst} {
 		_, err := live.service.Admit(t.Context(), live.manifestFor(t, named))
 		require.ErrorIs(t, err, errorz.VaultStateInvalid)
+		require.ErrorContains(t, err, "not this signer's current one")
 	}
+
+	require.Zero(t, live.count(t), "a refused admission created an account")
+}
+
+// An account whose version names a participant this signer knows was removed
+// from the vault is refused at admission, so it never takes the vault's
+// key-generation slot for a run the session guard would refuse.
+func TestKeyGenerationNamingARemovedParticipantIsRefusedAtAdmission(t *testing.T) {
+	t.Parallel()
+
+	live := newAdmitLive(t, 1000)
+
+	vaults := postgres.NewVaultRepo(live.handle)
+	versions := postgres.NewVaultVersionRepo(live.handle)
+
+	row, found, err := vaults.GetByVaultHash(t.Context(), live.vaultHash)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	gone := row.Manifest.Participants[1]
+
+	require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {
+		_, _, lockErr := vaults.GetLockByVaultID(ctx, row.VaultID)
+		if lockErr != nil {
+			return lockErr
+		}
+
+		return versions.AddRemoved(ctx, row.VaultID, []vault.RemovedParticipant{{
+			SignerID: ids.SignerID(gone.SignerID), IdentityFingerprint: gone.IdentityKeyFingerprint,
+			EncryptionFingerprint: gone.EncryptionKeyFingerprint,
+			RemovedByVaultHash:    artifact.Hash([]byte("the version that removed it")),
+		}}, liveNow())
+	}))
+
+	_, err = live.service.Admit(t.Context(), live.manifestFor(t, live.vaultHash))
+	require.ErrorIs(t, err, errorz.VaultStateInvalid)
+	require.ErrorContains(t, err, "not this signer's current one")
 
 	require.Zero(t, live.count(t), "a refused admission created an account")
 }

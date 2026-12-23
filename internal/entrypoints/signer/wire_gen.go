@@ -141,7 +141,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	adoptedAttempts := announcementresponder2.ProvideAdoptedAttempts(ceremonies)
 	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
-	bindings := ProvideAttemptBindings(accountRepo, vaultRepo, vaultVersionRepo, materialRepo)
+	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, materialRepo)
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)

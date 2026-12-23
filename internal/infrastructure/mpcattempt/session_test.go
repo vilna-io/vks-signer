@@ -18,6 +18,8 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
@@ -49,7 +51,25 @@ type sessionParty struct {
 	live      *mpcVault
 	order     *recorder
 	lookups   *atomic.Int64
+	opens     *atomic.Int64
+	signedAs  *[]artifacts.VaultManifest
 	execution *mpcattempt.Execution
+}
+
+// countingCustody is the passthrough custodian, counting every share it
+// opens: a refused session must never have its share in memory.
+type countingCustody struct {
+	passthroughCustody
+
+	opens *atomic.Int64
+}
+
+func (c countingCustody) Open(
+	ctx context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed,
+) (*secret.Buf, error) {
+	c.opens.Add(1)
+
+	return c.passthroughCustody.Open(ctx, binding, sealed)
 }
 
 func newSessionParty(t *testing.T, live *mpcVault) *sessionParty {
@@ -58,14 +78,22 @@ func newSessionParty(t *testing.T, live *mpcVault) *sessionParty {
 	accountKey, err := secp256k1.GeneratePrivateKey()
 	require.NoError(t, err)
 
-	party := &sessionParty{live: live, order: newRecorder(), lookups: &atomic.Int64{}}
+	party := &sessionParty{
+		live: live, order: newRecorder(), lookups: &atomic.Int64{}, opens: &atomic.Int64{},
+		signedAs: &[]artifacts.VaultManifest{},
+	}
 	party.execution = mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
-		Backend: recordingBackend{into: party.order, key: accountKey.PubKey().SerializeUncompressed()},
+		Backend: recordingBackend{
+			into: party.order, key: accountKey.PubKey().SerializeUncompressed(),
+			onSignDigestsRequest: func(req mpc.SignDigestsRequest) {
+				*party.signedAs = append(*party.signedAs, req.Version)
+			},
+		},
 		Attempts: recordingAttempts{
 			into: party.order, directory: countingDirectory{inner: live.directory, calls: party.lookups},
 		},
 		Bindings: live.parties[0].bindings,
-		Custody:  passthroughCustody{},
+		Custody:  countingCustody{passthroughCustody: passthroughCustody{}, opens: party.opens},
 		Identity: live.parties[0],
 		Chains:   executionChains,
 		Now:      live.clock(),
@@ -97,6 +125,8 @@ func (p *sessionParty) reset() {
 	p.order.steps = nil
 	p.order.mu.Unlock()
 	p.lookups.Store(0)
+	p.opens.Store(0)
+	*p.signedAs = nil
 }
 
 // session is one kind of session this node takes part in, run with a signer
@@ -152,6 +182,7 @@ func requireUntrusted(t *testing.T, p *sessionParty, err error) {
 	require.ErrorIs(t, err, pairing.ErrRosterUntrusted)
 	require.ErrorIs(t, err, errorz.CeremonyPublicKeyMismatch)
 	require.Zero(t, p.lookups.Load(), "the directory was asked before the session was refused")
+	require.Zero(t, p.opens.Load(), "the share was opened before the session was refused")
 	require.Empty(t, p.order.taken(), "a refused session resolved peers or started computing")
 }
 
@@ -243,6 +274,8 @@ func TestAnUntransferredAccountSignsWithTheHoldersOfItsOwnVersion(t *testing.T) 
 				if tc.admits {
 					require.NoError(t, err, "%s were refused", tc.name)
 					require.Positive(t, party.lookups.Load(), "%s never resolved its peers", tc.name)
+					require.Equal(t, []artifacts.VaultManifest{live.vault}, *party.signedAs,
+						"%s did not sign under the account's own version", tc.name)
 
 					continue
 				}

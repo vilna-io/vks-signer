@@ -274,8 +274,7 @@ func newGuardVault(t *testing.T, removed ...int) *guardVault {
 		Backend:  guardBackend{steps: live.steps},
 		Attempts: guardAttempts{holders: holders, lookups: live.lookups, steps: live.steps},
 		Bindings: ProvideAttemptBindings(
-			postgres.NewAccountRepo(worker), postgres.NewVaultRepo(worker),
-			postgres.NewVaultVersionRepo(worker), postgres.NewMaterialRepo(worker),
+			postgres.NewAccountRepo(worker), postgres.NewVaultVersionRepo(worker), postgres.NewMaterialRepo(worker),
 		),
 		Custody:  guardCustody{},
 		Identity: guardIdentity{self: holders[0]},

@@ -26,7 +26,6 @@ import (
 // not the transactions they came from.
 type attemptBindings struct {
 	accounts  *postgres.AccountRepo
-	vaults    *postgres.VaultRepo
 	versions  *postgres.VaultVersionRepo
 	materials *postgres.MaterialRepo
 }
@@ -54,16 +53,12 @@ func (b attemptBindings) VersionByHash(ctx context.Context, vaultHash string) (v
 func (b attemptBindings) Membership(
 	ctx context.Context, vaultID ids.VaultID,
 ) (vault.Membership, bool, error) {
-	stored, found, err := b.vaults.GetByVaultID(ctx, vaultID)
+	membership, found, err := b.versions.Membership(ctx, vaultID)
 	if err != nil {
-		return "", false, werr.Wrapf(err, "reading the vault an attempt runs in")
+		return "", false, werr.Wrapf(err, "reading this signer's seat in the vault an attempt runs in")
 	}
 
-	if !found {
-		return "", false, nil
-	}
-
-	return stored.Membership, true, nil
+	return membership, found, nil
 }
 
 func (b attemptBindings) RemovedParticipants(

@@ -204,20 +204,53 @@ func (s *Lifecycle) admittedVault(
 // vault — the first version of a vault this signer joined later included,
 // one it never took part in — would get its key from holders the vault no
 // longer has. Once a holder of the vault was replaced, its current final
-// version is of the later layout and the vault takes no new account. Such a
-// version is on the chain, so the refusal names the version rather than
-// passing for a hash this signer does not hold.
+// version is of the later layout and the vault takes no new account.
+//
+// Nor does a vault this signer no longer holds a seat in, or a version whose
+// roster names a participant this signer knows was removed from the vault:
+// the key generation would be refused before it ran, and the account would
+// hold the vault's one key-generation slot until then.
+//
+// Every such version is on the chain, so all of them are refused with one
+// answer, naming the version rather than passing for a hash this signer does
+// not hold, and saying nothing about which of the reasons it was. The reads
+// run in the admission's own unit.
 func (s *Lifecycle) currentVersion(ctx context.Context, owner vault.Version) (*vault.Version, error) {
+	refused := werr.Wrapf(
+		errorz.VaultStateInvalid,
+		"the account names a vault version that is not this signer's current one",
+	)
+
 	current, isCurrent, err := s.vaults.CurrentFinal(ctx, owner.VaultID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the current version of the vault behind the account manifest")
 	}
 
 	if !vault.AdmitsKeyGeneration(current, isCurrent, owner.VaultHash) {
-		return nil, werr.Wrapf(
-			errorz.VaultStateInvalid,
-			"the account names a vault version that is not this signer's current one",
-		)
+		return nil, refused
+	}
+
+	membership, held, err := s.vaults.Membership(ctx, owner.VaultID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading this signer's seat in the vault behind the account manifest")
+	}
+
+	if !held || membership != vault.MembershipMember {
+		return nil, refused
+	}
+
+	removed, err := s.vaults.RemovedParticipants(ctx, owner.VaultID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the participants removed from the vault behind the account manifest")
+	}
+
+	roster := make([]ids.SignerID, len(owner.Manifest.Participants))
+	for index, participant := range owner.Manifest.Participants {
+		roster[index] = ids.SignerID(participant.SignerID)
+	}
+
+	if _, named := vault.FirstRemoved(roster, removed); named {
+		return nil, refused
 	}
 
 	return &owner, nil

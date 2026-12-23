@@ -134,11 +134,10 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 // arch linter can read.
 func ProvideAttemptBindings(
 	accounts *postgres.AccountRepo,
-	vaults *postgres.VaultRepo,
 	versions *postgres.VaultVersionRepo,
 	materials *postgres.MaterialRepo,
 ) mpcattempt.Bindings {
-	return attemptBindings{accounts: accounts, vaults: vaults, versions: versions, materials: materials}
+	return attemptBindings{accounts: accounts, versions: versions, materials: materials}
 }
 
 // ProvideMaterialCustody and ProvideAttestor split the signer custodian into

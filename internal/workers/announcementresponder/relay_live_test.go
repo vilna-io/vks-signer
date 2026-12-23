@@ -246,7 +246,9 @@ func (b *relayBindings) Material(
 }
 
 // Membership, RemovedParticipants and CurrentFinal answer for the one vault
-// row: a seat held, no one removed, its first version current.
+// row: its seat, no one removed, and its first version as the current final
+// one exactly when the repository would answer it (an accepted vault whose
+// chain reaches no further). The row never records a later version.
 func (b *relayBindings) Membership(context.Context, ids.VaultID) (vault.Membership, bool, error) {
 	if b.vault == nil {
 		return "", false, nil
@@ -262,7 +264,7 @@ func (*relayBindings) RemovedParticipants(context.Context, ids.VaultID) ([]vault
 func (b *relayBindings) CurrentFinal(context.Context, ids.VaultID) (vault.Version, bool, error) {
 	zero, onChain := vault.VersionZero(b.vault)
 
-	return zero, onChain, nil
+	return zero, onChain && b.vault.FinalSequence == 0 && b.vault.State == vault.StateAccepted, nil
 }
 
 // relayVault is three parties, one Hub double, the vault manifest they all

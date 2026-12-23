@@ -211,18 +211,12 @@ func (c *liveCustody) aad(binding domainsigner.MaterialBinding) secret.AAD {
 // file because a workers/announcementresponder test may not import entrypoints.
 type liveBindings struct {
 	accounts  *postgres.AccountRepo
-	vaults    *postgres.VaultRepo
 	versions  *postgres.VaultVersionRepo
 	materials *postgres.MaterialRepo
 }
 
 func (b liveBindings) Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error) {
-	stored, found, err := b.vaults.GetByVaultID(ctx, vaultID)
-	if err != nil || !found {
-		return "", false, err
-	}
-
-	return stored.Membership, true, nil
+	return b.versions.Membership(ctx, vaultID)
 }
 
 func (b liveBindings) RemovedParticipants(
@@ -369,7 +363,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	execution := mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
 		Backend:  entrypoint.NewMPCBackend(cbmpc.New()),
 		Attempts: entrypoint.NewNativeAttempts(self.relay),
-		Bindings: liveBindings{accounts: accounts, vaults: postgres.NewVaultRepo(handle), versions: versionRepo,
+		Bindings: liveBindings{accounts: accounts, versions: versionRepo,
 			materials: postgres.NewMaterialRepo(handle)},
 		Custody:  newLiveCustody(t, self.signerID),
 		Identity: self,
