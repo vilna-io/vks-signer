@@ -16,10 +16,10 @@ import (
 )
 
 // Admit is the manager's explicit act that starts an account: the manifest is
-// judged against the vault this signer already accepted, the suites this
-// build runs and the ceiling the manager set, and only then does the account
-// and its first epoch appear — together, in one transaction, as PROVISIONING
-// and PREPARING.
+// judged against the vault version it names, which must be on this signer's
+// chain, the suites this build runs and the ceiling the manager set, and only
+// then does the account and its first epoch appear — together, in one
+// transaction, as PROVISIONING and PREPARING.
 //
 // The gates run in the order the architecture states them, and the order is
 // observable: a foreign vault hash is answered as a vault problem before the
@@ -71,13 +71,14 @@ func (s *Lifecycle) Admit(ctx context.Context, manifest artifacts.AccountManifes
 // rollback the refusal causes, so appending it is a separate step the caller
 // takes after its own transaction has ended (RecordAdmissionRefusal).
 //
-// The second return is the vault the admission targeted, because that is the
-// subject the evidence is filed under — no account exists to name, the refusal
-// being what stopped one being born. It is nil for a refusal taken before the
-// vault was resolved, and for a repeat that converged on the stored account.
+// The second return is the vault version the admission targeted, because its
+// vault is the subject the evidence is filed under — no account exists to
+// name, the refusal being what stopped one being born. It is nil for a
+// refusal taken before the vault was resolved, and for a repeat that
+// converged on the stored account.
 func (s *Lifecycle) AdmitInTransaction(
 	ctx context.Context, manifest artifacts.AccountManifest,
-) (*account.Account, *vault.Vault, error) {
+) (*account.Account, *vault.Version, error) {
 	err := manifest.Validate()
 	if err != nil {
 		return nil, nil, werr.Wrapf(
@@ -158,32 +159,39 @@ func converge(
 	return existing, nil
 }
 
-// admittedVault resolves the manifest's vault hash to a vault this signer's
-// manager accepted. The consent is the whole point of the door: a vault that
-// is merely invited, or one the manager rejected or let expire, is not a
-// foundation for an account, whatever its roster promises.
+// admittedVault resolves the manifest's vault hash to a vault version on this
+// signer's chain: the first version of a vault its manager accepted, or a
+// later version it stored as final. The consent is the whole point of the
+// door: a vault that is merely invited, or one the manager rejected or let
+// expire, is not a foundation for an account, whatever its roster promises.
+// A version that is not on the chain does not become one by being named.
+//
+// A later version off the chain, and the first version of a vault this
+// signer is still joining, are answered as a hash this signer does not hold:
+// neither was ever a vault the manager could have accepted here, and a
+// distinct answer would tell the Hub what this signer stores. The first
+// version of an invited, rejected or expired vault keeps its own refusal.
 func (s *Lifecycle) admittedVault(
 	ctx context.Context,
 	manifest artifacts.AccountManifest,
-) (*vault.Vault, error) {
-	owner, found, err := s.vaults.GetByVaultHash(ctx, manifest.VaultHash)
+) (*vault.Version, error) {
+	owner, found, err := s.vaults.VersionByHash(ctx, manifest.VaultHash)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the vault behind the account manifest")
+		return nil, werr.Wrapf(err, "reading the vault version behind the account manifest")
 	}
 
-	if !found {
-		return nil, werr.Wrapf(errorz.VaultNotFound, "the account manifest names a vault this signer does not hold")
-	}
-
-	if !owner.State.Accepted() {
+	switch {
+	case found && owner.OnChain():
+		return &owner, nil
+	case found && owner.HeldAsVault():
 		return nil, werr.Wrapf(
 			errorz.VaultStateInvalid,
-			"the vault behind the account manifest is %s, not accepted",
-			owner.State,
+			"the vault behind the account manifest is not accepted: its first version is %s",
+			owner.Status,
 		)
+	default:
+		return nil, werr.Wrapf(errorz.VaultNotFound, "the account manifest names a vault this signer does not hold")
 	}
-
-	return owner, nil
 }
 
 // supportedSuite refuses a suite this build has no ceremony adapter for.
@@ -226,7 +234,7 @@ func (s *Lifecycle) supportedSuite(manifest artifacts.AccountManifest) error {
 // function joins may be a wider one the caller opened.
 func (s *Lifecycle) commit(
 	ctx context.Context,
-	owner *vault.Vault,
+	owner *vault.Version,
 	manifest artifacts.AccountManifest,
 ) (*account.Account, error) {
 	now := s.now()
@@ -284,7 +292,7 @@ func (s *Lifecycle) commit(
 // The gates decide whether a NEW account may exist. This one already does.
 func (s *Lifecycle) admitLocked(
 	ctx context.Context,
-	owner *vault.Vault,
+	owner *vault.Version,
 	manifest artifacts.AccountManifest,
 	admitted *account.Account,
 	epoch *account.Epoch,
@@ -418,7 +426,7 @@ func (s *Lifecycle) underCeiling(ctx context.Context, maxAccounts int) error {
 // vaultIsFree enforces one key generation per vault at a time.
 // An account that reached ACTIVE or FAILED is finished with the roster
 // and does not hold it; only an unfinished one does.
-func (s *Lifecycle) vaultIsFree(ctx context.Context, owner *vault.Vault) error {
+func (s *Lifecycle) vaultIsFree(ctx context.Context, owner *vault.Version) error {
 	unfinished, err := s.accounts.CountUnfinishedByVault(ctx, owner.VaultID)
 	if err != nil {
 		return werr.Wrapf(err, "counting the vault's unfinished accounts")
@@ -452,7 +460,7 @@ func (s *Lifecycle) vaultIsFree(ctx context.Context, owner *vault.Vault) error {
 // vault was resolved, and there is then no subject to file evidence under.
 func (s *Lifecycle) RecordAdmissionRefusal(
 	ctx context.Context,
-	owner *vault.Vault,
+	owner *vault.Version,
 	manifest artifacts.AccountManifest,
 	cause error,
 ) error {

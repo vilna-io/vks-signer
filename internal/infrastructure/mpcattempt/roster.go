@@ -286,43 +286,43 @@ func (e *Execution) committed(ctx context.Context, adopted *account.Attempt) (co
 	}, nil
 }
 
-// acceptedVault reads the vault that authorised one account and refuses every
-// way it can fail to be that vault.
+// acceptedVault reads the vault version that authorised one account and
+// refuses every way it can fail to be that version.
 //
-// The state check is the "my vault" half of the same question the hashes ask:
-// a vault this signer rejected, let expire, or has not decided on yet
-// authorises nothing, and an attempt under it would be this node signing for a
-// roster it never agreed to.
+// The account manifest names its vault version by hash, and that version is
+// the one the account was created under: a later version of the vault
+// becoming final does not take it away, so an account keeps signing under
+// the holders it was generated for.
+//
+// The chain check is the "my vault" half of the same question the hashes ask:
+// only a version on this signer's chain authorises a ceremony — the first
+// version of a vault its managers accepted or it joined, or a later version
+// it stored as final. A version still pending, offered, expired, withdrawn or
+// merely part of a lineage, and the first version of a vault this signer
+// rejected, let expire or has not decided on, authorise nothing, and an
+// attempt under one would be this node signing for a roster it never agreed
+// to. Such a version is answered exactly as a hash this signer never stored
+// is, so the refusal tells the Hub nothing about what the node holds.
 func (e *Execution) acceptedVault(
 	ctx context.Context, stored *account.Account,
 ) (artifacts.VaultManifest, error) {
 	var none artifacts.VaultManifest
 
-	holder, held, err := e.bindings.Vault(ctx, stored.VaultID)
+	version, held, err := e.bindings.VersionByHash(ctx, stored.Manifest.VaultHash)
 	if err != nil {
-		return none, werr.Wrapf(err, "reading the vault this account belongs to")
+		return none, werr.Wrapf(err, "reading the vault version this account belongs to")
 	}
 
-	if !held {
+	if version.VaultHash != stored.Manifest.VaultHash || version.VaultID != stored.VaultID ||
+		!held || !version.OnChain() {
 		return none, werr.Wrapf(
 			mpc.ErrManifestMismatch,
-			"this signer holds no vault %s for account %s",
-			stored.VaultID,
+			"account %s names no vault version on this signer's chain",
 			stored.AccountID,
 		)
 	}
 
-	if !holder.State.Accepted() {
-		return none, werr.Wrapf(
-			mpc.ErrManifestMismatch,
-			"vault %s is %s and authorises no ceremony",
-			stored.VaultID,
-			holder.State,
-		)
-	}
-
-	hash := holder.Manifest.Hash()
-	if hash != holder.VaultHash {
+	if version.Manifest.Hash() != version.VaultHash {
 		return none, werr.Wrapf(
 			mpc.ErrManifestMismatch,
 			"the stored manifest of vault %s no longer hashes to the value stored beside it",
@@ -330,15 +330,7 @@ func (e *Execution) acceptedVault(
 		)
 	}
 
-	if stored.Manifest.VaultHash != hash {
-		return none, werr.Wrapf(
-			mpc.ErrManifestMismatch,
-			"account %s names a vault this signer did not accept",
-			stored.AccountID,
-		)
-	}
-
-	return holder.Manifest, nil
+	return version.Manifest, nil
 }
 
 // share opens this signer's sealed material for one epoch, after checking the

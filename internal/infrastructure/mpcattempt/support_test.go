@@ -232,16 +232,18 @@ func (d *fakeDirectory) Substitute(id ids.SignerID, key envelope.EncryptionPubli
 	d.substituted[id] = key
 }
 
-// memoryBindings is the committed state an attempt reads: the account and the
-// vault that authorised it, and the sealed share of one epoch.
+// memoryBindings is the committed state an attempt reads: the account, the
+// vault row whose first version authorised it, the later versions of that
+// vault the node stored, and the sealed share of one epoch.
 type memoryBindings struct {
 	account  *account.Account
 	vault    *vault.Vault
+	later    map[string]vault.Version
 	material *account.Material
 }
 
 func newMemoryBindings() *memoryBindings {
-	return &memoryBindings{account: nil, vault: nil, material: nil}
+	return &memoryBindings{account: nil, vault: nil, later: map[string]vault.Version{}, material: nil}
 }
 
 func (b *memoryBindings) Account(_ context.Context, _ ids.AccountID) (*account.Account, bool, error) {
@@ -250,6 +252,26 @@ func (b *memoryBindings) Account(_ context.Context, _ ids.AccountID) (*account.A
 
 func (b *memoryBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
 	return b.vault, b.vault != nil, nil
+}
+
+// VersionByHash answers a later version stored under the hash; any other hash
+// reads the first version from the one vault row, whatever hash the row
+// carries, so a row that drifted from its own manifest is still handed to
+// the check that refuses it.
+func (b *memoryBindings) VersionByHash(_ context.Context, vaultHash string) (vault.Version, bool, error) {
+	if later, ok := b.later[vaultHash]; ok {
+		return later, true, nil
+	}
+
+	if b.vault == nil {
+		var none vault.Version
+
+		return none, false, nil
+	}
+
+	zero, _ := vault.VersionZero(b.vault)
+
+	return zero, true, nil
 }
 
 func (b *memoryBindings) Material(

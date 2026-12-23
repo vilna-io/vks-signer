@@ -14,7 +14,7 @@ import (
 
 var (
 	_ Vaults          = (*vaultservice.Announcements)(nil)
-	_ AcceptedVaults  = (*postgres.VaultRepo)(nil)
+	_ VersionReader   = (*postgres.VaultVersionRepo)(nil)
 	_ Accounts        = (*accountservice.Ceremonies)(nil)
 	_ Evidence        = (*auditservice.Records)(nil)
 	_ Envelopes       = (*keyprotector.SignerCustodian)(nil)
@@ -25,11 +25,11 @@ var (
 
 func ProvideVaults(announcements *vaultservice.Announcements) Vaults { return announcements }
 
-// ProvideAcceptedVaults hands the worker the vault repository directly: the
-// one read this port names — the manifest THIS signer accepted, by its own
-// hash — is already the repository's own method, so an interface wrapper here
-// would narrow nothing.
-func ProvideAcceptedVaults(repo *postgres.VaultRepo) AcceptedVaults { return repo }
+// ProvideVersionReader hands the worker the vault version repository
+// directly: the one read this port names — a vault version by its own hash —
+// is already the repository's own method, so an interface wrapper here would
+// narrow nothing.
+func ProvideVersionReader(repo *postgres.VaultVersionRepo) VersionReader { return repo }
 
 // ProvideAccounts binds the account read to the signer process's own half of
 // the account use case: what this worker needs is the aggregate a ceremony

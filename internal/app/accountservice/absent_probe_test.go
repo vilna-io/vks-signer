@@ -124,7 +124,7 @@ func TestAdmissions_MissingAccountRaceDoesNotDeadlock(t *testing.T) {
 	admission := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     live.manager,
 		Accounts:    accounts,
-		Vaults:      postgres.NewVaultRepo(live.handle),
+		Vaults:      postgres.NewVaultVersionRepo(live.handle),
 		Settings:    postgres.NewSettingsRepo(live.handle),
 		Auditor:     auditor,
 		Descriptors: admitDescriptors(liveDescriptors()),

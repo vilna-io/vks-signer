@@ -42,11 +42,12 @@ type CloseEpochs interface {
 	Close(ctx context.Context, accountID ids.AccountID, reason string, updatedAt time.Time) (int64, error)
 }
 
-// VaultReader resolves a vault hash to the vault row this signer holds. The
-// admission gate needs exactly one read — the vault behind the manifest's
-// hash — so the port carries exactly that.
-type VaultReader interface {
-	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, bool, error)
+// VersionReader resolves a vault hash to the vault version this signer
+// holds: the first version from the vault row, a later one from the versions
+// it stored. The admission gate needs exactly one read — the version behind
+// the manifest's hash — so the port carries exactly that.
+type VersionReader interface {
+	VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error)
 }
 
 // SettingsReader reads the manager-owned singleton. Admit consumes one field
@@ -93,7 +94,7 @@ type AuditAppender interface {
 type Lifecycle struct {
 	manager     Manager
 	accounts    AccountRepository
-	vaults      VaultReader
+	vaults      VersionReader
 	settings    SettingsReader
 	auditor     AuditAppender
 	materials   CloseMaterials
@@ -108,7 +109,7 @@ type Lifecycle struct {
 type LifecycleParams struct {
 	Manager     Manager
 	Accounts    AccountRepository
-	Vaults      VaultReader
+	Vaults      VersionReader
 	Settings    SettingsReader
 	Auditor     AuditAppender
 	Materials   CloseMaterials

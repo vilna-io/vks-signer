@@ -59,6 +59,27 @@ type Version struct {
 	StatusAt          time.Time
 }
 
+// OnChain reports whether the version is on the node's chain: the first
+// version of a vault its managers accepted or the node joined, or a later
+// version the node stored as final. Only such a version authorises a ceremony
+// for an account whose manifest names it; an account created under an earlier
+// version keeps it after a later one becomes final.
+//
+// The first version's status is derived from the vault row by VersionZero,
+// which reads final exactly for an accepted or joined vault, so one comparison
+// answers for both kinds of version.
+func (v Version) OnChain() bool { return v.Status == VersionStatusFinal }
+
+// HeldAsVault reports whether the node holds the version as a vault of its
+// own, whatever its managers decided: a version on its chain, or the first
+// version of a vault it was invited to, accepted or not. A later version off
+// the chain and the first version of a vault the node is still joining are
+// proposals rather than vaults, and are answered as a hash the node never
+// stored.
+func (v Version) HeldAsVault() bool {
+	return (v.Sequence == 0 && v.Status != VersionStatusProvisional) || v.OnChain()
+}
+
 // VersionZero reads the first version of a vault from its row. It is on the
 // node's chain only when the managers accepted it (accepted) or the node
 // joined the vault through a later version (joined); it is the current final

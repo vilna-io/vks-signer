@@ -25,18 +25,19 @@ type Vaults interface {
 	Announce(ctx context.Context, manifest artifacts.VaultManifest) (*vault.Vault, error)
 }
 
-// AcceptedVaults resolves the vault manifest THIS signer accepted, by its own
-// hash.
+// VersionReader resolves a vault version by its own hash: the first version
+// from the vault row, a later one from the versions this signer stored.
 //
 // It exists to discharge artifact.CheckAccountManifest's wall-clock check
 // before an account manifest is ever admitted, and to supply the certificate
 // checks' own local half (domain/artifact.Local.Vault): neither vks-core nor
-// accountservice.Admit reads a clock or holds a second copy of the accepted
+// accountservice.Admit reads a clock or holds a second copy of the vault
 // manifest, so this ingress is where both obligations land. The lookup is by
 // hash rather than by vault id because that is the one thing an
-// AccountManifest or an AccountCertificate ever names.
-type AcceptedVaults interface {
-	GetByVaultHash(ctx context.Context, vaultHash string) (*vault.Vault, bool, error)
+// AccountManifest or an AccountCertificate ever names, and the version it
+// names is the one the account was created under.
+type VersionReader interface {
+	VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error)
 }
 
 // Accounts is the local account projection every control reads to settle what
@@ -165,7 +166,7 @@ type Evidence interface {
 // package doc states the rules it holds to.
 type Worker struct {
 	vaults         Vaults
-	acceptedVaults AcceptedVaults
+	acceptedVaults VersionReader
 	accounts       Accounts
 	admissions     Admissions
 	ceremonies     Ceremonies
@@ -183,7 +184,7 @@ type Worker struct {
 // transposed pair of them would compile.
 type Dependencies struct {
 	Vaults         Vaults
-	AcceptedVaults AcceptedVaults
+	AcceptedVaults VersionReader
 	Accounts       Accounts
 	Admissions     Admissions
 	Ceremonies     Ceremonies
@@ -449,20 +450,26 @@ func announcedDeadline(control announcement, live pairing.Deadline) int64 {
 	return held
 }
 
-// vaultManifestOf resolves the vault manifest an account manifest, activation
-// challenge or certificate is checked against: the manifest THIS signer
-// accepted, read by the hash the announcement names. A vault this signer has
-// never heard of, or has not accepted, resolves to the zero VaultManifest,
-// which fails every comparison it is put to closed rather than open.
-func (w *Worker) vaultManifestOf(ctx context.Context, vaultHash string) (*vault.Vault, error) {
-	accepted, found, err := w.acceptedVaults.GetByVaultHash(ctx, vaultHash)
+// vaultManifestOf resolves the vault version an account manifest, activation
+// challenge or certificate is checked against: the version this signer holds
+// as a vault under the hash the announcement names. That is a version on its
+// chain — the first version of an accepted or joined vault, or a later
+// version it stored as final — or the first version of a vault it was
+// invited to and did not accept, which admission refuses as it always did.
+// A hash this signer never stored, a later version that is not final and the
+// first version of a vault it is still joining all resolve to nil, which
+// every caller reads as "no vault this signer accepted" and which fails every
+// comparison it is put to closed rather than open.
+func (w *Worker) vaultManifestOf(ctx context.Context, vaultHash string) (*vault.Version, error) {
+	version, found, err := w.acceptedVaults.VersionByHash(ctx, vaultHash)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the accepted vault an announcement names")
+		return nil, werr.Wrapf(err, "reading the vault version an announcement names")
 	}
 
-	if !found {
-		accepted = nil // callers read nil as "this signer never accepted that vault"
+	held := &version
+	if !found || !version.HeldAsVault() {
+		held = nil // callers read nil as "this signer holds no vault under that hash"
 	}
 
-	return accepted, nil
+	return held, nil
 }

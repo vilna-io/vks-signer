@@ -43,7 +43,7 @@ var lifecycleSeams = wire.NewSet(
 	ProvideAccountRepository,
 	ProvideCloseMaterials,
 	ProvideCloseEpochs,
-	ProvideVaultReader,
+	ProvideVersionReader,
 	ProvideSettingsReader,
 )
 

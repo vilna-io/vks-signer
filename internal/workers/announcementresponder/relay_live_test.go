@@ -220,7 +220,7 @@ func (m *memoryAttempts) hold(attempt *account.Attempt) {
 }
 
 // relayBindings is the committed state an attempt reads: the account, the
-// vault that authorised it, and the sealed share of one epoch.
+// vault whose first version authorised it, and the sealed share of one epoch.
 type relayBindings struct {
 	account  *account.Account
 	vault    *vault.Vault
@@ -231,8 +231,12 @@ func (b *relayBindings) Account(_ context.Context, _ ids.AccountID) (*account.Ac
 	return b.account, b.account != nil, nil
 }
 
-func (b *relayBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
-	return b.vault, b.vault != nil, nil
+// VersionByHash answers the first version of the one vault row, whatever
+// the hash: the ceremony checks that it is the version the account names.
+func (b *relayBindings) VersionByHash(_ context.Context, _ string) (vault.Version, bool, error) {
+	zero, _ := vault.VersionZero(b.vault)
+
+	return zero, b.vault != nil, nil
 }
 
 func (b *relayBindings) Material(

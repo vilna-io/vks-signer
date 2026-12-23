@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -179,7 +180,7 @@ func newAdmitLive(t *testing.T, ceiling int) *admitLive {
 		service: accountservice.NewLifecycle(accountservice.LifecycleParams{
 			Manager:     manager,
 			Accounts:    barrier,
-			Vaults:      postgres.NewVaultRepo(handle),
+			Vaults:      postgres.NewVaultVersionRepo(handle),
 			Settings:    settings,
 			Auditor:     auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity),
 			Descriptors: admitDescriptors(liveDescriptors()),
@@ -519,4 +520,165 @@ func TestTwoConcurrentAnnouncementsOfOneManifestConvergeOnOneAccount(t *testing.
 				"a converged announcement recorded a second admission")
 		})
 	}
+}
+
+// An account is admitted under the vault version its manifest names, and a
+// later version becoming final does not take the earlier one away: an
+// account naming the first version and one naming the new final version are
+// both admitted, each into the vault both versions belong to.
+func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T) {
+	t.Parallel()
+
+	live := newAdmitLive(t, 1000)
+
+	// One vault per case: each admission opens the vault's one key generation.
+	for _, tc := range []struct {
+		name       string
+		first      string
+		namesLater bool
+	}{
+		{"the first version", live.vaultHash, false},
+		{"the later final version", live.anotherVault(t), true},
+	} {
+		later := live.laterVersion(t, tc.first, vault.VersionStatusFinal, 0)
+
+		named := tc.first
+		if tc.namesLater {
+			named = later.VaultHash
+		}
+
+		admitted, err := live.service.Admit(t.Context(), live.manifestFor(t, named))
+		require.NoError(t, err, "an account naming %s was refused", tc.name)
+		require.Equal(t, later.VaultID, admitted.VaultID, "the account of %s joined another vault", tc.name)
+	}
+}
+
+// An account naming a vault version off this signer's chain — a later
+// version in any status but final, or the first version of a vault this
+// signer is still joining — is refused with exactly the answer a vault hash
+// this signer never stored gets.
+func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
+	t.Parallel()
+
+	live := newAdmitLive(t, 1000)
+	manifest := live.manifestFor(t, artifact.Hash([]byte("a vault version this signer never stored")))
+
+	_, unknown := live.service.Admit(t.Context(), manifest)
+	require.ErrorIs(t, unknown, errorz.VaultNotFound)
+
+	names := map[string]string{"the first version of a joining vault": live.joiningVault(t)}
+
+	for index, status := range vault.VersionStatusValues() {
+		if status == vault.VersionStatusFinal {
+			continue
+		}
+
+		names["a later version that is "+string(status)] = live.laterVersion(t, live.vaultHash, status, index).VaultHash
+	}
+
+	for name, vaultHash := range names {
+		manifest.VaultHash = vaultHash
+
+		_, err := live.service.Admit(t.Context(), manifest)
+		require.ErrorIs(t, err, errorz.VaultNotFound, "%s was not refused as unknown", name)
+		require.Equal(t, unknown.Error(), err.Error(), "%s was refused unlike an unknown vault hash", name)
+	}
+
+	require.Zero(t, live.count(t), "a refused admission created an account")
+}
+
+// laterVersion stores version 1 of the vault with firstHash in a status: the
+// same holders in their seats, its window shifted by nonce minutes so each
+// call stores a version of its own. A final version also moves the vault's
+// chain onto it.
+func (l *admitLive) laterVersion(t *testing.T, firstHash string, status vault.VersionStatus, nonce int) vault.Version {
+	t.Helper()
+
+	vaults := postgres.NewVaultRepo(l.handle)
+	versions := postgres.NewVaultVersionRepo(l.handle)
+
+	parent, found, err := vaults.GetByVaultHash(t.Context(), firstHash)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	manifest := parent.Manifest
+	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Sequence = 1
+	manifest.PreviousVaultHash = firstHash
+	manifest.Change = artifacts.ChangeReplacement
+	manifest.CreatedAtUnixMs += time.Duration(nonce * int(time.Minute)).Milliseconds()
+	manifest.Participants = slices.Clone(parent.Manifest.Participants)
+
+	for i := range manifest.Participants {
+		manifest.Participants[i].Seat = artifacts.NewSeat(manifest.Participants[i].SignerID)
+	}
+
+	require.NoError(t, manifest.Validate())
+
+	received := liveNow()
+	version := vault.Version{
+		VaultID: parent.VaultID, VaultHash: manifest.Hash(), Sequence: 1,
+		PreviousVaultHash: firstHash, Manifest: manifest, Status: status,
+		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), ReceivedAt: received, StatusAt: received,
+	}
+
+	switch status {
+	case vault.VersionStatusFinal:
+		version.Entry = &artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
+	case vault.VersionStatusProvisional:
+		version.Entry = &artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
+		version.BoundTo = artifact.Hash([]byte("the proposal this lineage leads to"))
+	case vault.VersionStatusWithdrawn:
+		version.WithdrawalCause = null.From(vault.WithdrawalCauseRejected)
+	case vault.VersionStatusPending, vault.VersionStatusExpiredOnly, vault.VersionStatusRemovalOffer:
+		// Stored with the manifest alone.
+	default:
+		require.Failf(t, "a status the fixture does not know", "%s", status)
+	}
+
+	require.NoError(t, l.manager.Do(t.Context(), func(ctx context.Context) error {
+		_, _, lockErr := vaults.GetLockByVaultID(ctx, parent.VaultID)
+		if lockErr != nil {
+			return lockErr
+		}
+
+		insertErr := versions.InsertVersion(ctx, version)
+		if insertErr != nil || status != vault.VersionStatusFinal {
+			return insertErr
+		}
+
+		affected, advanceErr := vaults.AdvanceFinal(ctx, parent.VaultID, 1, received)
+		if advanceErr == nil && affected != 1 {
+			return werr.Wrapf(errSeedRows, "%d rows", affected)
+		}
+
+		return advanceErr
+	}))
+
+	return version
+}
+
+// joiningVault stores the row of a vault this signer is joining through a
+// later version and answers the hash of the first version it holds.
+func (l *admitLive) joiningVault(t *testing.T) string {
+	t.Helper()
+
+	manifest := liveVaultManifest()
+	now := liveNow()
+	row := &vault.Vault{
+		VaultID: ids.VaultID(manifest.VaultID), State: vault.StateJoining, VaultHash: manifest.Hash(),
+		Manifest: manifest, ReceivedAt: now, ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now,
+		Membership: vault.MembershipMember,
+	}
+
+	require.NoError(t, l.manager.Do(t.Context(), func(ctx context.Context) error {
+		inserted, err := postgres.NewVaultRepo(l.handle).InsertJoining(ctx, row)
+		if err == nil && !inserted {
+			return werr.Wrapf(errSeedRows, "the joining vault was not inserted")
+		}
+
+		return err
+	}))
+
+	return manifest.Hash()
 }

@@ -18,7 +18,7 @@ import "github.com/google/wire"
 // serves — so the composition root supplies them.
 var ProviderSet = wire.NewSet(
 	ProvideVaults,
-	ProvideAcceptedVaults,
+	ProvideVersionReader,
 	ProvideAccounts,
 	ProvideEvidence,
 	ProvideEnvelopes,

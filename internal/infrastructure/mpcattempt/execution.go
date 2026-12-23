@@ -117,18 +117,28 @@ type MPC interface {
 }
 
 // Bindings is what an adopted attempt runs under, as this signer committed it:
-// the account it belongs to, the vault that authorised that account, and the
-// sealed share of its epoch. All three are reads — nothing here mutates any of
-// them.
+// the account it belongs to, the vault version that authorised that account,
+// and the sealed share of its epoch. All three are reads — nothing here
+// mutates any of them.
 //
 // Two manifests rather than one, because the model splits them: a vault says
 // who may sign and in what combination, an account says which key in which
 // address format. An attempt needs the roster and the access rule from the
 // first and the suite, epoch and address format from the second.
 type Bindings interface {
+	VersionReader
+
 	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
-	Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
 	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
+}
+
+// VersionReader resolves a vault version by its hash: the first version from
+// the vault row, a later one from the versions the node stored. The hash is
+// the one thing an account manifest names, and the version it resolves to is
+// the one the account was created under, whatever version of the vault is
+// final now.
+type VersionReader interface {
+	VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error)
 }
 
 // MaterialCustody is the dedicated account-share capability: it seals and

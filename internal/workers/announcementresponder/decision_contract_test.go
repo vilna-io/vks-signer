@@ -587,7 +587,7 @@ func newSeam(t *testing.T) *seam {
 
 	self.worker = workersannouncementresponder.New(workersannouncementresponder.Dependencies{
 		Vaults:         vaultservice.NewAnnouncements(manager, store, auditor, identity, seamNow),
-		AcceptedVaults: &fakeAcceptedVaults{byHash: nil, err: nil},
+		AcceptedVaults: &fakeAcceptedVaults{byHash: nil, later: nil, err: nil},
 		Accounts:       accounts,
 		Admissions:     new(stubAdmissions),
 		Ceremonies:     ceremonies,

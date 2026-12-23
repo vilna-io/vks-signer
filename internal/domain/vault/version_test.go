@@ -112,3 +112,43 @@ func firstVersionRow(state vault.State) *vault.Vault {
 		Membership: vault.MembershipMember,
 	}
 }
+
+// Only a version on the node's chain authorises a ceremony for an account
+// that names it: the first version of an accepted or joined vault, or a
+// later version the node stored as final. Every other first-version state
+// and every other stored status authorises nothing. The node holds as a
+// vault every first version but a joining vault's, and a later version only
+// once it is final.
+func TestOnlyAVersionOnTheChainAuthorisesACeremony(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range vault.StateValues() {
+		t.Run("first version of a "+string(state)+" vault", func(t *testing.T) {
+			t.Parallel()
+
+			version, onChain := vault.VersionZero(firstVersionRow(state))
+
+			want := state == vault.StateAccepted || state == vault.StateJoined
+			require.Equal(t, want, onChain)
+			require.Equal(t, want, version.OnChain())
+			require.Equal(t, state != vault.StateJoining, version.HeldAsVault(),
+				"only the first version of a joining vault is not held as a vault")
+		})
+	}
+
+	for _, status := range vault.VersionStatusValues() {
+		t.Run("later version "+string(status), func(t *testing.T) {
+			t.Parallel()
+
+			version := vault.Version{Sequence: 1, Status: status}
+
+			require.Equal(t, status == vault.VersionStatusFinal, version.OnChain())
+			require.Equal(t, status == vault.VersionStatusFinal, version.HeldAsVault(),
+				"a later version is held as a vault only once it is on the chain")
+		})
+	}
+
+	undeclared, _ := vault.VersionZero(firstVersionRow("bogus"))
+	require.False(t, undeclared.OnChain(), "a state the package does not declare authorises nothing")
+	require.True(t, undeclared.HeldAsVault(), "a first version in an undeclared state is still the node's vault")
+}

@@ -22,7 +22,7 @@ var (
 	_ Epochs            = (*postgres.EpochRepo)(nil)
 	_ Attempts          = (*postgres.CeremonyAttemptRepo)(nil)
 	_ Certificates      = (*postgres.CertificateRepo)(nil)
-	_ VaultReader       = (*postgres.VaultRepo)(nil)
+	_ VersionReader     = (*postgres.VaultVersionRepo)(nil)
 	_ SettingsReader    = (*postgres.SettingsRepo)(nil)
 	_ Manager           = (*postgres.Manager)(nil)
 	_ AuditAppender     = (*auditservice.Chain)(nil)
@@ -40,7 +40,7 @@ func ProvideCloseMaterials(repo *postgres.MaterialRepo) CloseMaterials { return 
 
 func ProvideCloseEpochs(repo *postgres.EpochRepo) CloseEpochs { return repo }
 
-func ProvideVaultReader(repo *postgres.VaultRepo) VaultReader { return repo }
+func ProvideVersionReader(repo *postgres.VaultVersionRepo) VersionReader { return repo }
 
 func ProvideSettingsReader(repo *postgres.SettingsRepo) SettingsReader { return repo }
 

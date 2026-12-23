@@ -84,7 +84,7 @@ func newLiveCeremonies(t *testing.T) *liveCeremonies {
 	admission := accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     manager,
 		Accounts:    accounts,
-		Vaults:      postgres.NewVaultRepo(handle),
+		Vaults:      postgres.NewVaultVersionRepo(handle),
 		Settings:    postgres.NewSettingsRepo(handle),
 		Auditor:     auditor,
 		Descriptors: admitDescriptors(liveDescriptors()),

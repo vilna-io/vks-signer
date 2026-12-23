@@ -77,14 +77,16 @@ func statelessVaultHash(state vault.State) string {
 	return "sha256:" + repeatedDigit(state[0])
 }
 
-// admitVault answers the one read the gate makes: the vault behind the
-// manifest's hash.
+// admitVault answers the one read the gate makes: the vault version behind
+// the manifest's hash, here always the first version of the one vault row.
 type admitVaults struct {
 	vault *vault.Vault
 }
 
-func (v *admitVaults) GetByVaultHash(context.Context, string) (*vault.Vault, bool, error) {
-	return v.vault, v.vault != nil, nil
+func (v *admitVaults) VersionByHash(context.Context, string) (vault.Version, bool, error) {
+	zero, _ := vault.VersionZero(v.vault)
+
+	return zero, v.vault != nil, nil
 }
 
 type admitSettings struct{ settings *domainsettings.Settings }
@@ -254,6 +256,21 @@ func TestAdmitRefusesUnacceptedVault(t *testing.T) {
 		require.Empty(t, harness.accounts.stored, "a refused admission created an account")
 		require.Empty(t, harness.auditor.events, "a refused admission wrote evidence")
 	}
+}
+
+// A vault this signer joined through a later version is on its chain from
+// its first version on, so an account naming that first version is admitted
+// as one of an accepted vault is.
+func TestAdmitAcceptsTheFirstVersionOfAJoinedVault(t *testing.T) {
+	t.Parallel()
+
+	harness := newAdmitHarness(vault.StateJoined, 1000)
+	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(manifest.VaultHash, vault.StateJoined)
+
+	admitted, err := harness.service.Admit(t.Context(), manifest)
+	require.NoError(t, err)
+	require.Equal(t, harness.vaults.vault.VaultID, admitted.VaultID)
 }
 
 // The suite gate names this build, not the manifest: a suite this signer has

@@ -33,11 +33,11 @@ func TestTheSubjectOfARefusalNamesOnlyWhatThisSignerHolds(t *testing.T) {
 	// Only the fields manifestSubject reads: the manifest's account id, the
 	// vault's own id, and the presence of an account row.
 	manifest := &artifacts.AccountManifest{AccountID: accountID}
-	held := &vault.Vault{VaultID: vaultID}
+	held := &vault.Version{VaultID: vaultID}
 	stored := &account.Account{AccountID: ids.AccountID(accountID)}
 
 	cases := map[string]struct {
-		accepted *vault.Vault
+		accepted *vault.Version
 		existing *account.Account
 		want     func() (*ids.VaultID, *ids.AccountID)
 	}{

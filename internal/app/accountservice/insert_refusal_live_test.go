@@ -60,7 +60,7 @@ func (l *admitLive) lifecycleOver(accounts accountservice.AccountRepository) *ac
 	return accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     l.manager,
 		Accounts:    accounts,
-		Vaults:      postgres.NewVaultRepo(l.handle),
+		Vaults:      postgres.NewVaultVersionRepo(l.handle),
 		Settings:    postgres.NewSettingsRepo(l.handle),
 		Auditor:     auditservice.NewChain(postgres.NewAuditEventRepo(l.handle), l.identity),
 		Descriptors: admitDescriptors(liveDescriptors()),

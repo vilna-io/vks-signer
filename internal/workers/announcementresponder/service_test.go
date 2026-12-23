@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -740,21 +741,37 @@ func (f *fakeVaults) Announce(_ context.Context, manifest artifacts.VaultManifes
 	return f.value, nil
 }
 
+// fakeAcceptedVaults resolves vault versions by hash: byHash holds vault rows,
+// read as their first version, and later the later versions the node stored.
 type fakeAcceptedVaults struct {
 	mu     sync.Mutex
 	byHash map[string]*vault.Vault
+	later  map[string]vault.Version
 	err    error
 }
 
-func (f *fakeAcceptedVaults) GetByVaultHash(_ context.Context, hash string) (*vault.Vault, bool, error) {
+func (f *fakeAcceptedVaults) VersionByHash(_ context.Context, hash string) (vault.Version, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	var none vault.Version
+
 	if f.err != nil {
-		return nil, false, f.err
+		return none, false, f.err
 	}
 
-	return f.byHash[hash], f.byHash[hash] != nil, nil
+	if later, ok := f.later[hash]; ok {
+		return later, true, nil
+	}
+
+	row := f.byHash[hash]
+	if row == nil {
+		return none, false, nil
+	}
+
+	zero, _ := vault.VersionZero(row)
+
+	return zero, true, nil
 }
 
 // fakeAccounts is the account PROJECTION only. Admission is not here and
@@ -867,6 +884,32 @@ func newWorker(deps workersannouncementresponder.Dependencies) *workersannouncem
 // ---------------------------------------------------------------------------
 // harness wires one Worker over the fakes above, and the three helpers below
 // it are how every test in this package reads its answer.
+// laterVersion is version 1 of the fixture vault in a status: the same
+// holders in their seats, so the account checks read it as they read the
+// first version.
+func (f *fixture) laterVersion(t *testing.T, status vault.VersionStatus) vault.Version {
+	t.Helper()
+
+	manifest := f.vaultManifest
+	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Sequence = 1
+	manifest.PreviousVaultHash = f.vaultManifest.Hash()
+	manifest.Change = artifacts.ChangeReplacement
+	manifest.Participants = slices.Clone(f.vaultManifest.Participants)
+
+	for i := range manifest.Participants {
+		manifest.Participants[i].Seat = artifacts.NewSeat(manifest.Participants[i].SignerID)
+	}
+
+	require.NoError(t, manifest.Validate())
+
+	return vault.Version{
+		VaultID: ids.VaultID(f.vaultID), VaultHash: manifest.Hash(), Sequence: 1,
+		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: status,
+		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), ReceivedAt: testNow(), StatusAt: testNow(),
+	}
+}
+
 // ---------------------------------------------------------------------------
 
 type harness struct {
