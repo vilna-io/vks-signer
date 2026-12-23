@@ -386,6 +386,12 @@ func (o *OwnRejections) slotFree(
 // keep stores a signed rejection in one unit, after the vault lock and on
 // the memory read under it, when everything judged before signing still
 // holds and the budget has room. Otherwise the signature is discarded.
+//
+// It judges again with decidedAt, the instant taken before signing, not a
+// fresh one: the instant the rejection itself carries. That is safe because
+// every time rule of a rejection only gets stricter with an earlier instant
+// -- the deadline must have come, the budget counts back from it -- so what
+// passes at decidedAt also passed when it was signed.
 func (o *OwnRejections) keep(
 	ctx context.Context, vaultID ids.VaultID, vaultHash string, cause vault.RejectionCause, decidedAt time.Time,
 	signed []byte,

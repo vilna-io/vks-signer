@@ -211,6 +211,16 @@ func (s *Lifecycle) admittedVault(
 // the key generation would be refused before it ran, and the account would
 // hold the vault's one key-generation slot until then.
 //
+// The reads -- the current final version, the node's seat, the removed
+// participants -- take no lock on the vault row. The vault row must be the
+// first lock of any unit that takes it, and admission's unit takes the
+// settings row lock first (admitLocked); locking the vault here would put it
+// second. A
+// version that becomes final between these reads and the commit therefore
+// leaves an account admitted under a version that is no longer current; its
+// key generation is then refused when the session that runs it is admitted,
+// which judges the vault again, so nothing is generated under it.
+//
 // Every such version is on the chain, so all of them are refused with one
 // answer, naming the version rather than passing for a hash this signer does
 // not hold, and saying nothing about which of the reasons it was. The reads

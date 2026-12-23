@@ -10,7 +10,7 @@ one-shot migrator before starting the worker and API.
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
 | Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Cannot read `key_material`. |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record; also writes the node's own rejection of a later vault version. Cannot insert or update manager verdicts. |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Cannot insert or update manager verdicts or revocations. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -91,7 +91,9 @@ Migration 000026 adds `vault_versions`, the later versions with their status
 whose deadline passes undecided stays `pending` until the node rejects it,
 and an expiry the node signs nothing for is recorded on its invitation. The signer capability inserts, moves and deletes them; the API
 reads them. At most one version per vault and depth is `final`, and a final
-version cannot be deleted by any role. Every row that refers to a version
+version cannot be deleted by any role. `final` and `withdrawn` are terminal:
+no role moves a version out of either, and a final version keeps the entry it
+was made final with. A vault's `final_sequence` never goes back. Every row that refers to a version
 references the version together with its vault, so a version is never filed
 under another vault.
 
