@@ -73,19 +73,22 @@ func idSet(members [][16]byte) []byte {
 
 // SameMembers reports whether two lists name the same members: every member
 // of one is in the other. Order and repetition do not count, so a member
-// listed twice never stands in for one left out.
+// listed twice never stands in for one left out. It takes time linear in the
+// lists, which nothing bounds but the request size.
 func SameMembers[T comparable](a, b []T) bool {
+	inA := make(map[T]struct{}, len(a))
 	for _, member := range a {
-		if !slices.Contains(b, member) {
-			return false
-		}
+		inA[member] = struct{}{}
 	}
 
+	inB := make(map[T]struct{}, len(b))
 	for _, member := range b {
-		if !slices.Contains(a, member) {
+		if _, ok := inA[member]; !ok {
 			return false
 		}
+
+		inB[member] = struct{}{}
 	}
 
-	return true
+	return len(inA) == len(inB)
 }

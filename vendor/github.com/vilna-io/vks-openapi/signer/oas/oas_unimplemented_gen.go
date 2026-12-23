@@ -402,8 +402,11 @@ func (UnimplementedHandler) ListVaults(ctx context.Context, params ListVaultsPar
 
 // RejectInvitation implements rejectInvitation operation.
 //
-// Commit the local owner's rejection of a pending invitation and return it updated. Problems: 404
-// `invitation.not_found`; 409 `invitation.not_pending`, `invitation.withdrawn`, and for kind `vault`
+// Commit the local owner's rejection of a pending invitation and return it updated. A signer restored
+// from a backup may have signed a decision it no longer remembers, so it decides nothing in a vault
+// until the restored-from-backup mark is cleared; an invitation whose version this signer already
+// accepted is decided and cannot be rejected, only revoked. Problems: 404 `invitation.not_found`; 409
+// `invitation.not_pending`, `invitation.withdrawn`, `vault.restored_from_backup`, and for kind `vault`
 // `vault.decision_conflict`, `vault.not_invited`, `vault.immutable_mismatch`; 422
 // `invitation.expired`, and for kind `vault` `vault.expired`. Access: authenticated owner only.
 // Operator and limited sessions forbidden.

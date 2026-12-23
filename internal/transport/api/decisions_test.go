@@ -552,3 +552,24 @@ func requireProblemStatus(t *testing.T, body string, status int) {
 	require.Equal(t, status, problem.Status)
 	require.NotEmpty(t, problem.Code)
 }
+
+// A rejection the service refuses for a vault restored from a backup, or for
+// a version this signer already accepted, is the contract's 409 under its own
+// code on the reject route too.
+func TestARejectionRefusalBecomesItsContractResponse(t *testing.T) {
+	t.Parallel()
+
+	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d9")
+
+	for code, err := range map[string]error{
+		"vault.restored_from_backup": werr.Wrapf(errorz.VaultRestoredFromBackup, "restored"),
+		"invitation.not_pending":     werr.Wrapf(errorz.InvitationNotPending, "accepted already"),
+	} {
+		server := newTestServer(t, &deps{vaults: &stubVaults{decideErr: err}})
+
+		got := do(t, server, http.MethodPost, "/v1/invitations/"+invitationID.String()+"/actions/reject", "", "")
+		require.Equal(t, http.StatusConflict, got.status, code)
+		requireProblemStatus(t, got.body, http.StatusConflict)
+		require.Contains(t, got.body, `"code":"`+code+`"`)
+	}
+}

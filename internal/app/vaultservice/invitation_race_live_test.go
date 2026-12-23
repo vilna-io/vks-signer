@@ -190,12 +190,17 @@ func liveOn(memory vault.Memory, previous string) []vault.LiveAcceptance {
 // refused as a sibling, and the node holds one live acceptance on that
 // previous version.
 //
-// The node has one owner, and its sessions are ordered by the owner's own
-// row from the authorization on, which each transaction of a decision takes
-// before the vault lock: a second acceptance started while the first holds
-// its locks waits there and is refused on its first read, before it signs.
-// One that signed before the first was stored reaches the vault lock and
-// finds the first acceptance live under it; its signature is discarded.
+// Only an owner decides, and a node has exactly one owner (the owner role is
+// unique among its users), so two managers are two sessions of that one
+// user. What orders them is the owner's user row, which the authorization
+// of every transaction of a decision locks before the vault row: a second
+// acceptance started while the first holds its locks waits on that row and
+// is refused on its first read, before it signs; one that signed before the
+// first was stored finds the first acceptance live when it judges again
+// after the locks, and its signature is discarded. Two decisions of the API
+// process therefore never meet at the vault row lock; that lock is what
+// orders a decision against the signer process, which takes no
+// authorization lock, and the races below pin it.
 func TestTwoManagersOnSiblingVersionsLeaveOneLiveAcceptance(t *testing.T) {
 	t.Parallel()
 

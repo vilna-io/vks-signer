@@ -537,7 +537,8 @@ func TestAcceptanceAfterTheDeadlineIsRefusedUnderTheLock(t *testing.T) {
 
 // The invitation to a vault's first version is decided as it always was:
 // with no body, a body is ignored whatever it confirms, a repeat answers the
-// stored decision and the other verdict is a conflict.
+// stored decision, the other verdict is a conflict, and the restore mark,
+// which concerns later versions, does not stop a rejection.
 func TestAFirstVersionIsAcceptedWithoutABody(t *testing.T) {
 	t.Parallel()
 
@@ -568,6 +569,7 @@ func TestAFirstVersionIsAcceptedWithoutABody(t *testing.T) {
 	require.ErrorIs(t, err, errorz.VaultDecisionConflict)
 
 	rejected := live.invitedAt(t, live.now)
+	live.markRestored(t, rejected)
 	answer, err = decisions.reject(t.Context(), ids.InvitationID(rejected))
 	require.NoError(t, err)
 	require.Equal(t, "rejected", answer.State)
@@ -966,20 +968,119 @@ func TestEachRefusalOfADecisionOnALaterVersion(t *testing.T) {
 	}
 }
 
-// The managers of a vault marked restored may still reject a later version:
-// a rejection binds the node to nothing.
-func TestARestoredVaultsVersionMayStillBeRejected(t *testing.T) {
+// acceptedByHash keeps this node's own acceptance of the version known only
+// by its hash, as the node keeps one a hub returned after a restore.
+func (l *chainLive) acceptedByHash(t *testing.T, invitation vault.Invitation) {
+	t.Helper()
+
+	sequence := l.invitationVersion(t, invitation).Sequence
+
+	l.seed(t, invitation.VaultID, func(ctx context.Context) error {
+		return postgres.NewVaultVersionRepo(l.owner).InsertHashOnly(ctx, invitation.VaultID, vault.HashOnly{
+			VaultHash: invitation.VaultHash, Sequence: null.From(sequence),
+		}, []byte("the node's acceptance of "+invitation.VaultHash), l.now)
+	})
+}
+
+func (l *chainLive) invitationVersion(t *testing.T, invitation vault.Invitation) vault.Version {
+	t.Helper()
+
+	version, found := storedVersionOf(l.memory(t, invitation.VaultID), invitation.VaultHash)
+	require.True(t, found)
+
+	return version
+}
+
+func (l *chainLive) clearRestored(t *testing.T, vaultID ids.VaultID) {
+	t.Helper()
+
+	l.seed(t, vaultID, func(ctx context.Context) error {
+		affected, err := postgres.NewVaultRepo(l.owner).SetRestoredFromBackup(ctx, vaultID, false, l.now)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+}
+
+// A node restored from a backup may have signed decisions it no longer
+// remembers, and a hub may withhold the node's own acceptance of a version:
+// in a vault marked restored the managers reject nothing, and a version the
+// node holds its own acceptance of, if only by hash, is decided and cannot
+// be rejected once the mark is cleared. Neither is signed.
+func TestARejectionIsRefusedInARestoredVaultAndOnAVersionTheNodeAccepted(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
 	decisions := live.decisions(t, nil)
 
 	member := live.memberVault(t)
-	invitation := live.invited(t,
+	restoredOnly := live.invited(t,
 		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
-	live.markRestored(t, member.vaultID)
+	accepted := live.invited(t, successor(t, member.first, live.now.Add(time.Second),
+		map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
 
-	answer, err := decisions.reject(t.Context(), invitation.InvitationID)
-	require.NoError(t, err)
-	require.Equal(t, "rejected", answer.State)
+	live.markRestored(t, member.vaultID)
+	live.acceptedByHash(t, accepted)
+
+	for _, invitation := range []vault.Invitation{restoredOnly, accepted} {
+		live.requireRefusedUnsigned(t, decisions, errorz.VaultRestoredFromBackup, func() error {
+			_, err := decisions.reject(t.Context(), invitation.InvitationID)
+
+			return err
+		})
+	}
+
+	live.clearRestored(t, member.vaultID)
+
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationNotPending, func() error {
+		_, err := decisions.reject(t.Context(), accepted.InvitationID)
+
+		return err
+	})
+	require.Zero(t, decisions.identity.calls())
+
+	_, err := decisions.reject(t.Context(), restoredOnly.InvitationID)
+	require.NoError(t, err, "once the mark is cleared, a version the node never accepted may be rejected")
+}
+
+// The restore mark, or the node's own acceptance of the version, may appear
+// while the managers' rejection is being signed: the rejection is judged
+// again under the vault lock, and its signature is discarded.
+func TestARejectionSignedBeforeTheVaultMovedIsDiscarded(t *testing.T) {
+	t.Parallel()
+
+	for name, testCase := range map[string]struct {
+		code   *errorz.Error
+		change func(*testing.T, *chainLive, memberVault, vault.Invitation)
+	}{
+		"the vault marked restored": {errorz.VaultRestoredFromBackup,
+			func(t *testing.T, live *chainLive, member memberVault, _ vault.Invitation) {
+				t.Helper()
+				live.markRestored(t, member.vaultID)
+			}},
+		"the node's own acceptance by hash": {errorz.InvitationNotPending,
+			func(t *testing.T, live *chainLive, _ memberVault, invitation vault.Invitation) {
+				t.Helper()
+				live.acceptedByHash(t, invitation)
+			}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newChainLive(t)
+			decisions := live.decisions(t, nil)
+
+			member := live.memberVault(t)
+			invitation := live.invited(t,
+				successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+
+			decisions.identity.afterSign = func() { testCase.change(t, live, member, invitation) }
+
+			_, err := decisions.reject(t.Context(), invitation.InvitationID)
+			require.ErrorIs(t, err, testCase.code)
+			require.Equal(t, 1, decisions.identity.calls(), "the rejection was signed before the vault moved")
+			require.Nil(t, live.invitationOf(t, invitation.VaultHash).Manager, "a discarded signature was stored")
+			require.Empty(t, live.eventsOf(t, member.vaultID), "a discarded rejection was audited")
+		})
+	}
 }

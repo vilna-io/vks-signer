@@ -42,7 +42,7 @@ require (
 	github.com/vilna-io/vks-core/chain/bitcoin v0.1.0
 	github.com/vilna-io/vks-core/chain/evm v0.1.0
 	github.com/vilna-io/vks-core/chain/tron v0.1.0
-	github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261223133652-0f7687772555
+	github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261223150415-17c352570544
 	github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261222234007-f8d758c35f47
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp v1.48.0

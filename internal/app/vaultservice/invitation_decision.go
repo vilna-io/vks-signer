@@ -38,9 +38,10 @@ func (s *Service) AcceptInvitation(
 
 // RejectInvitation commits the managers' rejection of one invitation and
 // answers with the invitation as their list now shows it. Owners only. A
-// later version is rejected only while its invitation waits for a decision,
-// its version can still become final for the node and its deadline has not
-// come.
+// later version is rejected only in a vault not marked as restored from a
+// backup, while its invitation waits for a decision, the node holds no
+// acceptance of its own of the version, the version can still become final
+// for the node and its deadline has not come.
 func (s *Service) RejectInvitation(
 	ctx context.Context, principal auth.Principal, invitationID ids.InvitationID,
 ) (InvitationResp, error) {
@@ -368,20 +369,23 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 // lock. In order, each answered with the first that fails:
 //
 //   - the invitation is stored for this vault (invitation.not_found);
+//   - the node did not give up its seat in the vault: nothing more is
+//     recorded there (invitation.withdrawn);
+//   - the vault is not marked as restored from a backup: such a node may
+//     have signed decisions it no longer remembers, so it decides nothing
+//     there (vault.restored_from_backup);
 //   - a decision of the managers is stored: the same one is answered as it
 //     stands (settled), another one, or the node's own rejection, is
-//     invitation.not_pending;
+//     invitation.not_pending; so is a rejection of a version the node holds
+//     its own acceptance of outside the invitation (known only by hash, or a
+//     removal record), which only a revocation can take back;
 //   - the version is not in force already (invitation.not_pending), not
 //     withdrawn for the node (invitation.withdrawn), not expired;
 //   - the invitation was not marked expired and its deadline has not come by
-//     the clock (invitation.expired);
-//   - the node did not give up its seat in the vault: nothing more is
-//     recorded there (invitation.withdrawn).
+//     the clock (invitation.expired).
 //
 // That is all a rejection needs. An acceptance also needs:
 //
-//   - the vault not marked as restored from a backup
-//     (vault.restored_from_backup);
 //   - for a vault this node is joining, the lineage it stored for the
 //     proposal, rebuilt from storage (invitation.withdrawn), which the
 //     evaluator verifies again;
@@ -419,8 +423,8 @@ func (s *Service) judgeLater(
 }
 
 // judgeLaterState is the part of judgeLater a rejection needs: the
-// invitation, the decisions stored on it, its version, its deadline and the
-// node's seat.
+// invitation, the vault it is in, the decisions already taken on its
+// version, the version and its deadline.
 func judgeLaterState(memory vault.Memory, request laterRequest, now time.Time) (laterJudgement, error) {
 	var none laterJudgement
 
@@ -429,32 +433,92 @@ func judgeLaterState(memory vault.Memory, request laterRequest, now time.Time) (
 		return none, werr.Wrapf(errorz.InvitationNotFound, "this signer has no invitation with that identifier")
 	}
 
-	settled, err := judgeStoredDecision(invitation, request.decision)
-	if err != nil || settled {
-		return laterJudgement{settled: settled, invitation: invitation, version: none.version, marks: none.marks}, err
-	}
-
-	version, ok := storedVersion(memory, invitation.VaultHash)
-	if !ok {
-		return none, werr.Wrapf(errors.Join(errorz.BackendFailure, vault.ErrIncompleteMemory),
-			"the invitation's version is not stored exactly once")
-	}
-
-	err = judgeVersionStatus(memory, version)
+	err := judgeVaultDecides(memory)
 	if err != nil {
 		return none, err
 	}
 
-	if invitation.State != vault.InvitationStatePending || invitation.ExpiredAt.Valid ||
-		!now.Before(invitation.ExpiresAt) {
-		return none, werr.Wrapf(errorz.InvitationExpired, "the invitation's deadline has passed")
+	settled, err := judgeDecided(memory, invitation, request.decision)
+	if err != nil || settled {
+		return laterJudgement{settled: settled, invitation: invitation, version: none.version, marks: none.marks}, err
 	}
 
-	if leftVault(memory) {
-		return none, werr.Wrapf(errorz.InvitationWithdrawn, "this signer gave up its seat in the vault")
+	version, err := judgeOpenVersion(memory, invitation, now)
+	if err != nil {
+		return none, err
 	}
 
 	return laterJudgement{settled: false, invitation: invitation, version: version, marks: none.marks}, nil
+}
+
+// judgeVaultDecides refuses every decision in a vault this node gave up its
+// seat in, where nothing more is recorded, and in a vault marked as
+// restored from a backup, where the node may have signed decisions it no
+// longer remembers.
+func judgeVaultDecides(memory vault.Memory) error {
+	if leftVault(memory) {
+		return werr.Wrapf(errorz.InvitationWithdrawn, "this signer gave up its seat in the vault")
+	}
+
+	if memory.Vault.RestoredFromBackup {
+		return werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
+	}
+
+	return nil
+}
+
+// judgeDecided answers a version this node decided already: the decision
+// stored on the invitation, and for a rejection also the node's own
+// acceptance of the version held outside the invitation.
+func judgeDecided(memory vault.Memory, invitation vault.Invitation, decision vault.Decision) (bool, error) {
+	settled, err := judgeStoredDecision(invitation, decision)
+	if err != nil || settled {
+		return settled, err
+	}
+
+	if decision == vault.DecisionRejected && acceptedByNode(memory, invitation.VaultHash) {
+		return false, werr.Wrapf(errorz.InvitationNotPending,
+			"this signer accepted the version already; an acceptance can only be revoked")
+	}
+
+	return false, nil
+}
+
+// judgeOpenVersion is the invitation's version when it can still be
+// decided: stored, pending, and before its deadline.
+func judgeOpenVersion(memory vault.Memory, invitation vault.Invitation, now time.Time) (vault.Version, error) {
+	version, ok := storedVersion(memory, invitation.VaultHash)
+	if !ok {
+		return version, werr.Wrapf(errors.Join(errorz.BackendFailure, vault.ErrIncompleteMemory),
+			"the invitation's version is not stored exactly once")
+	}
+
+	err := judgeVersionStatus(memory, version)
+	if err != nil {
+		return version, err
+	}
+
+	if invitation.State != vault.InvitationStatePending || invitation.ExpiredAt.Valid ||
+		!now.Before(invitation.ExpiresAt) {
+		return version, werr.Wrapf(errorz.InvitationExpired, "the invitation's deadline has passed")
+	}
+
+	return version, nil
+}
+
+// acceptedByNode reports whether an acceptance of this node binds the
+// version outside its invitation: one it knows only by the version's hash,
+// as a hub returns it after a restore, or the managers' removal record
+// naming it. Such a version is decided; a rejection of it would put two
+// opposite signatures of this node on one version.
+func acceptedByNode(memory vault.Memory, vaultHash string) bool {
+	for _, live := range memory.LiveAcceptances() {
+		if live.VaultHash == vaultHash {
+			return true
+		}
+	}
+
+	return false
 }
 
 // judgeStoredDecision answers an invitation that carries a decision already:
@@ -494,10 +558,6 @@ func judgeVersionStatus(memory vault.Memory, version vault.Version) error {
 // must still be one the node shows its managers for a decision. A vault the
 // node is joining is judged on the lineage it stored for the proposal.
 func judgeConsidered(memory vault.Memory, version vault.Version, self vault.Self, now time.Time) error {
-	if memory.Vault.RestoredFromBackup {
-		return werr.Wrapf(errorz.VaultRestoredFromBackup, "this signer was restored from a backup")
-	}
-
 	var lineage []artifacts.LineageEntry
 
 	if memory.Vault.State == vault.StateJoining {
