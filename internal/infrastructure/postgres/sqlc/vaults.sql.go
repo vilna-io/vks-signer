@@ -391,11 +391,24 @@ WITH replaced AS (
           JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
           WHERE v.vault_id = $5
             AND i.manager_decision IS NOT NULL)
+      AND NOT EXISTS (
+          SELECT 1 FROM vault_versions AS v
+          JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+          WHERE v.vault_id = $5
+            AND i.node_rejected_at IS NOT NULL
+            AND NOT (v.expires_at <= $6 AND i.node_rejected_at <= $6))
     RETURNING vaults.vault_id
+), forgotten AS (
+    DELETE FROM vault_invitations
+    WHERE vault_invitations.vault_id IN (SELECT replaced.vault_id FROM replaced)
+      AND vault_invitations.node_rejected_at IS NOT NULL
+      AND vault_invitations.manager_decision IS NULL
+    RETURNING vault_invitations.vault_hash
 ), dropped AS (
     DELETE FROM vault_versions
     WHERE vault_versions.vault_id IN (SELECT replaced.vault_id FROM replaced)
-      AND vault_versions.status = 'provisional'
+      AND (vault_versions.status = 'provisional'
+           OR vault_versions.vault_hash IN (SELECT forgotten.vault_hash FROM forgotten))
     RETURNING vault_versions.vault_hash
 )
 SELECT count(*) FROM replaced
@@ -407,6 +420,7 @@ type VaultReplaceJoiningRootParams struct {
 	UpdatedAt         pgtype.Timestamptz `db:"updated_at"`
 	ExpiresAt         pgtype.Timestamptz `db:"expires_at"`
 	VaultID           uuid.UUID          `db:"vault_id"`
+	Cutoff            pgtype.Timestamptz `db:"cutoff"`
 }
 
 // A joining vault whose managers decided nothing takes a different first
@@ -415,6 +429,16 @@ type VaultReplaceJoiningRootParams struct {
 // the managers anchored the first version. The eviction statements spare more
 // (removal records, acceptances known only by hash), because they delete the
 // vault, and with it those decisions, rather than replace its root.
+//
+// A proposal the node rejected on its own rests on the first version and the
+// lineage entries it was judged on, and the node keeps that rejection until
+// both the proposal's deadline and the rejection lie at or before the cutoff
+// (the caller's clock less the retention; the eviction statements use the
+// same cutoff). While one is kept the first version is not replaced. Once
+// none is, those proposals go with their invitations together with the
+// lineage entries: past the cutoff a forgotten rejection can no longer be
+// followed by an acceptance of the same version. A proposal with no decision
+// of either kind is given up by the caller before this statement.
 func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg VaultReplaceJoiningRootParams) (int64, error) {
 	row := db.QueryRow(ctx, vaultReplaceJoiningRoot,
 		arg.VaultHash,
@@ -422,6 +446,7 @@ func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg Vaul
 		arg.UpdatedAt,
 		arg.ExpiresAt,
 		arg.VaultID,
+		arg.Cutoff,
 	)
 	var count int64
 	err := row.Scan(&count)

@@ -16,6 +16,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/view"
 )
 
 // Decide commits a manager's accept or reject.
@@ -81,18 +82,7 @@ func (s *Service) DecideAuthenticated(
 
 	stored := storedAcceptance(proposed, signedBytes)
 
-	var updated *vault.Vault
-
-	err = s.manager.Do(ctx, func(ctx context.Context) error {
-		actor, authErr := s.authorize(ctx, principal)
-		if authErr != nil {
-			return authErr
-		}
-
-		updated, err = s.commit(ctx, proposed, effects, stored, actor)
-
-		return err
-	})
+	updated, decided, err := s.commitAndRead(ctx, principal, proposed, effects, stored)
 	if err != nil {
 		return DecideResp{}, werr.Wrapf(err, "recording the vault decision")
 	}
@@ -108,12 +98,49 @@ func (s *Service) DecideAuthenticated(
 		)
 	}
 
-	return s.decidedInvitation(ctx, vaultID)
+	return DecideResp{Item: decided}, nil
 }
 
-// decidedInvitation answers a decision on a first version with its
-// invitation as the managers' list shows it once the decision is committed:
-// this signer's own row, read back.
+// commitAndRead commits a decision and reads the invitation it answers with
+// in the same transaction: a read that fails takes the decision down with it,
+// so a decision is never committed beside an answer that failed.
+func (s *Service) commitAndRead(
+	ctx context.Context, principal auth.Principal, proposed proposedDecision, effects decisionEffects,
+	stored *vault.StoredAcceptance,
+) (*vault.Vault, view.InvitationView, error) {
+	var (
+		updated *vault.Vault
+		decided view.InvitationView
+	)
+
+	err := s.manager.Do(ctx, func(ctx context.Context) error {
+		actor, authErr := s.authorize(ctx, principal)
+		if authErr != nil {
+			return authErr
+		}
+
+		var err error
+
+		updated, err = s.commit(ctx, proposed, effects, stored, actor)
+		if err != nil || updated == nil {
+			return err
+		}
+
+		decided, err = s.lookupInvitation(ctx, ids.InvitationID(updated.VaultID), null.From(vault.InvitationKindVault))
+
+		return err
+	})
+	if err != nil {
+		return nil, view.InvitationView{}, werr.Wrapf(err, "committing the decision with its answer")
+	}
+
+	return updated, decided, nil
+}
+
+// decidedInvitation answers a decision that was committed before this call,
+// the stored one, with its invitation as the managers' list shows it. Nothing
+// was written by this call, so a read that fails leaves nothing behind, and
+// asking again returns the same stored decision.
 func (s *Service) decidedInvitation(ctx context.Context, vaultID ids.VaultID) (DecideResp, error) {
 	decided, err := s.readInvitation(ctx, ids.InvitationID(vaultID), null.From(vault.InvitationKindVault))
 	if err != nil {

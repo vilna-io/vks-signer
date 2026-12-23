@@ -292,8 +292,9 @@ func (l *chainLive) newcomerProposal(
 
 // A joining node whose accepted proposal becomes final joins exactly the
 // lineage of that proposal: its entries and the proposal are final over the
-// first version, the lineage entry of a proposal it rejected is gone, and
-// there is one final version per depth.
+// first version, the lineage entry of a proposal it rejected stays a lineage
+// entry for that proposal to rest on and is never made final, and there is
+// one final version per depth.
 func TestANewcomerJoinsOnlyThePathOfTheFinalProposal(t *testing.T) {
 	t.Parallel()
 
@@ -304,7 +305,8 @@ func TestANewcomerJoinsOnlyThePathOfTheFinalProposal(t *testing.T) {
 
 	require.Equal(t, map[uint64]string{1: joining.v1.Hash(), 2: joining.v2b.Hash(), 3: joining.p2.Hash()},
 		live.finals(t, joining.vaultID))
-	require.Empty(t, live.status(t, joining.v2a.Hash()), "a lineage entry off the chain was kept")
+	require.Equal(t, vault.VersionStatusProvisional, live.status(t, joining.v2a.Hash()),
+		"the lineage entry the rejected proposal rests on was not kept as a lineage entry")
 	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, joining.p1.Hash()), "the rejected proposal moved")
 
 	row := live.vault(t, joining.vaultID)

@@ -381,5 +381,6 @@ func (*Encoder) JoiningRoot(
 	return sqlc.VaultReplaceJoiningRootParams{
 		VaultHash: root.Hash(), ManifestCanonical: root.Canonical(), UpdatedAt: pgconv.Timestamptz(changedAt),
 		ExpiresAt: pgconv.Timestamptz(time.UnixMilli(root.ExpiresAtUnixMs).UTC()), VaultID: vaultID.UUID(),
+		Cutoff: pgconv.Timestamptz(vault.RetentionCutoff(changedAt)),
 	}, nil
 }

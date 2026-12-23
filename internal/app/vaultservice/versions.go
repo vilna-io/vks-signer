@@ -94,7 +94,6 @@ type VersionStore interface {
 		entry *artifacts.LineageEntry,
 		changedAt time.Time,
 	) (int64, error)
-	DeleteProvisional(ctx context.Context, vaultID ids.VaultID) (int64, error)
 }
 
 // VaultRecords is what the node remembers about a vault beyond its versions:

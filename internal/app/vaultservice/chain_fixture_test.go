@@ -187,7 +187,36 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 
 	live.compose(t)
 
+	// Registered after the database's own cleanup, so it runs first, while
+	// the database is still there.
+	t.Cleanup(func() { live.requireEveryInvitationRestsOnAHeldVersion(t) })
+
 	return live
+}
+
+// restingNowhere counts the invitations to a later version whose version
+// follows a version its vault does not hold: neither the vault row's first
+// version nor a version stored for the vault. The managers' reads show every
+// invitation with the version it follows, so no unit may leave one.
+const restingNowhere = `
+SELECT count(*)
+FROM vault_invitations AS i
+JOIN vault_versions AS w ON w.vault_id = i.vault_id AND w.vault_hash = i.vault_hash
+JOIN vaults AS a ON a.vault_id = i.vault_id
+WHERE w.previous_vault_hash <> a.vault_hash
+  AND NOT EXISTS (
+      SELECT 1 FROM vault_versions AS p
+      WHERE p.vault_id = i.vault_id AND p.vault_hash = w.previous_vault_hash)`
+
+func (l *chainLive) requireEveryInvitationRestsOnAHeldVersion(t *testing.T) {
+	t.Helper()
+
+	var count int
+
+	// The test's own context is done once its cleanups run.
+	ctx := context.WithoutCancel(t.Context())
+	require.NoError(t, l.owner.Client(ctx).QueryRow(ctx, restingNowhere).Scan(&count))
+	require.Zero(t, count, "an invitation follows a version its vault does not hold")
 }
 
 // compose builds the signer process's services over the fixture's database,

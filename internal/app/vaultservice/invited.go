@@ -130,10 +130,8 @@ func (u vaultUnit) consider(
 		return u.storeNewcomer(ctx, memory, manifest, lineage)
 	case verdict.Outcome == vault.OutcomeConsidered:
 		return u.storeVersion(ctx, memory, manifest, vault.VersionStatusPending)
-	case verdict.Outcome == vault.OutcomeExpiredOnly && memory.Vault == nil:
-		return vault.DroppedFor(vault.DropReasonNoVault), nil
 	case verdict.Outcome == vault.OutcomeExpiredOnly:
-		return u.storeVersion(ctx, memory, manifest, vault.VersionStatusExpiredOnly)
+		return u.storeExpired(ctx, memory, manifest)
 	default:
 		return judged(verdict), nil
 	}
@@ -246,13 +244,14 @@ func storedPath(memory vault.Memory, manifest artifacts.VaultManifest, now time.
 // proposal on one previous version gives up the undecided proposals on every
 // other, and the lineage entries no stored proposal reaches any more go.
 //
-// That path stores the expired proposal alone: not the lineage it was judged
-// on, and not that lineage's first version, while the lineage stays held.
-// It is inert. An expired proposal can never be accepted, so nothing ever
-// needs its lineage; the proposals it gives up are ones a considered
-// proposal would give up as well; and once the managers decided anything in
-// the vault, a proposal on another first version is refused before it
-// reaches here.
+// That path stores the expired proposal alone, without the lineage it was
+// judged on, and only when the version it follows is stored already: a
+// proposal is never stored without what it rests on (the caller drops one
+// that follows a version the vault does not hold). An expired proposal can
+// never be accepted, so nothing else of its lineage is needed; the proposals
+// it gives up are ones a considered proposal would give up as well; and once
+// the managers decided anything in the vault, a proposal on another first
+// version is refused before it reaches here.
 func (u vaultUnit) storeVersion(
 	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest, status vault.VersionStatus,
 ) (vault.Handled, error) {
@@ -302,6 +301,22 @@ func (u vaultUnit) dropOtherPredecessors(
 	return u.dropUndecided(ctx, memory, manifest, func(version vault.Version) bool {
 		return version.PreviousVaultHash != manifest.PreviousVaultHash
 	})
+}
+
+// storeExpired stores a version first seen after its deadline, expired-only,
+// in a vault the node holds a row of, when the version it follows is one the
+// vault holds: a proposal is never stored without what it rests on.
+func (u vaultUnit) storeExpired(
+	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest,
+) (vault.Handled, error) {
+	switch {
+	case memory.Vault == nil:
+		return vault.DroppedFor(vault.DropReasonNoVault), nil
+	case !followsHeldVersion(memory, manifest):
+		return vault.DroppedFor(vault.DropReasonLineageNotHeld), nil
+	default:
+		return u.storeVersion(ctx, memory, manifest, vault.VersionStatusExpiredOnly)
+	}
 }
 
 // storedAs is the outcome of storing a version in a status.
@@ -404,7 +419,11 @@ func (u vaultUnit) joinRow(ctx context.Context, root artifacts.VaultManifest, ch
 // retakeJoining readies a joining vault for a new proposal: its undecided
 // earlier proposals go, and its first version becomes the lineage's when it
 // differs, which the evaluator allows only while the managers decided
-// nothing in the vault.
+// nothing in the vault and the node keeps no rejection of its own there that
+// it must still remember (vault.Memory.RootFixed). The rejections it may
+// forget go with the first version; once they do, the vault holds no
+// decision of either kind and counts against the bound on joining vaults
+// again, so room is made there first.
 func (u vaultUnit) retakeJoining(
 	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest, root artifacts.VaultManifest,
 	changedAt time.Time,
@@ -414,7 +433,38 @@ func (u vaultUnit) retakeJoining(
 		return err
 	}
 
+	if root.Hash() != memory.Vault.VaultHash && holdsOwnRejection(memory) {
+		room, roomErr := u.vaults.MakeRoomForJoining(ctx)
+		if roomErr != nil {
+			return werr.Wrapf(roomErr, "making room for a joining vault that forgets its rejections")
+		}
+
+		if !room {
+			return werr.Wrapf(errNoRoom, "replacing the joining vault's first version")
+		}
+	}
+
 	return u.takeRoot(ctx, memory.Vault, root, changedAt)
+}
+
+// holdsOwnRejection reports whether the vault holds a proposal the node
+// rejected on its own.
+func holdsOwnRejection(memory vault.Memory) bool {
+	for _, invitation := range memory.Invitations {
+		if invitation.NodeRejection != nil {
+			return true
+		}
+	}
+
+	return false
+}
+
+// followsHeldVersion reports whether the version a proposal follows is one
+// the memory holds, so the proposal can be stored with what it rests on.
+func followsHeldVersion(memory vault.Memory, manifest artifacts.VaultManifest) bool {
+	_, held := memory.ManifestOf(manifest.PreviousVaultHash)
+
+	return held
 }
 
 // takeRoot gives a joining vault the lineage's first version when it holds

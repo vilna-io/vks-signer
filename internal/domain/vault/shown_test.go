@@ -195,3 +195,39 @@ func TestInvitationDetailReadsTheNodesRecords(t *testing.T) {
 	_, err = later.InvitationDetail(elsewhere)
 	require.ErrorIs(t, err, vault.ErrIncompleteMemory, "another vault's invitation")
 }
+
+// A rejection of the node's own may be forgotten only once both the
+// version's deadline and the rejection lie the retention in the past; each
+// half holds the rejection on its own. A rejection on a version the memory
+// does not hold is remembered.
+func TestARejectionIsRememberedUntilBothHalvesLieTheRetentionInThePast(t *testing.T) {
+	t.Parallel()
+
+	now := storedAt()
+	cutoff := vault.RetentionCutoff(now)
+	require.Equal(t, now.Add(-vault.OwnRejectionRetention), cutoff)
+
+	require.True(t, vault.OwnRejectionForgettable(cutoff, cutoff, now))
+	require.False(t, vault.OwnRejectionForgettable(cutoff.Add(time.Nanosecond), cutoff, now), "the deadline")
+	require.False(t, vault.OwnRejectionForgettable(cutoff, cutoff.Add(time.Nanosecond), now), "the rejection")
+
+	cast := newShownCast(t)
+	rejected := invitationTo(cast.toD, vault.InvitationStateRejected)
+	rejected.NodeRejection = decision("the node rejects " + cast.toD.Hash())
+
+	memory := proposed(chainMemory(cast.first), cast.toD, vault.VersionStatusWithdrawn, rejected)
+	deadline := memory.Versions[0].ExpiresAt
+	rejectedAt := rejected.NodeRejection.DecidedAt
+	later := deadline
+	if rejectedAt.After(later) {
+		later = rejectedAt
+	}
+
+	require.True(t, memory.RetainsOwnRejection(later.Add(vault.OwnRejectionRetention-time.Nanosecond)))
+	require.False(t, memory.RetainsOwnRejection(later.Add(vault.OwnRejectionRetention)))
+	require.True(t, memory.RootFixed(later), "a rejection it must remember fixes the first version")
+
+	unplaced := withInvitations(chainMemory(cast.first), rejected)
+	require.True(t, unplaced.RetainsOwnRejection(later.Add(30*vault.OwnRejectionRetention)),
+		"a rejection on a version the memory does not hold is remembered")
+}

@@ -1,10 +1,12 @@
 package vaultservice_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -680,4 +682,44 @@ func TestDecideRefusesAWriteThatMatchedNoRow(t *testing.T) {
 
 	require.ErrorIs(t, err, errorz.StorageFailure)
 	require.Empty(t, auditor.appends)
+}
+
+// The invitation a decision answers with is read in the transaction that
+// commits the decision: when that read fails, the decision is not kept.
+func TestADecisionWhoseAnswerCannotBeReadIsNotKept(t *testing.T) {
+	t.Parallel()
+
+	manager := &testManager{}
+	repo := &testRepository{manager: manager, item: invitedVault(t)}
+	identity := newTestIdentity(t, manager)
+	auditor := &testAuditor{manager: manager}
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		invitations:  unreadableInvitations{repoInvitations{repo: repo}},
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
+
+	_, err := service.Decide(
+		t.Context(),
+		vaultservice.DecideDTO{VaultID: repo.item.VaultID.UUID(), Decision: string(vault.DecisionAccepted)},
+	)
+	require.ErrorIs(t, err, errTestDouble)
+	require.Equal(t, vault.StateInvited, repo.item.State, "the decision was kept beside an answer that failed")
+	require.Nil(t, repo.item.Acceptance)
+}
+
+// unreadableInvitations is an invitation list that cannot be read.
+type unreadableInvitations struct {
+	repoInvitations
+}
+
+func (unreadableInvitations) SelectInvitations(
+	context.Context, paging.PagerSQL, vault.InvitationQuery,
+) ([]vault.InvitationRow, error) {
+	return nil, errTestDouble
 }

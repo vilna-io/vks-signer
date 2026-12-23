@@ -141,42 +141,55 @@ func (s *Service) readInvitation(
 	invitationID ids.InvitationID,
 	kind null.Null[vault.InvitationKind],
 ) (InvitationResp, error) {
-	pager, err := invitationListSpec.Build(paging.Pagination{SortBy: "", Limit: lookupLimit, Page: 1})
-	if err != nil {
-		return InvitationResp{}, werr.Wrapf(err, "building the invitation lookup")
-	}
-
-	query := vault.InvitationQuery{
-		Shown: nil, InvitationID: null.From(invitationID), VaultID: null.Null[ids.VaultID]{}, Kind: kind,
-	}
-
 	var item view.InvitationView
 
-	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
-		rows, selectErr := s.invitations.SelectInvitations(ctx, pager.ToPagerSQL(), query)
-		if selectErr != nil {
-			return werr.Wrapf(selectErr, "looking the invitation up")
-		}
+	err := s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		var lookupErr error
 
-		row, found := laterFirst(rows)
-		if !found {
-			return werr.Wrapf(errorz.InvitationNotFound, "this signer has no invitation with that identifier")
-		}
+		item, lookupErr = s.lookupInvitation(ctx, invitationID, kind)
 
-		views, viewErr := newInvitationReader(s).views(ctx, []vault.InvitationRow{row})
-		if viewErr != nil {
-			return viewErr
-		}
-
-		item = views[0]
-
-		return nil
+		return lookupErr
 	})
 	if err != nil {
 		return InvitationResp{}, werr.Wrapf(err, "reading the invitation")
 	}
 
 	return InvitationResp{Item: item}, nil
+}
+
+// lookupInvitation reads one invitation by its id, of one kind when kind is
+// set, in the caller's unit.
+func (s *Service) lookupInvitation(
+	ctx context.Context,
+	invitationID ids.InvitationID,
+	kind null.Null[vault.InvitationKind],
+) (view.InvitationView, error) {
+	pager, err := invitationListSpec.Build(paging.Pagination{SortBy: "", Limit: lookupLimit, Page: 1})
+	if err != nil {
+		return view.InvitationView{}, werr.Wrapf(err, "building the invitation lookup")
+	}
+
+	query := vault.InvitationQuery{
+		Shown: nil, InvitationID: null.From(invitationID), VaultID: null.Null[ids.VaultID]{}, Kind: kind,
+	}
+
+	rows, err := s.invitations.SelectInvitations(ctx, pager.ToPagerSQL(), query)
+	if err != nil {
+		return view.InvitationView{}, werr.Wrapf(err, "looking the invitation up")
+	}
+
+	row, found := laterFirst(rows)
+	if !found {
+		return view.InvitationView{}, werr.Wrapf(errorz.InvitationNotFound,
+			"this signer has no invitation with that identifier")
+	}
+
+	views, err := newInvitationReader(s).views(ctx, []vault.InvitationRow{row})
+	if err != nil {
+		return view.InvitationView{}, err
+	}
+
+	return views[0], nil
 }
 
 // laterFirst picks the line a lookup by id answers with: a later version's

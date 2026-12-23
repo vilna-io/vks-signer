@@ -141,7 +141,8 @@ type ConsiderInput struct {
 // lineage leads to the proposal
 // (CheckNewcomerLineage: with no lineage need_lineage, otherwise refused, both
 // lineage_mismatch); its root is the one the row holds unless the managers
-// decided nothing in the vault yet (root_mismatch); the successor conditions
+// decided nothing in the vault yet and the node keeps no rejection of its own
+// there it must still remember (root_mismatch, Memory.RootFixed); the successor conditions
 // and fresh holders against the lineage's last version, every version of the
 // lineage counting as seen; the node is named exactly once, with its own
 // keys, as a holder new on its seat (newcomer_misnamed); the creation time;
@@ -659,14 +660,16 @@ func leadsFromLineage(run *evaluation) (Verdict, bool) {
 
 // sameRoot: a vault has one first version. Once the managers decided anything
 // in the vault, they did so on the root the row holds, and a lineage from
-// another root is refused; before that, the root may still be replaced.
+// another root is refused; so is one while the node must still remember a
+// rejection of its own of a proposal resting on that root. Otherwise the root
+// may still be replaced.
 func sameRoot(run *evaluation) (Verdict, bool) {
 	memory := run.in.Memory
 	if memory.Vault == nil || run.in.Lineage[0].Manifest.Hash() == memory.Vault.VaultHash {
 		return passed()
 	}
 
-	if memory.HasManagerDecision() {
+	if memory.RootFixed(run.in.Now) {
 		return refused(ReasonRootMismatch)
 	}
 

@@ -74,7 +74,8 @@ type Handling string
 //   - other_vault: the lineage is of another vault than the frame names;
 //   - root_layout: the lineage's first version is not of the first layout;
 //   - root_mismatch: the lineage starts at another first version than the
-//     one the node's managers decided on;
+//     one the node's managers decided on, or than the one a proposal the
+//     node rejected on its own, and must still remember, rests on;
 //   - live_acceptance: the node joining the vault already holds a live
 //     acceptance in it;
 //   - not_joinable: the node holds the vault in a state no lineage changes;
@@ -85,6 +86,8 @@ type Handling string
 //     its own: as a lineage entry, a final version or a removal offer;
 //   - no_vault: an expired version, or a notice, for a vault the node holds
 //     no row of;
+//   - lineage_not_held: an expired version of a vault the node is joining
+//     that follows a version the vault does not hold;
 //   - unproven: the decisions in a notice that the node verified do not
 //     prove what the notice says;
 //   - unplaced: the version the notice is about stands nowhere the outcome
@@ -106,6 +109,7 @@ type Handling string
 // entry_stored,
 // version_stored,
 // no_vault,
+// lineage_not_held,
 // unproven,
 // unplaced,
 // not_offered

@@ -1355,6 +1355,32 @@ func (s *versionStore) invitationPage(
 	return rows
 }
 
+// requireListAndCountAgree fails when the list's statement and the count's
+// disagree on the shown state of any stored invitation: the two statements
+// repeat one rule, and each line must be counted under exactly the state it
+// is listed with, and under no other.
+func (s *versionStore) requireListAndCountAgree(t *testing.T) {
+	t.Helper()
+
+	for _, row := range s.invitationPage(t, "received_at", 100, 1) {
+		for _, state := range vault.ShownStateValues() {
+			count, err := s.apiVersions.CountInvitations(t.Context(), vault.InvitationQuery{
+				Shown: []vault.ShownState{state}, InvitationID: null.From(row.InvitationID),
+				Kind: null.From(row.Kind),
+			})
+			require.NoError(t, err)
+
+			want := int64(0)
+			if state == row.ShownState {
+				want = 1
+			}
+
+			require.Equal(t, want, count, "invitation %s is listed %s and counted %s %d times",
+				row.InvitationID, row.ShownState, state, count)
+		}
+	}
+}
+
 // shownOf is the shown state of every invitation of the managers' list.
 func (s *versionStore) shownOf(t *testing.T) map[ids.InvitationID]vault.ShownState {
 	t.Helper()
@@ -1515,6 +1541,8 @@ func TestTheInvitationListSpansBothKindsWithOneSortAndFilter(t *testing.T) {
 	_, err = store.apiVersions.SelectInvitations(t.Context(),
 		collectionPager(t, []string{"state"}, "state", false, 10, 1), vault.InvitationQuery{})
 	require.ErrorIs(t, err, errorz.StorageFailure, "the list has no state order")
+
+	store.requireListAndCountAgree(t)
 }
 
 // A stored invitation is open only while the node could still take its
@@ -1603,6 +1631,8 @@ func TestAnInvitationTheNodeCanNoLongerTakeIsShownWithdrawn(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), open, "the count applies the same rule")
+
+	store.requireListAndCountAgree(t)
 }
 
 // The list narrows to one invitation, to one vault and to one kind, before
@@ -1747,4 +1777,47 @@ func invitationIDsOf(invitations []vault.Invitation) []ids.InvitationID {
 	}
 
 	return result
+}
+
+// A joining vault's first version is not replaced while the node must still
+// remember a rejection of its own of a proposal resting on it, by the
+// statement itself. Once both that proposal's deadline and the rejection lie
+// the retention in the past, the first version is replaced, and the rejected
+// proposal goes with its invitation and every lineage entry.
+func TestAJoiningRootIsKeptWhileARejectionOnItIsRemembered(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	joining := store.joiningVault(t, store.now)
+	entry := lineageEntry(joining.VaultID, 1, joining.VaultHash, store.now)
+	rejected := store.newcomerProposal(t, joining, []artifacts.LineageEntry{entry}, store.now)
+	store.nodeRejects(t, rejected, store.now)
+
+	root := repositoryTestVaultManifest(joining.VaultID.UUID())
+	root.CreatedAtUnixMs++
+	require.NotEqual(t, joining.VaultHash, root.Hash())
+
+	replace := func(at time.Time) int64 {
+		var replaced int64
+
+		store.asWorker(t, joining.VaultID, func(ctx context.Context) error {
+			var err error
+			replaced, err = store.vaults.ReplaceJoiningRoot(ctx, joining.VaultID, root, at)
+
+			return err
+		})
+
+		return replaced
+	}
+
+	remembered := rejected.version.ExpiresAt.Add(vault.OwnRejectionRetention - time.Nanosecond)
+	require.Zero(t, replace(remembered), "the root a remembered rejection rests on was replaced")
+	require.True(t, store.present(t, rejected.version.VaultHash))
+	require.True(t, store.present(t, entry.Manifest.Hash()))
+
+	require.Equal(t, int64(1), replace(rejected.version.ExpiresAt.Add(vault.OwnRejectionRetention)))
+	require.False(t, store.present(t, rejected.version.VaultHash), "the forgotten rejection was kept")
+	require.False(t, store.invitationPresent(t, rejected.version.VaultHash))
+	require.False(t, store.present(t, entry.Manifest.Hash()), "a lineage entry of the old first version was kept")
+	require.Equal(t, root.Hash(), store.reload(t, joining.VaultID).VaultHash)
 }

@@ -277,11 +277,14 @@ func (r *VaultRepo) MakeRoomForJoining(ctx context.Context) (bool, error) {
 }
 
 // ReplaceJoiningRoot gives a joining vault whose managers decided nothing a
-// different first version and deletes every lineage entry it stored, in one
-// statement. A proposal still stored loses its lineage, which is harmless: it
-// can no longer be accepted on a lineage the vault does not hold. Zero rows:
-// the vault is not joining, holds this root already, or a manager decided on
-// one of its invitations.
+// different first version, in one statement, and deletes what rested on the
+// one it held: every lineage entry, and every proposal the node rejected on
+// its own with its invitation. It does so only once every such rejection may
+// be forgotten at changedAt (vault.OwnRejectionForgettable, the cutoff the
+// eviction statements use); the caller gives up the undecided proposals
+// first. Zero rows: the vault is not joining, holds this root already, a
+// manager decided on one of its invitations, or the node must still remember
+// a rejection of its own there.
 func (r *VaultRepo) ReplaceJoiningRoot(
 	ctx context.Context,
 	vaultID ids.VaultID,

@@ -385,8 +385,11 @@ func (s *Versions) advance(
 
 // join makes a joining vault's proposal final and the vault joined at its
 // depth, makes the entries of the proposal's own lineage final and deletes
-// every other lineage entry of the vault, so no version off the chain is ever
-// made final.
+// every other lineage entry no stored proposal rests on. An entry another
+// stored proposal of the vault rests on (one the node rejected, one the
+// managers revoked) stays, so that proposal can still be shown as it was
+// judged; it is off the node's chain and never made final, since a member
+// takes only the next version after its current final one.
 func (s *Versions) join(
 	ctx context.Context, memory vault.Memory, row *vault.Vault, steps []step, changedAt time.Time,
 ) error {
@@ -414,9 +417,9 @@ func (s *Versions) join(
 		}
 	}
 
-	_, err = s.versions.DeleteProvisional(ctx, row.VaultID)
+	_, err = s.versions.PruneProvisional(ctx, row.VaultID)
 	if err != nil {
-		return werr.Wrapf(err, "deleting the lineage entries off the chain")
+		return werr.Wrapf(err, "pruning the lineage entries off the chain")
 	}
 
 	return nil

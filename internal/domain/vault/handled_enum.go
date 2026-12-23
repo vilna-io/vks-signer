@@ -33,6 +33,8 @@ const (
 	DropReasonVersionStored DropReason = "version_stored"
 	// DropReasonNoVault is a DropReason of type no_vault.
 	DropReasonNoVault DropReason = "no_vault"
+	// DropReasonLineageNotHeld is a DropReason of type lineage_not_held.
+	DropReasonLineageNotHeld DropReason = "lineage_not_held"
 	// DropReasonUnproven is a DropReason of type unproven.
 	DropReasonUnproven DropReason = "unproven"
 	// DropReasonUnplaced is a DropReason of type unplaced.
@@ -57,6 +59,7 @@ func DropReasonValues() []DropReason {
 		DropReasonEntryStored,
 		DropReasonVersionStored,
 		DropReasonNoVault,
+		DropReasonLineageNotHeld,
 		DropReasonUnproven,
 		DropReasonUnplaced,
 		DropReasonNotOffered,
@@ -87,6 +90,7 @@ var _DropReasonValue = map[string]DropReason{
 	"entry_stored":      DropReasonEntryStored,
 	"version_stored":    DropReasonVersionStored,
 	"no_vault":          DropReasonNoVault,
+	"lineage_not_held":  DropReasonLineageNotHeld,
 	"unproven":          DropReasonUnproven,
 	"unplaced":          DropReasonUnplaced,
 	"not_offered":       DropReasonNotOffered,

@@ -361,7 +361,7 @@ func (r *VaultVersionRepo) MakeRoomForOwnRejection(
 // retentionCutoff is the latest instant at which both a version's deadline
 // and the node's rejection of it must lie for the rejection to be evictable.
 func retentionCutoff(now time.Time) time.Time {
-	return now.Add(-vault.OwnRejectionRetention)
+	return vault.RetentionCutoff(now)
 }
 
 // OwnRejectionSlot reports, without locking or deleting anything, whether
@@ -498,21 +498,6 @@ func (r *VaultVersionRepo) PruneProvisional(ctx context.Context, vaultID ids.Vau
 	affected, err := r.sql.VaultVersionPruneProvisional(ctx, client, vaultID.UUID())
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "pruning lineage entries")
-	}
-
-	return affected, nil
-}
-
-// DeleteProvisional deletes every lineage entry a vault still stores, and
-// reports how many it deleted. Once a joining vault's proposal became final
-// and the entries of its own lineage were made final with it, the entries
-// left lead only to proposals off the node's chain.
-func (r *VaultVersionRepo) DeleteProvisional(ctx context.Context, vaultID ids.VaultID) (int64, error) {
-	client := r.TxClient(ctx)
-
-	affected, err := r.sql.VaultVersionDeleteAllProvisional(ctx, client, vaultID.UUID())
-	if err != nil {
-		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting lineage entries")
 	}
 
 	return affected, nil

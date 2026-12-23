@@ -1071,11 +1071,12 @@ func TestAVersionStoredWithoutAnInvitationIsNotOfferedAgain(t *testing.T) {
 	require.Equal(t, before, live.snapshot(t))
 }
 
-// In a vault the node is joining, the undecided proposals it keeps follow
-// one previous version: an expired proposal on another previous version
-// gives them up, with the lineage entries only they reached. A lineage that
-// then arrives for the stored proposal binds to it at once.
-func TestALineageBindsToTheStoredProposalItLeadsTo(t *testing.T) {
+// In a vault the node is joining, a proposal is stored only with what it
+// rests on. An expired proposal judged on a held lineage of another branch
+// follows a version the vault does not hold, so it is dropped and nothing
+// changes: the stored proposal and its lineage stay. A lineage that arrives
+// again for the stored proposal binds to it once more.
+func TestAnExpiredProposalOnAVersionTheVaultDoesNotHoldIsDropped(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
@@ -1090,22 +1091,16 @@ func TestALineageBindsToTheStoredProposalItLeadsTo(t *testing.T) {
 	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
 
 	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, branchLineage...).Handling)
-	require.Equal(t, vault.HandlingStoredExpiredOnly, live.invite(t, late).Handling)
 
-	memory := live.memory(t, path.vaultID)
-	for _, gone := range []string{path.proposal.Hash(), path.v1.Hash()} {
-		_, kept := storedVersionOf(memory, gone)
-		require.False(t, kept, "an undecided proposal on another previous version, or its entry, was kept")
-	}
+	before := live.snapshot(t)
+	require.Equal(t, vault.DroppedFor(vault.DropReasonLineageNotHeld), live.invite(t, late))
+	require.Equal(t, before, live.snapshot(t), "a dropped proposal changed what the vault holds")
 
-	_, bound := memory.NewcomerLineage(late.Hash())
-	require.False(t, bound, "the premise fails: an expired proposal was stored with its lineage")
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
 
-	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, branchLineage...).Handling)
-
-	lineage, bound := live.memory(t, path.vaultID).NewcomerLineage(late.Hash())
-	require.True(t, bound, "the lineage was not bound to the stored proposal it leads to")
-	require.Equal(t, hashes(branchLineage), hashes(lineage))
+	lineage, bound := live.memory(t, path.vaultID).NewcomerLineage(path.proposal.Hash())
+	require.True(t, bound, "the stored proposal lost its lineage")
+	require.Equal(t, hashes(path.lineage), hashes(lineage))
 }
 
 // A lineage whose first version is not of the first layout is not held: a
@@ -1231,24 +1226,22 @@ func TestAHashOnlyDepthIsFilledOnlyInItsOwnVault(t *testing.T) {
 }
 
 // A lineage whose binding a held lineage another unit is changing cannot
-// complete keeps nothing it wrote: the lineage entries it stored for the
-// proposal are rolled back, the lineage held for the vault stays as it was,
-// and the next delivery binds and holds it.
+// complete keeps nothing it wrote: the lineage entries it bound again to the
+// stored proposal are rolled back, the lineage held for the vault stays as it
+// was, and the next delivery binds and holds it.
 func TestALineageThatCannotBeHeldKeepsNothingItWrote(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
 	path := live.joinPath(t, uuid.Must(uuid.NewV7()), live.now)
 
-	branch := successor(t, path.root, live.now.Add(time.Millisecond),
-		map[uuid.UUID]chainHolder{path.y.id: path.w})
-	branchLineage := []artifacts.LineageEntry{rootEntry(path.root), live.entry(t, branch)}
-	late := successor(t, branch, live.now.Add(-2*time.Hour), map[uuid.UUID]chainHolder{path.w.id: live.self})
-
 	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
 	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
-	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, branchLineage...).Handling)
-	require.Equal(t, vault.HandlingStoredExpiredOnly, live.invite(t, late).Handling)
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
+
+	// A later delivery binds the entries again at a later instant, so a
+	// binding the unit kept would show in the rows.
+	live.now = live.now.Add(time.Minute)
 
 	before := live.snapshot(t)
 
@@ -1280,7 +1273,7 @@ func TestALineageThatCannotBeHeldKeepsNothingItWrote(t *testing.T) {
 
 	<-locked
 
-	handled, err := live.service.Lineage(t.Context(), path.vaultID, branchLineage)
+	handled, err := live.service.Lineage(t.Context(), path.vaultID, path.lineage)
 
 	require.NoError(t, unblock())
 	require.NoError(t, err)
@@ -1290,9 +1283,10 @@ func TestALineageThatCannotBeHeldKeepsNothingItWrote(t *testing.T) {
 	require.Equal(t, vault.DroppedFor(vault.DropReasonHeldLineageBusy), busy)
 	require.Equal(t, before, live.snapshot(t), "a lineage that could not be held kept what it wrote")
 
-	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, branchLineage...).Handling)
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
+	require.NotEqual(t, before, live.snapshot(t), "the next delivery bound nothing again")
 
-	_, bound := live.memory(t, path.vaultID).NewcomerLineage(late.Hash())
+	_, bound := live.memory(t, path.vaultID).NewcomerLineage(path.proposal.Hash())
 	require.True(t, bound, "the next delivery did not bind the lineage")
 }
 

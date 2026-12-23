@@ -86,13 +86,21 @@ type ExpiryNotice struct {
 // ShownState is where an invitation stands for the node's managers, as their
 // list shows it. It adds final and withdrawn to the invitation's own state:
 //
-//   - pending: it waits on the managers and they can decide it;
-//   - accepted: the managers accepted it and its version is not final yet;
-//   - rejected: the managers rejected it, or the node rejected it on its own;
-//   - expired: its deadline passed with no decision of this node;
-//   - final: the managers accepted it and the node verified that every
-//     participant did;
-//   - withdrawn: its version can no longer become the node's version.
+//   - pending: no decision of this signer, and the version is one the node
+//     could still take: it follows the node's current final version one
+//     deeper in a vault with no recorded conflict that the node still holds a
+//     seat in, or it is a proposal of a vault the node is joining. That is not
+//     a promise that a decision is accepted now: a live acceptance of another
+//     version on the same previous version, the restore mark and a deadline
+//     the expiry sweep has not recorded yet are refused when deciding;
+//   - accepted: the managers accepted it and its version is neither final nor
+//     withdrawn;
+//   - rejected: this signer rejected it, its managers or the node on its own;
+//   - expired: its deadline passed with no decision of this signer, on a
+//     version the node could otherwise still take;
+//   - final: the node made its version final, whoever decided the invitation;
+//   - withdrawn: its version is withdrawn, the managers revoked their
+//     acceptance, or it is undecided and no longer one the node could take.
 //
 // The storage derives it, with one rule for the list, its filter and its
 // count; nothing else derives it again.

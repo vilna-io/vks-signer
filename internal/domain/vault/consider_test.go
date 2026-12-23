@@ -868,6 +868,9 @@ func TestConsiderNewcomer(t *testing.T) {
 	})
 
 	earlier := sibling(joinsOnC)
+	// Its deadline and the node's rejection of it (storedAt) both lie more
+	// than the retention before the node's clock.
+	forgettable := windowed(joinsOnC, proposalCreated().Add(-3*day), time.Hour)
 
 	ofAnotherVault := joinsOnC
 	ofAnotherVault.VaultID = signer(atRiskVault)
@@ -938,9 +941,14 @@ func TestConsiderNewcomer(t *testing.T) {
 				managerRejected(earlier.Hash())),
 				joinsOtherRoot, otherLineage, self),
 			vault.OutcomeRefused, vault.ReasonRootMismatch},
-		{"newcomer, other root, no manager decision",
+		{"newcomer, other root, a node rejection it must still remember",
 			newcomer(proposed(joiningMemory(ver0), earlier, vault.VersionStatusWithdrawn,
 				nodeRejected(earlier.Hash())),
+				joinsOtherRoot, otherLineage, self),
+			vault.OutcomeRefused, vault.ReasonRootMismatch},
+		{"newcomer, other root, only a node rejection it may forget",
+			newcomer(proposed(joiningMemory(ver0), forgettable, vault.VersionStatusWithdrawn,
+				nodeRejected(forgettable.Hash())),
 				joinsOtherRoot, otherLineage, self),
 			vault.OutcomeConsidered, ""},
 		{"newcomer, marked restored", newcomer(restoredJoining(ver0), joinsOnC, lineage, self),

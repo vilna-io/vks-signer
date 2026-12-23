@@ -23,7 +23,7 @@ WITH shown AS (
     UNION ALL
     SELECT i.invitation_id,
            'replacement'::text,
-           i.vault_id,
+           w.vault_id,
            (CASE WHEN w.status = 'final' THEN 'final'
                  WHEN i.state = 'rejected' THEN 'rejected'
                  WHEN w.status = 'withdrawn' OR i.revoked_at IS NOT NULL THEN 'withdrawn'
@@ -91,7 +91,7 @@ WITH shown AS (
     UNION ALL
     SELECT i.invitation_id,
            'replacement'::text,
-           i.vault_id,
+           w.vault_id,
            i.vault_hash,
            w.sequence,
            (CASE WHEN w.status = 'final' THEN 'final'
@@ -185,7 +185,10 @@ type InvitationSelectShownRow struct {
 //   - the invitation's own state otherwise.
 //
 // InvitationCountShown repeats this rule word for word; the two change
-// together.
+// together, and a storage test holds them to one answer per invitation. The
+// vault a later version's line names is read off its version row, so a
+// narrowing to one vault is an index condition on the versions of that vault
+// rather than a filter over every invitation.
 func (q *Queries) InvitationSelectShown(ctx context.Context, db DBTX, arg InvitationSelectShownParams) ([]InvitationSelectShownRow, error) {
 	rows, err := db.Query(ctx, invitationSelectShown,
 		arg.States,

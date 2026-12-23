@@ -126,10 +126,19 @@ func (l *chainLive) invitedLaterAt(
 ) vault.Invitation {
 	t.Helper()
 
+	return l.invitedLaterAs(t, ids.NewInvitationID(), manifest, received)
+}
+
+// invitedLaterAs is invitedLaterAt under an invitation id of the caller's.
+func (l *chainLive) invitedLaterAs(
+	t *testing.T, id ids.InvitationID, manifest artifacts.VaultManifest, received time.Time,
+) vault.Invitation {
+	t.Helper()
+
 	version := l.storedValue(manifest)
 	version.ReceivedAt, version.StatusAt = received, received
 	invitation := vault.Invitation{
-		InvitationID: ids.NewInvitationID(), VaultID: version.VaultID, VaultHash: version.VaultHash,
+		InvitationID: id, VaultID: version.VaultID, VaultHash: version.VaultHash,
 		Kind: vault.InvitationKindReplacement, State: vault.InvitationStatePending,
 		ExpiresAt: version.ExpiresAt, ReceivedAt: received, CreatedAt: received, UpdatedAt: received,
 	}
@@ -540,4 +549,165 @@ type failingAccounts struct{}
 
 func (failingAccounts) SelectByVaultID(context.Context, ids.VaultID) ([]*account.Account, error) {
 	return nil, errTestDouble
+}
+
+// reject rejects a stored proposal on the node's own at its deadline, by
+// the fixture's clock.
+func (l *chainLive) rejectAtDeadline(t *testing.T, proposal artifacts.VaultManifest) {
+	t.Helper()
+
+	handled, err := l.rejections.Reject(t.Context(), proposal.Hash(), vault.RejectionCauseDeadline)
+	require.NoError(t, err)
+	require.Equal(t, vault.HandlingRejectedByNode, handled.Handling)
+}
+
+// undecidedJoining counts the joining vaults that hold no decision of either
+// kind: the ones the bound on joining vaults may evict.
+const undecidedJoining = `
+SELECT count(*) FROM vaults AS a
+WHERE a.state = 'joining'
+  AND NOT EXISTS (
+      SELECT 1 FROM vault_invitations AS i
+      WHERE i.vault_id = a.vault_id
+        AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))`
+
+// A proposal the node rejected on its own keeps the first version and the
+// lineage entries it rests on for as long as the node must remember that
+// rejection. A proposal under another first version is refused meanwhile and
+// stores nothing, and the managers' reads keep showing the rejected one. Once
+// both the rejected proposal's deadline and the rejection lie the retention
+// in the past, the other first version is taken: the rejected proposal goes
+// with everything it rested on, the vault holds no decision any more and may
+// be evicted again, and the node may reject on its own there again.
+func TestAProposalTheNodeRejectedKeepsWhatItRestsOnUntilTheRejectionIsForgotten(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vaultID := uuid.Must(uuid.NewV7())
+
+	first := live.joinPath(t, vaultID, live.now)
+	live.sendLineage(t, first.vaultID, first.lineage...)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, first.proposal).Handling)
+
+	deadline := time.UnixMilli(first.proposal.ExpiresAtUnixMs).UTC()
+	live.now = deadline.Add(time.Minute)
+	live.rejectAtDeadline(t, first.proposal)
+
+	rejected := live.invitationOf(t, first.proposal.Hash())
+	require.Equal(t, 1, live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"))
+
+	second := live.joinPath(t, vaultID, live.now)
+	require.NotEqual(t, first.root.Hash(), second.root.Hash(), "the premise fails: one first version")
+
+	// Inside the retention: refused, nothing stored, the reads unchanged.
+	live.now = live.now.Add(vault.OwnRejectionRetention - time.Minute)
+	before := live.snapshot(t)
+
+	require.Equal(t, vault.DroppedFor(vault.DropReasonRootMismatch),
+		live.sendLineage(t, second.vaultID, second.lineage...))
+	require.NotEqual(t, vault.HandlingStoredPending, live.invite(t, second.proposal).Handling)
+	require.Equal(t, before, live.snapshot(t), "a proposal under another first version changed the vault")
+
+	reads := live.reads(t, nil)
+	listed := reads.list(t, "", 100, 1)
+	require.Equal(t, []uuid.UUID{rejected.InvitationID.UUID()}, listedIDs(listed.Items))
+	require.Equal(t, "rejected", listed.Items[0].State)
+	require.Equal(t, listed.Items[0], reads.invitation(t, rejected.InvitationID))
+	require.Equal(t, 1, reads.list(t, "", 100, 1, "rejected").Total)
+
+	redelivered := live.invite(t, first.proposal)
+	require.Equal(t, vault.HandlingAnsweredStored, redelivered.Handling)
+	require.NotNil(t, redelivered.Answer, "the stored rejection is the answer")
+	require.Equal(t, rejected.NodeRejection.ArtifactBytes, redelivered.Answer.ArtifactBytes)
+
+	// Both the deadline and the rejection are the retention in the past: the
+	// other first version is taken, and what rested on the old one goes.
+	live.now = deadline.Add(time.Minute).Add(vault.OwnRejectionRetention)
+	again := second.next(t, live.self, live.now)
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, second.vaultID, second.lineage...).Handling)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, again).Handling)
+
+	memory := live.memory(t, second.vaultID)
+	require.Equal(t, second.root.Hash(), memory.Vault.VaultHash)
+
+	stored := make([]string, 0, len(memory.Versions))
+	for _, version := range memory.Versions {
+		stored = append(stored, version.VaultHash)
+	}
+
+	require.ElementsMatch(t, []string{second.v1.Hash(), again.Hash()}, stored,
+		"a row of the old first version's lineage was kept")
+	require.Zero(t, live.rows(t, "vault_invitations", "vault_hash = $1", first.proposal.Hash()))
+	require.Zero(t, live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"))
+	require.Equal(t, 1, live.rows(t, "vault_versions", "status = 'provisional'"))
+
+	listed = reads.list(t, "", 100, 1)
+	require.Len(t, listed.Items, 1)
+	require.Equal(t, again.Hash(), listed.Items[0].VaultHash)
+	require.Equal(t, "pending", listed.Items[0].State)
+
+	_, err := reads.service.FindInvitation(t.Context(), reads.principal, rejected.InvitationID)
+	require.ErrorIs(t, err, errorz.InvitationNotFound)
+
+	var undecided int
+
+	require.NoError(t, live.owner.Client(t.Context()).QueryRow(t.Context(), undecidedJoining).Scan(&undecided))
+	require.Equal(t, 1, undecided, "the vault holds no decision and the bound may evict it again")
+
+	// The slots the forgotten rejection held are free: the node rejects the
+	// new proposal at its deadline.
+	live.now = time.UnixMilli(again.ExpiresAtUnixMs).UTC().Add(time.Minute)
+	live.rejectAtDeadline(t, again)
+	require.Equal(t, 1, live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"))
+}
+
+// An invitation id names one invitation. Should a later version's invitation
+// carry the id of a vault, whose first version's invitation has that id too,
+// the lookup answers the later version's invitation, and the list shows both.
+func TestALookupByIDPrefersTheLaterVersionsInvitation(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	other := live.memberVault(t)
+	member := live.memberVault(t)
+	later := live.invitedLaterAs(t, ids.InvitationID(other.vaultID),
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}), live.now)
+
+	found := reads.invitation(t, later.InvitationID)
+	require.Equal(t, "replacement", found.Kind)
+	require.Equal(t, member.vaultID.UUID(), found.VaultID)
+
+	kinds := []string{}
+
+	for _, item := range reads.list(t, "", 100, 1).Items {
+		if item.InvitationID == other.vaultID.UUID() {
+			kinds = append(kinds, item.Kind)
+		}
+	}
+
+	require.ElementsMatch(t, []string{"vault", "replacement"}, kinds)
+}
+
+// A later version first seen after its deadline, on the version the node
+// could take next, is shown expired: no decision, nothing to revoke.
+func TestAnExpiredLaterVersionIsShownExpired(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	member := live.memberVault(t)
+	late := successor(t, member.first, live.now.Add(-2*time.Hour),
+		map[uuid.UUID]chainHolder{member.b.id: live.holder(t)})
+	require.Equal(t, vault.HandlingStoredExpiredOnly, live.invite(t, late).Handling)
+
+	listed := reads.list(t, "", 100, 1, "expired")
+	require.Len(t, listed.Items, 1)
+	require.Equal(t, late.Hash(), listed.Items[0].VaultHash)
+	require.Equal(t, "expired", listed.Items[0].State)
+	require.Empty(t, listed.Items[0].Decision)
+	require.False(t, listed.Items[0].RevocableFrom.Valid)
+	require.Zero(t, reads.list(t, "", 100, 1, "pending", "withdrawn").Total, "an expired line is shown once")
 }

@@ -28,10 +28,11 @@ import (
 //     acceptance of its own there: the lineage is held for the proposal it
 //     leads to (one per vault, the bound on held lineages evicting the
 //     oldest). In a joining vault it is also bound at once to the newest
-//     stored undecided proposal that follows its last version, taking the
-//     vault's first version from it when that differs. Its first version
-//     must be of the first layout, and must be the vault's own once its
-//     managers decided anything there;
+//     stored undecided proposal that follows its last version, when it starts
+//     at the first version the vault holds. Its first version must be of the
+//     first layout, and must be the vault's own once its managers decided
+//     anything there or while the node must still remember a rejection of
+//     its own of a proposal resting on it (vault.Memory.RootFixed);
 //   - anything else: dropped.
 func (s *Versions) Lineage(
 	ctx context.Context, vaultID ids.VaultID, entries []artifacts.LineageEntry,
@@ -102,7 +103,7 @@ func (u vaultUnit) newcomerLineage(
 		return u.holdLineage(ctx, entries)
 	case len(memory.LiveAcceptances()) > 0:
 		return vault.DroppedFor(vault.DropReasonLiveAcceptance), nil
-	case root.Hash() != memory.Vault.VaultHash && memory.HasManagerDecision():
+	case root.Hash() != memory.Vault.VaultHash && memory.RootFixed(u.now()):
 		return vault.DroppedFor(vault.DropReasonRootMismatch), nil
 	}
 
@@ -138,28 +139,25 @@ func (u vaultUnit) memberLineage(
 }
 
 // bindLineage stores a verified lineage for the newest undecided proposal of
-// a joining vault that follows its last version, taking the vault's first
-// version from the lineage when it differs. With nothing to bind to it does
-// nothing; the outcome it returns matters only with an error, when the
-// binding is given up.
+// a joining vault that follows its last version. Every stored proposal rests
+// on the first version the vault holds, so a lineage from another first
+// version leads to none of them and binds nothing; replacing the first
+// version here would take away what the vault's other proposals rest on.
+// With nothing to bind to it does nothing; the outcome it returns matters
+// only with an error, when the binding is given up.
 func (u vaultUnit) bindLineage(
 	ctx context.Context, memory vault.Memory, entries []artifacts.LineageEntry,
 ) (vault.Handled, error) {
 	held := vault.HandledAs(vault.HandlingLineageHeld)
 
 	proposal, ok := newestUndecidedOn(memory, entries[len(entries)-1].Manifest.Hash())
-	if !ok {
+	if !ok || entries[0].Manifest.Hash() != memory.Vault.VaultHash {
 		return held, nil
 	}
 
 	changedAt := u.now()
 
-	err := u.takeRoot(ctx, memory.Vault, entries[0].Manifest, changedAt)
-	if err != nil {
-		return held, err
-	}
-
-	err = u.versions.UpsertProvisional(ctx, memory.Vault.VaultID, entries[1:], proposal.VaultHash, changedAt)
+	err := u.versions.UpsertProvisional(ctx, memory.Vault.VaultID, entries[1:], proposal.VaultHash, changedAt)
 	if errors.Is(err, vault.ErrLineageEntryStored) {
 		return vault.DroppedFor(vault.DropReasonEntryStored), errDiscard
 	}

@@ -284,6 +284,36 @@ func (m Memory) HasManagerDecision() bool {
 	return false
 }
 
+// RetainsOwnRejection reports whether the vault holds a version the node
+// rejected on its own that it must still remember at now: one whose deadline
+// or rejection is not yet at or before RetentionCutoff(now). A rejection on a
+// version the memory does not hold exactly once is remembered.
+func (m Memory) RetainsOwnRejection(now time.Time) bool {
+	for _, invitation := range m.Invitations {
+		if invitation.NodeRejection == nil {
+			continue
+		}
+
+		version, ok := m.storedVersion(invitation.VaultHash)
+		if !ok || !OwnRejectionForgettable(version.ExpiresAt, invitation.NodeRejection.DecidedAt, now) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// RootFixed reports whether a joining vault's first version, and the lineage
+// entries its stored proposals rest on, must stay as they are at now: its
+// managers decided something in the vault, or the node rejected on its own a
+// proposal resting on them that it must still remember. A hub that sends
+// another first version for the vault meanwhile is refused; an honest one
+// never does, and one that does delays this node's joining the vault by at
+// most the retention after the node's last such rejection.
+func (m Memory) RootFixed(now time.Time) bool {
+	return m.HasManagerDecision() || m.RetainsOwnRejection(now)
+}
+
 // chainDepth is the depth the vault row records for the node's chain, when
 // the chain holds exactly that many links after the first version. A joined
 // vault's first version is the root of the lineage the node joined through,
