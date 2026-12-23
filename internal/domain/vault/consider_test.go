@@ -466,6 +466,22 @@ func TestConsider(t *testing.T) {
 	repeatsA := who.member(newcomerD)
 	repeatsA.EncryptionKeyFingerprint = who.member(holderA).IdentityKeyFingerprint
 
+	// V1 is stored but the node never saw it become final; the next
+	// proposal follows it.
+	onStoredV1 := valid(t, ver1, seats{seatB: who.member(newcomerE)})
+
+	otherVault := replaceC
+	otherVault.VaultID = signer(atRiskVault)
+	require.NoError(t, otherVault.Validate())
+
+	// E known as accepted exactly on C's seat after V0, and once more in a
+	// way that does not exempt it: each row fails through that match alone.
+	eHere := who.member(newcomerE)
+	exactlyHere := knownAs(eHere, seatC, vault.KnownOriginAcceptedProposal, ver0.Hash())
+	otherSeat := knownAs(eHere, seatB, vault.KnownOriginAcceptedProposal, ver0.Hash())
+	otherPrevious := knownAs(eHere, seatC, vault.KnownOriginAcceptedProposal, hashOf("another previous version"))
+	chainOnly := knownAs(eHere, seatC, vault.KnownOriginChain, "")
+
 	rekeyedE := who.member(newcomerE)
 	rekeyedE.EncryptionKeyFingerprint = fingerprintOf(signer(newcomerE), "another encryption key")
 
@@ -689,7 +705,47 @@ func TestConsider(t *testing.T) {
 			vault.OutcomeDeferred, vault.ReasonSiblingLive},
 		{"an acceptance live on another previous version", member(liveElsewhere, replaceC, self),
 			vault.OutcomeConsidered, ""},
+		{"deeper version on a stored proposal that the node never saw become final",
+			member(proposed(base, ver1, vault.VersionStatusPending), onStoredV1, self),
+			vault.OutcomeNeedLineage, vault.ReasonNotNext},
+		{"deeper version on a version withdrawn for the node",
+			member(proposed(base, ver1, vault.VersionStatusWithdrawn), onStoredV1, self),
+			vault.OutcomeNeedLineage, vault.ReasonNotNext},
+		{"proposal of another vault", member(base, otherVault, self),
+			vault.OutcomeRefused, vault.ReasonManifestInvalid},
+		{"every match counts: an acceptance on another seat beside one here",
+			member(knownBeside(base, exactlyHere, otherSeat), acceptedE, self),
+			vault.OutcomeRefused, vault.ReasonHolderNotFresh},
+		{"every match counts: an acceptance on another previous version beside one here",
+			member(knownBeside(base, exactlyHere, otherPrevious), acceptedE, self),
+			vault.OutcomeRefused, vault.ReasonHolderNotFresh},
+		{"every match counts: a chain participant known only from the memory beside an acceptance here",
+			member(knownBeside(base, exactlyHere, chainOnly), acceptedE, self),
+			vault.OutcomeRefused, vault.ReasonHolderNotFresh},
+		{"only an acceptance here, given twice", member(knownBeside(base, exactlyHere, exactlyHere), acceptedE, self),
+			vault.OutcomeConsidered, ""},
 	})
+}
+
+// knownBeside is memory that knows the given participants as well.
+func knownBeside(memory vault.Memory, known ...vault.KnownParticipant) vault.Memory {
+	memory.Known = append(slices.Clone(memory.Known), known...)
+
+	return memory
+}
+
+func knownAs(
+	participant artifacts.Participant, seat string, origin vault.KnownOrigin, previous string,
+) vault.KnownParticipant {
+	return vault.KnownParticipant{
+		SignerID:              ids.SignerID(participant.SignerID),
+		IdentityFingerprint:   participant.IdentityKeyFingerprint,
+		EncryptionFingerprint: participant.EncryptionKeyFingerprint,
+		Seat:                  seat,
+		Origin:                origin,
+		SourceVaultHash:       hashOf("a version naming " + participant.SignerID.String()),
+		PreviousVaultHash:     previous,
+	}
 }
 
 // A considered version, and one shown only as expired, names the holders it
@@ -792,6 +848,13 @@ func TestConsiderNewcomer(t *testing.T) {
 
 	earlier := sibling(joinsOnC)
 
+	ofAnotherVault := joinsOnC
+	ofAnotherVault.VaultID = signer(atRiskVault)
+	require.NoError(t, ofAnotherVault.Validate())
+
+	joinedAtV1 := valid(t, ver0, seats{seatC: who.member(newcomerD)})
+	joinedAtV1.CreatedAtUnixMs -= 1000
+
 	runConsiderCases(t, []considerCase{
 		{"newcomer, genuine lineage", newcomer(vault.Memory{}, joinsOnC, lineage, self), vault.OutcomeConsidered, ""},
 		{"newcomer, genuine lineage of two versions", newcomer(vault.Memory{}, joinsFive, fiveLineage, self),
@@ -873,7 +936,28 @@ func TestConsiderNewcomer(t *testing.T) {
 		{"newcomer, first seen after its deadline",
 			at(newcomer(vault.Memory{}, joinsOnC, lineage, self), time.UnixMilli(joinsOnC.ExpiresAtUnixMs)),
 			vault.OutcomeExpiredOnly, vault.ReasonDeadlinePassed},
+		{"newcomer, proposal of another vault than the joining row",
+			newcomer(joiningMemory(ver0), ofAnotherVault, lineage, self),
+			vault.OutcomeRefused, vault.ReasonManifestInvalid},
+		{"invited row is no newcomer", newcomer(rowIn(ver0, vault.StateInvited), joinsOnC, lineage, self),
+			vault.OutcomeRefused, vault.ReasonNotNext},
+		{"rejected row is no newcomer", newcomer(rowIn(ver0, vault.StateRejected), joinsOnC, lineage, self),
+			vault.OutcomeRefused, vault.ReasonNotNext},
+		{"expired row is no newcomer", newcomer(rowIn(ver0, vault.StateExpired), joinsOnC, lineage, self),
+			vault.OutcomeRefused, vault.ReasonNotNext},
+		// The node joined at V1, so a proposal on V0 forks below it, whatever
+		// lineage comes along; on the newcomer path it would be considered.
+		{"joined row is never judged on a lineage", newcomer(joinedMemory(ver0, joinedAtV1), joinsOnC, lineage, self),
+			vault.OutcomeRefused, vault.ReasonForkBelow},
 	})
+}
+
+// rowIn is a vault whose first version is root, in state.
+func rowIn(root artifacts.VaultManifest, state vault.State) vault.Memory {
+	memory := joiningMemory(root)
+	memory.Vault.State = state
+
+	return memory
 }
 
 // Where one input fails two rules, the earlier rule decides: a later one

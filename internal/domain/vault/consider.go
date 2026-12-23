@@ -80,6 +80,9 @@ type Verdict struct {
 // proposed version, the node itself and the instant by its clock. Lineage is
 // read only for a node that is not yet in the vault: the lineage bound to the
 // proposal, rebuilt from the node's own storage.
+//
+// The caller loads Memory by the proposal's vault id; Consider refuses a
+// proposal of another vault than the row the memory holds.
 type ConsiderInput struct {
 	Memory   Memory
 	Proposed artifacts.VaultManifest
@@ -97,16 +100,18 @@ type ConsiderInput struct {
 // must never come back as deferred or expired. For a node that holds the
 // vault (a row in any state but joining) they are, in order:
 //
-//   - the proposal is a valid later version within the deepest sequence the
-//     node stores (manifest_invalid; a first version is first_version);
+//   - the proposal is a valid later version of the memory's vault within the
+//     deepest sequence the node stores (manifest_invalid; a first version is
+//     first_version);
 //   - the node still holds a seat in the vault (membership_replaced);
 //   - the proposal is not withdrawn for the node (withdrawn);
 //   - the vault is not marked as restored from a backup (restored_from_backup);
 //   - the node recorded no conflict in the vault (conflict_recorded);
 //   - the proposal follows the node's current final version, one sequence
 //     deeper. A proposal on an earlier version of the node's chain is a fork
-//     below it (fork_below); one deeper still on a version the node never
-//     saw needs the lineage (need_lineage, not_next); anything else, a node
+//     below it (fork_below); one deeper still whose previous version is not
+//     on the node's chain needs the lineage (need_lineage, not_next),
+//     whatever else the memory holds about that version; anything else, a node
 //     with no current final version included, is not_next;
 //   - the library's successor conditions between the current final version
 //     and the proposal (artifacts.CheckSuccessor, its rule as the reason);
@@ -121,8 +126,9 @@ type ConsiderInput struct {
 //
 // A node that is not yet in the vault (no row, or a row in state joining)
 // judges the proposal on Lineage instead of a chain of its own, in order: the
-// proposal is a valid later version, not withdrawn for the node, in a vault
-// not marked as restored; the lineage leads to the proposal
+// proposal is a valid later version (of the row's vault, when there is a
+// row), not withdrawn for the node, in a vault not marked as restored; the
+// lineage leads to the proposal
 // (CheckNewcomerLineage: with no lineage need_lineage, otherwise refused, both
 // lineage_mismatch); its root is the one the row holds unless the managers
 // decided nothing in the vault yet (root_mismatch); the successor conditions
@@ -233,11 +239,11 @@ func (e *evaluation) shown(outcome Outcome, reason Reason) Verdict {
 }
 
 // validLaterVersion: the proposal passes the library's validation, is of the
-// layout of later versions and lies within the deepest sequence the node
-// stores. It runs first, so every later rule reads seats and holders of a
-// manifest that is valid.
+// layout of later versions, lies within the deepest sequence the node stores
+// and belongs to the vault the memory holds. It runs first, so every later
+// rule reads seats and holders of a manifest that is valid.
 func validLaterVersion(run *evaluation) (Verdict, bool) {
-	proposed := run.in.Proposed
+	proposed, row := run.in.Proposed, run.in.Memory.Vault
 
 	if proposed.Validate() != nil {
 		return refused(ReasonManifestInvalid)
@@ -247,7 +253,13 @@ func validLaterVersion(run *evaluation) (Verdict, bool) {
 		return refused(ReasonFirstVersion)
 	}
 
+	// Validate already refuses both today; the check stays as a second line
+	// in case the library's own layouts or sequence bound move.
 	if proposed.Version != artifacts.VaultManifestVersion2 || proposed.Sequence > MaxSequence {
+		return refused(ReasonManifestInvalid)
+	}
+
+	if row != nil && ids.VaultID(proposed.VaultID) != row.VaultID {
 		return refused(ReasonManifestInvalid)
 	}
 
@@ -299,9 +311,11 @@ func noConflictRecorded(run *evaluation) (Verdict, bool) {
 // followsCurrentFinal: the proposal names the node's current final version as
 // its predecessor and is one sequence deeper. A node with no current final
 // version follows nothing. A proposal on an earlier version of the chain
-// would fork the vault's history below the node; a deeper proposal on a
-// version the memory does not hold at all may follow versions that became
-// final without the node, which only the lineage can show.
+// would fork the vault's history below the node. A proposal more than one
+// sequence deeper whose previous version is not on the node's chain may
+// follow versions that became final without the node, or a fork; only the
+// lineage shows which, so the node asks for it, whatever the memory holds
+// about that previous version otherwise. Asking stores nothing.
 func followsCurrentFinal(run *evaluation) (Verdict, bool) {
 	memory, proposed := run.in.Memory, run.in.Proposed
 
@@ -328,8 +342,9 @@ func followsCurrentFinal(run *evaluation) (Verdict, bool) {
 		}
 	}
 
-	if held, _ := memory.versionsWithHash(proposed.PreviousVaultHash); held == 0 &&
-		proposed.Sequence > current.Sequence+1 {
+	// Every earlier chain version was ruled out above, so the previous
+	// version is on the chain only if it is the current final one.
+	if proposed.Sequence > current.Sequence+1 && proposed.PreviousVaultHash != current.VaultHash {
 		return decided(OutcomeNeedLineage, ReasonNotNext)
 	}
 
