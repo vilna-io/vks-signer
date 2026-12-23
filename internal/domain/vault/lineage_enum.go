@@ -11,6 +11,68 @@ import (
 )
 
 const (
+	// ChainChangeMadeFinal is a ChainChange of type made_final.
+	ChainChangeMadeFinal ChainChange = "made_final"
+	// ChainChangeWithdrawn is a ChainChange of type withdrawn.
+	ChainChangeWithdrawn ChainChange = "withdrawn"
+	// ChainChangeConflictRecorded is a ChainChange of type conflict_recorded.
+	ChainChangeConflictRecorded ChainChange = "conflict_recorded"
+	// ChainChangeRemovedOnly is a ChainChange of type removed_only.
+	ChainChangeRemovedOnly ChainChange = "removed_only"
+	// ChainChangeConflictAtCap is a ChainChange of type conflict_at_cap.
+	ChainChangeConflictAtCap ChainChange = "conflict_at_cap"
+	// ChainChangeConflictKnown is a ChainChange of type conflict_known.
+	ChainChangeConflictKnown ChainChange = "conflict_known"
+	// ChainChangeNothingChanged is a ChainChange of type nothing_changed.
+	ChainChangeNothingChanged ChainChange = "nothing_changed"
+)
+
+var ErrInvalidChainChange = errors.New("not a valid ChainChange")
+
+// ChainChangeValues returns a list of the values for ChainChange
+func ChainChangeValues() []ChainChange {
+	return []ChainChange{
+		ChainChangeMadeFinal,
+		ChainChangeWithdrawn,
+		ChainChangeConflictRecorded,
+		ChainChangeRemovedOnly,
+		ChainChangeConflictAtCap,
+		ChainChangeConflictKnown,
+		ChainChangeNothingChanged,
+	}
+}
+
+// String implements the Stringer interface.
+func (x ChainChange) String() string {
+	return string(x)
+}
+
+// IsValid provides a quick way to determine if the typed value is
+// part of the allowed enumerated values
+func (x ChainChange) IsValid() bool {
+	_, err := ParseChainChange(string(x))
+	return err == nil
+}
+
+var _ChainChangeValue = map[string]ChainChange{
+	"made_final":        ChainChangeMadeFinal,
+	"withdrawn":         ChainChangeWithdrawn,
+	"conflict_recorded": ChainChangeConflictRecorded,
+	"removed_only":      ChainChangeRemovedOnly,
+	"conflict_at_cap":   ChainChangeConflictAtCap,
+	"conflict_known":    ChainChangeConflictKnown,
+	"nothing_changed":   ChainChangeNothingChanged,
+}
+
+// ParseChainChange attempts to convert a string to a ChainChange.
+func ParseChainChange(name string) (ChainChange, error) {
+	if x, ok := _ChainChangeValue[name]; ok {
+		return x, nil
+	}
+	return ChainChange(""), fmt.Errorf("%s is %w", name, ErrInvalidChainChange)
+}
+
+const (
 	// LineageRelationEqual is a LineageRelation of type equal.
 	LineageRelationEqual LineageRelation = "equal"
 	// LineageRelationPrefix is a LineageRelation of type prefix.

@@ -24,6 +24,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
@@ -192,7 +193,7 @@ func TestAFinalVersionRemovingAHolderRefusesItsSessions(t *testing.T) {
 }
 
 // Once a version that removed this node is final, the node takes part in no
-// session of the vault, with any quorum, and admits no new account in it.
+// session of the vault, with any quorum.
 func TestAFinalVersionRemovingThisNodeEndsItsPartInTheVault(t *testing.T) {
 	t.Parallel()
 
@@ -205,34 +206,73 @@ func TestAFinalVersionRemovingThisNodeEndsItsPartInTheVault(t *testing.T) {
 	for _, quorum := range [][]chainHolder{{vlt.a, vlt.b}, {vlt.a, vlt.c}, {vlt.a, vlt.b, vlt.c}} {
 		vlt.requireRefused(t, quorum...)
 	}
+}
 
-	settings := postgres.NewSettingsRepo(live.owner)
+// lifecycle is the signer process's account admission over its own role.
+func (l *chainLive) lifecycle(t *testing.T) *accountservice.Lifecycle {
+	t.Helper()
+
+	settings := postgres.NewSettingsRepo(l.owner)
 	name, err := domainsettings.ParseName("signer-01")
 	require.NoError(t, err)
-	require.NoError(t, settings.SetName(t.Context(), name, live.now))
-	require.NoError(t, settings.SetMaxAccounts(t.Context(), 1000, live.now))
+	require.NoError(t, settings.SetName(t.Context(), name, l.now))
+	require.NoError(t, settings.SetMaxAccounts(t.Context(), 1000, l.now))
 
-	lifecycle := accountservice.NewLifecycle(accountservice.LifecycleParams{
-		Manager:     live.workerUnit,
-		Accounts:    postgres.NewAccountRepo(live.worker),
-		Vaults:      postgres.NewVaultVersionRepo(live.worker),
-		Settings:    postgres.NewSettingsRepo(live.worker),
-		Auditor:     auditservice.NewChain(postgres.NewAuditEventRepo(live.worker), live.identity),
+	return accountservice.NewLifecycle(accountservice.LifecycleParams{
+		Manager:     l.workerUnit,
+		Accounts:    postgres.NewAccountRepo(l.worker),
+		Vaults:      postgres.NewVaultVersionRepo(l.worker),
+		Settings:    postgres.NewSettingsRepo(l.worker),
+		Auditor:     auditservice.NewChain(postgres.NewAuditEventRepo(l.worker), l.identity),
 		Materials:   nil,
 		Epochs:      nil,
-		Descriptors: guardBackend{steps: vlt.steps},
-		Now:         func() time.Time { return live.now },
+		Descriptors: guardBackend{steps: &atomic.Int64{}},
+		Now:         func() time.Time { return l.now },
 	})
+}
 
-	for _, version := range []string{vlt.first.Hash(), next.Hash()} {
-		manifest := vlt.account
-		manifest.AccountID = uuid.Must(uuid.NewV7())
-		manifest.VaultHash = version
-		require.NoError(t, manifest.Validate())
+// accountOf is a new account manifest under the vault version.
+func (l *chainLive) accountOf(t *testing.T, version artifacts.VaultManifest) artifacts.AccountManifest {
+	t.Helper()
 
-		_, err = lifecycle.Admit(t.Context(), manifest)
-		require.ErrorIs(t, err, errorz.VaultStateInvalid, "a node that gave up its seat admitted an account")
+	descriptor := guardDescriptor()
+	manifest := artifacts.AccountManifest{
+		Version: artifacts.AccountManifestVersion, AccountID: uuid.Must(uuid.NewV7()), VaultHash: version.Hash(),
+		AddressFormat: protocol.AddressFormatEVM,
+		Protocol: artifacts.ProtocolBlock{
+			Suite: descriptor.Suite, Scheme: descriptor.Scheme, Curve: descriptor.Curve,
+			Backend: descriptor.Backend, BackendVersion: descriptor.Version,
+		},
+		CreatedAtUnixMs: l.now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: l.now.Add(time.Hour).UnixMilli(),
 	}
+	require.NoError(t, manifest.Validate())
+
+	return manifest
+}
+
+// A node that gave up its seat through a version it could not make final --
+// one deeper than its current final version, which it had rejected -- takes
+// no new account in the vault, although that vault's current version is
+// still a first version, under which a vault where the node kept its seat
+// takes one.
+func TestAConflictThatRemovedThisNodeRefusesANewAccount(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	lifecycle := live.lifecycle(t)
+
+	kept := live.memberVault(t)
+	_, err := lifecycle.Admit(t.Context(), live.accountOf(t, kept.first))
+	require.NoError(t, err, "a vault whose current version is a first version took no account")
+
+	left := live.memberVault(t)
+	removing := successor(t, left.first, live.now, map[uuid.UUID]chainHolder{left.a.id: live.holder(t)})
+	live.stored(t, removing, vault.VersionStatusWithdrawn)
+	require.NoError(t, live.recordConflict(t, live.entry(t, removing)))
+	require.Equal(t, vault.MembershipReplaced, live.vault(t, left.vaultID).Membership)
+
+	_, err = lifecycle.Admit(t.Context(), live.accountOf(t, left.first))
+	require.ErrorIs(t, err, errorz.VaultStateInvalid, "a node that gave up its seat admitted an account")
 
 	var accounts int
 	require.NoError(t, live.owner.Client(t.Context()).QueryRow(t.Context(), `SELECT count(*) FROM accounts`).

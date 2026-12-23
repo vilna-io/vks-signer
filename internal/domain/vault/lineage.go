@@ -100,3 +100,23 @@ func CheckNewcomerLineage(entries []artifacts.LineageEntry, proposed artifacts.V
 
 	return nil
 }
+
+// ChainChange says what one change of a vault's chain did with one version
+// for this node:
+//
+//   - made_final: the version became final, and the chain reaches it;
+//   - withdrawn: the version can no longer become final;
+//   - conflict_recorded: the version and the node's own final version of its
+//     depth were recorded as a conflict, new;
+//   - removed_only: the holders the version removed were recorded as
+//     removed, and nothing else: the node has no own final version at its
+//     depth, or the version forks off the node's chain;
+//   - conflict_at_cap: as conflict_recorded, but the vault already holds
+//     MaxConflictsPerVault conflicts, so only the removed holders were
+//     recorded;
+//   - conflict_known: the same conflict was recorded before;
+//   - nothing_changed: the version was withdrawn already, or the lineage
+//     added nothing to the chain.
+//
+// ENUM(made_final, withdrawn, conflict_recorded, removed_only, conflict_at_cap, conflict_known, nothing_changed)
+type ChainChange string

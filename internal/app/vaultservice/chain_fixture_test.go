@@ -108,11 +108,25 @@ type chainLive struct {
 	reporter   *recordingReporter
 	auditor    vaultservice.AuditAppender
 	reportTo   vaultservice.ConflictReporter
+	manager    vaultservice.Manager
 	service    *vaultservice.Versions
+
+	// outcome is what the last change a helper below ran did.
+	outcome vaultservice.ChainOutcome
 }
+
+// chainChange is one change run in a unit of chain changes.
+type chainChange func(
+	ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory,
+) (vaultservice.ChainOutcome, error)
 
 // chainOption changes what newChainLive composes.
 type chainOption func(*chainLive)
+
+// withManager wraps the signer process's transaction manager.
+func withManager(wrap func(vaultservice.Manager) vaultservice.Manager) chainOption {
+	return func(live *chainLive) { live.manager = wrap(live.manager) }
+}
 
 // withAuditor wraps the real audit chain.
 func withAuditor(wrap func(vaultservice.AuditAppender) vaultservice.AuditAppender) chainOption {
@@ -150,12 +164,14 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 		auditor:  auditservice.NewChain(postgres.NewAuditEventRepo(worker), identity),
 	}
 	live.reportTo = live.reporter
+	live.manager = live.workerUnit
 
 	for _, option := range options {
 		option(live)
 	}
 
 	live.service, err = vaultservice.NewVersions(vaultservice.VersionsParams{
+		Manager:  live.manager,
 		Versions: postgres.NewVaultVersionRepo(worker), Records: postgres.NewVaultVersionRepo(worker),
 		Vaults:  postgres.NewVaultRepo(worker),
 		Auditor: live.auditor, Identity: identity, Reporter: live.reportTo,
@@ -176,61 +192,61 @@ func (l *chainLive) holder(t *testing.T) chainHolder {
 	return made
 }
 
-// change runs fn in one signer-process unit, after the vault lock and with
-// the memory read under it, the way every caller of the chain changes does.
-func (l *chainLive) change(
-	t *testing.T, vaultID ids.VaultID, fn func(ctx context.Context, m vault.Memory) error,
-) error {
+// change runs fn as one unit of chain changes, the only way the signer
+// process reaches them, and keeps its outcome.
+func (l *chainLive) change(t *testing.T, vaultID ids.VaultID, fn chainChange) error {
 	t.Helper()
 
-	vaults := postgres.NewVaultRepo(l.worker)
-	versions := postgres.NewVaultVersionRepo(l.worker)
+	outcome, err := vaultservice.RunChain(t.Context(), l.service, vaultID, fn)
+	l.outcome = outcome
 
-	return l.workerUnit.Do(t.Context(), func(ctx context.Context) error {
-		_, _, err := vaults.GetLockByVaultID(ctx, vaultID)
-		if err != nil {
-			return err
-		}
-
-		memory, err := versions.LoadMemory(ctx, vaultID)
-		if err != nil {
-			return err
-		}
-
-		return fn(ctx, memory)
-	})
+	return err
 }
 
 func (l *chainLive) makeFinal(t *testing.T, entry artifacts.LineageEntry) error {
 	t.Helper()
 
-	return l.change(t, ids.VaultID(entry.Manifest.VaultID), func(ctx context.Context, m vault.Memory) error {
-		return vaultservice.MakeFinal(ctx, l.service, m, entry)
-	})
+	return l.change(t, ids.VaultID(entry.Manifest.VaultID),
+		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+			return vaultservice.MakeFinal(ctx, unit, m, entry)
+		})
 }
 
 func (l *chainLive) recordConflict(t *testing.T, entry artifacts.LineageEntry) error {
 	t.Helper()
 
-	return l.change(t, ids.VaultID(entry.Manifest.VaultID), func(ctx context.Context, m vault.Memory) error {
-		return vaultservice.RecordConflict(ctx, l.service, m, entry)
-	})
+	return l.change(t, ids.VaultID(entry.Manifest.VaultID),
+		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+			return vaultservice.RecordConflict(ctx, unit, m, entry)
+		})
 }
 
 func (l *chainLive) withdraw(t *testing.T, version artifacts.VaultManifest, cause vault.WithdrawalCause) error {
 	t.Helper()
 
-	return l.change(t, ids.VaultID(version.VaultID), func(ctx context.Context, m vault.Memory) error {
-		return vaultservice.Withdraw(ctx, l.service, m, version.Hash(), cause)
-	})
+	return l.change(t, ids.VaultID(version.VaultID),
+		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+			return vaultservice.Withdraw(ctx, unit, m, version.Hash(), cause)
+		})
 }
 
 func (l *chainLive) applyLineage(t *testing.T, entries ...artifacts.LineageEntry) error {
 	t.Helper()
 
-	return l.change(t, ids.VaultID(entries[0].Manifest.VaultID), func(ctx context.Context, m vault.Memory) error {
-		return vaultservice.ApplyMemberLineage(ctx, l.service, m, entries)
-	})
+	return l.change(t, ids.VaultID(entries[0].Manifest.VaultID),
+		func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+			return vaultservice.ApplyMemberLineage(ctx, unit, m, entries)
+		})
+}
+
+// changed is the outcome the last change named for each version.
+func (l *chainLive) changed() map[string]vault.ChainChange {
+	changed := map[string]vault.ChainChange{}
+	for _, version := range l.outcome.Changes {
+		changed[version.VaultHash] = version.Change
+	}
+
+	return changed
 }
 
 // ── manifests and entries ────────────────────────────────────────────────
@@ -414,12 +430,8 @@ func (l *chainLive) seed(t *testing.T, vaultID ids.VaultID, fn func(ctx context.
 func (l *chainLive) stored(t *testing.T, manifest artifacts.VaultManifest, status vault.VersionStatus) vault.Version {
 	t.Helper()
 
-	version := vault.Version{
-		VaultID: ids.VaultID(manifest.VaultID), VaultHash: manifest.Hash(), Sequence: manifest.Sequence,
-		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: status,
-		ExpiresAt:  time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(),
-		ReceivedAt: l.now.Add(-time.Minute), StatusAt: l.now.Add(-time.Minute),
-	}
+	version := l.storedValue(manifest)
+	version.Status = status
 
 	if status == vault.VersionStatusWithdrawn {
 		version.WithdrawalCause = null.From(vault.WithdrawalCauseRejected)
@@ -430,6 +442,17 @@ func (l *chainLive) stored(t *testing.T, manifest artifacts.VaultManifest, statu
 	})
 
 	return version
+}
+
+// storedValue is a later version as the signer process stores one it
+// received, pending.
+func (l *chainLive) storedValue(manifest artifacts.VaultManifest) vault.Version {
+	return vault.Version{
+		VaultID: ids.VaultID(manifest.VaultID), VaultHash: manifest.Hash(), Sequence: manifest.Sequence,
+		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: vault.VersionStatusPending,
+		ExpiresAt:  time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(),
+		ReceivedAt: l.now.Add(-time.Minute), StatusAt: l.now.Add(-time.Minute),
+	}
 }
 
 // invited stores a later version pending with its invitation.

@@ -17,8 +17,7 @@ import (
 // ErrChainRefused reports a change of a vault's chain this node does not make:
 // a version that does not verify, does not follow the node's current final
 // version, does not lead from the lineage the node stored for it, or cannot
-// be placed against the node's chain. Nothing is changed by a refusal, so the
-// caller's transaction may go on.
+// be placed against the node's chain. A refusal writes nothing.
 var ErrChainRefused = errors.New("the vault chain does not take this change")
 
 // Versions is the signer process's record of how each vault's chain of
@@ -28,15 +27,19 @@ var ErrChainRefused = errors.New("the vault chain does not take this change")
 // vault and of this node giving up its seat, which the session checks read to
 // refuse sessions.
 //
-// Every method runs inside the caller's transaction, which holds the vault's
-// row lock and loaded the memory it passes after taking it. Each method takes
-// that lock again before its first write -- a lock the transaction already
-// holds returns at once -- and refuses a memory whose vault row no longer
-// matches the locked one, so a call made without the lock waits for it and a
-// memory read before it is never acted on.
+// The changes are reached only through one unit (runChain), which owns their
+// transaction: it locks the vault row, reads the node's memory of the vault
+// after taking the lock and hands that memory to the change, commits, and
+// reports the conflicts the change recorded only after the commit. A memory
+// the unit hands over is therefore never older than the lock. Each change
+// also compares the vault row of the memory it is given with the locked row
+// and refuses one that differs, which catches a memory the change was handed
+// from elsewhere when the vault row moved since; it cannot see a memory whose
+// row is unchanged while other rows of the vault moved.
 //
 // Kind: worker-facing surface.
 type Versions struct {
+	manager  Manager
 	versions VersionStore
 	records  VaultRecords
 	vaults   ChainVaults
@@ -89,6 +92,7 @@ type ChainVaults interface {
 
 // VersionsParams is NewVersions' argument.
 type VersionsParams struct {
+	Manager  Manager
 	Versions VersionStore
 	Records  VaultRecords
 	Vaults   ChainVaults
@@ -103,6 +107,8 @@ type VersionsParams struct {
 // report it to, is refused at composition rather than at the first change.
 func NewVersions(p VersionsParams) (*Versions, error) {
 	switch {
+	case p.Manager == nil:
+		return nil, werr.Wrapf(errorz.BackendFailure, "the transaction manager is required")
 	case p.Versions == nil:
 		return nil, werr.Wrapf(errorz.BackendFailure, "the version store is required")
 	case p.Records == nil:
@@ -120,7 +126,7 @@ func NewVersions(p VersionsParams) (*Versions, error) {
 	}
 
 	return &Versions{
-		versions: p.Versions, records: p.Records, vaults: p.Vaults, auditor: p.Auditor, identity: p.Identity,
-		reporter: p.Reporter, now: p.Now,
+		manager: p.Manager, versions: p.Versions, records: p.Records, vaults: p.Vaults,
+		auditor: p.Auditor, identity: p.Identity, reporter: p.Reporter, now: p.Now,
 	}, nil
 }
