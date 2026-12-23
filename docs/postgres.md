@@ -9,8 +9,8 @@ one-shot migrator before starting the worker and API.
 
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
-| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Cannot read `key_material`. |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Cannot insert or update manager verdicts or revocations. |
+| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Reads the public columns of recovery keys and verified announcements, backup accounts, rounds and their key sets, and which copies are held by hash. Cannot read `key_material`, a sealed recovery key, an announcement's bytes, a copy's bytes or the backup pins. |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. Cannot insert or update manager verdicts or revocations, or update or delete a recovery key. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -125,6 +125,39 @@ and lineages held until their version arrives. The API capability reads them
 no role updates or deletes a known or removed participant or a conflict.
 
 The downs of 000026 to 000028 refuse while their tables hold rows.
+
+Migrations 000029 to 000031 keep the node's share backups. They add tables
+only; nothing a previous release reads or writes changes.
+
+Migration 000029 adds `recovery_keys`, the node's own recovery key per vault
+and issue with its sealed private key and its signed announcement, and
+`recovery_keys_seen`, the newest announcement the node verified from each
+other holder of a vault. The signer capability inserts recovery keys and
+neither role updates or deletes one; it inserts and updates the verified
+announcements. The API capability reads the vault, issue, public key and
+creation time of a recovery key and the vault, signer, issue and held issues
+of an announcement, never a sealed key or an announcement's bytes.
+
+Migration 000030 adds `backup_accounts`, the greatest round and the newest
+confirmed round of each account the node backs up, `backup_rounds`, one row
+per account and round with its vault version, key set hash, certificate and
+state (`started`, `attested`, `confirmed`), and `backup_round_keys`, the
+recovery key set of a round by seat, deleted with its round. An account has at
+most one `started` round, and a round's state fixes which of its attestation
+and result columns are set. The signer capability inserts, moves forward and
+deletes rounds; the API capability reads the accounts, the key sets and the
+round columns that identify a round, its hashes, certificate and state, never
+the node's own copy, an attestation or a result.
+
+Migration 000031 adds `backup_copies`, the verified signed copies the node
+holds by account, round and seat, and `backup_pins`, the public share first
+verified for each account and seat. A round cannot be deleted while it holds
+a copy. The signer capability inserts and deletes copies, inserts pins and
+updates only their mismatch time; the API capability reads which
+copies are held and their hashes, never a copy's bytes, and nothing of the
+pins.
+
+The downs of 000029 to 000031 refuse while their tables hold rows.
 
 Two restores are supported: a full restore of a dump into a new database, as
 described under coordinated backup and restore, and a data-only restore run by

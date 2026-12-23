@@ -527,6 +527,123 @@ Table "vault_pending_lineages" {
   }
 }
 
+Table "recovery_keys" {
+  "vault_id" uuid [not null]
+  "issue" int8 [not null, check: `issue >= 1`]
+  "public_key" bytea [not null, check: `(octet_length(public_key) >= 1) AND (octet_length(public_key) <= 1024)`]
+  "sealed_private_key" bytea [not null]
+  "announcement_canonical" bytea [not null]
+  "announcement_signature" bytea [not null, check: `octet_length(announcement_signature) = 64`]
+  "created_at" timestamptz [not null]
+
+  Indexes {
+    (vault_id, issue) [pk, type: btree, name: "recovery_keys_pkey"]
+    (vault_id, public_key) [type: btree, unique, name: "recovery_keys_public_key_key"]
+  }
+}
+
+Table "recovery_keys_seen" {
+  "vault_id" uuid [not null]
+  "signer_id" uuid [not null]
+  "issue" int8 [not null, check: `issue >= 1`]
+  "public_key" bytea [not null, check: `(octet_length(public_key) >= 1) AND (octet_length(public_key) <= 1024)`]
+  "held_issues" "int8[]" [not null, check: `(cardinality(held_issues) >= 1) AND (cardinality(held_issues) <= 64)`]
+  "announcement_canonical" bytea [not null]
+  "announcement_signature" bytea [not null, check: `octet_length(announcement_signature) = 64`]
+  "raised_at" timestamptz [not null]
+  "conflict_recorded_at" timestamptz
+  "updated_at" timestamptz [not null]
+
+  Indexes {
+    (vault_id, signer_id) [pk, type: btree, name: "recovery_keys_seen_pkey"]
+  }
+}
+
+Table "backup_accounts" {
+  "account_id" uuid [pk, not null]
+  "vault_id" uuid [not null]
+  "greatest_round_id" uuid [not null]
+  "confirmed_round_id" uuid
+  "confirmed_target" text
+  "updated_at" timestamptz [not null]
+
+  Checks {
+    `(confirmed_round_id IS NULL) = (confirmed_target IS NULL)` [name: 'backup_accounts_confirmed_shape_check']
+  }
+}
+
+Table "backup_rounds" {
+  "account_id" uuid [unique, not null]
+  "round_id" uuid [not null]
+  "vault_id" uuid [not null]
+  "vault_hash" text [not null, check: `(char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text)`]
+  "key_set_hash" text [not null, check: `(char_length(key_set_hash) = 71) AND ("left"(key_set_hash, 7) = 'sha256:'::text)`]
+  "certificate_hash" text [not null, check: `(char_length(certificate_hash) = 71) AND ("left"(certificate_hash, 7) = 'sha256:'::text)`]
+  "certificate_file" bytea
+  "state" text [not null, check: `state = ANY (ARRAY['started'::text, 'attested'::text, 'confirmed'::text])`]
+  "own_copy_canonical" bytea
+  "own_copy_signature" bytea
+  "attestation_canonical" bytea
+  "attestation_signature" bytea
+  "result_canonical" bytea
+  "started_at" timestamptz [not null]
+  "attested_at" timestamptz
+  "confirmed_at" timestamptz
+
+  Checks {
+    `(own_copy_canonical IS NULL) = (own_copy_signature IS NULL)` [name: 'backup_rounds_own_copy_shape_check']
+    `((state = 'started'::text) = (attestation_canonical IS NULL)) AND ((attestation_canonical IS NULL) = (attestation_signature IS NULL)) AND ((attestation_canonical IS NULL) = (attested_at IS NULL))` [name: 'backup_rounds_attestation_shape_check']
+    `((state = 'confirmed'::text) = (result_canonical IS NOT NULL)) AND ((result_canonical IS NULL) = (confirmed_at IS NULL))` [name: 'backup_rounds_result_shape_check']
+  }
+
+  Indexes {
+    (account_id, round_id) [pk, type: btree, name: "backup_rounds_pkey"]
+    (vault_id, state) [type: btree, name: "backup_rounds_vault_idx"]
+  }
+}
+
+Table "backup_round_keys" {
+  "account_id" uuid [not null]
+  "round_id" uuid [not null]
+  "seat" text [not null]
+  "signer_id" uuid [not null]
+  "issue" int8 [not null, check: `issue >= 1`]
+  "public_key" bytea [not null, check: `(octet_length(public_key) >= 1) AND (octet_length(public_key) <= 1024)`]
+
+  Indexes {
+    (account_id, round_id, seat) [pk, type: btree, name: "backup_round_keys_pkey"]
+  }
+}
+
+Table "backup_copies" {
+  "account_id" uuid [not null]
+  "round_id" uuid [not null]
+  "seat" text [not null]
+  "signer_id" uuid [not null]
+  "backup_hash" text [not null, check: `(char_length(backup_hash) = 71) AND ("left"(backup_hash, 7) = 'sha256:'::text)`]
+  "own_public_share" bytea [not null, check: `octet_length(own_public_share) = 33`]
+  "canonical" bytea [not null, check: `(octet_length(canonical) >= 1) AND (octet_length(canonical) <= 270336)`]
+  "identity_signature" bytea [not null, check: `octet_length(identity_signature) = 64`]
+  "stored_at" timestamptz [not null]
+
+  Indexes {
+    (account_id, round_id, seat) [pk, type: btree, name: "backup_copies_pkey"]
+    (account_id, seat, round_id) [type: btree, name: "backup_copies_seat_idx"]
+  }
+}
+
+Table "backup_pins" {
+  "account_id" uuid [not null]
+  "seat" text [not null]
+  "own_public_share" bytea [not null, check: `octet_length(own_public_share) = 33`]
+  "pinned_at" timestamptz [not null]
+  "mismatch_recorded_at" timestamptz
+
+  Indexes {
+    (account_id, seat) [pk, type: btree, name: "backup_pins_pkey"]
+  }
+}
+
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]
 
 Ref "account_epochs_account_fkey":"accounts"."account_id" <? "account_epochs"."account_id" [delete: restrict]
@@ -553,11 +670,25 @@ Ref "auth_totp_session_id_user_id_fkey":"auth_sessions".("session_id", "user_id"
 
 Ref "auth_totp_user_id_fkey":"auth_users"."user_id" <? "auth_totp"."user_id"
 
+Ref "backup_accounts_vault_fkey":"vaults"."vault_id" <? "backup_accounts"."vault_id" [delete: restrict]
+
+Ref "backup_copies_round_fkey":"backup_rounds".("account_id", "round_id") <? "backup_copies".("account_id", "round_id") [delete: restrict]
+
+Ref "backup_pins_account_fkey":"backup_accounts"."account_id" <? "backup_pins"."account_id" [delete: restrict]
+
+Ref "backup_round_keys_round_fkey":"backup_rounds".("account_id", "round_id") <? "backup_round_keys".("account_id", "round_id") [delete: cascade]
+
+Ref "backup_rounds_account_fkey":"backup_accounts"."account_id" <? "backup_rounds"."account_id" [delete: restrict]
+
 Ref "ceremony_attempts_epoch_identity_fkey":"account_epochs".("account_id", "key_epoch") <? "ceremony_attempts".("account_id", "key_epoch") [delete: restrict]
 
 Ref "hub_support_hub_id_fkey":"hub_pairing"."hub_id" <? "hub_support"."hub_id" [delete: cascade]
 
 Ref "key_material_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "key_material".("account_id", "key_epoch") [delete: restrict]
+
+Ref "recovery_keys_vault_fkey":"vaults"."vault_id" <? "recovery_keys"."vault_id" [delete: restrict]
+
+Ref "recovery_keys_seen_vault_fkey":"vaults"."vault_id" <? "recovery_keys_seen"."vault_id" [delete: restrict]
 
 Ref "transactions_epoch_identity_fkey":"account_epochs".("account_id", "key_epoch") <? "transactions".("account_id", "key_epoch") [delete: restrict]
 

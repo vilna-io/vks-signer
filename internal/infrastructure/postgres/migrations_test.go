@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,7 @@ func currentProductTables() []string {
 		"auth_settings", "auth_users", "auth_sessions", "auth_totp", "rpc_sources", "hub_support",
 	)
 	tables = append(tables, vaultVersionTables()...)
+	tables = append(tables, backupTables()...)
 	slices.Sort(tables)
 
 	return tables
@@ -79,6 +81,21 @@ func vaultVersionTables() []string {
 		"vault_removal_records",
 		"vault_hash_only_acceptances",
 		"vault_pending_lineages",
+	}
+}
+
+// backupTables are the tables of the node's recovery keys, the announcements
+// it verified, backup rounds with their key sets, the copies it holds and
+// the pins of the holders' public shares.
+func backupTables() []string {
+	return []string{
+		"recovery_keys",
+		"recovery_keys_seen",
+		"backup_accounts",
+		"backup_rounds",
+		"backup_round_keys",
+		"backup_copies",
+		"backup_pins",
 	}
 }
 
@@ -2019,12 +2036,14 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 		signerRole: {
 			"vaults", "vault_versions", "vault_invitations", "vault_removal_records",
 			"vault_hash_only_acceptances", "vault_pending_lineages",
+			"backup_rounds", "backup_round_keys", "backup_copies",
 		},
 	}
+	tables := slices.Concat(productTables(), vaultVersionTables(), backupTables())
 	for _, role := range []string{apiRole, signerRole} {
 		require.True(t, hasSchemaPrivilege(t, testDB.owner, role, "USAGE"))
 		require.False(t, hasSchemaPrivilege(t, testDB.owner, role, "CREATE"))
-		for _, table := range append(productTables(), vaultVersionTables()...) {
+		for _, table := range tables {
 			require.Equal(
 				t, slices.Contains(deletes[role], table), hasTablePrivilege(t, testDB.owner, role, table, "DELETE"),
 				"%s DELETE on %s", role, table,
@@ -2041,6 +2060,7 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 		"ceremony_attempts", "hub_pairing", "rpc_sources", "settings", "signer_identity",
 		"transactions", "vaults", "vault_versions", "vault_invitations", "vault_known_participants",
 		"vault_removed_participants", "vault_conflicts", "vault_removal_records", "vault_hash_only_acceptances",
+		"backup_accounts", "backup_round_keys",
 	}
 	for _, table := range apiSelectTables {
 		require.True(t, hasTablePrivilege(t, testDB.owner, apiRole, table, "SELECT"), "API must read %s", table)
@@ -2048,6 +2068,14 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 	require.False(t, hasTablePrivilege(t, testDB.owner, apiRole, "key_material", "SELECT"))
 	require.False(t, hasTablePrivilege(t, testDB.owner, apiRole, "vault_pending_lineages", "SELECT"),
 		"held lineages are the worker's alone")
+	// The API reads named columns of these and nothing of the pins.
+	for _, table := range []string{"recovery_keys", "recovery_keys_seen", "backup_rounds", "backup_copies", "backup_pins"} {
+		require.False(t, hasTablePrivilege(t, testDB.owner, apiRole, table, "SELECT"),
+			"API must not read all of %s", table)
+	}
+	for _, table := range backupTables() {
+		require.True(t, hasTablePrivilege(t, testDB.owner, signerRole, table, "SELECT"), "signer must read %s", table)
+	}
 	require.True(t, hasTablePrivilege(t, testDB.owner, signerRole, "key_material", "SELECT"))
 
 	_, err := api.Exec(t.Context(), "SELECT account_id, key_epoch FROM key_material")
@@ -3458,24 +3486,44 @@ func schemaSnapshot(t *testing.T, conn *pgx.Conn) string {
 func TestVersionMigrationsRoundTripTheSchema(t *testing.T) {
 	t.Parallel()
 
-	// The earlier schema as its own ups build it, not as these downs leave it.
-	before := newTestDatabase(t)
-	runTestMigration(t, before.databaseDSN, "down", "-all")
-	runTestMigration(t, before.databaseDSN, "up", "24")
-	previous := schemaSnapshot(t, before.owner)
+	requireMigrationsRoundTrip(t, 24, 28)
+}
+
+// The three backup migrations go down on an empty database to exactly the
+// schema before them, and come back up to exactly the schema they make.
+func TestBackupMigrationsRoundTripTheSchema(t *testing.T) {
+	t.Parallel()
+
+	requireMigrationsRoundTrip(t, 28, 31)
+}
+
+// requireMigrationsRoundTrip builds the schema at first from the ups alone,
+// then takes the same database up to last, steps down one migration at a
+// time to first, and back up: each down changes the schema, the downs leave
+// exactly the schema the ups to first build, and the ups rebuild exactly the
+// schema at last. It holds one database, as every test here does.
+func requireMigrationsRoundTrip(t *testing.T, first, last int) {
+	t.Helper()
 
 	testDB := newTestDatabase(t)
+
+	// The earlier schema as its own ups build it, not as these downs leave it.
+	runTestMigration(t, testDB.databaseDSN, "down", "-all")
+	runTestMigration(t, testDB.databaseDSN, "up", strconv.Itoa(first))
+	previous := schemaSnapshot(t, testDB.owner)
+
+	runTestMigration(t, testDB.databaseDSN, "goto", strconv.Itoa(last))
 	current := schemaSnapshot(t, testDB.owner)
 	require.NotEqual(t, previous, current)
 
-	for step := range 4 {
+	for step := range last - first {
 		runTestMigration(t, testDB.databaseDSN, "down", "1")
 		require.NotEqual(t, current, schemaSnapshot(t, testDB.owner), "down step %d changed nothing", step+1)
 	}
 
 	require.Equal(t, previous, schemaSnapshot(t, testDB.owner), "the downs did not restore the earlier schema")
 
-	runTestMigration(t, testDB.databaseDSN, "up")
+	runTestMigration(t, testDB.databaseDSN, "goto", strconv.Itoa(last))
 	require.Equal(t, current, schemaSnapshot(t, testDB.owner), "the ups did not rebuild the same schema")
 }
 
@@ -3607,4 +3655,336 @@ func TestVersionMigrationDownsRefuseWhileTheyHoldData(t *testing.T) {
 		require.Contains(t, before, invited.String())
 		require.Contains(t, before, accepted.String())
 	})
+}
+
+// backupFixture is a migrated database with the statements that store one
+// row of each backup table, the way the signer process stores them.
+type backupFixture struct {
+	*versionSchema
+}
+
+func newBackupFixture(t *testing.T) backupFixture {
+	t.Helper()
+
+	return backupFixture{versionSchema: newVersionSchema(t)}
+}
+
+func randomBytes(t *testing.T, size int) []byte {
+	t.Helper()
+
+	value := make([]byte, size)
+	_, err := rand.Read(value)
+	require.NoError(t, err)
+
+	return value
+}
+
+func (f backupFixture) recoveryKeyInsert(t *testing.T, vaultID uuid.UUID, issue int64) (string, []any) {
+	t.Helper()
+
+	return `INSERT INTO recovery_keys (
+			vault_id, issue, public_key, sealed_private_key, announcement_canonical, announcement_signature,
+			created_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		[]any{
+			vaultID, issue, randomBytes(t, 65), []byte("sealed recovery key"), []byte("announcement"),
+			randomBytes(t, 64), f.now,
+		}
+}
+
+func (f backupFixture) seenInsert(t *testing.T, vaultID uuid.UUID) (string, []any) {
+	t.Helper()
+
+	return `INSERT INTO recovery_keys_seen (
+			vault_id, signer_id, issue, public_key, held_issues, announcement_canonical, announcement_signature,
+			raised_at, updated_at
+		) VALUES ($1, $2, 1, $3, '{1}', $4, $5, $6, $6)`,
+		[]any{vaultID, uuid.Must(uuid.NewV7()), randomBytes(t, 65), []byte("announcement"), randomBytes(t, 64), f.now}
+}
+
+func (f backupFixture) accountInsert(vaultID, accountID uuid.UUID) (string, []any) {
+	return `INSERT INTO backup_accounts (account_id, vault_id, greatest_round_id, updated_at)
+		VALUES ($1, $2, $3, $4)`,
+		[]any{accountID, vaultID, uuid.Must(uuid.NewV7()), f.now}
+}
+
+// account stores the backup record of a new account of the vault.
+func (f backupFixture) account(t *testing.T, vaultID uuid.UUID) uuid.UUID {
+	t.Helper()
+
+	accountID := uuid.Must(uuid.NewV7())
+	statement, arguments := f.accountInsert(vaultID, accountID)
+	_, err := f.owner.Exec(t.Context(), statement, arguments...)
+	require.NoError(t, err)
+
+	return accountID
+}
+
+// roundInsert stores a round in the given state with the columns that state
+// requires.
+func (f backupFixture) roundInsert(
+	t *testing.T, vaultID, accountID, roundID uuid.UUID, state string,
+) (string, []any) {
+	t.Helper()
+
+	var (
+		attestation, attestationSignature, result []byte
+		attestedAt, confirmedAt                   *time.Time
+	)
+
+	if state != "started" {
+		attestation, attestationSignature, attestedAt = []byte("attestation"), randomBytes(t, 64), &f.now
+	}
+
+	if state == "confirmed" {
+		result, confirmedAt = []byte("result"), &f.now
+	}
+
+	return `INSERT INTO backup_rounds (
+			account_id, round_id, vault_id, vault_hash, key_set_hash, certificate_hash, state,
+			attestation_canonical, attestation_signature, result_canonical, started_at, attested_at, confirmed_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		[]any{
+			accountID, roundID, vaultID, randomHash(t), randomHash(t), randomHash(t), state,
+			attestation, attestationSignature, result, f.now, attestedAt, confirmedAt,
+		}
+}
+
+func (f backupFixture) round(t *testing.T, vaultID, accountID uuid.UUID, state string) uuid.UUID {
+	t.Helper()
+
+	roundID := uuid.Must(uuid.NewV7())
+	statement, arguments := f.roundInsert(t, vaultID, accountID, roundID, state)
+	_, err := f.owner.Exec(t.Context(), statement, arguments...)
+	require.NoError(t, err)
+
+	return roundID
+}
+
+func (backupFixture) roundKeyInsert(t *testing.T, accountID, roundID uuid.UUID, seat string) (string, []any) {
+	t.Helper()
+
+	return `INSERT INTO backup_round_keys (account_id, round_id, seat, signer_id, issue, public_key)
+		VALUES ($1, $2, $3, $4, 1, $5)`,
+		[]any{accountID, roundID, seat, uuid.Must(uuid.NewV7()), randomBytes(t, 65)}
+}
+
+func (f backupFixture) copyInsert(t *testing.T, accountID, roundID uuid.UUID, seat string) (string, []any) {
+	t.Helper()
+
+	return `INSERT INTO backup_copies (
+			account_id, round_id, seat, signer_id, backup_hash, own_public_share, canonical, identity_signature,
+			stored_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		[]any{
+			accountID, roundID, seat, uuid.Must(uuid.NewV7()), randomHash(t), randomBytes(t, 33),
+			[]byte("share backup"), randomBytes(t, 64), f.now,
+		}
+}
+
+func (f backupFixture) pinInsert(t *testing.T, accountID uuid.UUID, seat string) (string, []any) {
+	t.Helper()
+
+	return `INSERT INTO backup_pins (account_id, seat, own_public_share, pinned_at) VALUES ($1, $2, $3, $4)`,
+		[]any{accountID, seat, randomBytes(t, 33), f.now}
+}
+
+func (f backupFixture) exec(t *testing.T, statement string, arguments []any) {
+	t.Helper()
+
+	_, err := f.owner.Exec(t.Context(), statement, arguments...)
+	require.NoError(t, err)
+}
+
+// An account has at most one round the node started and has not attested:
+// a second one is refused by the database, whatever the caller thinks.
+func TestOneUnattestedRoundPerAccount(t *testing.T) {
+	t.Parallel()
+
+	fixture := newBackupFixture(t)
+	vaultID := fixture.vault(t, "accepted")
+	accountID := fixture.account(t, vaultID)
+	fixture.round(t, vaultID, accountID, "started")
+	fixture.round(t, vaultID, accountID, "attested")
+	fixture.round(t, vaultID, accountID, "confirmed")
+	fixture.round(t, vaultID, fixture.account(t, vaultID), "started")
+
+	statement, arguments := fixture.roundInsert(t, vaultID, accountID, uuid.Must(uuid.NewV7()), "started")
+	_, err := execInRollback(t, fixture.signer, statement, arguments...)
+	require.Equal(t, "23505", postgresCode(t, err))
+	require.ErrorContains(t, err, "backup_rounds_one_started_per_account_key")
+}
+
+// A round that still holds a copy cannot be deleted: a copy goes only by its
+// own deletion.
+func TestARoundWithCopiesCannotBeDeleted(t *testing.T) {
+	t.Parallel()
+
+	fixture := newBackupFixture(t)
+	vaultID := fixture.vault(t, "accepted")
+	accountID := fixture.account(t, vaultID)
+	roundID := fixture.round(t, vaultID, accountID, "attested")
+	statement, arguments := fixture.copyInsert(t, accountID, roundID, "seat-1")
+	fixture.exec(t, statement, arguments)
+
+	_, err := execInRollback(t, fixture.signer,
+		`DELETE FROM backup_rounds WHERE account_id = $1 AND round_id = $2`, accountID, roundID)
+	require.Equal(t, "23001", postgresCode(t, err), "restrict_violation")
+	require.ErrorContains(t, err, "backup_copies_round_fkey")
+}
+
+// The key set of a round is part of the round and is deleted with it.
+func TestRoundKeysGoWithTheirRound(t *testing.T) {
+	t.Parallel()
+
+	fixture := newBackupFixture(t)
+	vaultID := fixture.vault(t, "accepted")
+	accountID := fixture.account(t, vaultID)
+	roundID := fixture.round(t, vaultID, accountID, "attested")
+	kept := fixture.round(t, vaultID, accountID, "confirmed")
+
+	for _, round := range []uuid.UUID{roundID, kept} {
+		for _, seat := range []string{"seat-1", "seat-2"} {
+			statement, arguments := fixture.roundKeyInsert(t, accountID, round, seat)
+			fixture.exec(t, statement, arguments)
+		}
+	}
+
+	_, err := fixture.signer.Exec(t.Context(),
+		`DELETE FROM backup_rounds WHERE account_id = $1 AND round_id = $2`, accountID, roundID)
+	require.NoError(t, err)
+
+	var gone, left int
+	require.NoError(t, fixture.owner.QueryRow(t.Context(), `
+		SELECT count(*) FILTER (WHERE round_id = $2), count(*) FILTER (WHERE round_id = $3)
+		FROM backup_round_keys WHERE account_id = $1`, accountID, roundID, kept).Scan(&gone, &left))
+	require.Zero(t, gone, "the deleted round's keys must go with it")
+	require.Equal(t, 2, left, "another round's keys must stay")
+}
+
+// A round's state says which of its columns are set: an attested round
+// carries its attestation, a confirmed one its result, a started one neither.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection.
+func TestRoundShapeChecks(t *testing.T) {
+	t.Parallel()
+
+	fixture := newBackupFixture(t)
+	vaultID := fixture.vault(t, "accepted")
+	accountID := fixture.account(t, vaultID)
+
+	for _, state := range []string{"started", "attested", "confirmed"} {
+		t.Run("a complete "+state+" round is stored", func(t *testing.T) {
+			statement, arguments := fixture.roundInsert(t, vaultID, accountID, uuid.Must(uuid.NewV7()), state)
+			_, err := execInRollback(t, fixture.signer, statement, arguments...)
+			require.NoError(t, err)
+		})
+	}
+
+	// Each case stores a round and then rewrites one column the way a broken
+	// writer would.
+	for _, tc := range []struct {
+		name       string
+		state      string
+		rewrite    string
+		constraint string
+	}{
+		{"attested without an attestation", "attested",
+			`attestation_canonical = NULL, attestation_signature = NULL, attested_at = NULL`,
+			"backup_rounds_attestation_shape_check"},
+		{"attested without its time", "attested", `attested_at = NULL`, "backup_rounds_attestation_shape_check"},
+		{"attested without the signature", "attested", `attestation_signature = NULL`,
+			"backup_rounds_attestation_shape_check"},
+		{"started with an attestation", "attested", `state = 'started'`, "backup_rounds_attestation_shape_check"},
+		{"confirmed without a result", "attested", `state = 'confirmed', confirmed_at = $3`,
+			"backup_rounds_result_shape_check"},
+		{"confirmed without its time", "confirmed", `confirmed_at = NULL`, "backup_rounds_result_shape_check"},
+		{"attested with a result", "confirmed", `state = 'attested'`, "backup_rounds_result_shape_check"},
+		{"an unknown state", "attested", `state = 'superseded'`, "backup_rounds_state_check"},
+		{"a copy without its signature", "attested", `own_copy_canonical = 'copy'`,
+			"backup_rounds_own_copy_shape_check"},
+		{"a malformed key set hash", "attested", `key_set_hash = 'sha256:short'`, "backup_rounds_key_set_hash_check"},
+		{"a malformed vault hash", "attested", `vault_hash = 'sha256:short'`, "backup_rounds_vault_hash_check"},
+		{"a malformed certificate hash", "attested", `certificate_hash = 'sha256:short'`,
+			"backup_rounds_certificate_hash_check"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			roundID := uuid.Must(uuid.NewV7())
+			statement, arguments := fixture.roundInsert(t, vaultID, accountID, roundID, tc.state)
+			err := inRollback(t, fixture.owner, func(tx pgx.Tx) error {
+				_, err := tx.Exec(t.Context(), statement, arguments...)
+				require.NoError(t, err)
+
+				rewriteArguments := []any{accountID, roundID}
+				if strings.Contains(tc.rewrite, "$3") {
+					rewriteArguments = append(rewriteArguments, fixture.now)
+				}
+
+				_, err = tx.Exec(t.Context(), `UPDATE backup_rounds SET `+tc.rewrite+`
+					WHERE account_id = $1 AND round_id = $2`, rewriteArguments...)
+
+				return err
+			})
+			requireRefusedBy(t, err, tc.constraint)
+		})
+	}
+}
+
+// Each backup down refuses while any of its tables holds a row: recovery
+// keys, rounds and copies exist nowhere else on this node.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection.
+func TestBackupDownsRefuseWhileRowsExist(t *testing.T) {
+	t.Parallel()
+
+	fixture := newBackupFixture(t)
+	vaultID := fixture.vault(t, "accepted")
+
+	// Each seed stores rows of the named table and whatever they reference,
+	// inside the transaction the down then runs in.
+	type seed func(t *testing.T, tx pgx.Tx)
+	insert := func(statement string, arguments []any) seed {
+		return func(t *testing.T, tx pgx.Tx) {
+			t.Helper()
+
+			_, err := tx.Exec(t.Context(), statement, arguments...)
+			require.NoError(t, err)
+		}
+	}
+	accountID, roundID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	account := insert(fixture.accountInsert(vaultID, accountID))
+	round := insert(fixture.roundInsert(t, vaultID, accountID, roundID, "attested"))
+
+	for _, tc := range []struct {
+		migration string
+		table     string
+		seeds     []seed
+	}{
+		{"000029_create_recovery_keys", "recovery_keys", []seed{insert(fixture.recoveryKeyInsert(t, vaultID, 1))}},
+		{"000029_create_recovery_keys", "recovery_keys_seen", []seed{insert(fixture.seenInsert(t, vaultID))}},
+		{"000030_create_backup_rounds", "backup_accounts", []seed{account}},
+		{"000030_create_backup_rounds", "backup_rounds", []seed{account, round}},
+		{"000030_create_backup_rounds", "backup_round_keys", []seed{
+			account, round, insert(fixture.roundKeyInsert(t, accountID, roundID, "seat-1")),
+		}},
+		{"000031_create_backup_copies", "backup_copies", []seed{
+			account, round, insert(fixture.copyInsert(t, accountID, roundID, "seat-1")),
+		}},
+		{"000031_create_backup_copies", "backup_pins", []seed{
+			account, insert(fixture.pinInsert(t, accountID, "seat-1")),
+		}},
+	} {
+		t.Run(tc.migration+" with a row in "+tc.table, func(t *testing.T) {
+			err := inRollback(t, fixture.owner, func(tx pgx.Tx) error {
+				for _, apply := range tc.seeds {
+					apply(t, tx)
+				}
+
+				_, err := tx.Exec(t.Context(), downSQL(t, tc.migration))
+
+				return err
+			})
+			require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+		})
+	}
 }
