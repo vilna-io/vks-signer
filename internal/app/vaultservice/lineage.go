@@ -20,6 +20,7 @@ import (
 //
 // Then, in one unit after the vault lock:
 //
+//   - a vault this node gave up its seat in: refused, nothing recorded;
 //   - a vault the node holds as a member (accepted, joined): the lineage is
 //     placed against the node's chain (applyMemberLineage), and the
 //     conflicts it recorded are reported after the commit;
@@ -74,6 +75,8 @@ func (u vaultUnit) lineage(
 		handled, err := u.newcomerLineage(ctx, memory, entries)
 
 		return handled, nil, err
+	case leftVault(memory):
+		return refusedFor(vault.ReasonMembershipReplaced), nil, nil
 	case row.State == vault.StateAccepted || row.State == vault.StateJoined:
 		return u.memberLineage(ctx, memory, entries)
 	case row.State == vault.StateJoining:

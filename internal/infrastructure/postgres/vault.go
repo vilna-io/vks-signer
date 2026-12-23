@@ -169,7 +169,8 @@ func (r *VaultRepo) ExpireSweep(ctx context.Context, now time.Time, limit int32)
 	return affected, nil
 }
 
-// RestoredVaults lists the vaults marked as restored from a backup.
+// RestoredVaults lists the vaults marked as restored from a backup, but those
+// the node gave up its seat in.
 func (r *VaultRepo) RestoredVaults(ctx context.Context) ([]ids.VaultID, error) {
 	rows, err := r.sql.VaultSelectRestored(ctx, r.Client(ctx))
 	if err != nil {

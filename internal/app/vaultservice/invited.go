@@ -30,6 +30,8 @@ var errJoinRaced = errors.New("another unit created the vault's row first")
 //   - a version with an invitation is answered with the latest decision
 //     stored for it (vault.Invitation.Latest, nil while undecided), the bytes
 //     as they were stored, and judged no further;
+//   - in a vault this node gave up its seat in, anything else is refused and
+//     nothing is recorded;
 //   - a version the node knows only by the hash of its own acceptance gets
 //     its depth recorded, and the acceptance goes when that depth is final;
 //   - a version stored without an invitation (a lineage entry, a version
@@ -92,6 +94,12 @@ func (u vaultUnit) invited(
 		answered.Answer = invitation.Latest()
 
 		return answered, nil
+	}
+
+	// A decision stored before the node gave up its seat is still answered
+	// above; nothing new is recorded after it.
+	if leftVault(memory) {
+		return refusedFor(vault.ReasonMembershipReplaced), nil
 	}
 
 	if known, ok := hashOnlyFor(memory, hash); ok {

@@ -31,7 +31,8 @@ const lineageRequestBudget = 128
 
 // VaultPlaneStore is what the vault plane reads when a session attaches: the
 // conflicts the node recorded, for the Hub to be told again, and the vaults
-// restored from a backup, whose lineage the node asks for again.
+// restored from a backup -- those the node gave up its seat in left out --
+// whose lineage the node asks for again.
 type VaultPlaneStore interface {
 	RestoredVaults(ctx context.Context) ([]ids.VaultID, error)
 	Conflicts(ctx context.Context) ([]vault.VaultConflict, error)

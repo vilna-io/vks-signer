@@ -84,6 +84,11 @@ func (u vaultUnit) withdraw(
 		return ChainOutcome{}, err
 	}
 
+	err = stillSeated(row)
+	if err != nil {
+		return ChainOutcome{}, err
+	}
+
 	version, withdrawn, err := withdrawable(memory, vaultHash)
 	if err != nil {
 		return ChainOutcome{}, err
@@ -150,7 +155,12 @@ func (u vaultUnit) applyMemberLineage(
 		return ChainOutcome{}, werr.Wrapf(ErrChainRefused, "the lineage is of another vault")
 	}
 
-	_, err := u.lockedVault(ctx, memory, memory.Vault.VaultID)
+	row, err := u.lockedVault(ctx, memory, memory.Vault.VaultID)
+	if err != nil {
+		return ChainOutcome{}, err
+	}
+
+	err = stillSeated(row)
 	if err != nil {
 		return ChainOutcome{}, err
 	}
@@ -303,6 +313,13 @@ func (s *Versions) finalize(
 func finalSteps(memory vault.Memory, row *vault.Vault, entry artifacts.LineageEntry) ([]step, error) {
 	if row.State == vault.StateJoining {
 		return joinSteps(memory, entry)
+	}
+
+	// The row is the one locked for this very step, so a seat given up by an
+	// earlier step of the same unit is seen here.
+	err := stillSeated(row)
+	if err != nil {
+		return nil, err
 	}
 
 	current, ok := memory.CurrentFinal()
@@ -688,7 +705,12 @@ func (s *Versions) conflict(
 
 	vaultID := ids.VaultID(entry.Manifest.VaultID)
 
-	_, err = s.lockedVault(ctx, memory, vaultID)
+	row, err := s.lockedVault(ctx, memory, vaultID)
+	if err != nil {
+		return change{}, err
+	}
+
+	err = stillSeated(row)
 	if err != nil {
 		return change{}, err
 	}
@@ -836,58 +858,96 @@ func (s *Versions) extend(
 	return pending, nil
 }
 
-// fork removes the holders every version of the lineage from the first that
-// differs from the chain removed, and records a conflict for each of those
-// versions that is withdrawn for the node.
+// fork walks the versions of the lineage from the first that differs from
+// the chain, in order: each removes the holders it removed from the version
+// before it, records a conflict when it is withdrawn for the node, and gives
+// up this node's seat when it is among them. The version that removes this
+// node is the last one walked: nothing after it is recorded. The memory is
+// read again after each version, so the next one is judged on what this
+// unit wrote.
 func (s *Versions) fork(
 	ctx context.Context, memory vault.Memory, entries []artifacts.LineageEntry, from int, changedAt time.Time,
 ) (change, error) {
-	removed := make([]vault.RemovedParticipant, 0, len(entries)-from)
+	pending := noChange(memory.Vault.VaultID)
+	placed := memory
 
 	for index := from; index < len(entries); index++ {
-		removed = append(removed, removedBy(entries[index-1].Manifest, entries[index].Manifest)...)
+		entry := entries[index]
+
+		walked, err := s.forkStep(ctx, placed, entries[index-1].Manifest, entry, changedAt)
+		if err != nil {
+			return change{}, err
+		}
+
+		pending.then(walked)
+
+		if walked.replaced {
+			break
+		}
+
+		placed, err = s.versions.LoadMemory(ctx, memory.Vault.VaultID)
+		if err != nil {
+			return change{}, werr.Wrapf(err, "reading the vault again")
+		}
 	}
+
+	return pending, nil
+}
+
+// forkStep records one forking version: the holders it removed from previous,
+// a conflict when it is withdrawn for the node, and this node's seat given up
+// when it is among the removed.
+func (s *Versions) forkStep(
+	ctx context.Context, memory vault.Memory, previous artifacts.VaultManifest, entry artifacts.LineageEntry,
+	changedAt time.Time,
+) (change, error) {
+	hash := entry.Manifest.Hash()
+	removed := removedBy(previous, entry.Manifest)
 
 	err := s.records.AddRemoved(ctx, memory.Vault.VaultID, removed, changedAt)
 	if err != nil {
-		return change{}, werr.Wrapf(err, "recording the holders the forking versions removed")
+		return change{}, werr.Wrapf(err, "recording the holders the forking version removed")
 	}
 
-	pending, err := s.giveUpSeat(ctx, memory.Vault.VaultID, removed, changedAt)
+	pending := noChange(memory.Vault.VaultID)
+
+	if memory.WithdrawnForNode(hash) {
+		recorded, conflictErr := s.conflict(ctx, memory, entry, changedAt)
+
+		switch {
+		case conflictErr == nil:
+			pending.then(recorded)
+		case !errors.Is(conflictErr, ErrChainRefused):
+			return change{}, conflictErr
+		default:
+			pending = pending.with(hash, vault.ChainChangeRemovedOnly)
+		}
+	} else {
+		pending = pending.with(hash, vault.ChainChangeRemovedOnly)
+	}
+
+	seat, err := s.giveUpSeat(ctx, memory.Vault.VaultID, removed, changedAt)
 	if err != nil {
 		return change{}, err
 	}
 
-	placed := memory
-
-	for _, entry := range entries[from:] {
-		hash := entry.Manifest.Hash()
-
-		if !memory.WithdrawnForNode(hash) {
-			pending = pending.with(hash, vault.ChainChangeRemovedOnly)
-
-			continue
-		}
-
-		recorded, conflictErr := s.conflict(ctx, placed, entry, changedAt)
-		if errors.Is(conflictErr, ErrChainRefused) {
-			pending = pending.with(hash, vault.ChainChangeRemovedOnly)
-
-			continue
-		}
-
-		if conflictErr != nil {
-			return change{}, conflictErr
-		}
-
-		pending.then(recorded)
-
-		// The conflicts this unit recorded count toward the vault's bound and
-		// are known from here on, as the stored ones are.
-		placed.Conflicts = append(slices.Clone(placed.Conflicts), recorded.reports...)
-	}
+	pending.then(seat)
 
 	return pending, nil
+}
+
+// stillSeated refuses a change of a vault in which this node gave up its
+// seat. The version that replaced the node is the last thing the node
+// records about the vault: what was recorded up to it stays, and the session
+// checks refuse every session there, but no later version is made final,
+// withdrawn, placed or recorded as a conflict. Every chain change checks it
+// on the row it locked, so a seat given up earlier in the same unit counts.
+func stillSeated(row *vault.Vault) error {
+	if row.Membership == vault.MembershipReplaced {
+		return werr.Wrapf(ErrChainRefused, "this node gave up its seat in the vault")
+	}
+
+	return nil
 }
 
 // lockedVault takes the vault's row lock, which returns at once in a

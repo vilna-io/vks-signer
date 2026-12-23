@@ -18,8 +18,8 @@ import (
 
 // OwnDecisions takes back the node's own earlier decisions in a vault, as a
 // hub returns them after the node was restored from a backup. In a vault not
-// marked as restored -- or one with no row -- the frame is ignored, and
-// nothing beyond the vault row is read.
+// marked as restored, one with no row, or one this node gave up its seat in,
+// the frame is ignored, and nothing beyond the vault row is read.
 //
 // Each decision counts only when it decodes to exactly its own bytes, names
 // this node as its signer and verifies under this node's identity key; any
@@ -38,7 +38,9 @@ func (s *Versions) OwnDecisions(
 	err := s.inUnit(ctx, vaultID, func(ctx context.Context, unit vaultUnit, row *vault.Vault) (afterCommit, error) {
 		none := afterCommit{reports: nil, requestLineage: false}
 
-		if row == nil || !row.RestoredFromBackup {
+		// A vault this node gave up its seat in records nothing more, its own
+		// earlier decisions included.
+		if row == nil || !row.RestoredFromBackup || row.Membership == vault.MembershipReplaced {
 			return none, nil
 		}
 

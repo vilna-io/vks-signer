@@ -509,9 +509,12 @@ const vaultSelectRestored = `-- name: VaultSelectRestored :many
 SELECT vault_id
 FROM vaults
 WHERE restored_from_backup
+  AND membership <> 'replaced'
 ORDER BY vault_id
 `
 
+// The vaults marked as restored whose lineage the node asks for. A vault the
+// node gave up its seat in is left out: the node has nothing to learn there.
 func (q *Queries) VaultSelectRestored(ctx context.Context, db DBTX) ([]uuid.UUID, error) {
 	rows, err := db.Query(ctx, vaultSelectRestored)
 	if err != nil {

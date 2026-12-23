@@ -1567,6 +1567,19 @@ func TestDueInvitationsIgnoreMembershipButSkipRestoredVaults(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, vault.InvitationStatePending, pendingLater.State)
+
+	// A vault the node gave up its seat in is not listed as restored: the node
+	// asks a hub nothing more about it.
+	store.asWorker(t, replaced.VaultID, func(ctx context.Context) error {
+		affected, markErr := store.vaults.SetRestoredFromBackup(ctx, replaced.VaultID, true, store.now)
+		require.Equal(t, int64(1), affected)
+
+		return markErr
+	})
+
+	restoredVaults, err = store.vaults.RestoredVaults(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []ids.VaultID{restored.VaultID}, restoredVaults, "a vault the node left was listed")
 }
 
 func invitationIDsOf(invitations []vault.Invitation) []ids.InvitationID {

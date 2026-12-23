@@ -1038,7 +1038,8 @@ func TestTheConflictCapStopsReports(t *testing.T) {
 // the node rejected it at its deadline, and the holders it kept completed it
 // all the same. The node records itself as removed and gives up its seat in
 // the same change, with one audit link; no conflict is recorded and the
-// chain does not move. The same evidence again changes nothing.
+// chain does not move. The same evidence again is refused: the node records
+// nothing about the vault after the version that replaced it.
 func TestARemovingVersionWithdrawnForTheNodeStillReplacesIt(t *testing.T) {
 	t.Parallel()
 
@@ -1064,10 +1065,11 @@ func TestARemovingVersionWithdrawnForTheNodeStillReplacesIt(t *testing.T) {
 	require.Equal(t, []string{event(audit.EventTypeVaultReplaced, removing.Hash(), vlt.vaultID)}, live.events(t))
 	require.Empty(t, live.reporter.calls())
 
-	before := live.snapshot(t)
-	require.NoError(t, live.makeFinal(t, entry))
-	require.False(t, live.outcome.Replaced)
-	require.Equal(t, before, live.snapshot(t), "the same evidence again changed something")
+	live.refused(t, vlt.vaultID, func(ctx context.Context, unit vaultservice.VaultUnit, m vault.Memory) (
+		vaultservice.ChainOutcome, error,
+	) {
+		return vaultservice.MakeFinal(ctx, unit, m, entry)
+	})
 }
 
 // A fork below the node's current version whose versions removed this node

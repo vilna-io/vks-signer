@@ -33,22 +33,24 @@ import (
 // (artifacts.VerifyVaultDecision). A signer with more than one decision of
 // that kind counts once. The decisions that count are kept in signer order.
 //
-// Then, in one unit after the vault lock and on the memory read under it, a
-// version the node knows only by the hash of its own acceptance gets its
-// depth, and the acceptance goes when that depth is final already. Then:
+// Then, in one unit after the vault lock and on the memory read under it: a
+// vault this node gave up its seat in takes nothing more, whatever the
+// outcome, and asks for nothing. Otherwise a version the node knows only by
+// the hash of its own acceptance gets its depth, and the acceptance goes when
+// that depth is final already; that write is kept with the unit, so it is
+// undone when a later step of the unit refuses. Then:
 //
 //   - accepted by all, or expired with an acceptance by every participant
 //     (the same proof): believed only when the decisions cover every
 //     participant (artifacts.LineageEntry.VerifyAcceptances). A version
 //     withdrawn for the node is a conflict (recordConflict); one that follows
-//     the node's current final version is made final, while the node holds
-//     its seat or the version is the one that removes it; a joining vault's
+//     the node's current final version is made final, the one that removes
+//     this node included, which gives up its seat; a joining vault's
 //     stored proposal is made final, which joins the vault only when its
 //     managers accepted it; a version on an earlier version of the chain is a
 //     fork, whose removed holders are recorded; a version on a previous
 //     version the chain does not reach asks for the vault's lineage after the
-//     unit and stores nothing, unless the node gave up its seat, which needs
-//     no lineage of the vault;
+//     unit and stores nothing;
 //   - rejected: at least one participant's verified rejection. A version
 //     stored and still undecided is withdrawn; the node's acceptance of the
 //     version known only by hash goes, with or without a stored version; a
@@ -59,7 +61,7 @@ import (
 //   - proposed: a version that removes this node, offered so its managers can
 //     record the removal. It is kept only when it is the next version after
 //     the node's current one, follows it validly, and leaves this node out
-//     while it holds a seat there; it shares the bound of that previous
+//     of a seat it holds there; it shares the bound of that previous
 //     version with the versions pending on it. It is information for the
 //     managers, never a decision;
 //   - stopped by the client, and an outcome this build does not know: nothing.
@@ -133,8 +135,11 @@ func (u vaultUnit) notice(
 		return vault.Handled{}, afterCommit{}, werr.Wrapf(err, "reading the vault under its lock")
 	}
 
-	if memory.Vault == nil {
+	switch {
+	case memory.Vault == nil:
 		return noEffects(vault.DroppedFor(vault.DropReasonNoVault), nil)
+	case leftVault(memory):
+		return noEffects(refusedFor(vault.ReasonMembershipReplaced), nil)
 	}
 
 	memory, err = u.noticedDepth(ctx, memory, entry.Manifest)
@@ -237,37 +242,17 @@ func (u vaultUnit) againstChain(
 
 	switch {
 	case version.PreviousVaultHash == current.VaultHash && version.Sequence == current.Sequence+1:
-		return u.next(ctx, memory, current, entry)
+		return applied(u.makeFinal(ctx, memory, entry))
 	case onTheChain(memory, version.Hash()):
 		return noEffects(unchanged(), nil)
 	case earlierOnChain(memory, current, version):
 		return applied(u.applyMemberLineage(ctx, memory, forkingLineage(memory, entry)))
-	case memory.Vault.Membership == vault.MembershipMember:
+	default:
 		// The version follows a version the node's chain does not reach --
 		// later versions final without it, or a fork -- which only the
 		// vault's lineage shows.
 		return vault.HandledAs(vault.HandlingLineageRequested), afterCommit{reports: nil, requestLineage: true}, nil
-	default:
-		// A node that gave up its seat needs no lineage of the vault.
-		return noEffects(refusedFor(vault.ReasonMembershipReplaced), nil)
 	}
-}
-
-// next makes the version after the node's current final one final, while
-// the node holds its seat or when the version is the one that removes it.
-func (u vaultUnit) next(
-	ctx context.Context, memory vault.Memory, current vault.Version, entry artifacts.LineageEntry,
-) (vault.Handled, afterCommit, error) {
-	removesSelf, err := u.removesSelf(ctx, current.Manifest, entry.Manifest)
-	if err != nil {
-		return vault.Handled{}, afterCommit{}, err
-	}
-
-	if memory.Vault.Membership != vault.MembershipMember && !removesSelf {
-		return noEffects(refusedFor(vault.ReasonMembershipReplaced), nil)
-	}
-
-	return applied(u.makeFinal(ctx, memory, entry))
 }
 
 // rejected acts on a version at least one participant's rejection of which
@@ -394,19 +379,25 @@ func (u vaultUnit) proposed(
 	return vault.HandledAs(vault.HandlingRemovalOfferStored), nil
 }
 
-// followedValidly is the node's current final version when the node holds
-// its seat in the vault and version is the next version after it and a
-// valid successor of it.
+// followedValidly is the node's current final version when version is the
+// next version after it and a valid successor of it.
 func followedValidly(memory vault.Memory, version artifacts.VaultManifest) (vault.Version, bool) {
 	current, onChain := memory.CurrentFinal()
 
-	return current, onChain && memory.Vault.Membership == vault.MembershipMember &&
-		version.Sequence == current.Sequence+1 && version.PreviousVaultHash == current.VaultHash &&
-		validSuccessorOf(current.Manifest, version)
+	return current, onChain && version.Sequence == current.Sequence+1 &&
+		version.PreviousVaultHash == current.VaultHash && validSuccessorOf(current.Manifest, version)
 }
 
 func validSuccessorOf(previous, version artifacts.VaultManifest) bool {
 	return artifacts.CheckSuccessor(previous, version) == nil
+}
+
+// leftVault reports whether this node gave up its seat in the vault. The
+// version that replaced it is the last thing it records there: a frame about
+// the vault after that is refused before anything is read or written, and
+// the chain changes refuse it again on the row they lock (stillSeated).
+func leftVault(memory vault.Memory) bool {
+	return memory.Vault != nil && memory.Vault.Membership == vault.MembershipReplaced
 }
 
 // provesAcceptance reports whether the entry carries one verified acceptance

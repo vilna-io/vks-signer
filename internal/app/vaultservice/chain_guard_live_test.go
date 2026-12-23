@@ -63,10 +63,21 @@ func (l *chainLive) guardedVault(t *testing.T) *guardedVault {
 	t.Helper()
 
 	vlt := l.memberVault(t)
+
+	return l.guardedVaultOn(t, vlt, vlt.first)
+}
+
+// guardedVaultOn is the member vault with one account of the given version of
+// it and the account's share.
+func (l *chainLive) guardedVaultOn(
+	t *testing.T, vlt memberVault, version artifacts.VaultManifest,
+) *guardedVault {
+	t.Helper()
+
 	descriptor := guardDescriptor()
 
 	manifest := artifacts.AccountManifest{
-		Version: artifacts.AccountManifestVersion, AccountID: uuid.Must(uuid.NewV7()), VaultHash: vlt.first.Hash(),
+		Version: artifacts.AccountManifestVersion, AccountID: uuid.Must(uuid.NewV7()), VaultHash: version.Hash(),
 		AddressFormat: protocol.AddressFormatEVM,
 		Protocol: artifacts.ProtocolBlock{
 			Suite: descriptor.Suite, Scheme: descriptor.Scheme, Curve: descriptor.Curve,
