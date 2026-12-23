@@ -327,8 +327,13 @@ func finalSteps(memory vault.Memory, row *vault.Vault, entry artifacts.LineageEn
 		return nil, werr.Wrapf(ErrChainRefused, "the node has no current final version of the vault")
 	}
 
-	if artifacts.CheckSuccessor(current.Manifest, entry.Manifest) != nil {
-		return nil, werr.Wrapf(ErrChainRefused, "the version does not follow the node's current final version")
+	// The node's own rules for a later version it does not decide, the same
+	// whether the version came in a notice or in a lineage: the next version
+	// after the current final one, a valid successor of it, and no former
+	// participant seated again against everything the node remembers.
+	if verdict := vault.CheckLaterVersion(memory, entry.Manifest); verdict.Outcome != vault.OutcomeConsidered {
+		return nil, werr.Wrapf(ErrChainRefused, "the version fails this node's rules for a later version: %s",
+			verdict.Reason)
 	}
 
 	return []step{{entry: entry, previous: current.Manifest}}, nil

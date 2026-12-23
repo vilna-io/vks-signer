@@ -155,6 +155,55 @@ func Consider(input ConsiderInput) Verdict {
 		rules = newcomerRules()
 	}
 
+	return evaluate(input, rules)
+}
+
+// CheckLaterVersion judges a later version of a vault the node holds as a
+// member that the node does not decide itself, on the node's own record of
+// the vault: a version every participant accepted that would move the node's
+// chain, and the version behind a removal offer. Its rules are Consider's
+// rules for a member about the version itself that do not depend on the node
+// keeping its seat, in Consider's order: a valid later version of the vault
+// (manifest_invalid, first_version); the node still holds a seat
+// (membership_replaced); the version follows the node's current final
+// version (fork_below, need_lineage, not_next); the library's successor
+// conditions; every holder new on its seat is fresh to the node's chain, to
+// the participants it knows and to those it holds as removed
+// (holder_not_fresh), so a former participant is never seated again however
+// the version reached the node. Considered means every rule passed.
+//
+// The rules about the node's own decision -- its own seat, the creation time,
+// a sibling acceptance and the deadline -- are not among them: the node
+// decides nothing here. Neither are the gates that keep the node from
+// deciding anything in the vault; a removal offer, which its managers
+// decide, adds them (ConsiderRemovalOffer).
+func CheckLaterVersion(memory Memory, version artifacts.VaultManifest) Verdict {
+	return evaluate(ConsiderInput{Memory: memory, Proposed: version, Lineage: nil, Self: nobody(), Now: time.Time{}},
+		laterVersionRules(nil))
+}
+
+// ConsiderRemovalOffer judges a version a hub offers as removing this node,
+// when it is stored and again when the managers confirm the removal:
+// CheckLaterVersion's rules, after the gates Consider applies before them to
+// anything the managers decide -- the version is not withdrawn for the node
+// (withdrawn), the vault is not marked restored from a backup
+// (restored_from_backup) and holds no recorded conflict (conflict_recorded).
+// Whether the version removes this node is the caller's to check.
+func ConsiderRemovalOffer(memory Memory, version artifacts.VaultManifest) Verdict {
+	return evaluate(ConsiderInput{Memory: memory, Proposed: version, Lineage: nil, Self: nobody(), Now: time.Time{}},
+		laterVersionRules([]rule{notWithdrawnForNode, notRestoredFromBackup, noConflictRecorded}))
+}
+
+// nobody is the empty Self of a check that reads nothing about the node's
+// own seat or keys.
+func nobody() Self {
+	var none Self
+
+	return none
+}
+
+// evaluate runs rules in order on input; the first that fails decides.
+func evaluate(input ConsiderInput, rules []rule) Verdict {
 	var run evaluation
 
 	run.in = input
@@ -188,6 +237,17 @@ func memberRules() []rule {
 		noSiblingLive,
 		beforeDeadline,
 	}
+}
+
+// laterVersionRules is CheckLaterVersion's rules, with gates run after the
+// node's seat and before the version is placed against the chain, where
+// Consider runs them.
+func laterVersionRules(gates []rule) []rule {
+	rules := make([]rule, 0, len(gates)+5) //nolint:mnd // the five rules listed below.
+	rules = append(rules, validLaterVersion, stillHoldsASeat)
+	rules = append(rules, gates...)
+
+	return append(rules, followsCurrentFinal, validSuccessor, freshHolders)
 }
 
 func newcomerRules() []rule {

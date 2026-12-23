@@ -358,7 +358,11 @@ func (u vaultUnit) expiredIncomplete(
 
 // proposed keeps a version that removes this node from the vault as an offer
 // for its managers, when it is the next version after the node's current one,
-// follows it validly and leaves this node out of a seat it holds there.
+// follows it validly, leaves this node out of a seat it holds there and
+// passes the node's own rules for a removal offer (vault.ConsiderRemovalOffer:
+// no former participant seated again, no restore mark, no recorded
+// conflict). An offer those rules refuse is not stored and is answered with
+// the rule's reason, as a refused proposal is.
 func (u vaultUnit) proposed(
 	ctx context.Context, memory vault.Memory, version artifacts.VaultManifest,
 ) (vault.Handled, error) {
@@ -372,10 +376,15 @@ func (u vaultUnit) proposed(
 		return vault.Handled{}, err
 	}
 
-	switch {
-	case !removesSelf:
+	if !removesSelf {
 		return vault.DroppedFor(vault.DropReasonNotOffered), nil
-	case storedTimes(memory, version.Hash()) > 0:
+	}
+
+	if verdict := vault.ConsiderRemovalOffer(memory, version); verdict.Outcome != vault.OutcomeConsidered {
+		return refusedFor(verdict.Reason), nil
+	}
+
+	if storedTimes(memory, version.Hash()) > 0 {
 		return vault.DroppedFor(vault.DropReasonVersionStored), nil
 	}
 

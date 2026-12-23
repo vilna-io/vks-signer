@@ -165,7 +165,11 @@ type removalJudgement struct {
 //   - no acceptance of the node binds it on that previous version: a live
 //     acceptance of another version, another removal record, or an
 //     acceptance known only by hash, which binds on every previous version
-//     (sibling_live).
+//     (sibling_live);
+//   - the node's own rules for a removal offer still pass on the memory read
+//     under the lock (vault.ConsiderRemovalOffer): a version that would seat
+//     a former participant again can never become final for this node
+//     (withdrawn).
 //
 // The refusals with a reason are vault.removal_not_allowed.
 func judgeRemoval(memory vault.Memory, self vault.Self, vaultHash string) (removalJudgement, error) {
@@ -185,6 +189,15 @@ func judgeRemoval(memory vault.Memory, self vault.Self, vaultHash string) (remov
 	err = judgeOffer(memory, offer)
 	if err != nil {
 		return removalJudgement{settled: false, offer: none}, err
+	}
+
+	// A version that fails the node's rules for a removal offer on the
+	// memory read under the lock -- one that would seat a former participant
+	// again, or in a vault with a recorded conflict -- can never become final
+	// for this node.
+	if verdict := vault.ConsiderRemovalOffer(memory, offer.Manifest); verdict.Outcome != vault.OutcomeConsidered {
+		return removalJudgement{settled: false, offer: none}, removalRefused(vault.RemovalRefusalWithdrawn,
+			"the version fails this signer's rules for a removal offer: "+verdict.Reason.String())
 	}
 
 	return removalJudgement{settled: false, offer: offer}, nil
