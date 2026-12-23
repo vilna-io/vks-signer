@@ -108,7 +108,7 @@ type chainLive struct {
 	reporter   *recordingReporter
 	auditor    vaultservice.AuditAppender
 	reportTo   vaultservice.ConflictReporter
-	manager    vaultservice.Manager
+	manager    vaultservice.ChainManager
 	service    *vaultservice.Versions
 
 	// outcome is what the last change a helper below ran did.
@@ -124,7 +124,7 @@ type chainChange func(
 type chainOption func(*chainLive)
 
 // withManager wraps the signer process's transaction manager.
-func withManager(wrap func(vaultservice.Manager) vaultservice.Manager) chainOption {
+func withManager(wrap func(vaultservice.ChainManager) vaultservice.ChainManager) chainOption {
 	return func(live *chainLive) { live.manager = wrap(live.manager) }
 }
 

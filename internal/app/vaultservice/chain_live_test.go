@@ -770,10 +770,10 @@ func TestAConflictIsReportedOnceAfterItsUnitCommitted(t *testing.T) {
 
 // failingCommit runs the unit for real and then fails it where it would
 // commit, so the unit rolls back after everything in it ran.
-type failingCommit struct{ inner vaultservice.Manager }
+type failingCommit struct{ inner vaultservice.ChainManager }
 
-func (f failingCommit) Do(ctx context.Context, fn func(context.Context) error) error {
-	return f.inner.Do(ctx, func(ctx context.Context) error {
+func (f failingCommit) DoOutermost(ctx context.Context, fn func(context.Context) error) error {
+	return f.inner.DoOutermost(ctx, func(ctx context.Context) error {
 		err := fn(ctx)
 		if err != nil {
 			return err
@@ -783,10 +783,6 @@ func (f failingCommit) Do(ctx context.Context, fn func(context.Context) error) e
 	})
 }
 
-func (f failingCommit) DoConsistentRead(ctx context.Context, fn func(context.Context) error) error {
-	return f.inner.DoConsistentRead(ctx, fn)
-}
-
 // A unit that fails to commit keeps nothing of what it wrote and reports
 // nothing it recorded.
 func TestAUnitThatFailsToCommitReportsNothingAndKeepsNothing(t *testing.T) {
@@ -794,7 +790,7 @@ func TestAUnitThatFailsToCommitReportsNothingAndKeepsNothing(t *testing.T) {
 
 	var failing bool
 
-	live := newChainLive(t, withManager(func(inner vaultservice.Manager) vaultservice.Manager {
+	live := newChainLive(t, withManager(func(inner vaultservice.ChainManager) vaultservice.ChainManager {
 		return switchable{inner: inner, failing: &failing}
 	}))
 	vlt := live.memberVault(t)
@@ -814,20 +810,84 @@ func TestAUnitThatFailsToCommitReportsNothingAndKeepsNothing(t *testing.T) {
 
 // switchable fails its units' commits once failing is set.
 type switchable struct {
-	inner   vaultservice.Manager
+	inner   vaultservice.ChainManager
 	failing *bool
 }
 
-func (s switchable) Do(ctx context.Context, fn func(context.Context) error) error {
+func (s switchable) DoOutermost(ctx context.Context, fn func(context.Context) error) error {
 	if *s.failing {
-		return failingCommit{inner: s.inner}.Do(ctx, fn)
+		return failingCommit{inner: s.inner}.DoOutermost(ctx, fn)
 	}
 
-	return s.inner.Do(ctx, fn)
+	return s.inner.DoOutermost(ctx, fn)
 }
 
-func (s switchable) DoConsistentRead(ctx context.Context, fn func(context.Context) error) error {
-	return s.inner.DoConsistentRead(ctx, fn)
+// A unit of chain changes is its own: started inside an open transaction it
+// is refused before it locks or reads anything, writes nothing and reports
+// nothing, and the open transaction is left as it was.
+func TestAChainUnitInsideAnOpenTransactionIsRefused(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+	conflicting := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	live.stored(t, conflicting, vault.VersionStatusWithdrawn)
+	entry := live.entry(t, conflicting)
+	before := live.snapshot(t)
+
+	require.NoError(t, live.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, err := vaultservice.RunChain(ctx, live.service, vlt.vaultID,
+			func(ctx context.Context, unit vaultservice.ChainUnit, m vault.Memory) (vaultservice.ChainOutcome, error) {
+				t.Error("a refused unit ran its change")
+
+				return vaultservice.RecordConflict(ctx, unit, m, entry)
+			})
+		require.ErrorIs(t, err, postgres.ErrNotOutermost)
+
+		return nil
+	}))
+
+	require.Equal(t, before, live.snapshot(t))
+	require.Empty(t, live.reporter.calls(), "a refused unit reported a conflict")
+}
+
+// Two conflicts one fork records count toward the vault's bound as stored
+// ones do: with one place left below the bound, the first is recorded and
+// reported and the second is answered as past the bound -- its removed
+// holders recorded, no row, no report -- and nothing rolls back.
+func TestTwoConflictsOfOneForkKeepTheBound(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, firstNewcomer, lineage := live.lineageVault(t)
+	require.NoError(t, live.applyLineage(t, lineage...))
+
+	for range vault.MaxConflictsPerVault - 1 {
+		earlier := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+		require.NoError(t, live.recordConflict(t, live.entry(t, earlier)))
+	}
+
+	forked := live.holder(t)
+	fork1 := successor(t, vlt.first, live.now.Add(time.Millisecond), map[uuid.UUID]chainHolder{vlt.b.id: forked})
+	fork2 := successor(t, fork1, live.now, map[uuid.UUID]chainHolder{forked.id: live.holder(t)})
+	live.stored(t, fork1, vault.VersionStatusWithdrawn)
+	live.stored(t, fork2, vault.VersionStatusWithdrawn)
+	reported := len(live.reporter.calls())
+
+	require.NoError(t, live.applyLineage(t, rootEntry(vlt.first), live.entry(t, fork1), live.entry(t, fork2)))
+
+	require.Equal(t, map[string]vault.ChainChange{
+		fork1.Hash(): vault.ChainChangeConflictRecorded, fork2.Hash(): vault.ChainChangeConflictAtCap,
+	}, live.changed())
+
+	memory := live.memory(t, vlt.vaultID)
+	require.Len(t, memory.Conflicts, vault.MaxConflictsPerVault)
+	require.Len(t, live.reporter.calls(), reported+1)
+	require.Equal(t, signerIDs(vlt.b, vlt.c, firstNewcomer, forked), removedIDs(memory))
+	require.Equal(t, vault.MembershipMember, live.vault(t, vlt.vaultID).Membership)
 }
 
 // The unit reads the node's memory of the vault only once it holds the

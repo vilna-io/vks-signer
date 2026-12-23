@@ -53,8 +53,11 @@ type chainUnit struct {
 // is not an error). An error from fn -- ErrChainRefused included, which
 // changes nothing -- rolls the unit back and reports nothing.
 //
-// It must be called outside any open transaction: inside one it would join
-// it, and report before that transaction's own commit.
+// It runs only as a unit of its own: called with a context that carries an
+// open unit it is refused (the manager's ErrNotOutermost) before any lock or
+// read, so nothing is written and nothing is reported. A caller with rows of
+// its own to write in the same transaction writes them inside fn, on the
+// context fn is given.
 func (s *Versions) runChain(
 	ctx context.Context,
 	vaultID ids.VaultID,
@@ -62,7 +65,7 @@ func (s *Versions) runChain(
 ) (ChainOutcome, error) {
 	var outcome ChainOutcome
 
-	err := s.manager.Do(ctx, func(ctx context.Context) error {
+	err := s.manager.DoOutermost(ctx, func(ctx context.Context) error {
 		_, _, err := s.vaults.GetLockByVaultID(ctx, vaultID)
 		if err != nil {
 			return werr.Wrapf(err, "locking the vault")
@@ -907,6 +910,8 @@ func (s *Versions) fork(
 		return change{}, err
 	}
 
+	placed := memory
+
 	for _, entry := range entries[from:] {
 		hash := entry.Manifest.Hash()
 
@@ -916,7 +921,7 @@ func (s *Versions) fork(
 			continue
 		}
 
-		recorded, conflictErr := s.conflict(ctx, memory, entry, changedAt)
+		recorded, conflictErr := s.conflict(ctx, placed, entry, changedAt)
 		if errors.Is(conflictErr, ErrChainRefused) {
 			pending = pending.with(hash, vault.ChainChangeRemovedOnly)
 
@@ -928,6 +933,10 @@ func (s *Versions) fork(
 		}
 
 		pending.then(recorded)
+
+		// The conflicts this unit recorded count toward the vault's bound and
+		// are known from here on, as the stored ones are.
+		placed.Conflicts = append(slices.Clone(placed.Conflicts), recorded.reports...)
 	}
 
 	return pending, nil

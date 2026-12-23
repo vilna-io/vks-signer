@@ -39,7 +39,7 @@ var ErrChainRefused = errors.New("the vault chain does not take this change")
 //
 // Kind: worker-facing surface.
 type Versions struct {
-	manager  Manager
+	manager  ChainManager
 	versions VersionStore
 	records  VaultRecords
 	vaults   ChainVaults
@@ -47,6 +47,13 @@ type Versions struct {
 	identity AnnouncementIdentity
 	reporter ConflictReporter
 	now      func() time.Time
+}
+
+// ChainManager opens the transaction of one unit of chain changes. The unit
+// is always its own: DoOutermost refuses a context that already carries an
+// open unit, before anything runs.
+type ChainManager interface {
+	DoOutermost(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
 // VersionStore is the storage of a vault's later versions as the chain
@@ -92,7 +99,7 @@ type ChainVaults interface {
 
 // VersionsParams is NewVersions' argument.
 type VersionsParams struct {
-	Manager  Manager
+	Manager  ChainManager
 	Versions VersionStore
 	Records  VaultRecords
 	Vaults   ChainVaults
