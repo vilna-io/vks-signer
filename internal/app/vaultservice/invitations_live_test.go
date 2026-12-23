@@ -42,19 +42,7 @@ type apiReads struct {
 func (l *chainLive) reads(t *testing.T, accounts vaultservice.VaultAccounts) apiReads {
 	t.Helper()
 
-	dsn, err := url.Parse(l.dsn)
-	require.NoError(t, err)
-	dsn.User = url.UserPassword("signer_dev_api", "signer_dev_api")
-
-	config, err := pgxpool.ParseConfig(dsn.String())
-	require.NoError(t, err)
-	config.MaxConns = 2
-
-	pool, err := pgxpool.NewWithConfig(t.Context(), config)
-	require.NoError(t, err)
-	t.Cleanup(pool.Close)
-
-	api := postgres.NewHandle(pool)
+	api := l.apiHandle(t, 2)
 	if accounts == nil {
 		accounts = postgres.NewAccountRepo(api)
 	}
@@ -70,6 +58,25 @@ func (l *chainLive) reads(t *testing.T, accounts vaultservice.VaultAccounts) api
 	require.NoError(t, err)
 
 	return apiReads{service: service, principal: principal}
+}
+
+// apiHandle is a pool of conns connections under the API process's role.
+func (l *chainLive) apiHandle(t *testing.T, conns int32) postgres.Handle {
+	t.Helper()
+
+	dsn, err := url.Parse(l.dsn)
+	require.NoError(t, err)
+	dsn.User = url.UserPassword("signer_dev_api", "signer_dev_api")
+
+	config, err := pgxpool.ParseConfig(dsn.String())
+	require.NoError(t, err)
+	config.MaxConns = conns
+
+	pool, err := pgxpool.NewWithConfig(t.Context(), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+
+	return postgres.NewHandle(pool)
 }
 
 func (r apiReads) list(t *testing.T, sort string, limit, page int, states ...string) vaultservice.ListInvitationsResp {

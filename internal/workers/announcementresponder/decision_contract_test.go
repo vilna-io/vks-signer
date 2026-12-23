@@ -217,6 +217,29 @@ func (seamInvitations) CountInvitations(context.Context, vault.InvitationQuery) 
 	return 0, nil
 }
 
+// GetInvitation is the invitation to the one vault row's first version.
+func (s seamInvitations) GetInvitation(context.Context, ids.InvitationID) (vault.Invitation, bool, error) {
+	value := s.store.vault
+	if value == nil {
+		return vault.Invitation{}, false, nil
+	}
+
+	return vault.Invitation{
+		InvitationID: ids.InvitationID(value.VaultID), VaultID: value.VaultID, VaultHash: value.VaultHash,
+		Kind: vault.InvitationKindVault, ExpiresAt: value.ExpiresAt, ReceivedAt: value.ReceivedAt,
+	}, true, nil
+}
+
+// SetManagerDecision and AddKnown are never reached: the seam holds no later
+// version.
+func (seamInvitations) SetManagerDecision(context.Context, vault.Invitation) (int64, error) {
+	return 0, werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
+}
+
+func (seamInvitations) AddKnown(context.Context, ids.VaultID, []vault.KnownParticipant, time.Time) error {
+	return werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
+}
+
 func (seamInvitations) SelectByVaultID(context.Context, ids.VaultID) ([]*account.Account, error) {
 	return nil, nil
 }

@@ -11,12 +11,14 @@ package handlers_test
 import (
 	"testing"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	ht "github.com/ogen-go/ogen/http"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
@@ -97,19 +99,24 @@ func TestHandler_ListInvitations(t *testing.T) {
 }
 
 // TestHandler_AcceptInvitation and TestHandler_RejectInvitation pin the two
-// decision routes' primary paths: the route fixes the verdict, the path's id
-// reaches the service beside it, and the decided invitation comes back as
-// the response's item. A body is not passed through.
+// decision routes' primary paths: the path's id reaches the service of the
+// route's own verdict, an acceptance's confirmations reach it as the
+// managers sent them -- a list left out is not a list sent empty -- and the
+// decided invitation comes back as the response's item.
 func TestHandler_AcceptInvitation(t *testing.T) {
 	t.Parallel()
 
 	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-000000000722")
+	removed := uuid.MustParse("01993c3c-0000-7000-8000-000000000724")
 	service := &stubVaults{decided: parityInvitation(invitationID, string(vault.ShownStateAccepted))}
 	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.AcceptInvitation(t.Context(),
 		oas.NewOptAcceptInvitationRequest(oas.AcceptInvitationRequest{
-			NewHoldersConfirmed: oas.NewOptBool(true),
+			VersionHashConfirmed:           oas.NewOptHash(oas.Hash("sha256:" + hex32(0x72))),
+			NewHoldersConfirmed:            oas.NewOptBool(true),
+			RemovedParticipantsConfirmed:   []uuid.UUID{removed},
+			AccountsLosingSigningConfirmed: []uuid.UUID{},
 		}),
 		oas.AcceptInvitationParams{InvitationID: invitationID})
 	require.NoError(t, err)
@@ -117,9 +124,28 @@ func TestHandler_AcceptInvitation(t *testing.T) {
 	got, ok := answer.(*oas.InvitationResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Equal(t, invitationID, got.Item.InvitationID)
-	require.Equal(t, invitationID, service.asked)
-	require.Equal(t, []string{string(vault.DecisionAccepted)}, service.verdicts,
-		"the accept route must commit the accepted verdict")
+	require.Equal(t, []vaultservice.AcceptDTO{{
+		InvitationID: invitationID,
+		Body: &vaultservice.AcceptBody{
+			VersionHashConfirmed: "sha256:" + hex32(0x72), NewHoldersConfirmed: true,
+			RemovedConfirmed: null.From([]uuid.UUID{removed}), AccountsConfirmed: null.From([]uuid.UUID{}),
+		},
+	}}, service.accepted)
+
+	_, err = handler.AcceptInvitation(t.Context(),
+		oas.NewOptAcceptInvitationRequest(oas.AcceptInvitationRequest{NewHoldersConfirmed: oas.NewOptBool(true)}),
+		oas.AcceptInvitationParams{InvitationID: invitationID})
+	require.NoError(t, err)
+	require.Equal(t, &vaultservice.AcceptBody{
+		VersionHashConfirmed: "", NewHoldersConfirmed: true,
+		RemovedConfirmed: null.Null[[]uuid.UUID]{}, AccountsConfirmed: null.Null[[]uuid.UUID]{},
+	}, service.accepted[1].Body, "a list left out reached the service as one sent")
+
+	_, err = handler.AcceptInvitation(t.Context(), oas.OptAcceptInvitationRequest{},
+		oas.AcceptInvitationParams{InvitationID: invitationID})
+	require.NoError(t, err)
+	require.Nil(t, service.accepted[2].Body, "no body reached the service as one")
+	require.Empty(t, service.rejected)
 }
 
 func TestHandler_RejectInvitation(t *testing.T) {
@@ -136,8 +162,8 @@ func TestHandler_RejectInvitation(t *testing.T) {
 	got, ok := answer.(*oas.InvitationResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Equal(t, invitationID, got.Item.InvitationID)
-	require.Equal(t, []string{string(vault.DecisionRejected)}, service.verdicts,
-		"the reject route must commit the rejected verdict")
+	require.Equal(t, []uuid.UUID{invitationID}, service.rejected, "the reject route must commit a rejection")
+	require.Empty(t, service.accepted)
 }
 
 // TestHandler_RevokeInvitation pins that this build serves no revocation: the
@@ -153,6 +179,7 @@ func TestHandler_RevokeInvitation(t *testing.T) {
 		oas.RevokeInvitationParams{InvitationID: uuid.Must(uuid.NewV7())})
 	require.Nil(t, answer)
 	require.ErrorIs(t, err, ht.ErrNotImplemented)
-	require.Empty(t, service.verdicts)
+	require.Empty(t, service.accepted)
+	require.Empty(t, service.rejected)
 	require.Equal(t, uuid.Nil, service.asked)
 }

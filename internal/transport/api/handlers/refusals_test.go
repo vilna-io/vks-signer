@@ -104,3 +104,41 @@ func TestAnUnclassifiedDecisionFailureTravelsAsAHandlerError(t *testing.T) {
 	require.Error(t, err)
 	require.Nil(t, transactionAnswer)
 }
+
+// Every refusal of a decision on a later version is the contract's typed
+// response, with the status the contract gives its code and the code itself.
+func TestEveryLaterVersionRefusalIsTypedWithItsCode(t *testing.T) {
+	t.Parallel()
+
+	for code, status := range map[*errorz.Error]int{
+		errorz.InvitationNotFound:            http.StatusNotFound,
+		errorz.InvitationNotPending:          http.StatusConflict,
+		errorz.InvitationWithdrawn:           http.StatusConflict,
+		errorz.InvitationSiblingLive:         http.StatusConflict,
+		errorz.VaultRestoredFromBackup:       http.StatusConflict,
+		errorz.InvitationExpired:             http.StatusUnprocessableEntity,
+		errorz.InvitationMarksMissing:        http.StatusUnprocessableEntity,
+		errorz.InvitationAccountsUnconfirmed: http.StatusUnprocessableEntity,
+	} {
+		answer, err := vaultDecisionRefusal(werr.Wrapf(code, "refused"))
+		require.NoError(t, err, "%s travelled as a handler error", code.Code())
+
+		var gotStatus int
+
+		var gotCode string
+
+		switch problem := answer.(type) {
+		case *oas.NotFoundProblem:
+			gotStatus, gotCode = problem.Status, problem.Code
+		case *oas.ConflictProblem:
+			gotStatus, gotCode = problem.Status, problem.Code
+		case *oas.PreconditionProblem:
+			gotStatus, gotCode = problem.Status, problem.Code
+		default:
+			t.Fatalf("%s: unexpected response %T", code.Code(), answer)
+		}
+
+		require.Equal(t, status, gotStatus, code.Code())
+		require.Equal(t, code.Code(), gotCode)
+	}
+}

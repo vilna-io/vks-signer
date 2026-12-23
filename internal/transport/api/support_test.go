@@ -129,10 +129,12 @@ type stubVaults struct {
 	// invitation, when set, is what the invitation read answers instead of
 	// the invitation to item's first version.
 	invitation *view.InvitationView
-	// decisions records every DTO the transport asked a decision with, so a
-	// route that fixes the wrong verdict is a failure rather than a response
-	// that happens to look right.
-	decisions []vaultservice.DecideDTO
+	// accepted and rejected record every decision the transport asked for,
+	// so a route that fixes the wrong verdict, or loses what the managers
+	// confirmed, is a failure rather than a response that happens to look
+	// right.
+	accepted []vaultservice.AcceptDTO
+	rejected []ids.InvitationID
 }
 
 // stubAccounts answers the account reads. Accounts have no manager action on
@@ -633,18 +635,32 @@ func (s *stubVaults) ListAndCount(
 	return s.page, s.err
 }
 
-func (s *stubVaults) DecideAuthenticated(
+func (s *stubVaults) AcceptInvitation(
 	_ context.Context,
 	_ auth.Principal,
-	dto vaultservice.DecideDTO,
-) (vaultservice.DecideResp, error) {
-	s.decisions = append(s.decisions, dto)
+	dto vaultservice.AcceptDTO,
+) (vaultservice.InvitationResp, error) {
+	s.accepted = append(s.accepted, dto)
 
 	if s.decideErr != nil {
-		return vaultservice.DecideResp{}, s.decideErr
+		return vaultservice.InvitationResp{}, s.decideErr
 	}
 
-	return vaultservice.DecideResp{Item: invitationViewOf(s.decided)}, nil
+	return vaultservice.InvitationResp{Item: invitationViewOf(s.decided)}, nil
+}
+
+func (s *stubVaults) RejectInvitation(
+	_ context.Context,
+	_ auth.Principal,
+	id ids.InvitationID,
+) (vaultservice.InvitationResp, error) {
+	s.rejected = append(s.rejected, id)
+
+	if s.decideErr != nil {
+		return vaultservice.InvitationResp{}, s.decideErr
+	}
+
+	return vaultservice.InvitationResp{Item: invitationViewOf(s.decided)}, nil
 }
 
 func (s *stubAccounts) Find(

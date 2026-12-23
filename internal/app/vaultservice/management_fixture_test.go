@@ -168,6 +168,30 @@ func (repoInvitations) CountInvitations(context.Context, vault.InvitationQuery) 
 	return 0, nil
 }
 
+// GetInvitation reads the invitation to a first version off its vault row:
+// a vault the node joins through a later version is no invitation.
+func (r repoInvitations) GetInvitation(ctx context.Context, id ids.InvitationID) (vault.Invitation, bool, error) {
+	value, found, err := r.repo.GetByVaultID(ctx, ids.VaultID(id))
+	if err != nil || !found || value.State == vault.StateJoining || value.State == vault.StateJoined {
+		return vault.Invitation{}, false, err
+	}
+
+	return vault.Invitation{
+		InvitationID: id, VaultID: value.VaultID, VaultHash: value.VaultHash, Kind: vault.InvitationKindVault,
+		ExpiresAt: value.ExpiresAt, ReceivedAt: value.ReceivedAt,
+	}, true, nil
+}
+
+// SetManagerDecision and AddKnown are never reached: these tests hold no
+// later version.
+func (repoInvitations) SetManagerDecision(context.Context, vault.Invitation) (int64, error) {
+	return 0, errTestDouble
+}
+
+func (repoInvitations) AddKnown(context.Context, ids.VaultID, []vault.KnownParticipant, time.Time) error {
+	return errTestDouble
+}
+
 // noAccounts is a node that holds no account.
 type noAccounts struct{}
 

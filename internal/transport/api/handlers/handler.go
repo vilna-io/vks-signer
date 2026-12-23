@@ -94,13 +94,14 @@ type PairingService interface {
 }
 
 // VaultService is the vault half of the manager's surface: the vault reads,
-// the invitation reads and the one action that commits a decision on a
-// vault's first version.
+// the invitation reads and the two decisions on an invitation.
 //
-// Decide takes a verdict rather than a request body. The route fixes which
-// verdict it is, and everything else the artifact is built from comes from the
-// aggregate the application service loads — there is nothing a caller could
-// send that this boundary would be allowed to pass through.
+// Each decision is its own route, so the route fixes the verdict, and
+// everything the signed artifact is built from comes from what the
+// application service loads. The one thing a caller sends is what the
+// managers confirmed before they accept a later version, which the service
+// compares with what the node computes itself; for a vault's first version
+// it reads none of it.
 //
 // The invitation list is its own read, over the first versions of vaults and
 // the later versions' invitations, filtered by the shown state in the
@@ -122,11 +123,16 @@ type VaultService interface {
 		principal auth.Principal,
 		dto vaultservice.ListDTO,
 	) (vaultservice.ListAndCountResp, error)
-	DecideAuthenticated(
+	AcceptInvitation(
 		ctx context.Context,
 		principal auth.Principal,
-		dto vaultservice.DecideDTO,
-	) (vaultservice.DecideResp, error)
+		dto vaultservice.AcceptDTO,
+	) (vaultservice.InvitationResp, error)
+	RejectInvitation(
+		ctx context.Context,
+		principal auth.Principal,
+		invitationID ids.InvitationID,
+	) (vaultservice.InvitationResp, error)
 }
 
 // SettingsService is the manager's own settings surface: the name this signer

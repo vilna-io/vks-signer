@@ -659,7 +659,7 @@ func TestAnInvitationIDOfTheWrongShapeIsRefusedBeforeTheService(t *testing.T) {
 	}
 
 	require.Equal(t, ids.InvitationID{}, vaults.invitationID)
-	require.Empty(t, vaults.decisions)
+	require.Empty(t, vaults.accepted)
 }
 
 // A page of the invitation list carries, for every line, how many accounts

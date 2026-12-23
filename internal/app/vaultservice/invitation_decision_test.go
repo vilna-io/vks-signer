@@ -1,0 +1,985 @@
+package vaultservice_test
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gokern/null"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/canonical"
+	coreidentity "github.com/vilna-io/vks-core/identity"
+
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/view"
+)
+
+// The managers' decisions on later versions run against a real database
+// under the API process's own role, with the real audit chain in the
+// decision's own transaction, over what the signer process stored under its
+// own role.
+
+// decisionClock is the API process's clock. A test moves it, also while a
+// decision is being signed.
+type decisionClock struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+func (c *decisionClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.at
+}
+
+func (c *decisionClock) set(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.at = at
+}
+
+// countingIdentity signs as this node's identity does, counts what it
+// signed, and runs afterSign, when set, once it signed.
+type countingIdentity struct {
+	*liveIdentity
+
+	mu        sync.Mutex
+	signed    int
+	afterSign func()
+}
+
+func (i *countingIdentity) SignVaultDecisionCanonical(
+	_ context.Context, value domainsigner.VaultDecisionCanonical,
+) ([]byte, error) {
+	signature, err := coreidentity.Sign(i.private, canonical.DomainVaultAcceptance, value)
+
+	i.mu.Lock()
+	i.signed++
+	hook := i.afterSign
+	i.mu.Unlock()
+
+	if hook != nil {
+		hook()
+	}
+
+	return signature, err
+}
+
+func (i *countingIdentity) calls() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	return i.signed
+}
+
+// apiDecisions is the management service as the API process composes it
+// over the fixture's database, with an owner's principal, a clock of its own
+// and an identity that counts what it signs.
+type apiDecisions struct {
+	service    *vaultservice.Service
+	principal  auth.Principal
+	authorizer vaultservice.Authorizer
+	clock      *decisionClock
+	identity   *countingIdentity
+}
+
+func (l *chainLive) decisions(t *testing.T, accounts vaultservice.VaultAccounts) *apiDecisions {
+	t.Helper()
+
+	api := l.apiHandle(t, 6)
+	if accounts == nil {
+		accounts = postgres.NewAccountRepo(api)
+	}
+
+	authorizer, principal := businessPrincipal(t, l.owner, l.ownerUnit, "fixture-owner")
+	identity := &countingIdentity{liveIdentity: l.identity}
+	clock := &decisionClock{at: l.now}
+
+	service, err := vaultservice.New(vaultservice.Params{
+		Authorizer: authorizer, Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(api), identity),
+		DomainMapper: vaultservice.NewDomainMapper(), Identity: identity, Manager: postgres.NewManager(api),
+		Repo: postgres.NewVaultRepo(api), Invitations: postgres.NewVaultVersionRepo(api), Accounts: accounts,
+		RespMapper: vaultservice.NewRespMapper(), Now: clock.Now,
+	})
+	require.NoError(t, err)
+
+	return &apiDecisions{
+		service: service, principal: principal, authorizer: authorizer, clock: clock, identity: identity,
+	}
+}
+
+func (d *apiDecisions) accept(
+	ctx context.Context, id ids.InvitationID, body *vaultservice.AcceptBody,
+) (view.InvitationView, error) {
+	return d.acceptAs(ctx, d.principal, id, body)
+}
+
+func (d *apiDecisions) acceptAs(
+	ctx context.Context, principal auth.Principal, id ids.InvitationID, body *vaultservice.AcceptBody,
+) (view.InvitationView, error) {
+	resp, err := d.service.AcceptInvitation(ctx, principal, vaultservice.AcceptDTO{
+		InvitationID: id.UUID(), Body: body,
+	})
+
+	return resp.Item, err
+}
+
+func (d *apiDecisions) reject(ctx context.Context, id ids.InvitationID) (view.InvitationView, error) {
+	resp, err := d.service.RejectInvitation(ctx, d.principal, id)
+
+	return resp.Item, err
+}
+
+func (d *apiDecisions) invitation(t *testing.T, id ids.InvitationID) view.InvitationView {
+	t.Helper()
+
+	found, err := d.service.FindInvitation(t.Context(), d.principal, id)
+	require.NoError(t, err)
+
+	return found.Item
+}
+
+// marks are the confirmations of everything the managers' read of the
+// invitation shows them.
+func (d *apiDecisions) marks(t *testing.T, id ids.InvitationID) *vaultservice.AcceptBody {
+	t.Helper()
+
+	shown := d.invitation(t, id)
+
+	return &vaultservice.AcceptBody{
+		VersionHashConfirmed: shown.VaultHash, NewHoldersConfirmed: true,
+		RemovedConfirmed:  null.From(append([]uuid.UUID{}, shown.RemovedParticipants...)),
+		AccountsConfirmed: null.From(append([]uuid.UUID{}, shown.AccountsLosingSigning...)),
+	}
+}
+
+// requireRefusedUnsigned checks that a decision was refused with the code,
+// before anything was signed, and wrote nothing.
+func (l *chainLive) requireRefusedUnsigned(
+	t *testing.T, decisions *apiDecisions, code *errorz.Error, decide func() error,
+) {
+	t.Helper()
+
+	before, signed := l.snapshot(t), decisions.identity.calls()
+
+	require.ErrorIs(t, decide(), code)
+	require.Equal(t, signed, decisions.identity.calls(), "a refused decision was signed")
+	require.Equal(t, before, l.snapshot(t), "a refused decision wrote something")
+}
+
+// managerVerdict reads the decision the managers' signed artifact on the
+// version carries, verified under this node's identity key.
+func (l *chainLive) managerVerdict(t *testing.T, vaultHash string) *artifacts.VaultAcceptance {
+	t.Helper()
+
+	stored := l.invitationOf(t, vaultHash)
+	require.NotNil(t, stored.Manager, "no decision of the managers is stored")
+	require.Equal(t, vault.DecisionSourceManager, stored.Manager.Source)
+	require.Equal(t, artifact.Hash(stored.Manager.ArtifactBytes), stored.Manager.ArtifactHash)
+
+	signed, err := artifact.Decode(stored.Manager.ArtifactBytes)
+	require.NoError(t, err)
+
+	acceptance, err := artifacts.DecodeVaultAcceptance(signed.Canonical)
+	require.NoError(t, err)
+
+	acceptance.IdentitySignature = signed.IdentitySignature
+	require.NoError(t, acceptance.Verify(l.self.public), "the stored decision is not this node's signature")
+	require.Equal(t, l.self.id, acceptance.SignerID)
+	require.Equal(t, vaultHash, acceptance.VaultHash)
+
+	return acceptance
+}
+
+// acceptedKnown is every participant known in the vault from a version its
+// managers accepted, by the version and the version it follows.
+func acceptedKnown(memory vault.Memory) map[string][]ids.SignerID {
+	known := map[string][]ids.SignerID{}
+
+	for _, participant := range memory.Known {
+		if participant.Origin == vault.KnownOriginAcceptedProposal {
+			key := participant.SourceVaultHash + " after " + participant.PreviousVaultHash
+			known[key] = append(known[key], participant.SignerID)
+		}
+	}
+
+	return known
+}
+
+// A later version accepted with every mark: the managers' decision is this
+// node's signed acceptance of exactly that version, its participants are
+// known from an accepted version, and the audit event names the marks and
+// the acceptance; the answer is the invitation as committed. Accepting again
+// answers the stored decision and signs nothing; rejecting it is too late.
+func TestALaterVersionIsAcceptedWithItsMarks(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	taker := live.holder(t)
+	proposal := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: taker})
+	invitation := live.invited(t, proposal)
+
+	marks := decisions.marks(t, invitation.InvitationID)
+	require.Equal(t, []uuid.UUID{member.c.id}, marks.RemovedConfirmed.Val)
+	require.Empty(t, marks.AccountsConfirmed.Val)
+
+	answer, err := decisions.accept(t.Context(), invitation.InvitationID, marks)
+	require.NoError(t, err)
+	require.Equal(t, "accepted", answer.State)
+	require.Equal(t, decisions.invitation(t, invitation.InvitationID), answer,
+		"the answer is not the invitation as committed")
+	require.Equal(t, 1, decisions.identity.calls())
+
+	acceptance := live.managerVerdict(t, proposal.Hash())
+	require.Equal(t, artifacts.DecisionAccepted, acceptance.Decision)
+	require.Equal(t, vault.InvitationStateAccepted, live.invitationOf(t, proposal.Hash()).State)
+
+	memory := live.memory(t, member.vaultID)
+	require.Equal(t, map[string][]ids.SignerID{
+		proposal.Hash() + " after " + member.first.Hash(): signerIDs(member.a, member.b, taker),
+	}, acceptedKnown(memory))
+	require.Len(t, memory.LiveAcceptances(), 1)
+
+	stored := live.invitationOf(t, proposal.Hash()).Manager
+	digest := vault.AcceptanceMarks{
+		VersionHash: proposal.Hash(), NewHolders: true, Removed: []ids.SignerID{member.c.signerID()}, Accounts: nil,
+	}.Digest(stored.ArtifactHash)
+	require.Equal(t, []string{event(audit.EventTypeVaultVersionAccepted, digest, member.vaultID)},
+		live.eventsOf(t, member.vaultID), "the acceptance is audited by its marks")
+
+	before := live.snapshot(t)
+
+	again, err := decisions.accept(t.Context(), invitation.InvitationID, marks)
+	require.NoError(t, err)
+	require.Equal(t, answer, again, "a repeated acceptance answers the stored one")
+
+	_, err = decisions.accept(t.Context(), invitation.InvitationID, nil)
+	require.NoError(t, err, "a repeated acceptance is answered before its marks are read")
+
+	_, err = decisions.reject(t.Context(), invitation.InvitationID)
+	require.ErrorIs(t, err, errorz.InvitationNotPending)
+	require.Equal(t, before, live.snapshot(t), "a repeat or a late rejection wrote something")
+	require.Equal(t, 1, decisions.identity.calls(), "a repeat was signed again")
+}
+
+// A later version the managers reject: their decision is this node's signed
+// rejection, audited by its hash, and nobody becomes known. Rejecting again
+// answers the stored rejection; accepting it is too late.
+func TestALaterVersionIsRejectedByItsManagers(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	proposal := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
+	invitation := live.invited(t, proposal)
+
+	answer, err := decisions.reject(t.Context(), invitation.InvitationID)
+	require.NoError(t, err)
+	require.Equal(t, "rejected", answer.State)
+	require.Equal(t, "rejected", answer.Decision)
+	require.Equal(t, decisions.invitation(t, invitation.InvitationID), answer)
+
+	rejection := live.managerVerdict(t, proposal.Hash())
+	require.Equal(t, artifacts.DecisionRejected, rejection.Decision)
+
+	stored := live.invitationOf(t, proposal.Hash())
+	require.Equal(t, vault.InvitationStateRejected, stored.State)
+	require.Empty(t, acceptedKnown(live.memory(t, member.vaultID)))
+	require.Equal(t, []string{event(audit.EventTypeVaultVersionRejected, stored.Manager.ArtifactHash, member.vaultID)},
+		live.eventsOf(t, member.vaultID))
+
+	before := live.snapshot(t)
+
+	again, err := decisions.reject(t.Context(), invitation.InvitationID)
+	require.NoError(t, err)
+	require.Equal(t, answer, again)
+
+	_, err = decisions.accept(t.Context(), invitation.InvitationID, decisions.marks(t, invitation.InvitationID))
+	require.ErrorIs(t, err, errorz.InvitationNotPending)
+	require.Equal(t, before, live.snapshot(t))
+	require.Equal(t, 1, decisions.identity.calls())
+}
+
+// An acceptance missing any mark, or carrying one that is not what the node
+// shows, is refused before anything is signed, and so is one with no body.
+func TestAcceptanceWithoutEachMarkIsRefused(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	proposal := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
+	invitation := live.invited(t, proposal)
+	full := decisions.marks(t, invitation.InvitationID)
+
+	without := func(change func(*vaultservice.AcceptBody)) *vaultservice.AcceptBody {
+		body := *full
+		change(&body)
+
+		return &body
+	}
+
+	for name, body := range map[string]*vaultservice.AcceptBody{
+		"no body":         nil,
+		"no version hash": without(func(b *vaultservice.AcceptBody) { b.VersionHashConfirmed = "" }),
+		"another version's hash": without(func(b *vaultservice.AcceptBody) {
+			b.VersionHashConfirmed = member.first.Hash()
+		}),
+		"new holders not confirmed": without(func(b *vaultservice.AcceptBody) { b.NewHoldersConfirmed = false }),
+		"removed participants not given": without(func(b *vaultservice.AcceptBody) {
+			b.RemovedConfirmed = null.Null[[]uuid.UUID]{}
+		}),
+		"accounts not given": without(func(b *vaultservice.AcceptBody) {
+			b.AccountsConfirmed = null.Null[[]uuid.UUID]{}
+		}),
+	} {
+		live.requireRefusedUnsigned(t, decisions, errorz.InvitationMarksMissing, func() error {
+			_, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+
+			return err
+		})
+		require.Zero(t, decisions.identity.calls(), name)
+	}
+
+	_, err := decisions.accept(t.Context(), invitation.InvitationID, full)
+	require.NoError(t, err)
+}
+
+// The participants confirmed are compared with the ones the node computes
+// the version removes, as a set: each one, and none more. A participant
+// listed twice stands in for none left out; the order does not matter.
+func TestAcceptanceRequiresEveryRemovedParticipantMark(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	// Two seats may change hands only where any three of five holders sign:
+	// fewer seats change than sign, and the three kept still sign.
+	kept, leaving, departing := live.holder(t), live.holder(t), live.holder(t)
+	first := live.firstVersion(t, live.self, kept, leaving, departing, live.holder(t))
+	first.AccessRule.Threshold = 3
+	require.NoError(t, first.Validate())
+	vaultID := live.acceptedVault(t, first)
+	proposal := successor(t, first, live.now,
+		map[uuid.UUID]chainHolder{leaving.id: live.holder(t), departing.id: live.holder(t)})
+	invitation := live.invited(t, proposal)
+
+	full := decisions.marks(t, invitation.InvitationID)
+	require.ElementsMatch(t, []uuid.UUID{leaving.id, departing.id}, full.RemovedConfirmed.Val)
+
+	confirming := func(removed ...uuid.UUID) *vaultservice.AcceptBody {
+		body := *full
+		body.RemovedConfirmed = null.From(removed)
+
+		return &body
+	}
+
+	for _, body := range []*vaultservice.AcceptBody{
+		confirming(), confirming(leaving.id), confirming(leaving.id, leaving.id),
+		confirming(leaving.id, departing.id, kept.id),
+		confirming(leaving.id, departing.id, live.self.id), confirming(departing.id, uuid.Must(uuid.NewV7())),
+	} {
+		live.requireRefusedUnsigned(t, decisions, errorz.InvitationMarksMissing, func() error {
+			_, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+
+			return err
+		})
+	}
+
+	_, err := decisions.accept(t.Context(), invitation.InvitationID, confirming(departing.id, leaving.id, departing.id))
+	require.NoError(t, err, "the removed participants are a set")
+	require.Len(t, live.memory(t, vaultID).LiveAcceptances(), 1)
+}
+
+// The accounts confirmed are compared with the accounts the node computes,
+// in the deciding transaction, would lose signing: nothing the hub sent
+// names them, so an empty list is refused where an account is at risk, and
+// an account named where none is at risk is refused too.
+func TestAcceptanceRequiresTheAccountsListEvenWhenTheHubNamedNone(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	newcomer := live.holder(t)
+	next := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: newcomer})
+	live.invited(t, next)
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	onFirst := live.account(t, member.vaultID, member.first.Hash())
+	losing := live.invited(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+	keeping := live.invited(t,
+		successor(t, next, live.now.Add(time.Second), map[uuid.UUID]chainHolder{newcomer.id: live.holder(t)}))
+
+	accounts := func(id ids.InvitationID, listed ...uuid.UUID) *vaultservice.AcceptBody {
+		body := decisions.marks(t, id)
+		body.AccountsConfirmed = null.From(listed)
+
+		return body
+	}
+
+	for _, attempt := range []struct {
+		invitation ids.InvitationID
+		listed     []uuid.UUID
+	}{
+		{losing.InvitationID, nil},
+		{losing.InvitationID, []uuid.UUID{onFirst.UUID(), uuid.Must(uuid.NewV7())}},
+		{losing.InvitationID, []uuid.UUID{uuid.Must(uuid.NewV7())}},
+		{keeping.InvitationID, []uuid.UUID{onFirst.UUID()}},
+	} {
+		body := accounts(attempt.invitation, attempt.listed...)
+		live.requireRefusedUnsigned(t, decisions, errorz.InvitationAccountsUnconfirmed, func() error {
+			_, err := decisions.accept(t.Context(), attempt.invitation, body)
+
+			return err
+		})
+	}
+
+	_, err := decisions.accept(t.Context(), losing.InvitationID, accounts(losing.InvitationID, onFirst.UUID()))
+	require.NoError(t, err)
+
+	stored := live.invitationOf(t, losing.VaultHash).Manager
+	require.Contains(t, live.eventsOf(t, member.vaultID), event(audit.EventTypeVaultVersionAccepted,
+		vault.AcceptanceMarks{
+			VersionHash: losing.VaultHash, NewHolders: true,
+			Removed: []ids.SignerID{member.b.signerID()}, Accounts: []ids.AccountID{onFirst},
+		}.Digest(stored.ArtifactHash), member.vaultID), "the accounts confirmed are in the audited marks")
+}
+
+// An acceptance whose accounts at risk cannot be computed fails as the
+// node's own fault: it is never read as "no account at risk", and nothing is
+// signed or written.
+func TestAnAcceptanceWhoseAccountsCannotBeReadFails(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+	failing := live.decisions(t, failingAccounts{})
+
+	member := live.memberVault(t)
+	proposal := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
+	invitation := live.invited(t, proposal)
+	body := decisions.marks(t, invitation.InvitationID)
+
+	before := live.snapshot(t)
+
+	_, err := failing.accept(t.Context(), invitation.InvitationID, body)
+	require.ErrorIs(t, err, errTestDouble)
+
+	for _, code := range []*errorz.Error{errorz.InvitationAccountsUnconfirmed, errorz.InvitationMarksMissing} {
+		require.NotErrorIs(t, err, code)
+	}
+
+	require.Zero(t, failing.identity.calls())
+	require.Equal(t, before, live.snapshot(t))
+}
+
+// The deadline is judged again under the vault lock by a fresh reading of
+// the clock: a signature made while the window was open is discarded when it
+// closed before the decision could be stored. A deadline the sweep has not
+// recorded yet is refused before anything is signed.
+func TestAcceptanceAfterTheDeadlineIsRefusedUnderTheLock(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	proposal := successor(t, member.first, live.now.Add(-time.Hour+time.Minute),
+		map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
+	invitation := live.invited(t, proposal)
+	body := decisions.marks(t, invitation.InvitationID)
+	deadline := time.UnixMilli(proposal.ExpiresAtUnixMs).UTC()
+
+	decisions.identity.afterSign = func() { decisions.clock.set(deadline) }
+	before := live.snapshot(t)
+
+	_, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+	require.ErrorIs(t, err, errorz.InvitationExpired)
+	require.Equal(t, 1, decisions.identity.calls(), "the decision was signed while the window was open")
+	require.Equal(t, before, live.snapshot(t), "a signature made before the deadline was stored after it")
+
+	decisions.identity.afterSign = nil
+
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationExpired, func() error {
+		_, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+
+		return err
+	})
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationExpired, func() error {
+		_, err := decisions.reject(t.Context(), invitation.InvitationID)
+
+		return err
+	})
+}
+
+// The invitation to a vault's first version is decided as it always was:
+// with no body, a body is ignored whatever it confirms, a repeat answers the
+// stored decision and the other verdict is a conflict.
+func TestAFirstVersionIsAcceptedWithoutABody(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	bare := live.invitedAt(t, live.now)
+	confirmed := live.invitedAt(t, live.now)
+
+	answer, err := decisions.accept(t.Context(), ids.InvitationID(bare), nil)
+	require.NoError(t, err)
+	require.Equal(t, "accepted", answer.State)
+	require.Equal(t, "vault", answer.Kind)
+	require.Equal(t, vault.StateAccepted, live.vault(t, bare).State)
+
+	_, err = decisions.accept(t.Context(), ids.InvitationID(confirmed), &vaultservice.AcceptBody{
+		VersionHashConfirmed: hashOf("not this vault"), NewHoldersConfirmed: false,
+		RemovedConfirmed: null.From([]uuid.UUID{uuid.Must(uuid.NewV7())}), AccountsConfirmed: null.Null[[]uuid.UUID]{},
+	})
+	require.NoError(t, err, "a first version's acceptance reads no confirmation")
+	require.Equal(t, vault.StateAccepted, live.vault(t, confirmed).State)
+
+	again, err := decisions.accept(t.Context(), ids.InvitationID(bare), nil)
+	require.NoError(t, err)
+	require.Equal(t, answer, again)
+
+	_, err = decisions.reject(t.Context(), ids.InvitationID(bare))
+	require.ErrorIs(t, err, errorz.VaultDecisionConflict)
+
+	rejected := live.invitedAt(t, live.now)
+	answer, err = decisions.reject(t.Context(), ids.InvitationID(rejected))
+	require.NoError(t, err)
+	require.Equal(t, "rejected", answer.State)
+	require.Equal(t, 3, decisions.identity.calls())
+}
+
+// A node joining a vault accepts a proposal only on the lineage it stored
+// for it, rebuilt from storage and verified again: an entry of that lineage
+// altered in storage makes the proposal one it can no longer take. Once its
+// managers accept, the vault holds a decision: it is no longer counted among
+// the undecided joining vaults, its first version stays as it is, and the
+// audit event names the vault. The vault stays joining until the version is
+// final.
+func TestANewcomerAcceptanceReverifiesItsLineage(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	intact := live.newcomer(t)
+	altered := live.newcomer(t)
+	require.Equal(t, 2, live.undecidedJoiningVaults(t))
+
+	alteredInvitation := live.invitationOf(t, altered.proposal.Hash())
+	alteredBody := decisions.marks(t, alteredInvitation.InvitationID)
+
+	_, err := live.owner.Client(t.Context()).Exec(t.Context(),
+		`UPDATE vault_versions SET entry_canonical = $1 WHERE vault_hash = $2`,
+		rootEntry(altered.v1).Canonical(), altered.v1.Hash())
+	require.NoError(t, err)
+
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationWithdrawn, func() error {
+		_, err := decisions.accept(t.Context(), alteredInvitation.InvitationID, alteredBody)
+
+		return err
+	})
+
+	invitation := live.invitationOf(t, intact.proposal.Hash())
+	body := decisions.marks(t, invitation.InvitationID)
+	require.Equal(t, []uuid.UUID{intact.w.id}, body.RemovedConfirmed.Val)
+
+	_, err = decisions.accept(t.Context(), invitation.InvitationID, body)
+	require.NoError(t, err)
+
+	memory := live.memory(t, intact.vaultID)
+	require.Equal(t, vault.StateJoining, memory.Vault.State, "the vault joins the chain only when the version is final")
+	require.True(t, memory.RootFixed(live.now))
+	require.Equal(t, 1, live.undecidedJoiningVaults(t))
+	require.Equal(t, map[string][]ids.SignerID{
+		intact.proposal.Hash() + " after " + intact.v1.Hash(): signerIDs(intact.x, intact.y, live.self),
+	}, acceptedKnown(memory))
+
+	stored := live.invitationOf(t, intact.proposal.Hash()).Manager
+	require.Len(t, live.eventsOf(t, intact.vaultID), 1, "the acceptance in a joining vault names the vault")
+	require.Equal(t, event(audit.EventTypeVaultVersionAccepted, vault.AcceptanceMarks{
+		VersionHash: intact.proposal.Hash(), NewHolders: true, Removed: []ids.SignerID{intact.w.signerID()},
+	}.Digest(stored.ArtifactHash), intact.vaultID), live.eventsOf(t, intact.vaultID)[0])
+}
+
+// Only an owner decides a later version: anyone else is refused before the
+// invitation is looked up or a confirmation read.
+func TestOnlyAnOwnerDecidesALaterVersion(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+	_, operator := businessPrincipal(t, live.owner, live.ownerUnit, "Second")
+
+	member := live.memberVault(t)
+	invitation := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+
+	for _, id := range []ids.InvitationID{invitation.InvitationID, ids.NewInvitationID()} {
+		before := live.snapshot(t)
+
+		_, err := decisions.acceptAs(t.Context(), operator, id, nil)
+		require.ErrorIs(t, err, auth.ErrForbidden)
+
+		_, err = decisions.service.RejectInvitation(t.Context(), operator, id)
+		require.ErrorIs(t, err, auth.ErrForbidden)
+		require.Equal(t, before, live.snapshot(t))
+	}
+
+	require.Zero(t, decisions.identity.calls())
+}
+
+// Each refusal of a decision on a later version, answered with its code
+// before anything is signed and writing nothing.
+func TestEachRefusalOfADecisionOnALaterVersion(t *testing.T) {
+	t.Parallel()
+
+	type setup func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody)
+
+	pending := func(t *testing.T, live *chainLive) (memberVault, vault.Invitation) {
+		t.Helper()
+
+		member := live.memberVault(t)
+		invitation := live.invited(t,
+			successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+
+		return member, invitation
+	}
+
+	type decide func(
+		ctx context.Context, decisions *apiDecisions, id ids.InvitationID, body *vaultservice.AcceptBody,
+	) error
+
+	var accept decide = func(
+		ctx context.Context, decisions *apiDecisions, id ids.InvitationID, body *vaultservice.AcceptBody,
+	) error {
+		_, err := decisions.accept(ctx, id, body)
+
+		return err
+	}
+
+	var reject decide = func(
+		ctx context.Context, decisions *apiDecisions, id ids.InvitationID, _ *vaultservice.AcceptBody,
+	) error {
+		_, err := decisions.reject(ctx, id)
+
+		return err
+	}
+
+	cases := []struct {
+		name   string
+		code   *errorz.Error
+		decide decide
+		setup  setup
+	}{
+		{"an unknown id", errorz.InvitationNotFound, accept,
+			func(t *testing.T, _ *chainLive, _ *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				return ids.NewInvitationID(), nil
+			}},
+		{"the first version of a vault the node is joining", errorz.InvitationNotFound, reject,
+			func(t *testing.T, live *chainLive, _ *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				path := live.newcomer(t)
+
+				return ids.InvitationID(path.vaultID), nil
+			}},
+		{"a rejection of the node's own evicted for room", errorz.InvitationNotFound, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				live.nodeRejects(t, invitation)
+				live.seed(t, invitation.VaultID, func(ctx context.Context) error {
+					client := live.owner.Client(ctx)
+
+					_, err := client.Exec(ctx, `DELETE FROM vault_invitations WHERE vault_hash = $1`,
+						invitation.VaultHash)
+					if err != nil {
+						return err
+					}
+
+					_, err = client.Exec(ctx, `DELETE FROM vault_versions WHERE vault_hash = $1`, invitation.VaultHash)
+
+					return err
+				})
+
+				return invitation.InvitationID, body
+			}},
+		{"accepting what the node rejected on its own", errorz.InvitationNotPending, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				live.nodeRejects(t, invitation)
+
+				return invitation.InvitationID, body
+			}},
+		{"rejecting what the node rejected on its own", errorz.InvitationNotPending, reject,
+			func(t *testing.T, live *chainLive, _ *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				live.nodeRejects(t, invitation)
+
+				return invitation.InvitationID, nil
+			}},
+		{"rejecting what the managers accepted", errorz.InvitationNotPending, reject,
+			func(t *testing.T, live *chainLive, _ *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				live.managersAccept(t, invitation)
+
+				return invitation.InvitationID, nil
+			}},
+		{"a version in force already", errorz.InvitationNotPending, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				member := live.memberVault(t)
+				proposal := successor(t, member.first, live.now,
+					map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
+				invitation := live.invited(t, proposal)
+				body := decisions.marks(t, invitation.InvitationID)
+				live.seed(t, member.vaultID, func(ctx context.Context) error {
+					client := live.owner.Client(ctx)
+
+					_, err := client.Exec(ctx,
+						`UPDATE vault_versions SET status = 'final', entry_canonical = $2 WHERE vault_hash = $1`,
+						invitation.VaultHash, live.entry(t, proposal).Canonical())
+					if err != nil {
+						return err
+					}
+
+					_, err = client.Exec(ctx, `UPDATE vaults SET final_sequence = 1 WHERE vault_id = $1`,
+						member.vaultID.UUID())
+
+					return err
+				})
+
+				return invitation.InvitationID, body
+			}},
+		{"a withdrawn version", errorz.InvitationWithdrawn, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				live.seed(t, invitation.VaultID, func(ctx context.Context) error {
+					_, err := postgres.NewVaultVersionRepo(live.owner).SetVersionStatus(ctx, invitation.VaultHash,
+						vault.VersionStatusWithdrawn, null.From(vault.WithdrawalCauseRejected), nil, live.now)
+
+					return err
+				})
+
+				return invitation.InvitationID, body
+			}},
+		{"rejecting a withdrawn version", errorz.InvitationWithdrawn, reject,
+			func(t *testing.T, live *chainLive, _ *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				live.seed(t, invitation.VaultID, func(ctx context.Context) error {
+					_, err := postgres.NewVaultVersionRepo(live.owner).SetVersionStatus(ctx, invitation.VaultHash,
+						vault.VersionStatusWithdrawn, null.From(vault.WithdrawalCauseSiblingFinal), nil, live.now)
+
+					return err
+				})
+
+				return invitation.InvitationID, nil
+			}},
+		{"a vault the node gave up its seat in", errorz.InvitationWithdrawn, reject,
+			func(t *testing.T, live *chainLive, _ *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				member, invitation := pending(t, live)
+				live.seed(t, member.vaultID, func(ctx context.Context) error {
+					_, err := postgres.NewVaultRepo(live.owner).SetMembership(ctx, member.vaultID,
+						vault.MembershipReplaced, live.now)
+
+					return err
+				})
+
+				return invitation.InvitationID, nil
+			}},
+		{"a vault with a recorded conflict", errorz.InvitationWithdrawn, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				member, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				live.seed(t, member.vaultID, func(ctx context.Context) error {
+					own := rootEntry(member.first)
+					other := rootEntry(live.firstVersionOf(t, member.vaultID.UUID(), live.self, live.holder(t)))
+					_, err := postgres.NewVaultVersionRepo(live.owner).InsertConflict(ctx, member.vaultID,
+						vault.Conflict{
+							OwnVaultHash: own.Manifest.Hash(), ConflictingVaultHash: other.Manifest.Hash(),
+							Own: own, Conflicting: other, RecordedAt: live.now,
+						})
+
+					return err
+				})
+
+				return invitation.InvitationID, body
+			}},
+		{"an invitation marked expired", errorz.InvitationExpired, reject,
+			func(t *testing.T, live *chainLive, _ *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				live.seed(t, invitation.VaultID, func(ctx context.Context) error {
+					_, err := postgres.NewVaultVersionRepo(live.owner).MarkExpired(ctx, invitation.VaultID,
+						invitation.VaultHash, live.now)
+
+					return err
+				})
+
+				return invitation.InvitationID, nil
+			}},
+		{"a version stored as expired", errorz.InvitationExpired, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				live.seed(t, invitation.VaultID, func(ctx context.Context) error {
+					_, err := postgres.NewVaultVersionRepo(live.owner).SetVersionStatus(ctx, invitation.VaultHash,
+						vault.VersionStatusExpiredOnly, null.Null[vault.WithdrawalCause]{}, nil, live.now)
+
+					return err
+				})
+
+				return invitation.InvitationID, body
+			}},
+		{"accepting in a vault the node gave up its seat in", errorz.InvitationWithdrawn, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				member, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				live.seed(t, member.vaultID, func(ctx context.Context) error {
+					_, err := postgres.NewVaultRepo(live.owner).SetMembership(ctx, member.vaultID,
+						vault.MembershipReplaced, live.now)
+
+					return err
+				})
+
+				return invitation.InvitationID, body
+			}},
+		{"a deadline the sweep has not recorded", errorz.InvitationExpired, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				_, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				decisions.clock.set(invitation.ExpiresAt)
+
+				return invitation.InvitationID, body
+			}},
+		{"a live acceptance of a sibling", errorz.InvitationSiblingLive, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				member, sibling := pending(t, live)
+				invitation := live.invited(t, successor(t, member.first, live.now.Add(time.Second),
+					map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+				body := decisions.marks(t, invitation.InvitationID)
+				live.managersAccept(t, sibling)
+
+				return invitation.InvitationID, body
+			}},
+		{"a removal record on the same previous version", errorz.InvitationSiblingLive, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				member, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				removing := successor(t, member.first, live.now.Add(time.Second),
+					map[uuid.UUID]chainHolder{member.a.id: live.holder(t)})
+				live.stored(t, removing, vault.VersionStatusRemovalOffer)
+				live.seed(t, member.vaultID, func(ctx context.Context) error {
+					_, err := postgres.NewVaultVersionRepo(live.owner).InsertRemovalRecord(ctx, member.vaultID,
+						vault.RemovalRecord{
+							PreviousVaultHash: member.first.Hash(), RemovingVaultHash: removing.Hash(),
+							RecordedAt: live.now,
+						})
+
+					return err
+				})
+
+				return invitation.InvitationID, body
+			}},
+		{"a vault marked restored", errorz.VaultRestoredFromBackup, accept,
+			func(t *testing.T, live *chainLive, decisions *apiDecisions) (ids.InvitationID, *vaultservice.AcceptBody) {
+				t.Helper()
+
+				member, invitation := pending(t, live)
+				body := decisions.marks(t, invitation.InvitationID)
+				live.markRestored(t, member.vaultID)
+
+				return invitation.InvitationID, body
+			}},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newChainLive(t)
+			decisions := live.decisions(t, nil)
+			id, body := testCase.setup(t, live, decisions)
+
+			live.requireRefusedUnsigned(t, decisions, testCase.code, func() error {
+				return testCase.decide(t.Context(), decisions, id, body)
+			})
+		})
+	}
+}
+
+// The managers of a vault marked restored may still reject a later version:
+// a rejection binds the node to nothing.
+func TestARestoredVaultsVersionMayStillBeRejected(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	invitation := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+	live.markRestored(t, member.vaultID)
+
+	answer, err := decisions.reject(t.Context(), invitation.InvitationID)
+	require.NoError(t, err)
+	require.Equal(t, "rejected", answer.State)
+}

@@ -2,13 +2,11 @@ package decode
 
 import (
 	"github.com/gokern/paging"
-	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 const (
@@ -133,10 +131,4 @@ func ToAuditListDTO(params oas.ListAuditEventsParams) auditservice.ListDTO {
 	return auditservice.ListDTO{
 		Pagination: auditservice.Pagination{SortBy: query.SortBy, Limit: query.Limit, Page: query.Page},
 	}
-}
-
-// ToVaultDecideDTO fixes the verdict the route stands for; the body carries
-// nothing.
-func ToVaultDecideDTO(vaultID uuid.UUID, decision vault.Decision) vaultservice.DecideDTO {
-	return vaultservice.DecideDTO{VaultID: vaultID, Decision: string(decision)}
 }

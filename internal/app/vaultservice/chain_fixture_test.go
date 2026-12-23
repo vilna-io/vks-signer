@@ -99,6 +99,7 @@ func (h chainHolder) participant(seat string) artifacts.Participant {
 type chainLive struct {
 	now        time.Time
 	dsn        string
+	database   *pgtest.Database
 	owner      postgres.Handle
 	ownerUnit  *postgres.Manager
 	worker     postgres.Handle
@@ -166,9 +167,10 @@ func newChainLive(t *testing.T, options ...chainOption) *chainLive {
 	identity := seedChainIdentity(t, owner, self)
 
 	live := &chainLive{
-		now:   time.Now().UTC().Truncate(time.Millisecond),
-		dsn:   database.DSN,
-		owner: owner, ownerUnit: postgres.NewManager(owner),
+		now:      time.Now().UTC().Truncate(time.Millisecond),
+		dsn:      database.DSN,
+		database: database,
+		owner:    owner, ownerUnit: postgres.NewManager(owner),
 		worker: worker, workerUnit: postgres.NewManager(worker),
 		identity: identity, self: self, holders: map[uuid.UUID]chainHolder{self.id: self},
 		reporter:  &recordingReporter{},
@@ -374,9 +376,10 @@ func (l *chainLive) firstVersion(t *testing.T, holders ...chainHolder) artifacts
 	return manifest
 }
 
-// successor is the next version after previous in which each holder named in
-// replace gives its seat to the holder it maps to; created moves the version's
-// window, so two successors of one version can differ by it alone.
+// successor is the next version after previous, under its threshold, in
+// which each holder named in replace gives its seat to the holder it maps to;
+// created moves the version's window, so two successors of one version can
+// differ by it alone.
 func successor(
 	t *testing.T, previous artifacts.VaultManifest, created time.Time, replace map[uuid.UUID]chainHolder,
 ) artifacts.VaultManifest {
@@ -385,7 +388,7 @@ func successor(
 	next := artifacts.VaultManifest{
 		Version: artifacts.VaultManifestVersion2, VaultID: previous.VaultID, Sequence: previous.Sequence + 1,
 		PreviousVaultHash: previous.Hash(), Change: artifacts.ChangeReplacement,
-		AccessRule:      accessrule.Rule{Threshold: 2},
+		AccessRule:      accessrule.Rule{Threshold: previous.AccessRule.Threshold},
 		CreatedAtUnixMs: created.UnixMilli(), ExpiresAtUnixMs: created.Add(time.Hour).UnixMilli(),
 	}
 

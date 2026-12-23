@@ -3,6 +3,7 @@ package vaultservice
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/gokern/null"
 	"github.com/gokern/paging"
@@ -17,15 +18,21 @@ import (
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-// InvitationStore is the managers' list of invitations and the node's memory
-// of a vault, as the API process reads them. The list's shown state is the
-// storage's one rule; the memory is read in the caller's consistent read.
+// InvitationStore is the managers' list of invitations, the node's memory of
+// a vault and the managers' decisions on later versions, as the API process
+// reads and writes them. The list's shown state is the storage's one rule;
+// the memory is read in the caller's consistent read, or under the vault lock
+// by a decision. A decision is written only after the vault lock, in the
+// decision's own transaction.
 type InvitationStore interface {
 	SelectInvitations(
 		ctx context.Context, pager paging.PagerSQL, query vault.InvitationQuery,
 	) ([]vault.InvitationRow, error)
 	CountInvitations(ctx context.Context, query vault.InvitationQuery) (int64, error)
 	LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error)
+	GetInvitation(ctx context.Context, id ids.InvitationID) (vault.Invitation, bool, error)
+	SetManagerDecision(ctx context.Context, inv vault.Invitation) (int64, error)
+	AddKnown(ctx context.Context, vaultID ids.VaultID, p []vault.KnownParticipant, changedAt time.Time) error
 }
 
 // VaultAccounts is the accounts of a vault that can still sign or are being

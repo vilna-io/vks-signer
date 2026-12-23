@@ -62,8 +62,8 @@ func parityVault(vaultID uuid.UUID) view.VaultView {
 
 // stubVaults is the vault port as the vault and invitation parity tests see
 // it: Find answers one canned vault, ListAndCount one canned page, the
-// invitation reads one canned invitation and page, Decide records the
-// verdict it was given and answers the decided invitation.
+// invitation reads one canned invitation and page, and the two decisions
+// record what they were given and answer the decided invitation.
 type stubVaults struct {
 	item        view.VaultView
 	items       []view.VaultView
@@ -73,7 +73,8 @@ type stubVaults struct {
 	pager       paging.PagerParams
 	decided     view.InvitationView
 	asked       uuid.UUID
-	verdicts    []string
+	accepted    []vaultservice.AcceptDTO
+	rejected    []uuid.UUID
 	filtered    []string
 	sorted      paging.SortField
 }
@@ -123,15 +124,24 @@ func (s *stubVaults) ListInvitations(
 	return vaultservice.ListInvitationsResp{Items: s.invitations, Pager: s.pager, Total: parityTotal}, nil
 }
 
-func (s *stubVaults) DecideAuthenticated(
+func (s *stubVaults) AcceptInvitation(
 	_ context.Context,
 	_ auth.Principal,
-	dto vaultservice.DecideDTO,
-) (vaultservice.DecideResp, error) {
-	s.asked = dto.VaultID
-	s.verdicts = append(s.verdicts, dto.Decision)
+	dto vaultservice.AcceptDTO,
+) (vaultservice.InvitationResp, error) {
+	s.accepted = append(s.accepted, dto)
 
-	return vaultservice.DecideResp{Item: s.decided}, nil
+	return vaultservice.InvitationResp{Item: s.decided}, nil
+}
+
+func (s *stubVaults) RejectInvitation(
+	_ context.Context,
+	_ auth.Principal,
+	id ids.InvitationID,
+) (vaultservice.InvitationResp, error) {
+	s.rejected = append(s.rejected, id.UUID())
+
+	return vaultservice.InvitationResp{Item: s.decided}, nil
 }
 
 // TestHandler_GetVault pins the read's primary path: the route's uuid reaches

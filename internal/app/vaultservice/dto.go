@@ -1,6 +1,7 @@
 package vaultservice
 
 import (
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 
@@ -34,6 +35,27 @@ type ListDTO struct {
 type DecideDTO struct {
 	VaultID  uuid.UUID
 	Decision string
+}
+
+// AcceptDTO is the managers' acceptance of one invitation: its id as the
+// route published it and, for a later version, the confirmations they gave.
+// A first version needs no body, and one sent is ignored.
+type AcceptDTO struct {
+	InvitationID uuid.UUID
+	Body         *AcceptBody
+}
+
+// AcceptBody is what the managers confirmed with the administrators of the
+// other participants before they accept a later version, as they sent it:
+// the version's hash, that the fingerprints of every new holder are the ones
+// those nodes show, the participants the version removes, and the accounts
+// that lose signing once it is in force. A list they did not send at all is
+// not set; an empty one they sent is set and empty.
+type AcceptBody struct {
+	VersionHashConfirmed string
+	NewHoldersConfirmed  bool
+	RemovedConfirmed     null.Null[[]uuid.UUID]
+	AccountsConfirmed    null.Null[[]uuid.UUID]
 }
 
 // OneResp carries no References field: a vault view composes nothing from

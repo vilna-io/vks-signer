@@ -1,13 +1,13 @@
-// The invitation half of the manager's surface: two reads, two decisions on
-// a vault's first version, and the revocation of an acceptance.
+// The invitation half of the manager's surface: two reads, the two
+// decisions on an invitation, and the revocation of an acceptance.
 //
 // An invitation is one vault version this signer was asked to decide on:
 // the first version of a vault (its id is the vault's) or a later version
 // (its own id). The reads are the vault service's own list and lookup over
 // both kinds, filtered by the shown state in the database before the count
-// and the page. The decisions on a first version are the vault service's
-// Decide; a decision on a later version and a revocation are not served by
-// this build, and the revocation route answers so.
+// and the page. The decisions are the vault service's, which decides each
+// kind its own way; a revocation is not served by this build, and its route
+// answers so.
 //
 // This file and transactions.go are deliberately the same shape twice: the
 // list/get adapters, which differ only in which application service they
@@ -26,12 +26,11 @@ import (
 	"errors"
 
 	"github.com/gokern/werr/v2"
-	"github.com/google/uuid"
 	ht "github.com/ogen-go/ogen/http"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
@@ -81,30 +80,42 @@ func (h *Handler) GetInvitation(
 	return response, nil
 }
 
-// AcceptInvitation and RejectInvitation commit a manager's decision on a
-// vault's first version.
+// AcceptInvitation and RejectInvitation commit a manager's decision on an
+// invitation.
 //
-// The path fixes the verdict, and every other field the signed artifact
-// carries comes from the vault this signer already stored. A first version
-// needs no body, and a well-formed one is ignored: nothing in it is passed
-// through, and nothing here signs anything.
+// The path fixes the verdict, and every field the signed artifact carries
+// comes from what this signer already stored. An acceptance's body is what
+// the managers confirmed: it reaches the service as they sent it, which
+// compares it, for a later version, with what this signer computes itself,
+// and reads none of it for a vault's first version. Nothing here signs
+// anything.
 //
 // A 200 means the decision is committed LOCALLY. It is not a claim that the
 // Hub has received it, accepted it, or that any ceremony has started; the
 // invitation returned is this signer's own row.
 func (h *Handler) AcceptInvitation(
 	ctx context.Context,
-	_ oas.OptAcceptInvitationRequest,
+	req oas.OptAcceptInvitationRequest,
 	params oas.AcceptInvitationParams,
 ) (oas.AcceptInvitationRes, error) {
-	return h.decideInvitation(ctx, params.InvitationID, vault.DecisionAccepted)
+	decided, err := h.vaults.AcceptInvitation(ctx, decode.Principal(ctx), decode.ToAcceptDTO(params.InvitationID, req))
+	if err != nil {
+		return vaultDecisionRefusal(err)
+	}
+
+	return decidedInvitation(decided)
 }
 
 func (h *Handler) RejectInvitation(
 	ctx context.Context,
 	params oas.RejectInvitationParams,
 ) (oas.RejectInvitationRes, error) {
-	return h.decideInvitation(ctx, params.InvitationID, vault.DecisionRejected)
+	decided, err := h.vaults.RejectInvitation(ctx, decode.Principal(ctx), ids.InvitationID(params.InvitationID))
+	if err != nil {
+		return vaultDecisionRefusal(err)
+	}
+
+	return decidedInvitation(decided)
 }
 
 // RevokeInvitation is not served by this build: it answers 501 before
@@ -125,20 +136,7 @@ type invitationDecisionRes interface {
 	oas.RejectInvitationRes
 }
 
-func (h *Handler) decideInvitation(
-	ctx context.Context,
-	invitationID uuid.UUID,
-	decision vault.Decision,
-) (invitationDecisionRes, error) {
-	decided, err := h.vaults.DecideAuthenticated(
-		ctx,
-		decode.Principal(ctx),
-		decode.ToVaultDecideDTO(invitationID, decision),
-	)
-	if err != nil {
-		return vaultDecisionRefusal(err)
-	}
-
+func decidedInvitation(decided vaultservice.InvitationResp) (invitationDecisionRes, error) {
 	response, err := encode.ToInvitationResponse(decided.Item)
 	if err != nil {
 		return nil, werr.Wrapf(err, "rendering the decided invitation")
@@ -147,8 +145,9 @@ func (h *Handler) decideInvitation(
 	return response, nil
 }
 
-// vaultDecisionRefusal maps the vault decision vocabulary onto the responses
-// these two operations declare. A vault the decision cannot find is an
+// vaultDecisionRefusal maps the decision vocabulary onto the responses these
+// two operations declare: the invitation codes of a later version and the
+// vault codes of a first version. A vault the decision cannot find is an
 // invitation this signer does not have: invitation.not_found, the code these
 // routes name.
 //
@@ -166,20 +165,28 @@ func (h *Handler) decideInvitation(
 // Anything unclassified falls through to the default problem, so a refusal
 // added later surfaces as a 500 rather than as a misfiled 409.
 func vaultDecisionRefusal(err error) (invitationDecisionRes, error) {
-	switch {
-	case errors.Is(err, errorz.VaultNotFound):
+	if errors.Is(err, errorz.VaultNotFound) || errors.Is(err, errorz.InvitationNotFound) {
 		return problem.NotFoundAs(errorz.Resolve(errorz.InvitationNotFound)), nil
-	case errors.Is(err, errorz.VaultExpired):
-		return problem.Precondition(errorz.Resolve(errorz.VaultExpired)), nil
-	case errors.Is(err, errorz.VaultDecisionConflict):
-		return problem.Conflict(errorz.Resolve(errorz.VaultDecisionConflict)), nil
-	case errors.Is(err, errorz.VaultNotInvited):
-		return problem.Conflict(errorz.Resolve(errorz.VaultNotInvited)), nil
-	case errors.Is(err, errorz.VaultAccountInProgress):
-		return problem.Conflict(errorz.Resolve(errorz.VaultAccountInProgress)), nil
-	case errors.Is(err, errorz.VaultImmutableMismatch):
-		return problem.Conflict(errorz.Resolve(errorz.VaultImmutableMismatch)), nil
-	default:
-		return nil, werr.Wrapf(err, "deciding the vault")
 	}
+
+	for _, code := range []*errorz.Error{
+		errorz.InvitationNotPending, errorz.InvitationWithdrawn, errorz.InvitationSiblingLive,
+		errorz.VaultRestoredFromBackup, errorz.VaultDecisionConflict, errorz.VaultNotInvited,
+		errorz.VaultAccountInProgress, errorz.VaultImmutableMismatch,
+	} {
+		if errors.Is(err, code) {
+			return problem.Conflict(errorz.Resolve(code)), nil
+		}
+	}
+
+	for _, code := range []*errorz.Error{
+		errorz.InvitationExpired, errorz.InvitationMarksMissing, errorz.InvitationAccountsUnconfirmed,
+		errorz.VaultExpired,
+	} {
+		if errors.Is(err, code) {
+			return problem.Precondition(errorz.Resolve(code)), nil
+		}
+	}
+
+	return nil, werr.Wrapf(err, "deciding the vault")
 }
