@@ -137,6 +137,14 @@ const (
 	EventTypeTransactionDecided EventType = "transaction_decided"
 	// EventTypeTransactionSigned is a EventType of type TransactionSigned.
 	EventTypeTransactionSigned EventType = "transaction_signed"
+	// EventTypeRecoveryKeyIssued is a EventType of type RecoveryKeyIssued.
+	EventTypeRecoveryKeyIssued EventType = "recovery_key_issued"
+	// EventTypeRecoveryKeyConflictRecorded is a EventType of type RecoveryKeyConflictRecorded.
+	EventTypeRecoveryKeyConflictRecorded EventType = "recovery_key_conflict_recorded"
+	// EventTypeBackupShareMismatchRecorded is a EventType of type BackupShareMismatchRecorded.
+	EventTypeBackupShareMismatchRecorded EventType = "backup_share_mismatch_recorded"
+	// EventTypeBackupRoundConfirmed is a EventType of type BackupRoundConfirmed.
+	EventTypeBackupRoundConfirmed EventType = "backup_round_confirmed"
 )
 
 var ErrInvalidEventType = errors.New("not a valid EventType")
@@ -184,6 +192,10 @@ func EventTypeValues() []EventType {
 		EventTypeTransactionRefused,
 		EventTypeTransactionDecided,
 		EventTypeTransactionSigned,
+		EventTypeRecoveryKeyIssued,
+		EventTypeRecoveryKeyConflictRecorded,
+		EventTypeBackupShareMismatchRecorded,
+		EventTypeBackupRoundConfirmed,
 	}
 }
 
@@ -200,46 +212,50 @@ func (x EventType) IsValid() bool {
 }
 
 var _EventTypeValue = map[string]EventType{
-	"signer_initialized":           EventTypeSignerInitialized,
-	"hub_paired":                   EventTypeHubPaired,
-	"hub_unpaired":                 EventTypeHubUnpaired,
-	"rpc_source_replaced":          EventTypeRPCSourceReplaced,
-	"rpc_source_deleted":           EventTypeRPCSourceDeleted,
-	"vault_invited":                EventTypeVaultInvited,
-	"vault_accepted":               EventTypeVaultAccepted,
-	"vault_rejected":               EventTypeVaultRejected,
-	"vault_expired":                EventTypeVaultExpired,
-	"vault_version_accepted":       EventTypeVaultVersionAccepted,
-	"vault_version_rejected":       EventTypeVaultVersionRejected,
-	"vault_version_revoked":        EventTypeVaultVersionRevoked,
-	"vault_version_final":          EventTypeVaultVersionFinal,
-	"vault_version_withdrawn":      EventTypeVaultVersionWithdrawn,
-	"vault_conflict_recorded":      EventTypeVaultConflictRecorded,
-	"vault_removal_recorded":       EventTypeVaultRemovalRecorded,
-	"vault_replaced":               EventTypeVaultReplaced,
-	"account_created":              EventTypeAccountCreated,
-	"account_state_changed":        EventTypeAccountStateChanged,
-	"account_refused_max_accounts": EventTypeAccountRefusedMaxAccounts,
-	"account_refused_in_progress":  EventTypeAccountRefusedInProgress,
-	"account_closed":               EventTypeAccountClosed,
-	"account_close_refused":        EventTypeAccountCloseRefused,
-	"ceremony_started":             EventTypeCeremonyStarted,
-	"ceremony_succeeded":           EventTypeCeremonySucceeded,
-	"ceremony_failed":              EventTypeCeremonyFailed,
-	"ceremony_aborted":             EventTypeCeremonyAborted,
-	"mismatch_detected":            EventTypeMismatchDetected,
-	"replay_detected":              EventTypeReplayDetected,
-	"material_persisted":           EventTypeMaterialPersisted,
-	"material_quarantined":         EventTypeMaterialQuarantined,
-	"material_activated":           EventTypeMaterialActivated,
-	"dkg_attestation_emitted":      EventTypeDKGAttestationEmitted,
-	"activation_signed":            EventTypeActivationSigned,
-	"certificate_accepted":         EventTypeCertificateAccepted,
-	"startup_integrity_failure":    EventTypeStartupIntegrityFailure,
-	"transaction_received":         EventTypeTransactionReceived,
-	"transaction_refused":          EventTypeTransactionRefused,
-	"transaction_decided":          EventTypeTransactionDecided,
-	"transaction_signed":           EventTypeTransactionSigned,
+	"signer_initialized":             EventTypeSignerInitialized,
+	"hub_paired":                     EventTypeHubPaired,
+	"hub_unpaired":                   EventTypeHubUnpaired,
+	"rpc_source_replaced":            EventTypeRPCSourceReplaced,
+	"rpc_source_deleted":             EventTypeRPCSourceDeleted,
+	"vault_invited":                  EventTypeVaultInvited,
+	"vault_accepted":                 EventTypeVaultAccepted,
+	"vault_rejected":                 EventTypeVaultRejected,
+	"vault_expired":                  EventTypeVaultExpired,
+	"vault_version_accepted":         EventTypeVaultVersionAccepted,
+	"vault_version_rejected":         EventTypeVaultVersionRejected,
+	"vault_version_revoked":          EventTypeVaultVersionRevoked,
+	"vault_version_final":            EventTypeVaultVersionFinal,
+	"vault_version_withdrawn":        EventTypeVaultVersionWithdrawn,
+	"vault_conflict_recorded":        EventTypeVaultConflictRecorded,
+	"vault_removal_recorded":         EventTypeVaultRemovalRecorded,
+	"vault_replaced":                 EventTypeVaultReplaced,
+	"account_created":                EventTypeAccountCreated,
+	"account_state_changed":          EventTypeAccountStateChanged,
+	"account_refused_max_accounts":   EventTypeAccountRefusedMaxAccounts,
+	"account_refused_in_progress":    EventTypeAccountRefusedInProgress,
+	"account_closed":                 EventTypeAccountClosed,
+	"account_close_refused":          EventTypeAccountCloseRefused,
+	"ceremony_started":               EventTypeCeremonyStarted,
+	"ceremony_succeeded":             EventTypeCeremonySucceeded,
+	"ceremony_failed":                EventTypeCeremonyFailed,
+	"ceremony_aborted":               EventTypeCeremonyAborted,
+	"mismatch_detected":              EventTypeMismatchDetected,
+	"replay_detected":                EventTypeReplayDetected,
+	"material_persisted":             EventTypeMaterialPersisted,
+	"material_quarantined":           EventTypeMaterialQuarantined,
+	"material_activated":             EventTypeMaterialActivated,
+	"dkg_attestation_emitted":        EventTypeDKGAttestationEmitted,
+	"activation_signed":              EventTypeActivationSigned,
+	"certificate_accepted":           EventTypeCertificateAccepted,
+	"startup_integrity_failure":      EventTypeStartupIntegrityFailure,
+	"transaction_received":           EventTypeTransactionReceived,
+	"transaction_refused":            EventTypeTransactionRefused,
+	"transaction_decided":            EventTypeTransactionDecided,
+	"transaction_signed":             EventTypeTransactionSigned,
+	"recovery_key_issued":            EventTypeRecoveryKeyIssued,
+	"recovery_key_conflict_recorded": EventTypeRecoveryKeyConflictRecorded,
+	"backup_share_mismatch_recorded": EventTypeBackupShareMismatchRecorded,
+	"backup_round_confirmed":         EventTypeBackupRoundConfirmed,
 }
 
 // ParseEventType attempts to convert a string to a EventType.

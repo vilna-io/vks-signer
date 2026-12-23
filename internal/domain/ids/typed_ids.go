@@ -19,6 +19,7 @@ type (
 	Generation struct{}
 	RPCSource  struct{}
 	Invitation struct{}
+	Round      struct{}
 
 	// DirectoryRequest correlates one Hub directory lookup with its reply.
 	DirectoryRequest struct{}
@@ -43,6 +44,10 @@ type (
 	GenerationID = uid.UUID[Generation]
 	RPCSourceID  = uid.UUID[RPCSource]
 	InvitationID = uid.UUID[Invitation]
+	// RoundID names one backup round of an account. The hub mints it; rounds
+	// of one account are ordered by its bytes (Compare), which for a UUIDv7 is
+	// the order the hub created them in.
+	RoundID = uid.UUID[Round]
 
 	DirectoryRequestID = uid.UUID[DirectoryRequest]
 )

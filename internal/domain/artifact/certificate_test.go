@@ -5,6 +5,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -261,4 +262,107 @@ func lowercased(address string) string {
 	}
 
 	return string(out)
+}
+
+// signedAcceptances splits a certificate's acceptances into the pairs a relay
+// frame carries beside the certificate's canonical bytes.
+func signedAcceptances(certificate *artifacts.AccountCertificate) []artifact.Signed {
+	signed := make([]artifact.Signed, 0, len(certificate.Acceptances))
+
+	for _, acceptance := range certificate.Acceptances {
+		signed = append(signed, artifact.Signed{
+			Canonical:         acceptance.Canonical(),
+			IdentitySignature: acceptance.IdentitySignature,
+		})
+	}
+
+	return signed
+}
+
+// A holder that does not hold the account rebuilds the certificate from the
+// frame and verifies it with every core check and no local one.
+func TestAnAssembledFinalCertificateVerifies(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	complete := fixture.complete(t)
+
+	assembled, err := artifact.AssembleCertificate(complete.Canonical(), signedAcceptances(complete))
+	require.NoError(t, err)
+	require.Equal(t, complete.Hash(), assembled.Hash())
+	require.NoError(t, artifact.VerifyFinalCertificate(assembled, fixture.families()))
+}
+
+func TestAFinalCertificateWithoutItsAcceptancesIsRefused(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	complete := fixture.complete(t)
+
+	for name, acceptances := range map[string][]artifact.Signed{
+		"none":         nil,
+		"one short":    signedAcceptances(complete)[1:],
+		"one repeated": append(signedAcceptances(complete)[1:], signedAcceptances(complete)[1]),
+	} {
+		assembled, err := artifact.AssembleCertificate(complete.Canonical(), acceptances)
+		require.NoErrorf(t, err, "%s: assembly judges nothing", name)
+
+		err = artifact.VerifyFinalCertificate(assembled, fixture.families())
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid,
+			"%s: a certificate short of acceptances verified", name)
+	}
+}
+
+// A second-layout certificate is refused on its layout alone, before any core
+// check runs over it.
+func TestAFinalCertificateOfAnotherLayoutIsRefused(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	complete := fixture.complete(t)
+
+	assembled, err := artifact.AssembleCertificate(complete.Canonical(), signedAcceptances(complete))
+	require.NoError(t, err)
+
+	assembled.Version = artifacts.AccountCertificateVersion2
+
+	err = artifact.VerifyFinalCertificate(assembled, fixture.families())
+	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+	require.NotContains(t, err.Error(), "failed at check")
+
+	require.ErrorIs(t, artifact.VerifyFinalCertificate(nil, fixture.families()), artifact.ErrCertificateInvalid)
+}
+
+// The frame's bytes come from the hub: every malformed shape is a refusal that
+// names no byte, and a list longer than any vault is refused before decoding.
+func TestAssemblingACertificateRefusesMalformedFrames(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	complete := fixture.complete(t)
+	acceptances := signedAcceptances(complete)
+
+	tooMany := make([]artifact.Signed, 0, accessrule.MaxParticipants+1)
+	for range accessrule.MaxParticipants + 1 {
+		tooMany = append(tooMany, acceptances[0])
+	}
+
+	cases := map[string]struct {
+		canonical   []byte
+		acceptances []artifact.Signed
+	}{
+		"no canonical bytes":      {canonical: nil, acceptances: acceptances},
+		"garbage canonical bytes": {canonical: []byte{0xff, 0xff, 0xff}, acceptances: acceptances},
+		"a garbage acceptance": {
+			canonical:   complete.Canonical(),
+			acceptances: []artifact.Signed{{Canonical: []byte{0x01, 0x00}, IdentitySignature: nil}},
+		},
+		"more acceptances than any vault has participants": {canonical: complete.Canonical(), acceptances: tooMany},
+	}
+
+	for name, tc := range cases {
+		certificate, err := artifact.AssembleCertificate(tc.canonical, tc.acceptances)
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s was assembled", name)
+		require.Nilf(t, certificate, "%s returned a certificate", name)
+	}
 }

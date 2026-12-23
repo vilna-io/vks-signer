@@ -4,6 +4,7 @@ import (
 	"bytes"
 
 	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -76,6 +77,64 @@ func VerifyCertificate(
 	return verified(certificate, local, certificate.Verify(chains))
 }
 
+// AssembleCertificate builds a complete certificate from its canonical bytes
+// and its participants' signed acceptances, as a relay frame carries them: the
+// canonical encoding excludes the acceptances, so they travel beside it and are
+// attached here, each with the signature standing over it.
+//
+// Nothing is verified: the result is whatever the bytes say, for
+// VerifyFinalCertificate or VerifyCertificate to judge. A vault has at most
+// accessrule.MaxParticipants participants, so a longer acceptance list is
+// refused before any of it is decoded. Every refusal wraps
+// ErrCertificateInvalid and quotes none of the bytes.
+func AssembleCertificate(canonical []byte, acceptances []Signed) (*artifacts.AccountCertificate, error) {
+	if len(acceptances) > accessrule.MaxParticipants {
+		return nil, werr.Wrapf(ErrCertificateInvalid,
+			"it carries %d acceptances and a vault has at most %d participants",
+			len(acceptances), accessrule.MaxParticipants)
+	}
+
+	certificate, err := artifacts.DecodeAccountCertificate(canonical)
+	if err != nil {
+		return nil, werr.Wrapf(ErrCertificateInvalid, "its canonical bytes did not decode")
+	}
+
+	certificate.Acceptances = make([]*artifacts.CertificateAcceptance, 0, len(acceptances))
+
+	for index, signed := range acceptances {
+		acceptance, decodeErr := artifacts.DecodeCertificateAcceptance(signed.Canonical)
+		if decodeErr != nil {
+			return nil, werr.Wrapf(ErrCertificateInvalid, "acceptance %d did not decode", index)
+		}
+
+		acceptance.IdentitySignature = bytes.Clone(signed.IdentitySignature)
+		certificate.Acceptances = append(certificate.Acceptances, acceptance)
+	}
+
+	return certificate, nil
+}
+
+// VerifyFinalCertificate runs vks-core's full fifteen checks over a complete
+// certificate of an account this signer does not hold: a holder that keeps
+// another participant's backup copy verifies the certificate the copy is made
+// under with this, and has no local account, key or address to compare it
+// with. The layout is refused first, as VerifyCertificate refuses it.
+//
+// chains is the set of chain families this process serves. A family it does
+// not serve fails the address check, and the certificate is refused.
+func VerifyFinalCertificate(certificate *artifacts.AccountCertificate, chains chain.Set) error {
+	if certificate == nil {
+		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
+	}
+
+	err := firstLayout(certificate)
+	if err != nil {
+		return err
+	}
+
+	return coreVerified(certificate.Verify(chains))
+}
+
 // firstLayout refuses every certificate layout but the first before any core
 // check runs. A later layout continues a key across vault versions, and this
 // signer keeps no record of a version after its vault's first.
@@ -100,6 +159,16 @@ func firstLayout(certificate *artifacts.AccountCertificate) error {
 func verified(
 	certificate *artifacts.AccountCertificate, local Local, result artifacts.VerifyResult,
 ) error {
+	err := coreVerified(result)
+	if err != nil {
+		return err
+	}
+
+	return checkLocal(certificate, local)
+}
+
+// coreVerified reports the first failing core check of result, by its name.
+func coreVerified(result artifacts.VerifyResult) error {
 	if !result.OK() {
 		failure, found := result.FirstFailure()
 		if !found {
@@ -113,7 +182,7 @@ func verified(
 		return werr.Wrapf(ErrCertificateInvalid, "it failed at check %q", failure.Name)
 	}
 
-	return checkLocal(certificate, local)
+	return nil
 }
 
 // checkLocal answers the three questions vks-core cannot: is this my vault, my

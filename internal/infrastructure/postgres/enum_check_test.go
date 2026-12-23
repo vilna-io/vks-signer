@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-core/chain/tron"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -49,6 +50,7 @@ func TestEnumCheckConstraints(t *testing.T) {
 		{"transactions_decision_check", "decision", stringValues(transactiondomain.DecisionValues())},
 		{"transactions_decision_source_check", "decision_source", stringValues(transactiondomain.DecisionSources())},
 		{"settings_hub_name_status_check", "hub_name_status", stringValues(domainsettings.HubNameStatusValues())},
+		{"backup_rounds_state_check", "state", stringValues(backup.RoundStateValues())},
 		// No enumerator: this column's CHECK is not the transactions' own kind
 		// vocabulary, it is a narrower business rule ("this column, when set,
 		// is always exactly signing") over ONE member of account's
