@@ -30,6 +30,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
@@ -2490,27 +2491,11 @@ func hubFramePlanes() map[protoreflect.Name]framePlane {
 	}
 }
 
-// hubFramePayloads is every payload field of the contract's hub frame, read
-// from the contract's own descriptor rather than from a list kept here.
-func hubFramePayloads(t *testing.T) []protoreflect.FieldDescriptor {
-	t.Helper()
-
-	oneof := (&relayv1.HubFrame{}).ProtoReflect().Descriptor().Oneofs().ByName("payload")
-	require.NotNil(t, oneof, "the hub frame has no payload in this contract")
-
-	fields := make([]protoreflect.FieldDescriptor, 0, oneof.Fields().Len())
-	for i := range oneof.Fields().Len() {
-		fields = append(fields, oneof.Fields().Get(i))
-	}
-
-	return fields
-}
-
 // payloadsOf is the payloads of one plane, each checked to be placed.
 func payloadsOf(t *testing.T, plane framePlane) []protoreflect.FieldDescriptor {
 	t.Helper()
 
-	declared := hubFramePayloads(t)
+	declared := relaytest.HubFramePayloads(t)
 	planes := hubFramePlanes()
 	require.Len(t, planes, len(declared), "a payload is placed that the contract does not declare")
 
@@ -2610,29 +2595,123 @@ func TestEveryRevisionFrameHasAHandler(t *testing.T) {
 }
 
 // The contract already declares the payloads of share backup and restore.
-// This build does not handle them: each decodes as a frame it does not know,
-// which the session answers as unsupported, and the hello announces neither
-// capability (pinned beside the announcement).
+// This build does not handle them: each one read off the wire, empty or
+// breaking the contract's own rules, is a frame it does not know, which the
+// session answers as unsupported, and the hello announces neither capability
+// (pinned beside the announcement). Read through Stream.Recv over the
+// contract's own server, so the validation in front of the decoder is part of
+// what is checked.
 func TestShareBackupAndRestoreFramesStayUnsupported(t *testing.T) {
 	t.Parallel()
 
 	unsupported := payloadsOf(t, planeUnsupported)
 	require.NotEmpty(t, unsupported)
 
+	stream, relay := connectedStream(t)
+
 	for _, field := range unsupported {
-		t.Run(string(field.Name()), func(t *testing.T) {
-			t.Parallel()
+		for shape, wire := range map[string]*relayv1.HubFrame{
+			"empty":         relaytest.EmptyPayload(t, field),
+			"rule-breaking": relaytest.RuleBreakingPayload(t, field),
+		} {
+			require.Error(t, protovalidate.Validate(wire), "%s %s keeps the contract's rules", shape, field.Name())
 
-			wire := &relayv1.HubFrame{}
-			message := wire.ProtoReflect()
-			message.Set(field, protoreflect.ValueOfMessage(message.NewField(field).Message()))
-			require.Equal(t, field.Number(), message.WhichOneof(field.ContainingOneof()).Number())
+			relay.Send(t, wire)
 
-			decoded, err := decodeHubFrame(wire)
-			require.NoError(t, err)
-			require.Equal(t, pairing.HubFrameUnknown, decoded.Kind)
-		})
+			decoded, err := stream.Recv()
+			require.NoError(t, err, "%s %s", shape, field.Name())
+			require.Equal(t, pairing.HubFrameUnknown, decoded.Kind, "%s %s", shape, field.Name())
+		}
 	}
+}
+
+// Whatever payload the Hub sends after the handshake, breaking the contract's
+// rules, the read never reports the unmappable sentinel: a frame of a class
+// this build handles keeps its kind and reports the undecodable one, which the
+// session refuses and reads on, and nothing of a refused session frame's
+// payload travels inland.
+func TestNoFrameTheHubSendsReadsAsOutsideTheContract(t *testing.T) {
+	t.Parallel()
+
+	stream, relay := connectedStream(t)
+	refused := make(map[pairing.HubFrameKind]bool)
+
+	for _, field := range relaytest.HubFramePayloads(t) {
+		wire := relaytest.RuleBreakingPayload(t, field)
+		if protovalidate.Validate(wire) == nil {
+			// Three bytes are a legal value of every bytes field this payload
+			// has: it is a frame of its class, not a rule-breaking one.
+			continue
+		}
+
+		relay.Send(t, wire)
+
+		decoded, err := stream.Recv()
+		require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, "%s reads as outside the contract", field.Name())
+		require.NotEmpty(t, decoded.Kind, "%s lost its kind", field.Name())
+
+		if decoded.Kind == pairing.HubFrameUnknown {
+			require.NoError(t, err, "%s is not answered as unsupported", field.Name())
+
+			continue
+		}
+
+		require.ErrorIs(t, err, pairing.ErrUndecodableFrame, "%s was not refused", field.Name())
+		refused[decoded.Kind] = true
+
+		switch decoded.Kind { //nolint:exhaustive // only the session frames carry nothing inland once refused.
+		case pairing.HubFrameHeartbeat, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort,
+			pairing.HubFrameDirectoryActivity:
+			require.Equal(t, pairing.HubFrame{Kind: decoded.Kind}, decoded,
+				"a refused %s carried its payload inland", field.Name())
+		default:
+		}
+	}
+
+	for _, kind := range []pairing.HubFrameKind{
+		pairing.HubFrameHeartbeat, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort,
+		pairing.HubFrameDirectoryActivity, pairing.HubFrameError, pairing.HubFrameEnvelope, pairing.HubFrameControl,
+	} {
+		require.True(t, refused[kind], "no rule-breaking frame of kind %s was sent", kind)
+	}
+}
+
+// A directory answer naming no lookup this stream waits for is refused as
+// that one frame, with its kind: a Hub answering late or twice ends nothing.
+func TestADirectoryAnswerNoLookupWaitsForIsRefusedNotFatal(t *testing.T) {
+	t.Parallel()
+
+	stream, relay := connectedStream(t)
+
+	unknown := uuid.New()
+	wire := &relayv1.HubFrame{}
+	wire.SetSignerBundleResult(relayv1.SignerBundleResult_builder{
+		RequestId: unknown[:],
+		Error:     new(relayv1.SignerBundleError_SIGNER_BUNDLE_ERROR_NOT_FOUND),
+	}.Build())
+	relay.Send(t, wire)
+
+	decoded, err := stream.Recv()
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.HubFrame{Kind: pairing.HubFrameDirectoryActivity}, decoded)
+}
+
+// connectedStream is this adapter connected to the contract's own server.
+func connectedStream(t *testing.T) (*Stream, *relaytest.Relay) {
+	t.Helper()
+
+	relay := relaytest.Start(t)
+
+	stream, err := NewWithTransport(5*time.Second, testBackends(), relay.Credentials()).
+		Connect(t.Context(), relay.Address())
+	require.NoError(t, err)
+
+	t.Cleanup(func() { require.NoError(t, stream.Close()) })
+
+	relay.AwaitConnection(t)
+
+	return stream, relay
 }
 
 // laterVaultManifest is a valid version 1 of a vault: what a hub proposes

@@ -106,8 +106,8 @@ func TestLookupLateResponseCannotCompleteNewSession(t *testing.T) {
 		RequestId: oldRequest.DirectoryRequest.RequestID[:],
 		Error:     new(relayv1.SignerBundleError_SIGNER_BUNDLE_ERROR_NOT_FOUND),
 	}.Build()
-	require.ErrorIs(t, current.acceptLookup(result), pairing.ErrUnmappableFrame)
-	require.ErrorIs(t, old.acceptLookup(result), pairing.ErrUnmappableFrame)
+	require.ErrorIs(t, current.acceptLookup(result), pairing.ErrUndecodableFrame)
+	require.ErrorIs(t, old.acceptLookup(result), pairing.ErrUndecodableFrame)
 	select {
 	case <-newResult:
 		t.Fatal("old-session reply completed current lookup")
@@ -116,7 +116,7 @@ func TestLookupLateResponseCannotCompleteNewSession(t *testing.T) {
 	result.SetRequestId(newRequest.DirectoryRequest.RequestID[:])
 	require.NoError(t, current.acceptLookup(result))
 	require.ErrorIs(t, (<-newResult).err, pairing.ErrRosterUntrusted)
-	require.ErrorIs(t, current.acceptLookup(result), pairing.ErrUnmappableFrame, "duplicate reply must be refused")
+	require.ErrorIs(t, current.acceptLookup(result), pairing.ErrUndecodableFrame, "duplicate reply must be refused")
 }
 
 type captureLookupStream struct {

@@ -388,8 +388,8 @@ func decodeEnvelope(wire *relayv1.RelayEnvelope) (pairing.Envelope, error) {
 	var complaints []error
 
 	// Every complaint is re-reported through the class-preserving sentinel:
-	// the field decoders below are shared with the session plane, where the
-	// same failure IS process-terminal, and inside an envelope it must not be.
+	// the field decoders below report the unmappable one, and inside a frame
+	// of a known class the complaint is about that frame alone.
 	keep := func(err error) {
 		if err != nil {
 			complaints = append(complaints, undecodable("%s", werr.OneLine(err)))

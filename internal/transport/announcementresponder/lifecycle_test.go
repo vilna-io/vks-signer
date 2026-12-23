@@ -742,14 +742,11 @@ func (b *syncBuffer) String() string {
 	return b.buffer.String()
 }
 
-// A session frame the adapter could not map -- a known class whose fields are
-// outside the contract -- reaches the session as an ordinary read failure
-// carrying the domain's sentinel, and only the sentinel tells it apart from a
-// broken connection: the difference between ending the process and
-// reconnecting forever against a Hub speaking something this signer cannot map.
-// A frame of a class this build does not know is not one of these
-// (reader_test.go): it decodes, and it is answered.
-func TestAnUnmappableFrameFromTheAdapterEndsTheProcess(t *testing.T) {
+// A frame the adapter reports as outside the contract, with no class it kept,
+// is answered as unsupported, as a frame this build does not know is: the
+// session goes on and the process stays up. Nothing the Hub sends after the
+// handshake ends the process.
+func TestAnUnmappableFrameFromTheAdapterIsAnsweredAndTheSessionGoesOn(t *testing.T) {
 	t.Parallel()
 
 	dialer := alwaysOpens()
@@ -763,13 +760,12 @@ func TestAnUnmappableFrameFromTheAdapterEndsTheProcess(t *testing.T) {
 	self.handshake(t, stream)
 	self.awaitStatus(t, announcementresponder.StatusConnected)
 
-	stream.failReads(werr.Wrapf(pairing.ErrUnmappableFrame, "receiving from the Hub"))
+	stream.failNextRead(pairing.HubFrame{}, werr.Wrapf(pairing.ErrUnmappableFrame, "receiving from the Hub"))
 
-	err := self.failure(t)
-
-	require.Error(t, err)
-	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
-	require.Less(t, dialer.callCount(), 3, "an unmappable frame was retried as if it were a network failure")
+	awaitFrame(t, stream, isUnsupportedMessage, "the frame outside the contract was not answered")
+	require.Equal(t, 1, dialer.callCount(), "a frame outside the contract ended the session")
+	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
+	requireStillRunning(t, self)
 }
 
 // A second hello inside an established session cannot be told from an attempt
@@ -853,21 +849,22 @@ func TestAnAttemptTerminalCodeLeavesTheSessionRunning(t *testing.T) {
 	require.Equal(t, announcementresponder.StatusConnected, self.supervisor.Status())
 }
 
-// The two codes that DO end the process, for the same reason the hostile
-// hellos do: neither is something a reconnect could repair.
-func TestASessionTerminalCodeEndsTheProcess(t *testing.T) {
-	t.Parallel()
-
+// The two codes that say the Hub will not serve this signer end the session
+// they arrive in, logged at Error: a reconnect alone may not repair them. They
+// never end the process; the next connection asks the Hub again.
+//
+//nolint:paralleltest // swaps the global zerolog writer for each case.
+func TestASessionTerminalCodeEndsOnlyTheSession(t *testing.T) {
 	for _, code := range []pairing.ErrorCode{
 		pairing.ErrorUnsupportedProtocol, pairing.ErrorIdentityMismatch,
 	} {
 		t.Run(code.String(), func(t *testing.T) {
-			t.Parallel()
+			logs := captureLogs(t)
 
 			dialer := alwaysOpens()
 			self := newHarness(t, dialer, nil)
 			self.pairings.appear()
-			self.expectSession(t)
+			self.expectMaybeSessions(t)
 
 			self.start(t)
 
@@ -880,9 +877,10 @@ func TestASessionTerminalCodeEndsTheProcess(t *testing.T) {
 				Error: &pairing.ProtocolError{Code: code, Message: "this session is refused"},
 			})
 
-			err := self.failure(t)
-			require.Error(t, err)
-			require.ErrorContains(t, err, code.String())
+			self.handshake(t, dialer.stream(t, 1))
+			self.awaitStatus(t, announcementresponder.StatusConnected)
+			requireStillRunning(t, self)
+			requireErrorLine(t, logs, code.String())
 		})
 	}
 }
@@ -946,17 +944,19 @@ func TestEveryHandshakeDrawsItsOwnChallenge(t *testing.T) {
 }
 
 // A heartbeat for another SIGNER is not the same failure as one for another
-// generation, and the difference is the pinned identity. Losing a fencing race
-// is something this signer is allowed to lose; a Hub that believes it is
-// talking to somebody else is a fail-closed condition,
-// and reconnecting would keep this signer attached to it.
-func TestAHeartbeatForAnotherSignerEndsTheProcess(t *testing.T) {
-	t.Parallel()
+// generation: losing a fencing race is something this signer is allowed to
+// lose, while a Hub that believes it is talking to somebody else cannot be
+// listened to on this stream any more. The session ends, logged at Error; the
+// process does not, and the next connection proves both identities afresh.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAHeartbeatForAnotherSignerEndsOnlyTheSession(t *testing.T) {
+	logs := captureLogs(t)
 
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
-	self.expectSession(t)
+	self.expectMaybeSessions(t)
 
 	self.start(t)
 
@@ -973,23 +973,24 @@ func TestAHeartbeatForAnotherSignerEndsTheProcess(t *testing.T) {
 		},
 	})
 
-	err := self.failure(t)
-
-	require.Error(t, err)
-	require.ErrorContains(t, err, "beat for signer")
-	require.Less(t, dialer.callCount(), 3, "a pinned-identity failure was retried as a network failure")
+	self.handshake(t, dialer.stream(t, 1))
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+	requireStillRunning(t, self)
+	requireErrorLine(t, logs, "beat for signer")
 }
 
-// The peer's own words never reach a local error. Everything this signer needs
-// to act is the code and the identifiers beside it, and text an untrusted Hub
-// chose has no business in this process's diagnostics.
+// The peer's own words never reach a local error or a log line. Everything
+// this signer needs to act is the code and the identifiers beside it, and text
+// an untrusted Hub chose has no business in this process's diagnostics.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
 func TestThePeersMessageTextNeverReachesALocalError(t *testing.T) {
-	t.Parallel()
+	logs := captureLogs(t)
 
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, nil)
 	self.pairings.appear()
-	self.expectSession(t)
+	self.expectMaybeSessions(t)
 
 	self.start(t)
 
@@ -1004,11 +1005,9 @@ func TestThePeersMessageTextNeverReachesALocalError(t *testing.T) {
 		},
 	})
 
-	err := self.failure(t)
-
-	require.Error(t, err)
-	require.ErrorContains(t, err, "IDENTITY_MISMATCH")
-	require.NotContains(t, err.Error(), "PEER-CONTROLLED-TEXT")
+	requireErrorLine(t, logs, "IDENTITY_MISMATCH")
+	require.NotContains(t, logs.String(), "PEER-CONTROLLED-TEXT")
+	requireStillRunning(t, self)
 }
 
 // The custodian signs under the SESSION's context, not a background one. It is

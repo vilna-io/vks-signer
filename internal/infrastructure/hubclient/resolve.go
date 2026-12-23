@@ -138,13 +138,17 @@ func decodeBundles(wire []*relayv1.SignerBundle) ([]pairing.SignerBundle, error)
 	return bundles, nil
 }
 
+// acceptLookup hands one directory answer to the lookup waiting for it. An
+// answer that names no lookup this stream is waiting for is refused as
+// undecodable: the Hub may answer a lookup that already gave up, or answer
+// twice, and neither is a reason to end anything but that one frame.
 func (s *Stream) acceptLookup(result *relayv1.SignerBundleResult) error {
 	if result == nil {
-		return unmappable("directory response has no result")
+		return undecodable("directory response has no result")
 	}
 	requestID, err := uuid.FromBytes(result.GetRequestId())
 	if err != nil || requestID == uuid.Nil {
-		return unmappable("directory response has invalid correlation")
+		return undecodable("directory response has invalid correlation")
 	}
 	s.lookupMu.Lock()
 	call, found := s.pending[requestID]
@@ -153,7 +157,7 @@ func (s *Stream) acceptLookup(result *relayv1.SignerBundleResult) error {
 	}
 	s.lookupMu.Unlock()
 	if !found {
-		return unmappable("directory response does not match a pending lookup")
+		return undecodable("directory response does not match a pending lookup")
 	}
 	answer := lookupResult{bundles: nil, err: directoryRefused()}
 	if protovalidate.Validate(result) == nil && result.WhichOutcome() == relayv1.SignerBundleResult_Response_case {

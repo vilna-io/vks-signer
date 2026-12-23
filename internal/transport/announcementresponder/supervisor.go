@@ -334,11 +334,11 @@ func (s *Supervisor) reconnect(ctx context.Context, attempt int, cause error) bo
 		return false
 	}
 
-	// A hello the Hub got wrong is not a connection that dropped: a
-	// reconnect alone will not repair it, so the line is an Error an
-	// operator sees.
+	// A hello the Hub got wrong, or a session the Hub disowned, is not a
+	// connection that dropped: a reconnect alone may not repair it, so the
+	// line is an Error an operator sees.
 	level := zerolog.WarnLevel
-	if errors.Is(cause, errHubHelloFailed) {
+	if errors.Is(cause, errHubHelloFailed) || errors.Is(cause, errHubDisownedSession) {
 		level = zerolog.ErrorLevel
 	}
 

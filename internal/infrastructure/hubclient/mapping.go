@@ -271,12 +271,12 @@ func encodeUUID(value uuid.UUID) []byte {
 }
 
 // unmappable reports a frame outside the relay contract, always through the
-// domain's own sentinel: the session above classifies on it, and a mapping
-// failure that did not carry it would be read as an ordinary read error and
-// retried forever against a Hub speaking something this signer cannot map.
+// domain's own sentinel. Outbound, it refuses a frame this process built
+// wrong before it reaches the wire. Inbound, a field decoder's unmappable
+// complaint is always re-reported as undecodable by the frame that carries it.
 // undecodable reports a payload that did not decode inside a frame class this
-// contract DOES declare. It is the attempt-scoped half of the pair: the caller
-// keeps the frame's class and answers the peer, instead of ending the process.
+// contract DOES declare: the caller keeps the frame's class and refuses that
+// one frame, and the session goes on.
 //
 // The cause is formatted into the message rather than wrapped on purpose:
 // wrapping would carry ErrUnmappableFrame out of a complaint that is explicitly
