@@ -25,10 +25,17 @@ type VaultRepo struct {
 	sql     *sqlc.Queries
 	decoder *decode.Decoder
 	encoder *encode.Encoder
+
+	// victimLocked runs once a joining vault chosen for eviction is locked,
+	// before the eviction checks it again. Nil outside the tests that need to
+	// commit a decision in that interval.
+	victimLocked func(vaultID ids.VaultID)
 }
 
 func NewVaultRepo(handle Handle) *VaultRepo {
-	return &VaultRepo{Handle: handle, sql: sqlc.New(), decoder: decode.New(), encoder: encode.New()}
+	return &VaultRepo{
+		Handle: handle, sql: sqlc.New(), decoder: decode.New(), encoder: encode.New(), victimLocked: nil,
+	}
 }
 
 // Insert adopts a vault manifest as a fresh invitation and reports whether it
@@ -360,6 +367,7 @@ func (r *VaultRepo) evictJoiningBelowBound(ctx context.Context, client sqlc.DBTX
 			return false, err
 		}
 		if !evicted {
+			// A candidate tried and kept stays row-locked until the unit ends.
 			tried = append(tried, chosen.String())
 		}
 	}
@@ -381,6 +389,10 @@ func (r *VaultRepo) evictUndecidedJoining(
 	}
 	if !found {
 		return uuid.Nil, false, nil
+	}
+
+	if r.victimLocked != nil {
+		r.victimLocked(ids.VaultID(victim))
 	}
 
 	deleted, err := r.sql.VaultDeleteUndecidedJoining(ctx, client, victim)

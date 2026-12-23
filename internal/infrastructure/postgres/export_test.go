@@ -9,3 +9,9 @@ import "github.com/vilna-io/vks-signer/internal/domain/ids"
 func SetVictimLocked(repo *VaultVersionRepo, hook func(vaultID ids.VaultID)) {
 	repo.victimLocked = hook
 }
+
+// SetJoiningVictimLocked does for the joining-vault eviction what
+// SetVictimLocked does for the newcomer-rejection eviction.
+func SetJoiningVictimLocked(repo *VaultRepo, hook func(vaultID ids.VaultID)) {
+	repo.victimLocked = hook
+}

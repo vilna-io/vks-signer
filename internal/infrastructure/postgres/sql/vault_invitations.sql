@@ -117,7 +117,9 @@ LIMIT sqlc.arg('batch_limit')::bigint;
 -- Invitations still pending past their deadline in the vaults marked as
 -- restored are recorded as expired with no decision, at most batch_limit of
 -- them, the longest overdue first; rows another transaction holds are left
--- for the next call.
+-- for the next call. The vault row is locked with the invitation, as every
+-- other writer of a vault's invitations does first, so a unit holding the
+-- vault (one evicting it under a bound lock) never waits on this sweep.
 -- name: VaultInvitationExpireUnsignable :execrows
 UPDATE vault_invitations
 SET expired_at = sqlc.arg('now'),
@@ -131,7 +133,7 @@ WHERE invitation_id IN (
       AND a.restored_from_backup
     ORDER BY due.expires_at, due.invitation_id
     LIMIT sqlc.arg('batch_limit')::bigint
-    FOR UPDATE OF due SKIP LOCKED
+    FOR UPDATE OF due, a SKIP LOCKED
 );
 
 -- The managers' list of invitations: the first versions of vaults (the

@@ -115,8 +115,15 @@ WITH target AS (
     WHERE vault_versions.vault_id IN (SELECT target.vault_id FROM target)
     RETURNING vault_versions.vault_hash
 ), lineage AS (
+    -- A held lineage is written without the vault lock, so another unit may
+    -- hold its row; this statement runs under a bound lock and passes over
+    -- such a row rather than wait for it. A lineage left behind is one for a
+    -- vault with no row, which the held lineages admit and bound.
     DELETE FROM vault_pending_lineages
-    WHERE vault_pending_lineages.vault_id IN (SELECT target.vault_id FROM target)
+    WHERE vault_pending_lineages.vault_id IN (
+        SELECT held.vault_id FROM vault_pending_lineages AS held
+        WHERE held.vault_id IN (SELECT target.vault_id FROM target)
+        FOR UPDATE SKIP LOCKED)
     RETURNING vault_pending_lineages.vault_id
 )
 DELETE FROM vaults

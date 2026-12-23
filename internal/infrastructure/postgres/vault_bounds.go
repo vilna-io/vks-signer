@@ -19,9 +19,21 @@ import (
 // One key per bound rather than one for all three: they count different
 // rows, so a writer of one bound never has to wait for a writer of another.
 //
-// The lock is taken after at most the one vault lock the caller holds, and
-// under it the victims are locked with SKIP LOCKED, never waited for, so two
-// writers holding different vaults and waiting for one bound cannot deadlock.
+// The rule every caller keeps, which is what keeps these locks from waiting
+// on each other in a cycle:
+//
+//   - at most one vault row lock first (VaultRepo.GetLockByVaultID), before
+//     any bound lock;
+//   - then the bound locks in one fixed order: joining vaults, newcomer
+//     rejections, held lineages; no path in this package takes two of them;
+//   - the audit-chain lock (AuditEventRepo.LockChain) after them;
+//   - once a bound lock is taken, no wait on a vault row lock or on another
+//     vault's rows: victims and every row of theirs a bound-locked statement
+//     deletes are locked with SKIP LOCKED, and a row another unit holds is
+//     passed over.
+//
+// A unit that holds a row another unit's bound-locked statement wants is
+// therefore never waited for, and it may itself wait for the bound lock.
 const (
 	joiningBoundLockKey           int64 = 0x5653_474e_4a4e_0001
 	newcomerRejectionBoundLockKey int64 = 0x5653_474e_4e52_0001

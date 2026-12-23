@@ -154,7 +154,7 @@ WHERE invitation_id IN (
       AND a.restored_from_backup
     ORDER BY due.expires_at, due.invitation_id
     LIMIT $2::bigint
-    FOR UPDATE OF due SKIP LOCKED
+    FOR UPDATE OF due, a SKIP LOCKED
 )
 `
 
@@ -166,7 +166,9 @@ type VaultInvitationExpireUnsignableParams struct {
 // Invitations still pending past their deadline in the vaults marked as
 // restored are recorded as expired with no decision, at most batch_limit of
 // them, the longest overdue first; rows another transaction holds are left
-// for the next call.
+// for the next call. The vault row is locked with the invitation, as every
+// other writer of a vault's invitations does first, so a unit holding the
+// vault (one evicting it under a bound lock) never waits on this sweep.
 func (q *Queries) VaultInvitationExpireUnsignable(ctx context.Context, db DBTX, arg VaultInvitationExpireUnsignableParams) (int64, error) {
 	result, err := db.Exec(ctx, vaultInvitationExpireUnsignable, arg.Now, arg.BatchLimit)
 	if err != nil {

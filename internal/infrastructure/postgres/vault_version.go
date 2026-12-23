@@ -49,6 +49,11 @@ type VaultVersionRepo struct {
 	victimLocked func(vaultID ids.VaultID)
 }
 
+// ErrHeldLineageBusy is returned, wrapped, by HoldLineage when another unit
+// holds the lineage already held for the vault, which it is deleting. Nothing
+// is held; the lineage may be held again once that unit has ended.
+var ErrHeldLineageBusy = errors.New("the lineage held for the vault is being changed by another unit")
+
 // ErrLineageEntryAlreadyStored is returned, wrapped, by UpsertProvisional
 // when an entry of the lineage is already stored as a version of its own (a
 // proposal, a final version, anything but a lineage entry of this vault).
@@ -728,6 +733,7 @@ func (r *VaultVersionRepo) evictNewcomerRejectionsBelowBound(
 			return false, err
 		}
 		if !evicted {
+			// A candidate tried and kept stays row-locked until the unit ends.
 			tried = append(tried, chosen)
 		}
 	}

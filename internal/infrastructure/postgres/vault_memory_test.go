@@ -741,3 +741,105 @@ func TestHeldLineagesAndConflictsOfAnotherVaultAreRefused(t *testing.T) {
 	_, err = store.versions.Conflicts(t.Context())
 	require.ErrorIs(t, err, errorz.StorageFailure)
 }
+
+// The unit holding the held-lineage bound lock never waits on a lineage row
+// another unit holds: a lineage that unit has deleted but not committed is
+// passed over by the eviction, and a lineage for the same vault is refused
+// rather than waited for. Both units complete.
+func TestTheHeldLineageBoundNeverWaitsOnARowAnotherUnitHolds(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	held := make([]ids.VaultID, 0, vault.MaxHeldLineages)
+
+	for index := range vault.MaxHeldLineages {
+		vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+		held = append(held, vaultID)
+		store.holdLineage(t, vaultID, store.now.Add(time.Duration(index)*time.Minute))
+	}
+
+	// The oldest, the one the next hold would evict, is deleted by another
+	// unit that holds no bound lock and has not committed.
+	deleter := store.secondWorker(t)
+	release, deleted := heldUnit(t, deleter, func(ctx context.Context) error {
+		_, err := postgres.NewVaultVersionRepo(deleter).DropHeldLineage(ctx, held[0])
+
+		return err
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	root := func(vaultID ids.VaultID) []artifacts.LineageEntry {
+		return []artifacts.LineageEntry{{Manifest: repositoryTestVaultManifest(vaultID.UUID()), Acceptances: nil}}
+	}
+
+	newcomer := ids.VaultID(uuid.Must(uuid.NewV7()))
+	require.NoError(t, store.workerUnit.Do(ctx, func(ctx context.Context) error {
+		return store.versions.HoldLineage(ctx, newcomer, root(newcomer), store.now.Add(time.Hour))
+	}), "the eviction passes over the row the other unit holds")
+
+	err := store.workerUnit.Do(ctx, func(ctx context.Context) error {
+		return store.versions.HoldLineage(ctx, held[0], root(held[0]), store.now.Add(2*time.Hour))
+	})
+	require.ErrorIs(t, err, postgres.ErrHeldLineageBusy, "the vault's own row is not waited for")
+	require.NotErrorIs(t, err, errorz.StorageFailure)
+
+	release()
+	require.NoError(t, <-deleted)
+
+	require.Equal(t, vault.MaxHeldLineages, store.countRows(t, `SELECT count(*) FROM vault_pending_lineages`))
+	require.False(t, store.heldLineage(t, held[0]), "the other unit's delete committed")
+	require.True(t, store.heldLineage(t, newcomer))
+
+	for _, vaultID := range held[1:] {
+		require.True(t, store.heldLineage(t, vaultID), "no lineage beyond the bound was evicted")
+	}
+}
+
+// A joining vault chosen for eviction that its managers decided on before
+// the choice is checked again is kept, and the next oldest goes instead.
+func TestAJoiningVaultDecidedOnceChosenIsKeptAndTheNextTried(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+
+	// Seventeen undecided: sixteen once the oldest is decided, so room still
+	// needs the next candidate.
+	joining := make([]*vault.Vault, 0, vault.MaxUndecidedJoining+1)
+	for index := range vault.MaxUndecidedJoining + 1 {
+		joining = append(joining, store.joiningVault(t, store.now.Add(time.Duration(index)*time.Minute)))
+	}
+
+	pending := store.newcomerProposal(t, joining[0], nil, store.now)
+
+	var locked []ids.VaultID
+
+	postgres.SetJoiningVictimLocked(store.vaults, func(vaultID ids.VaultID) {
+		locked = append(locked, vaultID)
+		if len(locked) > 1 {
+			return
+		}
+
+		// The managers' decision, committed before the eviction checks its
+		// choice again.
+		_, err := store.owner.Exec(t.Context(), `
+			UPDATE vault_invitations
+			SET manager_decision = 'rejected', manager_artifact_bytes = 'manager rejection',
+			    manager_artifact_hash = $2, manager_decided_at = $3, updated_at = $3
+			WHERE invitation_id = $1`,
+			pending.invitation.InvitationID.UUID(), hashOf("manager rejection"), store.now)
+		require.NoError(t, err)
+	})
+
+	require.True(t, store.roomForJoining(t))
+	require.Equal(t, []ids.VaultID{joining[0].VaultID, joining[1].VaultID}, locked, "the first choice, then the next")
+
+	require.True(t, store.vaultPresent(t, joining[0].VaultID), "the decided vault is kept")
+	store.requireKept(t, pending)
+	require.False(t, store.vaultPresent(t, joining[1].VaultID), "the next oldest goes instead")
+
+	for _, value := range joining[2:] {
+		require.True(t, store.vaultPresent(t, value.VaultID))
+	}
+}

@@ -173,7 +173,10 @@ SET last_vault_hash = EXCLUDED.last_vault_hash,
     received_at = EXCLUDED.received_at;
 
 -- Keeps the newest held lineages up to the bound, the one just held among
--- them, and deletes the rest, the oldest received first.
+-- them, and deletes the rest, the oldest received first. It runs under the
+-- held-lineage bound lock, so it never waits on a row: a row another unit
+-- holds (it is deleting it) is passed over and not counted, and the count is
+-- made good by the next call should that unit roll back.
 -- name: VaultPendingLineageEvict :execrows
 DELETE FROM vault_pending_lineages
 WHERE vault_id IN (
@@ -181,7 +184,21 @@ WHERE vault_id IN (
     FROM vault_pending_lineages AS held
     ORDER BY (held.vault_id = sqlc.arg('keep')) DESC, held.received_at DESC, held.vault_id DESC
     OFFSET sqlc.arg('bound')::bigint
+    FOR UPDATE SKIP LOCKED
 );
+
+-- Whether the lineage held for a vault is free to be replaced: none is held,
+-- or the one held is now locked by this unit. False while another unit holds
+-- the row (it is deleting it), which the caller does not wait for.
+-- name: VaultPendingLineageLockOwn :one
+SELECT NOT EXISTS (SELECT 1 FROM vault_pending_lineages AS held WHERE held.vault_id = sqlc.arg('vault_id'))
+    OR EXISTS (
+        SELECT 1 FROM (
+            SELECT own.vault_id FROM vault_pending_lineages AS own
+            WHERE own.vault_id = sqlc.arg('vault_id')
+            FOR UPDATE SKIP LOCKED
+        ) AS locked
+    ) AS free;
 
 -- name: VaultPendingLineageFind :one
 SELECT *

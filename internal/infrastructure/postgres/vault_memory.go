@@ -221,7 +221,10 @@ func (r *VaultVersionRepo) DeleteHashOnlyAtDepth(
 // HoldLineage holds a verified lineage for a vault until the version it leads
 // to arrives, replacing the one held for the vault, and keeps the newest
 // vault.MaxHeldLineages, this one among them: the oldest received go.
-// Writers of this bound are ordered by its own lock.
+// Writers of this bound are ordered by its own lock. While another unit holds
+// the lineage already held for the vault (it is deleting it), nothing is held
+// and the answer is ErrHeldLineageBusy: waiting for that unit under the bound
+// lock could close a cycle with it.
 func (r *VaultVersionRepo) HoldLineage(
 	ctx context.Context,
 	vaultID ids.VaultID,
@@ -233,6 +236,15 @@ func (r *VaultVersionRepo) HoldLineage(
 	err := lockBound(ctx, r.sql, client, heldLineageBoundLockKey)
 	if err != nil {
 		return err
+	}
+
+	// Under the bound lock the vault's own row is not waited for either.
+	free, err := r.sql.VaultPendingLineageLockOwn(ctx, client, vaultID.UUID())
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "locking held lineage")
+	}
+	if !free.Valid || !free.Bool {
+		return werr.Wrapf(ErrHeldLineageBusy, "holding lineage")
 	}
 
 	params, err := r.encoder.HeldLineage(vaultID, entries, changedAt)
