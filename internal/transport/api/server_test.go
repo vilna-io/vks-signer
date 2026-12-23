@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -26,7 +27,7 @@ func TestServerMountsGeneratedRoutesUnderV1(t *testing.T) {
 }
 
 // No operation of this contract answers 501 any more: every one of the
-// twenty is implemented in this package.
+// twenty-two is implemented in this package.
 //
 // The compiler already refuses a Handler that misses one — the assertion in
 // handler.go is what enforces that — so what this test adds is the other
@@ -63,8 +64,13 @@ func TestNoOperationOfThisContractAnswersNotImplemented(t *testing.T) {
 		{http.MethodGet, "/v1/invitations/" + pid, "", false},
 		{http.MethodPost, "/v1/invitations/" + pid + "/actions/accept", "", true},
 		{http.MethodPost, "/v1/invitations/" + pid + "/actions/reject", "", true},
+		{http.MethodPost, "/v1/invitations/" + pid + "/actions/revoke", `{"participants_checked":true}`, true},
 		{http.MethodGet, "/v1/vaults", "", false},
 		{http.MethodGet, "/v1/vaults/" + pid, "", false},
+		{
+			http.MethodPost, "/v1/vaults/" + pid + "/actions/confirm-removal",
+			`{"vault_hash":"sha256:` + strings.Repeat("a", 64) + `"}`, true,
+		},
 		{http.MethodGet, "/v1/accounts", "", false},
 		{http.MethodGet, "/v1/accounts/" + pid, "", false},
 		{http.MethodGet, "/v1/transactions", "", false},
@@ -74,7 +80,7 @@ func TestNoOperationOfThisContractAnswersNotImplemented(t *testing.T) {
 		{http.MethodGet, "/v1/audit-events", "", false},
 	}
 
-	require.Len(t, routes, 20, "the contract declares twenty operations")
+	require.Len(t, routes, 22, "the contract declares twenty-two of these operations")
 
 	for _, declared := range routes {
 		contentType := ""

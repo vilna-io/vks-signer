@@ -1,4 +1,4 @@
-//nolint:testpackage // exercises the unexported vaultDecisionRefusal and transactionDecisionRefusal mappings, which the router cannot tell apart from their fallback.
+//nolint:testpackage // exercises the unexported refusal mappings of the decision routes, which the router cannot tell apart from their fallback.
 package handlers
 
 import (
@@ -11,6 +11,7 @@ import (
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -140,5 +141,101 @@ func TestEveryLaterVersionRefusalIsTypedWithItsCode(t *testing.T) {
 
 		require.Equal(t, status, gotStatus, code.Code())
 		require.Equal(t, code.Code(), gotCode)
+	}
+}
+
+// Every refusal of a revocation is the contract's typed response, with the
+// status the contract gives its code, and a refusal for a reason carries
+// exactly that reason as its detail.
+func TestEveryRevocationRefusalIsTypedWithItsCodeAndReason(t *testing.T) {
+	t.Parallel()
+
+	for code, status := range map[*errorz.Error]int{
+		errorz.InvitationNotFound:      http.StatusNotFound,
+		errorz.VaultRestoredFromBackup: http.StatusConflict,
+		errorz.InvitationMarksMissing:  http.StatusUnprocessableEntity,
+	} {
+		got := problemOf(t, revocationRefusal, werr.Wrapf(code, "refused"))
+		require.Equal(t, status, got.status, code.Code())
+		require.Equal(t, code.Code(), got.code)
+	}
+
+	for _, reason := range vault.RevocationRefusalValues() {
+		got := problemOf(t, revocationRefusal, werr.Wrapf(
+			errorz.InvitationRevocationNotAllowed.WithParam(errorz.ParamReason, reason.String()), "refused"))
+		require.Equal(t, typedProblem{
+			status: http.StatusUnprocessableEntity, code: "invitation.revocation_not_allowed", detail: reason.String(),
+		}, got)
+	}
+
+	for _, err := range []error{
+		werr.Wrapf(errorz.InvitationRevocationNotAllowed, "refused for no reason"),
+		werr.Wrapf(errorz.InvitationRevocationNotAllowed.WithParam(errorz.ParamReason, "unknown_hash"), "refused"),
+		werr.Wrapf(errorz.StorageFailure, "the database is unreachable"),
+	} {
+		answer, handlerErr := revocationRefusal(err)
+		require.Error(t, handlerErr, "a refusal without a reason the contract names was typed")
+		require.Nil(t, answer)
+	}
+}
+
+// Every refusal of a removal record is the contract's typed response, with
+// the status the contract gives its code, and a refusal for a reason
+// carries exactly that reason as its detail.
+func TestEveryRemovalRefusalIsTypedWithItsCodeAndReason(t *testing.T) {
+	t.Parallel()
+
+	for code, status := range map[*errorz.Error]int{
+		errorz.VaultNotFound:           http.StatusNotFound,
+		errorz.VaultRestoredFromBackup: http.StatusConflict,
+	} {
+		got := problemOf(t, removalRefusal, werr.Wrapf(code, "refused"))
+		require.Equal(t, status, got.status, code.Code())
+		require.Equal(t, code.Code(), got.code)
+	}
+
+	for _, reason := range vault.RemovalRefusalValues() {
+		got := problemOf(t, removalRefusal, werr.Wrapf(
+			errorz.VaultRemovalNotAllowed.WithParam(errorz.ParamReason, reason.String()), "refused"))
+		require.Equal(t, typedProblem{
+			status: http.StatusUnprocessableEntity, code: "vault.removal_not_allowed", detail: reason.String(),
+		}, got)
+	}
+
+	for _, err := range []error{
+		werr.Wrapf(errorz.VaultRemovalNotAllowed, "refused for no reason"),
+		werr.Wrapf(errorz.VaultRemovalNotAllowed.WithParam(errorz.ParamReason, "too_early"), "refused"),
+		werr.Wrapf(errorz.StorageFailure, "the database is unreachable"),
+	} {
+		answer, handlerErr := removalRefusal(err)
+		require.Error(t, handlerErr, "a refusal without a reason the contract names was typed")
+		require.Nil(t, answer)
+	}
+}
+
+// typedProblem is what a typed problem response says.
+type typedProblem struct {
+	status       int
+	code, detail string
+}
+
+// problemOf maps err with refusal and reads the typed problem it answers.
+func problemOf[R any](t *testing.T, refusal func(error) (R, error), err error) typedProblem {
+	t.Helper()
+
+	answer, handlerErr := refusal(err)
+	require.NoError(t, handlerErr, "a refusal travelled as a handler error")
+
+	switch problem := any(answer).(type) {
+	case *oas.NotFoundProblem:
+		return typedProblem{status: problem.Status, code: problem.Code, detail: problem.Detail}
+	case *oas.ConflictProblem:
+		return typedProblem{status: problem.Status, code: problem.Code, detail: problem.Detail}
+	case *oas.PreconditionProblem:
+		return typedProblem{status: problem.Status, code: problem.Code, detail: problem.Detail}
+	default:
+		t.Fatalf("unexpected response %T", answer)
+
+		return typedProblem{}
 	}
 }

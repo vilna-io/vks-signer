@@ -457,10 +457,12 @@ func (UnimplementedHandler) ResetUserAccess(ctx context.Context, req *ResetUserA
 // final for participants that never see the rejection. Never revoke a version that every participant
 // in fact accepted; wait for it to become final instead. Allowed only for an accepted invitation that
 // is neither final nor withdrawn, after the hub's expiry notice arrived and from `revocable_from` on.
-// Problems: 404 `invitation.not_found`; 422 `invitation.marks_missing` when `participants_checked` is
-// not `true`, and `invitation.revocation_not_allowed`, whose `detail` equals exactly one of the tokens
-// `final`, `withdrawn`, `no_expiry_notice`, `too_early` or `not_accepted`. Access: authenticated owner
-// only. Operator and limited sessions forbidden.
+// A signer restored from a backup cannot tell whether the version took effect while it was away, so it
+// revokes nothing in a vault until the restored-from-backup mark is cleared. Problems: 404
+// `invitation.not_found`; 409 `vault.restored_from_backup`; 422 `invitation.marks_missing` when
+// `participants_checked` is not `true`, and `invitation.revocation_not_allowed`, whose `detail` equals
+// exactly one of the tokens `final`, `withdrawn`, `no_expiry_notice`, `too_early` or `not_accepted`.
+// Access: authenticated owner only. Operator and limited sessions forbidden.
 //
 // POST /invitations/{invitation_id}/actions/revoke
 func (UnimplementedHandler) RevokeInvitation(ctx context.Context, req *RevokeInvitationRequest, params RevokeInvitationParams) (r RevokeInvitationRes, _ error) {

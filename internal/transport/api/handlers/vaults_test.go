@@ -11,14 +11,15 @@ import (
 	"time"
 
 	"github.com/gokern/paging"
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
-	ht "github.com/ogen-go/ogen/http"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/transport/api/handlers"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
@@ -75,6 +76,8 @@ type stubVaults struct {
 	asked       uuid.UUID
 	accepted    []vaultservice.AcceptDTO
 	rejected    []uuid.UUID
+	revoked     []vaultservice.RevokeDTO
+	confirmed   []vaultservice.ConfirmRemovalDTO
 	filtered    []string
 	sorted      paging.SortField
 }
@@ -144,6 +147,34 @@ func (s *stubVaults) RejectInvitation(
 	return vaultservice.InvitationResp{Item: s.decided}, nil
 }
 
+func (s *stubVaults) RevokeInvitation(
+	_ context.Context,
+	_ auth.Principal,
+	dto vaultservice.RevokeDTO,
+) (vaultservice.InvitationResp, error) {
+	s.revoked = append(s.revoked, dto)
+
+	if s.findErr != nil {
+		return vaultservice.InvitationResp{}, s.findErr
+	}
+
+	return vaultservice.InvitationResp{Item: s.decided}, nil
+}
+
+func (s *stubVaults) ConfirmRemoval(
+	_ context.Context,
+	_ auth.Principal,
+	dto vaultservice.ConfirmRemovalDTO,
+) (vaultservice.FindResp, error) {
+	s.confirmed = append(s.confirmed, dto)
+
+	if s.findErr != nil {
+		return vaultservice.FindResp{}, s.findErr
+	}
+
+	return vaultservice.FindResp{Item: s.item}, nil
+}
+
 // TestHandler_GetVault pins the read's primary path: the route's uuid reaches
 // the service as the typed vault id and the stored row comes back as the
 // response's item with its own roster and rule.
@@ -190,18 +221,35 @@ func TestHandler_ListVaults(t *testing.T) {
 		"the vault list must ask for the whole collection, not a state filter")
 }
 
-// TestHandler_ConfirmVaultRemoval pins that this build records no removal:
-// the route answers not implemented and reaches no application service.
+// TestHandler_ConfirmVaultRemoval pins the confirmation's primary path:
+// the route's vault id and the hash the managers entered reach the service
+// as they were sent, and the vault comes back as the response's item. A
+// vault the node does not hold is 404 under the vault's own code.
 func TestHandler_ConfirmVaultRemoval(t *testing.T) {
 	t.Parallel()
 
-	service := &stubVaults{}
+	vaultID := uuid.MustParse("01993c3c-0000-7000-8000-000000000712")
+	service := &stubVaults{item: parityVault(vaultID)}
 	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.ConfirmVaultRemoval(t.Context(),
 		&oas.ConfirmRemovalRequest{VaultHash: oas.Hash("sha256:" + hex32(0x71))},
-		oas.ConfirmVaultRemovalParams{VaultID: uuid.Must(uuid.NewV7())})
-	require.Nil(t, answer)
-	require.ErrorIs(t, err, ht.ErrNotImplemented)
-	require.Equal(t, uuid.Nil, service.asked)
+		oas.ConfirmVaultRemovalParams{VaultID: vaultID})
+	require.NoError(t, err)
+
+	got, ok := answer.(*oas.VaultResponse)
+	require.True(t, ok, "unexpected response %T", answer)
+	require.Equal(t, vaultID, got.Item.VaultID)
+	require.Equal(t, []vaultservice.ConfirmRemovalDTO{{VaultID: vaultID, VaultHash: "sha256:" + hex32(0x71)}},
+		service.confirmed)
+
+	missing := &stubVaults{findErr: werr.Wrapf(errorz.VaultNotFound, "no such vault")}
+	answer, err = handlers.New(handlers.Dependencies{Vaults: missing}).ConfirmVaultRemoval(t.Context(),
+		&oas.ConfirmRemovalRequest{VaultHash: oas.Hash("sha256:" + hex32(0x71))},
+		oas.ConfirmVaultRemovalParams{VaultID: vaultID})
+	require.NoError(t, err)
+
+	notFound, ok := answer.(*oas.NotFoundProblem)
+	require.True(t, ok, "unexpected response %T", answer)
+	require.Equal(t, "vault.not_found", notFound.Code)
 }

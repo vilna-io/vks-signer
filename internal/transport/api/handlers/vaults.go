@@ -1,5 +1,5 @@
 // The vault half of the manager's surface: two reads, and the owner's
-// confirmation of this signer's own removal, which this build does not serve.
+// confirmation of this signer's own removal.
 //
 // The vault service raises errorz only — single-sentinel refusals with no
 // domain twin — so the ladder below matches by identity against errorz and
@@ -12,10 +12,10 @@ import (
 	"errors"
 
 	"github.com/gokern/werr/v2"
-	ht "github.com/ogen-go/ogen/http"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
@@ -64,12 +64,52 @@ func (h *Handler) GetVault(
 	return response, nil
 }
 
-// ConfirmVaultRemoval is not served by this build: it answers 501 before
-// reading anything, so no removal record is ever written here.
-func (*Handler) ConfirmVaultRemoval(
-	_ context.Context,
-	_ *oas.ConfirmRemovalRequest,
-	_ oas.ConfirmVaultRemovalParams,
+// ConfirmVaultRemoval records the owner's confirmation that this signer
+// leaves the vault with the version whose hash they entered, and answers
+// with the vault as it now stands. Nothing is signed.
+func (h *Handler) ConfirmVaultRemoval(
+	ctx context.Context,
+	req *oas.ConfirmRemovalRequest,
+	params oas.ConfirmVaultRemovalParams,
 ) (oas.ConfirmVaultRemovalRes, error) {
-	return nil, werr.Wrapf(ht.ErrNotImplemented, "recording this signer's removal")
+	recorded, err := h.vaults.ConfirmRemoval(ctx, decode.Principal(ctx),
+		decode.ToConfirmRemovalDTO(params.VaultID, req))
+	if err != nil {
+		return removalRefusal(err)
+	}
+
+	response, err := encode.ToVaultResponse(recorded.Item)
+	if err != nil {
+		return nil, werr.Wrapf(err, "rendering the vault after the removal record")
+	}
+
+	return response, nil
+}
+
+// removalRefusal maps a refused removal record onto the responses the
+// operation declares: vault.not_found, the restore mark, and
+// vault.removal_not_allowed with its reason as the detail -- one of the
+// reasons the contract names, which the service chose from a closed set and
+// nothing the caller sent. A refusal without such a reason, and anything
+// unclassified, travels as a handler error.
+func removalRefusal(err error) (oas.ConfirmVaultRemovalRes, error) {
+	switch {
+	case errors.Is(err, errorz.VaultNotFound):
+		return problem.NotFoundAs(errorz.Resolve(errorz.VaultNotFound)), nil
+	case errors.Is(err, errorz.VaultRestoredFromBackup):
+		return problem.Conflict(errorz.Resolve(errorz.VaultRestoredFromBackup)), nil
+	case errors.Is(err, errorz.VaultRemovalNotAllowed):
+		resolved := errorz.Resolve(err)
+
+		reason, parseErr := vault.ParseRemovalRefusal(resolved.Params[errorz.ParamReason])
+		if parseErr != nil {
+			return nil, werr.Wrapf(errors.Join(err, parseErr), "a removal record was refused without a reason")
+		}
+
+		resolved.Detail = reason.String()
+
+		return problem.Precondition(resolved), nil
+	default:
+		return nil, werr.Wrapf(err, "recording this signer's removal")
+	}
 }

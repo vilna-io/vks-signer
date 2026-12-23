@@ -42,3 +42,17 @@ func confirmedList(values []uuid.UUID) null.Null[[]uuid.UUID] {
 
 	return null.From(slices.Clone(values))
 }
+
+// ToRevokeDTO reads a revocation: the invitation the route names and whether
+// the managers confirmed that a participant did not accept the version, as
+// they sent it. The generated decoder has already refused a body without it.
+func ToRevokeDTO(invitationID uuid.UUID, req *oas.RevokeInvitationRequest) vaultservice.RevokeDTO {
+	return vaultservice.RevokeDTO{InvitationID: invitationID, ParticipantsChecked: req.ParticipantsChecked}
+}
+
+// ToConfirmRemovalDTO reads a removal record: the vault the route names and
+// the hash the managers entered, as they sent it. The generated decoder has
+// already refused a hash the contract cannot have.
+func ToConfirmRemovalDTO(vaultID uuid.UUID, req *oas.ConfirmRemovalRequest) vaultservice.ConfirmRemovalDTO {
+	return vaultservice.ConfirmRemovalDTO{VaultID: vaultID, VaultHash: string(req.VaultHash)}
+}

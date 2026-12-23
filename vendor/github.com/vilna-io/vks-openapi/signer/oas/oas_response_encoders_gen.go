@@ -4271,6 +4271,18 @@ func encodeRevokeInvitationResponse(response RevokeInvitationRes, w http.Respons
 
 		return nil
 
+	case *ConflictProblem:
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(409)
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
+
+		return nil
+
 	case *PreconditionProblem:
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(422)

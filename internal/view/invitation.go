@@ -134,7 +134,7 @@ func ToInvitationView(detail vault.InvitationDetail, facts InvitationFactsInput)
 	}
 
 	if row.ShownState == vault.ShownStateAccepted {
-		projection.RevocableFrom = null.From(row.ExpiresAt.Add(vault.RevocationDelay))
+		projection.RevocableFrom = null.From(vault.RevocableFrom(row.ExpiresAt))
 	}
 
 	return projection

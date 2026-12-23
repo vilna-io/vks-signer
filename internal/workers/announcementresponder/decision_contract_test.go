@@ -236,6 +236,14 @@ func (seamInvitations) SetManagerDecision(context.Context, vault.Invitation) (in
 	return 0, werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
 }
 
+func (seamInvitations) SetRevocation(context.Context, vault.Invitation) (int64, error) {
+	return 0, werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
+}
+
+func (seamInvitations) InsertRemovalRecord(context.Context, ids.VaultID, vault.RemovalRecord) (bool, error) {
+	return false, werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
+}
+
 func (seamInvitations) AddKnown(context.Context, ids.VaultID, []vault.KnownParticipant, time.Time) error {
 	return werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
 }

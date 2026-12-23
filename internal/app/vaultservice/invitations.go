@@ -19,11 +19,13 @@ import (
 )
 
 // InvitationStore is the managers' list of invitations, the node's memory of
-// a vault and the managers' decisions on later versions, as the API process
-// reads and writes them. The list's shown state is the storage's one rule;
-// the memory is read in the caller's consistent read, or under the vault lock
-// by a decision. A decision is written only after the vault lock, in the
-// decision's own transaction.
+// a vault and the managers' decisions on later versions -- their acceptance
+// or rejection, their revocation of an acceptance and their confirmation of
+// a version that removes this node -- as the API process reads and writes
+// them. The list's shown state is the storage's one rule; the memory is read
+// in the caller's consistent read, or under the vault lock by a decision. A
+// decision is written only after the vault lock, in the decision's own
+// transaction.
 type InvitationStore interface {
 	SelectInvitations(
 		ctx context.Context, pager paging.PagerSQL, query vault.InvitationQuery,
@@ -32,6 +34,8 @@ type InvitationStore interface {
 	LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error)
 	GetInvitation(ctx context.Context, id ids.InvitationID) (vault.Invitation, bool, error)
 	SetManagerDecision(ctx context.Context, inv vault.Invitation) (int64, error)
+	SetRevocation(ctx context.Context, inv vault.Invitation) (int64, error)
+	InsertRemovalRecord(ctx context.Context, vaultID ids.VaultID, rec vault.RemovalRecord) (bool, error)
 	AddKnown(ctx context.Context, vaultID ids.VaultID, p []vault.KnownParticipant, changedAt time.Time) error
 }
 

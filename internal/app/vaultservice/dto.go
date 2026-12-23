@@ -58,6 +58,23 @@ type AcceptBody struct {
 	AccountsConfirmed    null.Null[[]uuid.UUID]
 }
 
+// RevokeDTO is the managers' revocation of their acceptance of a later
+// version: the invitation's id as the route published it, and whether they
+// confirmed with the other administrators that a participant did not accept
+// the version and will not.
+type RevokeDTO struct {
+	InvitationID        uuid.UUID
+	ParticipantsChecked bool
+}
+
+// ConfirmRemovalDTO is the managers' confirmation that this node leaves a
+// vault with one version: the vault's id as the route published it and the
+// version's hash as they entered it.
+type ConfirmRemovalDTO struct {
+	VaultID   uuid.UUID
+	VaultHash string
+}
+
 // OneResp carries no References field: a vault view composes nothing from
 // another aggregate — the roster and the rule are the manifest's own, stored
 // with the row, and the rest is the node's own memory of the vault.

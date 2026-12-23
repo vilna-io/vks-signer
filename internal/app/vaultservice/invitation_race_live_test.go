@@ -2,7 +2,6 @@ package vaultservice_test
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,14 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
-	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
@@ -524,107 +520,101 @@ func TestAnAcceptanceRacingASiblingBecomingFinalEndsInOneOutcome(t *testing.T) {
 	}
 }
 
-// errRemovalRefused is the managers' removal record refused because another
-// acceptance of this node binds it on the same previous version.
-var errRemovalRefused = errors.New("another acceptance is live on the previous version")
-
-// recordRemoval stands in for the managers' confirmation that a version
-// removing this node may follow the previous version, as the API process
-// records it: in one transaction that locks the vault row first, it reads
-// the memory under the lock, refuses when another acceptance of this node is
-// live on the same previous version, and stores the removal record and its
-// audit event.
-func (l *chainLive) recordRemoval(
-	ctx context.Context, auditor vaultservice.AuditAppender, vaultID ids.VaultID, removing artifacts.VaultManifest,
-) error {
-	return l.ownerUnit.Do(ctx, func(ctx context.Context) error {
-		_, _, err := postgres.NewVaultRepo(l.owner).GetLockByVaultID(ctx, vaultID)
-		if err != nil {
-			return err
-		}
-
-		versions := postgres.NewVaultVersionRepo(l.owner)
-
-		memory, err := versions.LoadMemory(ctx, vaultID)
-		if err != nil {
-			return err
-		}
-
-		if len(liveOn(memory, removing.PreviousVaultHash)) > 0 {
-			return errRemovalRefused
-		}
-
-		_, err = versions.InsertRemovalRecord(ctx, vaultID, vault.RemovalRecord{
-			PreviousVaultHash: removing.PreviousVaultHash, RemovingVaultHash: removing.Hash(), RecordedAt: l.now,
-		})
-		if err != nil {
-			return err
-		}
-
-		_, err = auditor.Append(ctx, audit.VaultSubject(vaultID), audit.EventTypeVaultRemovalRecorded, removing.Hash(),
-			l.now)
-
-		return err
-	})
-}
-
 // A manager's acceptance of a version and the managers' removal record for
 // a sibling that removes this node, on the same previous version. Whichever
-// locks the vault first is the one live acceptance there: accepted first,
-// the removal record is refused; recorded first, the acceptance is refused
-// as a sibling.
+// commits first is the one live acceptance there: accepted first, the
+// removal record is refused; recorded first, the acceptance is refused as a
+// sibling, before it is signed when it waited on the record's locks and with
+// its signature discarded when it was signed before the record was stored.
 func TestAnAcceptanceRacingARemovalRecordEndsInOneLiveAcceptance(t *testing.T) {
 	t.Parallel()
 
-	for _, acceptedFirst := range []bool{true, false} {
-		t.Run(map[bool]string{true: "accepted first", false: "recorded first"}[acceptedFirst], func(t *testing.T) {
-			t.Parallel()
+	type racing struct {
+		live      *chainLive
+		decisions *apiDecisions
+		member    memberVault
+		removing  artifacts.VaultManifest
+		accepting vault.Invitation
+		accept    func() error
+		record    func() error
+	}
 
-			live := newChainLive(t)
-			decisions := live.decisions(t, nil)
-			auditor := auditservice.NewChain(postgres.NewAuditEventRepo(live.owner), live.identity)
+	prepare := func(t *testing.T) racing {
+		t.Helper()
 
-			member := live.memberVault(t)
-			removing := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.a.id: live.holder(t)})
-			live.stored(t, removing, vault.VersionStatusRemovalOffer)
-			invitation := live.invited(t, successor(t, member.first, live.now.Add(time.Second),
-				map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
-			marks := decisions.marks(t, invitation.InvitationID)
+		live := newChainLive(t)
+		decisions := live.decisions(t, nil)
 
-			accept := func() error {
+		member := live.memberVault(t)
+		removing := live.offered(t, member, live.now)
+		invitation := live.invited(t, successor(t, member.first, live.now.Add(time.Second),
+			map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+		marks := decisions.marks(t, invitation.InvitationID)
+
+		return racing{
+			live: live, decisions: decisions, member: member, removing: removing, accepting: invitation,
+			accept: func() error {
 				_, err := decisions.accept(context.WithoutCancel(t.Context()), invitation.InvitationID, marks)
 
 				return err
-			}
-			record := func() error {
-				return live.recordRemoval(context.WithoutCancel(t.Context()), auditor, member.vaultID, removing)
-			}
-
-			hold := atTheAuditBarrier(t, live)
-
-			want := vault.LiveAcceptance{
-				PreviousVaultHash: member.first.Hash(), VaultHash: removing.Hash(), Kind: vault.LiveKindRemovalRecord,
-			}
-
-			if acceptedFirst {
-				outcome := race(t, live, accept, record, hold)
-				acceptErr, recordErr := outcome.first, outcome.second
-				require.NoError(t, acceptErr)
-				require.ErrorIs(t, recordErr, errRemovalRefused)
-
-				want = vault.LiveAcceptance{
-					PreviousVaultHash: member.first.Hash(), VaultHash: invitation.VaultHash,
-					Kind: vault.LiveKindInvitation,
-				}
-			} else {
-				outcome := race(t, live, record, accept, hold)
-				recordErr, acceptErr := outcome.first, outcome.second
-				require.NoError(t, recordErr)
-				require.ErrorIs(t, acceptErr, errorz.InvitationSiblingLive)
-				require.Nil(t, live.invitationOf(t, invitation.VaultHash).Manager)
-			}
-
-			require.Equal(t, []vault.LiveAcceptance{want}, liveOn(live.memory(t, member.vaultID), member.first.Hash()))
-		})
+			},
+			record: confirmBy(t, decisions, member.vaultID, removing.Hash()),
+		}
 	}
+
+	recorded := func(run racing) vault.LiveAcceptance {
+		return vault.LiveAcceptance{
+			PreviousVaultHash: run.member.first.Hash(), VaultHash: run.removing.Hash(),
+			Kind: vault.LiveKindRemovalRecord,
+		}
+	}
+
+	t.Run("accepted first", func(t *testing.T) {
+		t.Parallel()
+
+		run := prepare(t)
+		hold := atTheAuditBarrier(t, run.live)
+		outcome := race(t, run.live, run.accept, run.record, hold)
+		acceptErr, recordErr := outcome.first, outcome.second
+
+		require.NoError(t, acceptErr)
+		requireRemovalRefusal(t, recordErr, vault.RemovalRefusalSiblingLive)
+		require.Equal(t, []vault.LiveAcceptance{{
+			PreviousVaultHash: run.member.first.Hash(), VaultHash: run.accepting.VaultHash,
+			Kind: vault.LiveKindInvitation,
+		}}, liveOn(run.live.memory(t, run.member.vaultID), run.member.first.Hash()))
+	})
+
+	t.Run("recorded first", func(t *testing.T) {
+		t.Parallel()
+
+		run := prepare(t)
+		hold := atTheAuditBarrier(t, run.live)
+		outcome := race(t, run.live, run.record, run.accept, hold)
+		recordErr, acceptErr := outcome.first, outcome.second
+
+		require.NoError(t, recordErr)
+		require.ErrorIs(t, acceptErr, errorz.InvitationSiblingLive)
+		require.Zero(t, run.decisions.identity.calls(), "an acceptance refused on its first read was signed")
+		require.Nil(t, run.live.invitationOf(t, run.accepting.VaultHash).Manager)
+		require.Equal(t, []vault.LiveAcceptance{recorded(run)},
+			liveOn(run.live.memory(t, run.member.vaultID), run.member.first.Hash()))
+	})
+
+	t.Run("recorded while the acceptance was signed", func(t *testing.T) {
+		t.Parallel()
+
+		run := prepare(t)
+
+		var recordErr error
+
+		run.decisions.identity.afterSign = func() { recordErr = run.record() }
+
+		require.ErrorIs(t, run.accept(), errorz.InvitationSiblingLive)
+		require.NoError(t, recordErr)
+		require.Equal(t, 1, run.decisions.identity.calls(), "the acceptance was signed before the record was stored")
+		require.Nil(t, run.live.invitationOf(t, run.accepting.VaultHash).Manager, "a discarded acceptance was stored")
+		require.Equal(t, []vault.LiveAcceptance{recorded(run)},
+			liveOn(run.live.memory(t, run.member.vaultID), run.member.first.Hash()))
+	})
 }

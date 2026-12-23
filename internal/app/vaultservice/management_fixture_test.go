@@ -182,10 +182,18 @@ func (r repoInvitations) GetInvitation(ctx context.Context, id ids.InvitationID)
 	}, true, nil
 }
 
-// SetManagerDecision and AddKnown are never reached: these tests hold no
-// later version.
+// SetManagerDecision, SetRevocation, InsertRemovalRecord and AddKnown are
+// never reached: these tests hold no later version.
 func (repoInvitations) SetManagerDecision(context.Context, vault.Invitation) (int64, error) {
 	return 0, errTestDouble
+}
+
+func (repoInvitations) SetRevocation(context.Context, vault.Invitation) (int64, error) {
+	return 0, errTestDouble
+}
+
+func (repoInvitations) InsertRemovalRecord(context.Context, ids.VaultID, vault.RemovalRecord) (bool, error) {
+	return false, errTestDouble
 }
 
 func (repoInvitations) AddKnown(context.Context, ids.VaultID, []vault.KnownParticipant, time.Time) error {

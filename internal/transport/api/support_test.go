@@ -133,8 +133,10 @@ type stubVaults struct {
 	// so a route that fixes the wrong verdict, or loses what the managers
 	// confirmed, is a failure rather than a response that happens to look
 	// right.
-	accepted []vaultservice.AcceptDTO
-	rejected []ids.InvitationID
+	accepted  []vaultservice.AcceptDTO
+	rejected  []ids.InvitationID
+	revoked   []vaultservice.RevokeDTO
+	confirmed []vaultservice.ConfirmRemovalDTO
 }
 
 // stubAccounts answers the account reads. Accounts have no manager action on
@@ -661,6 +663,34 @@ func (s *stubVaults) RejectInvitation(
 	}
 
 	return vaultservice.InvitationResp{Item: invitationViewOf(s.decided)}, nil
+}
+
+func (s *stubVaults) RevokeInvitation(
+	_ context.Context,
+	_ auth.Principal,
+	dto vaultservice.RevokeDTO,
+) (vaultservice.InvitationResp, error) {
+	s.revoked = append(s.revoked, dto)
+
+	if s.decideErr != nil {
+		return vaultservice.InvitationResp{}, s.decideErr
+	}
+
+	return vaultservice.InvitationResp{Item: invitationViewOf(s.decided)}, nil
+}
+
+func (s *stubVaults) ConfirmRemoval(
+	_ context.Context,
+	_ auth.Principal,
+	dto vaultservice.ConfirmRemovalDTO,
+) (vaultservice.FindResp, error) {
+	s.confirmed = append(s.confirmed, dto)
+
+	if s.decideErr != nil {
+		return vaultservice.FindResp{}, s.decideErr
+	}
+
+	return vaultservice.FindResp{Item: vaultViewOf(s.decided)}, nil
 }
 
 func (s *stubAccounts) Find(

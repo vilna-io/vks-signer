@@ -5,9 +5,8 @@
 // the first version of a vault (its id is the vault's) or a later version
 // (its own id). The reads are the vault service's own list and lookup over
 // both kinds, filtered by the shown state in the database before the count
-// and the page. The decisions are the vault service's, which decides each
-// kind its own way; a revocation is not served by this build, and its route
-// answers so.
+// and the page. The decisions and the revocation are the vault service's,
+// which decides each kind its own way.
 //
 // This file and transactions.go are deliberately the same shape twice: the
 // list/get adapters, which differ only in which application service they
@@ -26,11 +25,11 @@ import (
 	"errors"
 
 	"github.com/gokern/werr/v2"
-	ht "github.com/ogen-go/ogen/http"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/transport/api/decode"
 	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
@@ -118,14 +117,58 @@ func (h *Handler) RejectInvitation(
 	return decidedInvitation(decided)
 }
 
-// RevokeInvitation is not served by this build: it answers 501 before
-// reading anything, so no acceptance is ever revoked here.
-func (*Handler) RevokeInvitation(
-	_ context.Context,
-	_ *oas.RevokeInvitationRequest,
-	_ oas.RevokeInvitationParams,
+// RevokeInvitation commits the managers' revocation of their acceptance of a
+// later version. The one thing the request carries is their confirmation
+// that a participant did not accept the version; every condition is judged
+// by the service on what this signer stored. A 200 means the revocation is
+// committed locally, as for a decision.
+func (h *Handler) RevokeInvitation(
+	ctx context.Context,
+	req *oas.RevokeInvitationRequest,
+	params oas.RevokeInvitationParams,
 ) (oas.RevokeInvitationRes, error) {
-	return nil, werr.Wrapf(ht.ErrNotImplemented, "revoking an acceptance")
+	revoked, err := h.vaults.RevokeInvitation(ctx, decode.Principal(ctx),
+		decode.ToRevokeDTO(params.InvitationID, req))
+	if err != nil {
+		return revocationRefusal(err)
+	}
+
+	response, err := encode.ToInvitationResponse(revoked.Item)
+	if err != nil {
+		return nil, werr.Wrapf(err, "rendering the invitation after the revocation")
+	}
+
+	return response, nil
+}
+
+// revocationRefusal maps a refused revocation onto the responses the
+// operation declares: invitation.not_found, the restore mark, the missing
+// confirmation, and invitation.revocation_not_allowed with its reason as the
+// detail -- one of the reasons the contract names, which the service chose
+// from a closed set and nothing the caller sent. A refusal without such a
+// reason, and anything unclassified, travels as a handler error.
+func revocationRefusal(err error) (oas.RevokeInvitationRes, error) {
+	switch {
+	case errors.Is(err, errorz.InvitationNotFound):
+		return problem.NotFoundAs(errorz.Resolve(errorz.InvitationNotFound)), nil
+	case errors.Is(err, errorz.VaultRestoredFromBackup):
+		return problem.Conflict(errorz.Resolve(errorz.VaultRestoredFromBackup)), nil
+	case errors.Is(err, errorz.InvitationMarksMissing):
+		return problem.Precondition(errorz.Resolve(errorz.InvitationMarksMissing)), nil
+	case errors.Is(err, errorz.InvitationRevocationNotAllowed):
+		resolved := errorz.Resolve(err)
+
+		reason, parseErr := vault.ParseRevocationRefusal(resolved.Params[errorz.ParamReason])
+		if parseErr != nil {
+			return nil, werr.Wrapf(errors.Join(err, parseErr), "a revocation was refused without a reason")
+		}
+
+		resolved.Detail = reason.String()
+
+		return problem.Precondition(resolved), nil
+	default:
+		return nil, werr.Wrapf(err, "revoking the acceptance")
+	}
 }
 
 // invitationDecisionRes is the response set BOTH decision operations declare.

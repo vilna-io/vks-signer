@@ -14,7 +14,6 @@ import (
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
-	ht "github.com/ogen-go/ogen/http"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
@@ -166,20 +165,34 @@ func TestHandler_RejectInvitation(t *testing.T) {
 	require.Empty(t, service.accepted)
 }
 
-// TestHandler_RevokeInvitation pins that this build serves no revocation: the
-// route answers not implemented and reaches no application service.
+// TestHandler_RevokeInvitation pins the revocation's primary path: the
+// path's id and the managers' confirmation reach the service as they were
+// sent, and the invitation comes back as the response's item.
 func TestHandler_RevokeInvitation(t *testing.T) {
 	t.Parallel()
 
-	service := &stubVaults{}
+	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-000000000725")
+	service := &stubVaults{decided: parityInvitation(invitationID, string(vault.ShownStateWithdrawn))}
 	handler := handlers.New(handlers.Dependencies{Vaults: service})
 
 	answer, err := handler.RevokeInvitation(t.Context(),
 		&oas.RevokeInvitationRequest{ParticipantsChecked: true},
-		oas.RevokeInvitationParams{InvitationID: uuid.Must(uuid.NewV7())})
-	require.Nil(t, answer)
-	require.ErrorIs(t, err, ht.ErrNotImplemented)
+		oas.RevokeInvitationParams{InvitationID: invitationID})
+	require.NoError(t, err)
+
+	got, ok := answer.(*oas.InvitationResponse)
+	require.True(t, ok, "unexpected response %T", answer)
+	require.Equal(t, invitationID, got.Item.InvitationID)
+	require.Equal(t, oas.InvitationState("withdrawn"), got.Item.State)
+
+	_, err = handler.RevokeInvitation(t.Context(),
+		&oas.RevokeInvitationRequest{ParticipantsChecked: false},
+		oas.RevokeInvitationParams{InvitationID: invitationID})
+	require.NoError(t, err)
+	require.Equal(t, []vaultservice.RevokeDTO{
+		{InvitationID: invitationID, ParticipantsChecked: true},
+		{InvitationID: invitationID, ParticipantsChecked: false},
+	}, service.revoked)
 	require.Empty(t, service.accepted)
 	require.Empty(t, service.rejected)
-	require.Equal(t, uuid.Nil, service.asked)
 }

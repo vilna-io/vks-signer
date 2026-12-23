@@ -2261,6 +2261,7 @@ func (*ConflictProblem) listUsersRes()                {}
 func (*ConflictProblem) rejectInvitationRes()         {}
 func (*ConflictProblem) rejectTransactionRes()        {}
 func (*ConflictProblem) resetUserAccessRes()          {}
+func (*ConflictProblem) revokeInvitationRes()         {}
 func (*ConflictProblem) updateAuthSettingsRes()       {}
 func (*ConflictProblem) verifyCurrentSessionTOTPRes() {}
 
