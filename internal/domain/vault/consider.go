@@ -30,10 +30,13 @@ type Outcome string
 
 // Reason names the rule that decided a verdict other than considered. The
 // names of the conditions the vault library checks on two manifests are the
-// library's own (artifacts.SuccessorRule). Three name why the node did not
+// library's own (artifacts.SuccessorRule). Four name why the node did not
 // reject a version on its own: the version is not pending on its stored,
 // undecided invitation (not_pending), its deadline has not come by the node's
-// clock (not_due), or an acceptance of this node binds it (own_acceptance).
+// clock (not_due), an acceptance of this node binds it (own_acceptance), or
+// what kept it from signing at its first read no longer held under the vault
+// lock, and at the deadline the invitation was marked expired unsigned
+// (state_changed).
 //
 // ENUM(
 // manifest_invalid,
@@ -58,7 +61,8 @@ type Outcome string
 // withdrawn,
 // not_pending,
 // not_due,
-// own_acceptance
+// own_acceptance,
+// state_changed
 // )
 type Reason string
 

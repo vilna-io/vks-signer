@@ -111,6 +111,8 @@ const (
 	ReasonNotDue Reason = "not_due"
 	// ReasonOwnAcceptance is a Reason of type own_acceptance.
 	ReasonOwnAcceptance Reason = "own_acceptance"
+	// ReasonStateChanged is a Reason of type state_changed.
+	ReasonStateChanged Reason = "state_changed"
 )
 
 var ErrInvalidReason = errors.New("not a valid Reason")
@@ -141,6 +143,7 @@ func ReasonValues() []Reason {
 		ReasonNotPending,
 		ReasonNotDue,
 		ReasonOwnAcceptance,
+		ReasonStateChanged,
 	}
 }
 
@@ -180,6 +183,7 @@ var _ReasonValue = map[string]Reason{
 	"not_pending":          ReasonNotPending,
 	"not_due":              ReasonNotDue,
 	"own_acceptance":       ReasonOwnAcceptance,
+	"state_changed":        ReasonStateChanged,
 }
 
 // ParseReason attempts to convert a string to a Reason.

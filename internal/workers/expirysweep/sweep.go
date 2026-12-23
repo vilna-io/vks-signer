@@ -122,26 +122,42 @@ func (s *Sweeper) Sweep(ctx context.Context) (Result, error) {
 	return result, nil
 }
 
-// drain repeats one statement against store while it keeps coming back full.
+// drain repeats one statement against store while it keeps coming back full,
+// or while a statement that failed still retired something: one row that
+// keeps failing must not hold back the rows behind it until the next pass. A
+// statement that failed and retired nothing ends the drain, so a failure
+// never spins. The count includes what failed statements retired; the first
+// failure is the one returned.
 func (s *Sweeper) drain(ctx context.Context, store Store) (int64, error) {
-	var total int64
+	var (
+		total int64
+		first error
+	)
 
 	for ctx.Err() == nil {
 		retired, err := s.batch(ctx, store)
 		total += retired
 
-		if err != nil {
-			return total, err
+		if err != nil && first == nil {
+			first = err
 		}
 
-		if retired < int64(s.batchSize) {
-			return total, nil
+		switch {
+		case err != nil && retired == 0:
+			return total, first
+		case err == nil && retired < int64(s.batchSize):
+			return total, first
 		}
+	}
+
+	if first != nil {
+		return total, first
 	}
 
 	return total, werr.Wrap(ctx.Err())
 }
 
+// batch runs one statement and returns what it retired, also when it failed.
 func (s *Sweeper) batch(ctx context.Context, store Store) (int64, error) {
 	var (
 		retired int64
@@ -162,7 +178,7 @@ func (s *Sweeper) batch(ctx context.Context, store Store) (int64, error) {
 	}
 
 	if err != nil {
-		return 0, werr.Wrap(err)
+		return retired, werr.Wrap(err)
 	}
 
 	return retired, nil

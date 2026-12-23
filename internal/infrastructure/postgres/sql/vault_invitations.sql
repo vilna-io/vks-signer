@@ -126,9 +126,10 @@ LIMIT sqlc.arg('batch_limit')::bigint;
 -- first; rows another transaction holds are left for the next call. In a
 -- vault the node left this is the one thing still written: it records no
 -- decision and nothing the hub sent, only that the node's own clock passed
--- the deadline, so the managers no longer see the invitation as open. The vault row is locked with the invitation, as every
--- other writer of a vault's invitations does first, so a unit holding the
--- vault (one evicting it under a bound lock) never waits on this sweep.
+-- the deadline, so the managers no longer see the invitation as open. The
+-- vault row is locked with the invitation, as every other writer of a
+-- vault's invitations does first, so a unit holding the vault (one evicting
+-- it under a bound lock) never waits on this sweep.
 -- name: VaultInvitationExpireUnsignable :execrows
 UPDATE vault_invitations
 SET expired_at = sqlc.arg('now'),

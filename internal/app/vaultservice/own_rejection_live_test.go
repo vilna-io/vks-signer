@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -929,4 +931,211 @@ func TestAHostileStreamYieldsBoundedOwnRejections(t *testing.T) {
 		require.LessOrEqual(t, live.rows(t, "vault_invitations", "node_rejected_at IS NOT NULL"),
 			vault.MaxRejectedNewcomerProposals)
 	})
+}
+
+// ── the slot rules, one at a time ────────────────────────────────────────
+
+// withWindow is the manifest with its window set to length from its
+// creation.
+func withWindow(t *testing.T, manifest artifacts.VaultManifest, length time.Duration) artifacts.VaultManifest {
+	t.Helper()
+
+	manifest.ExpiresAtUnixMs = manifest.CreatedAtUnixMs + length.Milliseconds()
+	require.NoError(t, manifest.Validate())
+
+	return manifest
+}
+
+// A rejection holds its slot until both its deadline and the rejection lie a
+// day in the past, each on its own: rejections signed at the deadline sweep
+// after a long outage, whose deadlines are long past, and rejections after a
+// stop long before a far deadline both keep a ninth from being signed at all.
+func TestEachHalfOfTheRetentionMarginHoldsTheSlot(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		window time.Duration
+		reject func(t *testing.T, live *chainLive, proposals []artifacts.VaultManifest)
+	}{
+		{
+			name:   "deadlines long past, rejections fresh",
+			window: time.Hour,
+			reject: func(t *testing.T, live *chainLive, proposals []artifacts.VaultManifest) {
+				t.Helper()
+
+				live.now = live.now.Add(30 * time.Hour)
+				require.Equal(t, int64(len(proposals)), live.sweep(t, 10))
+			},
+		},
+		{
+			name:   "rejections a day old, deadlines still ahead",
+			window: 72 * time.Hour,
+			reject: func(t *testing.T, live *chainLive, proposals []artifacts.VaultManifest) {
+				t.Helper()
+
+				for _, proposal := range proposals {
+					require.Equal(t, vault.HandlingRejectedByNode, live.stop(t, proposal).Handling)
+				}
+
+				live.now = live.now.Add(25 * time.Hour)
+			},
+		},
+	}
+
+	for _, margin := range cases {
+		t.Run(margin.name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newChainLive(t)
+			vlt := live.memberVault(t)
+			taker := live.holder(t)
+
+			proposals := make([]artifacts.VaultManifest, 0, vault.MaxOwnRejectionsPerPredecessor)
+			for attempt := range vault.MaxOwnRejectionsPerPredecessor {
+				proposal := withWindow(t, successor(t, vlt.first, live.now.Add(time.Duration(attempt)*time.Millisecond),
+					map[uuid.UUID]chainHolder{vlt.c.id: taker}), margin.window)
+				require.Equal(t, vault.HandlingStoredPending, live.invite(t, proposal).Handling)
+				proposals = append(proposals, proposal)
+			}
+
+			margin.reject(t, live, proposals)
+			require.Equal(t, vault.MaxOwnRejectionsPerPredecessor, live.signer.calls())
+
+			ninth := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: taker})
+			require.Equal(t, vault.HandlingStoredPending, live.invite(t, ninth).Handling)
+
+			live.requireNothingWritten(t, func() {
+				require.Equal(t, vault.HandledAs(vault.HandlingNoRejectionSlot), live.stop(t, ninth))
+			})
+			require.Equal(t, vault.MaxOwnRejectionsPerPredecessor, live.signer.calls())
+		})
+	}
+}
+
+// A newcomer slot another rejection takes while the node signs is found gone
+// under the vault lock: the signature is discarded, nothing of it is stored
+// or audited, and the invitation stays pending after a stop or is marked
+// expired with no decision at the deadline.
+func TestANewcomerSlotTakenWhileSigningDiscardsTheRejection(t *testing.T) {
+	t.Parallel()
+
+	for _, cause := range []vault.RejectionCause{vault.RejectionCauseStopped, vault.RejectionCauseDeadline} {
+		t.Run(string(cause), func(t *testing.T) {
+			t.Parallel()
+
+			live := newChainLive(t)
+
+			for range vault.MaxRejectedNewcomerProposals - 1 {
+				live.now = live.now.Add(time.Millisecond)
+				live.rejectedNewcomer(t)
+			}
+
+			target := live.newcomer(t)
+			spare := live.newcomer(t)
+
+			var (
+				taken sync.Once
+				after map[string]string
+			)
+
+			live.signer.afterSign = func(vaultHash string) {
+				if vaultHash != target.proposal.Hash() {
+					return
+				}
+
+				taken.Do(func() {
+					require.Equal(t, vault.HandlingRejectedByNode, live.stop(t, spare.proposal).Handling)
+					after = live.snapshot(t)
+				})
+			}
+
+			var handled vault.Handled
+
+			if cause == vault.RejectionCauseDeadline {
+				live.now = time.UnixMilli(target.proposal.ExpiresAtUnixMs).UTC().Add(time.Second)
+
+				var err error
+
+				handled, err = live.rejections.Reject(t.Context(), target.proposal.Hash(), cause)
+				require.NoError(t, err)
+			} else {
+				handled = live.stop(t, target.proposal)
+			}
+
+			require.Equal(t, vault.HandledAs(vault.HandlingNoRejectionSlot), handled)
+			require.Equal(t, vault.MaxRejectedNewcomerProposals+1, live.signer.calls(),
+				"the node did not sign before the slot was taken")
+			require.Len(t, live.rejectionEvents(t), vault.MaxRejectedNewcomerProposals,
+				"the discarded rejection was audited")
+
+			invitation := live.invitationOf(t, target.proposal.Hash())
+			require.Nil(t, invitation.Latest(), "the discarded rejection was stored")
+			require.Equal(t, vault.VersionStatusPending, live.status(t, target.proposal.Hash()))
+
+			if cause == vault.RejectionCauseStopped {
+				require.Equal(t, vault.InvitationStatePending, invitation.State)
+				require.Equal(t, after, live.snapshot(t), "the unit that found no slot kept something")
+			} else {
+				require.Equal(t, vault.InvitationStateExpired, invitation.State)
+			}
+		})
+	}
+}
+
+// lockHook runs before, once, ahead of the first vault row lock.
+type lockHook struct {
+	vaultservice.ChainVaults
+
+	once   sync.Once
+	before func()
+}
+
+func (h *lockHook) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	h.once.Do(func() {
+		if h.before != nil {
+			h.before()
+		}
+	})
+
+	return h.ChainVaults.GetLockByVaultID(ctx, vaultID)
+}
+
+// At the deadline, an invitation the node declined to sign for at its first
+// read -- its vault was marked restored -- is marked expired unsigned even
+// when the mark is gone by the time the vault is locked, and the outcome
+// says the state changed rather than blaming the budget.
+func TestADeadlineRefusalThatNoLongerHoldsUnderTheLockSaysSo(t *testing.T) {
+	t.Parallel()
+
+	hook := &lockHook{}
+	live := newChainLive(t, withVaults(func(vaults vaultservice.ChainVaults) vaultservice.ChainVaults {
+		hook.ChainVaults = vaults
+
+		return hook
+	}))
+	vlt := live.memberVault(t)
+	next, _ := live.nextOf(t, vlt)
+	live.invited(t, next)
+	live.markRestored(t, vlt.vaultID)
+	live.now = live.now.Add(2 * time.Hour)
+
+	hook.before = func() {
+		require.NoError(t, live.ownerUnit.Do(t.Context(), func(ctx context.Context) error {
+			affected, err := postgres.NewVaultRepo(live.owner).SetRestoredFromBackup(ctx, vlt.vaultID, false, live.now)
+			require.Equal(t, int64(1), affected)
+
+			return err
+		}))
+	}
+
+	handled, err := live.rejections.Reject(t.Context(), next.Hash(), vault.RejectionCauseDeadline)
+	require.NoError(t, err)
+	require.Equal(t, refusedAs(vault.ReasonStateChanged), handled)
+
+	invitation := live.invitationOf(t, next.Hash())
+	require.Equal(t, vault.InvitationStateExpired, invitation.State)
+	require.Nil(t, invitation.Latest())
+	require.Zero(t, live.signer.calls())
+	require.Empty(t, live.events(t))
 }

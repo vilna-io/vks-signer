@@ -299,7 +299,7 @@ func (o *OwnRejections) refuse(
 	verdict rejectionVerdict, decidedAt time.Time,
 ) (rejection, error) {
 	if cause == vault.RejectionCauseDeadline && verdict.expirable {
-		return o.expire(ctx, vaultID, vaultHash, decidedAt)
+		return o.expire(ctx, vaultID, vaultHash, decidedAt, verdict)
 	}
 
 	return rejection{handled: *verdict.refusal, moved: false}, nil
@@ -412,7 +412,7 @@ func (o *OwnRejections) keep(
 
 	switch {
 	case cause == vault.RejectionCauseDeadline && errors.Is(err, errNoRejectionSlot):
-		return o.expire(ctx, vaultID, vaultHash, decidedAt)
+		return o.expire(ctx, vaultID, vaultHash, decidedAt, noSlot())
 	case errors.Is(err, errNoRejectionSlot):
 		return rejection{handled: *noSlot().refusal, moved: false}, nil
 	case err != nil:
@@ -520,11 +520,15 @@ func (o *OwnRejections) record(
 
 // expire marks an invitation the node does not reject at its deadline
 // expired, with no decision, in one unit after the vault lock, when the
-// memory read under it still shows it pending and due and either a state in
-// which the node never signs or nothing but the missing slot. Nothing is
-// signed.
+// memory read under it still shows it pending and due. why is the verdict
+// the node did not sign on. When the memory under the lock no longer refuses,
+// the invitation is marked expired all the same -- nothing was signed, and an
+// invitation left pending would be due again -- and the outcome says why:
+// no slot when the budget had none, or state_changed when what refused (the
+// restore mark, the version's status, an acceptance of this node) changed
+// between the first read and the lock. Nothing is signed.
 func (o *OwnRejections) expire(
-	ctx context.Context, vaultID ids.VaultID, vaultHash string, decidedAt time.Time,
+	ctx context.Context, vaultID ids.VaultID, vaultHash string, decidedAt time.Time, why rejectionVerdict,
 ) (rejection, error) {
 	var done rejection
 
@@ -536,7 +540,7 @@ func (o *OwnRejections) expire(
 
 		verdict := judgeRejection(memory, vaultHash, vault.RejectionCauseDeadline, decidedAt)
 		if verdict.refusal == nil {
-			verdict = noSlot()
+			verdict = stillUnsigned(why)
 		}
 
 		done, err = o.markExpired(ctx, vaultID, vaultHash, vault.RejectionCauseDeadline, verdict, decidedAt)
@@ -591,6 +595,17 @@ func refusedRejection(handled vault.Handled, expirable bool) rejectionVerdict {
 	var none vault.Invitation
 
 	return rejectionVerdict{refusal: &handled, expirable: expirable, invitation: none, previous: "", newcomer: false}
+}
+
+// stillUnsigned is the verdict on an invitation the memory under the lock no
+// longer refuses, after the node declined to sign for why: no slot still,
+// when the budget had none, else state_changed.
+func stillUnsigned(why rejectionVerdict) rejectionVerdict {
+	if why.refusal != nil && why.refusal.Handling == vault.HandlingNoRejectionSlot {
+		return noSlot()
+	}
+
+	return refusedRejection(refusedFor(vault.ReasonStateChanged), true)
 }
 
 // noSlot is the verdict of a rejection the budget has no room for. At the

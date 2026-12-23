@@ -43,8 +43,8 @@ func (b *backlog) ExpireSweep(_ context.Context, _ time.Time, limit int32) (int6
 
 const batchSize = 10
 
-func sweeper(transactions, vaults *backlog, versions ...*backlog) *expirysweep.Sweeper {
-	later := &backlog{}
+func sweeper(transactions, vaults *backlog, versions ...expirysweep.VersionStore) *expirysweep.Sweeper {
+	var later expirysweep.VersionStore = &backlog{}
 	if len(versions) > 0 {
 		later = versions[0]
 	}
@@ -139,4 +139,44 @@ func TestTheLivenessWindowCoversOneStatementOfEachKind(t *testing.T) {
 
 	require.Equal(t, time.Minute+3*time.Second+expirysweep.LivenessMargin,
 		expirysweep.LivenessWindow(time.Minute, time.Second))
+}
+
+// stuck is a store whose first due row always fails: each statement retires
+// the others up to its limit and reports the failure beside them.
+type stuck struct {
+	mu     sync.Mutex
+	due    int64
+	limits []int32
+}
+
+var errStuck = errors.New("one invitation cannot be handled")
+
+func (s *stuck) ExpireSweep(_ context.Context, _ time.Time, limit int32) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.limits = append(s.limits, limit)
+
+	retired := min(s.due, int64(limit)-1)
+	s.due -= retired
+
+	return retired, errStuck
+}
+
+// A row that keeps failing neither hides what its statements retired nor
+// holds back the rows behind it: the drain goes on while a statement retires
+// something, counts it, reports the failure, and ends on the statement that
+// retired nothing.
+func TestAFailingRowDoesNotHoldBackTheBacklogBehindIt(t *testing.T) {
+	t.Parallel()
+
+	versions := &stuck{due: 25}
+
+	result, err := sweeper(&backlog{}, &backlog{}, versions).Sweep(t.Context())
+
+	require.ErrorIs(t, err, errStuck)
+	require.Equal(t, int64(25), result.Versions, "what the failing statements retired was not counted")
+	require.Equal(t, int64(25), result.Total())
+	require.Zero(t, versions.due, "the backlog behind the failing row was left for the next pass")
+	require.Equal(t, []int32{10, 10, 10, 10}, versions.limits)
 }
