@@ -16,14 +16,20 @@ SET LOCAL statement_timeout = '60s';
 -- that leads to the proposal, and no decision of its own on that first
 -- version. The row becomes joined when the proposal becomes final. Neither
 -- state carries a decision on the first version, and neither is bound to the
--- first version's window, which this node was never invited to.
+-- first version's window, which this node was never invited to. A joined row
+-- has a later version as its current final one (final_sequence of 1 or more):
+-- its first version is the root of a lineage, not a version this node took
+-- part in. The signer's insert names neither final_sequence nor any decision
+-- column, so these constraints alone keep it from creating a decided or a
+-- joined row.
 ALTER TABLE public.vaults
     ADD COLUMN final_sequence bigint DEFAULT 0 NOT NULL,
     ADD COLUMN membership text DEFAULT 'member' NOT NULL,
     ADD COLUMN restored_from_backup boolean DEFAULT false NOT NULL,
     ADD CONSTRAINT vaults_final_sequence_check CHECK (((final_sequence >= 0) AND (final_sequence <= 63))),
     ADD CONSTRAINT vaults_membership_check CHECK ((membership = ANY (ARRAY['member'::text, 'replaced'::text]))),
-    ADD CONSTRAINT vaults_final_sequence_shape_check CHECK (((final_sequence = 0) OR (state = ANY (ARRAY['accepted'::text, 'joined'::text]))));
+    ADD CONSTRAINT vaults_final_sequence_shape_check CHECK (((final_sequence = 0) OR (state = ANY (ARRAY['accepted'::text, 'joined'::text])))),
+    ADD CONSTRAINT vaults_joined_sequence_check CHECK (((state <> 'joined'::text) OR (final_sequence >= 1)));
 
 ALTER TABLE public.vaults DROP CONSTRAINT vaults_state_check,
     ADD CONSTRAINT vaults_state_check CHECK ((state = ANY (ARRAY['invited'::text, 'accepted'::text, 'rejected'::text, 'expired'::text, 'joining'::text, 'joined'::text])));
@@ -45,15 +51,16 @@ ALTER TABLE public.vaults DROP CONSTRAINT vaults_expiry_check,
 
 -- vaults_guard keeps the first version of a vault as it was received, limits
 -- what may be deleted, and makes a vault this node joins as a newcomer exist
--- only through a proposal its managers accepted:
+-- only through a proposal its managers accepted. It runs on update and
+-- delete; an insert is held by the column grants and the constraints above,
+-- so a data-only restore by the table owner admits the rows as they were.
 --
---   * a row is created only as invited (a first version this node is invited
---     to) or joining (a newcomer's record of a proposal); a decided state is
---     reached only by an update that records the decision;
 --   * a row becomes joining only when it is created, and leaves joining only
 --     to become joined;
 --   * a row becomes joined only from joining, and only while an invitation of
---     the vault carries the managers' acceptance; a joined row stays joined;
+--     the vault carries the managers' acceptance and no revocation; a joined
+--     row stays joined;
+--   * a seat given up (membership replaced) is not taken back;
 --   * only a joining row whose managers have decided nothing may be deleted:
 --     a joining node may give up a proposal it only stored;
 --   * the first version (hash, manifest, received and expiry times) never
@@ -62,15 +69,10 @@ ALTER TABLE public.vaults DROP CONSTRAINT vaults_expiry_check,
 --
 -- The trigger itself is created with vault_invitations, which it reads. A
 -- PL/pgSQL body resolves the tables it names when it runs, not when it is
--- created.
+-- created. Its reads of vault_invitations take no lock: the services lock the
+-- vault row before they write the vault or its invitations, which orders them.
 CREATE FUNCTION public.vaults_guard() RETURNS trigger LANGUAGE plpgsql AS $function$
 BEGIN
-    IF TG_OP = 'INSERT' THEN
-        IF NEW.state NOT IN ('invited', 'joining') THEN
-            RAISE EXCEPTION 'a vault is created only as invited or joining' USING ERRCODE = 'check_violation';
-        END IF;
-        RETURN NEW;
-    END IF;
     IF TG_OP = 'DELETE' THEN
         IF OLD.state <> 'joining' OR EXISTS (
             SELECT 1 FROM public.vault_invitations i
@@ -87,12 +89,16 @@ BEGIN
     END IF;
     IF NEW.state = 'joined' AND OLD.state <> 'joined' AND (OLD.state <> 'joining' OR NOT EXISTS (
         SELECT 1 FROM public.vault_invitations i
-        WHERE i.vault_id = OLD.vault_id AND i.manager_decision IS NOT DISTINCT FROM 'accepted')) THEN
+        WHERE i.vault_id = OLD.vault_id AND i.manager_decision IS NOT DISTINCT FROM 'accepted'
+          AND i.revoked_at IS NULL)) THEN
         RAISE EXCEPTION 'a vault becomes joined only from joining, through a proposal its managers accepted'
             USING ERRCODE = 'check_violation';
     END IF;
     IF OLD.state = 'joined' AND NEW.state <> 'joined' THEN
         RAISE EXCEPTION 'a joined vault stays joined' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.membership = 'replaced' AND NEW.membership <> 'replaced' THEN
+        RAISE EXCEPTION 'a seat given up is not taken back' USING ERRCODE = 'check_violation';
     END IF;
     IF (NEW.vault_hash, NEW.manifest_canonical, NEW.received_at, NEW.expires_at)
        IS DISTINCT FROM (OLD.vault_hash, OLD.manifest_canonical, OLD.received_at, OLD.expires_at) THEN

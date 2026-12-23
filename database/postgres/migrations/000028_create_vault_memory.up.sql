@@ -97,7 +97,7 @@ ALTER TABLE ONLY public.vault_removal_records
     ADD CONSTRAINT vault_removal_records_pkey PRIMARY KEY (vault_id, previous_vault_hash);
 
 ALTER TABLE ONLY public.vault_removal_records
-    ADD CONSTRAINT vault_removal_records_version_fkey FOREIGN KEY (removing_vault_hash) REFERENCES public.vault_versions(vault_hash) ON DELETE RESTRICT;
+    ADD CONSTRAINT vault_removal_records_version_fkey FOREIGN KEY (vault_id, removing_vault_hash) REFERENCES public.vault_versions(vault_id, vault_hash) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY public.vault_removal_records
     ADD CONSTRAINT vault_removal_records_vault_fkey FOREIGN KEY (vault_id) REFERENCES public.vaults(vault_id) ON DELETE RESTRICT;

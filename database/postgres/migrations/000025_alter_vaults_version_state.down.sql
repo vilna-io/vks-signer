@@ -38,6 +38,7 @@ ALTER TABLE public.vaults DROP CONSTRAINT vaults_state_check,
     ADD CONSTRAINT vaults_state_check CHECK ((state = ANY (ARRAY['invited'::text, 'accepted'::text, 'rejected'::text, 'expired'::text])));
 
 ALTER TABLE public.vaults
+    DROP CONSTRAINT vaults_joined_sequence_check,
     DROP CONSTRAINT vaults_final_sequence_shape_check,
     DROP CONSTRAINT vaults_membership_check,
     DROP CONSTRAINT vaults_final_sequence_check,

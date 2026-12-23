@@ -82,7 +82,28 @@ func TestThePreviousBuildsWritesStayReadable(t *testing.T) {
 	require.NoError(t, err, "the previous worker sweeps")
 	require.Equal(t, int64(1), tag.RowsAffected())
 
-	for vaultID, state := range map[uuid.UUID]string{decided: "accepted", swept: "expired", pending: "invited"} {
+	// Rows the previous release never wrote stay out of its reach: its sweep
+	// selects invitations only, and a decision on a joining or joined vault
+	// is refused by the guard.
+	joining := schema.vault(t, "joining")
+	joined := schema.vault(t, "joined")
+
+	// Past every window: of the three rows still open, only the pending
+	// invitation is the previous sweep's.
+	tag, err = schema.signer.Exec(t.Context(), statements["VaultExpireSweep"], schema.now.Add(48*time.Hour), int64(10))
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tag.RowsAffected(), "only the pending invitation is swept")
+
+	for vaultID, refusal := range map[uuid.UUID]string{joining: refusedLeavingJoining, joined: refusedLeavingJoined} {
+		_, err = schema.api.Exec(t.Context(), statements["VaultUpdateDecision"],
+			"accepted", "accepted", "manager", []byte("manager decision artifact"), randomHash(t),
+			schema.now, schema.now, vaultID)
+		requireRefusedBy(t, err, refusal)
+	}
+
+	for vaultID, state := range map[uuid.UUID]string{
+		decided: "accepted", swept: "expired", pending: "expired", joining: "joining", joined: "joined",
+	} {
 		var (
 			stored, membership string
 			finalSequence      int64
@@ -92,7 +113,8 @@ func TestThePreviousBuildsWritesStayReadable(t *testing.T) {
 			SELECT state, final_sequence, membership, restored_from_backup FROM vaults WHERE vault_id = $1`,
 			vaultID).Scan(&stored, &finalSequence, &membership, &restored))
 		require.Equal(t, state, stored)
-		require.Zero(t, finalSequence)
+		require.Equal(t, map[bool]int64{true: 1}[state == "joined"], finalSequence,
+			"a row of the previous release keeps its first version as the current final one")
 		require.Equal(t, "member", membership)
 		require.False(t, restored)
 	}

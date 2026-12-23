@@ -485,6 +485,8 @@ func TestFreshSchema(t *testing.T) {
 		"vaults_final_sequence_check",
 		"vaults_membership_check",
 		"vaults_final_sequence_shape_check",
+		"vaults_joined_sequence_check",
+		"vault_versions_vault_id_vault_hash_key",
 		"vault_versions_pkey",
 		"vault_versions_vault_fkey",
 		"vault_versions_shape_check",
@@ -3562,7 +3564,7 @@ func TestVersionMigrationDownsRefuseWhileTheyHoldData(t *testing.T) {
 				manager_artifact_hash)
 				VALUES (now(), '%s', now(), '%s', now(), '%s', now(), 'accepted', now(), 'a', '%s')`,
 				uuid.Must(uuid.NewV7()), joinedHash, joiningID, randomHash(t)),
-			fmt.Sprintf(`UPDATE vaults SET state = 'joined' WHERE vault_id = '%s'`, joiningID),
+			fmt.Sprintf(`UPDATE vaults SET state = 'joined', final_sequence = 1 WHERE vault_id = '%s'`, joiningID),
 		},
 		"a chain past version 0": {fmt.Sprintf(`UPDATE vaults SET final_sequence = 1 WHERE vault_id = '%s'`, vaultID)},
 		"a seat given up": {

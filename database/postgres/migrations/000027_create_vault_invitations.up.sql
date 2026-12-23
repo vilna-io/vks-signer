@@ -63,7 +63,7 @@ ALTER TABLE ONLY public.vault_invitations
     ADD CONSTRAINT vault_invitations_vault_hash_key UNIQUE (vault_hash);
 
 ALTER TABLE ONLY public.vault_invitations
-    ADD CONSTRAINT vault_invitations_version_fkey FOREIGN KEY (vault_hash) REFERENCES public.vault_versions(vault_hash) ON DELETE RESTRICT;
+    ADD CONSTRAINT vault_invitations_version_fkey FOREIGN KEY (vault_id, vault_hash) REFERENCES public.vault_versions(vault_id, vault_hash) ON DELETE RESTRICT;
 
 ALTER TABLE ONLY public.vault_invitations
     ADD CONSTRAINT vault_invitations_vault_fkey FOREIGN KEY (vault_id) REFERENCES public.vaults(vault_id) ON DELETE RESTRICT;
@@ -82,20 +82,43 @@ COMMENT ON INDEX public.vault_invitations_due_idx IS 'Serves the deadline sweep:
 -- allowed (its deadline and its rejection both far enough in the past) is
 -- decided by the statement that deletes it, with the caller's clock, not by
 -- this trigger.
+--
+-- Each decision is written once: once the managers decided, their decision
+-- columns keep their values; once they revoked, the revocation columns do;
+-- once the node rejected, its rejection columns do. A statement that writes
+-- the same values again passes.
 CREATE FUNCTION public.vault_invitations_guard() RETURNS trigger LANGUAGE plpgsql AS $function$
 BEGIN
-    IF OLD.manager_decision IS NOT NULL OR OLD.revoked_at IS NOT NULL THEN
-        RAISE EXCEPTION 'an invitation with a manager decision cannot be deleted' USING ERRCODE = 'check_violation';
+    IF TG_OP = 'DELETE' THEN
+        IF OLD.manager_decision IS NOT NULL OR OLD.revoked_at IS NOT NULL THEN
+            RAISE EXCEPTION 'an invitation with a manager decision cannot be deleted' USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN OLD;
     END IF;
-    RETURN OLD;
+    IF OLD.manager_decision IS NOT NULL
+       AND (NEW.manager_decision, NEW.manager_artifact_bytes, NEW.manager_artifact_hash, NEW.manager_decided_at)
+           IS DISTINCT FROM (OLD.manager_decision, OLD.manager_artifact_bytes, OLD.manager_artifact_hash, OLD.manager_decided_at) THEN
+        RAISE EXCEPTION 'a manager decision on an invitation does not change' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.revoked_at IS NOT NULL
+       AND (NEW.revocation_artifact_bytes, NEW.revocation_artifact_hash, NEW.revoked_at)
+           IS DISTINCT FROM (OLD.revocation_artifact_bytes, OLD.revocation_artifact_hash, OLD.revoked_at) THEN
+        RAISE EXCEPTION 'a revocation of an invitation does not change' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.node_rejected_at IS NOT NULL
+       AND (NEW.node_rejection_bytes, NEW.node_rejection_hash, NEW.node_rejected_at)
+           IS DISTINCT FROM (OLD.node_rejection_bytes, OLD.node_rejection_hash, OLD.node_rejected_at) THEN
+        RAISE EXCEPTION 'the node''s rejection of an invitation does not change' USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
 END
 $function$;
 
-CREATE TRIGGER vault_invitations_guard BEFORE DELETE ON public.vault_invitations FOR EACH ROW EXECUTE FUNCTION public.vault_invitations_guard();
+CREATE TRIGGER vault_invitations_guard BEFORE UPDATE OR DELETE ON public.vault_invitations FOR EACH ROW EXECUTE FUNCTION public.vault_invitations_guard();
 
 -- vaults_guard (see the vaults migration that defines it) reads this table,
 -- so it is attached once the table exists.
-CREATE TRIGGER vaults_guard BEFORE INSERT OR UPDATE OR DELETE ON public.vaults FOR EACH ROW EXECUTE FUNCTION public.vaults_guard();
+CREATE TRIGGER vaults_guard BEFORE UPDATE OR DELETE ON public.vaults FOR EACH ROW EXECUTE FUNCTION public.vaults_guard();
 
 -- With the guard in place, the signer process may record how far the chain
 -- reaches, the node's seat and the restore mark, replace the first version

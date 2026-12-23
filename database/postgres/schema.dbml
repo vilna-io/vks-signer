@@ -82,6 +82,7 @@ Table "vaults" {
 
   Checks {
     `(final_sequence = 0) OR (state = ANY (ARRAY['accepted'::text, 'joined'::text]))` [name: 'vaults_final_sequence_shape_check']
+    `(state <> 'joined'::text) OR (final_sequence >= 1)` [name: 'vaults_joined_sequence_check']
     `(expires_at > received_at) OR (state = ANY (ARRAY['joining'::text, 'joined'::text]))` [name: 'vaults_expiry_check']
   }
 
@@ -395,6 +396,7 @@ Table "vault_versions" {
 
   Indexes {
     (vault_id, sequence) [type: btree, unique, name: "vault_versions_one_final_per_depth_key"]
+    (vault_id, vault_hash) [type: btree, unique, name: "vault_versions_vault_id_vault_hash_key"]
     (vault_id, previous_vault_hash, received_at) [type: btree, name: "vault_versions_predecessor_idx"]
   }
 }
@@ -565,13 +567,13 @@ Ref "vault_hash_only_acceptances_vault_fkey":"vaults"."vault_id" <? "vault_hash_
 
 Ref "vault_invitations_vault_fkey":"vaults"."vault_id" <? "vault_invitations"."vault_id" [delete: restrict]
 
-Ref "vault_invitations_version_fkey":"vault_versions"."vault_hash" <? "vault_invitations"."vault_hash" [delete: restrict]
+Ref "vault_invitations_version_fkey":"vault_versions".("vault_id", "vault_hash") <? "vault_invitations".("vault_id", "vault_hash") [delete: restrict]
 
 Ref "vault_known_participants_vault_fkey":"vaults"."vault_id" <? "vault_known_participants"."vault_id" [delete: restrict]
 
 Ref "vault_removal_records_vault_fkey":"vaults"."vault_id" <? "vault_removal_records"."vault_id" [delete: restrict]
 
-Ref "vault_removal_records_version_fkey":"vault_versions"."vault_hash" <? "vault_removal_records"."removing_vault_hash" [delete: restrict]
+Ref "vault_removal_records_version_fkey":"vault_versions".("vault_id", "vault_hash") <? "vault_removal_records".("vault_id", "removing_vault_hash") [delete: restrict]
 
 Ref "vault_removed_participants_vault_fkey":"vaults"."vault_id" <? "vault_removed_participants"."vault_id" [delete: restrict]
 

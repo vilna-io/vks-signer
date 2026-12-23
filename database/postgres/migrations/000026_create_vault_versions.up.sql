@@ -49,6 +49,12 @@ CREATE TABLE public.vault_versions (
 ALTER TABLE ONLY public.vault_versions
     ADD CONSTRAINT vault_versions_pkey PRIMARY KEY (vault_hash);
 
+-- A version names the vault it belongs to. Rows that refer to a version also
+-- name its vault, and reference the pair, so a version of one vault can never
+-- be filed under another.
+ALTER TABLE ONLY public.vault_versions
+    ADD CONSTRAINT vault_versions_vault_id_vault_hash_key UNIQUE (vault_id, vault_hash);
+
 ALTER TABLE ONLY public.vault_versions
     ADD CONSTRAINT vault_versions_vault_fkey FOREIGN KEY (vault_id) REFERENCES public.vaults(vault_id) ON DELETE RESTRICT;
 
