@@ -174,10 +174,7 @@ func TestVaultStateFiltersPreserveORCountsEmptyPagesAndTiedOrder(t *testing.T) {
 	repo := postgres.NewVaultRepo(database)
 	for index, state := range []vault.State{vault.StateInvited, vault.StateExpired, vault.StateInvited, vault.StateExpired} {
 		item := repositoryTestVault(testUUID(2000 + index))
-		item.State = state
-		inserted, err := repo.Insert(t.Context(), item)
-		require.NoError(t, err)
-		require.True(t, inserted)
+		insertVaultInState(t, testDB, repo, item, state)
 	}
 	for _, filter := range [][]vault.State{nil, {}, {vault.StateInvited}, {vault.StateInvited, vault.StateExpired}, {vault.StateInvited, vault.StateInvited}, {vault.StateAccepted}} {
 		expected := 4

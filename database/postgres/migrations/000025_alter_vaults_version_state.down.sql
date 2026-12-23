@@ -19,10 +19,6 @@ BEGIN
 END;
 $$;
 
-REVOKE DELETE ON TABLE public.vaults FROM vks_signer_signer;
-REVOKE UPDATE(vault_hash), UPDATE(manifest_canonical), UPDATE(received_at), UPDATE(expires_at) ON TABLE public.vaults FROM vks_signer_signer;
-REVOKE UPDATE(final_sequence), UPDATE(membership), UPDATE(restored_from_backup) ON TABLE public.vaults FROM vks_signer_signer;
-
 DROP FUNCTION public.vaults_guard();
 
 ALTER TABLE public.vaults DROP CONSTRAINT vaults_expiry_check,

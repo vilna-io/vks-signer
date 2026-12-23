@@ -43,13 +43,19 @@ END IS TRUE));
 ALTER TABLE public.vaults DROP CONSTRAINT vaults_expiry_check,
     ADD CONSTRAINT vaults_expiry_check CHECK (((expires_at > received_at) OR (state = ANY (ARRAY['joining'::text, 'joined'::text]))));
 
--- vaults_guard keeps the first version of a vault as it was received and
--- limits what may be deleted:
+-- vaults_guard keeps the first version of a vault as it was received, limits
+-- what may be deleted, and makes a vault this node joins as a newcomer exist
+-- only through a proposal its managers accepted:
 --
+--   * a row is created only as invited (a first version this node is invited
+--     to) or joining (a newcomer's record of a proposal); a decided state is
+--     reached only by an update that records the decision;
+--   * a row becomes joining only when it is created, and leaves joining only
+--     to become joined;
+--   * a row becomes joined only from joining, and only while an invitation of
+--     the vault carries the managers' acceptance; a joined row stays joined;
 --   * only a joining row whose managers have decided nothing may be deleted:
 --     a joining node may give up a proposal it only stored;
---   * a row becomes joining only when it is created, and a joined row stays
---     joined;
 --   * the first version (hash, manifest, received and expiry times) never
 --     changes, except on a joining row whose managers have decided nothing,
 --     where a later lineage may replace the first version it was built on.
@@ -59,6 +65,12 @@ ALTER TABLE public.vaults DROP CONSTRAINT vaults_expiry_check,
 -- created.
 CREATE FUNCTION public.vaults_guard() RETURNS trigger LANGUAGE plpgsql AS $function$
 BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.state NOT IN ('invited', 'joining') THEN
+            RAISE EXCEPTION 'a vault is created only as invited or joining' USING ERRCODE = 'check_violation';
+        END IF;
+        RETURN NEW;
+    END IF;
     IF TG_OP = 'DELETE' THEN
         IF OLD.state <> 'joining' OR EXISTS (
             SELECT 1 FROM public.vault_invitations i
@@ -69,6 +81,15 @@ BEGIN
     END IF;
     IF NEW.state = 'joining' AND OLD.state <> 'joining' THEN
         RAISE EXCEPTION 'a vault becomes joining only when it is created' USING ERRCODE = 'check_violation';
+    END IF;
+    IF OLD.state = 'joining' AND NEW.state NOT IN ('joining', 'joined') THEN
+        RAISE EXCEPTION 'a joining vault leaves joining only to become joined' USING ERRCODE = 'check_violation';
+    END IF;
+    IF NEW.state = 'joined' AND OLD.state <> 'joined' AND (OLD.state <> 'joining' OR NOT EXISTS (
+        SELECT 1 FROM public.vault_invitations i
+        WHERE i.vault_id = OLD.vault_id AND i.manager_decision IS NOT DISTINCT FROM 'accepted')) THEN
+        RAISE EXCEPTION 'a vault becomes joined only from joining, through a proposal its managers accepted'
+            USING ERRCODE = 'check_violation';
     END IF;
     IF OLD.state = 'joined' AND NEW.state <> 'joined' THEN
         RAISE EXCEPTION 'a joined vault stays joined' USING ERRCODE = 'check_violation';
@@ -85,10 +106,6 @@ BEGIN
 END
 $function$;
 
--- The signer process records how far the chain reaches, the node's seat and
--- the restore mark, replaces the first version of an undecided joining row
--- and deletes such a row. vaults_guard refuses every other use of these
--- grants. The API role's grants on vaults are unchanged.
-GRANT UPDATE(final_sequence), UPDATE(membership), UPDATE(restored_from_backup) ON TABLE public.vaults TO vks_signer_signer;
-GRANT UPDATE(vault_hash), UPDATE(manifest_canonical), UPDATE(received_at), UPDATE(expires_at) ON TABLE public.vaults TO vks_signer_signer;
-GRANT DELETE ON TABLE public.vaults TO vks_signer_signer;
+-- The signer's grants on the new columns, on the first version's columns and
+-- DELETE are given with the trigger, by the vault invitations migration, so
+-- that no schema version holds them without the guard.

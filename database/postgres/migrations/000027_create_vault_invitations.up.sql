@@ -95,7 +95,16 @@ CREATE TRIGGER vault_invitations_guard BEFORE DELETE ON public.vault_invitations
 
 -- vaults_guard (see the vaults migration that defines it) reads this table,
 -- so it is attached once the table exists.
-CREATE TRIGGER vaults_guard BEFORE UPDATE OR DELETE ON public.vaults FOR EACH ROW EXECUTE FUNCTION public.vaults_guard();
+CREATE TRIGGER vaults_guard BEFORE INSERT OR UPDATE OR DELETE ON public.vaults FOR EACH ROW EXECUTE FUNCTION public.vaults_guard();
+
+-- With the guard in place, the signer process may record how far the chain
+-- reaches, the node's seat and the restore mark, replace the first version
+-- of an undecided joining row and delete such a row. vaults_guard refuses
+-- every other use of these grants. The API role's grants on vaults are
+-- unchanged.
+GRANT UPDATE(final_sequence), UPDATE(membership), UPDATE(restored_from_backup) ON TABLE public.vaults TO vks_signer_signer;
+GRANT UPDATE(vault_hash), UPDATE(manifest_canonical), UPDATE(received_at), UPDATE(expires_at) ON TABLE public.vaults TO vks_signer_signer;
+GRANT DELETE ON TABLE public.vaults TO vks_signer_signer;
 
 -- The signer process inserts an invitation without any manager column and
 -- writes only the node's own rejection, the expiry and the expiry notice. The

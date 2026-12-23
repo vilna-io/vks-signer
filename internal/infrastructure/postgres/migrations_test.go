@@ -1076,16 +1076,39 @@ func assertVaultLifecycleMatrix(t *testing.T, conn *pgx.Conn, now time.Time) {
 
 	for _, tc := range cases {
 		t.Run("vault "+tc.name, func(t *testing.T) {
+			// A vault is created as an invitation and reaches every other state
+			// by an update, so the shape of a decided state is probed there.
 			err := inRollback(t, conn, func(tx pgx.Tx) error {
+				vaultID := uuid.Must(uuid.NewV7())
+				if tc.state == "invited" {
+					_, err := tx.Exec(t.Context(), `
+						INSERT INTO vaults (
+							vault_id, vault_hash, state, manifest_canonical, decision, decision_source,
+							decision_artifact_bytes, decision_artifact_hash, received_at, expires_at,
+							decided_at, created_at, updated_at
+						) VALUES ($1, $2, 'invited', $3, $4, $5, $6, $7, $8, $9, $10, $8, $8)`,
+						vaultID, hashValue('7'), []byte("manifest canonical"),
+						tc.decision.decision, tc.decision.source, tc.decision.artifact,
+						tc.decision.artifactHash, now, now.Add(time.Hour), tc.decision.decidedAt)
+
+					return err
+				}
+
 				_, err := tx.Exec(t.Context(), `
 					INSERT INTO vaults (
-						vault_id, vault_hash, state, manifest_canonical, decision, decision_source,
-						decision_artifact_bytes, decision_artifact_hash, received_at, expires_at,
-						decided_at, created_at, updated_at
-					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $9, $9)`,
-					uuid.Must(uuid.NewV7()), hashValue('7'), tc.state, []byte("manifest canonical"),
-					tc.decision.decision, tc.decision.source, tc.decision.artifact,
-					tc.decision.artifactHash, now, now.Add(time.Hour), tc.decision.decidedAt)
+						vault_id, vault_hash, state, manifest_canonical, received_at, expires_at,
+						created_at, updated_at
+					) VALUES ($1, $2, 'invited', $3, $4, $5, $4, $4)`,
+					vaultID, hashValue('7'), []byte("manifest canonical"), now, now.Add(time.Hour))
+				require.NoError(t, err)
+
+				_, err = tx.Exec(t.Context(), `
+					UPDATE vaults
+					SET state = $2, decision = $3, decision_source = $4, decision_artifact_bytes = $5,
+					    decision_artifact_hash = $6, decided_at = $7
+					WHERE vault_id = $1`,
+					vaultID, tc.state, tc.decision.decision, tc.decision.source, tc.decision.artifact,
+					tc.decision.artifactHash, tc.decision.decidedAt)
 
 				return err
 			})
@@ -3477,12 +3500,12 @@ func TestVersionMigrationDownsRefuseWhileTheyHoldData(t *testing.T) {
 	vaultID := schema.vault(t, "accepted")
 	hash, _ := schema.invitedVersion(t, vaultID)
 
-	refuses := func(t *testing.T, migration string, seed string, arguments ...any) {
+	refuses := func(t *testing.T, migration string, seed ...string) {
 		t.Helper()
 
 		err := inRollback(t, schema.owner, func(tx pgx.Tx) error {
-			if seed != "" {
-				_, err := tx.Exec(t.Context(), seed, arguments...)
+			for _, statement := range seed {
+				_, err := tx.Exec(t.Context(), statement)
 				require.NoError(t, err)
 			}
 
@@ -3500,27 +3523,57 @@ func TestVersionMigrationDownsRefuseWhileTheyHoldData(t *testing.T) {
 	} {
 		t.Run("memory with a row in "+table, func(t *testing.T) {
 			statement, arguments := memory.participantInsert(t, table)
-			refuses(t, "000028_create_vault_memory", statement, arguments...)
+			err := inRollback(t, schema.owner, func(tx pgx.Tx) error {
+				_, err := tx.Exec(t.Context(), statement, arguments...)
+				require.NoError(t, err)
+
+				_, err = tx.Exec(t.Context(), downSQL(t, "000028_create_vault_memory"))
+
+				return err
+			})
+			require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
 		})
 	}
 
 	t.Run("invitations with an invitation", func(t *testing.T) {
-		refuses(t, "000027_create_vault_invitations", "")
+		refuses(t, "000027_create_vault_invitations")
 	})
 
 	t.Run("versions with a version", func(t *testing.T) {
-		refuses(t, "000026_create_vault_versions", "")
+		refuses(t, "000026_create_vault_versions")
 	})
 
-	for name, seed := range map[string]string{
-		"a joining vault":        `INSERT INTO vaults (vault_id, vault_hash, state, manifest_canonical, received_at, expires_at, created_at, updated_at) VALUES ($1, $2, 'joining', 'm', $3, $3, $3, $3)`,
-		"a joined vault":         `INSERT INTO vaults (vault_id, vault_hash, state, manifest_canonical, received_at, expires_at, created_at, updated_at) VALUES ($1, $2, 'joined', 'm', $3, $3, $3, $3)`,
-		"a chain past version 0": `INSERT INTO vaults (vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, decided_at, final_sequence, received_at, expires_at, created_at, updated_at) VALUES ($1, $2, 'accepted', 'm', 'accepted', 'manager', 'a', $2, $3, 1, $3, $3::timestamptz + interval '1 hour', $3, $3)`,
-		"a seat given up":        `INSERT INTO vaults (vault_id, vault_hash, state, manifest_canonical, membership, received_at, expires_at, created_at, updated_at) VALUES ($1, $2, 'invited', 'm', 'replaced', $3, $3::timestamptz + interval '1 hour', $3, $3)`,
-		"a restore mark":         `INSERT INTO vaults (vault_id, vault_hash, state, manifest_canonical, restored_from_backup, received_at, expires_at, created_at, updated_at) VALUES ($1, $2, 'invited', 'm', true, $3, $3::timestamptz + interval '1 hour', $3, $3)`,
+	// Each seed is literal SQL over the accepted vault above or one new row.
+	// The joined vault is reached the only way there is: joining, a proposal,
+	// the managers' acceptance, then the update.
+	joiningID, joinedHash := uuid.Must(uuid.NewV7()), randomHash(t)
+	joining := fmt.Sprintf(`INSERT INTO vaults (received_at, vault_id, expires_at, vault_hash, created_at, state,
+		updated_at, manifest_canonical) VALUES (now(), '%s', now(), '%s', now(), 'joining', now(), 'm')`,
+		joiningID, randomHash(t))
+	for name, seed := range map[string][]string{
+		"a joining vault": {joining},
+		"a joined vault": {
+			joining,
+			fmt.Sprintf(`INSERT INTO vault_versions (expires_at, vault_hash, received_at, vault_id, status_at,
+				sequence, previous_vault_hash, manifest_canonical, status)
+				VALUES (now(), '%s', now(), '%s', now(), 1, '%s', 'm', 'pending')`, joinedHash, joiningID, randomHash(t)),
+			fmt.Sprintf(`INSERT INTO vault_invitations (manager_decided_at, invitation_id, expires_at, vault_hash,
+				received_at, vault_id, created_at, manager_decision, updated_at, manager_artifact_bytes,
+				manager_artifact_hash)
+				VALUES (now(), '%s', now(), '%s', now(), '%s', now(), 'accepted', now(), 'a', '%s')`,
+				uuid.Must(uuid.NewV7()), joinedHash, joiningID, randomHash(t)),
+			fmt.Sprintf(`UPDATE vaults SET state = 'joined' WHERE vault_id = '%s'`, joiningID),
+		},
+		"a chain past version 0": {fmt.Sprintf(`UPDATE vaults SET final_sequence = 1 WHERE vault_id = '%s'`, vaultID)},
+		"a seat given up": {
+			fmt.Sprintf(`UPDATE vaults SET membership = 'replaced' WHERE vault_id = '%s'`, vaultID),
+		},
+		"a restore mark": {
+			fmt.Sprintf(`UPDATE vaults SET restored_from_backup = true WHERE vault_id = '%s'`, vaultID),
+		},
 	} {
 		t.Run("vaults with "+name, func(t *testing.T) {
-			refuses(t, "000025_alter_vaults_version_state", seed, uuid.Must(uuid.NewV7()), randomHash(t), schema.now)
+			refuses(t, "000025_alter_vaults_version_state", seed...)
 		})
 	}
 

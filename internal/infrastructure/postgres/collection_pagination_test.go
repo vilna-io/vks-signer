@@ -32,12 +32,9 @@ func TestVaultRepoImplementsEveryPublishedOrderAndStablePages(t *testing.T) {
 	rows := make([]*vault.Vault, 0, 4)
 	for index := range 4 {
 		item := repositoryTestVault(testUUID(1000 + index))
-		item.State = []vault.State{vault.StateExpired, vault.StateInvited}[index%2]
 		item.ReceivedAt = base
 		item.ExpiresAt = base.Add(time.Duration(8-index) * time.Hour)
-		inserted, err := repo.Insert(t.Context(), item)
-		require.NoError(t, err)
-		require.True(t, inserted)
+		insertVaultInState(t, testDB, repo, item, []vault.State{vault.StateExpired, vault.StateInvited}[index%2])
 		rows = append(rows, item)
 	}
 
@@ -470,4 +467,28 @@ func TestListMethodsClampALimitAboveTheDriverRange(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, vaults, 3)
+}
+
+// insertVaultInState stores an invited vault and, for an expired one, retires
+// it the way the expiry sweep does: a vault is created only as an invitation,
+// and reaches every other state by an update.
+func insertVaultInState(
+	t *testing.T, testDB *testDatabase, repo *postgres.VaultRepo, item *vault.Vault, state vault.State,
+) {
+	t.Helper()
+
+	item.State = vault.StateInvited
+	inserted, err := repo.Insert(t.Context(), item)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	if state == vault.StateInvited {
+		return
+	}
+
+	require.Equal(t, vault.StateExpired, state, "this helper retires an invitation, it does not decide one")
+	_, err = testDB.owner.Exec(t.Context(),
+		`UPDATE vaults SET state = 'expired' WHERE vault_id = $1`, item.VaultID.UUID())
+	require.NoError(t, err)
+	item.State = state
 }

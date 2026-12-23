@@ -44,33 +44,44 @@ func randomHash(t *testing.T) string {
 	return "sha256:" + hex.EncodeToString(digest)
 }
 
-// vault seeds a vaults row in the given state, with the decision bundle the
-// state requires.
+// vault seeds a vaults row in the given state the way the node reaches it: a
+// vault is created as invited or joining, a decided or expired one is updated
+// from invited, and a joined one is updated from joining once its managers
+// accepted a proposal, which the fixture seeds with it.
 func (s *versionSchema) vault(t *testing.T, state string) uuid.UUID {
 	t.Helper()
 
 	vaultID := uuid.Must(uuid.NewV7())
+	created := "invited"
 
-	var decision, source, artifactHash *string
-
-	var artifact []byte
-
-	var decidedAt *time.Time
-
-	if state == "accepted" || state == "rejected" {
-		decision, source, artifactHash = new(state), new("manager"), new(randomHash(t))
-		artifact = []byte("manager decision artifact")
-		decidedAt = new(s.now)
+	if state == "joining" || state == "joined" {
+		created = "joining"
 	}
 
 	_, err := s.owner.Exec(t.Context(), `
 		INSERT INTO vaults (
-			vault_id, vault_hash, state, manifest_canonical, decision, decision_source,
-			decision_artifact_bytes, decision_artifact_hash, received_at, expires_at,
-			decided_at, created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $9, $9)`,
-		vaultID, randomHash(t), state, []byte("first version manifest"), decision, source,
-		artifact, artifactHash, s.now, s.now.Add(time.Hour), decidedAt)
+			vault_id, vault_hash, state, manifest_canonical, received_at, expires_at, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $5, $5)`,
+		vaultID, randomHash(t), created, []byte("first version manifest"), s.now, s.now.Add(time.Hour))
+	require.NoError(t, err)
+
+	switch state {
+	case "accepted", "rejected":
+		_, err = s.owner.Exec(t.Context(), `
+			UPDATE vaults
+			SET state = $2, decision = $2, decision_source = 'manager', decision_artifact_bytes = $3,
+			    decision_artifact_hash = $4, decided_at = $5, updated_at = $5
+			WHERE vault_id = $1`,
+			vaultID, state, []byte("manager decision artifact"), randomHash(t), s.now)
+	case "expired":
+		_, err = s.owner.Exec(t.Context(), `UPDATE vaults SET state = 'expired' WHERE vault_id = $1`, vaultID)
+	case "joined":
+		_, invitationID := s.invitedVersion(t, vaultID)
+		s.decide(t, invitationID, "accepted")
+		_, err = s.owner.Exec(t.Context(), `UPDATE vaults SET state = 'joined' WHERE vault_id = $1`, vaultID)
+	default:
+	}
+
 	require.NoError(t, err)
 
 	return vaultID
@@ -451,16 +462,165 @@ func TestTheFirstVersionIsImmutable(t *testing.T) {
 	t.Run("a root change while the vault becomes joined", func(t *testing.T) {
 		_, err := execInRollback(t, schema.signer,
 			`UPDATE vaults SET state = 'joined', vault_hash = $2 WHERE vault_id = $1`,
-			undecidedJoining, randomHash(t))
+			decidedJoining, randomHash(t))
 		require.Equal(t, "23514", postgresCode(t, err))
 	})
 
-	t.Run("an undecided joining vault becomes joined", func(t *testing.T) {
+	t.Run("the same vault becomes joined with its first version kept", func(t *testing.T) {
 		affected, err := execInRollback(t, schema.signer,
-			`UPDATE vaults SET state = 'joined', final_sequence = 1 WHERE vault_id = $1`, undecidedJoining)
+			`UPDATE vaults SET state = 'joined', final_sequence = 1 WHERE vault_id = $1`, decidedJoining)
 		require.NoError(t, err)
 		require.Equal(t, int64(1), affected)
 	})
+}
+
+// A vault this node joins as a newcomer exists only through a proposal its
+// managers accepted: the signer process, which talks to the Hub, cannot make
+// one up, and nothing else reaches joined.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestAVaultIsJoinedOnlyThroughAnAcceptedProposal(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t)
+
+	toJoined := `UPDATE vaults SET state = 'joined', updated_at = $2 WHERE vault_id = $1`
+
+	for _, state := range []string{"invited", "expired"} {
+		vaultID := schema.vault(t, state)
+		t.Run(state+" to joined is refused", func(t *testing.T) {
+			_, err := execInRollback(t, schema.signer, toJoined, vaultID, schema.now)
+			require.Equal(t, "23514", postgresCode(t, err))
+		})
+	}
+
+	accepted := schema.vault(t, "accepted")
+	t.Run("accepted to joined is refused", func(t *testing.T) {
+		_, err := execInRollback(t, schema.signer, toJoined, accepted, schema.now)
+		require.Equal(t, "23514", postgresCode(t, err), "signer")
+		_, err = execInRollback(t, schema.api, `
+			UPDATE vaults
+			SET state = 'joined', decision = NULL, decision_source = NULL, decision_artifact_bytes = NULL,
+			    decision_artifact_hash = NULL, decided_at = NULL, updated_at = $2
+			WHERE vault_id = $1`, accepted, schema.now)
+		require.Equal(t, "23514", postgresCode(t, err), "API")
+	})
+
+	withInvitation := func(t *testing.T, outcome string) uuid.UUID {
+		t.Helper()
+
+		vaultID := schema.vault(t, "joining")
+		if outcome == "none" {
+			return vaultID
+		}
+
+		_, invitationID := schema.invitedVersion(t, vaultID)
+
+		switch outcome {
+		case "accepted", "rejected":
+			schema.decide(t, invitationID, outcome)
+		case "node-rejected":
+			schema.nodeReject(t, invitationID)
+		default:
+		}
+
+		return vaultID
+	}
+
+	for _, outcome := range []string{"none", "pending", "rejected", "node-rejected"} {
+		vaultID := withInvitation(t, outcome)
+		t.Run("joining to joined with invitation "+outcome+" is refused", func(t *testing.T) {
+			_, err := execInRollback(t, schema.signer, toJoined, vaultID, schema.now)
+			require.Equal(t, "23514", postgresCode(t, err))
+		})
+	}
+
+	acceptedProposal := withInvitation(t, "accepted")
+	t.Run("joining to joined with an accepted invitation is admitted", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.signer, toJoined, acceptedProposal, schema.now)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
+}
+
+// A joining vault is a newcomer's record of a proposal, never a first version
+// it was invited to, so it leaves joining only to become joined.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestAJoiningVaultLeavesJoiningOnlyToBecomeJoined(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t)
+	vaultID := schema.vault(t, "joining")
+
+	for _, state := range []string{"invited", "expired"} {
+		t.Run("to "+state+" is refused", func(t *testing.T) {
+			_, err := execInRollback(t, schema.signer,
+				`UPDATE vaults SET state = $2 WHERE vault_id = $1`, vaultID, state)
+			require.Equal(t, "23514", postgresCode(t, err))
+		})
+	}
+
+	for _, state := range []string{"accepted", "rejected"} {
+		t.Run("to "+state+" is refused", func(t *testing.T) {
+			_, err := execInRollback(t, schema.api, `
+				UPDATE vaults
+				SET state = $2, decision = $2, decision_source = 'manager', decision_artifact_bytes = $3,
+				    decision_artifact_hash = $4, decided_at = $5, updated_at = $5
+				WHERE vault_id = $1`,
+				vaultID, state, []byte("manager decision artifact"), randomHash(t), schema.now)
+			require.Equal(t, "23514", postgresCode(t, err))
+		})
+	}
+
+	t.Run("staying joining is admitted", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.signer,
+			`UPDATE vaults SET updated_at = $2 WHERE vault_id = $1`, vaultID, schema.now)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
+}
+
+// A vault is created as an invitation to its first version or as a
+// newcomer's joining record; every other state is reached by an update that
+// records how. The signer role holds INSERT on state, so the guard is what
+// refuses the rest.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestAVaultIsCreatedOnlyAsInvitedOrJoining(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t)
+
+	insert := func(t *testing.T, conn *pgx.Conn, state string) (int64, error) {
+		t.Helper()
+
+		return execInRollback(t, conn, `
+			INSERT INTO vaults (
+				vault_id, vault_hash, state, manifest_canonical, received_at, expires_at, created_at, updated_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $5, $5)`,
+			uuid.Must(uuid.NewV7()), randomHash(t), state, []byte("first version manifest"),
+			schema.now, schema.now.Add(time.Hour))
+	}
+
+	for _, state := range []string{"joined", "accepted", "rejected", "expired"} {
+		t.Run(state+" is refused", func(t *testing.T) {
+			// The guard runs before the CHECKs, so the refusal is its own.
+			for role, conn := range map[string]*pgx.Conn{"signer": schema.signer, "owner": schema.owner} {
+				_, err := insert(t, conn, state)
+				require.Equal(t, "23514", postgresCode(t, err), role)
+				require.ErrorContains(t, err, "a vault is created only as invited or joining", role)
+			}
+		})
+	}
+
+	for _, state := range []string{"invited", "joining"} {
+		t.Run(state+" is admitted", func(t *testing.T) {
+			affected, err := insert(t, schema.signer, state)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), affected)
+		})
+	}
 }
 
 //nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.

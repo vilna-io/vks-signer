@@ -79,12 +79,8 @@ chain of the vault reaches, `0` while the first version is the current final
 one), `membership` (`member` or `replaced`) and `restored_from_backup`. It adds
 the states `joining`, for a vault this node takes part in only from a later
 version on, and `joined`, once that version is final; neither carries a
-decision on the first version. The signer capability may update the three new
-columns and, through the `vaults_guard` trigger, delete a vault or replace its
-first version only while it is `joining` and its managers decided nothing.
-No vault moves into `joining` after it is created, a `joined` vault stays
-`joined`, and every other first version is immutable to every role. Its down
-refuses while any vault uses what it adds.
+decision on the first version. It defines the `vaults_guard` function, which
+the next migrations attach. Its down refuses while any vault uses what it adds.
 
 Migration 000026 adds `vault_versions`, the later versions with their status
 (`provisional`, `pending`, `expired_only`, `removal_offer`, `final`,
@@ -99,6 +95,17 @@ node's own rejection, the expiry and the expiry notice. The invitation's
 `state` is generated from those columns and nobody writes it. An invitation
 with a manager decision or a revocation cannot be deleted, so neither can its
 version.
+
+The same migration attaches `vaults_guard` to `vaults` and only then grants the
+signer capability UPDATE on the three new columns and on the first version's
+columns, and DELETE, so no schema version holds those grants without the
+guard. Under the guard a vault is created only as `invited` or `joining`; it
+becomes `joining` only when created and leaves `joining` only to become
+`joined`, which it does only while an invitation of the vault carries the
+managers' acceptance; a `joined` vault stays `joined`. Only a `joining` vault
+whose managers decided nothing may be deleted or have its first version
+replaced; every other first version is immutable to every role. The down
+revokes those grants before it detaches the guard.
 
 Migration 000028 adds what the node remembers about a vault: known and
 removed participants, conflicts between final versions, the managers'
