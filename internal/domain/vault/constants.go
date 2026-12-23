@@ -56,4 +56,17 @@ const (
 	// MaxSequence is the deepest version the node stores: a lineage holds at
 	// most artifacts.MaxLineageLength versions, the first of them sequence 0.
 	MaxSequence = artifacts.MaxLineageLength - 1
+
+	// MaxManifestCanonicalBytes is the longest canonical vault manifest a
+	// relay frame may carry. The largest manifest the core accepts -- five
+	// participants under the longest seat names -- is about 1.3 KB, so the
+	// bound refuses only bytes no genuine version can be, and does so before
+	// anything decodes, hashes or verifies them.
+	MaxManifestCanonicalBytes = 4096
+
+	// MaxDecisionCanonicalBytes is the longest canonical vault decision -- an
+	// acceptance or a rejection of one version -- a relay frame may carry. A
+	// genuine one is about 120 bytes: a layout number, a version hash, a
+	// signer id, the decision word and a timestamp.
+	MaxDecisionCanonicalBytes = 1024
 )

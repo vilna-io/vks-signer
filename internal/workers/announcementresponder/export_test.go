@@ -42,3 +42,20 @@ func (r *Relay) DeadlineUnixMsForTest(attemptID ids.AttemptID) (int64, bool) {
 
 	return attempt.deadline(), true
 }
+
+// LineageRequestBudget is lineageRequestBudget, for the external tests of the
+// vault plane's memory bound.
+const LineageRequestBudget = lineageRequestBudget
+
+// TrackedLineageRequests reports how many vaults the attached session
+// remembers having asked about, zero with no session attached.
+func (p *VaultPlane) TrackedLineageRequests() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.current == nil {
+		return 0
+	}
+
+	return len(p.current.asked)
+}

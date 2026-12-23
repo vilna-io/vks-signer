@@ -117,6 +117,10 @@ type Dependencies struct {
 	// outcome. Nil means no policy is fetched; every production composition
 	// wires one, and a test that is not about the policy may leave it out.
 	Policy PolicySource
+	// Vault is the vault plane each session publishes itself to. Nil means
+	// no session attaches one; every production composition wires it, and a
+	// test that is not about the vault plane may leave it out.
+	Vault  VaultSessions
 	Config Config
 	// Announcement is what every hello says about this build: the release it
 	// runs (0.0.0 for a build that is not a release) and the capabilities it

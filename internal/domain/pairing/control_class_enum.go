@@ -25,6 +25,12 @@ const (
 	ControlSigningAttempt ControlClass = "signing_attempt"
 	// ControlAccountClosed is a ControlClass of type account_closed.
 	ControlAccountClosed ControlClass = "account_closed"
+	// ControlVaultRevisionNotice is a ControlClass of type vault_revision_notice.
+	ControlVaultRevisionNotice ControlClass = "vault_revision_notice"
+	// ControlVaultLineage is a ControlClass of type vault_lineage.
+	ControlVaultLineage ControlClass = "vault_lineage"
+	// ControlOwnDecisions is a ControlClass of type own_decisions.
+	ControlOwnDecisions ControlClass = "own_decisions"
 )
 
 var ErrInvalidControlClass = errors.New("not a valid ControlClass")
@@ -39,6 +45,9 @@ func ControlClassValues() []ControlClass {
 		ControlTransactionDecision,
 		ControlSigningAttempt,
 		ControlAccountClosed,
+		ControlVaultRevisionNotice,
+		ControlVaultLineage,
+		ControlOwnDecisions,
 	}
 }
 
@@ -55,13 +64,16 @@ func (x ControlClass) IsValid() bool {
 }
 
 var _ControlClassValue = map[string]ControlClass{
-	"vault_invitation":     ControlVaultInvitation,
-	"account_manifest":     ControlAccountManifest,
-	"activation_request":   ControlActivationRequest,
-	"account_certificate":  ControlAccountCertificate,
-	"transaction_decision": ControlTransactionDecision,
-	"signing_attempt":      ControlSigningAttempt,
-	"account_closed":       ControlAccountClosed,
+	"vault_invitation":      ControlVaultInvitation,
+	"account_manifest":      ControlAccountManifest,
+	"activation_request":    ControlActivationRequest,
+	"account_certificate":   ControlAccountCertificate,
+	"transaction_decision":  ControlTransactionDecision,
+	"signing_attempt":       ControlSigningAttempt,
+	"account_closed":        ControlAccountClosed,
+	"vault_revision_notice": ControlVaultRevisionNotice,
+	"vault_lineage":         ControlVaultLineage,
+	"own_decisions":         ControlOwnDecisions,
 }
 
 // ParseControlClass attempts to convert a string to a ControlClass.

@@ -19,6 +19,7 @@ var (
 	_ ControlReactions   = (*workersannouncementresponder.Worker)(nil)
 	_ MPCReactions       = (*workersannouncementresponder.Worker)(nil)
 	_ SessionDrain       = (*workersannouncementresponder.Worker)(nil)
+	_ VaultSessions      = (*workersannouncementresponder.VaultPlane)(nil)
 )
 
 func ProvidePairingRepository(repo *postgres.HubPairingRepo) PairingRepository { return repo }
@@ -61,3 +62,8 @@ func ProvideMPCReactions(worker *workersannouncementresponder.Worker) MPCReactio
 // before quarantining uncommitted shares. Transport owns the order; the worker
 // implements both operations.
 func ProvideSessionDrain(worker *workersannouncementresponder.Worker) SessionDrain { return worker }
+
+// ProvideVaultSessions binds the vault plane each session publishes itself
+// to: one for the whole process, so the workers asking through it reach
+// whichever session is attached.
+func ProvideVaultSessions(plane *workersannouncementresponder.VaultPlane) VaultSessions { return plane }

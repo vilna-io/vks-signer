@@ -37,8 +37,9 @@ func encodeSignerFrame(
 		return encodeEnvelopeFrame(frame.Envelope)
 	case pairing.SignerFrameRelayAccepted:
 		return encodeRelayAccepted(frame.RelayAccepted)
-	case pairing.SignerFrameDirectoryRequest:
-		return encodeDirectoryRequest(frame.DirectoryRequest)
+	case pairing.SignerFrameDirectoryRequest, pairing.SignerFrameVaultLineageRequest,
+		pairing.SignerFrameVaultConflictReport:
+		return encodeBeyondSession(frame)
 	case pairing.SignerFrameError:
 		return encodeErrorFrame(frame.Error)
 	case pairing.SignerFrameUnknown, "":
@@ -330,4 +331,75 @@ func encodeDirectoryRequest(request *pairing.SignerDirectoryRequest) (*relayv1.S
 	frame.SetSignerBundleRequest(wire)
 
 	return frame, nil
+}
+
+// encodeBeyondSession renders the frames this signer sends about something
+// other than the session and its controls: a directory lookup, a request for
+// a vault's lineage and a conflict report.
+//
+//nolint:exhaustive // encodeSignerFrame hands this the three kinds above and nothing else.
+func encodeBeyondSession(frame pairing.SignerFrame) (*relayv1.SignerFrame, error) {
+	switch frame.Kind {
+	case pairing.SignerFrameDirectoryRequest:
+		return encodeDirectoryRequest(frame.DirectoryRequest)
+	case pairing.SignerFrameVaultLineageRequest:
+		return encodeLineageRequest(frame.LineageRequest)
+	default:
+		return encodeConflictReport(frame.ConflictReport)
+	}
+}
+
+// encodeLineageRequest asks the Hub for one vault's lineage. A request naming
+// no vault is refused here rather than sent: the contract would refuse it at
+// the Hub, and it names nothing this signer could be answered about.
+func encodeLineageRequest(request *pairing.VaultLineageRequest) (*relayv1.SignerFrame, error) {
+	if request == nil || request.VaultID.IsZero() {
+		return nil, unmappable("lineage request names no vault")
+	}
+
+	vaultID := request.VaultID.UUID()
+	wire := relayv1.VaultLineageRequest_builder{VaultId: vaultID[:]}.Build()
+
+	frame := &relayv1.SignerFrame{}
+	frame.SetVaultLineageRequest(wire)
+
+	return frame, nil
+}
+
+// encodeConflictReport carries two versions of one vault at the same depth,
+// each with every signed decision as stored: nothing here re-encodes or
+// re-signs them. A report the contract would refuse is refused here instead.
+func encodeConflictReport(report *pairing.VaultConflictReport) (*relayv1.SignerFrame, error) {
+	if report == nil {
+		return nil, unmappable("conflict report carries no report")
+	}
+
+	wire := relayv1.VaultConflictReport_builder{
+		OwnVersion:         encodeVaultVersion(report.Own),
+		ConflictingVersion: encodeVaultVersion(report.Conflicting),
+	}.Build()
+	if protovalidate.Validate(wire) != nil {
+		return nil, unmappable("conflict report carries an incomplete version")
+	}
+
+	frame := &relayv1.SignerFrame{}
+	frame.SetVaultConflictReport(wire)
+
+	return frame, nil
+}
+
+func encodeVaultVersion(version pairing.VaultVersionFrame) *relayv1.VaultVersion {
+	acceptances := make([]*relayv1.SignedVaultDecision, 0, len(version.Acceptances))
+	for _, decision := range version.Acceptances {
+		acceptances = append(acceptances, relayv1.SignedVaultDecision_builder{
+			AcceptanceCanonical: decision.Acceptance.Canonical,
+			IdentitySignature:   decision.Acceptance.IdentitySignature,
+			IdentityPublicKey:   decision.IdentityPublicKey,
+		}.Build())
+	}
+
+	return relayv1.VaultVersion_builder{
+		ManifestCanonical: version.ManifestCanonical,
+		Acceptances:       acceptances,
+	}.Build()
 }

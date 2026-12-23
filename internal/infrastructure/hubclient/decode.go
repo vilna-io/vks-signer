@@ -1,9 +1,13 @@
 package hubclient
 
 import (
+	"crypto/ed25519"
 	"errors"
 
 	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
+	"github.com/vilna-io/vks-core/accessrule"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
@@ -11,6 +15,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 // decodeHubFrame reads one inbound frame into the product vocabulary.
@@ -22,8 +27,8 @@ import (
 // answers it after the handshake and gives up the attempt before it.
 //
 // The two planes are decoded separately because they are separate: the session
-// and relay classes carry their own structure, while the seven control classes
-// all become one Control differing only in which axes the contract gives them.
+// and relay classes carry their own structure, while the control classes all
+// become one Control differing only in which axes the contract gives them.
 func decodeHubFrame(frame *relayv1.HubFrame) (pairing.HubFrame, error) {
 	decoded, handled, err := decodeSessionFrame(frame)
 	if handled {
@@ -74,8 +79,8 @@ func decodeSessionFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error)
 	}
 }
 
-// decodeControlAnnouncement handles the seven control classes, and reads
-// everything else as a frame this build does not know.
+// decodeControlAnnouncement handles the control classes, and reads everything
+// else as a frame this build does not know.
 //
 //nolint:exhaustive // the session classes are handled before this is reached; the default arm reads the rest as unknown.
 func decodeControlAnnouncement(frame *relayv1.HubFrame) (pairing.HubFrame, error) {
@@ -101,6 +106,23 @@ func decodeControlAnnouncement(frame *relayv1.HubFrame) (pairing.HubFrame, error
 		return decodeSigningAttempt(frame.GetSigningAttemptRequest())
 	case relayv1.HubFrame_AccountClosed_case:
 		return decodeAccountClosed(frame.GetAccountClosed())
+	default:
+		return decodeVaultRevisionFrame(frame)
+	}
+}
+
+// decodeVaultRevisionFrame handles the three control classes about later vault
+// versions, and reads everything else as a frame this build does not know.
+//
+//nolint:exhaustive // every other class is handled before this is reached; the default arm reads the rest as unknown.
+func decodeVaultRevisionFrame(frame *relayv1.HubFrame) (pairing.HubFrame, error) {
+	switch frame.WhichPayload() {
+	case relayv1.HubFrame_VaultRevisionNotice_case:
+		return decodeVaultRevisionNotice(frame.GetVaultRevisionNotice())
+	case relayv1.HubFrame_VaultLineage_case:
+		return decodeVaultLineage(frame.GetVaultLineage())
+	case relayv1.HubFrame_OwnDecisions_case:
+		return decodeOwnDecisions(frame.GetOwnDecisions())
 	default:
 		//nolint:exhaustruct_v5 // a tagged union: an unknown frame carries no arm at all.
 		return pairing.HubFrame{Kind: pairing.HubFrameUnknown}, nil
@@ -521,4 +543,257 @@ func frameOf(kind pairing.HubFrameKind, set func(*pairing.HubFrame)) pairing.Hub
 
 func controlFrame(control pairing.Control) pairing.HubFrame {
 	return frameOf(pairing.HubFrameControl, func(f *pairing.HubFrame) { f.Control = &control })
+}
+
+// maxOwnDecisions is the most decisions one own-decision list may carry, as
+// the relay contract fixes it. The node has no tighter bound of its own: the
+// list returns every decision this signer ever made in one vault, and the
+// contract's limit keeps the frame within the transport's message size.
+const maxOwnDecisions = 1024
+
+// The vault revision frames are read whole or not at all. Every count and
+// every length is checked against its bound before anything proportional to
+// it is allocated, and long before anything is hashed or verified; a frame
+// that breaks one bound carries nothing inland but its class, so the session
+// drops it as it drops any undecodable control. A complaint names the field
+// and the bound, never the bytes or the numbers the Hub sent.
+
+// decodeVaultRevisionNotice reads the Hub's statement of where a proposed
+// version stands. An outcome the frame does not set, or one a later contract
+// added, reads as unknown and the notice stays decodable: what to make of it
+// is the reaction's decision, and the reaction acts on nothing for it.
+func decodeVaultRevisionNotice(wire *relayv1.VaultRevisionNotice) (pairing.HubFrame, error) {
+	refused := refusedControl(pairing.ControlVaultRevisionNotice)
+
+	manifest, err := boundedArtifact(wire.GetManifestCanonical(), vault.MaxManifestCanonicalBytes, "manifest_canonical")
+	if err != nil {
+		return refused, err
+	}
+
+	shape := noticeOutcome(wire)
+
+	decisions, err := decodeSignedVaultDecisions(shape.decisions, shape.least, shape.most, "the notice's decisions")
+	if err != nil {
+		return refused, err
+	}
+
+	//nolint:exhaustruct_v5 // a notice carries its own arm and no correlation axis at all.
+	return controlFrame(pairing.Control{
+		Class: pairing.ControlVaultRevisionNotice,
+		Notice: &pairing.VaultNotice{
+			ManifestCanonical: manifest,
+			Outcome:           shape.outcome,
+			Decisions:         decisions,
+		},
+	}), nil
+}
+
+// noticeShape is what a notice's outcome says about the rest of it: the
+// outcome's own word, the decisions the contract puts beside it and how many
+// of them it allows.
+type noticeShape struct {
+	outcome     pairing.NoticeOutcome
+	decisions   []*relayv1.SignedVaultDecision
+	least, most int
+}
+
+// noticeOutcome reads a notice's outcome. An accepted version needs every
+// participant's acceptance, so at least two; a rejection needs one; an expiry
+// is short of at least one participant. The other outcomes carry none.
+//
+//nolint:exhaustive // an unset outcome and a later contract's are the default arm: unknown, with nothing beside it.
+func noticeOutcome(wire *relayv1.VaultRevisionNotice) noticeShape {
+	switch wire.WhichOutcome() {
+	case relayv1.VaultRevisionNotice_AcceptedByAll_case:
+		return noticeShape{
+			outcome: pairing.NoticeOutcomeAcceptedByAll, decisions: wire.GetAcceptedByAll().GetAcceptances(),
+			least: accessrule.MinParticipants, most: accessrule.MaxParticipants,
+		}
+	case relayv1.VaultRevisionNotice_Rejected_case:
+		return noticeShape{
+			outcome: pairing.NoticeOutcomeRejected, decisions: wire.GetRejected().GetRejections(),
+			least: 1, most: accessrule.MaxParticipants,
+		}
+	case relayv1.VaultRevisionNotice_ExpiredIncomplete_case:
+		return noticeShape{
+			outcome: pairing.NoticeOutcomeExpiredIncomplete, decisions: wire.GetExpiredIncomplete().GetAcceptances(),
+			least: 0, most: accessrule.MaxParticipants - 1,
+		}
+	case relayv1.VaultRevisionNotice_ClientStopped_case:
+		return noticeShape{outcome: pairing.NoticeOutcomeClientStopped, decisions: nil, least: 0, most: 0}
+	case relayv1.VaultRevisionNotice_Proposed_case:
+		return noticeShape{outcome: pairing.NoticeOutcomeProposed, decisions: nil, least: 0, most: 0}
+	default:
+		return noticeShape{outcome: pairing.NoticeOutcomeUnknown, decisions: nil, least: 0, most: 0}
+	}
+}
+
+// decodeVaultLineage reads every version of one vault, the first version
+// first: at least one and at most a lineage's length, each with at most one
+// decision per participant.
+func decodeVaultLineage(wire *relayv1.VaultLineage) (pairing.HubFrame, error) {
+	refused := refusedControl(pairing.ControlVaultLineage)
+
+	vaultID, err := decodeVaultID(wire.GetVaultId())
+	if err != nil {
+		return refused, err
+	}
+
+	listed := wire.GetVersions()
+	if len(listed) < 1 || len(listed) > artifacts.MaxLineageLength {
+		return refused, undecodable("a vault lineage must carry between 1 and %d versions", artifacts.MaxLineageLength)
+	}
+
+	versions := make([]pairing.VaultVersionFrame, 0, len(listed))
+
+	for _, version := range listed {
+		decoded, versionErr := decodeVaultVersion(version)
+		if versionErr != nil {
+			return refused, versionErr
+		}
+
+		versions = append(versions, decoded)
+	}
+
+	//nolint:exhaustruct_v5 // a lineage carries its own arm and no correlation axis at all.
+	return controlFrame(pairing.Control{
+		Class:   pairing.ControlVaultLineage,
+		Lineage: &pairing.VaultLineageFrame{VaultID: vaultID, Versions: versions},
+	}), nil
+}
+
+// decodeVaultVersion reads one version and its participants' decisions.
+func decodeVaultVersion(wire *relayv1.VaultVersion) (pairing.VaultVersionFrame, error) {
+	manifest, err := boundedArtifact(wire.GetManifestCanonical(), vault.MaxManifestCanonicalBytes,
+		"a lineage version's manifest_canonical")
+	if err != nil {
+		return pairing.VaultVersionFrame{}, err
+	}
+
+	acceptances, err := decodeSignedVaultDecisions(wire.GetAcceptances(), 0, accessrule.MaxParticipants,
+		"a lineage version's acceptances")
+	if err != nil {
+		return pairing.VaultVersionFrame{}, err
+	}
+
+	return pairing.VaultVersionFrame{ManifestCanonical: manifest, Acceptances: acceptances}, nil
+}
+
+// decodeOwnDecisions reads the decisions the Hub holds as this signer's own
+// for one vault. The recovery key announcements the frame may carry beside
+// them are not read: nothing in this build acts on them.
+func decodeOwnDecisions(wire *relayv1.OwnDecisions) (pairing.HubFrame, error) {
+	refused := refusedControl(pairing.ControlOwnDecisions)
+
+	vaultID, err := decodeVaultID(wire.GetVaultId())
+	if err != nil {
+		return refused, err
+	}
+
+	listed := wire.GetDecisions()
+	if len(listed) > maxOwnDecisions {
+		return refused, undecodable("an own-decision list must carry at most %d decisions", maxOwnDecisions)
+	}
+
+	decisions := make([]pairing.SignedArtifact, 0, len(listed))
+
+	for _, decision := range listed {
+		canonicalBytes, artifactErr := boundedArtifact(decision.GetAcceptanceCanonical(),
+			vault.MaxDecisionCanonicalBytes, "an own decision's acceptance_canonical")
+		if artifactErr != nil {
+			return refused, artifactErr
+		}
+
+		signature, signatureErr := exactBytes(decision.GetIdentitySignature(), ed25519.SignatureSize,
+			"an own decision's identity_signature")
+		if signatureErr != nil {
+			return refused, signatureErr
+		}
+
+		decisions = append(decisions, pairing.SignedArtifact{Canonical: canonicalBytes, IdentitySignature: signature})
+	}
+
+	//nolint:exhaustruct_v5 // an own-decision list carries its own arm and no correlation axis at all.
+	return controlFrame(pairing.Control{
+		Class:        pairing.ControlOwnDecisions,
+		OwnDecisions: &pairing.OwnDecisionsFrame{VaultID: vaultID, Decisions: decisions},
+	}), nil
+}
+
+// decodeSignedVaultDecisions reads a list of signed vault decisions whose
+// count the contract bounds between least and most. Each one is a decision
+// artifact, a signature and the identity key the Hub says signed it.
+func decodeSignedVaultDecisions(
+	listed []*relayv1.SignedVaultDecision, least, most int, field string,
+) ([]pairing.SignedVaultDecision, error) {
+	if len(listed) < least || len(listed) > most {
+		return nil, undecodable("%s must number between %d and %d", field, least, most)
+	}
+
+	decisions := make([]pairing.SignedVaultDecision, 0, len(listed))
+
+	for _, decision := range listed {
+		canonicalBytes, err := boundedArtifact(decision.GetAcceptanceCanonical(), vault.MaxDecisionCanonicalBytes,
+			field+": acceptance_canonical")
+		if err != nil {
+			return nil, err
+		}
+
+		signature, err := exactBytes(decision.GetIdentitySignature(), ed25519.SignatureSize,
+			field+": identity_signature")
+		if err != nil {
+			return nil, err
+		}
+
+		key, err := exactBytes(decision.GetIdentityPublicKey(), ed25519.PublicKeySize, field+": identity_public_key")
+		if err != nil {
+			return nil, err
+		}
+
+		decisions = append(decisions, pairing.SignedVaultDecision{
+			Acceptance:        pairing.SignedArtifact{Canonical: canonicalBytes, IdentitySignature: signature},
+			IdentityPublicKey: key,
+		})
+	}
+
+	return decisions, nil
+}
+
+// decodeVaultID reads the vault a frame names. The contract accepts sixteen
+// zero bytes, which name no vault at all, and so does nothing here: an absent
+// id, an id of another length and the nil id are all refused.
+func decodeVaultID(raw []byte) (ids.VaultID, error) {
+	value, err := uuid.FromBytes(raw)
+	if err != nil || value == uuid.Nil {
+		return ids.VaultID{}, undecodable("vault_id names no vault")
+	}
+
+	return ids.VaultID(value), nil
+}
+
+// boundedArtifact reads a required artifact field: present, and no longer
+// than the node's bound for what it carries.
+func boundedArtifact(raw []byte, most int, field string) ([]byte, error) {
+	if len(raw) == 0 || len(raw) > most {
+		return nil, undecodable("%s must be between 1 and %d bytes", field, most)
+	}
+
+	return raw, nil
+}
+
+// exactBytes reads a fixed-size field: a signature or a public key.
+func exactBytes(raw []byte, size int, field string) ([]byte, error) {
+	if len(raw) != size {
+		return nil, undecodable("%s must be %d bytes", field, size)
+	}
+
+	return raw, nil
+}
+
+// refusedControl is what a refused vault frame decodes to: its class and
+// nothing else, so the session can scope its answer and nothing half-read
+// travels inland.
+func refusedControl(class pairing.ControlClass) pairing.HubFrame {
+	//nolint:exhaustruct_v5 // a refused frame keeps its class and carries no content at all.
+	return controlFrame(pairing.Control{Class: class})
 }

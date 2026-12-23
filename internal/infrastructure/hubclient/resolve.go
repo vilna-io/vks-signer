@@ -51,6 +51,8 @@ func (s *Stream) ResolveSigners(
 			RequestID: ids.DirectoryRequestID(requestID),
 			SignerIDs: requested,
 		},
+		LineageRequest: nil,
+		ConflictReport: nil,
 	}
 	if !s.queueLookup(ctx, frame) {
 		return nil, directoryUnavailable()

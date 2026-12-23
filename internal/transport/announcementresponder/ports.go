@@ -164,6 +164,24 @@ type MPCReactions interface {
 	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
 }
 
+// VaultSessions is the vault plane's seam: how the node asks the Hub for a
+// vault's lineage and reports a conflict, through whichever session is
+// attached.
+//
+// Attach publishes ONE session for as long as it runs and returns the
+// attachment whose Withdraw ends that publication. It reads what the node must
+// tell the Hub on every connect and sends it before returning, so it is called
+// from a strand of its own, never the reader. The link it is given never
+// waits: its Send answers at once whether the session's outbound lane took
+// the frame, because the plane is driven from worker goroutines that must not
+// stall on a Hub that has stopped reading. ctx is the session's own and ends
+// with it.
+//
+// Implemented in internal/workers/announcementresponder.
+type VaultSessions interface {
+	Attach(ctx context.Context, link workersannouncementresponder.Link) workersannouncementresponder.VaultAttachment
+}
+
 // SessionDrain is the bounded shutdown work that belongs to the worker layer:
 // a live native MPC computation is aborted, its attempt is moved to a terminal
 // state with bounded database work, and any uncommitted material is

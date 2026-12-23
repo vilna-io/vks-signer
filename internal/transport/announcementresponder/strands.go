@@ -171,3 +171,50 @@ func (s *session) stamped(frame pairing.SignerFrame) pairing.SignerFrame {
 
 	return frame
 }
+
+// vaultStrand publishes this session to the vault plane for exactly as long as
+// the session runs, and does nothing else.
+//
+// It is a strand of its own because attaching reads the node's recorded
+// conflicts and restored vaults and sends what it found, work the reader must
+// never wait on. Its link never waits either: the plane is driven from worker
+// goroutines, and a Hub that stopped reading must not stall them, so a frame
+// the outbound lane cannot take at once is refused rather than queued
+// (offerAtOnce). Contained for the reason the other strands are.
+func (s *session) vaultStrand(ctx context.Context) error {
+	var attachment workersannouncementresponder.VaultAttachment
+
+	caught := panics.CatchError(func() error {
+		attachment = s.vaultSessions.Attach(ctx, workersannouncementresponder.Link{
+			Send:      func(frame pairing.SignerFrame) bool { return s.offerAtOnce(ctx, frame) },
+			Directory: s.stream,
+		})
+
+		return nil
+	})
+	if caught != nil {
+		return werr.Wrapf(caught, "publishing the session to the vault plane")
+	}
+
+	defer attachment.Withdraw()
+
+	<-ctx.Done()
+
+	return nil
+}
+
+// offerAtOnce hands one frame to the writer if the outbound lane has room
+// now, and reports whether it did. A session that has ended or stopped
+// admitting work takes nothing.
+func (s *session) offerAtOnce(ctx context.Context, frame pairing.SignerFrame) bool {
+	if ctx.Err() != nil || !s.admits() {
+		return false
+	}
+
+	select {
+	case s.outbound <- outbound{frame: s.stamped(frame), admission: s.admission.Load()}:
+		return true
+	default:
+		return false
+	}
+}

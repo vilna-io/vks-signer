@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"hash"
 	"strconv"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -12,12 +13,15 @@ import (
 // unknownClass is how an announcement that carries no class renders.
 const unknownClass = "unknown"
 
-// Control is one Hub control announcement, flattened across the seven
-// classes. It is one struct rather than seven because every field below is
-// either an exact artifact the announcement carries or a correlation value the
+// Control is one Hub control announcement, flattened across its classes. It
+// is one struct rather than one per class because every field below is either
+// an exact artifact the announcement carries or a correlation value the
 // contract puts beside it, and the dispatch that queues them must read the
-// correlation values without knowing which class it holds. The business
-// reaction to each class belongs to workers/announcementresponder, not here.
+// correlation values without knowing which class it holds. The three vault
+// revision classes carry more structure than one artifact -- versions, each
+// with its decisions -- so each has an arm of its own below, set only for its
+// class. The business reaction to each class belongs to
+// workers/announcementresponder, not here.
 type Control struct {
 	Class ControlClass
 	// Canonical is the exact canonical artifact this announcement carries:
@@ -45,6 +49,55 @@ type Control struct {
 	// Reason is the Hub's word for why the account is closed, verbatim: the
 	// local failure code it becomes is the Hub's string, not a translation.
 	Reason string
+	// Notice, Lineage and OwnDecisions are the vault revision classes' own
+	// content. At most one is set, and only for its own class; every other
+	// class carries none.
+	Notice       *VaultNotice
+	Lineage      *VaultLineageFrame
+	OwnDecisions *OwnDecisionsFrame
+}
+
+// SignedVaultDecision is one signed vault decision -- an acceptance or a
+// rejection of one version -- with the identity public key of the signer
+// that made it. The key is the Hub's claim: a receiver checks it against the
+// identity fingerprint the decided version records for that signer before it
+// verifies the signature.
+type SignedVaultDecision struct {
+	Acceptance        SignedArtifact
+	IdentityPublicKey []byte
+}
+
+// VaultVersionFrame is one vault version as the relay carries it: the exact
+// canonical manifest and its participants' signed decisions, in the order
+// they travelled.
+type VaultVersionFrame struct {
+	ManifestCanonical []byte
+	Acceptances       []SignedVaultDecision
+}
+
+// VaultNotice is the Hub's statement of where a proposed vault version
+// stands: the version's exact canonical manifest, the outcome the Hub names
+// and the signed decisions it puts beside that outcome. None of it is
+// evidence until the receiver has verified the decisions itself.
+type VaultNotice struct {
+	ManifestCanonical []byte
+	Outcome           NoticeOutcome
+	Decisions         []SignedVaultDecision
+}
+
+// VaultLineageFrame is every version of one vault, the first version first,
+// as the Hub sends it. The receiver verifies the whole chain itself.
+type VaultLineageFrame struct {
+	VaultID  ids.VaultID
+	Versions []VaultVersionFrame
+}
+
+// OwnDecisionsFrame is the Hub returning to this signer the vault decisions
+// it holds as this signer's own for one vault. The list may be incomplete,
+// and a receiver ignores every decision it cannot verify as its own.
+type OwnDecisionsFrame struct {
+	VaultID   ids.VaultID
+	Decisions []SignedArtifact
 }
 
 // ControlKey is the semantic identity of one control announcement. Two frames
@@ -55,7 +108,10 @@ type ControlKey string
 // IdentityDigest is the digest of WHICH DUE CONTROL this announcement is: the
 // class, the artifact bytes, the acceptances, the quorum, and the correlation
 // axes -- account, attempt and key epoch -- plus, for a closure, the manifest
-// hash it binds the statement to. The Hub-controlled closure reason is not an
+// hash it binds the statement to, and for a vault revision class the whole of
+// its arm: a notice's manifest, outcome and decisions, a lineage's vault and
+// every version with its decisions, an own-decision list's vault and every
+// decision. The Hub-controlled closure reason is not an
 // identity axis: varying free text must not manufacture parallel due controls.
 //
 // It deliberately EXCLUDES the two timing fields, and that exclusion is a
@@ -72,56 +128,82 @@ type ControlKey string
 // one it is. Drift in anything this digest covers is still a contradiction and
 // still fails closed.
 func (c Control) IdentityDigest() [sha256.Size]byte {
-	sum := sha256.New()
+	sum := digestWriter{Hash: sha256.New()}
 
-	write := func(parts ...[]byte) {
-		for _, part := range parts {
-			// The length prefix is what stops two different field splits from
-			// hashing alike: without it {"ab",""} and {"a","b"} agree.
-			var size [8]byte
-			binary.BigEndian.PutUint64(size[:], uint64(len(part)))
-			_, _ = sum.Write(size[:])
-			_, _ = sum.Write(part)
-		}
-	}
-
-	var scalars [8]byte
-
-	write([]byte(c.Class), c.Canonical)
+	sum.fields([]byte(c.Class), c.Canonical)
 
 	// Each list is counted before it is written, and the count is a second
 	// boundary the per-field prefixes do not supply: one acceptance writes two
 	// fields and two quorum members write two more, so without the counts a
 	// certificate carrying one acceptance and an activation request naming two
 	// signers write the same fields in the same order and hash alike.
-	binary.BigEndian.PutUint64(scalars[:], uint64(len(c.Acceptances)))
-	_, _ = sum.Write(scalars[:])
+	sum.count(len(c.Acceptances))
 
 	for _, acceptance := range c.Acceptances {
-		write(acceptance.Canonical, acceptance.IdentitySignature)
+		sum.fields(acceptance.Canonical, acceptance.IdentitySignature)
 	}
 
-	binary.BigEndian.PutUint64(scalars[:], uint64(len(c.QuorumSignerIDs)))
-	_, _ = sum.Write(scalars[:])
+	sum.count(len(c.QuorumSignerIDs))
 
 	for _, member := range c.QuorumSignerIDs {
 		id := member.UUID()
-		write(id[:])
+		sum.fields(id[:])
 	}
 
 	account, attempt := c.AccountID.UUID(), c.AttemptID.UUID()
-	write(account[:], attempt[:])
+	sum.fields(account[:], attempt[:])
+	sum.scalar(c.KeyEpoch)
 
-	binary.BigEndian.PutUint64(scalars[:], c.KeyEpoch)
-	_, _ = sum.Write(scalars[:])
-
-	// The closure's manifest binding closes the digest. Without it two closures
+	// The closure's manifest binding follows. Without it two closures
 	// of one account would coalesce into one queue slot, and a second closure
 	// naming a different manifest hash -- one this signer must answer with
 	// ACCOUNT_STATE_INVALID -- could never be told apart from the first.
-	write([]byte(c.AccountManifestHash))
+	sum.fields([]byte(c.AccountManifestHash))
+
+	c.digestVaultArms(sum)
 
 	return [sha256.Size]byte(sum.Sum(nil))
+}
+
+// digestWriter writes the identity digest's two kinds of token: a field, as
+// its length and then its bytes, and a fixed eight-byte number.
+type digestWriter struct{ hash.Hash }
+
+// fields writes each part behind its length. The length prefix is what stops
+// two different field splits from hashing alike: without it {"ab",""} and
+// {"a","b"} agree.
+func (w digestWriter) fields(parts ...[]byte) {
+	for _, part := range parts {
+		w.count(len(part))
+		_, _ = w.Write(part)
+	}
+}
+
+func (w digestWriter) scalar(value uint64) {
+	var word [8]byte
+	binary.BigEndian.PutUint64(word[:], value)
+	_, _ = w.Write(word[:])
+}
+
+func (w digestWriter) count(n int) { w.scalar(uint64(n)) }
+
+// presence is the word that says whether an arm is set.
+func presence[T any](arm *T) int {
+	if arm == nil {
+		return 0
+	}
+
+	return 1
+}
+
+// decisions writes a counted list of signed vault decisions, each as its
+// artifact, its signature and the key beside them.
+func (w digestWriter) decisions(list []SignedVaultDecision) {
+	w.count(len(list))
+
+	for _, decision := range list {
+		w.fields(decision.Acceptance.Canonical, decision.Acceptance.IdentitySignature, decision.IdentityPublicKey)
+	}
 }
 
 // Key returns the semantic identity this announcement coalesces on.
@@ -173,6 +255,46 @@ func (c Control) String() string {
 // artifact rather than ciphertext or key material, so the redaction here is
 // for log compactness and correlation, not for the secret boundary.
 func (c Control) GoString() string { return c.String() }
+
+// digestVaultArms closes the identity digest with the vault revision arms,
+// each behind a presence word so an absent arm and an empty one never agree,
+// and each list counted. Every byte a reaction to these classes acts on is
+// here, in order: a notice, a lineage or an own-decision list the Hub repeats
+// with one decision changed, added, dropped or moved is another control,
+// never a repeat of the one already handled.
+func (c Control) digestVaultArms(sum digestWriter) {
+	sum.count(presence(c.Notice))
+
+	if c.Notice != nil {
+		sum.fields(c.Notice.ManifestCanonical, []byte(c.Notice.Outcome))
+		sum.decisions(c.Notice.Decisions)
+	}
+
+	sum.count(presence(c.Lineage))
+
+	if c.Lineage != nil {
+		vaultID := c.Lineage.VaultID.UUID()
+		sum.fields(vaultID[:])
+		sum.count(len(c.Lineage.Versions))
+
+		for _, version := range c.Lineage.Versions {
+			sum.fields(version.ManifestCanonical)
+			sum.decisions(version.Acceptances)
+		}
+	}
+
+	sum.count(presence(c.OwnDecisions))
+
+	if c.OwnDecisions != nil {
+		vaultID := c.OwnDecisions.VaultID.UUID()
+		sum.fields(vaultID[:])
+		sum.count(len(c.OwnDecisions.Decisions))
+
+		for _, decision := range c.OwnDecisions.Decisions {
+			sum.fields(decision.Canonical, decision.IdentitySignature)
+		}
+	}
+}
 
 // Deadline reports the deadline the runtime currently holds for the control
 // of one ATTEMPT, and whether it holds such a control at all.

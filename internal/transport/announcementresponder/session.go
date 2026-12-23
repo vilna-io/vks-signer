@@ -45,6 +45,9 @@ type session struct {
 	// cannot record what the Hub said about this build.
 	controlReactions ControlReactions
 	mpcReactions     MPCReactions
+	// vaultSessions is the vault plane this session publishes itself to, or
+	// nil when none is composed.
+	vaultSessions VaultSessions
 
 	// generation is the durable fence this session was opened under. The Hub
 	// echoes it on every heartbeat, and a beat naming another one says this
@@ -839,7 +842,8 @@ var errHubHelloRepeated = errors.New("the Hub sent a second hello inside an esta
 var errUpdateRequiredInSession = errors.New("the Hub sent a refusal inside an established session")
 
 // serve runs the session's own task group: one reader, one serialized writer,
-// the control strands, one MPC strand and the relay retry strand.
+// the control strands, one MPC strand, the relay retry strand and, when a
+// vault plane is composed, the vault strand.
 //
 // The nested task group is deliberate. These tasks have a lifetime that starts and
 // ends independently of the process, which is exactly what a reconnect is;
@@ -880,6 +884,10 @@ func (s *Supervisor) serve(
 	inner.AddFunc(sess.mpcStrand)
 	inner.AddFunc(sess.retryStrand)
 
+	if sess.vaultSessions != nil {
+		inner.AddFunc(sess.vaultStrand)
+	}
+
 	err := inner.Run(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "running the Hub session")
@@ -904,6 +912,7 @@ func (s *Supervisor) newSession(
 		signerID:         metadata.SignerID,
 		controlReactions: s.deps.Control,
 		mpcReactions:     s.deps.MPC,
+		vaultSessions:    s.deps.Vault,
 		generation:       generationOf(pinned),
 		settings:         s.deps.Settings,
 		announcedName:    announced,

@@ -168,6 +168,9 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	hubSupportRepo := postgres.NewHubSupportRepo(handle)
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
+	vaultPlaneStore := announcementresponder2.ProvideVaultPlaneStore(vaultRepo, vaultVersionRepo)
+	vaultPlane := announcementresponder2.NewVaultPlane(vaultPlaneStore, v)
+	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
 	announcementresponderDependencies := announcementresponder.Dependencies{
 		Dialer:       dialer,
@@ -180,6 +183,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Settings:     settingsRepository,
 		Support:      supportRepository,
 		Policy:       policySource,
+		Vault:        vaultSessions,
 		Config:       announcementresponderConfig,
 		Announcement: announcement,
 	}

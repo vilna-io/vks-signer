@@ -13,6 +13,9 @@ import (
 // adapters on the other side never import this package.
 
 var (
+	_ vaultservice.LineageRequester = (*VaultPlane)(nil)
+	_ vaultservice.ConflictReporter = (*VaultPlane)(nil)
+
 	_ Vaults          = (*vaultservice.Announcements)(nil)
 	_ VersionReader   = (*postgres.VaultVersionRepo)(nil)
 	_ Accounts        = (*accountservice.Ceremonies)(nil)
@@ -46,4 +49,11 @@ func ProvideEnvelopes(custodian *keyprotector.SignerCustodian) Envelopes { retur
 
 func ProvideAdoptedAttempts(ceremonies *accountservice.Ceremonies) AdoptedAttempts {
 	return ceremonies
+}
+
+// ProvideVaultPlaneStore joins the two reads the vault plane makes when a
+// session attaches: the restored-vault mark is on the vault row, the
+// conflicts are in the vault's version memory.
+func ProvideVaultPlaneStore(vaults *postgres.VaultRepo, versions *postgres.VaultVersionRepo) VaultPlaneStore {
+	return VaultPlaneReads{Restored: vaults, Recorded: versions}
 }

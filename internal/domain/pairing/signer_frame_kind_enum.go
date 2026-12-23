@@ -27,6 +27,10 @@ const (
 	SignerFrameError SignerFrameKind = "error"
 	// SignerFrameDirectoryRequest is a SignerFrameKind of type directory_request.
 	SignerFrameDirectoryRequest SignerFrameKind = "directory_request"
+	// SignerFrameVaultLineageRequest is a SignerFrameKind of type vault_lineage_request.
+	SignerFrameVaultLineageRequest SignerFrameKind = "vault_lineage_request"
+	// SignerFrameVaultConflictReport is a SignerFrameKind of type vault_conflict_report.
+	SignerFrameVaultConflictReport SignerFrameKind = "vault_conflict_report"
 )
 
 var ErrInvalidSignerFrameKind = errors.New("not a valid SignerFrameKind")
@@ -42,6 +46,8 @@ func SignerFrameKindValues() []SignerFrameKind {
 		SignerFrameRelayAccepted,
 		SignerFrameError,
 		SignerFrameDirectoryRequest,
+		SignerFrameVaultLineageRequest,
+		SignerFrameVaultConflictReport,
 	}
 }
 
@@ -58,14 +64,16 @@ func (x SignerFrameKind) IsValid() bool {
 }
 
 var _SignerFrameKindValue = map[string]SignerFrameKind{
-	"unknown":           SignerFrameUnknown,
-	"hello":             SignerFrameHello,
-	"heartbeat":         SignerFrameHeartbeat,
-	"response":          SignerFrameResponse,
-	"envelope":          SignerFrameEnvelope,
-	"relay_accepted":    SignerFrameRelayAccepted,
-	"error":             SignerFrameError,
-	"directory_request": SignerFrameDirectoryRequest,
+	"unknown":               SignerFrameUnknown,
+	"hello":                 SignerFrameHello,
+	"heartbeat":             SignerFrameHeartbeat,
+	"response":              SignerFrameResponse,
+	"envelope":              SignerFrameEnvelope,
+	"relay_accepted":        SignerFrameRelayAccepted,
+	"error":                 SignerFrameError,
+	"directory_request":     SignerFrameDirectoryRequest,
+	"vault_lineage_request": SignerFrameVaultLineageRequest,
+	"vault_conflict_report": SignerFrameVaultConflictReport,
 }
 
 // ParseSignerFrameKind attempts to convert a string to a SignerFrameKind.
