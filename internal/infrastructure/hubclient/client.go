@@ -54,7 +54,8 @@ func NewWithTransport(
 // The returned stream owns the channel: closing it closes both. Its lifetime
 // is ctx's, so a caller that cancels the session ends the stream with it.
 func (c *Client) Connect(ctx context.Context, endpoint string) (*Stream, error) {
-	connection, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(c.transport.Clone()))
+	connection, err := grpc.NewClient(endpoint, grpc.WithTransportCredentials(c.transport.Clone()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxFrameBytes)))
 	if err != nil {
 		return nil, werr.Wrapf(err, "opening a channel to the Hub relay")
 	}
@@ -71,6 +72,13 @@ func (c *Client) Connect(ctx context.Context, endpoint string) (*Stream, error) 
 
 	return newStream(connection, stream, cancel, c.backends), nil
 }
+
+// maxFrameBytes is the largest frame the stream receives: the relay
+// contract's message size limit, 4 MiB, which every frame must fit. A larger
+// frame fails the receive at the transport and ends the stream, as the
+// contract says. The value is gRPC's own default, named here so it cannot
+// move with the library.
+const maxFrameBytes = 4 << 20
 
 // hubTLS requires TLS 1.3 with normal certificate and name verification.
 func hubTLS() *tls.Config {

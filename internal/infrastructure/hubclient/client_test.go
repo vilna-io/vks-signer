@@ -423,3 +423,42 @@ func driveDirectory(t *testing.T, stream *hubclient.Stream) {
 	}()
 	t.Cleanup(func() { cancel(); _ = stream.Close(); <-done; <-done })
 }
+
+// The stream receives frames up to the relay contract's message size limit,
+// 4 MiB, and a larger frame fails the receive at the transport, which ends
+// the stream, as the contract says.
+func TestTheStreamReceivesFramesUpToTheContractsSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	relay := relaytest.Start(t)
+
+	stream, err := hubclient.NewWithTransport(dialBound, testDescriptors(), relay.Credentials()).
+		Connect(t.Context(), relay.Address())
+	require.NoError(t, err)
+
+	defer func() { require.NoError(t, stream.Close()) }()
+
+	relay.AwaitConnection(t)
+
+	sized := func(size int) *relayv1.HubFrame {
+		frame := &relayv1.HubFrame{}
+		raw := protowire.AppendTag(nil, 1000, protowire.BytesType)
+		raw = protowire.AppendBytes(raw, make([]byte, size))
+		require.NoError(t, proto.Unmarshal(raw, frame))
+
+		return frame
+	}
+
+	const limit = 4 << 20
+
+	relay.Send(t, sized(limit-16))
+
+	received, err := stream.Recv()
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameUnknown, received.Kind)
+
+	relay.Send(t, sized(limit))
+
+	_, err = stream.Recv()
+	require.Equal(t, codes.ResourceExhausted, status.Code(err), "%v", err)
+}

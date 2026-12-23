@@ -86,10 +86,7 @@ func decodeSessionFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error)
 func decodeControlAnnouncement(frame *relayv1.HubFrame) (pairing.HubFrame, error) {
 	switch frame.WhichPayload() {
 	case relayv1.HubFrame_VaultInvitation_case:
-		//nolint:exhaustruct_v5 // an invitation carries the vault manifest and no correlation axis at all.
-		return controlFrame(pairing.Control{
-			Class: pairing.ControlVaultInvitation, Canonical: frame.GetVaultInvitation().GetManifestCanonical(),
-		}), nil
+		return decodeVaultInvitation(frame.GetVaultInvitation())
 	case relayv1.HubFrame_AccountManifest_case:
 		return decodeAccountManifest(frame.GetAccountManifest())
 	case relayv1.HubFrame_ActivationRequest_case:
@@ -109,6 +106,20 @@ func decodeControlAnnouncement(frame *relayv1.HubFrame) (pairing.HubFrame, error
 	default:
 		return decodeVaultRevisionFrame(frame)
 	}
+}
+
+// decodeVaultInvitation reads an invitation to a vault version, first or
+// later. Its manifest is held to the bound of every vault manifest a frame
+// carries before anything hashes or decodes it; one past it is refused with
+// its class and nothing else.
+func decodeVaultInvitation(wire *relayv1.VaultInvitation) (pairing.HubFrame, error) {
+	manifest, err := boundedArtifact(wire.GetManifestCanonical(), vault.MaxManifestCanonicalBytes, "manifest_canonical")
+	if err != nil {
+		return refusedControl(pairing.ControlVaultInvitation), err
+	}
+
+	//nolint:exhaustruct_v5 // an invitation carries the vault manifest and no correlation axis at all.
+	return controlFrame(pairing.Control{Class: pairing.ControlVaultInvitation, Canonical: manifest}), nil
 }
 
 // decodeVaultRevisionFrame handles the three control classes about later vault

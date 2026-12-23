@@ -2788,3 +2788,27 @@ func (r *recordingVersions) OwnDecisions(context.Context, ids.VaultID, []signed.
 
 	return vault.HandledAs(vault.HandlingIgnored), nil
 }
+
+// A vault invitation's manifest is held to the bound every vault frame's
+// manifest is, before it is hashed or decoded: one byte past it is refused
+// with its class and carries nothing inland; at the bound it decodes.
+func TestAVaultInvitationManifestIsBoundedBeforeAnythingReadsIt(t *testing.T) {
+	t.Parallel()
+
+	invitation := func(size int) *relayv1.HubFrame {
+		wire := &relayv1.HubFrame{}
+		wire.SetVaultInvitation(relayv1.VaultInvitation_builder{
+			ManifestCanonical: bytes.Repeat([]byte{0x5a}, size),
+		}.Build())
+
+		return wire
+	}
+
+	frame, err := decodeHubFrame(invitation(vault.MaxManifestCanonicalBytes + 1))
+	requireUndecodableControl(t, frame, err, pairing.ControlVaultInvitation)
+	require.Empty(t, frame.Control.Canonical, "a refused invitation carried its manifest inland")
+
+	frame, err = decodeHubFrame(invitation(vault.MaxManifestCanonicalBytes))
+	require.NoError(t, err)
+	require.Len(t, frame.Control.Canonical, vault.MaxManifestCanonicalBytes)
+}
