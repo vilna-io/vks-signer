@@ -15,6 +15,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
@@ -126,16 +127,18 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 	return runtime
 }
 
-// ProvideAttemptBindings hands the native executor the three reads an adopted
-// attempt runs under — the account it belongs to, the vault that authorised
-// that account, and the sealed share of its epoch. The adapter carrying them
-// is attemptBindings in bindings.go, a normal file the arch linter can read.
+// ProvideAttemptBindings hands the native executor the reads an adopted
+// attempt runs under — the account it belongs to, the vault version that
+// authorised that account, the sealed share of its epoch, and what decides
+// whether this signer may take part in a session of the vault at all. The
+// adapter carrying them is attemptBindings in bindings.go, a normal file the
+// arch linter can read.
 func ProvideAttemptBindings(
 	accounts *postgres.AccountRepo,
-	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
 	materials *postgres.MaterialRepo,
 ) mpcattempt.Bindings {
-	return attemptBindings{accounts: accounts, vaults: vaults, materials: materials}
+	return attemptBindings{accounts: accounts, versions: versions, materials: materials}
 }
 
 // ProvideMaterialCustody and ProvideAttestor split the signer custodian into
@@ -216,16 +219,24 @@ func ProvideExpiryTransactions(repo *postgres.TransactionRepo) workersexpiryswee
 
 func ProvideExpiryVaults(repo *postgres.VaultRepo) workersexpirysweep.VaultStore { return repo }
 
-// ProvideExpirySweeper hands the worker its two stores and the bounds an
+// ProvideExpiryVersions binds the node's own rejections to the sweep's port
+// for the invitations to later versions: at their deadline it rejects them
+// within its budget, or marks them expired.
+func ProvideExpiryVersions(rejections *vaultservice.OwnRejections) workersexpirysweep.VersionStore {
+	return rejections
+}
+
+// ProvideExpirySweeper hands the worker its three stores and the bounds an
 // operator set.
 func ProvideExpirySweeper(
 	transactions workersexpirysweep.TransactionStore,
 	vaults workersexpirysweep.VaultStore,
+	versions workersexpirysweep.VersionStore,
 	cfg config.ExpirySweepConfig,
 	now func() time.Time,
 	track *watchdog.Track,
 ) *workersexpirysweep.Sweeper {
-	return workersexpirysweep.New(transactions, vaults, now, cfg.BatchSize, cfg.Timeout, track)
+	return workersexpirysweep.New(transactions, vaults, versions, now, cfg.BatchSize, cfg.Timeout, track)
 }
 
 // ProvideExpirySweepLoop drives the sweeper at the configured cadence.

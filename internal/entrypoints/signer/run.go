@@ -260,7 +260,15 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 		Strs("capabilities", pairing.CapabilityNames(announcement.Capabilities)).
 		Msg("announcing this release to the Hub")
 
-	supervisor := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport, chains, announcement)
+	supervisor, err := wireGraph(pool, custodian, cfg.HubSession, loopTrack, hubTransport, chains, announcement)
+	if err != nil {
+		return werr.Wrapf(err, "composing the signer process")
+	}
+
+	sweep, err := WireExpirySweep(pool, custodian, cfg.Expiry, expiryTrack)
+	if err != nil {
+		return werr.Wrapf(err, "composing the expiry sweep")
+	}
 
 	if observe.supervisor != nil {
 		observe.supervisor(supervisor)
@@ -285,7 +293,7 @@ func runProcess(ctx context.Context, observe observers) (err error) {
 	tasks := taskgroup.New()
 	tasks.Add(taskgroup.SignalTask())
 	tasks.Add(supervisor.Task(withdrawReadiness))
-	tasks.Add(WireExpirySweep(pool, cfg.Expiry, expiryTrack).Task())
+	tasks.Add(sweep.Task())
 
 	// Step 9: probez.MarkReady() immediately before the root taskgroup runs.
 	// After every local check has passed and the supervisor exists,

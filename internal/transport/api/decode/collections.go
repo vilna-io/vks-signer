@@ -2,13 +2,11 @@ package decode
 
 import (
 	"github.com/gokern/paging"
-	"github.com/google/uuid"
 	"github.com/vilna-io/vks-openapi/signer/oas"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
-	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 const (
@@ -41,10 +39,19 @@ func ToVaultListDTO(params oas.ListVaultsParams) vaultservice.ListDTO {
 	}
 }
 
-// ToInvitationListDTO fixes the invitation projection to invited vaults.
+// ToInvitationListDTO reads the invitation page request: the shown states to
+// filter by, the page and the sort.
 func ToInvitationListDTO(params oas.ListInvitationsParams) vaultservice.ListDTO {
+	var states []string
+	if len(params.State) > 0 {
+		states = make([]string, len(params.State))
+		for index, state := range params.State {
+			states[index] = string(state)
+		}
+	}
+
 	return vaultservice.ListDTO{
-		Filter: vaultservice.Filter{States: []string{"invited"}},
+		Filter: vaultservice.Filter{States: states},
 		Pagination: vaultservice.Pagination{
 			SortBy: invitationSort(params.Sort.Or("")),
 			Limit:  int(params.Limit.Or(0)),
@@ -103,10 +110,6 @@ func invitationSort(value oas.InvitationSort) paging.SortField {
 		return "expires_at"
 	case oas.InvitationSortMinusExpiresAt:
 		return "-expires_at"
-	case oas.InvitationSortState:
-		return sortState
-	case oas.InvitationSortMinusState:
-		return sortStateDesc
 	default:
 		return sortInvalid
 	}
@@ -128,10 +131,4 @@ func ToAuditListDTO(params oas.ListAuditEventsParams) auditservice.ListDTO {
 	return auditservice.ListDTO{
 		Pagination: auditservice.Pagination{SortBy: query.SortBy, Limit: query.Limit, Page: query.Page},
 	}
-}
-
-// ToVaultDecideDTO fixes the verdict the route stands for; the body carries
-// nothing.
-func ToVaultDecideDTO(vaultID uuid.UUID, decision vault.Decision) vaultservice.DecideDTO {
-	return vaultservice.DecideDTO{VaultID: vaultID, Decision: string(decision)}
 }

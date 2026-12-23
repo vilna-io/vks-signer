@@ -65,7 +65,7 @@ Table "settings" {
 Table "vaults" {
   "vault_id" uuid [pk, not null]
   "vault_hash" text [unique, not null, check: `(char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text)`]
-  "state" text [not null, check: `state = ANY (ARRAY['invited'::text, 'accepted'::text, 'rejected'::text, 'expired'::text])`]
+  "state" text [not null, check: `state = ANY (ARRAY['invited'::text, 'accepted'::text, 'rejected'::text, 'expired'::text, 'joining'::text, 'joined'::text])`]
   "manifest_canonical" bytea [not null, check: `octet_length(manifest_canonical) > 0`]
   "decision" text [check: `(decision IS NULL) OR (decision = ANY (ARRAY['accepted'::text, 'rejected'::text]))`]
   "decision_source" text [check: `(decision_source IS NULL) OR (decision_source = 'manager'::text)`]
@@ -76,9 +76,14 @@ Table "vaults" {
   "decided_at" timestamptz
   "created_at" timestamptz [not null]
   "updated_at" timestamptz [not null]
+  "final_sequence" int8 [not null, check: `(final_sequence >= 0) AND (final_sequence <= 63)`, default: 0]
+  "membership" text [not null, check: `membership = ANY (ARRAY['member'::text, 'replaced'::text])`, default: 'member']
+  "restored_from_backup" bool [not null, default: false]
 
   Checks {
-    `expires_at > received_at` [name: 'vaults_expiry_check']
+    `(final_sequence = 0) OR (state = ANY (ARRAY['accepted'::text, 'joined'::text]))` [name: 'vaults_final_sequence_shape_check']
+    `(state <> 'joined'::text) OR (final_sequence >= 1)` [name: 'vaults_joined_sequence_check']
+    `(expires_at > received_at) OR (state = ANY (ARRAY['joining'::text, 'joined'::text]))` [name: 'vaults_expiry_check']
   }
 
   Indexes {
@@ -110,6 +115,7 @@ Table "accounts" {
 
   Indexes {
     (created_at, account_id) [type: btree, name: "accounts_page_idx"]
+    (vault_id, account_id) [type: btree, name: "accounts_vault_live_idx"]
   }
 }
 
@@ -371,6 +377,156 @@ Table "hub_support" {
   Note: '''Singleton worker-owned record of the paired Hub\'s support for this build: the release and capabilities last announced; the last answer, either an admission (state supported, update_available, or unknown for a state this build does not name, with hub_release, latest_release, supported_until_unix_ms where 0 is no deadline, the update_required flag, reason and detail; minimum_release NULL) or a verified refusal (state update_required with minimum_release, reason and detail; the admission-only columns NULL); and the latest verified support policy as received (canonical bytes, Hub signature, issue time), replaced only by a strictly newer one and kept across answers. The state update_required means the Hub refused this release; the boolean column update_required belongs to an admission and means an update is mandatory while this release still connects, possibly until a scheduled deadline'''
 }
 
+Table "vault_versions" {
+  "vault_hash" text [pk, not null, check: `(char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text)`]
+  "vault_id" uuid [not null]
+  "sequence" int8 [not null, check: `(sequence >= 1) AND (sequence <= 63)`]
+  "previous_vault_hash" text [not null, check: `(char_length(previous_vault_hash) = 71) AND ("left"(previous_vault_hash, 7) = 'sha256:'::text)`]
+  "manifest_canonical" bytea [not null, check: `octet_length(manifest_canonical) > 0`]
+  "status" text [not null, check: `status = ANY (ARRAY['provisional'::text, 'pending'::text, 'removal_offer'::text, 'final'::text, 'withdrawn'::text])`]
+  "bound_to_hash" text [check: `(bound_to_hash IS NULL) OR ((char_length(bound_to_hash) = 71) AND ("left"(bound_to_hash, 7) = 'sha256:'::text))`]
+  "entry_canonical" bytea
+  "withdrawal_cause" text [check: `(withdrawal_cause IS NULL) OR (withdrawal_cause = ANY (ARRAY['rejected'::text, 'sibling_final'::text, 'own_rejection'::text]))`]
+  "expires_at" timestamptz [not null]
+  "received_at" timestamptz [not null]
+  "status_at" timestamptz [not null]
+
+  Checks {
+    `((status = ANY (ARRAY['final'::text, 'provisional'::text])) = (entry_canonical IS NOT NULL)) AND ((status = 'provisional'::text) = (bound_to_hash IS NOT NULL)) AND ((status = 'withdrawn'::text) = (withdrawal_cause IS NOT NULL))` [name: 'vault_versions_shape_check']
+  }
+
+  Indexes {
+    (vault_id, sequence) [type: btree, unique, name: "vault_versions_one_final_per_depth_key"]
+    (vault_id, vault_hash) [type: btree, unique, name: "vault_versions_vault_id_vault_hash_key"]
+    (vault_id, previous_vault_hash, received_at) [type: btree, name: "vault_versions_predecessor_idx"]
+  }
+}
+
+Table "vault_invitations" {
+  "invitation_id" uuid [pk, not null]
+  "vault_hash" text [unique, not null, check: `(char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text)`]
+  "vault_id" uuid [not null]
+  "manager_decision" text [check: `(manager_decision IS NULL) OR (manager_decision = ANY (ARRAY['accepted'::text, 'rejected'::text]))`]
+  "manager_artifact_bytes" bytea
+  "manager_artifact_hash" text [check: `(manager_artifact_hash IS NULL) OR ((char_length(manager_artifact_hash) = 71) AND ("left"(manager_artifact_hash, 7) = 'sha256:'::text))`]
+  "manager_decided_at" timestamptz
+  "node_rejection_bytes" bytea
+  "node_rejection_hash" text [check: `(node_rejection_hash IS NULL) OR ((char_length(node_rejection_hash) = 71) AND ("left"(node_rejection_hash, 7) = 'sha256:'::text))`]
+  "node_rejected_at" timestamptz
+  "revocation_artifact_bytes" bytea
+  "revocation_artifact_hash" text [check: `(revocation_artifact_hash IS NULL) OR ((char_length(revocation_artifact_hash) = 71) AND ("left"(revocation_artifact_hash, 7) = 'sha256:'::text))`]
+  "revoked_at" timestamptz
+  "expired_at" timestamptz
+  "expiry_notice_canonical" bytea
+  "expiry_notice_at" timestamptz
+  "expires_at" timestamptz [not null]
+  "received_at" timestamptz [not null]
+  "created_at" timestamptz [not null]
+  "updated_at" timestamptz [not null]
+  "state" text
+
+  Checks {
+    `((manager_decision IS NULL) = (manager_artifact_bytes IS NULL)) AND ((manager_decision IS NULL) = (manager_artifact_hash IS NULL)) AND ((manager_decision IS NULL) = (manager_decided_at IS NULL)) AND ((manager_artifact_bytes IS NULL) OR (octet_length(manager_artifact_bytes) > 0))` [name: 'vault_invitations_manager_shape_check']
+    `((node_rejected_at IS NULL) = (node_rejection_bytes IS NULL)) AND ((node_rejected_at IS NULL) = (node_rejection_hash IS NULL)) AND ((node_rejection_bytes IS NULL) OR (octet_length(node_rejection_bytes) > 0))` [name: 'vault_invitations_node_shape_check']
+    `(manager_decision IS NULL) OR (node_rejected_at IS NULL)` [name: 'vault_invitations_one_decision_check']
+    `((revoked_at IS NULL) = (revocation_artifact_bytes IS NULL)) AND ((revoked_at IS NULL) = (revocation_artifact_hash IS NULL)) AND ((revoked_at IS NULL) OR ((manager_decision IS NOT NULL) AND (manager_decision = 'accepted'::text)))` [name: 'vault_invitations_revocation_shape_check']
+    `(expired_at IS NULL) OR ((manager_decision IS NULL) AND (node_rejected_at IS NULL))` [name: 'vault_invitations_expired_shape_check']
+    `(expiry_notice_canonical IS NULL) = (expiry_notice_at IS NULL)` [name: 'vault_invitations_expiry_notice_shape_check']
+  }
+
+  Indexes {
+    (expires_at, invitation_id) [type: btree, name: "vault_invitations_due_idx"]
+    (received_at, invitation_id) [type: btree, name: "vault_invitations_page_idx"]
+    vault_id [type: btree, name: "vault_invitations_vault_idx"]
+  }
+}
+
+Table "vault_known_participants" {
+  "vault_id" uuid [not null]
+  "signer_id" uuid [not null]
+  "identity_fingerprint" text [not null, check: `(char_length(identity_fingerprint) = 71) AND ("left"(identity_fingerprint, 7) = 'sha256:'::text)`]
+  "encryption_fingerprint" text [not null, check: `(char_length(encryption_fingerprint) = 71) AND ("left"(encryption_fingerprint, 7) = 'sha256:'::text)`]
+  "seat" text [not null]
+  "origin" text [not null, check: `origin = ANY (ARRAY['chain'::text, 'accepted_proposal'::text])`]
+  "source_vault_hash" text [not null, check: `(char_length(source_vault_hash) = 71) AND ("left"(source_vault_hash, 7) = 'sha256:'::text)`]
+  "previous_vault_hash" text [check: `(previous_vault_hash IS NULL) OR ((char_length(previous_vault_hash) = 71) AND ("left"(previous_vault_hash, 7) = 'sha256:'::text))`]
+  "recorded_at" timestamptz [not null]
+
+  Checks {
+    `(origin = 'chain'::text) OR (previous_vault_hash IS NOT NULL)` [name: 'vault_known_participants_previous_shape_check']
+  }
+
+  Indexes {
+    (vault_id, signer_id, source_vault_hash) [pk, type: btree, name: "vault_known_participants_pkey"]
+    (vault_id, encryption_fingerprint) [type: btree, name: "vault_known_participants_encryption_idx"]
+    (vault_id, identity_fingerprint) [type: btree, name: "vault_known_participants_identity_idx"]
+  }
+}
+
+Table "vault_removed_participants" {
+  "vault_id" uuid [not null]
+  "signer_id" uuid [not null]
+  "identity_fingerprint" text [not null, check: `(char_length(identity_fingerprint) = 71) AND ("left"(identity_fingerprint, 7) = 'sha256:'::text)`]
+  "encryption_fingerprint" text [not null, check: `(char_length(encryption_fingerprint) = 71) AND ("left"(encryption_fingerprint, 7) = 'sha256:'::text)`]
+  "removed_by_vault_hash" text [not null, check: `(char_length(removed_by_vault_hash) = 71) AND ("left"(removed_by_vault_hash, 7) = 'sha256:'::text)`]
+  "recorded_at" timestamptz [not null]
+
+  Indexes {
+    (vault_id, signer_id) [pk, type: btree, name: "vault_removed_participants_pkey"]
+  }
+}
+
+Table "vault_conflicts" {
+  "vault_id" uuid [not null]
+  "own_vault_hash" text [not null, check: `(char_length(own_vault_hash) = 71) AND ("left"(own_vault_hash, 7) = 'sha256:'::text)`]
+  "conflicting_vault_hash" text [not null, check: `(char_length(conflicting_vault_hash) = 71) AND ("left"(conflicting_vault_hash, 7) = 'sha256:'::text)`]
+  "own_entry_canonical" bytea [not null]
+  "conflicting_entry_canonical" bytea [not null]
+  "recorded_at" timestamptz [not null]
+
+  Checks {
+    `own_vault_hash <> conflicting_vault_hash` [name: 'vault_conflicts_distinct_check']
+  }
+
+  Indexes {
+    (vault_id, own_vault_hash, conflicting_vault_hash) [pk, type: btree, name: "vault_conflicts_pkey"]
+  }
+}
+
+Table "vault_removal_records" {
+  "vault_id" uuid [not null]
+  "previous_vault_hash" text [not null, check: `(char_length(previous_vault_hash) = 71) AND ("left"(previous_vault_hash, 7) = 'sha256:'::text)`]
+  "removing_vault_hash" text [not null, check: `(char_length(removing_vault_hash) = 71) AND ("left"(removing_vault_hash, 7) = 'sha256:'::text)`]
+  "recorded_at" timestamptz [not null]
+
+  Indexes {
+    (vault_id, previous_vault_hash) [pk, type: btree, name: "vault_removal_records_pkey"]
+  }
+}
+
+Table "vault_hash_only_acceptances" {
+  "vault_id" uuid [not null]
+  "vault_hash" text [not null, check: `(char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text)`]
+  "sequence" int8 [check: `(sequence IS NULL) OR ((sequence >= 1) AND (sequence <= 63))`]
+  "acceptance_bytes" bytea [not null, check: `octet_length(acceptance_bytes) > 0`]
+  "recorded_at" timestamptz [not null]
+
+  Indexes {
+    (vault_id, vault_hash) [pk, type: btree, name: "vault_hash_only_acceptances_pkey"]
+  }
+}
+
+Table "vault_pending_lineages" {
+  "vault_id" uuid [pk, not null]
+  "last_vault_hash" text [not null, check: `(char_length(last_vault_hash) = 71) AND ("left"(last_vault_hash, 7) = 'sha256:'::text)`]
+  "lineage_canonical" bytea [not null, check: `octet_length(lineage_canonical) > 0`]
+  "received_at" timestamptz [not null]
+
+  Indexes {
+    (received_at, vault_id) [type: btree, name: "vault_pending_lineages_received_idx"]
+  }
+}
+
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]
 
 Ref "account_epochs_account_fkey":"accounts"."account_id" <? "account_epochs"."account_id" [delete: restrict]
@@ -406,3 +562,21 @@ Ref "key_material_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "k
 Ref "transactions_epoch_identity_fkey":"account_epochs".("account_id", "key_epoch") <? "transactions".("account_id", "key_epoch") [delete: restrict]
 
 Ref "transactions_signing_attempt_identity_fkey":"ceremony_attempts".("attempt_id", "account_id", "key_epoch", "kind") ?<? "transactions".("signing_attempt_id", "account_id", "key_epoch", "signing_attempt_kind") [delete: restrict]
+
+Ref "vault_conflicts_vault_fkey":"vaults"."vault_id" <? "vault_conflicts"."vault_id" [delete: restrict]
+
+Ref "vault_hash_only_acceptances_vault_fkey":"vaults"."vault_id" <? "vault_hash_only_acceptances"."vault_id" [delete: restrict]
+
+Ref "vault_invitations_vault_fkey":"vaults"."vault_id" <? "vault_invitations"."vault_id" [delete: restrict]
+
+Ref "vault_invitations_version_fkey":"vault_versions".("vault_id", "vault_hash") <? "vault_invitations".("vault_id", "vault_hash") [delete: restrict]
+
+Ref "vault_known_participants_vault_fkey":"vaults"."vault_id" <? "vault_known_participants"."vault_id" [delete: restrict]
+
+Ref "vault_removal_records_vault_fkey":"vaults"."vault_id" <? "vault_removal_records"."vault_id" [delete: restrict]
+
+Ref "vault_removal_records_version_fkey":"vault_versions".("vault_id", "vault_hash") <? "vault_removal_records".("vault_id", "removing_vault_hash") [delete: restrict]
+
+Ref "vault_removed_participants_vault_fkey":"vaults"."vault_id" <? "vault_removed_participants"."vault_id" [delete: restrict]
+
+Ref "vault_versions_vault_fkey":"vaults"."vault_id" <? "vault_versions"."vault_id" [delete: restrict]

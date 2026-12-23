@@ -428,3 +428,17 @@ func NotFound() *oas.NotFoundProblem {
 		Instance: oas.OptString{Value: "", Set: false},
 	}
 }
+
+// NotFoundAs is NotFound under the entity code an operation names for the
+// resource it addresses: the code and the curated detail of the resolved
+// sentinel, never anything the request carried.
+func NotFoundAs(resolved *errorz.Resolved) *oas.NotFoundProblem {
+	return &oas.NotFoundProblem{
+		Type:     Type(resolved.Code),
+		Title:    http.StatusText(http.StatusNotFound),
+		Status:   http.StatusNotFound,
+		Code:     resolved.Code,
+		Detail:   resolved.Detail,
+		Instance: oas.OptString{Value: "", Set: false},
+	}
+}

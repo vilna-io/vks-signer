@@ -186,6 +186,7 @@ func TestClassNamesAreTheirPublishedText(t *testing.T) {
 	require.Equal(t, []string{
 		"vault_invitation", "account_manifest", "activation_request", "account_certificate",
 		"transaction_decision", "signing_attempt", "account_closed",
+		"vault_revision_notice", "vault_lineage", "own_decisions",
 	}, control)
 
 	response := make([]string, 0, len(pairing.ResponseClassValues()))

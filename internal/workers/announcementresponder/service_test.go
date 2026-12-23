@@ -16,6 +16,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -147,7 +148,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:         artifacts.VaultManifestVersion,
+		Version:         artifacts.VaultManifestVersion1,
 		VaultID:         vaultID,
 		Participants:    participants,
 		AccessRule:      rule,
@@ -546,7 +547,7 @@ func (f *fixture) certificate(t *testing.T) *artifacts.AccountCertificate {
 	}
 
 	return &artifacts.AccountCertificate{
-		Version:             artifacts.AccountCertificateVersion,
+		Version:             artifacts.AccountCertificateVersion1,
 		AccountID:           f.accountID,
 		VaultManifest:       f.vaultManifest,
 		VaultHash:           f.vaultManifest.Hash(),
@@ -740,21 +741,93 @@ func (f *fakeVaults) Announce(_ context.Context, manifest artifacts.VaultManifes
 	return f.value, nil
 }
 
-type fakeAcceptedVaults struct {
-	mu     sync.Mutex
-	byHash map[string]*vault.Vault
-	err    error
+// fakeVersions records what reaches the later-version path and answers with
+// a canned outcome.
+type fakeVersions struct {
+	mu sync.Mutex
+
+	invited   []artifacts.VaultManifest
+	lineages  [][]artifacts.LineageEntry
+	decisions [][]artifact.Signed
+	notices   []pairing.VaultNotice
+	vaultIDs  []ids.VaultID
+	handled   vault.Handled
+	err       error
 }
 
-func (f *fakeAcceptedVaults) GetByVaultHash(_ context.Context, hash string) (*vault.Vault, bool, error) {
+func (f *fakeVersions) Invited(_ context.Context, manifest artifacts.VaultManifest) (vault.Handled, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
+	f.invited = append(f.invited, manifest)
+
+	return f.handled, f.err
+}
+
+func (f *fakeVersions) Lineage(
+	_ context.Context, vaultID ids.VaultID, entries []artifacts.LineageEntry,
+) (vault.Handled, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.vaultIDs = append(f.vaultIDs, vaultID)
+	f.lineages = append(f.lineages, entries)
+
+	return f.handled, f.err
+}
+
+func (f *fakeVersions) Notice(_ context.Context, notice pairing.VaultNotice) (vault.Handled, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.notices = append(f.notices, notice)
+
+	return f.handled, f.err
+}
+
+func (f *fakeVersions) OwnDecisions(
+	_ context.Context, vaultID ids.VaultID, decisions []artifact.Signed,
+) (vault.Handled, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.vaultIDs = append(f.vaultIDs, vaultID)
+	f.decisions = append(f.decisions, decisions)
+
+	return f.handled, f.err
+}
+
+// fakeAcceptedVaults resolves vault versions by hash: byHash holds vault rows,
+// read as their first version, and later the later versions the node stored.
+type fakeAcceptedVaults struct {
+	mu     sync.Mutex
+	byHash map[string]*vault.Vault
+	later  map[string]vault.Version
+	err    error
+}
+
+func (f *fakeAcceptedVaults) VersionByHash(_ context.Context, hash string) (vault.Version, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	var none vault.Version
+
 	if f.err != nil {
-		return nil, false, f.err
+		return none, false, f.err
 	}
 
-	return f.byHash[hash], f.byHash[hash] != nil, nil
+	if later, ok := f.later[hash]; ok {
+		return later, true, nil
+	}
+
+	row := f.byHash[hash]
+	if row == nil {
+		return none, false, nil
+	}
+
+	zero, _ := vault.VersionZero(row)
+
+	return zero, true, nil
 }
 
 // fakeAccounts is the account PROJECTION only. Admission is not here and
@@ -864,6 +937,32 @@ func newWorker(deps workersannouncementresponder.Dependencies) *workersannouncem
 	return workersannouncementresponder.New(deps)
 }
 
+// laterVersion is version 1 of the fixture vault in a status: the same
+// holders in their seats, so the account checks read it as they read the
+// first version.
+func (f *fixture) laterVersion(t *testing.T, status vault.VersionStatus) vault.Version {
+	t.Helper()
+
+	manifest := f.vaultManifest
+	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Sequence = 1
+	manifest.PreviousVaultHash = f.vaultManifest.Hash()
+	manifest.Change = artifacts.ChangeReplacement
+	manifest.Participants = slices.Clone(f.vaultManifest.Participants)
+
+	for i := range manifest.Participants {
+		manifest.Participants[i].Seat = artifacts.NewSeat(manifest.Participants[i].SignerID)
+	}
+
+	require.NoError(t, manifest.Validate())
+
+	return vault.Version{
+		VaultID: ids.VaultID(f.vaultID), VaultHash: manifest.Hash(), Sequence: 1,
+		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: status,
+		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), ReceivedAt: testNow(), StatusAt: testNow(),
+	}
+}
+
 // ---------------------------------------------------------------------------
 // harness wires one Worker over the fakes above, and the three helpers below
 // it are how every test in this package reads its answer.
@@ -871,6 +970,7 @@ func newWorker(deps workersannouncementresponder.Dependencies) *workersannouncem
 
 type harness struct {
 	vaults         *fakeVaults
+	versions       *fakeVersions
 	acceptedVaults *fakeAcceptedVaults
 	accounts       *fakeAccounts
 	admissions     *stubAdmissions
@@ -890,6 +990,7 @@ func newHarness(t *testing.T) *harness {
 	// test, and the zero value is what each of them starts from.
 	h := &harness{
 		vaults:         new(fakeVaults),
+		versions:       new(fakeVersions),
 		acceptedVaults: new(fakeAcceptedVaults),
 		accounts:       new(fakeAccounts),
 		admissions:     new(stubAdmissions),
@@ -906,6 +1007,7 @@ func newHarness(t *testing.T) *harness {
 	h.relay = workersannouncementresponder.NewRelay(fakeEnvelopes{}, h.ceremonies, testNow)
 	h.worker = newWorker(workersannouncementresponder.Dependencies{
 		Vaults:         h.vaults,
+		Versions:       h.versions,
 		AcceptedVaults: h.acceptedVaults,
 		Accounts:       h.accounts,
 		Admissions:     h.admissions,

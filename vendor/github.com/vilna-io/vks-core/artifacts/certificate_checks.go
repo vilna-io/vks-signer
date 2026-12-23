@@ -15,11 +15,14 @@ import (
 	"github.com/vilna-io/vks-core/keyprofile"
 )
 
-// This file holds AccountCertificate.Verify's fifteen checks and the
-// per-check detail helpers they share, split out of certificate.go for size.
+// This file holds AccountCertificate.Verify's fifteen layout-1 checks and the
+// per-check detail helpers both layouts share, split out of certificate.go for size.
 // certificate.go keeps the type, its Canonical/Hash encoding and the
-// Verify/VerifyDraft dispatch; nothing here changes what a check reads or
-// what a detail says.
+// Verify/VerifyDraft dispatch. The check names are those of the first
+// layout. Some details differ from it: check 1 names the supported
+// certificate layouts and refuses layout-2 fields and a layout-2 vault
+// manifest, and the acceptance-signature detail no longer assumes the
+// identity key comes from a DKG attestation.
 
 // challengeHashPrefix is the required prefix of an ActivationTest's
 // ChallengeHash, matching ActivationChallenge.Hash's own formatting.
@@ -29,13 +32,30 @@ const challengeHashPrefix = "sha256:"
 // ActivationChallenge.Hash carries after its "sha256:" prefix.
 const challengeHashHexLen = sha256.Size * 2
 
-// checkVaultManifestValid is check 1: the certificate's own layout version,
-// and the embedded vault manifest satisfying its own structural rules.
+// checkVaultManifestValid is check 1 of layout 1: the certificate's own
+// layout version, the absence of every layout-2 field, the embedded vault
+// manifest's layout, and that manifest satisfying its own structural rules.
+// A layout-1 certificate embeds only a layout-1 vault manifest.
+//
+// Layout 1 does not encode KeyAttestations, PreviousCertificateHash or
+// Lineage, so a value carrying any of them would hash like one that does
+// not: it is refused rather than silently dropped.
 func (c *AccountCertificate) checkVaultManifestValid() Check {
 	const name = "vault manifest is valid"
-	if c.Version != AccountCertificateVersion {
+	if c.Version != AccountCertificateVersion1 {
 		return Check{name, false, fmt.Sprintf(
-			"certificate version %d, want %d", c.Version, AccountCertificateVersion)}
+			"certificate version %d, want one of %v", c.Version, accountCertificateLayouts)}
+	}
+
+	if len(c.KeyAttestations) != 0 || len(c.Lineage) != 0 || c.PreviousCertificateHash != "" {
+		return Check{name, false,
+			"a layout-1 certificate carries no key attestations, lineage or previous certificate hash"}
+	}
+
+	if c.VaultManifest.Version != VaultManifestVersion1 {
+		return Check{name, false, fmt.Sprintf(
+			"a layout-%d certificate embeds vault manifest layout %d, want %d",
+			c.Version, c.VaultManifest.Version, VaultManifestVersion1)}
 	}
 
 	err := c.VaultManifest.Validate()
@@ -357,17 +377,28 @@ func (c *AccountCertificate) checkAttestationsAgree() Check {
 	return Check{name, true, ""}
 }
 
-// checkActivationQuorumsAuthorized is check 11: every activation test's
-// quorum must actually be authorized by the vault's access rule, and its
-// one-time attempt and challenge must be unique in the certificate.
-func (c *AccountCertificate) checkActivationQuorumsAuthorized() Check {
-	const name = "activation quorums are authorized"
+// dkgIdentityKeys returns the identity key each DKG attestation presents,
+// by signer id, skipping nil elements: the keys the activation and
+// acceptance checks of layout 1 verify under.
+func (c *AccountCertificate) dkgIdentityKeys() map[uuid.UUID]identity.PublicKey {
 	pubByID := make(map[uuid.UUID]identity.PublicKey, len(c.DKGAttestations))
 	for _, attestation := range c.DKGAttestations {
 		if attestation != nil {
 			pubByID[attestation.SignerID] = attestation.IdentityPublicKey
 		}
 	}
+
+	return pubByID
+}
+
+// checkActivationQuorumsAuthorized is check 11: every activation test's
+// quorum must actually be authorized by the vault's access rule, and its
+// one-time attempt and challenge must be unique in the certificate. Each
+// activation attestation verifies under the identity key pubByID records
+// for its signer: the key its attestation of the account key presents,
+// which check 9 compares with the vault's fingerprint.
+func (c *AccountCertificate) checkActivationQuorumsAuthorized(pubByID map[uuid.UUID]identity.PublicKey) Check {
+	const name = "activation quorums are authorized"
 	seenActivationAttempts := make(map[uuid.UUID]struct{}, len(c.ActivationTests))
 	seenChallengeHashes := make(map[string]struct{}, len(c.ActivationTests))
 
@@ -678,18 +709,24 @@ func (c *AccountCertificate) checkEveryParticipantAccepted() Check {
 // vault-declared key. This check does not re-derive that trust -- it reuses
 // it.
 func (c *AccountCertificate) checkAcceptanceSignaturesVerify() Check {
-	const name = "acceptance signatures verify"
-
-	certHash := c.Hash()
-
-	pubByID := make(map[uuid.UUID]identity.PublicKey, len(c.DKGAttestations))
 	for i, a := range c.DKGAttestations {
 		if a == nil {
-			return Check{name, false, fmt.Sprintf("DKG attestation %d is nil", i)}
+			return Check{acceptanceSignaturesCheckName, false, fmt.Sprintf("DKG attestation %d is nil", i)}
 		}
-
-		pubByID[a.SignerID] = a.IdentityPublicKey
 	}
+
+	return c.checkAcceptancesUnder(c.dkgIdentityKeys())
+}
+
+// acceptanceSignaturesCheckName is the name of check 15 in both layouts.
+const acceptanceSignaturesCheckName = "acceptance signatures verify"
+
+// checkAcceptancesUnder is check 15's walk over the acceptances, each
+// verified under the identity key pubByID records for its signer.
+func (c *AccountCertificate) checkAcceptancesUnder(pubByID map[uuid.UUID]identity.PublicKey) Check {
+	const name = acceptanceSignaturesCheckName
+
+	certHash := c.Hash()
 
 	for i, acc := range c.Acceptances {
 		if acc == nil {
@@ -716,7 +753,7 @@ func acceptanceSignatureDetail(
 	pub, ok := pubByID[acc.SignerID]
 	if !ok {
 		return fmt.Sprintf(
-			"acceptance from %s has no corresponding DKG attestation to source its identity key from", acc.SignerID)
+			"acceptance from %s has no corresponding attestation to source its identity key from", acc.SignerID)
 	}
 
 	if acc.CertificateHash != certHash {

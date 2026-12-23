@@ -30,6 +30,14 @@ func TestEnumCheckConstraints(t *testing.T) {
 		goValues   []string
 	}{
 		{"vaults_state_check", "state", stringValues(vault.StateValues())},
+		{"vaults_membership_check", "membership", stringValues(vault.MembershipValues())},
+		// expired_only is the status of a first version whose invitation
+		// expired, read from the vaults row; no later version is stored in it.
+		{"vault_versions_status_check", "status", stringValues(slices.DeleteFunc(vault.VersionStatusValues(),
+			func(status vault.VersionStatus) bool { return status == vault.VersionStatusExpiredOnly }))},
+		{"vault_versions_withdrawal_cause_check", "withdrawal_cause", stringValues(vault.WithdrawalCauseValues())},
+		{"vault_invitations_manager_decision_check", "manager_decision", stringValues(vault.DecisionValues())},
+		{"vault_known_participants_origin_check", "origin", stringValues(vault.KnownOriginValues())},
 		{"vaults_decision_check", "decision", stringValues(vault.DecisionValues())},
 		{"vaults_decision_source_check", "decision_source", stringValues(vault.DecisionSources())},
 		{"accounts_state_check", "state", stringValues(account.StateValues())},
@@ -181,4 +189,39 @@ func queryCheckValues(t *testing.T, conn *pgx.Conn, constraintName, column strin
 	}
 
 	return values
+}
+
+// The invitation's state is not a CHECK but a generated column: the values
+// its expression produces are the domain's invitation states, no more and no
+// fewer. Every literal of the expression is one of them, since it compares
+// the decision columns against the same words.
+func TestTheGeneratedInvitationStateIsTheDomainVocabulary(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+
+	var expression string
+	require.NoError(t, testDB.owner.QueryRow(t.Context(), `
+		SELECT pg_get_expr(d.adbin, d.adrelid)
+		FROM pg_catalog.pg_attrdef AS d
+		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+		WHERE d.adrelid = 'public.vault_invitations'::regclass AND a.attname = 'state' AND a.attgenerated = 's'`,
+	).Scan(&expression))
+
+	values := map[string]bool{}
+	for _, member := range reCheckValues.FindAllStringSubmatch(expression, -1) {
+		values[member[1]] = true
+	}
+
+	generated := make([]string, 0, len(values))
+	for value := range values {
+		generated = append(generated, value)
+	}
+
+	slices.Sort(generated)
+
+	domain := stringValues(vault.InvitationStateValues())
+	slices.Sort(domain)
+
+	require.Equal(t, domain, generated, "the generated invitation state and the domain's differ")
 }

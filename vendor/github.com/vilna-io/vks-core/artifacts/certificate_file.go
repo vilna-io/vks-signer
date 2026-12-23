@@ -8,7 +8,7 @@ import (
 
 // CertificateFileVersion is the only version of the certificate container
 // this package writes. It is the container's own version, independent of
-// AccountCertificateVersion: the certificate is an artifact whose bytes are
+// the certificate's layout: the certificate is an artifact whose bytes are
 // hashed and signed over, this is the envelope it is stored and shipped in,
 // and the two can change for entirely different reasons.
 const CertificateFileVersion uint64 = 1
@@ -72,7 +72,7 @@ func (c *AccountCertificate) EncodeFile() []byte {
 // DecodeAccountCertificateFile reverses EncodeFile: container bytes in, a whole
 // certificate out, acceptances included. The certificate it returns verifies
 // exactly as the one that was written -- Canonical byte for byte, the same
-// Hash, and the same fifteen checks.
+// Hash, and the same checks.
 //
 // Everything DecodeAccountCertificate's doc comment says about strictness holds
 // here too, and this function adds the container's own version refusal: the

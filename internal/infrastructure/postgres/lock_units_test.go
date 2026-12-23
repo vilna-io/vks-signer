@@ -2,15 +2,18 @@ package postgres_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
@@ -45,6 +48,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 	settings := postgres.NewSettingsRepo(handle)
 	transactions := postgres.NewTransactionRepo(handle)
 	vaults := postgres.NewVaultRepo(handle)
+	versions := postgres.NewVaultVersionRepo(handle)
 
 	parent := repositoryTestVault(uuid.Must(uuid.NewV7()))
 	subject, firstEpoch := repositoryTestAccount(parent)
@@ -55,7 +59,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 	attemptID := attempt.AttemptID
 	now := time.Now().UTC()
 
-	cases := []unitBound{
+	cases := slices.Concat([]unitBound{
 		{"AccountRepo.Create", func(ctx context.Context) { _, _, _ = accounts.Create(ctx, subject, firstEpoch) }},
 		{
 			"AccountRepo.GetLockByAccountID",
@@ -138,7 +142,7 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 			func(ctx context.Context) { _, _, _ = vaults.GetLockByVaultID(ctx, parent.VaultID) },
 		},
 		{"VaultRepo.UpdateDecision", func(ctx context.Context) { _, _ = vaults.UpdateDecision(ctx, parent) }},
-	}
+	}, versionUnitBound(vaults, versions, parent, now))
 
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -147,5 +151,109 @@ func TestRepos_UnitBoundMethodsPanicOutsideAUnit(t *testing.T) {
 			require.Panics(t, func() { testCase.call(t.Context()) },
 				"a unit-bound method ran without an open unit")
 		})
+	}
+}
+
+// versionUnitBound lists the vault version methods that write or read across
+// tables: each one runs inside the caller's unit, after the vault lock.
+func versionUnitBound(
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	parent *vault.Vault,
+	now time.Time,
+) []unitBound {
+	vaultID := parent.VaultID
+	hash := parent.VaultHash
+	version := vault.Version{VaultID: vaultID, VaultHash: hash}
+	invitation := vault.Invitation{VaultID: vaultID, VaultHash: hash}
+	none := null.Null[vault.WithdrawalCause]{}
+
+	return []unitBound{
+		{"VaultVersionRepo.LoadMemory", func(ctx context.Context) { _, _ = versions.LoadMemory(ctx, vaultID) }},
+		{"VaultVersionRepo.InsertVersion", func(ctx context.Context) { _ = versions.InsertVersion(ctx, version) }},
+		{"VaultVersionRepo.SetVersionStatus", func(ctx context.Context) {
+			_, _ = versions.SetVersionStatus(ctx, vaultID, hash, vault.VersionStatusPending, none, nil, now)
+		}},
+		{"VaultVersionRepo.MakeRoomOnPredecessor", func(ctx context.Context) {
+			_, _ = versions.MakeRoomOnPredecessor(ctx, vaultID, hash)
+		}},
+		{"VaultVersionRepo.MakeRoomForOwnRejection", func(ctx context.Context) {
+			_, _ = versions.MakeRoomForOwnRejection(ctx, vaultID, hash, now)
+		}},
+		{"VaultVersionRepo.MakeRoomForNewcomerRejection", func(ctx context.Context) {
+			_, _ = versions.MakeRoomForNewcomerRejection(ctx, vaultID, now)
+		}},
+		{"VaultVersionRepo.DropProposal", func(ctx context.Context) {
+			_, _ = versions.DropProposal(ctx, vaultID, hash)
+		}},
+		{"VaultVersionRepo.UpsertProvisional", func(ctx context.Context) {
+			_ = versions.UpsertProvisional(ctx, vaultID, nil, hash, now)
+		}},
+		{"VaultVersionRepo.PruneProvisional", func(ctx context.Context) {
+			_, _ = versions.PruneProvisional(ctx, vaultID)
+		}},
+		{"VaultVersionRepo.InsertInvitation", func(ctx context.Context) {
+			_ = versions.InsertInvitation(ctx, invitation)
+		}},
+		{"VaultVersionRepo.SetManagerDecision", func(ctx context.Context) {
+			_, _ = versions.SetManagerDecision(ctx, invitation)
+		}},
+		{"VaultVersionRepo.SetRevocation", func(ctx context.Context) {
+			_, _ = versions.SetRevocation(ctx, invitation)
+		}},
+		{"VaultVersionRepo.SetNodeRejection", func(ctx context.Context) {
+			_, _ = versions.SetNodeRejection(ctx, invitation)
+		}},
+		{"VaultVersionRepo.MarkExpired", func(ctx context.Context) {
+			_, _ = versions.MarkExpired(ctx, vaultID, hash, now)
+		}},
+		{"VaultVersionRepo.RecordExpiryNotice", func(ctx context.Context) {
+			_, _ = versions.RecordExpiryNotice(ctx, vaultID, hash, vault.ExpiryNotice{})
+		}},
+		{"VaultVersionRepo.ExpireUnsignable", func(ctx context.Context) {
+			_, _ = versions.ExpireUnsignable(ctx, now, 1)
+		}},
+		{"VaultVersionRepo.AddKnown", func(ctx context.Context) { _ = versions.AddKnown(ctx, vaultID, nil, now) }},
+		{"VaultVersionRepo.AddRemoved", func(ctx context.Context) { _ = versions.AddRemoved(ctx, vaultID, nil, now) }},
+		{"VaultVersionRepo.InsertConflict", func(ctx context.Context) {
+			_, _ = versions.InsertConflict(ctx, vaultID, vault.Conflict{})
+		}},
+		{"VaultVersionRepo.InsertRemovalRecord", func(ctx context.Context) {
+			_, _ = versions.InsertRemovalRecord(ctx, vaultID, vault.RemovalRecord{})
+		}},
+		{"VaultVersionRepo.DeleteRemovalRecord", func(ctx context.Context) {
+			_, _ = versions.DeleteRemovalRecord(ctx, vaultID, hash)
+		}},
+		{"VaultVersionRepo.InsertHashOnly", func(ctx context.Context) {
+			_ = versions.InsertHashOnly(ctx, vaultID, vault.HashOnly{}, nil, now)
+		}},
+		{"VaultVersionRepo.SetHashOnlySequence", func(ctx context.Context) {
+			_, _ = versions.SetHashOnlySequence(ctx, vaultID, hash, 1)
+		}},
+		{"VaultVersionRepo.DeleteHashOnly", func(ctx context.Context) {
+			_, _ = versions.DeleteHashOnly(ctx, vaultID, hash)
+		}},
+		{"VaultVersionRepo.DeleteHashOnlyAtDepth", func(ctx context.Context) {
+			_, _ = versions.DeleteHashOnlyAtDepth(ctx, vaultID, 1, hash)
+		}},
+		{"VaultVersionRepo.HoldLineage", func(ctx context.Context) {
+			_ = versions.HoldLineage(ctx, vaultID, nil, now)
+		}},
+		{"VaultVersionRepo.DropHeldLineage", func(ctx context.Context) {
+			_, _ = versions.DropHeldLineage(ctx, vaultID)
+		}},
+		{"VaultRepo.AdvanceFinal", func(ctx context.Context) { _, _ = vaults.AdvanceFinal(ctx, vaultID, 1, now) }},
+		{"VaultRepo.JoinChain", func(ctx context.Context) { _, _ = vaults.JoinChain(ctx, vaultID, 1, now) }},
+		{"VaultRepo.InsertJoining", func(ctx context.Context) { _, _ = vaults.InsertJoining(ctx, parent) }},
+		{"VaultRepo.MakeRoomForJoining", func(ctx context.Context) { _, _ = vaults.MakeRoomForJoining(ctx) }},
+		{"VaultRepo.ReplaceJoiningRoot", func(ctx context.Context) {
+			_, _ = vaults.ReplaceJoiningRoot(ctx, vaultID, parent.Manifest, now)
+		}},
+		{"VaultRepo.SetMembership", func(ctx context.Context) {
+			_, _ = vaults.SetMembership(ctx, vaultID, vault.MembershipReplaced, now)
+		}},
+		{"VaultRepo.SetRestoredFromBackup", func(ctx context.Context) {
+			_, _ = vaults.SetRestoredFromBackup(ctx, vaultID, true, now)
+		}},
 	}
 }

@@ -253,4 +253,98 @@ type Vault struct {
 	DecidedAt             pgtype.Timestamptz `db:"decided_at"`
 	CreatedAt             pgtype.Timestamptz `db:"created_at"`
 	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
+	FinalSequence         int64              `db:"final_sequence"`
+	Membership            string             `db:"membership"`
+	RestoredFromBackup    bool               `db:"restored_from_backup"`
+}
+
+type VaultConflict struct {
+	VaultID                   uuid.UUID          `db:"vault_id"`
+	OwnVaultHash              string             `db:"own_vault_hash"`
+	ConflictingVaultHash      string             `db:"conflicting_vault_hash"`
+	OwnEntryCanonical         []byte             `db:"own_entry_canonical"`
+	ConflictingEntryCanonical []byte             `db:"conflicting_entry_canonical"`
+	RecordedAt                pgtype.Timestamptz `db:"recorded_at"`
+}
+
+type VaultHashOnlyAcceptance struct {
+	VaultID         uuid.UUID          `db:"vault_id"`
+	VaultHash       string             `db:"vault_hash"`
+	Sequence        pgtype.Int8        `db:"sequence"`
+	AcceptanceBytes []byte             `db:"acceptance_bytes"`
+	RecordedAt      pgtype.Timestamptz `db:"recorded_at"`
+}
+
+type VaultInvitation struct {
+	InvitationID            uuid.UUID          `db:"invitation_id"`
+	VaultHash               string             `db:"vault_hash"`
+	VaultID                 uuid.UUID          `db:"vault_id"`
+	ManagerDecision         pgtype.Text        `db:"manager_decision"`
+	ManagerArtifactBytes    []byte             `db:"manager_artifact_bytes"`
+	ManagerArtifactHash     pgtype.Text        `db:"manager_artifact_hash"`
+	ManagerDecidedAt        pgtype.Timestamptz `db:"manager_decided_at"`
+	NodeRejectionBytes      []byte             `db:"node_rejection_bytes"`
+	NodeRejectionHash       pgtype.Text        `db:"node_rejection_hash"`
+	NodeRejectedAt          pgtype.Timestamptz `db:"node_rejected_at"`
+	RevocationArtifactBytes []byte             `db:"revocation_artifact_bytes"`
+	RevocationArtifactHash  pgtype.Text        `db:"revocation_artifact_hash"`
+	RevokedAt               pgtype.Timestamptz `db:"revoked_at"`
+	ExpiredAt               pgtype.Timestamptz `db:"expired_at"`
+	ExpiryNoticeCanonical   []byte             `db:"expiry_notice_canonical"`
+	ExpiryNoticeAt          pgtype.Timestamptz `db:"expiry_notice_at"`
+	ExpiresAt               pgtype.Timestamptz `db:"expires_at"`
+	ReceivedAt              pgtype.Timestamptz `db:"received_at"`
+	CreatedAt               pgtype.Timestamptz `db:"created_at"`
+	UpdatedAt               pgtype.Timestamptz `db:"updated_at"`
+	State                   pgtype.Text        `db:"state"`
+}
+
+type VaultKnownParticipant struct {
+	VaultID               uuid.UUID          `db:"vault_id"`
+	SignerID              uuid.UUID          `db:"signer_id"`
+	IdentityFingerprint   string             `db:"identity_fingerprint"`
+	EncryptionFingerprint string             `db:"encryption_fingerprint"`
+	Seat                  string             `db:"seat"`
+	Origin                string             `db:"origin"`
+	SourceVaultHash       string             `db:"source_vault_hash"`
+	PreviousVaultHash     pgtype.Text        `db:"previous_vault_hash"`
+	RecordedAt            pgtype.Timestamptz `db:"recorded_at"`
+}
+
+type VaultPendingLineage struct {
+	VaultID          uuid.UUID          `db:"vault_id"`
+	LastVaultHash    string             `db:"last_vault_hash"`
+	LineageCanonical []byte             `db:"lineage_canonical"`
+	ReceivedAt       pgtype.Timestamptz `db:"received_at"`
+}
+
+type VaultRemovalRecord struct {
+	VaultID           uuid.UUID          `db:"vault_id"`
+	PreviousVaultHash string             `db:"previous_vault_hash"`
+	RemovingVaultHash string             `db:"removing_vault_hash"`
+	RecordedAt        pgtype.Timestamptz `db:"recorded_at"`
+}
+
+type VaultRemovedParticipant struct {
+	VaultID               uuid.UUID          `db:"vault_id"`
+	SignerID              uuid.UUID          `db:"signer_id"`
+	IdentityFingerprint   string             `db:"identity_fingerprint"`
+	EncryptionFingerprint string             `db:"encryption_fingerprint"`
+	RemovedByVaultHash    string             `db:"removed_by_vault_hash"`
+	RecordedAt            pgtype.Timestamptz `db:"recorded_at"`
+}
+
+type VaultVersion struct {
+	VaultHash         string             `db:"vault_hash"`
+	VaultID           uuid.UUID          `db:"vault_id"`
+	Sequence          int64              `db:"sequence"`
+	PreviousVaultHash string             `db:"previous_vault_hash"`
+	ManifestCanonical []byte             `db:"manifest_canonical"`
+	Status            string             `db:"status"`
+	BoundToHash       pgtype.Text        `db:"bound_to_hash"`
+	EntryCanonical    []byte             `db:"entry_canonical"`
+	WithdrawalCause   pgtype.Text        `db:"withdrawal_cause"`
+	ExpiresAt         pgtype.Timestamptz `db:"expires_at"`
+	ReceivedAt        pgtype.Timestamptz `db:"received_at"`
+	StatusAt          pgtype.Timestamptz `db:"status_at"`
 }

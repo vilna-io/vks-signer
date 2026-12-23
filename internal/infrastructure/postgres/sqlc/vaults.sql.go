@@ -12,10 +12,54 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const vaultAdvanceFinal = `-- name: VaultAdvanceFinal :execrows
+UPDATE vaults
+SET final_sequence = $1::bigint,
+    updated_at = $2
+WHERE vaults.vault_id = $3
+  AND vaults.state IN ('accepted', 'joined')
+  AND vaults.final_sequence = $1::bigint - 1
+  AND EXISTS (
+      SELECT 1 FROM vault_versions AS v
+      WHERE v.vault_id = $3
+        AND v.sequence = $1::bigint
+        AND v.status = 'final')
+`
+
+type VaultAdvanceFinalParams struct {
+	Sequence  int64              `db:"sequence"`
+	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
+	VaultID   uuid.UUID          `db:"vault_id"`
+}
+
+// The node's chain grows one version at a time, and only onto a final
+// version the node stored at that depth.
+func (q *Queries) VaultAdvanceFinal(ctx context.Context, db DBTX, arg VaultAdvanceFinalParams) (int64, error) {
+	result, err := db.Exec(ctx, vaultAdvanceFinal, arg.Sequence, arg.UpdatedAt, arg.VaultID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const vaultBoundLock = `-- name: VaultBoundLock :exec
+SELECT pg_advisory_xact_lock($1::bigint)
+`
+
+// The node-wide bounds (undecided joining vaults, the node's own rejections
+// in joining vaults, held lineages) count rows across vaults, so the vault
+// lock does not order two writers of one bound. Each bound has a transaction
+// lock of its own, taken before it counts.
+func (q *Queries) VaultBoundLock(ctx context.Context, db DBTX, lockKey int64) error {
+	_, err := db.Exec(ctx, vaultBoundLock, lockKey)
+	return err
+}
+
 const vaultCount = `-- name: VaultCount :one
 SELECT count(*)
 FROM vaults
-WHERE coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[])
+WHERE state <> 'joining'
+  AND (coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[]))
 `
 
 func (q *Queries) VaultCount(ctx context.Context, db DBTX, states []string) (int64, error) {
@@ -23,6 +67,79 @@ func (q *Queries) VaultCount(ctx context.Context, db DBTX, states []string) (int
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const vaultCountUndecidedJoining = `-- name: VaultCountUndecidedJoining :one
+SELECT count(*)
+FROM vaults AS a
+WHERE a.state = 'joining'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM vault_versions AS v
+      JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+      WHERE v.vault_id = a.vault_id
+        AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
+  AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
+  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
+`
+
+// The joining vaults whose managers decided nothing and that the node did
+// not reject anything in: no decision of either kind on any invitation, no
+// removal record and no acceptance known only by hash.
+func (q *Queries) VaultCountUndecidedJoining(ctx context.Context, db DBTX) (int64, error) {
+	row := db.QueryRow(ctx, vaultCountUndecidedJoining)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const vaultDeleteUndecidedJoining = `-- name: VaultDeleteUndecidedJoining :execrows
+WITH target AS (
+    SELECT a.vault_id
+    FROM vaults AS a
+    WHERE a.vault_id = $1
+      AND a.state = 'joining'
+      AND NOT EXISTS (
+          SELECT 1
+          FROM vault_versions AS v
+          JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+          WHERE v.vault_id = a.vault_id
+            AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
+      AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
+      AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
+), invitations AS (
+    DELETE FROM vault_invitations
+    WHERE vault_invitations.vault_id IN (SELECT target.vault_id FROM target)
+    RETURNING vault_invitations.vault_hash
+), versions AS (
+    DELETE FROM vault_versions
+    WHERE vault_versions.vault_id IN (SELECT target.vault_id FROM target)
+    RETURNING vault_versions.vault_hash
+), lineage AS (
+    -- A held lineage is written without the vault lock, so another unit may
+    -- hold its row; this statement runs under a bound lock and passes over
+    -- such a row rather than wait for it. A lineage left behind is one for a
+    -- vault with no row, which the held lineages admit and bound.
+    DELETE FROM vault_pending_lineages
+    WHERE vault_pending_lineages.vault_id IN (
+        SELECT held.vault_id FROM vault_pending_lineages AS held
+        WHERE held.vault_id IN (SELECT target.vault_id FROM target)
+        FOR UPDATE SKIP LOCKED)
+    RETURNING vault_pending_lineages.vault_id
+)
+DELETE FROM vaults
+WHERE vaults.vault_id IN (SELECT target.vault_id FROM target)
+`
+
+// Deletes a joining vault whole (its invitations, versions and held lineage,
+// then the row), checking again, once its row is locked, that it is still
+// joining and carries no decision of either kind.
+func (q *Queries) VaultDeleteUndecidedJoining(ctx context.Context, db DBTX, vaultID uuid.UUID) (int64, error) {
+	result, err := db.Exec(ctx, vaultDeleteUndecidedJoining, vaultID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const vaultExpireSweep = `-- name: VaultExpireSweep :execrows
@@ -61,7 +178,7 @@ func (q *Queries) VaultExpireSweep(ctx context.Context, db DBTX, arg VaultExpire
 }
 
 const vaultFindByVaultHash = `-- name: VaultFindByVaultHash :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
 WHERE vault_hash = $1
 `
@@ -83,12 +200,15 @@ func (q *Queries) VaultFindByVaultHash(ctx context.Context, db DBTX, vaultHash s
 		&i.DecidedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FinalSequence,
+		&i.Membership,
+		&i.RestoredFromBackup,
 	)
 	return i, err
 }
 
 const vaultFindByVaultID = `-- name: VaultFindByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
 WHERE vault_id = $1
 `
@@ -110,12 +230,15 @@ func (q *Queries) VaultFindByVaultID(ctx context.Context, db DBTX, vaultID uuid.
 		&i.DecidedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FinalSequence,
+		&i.Membership,
+		&i.RestoredFromBackup,
 	)
 	return i, err
 }
 
 const vaultGetLockByVaultID = `-- name: VaultGetLockByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
 WHERE vault_id = $1
 FOR UPDATE
@@ -138,6 +261,9 @@ func (q *Queries) VaultGetLockByVaultID(ctx context.Context, db DBTX, vaultID uu
 		&i.DecidedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FinalSequence,
+		&i.Membership,
+		&i.RestoredFromBackup,
 	)
 	return i, err
 }
@@ -163,7 +289,7 @@ INSERT INTO vaults (
     $8
 )
 ON CONFLICT DO NOTHING
-RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 `
 
 type VaultInsertParams struct {
@@ -203,14 +329,135 @@ func (q *Queries) VaultInsert(ctx context.Context, db DBTX, arg VaultInsertParam
 		&i.DecidedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FinalSequence,
+		&i.Membership,
+		&i.RestoredFromBackup,
 	)
 	return i, err
 }
 
+const vaultJoinChain = `-- name: VaultJoinChain :execrows
+UPDATE vaults
+SET state = 'joined',
+    final_sequence = $1::bigint,
+    updated_at = $2
+WHERE vaults.vault_id = $3
+  AND vaults.state = 'joining'
+  AND vaults.final_sequence = 0
+  AND EXISTS (
+      SELECT 1 FROM vault_versions AS v
+      WHERE v.vault_id = $3
+        AND v.sequence = $1::bigint
+        AND v.status = 'final')
+  AND EXISTS (
+      SELECT 1 FROM vault_versions AS v
+      JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+      WHERE v.vault_id = $3
+        AND i.manager_decision = 'accepted'
+        AND i.revoked_at IS NULL)
+`
+
+type VaultJoinChainParams struct {
+	Sequence  int64              `db:"sequence"`
+	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
+	VaultID   uuid.UUID          `db:"vault_id"`
+}
+
+// A joining vault joins the node's chain at the depth of the proposal that
+// became final: state and depth move together, as the vaults constraints
+// require, and only while an invitation of the vault carries the managers'
+// acceptance and no revocation, as the vaults guard requires.
+func (q *Queries) VaultJoinChain(ctx context.Context, db DBTX, arg VaultJoinChainParams) (int64, error) {
+	result, err := db.Exec(ctx, vaultJoinChain, arg.Sequence, arg.UpdatedAt, arg.VaultID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const vaultReplaceJoiningRoot = `-- name: VaultReplaceJoiningRoot :one
+WITH replaced AS (
+    UPDATE vaults
+    SET vault_hash = $1,
+        manifest_canonical = $2,
+        received_at = $3,
+        expires_at = $4,
+        updated_at = $3
+    WHERE vaults.vault_id = $5
+      AND vaults.state = 'joining'
+      AND vaults.vault_hash <> $1
+      AND NOT EXISTS (
+          SELECT 1 FROM vault_versions AS v
+          JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+          WHERE v.vault_id = $5
+            AND i.manager_decision IS NOT NULL)
+      AND NOT EXISTS (
+          SELECT 1 FROM vault_versions AS v
+          JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+          WHERE v.vault_id = $5
+            AND i.node_rejected_at IS NOT NULL
+            AND NOT (v.expires_at <= $6 AND i.node_rejected_at <= $6))
+    RETURNING vaults.vault_id
+), forgotten AS (
+    DELETE FROM vault_invitations
+    WHERE vault_invitations.vault_id IN (SELECT replaced.vault_id FROM replaced)
+      AND vault_invitations.node_rejected_at IS NOT NULL
+      AND vault_invitations.manager_decision IS NULL
+    RETURNING vault_invitations.vault_hash
+), dropped AS (
+    DELETE FROM vault_versions
+    WHERE vault_versions.vault_id IN (SELECT replaced.vault_id FROM replaced)
+      AND (vault_versions.status = 'provisional'
+           OR vault_versions.vault_hash IN (SELECT forgotten.vault_hash FROM forgotten))
+    RETURNING vault_versions.vault_hash
+)
+SELECT count(*) FROM replaced
+`
+
+type VaultReplaceJoiningRootParams struct {
+	VaultHash         string             `db:"vault_hash"`
+	ManifestCanonical []byte             `db:"manifest_canonical"`
+	UpdatedAt         pgtype.Timestamptz `db:"updated_at"`
+	ExpiresAt         pgtype.Timestamptz `db:"expires_at"`
+	VaultID           uuid.UUID          `db:"vault_id"`
+	Cutoff            pgtype.Timestamptz `db:"cutoff"`
+}
+
+// A joining vault whose managers decided nothing takes a different first
+// version, and loses every lineage entry it stored on the previous one.
+// "Decided" means a manager decision on one of its invitations: that is when
+// the managers anchored the first version. The eviction statements spare more
+// (removal records, acceptances known only by hash), because they delete the
+// vault, and with it those decisions, rather than replace its root.
+//
+// A proposal the node rejected on its own rests on the first version and the
+// lineage entries it was judged on, and the node keeps that rejection until
+// both the proposal's deadline and the rejection lie at or before the cutoff
+// (the caller's clock less the retention; the eviction statements use the
+// same cutoff). While one is kept the first version is not replaced. Once
+// none is, those proposals go with their invitations together with the
+// lineage entries: past the cutoff a forgotten rejection can no longer be
+// followed by an acceptance of the same version. A proposal with no decision
+// of either kind is given up by the caller before this statement.
+func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg VaultReplaceJoiningRootParams) (int64, error) {
+	row := db.QueryRow(ctx, vaultReplaceJoiningRoot,
+		arg.VaultHash,
+		arg.ManifestCanonical,
+		arg.UpdatedAt,
+		arg.ExpiresAt,
+		arg.VaultID,
+		arg.Cutoff,
+	)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const vaultSelectAll = `-- name: VaultSelectAll :many
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
 FROM vaults
-WHERE coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[])
+WHERE state <> 'joining'
+  AND (coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[]))
 ORDER BY
     CASE WHEN $2::text = 'received_at' AND NOT $3::boolean
         THEN received_at END ASC,
@@ -237,6 +484,9 @@ type VaultSelectAllParams struct {
 	PageLimit  int64    `db:"page_limit"`
 }
 
+// The managers' vault list and its total. A vault this node is only joining
+// through a later version is not one of its vaults: it is listed only through
+// the invitations to its proposals, whatever states the filter names.
 func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAllParams) ([]Vault, error) {
 	rows, err := db.Query(ctx, vaultSelectAll,
 		arg.States,
@@ -266,6 +516,9 @@ func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAl
 			&i.DecidedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.FinalSequence,
+			&i.Membership,
+			&i.RestoredFromBackup,
 		); err != nil {
 			return nil, err
 		}
@@ -275,6 +528,109 @@ func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAl
 		return nil, err
 	}
 	return items, nil
+}
+
+const vaultSelectRestored = `-- name: VaultSelectRestored :many
+SELECT vault_id
+FROM vaults
+WHERE restored_from_backup
+  AND membership <> 'replaced'
+ORDER BY vault_id
+`
+
+// The vaults marked as restored whose lineage the node asks for. A vault the
+// node gave up its seat in is left out: the node has nothing to learn there.
+func (q *Queries) VaultSelectRestored(ctx context.Context, db DBTX) ([]uuid.UUID, error) {
+	rows, err := db.Query(ctx, vaultSelectRestored)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var vault_id uuid.UUID
+		if err := rows.Scan(&vault_id); err != nil {
+			return nil, err
+		}
+		items = append(items, vault_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const vaultSetMembership = `-- name: VaultSetMembership :execrows
+UPDATE vaults
+SET membership = $1,
+    updated_at = $2
+WHERE vault_id = $3
+  AND membership <> $1
+  AND membership <> 'replaced'
+`
+
+type VaultSetMembershipParams struct {
+	Membership string             `db:"membership"`
+	UpdatedAt  pgtype.Timestamptz `db:"updated_at"`
+	VaultID    uuid.UUID          `db:"vault_id"`
+}
+
+// A seat given up stays given up.
+func (q *Queries) VaultSetMembership(ctx context.Context, db DBTX, arg VaultSetMembershipParams) (int64, error) {
+	result, err := db.Exec(ctx, vaultSetMembership, arg.Membership, arg.UpdatedAt, arg.VaultID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const vaultSetRestoredFromBackup = `-- name: VaultSetRestoredFromBackup :execrows
+UPDATE vaults
+SET restored_from_backup = $1,
+    updated_at = $2
+WHERE vault_id = $3
+  AND restored_from_backup <> $1
+`
+
+type VaultSetRestoredFromBackupParams struct {
+	RestoredFromBackup bool               `db:"restored_from_backup"`
+	UpdatedAt          pgtype.Timestamptz `db:"updated_at"`
+	VaultID            uuid.UUID          `db:"vault_id"`
+}
+
+func (q *Queries) VaultSetRestoredFromBackup(ctx context.Context, db DBTX, arg VaultSetRestoredFromBackupParams) (int64, error) {
+	result, err := db.Exec(ctx, vaultSetRestoredFromBackup, arg.RestoredFromBackup, arg.UpdatedAt, arg.VaultID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const vaultUndecidedJoiningVictim = `-- name: VaultUndecidedJoiningVictim :one
+SELECT a.vault_id
+FROM vaults AS a
+WHERE a.state = 'joining'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM vault_versions AS v
+      JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
+      WHERE v.vault_id = a.vault_id
+        AND (i.manager_decision IS NOT NULL OR i.node_rejected_at IS NOT NULL OR i.revoked_at IS NOT NULL))
+  AND NOT EXISTS (SELECT 1 FROM vault_removal_records AS r WHERE r.vault_id = a.vault_id)
+  AND NOT EXISTS (SELECT 1 FROM vault_hash_only_acceptances AS h WHERE h.vault_id = a.vault_id)
+  AND NOT (a.vault_id::text = ANY ($1::text[]))
+ORDER BY a.created_at, a.vault_id
+LIMIT 1
+FOR UPDATE OF a SKIP LOCKED
+`
+
+// The oldest created of those vaults; its row is locked, and a vault another
+// transaction holds, or this call already tried and kept, is passed over.
+func (q *Queries) VaultUndecidedJoiningVictim(ctx context.Context, db DBTX, tried []string) (uuid.UUID, error) {
+	row := db.QueryRow(ctx, vaultUndecidedJoiningVictim, tried)
+	var vault_id uuid.UUID
+	err := row.Scan(&vault_id)
+	return vault_id, err
 }
 
 const vaultUpdateDecision = `-- name: VaultUpdateDecision :execrows

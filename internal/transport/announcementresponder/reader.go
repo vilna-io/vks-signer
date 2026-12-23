@@ -21,12 +21,13 @@ func (s *session) readLoop(ctx context.Context) error {
 	for {
 		frame, err := s.stream.Recv()
 		if err != nil {
-			// A payload that did not decode inside a class this contract DOES
-			// declare is one frame refused, not a session ended: the class
-			// survived the failure, so the answer can be scoped to it. A hello
-			// or a refusal is the exception: inside a session it is out of
-			// place whether or not it decoded (classifyReadFailure).
-			if !handshakeKind(frame.Kind) && errors.Is(err, pairing.ErrUndecodableFrame) {
+			// A frame the contract refuses is one frame refused, not a session
+			// ended: when its class survived the failure the answer is scoped
+			// to it, and a frame with no class this build handles is answered
+			// as unsupported. A hello or a refusal is the exception: inside a
+			// session it is out of place whether or not it decoded
+			// (classifyReadFailure).
+			if !handshakeKind(frame.Kind) && refusedByContract(err) {
 				s.lastInbound.Store(s.clock().UnixNano())
 				s.refuseFrame(ctx, frame, err)
 
@@ -45,8 +46,15 @@ func (s *session) readLoop(ctx context.Context) error {
 	}
 }
 
+// refusedByContract reports a read failure that names one frame the relay
+// contract refuses, rather than the stream it arrived on.
+func refusedByContract(err error) bool {
+	return errors.Is(err, pairing.ErrUndecodableFrame) || errors.Is(err, pairing.ErrUnmappableFrame)
+}
+
 // refuseFrame answers a frame whose payload did not decode, scoped to the
-// class the adapter preserved through the failure.
+// class the adapter preserved through the failure. A frame that kept no class
+// this build handles is answered as unsupported, as a well-formed one is.
 //
 // An envelope is answered with the attempt-terminal INVALID_ENVELOPE the V1
 // table names, carrying every correlation value that survived decoding -- an
@@ -57,6 +65,12 @@ func (s *session) readLoop(ctx context.Context) error {
 // re-announces whatever is still due, which is exactly what an unanswered
 // control already means.
 func (s *session) refuseFrame(ctx context.Context, frame pairing.HubFrame, cause error) {
+	if frame.Kind == pairing.HubFrameUnknown || frame.Kind == "" {
+		s.refuseUnknown(ctx, frame.Kind)
+
+		return
+	}
+
 	if frame.Kind != pairing.HubFrameEnvelope || frame.Envelope == nil {
 		s.logDroppedControl(frame, cause)
 
@@ -101,16 +115,13 @@ func (s *session) refuseFrame(ctx context.Context, frame pairing.HubFrame, cause
 }
 
 // classifyReadFailure treats a hello or a refusal that did not decode as the
-// out-of-place handshake frame it still is, which ends the session, and any
-// other session frame the adapter could not map as process-terminal.
-// Clean closure, cancellation, and connection failures remain reconnectable.
+// out-of-place handshake frame it still is, which ends the session. Clean
+// closure, cancellation and connection failures end the session too, and the
+// worker reconnects. Nothing read from the Hub ends the process: a frame the
+// contract refuses never reaches this (readLoop refuses it and reads on).
 func (*session) classifyReadFailure(ctx context.Context, frame pairing.HubFrame, err error) error {
 	if handshakeKind(frame.Kind) {
 		return handshakeFrameInSession(frame.Kind)
-	}
-
-	if errors.Is(err, pairing.ErrUnmappableFrame) {
-		return terminalWrap(err)
 	}
 
 	// A read that failed because the session was cancelled is the stop, not a
@@ -230,6 +241,12 @@ func handshakeFrameInSession(kind pairing.HubFrameKind) error {
 // authoritative session for this identity. That ends the session and mutates
 // no domain state; it never ends the process,
 // because the next connection fences a higher generation and wins.
+//
+// A beat naming another SIGNER ends the session as well, and it is logged at
+// Error: the peer speaks on this stream as if to somebody else, so nothing
+// more it sends on it can be taken as meant for this signer. The process
+// stays up: the next connection proves both identities afresh, and a Hub
+// that keeps confusing them is paced by the reconnect backoff.
 func (s *session) acceptHeartbeat(beat *pairing.Heartbeat) error {
 	if beat.SessionGeneration != s.generation {
 		return werr.Wrapf(
@@ -240,26 +257,25 @@ func (s *session) acceptHeartbeat(beat *pairing.Heartbeat) error {
 		)
 	}
 
-	// Not the same failure as the one above, and the difference is the whole
-	// point of the pinned identity: a beat for ANOTHER generation says this
-	// stream lost a race it is allowed to lose, while a beat for another
-	// SIGNER says the peer believes it is talking to somebody else, inside a
-	// session whose handshake already verified. That is a pinned
-	// session-identity failure, and it fails closed: reconnecting cannot
-	// repair it and would keep this signer attached to a Hub that is
-	// confusing identities.
+	// Not the same failure as the one above: a beat for ANOTHER generation
+	// says this stream lost a race it is allowed to lose, while a beat for
+	// another SIGNER says the peer believes it is talking to somebody else,
+	// inside a session whose handshake already verified.
 	if beat.SignerID != s.signerID {
-		return terminal("the Hub beat for signer %s on signer %s's stream", beat.SignerID, s.signerID)
+		return werr.Wrapf(errHubDisownedSession,
+			"the Hub beat for signer %s on signer %s's stream", beat.SignerID, s.signerID)
 	}
 
 	return nil
 }
 
-// acceptProtocolError applies the protocol's code-to-action mapping. Trust and
-// contract failures end the process; preemption ends the session; attempt codes
-// are handed to workers without terminating unrelated work. UNSUPPORTED_MESSAGE
-// and a code this build does not declare are logged and change nothing. No
-// arm answers: a protocol error is never answered with one.
+// acceptProtocolError applies the protocol's code-to-action mapping. The two
+// codes that say the Hub will not serve this signer end the session, logged at
+// Error; preemption ends the session; attempt codes are handed to workers
+// without terminating unrelated work. UNSUPPORTED_MESSAGE and a code this
+// build does not declare are logged and change nothing. No code ends the
+// process: whatever the Hub says, the next connection asks it again. No arm
+// answers: a protocol error is never answered with one.
 //
 // Never copy untrusted peer message text into errors or logs. Codes and
 // correlation identifiers provide the required local context. The adapter
@@ -273,9 +289,8 @@ func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
 
 	switch peer.Code {
 	case pairing.ErrorUnsupportedProtocol, pairing.ErrorIdentityMismatch:
-		return terminalWrap(
-			werr.Wrapf(errorFromRelayCode(peer.Code), "the Hub refused this session with %s", peer.Code),
-		)
+		return werr.Wrapf(errors.Join(errHubDisownedSession, errorFromRelayCode(peer.Code)),
+			"the Hub refused this session with %s", peer.Code)
 	case pairing.ErrorSessionPreempted:
 		return werr.Wrapf(errSessionSuperseded, "%s", peer.Code)
 	case pairing.ErrorStaleAttempt, pairing.ErrorAttemptExpired, pairing.ErrorEnvelopeReplay,
@@ -308,12 +323,10 @@ func (s *session) acceptProtocolError(peer *pairing.ProtocolError) error {
 
 		return nil
 	// The adapter refuses an error frame carrying no code at all, so this arm
-	// is unreachable from the wire. It is spelled out rather than left to the
-	// refusal below because the enum's zero value is also what an
-	// uninitialised local ProtocolError would hold, and "no code" deserves to
-	// be named as that rather than as a code outside the contract.
+	// is unreachable from the wire. Were one to arrive, it says nothing this
+	// signer can act on and is dropped like a code a later contract added.
 	case pairing.ErrorUnspecified:
-		return terminalWrap(werr.Wrapf(errorFromRelayCode(peer.Code), "the Hub sent an error frame with no code"))
+		fallthrough
 	default:
 		// A later contract's code. Its number is all this build can say
 		// about it, and the name would only read UNKNOWN.
@@ -597,6 +610,12 @@ const (
 	maxLoggedRefusals  = 8
 	refusalLogInterval = 1024
 )
+
+// errHubDisownedSession ends a session in which the Hub, after the handshake,
+// said it will not serve this signer or spoke as if to another signer. Neither
+// can be continued past on this stream, and a reconnect alone may not repair
+// it, so the supervisor logs it at Error; it never ends the process.
+var errHubDisownedSession = errors.New("the Hub disowned this session")
 
 // errSessionSuperseded ends a session that is no longer the authoritative one.
 // It is an ordinary reconnect and mutates nothing.

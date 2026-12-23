@@ -54,6 +54,21 @@ type SignerFrame struct {
 	RelayAccepted    *RelayReceipt
 	Error            *ProtocolError
 	DirectoryRequest *SignerDirectoryRequest
+	LineageRequest   *VaultLineageRequest
+	ConflictReport   *VaultConflictReport
+}
+
+// VaultLineageRequest asks the Hub for the complete lineage of one vault.
+type VaultLineageRequest struct {
+	VaultID ids.VaultID
+}
+
+// VaultConflictReport is this signer's report of two versions of one vault at
+// the same depth: its own final version there, and a version withdrawn for it,
+// each with all its signed decisions. The report is unsigned; the decisions
+// inside are the proof.
+type VaultConflictReport struct {
+	Own, Conflicting VaultVersionFrame
 }
 
 // SignerDirectoryRequest carries only correlation and crypto signer identities.

@@ -47,15 +47,17 @@ import (
 // It validates nothing beyond the shape of the encoding: a decoded
 // certificate is untrusted input that has been parsed, not a certificate
 // anyone has accepted. Verify is the caller's next call, and it is Verify's
-// fifteen checks -- not this function -- that decide whether the thing is
+// checks -- not this function -- that decide whether the thing is
 // true.
 //
 // Version is the one exception, and it is not a validation. The field order
-// read below is version 1's field order, so continuing past a foreign
-// version would decode later fields into the wrong Go fields and hand the
-// caller a plausible-looking certificate that nobody ever wrote. It refuses
-// with ErrUnsupported, and so does every nested artifact that carries a
-// version of its own.
+// read is chosen by the version: layout 1 or layout 2 (decodeCertificateV2).
+// Continuing past a foreign version would decode later fields into the wrong
+// Go fields and hand the caller a plausible-looking certificate that nobody
+// ever wrote. It refuses any other version with ErrUnsupported, and so does
+// every nested artifact that carries a version of its own. A layout-1
+// certificate embeds only a layout-1 vault manifest; another is refused with
+// ErrUnsupported.
 //
 // Input arrives from an untrusted hub, or from a file an operator was handed
 // by somebody else, so nothing here panics: every malformed shape is an
@@ -68,9 +70,32 @@ func DecodeAccountCertificate(canonicalBytes []byte) (*AccountCertificate, error
 		return nil, fmt.Errorf("%w: decoding an account certificate: %w", ErrInvalid, err)
 	}
 
+	version, err := dec.Uint64()
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading the certificate version: %w", ErrInvalid, err)
+	}
+
+	switch version {
+	case AccountCertificateVersion1:
+		return decodeCertificateV1(dec)
+	case AccountCertificateVersion2:
+		return decodeCertificateV2(dec)
+	}
+
+	return nil, fmt.Errorf(
+		"%w: certificate version %d, want one of %v", ErrUnsupported, version, accountCertificateLayouts)
+}
+
+// decodeCertificateV1 reads the fields of a layout-1 certificate after its
+// version.
+func decodeCertificateV1(dec *canonical.Decoder) (*AccountCertificate, error) {
 	var cert AccountCertificate
 
-	err = decodeCertificateHeader(dec, &cert)
+	// The constant, not the value just read: what this field ends up
+	// holding is this package's own value, and naming it says so.
+	cert.Version = AccountCertificateVersion1
+
+	err := decodeCertificateHeader(dec, &cert)
 	if err != nil {
 		return nil, err
 	}
@@ -98,22 +123,11 @@ func DecodeAccountCertificate(canonicalBytes []byte) (*AccountCertificate, error
 	return &cert, nil
 }
 
-// decodeCertificateHeader reads the version, the account id and the two
-// embedded manifests.
+// decodeCertificateHeader reads the account id and the two embedded
+// manifests that follow the version of either layout. A layout-1
+// certificate embeds only a layout-1 vault manifest.
 func decodeCertificateHeader(dec *canonical.Decoder, cert *AccountCertificate) error {
-	version, err := dec.Uint64()
-	if err != nil {
-		return fmt.Errorf("%w: reading the certificate version: %w", ErrInvalid, err)
-	}
-
-	if version != AccountCertificateVersion {
-		return fmt.Errorf(
-			"%w: certificate version %d, want %d", ErrUnsupported, version, AccountCertificateVersion)
-	}
-
-	// The constant, not the variable just proved equal to it: what this field
-	// ends up holding is this package's own value, and naming it says so.
-	cert.Version = AccountCertificateVersion
+	var err error
 
 	cert.AccountID, err = decodeUUIDField(dec, "account_id")
 	if err != nil {
@@ -127,6 +141,13 @@ func decodeCertificateHeader(dec *canonical.Decoder, cert *AccountCertificate) e
 	vault, err := DecodeVaultManifest(raw)
 	if err != nil {
 		return fmt.Errorf("reading the embedded vault manifest: %w", err)
+	}
+
+	// A layout-1 certificate embeds only a layout-1 vault manifest.
+	if cert.Version == AccountCertificateVersion1 && vault.Version != VaultManifestVersion1 {
+		return fmt.Errorf(
+			"%w: a layout-%d certificate embeds vault manifest layout %d, want %d", ErrUnsupported,
+			cert.Version, vault.Version, VaultManifestVersion1)
 	}
 	cert.VaultManifest = *vault
 
@@ -166,9 +187,30 @@ func decodeCertificateSummary(dec *canonical.Decoder, cert *AccountCertificate) 
 }
 
 // decodeCertificateBody reads the five fields between the key epoch and the
-// timestamp: the DKG attempt id, the account key and address, the DKG
-// attestations and the activation tests.
+// timestamp of layout 1: the DKG attempt id, the account key and address,
+// the DKG attestations and the activation tests.
 func decodeCertificateBody(dec *canonical.Decoder, cert *AccountCertificate) error {
+	err := decodeCertificateKey(dec, cert)
+	if err != nil {
+		return err
+	}
+
+	elems, err := dec.Repeated()
+	if err != nil {
+		return fmt.Errorf("%w: reading the DKG attestation list: %w", ErrInvalid, err)
+	}
+
+	cert.DKGAttestations, err = decodeDKGAttestations(elems)
+	if err != nil {
+		return err
+	}
+
+	return decodeCertificateActivationTests(dec, cert)
+}
+
+// decodeCertificateKey reads the attempt id, the account public key and the
+// address, which both layouts write after the key epoch.
+func decodeCertificateKey(dec *canonical.Decoder, cert *AccountCertificate) error {
 	var err error
 
 	cert.DKGAttemptID, err = decodeUUIDField(dec, "dkg_attempt_id")
@@ -188,17 +230,13 @@ func decodeCertificateBody(dec *canonical.Decoder, cert *AccountCertificate) err
 		return fmt.Errorf("%w: reading address: %w", ErrInvalid, err)
 	}
 
+	return nil
+}
+
+// decodeCertificateActivationTests reads the activation test list of either
+// layout.
+func decodeCertificateActivationTests(dec *canonical.Decoder, cert *AccountCertificate) error {
 	elems, err := dec.Repeated()
-	if err != nil {
-		return fmt.Errorf("%w: reading the DKG attestation list: %w", ErrInvalid, err)
-	}
-
-	cert.DKGAttestations, err = decodeDKGAttestations(elems)
-	if err != nil {
-		return err
-	}
-
-	elems, err = dec.Repeated()
 	if err != nil {
 		return fmt.Errorf("%w: reading the activation test list: %w", ErrInvalid, err)
 	}

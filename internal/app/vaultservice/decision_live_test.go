@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -51,8 +52,10 @@ func TestDecisionAndItsAuditEventCommitTogether(t *testing.T) {
 	stored := live.read(t, invited.VaultID)
 	require.Equal(t, vault.StateAccepted, stored.State)
 	require.Equal(t, vault.DecisionSourceManager, stored.Acceptance.Source)
-	require.Equal(t, view.ToVaultView(stored), decided.Item,
+	require.Equal(t, live.invitation(t, invited.VaultID), decided.Item,
 		"the answer is not the row the decision committed")
+	require.Equal(t, "accepted", decided.Item.State)
+	require.Equal(t, null.From(stored.Acceptance.DecidedAt), decided.Item.DecidedAt)
 
 	events := live.auditEvents(t)
 	require.Len(t, events, 1)
@@ -105,7 +108,7 @@ func TestARepeatedDecisionWritesNoSecondAuditEvent(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, first, second, "the repeat answered with something other than the stored decision")
-	require.Equal(t, view.ToVaultView(live.read(t, invited.VaultID)), first.Item)
+	require.Equal(t, live.invitation(t, invited.VaultID), first.Item)
 	require.Len(t, live.auditEvents(t), 1)
 	require.Equal(t, 1, live.identity.signCalls, "a repeat produced a second signature")
 }
@@ -181,7 +184,7 @@ func TestTheFirstDecisionResponseRendersIdenticallyToEveryLaterRead(t *testing.T
 
 	reread := live.read(t, invited.VaultID)
 
-	found, err := live.service.Find(t.Context(), invited.VaultID)
+	found, err := live.service.FindInvitation(t.Context(), live.service.principal, ids.InvitationID(invited.VaultID))
 	require.NoError(t, err)
 
 	// The premise the first answer rests on, pinned where it is used: the
@@ -252,6 +255,8 @@ func newLiveVaults(
 			identity:     identity,
 			manager:      manager,
 			repo:         repo,
+			invitations:  postgres.NewVaultVersionRepo(handle),
+			accounts:     postgres.NewAccountRepo(handle),
 			respMapper:   vaultservice.NewRespMapper(),
 			now:          now,
 		}),
@@ -282,6 +287,17 @@ func (l *liveVaults) seedInvited(t *testing.T) *vault.Vault {
 	require.NoError(t, err)
 
 	return value
+}
+
+// invitation is the invitation to a vault's first version as the managers'
+// list shows it.
+func (l *liveVaults) invitation(t *testing.T, vaultID ids.VaultID) view.InvitationView {
+	t.Helper()
+
+	found, err := l.service.FindInvitation(t.Context(), l.service.principal, ids.InvitationID(vaultID))
+	require.NoError(t, err)
+
+	return found.Item
 }
 
 func (l *liveVaults) read(t *testing.T, vaultID ids.VaultID) *vault.Vault {

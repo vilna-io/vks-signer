@@ -75,6 +75,22 @@ const (
 	EventTypeVaultRejected EventType = "vault_rejected"
 	// EventTypeVaultExpired is a EventType of type VaultExpired.
 	EventTypeVaultExpired EventType = "vault_expired"
+	// EventTypeVaultVersionAccepted is a EventType of type VaultVersionAccepted.
+	EventTypeVaultVersionAccepted EventType = "vault_version_accepted"
+	// EventTypeVaultVersionRejected is a EventType of type VaultVersionRejected.
+	EventTypeVaultVersionRejected EventType = "vault_version_rejected"
+	// EventTypeVaultVersionRevoked is a EventType of type VaultVersionRevoked.
+	EventTypeVaultVersionRevoked EventType = "vault_version_revoked"
+	// EventTypeVaultVersionFinal is a EventType of type VaultVersionFinal.
+	EventTypeVaultVersionFinal EventType = "vault_version_final"
+	// EventTypeVaultVersionWithdrawn is a EventType of type VaultVersionWithdrawn.
+	EventTypeVaultVersionWithdrawn EventType = "vault_version_withdrawn"
+	// EventTypeVaultConflictRecorded is a EventType of type VaultConflictRecorded.
+	EventTypeVaultConflictRecorded EventType = "vault_conflict_recorded"
+	// EventTypeVaultRemovalRecorded is a EventType of type VaultRemovalRecorded.
+	EventTypeVaultRemovalRecorded EventType = "vault_removal_recorded"
+	// EventTypeVaultReplaced is a EventType of type VaultReplaced.
+	EventTypeVaultReplaced EventType = "vault_replaced"
 	// EventTypeAccountCreated is a EventType of type AccountCreated.
 	EventTypeAccountCreated EventType = "account_created"
 	// EventTypeAccountStateChanged is a EventType of type AccountStateChanged.
@@ -137,6 +153,14 @@ func EventTypeValues() []EventType {
 		EventTypeVaultAccepted,
 		EventTypeVaultRejected,
 		EventTypeVaultExpired,
+		EventTypeVaultVersionAccepted,
+		EventTypeVaultVersionRejected,
+		EventTypeVaultVersionRevoked,
+		EventTypeVaultVersionFinal,
+		EventTypeVaultVersionWithdrawn,
+		EventTypeVaultConflictRecorded,
+		EventTypeVaultRemovalRecorded,
+		EventTypeVaultReplaced,
 		EventTypeAccountCreated,
 		EventTypeAccountStateChanged,
 		EventTypeAccountRefusedMaxAccounts,
@@ -185,6 +209,14 @@ var _EventTypeValue = map[string]EventType{
 	"vault_accepted":               EventTypeVaultAccepted,
 	"vault_rejected":               EventTypeVaultRejected,
 	"vault_expired":                EventTypeVaultExpired,
+	"vault_version_accepted":       EventTypeVaultVersionAccepted,
+	"vault_version_rejected":       EventTypeVaultVersionRejected,
+	"vault_version_revoked":        EventTypeVaultVersionRevoked,
+	"vault_version_final":          EventTypeVaultVersionFinal,
+	"vault_version_withdrawn":      EventTypeVaultVersionWithdrawn,
+	"vault_conflict_recorded":      EventTypeVaultConflictRecorded,
+	"vault_removal_recorded":       EventTypeVaultRemovalRecorded,
+	"vault_replaced":               EventTypeVaultReplaced,
 	"account_created":              EventTypeAccountCreated,
 	"account_state_changed":        EventTypeAccountStateChanged,
 	"account_refused_max_accounts": EventTypeAccountRefusedMaxAccounts,

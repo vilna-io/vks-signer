@@ -43,8 +43,13 @@ func (b *backlog) ExpireSweep(_ context.Context, _ time.Time, limit int32) (int6
 
 const batchSize = 10
 
-func sweeper(transactions, vaults *backlog) *expirysweep.Sweeper {
-	return expirysweep.New(transactions, vaults, time.Now, batchSize, time.Second, nil)
+func sweeper(transactions, vaults *backlog, versions ...expirysweep.VersionStore) *expirysweep.Sweeper {
+	var later expirysweep.VersionStore = &backlog{}
+	if len(versions) > 0 {
+		later = versions[0]
+	}
+
+	return expirysweep.New(transactions, vaults, later, time.Now, batchSize, time.Second, nil)
 }
 
 // A backlog larger than one batch is drained by bounded statements: no
@@ -105,4 +110,73 @@ func TestASweepStopsDrainingWhenItsContextEnds(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, int64(10), result.Transactions, "the drain went on after its context ended")
 	require.Len(t, transactions.limits, 1)
+}
+
+// The later versions of vaults are the sweep's third kind: drained like the
+// others, independent of them, and counted in the total.
+func TestASweepDrainsTheLaterVersionsAndCountsThemInTheTotal(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("the database is away")
+	versions := &backlog{due: 13}
+
+	result, err := sweeper(&backlog{err: failure}, &backlog{due: 2}, versions).Sweep(t.Context())
+
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, expirysweep.Result{Transactions: 0, Vaults: 2, Versions: 13}, result)
+	require.Equal(t, int64(15), result.Total())
+	require.Equal(t, []int32{10, 10}, versions.limits)
+
+	result, err = sweeper(&backlog{}, &backlog{}, &backlog{err: failure}).Sweep(t.Context())
+	require.ErrorIs(t, err, failure)
+	require.ErrorContains(t, err, "later vault versions")
+	require.Zero(t, result.Total())
+}
+
+// The liveness window leaves room for one statement of each kind.
+func TestTheLivenessWindowCoversOneStatementOfEachKind(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, time.Minute+3*time.Second+expirysweep.LivenessMargin,
+		expirysweep.LivenessWindow(time.Minute, time.Second))
+}
+
+// stuck is a store whose first due row always fails: each statement retires
+// the others up to its limit and reports the failure beside them.
+type stuck struct {
+	mu     sync.Mutex
+	due    int64
+	limits []int32
+}
+
+var errStuck = errors.New("one invitation cannot be handled")
+
+func (s *stuck) ExpireSweep(_ context.Context, _ time.Time, limit int32) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.limits = append(s.limits, limit)
+
+	retired := min(s.due, int64(limit)-1)
+	s.due -= retired
+
+	return retired, errStuck
+}
+
+// A row that keeps failing neither hides what its statements retired nor
+// holds back the rows behind it: the drain goes on while a statement retires
+// something, counts it, reports the failure, and ends on the statement that
+// retired nothing.
+func TestAFailingRowDoesNotHoldBackTheBacklogBehindIt(t *testing.T) {
+	t.Parallel()
+
+	versions := &stuck{due: 25}
+
+	result, err := sweeper(&backlog{}, &backlog{}, versions).Sweep(t.Context())
+
+	require.ErrorIs(t, err, errStuck)
+	require.Equal(t, int64(25), result.Versions, "what the failing statements retired was not counted")
+	require.Equal(t, int64(25), result.Total())
+	require.Zero(t, versions.due, "the backlog behind the failing row was left for the next pass")
+	require.Equal(t, []int32{10, 10, 10, 10}, versions.limits)
 }

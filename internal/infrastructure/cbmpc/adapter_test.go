@@ -2,7 +2,9 @@ package cbmpc_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -10,14 +12,18 @@ import (
 	"testing"
 	"time"
 
+	cbmpclib "github.com/coinbase/cb-mpc-go/pkg/mpc"
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	secp256k1ecdsa "github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
+	coresecp256k1 "github.com/vilna-io/vks-core/secp256k1"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
@@ -97,6 +103,86 @@ func demoRule() accessrule.Rule {
 	}
 }
 
+// demoVaultID is the vault every version built by versionOf belongs to.
+//
+//nolint:gochecknoglobals // a fixed test identity, read only
+var demoVaultID = uuid.MustParse("00000000-0000-7000-8000-0000000000a0")
+
+// The window every test version carries. Validate compares the window's own
+// ends and reads no clock, so fixed instants keep every version, and its
+// hash, the same from run to run.
+const (
+	versionCreatedAtUnixMs = 1_766_000_000_000
+	versionExpiresAtUnixMs = versionCreatedAtUnixMs + 24*60*60*1000
+)
+
+// demoVersion is the demo vault as the layout-1 manifest its managers
+// accepted: demoRoster under demoRule.
+func demoVersion() artifacts.VaultManifest { return versionOf(demoRule()) }
+
+// versionOf is the layout-1 vault manifest whose participants are exactly the
+// signers rule names, in the ascending order Validate demands, with
+// fingerprints derived from each id. It does not validate what it builds: a
+// test that hands the backend an invalid version does so on purpose.
+func versionOf(rule accessrule.Rule) artifacts.VaultManifest {
+	members := slices.Concat(rule.Required, rule.Optional)
+	slices.SortFunc(members, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+
+	participants := make([]artifacts.Participant, len(members))
+	for i, id := range members {
+		participants[i] = participantOf(id, "")
+	}
+
+	return artifacts.VaultManifest{
+		Version:           artifacts.VaultManifestVersion1,
+		VaultID:           demoVaultID,
+		Sequence:          0,
+		PreviousVaultHash: "",
+		Change:            "",
+		Participants:      participants,
+		AccessRule:        rule,
+		CreatedAtUnixMs:   versionCreatedAtUnixMs,
+		ExpiresAtUnixMs:   versionExpiresAtUnixMs,
+	}
+}
+
+// participantOf is one roster entry holding seat (empty in layout 1), with
+// two well-formed fingerprints derived from the id so that no two keys of
+// any version built here collide.
+func participantOf(id uuid.UUID, seat string) artifacts.Participant {
+	return artifacts.Participant{
+		SignerID:                 id,
+		Seat:                     seat,
+		IdentityKeyFingerprint:   fingerprintOf(id, "identity"),
+		EncryptionKeyFingerprint: fingerprintOf(id, "encryption"),
+	}
+}
+
+func fingerprintOf(id uuid.UUID, role string) identity.Fingerprint {
+	digest := sha256.Sum256(append(id[:], role...))
+
+	return identity.Fingerprint("sha256:" + hex.EncodeToString(digest[:]))
+}
+
+// framedUnder frames keyBlob under a header naming rule's signers by their
+// layout-1 names, which is how every material this adapter wrote for a
+// layout-1 vault is framed. The rule need not be valid: a header no vault
+// could have is one of the things these tests feed the backend.
+func framedUnder(rule accessrule.Rule, keyBlob []byte) cbmpc.Blob {
+	return cbmpc.EncodeBlobForTest(
+		layoutOneNames(rule.Required), layoutOneNames(rule.Optional), rule.Threshold, keyBlob,
+	)
+}
+
+func layoutOneNames(members []uuid.UUID) []string {
+	names := make([]string, len(members))
+	for i, id := range members {
+		names[i] = ids.PartyName(ids.SignerID(id))
+	}
+
+	return names
+}
+
 // TestDescriptorsListsExactlyTheBuiltSuites pins what this build reports it
 // can do, in both directions: every suite it names is one it actually links,
 // and every suite it does not name is refused rather than attempted.
@@ -170,10 +256,10 @@ func TestCreateShareRefusesUnknownSuiteBeforeAnyFrame(t *testing.T) {
 	roster := demoRoster()
 
 	_, err := cbmpc.New().CreateShare(t.Context(), cbmpc.CreateShareRequest{
-		Self:   roster[owner],
-		Roster: roster,
-		Access: demoRule(),
-		Suite:  unbuiltSuite,
+		Self:    roster[owner],
+		Roster:  roster,
+		Version: demoVersion(),
+		Suite:   unbuiltSuite,
 	}, refusingTransport{t: t})
 
 	require.Error(t, err)
@@ -182,10 +268,10 @@ func TestCreateShareRefusesUnknownSuiteBeforeAnyFrame(t *testing.T) {
 	// The empty suite is the shape a caller that forgot the field produces,
 	// and it must not be read as "whatever this build happens to run".
 	_, err = cbmpc.New().CreateShare(t.Context(), cbmpc.CreateShareRequest{
-		Self:   roster[owner],
-		Roster: roster,
-		Access: demoRule(),
-		Suite:  "",
+		Self:    roster[owner],
+		Roster:  roster,
+		Version: demoVersion(),
+		Suite:   "",
 	}, refusingTransport{t: t})
 
 	require.Error(t, err)
@@ -193,13 +279,13 @@ func TestCreateShareRefusesUnknownSuiteBeforeAnyFrame(t *testing.T) {
 
 	// And the same on the signing path, over material that is otherwise
 	// perfectly well framed.
-	material := secret.WrapBuf(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
+	material := secret.WrapBuf(framedUnder(demoRule(), []byte("KEYBLOB")))
 	defer material.Zero()
 
 	_, err = cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 		Self:          roster[owner],
 		Quorum:        []ids.SignerID{roster[owner], roster[limits]},
-		Access:        demoRule(),
+		Version:       demoVersion(),
 		Suite:         unbuiltSuite,
 		MaterialSuite: unbuiltSuite,
 		Requests:      probeRequests(),
@@ -336,13 +422,13 @@ func TestSignRefusesSuiteMismatchWithMaterialBinding(t *testing.T) {
 			// parent returns, and material zeroed by the parent's defer would
 			// be refused as a truncated header before the suite comparison.
 			// The framing is not what disagrees here.
-			material := secret.WrapBuf(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
+			material := secret.WrapBuf(framedUnder(demoRule(), []byte("KEYBLOB")))
 			defer material.Zero()
 
 			_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 				Self:          roster[owner],
 				Quorum:        []ids.SignerID{roster[owner], roster[limits]},
-				Access:        demoRule(),
+				Version:       demoVersion(),
 				Suite:         builtSuite,
 				MaterialSuite: sealed,
 				Requests:      probeRequests(),
@@ -389,13 +475,13 @@ func TestSignRefusesADuplicateOrNegativeRequestIndex(t *testing.T) {
 
 			// Framed inside the subtest, for the reason the suite test above
 			// gives: a parallel subtest outlives its parent's defer.
-			material := secret.WrapBuf(cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")))
+			material := secret.WrapBuf(framedUnder(demoRule(), []byte("KEYBLOB")))
 			defer material.Zero()
 
 			signatures, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 				Self:          roster[owner],
 				Quorum:        []ids.SignerID{roster[owner], roster[limits]},
-				Access:        demoRule(),
+				Version:       demoVersion(),
 				Suite:         builtSuite,
 				MaterialSuite: builtSuite,
 				Requests:      requests,
@@ -456,13 +542,13 @@ func TestSignRejectsMaterialWhoseHeaderDisagreesWithTheManifest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			material := secret.WrapBuf(cbmpc.EncodeBlobForTest(header, []byte("KEYBLOB")))
+			material := secret.WrapBuf(framedUnder(header, []byte("KEYBLOB")))
 			defer material.Zero()
 
 			_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 				Self:          roster[owner],
 				Quorum:        []ids.SignerID{roster[owner], roster[limits]},
-				Access:        demoRule(),
+				Version:       demoVersion(),
 				Suite:         builtSuite,
 				MaterialSuite: builtSuite,
 				Requests:      probeRequests(),
@@ -504,7 +590,7 @@ func TestPublicKeyRefusesAHeaderThatCannotDescribeItsOwnPartySet(t *testing.T) {
 	// EncodeBlobForTest frames exactly what CreateShare writes, which is what
 	// makes the golden test's subject the production framing rather than a
 	// test helper's.
-	intact := secret.WrapBuf(cbmpc.EncodeBlobForTest(demoRule(), keyBlob))
+	intact := secret.WrapBuf(framedUnder(demoRule(), keyBlob))
 	defer intact.Zero()
 
 	require.True(t, bytes.Equal(intact.Bytes(), original.Bytes()),
@@ -522,7 +608,7 @@ func TestPublicKeyRefusesAHeaderThatCannotDescribeItsOwnPartySet(t *testing.T) {
 	impossible := demoRule()
 	impossible.Threshold = 9
 
-	tampered := secret.WrapBuf(cbmpc.EncodeBlobForTest(impossible, keyBlob))
+	tampered := secret.WrapBuf(framedUnder(impossible, keyBlob))
 	defer tampered.Zero()
 
 	_, err = backend.PublicKey(t.Context(), builtSuite, tampered)
@@ -576,16 +662,27 @@ func TestCreateShareRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {
 		// cross-package classification a caller outside this package reads.
 		alsoCarries error
 	}{
-		"the rule does not describe the roster": {
+		"the roster names a signer the version does not seat": {
 			req: cbmpc.CreateShareRequest{
 				Self:   roster[owner],
 				Roster: roster,
 				Suite:  builtSuite,
-				Access: accessrule.Rule{
+				Version: versionOf(accessrule.Rule{
 					Required:  []uuid.UUID{roster[owner].UUID()},
 					Optional:  []uuid.UUID{roster[limits].UUID(), stranger.UUID()},
 					Threshold: 1,
-				},
+				}),
+			},
+			// The manager is in the roster and holds no seat in a version
+			// that seats a stranger instead: it has no name to be given.
+			want: cbmpc.ErrInvalidRoster,
+		},
+		"the roster leaves out a party of the version": {
+			req: cbmpc.CreateShareRequest{
+				Self:    roster[owner],
+				Roster:  []ids.SignerID{roster[owner], roster[limits]},
+				Suite:   builtSuite,
+				Version: demoVersion(),
 			},
 			// vks-core's own answer, propagated rather than relabelled.
 			want: accessrule.ErrRuleInvalid,
@@ -595,11 +692,11 @@ func TestCreateShareRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {
 				Self:   roster[owner],
 				Roster: roster,
 				Suite:  builtSuite,
-				Access: accessrule.Rule{
+				Version: versionOf(accessrule.Rule{
 					Required:  nil,
 					Optional:  []uuid.UUID{roster[owner].UUID(), roster[limits].UUID(), roster[manager].UUID()},
 					Threshold: 1,
-				},
+				}),
 			},
 			// vks-core accepts this rule and a DKG under it succeeds; what it
 			// produces is a key no quorum can ever sign with. The sentinel is
@@ -609,41 +706,36 @@ func TestCreateShareRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {
 		},
 		"this signer is not one of the parties": {
 			req: cbmpc.CreateShareRequest{
-				Self: stranger, Roster: roster, Access: demoRule(), Suite: builtSuite,
+				Self: stranger, Roster: roster, Version: demoVersion(), Suite: builtSuite,
 			},
 			want: cbmpc.ErrInvalidRoster,
 		},
 		"a signer is listed twice": {
 			req: cbmpc.CreateShareRequest{
-				Self:   roster[owner],
-				Roster: []ids.SignerID{roster[owner], roster[limits], roster[limits]},
-				Access: demoRule(),
-				Suite:  builtSuite,
+				Self:    roster[owner],
+				Roster:  []ids.SignerID{roster[owner], roster[limits], roster[limits]},
+				Version: demoVersion(),
+				Suite:   builtSuite,
 			},
-			// The rule check fires first here, and that is the honest answer:
-			// a roster with a duplicate does not describe the rule's members.
-			want: accessrule.ErrRuleInvalid,
+			// cb-mpc needs unique party names, and a signer listed twice
+			// would take one seat's name twice.
+			want: cbmpc.ErrInvalidRoster,
 		},
 		"a party is the nil signer id": {
 			req: cbmpc.CreateShareRequest{
-				Self:   ids.SignerID{},
-				Roster: []ids.SignerID{{}, roster[limits], roster[manager]},
-				Suite:  builtSuite,
-				Access: accessrule.Rule{
-					Required:  []uuid.UUID{uuid.Nil},
-					Optional:  []uuid.UUID{roster[limits].UUID(), roster[manager].UUID()},
-					Threshold: 1,
-				},
+				Self:    ids.SignerID{},
+				Roster:  []ids.SignerID{{}, roster[limits], roster[manager]},
+				Suite:   builtSuite,
+				Version: demoVersion(),
 			},
-			// A perfectly valid rule over a roster cb-mpc must not be given:
-			// the nil id is the zero value of a struct field somebody forgot,
-			// and it would become a stable party name shared by every account
-			// that forgot it.
+			// A valid version over a roster cb-mpc must not be given: the nil
+			// id is the zero value of a struct field somebody forgot, and it
+			// is refused as such before any seat is looked up for it.
 			want: cbmpc.ErrInvalidRoster,
 		},
 		"there is no transport": {
 			req: cbmpc.CreateShareRequest{
-				Self: roster[owner], Roster: roster, Access: demoRule(), Suite: builtSuite,
+				Self: roster[owner], Roster: roster, Version: demoVersion(), Suite: builtSuite,
 			},
 			noWire: true,
 			want:   cbmpc.ErrInvalidRoster,
@@ -683,7 +775,7 @@ func TestSignDigestsRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {
 
 	roster := demoRoster()
 	stranger := ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
-	framed := func() []byte { return cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")) }
+	framed := func() []byte { return framedUnder(demoRule(), []byte("KEYBLOB")) }
 
 	cases := map[string]struct {
 		material []byte
@@ -743,7 +835,7 @@ func TestSignDigestsRefusesAnIncoherentRequestBeforeTheWire(t *testing.T) {
 			_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 				Self:          roster[owner],
 				Quorum:        tc.quorum,
-				Access:        demoRule(),
+				Version:       demoVersion(),
 				Suite:         builtSuite,
 				MaterialSuite: builtSuite,
 				Requests:      tc.requests,
@@ -869,6 +961,16 @@ func runDKG(
 ) map[ids.SignerID]cbmpc.CreateShareResult {
 	t.Helper()
 
+	return runDKGUnder(t, roster, versionOf(rule))
+}
+
+// runDKGUnder is runDKG under a vault version the caller built, for the
+// versions versionOf cannot express.
+func runDKGUnder(
+	t *testing.T, roster []ids.SignerID, version artifacts.VaultManifest,
+) map[ids.SignerID]cbmpc.CreateShareResult {
+	t.Helper()
+
 	backend := cbmpc.New()
 	mesh := newMesh(roster)
 	results := make([]cbmpc.CreateShareResult, len(roster))
@@ -879,10 +981,10 @@ func runDKG(
 	for i, id := range roster {
 		workers.Go(func() {
 			results[i], errs[i] = backend.CreateShare(t.Context(), cbmpc.CreateShareRequest{
-				Self:   id,
-				Roster: roster,
-				Access: rule,
-				Suite:  builtSuite,
+				Self:    id,
+				Roster:  roster,
+				Version: version,
+				Suite:   builtSuite,
 			}, mesh[id])
 		})
 	}
@@ -922,6 +1024,19 @@ func runSign(
 ) signRun {
 	t.Helper()
 
+	return runSignUnder(t, shares, quorum, versionOf(rule), requests)
+}
+
+// runSignUnder is runSign under a vault version the caller built.
+func runSignUnder(
+	t *testing.T,
+	shares map[ids.SignerID]cbmpc.CreateShareResult,
+	quorum []ids.SignerID,
+	version artifacts.VaultManifest,
+	requests []chain.SigningRequest,
+) signRun {
+	t.Helper()
+
 	backend := cbmpc.New()
 	mesh := newMesh(quorum)
 	sigs := make([][]chain.Signature, len(quorum))
@@ -934,7 +1049,7 @@ func runSign(
 			sigs[i], errs[i] = backend.SignDigests(t.Context(), cbmpc.SignDigestsRequest{
 				Self:          id,
 				Quorum:        quorum,
-				Access:        rule,
+				Version:       version,
 				Suite:         builtSuite,
 				MaterialSuite: builtSuite,
 				Requests:      requests,
@@ -1056,4 +1171,548 @@ func (r refusingTransport) Receive(from ids.SignerID) ([]byte, error) {
 	require.Fail(r.t, "assertion failed", "the adapter waited for a message from %s instead of refusing", from)
 
 	return nil, errors.New("the wire was touched by a call that should have refused first")
+}
+
+// oldPartyName is how a party of a layout-1 vault was named before parties
+// were named by seat: "urn:vks:signer:" followed by its signer id. It is
+// spelled out here rather than taken from ids.PartyName or SeatOf, so the
+// tests below compare the seat path against the old naming as a literal, not
+// against whatever the production helpers say today.
+func oldPartyName(id ids.SignerID) string { return "urn:vks:signer:" + id.String() }
+
+func oldPartyNames(members []uuid.UUID) []string {
+	names := make([]string, len(members))
+	for i, id := range members {
+		names[i] = oldPartyName(ids.SignerID(id))
+	}
+
+	return names
+}
+
+// sharesUnderOldNames generates a key for rule over roster the way key
+// generation did before parties were named by seat, without going through
+// the adapter's naming at all: cb-mpc is called directly with the job's
+// party names and the access tree's leaves spelled out by oldPartyName, in
+// roster order, and every share is framed under a header carrying those same
+// names. What comes back is what such a signer has stored.
+//
+// The tree has the shape accessTree builds (every required leaf, then a
+// threshold node over the optional leaves, under an AND root), because the
+// tree a share is signed with has to be the one it was generated under.
+func sharesUnderOldNames(
+	t *testing.T, roster []ids.SignerID, rule accessrule.Rule,
+) map[ids.SignerID]cbmpc.CreateShareResult {
+	t.Helper()
+
+	names := make([]string, len(roster))
+	for i, id := range roster {
+		names[i] = oldPartyName(id)
+	}
+
+	required, optional := oldPartyNames(rule.Required), oldPartyNames(rule.Optional)
+	slices.Sort(required)
+	slices.Sort(optional)
+
+	tree := oldNamesTree(required, optional, rule.Threshold)
+	wire := newIndexMesh(len(roster))
+	blobs := make([][]byte, len(roster))
+	errs := make([]error, len(roster))
+
+	var workers sync.WaitGroup
+
+	for i := range roster {
+		workers.Go(func() {
+			job := cbmpclib.JobMP{Self: i, PartyNames: names, Transport: wire[i]}
+
+			blob, _, err := cbmpclib.ECDSAMPDKGAC(t.Context(), job, cbmpclib.CurveSecp256k1, nil, tree, names)
+			if err == nil {
+				blobs[i] = slices.Clone(blob)
+				cbmpclib.Zeroize(blob)
+			}
+
+			errs[i] = err
+		})
+	}
+
+	workers.Wait()
+
+	shares := make(map[ids.SignerID]cbmpc.CreateShareResult, len(roster))
+
+	for i, id := range roster {
+		require.NoErrorf(t, errs[i], "key generation under the old names failed for %s", id)
+
+		material := secret.WrapBuf(cbmpc.EncodeBlobForTest(required, optional, rule.Threshold, blobs[i]))
+		cbmpclib.Zeroize(blobs[i])
+		t.Cleanup(material.Zero)
+
+		key, err := cbmpc.New().PublicKey(t.Context(), builtSuite, material)
+		require.NoErrorf(t, err, "PublicKey(%s)", id)
+
+		shares[id] = cbmpc.CreateShareResult{Material: material, PublicKey: key}
+	}
+
+	assertOnePublicKey(t, roster, shares)
+
+	return shares
+}
+
+// oldNamesTree is the access tree over literal party names.
+func oldNamesTree(required, optional []string, threshold int) *cbmpclib.AccessStructure {
+	leaf := func(name string) cbmpclib.AccessStructureNode {
+		return cbmpclib.AccessStructureNode{Type: cbmpclib.AccessNodeLeaf, LeafName: name, ThresholdK: 0, Children: nil}
+	}
+
+	nodes := make([]cbmpclib.AccessStructureNode, 0, len(required)+len(optional)+2)
+	root := make([]int, 0, len(required)+1)
+
+	for _, name := range required {
+		nodes = append(nodes, leaf(name))
+		root = append(root, len(nodes)-1)
+	}
+
+	if len(optional) > 0 {
+		children := make([]int, 0, len(optional))
+
+		for _, name := range optional {
+			nodes = append(nodes, leaf(name))
+			children = append(children, len(nodes)-1)
+		}
+
+		nodes = append(nodes, cbmpclib.AccessStructureNode{
+			Type: cbmpclib.AccessNodeThreshold, LeafName: "", ThresholdK: threshold, Children: children,
+		})
+		root = append(root, len(nodes)-1)
+	}
+
+	nodes = append(nodes, cbmpclib.AccessStructureNode{
+		Type: cbmpclib.AccessNodeAnd, LeafName: "", ThresholdK: 0, Children: root,
+	})
+
+	return &cbmpclib.AccessStructure{Nodes: nodes, Root: len(nodes) - 1}
+}
+
+// indexMesh is the in-process wire for a job cb-mpc drives directly: it is
+// addressed by party index, which is what cb-mpc's own transport speaks.
+type indexMesh struct {
+	self  int
+	inbox []chan []byte
+	peers []*indexMesh
+}
+
+func newIndexMesh(parties int) []*indexMesh {
+	wire := make([]*indexMesh, parties)
+	for i := range wire {
+		inbox := make([]chan []byte, parties)
+		for j := range inbox {
+			inbox[j] = make(chan []byte, meshInboxSize)
+		}
+
+		wire[i] = &indexMesh{self: i, inbox: inbox, peers: nil}
+	}
+
+	for _, party := range wire {
+		party.peers = wire
+	}
+
+	return wire
+}
+
+func (m *indexMesh) Send(ctx context.Context, toParty int, msg []byte) error {
+	select {
+	case m.peers[toParty].inbox[m.self] <- slices.Clone(msg):
+		return nil
+	case <-ctx.Done():
+		return werr.Wrapf(ctx.Err(), "party %d: send to %d", m.self, toParty)
+	case <-time.After(meshTimeout):
+		return werr.Wrapf(errMesh, "party %d: send to %d blocked for %s", m.self, toParty, meshTimeout)
+	}
+}
+
+func (m *indexMesh) Receive(ctx context.Context, fromParty int) ([]byte, error) {
+	select {
+	case msg := <-m.inbox[fromParty]:
+		return msg, nil
+	case <-ctx.Done():
+		return nil, werr.Wrapf(ctx.Err(), "party %d: receive from %d", m.self, fromParty)
+	case <-time.After(meshTimeout):
+		return nil, werr.Wrapf(errMesh, "party %d: receive from %d blocked for %s", m.self, fromParty, meshTimeout)
+	}
+}
+
+func (m *indexMesh) ReceiveAll(ctx context.Context, fromParties []int) ([][]byte, error) {
+	msgs := make([][]byte, len(fromParties))
+
+	for i, party := range fromParties {
+		msg, err := m.Receive(ctx, party)
+		if err != nil {
+			return nil, err
+		}
+
+		msgs[i] = msg
+	}
+
+	return msgs, nil
+}
+
+func (*indexMesh) Close() error { return nil }
+
+// assertQuorumSigns runs one signing session under version and checks that
+// the receiver's one signature verifies under publicKey.
+func assertQuorumSigns(
+	t *testing.T,
+	shares map[ids.SignerID]cbmpc.CreateShareResult,
+	quorum []ids.SignerID,
+	version artifacts.VaultManifest,
+	publicKey []byte,
+) {
+	t.Helper()
+
+	digest := digestOf("seat naming probe")
+
+	run := runSignUnder(t, shares, quorum, version, []chain.SigningRequest{
+		{Index: 0, Message: digest[:], Label: "transaction"},
+	})
+
+	for i, err := range run.errs {
+		require.NoErrorf(t, err, "SignDigests(%s)", quorum[i])
+	}
+
+	require.Len(t, run.sigs[0], 1, "the quorum did not return one signature for one digest")
+	require.NoError(t, coresecp256k1.Verify(publicKey, digest, run.sigs[0][0].Value),
+		"the quorum's signature does not verify under the account key")
+}
+
+// newcomer is a signer that was not a participant of the demo vault's first
+// version and takes over the owner's seat in a later one.
+func newcomer() ids.SignerID {
+	return ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-000000000004"))
+}
+
+// replacementVersion is the demo vault's second version, in layout 2: the
+// newcomer holds the owner's seat, the other two keep theirs, and the rule
+// still requires the owner's seat and one of the other two. The inherited
+// seats are spelled out as the old party names.
+func replacementVersion() artifacts.VaultManifest {
+	roster := demoRoster()
+
+	return artifacts.VaultManifest{
+		Version:           artifacts.VaultManifestVersion2,
+		VaultID:           demoVaultID,
+		Sequence:          1,
+		PreviousVaultHash: demoVersion().Hash(),
+		Change:            artifacts.ChangeReplacement,
+		Participants: []artifacts.Participant{
+			participantOf(roster[limits].UUID(), oldPartyName(roster[limits])),
+			participantOf(roster[manager].UUID(), oldPartyName(roster[manager])),
+			participantOf(newcomer().UUID(), oldPartyName(roster[owner])),
+		},
+		AccessRule: accessrule.Rule{
+			Required:  []uuid.UUID{newcomer().UUID()},
+			Optional:  []uuid.UUID{roster[limits].UUID(), roster[manager].UUID()},
+			Threshold: 1,
+		},
+		CreatedAtUnixMs: versionCreatedAtUnixMs,
+		ExpiresAtUnixMs: versionExpiresAtUnixMs,
+	}
+}
+
+// TestALayoutOneVersionKeepsTheNamesItsSharesWereMadeWith is the
+// compatibility promise of naming parties by seat: in a layout-1 vault the
+// seat of a signer is exactly the name its id gave it before, so shares made
+// under the old names keep passing the same-ceremony check and keep signing,
+// and shares made now are framed under the same header bytes.
+//
+// The shares are generated under the old names spelled out literally, with
+// cb-mpc called directly, so the adapter's own naming has no part in making
+// them. The signature is what proves the job's names as well as the header's:
+// cb-mpc binds every share to the party name it was generated under and
+// refuses a job that names the party otherwise.
+func TestALayoutOneVersionKeepsTheNamesItsSharesWereMadeWith(t *testing.T) {
+	t.Parallel()
+
+	roster := demoRoster()
+	version := demoVersion()
+	require.NoError(t, version.Validate())
+
+	for _, id := range roster {
+		seat, ok := version.SeatOf(id.UUID())
+		require.Truef(t, ok, "%s holds no seat in its own layout-1 vault", id)
+		require.Equalf(t, oldPartyName(id), seat, "the layout-1 seat of %s is not its old party name", id)
+	}
+
+	old := sharesUnderOldNames(t, roster, demoRule())
+	publicKey := old[roster[owner]].PublicKey
+
+	assertQuorumSigns(t, old, []ids.SignerID{roster[owner], roster[limits]}, version, publicKey)
+	assertQuorumSigns(t, old, []ids.SignerID{roster[manager], roster[owner]}, version, publicKey)
+
+	// The stored header of a layout-1 vault is pinned by the framing golden,
+	// which is the header followed by a placeholder key blob. A key generated
+	// now through the seat path must be framed under exactly those header
+	// bytes. Only this adapter's own framing is cut here: the four header
+	// lines before the key blob, never the key blob itself.
+	golden := readGolden(t, goldenPath)
+	header, found := bytes.CutSuffix(golden, []byte("KEYBLOB"))
+	require.True(t, found, "the framing golden no longer ends in its placeholder key blob")
+
+	fresh := runDKGUnder(t, roster, version)
+
+	for _, id := range roster {
+		lines := splitFraming(t, fresh[id].Material)[:blobHeaderLines]
+		got := append(bytes.Join(lines, []byte("\n")), '\n')
+
+		require.Truef(t, bytes.Equal(got, header),
+			"%s: a key generated now is framed under a different header than a layout-1 vault stores", id)
+	}
+}
+
+// TestALayoutTwoVersionNamesPartiesBySeat covers the two ways a layout-2
+// version names a party by something other than its signer id.
+//
+// A newcomer on an inherited seat signs with the share made for that seat,
+// under the seat's old name: the header check compares the seat rule, the
+// tree's leaves are seats, and the job calls the newcomer by the seat, or
+// cb-mpc would refuse the share. A vault created in layout 2 names its parties
+// by "urn:vks:seat:" seats, which share no prefix with a signer id.
+func TestALayoutTwoVersionNamesPartiesBySeat(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a newcomer on an inherited seat", func(t *testing.T) {
+		t.Parallel()
+
+		roster := demoRoster()
+		version := replacementVersion()
+		require.NoError(t, version.Validate())
+
+		seatRule, err := version.SeatRule()
+		require.NoError(t, err)
+
+		first, err := demoVersion().SeatRule()
+		require.NoError(t, err)
+		require.True(t, seatRule.Equal(first), "the replacement does not keep the first version's seat rule")
+
+		// The owner's share, made under the owner's old name, now held by
+		// the newcomer.
+		old := sharesUnderOldNames(t, roster, demoRule())
+		publicKey := old[roster[owner]].PublicKey
+		shares := map[ids.SignerID]cbmpc.CreateShareResult{
+			newcomer():      old[roster[owner]],
+			roster[limits]:  old[roster[limits]],
+			roster[manager]: old[roster[manager]],
+		}
+
+		assertQuorumSigns(t, shares, []ids.SignerID{newcomer(), roster[limits]}, version, publicKey)
+		assertQuorumSigns(t, shares, []ids.SignerID{roster[manager], newcomer()}, version, publicKey)
+	})
+
+	t.Run("a vault created with seats of its own", func(t *testing.T) {
+		t.Parallel()
+
+		version, roster := createdLayoutTwoVersion()
+		require.NoError(t, version.Validate())
+
+		shares := runDKGUnder(t, roster, version)
+
+		want := make([]string, 0, len(version.Participants))
+		for _, participant := range version.Participants {
+			want = append(want, participant.Seat)
+		}
+
+		slices.Sort(want)
+
+		for _, id := range roster {
+			require.Truef(t, slices.Equal(headerNames(t, shares[id].Material), want),
+				"%s: the material's header does not name the version's seats", id)
+		}
+
+		assertOnePublicKey(t, roster, shares)
+
+		quorum := []ids.SignerID{
+			ids.SignerID(version.AccessRule.Required[0]), ids.SignerID(version.AccessRule.Optional[0]),
+		}
+		assertQuorumSigns(t, shares, quorum, version, shares[roster[0]].PublicKey)
+	})
+}
+
+// createdLayoutTwoVersion is a first version created in layout 2, whose seats
+// are in the opposite order to its signer ids, and the roster in seat order.
+func createdLayoutTwoVersion() (artifacts.VaultManifest, []ids.SignerID) {
+	first := uuid.MustParse("00000000-0000-7000-8000-000000000011")
+	second := uuid.MustParse("00000000-0000-7000-8000-000000000012")
+	third := uuid.MustParse("00000000-0000-7000-8000-000000000013")
+
+	version := artifacts.VaultManifest{
+		Version:           artifacts.VaultManifestVersion2,
+		VaultID:           uuid.MustParse("00000000-0000-7000-8000-0000000000b0"),
+		Sequence:          0,
+		PreviousVaultHash: "",
+		Change:            artifacts.ChangeCreated,
+		Participants: []artifacts.Participant{
+			participantOf(first, artifacts.NewSeat(uuid.MustParse("00000000-0000-7000-8000-0000000000f3"))),
+			participantOf(second, artifacts.NewSeat(uuid.MustParse("00000000-0000-7000-8000-0000000000f2"))),
+			participantOf(third, artifacts.NewSeat(uuid.MustParse("00000000-0000-7000-8000-0000000000f1"))),
+		},
+		AccessRule: accessrule.Rule{
+			Required:  []uuid.UUID{first},
+			Optional:  []uuid.UUID{second, third},
+			Threshold: 1,
+		},
+		CreatedAtUnixMs: versionCreatedAtUnixMs,
+		ExpiresAtUnixMs: versionExpiresAtUnixMs,
+	}
+
+	return version, []ids.SignerID{ids.SignerID(third), ids.SignerID(second), ids.SignerID(first)}
+}
+
+// TestARosterMemberWithoutASeatIsRefused checks that a signer the version
+// does not seat is never given a name: a key generation refuses it as a
+// roster mistake and a signature as a signer outside the rule, both before a
+// single frame. The replaced holder is the case that matters: it was a party
+// of the vault, still has a share, and holds no seat in the new version.
+func TestARosterMemberWithoutASeatIsRefused(t *testing.T) {
+	t.Parallel()
+
+	roster := demoRoster()
+	stranger := ids.SignerID(uuid.MustParse("00000000-0000-7000-8000-0000000000ff"))
+
+	keygen := map[string]cbmpc.CreateShareRequest{
+		"a stranger in the roster of the first version": {
+			Self:    roster[owner],
+			Roster:  []ids.SignerID{roster[owner], roster[limits], stranger},
+			Version: demoVersion(),
+			Suite:   builtSuite,
+		},
+		"the replaced holder in the roster of the replacement": {
+			Self:    roster[limits],
+			Roster:  roster,
+			Version: replacementVersion(),
+			Suite:   builtSuite,
+		},
+	}
+
+	for name, req := range keygen {
+		t.Run("keygen: "+name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := cbmpc.New().CreateShare(t.Context(), req, refusingTransport{t: t})
+			if err == nil {
+				t.Cleanup(result.Material.Zero)
+				require.FailNow(t, "assertion failed", "CreateShare accepted a roster member without a seat")
+			}
+
+			require.ErrorIs(t, err, cbmpc.ErrInvalidRoster)
+		})
+	}
+
+	t.Run("sign: the replaced holder in the quorum of the replacement", func(t *testing.T) {
+		t.Parallel()
+
+		material := secret.WrapBuf(framedUnder(demoRule(), []byte("KEYBLOB")))
+		defer material.Zero()
+
+		_, err := cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
+			Self:          roster[limits],
+			Quorum:        []ids.SignerID{roster[limits], roster[owner]},
+			Version:       replacementVersion(),
+			Suite:         builtSuite,
+			MaterialSuite: builtSuite,
+			Requests:      probeRequests(),
+		}, material, refusingTransport{t: t})
+
+		require.ErrorIs(t, err, cbmpc.ErrNotAParty)
+	})
+}
+
+// TestAnInvalidVersionIsRefusedBeforeNaming checks that the backend validates
+// a vault version before it asks the version for a single seat: a seat is
+// only meaningful in a version that passed validation, and an invalid one can
+// name two parties alike or carry a seat its hash does not cover.
+//
+// ErrInvalidAccess, and not a roster refusal, is the evidence of the order:
+// the version that puts two holders on one seat would otherwise give two
+// parties one name.
+func TestAnInvalidVersionIsRefusedBeforeNaming(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		version func() artifacts.VaultManifest
+		want    error
+	}{
+		"an unsupported layout": {
+			version: func() artifacts.VaultManifest {
+				version := demoVersion()
+				version.Version = 3
+
+				return version
+			},
+			want: artifacts.ErrUnsupported,
+		},
+		"a layout-1 version that stores a seat": {
+			version: func() artifacts.VaultManifest {
+				version := demoVersion()
+				version.Participants[0].Seat = artifacts.NewSeat(uuid.MustParse("00000000-0000-7000-8000-0000000000f1"))
+
+				return version
+			},
+			want: artifacts.ErrInvalid,
+		},
+		"two holders on one seat": {
+			version: func() artifacts.VaultManifest {
+				version := replacementVersion()
+				version.Participants[1].Seat = version.Participants[0].Seat
+
+				return version
+			},
+			want: artifacts.ErrInvalid,
+		},
+		"a window that closes as it opens": {
+			version: func() artifacts.VaultManifest {
+				version := demoVersion()
+				version.ExpiresAtUnixMs = version.CreatedAtUnixMs
+
+				return version
+			},
+			want: artifacts.ErrInvalid,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			version := tc.version()
+			require.Error(t, version.Validate(), "the case is meant to be an invalid version")
+
+			parties := make([]ids.SignerID, len(version.Participants))
+			for i, participant := range version.Participants {
+				parties[i] = ids.SignerID(participant.SignerID)
+			}
+
+			result, err := cbmpc.New().CreateShare(t.Context(), cbmpc.CreateShareRequest{
+				Self: parties[0], Roster: parties, Version: version, Suite: builtSuite,
+			}, refusingTransport{t: t})
+			if err == nil {
+				t.Cleanup(result.Material.Zero)
+				require.FailNow(t, "assertion failed", "CreateShare accepted an invalid version")
+			}
+
+			require.ErrorIs(t, err, cbmpc.ErrInvalidAccess)
+			require.ErrorIs(t, err, tc.want)
+
+			material := secret.WrapBuf(framedUnder(demoRule(), []byte("KEYBLOB")))
+			defer material.Zero()
+
+			_, err = cbmpc.New().SignDigests(t.Context(), cbmpc.SignDigestsRequest{
+				Self:          parties[0],
+				Quorum:        parties[:2],
+				Version:       version,
+				Suite:         builtSuite,
+				MaterialSuite: builtSuite,
+				Requests:      probeRequests(),
+			}, material, refusingTransport{t: t})
+
+			require.ErrorIs(t, err, cbmpc.ErrInvalidAccess)
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
 }

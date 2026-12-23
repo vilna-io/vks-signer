@@ -983,3 +983,135 @@ func TestControlActivationRequestRefusesAnAccountWhoseSuiteHasNoKeyProfile(t *te
 
 	requireCorrelation(t, refusal, sample.accountAxes().withAttempt(attempt))
 }
+
+// TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal checks which
+// vault version an account manifest is checked against and handed on with:
+// the one it names. With a later version final, an account of the first
+// version and an account of the later version both reach admission, and so
+// does an account of the first version of a vault in every state the node
+// stored before later versions existed — admission refuses those it must,
+// as it always did — and of a vault the node joined.
+func TestAnAccountSignsUnderItsOwnVersionAfterALaterVersionIsFinal(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		state      vault.State
+		namesLater bool
+	}{
+		"the later final version":                   {vault.StateAccepted, true},
+		"the later final version of a joined vault": {vault.StateJoined, true},
+	}
+
+	for _, state := range []vault.State{
+		vault.StateInvited, vault.StateAccepted, vault.StateRejected, vault.StateExpired, vault.StateJoined,
+	} {
+		cases["the first version of a vault that is "+string(state)] = struct {
+			state      vault.State
+			namesLater bool
+		}{state, false}
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			self := newHarness(t)
+			sample := newFixture(t)
+			later := sample.laterVersion(t, vault.VersionStatusFinal)
+
+			self.acceptedVaults.byHash = map[string]*vault.Vault{sample.vaultManifest.Hash(): sample.vaultRow(tc.state)}
+			self.acceptedVaults.later = map[string]vault.Version{later.VaultHash: later}
+
+			if tc.namesLater {
+				sample.accountM.VaultHash = later.VaultHash
+				require.NoError(t, sample.accountM.Validate())
+			}
+
+			// Admission's own refusal: what is pinned here is that the
+			// announcement got that far, under the version it names.
+			self.admissions.startErr = errorz.VaultStateInvalid
+
+			frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(attemptID(t)), nil)
+			require.NoError(t, err)
+			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+
+			require.Len(t, self.admissions.started, 1, "the account manifest did not reach admission")
+			require.Equal(t, sample.accountM.VaultHash, self.admissions.started[0].Manifest.VaultHash)
+		})
+	}
+}
+
+// TestAnAccountNamingAVersionOffTheChainAuthorisesNothing checks that an
+// account manifest naming a later vault version in any status but final, or
+// the first version of a vault the node is still joining, is refused before
+// admission with exactly the refusal a vault hash the node never stored gets.
+// Only the account manifest hash the refusal echoes differs, since each
+// manifest names another vault hash.
+func TestAnAccountNamingAVersionOffTheChainAuthorisesNothing(t *testing.T) {
+	t.Parallel()
+
+	attempt := attemptID(t)
+
+	announce := func(t *testing.T, bend func(self *harness, sample *fixture)) pairing.ProtocolError {
+		t.Helper()
+
+		self := newHarness(t)
+		sample := newFixture(t)
+		self.acceptedVaults.byHash = map[string]*vault.Vault{
+			sample.vaultManifest.Hash(): sample.vaultRow(vault.StateAccepted),
+		}
+
+		bend(self, sample)
+		require.NoError(t, sample.accountM.Validate())
+
+		frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(attempt), nil)
+		require.NoError(t, err)
+		refusal := *requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+		require.Empty(t, self.admissions.started, "an account manifest off the chain reached admission")
+
+		require.Equal(t, []byte(sample.accountM.Hash()), refusal.AccountManifestHash)
+		refusal.AccountManifestHash = nil
+
+		return refusal
+	}
+
+	unknown := announce(t, func(_ *harness, sample *fixture) {
+		sample.accountM.VaultHash = fingerprintHash(0x5a)
+	})
+
+	cases := map[string]func(t *testing.T) func(self *harness, sample *fixture){
+		"the first version of a joining vault": func(*testing.T) func(self *harness, sample *fixture) {
+			return func(self *harness, sample *fixture) {
+				self.acceptedVaults.byHash[sample.vaultManifest.Hash()] = sample.vaultRow(vault.StateJoining)
+			}
+		},
+	}
+
+	for _, status := range vault.VersionStatusValues() {
+		if status == vault.VersionStatusFinal {
+			continue
+		}
+
+		cases["a later version that is "+string(status)] = func(t *testing.T) func(self *harness, sample *fixture) {
+			t.Helper()
+
+			return func(self *harness, sample *fixture) {
+				later := sample.laterVersion(t, status)
+				self.acceptedVaults.later = map[string]vault.Version{later.VaultHash: later}
+				sample.accountM.VaultHash = later.VaultHash
+			}
+		}
+	}
+
+	for name, bend := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, unknown, announce(t, bend(t)),
+				"the refusal differs from the one for a vault hash the node never stored")
+		})
+	}
+}
+
+// fingerprintHash is a well-formed hash no fixture stores.
+func fingerprintHash(seed byte) string { return string(fingerprint(seed)) }

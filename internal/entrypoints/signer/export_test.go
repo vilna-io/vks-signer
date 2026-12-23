@@ -34,7 +34,7 @@ func holdGraph(t *testing.T) (<-chan struct{}, func()) {
 		hubTransport credentials.TransportCredentials,
 		chains chain.Set,
 		announcement pairing.Announcement,
-	) *announcementresponder.Supervisor {
+	) (*announcementresponder.Supervisor, error) {
 		close(reached)
 		<-gate
 

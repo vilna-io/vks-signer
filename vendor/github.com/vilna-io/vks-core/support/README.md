@@ -21,6 +21,16 @@ byte order and refuses duplicates and more than 64 entries, the form a signed
 body needs. `CapabilitySet` gives a `Set` with `Has` and `Missing`.
 `FamilyV1` builds `family.<id>.v1` without checking that the family is known.
 
+Names this package defines:
+
+- `vault.accept.v1`: vault acceptance.
+- `account.dkg.v1`: account key generation.
+- `account.activate.v1`: account activation.
+- `transaction.sign.v1`: transaction signing.
+- `vault.revise.v1`: vault version revisions.
+- `account.backup.v1`: share backups.
+- `account.restore.v1`: share restore.
+
 ## Support policy
 
 A `Policy` lists the minor lines a hub accepts, ascending and unique, at most

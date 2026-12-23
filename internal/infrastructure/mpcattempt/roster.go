@@ -1,10 +1,10 @@
 package mpcattempt
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -30,13 +31,66 @@ import (
 // account says which key, and a caller holding one of them is a caller that
 // can derive an address for a party set nobody authorised.
 type commitment struct {
+	vaultID             ids.VaultID
 	vault               artifacts.VaultManifest
 	account             artifacts.AccountManifest
 	accountManifestHash string
 }
 
-// attempt resolves this attempt's participants, verifies them, and registers
-// the live native attempt they will run in.
+// admittedSession is a signer set this signer agreed to run a session with:
+// the participants of the account's vault version it names, none of them
+// removed from the vault, in a vault where this signer still holds a seat.
+// Only admitSession builds one with admitted set, and attempt refuses any
+// other, so no peer is resolved and no attempt registered for a set that did
+// not pass both checks.
+type admittedSession struct {
+	admitted bool
+	expected []artifacts.Participant
+}
+
+// admitSession checks the signer set of one session against the account's
+// vault version (expectedParticipants) and against the vault itself (seated),
+// and is the first thing every run does with its signer set once the
+// commitment is read: before this signer's share is opened, before any peer
+// is resolved and before any frame is sent.
+func (e *Execution) admitSession(
+	ctx context.Context, committed commitment, participants []ids.SignerID,
+) (admittedSession, error) {
+	var none admittedSession
+
+	expected, err := expectedParticipants(committed.vault, participants)
+	if err != nil {
+		return none, err
+	}
+
+	err = e.seated(ctx, committed.vaultID, participants)
+	if err != nil {
+		return none, err
+	}
+
+	return admittedSession{admitted: true, expected: expected}, nil
+}
+
+// quorumUnder reads what a signing or activation attempt runs under and
+// admits the Hub's quorum for it, before anything else of the run.
+func (e *Execution) quorumUnder(
+	ctx context.Context, adopted *account.Attempt, quorum []ids.SignerID,
+) (commitment, admittedSession, error) {
+	committed, err := e.committed(ctx, adopted)
+	if err != nil {
+		return commitment{}, admittedSession{}, err
+	}
+
+	session, err := e.admitSession(ctx, committed, quorum)
+	if err != nil {
+		return commitment{}, admittedSession{}, err
+	}
+
+	return committed, session, nil
+}
+
+// attempt resolves an admitted session's participants, verifies them, and
+// registers the live native attempt they will run in.
 //
 // The order is the safety property: nothing is registered — and so no envelope
 // can be sealed to anyone — until the roster has passed VerifyRoster. A
@@ -51,22 +105,27 @@ func (e *Execution) attempt(
 	ctx context.Context,
 	adopted *account.Attempt,
 	committed commitment,
-	participants []ids.SignerID,
+	session admittedSession,
 	kind account.AttemptKind,
 ) (OpenedAttempt, error) {
 	var none OpenedAttempt
+
+	if !session.admitted {
+		// Unreachable from the three runs, each of which admits its signer
+		// set first; refused rather than resolved, so a caller that skipped
+		// the checks can never reach the directory.
+		return none, werr.Wrapf(
+			errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch),
+			"this attempt's signer set was never admitted",
+		)
+	}
 
 	self, err := e.identity.Metadata(ctx)
 	if err != nil {
 		return none, werr.Wrapf(err, "reading this signer's identity")
 	}
 
-	expected, err := expectedParticipants(committed.vault, participants)
-	if err != nil {
-		return none, err
-	}
-
-	roster, err := e.resolve(ctx, expected, self.SignerID)
+	roster, err := e.resolve(ctx, session.expected, self.SignerID)
 	if err != nil {
 		return none, err
 	}
@@ -85,6 +144,47 @@ func (e *Execution) attempt(
 	}
 
 	return opened, nil
+}
+
+// seated refuses a session of a vault this signer no longer holds a seat in,
+// and one that names a participant this signer knows a version of the vault
+// removed, before its share is opened, any peer resolved or any frame sent.
+//
+// Both are refused exactly as a signer the account's vault version never
+// named is (expectedParticipants): PUBLIC_KEY_MISMATCH, with nothing in the
+// answer saying which participant it was or why. A removed participant still
+// holds a working share of every account created before its removal, and so
+// does this signer when it is the one removed; these refusals, on every node
+// that remains, are what keep such a holder out of the session.
+//
+// A conflict between two versions the vault recorded refuses nothing here by
+// itself: what it changes for a session is the participants it removed.
+//
+// Both reads follow the read of the account's version and see storage at
+// least as new as it, so a removal recorded before this point refuses the
+// session; one recorded after it refuses the next.
+func (e *Execution) seated(ctx context.Context, vaultID ids.VaultID, participants []ids.SignerID) error {
+	untrusted := errors.Join(pairing.ErrRosterUntrusted, errorz.CeremonyPublicKeyMismatch)
+
+	membership, held, err := e.bindings.Membership(ctx, vaultID)
+	if err != nil {
+		return werr.Wrapf(err, "reading this signer's seat in vault %s", vaultID)
+	}
+
+	if !held || membership != vault.MembershipMember {
+		return werr.Wrapf(untrusted, "this signer holds no seat in vault %s", vaultID)
+	}
+
+	removed, err := e.bindings.RemovedParticipants(ctx, vaultID)
+	if err != nil {
+		return werr.Wrapf(err, "reading the participants removed from vault %s", vaultID)
+	}
+
+	if signer, named := vault.FirstRemoved(participants, removed); named {
+		return werr.Wrapf(untrusted, "signer %s was removed from vault %s", signer, vaultID)
+	}
+
+	return nil
 }
 
 // resolve asks the live session's directory for exactly the peers this attempt
@@ -163,26 +263,64 @@ func expectedParticipants(
 }
 
 // rosterOrder is the party order every participant of a key generation derives
-// independently: sorted by signer id.
+// independently: sorted by the seat each signer holds in the vault version.
 //
 // cb-mpc addresses parties by their position, so the order is part of the
-// protocol rather than a presentation choice. Sorting here rather than reading
-// the manifest's own slice order is what makes it derivable: the canonical
-// encoding already sorts participants, so two nodes decoding the same bytes
-// agree either way — and a node that ever built its list from somewhere else
-// still agrees with them.
-func rosterOrder(participants []artifacts.Participant) []ids.SignerID {
-	sorted := slices.Clone(participants)
-	slices.SortFunc(sorted, func(left, right artifacts.Participant) int {
-		return bytes.Compare(left.SignerID[:], right.SignerID[:])
-	})
-
-	roster := make([]ids.SignerID, len(sorted))
-	for index, participant := range sorted {
-		roster[index] = ids.SignerID(participant.SignerID)
+// protocol rather than a presentation choice. Deriving it from the version
+// rather than reading the manifest's own slice order is what makes it
+// derivable: two nodes decoding the same bytes agree, and a node that ever
+// built its list from somewhere else still agrees with them.
+//
+// Seats rather than signer ids, because a seat is what a share is bound to and
+// it keeps its name when its holder changes. In a layout-1 vault the seat is
+// "urn:vks:signer:" followed by the signer id, and the canonical text of a
+// UUID sorts as its bytes do, so the order is the signer-id order key
+// generation has always used.
+//
+// Only key generation is ordered here. A signing or activation quorum keeps
+// the order the Hub named it in, which every member of it was given.
+//
+// The version is validated before a seat is read from it; a version that
+// fails is MANIFEST_MISMATCH, like every other way the committed vault can
+// fail to be one this signer may run a ceremony under.
+func rosterOrder(version artifacts.VaultManifest) ([]ids.SignerID, error) {
+	err := version.Validate()
+	if err != nil {
+		return nil, werr.Wrapf(
+			errors.Join(mpc.ErrManifestMismatch, err),
+			"the vault version of this key generation is invalid",
+		)
 	}
 
-	return roster
+	type seated struct {
+		signer ids.SignerID
+		seat   string
+	}
+
+	parties := make([]seated, len(version.Participants))
+
+	for index, participant := range version.Participants {
+		seat, ok := version.SeatOf(participant.SignerID)
+		if !ok {
+			// Unreachable for a version that passed Validate, which seats
+			// every participant; refused rather than given an empty name.
+			return nil, werr.Wrapf(
+				mpc.ErrManifestMismatch, "participant %s holds no seat in this vault version", participant.SignerID)
+		}
+
+		parties[index] = seated{signer: ids.SignerID(participant.SignerID), seat: seat}
+	}
+
+	slices.SortFunc(parties, func(left, right seated) int {
+		return strings.Compare(left.seat, right.seat)
+	})
+
+	roster := make([]ids.SignerID, len(parties))
+	for index, party := range parties {
+		roster[index] = party.signer
+	}
+
+	return roster, nil
 }
 
 // committed reads the two immutable manifests one adopted attempt runs under
@@ -242,49 +380,50 @@ func (e *Execution) committed(ctx context.Context, adopted *account.Attempt) (co
 	}
 
 	return commitment{
+		vaultID:             stored.VaultID,
 		vault:               authorising,
 		account:             stored.Manifest,
 		accountManifestHash: account.PrefixedHash(manifestHash),
 	}, nil
 }
 
-// acceptedVault reads the vault that authorised one account and refuses every
-// way it can fail to be that vault.
+// acceptedVault reads the vault version that authorised one account and
+// refuses every way it can fail to be that version.
 //
-// The state check is the "my vault" half of the same question the hashes ask:
-// a vault this signer rejected, let expire, or has not decided on yet
-// authorises nothing, and an attempt under it would be this node signing for a
-// roster it never agreed to.
+// The account manifest names its vault version by hash, and that version is
+// the one the account was created under: a later version of the vault
+// becoming final does not take it away, so an account keeps signing under
+// the holders it was generated for.
+//
+// The chain check is the "my vault" half of the same question the hashes ask:
+// only a version on this signer's chain authorises a ceremony — the first
+// version of a vault its managers accepted or it joined, or a later version
+// it stored as final. A version still pending, offered, expired, withdrawn or
+// merely part of a lineage, and the first version of a vault this signer
+// rejected, let expire or has not decided on, authorise nothing, and an
+// attempt under one would be this node signing for a roster it never agreed
+// to. Such a version is answered exactly as a hash this signer never stored
+// is, so the refusal tells the Hub nothing about what the node holds.
 func (e *Execution) acceptedVault(
 	ctx context.Context, stored *account.Account,
 ) (artifacts.VaultManifest, error) {
 	var none artifacts.VaultManifest
 
-	holder, held, err := e.bindings.Vault(ctx, stored.VaultID)
+	version, held, err := e.bindings.VersionByHash(ctx, stored.Manifest.VaultHash)
 	if err != nil {
-		return none, werr.Wrapf(err, "reading the vault this account belongs to")
+		return none, werr.Wrapf(err, "reading the vault version this account belongs to")
 	}
 
-	if !held {
+	if version.VaultHash != stored.Manifest.VaultHash || version.VaultID != stored.VaultID ||
+		!held || !version.OnChain() {
 		return none, werr.Wrapf(
 			mpc.ErrManifestMismatch,
-			"this signer holds no vault %s for account %s",
-			stored.VaultID,
+			"account %s names no vault version on this signer's chain",
 			stored.AccountID,
 		)
 	}
 
-	if !holder.State.Accepted() {
-		return none, werr.Wrapf(
-			mpc.ErrManifestMismatch,
-			"vault %s is %s and authorises no ceremony",
-			stored.VaultID,
-			holder.State,
-		)
-	}
-
-	hash := holder.Manifest.Hash()
-	if hash != holder.VaultHash {
+	if version.Manifest.Hash() != version.VaultHash {
 		return none, werr.Wrapf(
 			mpc.ErrManifestMismatch,
 			"the stored manifest of vault %s no longer hashes to the value stored beside it",
@@ -292,15 +431,7 @@ func (e *Execution) acceptedVault(
 		)
 	}
 
-	if stored.Manifest.VaultHash != hash {
-		return none, werr.Wrapf(
-			mpc.ErrManifestMismatch,
-			"account %s names a vault this signer did not accept",
-			stored.AccountID,
-		)
-	}
-
-	return holder.Manifest, nil
+	return version.Manifest, nil
 }
 
 // share opens this signer's sealed material for one epoch, after checking the

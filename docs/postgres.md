@@ -10,7 +10,7 @@ one-shot migrator before starting the worker and API.
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
 | Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Cannot read `key_material`. |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. Cannot insert or update manager verdicts. |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Cannot insert or update manager verdicts or revocations. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -68,6 +68,75 @@ the stored bytes to render them and does not verify them again. A policy is
 replaced only by one issued strictly later, in a single statement. Times are Unix milliseconds. Its down drops the
 table: the worker records all of it again on its next handshake and policy
 fetch.
+
+Migrations 000025 to 000028 keep the later versions of a vault. The `vaults`
+row stays the vault's record and its first version; nothing a previous release
+wrote is rewritten.
+
+Migration 000025 adds three `vaults` columns with defaults, so that the
+previous release's insert keeps working: `final_sequence` (how far the node's
+chain of the vault reaches, `0` while the first version is the current final
+one), `membership` (`member` or `replaced`) and `restored_from_backup`. It adds
+the states `joining`, for a vault this node takes part in only from a later
+version on, and `joined`, once that version is final; neither carries a
+decision on the first version, and a `joined` vault always has a later final
+version (`final_sequence` of 1 or more). Because the signer's insert names
+neither `final_sequence` nor a decision column and the API inserts no vault,
+these constraints alone keep the runtime roles from creating a decided or
+`joined` vault. It defines the `vaults_guard` function, which the next
+migrations attach. Its down refuses while any vault uses what it adds.
+
+Migration 000026 adds `vault_versions`, the later versions with their status
+(`provisional`, `pending`, `removal_offer`, `final`, `withdrawn`). A version
+whose deadline passes undecided stays `pending` until the node rejects it,
+and an expiry the node signs nothing for is recorded on its invitation. The signer capability inserts, moves and deletes them; the API
+reads them. At most one version per vault and depth is `final`, and a final
+version cannot be deleted by any role. `final` and `withdrawn` are terminal:
+no role moves a version out of either, and a final version keeps the entry it
+was made final with. A vault's `final_sequence` never goes back. Every row that refers to a version
+references the version together with its vault, so a version is never filed
+under another vault.
+
+Migration 000027 adds `vault_invitations`, one per later version. The API
+capability writes only the managers' decision and revocation columns; the
+signer capability inserts an invitation without them and writes only the
+node's own rejection, the expiry and the expiry notice. The invitation's
+`state` is generated from those columns and nobody writes it. Each decision is
+written once: the managers' decision, their revocation and the node's
+rejection keep their values once set. An invitation with a manager decision or
+a revocation cannot be deleted, so neither can its version.
+
+The same migration attaches `vaults_guard` to `vaults` and only then grants the
+signer capability UPDATE on the three new columns and on the first version's
+columns, and DELETE, so no schema version holds those grants without the
+guard. The guard runs on update and delete. A vault becomes `joining` only when
+created and leaves `joining` only to become `joined`, which it does only while
+an invitation of the vault carries the managers' acceptance and no revocation;
+a `joined` vault stays `joined`, and a seat given up is not taken back. Only a
+`joining` vault whose managers decided nothing may be deleted or have its
+first version replaced; every other first version is immutable to every role.
+The down revokes those grants before it detaches the guard.
+
+Migration 000028 adds what the node remembers about a vault: known and
+removed participants, conflicts between final versions, the managers'
+removal records, the node's acceptances of versions it knows only by hash,
+and lineages held until their version arrives. The API capability reads them
+(held lineages excepted), and inserts known participants and removal records;
+no role updates or deletes a known or removed participant or a conflict.
+
+The downs of 000026 to 000028 refuse while their tables hold rows.
+
+Two restores are supported: a full restore of a dump into a new database, as
+described under coordinated backup and restore, and a data-only restore run by
+the migration owner into a database migrated to the same version. The guards
+run on update and delete, not on insert, so restored rows are admitted as they
+were stored, subject to the constraints and foreign keys. The guards do not
+check restored rows against the rules they apply to later changes: restore
+only a dump of this installation.
+
+Where the bundled update script is not used, upgrade to these migrations in
+this order: stop the API and the signer, apply the migrations, start the
+signer, then the API.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion
 at `/v1/settings/rpc-sources/{chain_gid}`. Any valid CAIP-2 identifier is accepted,

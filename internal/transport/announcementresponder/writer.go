@@ -88,6 +88,11 @@ func (s *session) offerWrite(ctx context.Context, pump *writePump, ticker *time.
 
 		return nil
 
+	case item := <-s.paced:
+		pump.offer(item)
+
+		return nil
+
 	case <-ticker.C:
 		err := s.checkLiveness()
 		if err != nil {

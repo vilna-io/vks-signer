@@ -92,7 +92,7 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 		Now:          testNow,
 	})
 	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
-		AcceptedVaults: vaults,
+		AcceptedVaults: postgres.NewVaultVersionRepo(handle),
 		Accounts:       ceremonies,
 		Ceremonies:     signer.ProvideCeremonies(ceremonies),
 		Closer:         signer.ProvideCloser(accountService),

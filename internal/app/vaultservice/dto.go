@@ -1,13 +1,16 @@
 package vaultservice
 
 import (
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/google/uuid"
 
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
-// Filter carries raw OR state values; an empty slice selects all vaults.
+// Filter carries raw OR state values; an empty slice selects every state. The
+// vault list reads them as vault states, the invitation list as the states
+// it shows.
 type Filter struct {
 	States []string
 }
@@ -34,20 +37,71 @@ type DecideDTO struct {
 	Decision string
 }
 
+// AcceptDTO is the managers' acceptance of one invitation: its id as the
+// route published it and, for a later version, the confirmations they gave.
+// A first version needs no body, and one sent is ignored.
+type AcceptDTO struct {
+	InvitationID uuid.UUID
+	Body         *AcceptBody
+}
+
+// AcceptBody is what the managers confirmed with the administrators of the
+// other participants before they accept a later version, as they sent it:
+// the version's hash, that the fingerprints of every new holder are the ones
+// those nodes show, the participants the version removes, and the accounts
+// that lose signing once it is in force. A list they did not send at all is
+// not set; an empty one they sent is set and empty.
+type AcceptBody struct {
+	VersionHashConfirmed string
+	NewHoldersConfirmed  bool
+	RemovedConfirmed     null.Null[[]uuid.UUID]
+	AccountsConfirmed    null.Null[[]uuid.UUID]
+}
+
+// RevokeDTO is the managers' revocation of their acceptance of a later
+// version: the invitation's id as the route published it, and whether they
+// confirmed with the other administrators that a participant did not accept
+// the version and will not.
+type RevokeDTO struct {
+	InvitationID        uuid.UUID
+	ParticipantsChecked bool
+}
+
+// ConfirmRemovalDTO is the managers' confirmation that this node leaves a
+// vault with one version: the vault's id as the route published it and the
+// version's hash as they entered it.
+type ConfirmRemovalDTO struct {
+	VaultID   uuid.UUID
+	VaultHash string
+}
+
 // OneResp carries no References field: a vault view composes nothing from
 // another aggregate — the roster and the rule are the manifest's own, stored
-// with the row.
+// with the row, and the rest is the node's own memory of the vault.
 type OneResp struct {
 	Item view.VaultView
 }
 
-// FindResp and DecideResp share OneResp's exact shape through aliases:
-// both answer with this signer's own row, and each operation
-// keeps its own name on the signature.
-type (
-	FindResp   = OneResp
-	DecideResp = OneResp
-)
+// FindResp is OneResp under the read's own name.
+type FindResp = OneResp
+
+// InvitationResp is one invitation: the managers' list's line with what the
+// node stores and computes for it.
+type InvitationResp struct {
+	Item view.InvitationView
+}
+
+// DecideResp answers a decision with the invitation it decided, as the
+// managers' list now shows it.
+type DecideResp = InvitationResp
+
+// ListInvitationsResp is one page of the managers' invitation list, with the
+// resolved page and the total of the filtered list.
+type ListInvitationsResp struct {
+	Items []view.InvitationView
+	Pager paging.PagerParams
+	Total int
+}
 
 // ListAndCountResp is one page of the collection.
 //

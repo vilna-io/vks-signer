@@ -85,17 +85,26 @@ type recordingBackend struct {
 	// about their own behaviour changes.
 	onCreateShare func(context.Context)
 	onSignDigests func(context.Context)
+
+	// onCreateShareRequest and onSignDigestsRequest, when set, are handed
+	// the request the corresponding call received.
+	onCreateShareRequest func(mpc.CreateShareRequest)
+	onSignDigestsRequest func(mpc.SignDigestsRequest)
 }
 
 func (recordingBackend) Descriptors() []mpc.Descriptor { return cbmpc.New().Descriptors() }
 
 func (b recordingBackend) CreateShare(
-	ctx context.Context, _ mpc.CreateShareRequest, _ mpcattempt.Transport,
+	ctx context.Context, req mpc.CreateShareRequest, _ mpcattempt.Transport,
 ) (mpc.CreateShareResult, error) {
 	b.into.step("compute")
 
 	if b.onCreateShare != nil {
 		b.onCreateShare(ctx)
+	}
+
+	if b.onCreateShareRequest != nil {
+		b.onCreateShareRequest(req)
 	}
 
 	return mpc.CreateShareResult{
@@ -105,12 +114,16 @@ func (b recordingBackend) CreateShare(
 }
 
 func (b recordingBackend) SignDigests(
-	ctx context.Context, _ mpc.SignDigestsRequest, _ mpc.Material, _ mpcattempt.Transport,
+	ctx context.Context, req mpc.SignDigestsRequest, _ mpc.Material, _ mpcattempt.Transport,
 ) ([]chain.Signature, error) {
 	b.into.step("sign")
 
 	if b.onSignDigests != nil {
 		b.onSignDigests(ctx)
+	}
+
+	if b.onSignDigestsRequest != nil {
+		b.onSignDigestsRequest(req)
 	}
 
 	return nil, nil

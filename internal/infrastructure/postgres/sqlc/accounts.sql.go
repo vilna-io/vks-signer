@@ -264,6 +264,52 @@ func (q *Queries) AccountSelectAll(ctx context.Context, db DBTX, arg AccountSele
 	return items, nil
 }
 
+const accountSelectByVaultID = `-- name: AccountSelectByVaultID :many
+SELECT account_id, vault_id, address_format, chain_family, suite, key_epoch, state, manifest_canonical, account_manifest_hash, public_key, address, active_certificate_hash, failure_code, created_at, updated_at
+FROM accounts
+WHERE vault_id = $1 AND state IN ('provisioning', 'active')
+ORDER BY account_id
+`
+
+// Lists the accounts of one vault that hold or are generating a key:
+// provisioning and active. A failed account has no key a later vault version
+// could leave unsigned. Ordered by account id so every reader sees one order.
+func (q *Queries) AccountSelectByVaultID(ctx context.Context, db DBTX, vaultID uuid.UUID) ([]Account, error) {
+	rows, err := db.Query(ctx, accountSelectByVaultID, vaultID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Account
+	for rows.Next() {
+		var i Account
+		if err := rows.Scan(
+			&i.AccountID,
+			&i.VaultID,
+			&i.AddressFormat,
+			&i.ChainFamily,
+			&i.Suite,
+			&i.KeyEpoch,
+			&i.State,
+			&i.ManifestCanonical,
+			&i.AccountManifestHash,
+			&i.PublicKey,
+			&i.Address,
+			&i.ActiveCertificateHash,
+			&i.FailureCode,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const accountUpdateProjection = `-- name: AccountUpdateProjection :execrows
 UPDATE accounts
 SET state = $1,

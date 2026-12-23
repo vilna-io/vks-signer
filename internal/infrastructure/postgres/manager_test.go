@@ -219,6 +219,53 @@ func TestDoConsistentRead_RefusesOpenDo(t *testing.T) {
 	}), "the refusal leaves the open unit intact")
 }
 
+// DoOutermost is a unit of its own or nothing: inside an open unit it is
+// refused before its callback runs, and the open unit is left as it was.
+func TestDoOutermost_RefusesOpenDo(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+		refused := manager.DoOutermost(ctx, func(context.Context) error {
+			t.Error("a refused call must not run its callback")
+
+			return nil
+		})
+		require.ErrorIs(t, refused, postgres.ErrNotOutermost)
+
+		isolation, readOnly := transactionMode(ctx, t, testDB.owner)
+		require.Equal(t, "read committed", isolation)
+		require.Equal(t, "off", readOnly)
+
+		return nil
+	}), "the refusal leaves the open unit intact")
+}
+
+// Outside any unit DoOutermost opens a read-write unit of its own.
+func TestDoOutermost_RunsAReadWriteUnit(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	manager := postgres.NewManager(postgres.NewHandle(testDB.owner))
+
+	ran := false
+
+	require.NoError(t, manager.DoOutermost(t.Context(), func(ctx context.Context) error {
+		ran = true
+
+		require.True(t, postgres.InTransaction(ctx))
+
+		isolation, readOnly := transactionMode(ctx, t, testDB.owner)
+		require.Equal(t, "read committed", isolation)
+		require.Equal(t, "off", readOnly)
+
+		return nil
+	}))
+	require.True(t, ran)
+}
+
 func TestDoConsistentRead_RefusesOpenConsistentRead(t *testing.T) {
 	t.Parallel()
 

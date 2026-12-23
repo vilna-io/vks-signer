@@ -3,8 +3,10 @@ package api_test
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,7 +100,7 @@ func TestListVaultsReturnsTheResolvedPage(t *testing.T) {
 	require.NoError(t, err)
 
 	vaults := &stubVaults{page: vaultservice.ListAndCountResp{
-		Items: []view.VaultView{view.ToVaultView(fixtureVault(t, first)), view.ToVaultView(fixtureVault(t, second))},
+		Items: []view.VaultView{vaultViewOf(fixtureVault(t, first)), vaultViewOf(fixtureVault(t, second))},
 		Pager: pager.ToPagerParams(), Total: 5,
 	}}
 
@@ -546,15 +548,10 @@ func TestAnUnorderableSortIsARefusalRatherThanAFailure(t *testing.T) {
 	require.Contains(t, got.header.Get("Content-Type"), "application/problem+json")
 }
 
-// The invitation collection is the vault collection seen through one state,
-// and the filter is the APPLICATION's: the page and the total both
-// describe the invited rows.
-//
-// Filtering after the page came back was the defect this pins. The pager then
-// counted decided vaults too, so a page whose vaults were all decided answered
-// zero items beside a positive total — an empty invitation screen with a
-// decision outstanding.
-func TestListInvitationsAsksForTheInvitedVaultsAndTheirOwnTotal(t *testing.T) {
+// The invitation list is its own collection of both kinds, and the shown
+// states it is filtered by cross to the application as the manager sent
+// them: the page and the total both describe the filtered rows.
+func TestListInvitationsCarriesTheShownStatesAndTheirOwnTotal(t *testing.T) {
 	t.Parallel()
 
 	invited := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d5")
@@ -562,74 +559,185 @@ func TestListInvitationsAsksForTheInvitedVaultsAndTheirOwnTotal(t *testing.T) {
 	pager, err := (vaultservice.Pagination{Limit: 30, Page: 1}).Build()
 	require.NoError(t, err)
 
-	vaults := &stubVaults{statePage: vaultservice.ListAndCountResp{
-		Items: []view.VaultView{view.ToVaultView(fixtureVault(t, invited))},
+	vaults := &stubVaults{invitations: vaultservice.ListInvitationsResp{
+		Items: []view.InvitationView{invitationViewOf(fixtureVault(t, invited))},
 		Pager: pager.ToPagerParams(), Total: 1,
 	}}
-	_, client := newServerAndClient(t, &deps{vaults: vaults})
+	server, client := newServerAndClient(t, &deps{vaults: vaults})
 
-	answer, err := client.ListInvitations(t.Context(), oas.ListInvitationsParams{})
+	answer, err := client.ListInvitations(t.Context(), oas.ListInvitationsParams{
+		State: []oas.InvitationStatesItem{oas.InvitationStatesItemPending, oas.InvitationStatesItemFinal},
+	})
 	require.NoError(t, err)
 
 	got, ok := answer.(*oas.ListInvitationsResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
 	require.Len(t, got.Items, 1)
-	require.Equal(t, invited, got.Items[0].VaultID)
-	require.Equal(t, oas.VaultStateInvited, got.Items[0].State)
-	require.Equal(t, int64(1), got.Pager.Total,
-		"the total counts vaults the invitation collection does not hold")
+	require.Equal(t, invited, got.Items[0].InvitationID)
+	require.Equal(t, "vault", got.Items[0].Kind)
+	require.Equal(t, oas.InvitationState("pending"), got.Items[0].State)
+	require.Equal(t, int64(1), got.Pager.Total)
 
-	require.Equal(t, []string{string(vault.StateInvited)}, vaults.askedStates(),
-		"the invitation list paged the whole vault collection instead of the invited slice")
 	require.Equal(t, []vaultservice.ListDTO{{
-		Filter:     vaultservice.Filter{States: []string{string(vault.StateInvited)}},
+		Filter:     vaultservice.Filter{States: []string{"pending", "final"}},
 		Pagination: vaultservice.Pagination{SortBy: "-received_at", Limit: 30, Page: 1},
-	}}, vaults.asked, "the invitation list changed the query the manager sent")
+	}}, vaults.invitationsAsked, "the invitation list changed the query the manager sent")
+	require.Empty(t, vaults.asked, "the invitation list is not the vault list")
+
+	for _, path := range []string{
+		"/v1/invitations?state=", "/v1/invitations?state=invited", "/v1/invitations?sort=state",
+	} {
+		refused := do(t, server, http.MethodGet, path, "", "")
+		require.Equal(t, http.StatusBadRequest, refused.status, path)
+	}
+
+	require.Len(t, vaults.invitationsAsked, 1, "a refused query reaches no application service")
 }
 
-// An invitation is addressed by the vault's own id: the two are one resource,
-// and the route's {invitation_id} maps onto VaultID with no second identifier
-// minted anywhere.
-func TestGetInvitationMapsTheVaultIDAndKeepsItInvited(t *testing.T) {
+// An invitation to a first version is addressed by the vault's own id, and
+// is shown in whatever state it is: a decided invitation is still one the
+// managers read.
+func TestGetInvitationMapsTheIDAndShowsADecidedInvitation(t *testing.T) {
 	t.Parallel()
 
 	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d7")
-	vaults := &stubVaults{item: fixtureVault(t, invitationID)}
+	value := fixtureVault(t, invitationID)
+	value.State = vault.StateRejected
+	vaults := &stubVaults{item: value}
 	_, client := newServerAndClient(t, &deps{vaults: vaults})
 
 	answer, err := client.GetInvitation(t.Context(),
 		oas.GetInvitationParams{InvitationID: invitationID})
 	require.NoError(t, err)
 
-	got, ok := answer.(*oas.VaultResponse)
+	got, ok := answer.(*oas.InvitationResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 
-	require.Equal(t, ids.VaultID(invitationID), vaults.vaultID,
-		"the route's invitation_id must be mapped onto the domain VaultID")
+	require.Equal(t, ids.InvitationID(invitationID), vaults.invitationID,
+		"the route's invitation_id must reach the application as the invitation id")
+	require.Equal(t, invitationID, got.Item.InvitationID)
 	require.Equal(t, invitationID, got.Item.VaultID)
-	require.Equal(t, oas.VaultStateInvited, got.Item.State)
+	require.Equal(t, oas.InvitationState("rejected"), got.Item.State)
+	require.Equal(t, "vault", got.Item.Kind)
+	require.Equal(t, int64(0), got.Item.Sequence)
 }
 
-// A vault that is no longer invited is not an invitation: the projection
-// answers 404 rather than showing a decided vault on a surface whose every
-// action assumes a pending decision.
-func TestGetInvitationAnswersNotFoundForADecidedVault(t *testing.T) {
+// An id no invitation carries is the invitation's own 404, not an empty
+// item and not a 500.
+func TestGetInvitationAnswersNotFoundUnderTheInvitationCode(t *testing.T) {
 	t.Parallel()
 
-	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d8")
-	value := fixtureVault(t, invitationID)
-	value.State = vault.StateRejected
-
-	_, client := newServerAndClient(t, &deps{vaults: &stubVaults{item: value}})
+	_, client := newServerAndClient(t, &deps{vaults: &stubVaults{}})
 
 	answer, err := client.GetInvitation(t.Context(),
-		oas.GetInvitationParams{InvitationID: invitationID})
+		oas.GetInvitationParams{InvitationID: uuid.MustParse("01993c3c-0000-7000-8000-0000000000d8")})
 	require.NoError(t, err)
 
 	problem, ok := answer.(*oas.NotFoundProblem)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Equal(t, http.StatusNotFound, problem.Status)
+	require.Equal(t, "invitation.not_found", problem.Code)
+}
+
+// An id of the wrong shape is refused by the transport before any
+// application service runs: a 400, never a 500.
+func TestAnInvitationIDOfTheWrongShapeIsRefusedBeforeTheService(t *testing.T) {
+	t.Parallel()
+
+	vaults := &stubVaults{}
+	server := newTestServer(t, &deps{vaults: vaults})
+
+	for _, path := range []string{"/v1/invitations/not-a-uuid", "/v1/invitations/1234/actions/accept"} {
+		method := http.MethodGet
+		if strings.HasSuffix(path, "accept") {
+			method = http.MethodPost
+		}
+
+		got := do(t, server, method, path, "", "")
+		require.Equal(t, http.StatusBadRequest, got.status, path)
+	}
+
+	require.Equal(t, ids.InvitationID{}, vaults.invitationID)
+	require.Empty(t, vaults.accepted)
+}
+
+// A page of the invitation list carries, for every line, how many accounts
+// would lose signing and not which: its size does not grow with a vault's
+// accounts. Reading one invitation carries the ids with a matching count, the
+// list accepting it confirms. A read that fails answers a server error for
+// either, never a zero.
+func TestTheListCountsTheAccountsAtRiskAndOneInvitationNamesThem(t *testing.T) {
+	t.Parallel()
+
+	atRisk := []uuid.UUID{
+		uuid.MustParse("01993c3c-0000-7000-8000-0000000000e7"),
+		uuid.MustParse("01993c3c-0000-7000-8000-0000000000e8"),
+	}
+	line := func(seed byte) view.InvitationView {
+		return view.InvitationView{
+			InvitationID: uuid.Must(uuid.NewV7()), Kind: "replacement",
+			VaultID: uuid.MustParse("01993c3c-0000-7000-8000-0000000000e9"), Sequence: 1,
+			VaultHash: "sha256:" + strings.Repeat(string("0123456789abcdef"[seed%16]), 64),
+			State:     "pending", AccountsLosingSigning: atRisk,
+		}
+	}
+
+	pager, err := (vaultservice.Pagination{Limit: 30, Page: 1}).Build()
+	require.NoError(t, err)
+
+	single := line(3)
+	vaults := &stubVaults{
+		invitations: vaultservice.ListInvitationsResp{
+			Items: []view.InvitationView{line(1), line(2), single}, Pager: pager.ToPagerParams(), Total: 3,
+		},
+		invitation: &single,
+	}
+	server := newTestServer(t, &deps{vaults: vaults})
+
+	page := do(t, server, http.MethodGet, "/v1/invitations", "", "")
+	require.Equal(t, http.StatusOK, page.status)
+
+	var listed struct {
+		Items []map[string]any `json:"items"`
+	}
+
+	require.NoError(t, json.Unmarshal([]byte(page.body), &listed))
+	require.Len(t, listed.Items, 3)
+
+	for _, item := range listed.Items {
+		_, named := item["accounts_losing_signing"]
+		require.False(t, named, "a line of the list names the accounts at risk")
+		require.InDelta(t, 2, item["accounts_losing_signing_count"], 0)
+	}
+
+	one := do(t, server, http.MethodGet, "/v1/invitations/"+single.InvitationID.String(), "", "")
+	require.Equal(t, http.StatusOK, one.status)
+
+	var read accountsAtRiskWire
+
+	require.NoError(t, json.Unmarshal([]byte(one.body), &read))
+	require.Equal(t, atRisk, read.Item.IDs)
+	require.Equal(t, len(read.Item.IDs), read.Item.Count)
+
+	failing := newTestServer(t, &deps{vaults: &stubVaults{err: errors.New("the accounts could not be read")}})
+
+	for _, path := range []string{"/v1/invitations", "/v1/invitations/" + single.InvitationID.String()} {
+		refused := do(t, failing, http.MethodGet, path, "", "")
+		require.Equal(t, http.StatusInternalServerError, refused.status, path)
+		require.NotContains(t, refused.body, "accounts_losing_signing", path)
+	}
+}
+
+// accountsAtRiskWire is one invitation's accounts at risk as the wire carries
+// them.
+type accountsAtRiskWire struct {
+	Item accountsAtRiskItem `json:"item"`
+}
+
+type accountsAtRiskItem struct {
+	Count int         `json:"accounts_losing_signing_count"`
+	IDs   []uuid.UUID `json:"accounts_losing_signing"`
 }
 
 // ── helpers ───────────────────────────────────────────────────────────────

@@ -23,6 +23,9 @@ const (
 	AccountDKGV1      Capability = "account.dkg.v1"
 	AccountActivateV1 Capability = "account.activate.v1"
 	TransactionSignV1 Capability = "transaction.sign.v1"
+	VaultReviseV1     Capability = "vault.revise.v1"
+	AccountBackupV1   Capability = "account.backup.v1"
+	AccountRestoreV1  Capability = "account.restore.v1"
 )
 
 var capabilityPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z0-9]+)+\.v[1-9][0-9]*$`)

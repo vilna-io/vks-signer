@@ -119,6 +119,30 @@ func TestCertificateVerificationUsesCoreChecks(t *testing.T) {
 	}
 }
 
+// A certificate in the second layout continues a key across vault versions,
+// which this signer does not verify yet. Both rounds refuse it on its layout
+// alone, before any core check runs over it.
+func TestALayoutTwoCertificateIsRefusedBeforeCoreChecks(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+
+	draft := fixture.draft(t)
+	draft.Version = artifacts.AccountCertificateVersion2
+
+	complete := fixture.complete(t)
+	complete.Version = artifacts.AccountCertificateVersion2
+
+	for name, err := range map[string]error{
+		"the draft round":    artifact.VerifyDraftCertificate(draft, fixture.local(), fixture.families()),
+		"the complete round": artifact.VerifyCertificate(complete, fixture.local(), fixture.families()),
+	} {
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s accepted a second-layout certificate", name)
+		require.NotContainsf(t, err.Error(), "failed at check",
+			"%s ran the core checks over a second-layout certificate", name)
+	}
+}
+
 // The local half, which vks-core cannot do: a certificate can be entirely
 // self-consistent and be about a vault this signer never joined, an account it
 // never generated a key for, or a key it does not hold.

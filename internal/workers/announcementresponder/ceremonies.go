@@ -102,7 +102,7 @@ func checkAnnouncedBinding(
 // the zero manifest's publicly computable hash would otherwise let an account
 // claim a vault this signer never accepted. Success guarantees a non-nil vault.
 func checkAccountManifest(
-	manifest artifacts.AccountManifest, accepted *vault.Vault, control announcement, now time.Time,
+	manifest artifacts.AccountManifest, accepted *vault.Version, control announcement, now time.Time,
 ) *pairing.SignerFrame {
 	if accepted == nil {
 		return refuse(pairing.ErrorStaleAttempt,
@@ -131,7 +131,7 @@ func checkAccountManifest(
 func (w *Worker) refuseStart(
 	ctx context.Context,
 	control announcement,
-	accepted *vault.Vault,
+	accepted *vault.Version,
 	manifest *artifacts.AccountManifest,
 	cause error,
 ) (*pairing.SignerFrame, error) {
@@ -214,7 +214,7 @@ func (w *Worker) answerAdmissionFailure(
 // SIGSEGV on the control strand, which is where a hostile frame once ended
 // this process (TestAReusedAttemptUnderAnUnknownVaultIsRefusedRatherThanKillingTheProcess).
 func (w *Worker) manifestSubject(
-	ctx context.Context, accepted *vault.Vault, manifest *artifacts.AccountManifest,
+	ctx context.Context, accepted *vault.Version, manifest *artifacts.AccountManifest,
 ) (audit.Subject, error) {
 	accountID := ids.AccountID(manifest.AccountID)
 
@@ -239,7 +239,7 @@ func (w *Worker) manifestSubject(
 // it, then runs it.
 func (w *Worker) runDKG(
 	ctx context.Context,
-	accepted *vault.Vault,
+	accepted *vault.Version,
 	manifest *artifacts.AccountManifest,
 	control announcement,
 	live pairing.Deadline,

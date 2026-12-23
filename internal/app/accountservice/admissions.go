@@ -21,9 +21,9 @@ import (
 type Admission interface {
 	AdmitInTransaction(
 		ctx context.Context, manifest artifacts.AccountManifest,
-	) (*account.Account, *vault.Vault, error)
+	) (*account.Account, *vault.Version, error)
 	RecordAdmissionRefusal(
-		ctx context.Context, owner *vault.Vault, manifest artifacts.AccountManifest, cause error,
+		ctx context.Context, owner *vault.Version, manifest artifacts.AccountManifest, cause error,
 	) error
 }
 
@@ -35,7 +35,7 @@ type Admission interface {
 // each of them stands on. Ceremonies is also the startup reconciler's whole
 // graph — the storage adapters, the audit chain, the certificate identity —
 // and admission needs three things beyond that set: the settings singleton,
-// the vault the manifest names and the backend descriptors this build
+// the vault version the manifest names and the backend descriptors this build
 // announces. Folding those into Ceremonies would drag the crypto backend into
 // a graph that exists to be small.
 //
@@ -83,7 +83,7 @@ func (a *Admissions) Start(
 
 	var (
 		adopted *account.Attempt
-		owner   *vault.Vault
+		owner   *vault.Version
 	)
 
 	err = a.manager.Do(ctx, func(ctx context.Context) error {

@@ -2,6 +2,7 @@ package announcementresponder_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -345,4 +346,224 @@ func TestAccountManifestPastItsWindowIsRefusedBeforeDKG(t *testing.T) {
 	require.Equal(t, attempt, refusal.AttemptID)
 
 	require.Empty(t, self.admissions.started, "an expired account manifest reached admission")
+}
+
+// laterManifest is a second-layout version of the fixture vault at sequence,
+// following its first version.
+func (f *fixture) laterManifest(t *testing.T, sequence uint64) artifacts.VaultManifest {
+	t.Helper()
+
+	later := f.vaultManifest
+	later.Version = artifacts.VaultManifestVersion2
+	later.Sequence = sequence
+	later.Change = artifacts.ChangeCreated
+
+	if sequence > 0 {
+		later.Change = artifacts.ChangeReplacement
+		later.PreviousVaultHash = f.vaultManifest.Hash()
+	}
+
+	later.Participants = slices.Clone(later.Participants)
+	for index := range later.Participants {
+		later.Participants[index].Seat = artifacts.SeatPrefix + uuid.NewString()
+	}
+
+	require.NoError(t, later.Validate())
+
+	return later
+}
+
+// An invitation to a second-layout version of sequence 1 or above takes the
+// later-version path, and the decision stored for it is answered as the
+// node's vault acceptance, with the stored bytes: nothing is signed again.
+func TestALaterVersionInvitationTakesTheVersionPath(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	later := sample.laterManifest(t, 1)
+	self.versions.handled = vault.Handled{
+		Handling: vault.HandlingAnsweredStored,
+		Answer:   storedVaultAcceptance([]byte("the stored decision"), []byte("its signature")),
+	}
+
+	frame := self.announce(t, pairing.Control{Class: pairing.ControlVaultInvitation, Canonical: later.Canonical()})
+
+	response := requireResponse(t, frame, pairing.ResponseVaultAcceptance)
+	require.Equal(t, []byte("the stored decision"), response.Artifact.Canonical)
+	require.Equal(t, []byte("its signature"), response.Artifact.IdentitySignature)
+
+	require.Len(t, self.versions.invited, 1)
+	require.Equal(t, later.Canonical(), self.versions.invited[0].Canonical())
+	require.Empty(t, self.vaults.announced, "a later version took the first-version path")
+}
+
+// A later version with nothing stored to answer, or one the node did not
+// store, is answered with nothing.
+func TestALaterVersionWithoutAStoredDecisionIsNotAnswered(t *testing.T) {
+	t.Parallel()
+
+	for _, handled := range []vault.Handled{
+		vault.HandledAs(vault.HandlingStoredPending),
+		vault.HandledAs(vault.HandlingAnsweredStored),
+		{Handling: vault.HandlingRefused, Reason: vault.ReasonHolderNotFresh},
+		vault.DroppedFor(vault.DropReasonNoVault),
+	} {
+		self := newHarness(t)
+		sample := newFixture(t)
+		self.versions.handled = handled
+
+		frame := self.announce(t, pairing.Control{
+			Class: pairing.ControlVaultInvitation, Canonical: sample.laterManifest(t, 1).Canonical(),
+		})
+		require.Nil(t, frame, "%s was answered", handled.Handling)
+	}
+}
+
+// A first-layout invitation keeps the first-version path, and so does a
+// second-layout version of sequence 0, which that path refuses.
+func TestAFirstVersionInvitationKeepsTheFirstVersionPath(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.vaults.value = sample.vaultRow(vault.StateInvited)
+
+	require.Nil(t, self.announce(t, sample.vaultControl()))
+	require.Nil(t, self.announce(t, pairing.Control{
+		Class: pairing.ControlVaultInvitation, Canonical: sample.laterManifest(t, 0).Canonical(),
+	}))
+
+	require.Len(t, self.vaults.announced, 2)
+	require.Empty(t, self.versions.invited, "a first version took the later-version path")
+}
+
+// A client's stop is answered with the node's own decision on the version:
+// the rejection the later-version path stored for it, or the decision stored
+// before it, as stored bytes. Every other notice, and a stop that left no
+// decision of this node, is answered with nothing.
+func TestAClientStopIsAnsweredWithTheNodesStoredDecision(t *testing.T) {
+	t.Parallel()
+
+	sample := newFixture(t)
+	later := sample.laterManifest(t, 1)
+	stored := storedVaultAcceptance([]byte("the node's rejection"), []byte("its signature"))
+	notice := func(outcome pairing.NoticeOutcome) pairing.Control {
+		return pairing.Control{Class: pairing.ControlVaultRevisionNotice, Notice: &pairing.VaultNotice{
+			ManifestCanonical: later.Canonical(), Outcome: outcome, Decisions: nil,
+		}}
+	}
+
+	for _, answered := range []vault.Handling{vault.HandlingRejectedByNode, vault.HandlingAnsweredStored} {
+		self := newHarness(t)
+		self.versions.handled = vault.Handled{Handling: answered, Answer: stored}
+
+		frame := self.announce(t, notice(pairing.NoticeOutcomeClientStopped))
+
+		response := requireResponse(t, frame, pairing.ResponseVaultAcceptance)
+		require.Equal(t, []byte("the node's rejection"), response.Artifact.Canonical)
+		require.Equal(t, []byte("its signature"), response.Artifact.IdentitySignature)
+		require.Len(t, self.versions.notices, 1)
+	}
+
+	for _, unanswered := range []struct {
+		outcome pairing.NoticeOutcome
+		handled vault.Handled
+	}{
+		{pairing.NoticeOutcomeClientStopped, vault.HandledAs(vault.HandlingNoRejectionSlot)},
+		{pairing.NoticeOutcomeClientStopped, vault.HandledAs(vault.HandlingAnsweredStored)},
+		{pairing.NoticeOutcomeClientStopped, vault.Handled{Handling: vault.HandlingRefused, Answer: stored}},
+		{pairing.NoticeOutcomeRejected, vault.Handled{Handling: vault.HandlingAnsweredStored, Answer: stored}},
+		{pairing.NoticeOutcomeAcceptedByAll, vault.Handled{Handling: vault.HandlingRejectedByNode, Answer: stored}},
+	} {
+		self := newHarness(t)
+		self.versions.handled = unanswered.handled
+
+		require.Nil(t, self.announce(t, notice(unanswered.outcome)),
+			"%s handled as %s was answered", unanswered.outcome, unanswered.handled.Handling)
+	}
+}
+
+// A lineage frame reaches the later-version path decoded, the first version
+// first, each version with its decisions and the keys the hub names; one
+// whose artifacts do not decode reaches nothing. Neither is answered.
+func TestALineageFrameReachesTheVersionPath(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	later := sample.laterManifest(t, 1)
+	signer := sample.roster[0]
+
+	acceptance, err := artifacts.NewVaultAcceptance(sample.identities[signer], later.Hash(), signer.UUID(),
+		artifacts.DecisionAccepted, testNow().UnixMilli())
+	require.NoError(t, err)
+
+	lineage := &pairing.VaultLineageFrame{
+		VaultID: ids.VaultID(sample.vaultID),
+		Versions: []pairing.VaultVersionFrame{
+			{ManifestCanonical: sample.vaultManifest.Canonical(), Acceptances: nil},
+			{ManifestCanonical: later.Canonical(), Acceptances: []pairing.SignedVaultDecision{{
+				Acceptance: pairing.SignedArtifact{
+					Canonical: acceptance.Canonical(), IdentitySignature: acceptance.IdentitySignature,
+				},
+				IdentityPublicKey: sample.publics[signer],
+			}}},
+		},
+	}
+
+	require.Nil(t, self.announce(t, pairing.Control{Class: pairing.ControlVaultLineage, Lineage: lineage}))
+
+	require.Equal(t, []ids.VaultID{ids.VaultID(sample.vaultID)}, self.versions.vaultIDs)
+	require.Len(t, self.versions.lineages, 1)
+
+	entries := self.versions.lineages[0]
+	require.Len(t, entries, 2)
+	require.Equal(t, sample.vaultManifest.Hash(), entries[0].Manifest.Hash())
+	require.Empty(t, entries[0].Acceptances)
+	require.Equal(t, later.Hash(), entries[1].Manifest.Hash())
+	require.Len(t, entries[1].Acceptances, 1)
+	require.NoError(t, artifacts.VerifyVaultDecision(later, entries[1].Acceptances[0]))
+
+	broken := &pairing.VaultLineageFrame{
+		VaultID:  ids.VaultID(sample.vaultID),
+		Versions: []pairing.VaultVersionFrame{{ManifestCanonical: []byte("not a manifest"), Acceptances: nil}},
+	}
+
+	require.Nil(t, self.announce(t, pairing.Control{Class: pairing.ControlVaultLineage, Lineage: broken}))
+	require.Len(t, self.versions.lineages, 1, "an undecodable lineage reached the version path")
+}
+
+// The node's own decisions a hub returns reach the later-version path as
+// they came, and are not answered.
+func TestAnOwnDecisionsFrameReachesTheVersionPath(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	decisions := []pairing.SignedArtifact{{Canonical: []byte("a decision"), IdentitySignature: []byte("signed")}}
+
+	require.Nil(t, self.announce(t, pairing.Control{
+		Class:        pairing.ControlOwnDecisions,
+		OwnDecisions: &pairing.OwnDecisionsFrame{VaultID: ids.VaultID(sample.vaultID), Decisions: decisions},
+	}))
+
+	require.Equal(t, []ids.VaultID{ids.VaultID(sample.vaultID)}, self.versions.vaultIDs)
+	require.Equal(t, [][]artifact.Signed{{{Canonical: []byte("a decision"), IdentitySignature: []byte("signed")}}},
+		self.versions.decisions)
+}
+
+// A first version announced for a vault the node is only joining is refused
+// as a conflict, and its evidence names no vault: nothing that cannot be
+// deleted may name a vault whose managers have not decided.
+func TestAFirstVersionOfAJoiningVaultIsRecordedWithoutAVault(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.vaults.err = errors.Join(errWrap(errorz.VaultImmutableMismatch), vault.ErrVaultJoining)
+
+	requireRefusal(t, self.announce(t, sample.vaultControl()), pairing.ErrorStaleAttempt)
+	require.Equal(t, []audit.EventType{audit.EventTypeMismatchDetected}, self.evidence.recorded)
+	require.Equal(t, []audit.Subject{audit.NoSubject()}, self.evidence.subjects)
 }

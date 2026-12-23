@@ -150,6 +150,7 @@ func (h *Hub) Link(self ids.SignerID) workersannouncementresponder.Link {
 
 			return true
 		},
+		Await:     nil,
 		Directory: h,
 	}
 }

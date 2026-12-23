@@ -95,7 +95,7 @@ func TestOperatorBusinessResponsesOmitActorPersonalMetadata(t *testing.T) {
 		vaults: &stubVaults{
 			item: vaultRow,
 			page: vaultservice.ListAndCountResp{
-				Items: []view.VaultView{view.ToVaultView(vaultRow)},
+				Items: []view.VaultView{vaultViewOf(vaultRow)},
 				Pager: emptyPager[vault.OrderBy](t, "-received_at"), Total: 1,
 			},
 		},

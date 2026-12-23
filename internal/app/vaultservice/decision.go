@@ -2,8 +2,10 @@ package vaultservice
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
@@ -14,6 +16,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/view"
 )
 
 // Decide commits a manager's accept or reject.
@@ -67,7 +70,7 @@ func (s *Service) DecideAuthenticated(
 	}
 
 	if settled {
-		return s.respMapper.ToOneResp(current), nil
+		return s.decidedInvitation(ctx, vaultID)
 	}
 
 	proposed := newProposedDecision(current, decision, signedAt)
@@ -79,18 +82,7 @@ func (s *Service) DecideAuthenticated(
 
 	stored := storedAcceptance(proposed, signedBytes)
 
-	var updated *vault.Vault
-
-	err = s.manager.Do(ctx, func(ctx context.Context) error {
-		actor, authErr := s.authorize(ctx, principal)
-		if authErr != nil {
-			return authErr
-		}
-
-		updated, err = s.commit(ctx, proposed, effects, stored, actor)
-
-		return err
-	})
+	updated, decided, err := s.commitAndRead(ctx, principal, proposed, effects, stored)
 	if err != nil {
 		return DecideResp{}, werr.Wrapf(err, "recording the vault decision")
 	}
@@ -106,7 +98,56 @@ func (s *Service) DecideAuthenticated(
 		)
 	}
 
-	return s.respMapper.ToOneResp(updated), nil
+	return DecideResp{Item: decided}, nil
+}
+
+// commitAndRead commits a decision and reads the invitation it answers with
+// in the same transaction: a read that fails takes the decision down with it,
+// so a decision is never committed beside an answer that failed.
+func (s *Service) commitAndRead(
+	ctx context.Context, principal auth.Principal, proposed proposedDecision, effects decisionEffects,
+	stored *vault.StoredAcceptance,
+) (*vault.Vault, view.InvitationView, error) {
+	var (
+		updated *vault.Vault
+		decided view.InvitationView
+	)
+
+	err := s.manager.Do(ctx, func(ctx context.Context) error {
+		actor, authErr := s.authorize(ctx, principal)
+		if authErr != nil {
+			return authErr
+		}
+
+		var err error
+
+		updated, err = s.commit(ctx, proposed, effects, stored, actor)
+		if err != nil || updated == nil {
+			return err
+		}
+
+		decided, err = s.lookupInvitation(ctx, ids.InvitationID(updated.VaultID), null.From(vault.InvitationKindVault))
+
+		return err
+	})
+	if err != nil {
+		return nil, view.InvitationView{}, werr.Wrapf(err, "committing the decision with its answer")
+	}
+
+	return updated, decided, nil
+}
+
+// decidedInvitation answers a decision that was committed before this call,
+// the stored one, with its invitation as the managers' list shows it. Nothing
+// was written by this call, so a read that fails leaves nothing behind, and
+// asking again returns the same stored decision.
+func (s *Service) decidedInvitation(ctx context.Context, vaultID ids.VaultID) (DecideResp, error) {
+	decided, err := s.readInvitation(ctx, ids.InvitationID(vaultID), null.From(vault.InvitationKindVault))
+	if err != nil {
+		return DecideResp{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "reading the decided invitation")
+	}
+
+	return decided, nil
 }
 
 // settle answers every situation in which no new decision is written.
@@ -193,7 +234,7 @@ func (s *Service) commit(
 	stored *vault.StoredAcceptance,
 	actor audit.Actor,
 ) (*vault.Vault, error) {
-	locked, present, err := s.repo.GetLockByVaultID(ctx, proposed.VaultID)
+	locked, present, err := s.lockDecidable(ctx, proposed.VaultID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "locking the vault")
 	}
@@ -401,6 +442,23 @@ func effectsOf(decision vault.Decision) (decisionEffects, error) {
 	}
 }
 
+// lockDecidable locks the vault a manager decision is about, the one read
+// both halves of a decision go through. A vault this signer is only joining
+// through a later version is no vault of its own: it reads as absent, so the
+// answer for its id is the answer for an id this signer never saw.
+func (s *Service) lockDecidable(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	value, present, err := s.repo.GetLockByVaultID(ctx, vaultID)
+	if err != nil {
+		return nil, false, werr.Wrapf(err, "locking the vault")
+	}
+
+	if !present || value.State == vault.StateJoining {
+		return nil, false, nil
+	}
+
+	return value, true, nil
+}
+
 // readAuthenticated authorizes and settles under one short transaction before signing.
 func (s *Service) readAuthenticated(
 	ctx context.Context,
@@ -419,7 +477,7 @@ func (s *Service) readAuthenticated(
 			return authErr
 		}
 		var readErr error
-		current, present, readErr = s.repo.GetLockByVaultID(ctx, vaultID)
+		current, present, readErr = s.lockDecidable(ctx, vaultID)
 		if readErr != nil {
 			return werr.Wrapf(readErr, "reading decision under authorization")
 		}

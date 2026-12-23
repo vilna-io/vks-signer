@@ -11,12 +11,25 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// State is a vault invitation's lifecycle and matches vaults_state_check.
+// State is a vault's lifecycle on this node and matches vaults_state_check.
+// invited, accepted, rejected and expired are the life of an invitation to
+// the vault's first version. joining is a vault this node takes part in only
+// from a later version on: the row holds the first version of the lineage
+// that leads to the proposal, and no decision of this node on it. joined is
+// such a vault once the proposal became final.
 //
-// ENUM(invited, accepted, rejected, expired)
+// ENUM(invited, accepted, rejected, expired, joining, joined)
 //
 //go:generate go tool go-enum --values
 type State string
+
+// Membership says whether this node still holds a seat in the vault and
+// matches vaults_membership_check. A node holds its seat (member) until a
+// version that leaves it out becomes final (replaced); a seat given up is not
+// taken back.
+//
+// ENUM(member, replaced)
+type Membership string
 
 // Decision is a manager's verdict on a vault. The values deliberately match
 // artifacts.Decision exactly: the signed VaultAcceptance carries the same
@@ -51,10 +64,14 @@ type StoredAcceptance struct {
 	DecidedAt     time.Time
 }
 
-// Vault is one vault manifest this signer was invited to, and this signer's
-// decision on it. The vault id and hash are the manifest's own identity
-// (vks-core artifacts.VaultManifest): a revised vault arrives as a new row,
-// never as a new version of an old one.
+// Vault is one vault this signer takes part in, and the record of its first
+// version: the manifest, its hash, its window and the managers' decision on
+// it. The vault id and hash are the manifest's own identity (vks-core
+// artifacts.VaultManifest). A later version of the vault is a Version beside
+// this row, never a rewrite of it; FinalSequence says how far the node's
+// chain of final versions reaches (0 while the first version is the current
+// final one), Membership whether the node still holds a seat, and
+// RestoredFromBackup whether the vault was marked as restored from a backup.
 type Vault struct {
 	VaultID    ids.VaultID
 	State      State
@@ -66,6 +83,10 @@ type Vault struct {
 	Acceptance *StoredAcceptance
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+
+	FinalSequence      uint64
+	Membership         Membership
+	RestoredFromBackup bool
 }
 
 // Params is what an announced vault is adopted from: the identifier the
@@ -77,8 +98,9 @@ type Params struct {
 }
 
 // NewVault adopts a vault manifest as a fresh invitation: state invited, no
-// decision, received now. The manifest's own window is carried beside it so
-// the sweep and the decide path can judge staleness against wall-clock time.
+// decision, received now, a member whose chain is the first version alone.
+// The manifest's own window is carried beside it so the sweep and the decide
+// path can judge staleness against wall-clock time.
 // The window must close after the instant the manifest was received (the
 // vaults table holds the same rule): a row that expired before it arrived
 // would be an invitation nobody could answer.
@@ -98,7 +120,35 @@ func NewVault(params Params, now time.Time) (*Vault, error) {
 		Acceptance: nil,
 		CreatedAt:  now,
 		UpdatedAt:  now,
+
+		FinalSequence:      0,
+		Membership:         MembershipMember,
+		RestoredFromBackup: false,
 	}, nil
+}
+
+// NewJoining is the row of a vault this node takes part in only from a later
+// version on: state joining, holding root -- the first version of the lineage
+// that leads it to a proposal -- received now, with no decision, a member
+// whose chain reaches nothing yet. The first version's own window may have
+// closed long ago; the row keeps it as it is.
+func NewJoining(root artifacts.VaultManifest, now time.Time) *Vault {
+	return &Vault{
+		VaultID:    ids.VaultID(root.VaultID),
+		State:      StateJoining,
+		VaultHash:  root.Hash(),
+		Manifest:   root,
+		ReceivedAt: now,
+		ExpiresAt:  time.UnixMilli(root.ExpiresAtUnixMs).UTC(),
+		DecidedAt:  null.Null[time.Time]{},
+		Acceptance: nil,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+
+		FinalSequence:      0,
+		Membership:         MembershipMember,
+		RestoredFromBackup: false,
+	}
 }
 
 // Clone returns a deep copy, safe to hand to a path that mutates decision

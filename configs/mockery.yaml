@@ -15,6 +15,7 @@ packages:
     config: {}
     interfaces:
       MPCReactions:
+      VaultSessions:
   github.com/vilna-io/vks-signer/internal/workers/announcementresponder:
     config: {}
     interfaces:

@@ -13,7 +13,7 @@ import (
 // registry cannot grow apart by a silent edit on either side: a code added
 // under one roof and not the other now fails here instead of surfacing as an
 // HTTP answer no client can match (or a client match no failure produces).
-const contractCount = 79
+const contractCount = 89
 
 // The contract pin. `declared()` in errorz_test.go already holds the
 // vocabulary this package promises, and the completeness test holds the

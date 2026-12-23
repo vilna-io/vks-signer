@@ -41,8 +41,9 @@ import (
 // composed and logged once at start, before the graph exists. The chain set
 // arrives beside it, and it is the one the announcement was composed from:
 // the families this build announces are the families this graph serves, from
-// one ProvideChainSet call rather than two.
-func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, chains chain.Set, announcement pairing.Announcement) *announcementresponder.Supervisor {
+// one ProvideChainSet call rather than two. A service that refuses to be
+// composed (a dependency it requires is missing) is an error of the boot.
+func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session config.HubSessionConfig, track *watchdog.Track, hubTransport credentials.TransportCredentials, chains chain.Set, announcement pairing.Announcement) (*announcementresponder.Supervisor, error) {
 	backend := ProvideBackend()
 	dialer := ProvideDialer(session, backend, hubTransport)
 	handle := ProvideHandle(pool)
@@ -63,7 +64,52 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	v := ProvideClock()
 	announcements := vaultservice.NewAnnouncements(vaultserviceManager, announcementRepository, auditAppender, announcementIdentity, v)
 	vaults := announcementresponder2.ProvideVaults(announcements)
-	acceptedVaults := announcementresponder2.ProvideAcceptedVaults(vaultRepo)
+	chainManager := vaultservice.ProvideChainManager(manager)
+	vaultVersionRepo := postgres.NewVaultVersionRepo(handle)
+	versionStore := vaultservice.ProvideVersionStore(vaultVersionRepo)
+	vaultRecords := vaultservice.ProvideVaultRecords(vaultVersionRepo)
+	heldLineages := vaultservice.ProvideHeldLineages(vaultVersionRepo)
+	chainVaults := vaultservice.ProvideChainVaults(vaultRepo)
+	vaultPlaneStore := announcementresponder2.ProvideVaultPlaneStore(vaultRepo, vaultVersionRepo)
+	vaultPlane := announcementresponder2.NewVaultPlane(vaultPlaneStore, v)
+	conflictReporter := announcementresponder2.ProvideConflictReporter(vaultPlane)
+	lineageRequester := announcementresponder2.ProvideLineageRequester(vaultPlane)
+	rejectionStore := vaultservice.ProvideRejectionStore(vaultVersionRepo)
+	deadlineStore := vaultservice.ProvideDeadlineStore(vaultVersionRepo)
+	vaultLocker := vaultservice.ProvideVaultLocker(vaultRepo)
+	rejectionSigner := vaultservice.ProvideRejectionSigner(custodian)
+	ownRejectionsParams := vaultservice.OwnRejectionsParams{
+		Manager:   chainManager,
+		Store:     rejectionStore,
+		Deadlines: deadlineStore,
+		Vaults:    vaultLocker,
+		Auditor:   auditAppender,
+		Signer:    rejectionSigner,
+		Now:       v,
+	}
+	ownRejections, err := vaultservice.NewOwnRejections(ownRejectionsParams)
+	if err != nil {
+		return nil, err
+	}
+	versionsParams := vaultservice.VersionsParams{
+		Manager:   chainManager,
+		Versions:  versionStore,
+		Records:   vaultRecords,
+		Lineages:  heldLineages,
+		Vaults:    chainVaults,
+		Auditor:   auditAppender,
+		Identity:  announcementIdentity,
+		Reporter:  conflictReporter,
+		Requester: lineageRequester,
+		Rejecter:  ownRejections,
+		Now:       v,
+	}
+	versions, err := vaultservice.NewVersions(versionsParams)
+	if err != nil {
+		return nil, err
+	}
+	vaultVersions := announcementresponder2.ProvideVaultVersions(versions)
+	versionReader := announcementresponder2.ProvideVersionReader(vaultVersionRepo)
 	accountserviceManager := accountservice.ProvideManager(manager)
 	accountRepo := postgres.NewAccountRepo(handle)
 	accounts := accountservice.ProvideAccounts(accountRepo)
@@ -91,7 +137,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)
 	announcementresponderAccounts := announcementresponder2.ProvideAccounts(ceremonies)
 	accountRepository := accountservice.ProvideAccountRepository(accountRepo)
-	vaultReader := accountservice.ProvideVaultReader(vaultRepo)
+	accountserviceVersionReader := accountservice.ProvideVersionReader(vaultVersionRepo)
 	settingsRepo := postgres.NewSettingsRepo(handle)
 	settingsReader := accountservice.ProvideSettingsReader(settingsRepo)
 	closeMaterials := accountservice.ProvideCloseMaterials(materialRepo)
@@ -100,7 +146,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	lifecycleParams := accountservice.LifecycleParams{
 		Manager:     accountserviceManager,
 		Accounts:    accountRepository,
-		Vaults:      vaultReader,
+		Vaults:      accountserviceVersionReader,
 		Settings:    settingsReader,
 		Auditor:     accountserviceAuditAppender,
 		Materials:   closeMaterials,
@@ -140,14 +186,15 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	adoptedAttempts := announcementresponder2.ProvideAdoptedAttempts(ceremonies)
 	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
-	bindings := ProvideAttemptBindings(accountRepo, vaultRepo, materialRepo)
+	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, materialRepo)
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
 	dependencies := announcementresponder2.Dependencies{
 		Vaults:         vaults,
-		AcceptedVaults: acceptedVaults,
+		Versions:       vaultVersions,
+		AcceptedVaults: versionReader,
 		Accounts:       announcementresponderAccounts,
 		Admissions:     announcementresponderAdmissions,
 		Ceremonies:     announcementresponderCeremonies,
@@ -167,6 +214,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	hubSupportRepo := postgres.NewHubSupportRepo(handle)
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
+	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
 	announcementresponderDependencies := announcementresponder.Dependencies{
 		Dialer:       dialer,
@@ -179,11 +227,12 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Settings:     settingsRepository,
 		Support:      supportRepository,
 		Policy:       policySource,
+		Vault:        vaultSessions,
 		Config:       announcementresponderConfig,
 		Announcement: announcement,
 	}
 	supervisor := announcementresponder.NewSupervisor(announcementresponderDependencies, track)
-	return supervisor
+	return supervisor, nil
 }
 
 // WireReconciler builds only the ceremony service needed before readiness.
@@ -230,18 +279,47 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations whose window closed. It needs only the repositories and the
-// clock, so it is its own injector and shares nothing with the supervisor's
-// graph. The watchdog track arrives from the caller for the reason the
-// supervisor's does: it is registered and armed around this call.
-func WireExpirySweep(pool *pgxpool.Pool, cfg config.ExpirySweepConfig, track *watchdog.Track) *expirysweep.Loop {
+// invitations whose window closed. It needs the repositories, the clock and,
+// for the node's own rejection of a later version at its deadline, the
+// custodian and the audit chain it signs, so it is its own injector and
+// shares nothing with the supervisor's graph. The watchdog track arrives from
+// the caller for the reason the supervisor's does: it is registered and armed
+// around this call. A service that refuses to be composed is an error of the
+// boot.
+func WireExpirySweep(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, cfg config.ExpirySweepConfig, track *watchdog.Track) (*expirysweep.Loop, error) {
 	handle := ProvideHandle(pool)
 	transactionRepo := postgres.NewTransactionRepo(handle)
 	transactionStore := ProvideExpiryTransactions(transactionRepo)
 	vaultRepo := postgres.NewVaultRepo(handle)
 	vaultStore := ProvideExpiryVaults(vaultRepo)
+	manager := postgres.NewManager(handle)
+	chainManager := vaultservice.ProvideChainManager(manager)
+	vaultVersionRepo := postgres.NewVaultVersionRepo(handle)
+	rejectionStore := vaultservice.ProvideRejectionStore(vaultVersionRepo)
+	deadlineStore := vaultservice.ProvideDeadlineStore(vaultVersionRepo)
+	vaultLocker := vaultservice.ProvideVaultLocker(vaultRepo)
+	auditEventRepo := postgres.NewAuditEventRepo(handle)
+	chainRepository := auditservice.ProvideChainRepository(auditEventRepo)
+	identity := auditservice.ProvideSignerIdentity(custodian)
+	auditserviceChain := auditservice.NewChain(chainRepository, identity)
+	auditAppender := vaultservice.ProvideAuditAppender(auditserviceChain)
+	rejectionSigner := vaultservice.ProvideRejectionSigner(custodian)
 	v := ProvideClock()
-	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, cfg, v, track)
+	ownRejectionsParams := vaultservice.OwnRejectionsParams{
+		Manager:   chainManager,
+		Store:     rejectionStore,
+		Deadlines: deadlineStore,
+		Vaults:    vaultLocker,
+		Auditor:   auditAppender,
+		Signer:    rejectionSigner,
+		Now:       v,
+	}
+	ownRejections, err := vaultservice.NewOwnRejections(ownRejectionsParams)
+	if err != nil {
+		return nil, err
+	}
+	versionStore := ProvideExpiryVersions(ownRejections)
+	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, cfg, v, track)
 	loop := ProvideExpirySweepLoop(sweeper, cfg)
-	return loop
+	return loop, nil
 }

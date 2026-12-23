@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/paging"
 	"github.com/gokern/werr/v2"
 
@@ -83,11 +84,13 @@ type Service struct {
 	identity     Identity
 	manager      Manager
 	repo         Repository
+	invitations  InvitationStore
+	accounts     VaultAccounts
 	respMapper   RespMapper
 	now          func() time.Time
 }
 
-// Params is New's argument. It is a struct because eight positional parameters
+// Params is New's argument. It is a struct because ten positional parameters
 // of port types is a call nobody can read, and a transposed pair of them would
 // compile.
 type Params struct {
@@ -97,19 +100,26 @@ type Params struct {
 	Identity     Identity
 	Manager      Manager
 	Repo         Repository
+	Invitations  InvitationStore
+	Accounts     VaultAccounts
 	RespMapper   RespMapper
 	Now          func() time.Time
 }
 
 // New composes management access. The authorizer and the human-attributing
 // auditor are required: a decision with no one to ask or no one to name is
-// refused at composition rather than at the first request.
+// refused at composition rather than at the first request. So are the
+// invitation store and the accounts: a vault or an invitation read without
+// them would have nothing to show where it stands.
 func New(params Params) (*Service, error) {
 	if params.Authorizer == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "authorizer is required")
 	}
 	if params.Auditor == nil {
 		return nil, werr.Wrapf(errorz.BackendFailure, "human audit appender is required")
+	}
+	if params.Invitations == nil || params.Accounts == nil {
+		return nil, werr.Wrapf(errorz.BackendFailure, "the invitation store and the accounts are required")
 	}
 
 	return &Service{
@@ -119,39 +129,59 @@ func New(params Params) (*Service, error) {
 		identity:     params.Identity,
 		manager:      params.Manager,
 		repo:         params.Repo,
+		invitations:  params.Invitations,
+		accounts:     params.Accounts,
 		respMapper:   params.RespMapper,
 		now:          params.Now,
 	}, nil
 }
 
-// Find returns a vault or the public NotFound sentinel when no row exists.
+// Find returns a vault or the public NotFound sentinel when no row exists. A
+// vault this signer is only joining through a later version is not one of
+// its vaults, and is not found either. The row and everything shown about
+// where the vault stands now are read in one consistent read.
 func (s *Service) Find(ctx context.Context, principal auth.Principal, vaultID ids.VaultID) (FindResp, error) {
 	authorizationErr := s.authorizeRead(ctx, principal)
 	if authorizationErr != nil {
 		return FindResp{}, authorizationErr
 	}
-	value, found, err := s.repo.GetByVaultID(ctx, vaultID)
+
+	var standing VaultStanding
+
+	err := s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		memory, readErr := s.invitations.LoadMemory(ctx, vaultID)
+		if readErr != nil {
+			return werr.Wrapf(readErr, "getting vault")
+		}
+
+		if memory.Vault == nil || memory.Vault.State == vault.StateJoining {
+			return werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
+		}
+
+		standing, readErr = s.standing(ctx, memory)
+
+		return readErr
+	})
 	if err != nil {
-		return FindResp{}, werr.Wrapf(err, "getting vault")
+		return FindResp{}, werr.Wrapf(err, "reading the vault")
 	}
 
-	if !found {
-		return FindResp{}, werr.Wrapf(errorz.VaultNotFound, "this signer has no vault with that identifier")
+	seated, err := s.seated(ctx, []VaultStanding{standing})
+	if err != nil {
+		return FindResp{}, err
 	}
 
-	return s.respMapper.ToOneResp(value), nil
+	return s.respMapper.ToOneResp(seated[0]), nil
 }
 
 // ListAndCount pages the collection and counts it inside one consistent-read
 // transaction, so the items and the total agree.
 //
 // The filter is applied in the DATABASE, before the count and before the page.
-// The invitation surface is the caller this matters for: an invitation is a
-// vault in `invited` and nothing else, so the page it
-// asks for and the total it is told must both be about that slice. Paging the
-// whole collection and dropping the decided rows afterwards produced a page of
-// decided vaults as zero items beside a total that counted them — an empty
-// invitation screen with work outstanding.
+// Paging the whole collection and dropping rows afterwards produced a page of
+// unwanted vaults as zero items beside a total that counted them — an empty
+// screen with work outstanding. Where each vault on the page stands now is
+// read in the same transaction.
 func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dto ListDTO) (ListAndCountResp, error) {
 	authorizationErr := s.authorizeRead(ctx, principal)
 	if authorizationErr != nil {
@@ -168,12 +198,19 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 	}
 
 	var (
-		items []*vault.Vault
-		total int64
+		standings []VaultStanding
+		total     int64
 	)
 
 	err = s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		var items []*vault.Vault
+
 		items, total, err = s.page(ctx, state, pager)
+		if err != nil {
+			return err
+		}
+
+		standings, err = s.standings(ctx, items)
 
 		return err
 	})
@@ -181,32 +218,81 @@ func (s *Service) ListAndCount(ctx context.Context, principal auth.Principal, dt
 		return ListAndCountResp{}, werr.Wrapf(err, "reading vault page")
 	}
 
-	return s.respMapper.ToListAndCountResp(items, pager.ToPagerParams(), total), nil
-}
-
-// FindInvitation keeps the owner-only invitation route distinct from shared vault reads.
-func (s *Service) FindInvitation(ctx context.Context, principal auth.Principal, vaultID ids.VaultID) (FindResp, error) {
-	err := s.authorizeInvitationRead(ctx, principal)
-	if err != nil {
-		return FindResp{}, err
-	}
-
-	return s.Find(ctx, principal, vaultID)
-}
-
-func (s *Service) ListInvitations(
-	ctx context.Context,
-	principal auth.Principal,
-	dto ListDTO,
-) (ListAndCountResp, error) {
-	err := s.authorizeInvitationRead(ctx, principal)
+	standings, err = s.seated(ctx, standings)
 	if err != nil {
 		return ListAndCountResp{}, err
 	}
 
-	dto.Filter = Filter{States: []string{string(vault.StateInvited)}}
+	return s.respMapper.ToListAndCountResp(standings, pager.ToPagerParams(), total), nil
+}
 
-	return s.ListAndCount(ctx, principal, dto)
+func (s *Service) standings(ctx context.Context, items []*vault.Vault) ([]VaultStanding, error) {
+	standings := make([]VaultStanding, 0, len(items))
+
+	for _, item := range items {
+		memory, err := s.invitations.LoadMemory(ctx, item.VaultID)
+		if err != nil {
+			return nil, werr.Wrapf(err, "reading where a vault stands")
+		}
+
+		if memory.Vault == nil {
+			return nil, werr.Wrapf(errorz.BackendFailure, "a listed vault has no row in the same read")
+		}
+
+		standing, err := s.standing(ctx, memory)
+		if err != nil {
+			return nil, err
+		}
+
+		standings = append(standings, standing)
+	}
+
+	return standings, nil
+}
+
+// standing is what a vault is shown from, as one consistent read holds it:
+// its memory, and whether one of its later versions is open or accepted by
+// the list's own rule.
+func (s *Service) standing(ctx context.Context, memory vault.Memory) (VaultStanding, error) {
+	open, err := s.invitations.CountInvitations(ctx, vault.InvitationQuery{
+		Shown:        []vault.ShownState{vault.ShownStatePending, vault.ShownStateAccepted},
+		InvitationID: null.Null[ids.InvitationID]{},
+		VaultID:      null.From(memory.Vault.VaultID),
+		Kind:         null.From(vault.InvitationKindReplacement),
+		Now:          s.now(),
+	})
+	if err != nil {
+		return VaultStanding{}, werr.Wrapf(err, "counting the vault's open later versions")
+	}
+
+	return VaultStanding{Memory: memory, OwnSeat: "", ReplacementOpen: open > 0}, nil
+}
+
+// seated sets this signer's own seat on every standing, read from this
+// signer's identity once. A vault that names no seat of this signer is a
+// storage fault, not a vault to show without one.
+func (s *Service) seated(
+	ctx context.Context, standings []VaultStanding,
+) ([]VaultStanding, error) {
+	if len(standings) == 0 {
+		return standings, nil
+	}
+
+	self, err := s.identity.Metadata(ctx)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading this signer's identity")
+	}
+
+	for index := range standings {
+		seat, ok := standings[index].Memory.OwnSeat(self.SignerID)
+		if !ok {
+			return nil, werr.Wrapf(errorz.BackendFailure, "the vault names no seat of this signer")
+		}
+
+		standings[index].OwnSeat = seat
+	}
+
+	return standings, nil
 }
 
 func (s *Service) page(

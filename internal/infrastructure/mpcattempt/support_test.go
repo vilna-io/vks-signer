@@ -232,24 +232,81 @@ func (d *fakeDirectory) Substitute(id ids.SignerID, key envelope.EncryptionPubli
 	d.substituted[id] = key
 }
 
-// memoryBindings is the committed state an attempt reads: the account and the
-// vault that authorised it, and the sealed share of one epoch.
+// memoryBindings is the committed state an attempt reads: the account, the
+// vault row whose first version authorised it, the later versions of that
+// vault the node stored, the participants it knows were removed from the
+// vault, and the sealed share of one epoch.
 type memoryBindings struct {
 	account  *account.Account
 	vault    *vault.Vault
+	later    map[string]vault.Version
+	removed  []vault.RemovedParticipant
 	material *account.Material
 }
 
 func newMemoryBindings() *memoryBindings {
-	return &memoryBindings{account: nil, vault: nil, material: nil}
+	return &memoryBindings{account: nil, vault: nil, later: map[string]vault.Version{}, removed: nil, material: nil}
+}
+
+// Membership answers the seat the one vault row records.
+func (b *memoryBindings) Membership(context.Context, ids.VaultID) (vault.Membership, bool, error) {
+	if b.vault == nil {
+		return "", false, nil
+	}
+
+	return b.vault.Membership, true, nil
+}
+
+func (b *memoryBindings) RemovedParticipants(context.Context, ids.VaultID) ([]vault.RemovedParticipant, error) {
+	return slices.Clone(b.removed), nil
+}
+
+// CurrentFinal reads the current final version the way the repository does:
+// the first version while the row's chain reaches no further and the vault was
+// accepted, the final later version at the row's depth otherwise.
+func (b *memoryBindings) CurrentFinal(context.Context, ids.VaultID) (vault.Version, bool, error) {
+	var none vault.Version
+
+	zero, onChain := vault.VersionZero(b.vault)
+	if !onChain {
+		return none, false, nil
+	}
+
+	if b.vault.FinalSequence == 0 {
+		return zero, b.vault.State == vault.StateAccepted, nil
+	}
+
+	for _, later := range b.later {
+		if later.Sequence == b.vault.FinalSequence && later.OnChain() {
+			return later, true, nil
+		}
+	}
+
+	return none, false, nil
 }
 
 func (b *memoryBindings) Account(_ context.Context, _ ids.AccountID) (*account.Account, bool, error) {
 	return b.account, b.account != nil, nil
 }
 
-func (b *memoryBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
-	return b.vault, b.vault != nil, nil
+// VersionByHash answers a later version stored under the hash; any other hash
+// reads the first version from the one vault row, whatever hash the row
+// carries, so a row that drifted from its own manifest is still handed to
+// the check that refuses it.
+func (b *memoryBindings) VersionByHash(_ context.Context, vaultHash string) (vault.Version, bool, error) {
+	if later, ok := b.later[vaultHash]; ok {
+		return later, true, nil
+	}
+
+	if b.vault == nil {
+		var none vault.Version
+
+		return none, false, nil
+	}
+
+	zero, _ := vault.VersionZero(b.vault)
+
+	return zero, true, nil
 }
 
 func (b *memoryBindings) Material(
@@ -346,7 +403,7 @@ func newMPCVault(t *testing.T) *mpcVault {
 	accountID := ids.AccountID(uuid.New())
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion,
+		Version:      artifacts.VaultManifestVersion1,
 		VaultID:      vaultID.UUID(),
 		Participants: participants,
 		AccessRule: accessrule.Rule{

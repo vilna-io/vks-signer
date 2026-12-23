@@ -2,13 +2,16 @@ package vaultservice_test
 
 import (
 	"bytes"
+	"context"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -105,4 +108,46 @@ func (l *liveVaults) manifest() artifacts.VaultManifest {
 	manifest.AccessRule.Required = manifest.ParticipantIDs()
 
 	return manifest
+}
+
+// A first version announced for a vault this node is only joining through a
+// later version is refused as a vault the node is joining, whether it is the
+// first version the node holds for it or another one, and leaves no row and
+// no audit event: nothing that cannot be deleted may name such a vault.
+func TestAFirstVersionOfAJoiningVaultIsRefused(t *testing.T) {
+	t.Parallel()
+
+	live := newLiveVaults(t, nil, testNow)
+	announcements := live.service.announcements
+
+	root := live.manifest()
+	received := testNow().Add(-time.Minute)
+
+	require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {
+		inserted, err := live.repo.InsertJoining(ctx, &vault.Vault{
+			VaultID: ids.VaultID(root.VaultID), State: vault.StateJoining, VaultHash: root.Hash(), Manifest: root,
+			ReceivedAt: received, ExpiresAt: time.UnixMilli(root.ExpiresAtUnixMs).UTC(),
+			CreatedAt: received, UpdatedAt: received, Membership: vault.MembershipMember,
+		})
+		require.True(t, inserted)
+
+		return err
+	}))
+
+	drifted := root
+	drifted.ExpiresAtUnixMs += 60_000
+
+	for _, announced := range []artifacts.VaultManifest{root, drifted} {
+		value, err := announcements.Announce(t.Context(), announced)
+		require.ErrorIs(t, err, vault.ErrVaultJoining)
+		require.ErrorIs(t, err, errorz.VaultImmutableMismatch)
+		require.Nil(t, value)
+	}
+
+	stored, found, err := live.repo.GetByVaultID(t.Context(), ids.VaultID(root.VaultID))
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, vault.StateJoining, stored.State)
+	require.Equal(t, root.Hash(), stored.VaultHash)
+	require.Empty(t, live.auditEvents(t))
 }

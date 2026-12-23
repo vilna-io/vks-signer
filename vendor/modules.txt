@@ -639,7 +639,7 @@ github.com/vilna-io/cryptostd/evm
 # github.com/vilna-io/cryptostd/tron v0.2.0
 ## explicit; go 1.27
 github.com/vilna-io/cryptostd/tron
-# github.com/vilna-io/vks-core v0.10.1-0.20261220191034-681ed680a8ea
+# github.com/vilna-io/vks-core v0.10.1-0.20261222232243-5e4a12345bc9
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-core/accessrule
 github.com/vilna-io/vks-core/artifacts
@@ -661,10 +661,10 @@ github.com/vilna-io/vks-core/chain/evm
 # github.com/vilna-io/vks-core/chain/tron v0.1.0
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-core/chain/tron
-# github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261221001004-535f2accba10
+# github.com/vilna-io/vks-openapi/signer v0.1.1-0.20261223154218-7f9802eba252
 ## explicit; go 1.26.6
 github.com/vilna-io/vks-openapi/signer/oas
-# github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261220190744-09e9cf28fc56
+# github.com/vilna-io/vks-proto/vks/relay v0.1.1-0.20261222234007-f8d758c35f47
 ## explicit; go 1.27.2
 github.com/vilna-io/vks-proto/vks/relay/v1
 # github.com/xrash/smetrics v0.0.0-20261013231157-39c47d93efba

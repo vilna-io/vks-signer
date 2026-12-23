@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,8 @@ import (
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/transport/api/encode"
 )
 
 // The state projections cast a domain value straight into the generated enum
@@ -22,9 +25,21 @@ import (
 func TestTheDomainStateVocabulariesMatchTheContract(t *testing.T) {
 	t.Parallel()
 
-	require.ElementsMatch(t,
-		stringValues(vault.StateValues()),
-		stringValues(oas.VaultState("").AllValues()))
+	// The vault state is not cast: encode.ToVaultState maps each domain
+	// state to a declared contract value or refuses it, and every contract
+	// value is the image of some domain state.
+	shown := make([]oas.VaultState, 0, len(vault.StateValues()))
+	for _, state := range vault.StateValues() {
+		mapped, err := encode.ToVaultState(string(state))
+		if err != nil {
+			require.ErrorIs(t, err, errorz.BackendFailure, "state %s", state)
+
+			continue
+		}
+		require.Contains(t, oas.VaultState("").AllValues(), mapped, "state %s", state)
+		shown = append(shown, mapped)
+	}
+	require.ElementsMatch(t, oas.VaultState("").AllValues(), slices.Compact(sortedStates(shown)))
 
 	require.ElementsMatch(t,
 		stringValues(account.StateValues()),
@@ -74,4 +89,11 @@ func stringValues[T ~string](values []T) []string {
 	}
 
 	return out
+}
+
+func sortedStates(values []oas.VaultState) []oas.VaultState {
+	sorted := slices.Clone(values)
+	slices.Sort(sorted)
+
+	return sorted
 }

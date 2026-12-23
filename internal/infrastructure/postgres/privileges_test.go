@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -201,4 +202,503 @@ func hasColumnPrivilege(t *testing.T, conn *pgx.Conn, role, table, column, privi
 	require.NoError(t, err)
 
 	return got
+}
+
+// grantsOf is what one role holds on one table: SELECT on every column, the
+// columns it may insert and update, and DELETE. Nothing else is held:
+// TRUNCATE, REFERENCES and TRIGGER never are.
+type grantsOf struct {
+	selects bool
+	insert  []string
+	update  []string
+	delete  bool
+}
+
+func allColumns(t *testing.T, conn *pgx.Conn, table string) []string {
+	t.Helper()
+
+	rows, err := conn.Query(t.Context(), `
+		SELECT column_name FROM information_schema.columns
+		WHERE table_schema = 'public' AND table_name = $1
+		ORDER BY ordinal_position`, table)
+	require.NoError(t, err)
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	require.NotEmpty(t, columns, "table %s", table)
+
+	return columns
+}
+
+// The grants on vaults and on the tables of later versions and vault memory,
+// read from the catalog for every column of every table, so that a grant on
+// a column nobody listed shows up as well as a missing one.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+	all := func(table string) []string { return allColumns(t, owner, table) }
+
+	grants := map[string]map[string]grantsOf{
+		"vaults": {
+			apiRole: {selects: true, update: []string{
+				"state", "decision", "decision_source", "decision_artifact_bytes", "decision_artifact_hash",
+				"decided_at", "updated_at",
+			}},
+			signerRole: {
+				selects: true,
+				insert: []string{
+					"vault_id", "vault_hash", "state", "manifest_canonical", "received_at", "expires_at",
+					"created_at", "updated_at",
+				},
+				update: []string{
+					"state", "updated_at", "final_sequence", "membership", "restored_from_backup",
+					"vault_hash", "manifest_canonical", "received_at", "expires_at",
+				},
+				delete: true,
+			},
+		},
+		"vault_versions": {
+			apiRole: {selects: true},
+			signerRole: {
+				selects: true, insert: all("vault_versions"), delete: true,
+				update: []string{"status", "entry_canonical", "withdrawal_cause", "bound_to_hash", "status_at"},
+			},
+		},
+		"vault_invitations": {
+			apiRole: {selects: true, update: []string{
+				"manager_decision", "manager_artifact_bytes", "manager_artifact_hash", "manager_decided_at",
+				"revocation_artifact_bytes", "revocation_artifact_hash", "revoked_at", "updated_at",
+			}},
+			signerRole: {
+				selects: true,
+				insert: []string{
+					"invitation_id", "vault_hash", "vault_id", "expires_at", "received_at", "created_at",
+					"updated_at",
+				},
+				update: []string{
+					"node_rejection_bytes", "node_rejection_hash", "node_rejected_at", "expired_at",
+					"expiry_notice_canonical", "expiry_notice_at", "updated_at",
+				},
+				delete: true,
+			},
+		},
+		"vault_known_participants": {
+			apiRole:    {selects: true, insert: all("vault_known_participants")},
+			signerRole: {selects: true, insert: all("vault_known_participants")},
+		},
+		"vault_removed_participants": {
+			apiRole:    {selects: true},
+			signerRole: {selects: true, insert: all("vault_removed_participants")},
+		},
+		"vault_conflicts": {
+			apiRole:    {selects: true},
+			signerRole: {selects: true, insert: all("vault_conflicts")},
+		},
+		"vault_removal_records": {
+			apiRole:    {selects: true, insert: all("vault_removal_records")},
+			signerRole: {selects: true, delete: true},
+		},
+		"vault_hash_only_acceptances": {
+			apiRole: {selects: true},
+			signerRole: {
+				selects: true, insert: all("vault_hash_only_acceptances"), update: []string{"sequence"}, delete: true,
+			},
+		},
+		"vault_pending_lineages": {
+			apiRole: {},
+			signerRole: {
+				selects: true, insert: all("vault_pending_lineages"), update: all("vault_pending_lineages"),
+				delete: true,
+			},
+		},
+	}
+
+	for table, roles := range grants {
+		for role, want := range roles {
+			t.Run(table+" "+role, func(t *testing.T) {
+				require.Equal(t, want.delete, hasTablePrivilege(t, owner, role, table, "DELETE"), "DELETE")
+
+				for _, privilege := range []string{"TRUNCATE", "REFERENCES", "TRIGGER"} {
+					require.False(t, hasTablePrivilege(t, owner, role, table, privilege), privilege)
+				}
+
+				for _, column := range all(table) {
+					require.Equal(t, want.selects, hasColumnPrivilege(t, owner, role, table, column, "SELECT"),
+						"SELECT(%s)", column)
+					require.Equal(t, slices.Contains(want.insert, column),
+						hasColumnPrivilege(t, owner, role, table, column, "INSERT"), "INSERT(%s)", column)
+					require.Equal(t, slices.Contains(want.update, column),
+						hasColumnPrivilege(t, owner, role, table, column, "UPDATE"), "UPDATE(%s)", column)
+					require.False(t, hasColumnPrivilege(t, owner, role, table, column, "REFERENCES"),
+						"REFERENCES(%s)", column)
+				}
+			})
+		}
+	}
+}
+
+// statementCase is one statement one role runs, and whether PostgreSQL admits
+// it. Every case runs in a transaction that is rolled back.
+type statementCase struct {
+	name      string
+	statement string
+	arguments []any
+	allowed   bool
+}
+
+func runStatementCases(t *testing.T, conn *pgx.Conn, cases []statementCase) {
+	t.Helper()
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := execInRollback(t, conn, tc.statement, tc.arguments...)
+			if tc.allowed {
+				require.NoError(t, err)
+
+				return
+			}
+
+			require.Equal(t, "42501", postgresCode(t, err))
+		})
+	}
+}
+
+// versionGrantFixture is a vault with one stored version, one invited
+// version and one version without an invitation, for the statements below to
+// name.
+type versionGrantFixture struct {
+	*versionSchema
+
+	vaultID    uuid.UUID
+	invitation uuid.UUID
+	uninvited  string
+	stored     string
+}
+
+func newVersionGrantFixture(t *testing.T) versionGrantFixture {
+	t.Helper()
+
+	schema := newVersionSchema(t)
+	vaultID := schema.vault(t, "accepted")
+	stored, invitationID := schema.invitedVersion(t, vaultID)
+
+	return versionGrantFixture{
+		versionSchema: schema, vaultID: vaultID, invitation: invitationID,
+		uninvited: schema.version(t, vaultID, 1, "pending"), stored: stored,
+	}
+}
+
+func (f versionGrantFixture) participantInsert(t *testing.T, table string) (string, []any) {
+	t.Helper()
+
+	switch table {
+	case "vault_known_participants":
+		return `INSERT INTO vault_known_participants (
+				vault_id, signer_id, identity_fingerprint, encryption_fingerprint, seat, origin,
+				source_vault_hash, previous_vault_hash, recorded_at
+			) VALUES ($1, $2, $3, $4, 'seat-1', 'accepted_proposal', $5, $6, $7)`,
+			[]any{f.vaultID, uuid.Must(uuid.NewV7()), randomHash(t), randomHash(t), f.stored, randomHash(t), f.now}
+	case "vault_removed_participants":
+		return `INSERT INTO vault_removed_participants (
+				vault_id, signer_id, identity_fingerprint, encryption_fingerprint, removed_by_vault_hash, recorded_at
+			) VALUES ($1, $2, $3, $4, $5, $6)`,
+			[]any{f.vaultID, uuid.Must(uuid.NewV7()), randomHash(t), randomHash(t), f.stored, f.now}
+	case "vault_conflicts":
+		return `INSERT INTO vault_conflicts (
+				vault_id, own_vault_hash, conflicting_vault_hash, own_entry_canonical,
+				conflicting_entry_canonical, recorded_at
+			) VALUES ($1, $2, $3, $4, $5, $6)`,
+			[]any{f.vaultID, randomHash(t), randomHash(t), []byte("own entry"), []byte("other entry"), f.now}
+	case "vault_removal_records":
+		return `INSERT INTO vault_removal_records (vault_id, previous_vault_hash, removing_vault_hash, recorded_at)
+			VALUES ($1, $2, $3, $4)`,
+			[]any{f.vaultID, randomHash(t), f.uninvited, f.now}
+	case "vault_hash_only_acceptances":
+		return `INSERT INTO vault_hash_only_acceptances (vault_id, vault_hash, sequence, acceptance_bytes, recorded_at)
+			VALUES ($1, $2, NULL, $3, $4)`,
+			[]any{f.vaultID, randomHash(t), []byte("own acceptance"), f.now}
+	case "vault_pending_lineages":
+		return `INSERT INTO vault_pending_lineages (vault_id, last_vault_hash, lineage_canonical, received_at)
+			VALUES ($1, $2, $3, $4)`,
+			[]any{uuid.Must(uuid.NewV7()), randomHash(t), []byte("lineage"), f.now}
+	}
+
+	require.FailNow(t, "no insert for "+table)
+
+	return "", nil
+}
+
+func (f versionGrantFixture) versionInsert(t *testing.T) (string, []any) {
+	t.Helper()
+
+	return `INSERT INTO vault_versions (
+			vault_hash, vault_id, sequence, previous_vault_hash, manifest_canonical, status,
+			expires_at, received_at, status_at
+		) VALUES ($1, $2, 1, $3, $4, 'pending', $5, $6, $6)`,
+		[]any{randomHash(t), f.vaultID, randomHash(t), []byte("later manifest"), f.now.Add(time.Hour), f.now}
+}
+
+func (f versionGrantFixture) invitationInsert() (string, []any) {
+	return `INSERT INTO vault_invitations (
+			invitation_id, vault_hash, vault_id, expires_at, received_at, created_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $5, $5)`,
+		[]any{uuid.Must(uuid.NewV7()), f.uninvited, f.vaultID, f.now.Add(time.Hour), f.now}
+}
+
+// The worker talks to the Hub, so whatever it stores may have been shaped by
+// one: it must not be able to place or move a manager's decision on a later
+// version, neither when it creates the invitation nor afterwards.
+//
+//nolint:tparallel // Subtests deliberately share one rollback-only connection per role.
+func TestTheSignerCannotStoreAManagerDecision(t *testing.T) {
+	t.Parallel()
+
+	fixture := newVersionGrantFixture(t)
+
+	cases := make([]statementCase, 0, 9)
+	cases = append(cases, statementCase{
+		name: "insert with a manager decision",
+		statement: `INSERT INTO vault_invitations (
+				invitation_id, vault_hash, vault_id, manager_decision, manager_artifact_bytes,
+				manager_artifact_hash, manager_decided_at, expires_at, received_at, created_at, updated_at
+			) VALUES ($1, $2, $3, 'accepted', $4, $5, $6, $7, $6, $6, $6)`,
+		arguments: []any{
+			uuid.Must(uuid.NewV7()), fixture.uninvited, fixture.vaultID, []byte("forged"), randomHash(t), fixture.now,
+			fixture.now.Add(time.Hour),
+		},
+	})
+
+	for _, column := range []string{
+		"manager_decision", "manager_artifact_bytes", "manager_artifact_hash", "manager_decided_at",
+		"revocation_artifact_bytes", "revocation_artifact_hash", "revoked_at",
+	} {
+		cases = append(cases, statementCase{
+			name:      "update " + column,
+			statement: `UPDATE vault_invitations SET ` + column + ` = ` + column + ` WHERE false`,
+		})
+	}
+
+	statement, arguments := fixture.invitationInsert()
+	cases = append(cases, statementCase{
+		name: "insert without a decision", statement: statement, arguments: arguments, allowed: true,
+	})
+
+	runStatementCases(t, fixture.signer, cases)
+}
+
+// The API serves the managers: it must not be able to sign for the node, to
+// expire an invitation, to store a version the node never verified or to move
+// the node's chain.
+//
+//nolint:tparallel // Subtests deliberately share one rollback-only connection per role.
+func TestTheAPICannotStoreTheNodesRejection(t *testing.T) {
+	t.Parallel()
+
+	fixture := newVersionGrantFixture(t)
+
+	cases := make([]statementCase, 0, 9)
+	for _, column := range []string{
+		"node_rejection_bytes", "node_rejection_hash", "node_rejected_at", "expired_at",
+		"expiry_notice_canonical", "expiry_notice_at",
+	} {
+		cases = append(cases, statementCase{
+			name:      "update " + column,
+			statement: `UPDATE vault_invitations SET ` + column + ` = ` + column + ` WHERE false`,
+		})
+	}
+
+	statement, arguments := fixture.versionInsert(t)
+	cases = append(cases,
+		statementCase{name: "insert a version", statement: statement, arguments: arguments},
+		statementCase{
+			name:      "update vaults.final_sequence",
+			statement: `UPDATE vaults SET final_sequence = 1 WHERE false`,
+		},
+		statementCase{
+			name:      "update the managers' decision",
+			statement: `UPDATE vault_invitations SET manager_decision = manager_decision WHERE false`,
+			allowed:   true,
+		})
+
+	runStatementCases(t, fixture.api, cases)
+}
+
+//nolint:tparallel // Subtests deliberately share one rollback-only connection per role.
+func TestTheAPICannotDeleteFromAnyNewTable(t *testing.T) {
+	t.Parallel()
+
+	fixture := newVersionGrantFixture(t)
+
+	cases := make([]statementCase, 0, len(vaultVersionTables()))
+	for _, table := range vaultVersionTables() {
+		cases = append(cases, statementCase{
+			name: table, statement: `DELETE FROM ` + table + ` WHERE false`,
+		})
+	}
+
+	runStatementCases(t, fixture.api, cases)
+}
+
+// state is generated from the decision columns: no role writes it, so no
+// role can show an invitation in a state its columns do not say. Neither
+// runtime role holds a grant on it, and PostgreSQL refuses a value for a
+// generated column to everyone, the owner included.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestNeitherRoleWritesTheInvitationState(t *testing.T) {
+	t.Parallel()
+
+	fixture := newVersionGrantFixture(t)
+
+	for role, conn := range map[string]*pgx.Conn{apiRole: fixture.api, signerRole: fixture.signer, "owner": fixture.owner} {
+		t.Run(role, func(t *testing.T) {
+			if conn != fixture.owner {
+				require.False(t, hasColumnPrivilege(t, fixture.owner, role, "vault_invitations", "state", "INSERT"))
+				require.False(t, hasColumnPrivilege(t, fixture.owner, role, "vault_invitations", "state", "UPDATE"))
+			}
+
+			_, err := execInRollback(t, conn, `UPDATE vault_invitations SET state = 'accepted' WHERE false`)
+			require.Equal(t, "428C9", postgresCode(t, err), "update")
+
+			_, err = execInRollback(t, conn, `
+				INSERT INTO vault_invitations (
+					invitation_id, vault_hash, vault_id, state, expires_at, received_at, created_at, updated_at
+				) VALUES ($1, $2, $3, 'accepted', $4, $5, $5, $5)`,
+				uuid.Must(uuid.NewV7()), fixture.uninvited, fixture.vaultID, fixture.now.Add(time.Hour), fixture.now)
+			require.Equal(t, "428C9", postgresCode(t, err), "insert")
+		})
+	}
+}
+
+// One admitted and one refused statement for every cell of the grants on the
+// later-version and vault memory tables, run under the runtime roles.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
+	t.Parallel()
+
+	fixture := newVersionGrantFixture(t)
+
+	insert := func(table string, allowed bool) statementCase {
+		statement, arguments := fixture.participantInsert(t, table)
+
+		return statementCase{name: "insert " + table, statement: statement, arguments: arguments, allowed: allowed}
+	}
+	read := func(table string, allowed bool) statementCase {
+		return statementCase{name: "select " + table, statement: `SELECT 1 FROM ` + table, allowed: allowed}
+	}
+	update := func(table, column string, allowed bool) statementCase {
+		return statementCase{
+			name:      "update " + table + "." + column,
+			statement: `UPDATE ` + table + ` SET ` + column + ` = ` + column + ` WHERE false`,
+			allowed:   allowed,
+		}
+	}
+	remove := func(table string, allowed bool) statementCase {
+		return statementCase{
+			name: "delete " + table, statement: `DELETE FROM ` + table + ` WHERE false`, allowed: allowed,
+		}
+	}
+	versionSQL, versionArguments := fixture.versionInsert(t)
+	invitationSQL, invitationArguments := fixture.invitationInsert()
+
+	t.Run("API", func(t *testing.T) {
+		runStatementCases(t, fixture.api, []statementCase{
+			read("vaults", true),
+			update("vaults", "decision", true),
+			update("vaults", "membership", false),
+			remove("vaults", false),
+
+			read("vault_versions", true),
+			{name: "insert vault_versions", statement: versionSQL, arguments: versionArguments},
+			update("vault_versions", "status", false),
+
+			read("vault_invitations", true),
+			update("vault_invitations", "revoked_at", true),
+			{name: "insert vault_invitations", statement: invitationSQL, arguments: invitationArguments},
+
+			read("vault_known_participants", true),
+			insert("vault_known_participants", true),
+			update("vault_known_participants", "seat", false),
+
+			read("vault_removed_participants", true),
+			insert("vault_removed_participants", false),
+
+			read("vault_conflicts", true),
+			insert("vault_conflicts", false),
+
+			read("vault_removal_records", true),
+			insert("vault_removal_records", true),
+			update("vault_removal_records", "removing_vault_hash", false),
+
+			read("vault_hash_only_acceptances", true),
+			insert("vault_hash_only_acceptances", false),
+
+			read("vault_pending_lineages", false),
+			insert("vault_pending_lineages", false),
+		})
+	})
+
+	t.Run("signer", func(t *testing.T) {
+		runStatementCases(t, fixture.signer, []statementCase{
+			update("vaults", "final_sequence", true),
+			update("vaults", "membership", true),
+			update("vaults", "restored_from_backup", true),
+			update("vaults", "vault_hash", true),
+			remove("vaults", true),
+			update("vaults", "decided_at", false),
+
+			read("vault_versions", true),
+			{name: "insert vault_versions", statement: versionSQL, arguments: versionArguments, allowed: true},
+			update("vault_versions", "status", true),
+			update("vault_versions", "manifest_canonical", false),
+			update("vault_versions", "sequence", false),
+			remove("vault_versions", true),
+
+			read("vault_invitations", true),
+			{
+				name: "insert vault_invitations", statement: invitationSQL, arguments: invitationArguments,
+				allowed: true,
+			},
+			update("vault_invitations", "node_rejected_at", true),
+			update("vault_invitations", "expiry_notice_at", true),
+			update("vault_invitations", "vault_hash", false),
+			remove("vault_invitations", true),
+
+			read("vault_known_participants", true),
+			insert("vault_known_participants", true),
+			update("vault_known_participants", "seat", false),
+			remove("vault_known_participants", false),
+
+			read("vault_removed_participants", true),
+			insert("vault_removed_participants", true),
+			update("vault_removed_participants", "removed_by_vault_hash", false),
+			remove("vault_removed_participants", false),
+
+			read("vault_conflicts", true),
+			insert("vault_conflicts", true),
+			update("vault_conflicts", "conflicting_entry_canonical", false),
+			remove("vault_conflicts", false),
+
+			read("vault_removal_records", true),
+			remove("vault_removal_records", true),
+			insert("vault_removal_records", false),
+			update("vault_removal_records", "removing_vault_hash", false),
+
+			read("vault_hash_only_acceptances", true),
+			insert("vault_hash_only_acceptances", true),
+			update("vault_hash_only_acceptances", "sequence", true),
+			update("vault_hash_only_acceptances", "acceptance_bytes", false),
+			remove("vault_hash_only_acceptances", true),
+
+			read("vault_pending_lineages", true),
+			insert("vault_pending_lineages", true),
+			update("vault_pending_lineages", "lineage_canonical", true),
+			remove("vault_pending_lineages", true),
+			{name: "truncate vault_pending_lineages", statement: `TRUNCATE vault_pending_lineages`},
+		})
+	})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
@@ -35,7 +36,7 @@ func TestBlobFramingIsByteIdenticalToTheSuiteItDeclares(t *testing.T) {
 	// framing being the one already named.
 	want := readGolden(t, goldenPath)
 
-	got := cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB"))
+	got := framedUnder(demoRule(), []byte("KEYBLOB"))
 	if !bytes.Equal(got, want) {
 		require.
 			// []byte(got) and not got: Blob's Format method redacts EVERY verb,
@@ -59,8 +60,8 @@ func TestEncodeBlobForTestCanonicalisesTheRule(t *testing.T) {
 	shuffled.Optional = []uuid.UUID{shuffled.Optional[1], shuffled.Optional[0]}
 
 	if !bytes.Equal(
-		cbmpc.EncodeBlobForTest(shuffled, []byte("KEYBLOB")),
-		cbmpc.EncodeBlobForTest(demoRule(), []byte("KEYBLOB")),
+		framedUnder(shuffled, []byte("KEYBLOB")),
+		framedUnder(demoRule(), []byte("KEYBLOB")),
 	) {
 		require.FailNow(
 			t,
@@ -98,10 +99,14 @@ func TestBlobDoesNotLeakThroughFormattingOrJSON(t *testing.T) {
 // layout rests on, and it is a test rather than a runtime check on purpose.
 //
 // No runtime check validates a party name against the reserved set, because a
-// name is not a free string an operator types: it is ids.PartyName of a UUID, so
-// the reserved characters are unreachable by construction -- and a runtime check nothing can trip is worse than no check
-// at all, since it is counted as protection while never running. What is left
-// to prove is the construction, which is what this asserts.
+// name is not a free string an operator types: it is the seat a signer holds in
+// a vault version the backend validated first, and a valid seat is one of two
+// fixed prefixes followed by a canonical UUID -- the derived "urn:vks:signer:"
+// seat of a layout-1 participant (ids.PartyName) or a "urn:vks:seat:" one. The
+// reserved characters are unreachable by construction -- and a runtime check
+// nothing can trip is worse than no check at all, since it is counted as
+// protection while never running. What is left to prove is the construction,
+// which is what this asserts for both forms.
 func TestAPartyNameCannotCarryAFramingSeparator(t *testing.T) {
 	t.Parallel()
 
@@ -113,7 +118,7 @@ func TestAPartyNameCannotCarryAFramingSeparator(t *testing.T) {
 
 	roster := demoRoster()
 
-	names := make([]string, 0, samples+len(roster))
+	names := make([]string, 0, 2*samples+len(roster))
 	for _, id := range roster {
 		names = append(names, ids.PartyName(id))
 	}
@@ -121,7 +126,7 @@ func TestAPartyNameCannotCarryAFramingSeparator(t *testing.T) {
 	for range samples {
 		id := ids.NewSignerID()
 
-		names = append(names, ids.PartyName(id))
+		names = append(names, ids.PartyName(id), artifacts.NewSeat(uuid.New()))
 	}
 
 	for _, name := range names {

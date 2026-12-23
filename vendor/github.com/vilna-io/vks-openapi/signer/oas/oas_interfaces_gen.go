@@ -33,6 +33,10 @@ type ConfirmMeTOTPSetupRes interface {
 	confirmMeTOTPSetupRes()
 }
 
+type ConfirmVaultRemovalRes interface {
+	confirmVaultRemovalRes()
+}
+
 type CreateMeTOTPSetupRes interface {
 	createMeTOTPSetupRes()
 }
@@ -151,6 +155,10 @@ type ReplaceRPCSourceRes interface {
 
 type ResetUserAccessRes interface {
 	resetUserAccessRes()
+}
+
+type RevokeInvitationRes interface {
+	revokeInvitationRes()
 }
 
 type UpdateAuthSettingsRes interface {

@@ -1,10 +1,12 @@
 package vaultservice_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/gokern/null"
+	"github.com/gokern/paging"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -92,7 +94,7 @@ func TestDecideCommitsBytesStateSourceAndAuditInOneTransaction(t *testing.T) {
 	// The answer a manager receives is the row that was committed, projected:
 	// the acceptance bytes and the artifact hash are storage and stay there.
 	require.Equal(t, string(vault.StateAccepted), result.Item.State)
-	require.Equal(t, testNow(), result.Item.DecidedAt)
+	require.Equal(t, null.From(testNow()), result.Item.DecidedAt)
 
 	require.Equal(t, 2, manager.doCalls, "authorization and the atomic decision each use one transaction")
 	require.Equal(t, 1, identity.signCalls)
@@ -186,7 +188,7 @@ func TestDecideSignsAcceptanceOverVaultHash(t *testing.T) {
 			require.Equal(t, want, decoded.Decision)
 			require.Equal(t, repo.updated.Acceptance.DecidedAt.UnixMilli(), decoded.DecidedAtUnixMs,
 				"the signed decision time is not the one the row stores")
-			require.Equal(t, repo.updated.Acceptance.DecidedAt, result.Item.DecidedAt,
+			require.Equal(t, null.From(repo.updated.Acceptance.DecidedAt), result.Item.DecidedAt,
 				"the answer is not the decision the row committed")
 		})
 	}
@@ -343,7 +345,7 @@ func TestDecideDiscardsTheUnusedSignatureWhenTheRowWasDecidedFirst(t *testing.T)
 	)
 	require.NoError(t, err)
 
-	require.Equal(t, winner.Acceptance.DecidedAt, result.Item.DecidedAt,
+	require.Equal(t, null.From(winner.Acceptance.DecidedAt), result.Item.DecidedAt,
 		"the answer is not the decision the winning row committed")
 	require.Equal(t, string(vault.StateAccepted), result.Item.State)
 	require.Equal(t, 1, identity.signCalls, "the signature was produced, and then discarded")
@@ -518,9 +520,9 @@ func TestTheAuditEventIsTimedByTheArtifactNotByTheCommit(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	require.Equal(t, testNow(), result.Item.DecidedAt)
+	require.Equal(t, null.From(testNow()), result.Item.DecidedAt)
 	require.Len(t, auditor.appends, 1)
-	require.Equal(t, result.Item.DecidedAt, auditor.appends[0].occurredAt,
+	require.Equal(t, result.Item.DecidedAt.Val, auditor.appends[0].occurredAt,
 		"the audit link is timed by the commit rather than by the artifact it records")
 	require.NotEqual(t, clock.instant, auditor.appends[0].occurredAt,
 		"the clock did not move during signing — the test proves nothing")
@@ -680,4 +682,44 @@ func TestDecideRefusesAWriteThatMatchedNoRow(t *testing.T) {
 
 	require.ErrorIs(t, err, errorz.StorageFailure)
 	require.Empty(t, auditor.appends)
+}
+
+// The invitation a decision answers with is read in the transaction that
+// commits the decision: when that read fails, the decision is not kept.
+func TestADecisionWhoseAnswerCannotBeReadIsNotKept(t *testing.T) {
+	t.Parallel()
+
+	manager := &testManager{}
+	repo := &testRepository{manager: manager, item: invitedVault(t)}
+	identity := newTestIdentity(t, manager)
+	auditor := &testAuditor{manager: manager}
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     identity,
+		manager:      manager,
+		repo:         repo,
+		invitations:  unreadableInvitations{repoInvitations{repo: repo}},
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
+
+	_, err := service.Decide(
+		t.Context(),
+		vaultservice.DecideDTO{VaultID: repo.item.VaultID.UUID(), Decision: string(vault.DecisionAccepted)},
+	)
+	require.ErrorIs(t, err, errTestDouble)
+	require.Equal(t, vault.StateInvited, repo.item.State, "the decision was kept beside an answer that failed")
+	require.Nil(t, repo.item.Acceptance)
+}
+
+// unreadableInvitations is an invitation list that cannot be read.
+type unreadableInvitations struct {
+	repoInvitations
+}
+
+func (unreadableInvitations) SelectInvitations(
+	context.Context, paging.PagerSQL, vault.InvitationQuery,
+) ([]vault.InvitationRow, error) {
+	return nil, errTestDouble
 }

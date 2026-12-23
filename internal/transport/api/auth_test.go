@@ -248,11 +248,13 @@ func managementOperations() []struct{ method, path string } {
 		{"GET", "/invitations/01993c3c-0000-7000-8000-000000000001"},
 		{"POST", "/invitations/01993c3c-0000-7000-8000-000000000001/actions/accept"},
 		{"POST", "/invitations/01993c3c-0000-7000-8000-000000000001/actions/reject"},
+		{"POST", "/invitations/01993c3c-0000-7000-8000-000000000001/actions/revoke"},
 		{
 			"GET",
 			"/vaults",
 		},
 		{"GET", "/vaults/01993c3c-0000-7000-8000-000000000001"},
+		{"POST", "/vaults/01993c3c-0000-7000-8000-000000000001/actions/confirm-removal"},
 		{"GET", "/accounts"},
 		{"GET", "/accounts/01993c3c-0000-7000-8000-000000000001"},
 		{"GET", "/transactions"},

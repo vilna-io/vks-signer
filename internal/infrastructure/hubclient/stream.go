@@ -87,31 +87,26 @@ func (s *Stream) Send(frame pairing.SignerFrame) error {
 //
 // The read failure is wrapped rather than replaced, and that is what the
 // session's own classification rests on: an ordinary end still matches
-// errors.Is against io.EOF, and a frame outside the contract still carries the
-// domain's unmappable sentinel. A layer that translated either into a message
-// of its own would take that decision away from the only code that can make it.
+// errors.Is against io.EOF, and a frame the contract refuses still carries the
+// domain's undecodable sentinel with the kind it was sent as.
+//
+// Nothing the Hub sends is mapped to the unmappable sentinel here: every frame
+// that arrives is either a frame of a known class (decoded, or refused with
+// its kind and the undecodable sentinel), or a payload this build does not
+// handle (the unknown kind, answered as unsupported). The unmappable sentinel
+// belongs to frames this process builds itself.
 func (s *Stream) Recv() (pairing.HubFrame, error) {
 	wire, err := s.stream.Recv()
 	if err != nil {
 		return pairing.HubFrame{}, werr.Wrapf(err, "receiving from the Hub")
 	}
 	if wire.WhichPayload() == relayv1.HubFrame_SignerBundleResult_case {
-		lookupErr := s.acceptLookup(wire.GetSignerBundleResult())
-		if lookupErr != nil {
-			return pairing.HubFrame{}, lookupErr
-		}
-
-		return pairing.HubFrame{
-			Kind:           pairing.HubFrameDirectoryActivity,
-			Hello:          nil,
-			UpdateRequired: nil,
-			Heartbeat:      nil,
-			Control:        nil,
-			Envelope:       nil,
-			RelayStored:    nil,
-			Error:          nil,
-			CeremonyAbort:  nil,
-		}, nil
+		// An answer this stream cannot match to a lookup it is waiting for --
+		// one for a lookup that already gave up, a repeat, or one with no
+		// usable correlation -- is refused with its kind, and the session
+		// drops it. The lookup it might have answered is not touched.
+		//nolint:exhaustruct_v5 // a tagged union: directory activity carries no arm.
+		return pairing.HubFrame{Kind: pairing.HubFrameDirectoryActivity}, s.acceptLookup(wire.GetSignerBundleResult())
 	}
 	if protovalidate.Validate(wire) != nil {
 		return refuseInvalid(wire)
@@ -120,11 +115,20 @@ func (s *Stream) Recv() (pairing.HubFrame, error) {
 	return decodeHubFrame(wire)
 }
 
-// refuseInvalid classifies a frame that violates the protobuf contract. A
-// control or an envelope keeps its class, so the session can answer it
-// scoped to that class, and so does a protocol error, which the session
-// never answers and only drops; any other session frame is outside the
-// contract.
+// refuseInvalid classifies a frame that violates the protobuf contract.
+//
+// A payload this build does not handle reads as the unknown kind whatever its
+// content, and the session answers it as unsupported exactly as it answers a
+// well-formed one: whether the frame keeps the contract's rules is a question
+// only a receiver that handles it can ask.
+//
+// Every other frame keeps its kind and reports the undecodable sentinel, so the
+// session refuses that one frame and carries on. A control or an envelope also
+// keeps the correlation the decoder could read, so the session can answer it
+// scoped to that class; a protocol error keeps its fields, which the session
+// only drops. A vault revision frame and a session frame (a heartbeat, a
+// relay receipt, a ceremony abort) carry nothing inland but their kind: the
+// session acts on none of their content once the contract refuses it.
 //
 // A hello or a refusal outside the contract is still a handshake frame this
 // signer cannot trust: one failed connection attempt (inside a session, the
@@ -138,15 +142,28 @@ func refuseInvalid(wire *relayv1.HubFrame) (pairing.HubFrame, error) {
 	}
 
 	decoded, decodeErr := decodeHubFrame(wire)
+
+	refused := werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
 	if decodeErr != nil {
-		return decoded, decodeErr
-	}
-	if decoded.Kind == pairing.HubFrameControl || decoded.Kind == pairing.HubFrameEnvelope ||
-		decoded.Kind == pairing.HubFrameError || decoded.Kind == pairing.HubFrameHello {
-		return decoded, werr.Wrapf(pairing.ErrUndecodableFrame, "the Hub frame violates the protobuf contract")
+		refused = decodeErr
 	}
 
-	return pairing.HubFrame{}, unmappable("the Hub session frame violates the protobuf contract")
+	switch {
+	case decoded.Kind == pairing.HubFrameUnknown:
+		//nolint:exhaustruct_v5 // a tagged union: an unknown frame carries no arm at all.
+		return pairing.HubFrame{Kind: pairing.HubFrameUnknown}, nil
+	case decoded.Kind == pairing.HubFrameControl && carriesVaultArm(decoded.Control.Class):
+		// A vault revision frame the contract refuses carries nothing inland
+		// but its class, exactly as one the decoder refuses: whatever part of
+		// it the decoder could read is still part of a frame outside the
+		// contract.
+		return refusedControl(decoded.Control.Class), refused
+	case keepsFieldsWhenRefused(decoded.Kind):
+		return decoded, refused
+	default:
+		//nolint:exhaustruct_v5 // a tagged union: the kind is all that survives a refusal outside the contract.
+		return pairing.HubFrame{Kind: decoded.Kind}, refused
+	}
 }
 
 // Close ends the stream and the channel under it. It is safe to call from any
@@ -167,4 +184,20 @@ func (s *Stream) Close() error {
 	})
 
 	return s.closeErr
+}
+
+// keepsFieldsWhenRefused reports the kinds whose decodable fields still travel
+// with a refusal: the correlation a control or an envelope is answered by,
+// the fields of a protocol error the session drops, and a hello's, which the
+// session only reads as out of place.
+func keepsFieldsWhenRefused(kind pairing.HubFrameKind) bool {
+	return kind == pairing.HubFrameControl || kind == pairing.HubFrameEnvelope ||
+		kind == pairing.HubFrameError || kind == pairing.HubFrameHello
+}
+
+// carriesVaultArm reports the control classes whose content travels in an
+// arm of its own rather than as correlation axes.
+func carriesVaultArm(class pairing.ControlClass) bool {
+	return class == pairing.ControlVaultRevisionNotice || class == pairing.ControlVaultLineage ||
+		class == pairing.ControlOwnDecisions
 }

@@ -59,9 +59,15 @@ func announcedRelease(version string) support.Release {
 // commit hash.
 var pastATag = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+$`)
 
-// announcedCapabilities is the four ceremony capabilities every build
-// implements, and one family capability for each family of chains that
-// actually serves something.
+// announcedCapabilities is the capabilities every build implements -- the
+// four ceremonies and later vault versions -- and one family capability for
+// each family of chains that actually serves something.
+//
+// Announcing later vault versions makes a hub send this node proposals of
+// later versions, notices of where they stand, lineages and the node's own
+// decisions, and include it in replacements; every one of those frames has a
+// handler. Share backup and restore are not announced: their frames are
+// answered as unsupported.
 //
 // "Serves" is read from the family itself rather than from a second list of
 // names: a family with no actions accepts no intent, so it can sign nothing
@@ -73,6 +79,7 @@ func announcedCapabilities(chains chain.Set) ([]support.Capability, error) {
 		string(support.AccountDKGV1),
 		string(support.AccountActivateV1),
 		string(support.TransactionSignV1),
+		string(support.VaultReviseV1),
 	}
 
 	for id, family := range chains {

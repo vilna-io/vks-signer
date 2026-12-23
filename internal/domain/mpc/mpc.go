@@ -18,7 +18,6 @@
 package mpc
 
 import (
-	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
@@ -57,18 +56,24 @@ type Descriptor struct {
 type Material = *secret.Buf
 
 // CreateShareRequest is one signer's side of a key generation: the party set,
-// the access rule the key is generated under, and the suite that decides which
-// protocol actually runs.
+// the vault version the key is generated under, and the suite that decides
+// which protocol actually runs.
+//
+// Version is the whole vault manifest rather than its access rule, because the
+// backend names every party by the seat it holds in that version, and a seat
+// is a property of the version, not of the rule: in a vault whose holders
+// changed, a seat keeps the name its shares were made under while the signer
+// on it is new. Roster lists signer ids; each must hold a seat in Version.
 //
 // Suite is mandatory. It is not derived from the backend's own build, because
 // a build that links more than one suite has no single answer to derive, and a
 // share generated under a suite the account manifest did not name is a share
 // no verifier can check.
 type CreateShareRequest struct {
-	Self   ids.SignerID
-	Roster []ids.SignerID
-	Access accessrule.Rule
-	Suite  protocol.Suite
+	Self    ids.SignerID
+	Roster  []ids.SignerID
+	Version artifacts.VaultManifest
+	Suite   protocol.Suite
 }
 
 // CreateShareResult is what a completed key generation leaves this signer
@@ -91,7 +96,10 @@ type CreateShareResult struct {
 type SignDigestsRequest struct {
 	Self   ids.SignerID
 	Quorum []ids.SignerID
-	Access accessrule.Rule
+	// Version is the vault version the account's key belongs to. Its access
+	// rule is what the material's header is compared against, and its seats
+	// are the names the quorum's parties take in the protocol.
+	Version artifacts.VaultManifest
 	// Suite is what the signed ACCOUNT MANIFEST declares this account's key
 	// was generated under.
 	Suite protocol.Suite

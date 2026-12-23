@@ -121,6 +121,10 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 	vaultserviceManager := vaultservice.ProvideManager(manager)
 	vaultRepo := postgres.NewVaultRepo(handle)
 	vaultserviceRepository := vaultservice.ProvideRepository(vaultRepo)
+	vaultVersionRepo := postgres.NewVaultVersionRepo(handle)
+	invitationStore := vaultservice.ProvideInvitationStore(vaultVersionRepo)
+	accountRepo := postgres.NewAccountRepo(handle)
+	vaultAccounts := vaultservice.ProvideVaultAccounts(accountRepo)
 	vaultserviceRespMapper := vaultservice.NewRespMapper()
 	vaultserviceParams := vaultservice.Params{
 		Authorizer:   vaultserviceAuthorizer,
@@ -129,6 +133,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 		Identity:     vaultserviceIdentity,
 		Manager:      vaultserviceManager,
 		Repo:         vaultserviceRepository,
+		Invitations:  invitationStore,
+		Accounts:     vaultAccounts,
 		RespMapper:   vaultserviceRespMapper,
 		Now:          v,
 	}
@@ -139,7 +145,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.APICustodian, lifecycle st
 	vaultService := handlers.ProvideVaultService(vaultserviceService)
 	accountserviceAuthorizer := accountservice.ProvideAuthorizer(authService)
 	accountserviceManager := accountservice.ProvideManager(manager)
-	accountRepo := postgres.NewAccountRepo(handle)
 	accountReader := accountservice.ProvideAccountReader(accountRepo)
 	accountserviceRespMapper := accountservice.NewRespMapper()
 	accountserviceService, err := accountservice.New(accountserviceAuthorizer, accountserviceManager, accountReader, accountserviceRespMapper)

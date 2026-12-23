@@ -45,6 +45,7 @@ func currentProductTables() []string {
 		productTables(),
 		"auth_settings", "auth_users", "auth_sessions", "auth_totp", "rpc_sources", "hub_support",
 	)
+	tables = append(tables, vaultVersionTables()...)
 	slices.Sort(tables)
 
 	return tables
@@ -63,6 +64,21 @@ func productTables() []string {
 		"signer_identity",
 		"transactions",
 		"vaults",
+	}
+}
+
+// vaultVersionTables are the tables of later vault versions, their
+// invitations and what the node remembers about a vault.
+func vaultVersionTables() []string {
+	return []string{
+		"vault_versions",
+		"vault_invitations",
+		"vault_known_participants",
+		"vault_removed_participants",
+		"vault_conflicts",
+		"vault_removal_records",
+		"vault_hash_only_acceptances",
+		"vault_pending_lineages",
 	}
 }
 
@@ -414,7 +430,10 @@ func TestFreshSchema(t *testing.T) {
 	// exceptions are the Hub-owned columns of settings (whose defaults ARE the
 	// privilege boundary -- the api role's INSERT names only its own columns,
 	// so the Hub-owned half of a fresh row must come from somewhere the api
-	// role cannot write) and the manager's admission ceiling.
+	// role cannot write), the manager's admission ceiling, and the three vault
+	// columns a build of the previous release does not name in its insert: the
+	// defaults are what it means by a vault it stores, a first version with
+	// this node as a member and no restore mark.
 	var defaults int
 	err := testDB.owner.QueryRow(t.Context(), `
 		SELECT count(*)
@@ -422,14 +441,18 @@ func TestFreshSchema(t *testing.T) {
 		WHERE table_schema = 'public'
 		  AND table_name = ANY($1::text[])
 		  AND column_default IS NOT NULL
-		  AND NOT (table_name = 'settings' AND column_name IN ('hub_name', 'hub_name_status', 'max_accounts'))`,
-		productTables()).Scan(&defaults)
+		  AND NOT (table_name = 'settings' AND column_name IN ('hub_name', 'hub_name_status', 'max_accounts'))
+		  AND NOT (table_name = 'vaults' AND column_name IN ('final_sequence', 'membership', 'restored_from_backup'))`,
+		append(productTables(), vaultVersionTables()...)).Scan(&defaults)
 	require.NoError(t, err)
 	require.Zero(t, defaults, "domain columns must not hide application state in defaults")
 
 	require.Equal(t, "''::text", columnDefault(t, testDB.owner, "settings", "hub_name"))
 	require.Equal(t, "'unknown'::text", columnDefault(t, testDB.owner, "settings", "hub_name_status"))
 	require.Equal(t, "1000", columnDefault(t, testDB.owner, "settings", "max_accounts"))
+	require.Equal(t, "0", columnDefault(t, testDB.owner, "vaults", "final_sequence"))
+	require.Equal(t, "'member'::text", columnDefault(t, testDB.owner, "vaults", "membership"))
+	require.Equal(t, "false", columnDefault(t, testDB.owner, "vaults", "restored_from_backup"))
 
 	for _, constraint := range []string{
 		"signer_identity_singleton_key",
@@ -459,6 +482,40 @@ func TestFreshSchema(t *testing.T) {
 		"audit_events_chain_origin_check",
 		"accounts_active_epoch_fkey",
 		"accounts_active_certificate_fkey",
+		"vaults_final_sequence_check",
+		"vaults_membership_check",
+		"vaults_final_sequence_shape_check",
+		"vaults_joined_sequence_check",
+		"vault_versions_vault_id_vault_hash_key",
+		"vault_versions_pkey",
+		"vault_versions_vault_fkey",
+		"vault_versions_shape_check",
+		"vault_invitations_pkey",
+		"vault_invitations_vault_hash_key",
+		"vault_invitations_version_fkey",
+		"vault_invitations_vault_fkey",
+		"vault_invitations_manager_shape_check",
+		"vault_invitations_node_shape_check",
+		"vault_invitations_one_decision_check",
+		"vault_invitations_revocation_shape_check",
+		"vault_invitations_expired_shape_check",
+		"vault_invitations_expiry_notice_shape_check",
+		"vault_known_participants_pkey",
+		"vault_known_participants_vault_fkey",
+		"vault_known_participants_previous_shape_check",
+		"vault_removed_participants_pkey",
+		"vault_removed_participants_vault_fkey",
+		"vault_conflicts_pkey",
+		"vault_conflicts_vault_fkey",
+		"vault_conflicts_distinct_check",
+		"vault_removal_records_pkey",
+		"vault_removal_records_version_fkey",
+		"vault_removal_records_vault_fkey",
+		"vault_hash_only_acceptances_pkey",
+		"vault_hash_only_acceptances_vault_fkey",
+		"vault_hash_only_acceptances_bytes_check",
+		"vault_pending_lineages_pkey",
+		"vault_pending_lineages_bytes_check",
 	} {
 		assertConstraintExists(t, testDB.owner, constraint)
 	}
@@ -473,6 +530,13 @@ func TestFreshSchema(t *testing.T) {
 		"transactions_signing_attempt_key",
 		"transactions_page_idx",
 		"audit_events_page_idx",
+		"vault_versions_one_final_per_depth_key",
+		"vault_versions_predecessor_idx",
+		"vault_invitations_page_idx",
+		"vault_invitations_due_idx",
+		"vault_known_participants_identity_idx",
+		"vault_known_participants_encryption_idx",
+		"vault_pending_lineages_received_idx",
 	} {
 		assertIndexExists(t, testDB.owner, index)
 	}
@@ -1014,16 +1078,39 @@ func assertVaultLifecycleMatrix(t *testing.T, conn *pgx.Conn, now time.Time) {
 
 	for _, tc := range cases {
 		t.Run("vault "+tc.name, func(t *testing.T) {
+			// A vault is created as an invitation and reaches every other state
+			// by an update, so the shape of a decided state is probed there.
 			err := inRollback(t, conn, func(tx pgx.Tx) error {
+				vaultID := uuid.Must(uuid.NewV7())
+				if tc.state == "invited" {
+					_, err := tx.Exec(t.Context(), `
+						INSERT INTO vaults (
+							vault_id, vault_hash, state, manifest_canonical, decision, decision_source,
+							decision_artifact_bytes, decision_artifact_hash, received_at, expires_at,
+							decided_at, created_at, updated_at
+						) VALUES ($1, $2, 'invited', $3, $4, $5, $6, $7, $8, $9, $10, $8, $8)`,
+						vaultID, hashValue('7'), []byte("manifest canonical"),
+						tc.decision.decision, tc.decision.source, tc.decision.artifact,
+						tc.decision.artifactHash, now, now.Add(time.Hour), tc.decision.decidedAt)
+
+					return err
+				}
+
 				_, err := tx.Exec(t.Context(), `
 					INSERT INTO vaults (
-						vault_id, vault_hash, state, manifest_canonical, decision, decision_source,
-						decision_artifact_bytes, decision_artifact_hash, received_at, expires_at,
-						decided_at, created_at, updated_at
-					) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $9, $9)`,
-					uuid.Must(uuid.NewV7()), hashValue('7'), tc.state, []byte("manifest canonical"),
-					tc.decision.decision, tc.decision.source, tc.decision.artifact,
-					tc.decision.artifactHash, now, now.Add(time.Hour), tc.decision.decidedAt)
+						vault_id, vault_hash, state, manifest_canonical, received_at, expires_at,
+						created_at, updated_at
+					) VALUES ($1, $2, 'invited', $3, $4, $5, $4, $4)`,
+					vaultID, hashValue('7'), []byte("manifest canonical"), now, now.Add(time.Hour))
+				require.NoError(t, err)
+
+				_, err = tx.Exec(t.Context(), `
+					UPDATE vaults
+					SET state = $2, decision = $3, decision_source = $4, decision_artifact_bytes = $5,
+					    decision_artifact_hash = $6, decided_at = $7
+					WHERE vault_id = $1`,
+					vaultID, tc.state, tc.decision.decision, tc.decision.source, tc.decision.artifact,
+					tc.decision.artifactHash, tc.decision.decidedAt)
 
 				return err
 			})
@@ -1925,13 +2012,22 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 	api := connectAsRole(t, testDB.adminDSN, testDB.name, apiRole)
 	signer := connectAsRole(t, testDB.adminDSN, testDB.name, signerRole)
 
+	// The signer deletes only what it may evict or clear; the guards on vaults,
+	// vault_versions and vault_invitations narrow that further to undecided
+	// rows. The API deletes nothing of the product tables.
+	deletes := map[string][]string{
+		signerRole: {
+			"vaults", "vault_versions", "vault_invitations", "vault_removal_records",
+			"vault_hash_only_acceptances", "vault_pending_lineages",
+		},
+	}
 	for _, role := range []string{apiRole, signerRole} {
 		require.True(t, hasSchemaPrivilege(t, testDB.owner, role, "USAGE"))
 		require.False(t, hasSchemaPrivilege(t, testDB.owner, role, "CREATE"))
-		for _, table := range productTables() {
-			require.False(
-				t, hasTablePrivilege(t, testDB.owner, role, table, "DELETE"),
-				"%s must not delete %s", role, table,
+		for _, table := range append(productTables(), vaultVersionTables()...) {
+			require.Equal(
+				t, slices.Contains(deletes[role], table), hasTablePrivilege(t, testDB.owner, role, table, "DELETE"),
+				"%s DELETE on %s", role, table,
 			)
 			require.False(
 				t, hasTablePrivilege(t, testDB.owner, role, table, "TRUNCATE"),
@@ -1943,12 +2039,15 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 	apiSelectTables := []string{
 		"account_certificates", "account_epochs", "accounts", "audit_events",
 		"ceremony_attempts", "hub_pairing", "rpc_sources", "settings", "signer_identity",
-		"transactions", "vaults",
+		"transactions", "vaults", "vault_versions", "vault_invitations", "vault_known_participants",
+		"vault_removed_participants", "vault_conflicts", "vault_removal_records", "vault_hash_only_acceptances",
 	}
 	for _, table := range apiSelectTables {
 		require.True(t, hasTablePrivilege(t, testDB.owner, apiRole, table, "SELECT"), "API must read %s", table)
 	}
 	require.False(t, hasTablePrivilege(t, testDB.owner, apiRole, "key_material", "SELECT"))
+	require.False(t, hasTablePrivilege(t, testDB.owner, apiRole, "vault_pending_lineages", "SELECT"),
+		"held lineages are the worker's alone")
 	require.True(t, hasTablePrivilege(t, testDB.owner, signerRole, "key_material", "SELECT"))
 
 	_, err := api.Exec(t.Context(), "SELECT account_id, key_epoch FROM key_material")
@@ -1990,8 +2089,15 @@ func TestRolesKeepLeastPrivilege(t *testing.T) {
 	require.NoError(t, err, "signer must retire an invitation whose window closed")
 	_, err = signer.Exec(t.Context(), "UPDATE vaults SET decision = decision WHERE false")
 	require.Equal(t, "42501", postgresCode(t, err), "signer must not write a vault decision")
-	_, err = signer.Exec(t.Context(), "UPDATE vaults SET expires_at = expires_at WHERE false")
-	require.Equal(t, "42501", postgresCode(t, err), "signer must not move a vault's window")
+	// The signer holds UPDATE on the first version's columns for one row only,
+	// a joining vault whose managers decided nothing; vaults_guard refuses it
+	// on every other row.
+	windowed := uuid.Must(uuid.NewV7())
+	insertedAt := time.Date(2026, time.September, 6, 13, 0, 0, 0, time.UTC)
+	require.NoError(t, insertRawVault(t, testDB.owner, windowed, '8', insertedAt))
+	_, err = signer.Exec(t.Context(),
+		"UPDATE vaults SET expires_at = expires_at + interval '1 hour' WHERE vault_id = $1", windowed)
+	require.Equal(t, "23514", postgresCode(t, err), "signer must not move an invited vault's window")
 
 	assertCrossRoleTransitions(t, testDB.owner, api, signer)
 
@@ -3301,4 +3407,204 @@ func TestAuditActorDownRefusesRecordedActorsAndKeepsHistoricalRows(t *testing.T)
 	_, err = testDB.owner.Exec(t.Context(), `UPDATE audit_events SET actor_kind = 'historical_unknown'`)
 	require.NoError(t, err)
 	runTestMigration(t, testDB.databaseDSN, "down", "1")
+}
+
+// schemaSnapshot renders what the migrations define in the public schema:
+// columns, constraints, indexes, triggers, functions and every table and
+// column grant, each sorted so that the order objects were created in does
+// not matter.
+func schemaSnapshot(t *testing.T, conn *pgx.Conn) string {
+	t.Helper()
+
+	var snapshot string
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT concat_ws(E'\n--\n',
+			(SELECT string_agg(format('%s.%s %s null=%s default=%s generated=%s',
+					c.table_name, c.column_name, c.data_type, c.is_nullable, c.column_default, c.generation_expression),
+				E'\n' ORDER BY c.table_name, c.column_name)
+			 FROM information_schema.columns c
+			 WHERE c.table_schema = 'public' AND c.table_name <> 'schema_migrations'),
+			(SELECT string_agg(format('%s %s %s', k.conrelid::regclass, k.conname, pg_get_constraintdef(k.oid)),
+				E'\n' ORDER BY k.conrelid::regclass::text, k.conname)
+			 FROM pg_catalog.pg_constraint k
+			 JOIN pg_catalog.pg_namespace n ON n.oid = k.connamespace
+			 WHERE n.nspname = 'public'),
+			(SELECT string_agg(i.indexdef, E'\n' ORDER BY i.indexname)
+			 FROM pg_catalog.pg_indexes i WHERE i.schemaname = 'public'),
+			(SELECT string_agg(pg_get_triggerdef(g.oid), E'\n' ORDER BY g.tgname)
+			 FROM pg_catalog.pg_trigger g
+			 JOIN pg_catalog.pg_class r ON r.oid = g.tgrelid
+			 JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace
+			 WHERE n.nspname = 'public' AND NOT g.tgisinternal),
+			(SELECT string_agg(pg_get_functiondef(p.oid), E'\n' ORDER BY p.proname)
+			 FROM pg_catalog.pg_proc p
+			 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+			 WHERE n.nspname = 'public'),
+			(SELECT string_agg(format('%s %s %s', g.grantee, g.table_name, g.privilege_type),
+				E'\n' ORDER BY g.grantee, g.table_name, g.privilege_type)
+			 FROM information_schema.table_privileges g
+			 WHERE g.table_schema = 'public' AND g.grantee IN ('vks_signer_api', 'vks_signer_signer')),
+			(SELECT string_agg(format('%s %s.%s %s', g.grantee, g.table_name, g.column_name, g.privilege_type),
+				E'\n' ORDER BY g.grantee, g.table_name, g.column_name, g.privilege_type)
+			 FROM information_schema.column_privileges g
+			 WHERE g.table_schema = 'public' AND g.grantee IN ('vks_signer_api', 'vks_signer_signer')))`,
+	).Scan(&snapshot))
+
+	return snapshot
+}
+
+// The four vault version migrations go down on an empty database to exactly
+// the schema before them, and come back up to exactly the schema they make.
+func TestVersionMigrationsRoundTripTheSchema(t *testing.T) {
+	t.Parallel()
+
+	// The earlier schema as its own ups build it, not as these downs leave it.
+	before := newTestDatabase(t)
+	runTestMigration(t, before.databaseDSN, "down", "-all")
+	runTestMigration(t, before.databaseDSN, "up", "24")
+	previous := schemaSnapshot(t, before.owner)
+
+	testDB := newTestDatabase(t)
+	current := schemaSnapshot(t, testDB.owner)
+	require.NotEqual(t, previous, current)
+
+	for step := range 4 {
+		runTestMigration(t, testDB.databaseDSN, "down", "1")
+		require.NotEqual(t, current, schemaSnapshot(t, testDB.owner), "down step %d changed nothing", step+1)
+	}
+
+	require.Equal(t, previous, schemaSnapshot(t, testDB.owner), "the downs did not restore the earlier schema")
+
+	runTestMigration(t, testDB.databaseDSN, "up")
+	require.Equal(t, current, schemaSnapshot(t, testDB.owner), "the ups did not rebuild the same schema")
+}
+
+// downSQL reads one down file, to run it inside a transaction the test rolls
+// back, so that a refusal leaves the database as it was.
+func downSQL(t *testing.T, name string) string {
+	t.Helper()
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "database", "postgres", "migrations", name+".down.sql"))
+	require.NoError(t, err)
+
+	return string(raw)
+}
+
+// Each down refuses while its tables hold what the node would otherwise lose,
+// and the vaults down refuses on every row the earlier schema cannot hold.
+// Rows written the way the previous release writes them do not stop it.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestVersionMigrationDownsRefuseWhileTheyHoldData(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t)
+	vaultID := schema.vault(t, "accepted")
+	hash, _ := schema.invitedVersion(t, vaultID)
+
+	refuses := func(t *testing.T, migration string, seed ...string) {
+		t.Helper()
+
+		err := inRollback(t, schema.owner, func(tx pgx.Tx) error {
+			for _, statement := range seed {
+				_, err := tx.Exec(t.Context(), statement)
+				require.NoError(t, err)
+			}
+
+			_, err := tx.Exec(t.Context(), downSQL(t, migration))
+
+			return err
+		})
+		require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+	}
+
+	memory := versionGrantFixture{versionSchema: schema, vaultID: vaultID, stored: hash, uninvited: hash}
+	for _, table := range []string{
+		"vault_known_participants", "vault_removed_participants", "vault_conflicts", "vault_removal_records",
+		"vault_hash_only_acceptances", "vault_pending_lineages",
+	} {
+		t.Run("memory with a row in "+table, func(t *testing.T) {
+			statement, arguments := memory.participantInsert(t, table)
+			err := inRollback(t, schema.owner, func(tx pgx.Tx) error {
+				_, err := tx.Exec(t.Context(), statement, arguments...)
+				require.NoError(t, err)
+
+				_, err = tx.Exec(t.Context(), downSQL(t, "000028_create_vault_memory"))
+
+				return err
+			})
+			require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+		})
+	}
+
+	t.Run("invitations with an invitation", func(t *testing.T) {
+		refuses(t, "000027_create_vault_invitations")
+	})
+
+	t.Run("versions with a version", func(t *testing.T) {
+		refuses(t, "000026_create_vault_versions")
+	})
+
+	// Each seed is literal SQL over the accepted vault above or one new row.
+	// The joined vault is reached the only way there is: joining, a proposal,
+	// the managers' acceptance, then the update.
+	joiningID, joinedHash := uuid.Must(uuid.NewV7()), randomHash(t)
+	joining := fmt.Sprintf(`INSERT INTO vaults (received_at, vault_id, expires_at, vault_hash, created_at, state,
+		updated_at, manifest_canonical) VALUES (now(), '%s', now(), '%s', now(), 'joining', now(), 'm')`,
+		joiningID, randomHash(t))
+	for name, seed := range map[string][]string{
+		"a joining vault": {joining},
+		"a joined vault": {
+			joining,
+			fmt.Sprintf(`INSERT INTO vault_versions (expires_at, vault_hash, received_at, vault_id, status_at,
+				sequence, previous_vault_hash, manifest_canonical, status)
+				VALUES (now(), '%s', now(), '%s', now(), 1, '%s', 'm', 'pending')`, joinedHash, joiningID, randomHash(t)),
+			fmt.Sprintf(`INSERT INTO vault_invitations (manager_decided_at, invitation_id, expires_at, vault_hash,
+				received_at, vault_id, created_at, manager_decision, updated_at, manager_artifact_bytes,
+				manager_artifact_hash)
+				VALUES (now(), '%s', now(), '%s', now(), '%s', now(), 'accepted', now(), 'a', '%s')`,
+				uuid.Must(uuid.NewV7()), joinedHash, joiningID, randomHash(t)),
+			fmt.Sprintf(`UPDATE vaults SET state = 'joined', final_sequence = 1 WHERE vault_id = '%s'`, joiningID),
+		},
+		"a chain past version 0": {fmt.Sprintf(`UPDATE vaults SET final_sequence = 1 WHERE vault_id = '%s'`, vaultID)},
+		"a seat given up": {
+			fmt.Sprintf(`UPDATE vaults SET membership = 'replaced' WHERE vault_id = '%s'`, vaultID),
+		},
+		"a restore mark": {
+			fmt.Sprintf(`UPDATE vaults SET restored_from_backup = true WHERE vault_id = '%s'`, vaultID),
+		},
+	} {
+		t.Run("vaults with "+name, func(t *testing.T) {
+			refuses(t, "000025_alter_vaults_version_state", seed...)
+		})
+	}
+
+	t.Run("previous-release rows go down and keep their data", func(t *testing.T) {
+		testDB := newTestDatabase(t)
+		owner := testDB.owner
+		fixture := versionSchema{owner: owner, now: schema.now}
+		invited := fixture.vault(t, "invited")
+		accepted := fixture.vault(t, "accepted")
+
+		rows := func() string {
+			t.Helper()
+
+			var rendered string
+			require.NoError(t, owner.QueryRow(t.Context(), `
+				SELECT string_agg(format('%s %s %s %s %s', vault_id, vault_hash, state, decision, expires_at),
+					E'\n' ORDER BY vault_id)
+				FROM vaults`).Scan(&rendered))
+
+			return rendered
+		}
+		before := rows()
+
+		runTestMigration(t, testDB.databaseDSN, "goto", "24")
+		require.Equal(t, before, rows())
+
+		runTestMigration(t, testDB.databaseDSN, "up")
+		require.Equal(t, before, rows())
+		require.Contains(t, before, invited.String())
+		require.Contains(t, before, accepted.String())
+	})
 }

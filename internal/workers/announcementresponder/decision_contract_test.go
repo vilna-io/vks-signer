@@ -181,6 +181,77 @@ type seamStore struct {
 	writes int
 }
 
+// ── the invitation reads ─────────────────────────────────────────────────
+
+// seamInvitations reads the one vault row as the managers' list and the
+// node's memory see it: the invitation to its first version, and no account.
+type seamInvitations struct {
+	store *seamStore
+}
+
+func (s seamInvitations) LoadMemory(context.Context, ids.VaultID) (vault.Memory, error) {
+	return vault.Memory{Vault: s.store.vault.Clone()}, nil
+}
+
+func (s seamInvitations) SelectInvitations(
+	context.Context, paging.PagerSQL, vault.InvitationQuery,
+) ([]vault.InvitationRow, error) {
+	value := s.store.vault
+	if value == nil {
+		return nil, nil
+	}
+
+	shown := vault.ShownState(value.State)
+	if value.State == vault.StateInvited {
+		shown = vault.ShownStatePending
+	}
+
+	return []vault.InvitationRow{{
+		InvitationID: ids.InvitationID(value.VaultID), Kind: vault.InvitationKindVault, VaultID: value.VaultID,
+		VaultHash: value.VaultHash, Sequence: 0, ShownState: shown,
+		ReceivedAt: value.ReceivedAt, ExpiresAt: value.ExpiresAt,
+	}}, nil
+}
+
+func (seamInvitations) CountInvitations(context.Context, vault.InvitationQuery) (int64, error) {
+	return 0, nil
+}
+
+// GetInvitation is the invitation to the one vault row's first version.
+func (s seamInvitations) GetInvitation(context.Context, ids.InvitationID) (vault.Invitation, bool, error) {
+	value := s.store.vault
+	if value == nil {
+		return vault.Invitation{}, false, nil
+	}
+
+	return vault.Invitation{
+		InvitationID: ids.InvitationID(value.VaultID), VaultID: value.VaultID, VaultHash: value.VaultHash,
+		Kind: vault.InvitationKindVault, ExpiresAt: value.ExpiresAt, ReceivedAt: value.ReceivedAt,
+	}, true, nil
+}
+
+// SetManagerDecision and AddKnown are never reached: the seam holds no later
+// version.
+func (seamInvitations) SetManagerDecision(context.Context, vault.Invitation) (int64, error) {
+	return 0, werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
+}
+
+func (seamInvitations) SetRevocation(context.Context, vault.Invitation) (int64, error) {
+	return 0, werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
+}
+
+func (seamInvitations) InsertRemovalRecord(context.Context, ids.VaultID, vault.RemovalRecord) (bool, error) {
+	return false, werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
+}
+
+func (seamInvitations) AddKnown(context.Context, ids.VaultID, []vault.KnownParticipant, time.Time) error {
+	return werr.Wrapf(errorz.BackendFailure, "the seam holds no later version")
+}
+
+func (seamInvitations) SelectByVaultID(context.Context, ids.VaultID) ([]*account.Account, error) {
+	return nil, nil
+}
+
 // ── the vault repository ─────────────────────────────────────────────────
 
 // Insert answers the ways the real repository does: a fresh row is written, a
@@ -548,6 +619,8 @@ func newSeam(t *testing.T) *seam {
 		Identity:     identity,
 		Manager:      manager,
 		Repo:         store,
+		Invitations:  seamInvitations{store: store},
+		Accounts:     seamInvitations{store: store},
 		RespMapper:   vaultservice.NewRespMapper(),
 		Now:          seamNow,
 	})
@@ -587,7 +660,7 @@ func newSeam(t *testing.T) *seam {
 
 	self.worker = workersannouncementresponder.New(workersannouncementresponder.Dependencies{
 		Vaults:         vaultservice.NewAnnouncements(manager, store, auditor, identity, seamNow),
-		AcceptedVaults: &fakeAcceptedVaults{byHash: nil, err: nil},
+		AcceptedVaults: &fakeAcceptedVaults{byHash: nil, later: nil, err: nil},
 		Accounts:       accounts,
 		Admissions:     new(stubAdmissions),
 		Ceremonies:     ceremonies,

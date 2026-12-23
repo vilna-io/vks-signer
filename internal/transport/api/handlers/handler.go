@@ -93,36 +93,58 @@ type PairingService interface {
 	CancelAuthenticated(ctx context.Context, principal auth.Principal) error
 }
 
-// VaultService is the vault half of the manager's surface: the two reads and
-// the one action that commits a decision.
+// VaultService is the vault half of the manager's surface: the vault reads,
+// the invitation reads, the two decisions on an invitation, the revocation
+// of an acceptance and the confirmation of this signer's own removal.
 //
-// Decide takes a verdict rather than a request body. The route fixes which
-// verdict it is, and everything else the artifact is built from comes from the
-// aggregate the application service loads — there is nothing a caller could
-// send that this boundary would be allowed to pass through.
+// Each decision is its own route, so the route fixes the verdict, and
+// everything the signed artifact is built from comes from what the
+// application service loads. What a caller sends is what the managers
+// confirmed -- before they accept a later version, that a participant did
+// not accept the version they revoke, the hash of the version they leave
+// the vault with -- which the service compares with what the node stored
+// itself; for a vault's first version it reads none of it.
 //
-// The list takes a state filter rather than carrying a second method for the
-// invitation collection: an invitation IS a vault in `invited`,
-// and the filter is applied in the database so the page and the
-// total are both decided over that slice.
+// The invitation list is its own read, over the first versions of vaults and
+// the later versions' invitations, filtered by the shown state in the
+// database so the page and the total are both decided over that slice.
 type VaultService interface {
-	FindInvitation(ctx context.Context, principal auth.Principal, vaultID ids.VaultID) (vaultservice.FindResp, error)
+	FindInvitation(
+		ctx context.Context,
+		principal auth.Principal,
+		invitationID ids.InvitationID,
+	) (vaultservice.InvitationResp, error)
 	ListInvitations(
 		ctx context.Context,
 		principal auth.Principal,
 		dto vaultservice.ListDTO,
-	) (vaultservice.ListAndCountResp, error)
+	) (vaultservice.ListInvitationsResp, error)
 	Find(ctx context.Context, principal auth.Principal, vaultID ids.VaultID) (vaultservice.FindResp, error)
 	ListAndCount(
 		ctx context.Context,
 		principal auth.Principal,
 		dto vaultservice.ListDTO,
 	) (vaultservice.ListAndCountResp, error)
-	DecideAuthenticated(
+	AcceptInvitation(
 		ctx context.Context,
 		principal auth.Principal,
-		dto vaultservice.DecideDTO,
-	) (vaultservice.DecideResp, error)
+		dto vaultservice.AcceptDTO,
+	) (vaultservice.InvitationResp, error)
+	RejectInvitation(
+		ctx context.Context,
+		principal auth.Principal,
+		invitationID ids.InvitationID,
+	) (vaultservice.InvitationResp, error)
+	RevokeInvitation(
+		ctx context.Context,
+		principal auth.Principal,
+		dto vaultservice.RevokeDTO,
+	) (vaultservice.InvitationResp, error)
+	ConfirmRemoval(
+		ctx context.Context,
+		principal auth.Principal,
+		dto vaultservice.ConfirmRemovalDTO,
+	) (vaultservice.FindResp, error)
 }
 
 // SettingsService is the manager's own settings surface: the name this signer

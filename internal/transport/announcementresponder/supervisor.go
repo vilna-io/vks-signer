@@ -117,6 +117,10 @@ type Dependencies struct {
 	// outcome. Nil means no policy is fetched; every production composition
 	// wires one, and a test that is not about the policy may leave it out.
 	Policy PolicySource
+	// Vault is the vault plane each session publishes itself to. Nil means
+	// no session attaches one; every production composition wires it, and a
+	// test that is not about the vault plane may leave it out.
+	Vault  VaultSessions
 	Config Config
 	// Announcement is what every hello says about this build: the release it
 	// runs (0.0.0 for a build that is not a release) and the capabilities it
@@ -330,11 +334,11 @@ func (s *Supervisor) reconnect(ctx context.Context, attempt int, cause error) bo
 		return false
 	}
 
-	// A hello the Hub got wrong is not a connection that dropped: a
-	// reconnect alone will not repair it, so the line is an Error an
-	// operator sees.
+	// A hello the Hub got wrong, or a session the Hub disowned, is not a
+	// connection that dropped: a reconnect alone may not repair it, so the
+	// line is an Error an operator sees.
 	level := zerolog.WarnLevel
-	if errors.Is(cause, errHubHelloFailed) {
+	if errors.Is(cause, errHubHelloFailed) || errors.Is(cause, errHubDisownedSession) {
 		level = zerolog.ErrorLevel
 	}
 

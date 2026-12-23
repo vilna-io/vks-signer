@@ -211,8 +211,22 @@ func (c *liveCustody) aad(binding domainsigner.MaterialBinding) secret.AAD {
 // file because a workers/announcementresponder test may not import entrypoints.
 type liveBindings struct {
 	accounts  *postgres.AccountRepo
-	vaults    *postgres.VaultRepo
+	versions  *postgres.VaultVersionRepo
 	materials *postgres.MaterialRepo
+}
+
+func (b liveBindings) Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error) {
+	return b.versions.Membership(ctx, vaultID)
+}
+
+func (b liveBindings) RemovedParticipants(
+	ctx context.Context, vaultID ids.VaultID,
+) ([]vault.RemovedParticipant, error) {
+	return b.versions.RemovedParticipants(ctx, vaultID)
+}
+
+func (b liveBindings) CurrentFinal(ctx context.Context, vaultID ids.VaultID) (vault.Version, bool, error) {
+	return b.versions.CurrentFinal(ctx, vaultID)
 }
 
 func (b liveBindings) Account(
@@ -226,13 +240,8 @@ func (b liveBindings) Account(
 	return stored, found, nil
 }
 
-func (b liveBindings) Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
-	stored, found, err := b.vaults.GetByVaultID(ctx, vaultID)
-	if err != nil {
-		return nil, false, err
-	}
-
-	return stored, found, nil
+func (b liveBindings) VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error) {
+	return b.versions.VersionByHash(ctx, vaultHash)
 }
 
 func (b liveBindings) Material(
@@ -284,6 +293,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 
 	accounts := postgres.NewAccountRepo(handle)
 	vaultRepo := postgres.NewVaultRepo(handle)
+	versionRepo := postgres.NewVaultVersionRepo(handle)
 	attemptRepo := postgres.NewCeremonyAttemptRepo(handle)
 
 	repo, principal := authtest.SeedPostgres(t, handle, manager, productNow)
@@ -296,6 +306,8 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Identity:     self,
 		Manager:      manager,
 		Repo:         vaultRepo,
+		Invitations:  versionRepo,
+		Accounts:     accounts,
 		RespMapper:   vaultservice.NewRespMapper(),
 		Now:          productNow,
 	})
@@ -304,7 +316,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	self.accounts = accountservice.NewLifecycle(accountservice.LifecycleParams{
 		Manager:     manager,
 		Accounts:    accounts,
-		Vaults:      vaultRepo,
+		Vaults:      versionRepo,
 		Settings:    postgres.NewSettingsRepo(handle),
 		Auditor:     auditor,
 		Descriptors: liveDescriptors{backend: cbmpc.New()},
@@ -353,7 +365,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 	execution := mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
 		Backend:  entrypoint.NewMPCBackend(cbmpc.New()),
 		Attempts: entrypoint.NewNativeAttempts(self.relay),
-		Bindings: liveBindings{accounts: accounts, vaults: vaultRepo,
+		Bindings: liveBindings{accounts: accounts, versions: versionRepo,
 			materials: postgres.NewMaterialRepo(handle)},
 		Custody:  newLiveCustody(t, self.signerID),
 		Identity: self,
@@ -363,7 +375,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 
 	self.worker = workersannouncementresponder.New(workersannouncementresponder.Dependencies{
 		Vaults:         vaultservice.NewAnnouncements(manager, vaultRepo, auditor, self, productNow),
-		AcceptedVaults: vaultRepo,
+		AcceptedVaults: versionRepo,
 		Accounts:       self.ceremonies,
 		Admissions: entrypoint.ProvideAdmissions(
 			accountservice.NewAdmissions(manager, self.accounts, self.ceremonies),
@@ -474,7 +486,7 @@ func newLiveVaultWithRule(t *testing.T, rule func([]*liveSigner) accessrule.Rule
 	}
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion,
+		Version:      artifacts.VaultManifestVersion1,
 		VaultID:      vaultID.UUID(),
 		Participants: participants,
 		AccessRule: accessrule.Rule{

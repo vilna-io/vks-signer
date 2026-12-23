@@ -13,9 +13,23 @@ import (
 	"github.com/vilna-io/vks-core/keyprofile"
 )
 
-// AccountCertificateVersion is the only AccountCertificate.Version this
-// package produces.
-const AccountCertificateVersion uint64 = 1
+// The AccountCertificate layouts this package produces and accepts.
+//
+// Layout 1 certifies a key generated in a layout-1 vault and carries DKG
+// attestations. Layout 2 also carries the vault's lineage from its first
+// version to the certificate's own, one key attestation per seat holder and,
+// for a key that outlives a change of holders, the hash of the certificate it
+// continues. A layout-1 certificate encodes exactly the bytes it always has,
+// so its hash, and every acceptance of it, stay valid.
+const (
+	AccountCertificateVersion1 uint64 = 1
+	AccountCertificateVersion2 uint64 = 2
+)
+
+// accountCertificateLayouts is the list the decoder and check 1 accept.
+//
+//nolint:gochecknoglobals // accepted layout list, read by the decoder and check 1 only
+var accountCertificateLayouts = []uint64{AccountCertificateVersion1, AccountCertificateVersion2}
 
 // CertificateAcceptanceVersion is the only CertificateAcceptance.Version
 // this package produces.
@@ -117,6 +131,15 @@ func (a *CertificateAcceptance) Verify(pub identity.PublicKey) error {
 // trusting an external source.
 //
 // The certificate hash binds the roster and access rule for independent confirmation.
+//
+// In layout 2 the vault manifest is one version of the vault, and Lineage
+// carries every version from the first to that one, each with the
+// acceptances that made it final, so a verifier sees every step by which the
+// roster changed. KeyAttestations replaces DKGAttestations: each holder
+// attests the key, its seat, the public part of its share and how it came to
+// hold it. DKGAttemptID is the attempt all key attestations share: the key
+// generation for a new key, the attempt that moved the key to this version
+// otherwise.
 type AccountCertificate struct {
 	Version             uint64
 	AccountID           uuid.UUID
@@ -128,10 +151,18 @@ type AccountCertificate struct {
 	DKGAttemptID        uuid.UUID
 	PublicKey           []byte
 	Address             string
-	DKGAttestations     []*DKGAttestation
+	DKGAttestations     []*DKGAttestation // layout 1 only
 	ActivationTests     []*ActivationTest
 	Acceptances         []*CertificateAcceptance
 	CreatedAtUnixMs     int64
+	KeyAttestations     []*KeyAttestation // layout 2 only
+	// PreviousCertificateHash is, in layout 2, the hash of the certificate
+	// whose key this one continues; empty for the account's first
+	// certificate. Layout 1 has no such field.
+	PreviousCertificateHash string
+	// Lineage is, in layout 2, the vault's versions from the first to the
+	// certificate's own. Layout 1 has no such field.
+	Lineage []LineageEntry
 }
 
 // Canonical returns c's domain-independent canonical encoding. Acceptances
@@ -152,48 +183,42 @@ type AccountCertificate struct {
 // hub-supplied input. The checks that walk these same slices directly are
 // what actually report a nil element as a failing check; this only has to
 // stay total.
+//
+// Version 2 selects the layout-2 encoding (see canonicalV2). Every other
+// version is encoded in layout 1, which leaves out KeyAttestations,
+// PreviousCertificateHash and Lineage; check 1 refuses a layout-1
+// certificate that sets any of them, because the hash would not cover them.
 func (c *AccountCertificate) Canonical() []byte {
+	if c.Version == AccountCertificateVersion2 {
+		return c.canonicalV2()
+	}
+
+	return c.canonicalV1()
+}
+
+// encodeSignedPair is the block an attestation or an acceptance travels in
+// inside a certificate: its canonical bytes and the identity signature over
+// them. Two empty fields stand for a nil element.
+func encodeSignedPair(artifactCanonical, signature []byte) []byte {
 	return canonical.New().
-		Uint64(c.Version).
-		Bytes(c.AccountID[:]).
-		Nested(c.VaultManifest.Canonical()).
-		Nested(c.AccountManifest.Canonical()).
-		String(c.VaultHash).
-		String(c.AccountManifestHash).
-		Uint64(c.KeyEpoch).
-		Bytes(c.DKGAttemptID[:]).
-		Bytes(c.PublicKey).
-		String(c.Address).
-		Repeated(len(c.DKGAttestations), func(i int, sub *canonical.Encoder) {
-			att := c.DKGAttestations[i]
-
-			attCanonical, sig := []byte(nil), []byte(nil)
-			if att != nil {
-				attCanonical, sig = att.Canonical(), att.IdentitySignature
-			}
-
-			sub.Nested(canonical.New().
-				Bytes(attCanonical).
-				Bytes(sig).
-				Finish())
-		}).
-		Repeated(len(c.ActivationTests), func(i int, sub *canonical.Encoder) {
-			t := c.ActivationTests[i]
-			if t == nil {
-				sub.Nested(canonical.New().
-					Repeated(0, func(int, *canonical.Encoder) {}).
-					String("").
-					Bytes(nil).
-					Repeated(0, func(int, *canonical.Encoder) {}).
-					Finish())
-
-				return
-			}
-
-			sub.Nested(t.canonical())
-		}).
-		Int64(c.CreatedAtUnixMs).
+		Bytes(artifactCanonical).
+		Bytes(signature).
 		Finish()
+}
+
+// encodeActivationTest is one activation test's element of a certificate. A
+// nil test is encoded as the four empty fields of a zero-valued one.
+func encodeActivationTest(t *ActivationTest) []byte {
+	if t == nil {
+		return canonical.New().
+			Repeated(0, func(int, *canonical.Encoder) {}).
+			String("").
+			Bytes(nil).
+			Repeated(0, func(int, *canonical.Encoder) {}).
+			Finish()
+	}
+
+	return t.canonical()
 }
 
 // canonical returns t's contribution to AccountCertificate.Canonical.
@@ -224,10 +249,7 @@ func (t *ActivationTest) canonical() []byte {
 				attCanonical, sig = att.Canonical(), att.IdentitySignature
 			}
 
-			sub.Nested(canonical.New().
-				Bytes(attCanonical).
-				Bytes(sig).
-				Finish())
+			sub.Nested(encodeSignedPair(attCanonical, sig))
 		}).
 		Finish()
 }
@@ -254,7 +276,7 @@ type VerifyResult struct {
 
 // OK reports whether every check passed. An empty Checks list is never OK:
 // VerifyResult{}'s zero value would otherwise report OK() == true, making an
-// empty check list indistinguishable from fifteen passes.
+// empty check list indistinguishable from a full list of passes.
 func (r VerifyResult) OK() bool {
 	if len(r.Checks) == 0 {
 		return false
@@ -287,8 +309,15 @@ func (r VerifyResult) FirstFailure() (Check, bool) {
 // as a full certificate minus its acceptances: still entirely internal
 // (see Verify's doc comment on what NO check compares against).
 //
+// For a layout-2 certificate it runs checks 1 through 13 in their layout-2
+// form and then the lineage and seat checks 16 through 20.
+//
 // set is the caller's chain families (see Verify).
 func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
+	if c.Version == AccountCertificateVersion2 {
+		return VerifyResult{Checks: append(c.draftChecksV2(set), c.lineageChecksV2()...)}
+	}
+
 	return VerifyResult{Checks: []Check{
 		c.checkVaultManifestValid(),
 		c.checkVaultHashMatches(),
@@ -300,7 +329,7 @@ func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
 		c.checkEveryParticipantAttested(),
 		c.checkAttestationSignaturesVerify(),
 		c.checkAttestationsAgree(),
-		c.checkActivationQuorumsAuthorized(),
+		c.checkActivationQuorumsAuthorized(c.dkgIdentityKeys()),
 		c.checkEveryMinimalQuorumTested(),
 		c.checkActivationSignaturesVerify(),
 	}}
@@ -308,10 +337,27 @@ func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
 
 // Verify runs every offline check the certificate admits: nothing but the
 // certificate itself and the caller's chain set, no hub, no network, no
-// signer. It always runs all fifteen checks and returns the full list -- it
-// never stops at the first failure. It is exactly VerifyDraft's thirteen
-// checks plus the two acceptance checks (14, 15); the list of what runs
+// signer. It always runs every check and returns the full list -- it
+// never stops at the first failure. For layout 1 that is fifteen checks:
+// exactly VerifyDraft's thirteen plus the two acceptance checks (14, 15); the list of what runs
 // lives once, in VerifyDraft, not twice.
+//
+// A layout-2 certificate runs twenty checks in number order: the fifteen in
+// their layout-2 form, then checks 16 through 20 (see verifyV2). Any other
+// version runs the layout-1 list, whose check 1 refuses it.
+//
+// A layout-2 certificate's own public shares are each holder's signed
+// claim, which Verify does not check. Before accepting a layout-2
+// certificate, a participant compares its own seat's attested own public
+// share with the share it holds, and each other seat's with every copy of
+// that seat it already stores and, when the certificate continues a
+// layout-2 certificate, with the share that certificate records for the
+// seat (VerifySuccessor makes the latter comparison). Where it stores no
+// copy of a seat and no earlier certificate records a share for it, as in
+// an account's first certificate, there is nothing to compare with: that own
+// public share stays its holder's signed claim, and neither a verified copy
+// nor a confirmed backup round shows that the seat can be restored to the
+// account's key.
 //
 // set is the chain families the verifying process serves: check 7 derives
 // the account's address through the family that serves the manifest's
@@ -323,12 +369,16 @@ func (c *AccountCertificate) VerifyDraft(set chain.Set) VerifyResult {
 // nodes hold the claimed identity keys.
 //
 // Verify never panics on any input, including a certificate deserialised
-// from adversarial JSON: a nil element of DKGAttestations, ActivationTests,
-// ActivationTests[].Attestations or Acceptances is reported as a failing
-// check with a clear detail, the same standard canonical.Decoder holds
+// from adversarial JSON: a nil element of DKGAttestations, KeyAttestations,
+// ActivationTests, ActivationTests[].Attestations or Acceptances, or a nil
+// decision in Lineage, is reported as a failing check with a clear detail, the same standard canonical.Decoder holds
 // itself to for the same reason -- this is the one function in the module
 // most exposed to a hub-supplied file.
 func (c *AccountCertificate) Verify(set chain.Set) VerifyResult {
+	if c.Version == AccountCertificateVersion2 {
+		return c.verifyV2(set)
+	}
+
 	result := c.VerifyDraft(set)
 	result.Checks = append(result.Checks,
 		c.checkEveryParticipantAccepted(),
@@ -336,6 +386,37 @@ func (c *AccountCertificate) Verify(set chain.Set) VerifyResult {
 	)
 
 	return result
+}
+
+// canonicalV1 is the layout-1 encoding, unchanged since the layout was
+// introduced.
+func (c *AccountCertificate) canonicalV1() []byte {
+	return canonical.New().
+		Uint64(c.Version).
+		Bytes(c.AccountID[:]).
+		Nested(c.VaultManifest.Canonical()).
+		Nested(c.AccountManifest.Canonical()).
+		String(c.VaultHash).
+		String(c.AccountManifestHash).
+		Uint64(c.KeyEpoch).
+		Bytes(c.DKGAttemptID[:]).
+		Bytes(c.PublicKey).
+		String(c.Address).
+		Repeated(len(c.DKGAttestations), func(i int, sub *canonical.Encoder) {
+			att := c.DKGAttestations[i]
+
+			attCanonical, sig := []byte(nil), []byte(nil)
+			if att != nil {
+				attCanonical, sig = att.Canonical(), att.IdentitySignature
+			}
+
+			sub.Nested(encodeSignedPair(attCanonical, sig))
+		}).
+		Repeated(len(c.ActivationTests), func(i int, sub *canonical.Encoder) {
+			sub.Nested(encodeActivationTest(c.ActivationTests[i]))
+		}).
+		Int64(c.CreatedAtUnixMs).
+		Finish()
 }
 
 // profile resolves the key profile the embedded account manifest's suite

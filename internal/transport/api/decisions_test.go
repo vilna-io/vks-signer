@@ -19,6 +19,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -40,18 +41,18 @@ func TestEachDecisionRouteFixesItsOwnVerdict(t *testing.T) {
 		vaults := &stubVaults{decided: decidedVault(t, invitationID, vault.DecisionAccepted)}
 		_, client := newServerAndClient(t, &deps{vaults: vaults})
 
-		answer, err := client.AcceptInvitation(t.Context(),
+		answer, err := client.AcceptInvitation(t.Context(), oas.OptAcceptInvitationRequest{},
 			oas.AcceptInvitationParams{InvitationID: invitationID})
 		require.NoError(t, err)
 
-		got, ok := answer.(*oas.VaultResponse)
+		got, ok := answer.(*oas.InvitationResponse)
 		require.True(t, ok, "unexpected response %T", answer)
-		require.Equal(t, oas.VaultStateAccepted, got.Item.State)
+		require.Equal(t, oas.InvitationState("accepted"), got.Item.State)
+		require.Equal(t, "accepted", got.Item.Decision.Value)
 		require.True(t, got.Item.DecidedAt.Set, "the decision time is committed with the state")
 
-		require.Equal(t, []vaultservice.DecideDTO{
-			{VaultID: invitationID, Decision: string(vault.DecisionAccepted)},
-		}, vaults.decisions)
+		require.Equal(t, []vaultservice.AcceptDTO{{InvitationID: invitationID, Body: nil}}, vaults.accepted)
+		require.Empty(t, vaults.rejected)
 	})
 
 	t.Run("reject invitation", func(t *testing.T) {
@@ -64,13 +65,12 @@ func TestEachDecisionRouteFixesItsOwnVerdict(t *testing.T) {
 			oas.RejectInvitationParams{InvitationID: invitationID})
 		require.NoError(t, err)
 
-		got, ok := answer.(*oas.VaultResponse)
+		got, ok := answer.(*oas.InvitationResponse)
 		require.True(t, ok, "unexpected response %T", answer)
-		require.Equal(t, oas.VaultStateRejected, got.Item.State)
+		require.Equal(t, oas.InvitationState("rejected"), got.Item.State)
 
-		require.Equal(t, []vaultservice.DecideDTO{
-			{VaultID: invitationID, Decision: string(vault.DecisionRejected)},
-		}, vaults.decisions)
+		require.Equal(t, []ids.InvitationID{ids.InvitationID(invitationID)}, vaults.rejected)
+		require.Empty(t, vaults.accepted)
 	})
 
 	t.Run("approve", func(t *testing.T) {
@@ -118,24 +118,51 @@ func TestEachDecisionRouteFixesItsOwnVerdict(t *testing.T) {
 	})
 }
 
-// The decision routes take no body. A caller that sends one is not refused for
-// it — there is nothing to decode — and, more importantly, nothing it sends
-// can reach the application service: the verdict comes from the path.
-func TestADecisionRouteIgnoresAnyBodyACallerSends(t *testing.T) {
+// An acceptance's body is decoded as the contract declares it and reaches
+// the application service as the managers sent it: the service, which knows
+// the invitation's kind, ignores it for a first version and compares it for a
+// later one. A body the contract cannot have -- a field it does not declare,
+// a malformed hash or id -- is refused before any service runs.
+func TestAnAcceptanceBodyReachesTheServiceAsSent(t *testing.T) {
 	t.Parallel()
 
 	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d3")
+	removed := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d8")
+	hash := "sha256:" + strings.Repeat("ab", 32)
 	vaults := &stubVaults{decided: decidedVault(t, invitationID, vault.DecisionAccepted)}
 	server := newTestServer(t, &deps{vaults: vaults})
+	path := "/v1/invitations/" + invitationID.String() + "/actions/accept"
 
-	got := do(t, server, http.MethodPost,
-		"/v1/invitations/"+invitationID.String()+"/actions/accept",
-		"application/json", `{"decision":"rejected","decision_source":"automatic"}`)
-
+	got := do(t, server, http.MethodPost, path, "application/json",
+		`{"version_hash_confirmed":"`+hash+`","new_holders_confirmed":true,`+
+			`"removed_participants_confirmed":["`+removed.String()+`"],"accounts_losing_signing_confirmed":[]}`)
 	require.Equal(t, http.StatusOK, got.status)
-	require.Equal(t, []vaultservice.DecideDTO{
-		{VaultID: invitationID, Decision: string(vault.DecisionAccepted)},
-	}, vaults.decisions)
+
+	got = do(t, server, http.MethodPost, path, "application/json", `{"new_holders_confirmed":false}`)
+	require.Equal(t, http.StatusOK, got.status)
+
+	require.Equal(t, []vaultservice.AcceptDTO{
+		{InvitationID: invitationID, Body: &vaultservice.AcceptBody{
+			VersionHashConfirmed: hash, NewHoldersConfirmed: true,
+			RemovedConfirmed: null.From([]uuid.UUID{removed}), AccountsConfirmed: null.From([]uuid.UUID{}),
+		}},
+		{InvitationID: invitationID, Body: &vaultservice.AcceptBody{
+			VersionHashConfirmed: "", NewHoldersConfirmed: false,
+			RemovedConfirmed: null.Null[[]uuid.UUID]{}, AccountsConfirmed: null.Null[[]uuid.UUID]{},
+		}},
+	}, vaults.accepted)
+
+	for _, body := range []string{
+		`{"decision":"rejected","decision_source":"automatic"}`,
+		`{"version_hash_confirmed":"sha256:short"}`,
+		`{"removed_participants_confirmed":["not-a-uuid"]}`,
+		`{"new_holders_confirmed":"yes"}`,
+	} {
+		refused := do(t, server, http.MethodPost, path, "application/json", body)
+		require.Equal(t, http.StatusBadRequest, refused.status, body)
+	}
+
+	require.Len(t, vaults.accepted, 2, "a refused body reaches no application service")
 }
 
 // Every refusal the vault decision vocabulary can produce becomes the status
@@ -181,6 +208,42 @@ func TestDecisionRefusalsBecomeTheirContractResponses(t *testing.T) {
 		"a storage failure": {
 			err:    werr.Wrapf(errorz.StorageFailure, "reading the vault"),
 			status: http.StatusInternalServerError, code: "storage.failure",
+		},
+		"no such invitation": {
+			err:    werr.Wrapf(errorz.InvitationNotFound, "no invitation"),
+			status: http.StatusNotFound, code: "invitation.not_found",
+		},
+		"decided already": {
+			err:    werr.Wrapf(errorz.InvitationNotPending, "decided"),
+			status: http.StatusConflict, code: "invitation.not_pending",
+		},
+		"withdrawn": {
+			err:    werr.Wrapf(errorz.InvitationWithdrawn, "withdrawn"),
+			status: http.StatusConflict, code: "invitation.withdrawn",
+		},
+		"a sibling is live": {
+			err:    werr.Wrapf(errorz.InvitationSiblingLive, "sibling"),
+			status: http.StatusConflict, code: "invitation.sibling_live",
+		},
+		"restored from a backup": {
+			err:    werr.Wrapf(errorz.VaultRestoredFromBackup, "restored"),
+			status: http.StatusConflict, code: "vault.restored_from_backup",
+		},
+		"past the deadline": {
+			err:    werr.Wrapf(errorz.InvitationExpired, "expired"),
+			status: http.StatusUnprocessableEntity, code: "invitation.expired",
+		},
+		"a mark missing": {
+			err:    werr.Wrapf(errorz.InvitationMarksMissing, "marks"),
+			status: http.StatusUnprocessableEntity, code: "invitation.marks_missing",
+		},
+		"the accounts unconfirmed": {
+			err:    werr.Wrapf(errorz.InvitationAccountsUnconfirmed, "accounts"),
+			status: http.StatusUnprocessableEntity, code: "invitation.accounts_unconfirmed",
+		},
+		"the accounts at risk unreadable": {
+			err:    werr.Wrapf(errorz.BackendFailure, "naming the accounts that would lose signing"),
+			status: http.StatusInternalServerError, code: "backend.failure",
 		},
 	}
 
@@ -488,4 +551,25 @@ func requireProblemStatus(t *testing.T, body string, status int) {
 	require.NoError(t, json.Unmarshal([]byte(body), &problem))
 	require.Equal(t, status, problem.Status)
 	require.NotEmpty(t, problem.Code)
+}
+
+// A rejection the service refuses for a vault restored from a backup, or for
+// a version this signer already accepted, is the contract's 409 under its own
+// code on the reject route too.
+func TestARejectionRefusalBecomesItsContractResponse(t *testing.T) {
+	t.Parallel()
+
+	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d9")
+
+	for code, err := range map[string]error{
+		"vault.restored_from_backup": werr.Wrapf(errorz.VaultRestoredFromBackup, "restored"),
+		"invitation.not_pending":     werr.Wrapf(errorz.InvitationNotPending, "accepted already"),
+	} {
+		server := newTestServer(t, &deps{vaults: &stubVaults{decideErr: err}})
+
+		got := do(t, server, http.MethodPost, "/v1/invitations/"+invitationID.String()+"/actions/reject", "", "")
+		require.Equal(t, http.StatusConflict, got.status, code)
+		requireProblemStatus(t, got.body, http.StatusConflict)
+		require.Contains(t, got.body, `"code":"`+code+`"`)
+	}
 }

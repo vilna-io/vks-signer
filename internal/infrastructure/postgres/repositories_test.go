@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -575,6 +576,106 @@ func TestAccountRepo_UpdateProjectionWritesTheActiveHalf(t *testing.T) {
 		return updateErr
 	}))
 	require.Equal(t, int64(0), affected)
+}
+
+// SelectByVaultID reads the accounts of one vault that can still be signed or
+// are about to be: provisioning and active. A failed account holds no key to
+// lose. Every declared state must be decided here, so a state added later
+// fails this test until someone says whether the read returns it.
+func TestSelectByVaultIDSkipsFailedAccounts(t *testing.T) {
+	t.Parallel()
+
+	returned := map[account.State]bool{
+		account.StateProvisioning: true,
+		account.StateActive:       true,
+		account.StateFailed:       false,
+	}
+
+	testDB := newTestDatabase(t)
+	database := postgres.NewHandle(testDB.owner)
+	repo := postgres.NewAccountRepo(database)
+	manager := postgres.NewManager(database)
+
+	parent := repositoryTestVault(uuid.Must(uuid.NewV7()))
+	inserted, err := postgres.NewVaultRepo(database).Insert(t.Context(), parent)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	// A vault holds one provisioning account at a time, so that one is born
+	// last; every other state is reached from provisioning first.
+	states := account.StateValues()
+	slices.SortStableFunc(states, func(a, b account.State) int {
+		return compareBool(a == account.StateProvisioning, b == account.StateProvisioning)
+	})
+
+	want := make([]*account.Account, 0, len(states))
+	for index, state := range states {
+		include, decided := returned[state]
+		require.True(t, decided, "decide whether SelectByVaultID returns an account in state %q", state)
+
+		value, epoch := repositoryTestAccount(parent)
+		require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+			_, _, createErr := repo.Create(ctx, value, epoch)
+
+			return createErr
+		}))
+
+		switch state {
+		case account.StateProvisioning:
+		case account.StateActive:
+			certificate := repositoryTestCertificate(value, 0, byte('a'+index))
+			certified, certifyErr := postgres.NewCertificateRepo(database).Insert(t.Context(), certificate)
+			require.NoError(t, certifyErr)
+			require.True(t, certified)
+
+			value.State = account.StateActive
+			value.PublicKey = []byte{0x04, 0x00, 0xff, 0x7f}
+			value.Address = null.From("0x9f26238F0e11D91603d3c1a0A11aDB8a3Bd3b2f6")
+			value.ActiveCertificateHash = null.From(certificate.CertificateHash)
+		case account.StateFailed:
+			value.State = account.StateFailed
+			value.FailureCode = null.From("key_generation_failed")
+		default:
+			require.Failf(t, "no way to reach the state", "state %q", state)
+		}
+
+		if state != account.StateProvisioning {
+			require.NoError(t, manager.Do(t.Context(), func(ctx context.Context) error {
+				affected, updateErr := repo.UpdateProjection(ctx, value)
+				require.Equal(t, int64(1), affected)
+
+				return updateErr
+			}))
+		}
+
+		if include {
+			want = append(want, value)
+		}
+	}
+
+	slices.SortFunc(want, func(a, b *account.Account) int { return a.AccountID.Compare(b.AccountID) })
+
+	// An account of another vault is never part of the answer.
+	repositoryTestSeededAccount(t, database)
+
+	got, err := repo.SelectByVaultID(t.Context(), parent.VaultID)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	none, err := repo.SelectByVaultID(t.Context(), ids.VaultID(uuid.Must(uuid.NewV7())))
+	require.NoError(t, err)
+	require.Empty(t, none)
+}
+
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return 1
+	default:
+		return -1
+	}
 }
 
 // The artifact axes hang off (account, key epoch) and are append-only: a
@@ -1293,7 +1394,7 @@ func repositoryTestVaultManifest(vaultID uuid.UUID) artifacts.VaultManifest {
 	second := uuid.Must(uuid.NewV7())
 
 	return artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion,
+		Version: artifacts.VaultManifestVersion1,
 		VaultID: vaultID,
 		Participants: []artifacts.Participant{
 			{SignerID: first, IdentityKeyFingerprint: repositoryTestFingerprint(first)},

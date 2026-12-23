@@ -233,7 +233,7 @@ func newRaceStage(t *testing.T) *raceStage {
 	manager := postgres.NewManager(handle)
 	auditor := auditservice.NewChain(postgres.NewAuditEventRepo(handle), self)
 	accountRepo := postgres.NewAccountRepo(handle)
-	vaultRepo := postgres.NewVaultRepo(handle)
+	vaultRepo := postgres.NewVaultVersionRepo(handle)
 
 	// The admission door is REAL here, and it has to be: the property these
 	// tests pin is that a refused attempt leaves no account behind, and a faked

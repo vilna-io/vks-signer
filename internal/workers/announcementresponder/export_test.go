@@ -42,3 +42,31 @@ func (r *Relay) DeadlineUnixMsForTest(attemptID ids.AttemptID) (int64, bool) {
 
 	return attempt.deadline(), true
 }
+
+// LineageRequestBudget is lineageRequestBudget, for the external tests of the
+// vault plane's memory bound.
+const LineageRequestBudget = lineageRequestBudget
+
+// TrackedLineageRequests reports how many vaults the attached session
+// remembers having asked about, zero with no session attached.
+func (p *VaultPlane) TrackedLineageRequests() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.current == nil {
+		return 0
+	}
+
+	return len(p.current.asked)
+}
+
+// AwaitAttachPass waits until the attach pass of attachment has returned, so
+// a test reads what it sent without polling.
+func AwaitAttachPass(attachment VaultAttachment) {
+	attached, ok := attachment.(*vaultAttachment)
+	if !ok {
+		panic("not an attachment of the vault plane")
+	}
+
+	<-attached.done
+}

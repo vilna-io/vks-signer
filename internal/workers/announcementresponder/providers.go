@@ -13,8 +13,12 @@ import (
 // adapters on the other side never import this package.
 
 var (
+	_ vaultservice.LineageRequester = (*VaultPlane)(nil)
+	_ vaultservice.ConflictReporter = (*VaultPlane)(nil)
+
 	_ Vaults          = (*vaultservice.Announcements)(nil)
-	_ AcceptedVaults  = (*postgres.VaultRepo)(nil)
+	_ VaultVersions   = (*vaultservice.Versions)(nil)
+	_ VersionReader   = (*postgres.VaultVersionRepo)(nil)
 	_ Accounts        = (*accountservice.Ceremonies)(nil)
 	_ Evidence        = (*auditservice.Records)(nil)
 	_ Envelopes       = (*keyprotector.SignerCustodian)(nil)
@@ -25,11 +29,20 @@ var (
 
 func ProvideVaults(announcements *vaultservice.Announcements) Vaults { return announcements }
 
-// ProvideAcceptedVaults hands the worker the vault repository directly: the
-// one read this port names — the manifest THIS signer accepted, by its own
-// hash — is already the repository's own method, so an interface wrapper here
-// would narrow nothing.
-func ProvideAcceptedVaults(repo *postgres.VaultRepo) AcceptedVaults { return repo }
+func ProvideVaultVersions(versions *vaultservice.Versions) VaultVersions { return versions }
+
+// The vault plane is how the later-version service reaches the Hub: it asks
+// for lineages and reports conflicts through whichever session is attached.
+
+func ProvideLineageRequester(plane *VaultPlane) vaultservice.LineageRequester { return plane }
+
+func ProvideConflictReporter(plane *VaultPlane) vaultservice.ConflictReporter { return plane }
+
+// ProvideVersionReader hands the worker the vault version repository
+// directly: the one read this port names — a vault version by its own hash —
+// is already the repository's own method, so an interface wrapper here would
+// narrow nothing.
+func ProvideVersionReader(repo *postgres.VaultVersionRepo) VersionReader { return repo }
 
 // ProvideAccounts binds the account read to the signer process's own half of
 // the account use case: what this worker needs is the aggregate a ceremony
@@ -46,4 +59,11 @@ func ProvideEnvelopes(custodian *keyprotector.SignerCustodian) Envelopes { retur
 
 func ProvideAdoptedAttempts(ceremonies *accountservice.Ceremonies) AdoptedAttempts {
 	return ceremonies
+}
+
+// ProvideVaultPlaneStore joins the two reads the vault plane makes when a
+// session attaches: the restored-vault mark is on the vault row, the
+// conflicts are in the vault's version memory.
+func ProvideVaultPlaneStore(vaults *postgres.VaultRepo, versions *postgres.VaultVersionRepo) VaultPlaneStore {
+	return VaultPlaneReads{Restored: vaults, Recorded: versions}
 }

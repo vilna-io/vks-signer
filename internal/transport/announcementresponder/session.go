@@ -45,6 +45,9 @@ type session struct {
 	// cannot record what the Hub said about this build.
 	controlReactions ControlReactions
 	mpcReactions     MPCReactions
+	// vaultSessions is the vault plane this session publishes itself to, or
+	// nil when none is composed.
+	vaultSessions VaultSessions
 
 	// generation is the durable fence this session was opened under. The Hub
 	// echoes it on every heartbeat, and a beat naming another one says this
@@ -119,6 +122,11 @@ type session struct {
 	// EITHER the result arrives OR this session's own context ends — never
 	// waits on the run itself.
 	runner *ceremonyRunner
+
+	// paced is the vault plane's attach pass handing frames to the writer one
+	// at a time. It is unbuffered and apart from outbound, so the pass waits
+	// on the writer itself and never takes the room the workers' frames need.
+	paced chan outbound
 
 	// attached carries the relay attachment the MPC strand published to the
 	// retry strand, which drives its later passes. It holds the one hand-over.
@@ -654,12 +662,13 @@ func verifyHubHello(
 }
 
 // helloReadFailure classifies a read that failed in place of the Hub's hello.
-// A hello this signer could not read, or a frame outside the contract, is
-// named as the Hub's failure rather than left to read as a broken
-// connection: the attempt ends all the same, but the line says why at Error.
+// A frame the contract refuses -- a hello this signer could not read, a frame
+// of any other class whose payload breaks the contract, or a failed read of a
+// frame of a kind this build does not know -- is named as the Hub's failure
+// rather than left to read as a broken connection: the attempt ends all the
+// same, but the line says why at Error.
 func helloReadFailure(frame pairing.HubFrame, err error) error {
-	if errors.Is(err, pairing.ErrUnmappableFrame) ||
-		(frame.Kind == pairing.HubFrameHello && errors.Is(err, pairing.ErrUndecodableFrame)) {
+	if frame.Kind == pairing.HubFrameUnknown || refusedByContract(err) {
 		return werr.Wrapf(errors.Join(errHubHelloFailed, err), "reading the hub hello")
 	}
 
@@ -839,7 +848,8 @@ var errHubHelloRepeated = errors.New("the Hub sent a second hello inside an esta
 var errUpdateRequiredInSession = errors.New("the Hub sent a refusal inside an established session")
 
 // serve runs the session's own task group: one reader, one serialized writer,
-// the control strands, one MPC strand and the relay retry strand.
+// the control strands, one MPC strand, the relay retry strand and, when a
+// vault plane is composed, the vault strand.
 //
 // The nested task group is deliberate. These tasks have a lifetime that starts and
 // ends independently of the process, which is exactly what a reconnect is;
@@ -880,6 +890,10 @@ func (s *Supervisor) serve(
 	inner.AddFunc(sess.mpcStrand)
 	inner.AddFunc(sess.retryStrand)
 
+	if sess.vaultSessions != nil {
+		inner.AddFunc(sess.vaultStrand)
+	}
+
 	err := inner.Run(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "running the Hub session")
@@ -904,6 +918,7 @@ func (s *Supervisor) newSession(
 		signerID:         metadata.SignerID,
 		controlReactions: s.deps.Control,
 		mpcReactions:     s.deps.MPC,
+		vaultSessions:    s.deps.Vault,
 		generation:       generationOf(pinned),
 		settings:         s.deps.Settings,
 		announcedName:    announced,
@@ -919,6 +934,7 @@ func (s *Supervisor) newSession(
 		clock:            s.clock,
 		runner:           s.runner,
 		attached:         make(chan workersannouncementresponder.Attachment, 1),
+		paced:            make(chan outbound),
 	}
 
 	sess.admission.Store(sessionOpen)

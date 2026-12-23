@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/identity"
 
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
@@ -507,6 +509,51 @@ func (c *SignerCustodian) SignActivationAttestation(
 	}
 
 	return signIdentity(ctx, c.keys, canonical.DomainActivationAttestation, []byte(value))
+}
+
+// SignOwnVaultRejection signs this signer's own rejection of one version of a
+// vault, and returns it as the stored pair of canonical bytes and signature.
+// It is the only way the signer process signs under the vault-acceptance
+// domain, and it builds the decision itself: the word is always rejected and
+// the signer id is always this signer's, so a caller -- whatever a hub made it
+// ask for -- names only the version and the instant, and can obtain neither an
+// acceptance nor a signature over bytes of its choosing. Which versions the
+// node may reject on its own, and how many, is decided by the caller.
+func (c *SignerCustodian) SignOwnVaultRejection(
+	ctx context.Context,
+	vaultHash string,
+	decidedAtUnixMs int64,
+) ([]byte, error) {
+	if c == nil || c.keys == nil {
+		return nil, closedError()
+	}
+
+	if decidedAtUnixMs <= 0 {
+		return nil, werr.Wrapf(errorz.BackendFailure, "an own vault rejection needs the instant it was decided")
+	}
+
+	rejection := artifacts.VaultAcceptance{
+		Version:           artifacts.VaultAcceptanceVersion,
+		VaultHash:         vaultHash,
+		SignerID:          c.metadata.SignerID.UUID(),
+		Decision:          artifacts.DecisionRejected,
+		DecidedAtUnixMs:   decidedAtUnixMs,
+		IdentitySignature: nil,
+	}
+
+	err := rejection.Validate()
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "building an own vault rejection")
+	}
+
+	canonicalBytes := rejection.Canonical()
+
+	signature, err := signIdentity(ctx, c.keys, canonical.DomainVaultAcceptance, canonicalBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}.Encode(), nil
 }
 
 // SignAuditEvent signs one link of the append-only audit chain. It is on BOTH

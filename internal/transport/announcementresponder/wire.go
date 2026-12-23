@@ -15,6 +15,7 @@ var ProviderSet = wire.NewSet(
 	ProvideControlReactions,
 	ProvideMPCReactions,
 	ProvideSessionDrain,
+	ProvideVaultSessions,
 
 	wire.Struct(new(Dependencies), "*"),
 	NewSupervisor,

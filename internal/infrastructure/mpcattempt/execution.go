@@ -117,18 +117,45 @@ type MPC interface {
 }
 
 // Bindings is what an adopted attempt runs under, as this signer committed it:
-// the account it belongs to, the vault that authorised that account, and the
-// sealed share of its epoch. All three are reads — nothing here mutates any of
-// them.
+// the account it belongs to, the vault version that authorised that account,
+// and the sealed share of its epoch. All three are reads — nothing here
+// mutates any of them.
 //
 // Two manifests rather than one, because the model splits them: a vault says
 // who may sign and in what combination, an account says which key in which
 // address format. An attempt needs the roster and the access rule from the
 // first and the suite, epoch and address format from the second.
 type Bindings interface {
+	VersionReader
+	SeatReader
+	CurrentVersionReader
+
 	Account(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
-	Vault(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
 	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
+}
+
+// SeatReader is what decides whether this signer may take part in a session
+// of a vault at all, beyond the version the account names: whether it still
+// holds a seat in the vault, and the participants it knows a version of the
+// vault removed.
+type SeatReader interface {
+	Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error)
+	RemovedParticipants(ctx context.Context, vaultID ids.VaultID) ([]vault.RemovedParticipant, error)
+}
+
+// CurrentVersionReader reads the vault's current final version, the only
+// one a key is generated under.
+type CurrentVersionReader interface {
+	CurrentFinal(ctx context.Context, vaultID ids.VaultID) (vault.Version, bool, error)
+}
+
+// VersionReader resolves a vault version by its hash: the first version from
+// the vault row, a later one from the versions the node stored. The hash is
+// the one thing an account manifest names, and the version it resolves to is
+// the one the account was created under, whatever version of the vault is
+// final now.
+type VersionReader interface {
+	VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error)
 }
 
 // MaterialCustody is the dedicated account-share capability: it seals and
@@ -180,6 +207,23 @@ func NewExecution(deps ExecutionDependencies) *Execution {
 	}
 }
 
+// announcedUnder compares the manifest the Hub announced a key generation
+// under against the one this signer admitted, rather than trusting it:
+// without it a drifted announcement would resolve peers against one manifest
+// and stamp every envelope with the hash of another, which peers refuse as
+// invalid with no diagnosable cause anywhere.
+func announcedUnder(request mpc.DKGRequest, committed commitment) error {
+	if request.Manifest == nil || request.Manifest.Hash() != committed.accountManifestHash {
+		return werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the announced manifest of account %s is not the one this attempt runs under",
+			request.Attempt.AccountID,
+		)
+	}
+
+	return nil
+}
+
 // RunDKG runs one adopted key generation and returns what it produced: this
 // signer's own sealed share, and its signed statement about the result.
 //
@@ -203,22 +247,9 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		return none, nil, werr.Wrapf(err, "reading this signer's identity")
 	}
 
-	committed, err := e.committed(ctx, request.Attempt)
+	committed, err := e.keyGenerationUnder(ctx, request)
 	if err != nil {
 		return none, nil, err
-	}
-
-	// The manifest the Hub announced this ceremony under is compared against
-	// the one this signer admitted, rather than trusted: without it a drifted
-	// announcement would resolve peers against one manifest and stamp every
-	// envelope with the hash of another, which peers refuse as invalid with no
-	// diagnosable cause anywhere.
-	if request.Manifest == nil || request.Manifest.Hash() != committed.accountManifestHash {
-		return none, nil, werr.Wrapf(
-			mpc.ErrManifestMismatch,
-			"the announced manifest of account %s is not the one this attempt runs under",
-			request.Attempt.AccountID,
-		)
 	}
 
 	descriptor, err := e.runnable(committed.account.Protocol)
@@ -226,9 +257,17 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		return none, nil, err
 	}
 
-	roster := rosterOrder(committed.vault.Participants)
+	roster, err := rosterOrder(committed.vault)
+	if err != nil {
+		return none, nil, err
+	}
 
-	opened, err := e.attempt(ctx, request.Attempt, committed, roster, account.AttemptKindDKG)
+	session, err := e.admitSession(ctx, committed, roster)
+	if err != nil {
+		return none, nil, err
+	}
+
+	opened, err := e.attempt(ctx, request.Attempt, committed, session, account.AttemptKindDKG)
 	if err != nil {
 		return none, nil, err
 	}
@@ -240,10 +279,10 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 
 	// opened.Context, not ctx, from here down (see the doc above).
 	result, err := e.backend.CreateShare(opened.Context, mpc.CreateShareRequest{
-		Self:   self.SignerID,
-		Roster: roster,
-		Access: committed.vault.AccessRule,
-		Suite:  descriptor.Suite,
+		Self:    self.SignerID,
+		Roster:  roster,
+		Version: committed.vault,
+		Suite:   descriptor.Suite,
 	}, opened.Transport)
 	if err != nil {
 		return none, release, werr.Wrapf(err, "running the distributed key generation")
@@ -264,6 +303,55 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 	}
 
 	return mpc.DKGResult{Attestation: attestation, Material: material}, release, nil
+}
+
+// keyGenerationUnder reads what one key generation runs under and refuses it
+// unless the Hub announced it under the manifest this signer admitted
+// (announcedUnder) and that manifest names the vault's current version
+// (currentVersion).
+func (e *Execution) keyGenerationUnder(ctx context.Context, request mpc.DKGRequest) (commitment, error) {
+	committed, err := e.committed(ctx, request.Attempt)
+	if err != nil {
+		return commitment{}, err
+	}
+
+	err = announcedUnder(request, committed)
+	if err != nil {
+		return commitment{}, err
+	}
+
+	err = e.currentVersion(ctx, committed)
+	if err != nil {
+		return commitment{}, err
+	}
+
+	return committed, nil
+}
+
+// currentVersion refuses a key generation under any vault version but this
+// signer's current final one of the first layout (vault.AdmitsKeyGeneration).
+//
+// Admission already refused an account naming such a version, and this is
+// the same rule where the native work starts: an account admitted while its
+// version was current keeps its key generation slot, and a later attempt for
+// it, after a later version became final, would otherwise generate a share
+// under holders the vault no longer has. It is MANIFEST_MISMATCH, like every
+// other committed vault this signer may not run a ceremony under.
+func (e *Execution) currentVersion(ctx context.Context, committed commitment) error {
+	current, isCurrent, err := e.bindings.CurrentFinal(ctx, committed.vaultID)
+	if err != nil {
+		return werr.Wrapf(err, "reading the current version of the vault this key generation runs in")
+	}
+
+	if !vault.AdmitsKeyGeneration(current, isCurrent, committed.account.VaultHash) {
+		return werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"account %s names a vault version that is not this signer's current one",
+			committed.account.AccountID,
+		)
+	}
+
+	return nil
 }
 
 // runnable refuses an account whose protocol block this build does not
@@ -441,12 +529,12 @@ func materialBinding(material *account.Material) domainsigner.MaterialBinding {
 }
 
 // signRequest is the backend call both signing paths make: this signer, the
-// quorum in the Hub's own order, the access rule from the accepted vault, the
-// suite from the accepted account, the suite the share was actually sealed
-// under, and messages this process computed.
+// quorum in the Hub's own order, the accepted vault version the account's key
+// belongs to, the suite from the accepted account, the suite the share was
+// actually sealed under, and messages this process computed.
 //
-// The access rule comes from the VAULT MANIFEST rather than from the
-// material's own header, and the adapter compares the two before a single
+// The access rule and the seats come from the VAULT MANIFEST rather than from
+// the material's own header, and the adapter compares the two before a single
 // message is sent: the header is bytes on a disk an attacker may rewrite, and
 // the manifest is what every participant signed.
 //
@@ -467,7 +555,7 @@ func signRequest(
 	return mpc.SignDigestsRequest{
 		Self:          self,
 		Quorum:        quorum,
-		Access:        committed.vault.AccessRule,
+		Version:       committed.vault,
 		Suite:         committed.account.Protocol.Suite,
 		MaterialSuite: material.Suite,
 		Requests:      requests,

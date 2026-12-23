@@ -35,8 +35,8 @@ import (
 // infrastructure/cbmpc).
 var (
 	// ErrInvalidRoster means the party list or the job around it is malformed:
-	// empty, duplicated, carrying the nil signer id, missing self, or missing a
-	// transport.
+	// empty, duplicated, carrying the nil signer id, missing self, naming a
+	// signer the vault version gives no seat, or missing a transport.
 	//
 	// Not a "caller sent a bad argument" refusal: by the time a roster reaches
 	// this package it was built from a manifest this signer already validated,
@@ -44,21 +44,25 @@ var (
 	// anything a peer sent.
 	ErrInvalidRoster = errors.New("cbmpc: invalid party roster")
 
-	// ErrNotAParty means a signer in the signing quorum is not one of the
-	// parties the access rule describes. Same family as ErrInvalidRoster and
+	// ErrNotAParty means a signer in the signing quorum is not a participant
+	// of the vault version, and so holds none of its seats. Same family as ErrInvalidRoster and
 	// for the same reason: the set of parties this node was handed does not
 	// describe the vault it was asked to act in.
 	ErrNotAParty = errors.New("cbmpc: signer is not a party of this access rule")
 
-	// ErrInvalidAccess means the access structure does not describe the roster
-	// it was given, its threshold is out of range, or it authorizes a quorum
-	// too small for any signing session to run.
+	// ErrInvalidAccess means the vault version the access structure comes from
+	// is invalid, the access structure does not describe the roster it was
+	// given, its threshold is out of range, or it authorizes a quorum too small
+	// for any signing session to run.
 	//
-	// On the first of its two paths -- Backend.PublicKey's coherence guard,
+	// An invalid vault version is refused with this sentinel joined to
+	// vks-core's own error, before any seat is read from the version.
+	//
+	// Of its other two paths, on the first -- Backend.PublicKey's coherence guard,
 	// always wrapped inside ErrInvalidBlob -- no access rule was supplied by
 	// anyone: what is incoherent is a header read off this signer's own disk.
 	//
-	// The second path is CreateShare's mpc.ValidateSignable guard, and there a
+	// The second is CreateShare's mpc.ValidateSignable guard, and there a
 	// rule really was supplied, so the order matters: the domain error
 	// (mpc.ErrAccessRuleInvalid) is wrapped FIRST and this sentinel second,
 	// which leaves errors.Is(err, mpc.ErrAccessRuleInvalid) as the answer a

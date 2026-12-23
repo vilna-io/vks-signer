@@ -11,11 +11,12 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// ErrNotOutermost is returned, wrapped, by DoConsistentRead when a unit of work
-// is already open in the context. The caller asked for a read-only repeatable
-// read snapshot; joining the open unit would silently deliver the ordinary two
-// snapshots of a read committed unit, so the call is refused before the callback
-// runs.
+// ErrNotOutermost is returned, wrapped, by DoConsistentRead and DoOutermost
+// when a unit of work is already open in the context. DoConsistentRead's
+// caller asked for a read-only repeatable read snapshot, which joining the open
+// unit would silently replace with the ordinary two snapshots of a read
+// committed unit; DoOutermost's caller acts on its own commit, which joining
+// would hand to the open unit. Either call is refused before the callback runs.
 var ErrNotOutermost = errors.New("a unit of work is already open")
 
 // Manager owns write and repeatable-read transaction boundaries for application services.
@@ -30,6 +31,18 @@ func NewManager(handle Handle) *Manager {
 // Do runs a read-write unit of work and joins the one already open in ctx: a
 // repository's own Do inside any unit shares that unit's commit.
 func (m *Manager) Do(ctx context.Context, fn func(context.Context) error) error {
+	return m.execute(ctx, pgx.TxOptions{}, fn)
+}
+
+// DoOutermost runs a read-write unit of work that must be its own: it refuses
+// any open unit before fn runs, errors.Is(err, ErrNotOutermost), instead of
+// joining it. A caller that acts once the unit committed -- tells another
+// party what it wrote -- needs the commit to be the one it waits for.
+func (m *Manager) DoOutermost(ctx context.Context, fn func(context.Context) error) error {
+	if InTransaction(ctx) {
+		return werr.Wrapf(ErrNotOutermost, "postgres: DoOutermost")
+	}
+
 	return m.execute(ctx, pgx.TxOptions{}, fn)
 }
 

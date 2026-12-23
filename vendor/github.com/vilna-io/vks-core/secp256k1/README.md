@@ -13,6 +13,12 @@ a 32-byte digest. Alternative encodings are rejected so a certified key has one
 representation. `Verify` rejects high-S signatures. `RecoverParity` deliberately
 does not: callers such as EVM assembly check `IsLowS` before recovery.
 
+Compressed points are accepted only by `ValidateCompressedPoint`, which is for
+per-participant public shares: 33 bytes, prefix `0x02` or `0x03`, x below the
+field prime and on the curve. It refuses the uncompressed and hybrid forms, and
+`ValidatePublicKey` keeps refusing compressed keys, so neither accepts what the
+other does.
+
 `RecoverParity` tries only 0 and 1 and compares each recovered public key with
 the supplied key. It never guesses a default parity. Recovery IDs 2 and 3 are
 not accepted by Ethereum. DER `(r,s)` alone does not determine parity.

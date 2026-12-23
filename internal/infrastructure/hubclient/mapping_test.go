@@ -3,21 +3,35 @@ package hubclient
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"fmt"
+	"maps"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 
+	"buf.build/go/protovalidate"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
+	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/envelope"
+	"github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
+	signed "github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // Both directions are total. A class silently missing from a mapping is a
@@ -153,6 +167,25 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 			},
 			want: relayv1.SignerFrame_ProtocolError_case.String(),
 		},
+		{
+			name: "vault lineage request",
+			frame: pairing.SignerFrame{
+				Kind:           pairing.SignerFrameVaultLineageRequest,
+				LineageRequest: &pairing.VaultLineageRequest{VaultID: ids.VaultID(uuid.New())},
+			},
+			want: relayv1.SignerFrame_VaultLineageRequest_case.String(),
+		},
+		{
+			name: "vault conflict report",
+			frame: pairing.SignerFrame{
+				Kind: pairing.SignerFrameVaultConflictReport,
+				ConflictReport: &pairing.VaultConflictReport{
+					Own:         pairing.VaultVersionFrame{ManifestCanonical: []byte("own")},
+					Conflicting: pairing.VaultVersionFrame{ManifestCanonical: []byte("other")},
+				},
+			},
+			want: relayv1.SignerFrame_VaultConflictReport_case.String(),
+		},
 	}
 
 	for _, tc := range cases {
@@ -165,7 +198,7 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 		})
 	}
 
-	require.Len(t, cases, 11, "a class was added to the contract without a case here")
+	require.Len(t, cases, 13, "a class was added to the contract without a case here")
 }
 
 // The exact bytes travel: nothing in this repository re-encodes or re-signs a
@@ -185,8 +218,9 @@ func TestAnArtifactTravelsByteForByte(t *testing.T) {
 	}, testBackends())
 	require.NoError(t, err)
 
-	require.Equal(t, canonical, wire.GetDkgAttestation().GetCanonical())
-	require.Equal(t, signature, wire.GetDkgAttestation().GetIdentitySignature())
+	attestation := wire.GetDkgAttestation() //nolint:staticcheck // key generation still reports its attestation in this frame
+	require.Equal(t, canonical, attestation.GetCanonical())
+	require.Equal(t, signature, attestation.GetIdentitySignature())
 }
 
 func TestEveryInboundClassIsMapped(t *testing.T) {
@@ -373,6 +407,26 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 			},
 			kind: pairing.HubFrameCeremonyAbort,
 		},
+		{
+			name: "vault revision notice",
+			build: func() *relayv1.HubFrame {
+				return noticeFrame(relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: []byte("manifest"),
+					ClientStopped:     relayv1.VaultRevisionStopped_builder{}.Build(),
+				}.Build())
+			},
+			kind: pairing.HubFrameControl, class: pairing.ControlVaultRevisionNotice,
+		},
+		{
+			name:  "vault lineage",
+			build: func() *relayv1.HubFrame { return lineageFrame(id[:], wireVersions(1)) },
+			kind:  pairing.HubFrameControl, class: pairing.ControlVaultLineage,
+		},
+		{
+			name:  "own decisions",
+			build: func() *relayv1.HubFrame { return ownDecisionsFrame(id[:], wireOwnDecisions(1)) },
+			kind:  pairing.HubFrameControl, class: pairing.ControlOwnDecisions,
+		},
 	}
 
 	for _, tc := range cases {
@@ -389,7 +443,7 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 		})
 	}
 
-	require.Len(t, cases, 13, "a class was added to the contract without a case here")
+	require.Len(t, cases, 16, "a class was added to the contract without a case here")
 }
 
 // The schema only grows, so a frame whose payload this build does not
@@ -1107,9 +1161,11 @@ func vaultAcceptanceBytes(f *relayv1.SignerFrame) wireArtifact {
 }
 
 func dkgAttestationBytes(f *relayv1.SignerFrame) wireArtifact {
+	attestation := f.GetDkgAttestation() //nolint:staticcheck // key generation still reports its attestation in this frame
+
 	return wireArtifact{
-		Canonical: f.GetDkgAttestation().GetCanonical(),
-		Signature: f.GetDkgAttestation().GetIdentitySignature(),
+		Canonical: attestation.GetCanonical(),
+		Signature: attestation.GetIdentitySignature(),
 	}
 }
 
@@ -1711,4 +1767,1048 @@ func TestHubHelloUnchanged(t *testing.T) {
 	// And the case it occupies on the Hub's oneof is still the first one: a
 	// renumbering would be a wire break every bit as much as a new field.
 	require.Equal(t, 1, int(relayv1.HubFrame_HubHello_case))
+}
+
+// --- vault revision frames ---
+
+// hubMarker is a byte string no decoder of this package writes on its own:
+// a complaint that contains it has echoed what the Hub sent.
+const hubMarker = "HUB-CHOSEN-BYTES"
+
+func wireDecision(tag byte) *relayv1.SignedVaultDecision {
+	return relayv1.SignedVaultDecision_builder{
+		AcceptanceCanonical: []byte{'a', tag},
+		IdentitySignature:   bytes.Repeat([]byte{tag}, 64),
+		IdentityPublicKey:   bytes.Repeat([]byte{tag}, 32),
+	}.Build()
+}
+
+func wireDecisions(count int) []*relayv1.SignedVaultDecision {
+	decisions := make([]*relayv1.SignedVaultDecision, 0, count)
+	for i := range count {
+		decisions = append(decisions, wireDecision(byte(i+1)))
+	}
+
+	return decisions
+}
+
+func wireVersion(manifest []byte, acceptances int) *relayv1.VaultVersion {
+	return relayv1.VaultVersion_builder{
+		ManifestCanonical: manifest, Acceptances: wireDecisions(acceptances),
+	}.Build()
+}
+
+func wireVersions(count int) []*relayv1.VaultVersion {
+	versions := make([]*relayv1.VaultVersion, 0, count)
+	for i := range count {
+		versions = append(versions, wireVersion([]byte{'m', byte(i)}, min(i, accessrule.MaxParticipants)))
+	}
+
+	return versions
+}
+
+func noticeFrame(notice *relayv1.VaultRevisionNotice) *relayv1.HubFrame {
+	frame := &relayv1.HubFrame{}
+	frame.SetVaultRevisionNotice(notice)
+
+	return frame
+}
+
+func lineageFrame(vaultID []byte, versions []*relayv1.VaultVersion) *relayv1.HubFrame {
+	frame := &relayv1.HubFrame{}
+	frame.SetVaultLineage(relayv1.VaultLineage_builder{VaultId: vaultID, Versions: versions}.Build())
+
+	return frame
+}
+
+func wireOwnDecisions(count int) []*relayv1.VaultAcceptance {
+	decisions := make([]*relayv1.VaultAcceptance, 0, count)
+	for i := range count {
+		decisions = append(decisions, relayv1.VaultAcceptance_builder{
+			AcceptanceCanonical: []byte{'o', byte(i), byte(i >> 8)},
+			IdentitySignature:   bytes.Repeat([]byte{0x07}, 64),
+		}.Build())
+	}
+
+	return decisions
+}
+
+func ownDecisionsFrame(vaultID []byte, decisions []*relayv1.VaultAcceptance) *relayv1.HubFrame {
+	frame := &relayv1.HubFrame{}
+	frame.SetOwnDecisions(relayv1.OwnDecisions_builder{VaultId: vaultID, Decisions: decisions}.Build())
+
+	return frame
+}
+
+// withUnknownOutcome is a notice carrying an outcome a later contract added:
+// a field number this build does not declare, kept by the runtime as unknown.
+func withUnknownOutcome(t *testing.T, manifest []byte) *relayv1.VaultRevisionNotice {
+	t.Helper()
+
+	raw, err := proto.Marshal(relayv1.VaultRevisionNotice_builder{ManifestCanonical: manifest}.Build())
+	require.NoError(t, err)
+
+	raw = protowire.AppendTag(raw, 40, protowire.BytesType)
+	raw = protowire.AppendBytes(raw, nil)
+
+	notice := &relayv1.VaultRevisionNotice{}
+	require.NoError(t, proto.Unmarshal(raw, notice))
+	require.Equal(t, relayv1.VaultRevisionNotice_Outcome_not_set_case, notice.WhichOutcome())
+
+	return notice
+}
+
+// Every outcome the contract names decodes to its own word with the decisions
+// it carries, and an outcome that is absent or that a later contract added
+// decodes to unknown: the frame stays decodable and the reaction decides.
+func TestNoticeOutcomesDecode(t *testing.T) {
+	t.Parallel()
+
+	manifest := []byte("manifest")
+
+	cases := map[string]struct {
+		notice    func(t *testing.T) *relayv1.VaultRevisionNotice
+		outcome   pairing.NoticeOutcome
+		decisions int
+	}{
+		"accepted by all": {
+			notice: func(*testing.T) *relayv1.VaultRevisionNotice {
+				return relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: manifest,
+					AcceptedByAll:     relayv1.VaultRevisionAccepted_builder{Acceptances: wireDecisions(3)}.Build(),
+				}.Build()
+			},
+			outcome: pairing.NoticeOutcomeAcceptedByAll, decisions: 3,
+		},
+		"rejected": {
+			notice: func(*testing.T) *relayv1.VaultRevisionNotice {
+				return relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: manifest,
+					Rejected:          relayv1.VaultRevisionRejected_builder{Rejections: wireDecisions(1)}.Build(),
+				}.Build()
+			},
+			outcome: pairing.NoticeOutcomeRejected, decisions: 1,
+		},
+		"expired incomplete": {
+			notice: func(*testing.T) *relayv1.VaultRevisionNotice {
+				return relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: manifest,
+					ExpiredIncomplete: relayv1.VaultRevisionExpired_builder{Acceptances: wireDecisions(2)}.Build(),
+				}.Build()
+			},
+			outcome: pairing.NoticeOutcomeExpiredIncomplete, decisions: 2,
+		},
+		"expired with no acceptance at all": {
+			notice: func(*testing.T) *relayv1.VaultRevisionNotice {
+				return relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: manifest,
+					ExpiredIncomplete: relayv1.VaultRevisionExpired_builder{}.Build(),
+				}.Build()
+			},
+			outcome: pairing.NoticeOutcomeExpiredIncomplete, decisions: 0,
+		},
+		"client stopped": {
+			notice: func(*testing.T) *relayv1.VaultRevisionNotice {
+				return relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: manifest, ClientStopped: relayv1.VaultRevisionStopped_builder{}.Build(),
+				}.Build()
+			},
+			outcome: pairing.NoticeOutcomeClientStopped, decisions: 0,
+		},
+		"proposed": {
+			notice: func(*testing.T) *relayv1.VaultRevisionNotice {
+				return relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: manifest, Proposed: relayv1.VaultRevisionProposed_builder{}.Build(),
+				}.Build()
+			},
+			outcome: pairing.NoticeOutcomeProposed, decisions: 0,
+		},
+		"no outcome": {
+			notice: func(*testing.T) *relayv1.VaultRevisionNotice {
+				return relayv1.VaultRevisionNotice_builder{ManifestCanonical: manifest}.Build()
+			},
+			outcome: pairing.NoticeOutcomeUnknown, decisions: 0,
+		},
+		"an outcome a later contract added": {
+			notice: func(t *testing.T) *relayv1.VaultRevisionNotice {
+				t.Helper()
+
+				return withUnknownOutcome(t, manifest)
+			},
+			outcome: pairing.NoticeOutcomeUnknown, decisions: 0,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			wire := noticeFrame(tc.notice(t))
+			require.NoError(t, protovalidate.Validate(wire), "the fixture must be a frame the contract allows")
+
+			frame, err := decodeHubFrame(wire)
+			require.NoError(t, err)
+			require.Equal(t, pairing.HubFrameControl, frame.Kind)
+			require.Equal(t, pairing.ControlVaultRevisionNotice, frame.Control.Class)
+			require.NotNil(t, frame.Control.Notice)
+			require.Nil(t, frame.Control.Lineage)
+			require.Nil(t, frame.Control.OwnDecisions)
+
+			notice := frame.Control.Notice
+			require.Equal(t, tc.outcome, notice.Outcome)
+			require.Equal(t, manifest, notice.ManifestCanonical)
+			require.Len(t, notice.Decisions, tc.decisions)
+
+			for i, got := range notice.Decisions {
+				want := wireDecision(byte(i + 1))
+				require.Equal(t, want.GetAcceptanceCanonical(), got.Acceptance.Canonical)
+				require.Equal(t, want.GetIdentitySignature(), got.Acceptance.IdentitySignature)
+				require.Equal(t, want.GetIdentityPublicKey(), got.IdentityPublicKey)
+			}
+		})
+	}
+}
+
+// A lineage and an own-decision list carry every byte they were sent, in
+// order, and the vault they name.
+func TestALineageAndOwnDecisionsDecodeWhole(t *testing.T) {
+	t.Parallel()
+
+	vaultID := uuid.New()
+
+	frame, err := decodeHubFrame(lineageFrame(vaultID[:], wireVersions(3)))
+	require.NoError(t, err)
+	require.Equal(t, pairing.ControlVaultLineage, frame.Control.Class)
+	require.Nil(t, frame.Control.Notice)
+	require.Nil(t, frame.Control.OwnDecisions)
+
+	lineage := frame.Control.Lineage
+	require.Equal(t, ids.VaultID(vaultID), lineage.VaultID)
+	require.Len(t, lineage.Versions, 3)
+
+	for i, version := range lineage.Versions {
+		require.Equal(t, []byte{'m', byte(i)}, version.ManifestCanonical)
+		require.Len(t, version.Acceptances, i)
+	}
+
+	require.Equal(t, wireDecision(1).GetIdentityPublicKey(), lineage.Versions[2].Acceptances[0].IdentityPublicKey)
+
+	frame, err = decodeHubFrame(ownDecisionsFrame(vaultID[:], wireOwnDecisions(2)))
+	require.NoError(t, err)
+	require.Equal(t, pairing.ControlOwnDecisions, frame.Control.Class)
+	require.Nil(t, frame.Control.Lineage)
+
+	own := frame.Control.OwnDecisions
+	require.Equal(t, ids.VaultID(vaultID), own.VaultID)
+	require.Equal(t, []pairing.SignedArtifact{
+		{Canonical: []byte{'o', 0, 0}, IdentitySignature: bytes.Repeat([]byte{0x07}, 64)},
+		{Canonical: []byte{'o', 1, 0}, IdentitySignature: bytes.Repeat([]byte{0x07}, 64)},
+	}, own.Decisions)
+}
+
+// The contract accepts a vault id of sixteen zero bytes, which names no vault
+// at all; this signer refuses it, and an absent one, as undecodable.
+func TestANilVaultIdIsUndecodable(t *testing.T) {
+	t.Parallel()
+
+	nilID := make([]byte, 16)
+	lineage, own := pairing.ControlVaultLineage, pairing.ControlOwnDecisions
+
+	cases := map[string]struct {
+		wire  *relayv1.HubFrame
+		class pairing.ControlClass
+		// valid says whether the contract's own rules accept the frame: the
+		// all-zero id passes them, so the decoder is the only guard there.
+		valid bool
+	}{
+		"a lineage of the nil vault": {lineageFrame(nilID, wireVersions(1)), lineage, true},
+		"a lineage naming no vault":  {lineageFrame(nil, wireVersions(1)), lineage, false},
+		"a lineage with a fifteen-byte vault": {
+			lineageFrame(nilID[:15], wireVersions(1)), lineage, false,
+		},
+		"own decisions of the nil vault": {ownDecisionsFrame(nilID, wireOwnDecisions(1)), own, true},
+		"own decisions naming no vault":  {ownDecisionsFrame(nil, wireOwnDecisions(1)), own, false},
+		"own decisions with a seventeen-byte vault": {
+			ownDecisionsFrame(append(bytes.Clone(nilID), 1), wireOwnDecisions(1)), own, false,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Equal(t, tc.valid, protovalidate.Validate(tc.wire) == nil)
+
+			frame, err := decodeHubFrame(tc.wire)
+			requireUndecodableControl(t, frame, err, tc.class)
+		})
+	}
+}
+
+// requireUndecodableControl asserts the whole contract of a refused vault
+// frame: the session's own undecodable sentinel, the class kept so the
+// session can scope its answer, and nothing of the payload carried inland.
+func requireUndecodableControl(t *testing.T, frame pairing.HubFrame, err error, class pairing.ControlClass) {
+	t.Helper()
+
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, "a refused vault frame must not end the process")
+	require.NotContains(t, err.Error(), hubMarker, "the complaint echoes bytes the Hub chose")
+	require.Equal(t, pairing.HubFrameControl, frame.Kind)
+	require.NotNil(t, frame.Control)
+	require.Equal(t, class, frame.Control.Class)
+	require.Nil(t, frame.Control.Notice, "a refused frame must not be half-decoded")
+	require.Nil(t, frame.Control.Lineage, "a refused frame must not be half-decoded")
+	require.Nil(t, frame.Control.OwnDecisions, "a refused frame must not be half-decoded")
+}
+
+// Counts at each bound decode and one past each bound do not; so do empty
+// required fields, over-long artifacts, fixed-size fields of another size and
+// nested messages that are present but empty. Every refusal keeps its class,
+// echoes nothing and carries nothing inland, and none of them panics.
+func TestHostileVaultFramesAreRefusedWhole(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]hostileCase{}
+	for _, group := range []map[string]hostileCase{hostileNotices(), hostileLineages(), hostileOwnDecisions()} {
+		maps.Copy(cases, group)
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				frame pairing.HubFrame
+				err   error
+			)
+
+			require.NotPanics(t, func() { frame, err = decodeHubFrame(tc.wire) })
+
+			if tc.decode {
+				require.NoError(t, err)
+				require.Equal(t, tc.class, frame.Control.Class)
+
+				return
+			}
+
+			requireUndecodableControl(t, frame, err, tc.class)
+		})
+	}
+}
+
+// hostileCase is one frame and whether this signer decodes it.
+type hostileCase struct {
+	wire   *relayv1.HubFrame
+	class  pairing.ControlClass
+	decode bool
+}
+
+func kept(class pairing.ControlClass, wire *relayv1.HubFrame) hostileCase {
+	return hostileCase{wire: wire, class: class, decode: true}
+}
+
+func refused(class pairing.ControlClass, wire *relayv1.HubFrame) hostileCase {
+	return hostileCase{wire: wire, class: class, decode: false}
+}
+
+// overLong is one byte past bound, ending in bytes the Hub chose, so a
+// complaint that echoed them would show.
+func overLong(bound int, fill byte) []byte {
+	return append(bytes.Repeat([]byte{fill}, bound+1-len(hubMarker)), hubMarker...)
+}
+
+// editedDecision is a well-formed decision with one field changed.
+func editedDecision(change func(*relayv1.SignedVaultDecision)) *relayv1.SignedVaultDecision {
+	decision := wireDecision(9)
+	change(decision)
+
+	return decision
+}
+
+func outcomeNotice(
+	outcome func(*relayv1.VaultRevisionNotice_builder, []*relayv1.SignedVaultDecision),
+) func(...*relayv1.SignedVaultDecision) *relayv1.HubFrame {
+	return func(decisions ...*relayv1.SignedVaultDecision) *relayv1.HubFrame {
+		builder := relayv1.VaultRevisionNotice_builder{ManifestCanonical: []byte("manifest")}
+		outcome(&builder, decisions)
+
+		return noticeFrame(builder.Build())
+	}
+}
+
+func hostileNotices() map[string]hostileCase {
+	notice := pairing.ControlVaultRevisionNotice
+	participants := accessrule.MaxParticipants
+	manifest := func(raw []byte) *relayv1.HubFrame {
+		return noticeFrame(relayv1.VaultRevisionNotice_builder{ManifestCanonical: raw}.Build())
+	}
+
+	accepted := outcomeNotice(func(b *relayv1.VaultRevisionNotice_builder, d []*relayv1.SignedVaultDecision) {
+		b.AcceptedByAll = relayv1.VaultRevisionAccepted_builder{Acceptances: d}.Build()
+	})
+	rejected := outcomeNotice(func(b *relayv1.VaultRevisionNotice_builder, d []*relayv1.SignedVaultDecision) {
+		b.Rejected = relayv1.VaultRevisionRejected_builder{Rejections: d}.Build()
+	})
+	expired := outcomeNotice(func(b *relayv1.VaultRevisionNotice_builder, d []*relayv1.SignedVaultDecision) {
+		b.ExpiredIncomplete = relayv1.VaultRevisionExpired_builder{Acceptances: d}.Build()
+	})
+	rejectedWith := func(change func(*relayv1.SignedVaultDecision)) *relayv1.HubFrame {
+		return rejected(editedDecision(change))
+	}
+
+	return map[string]hostileCase{
+		"an empty notice":                refused(notice, noticeFrame(&relayv1.VaultRevisionNotice{})),
+		"a notice manifest at its bound": kept(notice, manifest(make([]byte, vault.MaxManifestCanonicalBytes))),
+		"a notice manifest past its bound": refused(notice,
+			manifest(overLong(vault.MaxManifestCanonicalBytes, 'm'))),
+		"acceptances by every participant":      kept(notice, accepted(wireDecisions(participants)...)),
+		"more acceptances than participants":    refused(notice, accepted(wireDecisions(participants+1)...)),
+		"acceptances by fewer than two":         refused(notice, accepted(wireDecisions(1)...)),
+		"an accepted outcome present but empty": refused(notice, accepted()),
+		"rejections by every participant":       kept(notice, rejected(wireDecisions(participants)...)),
+		"more rejections than participants":     refused(notice, rejected(wireDecisions(participants+1)...)),
+		"a rejected outcome with no rejection":  refused(notice, rejected()),
+		"an expiry short of one participant":    kept(notice, expired(wireDecisions(participants-1)...)),
+		"an expiry with every participant's":    refused(notice, expired(wireDecisions(participants)...)),
+		"a decision artifact at its bound": kept(notice, rejectedWith(func(d *relayv1.SignedVaultDecision) {
+			d.SetAcceptanceCanonical(make([]byte, vault.MaxDecisionCanonicalBytes))
+		})),
+		"a decision artifact past its bound": refused(notice, rejectedWith(func(d *relayv1.SignedVaultDecision) {
+			d.SetAcceptanceCanonical(overLong(vault.MaxDecisionCanonicalBytes, 'd'))
+		})),
+		"a decision with no artifact": refused(notice, rejectedWith(func(d *relayv1.SignedVaultDecision) {
+			d.ClearAcceptanceCanonical()
+		})),
+		"a decision with a short signature": refused(notice, rejectedWith(func(d *relayv1.SignedVaultDecision) {
+			d.SetIdentitySignature(make([]byte, 63))
+		})),
+		"a decision with a long signature": refused(notice, rejectedWith(func(d *relayv1.SignedVaultDecision) {
+			d.SetIdentitySignature(make([]byte, 65))
+		})),
+		"a decision with no key": refused(notice, rejectedWith(func(d *relayv1.SignedVaultDecision) {
+			d.ClearIdentityPublicKey()
+		})),
+		"a decision with a long key": refused(notice, rejectedWith(func(d *relayv1.SignedVaultDecision) {
+			d.SetIdentityPublicKey(make([]byte, 33))
+		})),
+		"a decision present but empty":     refused(notice, rejected(&relayv1.SignedVaultDecision{})),
+		"a decision that is a nil element": refused(notice, rejected(nil)),
+		"a decision beside a nil element":  refused(notice, accepted(wireDecision(1), nil)),
+	}
+}
+
+func hostileLineages() map[string]hostileCase {
+	lineage := pairing.ControlVaultLineage
+	vaultID := uuid.New()
+	versions := func(listed ...*relayv1.VaultVersion) *relayv1.HubFrame { return lineageFrame(vaultID[:], listed) }
+	longest := artifacts.MaxLineageLength
+	participants := accessrule.MaxParticipants
+	shortKey := relayv1.VaultVersion_builder{
+		ManifestCanonical: []byte("m"),
+		Acceptances: []*relayv1.SignedVaultDecision{
+			editedDecision(func(d *relayv1.SignedVaultDecision) { d.SetIdentityPublicKey(make([]byte, 31)) }),
+		},
+	}.Build()
+
+	return map[string]hostileCase{
+		"an empty lineage":                refused(lineage, lineageFrame(nil, nil)),
+		"a lineage with no version":       refused(lineage, versions()),
+		"a lineage of the longest length": kept(lineage, lineageFrame(vaultID[:], wireVersions(longest))),
+		"a lineage one version too long":  refused(lineage, lineageFrame(vaultID[:], wireVersions(longest+1))),
+		"a version with no manifest":      refused(lineage, versions(wireVersion(nil, 0))),
+		"a version present but empty":     refused(lineage, versions(&relayv1.VaultVersion{})),
+		"a version that is a nil element": refused(lineage, versions(nil)),
+		"a version manifest at its bound": kept(lineage,
+			versions(wireVersion(make([]byte, vault.MaxManifestCanonicalBytes), 0))),
+		"a version manifest past its bound": refused(lineage,
+			versions(wireVersion(overLong(vault.MaxManifestCanonicalBytes, 'm'), 0))),
+		"a version accepted by every participant": kept(lineage, versions(wireVersion([]byte("m"), participants))),
+		"a version with one acceptance too many":  refused(lineage, versions(wireVersion([]byte("m"), participants+1))),
+		"a version acceptance with a short key":   refused(lineage, versions(shortKey)),
+	}
+}
+
+func hostileOwnDecisions() map[string]hostileCase {
+	own := pairing.ControlOwnDecisions
+	vaultID := uuid.New()
+	one := func(canonical, signature []byte) *relayv1.HubFrame {
+		return ownDecisionsFrame(vaultID[:], []*relayv1.VaultAcceptance{relayv1.VaultAcceptance_builder{
+			AcceptanceCanonical: canonical, IdentitySignature: signature,
+		}.Build()})
+	}
+	signature := make([]byte, 64)
+
+	return map[string]hostileCase{
+		"an empty own-decision list":   refused(own, ownDecisionsFrame(nil, nil)),
+		"an own-decision list of none": kept(own, ownDecisionsFrame(vaultID[:], nil)),
+		"the most own decisions": kept(own,
+			ownDecisionsFrame(vaultID[:], wireOwnDecisions(vault.MaxOwnDecisions))),
+		"one own decision too many": refused(own,
+			ownDecisionsFrame(vaultID[:], wireOwnDecisions(vault.MaxOwnDecisions+1))),
+		"an own decision at its bound":   kept(own, one(make([]byte, vault.MaxDecisionCanonicalBytes), signature)),
+		"an own decision past its bound": refused(own, one(overLong(vault.MaxDecisionCanonicalBytes, 'd'), signature)),
+		"an own decision with no bytes":  refused(own, one(nil, signature)),
+		"an own decision unsigned":       refused(own, one([]byte("d"), nil)),
+		"an own decision short-signed":   refused(own, one([]byte("d"), make([]byte, 63))),
+		"an own decision as a nil element": refused(own,
+			ownDecisionsFrame(vaultID[:], []*relayv1.VaultAcceptance{nil})),
+	}
+}
+
+// A frame the contract's own rules refuse reaches the decoder through the
+// refusal path too, and leaves it refused whole: the decoder's bounds are not
+// a second opinion the session may lose.
+func TestAVaultFrameOutsideTheContractIsRefusedWhole(t *testing.T) {
+	t.Parallel()
+
+	vaultID := uuid.New()
+
+	cases := map[string]struct {
+		wire *relayv1.HubFrame
+		// decodable says the decoder alone would accept the frame: only the
+		// contract's own validation refuses it.
+		decodable bool
+	}{
+		"a lineage one version too long": {
+			lineageFrame(vaultID[:], wireVersions(artifacts.MaxLineageLength+1)), false,
+		},
+		"an empty notice":               {noticeFrame(&relayv1.VaultRevisionNotice{}), false},
+		"own decisions naming no vault": {ownDecisionsFrame(nil, nil), false},
+		"own decisions with an empty recovery key": {
+			withRecoveryKeys(vaultID, recoveryKey(nil, make([]byte, 64))), true,
+		},
+		"own decisions with a recovery key signed short": {
+			withRecoveryKeys(vaultID, recoveryKey([]byte("key"), make([]byte, 63))), true,
+		},
+		"own decisions with more recovery keys than the contract allows": {
+			withRecoveryKeys(vaultID, recoveryKeys(vault.MaxOwnDecisions+1)...), true,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Error(t, protovalidate.Validate(tc.wire))
+
+			_, decodeErr := decodeHubFrame(tc.wire)
+			require.Equal(t, tc.decodable, decodeErr == nil, "the fixture is not the shape its name says")
+
+			frame, err := refuseInvalid(tc.wire)
+			require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+			require.Equal(t, pairing.HubFrameControl, frame.Kind)
+			require.Nil(t, frame.Control.Notice, "a frame outside the contract carried its notice inland")
+			require.Nil(t, frame.Control.Lineage, "a frame outside the contract carried its lineage inland")
+			require.Nil(t, frame.Control.OwnDecisions, "a frame outside the contract carried its decisions inland")
+		})
+	}
+}
+
+// withRecoveryKeys is a well-formed own-decision list of one vault beside the
+// given recovery key announcements, which this signer's decoder does not read.
+func withRecoveryKeys(vaultID uuid.UUID, keys ...*relayv1.RecoveryKeyAnnouncement) *relayv1.HubFrame {
+	frame := &relayv1.HubFrame{}
+	frame.SetOwnDecisions(relayv1.OwnDecisions_builder{
+		VaultId: vaultID[:], Decisions: wireOwnDecisions(2), RecoveryKeys: keys,
+	}.Build())
+
+	return frame
+}
+
+func recoveryKey(canonical, signature []byte) *relayv1.RecoveryKeyAnnouncement {
+	return relayv1.RecoveryKeyAnnouncement_builder{Canonical: canonical, IdentitySignature: signature}.Build()
+}
+
+func recoveryKeys(count int) []*relayv1.RecoveryKeyAnnouncement {
+	keys := make([]*relayv1.RecoveryKeyAnnouncement, 0, count)
+	for range count {
+		keys = append(keys, recoveryKey([]byte("key"), make([]byte, 64)))
+	}
+
+	return keys
+}
+
+func signedDecision(tag byte) pairing.SignedVaultDecision {
+	return pairing.SignedVaultDecision{
+		Acceptance: pairing.SignedArtifact{
+			Canonical: []byte{'a', tag}, IdentitySignature: bytes.Repeat([]byte{tag}, 64),
+		},
+		IdentityPublicKey: bytes.Repeat([]byte{tag}, 32),
+	}
+}
+
+// The two frames this signer sends about its vaults encode to what the
+// contract allows, and every byte survives the trip.
+func TestLineageRequestAndConflictReportEncode(t *testing.T) {
+	t.Parallel()
+
+	vaultID := ids.VaultID(uuid.New())
+
+	wire, err := encodeSignerFrame(pairing.SignerFrame{
+		Kind:           pairing.SignerFrameVaultLineageRequest,
+		LineageRequest: &pairing.VaultLineageRequest{VaultID: vaultID},
+	}, testBackends())
+	require.NoError(t, err)
+	require.NoError(t, protovalidate.Validate(wire))
+	require.Equal(t, relayv1.SignerFrame_VaultLineageRequest_case, wire.WhichPayload())
+
+	sent := vaultID.UUID()
+	require.Equal(t, sent[:], wire.GetVaultLineageRequest().GetVaultId())
+
+	report := pairing.VaultConflictReport{
+		Own: pairing.VaultVersionFrame{
+			ManifestCanonical: []byte("own"),
+			Acceptances:       []pairing.SignedVaultDecision{signedDecision(1), signedDecision(2)},
+		},
+		Conflicting: pairing.VaultVersionFrame{
+			ManifestCanonical: []byte("conflicting"),
+			Acceptances:       []pairing.SignedVaultDecision{signedDecision(3), signedDecision(4), signedDecision(5)},
+		},
+	}
+
+	wire, err = encodeSignerFrame(pairing.SignerFrame{
+		Kind: pairing.SignerFrameVaultConflictReport, ConflictReport: &report,
+	}, testBackends())
+	require.NoError(t, err)
+	require.NoError(t, protovalidate.Validate(wire))
+	require.Equal(t, relayv1.SignerFrame_VaultConflictReport_case, wire.WhichPayload())
+
+	// Through the bytes, as the Hub reads them.
+	raw, err := proto.Marshal(wire)
+	require.NoError(t, err)
+
+	read := &relayv1.SignerFrame{}
+	require.NoError(t, proto.Unmarshal(raw, read))
+
+	got := read.GetVaultConflictReport()
+	for _, side := range []struct {
+		want pairing.VaultVersionFrame
+		got  *relayv1.VaultVersion
+	}{{report.Own, got.GetOwnVersion()}, {report.Conflicting, got.GetConflictingVersion()}} {
+		require.Equal(t, side.want.ManifestCanonical, side.got.GetManifestCanonical())
+		require.Len(t, side.got.GetAcceptances(), len(side.want.Acceptances))
+
+		for i, decision := range side.got.GetAcceptances() {
+			require.Equal(t, side.want.Acceptances[i].Acceptance.Canonical, decision.GetAcceptanceCanonical())
+			require.Equal(t, side.want.Acceptances[i].Acceptance.IdentitySignature, decision.GetIdentitySignature())
+			require.Equal(t, side.want.Acceptances[i].IdentityPublicKey, decision.GetIdentityPublicKey())
+		}
+	}
+}
+
+// A request or report the contract would refuse is never put on the wire:
+// the mapping says so locally instead.
+func TestAnIncompleteLineageRequestOrConflictReportIsNotSent(t *testing.T) {
+	t.Parallel()
+
+	complete := pairing.VaultVersionFrame{
+		ManifestCanonical: []byte("m"), Acceptances: []pairing.SignedVaultDecision{signedDecision(1)},
+	}
+
+	cases := map[string]pairing.SignerFrame{
+		"a request with no request": {Kind: pairing.SignerFrameVaultLineageRequest},
+		"a request for the nil vault": {
+			Kind: pairing.SignerFrameVaultLineageRequest, LineageRequest: &pairing.VaultLineageRequest{},
+		},
+		"a report with no report": {Kind: pairing.SignerFrameVaultConflictReport},
+		"a report with no own manifest": {
+			Kind: pairing.SignerFrameVaultConflictReport,
+			ConflictReport: &pairing.VaultConflictReport{
+				Own: pairing.VaultVersionFrame{}, Conflicting: complete,
+			},
+		},
+		"a report with an unsigned acceptance": {
+			Kind: pairing.SignerFrameVaultConflictReport,
+			ConflictReport: &pairing.VaultConflictReport{
+				Own: complete,
+				Conflicting: pairing.VaultVersionFrame{
+					ManifestCanonical: []byte("c"),
+					Acceptances: []pairing.SignedVaultDecision{{
+						Acceptance: pairing.SignedArtifact{Canonical: []byte("a")}, IdentityPublicKey: make([]byte, 32),
+					}},
+				},
+			},
+		},
+	}
+
+	for name, frame := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := encodeSignerFrame(frame, testBackends())
+			require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+		})
+	}
+}
+
+// framePlane is what this build does with one payload the relay contract
+// declares for a hub frame.
+type framePlane string
+
+const (
+	// planeHandled payloads have handlers that predate later vault versions.
+	planeHandled framePlane = "handled"
+	// planeRevision payloads are the ones announcing later vault versions
+	// makes a hub send: each must reach the later-version path.
+	planeRevision framePlane = "revision"
+	// planeUnsupported payloads belong to work this build does not do: they
+	// decode as unknown, the session answers them as unsupported, and their
+	// capabilities are not announced.
+	planeUnsupported framePlane = "unsupported"
+)
+
+// hubFramePlanes sorts every payload the contract declares. A payload the
+// contract adds later is missing here, and the tests below fail until it is
+// placed: a capability is a promise, and a frame it brings must not arrive
+// unhandled.
+func hubFramePlanes() map[protoreflect.Name]framePlane {
+	return map[protoreflect.Name]framePlane{
+		"hub_hello":                    planeHandled,
+		"heartbeat":                    planeHandled,
+		"account_manifest":             planeHandled,
+		"mpc_relay":                    planeHandled,
+		"activation_request":           planeHandled,
+		"account_certificate":          planeHandled,
+		"protocol_error":               planeHandled,
+		"relay_stored":                 planeHandled,
+		"transaction_decision_request": planeHandled,
+		"signing_attempt_request":      planeHandled,
+		"account_closed":               planeHandled,
+		"ceremony_abort":               planeHandled,
+		"signer_bundle_result":         planeHandled,
+		"update_required":              planeHandled,
+		"vault_invitation":             planeRevision,
+		"vault_revision_notice":        planeRevision,
+		"vault_lineage":                planeRevision,
+		"own_decisions":                planeRevision,
+		"backup_inventory_request":     planeUnsupported,
+		"backup_round_start":           planeUnsupported,
+		"share_backups":                planeUnsupported,
+		"share_restore_request":        planeUnsupported,
+		"share_restore_bundle":         planeUnsupported,
+		"backup_round_result":          planeUnsupported,
+	}
+}
+
+// payloadsOf is the payloads of one plane, each checked to be placed.
+func payloadsOf(t *testing.T, plane framePlane) []protoreflect.FieldDescriptor {
+	t.Helper()
+
+	declared := relaytest.HubFramePayloads(t)
+	planes := hubFramePlanes()
+	require.Len(t, planes, len(declared), "a payload is placed that the contract does not declare")
+
+	var matching []protoreflect.FieldDescriptor
+
+	for _, field := range declared {
+		placed, ok := planes[field.Name()]
+		require.True(t, ok, "the contract's payload %s is not placed: decide what this build does with it",
+			field.Name())
+
+		if placed == plane {
+			matching = append(matching, field)
+		}
+	}
+
+	return matching
+}
+
+// Announcing later vault versions makes a hub send four payloads: a proposal
+// of a later version, a notice of where one stands, a vault's lineage and the
+// node's own decisions. Each one is decoded and reaches the later-version
+// path through the worker's own dispatch -- not a stub, not a refusal.
+func TestEveryRevisionFrameHasAHandler(t *testing.T) {
+	t.Parallel()
+
+	vaultID := uuid.Must(uuid.NewV7())
+
+	frames := map[protoreflect.Name]struct {
+		build func(t *testing.T) *relayv1.HubFrame
+		want  string
+	}{
+		"vault_invitation": {
+			build: func(t *testing.T) *relayv1.HubFrame {
+				t.Helper()
+
+				frame := &relayv1.HubFrame{}
+				frame.SetVaultInvitation(relayv1.VaultInvitation_builder{
+					ManifestCanonical: laterVaultManifest(t, vaultID).Canonical(),
+				}.Build())
+
+				return frame
+			},
+			want: "Invited",
+		},
+		"vault_revision_notice": {
+			build: func(t *testing.T) *relayv1.HubFrame {
+				t.Helper()
+
+				return noticeFrame(relayv1.VaultRevisionNotice_builder{
+					ManifestCanonical: laterVaultManifest(t, vaultID).Canonical(),
+					ClientStopped:     relayv1.VaultRevisionStopped_builder{}.Build(),
+				}.Build())
+			},
+			want: "Notice",
+		},
+		"vault_lineage": {
+			build: func(t *testing.T) *relayv1.HubFrame {
+				t.Helper()
+
+				return lineageFrame(vaultID[:], []*relayv1.VaultVersion{
+					wireVersion(laterVaultManifest(t, vaultID).Canonical(), 0),
+				})
+			},
+			want: "Lineage",
+		},
+		"own_decisions": {
+			build: func(*testing.T) *relayv1.HubFrame { return ownDecisionsFrame(vaultID[:], wireOwnDecisions(1)) },
+			want:  "OwnDecisions",
+		},
+	}
+
+	revision := payloadsOf(t, planeRevision)
+	require.Len(t, frames, len(revision), "a revision payload has no case here")
+
+	for _, field := range revision {
+		tc, ok := frames[field.Name()]
+		require.True(t, ok, "the revision payload %s has no case here", field.Name())
+
+		t.Run(string(field.Name()), func(t *testing.T) {
+			t.Parallel()
+
+			wire := tc.build(t)
+			require.Equal(t, field.Number(), wire.ProtoReflect().WhichOneof(field.ContainingOneof()).Number())
+
+			decoded, err := decodeHubFrame(wire)
+			require.NoError(t, err)
+			require.Equal(t, pairing.HubFrameControl, decoded.Kind, "the payload was not decoded as a control")
+
+			versions := &recordingVersions{}
+			worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{Versions: versions})
+
+			_, err = worker.Announce(t.Context(), *decoded.Control, nil)
+			require.NoError(t, err)
+			require.Equal(t, []string{tc.want}, versions.calls, "the payload did not reach the later-version path")
+		})
+	}
+}
+
+// The contract already declares the payloads of share backup and restore.
+// This build does not handle them: each one read off the wire, empty or
+// breaking the contract's own rules, is a frame it does not know, which the
+// session answers as unsupported, and the hello announces neither capability
+// (pinned beside the announcement). Read through Stream.Recv over the
+// contract's own server, so the validation in front of the decoder is part of
+// what is checked.
+func TestShareBackupAndRestoreFramesStayUnsupported(t *testing.T) {
+	t.Parallel()
+
+	unsupported := payloadsOf(t, planeUnsupported)
+	require.NotEmpty(t, unsupported)
+
+	stream, relay := connectedStream(t)
+
+	for _, field := range unsupported {
+		for shape, wire := range map[string]*relayv1.HubFrame{
+			"empty":         relaytest.EmptyPayload(t, field),
+			"rule-breaking": relaytest.RuleBreakingPayload(t, field),
+		} {
+			require.Error(t, protovalidate.Validate(wire), "%s %s keeps the contract's rules", shape, field.Name())
+
+			relay.Send(t, wire)
+
+			decoded, err := stream.Recv()
+			require.NoError(t, err, "%s %s", shape, field.Name())
+			require.Equal(t, pairing.HubFrameUnknown, decoded.Kind, "%s %s", shape, field.Name())
+		}
+	}
+}
+
+// Whatever payload the Hub sends after the handshake, breaking the contract's
+// rules, the read never reports the unmappable sentinel: a frame of a class
+// this build handles keeps its kind and reports the undecodable one, which the
+// session refuses and reads on, and nothing of a refused session frame's
+// payload travels inland.
+func TestNoFrameTheHubSendsReadsAsOutsideTheContract(t *testing.T) {
+	t.Parallel()
+
+	stream, relay := connectedStream(t)
+	refused := make(map[pairing.HubFrameKind]bool)
+
+	for _, field := range relaytest.HubFramePayloads(t) {
+		wire := relaytest.RuleBreakingPayload(t, field)
+		if protovalidate.Validate(wire) == nil {
+			// Three bytes are a legal value of every bytes field this payload
+			// has: it is a frame of its class, not a rule-breaking one.
+			continue
+		}
+
+		relay.Send(t, wire)
+
+		decoded, err := stream.Recv()
+		require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, "%s reads as outside the contract", field.Name())
+		require.NotEmpty(t, decoded.Kind, "%s lost its kind", field.Name())
+
+		if decoded.Kind == pairing.HubFrameUnknown {
+			require.NoError(t, err, "%s is not answered as unsupported", field.Name())
+
+			continue
+		}
+
+		require.ErrorIs(t, err, pairing.ErrUndecodableFrame, "%s was not refused", field.Name())
+		refused[decoded.Kind] = true
+
+		switch decoded.Kind { //nolint:exhaustive // only the session frames carry nothing inland once refused.
+		case pairing.HubFrameHeartbeat, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort,
+			pairing.HubFrameDirectoryActivity:
+			require.Equal(t, pairing.HubFrame{Kind: decoded.Kind}, decoded,
+				"a refused %s carried its payload inland", field.Name())
+		default:
+		}
+	}
+
+	for _, kind := range []pairing.HubFrameKind{
+		pairing.HubFrameHeartbeat, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort,
+		pairing.HubFrameDirectoryActivity, pairing.HubFrameError, pairing.HubFrameEnvelope, pairing.HubFrameControl,
+	} {
+		require.True(t, refused[kind], "no rule-breaking frame of kind %s was sent", kind)
+	}
+}
+
+// A directory answer naming no lookup this stream waits for is refused as
+// that one frame, with its kind: a Hub answering late or twice ends nothing.
+func TestADirectoryAnswerNoLookupWaitsForIsRefusedNotFatal(t *testing.T) {
+	t.Parallel()
+
+	stream, relay := connectedStream(t)
+
+	unknown := uuid.New()
+	wire := &relayv1.HubFrame{}
+	wire.SetSignerBundleResult(relayv1.SignerBundleResult_builder{
+		RequestId: unknown[:],
+		Error:     new(relayv1.SignerBundleError_SIGNER_BUNDLE_ERROR_NOT_FOUND),
+	}.Build())
+	relay.Send(t, wire)
+
+	decoded, err := stream.Recv()
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.HubFrame{Kind: pairing.HubFrameDirectoryActivity}, decoded)
+}
+
+// connectedStream is this adapter connected to the contract's own server.
+func connectedStream(t *testing.T) (*Stream, *relaytest.Relay) {
+	t.Helper()
+
+	relay := relaytest.Start(t)
+
+	stream, err := NewWithTransport(5*time.Second, testBackends(), relay.Credentials()).
+		Connect(t.Context(), relay.Address())
+	require.NoError(t, err)
+
+	t.Cleanup(func() { require.NoError(t, stream.Close()) })
+
+	relay.AwaitConnection(t)
+
+	return stream, relay
+}
+
+// laterVaultManifest is a valid version 1 of a vault: what a hub proposes
+// after the first version.
+func laterVaultManifest(t *testing.T, vaultID uuid.UUID) artifacts.VaultManifest {
+	t.Helper()
+
+	signers := []uuid.UUID{
+		uuid.MustParse("11111111-1111-4111-8111-111111111111"),
+		uuid.MustParse("22222222-2222-4222-8222-222222222222"),
+		uuid.MustParse("33333333-3333-4333-8333-333333333333"),
+	}
+
+	participants := make([]artifacts.Participant, 0, len(signers))
+	for index, signer := range signers {
+		participants = append(participants, artifacts.Participant{
+			SignerID:                 signer,
+			IdentityKeyFingerprint:   testFingerprint(byte(index) + 0x10),
+			EncryptionKeyFingerprint: testFingerprint(byte(index) + 0x40),
+			Seat:                     artifacts.NewSeat(uuid.Must(uuid.NewV7())),
+		})
+	}
+
+	created := time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC)
+	manifest := artifacts.VaultManifest{
+		Version:           artifacts.VaultManifestVersion2,
+		VaultID:           vaultID,
+		Sequence:          1,
+		PreviousVaultHash: "sha256:" + strings.Repeat("ab", 32),
+		Change:            artifacts.ChangeReplacement,
+		Participants:      participants,
+		AccessRule: accessrule.Rule{
+			Required: []accessrule.SignerID{signers[0]}, Optional: []accessrule.SignerID{signers[1], signers[2]},
+			Threshold: 1,
+		},
+		CreatedAtUnixMs: created.UnixMilli(),
+		ExpiresAtUnixMs: created.Add(time.Hour).UnixMilli(),
+	}
+	require.NoError(t, manifest.Validate())
+
+	return manifest
+}
+
+func testFingerprint(seed byte) identity.Fingerprint {
+	return identity.Fingerprint("sha256:" + hex.EncodeToString(bytes.Repeat([]byte{seed}, 32)))
+}
+
+// recordingVersions is the later-version path as the worker sees it, keeping
+// the name of every method a frame reached.
+type recordingVersions struct {
+	calls []string
+}
+
+func (r *recordingVersions) Invited(context.Context, artifacts.VaultManifest) (vault.Handled, error) {
+	r.calls = append(r.calls, "Invited")
+
+	return vault.HandledAs(vault.HandlingIgnored), nil
+}
+
+func (r *recordingVersions) Lineage(context.Context, ids.VaultID, []artifacts.LineageEntry) (vault.Handled, error) {
+	r.calls = append(r.calls, "Lineage")
+
+	return vault.HandledAs(vault.HandlingIgnored), nil
+}
+
+func (r *recordingVersions) Notice(context.Context, pairing.VaultNotice) (vault.Handled, error) {
+	r.calls = append(r.calls, "Notice")
+
+	return vault.HandledAs(vault.HandlingIgnored), nil
+}
+
+func (r *recordingVersions) OwnDecisions(context.Context, ids.VaultID, []signed.Signed) (vault.Handled, error) {
+	r.calls = append(r.calls, "OwnDecisions")
+
+	return vault.HandledAs(vault.HandlingIgnored), nil
+}
+
+// A vault invitation's manifest is held to the bound every vault frame's
+// manifest is, before it is hashed or decoded: one byte past it is refused
+// with its class and carries nothing inland; at the bound it decodes.
+func TestAVaultInvitationManifestIsBoundedBeforeAnythingReadsIt(t *testing.T) {
+	t.Parallel()
+
+	invitation := func(size int) *relayv1.HubFrame {
+		wire := &relayv1.HubFrame{}
+		wire.SetVaultInvitation(relayv1.VaultInvitation_builder{
+			ManifestCanonical: bytes.Repeat([]byte{0x5a}, size),
+		}.Build())
+
+		return wire
+	}
+
+	frame, err := decodeHubFrame(invitation(vault.MaxManifestCanonicalBytes + 1))
+	requireUndecodableControl(t, frame, err, pairing.ControlVaultInvitation)
+	require.Empty(t, frame.Control.Canonical, "a refused invitation carried its manifest inland")
+
+	frame, err = decodeHubFrame(invitation(vault.MaxManifestCanonicalBytes))
+	require.NoError(t, err)
+	require.Len(t, frame.Control.Canonical, vault.MaxManifestCanonicalBytes)
 }

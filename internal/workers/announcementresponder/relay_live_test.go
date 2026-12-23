@@ -220,7 +220,7 @@ func (m *memoryAttempts) hold(attempt *account.Attempt) {
 }
 
 // relayBindings is the committed state an attempt reads: the account, the
-// vault that authorised it, and the sealed share of one epoch.
+// vault whose first version authorised it, and the sealed share of one epoch.
 type relayBindings struct {
 	account  *account.Account
 	vault    *vault.Vault
@@ -231,14 +231,40 @@ func (b *relayBindings) Account(_ context.Context, _ ids.AccountID) (*account.Ac
 	return b.account, b.account != nil, nil
 }
 
-func (b *relayBindings) Vault(_ context.Context, _ ids.VaultID) (*vault.Vault, bool, error) {
-	return b.vault, b.vault != nil, nil
+// VersionByHash answers the first version of the one vault row, whatever
+// the hash: the ceremony checks that it is the version the account names.
+func (b *relayBindings) VersionByHash(_ context.Context, _ string) (vault.Version, bool, error) {
+	zero, _ := vault.VersionZero(b.vault)
+
+	return zero, b.vault != nil, nil
 }
 
 func (b *relayBindings) Material(
 	_ context.Context, _ ids.AccountID, _ int64,
 ) (*account.Material, bool, error) {
 	return b.material, b.material != nil, nil
+}
+
+// Membership, RemovedParticipants and CurrentFinal answer for the one vault
+// row: its seat, no one removed, and its first version as the current final
+// one exactly when the repository would answer it (an accepted vault whose
+// chain reaches no further). The row never records a later version.
+func (b *relayBindings) Membership(context.Context, ids.VaultID) (vault.Membership, bool, error) {
+	if b.vault == nil {
+		return "", false, nil
+	}
+
+	return b.vault.Membership, true, nil
+}
+
+func (*relayBindings) RemovedParticipants(context.Context, ids.VaultID) ([]vault.RemovedParticipant, error) {
+	return nil, nil
+}
+
+func (b *relayBindings) CurrentFinal(context.Context, ids.VaultID) (vault.Version, bool, error) {
+	zero, onChain := vault.VersionZero(b.vault)
+
+	return zero, onChain && b.vault.FinalSequence == 0 && b.vault.State == vault.StateAccepted, nil
 }
 
 // relayVault is three parties, one Hub double, the vault manifest they all
@@ -287,7 +313,7 @@ func newRelayVault(t *testing.T, how relayWiring) *relayVault {
 	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
 
 	vaultManifest := artifacts.VaultManifest{
-		Version:      artifacts.VaultManifestVersion,
+		Version:      artifacts.VaultManifestVersion1,
 		VaultID:      vaultID.UUID(),
 		Participants: participants,
 		AccessRule: accessrule.Rule{

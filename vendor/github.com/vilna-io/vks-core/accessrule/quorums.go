@@ -53,6 +53,12 @@ func (r Rule) MinimalQuorums() ([]Quorum, error) {
 	return quorums, nil
 }
 
+// MinSigningSetSize is the number of signers in the smallest authorized set:
+// every Required signer plus Threshold Optional ones. Every minimal quorum
+// has exactly this size. It reads the rule as given and is meaningful only
+// for a rule that passed Validate.
+func (r Rule) MinSigningSetSize() int { return len(r.Required) + r.Threshold }
+
 // Authorizes reports whether set is an authorized quorum: it contains every
 // Required signer and at least Threshold members of Optional. Unlike
 // MinimalQuorums, set need not be minimal or even a quorum this rule would
