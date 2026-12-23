@@ -69,7 +69,14 @@ func TestBackupCallsRefuseMalformedInputWithinContractBounds(t *testing.T) {
 			hostile.Entries = slices.Clone(set.Entries)
 			hostile.Entries[0].PublicKey = key
 
-			backend := cbmpc.New()
+			var seen []byte
+
+			backend := cbmpc.NewObserved(cbmpc.Observer{
+				Waiting:  nil,
+				Held:     nil,
+				Released: nil,
+				Scalar:   func(scalar []byte) { seen = scalar },
+			})
 
 			assertRefusedQuickly(t, func() error {
 				_, err := backend.EncryptShare(t.Context(), mpc.EncryptShareRequest{
@@ -79,6 +86,8 @@ func TestBackupCallsRefuseMalformedInputWithinContractBounds(t *testing.T) {
 
 				return err
 			})
+			require.NotEmpty(t, seen, "the refusal came before the scalar was detached")
+			require.True(t, isZero(seen), "the detached scalar outlived a refused encryption")
 			require.NoError(t, backend.VerifyShare(t.Context(), vault.verifyRequest(made)))
 		})
 	}

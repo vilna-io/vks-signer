@@ -73,22 +73,16 @@ func New() *Backend {
 // The Material it returns belongs to the caller, which seals it, stores it
 // and zeroes it; this package keeps no reference (Material's ownership note).
 //
-// It takes the library gate at entry and gives it back on return; while it
-// waits for a peer, its transport gives the gate up (gate.go), so no other
-// library call runs beside one of its computing steps and none waits for its
-// peers.
+// It takes the library gate after its own checks, just before the protocol
+// starts, and gives it back on return; while it waits for a peer, its
+// transport gives the gate up (gate.go), so no other library call runs beside
+// one of its computing steps and none waits for its peers.
 func (b *Backend) CreateShare(
 	ctx context.Context, req CreateShareRequest, transport Transport,
 ) (CreateShareResult, error) {
 	empty := CreateShareResult{Material: nil, PublicKey: nil}
 
-	release, err := b.hold(ctx)
-	if err != nil {
-		return empty, werr.Wrapf(ceremonyEnded(err), "keygen")
-	}
-	defer release()
-
-	_, err = descriptorFor(req.Suite)
+	_, err := descriptorFor(req.Suite)
 	if err != nil {
 		return empty, werr.Wrapf(err, "keygen")
 	}
@@ -128,6 +122,14 @@ func (b *Backend) CreateShare(
 	if err != nil {
 		return empty, werr.Wrapf(err, "keygen")
 	}
+
+	// The gate is taken only now, after every check that needs no library: a
+	// refused request answers with its refusal whatever the context says.
+	release, err := b.hold(ctx)
+	if err != nil {
+		return empty, werr.Wrapf(ceremonyEnded(err), "keygen")
+	}
+	defer release()
 
 	// The DKG quorum is the whole roster: every party contributes randomness to
 	// the joint secret, so no proper subset of the parties ever knew it.
@@ -181,12 +183,6 @@ func (b *Backend) SignDigests(
 	material Material,
 	transport Transport,
 ) ([]chain.Signature, error) {
-	release, err := b.hold(ctx)
-	if err != nil {
-		return nil, werr.Wrapf(ceremonyEnded(err), "sign")
-	}
-	defer release()
-
 	descriptor, err := descriptorFor(req.Suite)
 	if err != nil {
 		return nil, werr.Wrapf(err, "sign")
@@ -199,7 +195,7 @@ func (b *Backend) SignDigests(
 
 	access, keyBlob, err := ceremonyOf(material, req.Version)
 	if err != nil {
-		return nil, err
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	if len(req.Requests) == 0 {
@@ -227,6 +223,13 @@ func (b *Backend) SignDigests(
 	if err != nil {
 		return nil, werr.Wrapf(err, "sign")
 	}
+
+	// Taken after every check that needs no library, as in CreateShare.
+	release, err := b.hold(ctx)
+	if err != nil {
+		return nil, werr.Wrapf(ceremonyEnded(err), "sign")
+	}
+	defer release()
 
 	return runSigning(ctx, job, keyBlob, tree, req.Requests)
 }
@@ -264,18 +267,19 @@ func sameSuite(material, declared protocol.Suite) error {
 
 // ceremonyOf reads borrowed material and checks it belongs to version: its
 // header must name the version's seat rule. It returns that access structure
-// and the key blob, which aliases the material (decodeBlob's note).
+// and the key blob, which aliases the material (decodeBlob's note). Its errors
+// carry no operation label: the caller names its own.
 func ceremonyOf(material Material, version artifacts.VaultManifest) (accessStructure, []byte, error) {
 	none := accessStructure{required: nil, optional: nil, threshold: 0}
 
 	header, keyBlob, err := decodeBlob(material.Bytes())
 	if err != nil {
-		return none, nil, werr.Wrapf(err, "sign")
+		return none, nil, err
 	}
 
 	access, err := accessFrom(version)
 	if err != nil {
-		return none, nil, werr.Wrapf(err, "sign")
+		return none, nil, err
 	}
 
 	err = sameCeremony(header, access)
@@ -392,15 +396,9 @@ func runSigning(
 // adapter wrote, and INVALID_BLOB is the whole of the honest answer.
 //
 // The material is borrowed: it is neither zeroed nor retained here. It holds
-// the library gate for its whole body.
+// the library gate for the library calls, after its own checks.
 func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material Material) ([]byte, error) {
-	release, err := b.hold(ctx)
-	if err != nil {
-		return nil, werr.Wrapf(err, "public key")
-	}
-	defer release()
-
-	_, err = descriptorFor(suite)
+	_, err := descriptorFor(suite)
 	if err != nil {
 		return nil, werr.Wrapf(err, "public key")
 	}
@@ -419,6 +417,12 @@ func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material 
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "public key")
 	}
+
+	release, err := b.hold(ctx)
+	if err != nil {
+		return nil, werr.Wrapf(err, "public key")
+	}
+	defer release()
 
 	return publicKeyOfSuite(suite, keyBlob)
 }
@@ -594,9 +598,7 @@ func (s *transportShim) Send(ctx context.Context, toParty int, msg []byte) error
 		return werr.Wrapf(err, "send to %s", id)
 	}
 
-	s.backend.yield(ctx)
-	err = s.inner.Send(id, msg)
-	s.backend.resume(ctx)
+	s.released(ctx, func() { err = s.inner.Send(id, msg) })
 
 	if err != nil {
 		return werr.Wrapf(err, "send to %s", id)
@@ -616,9 +618,9 @@ func (s *transportShim) Receive(ctx context.Context, fromParty int) ([]byte, err
 		return nil, werr.Wrapf(err, "receive from %s", id)
 	}
 
-	s.backend.yield(ctx)
-	msg, err := s.inner.Receive(id)
-	s.backend.resume(ctx)
+	var msg []byte
+
+	s.released(ctx, func() { msg, err = s.inner.Receive(id) })
 
 	if err != nil {
 		return nil, werr.Wrapf(err, "receive from %s", id)
@@ -647,6 +649,17 @@ func (s *transportShim) ReceiveAll(ctx context.Context, fromParties []int) ([][]
 // closes it on its own terms.
 func (*transportShim) Close() error {
 	return nil
+}
+
+// released runs one inner transport call without the library gate. The gate
+// is taken again in a deferred call, so that it is held again before anything
+// else happens -- a panic in the inner transport included, which the library
+// recovers into a network error and goes on computing after.
+func (s *transportShim) released(ctx context.Context, call func()) {
+	s.backend.yield(ctx)
+	defer s.backend.resume(ctx)
+
+	call()
 }
 
 func (s *transportShim) id(index int) (ids.SignerID, error) {

@@ -192,12 +192,14 @@ func TestOverlappingCeremoniesStartedInOppositeOrdersBothComplete(t *testing.T) 
 
 		return &node{self: self, entered: entered, backend: cbmpc.NewObserved(cbmpc.Observer{
 			Waiting: nil,
-			Held: func(ctx context.Context) {
+			Held:    nil,
+			// A ceremony's first release of the gate is its first transport
+			// call: by then it is inside the library.
+			Released: func(ctx context.Context) {
 				label := labelOf(ctx)
 				once[label].Do(func() { close(entered[label]) })
 			},
-			Released: nil,
-			Scalar:   nil,
+			Scalar: nil,
 		})}
 	}
 
@@ -221,7 +223,8 @@ func TestOverlappingCeremoniesStartedInOppositeOrdersBothComplete(t *testing.T) 
 	}
 
 	// The first node starts x and then y, the second y and then x; each
-	// second start waits until the first is inside the library.
+	// second start waits until the first is inside the library and has made
+	// its first transport call.
 	orders := [][]string{{"x", "y"}, {"y", "x"}}
 
 	for i, party := range nodes {
@@ -426,10 +429,101 @@ func TestTheGateIsTakenAgainAfterACancelledReceive(t *testing.T) {
 		"the ceremony resumed before the test gave the gate up")
 }
 
+func TestAPanickingTransportLeavesTheGateBalanced(t *testing.T) {
+	t.Parallel()
+
+	for name, panicsOnSend := range map[string]bool{"in Receive": false, "in Send": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var count holderCount
+
+			backend := count.backend()
+			done := startKeygen(t.Context(), t, backend, panickingTransport{onSend: panicsOnSend})
+
+			select {
+			case err := <-done:
+				require.Error(t, err)
+			case <-time.After(30 * time.Second):
+				require.FailNow(t, "the ceremony never returned after its transport panicked")
+			}
+
+			free, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+
+			release, err := backend.HoldForTest(free)
+			require.NoError(t, err, "the gate was left taken")
+			release()
+
+			require.Equal(t, int64(1), count.most.Load(), "two holders held the gate at once")
+		})
+	}
+}
+
+// A ceremony checks its request before it asks for the gate, so a refusal is
+// answered as itself even when the context has already ended.
+func TestARefusedCeremonyAnswersWithItsRefusalUnderAnEndedContext(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	roster := demoRoster()
+
+	_, err := cbmpc.New().CreateShare(ctx, cbmpc.CreateShareRequest{
+		Self:    roster[owner],
+		Roster:  roster,
+		Version: demoVersion(),
+		Suite:   unbuiltSuite,
+	}, refusingTransport{t: t})
+	require.ErrorIs(t, err, mpc.ErrSuiteUnsupported)
+	require.NotErrorIs(t, err, cbmpc.ErrTransport)
+
+	_, err = cbmpc.New().SignDigests(ctx, cbmpc.SignDigestsRequest{
+		Self:          roster[owner],
+		Quorum:        roster[:2],
+		Version:       demoVersion(),
+		Suite:         builtSuite,
+		MaterialSuite: unbuiltSuite,
+		Requests:      oneRequest("an ended context"),
+	}, nil, refusingTransport{t: t})
+	require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+	require.NotErrorIs(t, err, cbmpc.ErrTransport)
+}
+
+// panickingTransport panics in Send or in Receive; the other call succeeds.
+type panickingTransport struct{ onSend bool }
+
+func (p panickingTransport) Send(ids.SignerID, []byte) error {
+	if p.onSend {
+		panic("the transport broke while sending")
+	}
+
+	return nil
+}
+
+func (p panickingTransport) Receive(ids.SignerID) ([]byte, error) {
+	if !p.onSend {
+		panic("the transport broke while receiving")
+	}
+
+	return nil, errLeaseEnded
+}
+
 // startStalledKeygen starts a two-party key generation on backend whose peer
 // is stalled, and returns where its error arrives.
 func startStalledKeygen(
 	ctx context.Context, t *testing.T, backend *cbmpc.Backend, stalled *stalledTransport,
+) <-chan error {
+	t.Helper()
+
+	return startKeygen(ctx, t, backend, stalled)
+}
+
+// startKeygen starts a two-party key generation on backend over transport,
+// and returns where its error arrives.
+func startKeygen(
+	ctx context.Context, t *testing.T, backend *cbmpc.Backend, transport cbmpc.Transport,
 ) <-chan error {
 	t.Helper()
 
@@ -442,7 +536,7 @@ func startStalledKeygen(
 			Roster:  []ids.SignerID{self, peer},
 			Version: versionOf(accessrule.Rule{Required: twoAscending(self, peer), Optional: nil, Threshold: 0}),
 			Suite:   builtSuite,
-		}, stalled)
+		}, transport)
 		done <- err
 	}()
 
