@@ -1,0 +1,1047 @@
+package vaultservice_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gokern/null"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
+)
+
+// memberVault is a vault whose first version this node's managers accepted:
+// this node (a) and holders b and c, any two of them signing.
+type memberVault struct {
+	vaultID ids.VaultID
+	first   artifacts.VaultManifest
+	a, b, c chainHolder
+}
+
+func (l *chainLive) memberVault(t *testing.T) memberVault {
+	t.Helper()
+
+	b, c := l.holder(t), l.holder(t)
+	first := l.firstVersion(t, l.self, b, c)
+
+	return memberVault{vaultID: l.acceptedVault(t, first), first: first, a: l.self, b: b, c: c}
+}
+
+// refused runs a chain change and commits whatever it wrote, so a test can
+// see that a refusal wrote nothing rather than that a rollback undid it.
+func (l *chainLive) refused(
+	t *testing.T, vaultID ids.VaultID, fn func(ctx context.Context, m vault.Memory) error,
+) {
+	t.Helper()
+
+	before := l.snapshot(t)
+
+	var refusal error
+
+	require.NoError(t, l.change(t, vaultID, func(ctx context.Context, m vault.Memory) error {
+		refusal = fn(ctx, m)
+		if errors.Is(refusal, vaultservice.ErrChainRefused) {
+			return nil
+		}
+
+		return refusal
+	}))
+
+	require.ErrorIs(t, refusal, vaultservice.ErrChainRefused)
+	require.Equal(t, before, l.snapshot(t), "a refused change wrote something")
+}
+
+// A version that follows the node's current final version becomes final: the
+// chain reaches it, its participants are known, and exactly the holder it
+// replaced is removed -- the holders it keeps are not.
+func TestMakeFinalAdvancesTheChainAndRecordsParticipants(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+	newcomer := live.holder(t)
+
+	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: newcomer})
+	live.invited(t, next)
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	row := live.vault(t, vlt.vaultID)
+	require.Equal(t, uint64(1), row.FinalSequence)
+	require.Equal(t, vault.StateAccepted, row.State)
+	require.Equal(t, vault.MembershipMember, row.Membership)
+	require.Equal(t, vault.VersionStatusFinal, live.status(t, next.Hash()))
+
+	memory := live.memory(t, vlt.vaultID)
+	current, ok := memory.CurrentFinal()
+	require.True(t, ok)
+	require.Equal(t, next.Hash(), current.VaultHash)
+
+	require.Equal(t, signerIDs(vlt.a, vlt.b, newcomer), chainKnown(memory)[next.Hash()])
+	require.Equal(t, []ids.SignerID{vlt.c.signerID()}, removedIDs(memory))
+	require.Equal(t, next.Hash(), memory.Removed[0].RemovedByVaultHash)
+
+	require.Equal(t, []string{event(audit.EventTypeVaultVersionFinal, next.Hash(), vlt.vaultID)}, live.events(t))
+	require.Empty(t, live.reporter.calls())
+}
+
+// A version the node never stored -- one a lineage brought -- is stored final
+// with the entry it was made final on.
+func TestMakeFinalInsertsAVersionItNeverStored(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+
+	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	entry := live.entry(t, next)
+	require.Empty(t, live.status(t, next.Hash()))
+
+	require.NoError(t, live.makeFinal(t, entry))
+
+	memory := live.memory(t, vlt.vaultID)
+	require.Len(t, memory.Versions, 1)
+	require.Equal(t, vault.VersionStatusFinal, memory.Versions[0].Status)
+	require.Equal(t, entry.Canonical(), memory.Versions[0].Entry.Canonical())
+	require.Equal(t, uint64(1), live.vault(t, vlt.vaultID).FinalSequence)
+}
+
+// A version withdrawn for the node never becomes final, whatever acceptances
+// it carries: it is recorded as a conflict instead. One deeper than the
+// node's current final version, that removes the holder it replaced and moves
+// nothing.
+func TestMakeFinalChecksWithdrawnFirst(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+
+	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	live.stored(t, next, vault.VersionStatusWithdrawn)
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, next.Hash()))
+	require.Zero(t, live.vault(t, vlt.vaultID).FinalSequence)
+
+	memory := live.memory(t, vlt.vaultID)
+	require.Empty(t, memory.Conflicts)
+	require.Equal(t, []ids.SignerID{vlt.c.signerID()}, removedIDs(memory))
+	require.Empty(t, live.events(t))
+	require.Empty(t, live.reporter.calls())
+}
+
+// A version withdrawn for the node at a depth its chain already reaches is a
+// conflict with the node's own final version there, not a version to refuse.
+func TestMakeFinalRecordsAWithdrawnVersionOfAFinalDepthAsAConflict(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	withdrawn := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	live.stored(t, withdrawn, vault.VersionStatusWithdrawn)
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, withdrawn)))
+
+	memory := live.memory(t, vlt.vaultID)
+	require.Len(t, memory.Conflicts, 1)
+	require.Equal(t, final.Hash(), memory.Conflicts[0].OwnVaultHash)
+	require.Equal(t, withdrawn.Hash(), memory.Conflicts[0].ConflictingVaultHash)
+	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, withdrawn.Hash()))
+	require.Equal(t, map[uint64]string{1: final.Hash()}, live.finals(t, vlt.vaultID))
+}
+
+// A change made on a memory of the vault read before its lock -- one another
+// change has moved since -- is refused as the caller's defect and changes
+// nothing.
+func TestAChangeOnAStaleMemoryChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+	stale := live.memory(t, vlt.vaultID)
+
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	sibling := live.entry(t, successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)}))
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+	before := live.snapshot(t)
+
+	err := live.change(t, vlt.vaultID, func(ctx context.Context, _ vault.Memory) error {
+		return vaultservice.MakeFinal(ctx, live.service, stale, sibling)
+	})
+	require.ErrorIs(t, err, errorz.BackendFailure)
+	require.NotErrorIs(t, err, vaultservice.ErrChainRefused)
+	require.Equal(t, before, live.snapshot(t))
+}
+
+// A version that is not the next one after the node's current final version,
+// or that does not carry one verified acceptance per participant, is refused
+// and changes nothing.
+//
+//nolint:tparallel // subtests share the parent's throwaway database, and a parallel subtest would wait for the slot its parent holds.
+func TestMakeFinalRefusesAnInvalidSuccessor(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+
+	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	sibling := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	deeper := successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	forged := live.entry(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)}))
+	forged.Acceptances[0].Acceptance.IdentitySignature[0] ^= 0xff
+
+	short := live.entry(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)}))
+	short.Acceptances = short.Acceptances[1:]
+
+	skipped := live.entry(t, successor(t, deeper, live.now, map[uuid.UUID]chainHolder{vlt.a.id: live.holder(t)}))
+
+	//nolint:paralleltest // the subtests share this test's database; see above.
+	for name, entry := range map[string]artifacts.LineageEntry{
+		"a second version of a depth already final": live.entry(t, sibling),
+		"a version two deeper":                      skipped,
+		"a forged acceptance":                       forged,
+		"a missing acceptance":                      short,
+		"a first version":                           rootEntry(vlt.first),
+	} {
+		t.Run(name, func(t *testing.T) {
+			live.refused(t, vlt.vaultID, func(ctx context.Context, m vault.Memory) error {
+				return vaultservice.MakeFinal(ctx, live.service, m, entry)
+			})
+		})
+	}
+}
+
+// newcomerVault is a vault this node (n) joins: first version v0 held by x, y
+// and z, then v1 in which w took z's seat, then two versions on v1 in which y
+// gave its seat to u (v2a) or to u2 (v2b), and two proposals seating this node
+// in w's seat: p1 on v2a, which the node rejected, and p2 on v2b, which its
+// managers accepted.
+type newcomerVault struct {
+	vaultID                  ids.VaultID
+	v0, v1, v2a, v2b, p1, p2 artifacts.VaultManifest
+	x, y, z, w, u, u2, n     chainHolder
+	p1Invitation             vault.Invitation
+	p2Invitation             vault.Invitation
+}
+
+func (l *chainLive) newcomerVault(t *testing.T) newcomerVault {
+	t.Helper()
+
+	joining := newcomerVault{
+		x: l.holder(t), y: l.holder(t), z: l.holder(t), w: l.holder(t), u: l.holder(t), u2: l.holder(t), n: l.self,
+	}
+
+	joining.v0 = l.firstVersion(t, joining.x, joining.y, joining.z)
+	joining.v1 = successor(t, joining.v0, l.now, map[uuid.UUID]chainHolder{joining.z.id: joining.w})
+	joining.v2a = successor(t, joining.v1, l.now, map[uuid.UUID]chainHolder{joining.y.id: joining.u})
+	joining.v2b = successor(t, joining.v1, l.now, map[uuid.UUID]chainHolder{joining.y.id: joining.u2})
+	joining.p1 = successor(t, joining.v2a, l.now, map[uuid.UUID]chainHolder{joining.w.id: joining.n})
+	joining.p2 = successor(t, joining.v2b, l.now, map[uuid.UUID]chainHolder{joining.w.id: joining.n})
+
+	joining.vaultID = l.joiningVault(t, joining.v0)
+	joining.p1Invitation = l.newcomerProposal(t, joining.p1, l.entry(t, joining.v1), l.entry(t, joining.v2a))
+	joining.p2Invitation = l.newcomerProposal(t, joining.p2, l.entry(t, joining.v1), l.entry(t, joining.v2b))
+	l.nodeRejects(t, joining.p1Invitation)
+	l.managersAccept(t, joining.p2Invitation)
+
+	return joining
+}
+
+// newcomerProposal stores a joining node's proposal with the lineage entries
+// that lead to it, as the signer process does.
+func (l *chainLive) newcomerProposal(
+	t *testing.T, proposal artifacts.VaultManifest, entries ...artifacts.LineageEntry,
+) vault.Invitation {
+	t.Helper()
+
+	vaultID := ids.VaultID(proposal.VaultID)
+
+	l.seed(t, vaultID, func(ctx context.Context) error {
+		return postgres.NewVaultVersionRepo(l.owner).UpsertProvisional(ctx, vaultID, entries, proposal.Hash(),
+			l.now.Add(-time.Minute))
+	})
+
+	return l.invited(t, proposal)
+}
+
+// A joining node whose accepted proposal becomes final joins exactly the
+// lineage of that proposal: its entries and the proposal are final over the
+// first version, the lineage entry of a proposal it rejected is gone, and
+// there is one final version per depth.
+func TestANewcomerJoinsOnlyThePathOfTheFinalProposal(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	joining := live.newcomerVault(t)
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, joining.p2)))
+
+	require.Equal(t, map[uint64]string{1: joining.v1.Hash(), 2: joining.v2b.Hash(), 3: joining.p2.Hash()},
+		live.finals(t, joining.vaultID))
+	require.Empty(t, live.status(t, joining.v2a.Hash()), "a lineage entry off the chain was kept")
+	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, joining.p1.Hash()), "the rejected proposal moved")
+
+	row := live.vault(t, joining.vaultID)
+	require.Equal(t, vault.StateJoined, row.State)
+	require.Equal(t, uint64(3), row.FinalSequence)
+
+	current, ok := live.memory(t, joining.vaultID).CurrentFinal()
+	require.True(t, ok)
+	require.Equal(t, joining.p2.Hash(), current.VaultHash)
+}
+
+// A node that joined knows every participant of the lineage it joined
+// through and of its proposal, and holds as removed every holder any of
+// them removed -- and nothing of a lineage it did not join.
+func TestANewcomerJoinsWithEveryLineageParticipantKnown(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	joining := live.newcomerVault(t)
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, joining.p2)))
+
+	memory := live.memory(t, joining.vaultID)
+	require.Equal(t, map[string][]ids.SignerID{
+		joining.v0.Hash():  signerIDs(joining.x, joining.y, joining.z),
+		joining.v1.Hash():  signerIDs(joining.x, joining.y, joining.w),
+		joining.v2b.Hash(): signerIDs(joining.x, joining.u2, joining.w),
+		joining.p2.Hash():  signerIDs(joining.x, joining.u2, joining.n),
+	}, chainKnown(memory))
+	require.Equal(t, signerIDs(joining.z, joining.y, joining.w), removedIDs(memory))
+
+	row := live.vault(t, joining.vaultID)
+	require.Equal(t, vault.StateJoined, row.State)
+	require.Equal(t, uint64(3), row.FinalSequence)
+	require.Equal(t, vault.MembershipMember, row.Membership)
+	require.Equal(t, []string{event(audit.EventTypeVaultVersionFinal, joining.p2.Hash(), joining.vaultID)},
+		live.events(t))
+}
+
+// A joining node makes final only a proposal its managers accepted: another
+// proposal on the same lineage, accepted by all its participants, is refused
+// and the vault stays as it was.
+func TestANewcomerJoinsOnlyThroughAProposalItsManagersAccepted(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	joining := live.newcomerVault(t)
+
+	undecided := successor(t, joining.v2b, live.now.Add(time.Millisecond),
+		map[uuid.UUID]chainHolder{joining.w.id: joining.n})
+	live.newcomerProposal(t, undecided, live.entry(t, joining.v1), live.entry(t, joining.v2b))
+
+	entry := live.entry(t, undecided)
+	live.refused(t, joining.vaultID, func(ctx context.Context, m vault.Memory) error {
+		return vaultservice.MakeFinal(ctx, live.service, m, entry)
+	})
+}
+
+// The lineage a joining node stored is verified again when its proposal
+// becomes final: an entry whose bytes changed in storage refuses finality.
+func TestANewcomerLineageIsReverifiedAtFinality(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	joining := live.newcomerVault(t)
+
+	altered := live.entry(t, joining.v1)
+	altered.Acceptances[0].Acceptance.IdentitySignature[0] ^= 0xff
+
+	_, err := live.owner.Client(t.Context()).Exec(t.Context(),
+		`UPDATE vault_versions SET entry_canonical = $1 WHERE vault_hash = $2`, altered.Canonical(), joining.v1.Hash())
+	require.NoError(t, err)
+
+	entry := live.entry(t, joining.p2)
+	live.refused(t, joining.vaultID, func(ctx context.Context, m vault.Memory) error {
+		return vaultservice.MakeFinal(ctx, live.service, m, entry)
+	})
+	require.Equal(t, vault.StateJoining, live.vault(t, joining.vaultID).State)
+}
+
+// When a version becomes final, every other version on the same previous
+// version is withdrawn for that reason; a withdrawal leaves an audit link
+// only for a version this node decided.
+func TestASiblingIsWithdrawnWhenAVersionBecomesFinal(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	decided := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	undecided := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	live.invited(t, final)
+	live.managersAccept(t, live.invited(t, decided))
+	live.invited(t, undecided)
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+	for _, version := range live.memory(t, vlt.vaultID).Versions {
+		if version.VaultHash == final.Hash() {
+			continue
+		}
+
+		require.Equal(t, vault.VersionStatusWithdrawn, version.Status)
+		require.Equal(t, null.From(vault.WithdrawalCauseSiblingFinal), version.WithdrawalCause)
+	}
+
+	require.Equal(t, []string{
+		event(audit.EventTypeVaultVersionWithdrawn, decided.Hash(), vlt.vaultID),
+		event(audit.EventTypeVaultVersionFinal, final.Hash(), vlt.vaultID),
+	}, live.events(t))
+}
+
+// Finality clears the node's acceptances known only by hash of the version
+// and of every other version of its depth, and keeps those of other depths
+// and those whose depth is not known.
+func TestFinalityClearsHashOnlyAcceptancesOfThatDepth(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+
+	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	sameDepth, deeper, unplaced := hashOf("another version one"), hashOf("a version two"), hashOf("a version")
+
+	live.seed(t, vlt.vaultID, func(ctx context.Context) error {
+		versions := postgres.NewVaultVersionRepo(live.owner)
+
+		for hash, depth := range map[string]null.Null[uint64]{
+			next.Hash(): {}, sameDepth: null.From(uint64(1)), deeper: null.From(uint64(2)), unplaced: {},
+		} {
+			err := versions.InsertHashOnly(ctx, vlt.vaultID, vault.HashOnly{VaultHash: hash, Sequence: depth},
+				[]byte("the node's acceptance of "+hash), live.now)
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	kept := map[string]bool{}
+	for _, hashOnly := range live.memory(t, vlt.vaultID).HashOnly {
+		kept[hashOnly.VaultHash] = true
+	}
+
+	require.Equal(t, map[string]bool{deeper: true, unplaced: true}, kept)
+}
+
+// removingVault is a member vault with a stored version removing this node
+// that its managers confirmed, a lineage held for the vault, a sibling and
+// acceptances known only by hash at that depth: everything a version
+// removing this node settles when it becomes final.
+func (l *chainLive) removingVault(t *testing.T) (memberVault, artifacts.VaultManifest) {
+	t.Helper()
+
+	vlt := l.memberVault(t)
+	removing := successor(t, vlt.first, l.now, map[uuid.UUID]chainHolder{vlt.a.id: l.holder(t)})
+	sibling := successor(t, vlt.first, l.now, map[uuid.UUID]chainHolder{vlt.c.id: l.holder(t)})
+
+	l.stored(t, removing, vault.VersionStatusRemovalOffer)
+	l.invited(t, sibling)
+
+	l.seed(t, vlt.vaultID, func(ctx context.Context) error {
+		versions := postgres.NewVaultVersionRepo(l.owner)
+
+		recorded, err := versions.InsertRemovalRecord(ctx, vlt.vaultID, vault.RemovalRecord{
+			PreviousVaultHash: vlt.first.Hash(), RemovingVaultHash: removing.Hash(), RecordedAt: l.now,
+		})
+		require.True(t, recorded)
+
+		if err != nil {
+			return err
+		}
+
+		err = versions.InsertHashOnly(ctx, vlt.vaultID, vault.HashOnly{
+			VaultHash: hashOf("another version one"), Sequence: null.From(uint64(1)),
+		}, []byte("the node's acceptance"), l.now)
+		if err != nil {
+			return err
+		}
+
+		return versions.HoldLineage(ctx, vlt.vaultID, []artifacts.LineageEntry{rootEntry(vlt.first)}, l.now)
+	})
+
+	return vlt, removing
+}
+
+// A version that leaves this node out of the vault removes it like any other
+// holder, and the node gives up its seat in the same change; the managers'
+// confirmation of that version and the lineage held for the vault are
+// settled with it.
+func TestAVersionRemovingThisNodeLeavesItReplaced(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, removing := live.removingVault(t)
+
+	require.NoError(t, live.makeFinal(t, live.entry(t, removing)))
+
+	row := live.vault(t, vlt.vaultID)
+	require.Equal(t, vault.MembershipReplaced, row.Membership)
+	require.Equal(t, uint64(1), row.FinalSequence)
+
+	memory := live.memory(t, vlt.vaultID)
+	require.Equal(t, []ids.SignerID{vlt.a.signerID()}, removedIDs(memory))
+	require.Empty(t, memory.Removals)
+	require.Empty(t, memory.HashOnly)
+
+	_, held, err := postgres.NewVaultVersionRepo(live.owner).HeldLineage(t.Context(), vlt.vaultID)
+	require.NoError(t, err)
+	require.False(t, held, "the lineage held for the vault was kept")
+
+	require.Equal(t, []string{
+		event(audit.EventTypeVaultReplaced, removing.Hash(), vlt.vaultID),
+		event(audit.EventTypeVaultVersionFinal, removing.Hash(), vlt.vaultID),
+	}, live.events(t))
+}
+
+// failingFinality appends for real and then fails the link that records a
+// version's finality: the last thing a finality writes.
+type failingFinality struct{ inner vaultservice.AuditAppender }
+
+func (f failingFinality) Append(
+	ctx context.Context, subject audit.Subject, kind audit.EventType, payload string, at time.Time,
+) (*audit.Event, error) {
+	appended, err := f.inner.Append(ctx, subject, kind, payload, at)
+	if err != nil || kind != audit.EventTypeVaultVersionFinal {
+		return appended, err
+	}
+
+	return nil, errTestDouble
+}
+
+// A failure at the very end of a finality leaves everything as it was: the
+// version, the chain, the participants, the seat, the sibling, the
+// acceptances known only by hash, the managers' confirmation, the held
+// lineage and the audit chain.
+func TestAFailureLateInFinalityLeavesEverythingAsItWas(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t, withAuditor(func(inner vaultservice.AuditAppender) vaultservice.AuditAppender {
+		return failingFinality{inner: inner}
+	}))
+	vlt, removing := live.removingVault(t)
+	before := live.snapshot(t)
+
+	require.ErrorIs(t, live.makeFinal(t, live.entry(t, removing)), errTestDouble)
+
+	require.Equal(t, before, live.snapshot(t))
+	require.Equal(t, vault.MembershipMember, live.vault(t, vlt.vaultID).Membership)
+}
+
+// withdrawal is a member vault with a stored version, for withdrawing it.
+func (l *chainLive) withdrawal(t *testing.T) (memberVault, artifacts.VaultManifest) {
+	t.Helper()
+
+	vlt := l.memberVault(t)
+	version := successor(t, vlt.first, l.now, map[uuid.UUID]chainHolder{vlt.c.id: l.holder(t)})
+	l.invited(t, version)
+
+	return vlt, version
+}
+
+// A stored version is withdrawn for the cause; the audit link that records it
+// exists only when the node decided on the version, and withdrawing it again
+// changes nothing.
+func TestAWithdrawnVersionIsRecordedOnceAndOnlyWhenDecided(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, undecided := live.withdrawal(t)
+
+	decided := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	live.managersAccept(t, live.invited(t, decided))
+
+	removing := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.a.id: live.holder(t)})
+	live.stored(t, removing, vault.VersionStatusRemovalOffer)
+	live.seed(t, vlt.vaultID, func(ctx context.Context) error {
+		_, err := postgres.NewVaultVersionRepo(live.owner).InsertRemovalRecord(ctx, vlt.vaultID, vault.RemovalRecord{
+			PreviousVaultHash: vlt.first.Hash(), RemovingVaultHash: removing.Hash(), RecordedAt: live.now,
+		})
+
+		return err
+	})
+
+	require.NoError(t, live.withdraw(t, undecided, vault.WithdrawalCauseSiblingFinal))
+	require.NoError(t, live.withdraw(t, decided, vault.WithdrawalCauseRejected))
+	require.NoError(t, live.withdraw(t, removing, vault.WithdrawalCauseRejected))
+	require.Empty(t, live.memory(t, vlt.vaultID).Removals, "the removal record of a withdrawn version was kept")
+
+	before := live.snapshot(t)
+	require.NoError(t, live.withdraw(t, decided, vault.WithdrawalCauseRejected))
+	require.Equal(t, before, live.snapshot(t), "withdrawing a withdrawn version changed something")
+
+	causes := map[string]null.Null[vault.WithdrawalCause]{}
+	for _, version := range live.memory(t, vlt.vaultID).Versions {
+		require.Equal(t, vault.VersionStatusWithdrawn, version.Status)
+		causes[version.VaultHash] = version.WithdrawalCause
+	}
+
+	require.Equal(t, map[string]null.Null[vault.WithdrawalCause]{
+		undecided.Hash(): null.From(vault.WithdrawalCauseSiblingFinal),
+		decided.Hash():   null.From(vault.WithdrawalCauseRejected),
+		removing.Hash():  null.From(vault.WithdrawalCauseRejected),
+	}, causes)
+	require.Equal(t, []string{
+		event(audit.EventTypeVaultVersionWithdrawn, decided.Hash(), vlt.vaultID),
+		event(audit.EventTypeVaultVersionWithdrawn, removing.Hash(), vlt.vaultID),
+	}, live.events(t))
+}
+
+// Only a stored version that can still be decided is withdrawn, and only for
+// a participant's rejection or a sibling's finality: the node's own rejection
+// withdraws its version itself.
+//
+//nolint:tparallel // subtests share the parent's throwaway database, and a parallel subtest would wait for the slot its parent holds.
+func TestWithdrawRefusesWhatCannotBeWithdrawn(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, version := live.withdrawal(t)
+
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+	//nolint:paralleltest // the subtests share this test's database; see above.
+	for name, attempt := range map[string]struct {
+		hash  string
+		cause vault.WithdrawalCause
+	}{
+		"a final version":          {final.Hash(), vault.WithdrawalCauseRejected},
+		"a version never stored":   {hashOf("never stored"), vault.WithdrawalCauseRejected},
+		"the first version":        {vlt.first.Hash(), vault.WithdrawalCauseRejected},
+		"for the node's rejection": {version.Hash(), vault.WithdrawalCauseOwnRejection},
+	} {
+		t.Run(name, func(t *testing.T) {
+			live.refused(t, vlt.vaultID, func(ctx context.Context, m vault.Memory) error {
+				return vaultservice.Withdraw(ctx, live.service, m, attempt.hash, attempt.cause)
+			})
+		})
+	}
+}
+
+// A withdrawal in a vault this node is joining, whose managers decided
+// nothing, names no vault in the audit chain, so the vault row stays
+// deletable; the link carries the node's own rejection.
+func TestAWithdrawalInAnUndecidedJoiningVaultNamesNoVault(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	x, y, z := live.holder(t), live.holder(t), live.holder(t)
+	root := live.firstVersion(t, x, y, z)
+	proposal := successor(t, root, live.now, map[uuid.UUID]chainHolder{z.id: live.self})
+	vaultID := live.joiningVault(t, root)
+	invitation := live.newcomerProposal(t, proposal)
+
+	rejection := []byte("the node's rejection of " + invitation.VaultHash)
+	invitation.NodeRejection = &vault.StoredAcceptance{
+		Source: "", ArtifactBytes: rejection, ArtifactHash: hashOf(string(rejection)), DecidedAt: live.now,
+	}
+	live.seed(t, vaultID, func(ctx context.Context) error {
+		_, err := postgres.NewVaultVersionRepo(live.owner).SetNodeRejection(ctx, invitation)
+
+		return err
+	})
+
+	require.NoError(t, live.withdraw(t, proposal, vault.WithdrawalCauseRejected))
+
+	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, proposal.Hash()))
+	require.Equal(t, []string{event(audit.EventTypeVaultVersionWithdrawn, hashOf(string(rejection)), ids.VaultID{})},
+		live.events(t))
+}
+
+// A conflict is recorded only against an own final version at the
+// conflicting version's depth. One deeper than the node's current final
+// version there is none: the holders the version removed are removed, and no
+// conflict is recorded or reported.
+func TestAConflictNeedsAnOwnFinalVersionAtThatDepth(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+
+	next := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	live.stored(t, next, vault.VersionStatusWithdrawn)
+
+	require.NoError(t, live.recordConflict(t, live.entry(t, next)))
+
+	memory := live.memory(t, vlt.vaultID)
+	require.Empty(t, memory.Conflicts)
+	require.Equal(t, []ids.SignerID{vlt.c.signerID()}, removedIDs(memory))
+	require.Zero(t, live.vault(t, vlt.vaultID).FinalSequence)
+	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, next.Hash()))
+	require.Empty(t, live.reporter.calls())
+	require.Empty(t, live.events(t))
+}
+
+// A conflict is stored before it is reported: when the reporter is called,
+// the conflict is already in the transaction that records it. It is reported
+// once, when it is first recorded, and the holders the conflicting version
+// removed are removed.
+func TestAConflictIsStoredBeforeItIsReported(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+	conflicting := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	live.stored(t, conflicting, vault.VersionStatusWithdrawn)
+	entry := live.entry(t, conflicting)
+
+	var storedAtReport []vault.VaultConflict
+
+	require.NoError(t, live.change(t, vlt.vaultID, func(ctx context.Context, memory vault.Memory) error {
+		live.reporter.onCall = func(ids.VaultID, vault.Conflict) {
+			var err error
+
+			storedAtReport, err = postgres.NewVaultVersionRepo(live.worker).Conflicts(ctx)
+			require.NoError(t, err)
+		}
+
+		return vaultservice.RecordConflict(ctx, live.service, memory, entry)
+	}))
+
+	require.Len(t, storedAtReport, 1, "the conflict was reported before it was stored")
+	require.Equal(t, conflicting.Hash(), storedAtReport[0].Conflict.ConflictingVaultHash)
+
+	reports := live.reporter.calls()
+	require.Len(t, reports, 1)
+	require.Equal(t, vlt.vaultID, reports[0].VaultID)
+	require.Equal(t, final.Hash(), reports[0].Conflict.OwnVaultHash)
+	require.Equal(t, entry.Canonical(), reports[0].Conflict.Conflicting.Canonical())
+
+	live.reporter.onCall = nil
+	require.NoError(t, live.recordConflict(t, entry))
+	require.Len(t, live.reporter.calls(), 1, "a conflict recorded already was reported again")
+
+	memory := live.memory(t, vlt.vaultID)
+	require.Equal(t, signerIDs(vlt.b, vlt.c), removedIDs(memory))
+	require.Equal(t, uint64(1), live.vault(t, vlt.vaultID).FinalSequence)
+	require.Equal(t, []string{
+		event(audit.EventTypeVaultVersionFinal, final.Hash(), vlt.vaultID),
+		event(audit.EventTypeVaultConflictRecorded, conflicting.Hash(), vlt.vaultID),
+	}, live.events(t))
+}
+
+// A conflicting version whose acceptances do not verify is not stored, and
+// removes no one.
+func TestAnUnverifiedConflictIsNotStored(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+	conflicting := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	live.stored(t, conflicting, vault.VersionStatusWithdrawn)
+	forged := live.entry(t, conflicting)
+	forged.Acceptances[1].Acceptance.IdentitySignature[0] ^= 0xff
+
+	live.refused(t, vlt.vaultID, func(ctx context.Context, m vault.Memory) error {
+		return vaultservice.RecordConflict(ctx, live.service, m, forged)
+	})
+	require.Empty(t, live.reporter.calls())
+}
+
+// A vault keeps at most its bound of conflicts; one more is neither recorded
+// nor reported.
+func TestTheConflictCapStopsReports(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+	for range vault.MaxConflictsPerVault + 1 {
+		conflicting := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+		require.NoError(t, live.recordConflict(t, live.entry(t, conflicting)))
+	}
+
+	require.Len(t, live.memory(t, vlt.vaultID).Conflicts, vault.MaxConflictsPerVault)
+	require.Len(t, live.reporter.calls(), vault.MaxConflictsPerVault)
+
+	recorded := 0
+
+	for _, line := range live.events(t) {
+		if strings.HasPrefix(line, string(audit.EventTypeVaultConflictRecorded)+" ") {
+			recorded++
+		}
+	}
+
+	require.Equal(t, vault.MaxConflictsPerVault, recorded)
+}
+
+// attachedLink is a session link that hands every frame the attach pass
+// waits to send to the test.
+type attachedLink struct{ frames chan pairing.SignerFrame }
+
+func (l attachedLink) link() workersannouncementresponder.Link {
+	return workersannouncementresponder.Link{
+		Send: func(pairing.SignerFrame) bool { return false },
+		Await: func(ctx context.Context, frame pairing.SignerFrame) bool {
+			select {
+			case l.frames <- frame:
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		},
+		Directory: nil,
+	}
+}
+
+// A conflict recorded while no session is attached is still recorded, and
+// the next session that attaches reports it.
+func TestAStoredConflictIsReportedByTheNextSession(t *testing.T) {
+	t.Parallel()
+
+	var plane *workersannouncementresponder.VaultPlane
+
+	live := newChainLive(t, func(live *chainLive) {
+		plane = workersannouncementresponder.NewVaultPlane(workersannouncementresponder.VaultPlaneReads{
+			Restored: postgres.NewVaultRepo(live.worker), Recorded: postgres.NewVaultVersionRepo(live.worker),
+		}, func() time.Time { return live.now })
+		live.reportTo = plane
+	})
+
+	vlt := live.memberVault(t)
+	final := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.c.id: live.holder(t)})
+	require.NoError(t, live.makeFinal(t, live.entry(t, final)))
+
+	conflicting := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)})
+	live.stored(t, conflicting, vault.VersionStatusWithdrawn)
+	require.NoError(t, live.recordConflict(t, live.entry(t, conflicting)))
+	require.Len(t, live.memory(t, vlt.vaultID).Conflicts, 1)
+
+	session := attachedLink{frames: make(chan pairing.SignerFrame)}
+	attachment := plane.Attach(t.Context(), session.link())
+
+	defer attachment.Withdraw()
+
+	select {
+	case frame := <-session.frames:
+		require.Equal(t, pairing.SignerFrameVaultConflictReport, frame.Kind)
+		require.Equal(t, final.Canonical(), frame.ConflictReport.Own.ManifestCanonical)
+		require.Equal(t, conflicting.Canonical(), frame.ConflictReport.Conflicting.ManifestCanonical)
+		require.Len(t, frame.ConflictReport.Conflicting.Acceptances, len(conflicting.Participants))
+	case <-time.After(10 * time.Second):
+		t.Fatal("the next session did not report the stored conflict")
+	}
+}
+
+// lineageVault is a member vault with versions 1 and 2 built on its first
+// version, not yet final: h1 takes c's seat, then h2 takes h1's.
+func (l *chainLive) lineageVault(t *testing.T) (memberVault, chainHolder, []artifacts.LineageEntry) {
+	t.Helper()
+
+	vlt := l.memberVault(t)
+	h1 := l.holder(t)
+	v1 := successor(t, vlt.first, l.now, map[uuid.UUID]chainHolder{vlt.c.id: h1})
+	v2 := successor(t, v1, l.now, map[uuid.UUID]chainHolder{h1.id: l.holder(t)})
+
+	return vlt, h1, []artifacts.LineageEntry{rootEntry(vlt.first), l.entry(t, v1), l.entry(t, v2)}
+}
+
+// A lineage that is a shorter start of the node's chain changes nothing.
+func TestALineagePrefixReplayChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, _, lineage := live.lineageVault(t)
+	require.NoError(t, live.applyLineage(t, lineage...))
+	before := live.snapshot(t)
+
+	require.NoError(t, live.applyLineage(t, lineage[:2]...))
+	require.NoError(t, live.applyLineage(t, lineage[:1]...))
+
+	require.Equal(t, before, live.snapshot(t))
+	require.Equal(t, uint64(2), live.vault(t, vlt.vaultID).FinalSequence)
+}
+
+// A lineage equal to the node's chain changes nothing.
+func TestALineageEqualToTheChainChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	_, _, lineage := live.lineageVault(t)
+	require.NoError(t, live.applyLineage(t, lineage...))
+	before := live.snapshot(t)
+
+	require.NoError(t, live.applyLineage(t, lineage...))
+
+	require.Equal(t, before, live.snapshot(t))
+}
+
+// A lineage that extends the node's chain makes each later version final in
+// order.
+func TestALineageThatExtendsTheChainIsAppliedInOrder(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, firstNewcomer, lineage := live.lineageVault(t)
+
+	require.NoError(t, live.applyLineage(t, lineage...))
+
+	require.Equal(t, map[uint64]string{1: lineage[1].Manifest.Hash(), 2: lineage[2].Manifest.Hash()},
+		live.finals(t, vlt.vaultID))
+	require.Equal(t, uint64(2), live.vault(t, vlt.vaultID).FinalSequence)
+	require.Equal(t, signerIDs(vlt.c, firstNewcomer), removedIDs(live.memory(t, vlt.vaultID)))
+	require.Equal(t, []string{
+		event(audit.EventTypeVaultVersionFinal, lineage[1].Manifest.Hash(), vlt.vaultID),
+		event(audit.EventTypeVaultVersionFinal, lineage[2].Manifest.Hash(), vlt.vaultID),
+	}, live.events(t))
+}
+
+// Applying a lineage stops at the first version that cannot become final: a
+// version withdrawn for the node is recorded instead, and the versions after
+// it, which no longer follow the node's chain, are not made final.
+func TestALineageStopsAtAVersionWithdrawnForTheNode(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, _, lineage := live.lineageVault(t)
+	live.stored(t, lineage[1].Manifest, vault.VersionStatusWithdrawn)
+
+	require.NoError(t, live.applyLineage(t, lineage...))
+
+	require.Empty(t, live.finals(t, vlt.vaultID))
+	require.Zero(t, live.vault(t, vlt.vaultID).FinalSequence)
+	require.Empty(t, live.status(t, lineage[2].Manifest.Hash()))
+	require.Equal(t, []ids.SignerID{vlt.c.signerID()}, removedIDs(live.memory(t, vlt.vaultID)))
+	require.Empty(t, live.events(t))
+}
+
+// A lineage that forks below the node's current final version never moves
+// the node's chain: the holders every forking version removed are removed,
+// and a forking version withdrawn for the node is recorded as a conflict.
+func TestAForkBelowTheCurrentVersionNeverMovesTheNode(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, firstNewcomer, lineage := live.lineageVault(t)
+	require.NoError(t, live.applyLineage(t, lineage...))
+
+	forked := live.holder(t)
+	fork1 := successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: forked})
+	fork2 := successor(t, fork1, live.now, map[uuid.UUID]chainHolder{forked.id: live.holder(t)})
+	live.stored(t, fork1, vault.VersionStatusWithdrawn)
+	before := live.finals(t, vlt.vaultID)
+
+	require.NoError(t, live.applyLineage(t, rootEntry(vlt.first), live.entry(t, fork1), live.entry(t, fork2)))
+
+	require.Equal(t, before, live.finals(t, vlt.vaultID))
+	require.Equal(t, uint64(2), live.vault(t, vlt.vaultID).FinalSequence)
+	require.Equal(t, vault.VersionStatusWithdrawn, live.status(t, fork1.Hash()))
+	require.Empty(t, live.status(t, fork2.Hash()))
+
+	memory := live.memory(t, vlt.vaultID)
+	require.Equal(t, signerIDs(vlt.b, vlt.c, firstNewcomer, forked), removedIDs(memory))
+	require.Len(t, memory.Conflicts, 1)
+	require.Equal(t, fork1.Hash(), memory.Conflicts[0].ConflictingVaultHash)
+	require.Equal(t, lineage[1].Manifest.Hash(), memory.Conflicts[0].OwnVaultHash)
+	require.Len(t, live.reporter.calls(), 1)
+}
+
+// A lineage that does not verify changes nothing, even where it forks.
+func TestAnUnverifiedLineageChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt, _, lineage := live.lineageVault(t)
+	require.NoError(t, live.applyLineage(t, lineage...))
+
+	fork := live.entry(t, successor(t, vlt.first, live.now, map[uuid.UUID]chainHolder{vlt.b.id: live.holder(t)}))
+	fork.Acceptances[0].Acceptance.IdentitySignature[0] ^= 0xff
+
+	live.refused(t, vlt.vaultID, func(ctx context.Context, m vault.Memory) error {
+		return vaultservice.ApplyMemberLineage(ctx, live.service, m,
+			[]artifacts.LineageEntry{rootEntry(vlt.first), fork})
+	})
+}
+
+// A lineage that does not start at the node's first version changes nothing.
+func TestAnUnanchoredLineageIsDropped(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vlt := live.memberVault(t)
+
+	other := live.firstVersion(t, live.holder(t), live.holder(t), live.holder(t))
+	other.VaultID = vlt.first.VaultID
+	require.NoError(t, other.Validate())
+
+	next := successor(t, other, live.now, map[uuid.UUID]chainHolder{other.Participants[0].SignerID: live.holder(t)})
+	before := live.snapshot(t)
+
+	require.NoError(t, live.applyLineage(t, rootEntry(other), live.entry(t, next)))
+
+	require.Equal(t, before, live.snapshot(t))
+}
+
+// A lineage for a vault in which the node has no final version of its own --
+// an invitation not accepted, or a vault it is still joining -- changes
+// nothing.
+//
+//nolint:tparallel // subtests share the parent's throwaway database, and a parallel subtest would wait for the slot its parent holds.
+func TestALineageOnAVaultWithoutAFinalVersionIsDropped(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	second, third := live.holder(t), live.holder(t)
+
+	invited := live.firstVersion(t, live.self, second, third)
+	stored, err := vault.NewVault(vault.Params{
+		VaultID: ids.VaultID(invited.VaultID), Manifest: invited,
+		ExpiresAt: time.UnixMilli(invited.ExpiresAtUnixMs).UTC(),
+	}, live.now.Add(-time.Minute))
+	require.NoError(t, err)
+
+	inserted, err := postgres.NewVaultRepo(live.owner).Insert(t.Context(), stored)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	joining := live.newcomerVault(t)
+
+	//nolint:paralleltest // the subtests share this test's database; see above.
+	for name, lineage := range map[string][]artifacts.LineageEntry{
+		"an invitation not accepted": {
+			rootEntry(invited),
+			live.entry(t, successor(t, invited, live.now, map[uuid.UUID]chainHolder{third.id: live.holder(t)})),
+		},
+		"a vault being joined": {rootEntry(joining.v0), live.entry(t, joining.v1), live.entry(t, joining.v2b)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before := live.snapshot(t)
+
+			require.NoError(t, live.applyLineage(t, lineage...))
+			require.Equal(t, before, live.snapshot(t))
+		})
+	}
+}

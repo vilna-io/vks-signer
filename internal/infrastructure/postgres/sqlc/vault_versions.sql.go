@@ -133,8 +133,10 @@ WHERE vault_id = $1
   AND status = 'provisional'
 `
 
-// Every provisional row of a vault, for a joining vault whose first version
-// was replaced: the stored entries no longer lead anywhere from it.
+// Every provisional row of a vault: for a joining vault whose first version
+// was replaced, the stored entries no longer lead anywhere from it; for one
+// that joined the node's chain, the entries its lineage did not make final
+// lead only to proposals off that chain.
 func (q *Queries) VaultVersionDeleteAllProvisional(ctx context.Context, db DBTX, vaultID uuid.UUID) (int64, error) {
 	result, err := db.Exec(ctx, vaultVersionDeleteAllProvisional, vaultID)
 	if err != nil {

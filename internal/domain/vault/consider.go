@@ -220,22 +220,66 @@ func refused(reason Reason) (Verdict, bool) { return decided(OutcomeRefused, rea
 // shown is a verdict that shows the proposal to the managers, with what it
 // changes against the version it follows.
 func (e *evaluation) shown(outcome Outcome, reason Reason) Verdict {
-	var removed, newcomers []artifacts.Participant
+	changes := seatChanges(e.current, e.in.Proposed)
+	removed := make([]artifacts.Participant, 0, len(changes))
+	newcomers := make([]artifacts.Participant, 0, len(changes))
 
-	for _, held := range e.current.Participants {
-		seat, _ := e.current.SeatOf(held.SignerID)
-
-		holder, _ := e.in.Proposed.HolderOf(seat)
-		if !sameHolder(held, holder) {
-			removed = append(removed, held)
-			newcomers = append(newcomers, holder)
-		}
+	for _, change := range changes {
+		removed = append(removed, change.held)
+		newcomers = append(newcomers, change.seated)
 	}
 
 	slices.SortFunc(removed, bySignerID)
 	slices.SortFunc(newcomers, bySignerID)
 
 	return Verdict{Outcome: outcome, Reason: reason, Removed: removed, Newcomers: newcomers}
+}
+
+// RemovedBy names the holders of previous that version removes from the
+// vault, as previous names them, ascending by signer id: every holder whose
+// seat version gives to another holder. A holder version keeps on its seat is
+// never among them.
+//
+// The answer is meaningful for a version that is a valid successor of
+// previous (artifacts.CheckSuccessor), and every caller establishes that
+// first. Under that check a seat's holder either stays the same holder --
+// the same signer id with both its keys -- or is a newcomer unknown to
+// previous, so a holder that keeps its signer id keeps its seat and its keys,
+// and is never named here.
+func RemovedBy(previous, version artifacts.VaultManifest) []artifacts.Participant {
+	changes := seatChanges(previous, version)
+	removed := make([]artifacts.Participant, 0, len(changes))
+
+	for _, change := range changes {
+		removed = append(removed, change.held)
+	}
+
+	slices.SortFunc(removed, bySignerID)
+
+	return removed
+}
+
+// seatChange is one seat whose holder a version changes: the holder the
+// version before named, and the holder the version seats there instead.
+type seatChange struct {
+	held, seated artifacts.Participant
+}
+
+// seatChanges lists the seats of previous whose holder version changes, in
+// the order previous names their holders.
+func seatChanges(previous, version artifacts.VaultManifest) []seatChange {
+	var changes []seatChange
+
+	for _, held := range previous.Participants {
+		seat, _ := previous.SeatOf(held.SignerID)
+
+		holder, _ := version.HolderOf(seat)
+		if !sameHolder(held, holder) {
+			changes = append(changes, seatChange{held: held, seated: holder})
+		}
+	}
+
+	return changes
 }
 
 // validLaterVersion: the proposal passes the library's validation, is of the

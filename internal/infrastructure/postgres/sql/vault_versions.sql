@@ -136,8 +136,10 @@ WHERE vault_versions.vault_id = sqlc.arg('vault_id')
   AND vault_versions.status = 'provisional'
   AND vault_versions.vault_hash NOT IN (SELECT path.vault_hash FROM path);
 
--- Every provisional row of a vault, for a joining vault whose first version
--- was replaced: the stored entries no longer lead anywhere from it.
+-- Every provisional row of a vault: for a joining vault whose first version
+-- was replaced, the stored entries no longer lead anywhere from it; for one
+-- that joined the node's chain, the entries its lineage did not make final
+-- lead only to proposals off that chain.
 -- name: VaultVersionDeleteAllProvisional :execrows
 DELETE FROM vault_versions
 WHERE vault_id = sqlc.arg('vault_id')

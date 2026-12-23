@@ -16,6 +16,9 @@ var (
 	_ Identity               = (*keyprotector.APICustodian)(nil)
 	_ AnnouncementIdentity   = (*keyprotector.SignerCustodian)(nil)
 	_ Authorizer             = (*authservice.Service)(nil)
+	_ VersionStore           = (*postgres.VaultVersionRepo)(nil)
+	_ VaultRecords           = (*postgres.VaultVersionRepo)(nil)
+	_ ChainVaults            = (*postgres.VaultRepo)(nil)
 )
 
 func ProvideRepository(repo *postgres.VaultRepo) Repository { return repo }

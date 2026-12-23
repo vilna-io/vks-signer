@@ -444,6 +444,21 @@ func (r *VaultVersionRepo) PruneProvisional(ctx context.Context, vaultID ids.Vau
 	return affected, nil
 }
 
+// DeleteProvisional deletes every lineage entry a vault still stores, and
+// reports how many it deleted. Once a joining vault's proposal became final
+// and the entries of its own lineage were made final with it, the entries
+// left lead only to proposals off the node's chain.
+func (r *VaultVersionRepo) DeleteProvisional(ctx context.Context, vaultID ids.VaultID) (int64, error) {
+	client := r.TxClient(ctx)
+
+	affected, err := r.sql.VaultVersionDeleteAllProvisional(ctx, client, vaultID.UUID())
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting lineage entries")
+	}
+
+	return affected, nil
+}
+
 // InsertInvitation stores the invitation to a later version, undecided.
 func (r *VaultVersionRepo) InsertInvitation(ctx context.Context, inv vault.Invitation) error {
 	client := r.TxClient(ctx)

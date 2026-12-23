@@ -778,6 +778,27 @@ func TestConsiderNamesWhatAVersionChanges(t *testing.T) {
 	}, expired)
 }
 
+// The holders a version removes are the ones whose seats it gives to others,
+// as the version before named them: the same list a considered version shows,
+// and never a holder the version keeps on its seat.
+func TestRemovedByNamesOnlyTheReplacedHolders(t *testing.T) {
+	t.Parallel()
+
+	who := newCast(t)
+	ver0 := who.first(t, threshold(3, holderA, holderB, holderC, fourthHolder, fifthHolder),
+		holderA, holderB, holderC, fourthHolder, fifthHolder)
+	seatB, seatC := seatOf(t, ver0, holderB), seatOf(t, ver0, holderC)
+
+	proposal := valid(t, ver0, seats{seatB: who.member(newcomerE), seatC: who.member(newcomerD)})
+	require.NoError(t, artifacts.CheckSuccessor(ver0, proposal))
+
+	removed := vault.RemovedBy(ver0, proposal)
+	require.Equal(t, []artifacts.Participant{who.member(holderB), who.member(holderC)}, removed)
+	require.Equal(t, vault.Consider(member(chainMemory(ver0), proposal, who.self(holderA))).Removed, removed)
+
+	require.Empty(t, vault.RemovedBy(ver0, ver0), "a version keeping every holder removes no one")
+}
+
 // A node that is not yet in the vault takes it on the lineage the hub bound
 // to the proposal, rebuilt from its own storage and verified again.
 func TestConsiderNewcomer(t *testing.T) {
