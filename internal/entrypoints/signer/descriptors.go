@@ -11,7 +11,7 @@ import (
 // or wire shape are allowed to meet.
 //
 // What must never exist is a second source of truth. These values are hashed
-// into every DKG attestation and compared against the manifest at
+// into every key generation attestation and compared against the manifest at
 // convergence, so every reader below sees the ONE list the backend owns, and
 // the graph tests pin the two projections against the same linked values.
 

@@ -531,8 +531,9 @@ func earlierOnChain(memory vault.Memory, current vault.Version, version artifact
 // kept with: the first one its acceptances when it names seats and the node
 // holds them (none for the first layout), every later one the entry it was
 // made final with. A first version that names seats whose acceptances the
-// node does not hold yet leaves a lineage that does not verify, and the fork
-// waits for a lineage that shows it.
+// node does not hold yet leaves a lineage that does not verify: the notice
+// records no fork, and the fork is recorded when the hub sends a lineage
+// frame that shows it.
 func forkingLineage(memory vault.Memory, entry artifacts.LineageEntry) []artifacts.LineageEntry {
 	lineage := make([]artifacts.LineageEntry, 0, entry.Manifest.Sequence+1)
 

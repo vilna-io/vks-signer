@@ -274,7 +274,7 @@ func coreVerified(result artifacts.VerifyResult) error {
 		failure, found := result.FirstFailure()
 		if !found {
 			// An empty check list. Unreachable through either entry point --
-			// VerifyDraft always returns thirteen -- and refused rather than
+			// VerifyDraft always returns its checks -- and refused rather than
 			// treated as success, because VerifyResult{}.OK() is false exactly
 			// so that an empty list cannot pass for a full one.
 			return werr.Wrapf(ErrCertificateInvalid, "verification ran no checks")

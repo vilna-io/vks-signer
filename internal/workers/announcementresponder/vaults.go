@@ -24,9 +24,10 @@ import (
 // A second-layout version of sequence 1 and above is a later version of a
 // vault, and takes the later-version path; every other manifest takes the
 // first-version path, which stores a first version of the first layout or a
-// created one of the second, which names seats, and refuses anything else. vaultservice.Announce validates structure, signer
-// identity, access rules and expiry. This method decodes the artifact and maps
-// identifier reuse to a relay refusal.
+// created one of the second, which names seats, and refuses anything else.
+// vaultservice.Announce validates structure, signer identity, access rules
+// and expiry. This method decodes the artifact and maps identifier reuse to a
+// relay refusal.
 func (w *Worker) vaultInvitation(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	manifest, err := artifacts.DecodeVaultManifest(frame.Canonical)
 	if err != nil {

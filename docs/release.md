@@ -6,6 +6,10 @@ Preserve separate operator provisioning, migrator credentials and API/worker ide
 
 The native compatibility identity stored with accounts is distinct from build provenance. Updating the wrapper commit must not silently change account compatibility, protocol bytes or supported signing policies. Linux amd64/arm64 and macOS amd64/arm64 remain the native targets; claiming qualification requires testing the actual target, not cross-compilation alone.
 
+## Accounts across an upgrade to key attestations
+
+A build that answers a key generation with a key attestation ([accounts](overview.md#accounts)) needs a paired Hub that accepts the `key_attestation` frame and certifies accounts with key attestations. Accounts the earlier build certified keep their certificates and keep working. An account whose creation was in progress across the upgrade, its key generation answered by the earlier build with a key generation attestation and its certificate not yet complete, does not complete: the node answers a repeat of its manifest with the stale-attempt error and does not put the earlier attestation in a `key_attestation` frame, and the account is created again.
+
 ## Manual image release
 
 Run the **Release image** workflow manually with a candidate version such as

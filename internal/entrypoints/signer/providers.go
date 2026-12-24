@@ -70,7 +70,7 @@ func ProvideChainSet() chain.Set {
 // port are allowed to meet — descriptors.go carries them.
 //
 // What must never exist is a second source of truth. These values are hashed
-// into every DKG attestation and compared against the manifest at
+// into every key generation attestation and compared against the manifest at
 // convergence, so every reader sees the ONE list the backend owns, and the
 // graph tests pin the two projections against the same linked values.
 

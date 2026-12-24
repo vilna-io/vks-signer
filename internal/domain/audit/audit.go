@@ -33,8 +33,8 @@ import (
 // ceremony, material, certificate and transaction events follow the same
 // shape over one account epoch. A finished key generation is recorded as
 // key_attestation_emitted; dkg_attestation_emitted names the same step on rows
-// whose stored answer is a DKG attestation, and is no longer written. The
-// security findings are mismatch_detected and replay_detected,
+// whose stored answer is a DKG attestation, and this build does not write
+// it. The security findings are mismatch_detected and replay_detected,
 // startup_integrity_failure is the startup one, and
 // transaction_received records admission, with the related transaction events
 // preserving refusals, decisions and results across redelivery. The backup
