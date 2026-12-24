@@ -71,7 +71,8 @@ type Handling string
 //   - undecodable: the frame's artifacts do not decode;
 //   - unverified: the lineage does not verify;
 //   - other_vault: the lineage is of another vault than the frame names;
-//   - root_layout: the lineage's first version is not of the first layout;
+//   - root_layout: the lineage's first version is of no form a first version
+//     takes: neither of the first layout nor a created version (IsFirstVersion);
 //   - root_mismatch: the lineage starts at another first version than the
 //     one the node's managers decided on, or than the one a proposal the
 //     node rejected on its own, and must still remember, rests on;

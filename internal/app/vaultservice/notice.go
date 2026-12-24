@@ -527,13 +527,16 @@ func earlierOnChain(memory vault.Memory, current vault.Version, version artifact
 
 // forkingLineage is the node's chain up to the version entry follows, then
 // entry: the lineage of a version that forks off the chain, verified whole by
-// applyMemberLineage. The chain's first version carries no acceptances; every
-// later one carries the entry it was made final with.
+// applyMemberLineage. Every version of the chain carries the entry it is
+// kept with: the first one its acceptances when it names seats and the node
+// holds them (none for the first layout), every later one the entry it was
+// made final with. A first version that names seats whose acceptances the
+// node does not hold yet leaves a lineage that does not verify, and the fork
+// waits for a lineage that shows it.
 func forkingLineage(memory vault.Memory, entry artifacts.LineageEntry) []artifacts.LineageEntry {
 	lineage := make([]artifacts.LineageEntry, 0, entry.Manifest.Sequence+1)
-	lineage = append(lineage, artifacts.LineageEntry{Manifest: memory.Chain[0].Manifest, Acceptances: nil})
 
-	for _, link := range memory.Chain[1:entry.Manifest.Sequence] {
+	for _, link := range memory.Chain[:entry.Manifest.Sequence] {
 		if link.Entry == nil {
 			lineage = append(lineage, artifacts.LineageEntry{Manifest: link.Manifest, Acceptances: nil})
 

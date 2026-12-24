@@ -75,8 +75,9 @@ func TestCompareLineage(t *testing.T) {
 	}
 }
 
-// A newcomer's lineage must verify, start at a first-layout first version
-// and end at the version the proposal follows.
+// A newcomer's lineage must verify, start at a first version -- of the first
+// layout, or a created version that names seats, accepted by every
+// participant -- and end at the version the proposal follows.
 func TestCheckNewcomerLineage(t *testing.T) {
 	t.Parallel()
 
@@ -119,7 +120,10 @@ func TestCheckNewcomerLineage(t *testing.T) {
 		{"an entry without its acceptances", []artifacts.LineageEntry{
 			root, {Manifest: ver1, Acceptances: nil},
 		}, onV1, false},
-		{"layout-2 root, verified", []artifacts.LineageEntry{who.entry(t, created)}, onCreated, false},
+		{"a root that names seats, accepted by all", []artifacts.LineageEntry{who.entry(t, created)}, onCreated, true},
+		{"a root that names seats, without its acceptances", []artifacts.LineageEntry{
+			{Manifest: created, Acceptances: nil},
+		}, onCreated, false},
 	}
 
 	for _, tc := range cases {
@@ -136,4 +140,10 @@ func TestCheckNewcomerLineage(t *testing.T) {
 			require.ErrorIs(t, err, vault.ErrLineageMismatch)
 		})
 	}
+
+	// A lineage that starts at a later version is refused for its root,
+	// whatever else holds of it.
+	err := vault.CheckNewcomerLineage([]artifacts.LineageEntry{who.entry(t, ver1)}, onV1)
+	require.ErrorIs(t, err, vault.ErrLineageMismatch)
+	require.ErrorContains(t, err, "the lineage root")
 }

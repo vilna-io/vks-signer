@@ -16,9 +16,8 @@ var ErrInvalidAccountVersion = errors.New("an account's vault version cannot be 
 var ErrInvalidProposal = errors.New("the proposed vault version cannot be judged")
 
 // ErrLineageMismatch reports a lineage a node joining the vault cannot take a
-// proposal on (CheckNewcomerLineage): it does not verify, its root is not a
-// first-layout first version, or it does not end at the version the proposal
-// follows.
+// proposal on (CheckNewcomerLineage): its root is not a first version, it
+// does not verify, or it does not end at the version the proposal follows.
 var ErrLineageMismatch = errors.New("the lineage does not lead to the proposed version")
 
 // ErrHeldLineageBusy reports that another unit holds the lineage already held

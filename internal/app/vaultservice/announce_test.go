@@ -2,6 +2,7 @@ package vaultservice_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -375,22 +376,108 @@ func layoutTwoManifest(t *testing.T, sequence uint64) artifacts.VaultManifest {
 	return manifest
 }
 
-// A first version in the second layout is not stored: the vault record holds
-// first versions in the first layout only, and a seat it cannot keep would be
-// lost from the hash it stores.
-func TestALayoutTwoFirstVersionIsNotStored(t *testing.T) {
+// A first version that names seats is stored as a vault's first version:
+// shown with the seats its manifest names, this signer's own among them, and
+// decided by the managers like any first version.
+func TestAFirstVersionWithSeatsIsStored(t *testing.T) {
 	t.Parallel()
 
 	manager := &testManager{}
 	repo := &testRepository{manager: manager}
 	auditor := &testAuditor{manager: manager}
-	announcements := newAnnouncements(t, repo, manager, newTestIdentity(t, manager), auditor, nil)
+	service := testNew(t, testDeps{
+		auditor:      auditor,
+		domainMapper: vaultservice.NewDomainMapper(),
+		identity:     newTestIdentity(t, manager),
+		manager:      manager,
+		repo:         repo,
+		respMapper:   vaultservice.NewRespMapper(),
+		now:          testNow,
+	})
+	created := layoutTwoManifest(t, 0)
 
-	_, err := announcements.Announce(t.Context(), layoutTwoManifest(t, 0))
-	require.ErrorIs(t, err, errorz.VaultManifestInvalid)
+	stored, err := service.announcements.Announce(t.Context(), created)
+	require.NoError(t, err)
+	require.Equal(t, vault.StateInvited, stored.State)
+	require.Equal(t, created.Hash(), stored.VaultHash)
+	require.Equal(t, 1, repo.insertCalls)
+	require.Len(t, auditor.appends, 1)
 
-	require.Zero(t, repo.insertCalls, "a second-layout first version was stored")
-	require.Empty(t, auditor.appends)
+	shown, err := service.Find(t.Context(), stored.VaultID)
+	require.NoError(t, err)
+
+	ownSeat, ok := created.SeatOf(testSignerID())
+	require.True(t, ok)
+	require.True(t, strings.HasPrefix(ownSeat, artifacts.SeatPrefix), "the fixture's own seat is not a created seat")
+	require.Equal(t, ownSeat, shown.Item.OwnSeat)
+
+	seats := make([]string, 0, len(shown.Item.Participants))
+	for _, participant := range shown.Item.Participants {
+		seats = append(seats, participant.Seat)
+	}
+
+	want := make([]string, 0, len(created.Participants))
+	for _, participant := range created.Participants {
+		want = append(want, participant.Seat)
+	}
+
+	require.ElementsMatch(t, want, seats)
+
+	_, err = service.Decide(t.Context(), vaultservice.DecideDTO{
+		VaultID: stored.VaultID.UUID(), Decision: string(vault.DecisionAccepted),
+	})
+	require.NoError(t, err)
+	require.Equal(t, vault.StateAccepted, repo.item.State)
+	require.Equal(t, created.Hash(), repo.item.VaultHash)
+}
+
+// At the door of a vault's first version, a manifest that names seats is
+// taken only as a well-formed created version: a replacement, a rule whose
+// lists are out of order and a seat derived from a signer id are each
+// refused as an invalid manifest, and nothing is stored.
+func TestAFirstVersionThatIsNotACreationIsRefused(t *testing.T) {
+	t.Parallel()
+
+	for name, manifest := range map[string]func(t *testing.T) artifacts.VaultManifest{
+		"a replacement": func(t *testing.T) artifacts.VaultManifest {
+			t.Helper()
+
+			return layoutTwoManifest(t, 1)
+		},
+		"rule lists out of order": func(t *testing.T) artifacts.VaultManifest {
+			t.Helper()
+
+			created := layoutTwoManifest(t, 0)
+			created.AccessRule.Required = slices.Clone(created.AccessRule.Required)
+			slices.Reverse(created.AccessRule.Required)
+
+			return created
+		},
+		"a seat derived from a signer id": func(t *testing.T) artifacts.VaultManifest {
+			t.Helper()
+
+			created := layoutTwoManifest(t, 0)
+			created.Participants = slices.Clone(created.Participants)
+			created.Participants[0].Seat = artifacts.PartyName(created.Participants[0].SignerID)
+
+			return created
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			manager := &testManager{}
+			repo := &testRepository{manager: manager}
+			auditor := &testAuditor{manager: manager}
+			announcements := newAnnouncements(t, repo, manager, newTestIdentity(t, manager), auditor, nil)
+
+			_, err := announcements.Announce(t.Context(), manifest(t))
+			require.ErrorIs(t, err, errorz.VaultManifestInvalid)
+
+			require.Zero(t, repo.insertCalls, "a first version that is not a creation was stored")
+			require.Empty(t, auditor.appends)
+		})
+	}
 }
 
 // A later version takes the version path (Versions.Invited, which the signer

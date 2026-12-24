@@ -464,6 +464,14 @@ func byID(holders []chainHolder) []chainHolder {
 func (l *chainLive) acceptedVault(t *testing.T, first artifacts.VaultManifest) ids.VaultID {
 	t.Helper()
 
+	return l.decidedVault(t, first, vault.StateAccepted)
+}
+
+// decidedVault stores a vault invited to first and, unless state is invited,
+// decided by its managers into state.
+func (l *chainLive) decidedVault(t *testing.T, first artifacts.VaultManifest, state vault.State) ids.VaultID {
+	t.Helper()
+
 	vaultID := ids.VaultID(first.VaultID)
 	vaults := postgres.NewVaultRepo(l.owner)
 
@@ -476,8 +484,12 @@ func (l *chainLive) acceptedVault(t *testing.T, first artifacts.VaultManifest) i
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	decision := []byte("the managers' acceptance of " + first.Hash())
-	stored.State = vault.StateAccepted
+	if state == vault.StateInvited {
+		return vaultID
+	}
+
+	decision := []byte("the managers' decision on " + first.Hash())
+	stored.State = state
 	stored.DecidedAt = null.From(l.now.Add(-time.Minute))
 	stored.Acceptance = &vault.StoredAcceptance{
 		Source: vault.DecisionSourceManager, ArtifactBytes: decision,

@@ -125,8 +125,9 @@ type HeldLineages interface {
 }
 
 // ChainVaults is the vaults table as Versions uses it: the row lock, how far
-// the node's chain reaches, the node's seat, and the row of a vault the node
-// joins through a later version.
+// the node's chain reaches, the node's seat, the acceptances of the first
+// version a verified lineage brings, and the row of a vault the node joins
+// through a later version.
 type ChainVaults interface {
 	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
 	AdvanceFinal(ctx context.Context, vaultID ids.VaultID, sequence uint64, changedAt time.Time) (int64, error)
@@ -139,6 +140,7 @@ type ChainVaults interface {
 	ReplaceJoiningRoot(
 		ctx context.Context, vaultID ids.VaultID, root artifacts.LineageEntry, changedAt time.Time,
 	) (int64, error)
+	SetRootEntry(ctx context.Context, vaultID ids.VaultID, entry artifacts.LineageEntry, changedAt time.Time) error
 }
 
 // VersionsParams is NewVersions' argument.
