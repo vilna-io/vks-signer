@@ -21,7 +21,9 @@ import (
 // without a copy of its own, under the account certificate it verified.
 // It then checks every holder's copy of the round itself, under the same
 // version and key set, stores the copies that pass and signs an attestation
-// that lists exactly them.
+// that lists exactly them. Last, it confirms the round when every holder
+// attested exactly the copies it attested itself, and only then deletes the
+// older copies of the seats the confirmed round holds.
 //
 // Kind: worker-facing surface.
 type Rounds struct {
@@ -31,6 +33,7 @@ type Rounds struct {
 	keys     KeyStore
 	backups  BackupStore
 	copies   CopyStore
+	results  ResultStore
 	accounts AccountReader
 	library  Library
 	custody  Custody
@@ -48,6 +51,7 @@ type RoundsParams struct {
 	Keys     KeyStore
 	Backups  BackupStore
 	Copies   CopyStore
+	Results  ResultStore
 	Accounts AccountReader
 	Library  Library
 	Custody  Custody
@@ -71,6 +75,7 @@ func NewRounds(p RoundsParams) (*Rounds, error) {
 		{p.Keys == nil, "the recovery key store"},
 		{p.Backups == nil, "the backup store"},
 		{p.Copies == nil, "the copy store"},
+		{p.Results == nil, "the result store"},
 		{p.Accounts == nil, "the account reader"},
 		{p.Library == nil, "the library"},
 		{p.Custody == nil, "the custody"},
@@ -86,7 +91,7 @@ func NewRounds(p RoundsParams) (*Rounds, error) {
 
 	return &Rounds{
 		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, keys: p.Keys, backups: p.Backups,
-		copies: p.Copies, accounts: p.Accounts, library: p.Library, custody: p.Custody, signer: p.Signer,
-		auditor: p.Auditor, chains: p.Chains, now: p.Now,
+		copies: p.Copies, results: p.Results, accounts: p.Accounts, library: p.Library, custody: p.Custody,
+		signer: p.Signer, auditor: p.Auditor, chains: p.Chains, now: p.Now,
 	}, nil
 }

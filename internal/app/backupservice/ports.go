@@ -167,6 +167,28 @@ type CopyStore interface {
 	) error
 }
 
+// ResultStore keeps what a round's result changes: the third role of the
+// backup repository, what the confirmation of a round calls. Every method
+// that writes runs inside the caller's unit, after the vault lock, and
+// carries its rule in its statement: a round moves to confirmed only from
+// attested (backup.ErrRoundNotInState otherwise, with nothing changed), and
+// older copies go only once the named round is confirmed and holds a copy
+// of their seat itself.
+//
+// Implemented by internal/infrastructure/postgres.BackupRepo.
+type ResultStore interface {
+	Copies(ctx context.Context, accountID ids.AccountID, roundID ids.RoundID) ([]backup.Copy, error)
+	Confirm(
+		ctx context.Context,
+		accountID ids.AccountID,
+		roundID ids.RoundID,
+		result []backup.SignedAttestation,
+		at time.Time,
+	) error
+	DeleteOlderCopies(ctx context.Context, accountID ids.AccountID, roundID ids.RoundID, seats []string) (int64, error)
+	DeleteEmptyRounds(ctx context.Context, accountID ids.AccountID, keep ids.RoundID) (int64, error)
+}
+
 // AccountReader reads the accounts the node holds: the account row, the
 // sealed share of one key epoch and the certificate of one key epoch, each
 // false when there is none.
