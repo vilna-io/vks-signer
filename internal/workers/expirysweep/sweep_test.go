@@ -49,7 +49,7 @@ func sweeper(transactions, vaults *backlog, versions ...expirysweep.VersionStore
 		later = versions[0]
 	}
 
-	return expirysweep.New(transactions, vaults, later, time.Now, batchSize, time.Second, nil)
+	return expirysweep.New(transactions, vaults, later, &backlog{}, time.Now, batchSize, time.Second, nil)
 }
 
 // A backlog larger than one batch is drained by bounded statements: no
@@ -133,11 +133,36 @@ func TestASweepDrainsTheLaterVersionsAndCountsThemInTheTotal(t *testing.T) {
 	require.Zero(t, result.Total())
 }
 
-// The liveness window leaves room for one statement of each kind.
-func TestTheLivenessWindowCoversOneStatementOfEachKind(t *testing.T) {
+// The tries whose manifest window ended are the sweep's fourth kind:
+// drained in bounded batches like the others, independent of them, and
+// counted in the total.
+func TestTheSweepDropsTriesPastTheirWindow(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, time.Minute+3*time.Second+expirysweep.LivenessMargin,
+	failure := errors.New("the database is away")
+	tries := &backlog{due: 23}
+
+	result, err := expirysweep.New(&backlog{due: 1}, &backlog{err: failure}, &backlog{due: 2}, tries,
+		time.Now, batchSize, time.Second, nil).Sweep(t.Context())
+
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, expirysweep.Result{Transactions: 1, Vaults: 0, Versions: 2, Tries: 23}, result)
+	require.Equal(t, int64(26), result.Total())
+	require.Equal(t, []int32{10, 10, 10}, tries.limits)
+
+	result, err = expirysweep.New(&backlog{}, &backlog{}, &backlog{}, &backlog{err: failure},
+		time.Now, batchSize, time.Second, nil).Sweep(t.Context())
+	require.ErrorIs(t, err, failure)
+	require.ErrorContains(t, err, "transfer tries")
+	require.Zero(t, result.Total())
+}
+
+// The liveness window leaves room for one statement of each of the four
+// kinds.
+func TestTheLivenessWindowCoversFourStatements(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, time.Minute+4*time.Second+expirysweep.LivenessMargin,
 		expirysweep.LivenessWindow(time.Minute, time.Second))
 }
 

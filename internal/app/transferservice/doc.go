@@ -4,7 +4,8 @@
 // the base a later transfer of such an account to this node starts from.
 // Transfers admits a try of a transfer: one per account and key epoch, with
 // the node's role in it, counted against the node's account limit when the
-// node holds no row of the account.
+// node holds no row of the account, and drops a try at the hub's abort that
+// names it exactly.
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own

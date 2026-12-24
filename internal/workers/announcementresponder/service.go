@@ -138,12 +138,15 @@ type TransferManifest struct {
 	BaseKeyEpoch uint64
 }
 
-// Transfers admits the try a transfer's account manifest asks for, without
-// key generation, and answers what that came to: nothing set for an
+// Transfers is the signer's side of transfers of accounts to it.
+// AdmitManifest admits the try a transfer's account manifest asks for,
+// without key generation, and answers what that came to: nothing set for an
 // admitted try or a manifest the signer cannot judge yet, and a refusal
-// otherwise.
+// otherwise. Abort drops the try the hub's abort names exactly, and does
+// nothing for any other abort; an error is the signer's own failure.
 type Transfers interface {
 	AdmitManifest(ctx context.Context, manifest TransferManifest) (transfer.Outcome, error)
+	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
 }
 
 // RestoreAnnouncement says whether this build announces share restore. It is

@@ -316,9 +316,11 @@ func (q *mpcQueue) take(ctx context.Context) (mpcItem, bool) {
 }
 
 // backupQueue is the bounded backup lane: the backup frames a session holds
-// for its one backup strand, a first-in-first-out list per vault version and
-// the vaults served in turn, so a hub flooding one vault's rounds cannot keep
-// another vault's waiting behind them.
+// for its one backup strand, a first-in-first-out list per turn and the turns
+// served one after the other, so a hub flooding one vault's rounds cannot
+// keep another vault's waiting behind them. A round frame takes its turn by
+// its vault version and a try abort, which names none, by its account
+// (pairing.BackupFrame.Turn).
 //
 // It holds at most capacity frames, the one the strand is handling included:
 // the memory a hub can make it hold is capacity times the largest frame the
@@ -326,7 +328,8 @@ func (q *mpcQueue) take(ctx context.Context) (mpcItem, bool) {
 // frame offered to a full queue is dropped, never waited for, so the reader
 // goes straight back to the stream; the hub repeats what is still due.
 //
-// A frame is held under its key (pairing.BackupKey: class, account, round).
+// A frame is held under its key (pairing.BackupKey: class, account, round,
+// or for a try abort class, account, attempt).
 // A frame offered under a key already waiting replaces the waiting one in its
 // place, so a repeated round takes no second place and the later frame is
 // the one handled. A frame offered under the key the strand is handling is
@@ -336,7 +339,7 @@ type backupQueue struct {
 	mu       sync.Mutex
 	capacity int
 	// waiting holds the frames not yet taken, by key; vaults holds each
-	// vault's keys in arrival order, and turn the vaults with a frame
+	// turn's keys in arrival order, and turn the turns with a frame
 	// waiting, in the order they are served.
 	waiting map[pairing.BackupKey]pairing.BackupFrame
 	vaults  map[string][]pairing.BackupKey
@@ -384,7 +387,7 @@ func (q *backupQueue) offer(frame pairing.BackupFrame) bool {
 		return false
 	}
 
-	vault := frame.VaultHash
+	vault := frame.Turn()
 	if len(q.vaults[vault]) == 0 {
 		q.turn = append(q.turn, vault)
 	}
@@ -397,7 +400,7 @@ func (q *backupQueue) offer(frame pairing.BackupFrame) bool {
 }
 
 // pop hands out the next waiting frame, or reports there is none: the oldest
-// frame of the vault whose turn it is. The strand runs it once it took a
+// frame of the turn that is next. The strand runs it once it took a
 // token from ready. The frame's key stays held until the strand reports it
 // done.
 func (q *backupQueue) pop() (pairing.BackupFrame, bool) {

@@ -131,9 +131,10 @@ func (a backupAccounts) Certificate(
 	return a.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 }
 
-// transfersAdapter is the transfer admission as the announcement
-// responder's port: a transfer's account manifest reaches it through the
-// manifest door, naming the base key epoch the frame carried.
+// transfersAdapter is the transfers as the announcement responder's port: a
+// transfer's account manifest reaches the admission through the manifest
+// door, naming the base key epoch the frame carried, and the hub's abort of
+// an attempt reaches the tries as it arrived.
 type transfersAdapter struct {
 	transfers *transferservice.Transfers
 }
@@ -146,6 +147,10 @@ func (a transfersAdapter) AdmitManifest(
 		AccountID: manifest.AccountID, AttemptID: manifest.AttemptID, Manifest: manifest.Manifest,
 		BaseKeyEpoch: null.From(manifest.BaseKeyEpoch), Certificate: nil,
 	})
+}
+
+func (a transfersAdapter) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
+	return a.transfers.Abort(ctx, abort) //nolint:wrapcheck // the service's own wrapped error.
 }
 
 // backupCustody is the custodian's recovery and material halves as the share

@@ -173,7 +173,9 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 	return nil
 }
 
-// admitRelayFrame hands one relay-plane frame to the MPC lane.
+// admitRelayFrame hands one relay-plane frame to the MPC lane. An abort also
+// goes to the backup lane, beside the MPC lane and never instead of it
+// (offerTryAbort).
 //
 //nolint:exhaustive // route hands this the three relay-plane kinds and nothing else.
 func (s *session) admitRelayFrame(frame pairing.HubFrame) {
@@ -187,8 +189,41 @@ func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 		s.admitMPC(
 			mpcItem{envelope: nil, receipt: nil, terminal: nil, extend: nil, abort: frame.CeremonyAbort},
 			"ceremony_abort")
+		s.offerTryAbort(frame.CeremonyAbort)
 	default:
 	}
+}
+
+// takesTryAborts reports whether this session offers the hub's aborts to the
+// backup lane: it takes backup frames, and its hello announced share restore.
+func (s *session) takesTryAborts() bool { return s.restoreAnnounced && s.takesBackups() }
+
+// offerTryAbort offers the hub's abort of an attempt to the backup lane as
+// the abort of a transfer try it may name. The MPC strand ends only the live
+// ceremonies it holds and does no database work for any other attempt, so a
+// try's abort is judged on the backup strand. The offer never blocks: a
+// full lane drops it, and an abort of an attempt already waiting replaces
+// the waiting one, so a flood costs the strand at most the lane's capacity
+// in lookups. No rule of the node waits for an abort, so a dropped one costs
+// nothing but the shortcut. The line a drop logs is throttled with the
+// lane's budget (backupDrops) and names nothing the hub sent.
+func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
+	if abort == nil || !s.takesTryAborts() || !s.admits() {
+		return
+	}
+
+	held := *abort
+
+	//nolint:exhaustruct_v5 // a try abort carries its abort and its turn; the round fields stay empty.
+	frame := pairing.BackupFrame{Class: pairing.BackupClassTryAbort, AccountID: held.AccountID, Abort: &held}
+	if s.backup.offer(frame) {
+		return
+	}
+
+	s.budgeted(&s.backupDrops, func() {
+		log.Warn().Str("class", pairing.BackupClassTryAbort.String()).
+			Msg("the backup lane is full or already handling the attempt, dropping the abort")
+	})
 }
 
 // takesBackups reports whether this session takes backup frames at all: a

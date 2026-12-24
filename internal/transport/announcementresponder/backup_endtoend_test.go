@@ -268,7 +268,10 @@ func composedBackupPlane(
 		self.Custodian, auditChain, entrypoint.ProvideChainSet(), now))
 	require.NoError(t, err)
 
-	return workersannouncementresponder.NewBackupPlane(entrypoint.ProvideBackupPlaneParams(rounds, keys, announcement))
+	// The plane takes no part in transfers here: it is composed without
+	// them, and without share restore.
+	return workersannouncementresponder.NewBackupPlane(
+		entrypoint.ProvideBackupPlaneParams(rounds, keys, nil, announcement, false))
 }
 
 // workerHandle is database under the signer process's own role.

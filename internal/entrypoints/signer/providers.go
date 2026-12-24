@@ -1,7 +1,6 @@
 package signer
 
 import (
-	"slices"
 	"time"
 
 	"github.com/gokern/watchdog"
@@ -12,7 +11,6 @@ import (
 	"github.com/vilna-io/vks-core/chain/solana"
 	"github.com/vilna-io/vks-core/chain/tron"
 	"github.com/vilna-io/vks-core/protocol"
-	"github.com/vilna-io/vks-core/support"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
@@ -236,17 +234,22 @@ func ProvideExpiryVersions(rejections *vaultservice.OwnRejections) workersexpiry
 	return rejections
 }
 
-// ProvideExpirySweeper hands the worker its three stores and the bounds an
+// ProvideExpiryTries binds the transfer tries to the sweep's port for the
+// tries whose manifest window ended.
+func ProvideExpiryTries(repo *postgres.TransferRepo) workersexpirysweep.TryStore { return repo }
+
+// ProvideExpirySweeper hands the worker its four stores and the bounds an
 // operator set.
 func ProvideExpirySweeper(
 	transactions workersexpirysweep.TransactionStore,
 	vaults workersexpirysweep.VaultStore,
 	versions workersexpirysweep.VersionStore,
+	tries workersexpirysweep.TryStore,
 	cfg config.ExpirySweepConfig,
 	now func() time.Time,
 	track *watchdog.Track,
 ) *workersexpirysweep.Sweeper {
-	return workersexpirysweep.New(transactions, vaults, versions, now, cfg.BatchSize, cfg.Timeout, track)
+	return workersexpirysweep.New(transactions, vaults, versions, tries, now, cfg.BatchSize, cfg.Timeout, track)
 }
 
 // ProvideExpirySweepLoop drives the sweeper at the configured cadence.
@@ -321,15 +324,21 @@ func ProvideRoundsParams(
 	}
 }
 
-// ProvideBackupPlaneParams composes the backup plane over the recovery keys
-// and the backup rounds. The plane takes part in share backups because the
-// hello announces them (announcedCapabilities); an announcement without the
-// capability leaves it silent.
+// ProvideBackupPlaneParams composes the backup plane over the recovery keys,
+// the backup rounds and the transfers the hub's aborts of tries reach. The
+// plane takes part in share backups because the hello announces them
+// (announcedCapabilities); an announcement without the capability leaves it
+// silent, and one without share restore leaves the try aborts unhandled.
 func ProvideBackupPlaneParams(
-	rounds *backupservice.Rounds, keys *backupservice.Keys, announcement pairing.Announcement,
+	rounds *backupservice.Rounds,
+	keys *backupservice.Keys,
+	transfers workersannouncementresponder.Transfers,
+	announcement pairing.Announcement,
+	restore workersannouncementresponder.RestoreAnnouncement,
 ) workersannouncementresponder.BackupPlaneParams {
 	return workersannouncementresponder.BackupPlaneParams{
-		Announced: announcement.AnnouncesShareBackups(), Rounds: rounds, Keys: keys,
+		Announced: announcement.AnnouncesShareBackups(), Restore: restore, Rounds: rounds, Keys: keys,
+		Transfers: transfers,
 	}
 }
 
@@ -396,6 +405,5 @@ func ProvideTransfers(transfers *transferservice.Transfers) workersannouncementr
 // announces share restore: a certificate of an account the node never
 // admitted is kept as history only then.
 func ProvideRestoreAnnounced(announcement pairing.Announcement) workersannouncementresponder.RestoreAnnouncement {
-	return workersannouncementresponder.RestoreAnnouncement(
-		slices.Contains(announcement.Capabilities, support.AccountRestoreV1))
+	return workersannouncementresponder.RestoreAnnouncement(announcement.AnnouncesShareRestore())
 }

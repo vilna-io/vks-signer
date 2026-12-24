@@ -25,6 +25,13 @@ func (a Announcement) AnnouncesShareBackups() bool {
 	return slices.Contains(a.Capabilities, support.AccountBackupV1)
 }
 
+// AnnouncesShareRestore reports whether the announcement names share
+// restore. Until it does, the node takes no part in the transfer of an
+// account to a later version of its vault.
+func (a Announcement) AnnouncesShareRestore() bool {
+	return slices.Contains(a.Capabilities, support.AccountRestoreV1)
+}
+
 // CapabilityNames renders capabilities as their names, in the order given:
 // a hello's capabilities are signed in that order. The result is never nil,
 // so no capabilities is an empty list rather than an absent one.

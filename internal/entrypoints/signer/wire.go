@@ -126,13 +126,13 @@ func WireReconciler(
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations whose window closed. It needs the repositories, the clock and,
-// for the node's own rejection of a later version at its deadline, the
-// custodian and the audit chain it signs, so it is its own injector and
-// shares nothing with the supervisor's graph. The watchdog track arrives from
-// the caller for the reason the supervisor's does: it is registered and armed
-// around this call. A service that refuses to be composed is an error of the
-// boot.
+// invitations, and transfer tries, whose window closed. It needs the
+// repositories, the clock and, for the node's own rejection of a later
+// version at its deadline, the custodian and the audit chain it signs, so it
+// is its own injector and shares nothing with the supervisor's graph. The
+// watchdog track arrives from the caller for the reason the supervisor's
+// does: it is registered and armed around this call. A service that refuses
+// to be composed is an error of the boot.
 func WireExpirySweep(
 	pool *pgxpool.Pool,
 	custodian *keyprotector.SignerCustodian,
@@ -151,6 +151,7 @@ func WireExpirySweep(
 		ProvideExpiryTransactions,
 		ProvideExpiryVaults,
 		ProvideExpiryVersions,
+		ProvideExpiryTries,
 		ProvideExpirySweeper,
 		ProvideExpirySweepLoop,
 	))

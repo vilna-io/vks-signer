@@ -81,13 +81,21 @@ type Settings interface {
 // lock. PutTry reports false when the account already has a try at the key
 // epoch, and transfer.ErrAttemptReused for an attempt id stored for another
 // account or epoch; after that error the unit runs no further statement.
+// TryByAttempt reads the try stored under an attempt without a lock; false
+// when there is none. DeleteAborted deletes the try stored under the attempt
+// only when the account and the manifest hash are its own too, and reports
+// whether it did.
 //
 // Implemented by internal/infrastructure/postgres.TransferRepo.
 type TryStore interface {
 	LockTry(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) (*transfer.Try, bool, error)
+	TryByAttempt(ctx context.Context, attemptID ids.AttemptID) (*transfer.Try, bool, error)
 	HasTries(ctx context.Context, accountID ids.AccountID) (bool, error)
 	PutTry(ctx context.Context, t transfer.Try) (bool, error)
 	DeleteTry(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) error
+	DeleteAborted(
+		ctx context.Context, attemptID ids.AttemptID, accountID ids.AccountID, manifestHash string,
+	) (bool, error)
 }
 
 // Auditor appends an event to the node's audit chain once per fact: unless

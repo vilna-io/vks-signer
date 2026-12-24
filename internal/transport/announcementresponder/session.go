@@ -53,9 +53,12 @@ type session struct {
 	// backup lane. backupAnnounced is whether this session's hello announced
 	// share backups: until it did, no backup strand runs and every backup
 	// frame is dropped without a word, before it takes a place in the lane.
-	backupSessions  BackupSessions
-	backup          *backupQueue
-	backupAnnounced bool
+	// restoreAnnounced is whether it announced share restore: until it did,
+	// the hub's aborts of attempts go to the relay lane alone.
+	backupSessions   BackupSessions
+	backup           *backupQueue
+	backupAnnounced  bool
+	restoreAnnounced bool
 
 	// generation is the durable fence this session was opened under. The Hub
 	// echoes it on every heartbeat, and a beat naming another one says this
@@ -941,6 +944,7 @@ func (s *Supervisor) newSession(
 		backupSessions:   s.deps.Backup,
 		backup:           newBackupQueue(s.deps.Config.BackupQueueCapacity),
 		backupAnnounced:  s.deps.Announcement.AnnouncesShareBackups(),
+		restoreAnnounced: s.deps.Announcement.AnnouncesShareRestore(),
 		generation:       generationOf(pinned),
 		settings:         s.deps.Settings,
 		announcedName:    announced,

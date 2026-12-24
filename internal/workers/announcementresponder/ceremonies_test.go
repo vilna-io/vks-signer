@@ -841,13 +841,16 @@ func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {
 }
 
 // fakeTransfers records every manifest the worker hands the transfer
-// admission and answers each with outcome.
+// admission, answering each with outcome, and every abort it hands the
+// tries, answering each with abortErr.
 type fakeTransfers struct {
 	mu sync.Mutex
 
 	outcome   transfer.Outcome
 	err       error
 	manifests []workersannouncementresponder.TransferManifest
+	abortErr  error
+	aborts    []pairing.CeremonyAbort
 }
 
 func (f *fakeTransfers) AdmitManifest(
@@ -861,11 +864,27 @@ func (f *fakeTransfers) AdmitManifest(
 	return f.outcome, f.err
 }
 
+func (f *fakeTransfers) Abort(_ context.Context, abort pairing.CeremonyAbort) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.aborts = append(f.aborts, abort)
+
+	return f.abortErr
+}
+
 func (f *fakeTransfers) calls() []workersannouncementresponder.TransferManifest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	return slices.Clone(f.manifests)
+}
+
+func (f *fakeTransfers) abortCalls() []pairing.CeremonyAbort {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.aborts)
 }
 
 // ceremonyRows counts every table an account manifest could write to.

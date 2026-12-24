@@ -6,11 +6,13 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
-// BackupClass names one backup frame a hub sends about a round of an
-// account: the start of the round with the recovery keys and the account
-// certificate, the holders' copies of their shares, and the round's result.
+// BackupClass names one frame the session's backup strand handles: a backup
+// frame a hub sends about a round of an account -- the start of the round
+// with the recovery keys and the account certificate, the holders' copies of
+// their shares, and the round's result -- or the hub's abort of an attempt,
+// offered to the strand as the abort of a transfer try it may name.
 //
-// ENUM(round_start, share_backups, round_result)
+// ENUM(round_start, share_backups, round_result, try_abort)
 //
 //go:generate go tool go-enum --values
 type BackupClass string
@@ -38,7 +40,9 @@ type SignedBackupAttestation struct {
 //
 //   - round_start: RecoveryKeys and Certificate;
 //   - share_backups: Backups;
-//   - round_result: VaultID, KeySetHash and Attestations.
+//   - round_result: VaultID, KeySetHash and Attestations;
+//   - try_abort: Abort, the hub's abort of the attempt, which names no
+//     round and no vault version.
 type BackupFrame struct {
 	Class      BackupClass
 	AccountID  ids.AccountID
@@ -51,17 +55,38 @@ type BackupFrame struct {
 	Certificate  *CertificateFrame
 	Backups      []SignedArtifact
 	Attestations []SignedBackupAttestation
+	Abort        *CeremonyAbort
 }
 
 // BackupKey identifies the work one backup frame asks for: its class, account
-// and round. A queue holding a frame replaces it with a later one under the
-// same key.
+// and round, or for a try abort its account and attempt. A queue holding a
+// frame replaces it with a later one under the same key.
 type BackupKey string
 
 // Key returns the frame's class, account id and round id, separated by
-// colons.
+// colons; a try abort's names its attempt id in the round's place.
 func (f BackupFrame) Key() BackupKey {
+	if f.Class == BackupClassTryAbort {
+		var attemptID ids.AttemptID
+		if f.Abort != nil {
+			attemptID = f.Abort.AttemptID
+		}
+
+		return BackupKey(string(f.Class) + ":" + f.AccountID.String() + ":" + attemptID.String())
+	}
+
 	return BackupKey(string(f.Class) + ":" + f.AccountID.String() + ":" + f.RoundID.String())
+}
+
+// Turn names the set of frames a queue serves in turn with the others: a
+// round frame's vault version, and a try abort's account, since it names no
+// version.
+func (f BackupFrame) Turn() string {
+	if f.Class == BackupClassTryAbort {
+		return f.AccountID.String()
+	}
+
+	return f.VaultHash
 }
 
 // String renders the frame for a log line: its class, its ids and how many of
@@ -80,7 +105,7 @@ func (f BackupFrame) String() string {
 	)
 }
 
-// classText is the class when it is one of the known three, so a value the
+// classText is the class when it is one of the known ones, so a value the
 // node did not set itself is never echoed.
 func (f BackupFrame) classText() string {
 	if f.Class.IsValid() {

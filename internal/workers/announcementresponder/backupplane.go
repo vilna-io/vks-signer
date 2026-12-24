@@ -37,7 +37,8 @@ type RecoveryKeys interface {
 }
 
 // BackupSession is the backup plane of one session, as the session's backup
-// strand drives it, one call at a time.
+// strand drives it, one call at a time. Besides the frames of backup rounds
+// the strand hands it the hub's aborts of attempts, as try aborts.
 //
 // Handle hands one backup frame to its stage and returns the frame to send,
 // if any, with the stage's outcome; an error is the node's own failure.
@@ -49,11 +50,14 @@ type BackupSession interface {
 }
 
 // BackupPlaneParams is NewBackupPlane's argument. Announced reports whether
-// this build's hello announces share backups.
+// this build's hello announces share backups, and Restore whether it
+// announces share restore.
 type BackupPlaneParams struct {
 	Announced bool
+	Restore   RestoreAnnouncement
 	Rounds    BackupRounds
 	Keys      RecoveryKeys
+	Transfers Transfers
 }
 
 // BackupPlane is how the node takes part in share backups through whichever
@@ -64,16 +68,21 @@ type BackupPlaneParams struct {
 // drops every backup frame without a word, issues no key and announces none.
 // A hub that sends backup frames to a node that did not announce them is
 // told nothing, as it is told nothing about any other frame it should not
-// have sent.
+// have sent. Until it also announces share restore, a try abort is dropped
+// the same way.
 type BackupPlane struct {
 	announced bool
+	restore   bool
 	rounds    BackupRounds
 	keys      RecoveryKeys
+	transfers Transfers
 }
 
 // NewBackupPlane composes the backup plane.
 func NewBackupPlane(p BackupPlaneParams) *BackupPlane {
-	return &BackupPlane{announced: p.Announced, rounds: p.Rounds, keys: p.Keys}
+	return &BackupPlane{
+		announced: p.Announced, restore: bool(p.Restore), rounds: p.Rounds, keys: p.Keys, transfers: p.Transfers,
+	}
 }
 
 // Attach starts the backup session of one session: the set of vaults whose
@@ -96,8 +105,8 @@ type backupSession struct {
 
 // Handle hands frame to the stage of its class. An answer of a round start
 // is the node's copy, sent as a share backup; an answer of a round's copies
-// is its attestation. A result is never answered. A refusal and a success
-// with nothing to send come back with no frame.
+// is its attestation. A result and a try abort are never answered. A refusal
+// and a success with nothing to send come back with no frame.
 func (s *backupSession) Handle(
 	ctx context.Context, frame pairing.BackupFrame,
 ) (*pairing.SignerFrame, backup.Outcome, error) {
@@ -166,7 +175,7 @@ func (s *backupSession) KeyPass(ctx context.Context) error {
 }
 
 // stage runs the stage of frame's class and names the frame its answer
-// travels as: unknown for a result, which answers nothing.
+// travels as: unknown for a result and a try abort, which answer nothing.
 func (s *backupSession) stage(
 	ctx context.Context, frame pairing.BackupFrame,
 ) (backup.Outcome, pairing.SignerFrameKind, error) {
@@ -186,6 +195,9 @@ func (s *backupSession) stage(
 	case pairing.BackupClassRoundResult:
 		outcome, err = s.plane.rounds.Confirm(ctx, frame)
 		kind = pairing.SignerFrameUnknown
+	case pairing.BackupClassTryAbort:
+		err = s.abortTry(ctx, frame)
+		kind = pairing.SignerFrameUnknown
 	default:
 		return outcome, kind, werr.Wrapf(errorz.BackendFailure, "the backup plane was handed a frame of no class")
 	}
@@ -195,6 +207,26 @@ func (s *backupSession) stage(
 	}
 
 	return outcome, kind, nil
+}
+
+// abortTry hands the hub's abort to the transfers, which drop the try it
+// names, if any, while the build announces share restore; otherwise it is
+// dropped without a word.
+func (s *backupSession) abortTry(ctx context.Context, frame pairing.BackupFrame) error {
+	if !s.plane.restore {
+		return nil
+	}
+
+	if frame.Abort == nil {
+		return werr.Wrapf(errorz.BackendFailure, "the backup plane was handed a try abort without its abort")
+	}
+
+	err := s.plane.transfers.Abort(ctx, *frame.Abort)
+	if err != nil {
+		return werr.Wrapf(err, "aborting the transfer try")
+	}
+
+	return nil
 }
 
 // announce sends one key's announcement through the link's waiting path and

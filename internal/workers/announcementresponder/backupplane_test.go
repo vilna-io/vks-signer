@@ -3,6 +3,7 @@ package announcementresponder_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -158,12 +159,38 @@ func ownKey(tag byte) backup.OwnKey {
 }
 
 func backupPlane(announced bool, keys *fakeKeys, rounds *fakeRounds) *workersannouncementresponder.BackupPlane {
+	return restorePlane(announced, false, keys, rounds, new(fakeTransfers))
+}
+
+// restorePlane is backupPlane under a build that announces share restore
+// as restore says, aborting tries through transfers.
+func restorePlane(
+	announced, restore bool, keys *fakeKeys, rounds *fakeRounds, transfers *fakeTransfers,
+) *workersannouncementresponder.BackupPlane {
 	return workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
 		Announced: announced,
+		Restore:   workersannouncementresponder.RestoreAnnouncement(restore),
 		Rounds:    rounds,
 		Keys:      keys,
+		Transfers: transfers,
 	})
 }
+
+// tryAbort is the hub's abort of an attempt as the session offers it to
+// the backup strand.
+func tryAbort() pairing.BackupFrame {
+	accountID := ids.AccountID(uuid.New())
+
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassTryAbort, AccountID: accountID,
+		Abort: &pairing.CeremonyAbort{
+			AttemptID: ids.AttemptID(uuid.New()), AccountID: accountID, AccountManifestHash: "sha256:" + hostileHex,
+		},
+	}
+}
+
+// hostileHex stands for a hash the hub chose.
+const hostileHex = "5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed5eed"
 
 // announcedVaults is the vault of every recovery key announcement sent, by
 // the announcement bytes.
@@ -336,4 +363,45 @@ func TestEachBackupClassReachesItsStage(t *testing.T) {
 	require.Nil(t, frame, "a refused frame was answered")
 	require.True(t, outcome.Refused)
 	require.Equal(t, backup.RefusalNoStart, outcome.Reason)
+}
+
+// A try abort reaches the transfers as the hub sent it, and is never
+// answered: an abort is a statement, and the node has nothing to say back.
+// A failure of the node's own comes back as the stage's error.
+func TestATryAbortReachesTheTransfersAndIsNotAnswered(t *testing.T) {
+	t.Parallel()
+
+	transfers := new(fakeTransfers)
+	rounds := &fakeRounds{}
+	session := restorePlane(true, true, &fakeKeys{}, rounds, transfers).Attach((&backupLink{}).link())
+	frame := tryAbort()
+
+	answer, outcome, err := session.Handle(t.Context(), frame)
+	require.NoError(t, err)
+	require.Nil(t, answer, "a try abort was answered")
+	require.Equal(t, backup.Outcome{}, outcome)
+	require.Equal(t, []pairing.CeremonyAbort{*frame.Abort}, transfers.abortCalls())
+	require.Empty(t, rounds.stages(), "a try abort reached a backup round")
+
+	failing := &fakeTransfers{abortErr: errors.New("the database is away")}
+	session = restorePlane(true, true, &fakeKeys{}, &fakeRounds{}, failing).Attach((&backupLink{}).link())
+
+	answer, _, err = session.Handle(t.Context(), tryAbort())
+	require.ErrorIs(t, err, failing.abortErr)
+	require.Nil(t, answer)
+}
+
+// Until the build announces share restore no try abort reaches the
+// transfers, and none is answered.
+func TestATryAbortIsDroppedUntilShareRestoreIsAnnounced(t *testing.T) {
+	t.Parallel()
+
+	transfers := new(fakeTransfers)
+	session := restorePlane(true, false, &fakeKeys{}, &fakeRounds{}, transfers).Attach((&backupLink{}).link())
+
+	answer, outcome, err := session.Handle(t.Context(), tryAbort())
+	require.NoError(t, err)
+	require.Nil(t, answer)
+	require.Equal(t, backup.Outcome{}, outcome)
+	require.Empty(t, transfers.abortCalls(), "a try abort reached the transfers before share restore was announced")
 }

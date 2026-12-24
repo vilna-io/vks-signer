@@ -86,3 +86,39 @@ func TestBackupFrameStringCarriesNoBytes(t *testing.T) {
 	require.NotPanics(t, func() { _ = zero.String() })
 	require.Contains(t, zero.String(), "certificate=no")
 }
+
+// A try abort is keyed by its account and attempt and takes its turn by its
+// account: it names no round and no vault version, and a repeated abort of
+// the same attempt replaces the waiting one.
+func TestATryAbortIsKeyedByItsAttemptAndTakesItsTurnByItsAccount(t *testing.T) {
+	t.Parallel()
+
+	account := ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000001"))
+	attempt := ids.AttemptID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000031"))
+	otherAttempt := ids.AttemptID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000032"))
+
+	abortOf := func(attemptID ids.AttemptID, manifestHash string) pairing.BackupFrame {
+		return pairing.BackupFrame{
+			Class: pairing.BackupClassTryAbort, AccountID: account,
+			Abort: &pairing.CeremonyAbort{AttemptID: attemptID, AccountID: account, AccountManifestHash: manifestHash},
+		}
+	}
+
+	frame := abortOf(attempt, "sha256:one")
+	require.Equal(t,
+		pairing.BackupKey("try_abort:0190a0b1-0000-7000-8000-000000000001:0190a0b1-0000-7000-8000-000000000031"),
+		frame.Key())
+	require.Equal(t, "0190a0b1-0000-7000-8000-000000000001", frame.Turn())
+
+	require.Equal(t, frame.Key(), abortOf(attempt, "sha256:two").Key(),
+		"an abort of the same attempt takes a second place in the queue")
+	require.NotEqual(t, frame.Key(), abortOf(otherAttempt, "sha256:one").Key())
+
+	round := pairing.BackupFrame{Class: pairing.BackupClassRoundStart, AccountID: account, VaultHash: "sha256:version"}
+	require.Equal(t, "sha256:version", round.Turn(), "a round frame does not take its turn by its version")
+
+	var bare pairing.BackupFrame
+
+	bare.Class = pairing.BackupClassTryAbort
+	require.NotPanics(t, func() { _ = bare.Key() })
+}

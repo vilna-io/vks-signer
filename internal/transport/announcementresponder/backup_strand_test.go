@@ -20,6 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -34,10 +35,31 @@ func backupAnnouncement() pairing.Announcement {
 	return announcement
 }
 
+// restoreAnnouncement is what a build that announces share backups and
+// share restore says in its hello.
+func restoreAnnouncement() pairing.Announcement {
+	announcement := backupAnnouncement()
+	announcement.Capabilities = append(announcement.Capabilities, support.AccountRestoreV1)
+	slices.Sort(announcement.Capabilities)
+
+	return announcement
+}
+
 // useBackupSessions composes the supervisor anew with the backup plane
 // behind it, under a hello with the given announcement. It belongs before
 // start, like the seams it sits beside.
 func (h *harness) useBackupSessions(t *testing.T, session *fakeBackupSession, announcement pairing.Announcement) {
+	t.Helper()
+
+	h.useBackupSessionsBeside(t, h.mpc, session, announcement)
+}
+
+// useBackupSessionsBeside is useBackupSessions with mpc answering the relay
+// lane.
+func (h *harness) useBackupSessionsBeside(
+	t *testing.T, mpc announcementresponder.MPCReactions, session *fakeBackupSession,
+	announcement pairing.Announcement,
+) {
 	t.Helper()
 
 	sessions := announcementresponder.NewMockBackupSessions(t)
@@ -54,7 +76,7 @@ func (h *harness) useBackupSessions(t *testing.T, session *fakeBackupSession, an
 		Transactions: &passthroughTransactions{inside: atomic.Int64{}},
 		Identity:     h.identity,
 		Control:      h.controls,
-		MPC:          h.mpc,
+		MPC:          mpc,
 		Drain:        h.drain,
 		Settings:     h.settings,
 		Support:      h.support,
@@ -486,4 +508,173 @@ func TestTheKeyPassRunsAtAttachAndAtItsInterval(t *testing.T) {
 		require.Eventually(t, func() bool { return session.passes.Load() >= 4 }, patience, tick/2,
 			"the key pass did not run again at its interval")
 	})
+}
+
+// abortOf is the hub's abort of a fresh attempt the node holds nothing of.
+func abortOf() pairing.CeremonyAbort {
+	return pairing.CeremonyAbort{
+		AttemptID:           ids.AttemptID(uuid.Must(uuid.NewV7())),
+		AccountID:           ids.AccountID(uuid.New()),
+		AccountManifestHash: "sha256:" + strings.Repeat("ab", 32),
+	}
+}
+
+func abortHubFrame(abort pairing.CeremonyAbort) pairing.HubFrame {
+	return pairing.HubFrame{Kind: pairing.HubFrameCeremonyAbort, CeremonyAbort: &abort}
+}
+
+// An abort reaches the MPC lane as it does in any build, and in a session
+// that announced share restore it is also offered to the backup strand as
+// the abort of a try it may name: the abort of a live key generation still
+// ends the native run, and the strand is handed the same abort.
+func TestAnAbortOfALiveCeremonyKeepsItsPath(t *testing.T) {
+	t.Parallel()
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+
+	plane := newComposed(t, self)
+	session := newFakeBackupSession(
+		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, backup.Outcome, error) {
+			return nil, backup.Outcome{}, nil
+		})
+	self.useBackupSessionsBeside(t, plane.worker, session, restoreAnnouncement())
+	self.pairings.appear()
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	abort := pairing.CeremonyAbort{
+		AttemptID:           plane.binding.AttemptID,
+		AccountID:           plane.binding.AccountID,
+		AccountManifestHash: plane.binding.AccountManifestHash,
+	}
+	stream.push(t, abortHubFrame(abort))
+
+	require.Eventually(t, func() bool { return len(plane.ended.taken()) == 1 },
+		patience, tick/2, "the abort of a live key generation did not reach the MPC strand")
+
+	_, err := plane.live.Receive(plane.peer.signerID)
+	require.Error(t, err, "the native run kept waiting after the Hub declared the attempt over")
+
+	offered := session.awaitHandled(t)
+	require.Equal(t, pairing.BackupClassTryAbort, offered.Class)
+	require.Equal(t, abort.AccountID, offered.AccountID)
+	require.NotNil(t, offered.Abort)
+	require.Equal(t, abort, *offered.Abort)
+}
+
+// A session whose hello did not announce share restore offers no abort to
+// the backup strand: the abort goes to the MPC lane alone.
+func TestNoAbortReachesTheBackupStrandUntilShareRestoreIsAnnounced(t *testing.T) {
+	t.Parallel()
+
+	session := newFakeBackupSession(
+		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, backup.Outcome, error) {
+			return nil, backup.Outcome{}, nil
+		})
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+
+	aborted := make(chan pairing.CeremonyAbort, 1)
+	self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).
+		Run(func(_ context.Context, abort pairing.CeremonyAbort) { aborted <- abort }).Return(nil).Once()
+
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+	self.useBackupSessions(t, session, backupAnnouncement())
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	abort := abortOf()
+	stream.push(t, abortHubFrame(abort))
+	require.Equal(t, abort, waittest.Within(t, aborted, patience, "the abort never reached the MPC lane"))
+	marker(t, stream)
+
+	require.Empty(t, session.rounds(), "an abort reached the backup strand before share restore was announced")
+}
+
+// A hub flooding a session with aborts of attempts the node holds nothing of
+// costs the backup strand at most the lane's capacity in lookups: the rest
+// are dropped at the lane, within the lane's log budget and naming nothing
+// the hub sent, and the MPC lane goes on serving envelopes.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAFloodOfAbortsCostsAtMostTheQueue(t *testing.T) {
+	logs := captureLogs(t)
+
+	release := make(chan struct{})
+	session := newFakeBackupSession(
+		func(_ context.Context, _ pairing.BackupFrame, call int) (*pairing.SignerFrame, backup.Outcome, error) {
+			if call == 1 {
+				<-release
+			}
+
+			return nil, backup.Outcome{}, nil
+		})
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	capacity := self.config.BackupQueueCapacity
+
+	self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).Return(nil).Maybe()
+
+	delivered := make(chan pairing.Envelope, 1)
+	self.mpc.EXPECT().Deliver(mock.Anything, mock.Anything).
+		Run(func(_ context.Context, envelope pairing.Envelope) { delivered <- envelope }).Return(nil, nil).Once()
+
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+	self.useBackupSessions(t, session, restoreAnnouncement())
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	sent := make([]pairing.CeremonyAbort, 0, 1000)
+
+	first := abortOf()
+	sent = append(sent, first)
+	stream.push(t, abortHubFrame(first))
+	session.awaitHandled(t)
+
+	for range 999 {
+		abort := abortOf()
+		sent = append(sent, abort)
+		stream.push(t, abortHubFrame(abort))
+	}
+
+	marker(t, stream)
+	close(release)
+
+	// The strand drains what the lane held; nothing else arrives.
+	require.Eventually(t, func() bool { return len(session.rounds()) == capacity },
+		patience, tick/2, "the strand did not drain what the lane held")
+	stream.push(t, envelopeFrame(0))
+	waittest.Within(t, delivered, patience, "the MPC lane stopped serving envelopes after the flood")
+	require.Len(t, session.rounds(), capacity, "more aborts reached the backup strand than the lane holds")
+
+	drops := 0
+
+	for line := range strings.SplitSeq(logs.String(), "\n") {
+		if strings.Contains(line, "dropping the abort") {
+			drops++
+		}
+
+		for _, abort := range sent[:50] {
+			require.NotContains(t, line, abort.AttemptID.String(), "a log line names the attempt the hub sent")
+			require.NotContains(t, line, abort.AccountID.String(), "a log line names the account the hub sent")
+		}
+
+		require.NotContains(t, line, first.AccountManifestHash, "a log line names the hash the hub sent")
+	}
+
+	require.Equal(t, 8, drops, "the dropped aborts were not logged within the lane's budget")
 }

@@ -182,3 +182,50 @@ func TestTheBackupQueueHoldsAtMostItsCapacity(t *testing.T) {
 
 	require.Equal(t, capacity+9, accepted, "the queue took more frames than it had room for")
 }
+
+// tryAbortOf is the try abort of a fresh attempt of account.
+func tryAbortOf(accountID ids.AccountID) pairing.BackupFrame {
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassTryAbort, AccountID: accountID,
+		Abort: &pairing.CeremonyAbort{
+			AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), AccountID: accountID,
+			AccountManifestHash: vaultHash(0),
+		},
+	}
+}
+
+// A try abort names no vault version, so it takes its turn by its account:
+// the aborts of one account wait behind each other and not behind another
+// account's, and a repeat of a waiting abort replaces it in its place.
+func TestTheBackupQueueServesTryAbortsByTheirAccount(t *testing.T) {
+	t.Parallel()
+
+	queue := newBackupQueue(16)
+	one, other := ids.AccountID(uuid.New()), ids.AccountID(uuid.New())
+
+	first, second, theOther := tryAbortOf(one), tryAbortOf(one), tryAbortOf(other)
+	for _, frame := range []pairing.BackupFrame{first, second, theOther} {
+		require.True(t, queue.offer(frame))
+	}
+
+	repeated := first
+	repeated.Abort = &pairing.CeremonyAbort{
+		AttemptID: first.Abort.AttemptID, AccountID: one, AccountManifestHash: vaultHash(1),
+	}
+	require.True(t, queue.offer(repeated))
+	require.Equal(t, 3, queue.held(), "a repeated abort took a second place")
+
+	served := make([]pairing.BackupFrame, 0, 3)
+	for range 3 {
+		frame := takeNow(t, queue)
+		queue.done(frame.Key())
+
+		served = append(served, frame)
+	}
+
+	require.Equal(t, []pairing.BackupKey{first.Key(), theOther.Key(), second.Key()},
+		[]pairing.BackupKey{served[0].Key(), served[1].Key(), served[2].Key()},
+		"one account's aborts held another account's back")
+	require.Equal(t, vaultHash(1), served[0].Abort.AccountManifestHash,
+		"the later abort did not replace the waiting one")
+}

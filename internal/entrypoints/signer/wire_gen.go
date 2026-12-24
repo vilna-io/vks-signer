@@ -250,7 +250,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	if err != nil {
 		return nil, err
 	}
-	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcement)
+	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcementresponderTransfers, announcement, restoreAnnouncement)
 	backupPlane := announcementresponder2.NewBackupPlane(backupPlaneParams)
 	backupSessions := announcementresponder.ProvideBackupSessions(backupPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
@@ -318,13 +318,13 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations whose window closed. It needs the repositories, the clock and,
-// for the node's own rejection of a later version at its deadline, the
-// custodian and the audit chain it signs, so it is its own injector and
-// shares nothing with the supervisor's graph. The watchdog track arrives from
-// the caller for the reason the supervisor's does: it is registered and armed
-// around this call. A service that refuses to be composed is an error of the
-// boot.
+// invitations, and transfer tries, whose window closed. It needs the
+// repositories, the clock and, for the node's own rejection of a later
+// version at its deadline, the custodian and the audit chain it signs, so it
+// is its own injector and shares nothing with the supervisor's graph. The
+// watchdog track arrives from the caller for the reason the supervisor's
+// does: it is registered and armed around this call. A service that refuses
+// to be composed is an error of the boot.
 func WireExpirySweep(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, cfg config.ExpirySweepConfig, track *watchdog.Track) (*expirysweep.Loop, error) {
 	handle := ProvideHandle(pool)
 	transactionRepo := postgres.NewTransactionRepo(handle)
@@ -358,7 +358,9 @@ func WireExpirySweep(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian
 		return nil, err
 	}
 	versionStore := ProvideExpiryVersions(ownRejections)
-	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, cfg, v, track)
+	transferRepo := postgres.NewTransferRepo(handle)
+	tryStore := ProvideExpiryTries(transferRepo)
+	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, tryStore, cfg, v, track)
 	loop := ProvideExpirySweepLoop(sweeper, cfg)
 	return loop, nil
 }
