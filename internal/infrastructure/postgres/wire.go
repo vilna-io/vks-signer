@@ -24,6 +24,7 @@ var ProviderSet = wire.NewSet(
 	NewCertificateRepo,
 	NewEpochRepo,
 	NewHubPairingRepo,
+	NewHistoryRepo,
 	NewHubSupportRepo,
 	NewMaterialRepo,
 	NewRecoveryKeyRepo,

@@ -1,0 +1,76 @@
+package postgres_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+)
+
+// history is one history row of the account at the key epoch under the
+// vault, its certificate standing in as bytes the repository does not read.
+func history(
+	vaultID ids.VaultID, accountID ids.AccountID, keyEpoch uint64, label string, at time.Time,
+) transfer.History {
+	return transfer.History{
+		AccountID: accountID, KeyEpoch: keyEpoch, VaultID: vaultID, VaultHash: hashOf("version " + label),
+		CertificateHash: hashOf("certificate " + label), File: []byte("certificate file " + label), StoredAt: at,
+	}
+}
+
+// A history row is stored once per account and key epoch: a second insert
+// at the key stores nothing and leaves the first row as it was. Greatest
+// reads the row of the greatest key epoch. The API process cannot read the
+// table at all.
+func TestTheHistoryKeepsOneCertificatePerAccountAndEpoch(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	accepted := store.acceptedVault(t)
+	repo := postgres.NewHistoryRepo(store.worker)
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+
+	put := func(h transfer.History) bool {
+		var stored bool
+
+		store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
+			var err error
+			stored, err = repo.Put(ctx, h)
+
+			return err
+		})
+
+		return stored
+	}
+
+	_, found, err := repo.Greatest(t.Context(), accountID)
+	require.NoError(t, err)
+	require.False(t, found)
+
+	first := history(accepted.VaultID, accountID, 0, "first", store.now)
+	require.True(t, put(first))
+	require.False(t, put(history(accepted.VaultID, accountID, 0, "second", store.now.Add(time.Minute))),
+		"a second certificate of the epoch is not stored")
+
+	greatest, found, err := repo.Greatest(t.Context(), accountID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, first, *greatest)
+
+	later := history(accepted.VaultID, accountID, 2, "later", store.now)
+	require.True(t, put(later))
+
+	greatest, found, err = repo.Greatest(t.Context(), accountID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, later, *greatest)
+
+	_, _, err = postgres.NewHistoryRepo(store.api).Greatest(t.Context(), accountID)
+	require.Error(t, err, "the API process reads no history")
+}

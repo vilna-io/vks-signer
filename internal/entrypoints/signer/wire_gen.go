@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -192,20 +193,30 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
+	historyRepo := postgres.NewHistoryRepo(handle)
+	historiesParams := ProvideHistoriesParams(manager, vaultRepo, vaultVersionRepo, accountRepo, historyRepo, custodian, chains, v)
+	histories, err := transferservice.NewHistories(historiesParams)
+	if err != nil {
+		return nil, err
+	}
+	announcementresponderHistories := ProvideHistories(histories)
+	bool2 := ProvideRestoreAnnounced(announcement)
 	dependencies := announcementresponder2.Dependencies{
-		Vaults:         vaults,
-		Versions:       vaultVersions,
-		AcceptedVaults: versionReader,
-		Accounts:       announcementresponderAccounts,
-		Admissions:     announcementresponderAdmissions,
-		Ceremonies:     announcementresponderCeremonies,
-		Transactions:   transactions,
-		Evidence:       evidence,
-		Execution:      attemptExecution,
-		Closer:         closer,
-		Relay:          relay,
-		Chains:         chains,
-		Now:            v,
+		Vaults:           vaults,
+		Versions:         vaultVersions,
+		AcceptedVaults:   versionReader,
+		Accounts:         announcementresponderAccounts,
+		Admissions:       announcementresponderAdmissions,
+		Ceremonies:       announcementresponderCeremonies,
+		Transactions:     transactions,
+		Evidence:         evidence,
+		Execution:        attemptExecution,
+		Closer:           closer,
+		Histories:        announcementresponderHistories,
+		Relay:            relay,
+		Chains:           chains,
+		Now:              v,
+		RestoreAnnounced: bool2,
 	}
 	worker := announcementresponder2.New(dependencies)
 	controlReactions := announcementresponder.ProvideControlReactions(worker)

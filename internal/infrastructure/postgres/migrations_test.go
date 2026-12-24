@@ -48,6 +48,7 @@ func currentProductTables() []string {
 	)
 	tables = append(tables, vaultVersionTables()...)
 	tables = append(tables, backupTables()...)
+	tables = append(tables, transferTables()...)
 	slices.Sort(tables)
 
 	return tables
@@ -96,6 +97,14 @@ func backupTables() []string {
 		"backup_round_keys",
 		"backup_copies",
 		"backup_pins",
+	}
+}
+
+// transferTables are the tables of transfers of accounts to this node: the
+// final certificates of accounts it holds no state of.
+func transferTables() []string {
+	return []string{
+		"account_history",
 	}
 }
 

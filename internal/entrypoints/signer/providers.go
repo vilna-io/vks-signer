@@ -1,6 +1,7 @@
 package signer
 
 import (
+	"slices"
 	"time"
 
 	"github.com/gokern/watchdog"
@@ -11,12 +12,14 @@ import (
 	"github.com/vilna-io/vks-core/chain/solana"
 	"github.com/vilna-io/vks-core/chain/tron"
 	"github.com/vilna-io/vks-core/protocol"
+	"github.com/vilna-io/vks-core/support"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -328,4 +331,38 @@ func ProvideBackupPlaneParams(
 	return workersannouncementresponder.BackupPlaneParams{
 		Announced: announcement.AnnouncesShareBackups(), Rounds: rounds, Keys: keys,
 	}
+}
+
+// Transfers of accounts to this node. The history of an account the node
+// holds no state of is kept from the control plane's certificates, under the
+// chain set this process serves, and only while the build announces share
+// restore.
+
+// ProvideHistoriesParams composes the history's dependencies.
+func ProvideHistoriesParams(
+	manager *postgres.Manager,
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	accounts *postgres.AccountRepo,
+	histories *postgres.HistoryRepo,
+	custodian *keyprotector.SignerCustodian,
+	chains chain.Set,
+	now func() time.Time,
+) transferservice.HistoriesParams {
+	return transferservice.HistoriesParams{
+		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Histories: histories,
+		Signer: custodian, Chains: chains, Now: now,
+	}
+}
+
+// ProvideHistories binds the history to the announcement responder's port.
+func ProvideHistories(histories *transferservice.Histories) workersannouncementresponder.Histories {
+	return histories
+}
+
+// ProvideRestoreAnnounced tells the announcement responder whether the hello
+// announces share restore: a certificate of an account the node never
+// admitted is kept as history only then.
+func ProvideRestoreAnnounced(announcement pairing.Announcement) bool {
+	return slices.Contains(announcement.Capabilities, support.AccountRestoreV1)
 }

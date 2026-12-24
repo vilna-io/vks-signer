@@ -645,9 +645,25 @@ Table "backup_pins" {
   }
 }
 
+Table "account_history" {
+  "account_id" uuid [not null]
+  "key_epoch" int8 [not null, check: `key_epoch >= 0`]
+  "vault_id" uuid [not null]
+  "vault_hash" text [not null, check: `(char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text)`]
+  "certificate_hash" text [unique, not null, check: `(char_length(certificate_hash) = 71) AND ("left"(certificate_hash, 7) = 'sha256:'::text)`]
+  "certificate_file" bytea [not null, check: `octet_length(certificate_file) >= 1`]
+  "stored_at" timestamptz [not null]
+
+  Indexes {
+    (account_id, key_epoch) [pk, type: btree, name: "account_history_pkey"]
+  }
+}
+
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]
 
 Ref "account_epochs_account_fkey":"accounts"."account_id" <? "account_epochs"."account_id" [delete: restrict]
+
+Ref "account_history_vault_fkey":"vaults"."vault_id" <? "account_history"."vault_id" [delete: restrict]
 
 Ref "accounts_active_certificate_fkey":"account_certificates".("account_id", "key_epoch", "certificate_hash") ?<? "accounts".("account_id", "key_epoch", "active_certificate_hash") [delete: restrict]
 

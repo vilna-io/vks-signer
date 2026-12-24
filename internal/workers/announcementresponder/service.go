@@ -17,6 +17,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -119,6 +120,13 @@ type Certification interface {
 	Activate(ctx context.Context, activation Activation) error
 }
 
+// Histories keeps the final certificate of an account this signer holds no
+// state of as the account's history, the base a later transfer of the
+// account to this signer starts from, and answers what that came to.
+type Histories interface {
+	Record(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Recorded, error)
+}
+
 // Closer applies the Hub's own terminal statement about one account.
 //
 // It is a port beside Ceremonies rather than a method of it because a closure
@@ -192,9 +200,15 @@ type Worker struct {
 	evidence       Evidence
 	execution      AttemptExecution
 	closer         Closer
+	histories      Histories
 	relay          *Relay
 	chains         chain.Set
 	now            func() time.Time
+
+	// restoreAnnounced says whether this build announces share restore. Until
+	// it does, a certificate of an account this signer never admitted is
+	// refused, as it is by a signer that takes no part in transfers.
+	restoreAnnounced bool
 
 	// vaultFrames counts the vault-version frames not taken as ordinary
 	// work, for the budget of their log lines.
@@ -215,9 +229,13 @@ type Dependencies struct {
 	Evidence       Evidence
 	Execution      AttemptExecution
 	Closer         Closer
+	Histories      Histories
 	Relay          *Relay
 	Chains         chain.Set
 	Now            func() time.Time
+
+	// RestoreAnnounced says whether this build announces share restore.
+	RestoreAnnounced bool
 }
 
 func New(deps Dependencies) *Worker {
@@ -232,10 +250,13 @@ func New(deps Dependencies) *Worker {
 		evidence:       deps.Evidence,
 		execution:      deps.Execution,
 		closer:         deps.Closer,
+		histories:      deps.Histories,
 		relay:          deps.Relay,
 		chains:         deps.Chains,
 		now:            deps.Now,
-		vaultFrames:    atomic.Int64{},
+
+		restoreAnnounced: deps.RestoreAnnounced,
+		vaultFrames:      atomic.Int64{},
 	}
 }
 

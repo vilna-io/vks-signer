@@ -52,6 +52,16 @@ type AccountEpoch struct {
 	UpdatedAt     pgtype.Timestamptz `db:"updated_at"`
 }
 
+type AccountHistory struct {
+	AccountID       uuid.UUID          `db:"account_id"`
+	KeyEpoch        int64              `db:"key_epoch"`
+	VaultID         uuid.UUID          `db:"vault_id"`
+	VaultHash       string             `db:"vault_hash"`
+	CertificateHash string             `db:"certificate_hash"`
+	CertificateFile []byte             `db:"certificate_file"`
+	StoredAt        pgtype.Timestamptz `db:"stored_at"`
+}
+
 type AuditEvent struct {
 	EventID            uuid.UUID          `db:"event_id"`
 	SignerID           uuid.UUID          `db:"signer_id"`

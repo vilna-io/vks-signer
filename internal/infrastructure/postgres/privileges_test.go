@@ -777,6 +777,25 @@ func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
 	})
 }
 
+// The history of accounts the node holds no state of is the signer
+// process's alone: it stores and reads rows and never rewrites or deletes
+// one, and the API holds no grant on it.
+//
+//nolint:tparallel // Subtests deliberately share one connection.
+func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+
+	requireExactGrants(t, owner, map[string]map[string]grantsOf{
+		"account_history": {
+			apiRole:    {},
+			signerRole: {selects: true, insert: allColumns(t, owner, "account_history")},
+		},
+	})
+}
+
 // A recovery key is the node's own and is kept as it was issued: neither
 // runtime role may rewrite or delete one, and only the signer process stores
 // one.
