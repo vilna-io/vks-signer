@@ -84,3 +84,75 @@ func CheckAccountManifest(
 
 	return nil
 }
+
+// CheckTransferManifest admits the account manifest of a transfer: a later
+// key epoch of an existing account under the node's target version. It is
+// CheckAccountManifest's rule turned around on the epoch: epoch zero is a key
+// generation, which never comes through this door, and an epoch above zero is
+// what a transfer names. The target is the version the node itself stores
+// under the manifest's hash, re-hashed here for the reason CheckAccountManifest
+// re-hashes the accepted one.
+func CheckTransferManifest(
+	manifest artifacts.AccountManifest, target artifacts.VaultManifest, now time.Time,
+) error {
+	err := manifest.Validate()
+	if err != nil {
+		return werr.Wrap(errors.Join(ErrManifestMismatch, err))
+	}
+
+	if manifest.VaultHash != target.Hash() {
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s names another vault version than the transfer's target",
+			manifest.AccountID,
+		)
+	}
+
+	return checkTransferEpochAndWindow(manifest, now)
+}
+
+// CheckTransferManifestShape makes every check of CheckTransferManifest but
+// the comparison with the target, for a manifest whose version the node does
+// not store yet: what it can judge without the target is judged now, and the
+// comparison runs once the version is found.
+func CheckTransferManifestShape(manifest artifacts.AccountManifest, now time.Time) error {
+	err := manifest.Validate()
+	if err != nil {
+		return werr.Wrap(errors.Join(ErrManifestMismatch, err))
+	}
+
+	return checkTransferEpochAndWindow(manifest, now)
+}
+
+// checkTransferEpochAndWindow refuses a transfer manifest at key epoch zero
+// or above MaxInt64, the bound every column that stores a key epoch holds
+// and Validate does not, and one whose window has elapsed at now.
+func checkTransferEpochAndWindow(manifest artifacts.AccountManifest, now time.Time) error {
+	if manifest.KeyEpoch == 0 {
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s names key epoch zero, which is a key generation and not a transfer",
+			manifest.AccountID,
+		)
+	}
+
+	if manifest.KeyEpoch > math.MaxInt64 {
+		return werr.Wrapf(
+			ErrManifestMismatch,
+			"account %s names a key epoch this signer cannot store",
+			manifest.AccountID,
+		)
+	}
+
+	if now.UnixMilli() >= manifest.ExpiresAtUnixMs {
+		return werr.Wrapf(
+			ErrManifestExpired,
+			"account %s expired at %d and it is now %d",
+			manifest.AccountID,
+			manifest.ExpiresAtUnixMs,
+			now.UnixMilli(),
+		)
+	}
+
+	return nil
+}

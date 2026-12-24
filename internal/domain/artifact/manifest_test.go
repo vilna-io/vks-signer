@@ -135,3 +135,54 @@ func TestAnAccountManifestAboveKeyEpochZeroIsRefused(t *testing.T) {
 	require.Zero(t, fixture.account.KeyEpoch)
 	require.NoError(t, artifact.CheckAccountManifest(fixture.account, fixture.vault, fixture.now))
 }
+
+// A transfer manifest names a later key epoch of an existing account under
+// the node's target version. Epoch zero is a key generation, which this door
+// never admits; an epoch past MaxInt64 could not be stored; another version's
+// hash and an elapsed window are refused as for any account manifest. The
+// shape check makes every one of these checks but the comparison with the
+// target.
+func TestCheckTransferManifest(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	transfer := fixture.account
+	transfer.KeyEpoch = 1
+
+	require.NoError(t, artifact.CheckTransferManifest(transfer, fixture.vault, fixture.now))
+	require.NoError(t, artifact.CheckTransferManifestShape(transfer, fixture.now))
+
+	require.ErrorIs(t,
+		artifact.CheckTransferManifest(transfer, newCertFixture(t).vault, fixture.now),
+		artifact.ErrManifestMismatch, "another target")
+	require.NoError(t, artifact.CheckTransferManifestShape(transfer, fixture.now),
+		"the shape check does not read the target")
+
+	for name, epoch := range map[string]uint64{
+		"epoch zero":       0,
+		"past MaxInt64":    math.MaxInt64 + 1,
+		"the greatest one": math.MaxUint64,
+	} {
+		hostile := transfer
+		hostile.KeyEpoch = epoch
+
+		require.ErrorIs(t, artifact.CheckTransferManifest(hostile, fixture.vault, fixture.now),
+			artifact.ErrManifestMismatch, name)
+		require.ErrorIs(t, artifact.CheckTransferManifestShape(hostile, fixture.now),
+			artifact.ErrManifestMismatch, name)
+	}
+
+	invalid := transfer
+	invalid.AddressFormat = protocol.AddressFormatSolana
+	require.ErrorIs(t, artifact.CheckTransferManifest(invalid, fixture.vault, fixture.now),
+		artifact.ErrManifestMismatch)
+	require.ErrorIs(t, artifact.CheckTransferManifestShape(invalid, fixture.now),
+		artifact.ErrManifestMismatch)
+
+	expiry := time.UnixMilli(transfer.ExpiresAtUnixMs).UTC()
+	require.NoError(t, artifact.CheckTransferManifest(transfer, fixture.vault, expiry.Add(-time.Millisecond)))
+	require.ErrorIs(t, artifact.CheckTransferManifest(transfer, fixture.vault, expiry),
+		artifact.ErrManifestExpired)
+	require.ErrorIs(t, artifact.CheckTransferManifestShape(transfer, expiry),
+		artifact.ErrManifestExpired)
+}

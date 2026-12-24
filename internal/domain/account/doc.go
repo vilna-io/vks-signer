@@ -7,7 +7,8 @@
 // consumer classifies with errors.Is; class 3 is an internal contract violation,
 // never public. Class 2 here: ErrManifestFamilyUnknown, ErrAttemptNotFound,
 // ErrAttemptConflict, ErrAttemptNotRemintable, ErrAttemptStillLive,
-// ErrCertificateConflict, ErrMaterialUnusable. Class 3 here: ErrInvalidAttempt,
+// ErrCertificateConflict, ErrMaterialUnusable,
+// ErrTransferEpochRefused. Class 3 here: ErrInvalidAttempt,
 // ErrInvalidEpoch, ErrInvalidMaterial (a constructor refused data the database
 // or transport already validated), ErrCertificateInvalid, ErrUncappedDeadline,
 // ErrReasonMismatch, and the ErrInvalid<Type> parse refusals of the generated
