@@ -241,3 +241,20 @@ func TestVersionZeroCarriesTheStoredRootAcceptances(t *testing.T) {
 		require.Equal(t, vault.VersionStatusFinal, version.Status)
 	})
 }
+
+// A row awaits its root entry while its first version names seats and none
+// of that version's acceptances are stored: a lineage rebuilt from it would
+// not verify. A row that holds them, one of the first layout, which carries
+// none, and no row at all await nothing.
+func TestARowAwaitsTheRootEntryOnlyWhileItsSeatsLackAcceptances(t *testing.T) {
+	t.Parallel()
+
+	created, entry := newCast(t).firstWithSeats(t)
+
+	require.True(t, rowOf(vault.StateAccepted, created, nil).AwaitsRootEntry())
+	require.False(t, rowOf(vault.StateAccepted, created, &entry).AwaitsRootEntry())
+	require.False(t, firstVersionRow(vault.StateAccepted).AwaitsRootEntry())
+
+	var none *vault.Vault
+	require.False(t, none.AwaitsRootEntry())
+}

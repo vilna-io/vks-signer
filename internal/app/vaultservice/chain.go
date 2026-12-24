@@ -203,8 +203,7 @@ func (u vaultUnit) keepRootEntry(
 	ctx context.Context, memory vault.Memory, row *vault.Vault, root artifacts.LineageEntry, changedAt time.Time,
 ) (vault.Memory, error) {
 	member := row.State == vault.StateAccepted || row.State == vault.StateJoined
-	if !member || row.RootEntry != nil || root.Manifest.Version != artifacts.VaultManifestVersion2 ||
-		root.Manifest.Hash() != row.VaultHash {
+	if !member || !row.AwaitsRootEntry() || root.Manifest.Hash() != row.VaultHash {
 		return memory, nil
 	}
 

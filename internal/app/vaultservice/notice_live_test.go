@@ -859,6 +859,7 @@ func TestAVersionOffAnEarlierChainVersionRecordsAConflict(t *testing.T) {
 	require.Len(t, reports, 1)
 	require.Equal(t, next.Hash(), reports[0].Conflict.OwnVaultHash)
 	require.Equal(t, fork.Hash(), reports[0].Conflict.ConflictingVaultHash)
+	require.Empty(t, live.requester.calls(), "a fork of the first layout asked for a lineage")
 }
 
 // One piece of verified evidence -- a sibling of the node's final version,

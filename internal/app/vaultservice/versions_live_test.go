@@ -1329,12 +1329,15 @@ func TestALineageBeforeTheDecisionStoresNoRootEntry(t *testing.T) {
 	}
 }
 
-// A fork of a vault whose first version names seats is recorded once the
-// node holds that version's acceptances: a forking version that arrives in a
-// notice is rebuilt into a lineage from the stored root, and without one it
-// cannot be, so it changes nothing. A lineage that shows the fork brings the
-// root's acceptances itself: the conflict is recorded and the root kept. One
-// whose root acceptances do not verify is dropped and stores nothing.
+// A fork of a vault whose first version names seats is recorded whether or
+// not the node holds that version's acceptances. A member that holds none
+// answers a notice of a forking version by asking for the vault's lineage and
+// stores nothing; the lineage that shows the fork brings the root's
+// acceptances itself: the root is kept, and the conflict and the holders the
+// fork removed are recorded. One whose root acceptances do not verify is
+// dropped and stores nothing. Once the root is kept, a notice of a further
+// fork is rebuilt into a lineage from it and records the conflict without
+// asking for anything.
 func TestAForkOfAVaultWithSeatsIsRecorded(t *testing.T) {
 	t.Parallel()
 
@@ -1349,8 +1352,9 @@ func TestAForkOfAVaultWithSeatsIsRecorded(t *testing.T) {
 	live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
 	require.Equal(t, map[uint64]string{1: next.Hash()}, live.finals(t, vaultID))
 
-	live.requireNothingChanged(t, unplaced(), fork, pairing.NoticeOutcomeAcceptedByAll,
-		live.acceptedByAll(t, fork)...)
+	live.requireNothingChanged(t, vault.HandledAs(vault.HandlingLineageRequested), fork,
+		pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, fork)...)
+	require.Equal(t, []ids.VaultID{vaultID}, live.requester.calls())
 
 	before := live.snapshot(t)
 	forged := live.forged(t, live.entry(t, first), second)
@@ -1365,6 +1369,8 @@ func TestAForkOfAVaultWithSeatsIsRecorded(t *testing.T) {
 	require.Equal(t, []vault.ChainChange{vault.ChainChangeConflictRecorded}, handled.Changes)
 	require.Equal(t, 1, live.rows(t, "vault_conflicts", ""))
 	require.Equal(t, map[uint64]string{1: next.Hash()}, live.finals(t, vaultID))
+	require.Equal(t, signerIDs(second, third), removedIDs(live.memory(t, vaultID)))
+	require.Len(t, live.reporter.calls(), 1)
 
 	kept := live.vault(t, vaultID).RootEntry
 	require.NotNil(t, kept, "the member dropped the acceptances of its first version")
@@ -1372,8 +1378,10 @@ func TestAForkOfAVaultWithSeatsIsRecorded(t *testing.T) {
 
 	another := successor(t, first, live.now.Add(-2*time.Second), map[uuid.UUID]chainHolder{third.id: live.holder(t)})
 	noticed := live.notify(t, another, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, another)...)
+	require.Equal(t, vault.HandlingNoticeApplied, noticed.Handling)
 	require.Equal(t, []vault.ChainChange{vault.ChainChangeConflictRecorded}, changesOf(noticed))
 	require.Equal(t, 2, live.rows(t, "vault_conflicts", ""))
+	require.Len(t, live.requester.calls(), 1, "a member holding the root asked for a lineage")
 }
 
 // The node's own acceptance of a stored version above the chain's depth is

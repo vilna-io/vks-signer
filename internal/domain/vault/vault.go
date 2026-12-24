@@ -175,11 +175,27 @@ func NewJoining(root artifacts.LineageEntry, now time.Time) *Vault {
 // verification; the storage refuses it then, rather than store a joining
 // root that no lineage rebuilt from the row could verify.
 func RootEntryOf(root artifacts.LineageEntry) *artifacts.LineageEntry {
-	if root.Manifest.Version != artifacts.VaultManifestVersion2 {
+	if !namesSeats(root.Manifest) {
 		return nil
 	}
 
 	return cloneEntry(&root)
+}
+
+// AwaitsRootEntry reports whether the row's first version names seats while
+// the row holds none of that version's acceptances: a lineage rebuilt from
+// the row does not verify then, and only a verified lineage brings them. A
+// first version of the first layout carries no acceptances and awaits
+// nothing; neither does a nil row.
+func (v *Vault) AwaitsRootEntry() bool {
+	return v != nil && v.RootEntry == nil && namesSeats(v.Manifest)
+}
+
+// namesSeats reports whether a version is of the second manifest layout,
+// whose participants hold named seats and whose first version carries every
+// participant's acceptance in a lineage.
+func namesSeats(manifest artifacts.VaultManifest) bool {
+	return manifest.Version == artifacts.VaultManifestVersion2
 }
 
 // cloneEntry copies an entry with its own participant and acceptance
