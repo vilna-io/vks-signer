@@ -54,6 +54,8 @@ docker compose up -d --wait
 
 Use your configured directory instead of `data` if you changed `SIGNER_DATA_PATH`. Compose waits for PostgreSQL, runs the one-shot migrator, waits for worker readiness and starts the API and HTTPS proxy. Neither runtime runs migrations itself. A failed migration prevents the runtimes from starting.
 
+Bound the worker's standard error where it is collected. The worker writes its log there, and the native library it calls can write lines there that no budget of the node limits; a hostile Hub can cause such lines without limit ([what a hostile Hub can do with backups](overview.md#what-a-hostile-hub-can-do-with-backups)). Docker's default `json-file` log driver keeps every line unless `max-size` is set: set `max-size` and `max-file` for the `signer` service, in its `logging` options or as the daemon's default, or use the `local` driver, which rotates by default. Under another service manager, rotate or limit the size of the worker's standard error there.
+
 ## 3. Activate the owner
 
 The worker creates master key and identity first; the API opens them. On a fresh database the API publishes temporary owner credentials to `owner-credentials.txt` with mode 0600 inside the data directory. Read them through a protected operator channel, sign in as `owner`, and complete mandatory activation/password replacement. Protected management endpoints require a session; `/v1/status` is not an unauthenticated readiness probe. Configure optional TOTP according to local policy. Missing or expired credentials require explicit [owner recovery](local-auth-operations.md), not file deletion or database resets.

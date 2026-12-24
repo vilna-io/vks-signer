@@ -157,9 +157,16 @@ updates only their mismatch time; the API capability reads which
 copies are held and their hashes, never a copy's bytes, and nothing of the
 pins.
 
-Every byte string these tables store is bounded by a named check: public
-keys, announcements, signatures, copies, attestations, results and
-certificates are refused when empty or longer than the artifact can be.
+A named check bounds every byte string these tables store but two: recovery
+public keys, in `recovery_keys`, `recovery_keys_seen` and
+`backup_round_keys`, to 1 to 1024 bytes; announcements and attestations to 1
+to 2048 bytes; copies, the node's own on its round row included, to 1 to
+270336 bytes (264 KiB); results to 1 to 16384 bytes; signatures to exactly
+64 bytes and public shares to exactly 33 bytes. Two columns have no upper
+bound in the schema. `backup_rounds.certificate_file` is checked only to be
+non-empty: it is the node's own encoding of an account certificate it
+verified. `recovery_keys.sealed_private_key` has no check: the node produces
+it when it seals its own recovery private key.
 
 The downs of 000029 to 000031 refuse while their tables hold rows.
 

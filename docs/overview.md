@@ -145,7 +145,7 @@ A round is one backup of one account: the Hub starts it (`backup_round_start`) w
 - the round names the node's own current final version of the vault, the node holds a seat in it and has not given that seat up, and the vault is not marked as restored from a backup. A recorded [version conflict](#a-version-conflict) does not stop backups;
 - the round id is a UUIDv7 whose time is at most 24 hours ahead of the node's clock, and it is greater than the id of every round of the account the node took part in;
 - the node stores fewer than 8 attested rounds of the account and version, whatever their order against the rounds it confirmed. A round is attested once the node signed an attestation of its copies ([below](#checking-copies-and-attesting)); see [limits](#limits-and-storage);
-- the account certificate is in order: for an account the node holds, its own active certificate; for one it does not hold, the certificate the start carries, which must verify under the chain families the node serves and name this account and a version of the node's own chain;
+- the account certificate is in order: for an account the node holds, its own active certificate, which must still be its active one when the node stores the round; for one it does not hold, the certificate the start carries, which must verify under the chain families the node serves and name this account and a version of the node's own chain;
 - the node builds the key set itself from the announcements in the start. It verifies each under the identity key it already holds for that holder: from the verified acceptances of its current version, or for a first version from the key generation attestations of the account certificate. The set needs exactly one key per participant of the version, and the node's own entry must be its own recovery key;
 - every other holder's announcement passes the replay rule below.
 
@@ -155,7 +155,7 @@ When the node holds the account with an active share and its seat has the same h
 
 ### Checking copies and attesting
 
-The Hub then relays the holders' copies of the round (`share_backups`). The node checks them only for a round it started, while the round's version is still its current final version. It checks each copy on its own:
+The Hub then relays the holders' copies of the round (`share_backups`). The node checks them only for a round it started, while the round's version is still its current final version, the node holds a seat in that version and has not given it up, the vault is not marked as restored from a backup and, for an account the node holds, its active account certificate is still the one the round started under. It judges these conditions again when it stores the attestation, and when one no longer holds it discards the attestation it signed and stores no copy and no pin. It checks each copy on its own:
 
 - it is signed by its holder under the identity key the node holds for that holder;
 - it is made for this round, account certificate, version and key set;
@@ -173,6 +173,7 @@ An attestation is the node's signed list, by seat and hash, of the copies that p
 The round's result (`backup_round_result`) carries every holder's attestation. A result is never answered. The node confirms the round when all of these hold:
 
 - the round still runs under the node's current final version;
+- the node holds a seat in that version and has not given it up, and the vault is not marked as restored from a backup;
 - every attestation verifies under the identity key that version records for its holder;
 - the attestations all list the same copies;
 - that list is exactly the one the node attested;
@@ -217,7 +218,7 @@ The [at-risk list](#accepting-and-rejecting) of an invitation names in `accounts
 
 A Hub can withhold or delay starts, copies and results, relay only some copies, never send a result, or confirm partial lists, so that rounds stay unconfirmed, accounts stay listed as losing restorability, and an account reaches the [limit](#limits-and-storage) and takes part in no further round of its version. A Hub can also keep the backup strand busy: every start with a fresh round id within the 24-hour lead is admitted and, when the node publishes a copy, costs it one encryption and check of its share. The node stores one started round per account, replacing the earlier one. A frame of copies of which none passes leaves the round started, so it can be sent again, each time costing the node its checks. That work runs on the one backup strand, one frame at a time; a signing ceremony waits at each of its computing steps for at most one backup library call.
 
-The native library can write a line to the worker's standard error for a call that fails, including a copy it refuses. These lines are not part of the worker's log and no log budget limits them.
+The native library can write a line to the worker's standard error for a call that fails, including a copy it refuses and a step of a ceremony that fails. These lines reach the stream the worker writes its log to, but they are not lines of that log, and no budget of the node limits them. A Hub together with one holder that signs copies the library refuses, or a Hub that makes ceremonies fail, can cause such lines without limit. The operator must therefore bound the worker's standard error where it is collected, by rotation or a size limit at the service manager or the container runtime; [first launch](first-launch.md#2-start-the-node) says how for the bundled Compose file.
 
 A Hub cannot:
 
@@ -225,6 +226,6 @@ A Hub cannot:
 - make the node encrypt its share under another version, in a vault it gave its seat up in, or in a vault marked as restored from a backup;
 - make the node attest a copy it did not verify, or confirm a round other than the way the node attested it;
 - make the node delete a copy other than by a confirmation the node itself makes of a newer round that holds the same seat;
-- grow the node's storage or memory without bound: per account and version the limits above hold, a vault has at most 64 versions (sequence 0 to 63), and the queue holds at most its capacity. The audit events are written once per issued key, once per vault and holder for a conflict, once per account and seat for a mismatch, and when an account's confirmed target changes; none is written for a start, a copy, an attestation or a replayed key;
-- end the process: a refused frame is dropped and logged within the session's budget, a failure of the backup work is logged and the session goes on, and a panic on the backup strand ends that session only;
+- grow the node's storage or memory without bound: per account and version the limits above hold, a vault has at most 64 versions (sequence 0 to 63), and the queue holds at most its capacity. The worker's standard error is not covered: the library's lines there are bounded only where the operator collects them (above). The audit events are written once per issued key, once per vault and holder for a conflict, once per account and seat for a mismatch, and when an account's confirmed target changes; none is written for a start, a copy, an attestation or a replayed key;
+- end the process: a refused frame is dropped and logged within the session's log budget, a failure of the backup work is logged and the session goes on, and a panic on the backup strand ends that session only;
 - read a share: copies are encrypted to the holders' recovery keys, and this build never decrypts one.
