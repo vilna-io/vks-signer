@@ -48,6 +48,10 @@ func FirstVersion(t *testing.T, parties []Party, rule accessrule.Rule) artifacts
 	}
 	require.NoError(t, manifest.Validate())
 
+	for _, party := range parties {
+		party.lineages.hold([]artifacts.LineageEntry{{Manifest: manifest, Acceptances: nil}})
+	}
+
 	return manifest
 }
 

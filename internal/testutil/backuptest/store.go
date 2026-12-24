@@ -18,10 +18,24 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
-// The writes below are the ones the product's own services make, through the
-// same repositories, as the database's owner and in one unit each. They skip
-// the audit events those services append beside them: a test about backups
-// reads the rows, and the audit chain's own suites cover the events.
+// The writes below go through the product's own repositories, as the
+// database's owner and in one unit each, and leave the rows the product's
+// services leave, with these differences, which a test that reads those rows
+// must know:
+//
+//   - no audit event is appended beside any of them;
+//   - a kept holder's successor is inserted final directly. The product first
+//     stores it pending with a replacement invitation, records its
+//     participants as known with origin accepted_proposal when the managers
+//     accept, and only then makes it final, so a kept holder here has no
+//     invitation and no accepted_proposal rows for the version;
+//   - a vault's first version is accepted with a fresh signature of the
+//     party's API custodian, made when the node is stored.
+//
+// A newcomer's join follows the product's steps: the lineage stored for the
+// proposal, the proposal pending with its invitation, the managers'
+// acceptance (the newcomer's own one from the entry), the participants known
+// from it, and the lineage made final behind the proposal once it verifies.
 
 // StoreNode writes into db what the node self holds after it took part in
 // certified: its identity; the vault row of version, the vault's first version,
@@ -36,23 +50,16 @@ func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.
 	handle := postgres.NewHandle(db.Pool(t))
 	vaultID := ids.VaultID(version.VaultID)
 
-	bundle, found, err := self.identities.Get(t.Context())
-	require.NoError(t, err)
-	require.True(t, found)
-
 	material := sealedMaterial(t, self, certified, instant)
 	certificate := storedCertificate(t, self, certified, instant)
 	accepted := acceptedVault(t, self, version, instant)
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
-		inserted, insertErr := postgres.NewIdentityRepo(handle).Insert(ctx, bundle)
-		require.NoError(t, insertErr)
-		require.True(t, inserted, "the database already holds a node")
-
+		storeIdentity(ctx, t, handle, self)
 		storeAcceptedVault(ctx, t, handle, accepted)
 		storeAccount(ctx, t, handle, vaultID, certified, instant)
 
-		inserted, insertErr = postgres.NewMaterialRepo(handle).Insert(ctx, material)
+		inserted, insertErr := postgres.NewMaterialRepo(handle).Insert(ctx, material)
 		require.NoError(t, insertErr)
 		require.True(t, inserted)
 
@@ -227,165 +234,6 @@ func activate(
 	affected, err = accounts.UpdateProjection(ctx, row)
 	require.NoError(t, err)
 	require.Equal(t, int64(1), affected)
-}
-
-// StoreFinalSuccessor stores entry as self's final version of its vault, as
-// the node stores a version every participant accepted. A node that holds the
-// version before it (StoreNode, or an earlier StoreFinalSuccessor) moves its
-// chain one version deeper onto it. A newcomer, which holds nothing of the
-// vault in db yet, stores the vault as joined at entry, rooted at the version
-// entry follows, with its managers' acceptance of the invitation; it must be
-// the newcomer Successor made entry for, and that version must be the
-// vault's first.
-func StoreFinalSuccessor(t *testing.T, db *pgtest.Database, self Party, entry artifacts.LineageEntry) {
-	t.Helper()
-
-	instant := now()
-	handle := postgres.NewHandle(db.Pool(t))
-	vaultID := ids.VaultID(entry.Manifest.VaultID)
-	versions := postgres.NewVaultVersionRepo(handle)
-
-	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
-		row, held, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, vaultID)
-		require.NoError(t, err)
-
-		var (
-			previous artifacts.VaultManifest
-			roots    []artifacts.VaultManifest
-		)
-
-		if held {
-			current, onChain, currentErr := versions.CurrentFinal(ctx, vaultID)
-			require.NoError(t, currentErr)
-			require.True(t, onChain, "the node's chain of the vault reaches no final version")
-			require.Equal(t, current.VaultHash, entry.Manifest.PreviousVaultHash,
-				"the version does not follow the node's current final version")
-
-			previous = current.Manifest
-
-			advance(ctx, t, handle, row, entry, instant)
-		} else {
-			previous = join(ctx, t, handle, self, entry, instant)
-			roots = []artifacts.VaultManifest{previous}
-		}
-
-		recordParticipants(ctx, t, versions, vaultID, previous, entry, roots, instant)
-
-		return nil
-	}))
-}
-
-// advance stores entry final and moves the node's chain onto it.
-func advance(
-	ctx context.Context, t *testing.T, handle postgres.Handle, row *vault.Vault, entry artifacts.LineageEntry,
-	instant time.Time,
-) {
-	t.Helper()
-
-	require.NoError(t, postgres.NewVaultVersionRepo(handle).InsertVersion(ctx,
-		versionOf(entry, vault.VersionStatusFinal, instant)))
-
-	affected, err := postgres.NewVaultRepo(handle).AdvanceFinal(ctx, row.VaultID, entry.Manifest.Sequence, instant)
-	require.NoError(t, err)
-	require.Equal(t, int64(1), affected, "the node's chain did not move onto the version")
-}
-
-// join stores the vault as a newcomer joins it: the row joining at the root,
-// the version invited and accepted by the node's managers, then final, and
-// the row joined at its depth. It returns the root.
-func join(
-	ctx context.Context,
-	t *testing.T,
-	handle postgres.Handle,
-	self Party,
-	entry artifacts.LineageEntry,
-	instant time.Time,
-) artifacts.VaultManifest {
-	t.Helper()
-
-	hash := entry.Manifest.Hash()
-
-	root, shown := self.lineages.previousOf(hash)
-	require.True(t, shown, "party %s was not invited to the version", self.ID)
-	require.Equal(t, artifacts.VaultManifestVersion1, root.Version,
-		"the fixture joins a newcomer from the vault's first version only")
-
-	vaults := postgres.NewVaultRepo(handle)
-	versions := postgres.NewVaultVersionRepo(handle)
-
-	inserted, err := vaults.InsertJoining(ctx, vault.NewJoining(root, instant))
-	require.NoError(t, err)
-	require.True(t, inserted)
-
-	require.NoError(t, versions.InsertVersion(ctx, versionOf(entry, vault.VersionStatusPending, instant)))
-
-	invitation := vault.Invitation{
-		InvitationID: ids.NewInvitationID(), VaultID: ids.VaultID(root.VaultID), VaultHash: hash,
-		Kind: vault.InvitationKindReplacement, State: vault.InvitationStatePending,
-		Manager: nil, NodeRejection: nil, Revocation: nil,
-		ExpiredAt: null.Null[time.Time]{}, ExpiryNotice: nil,
-		ExpiresAt:  time.UnixMilli(entry.Manifest.ExpiresAtUnixMs).UTC(),
-		ReceivedAt: instant, CreatedAt: instant, UpdatedAt: instant,
-	}
-	require.NoError(t, versions.InsertInvitation(ctx, invitation))
-
-	decision := vaultAcceptance(t, self, hash, instant.UnixMilli()).Acceptance
-	signed := artifact.Signed{Canonical: decision.Canonical(), IdentitySignature: decision.IdentitySignature}.Encode()
-	invitation.State = vault.InvitationStateAccepted
-	invitation.Manager = &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: signed,
-		ArtifactHash: artifact.Hash(signed), DecidedAt: instant,
-	}
-
-	affected, err := versions.SetManagerDecision(ctx, invitation)
-	require.NoError(t, err)
-	require.Equal(t, int64(1), affected)
-
-	affected, err = versions.SetVersionStatus(ctx, invitation.VaultID, hash, vault.VersionStatusFinal,
-		null.Null[vault.WithdrawalCause]{}, &entry, instant)
-	require.NoError(t, err)
-	require.Equal(t, int64(1), affected)
-
-	affected, err = vaults.JoinChain(ctx, invitation.VaultID, entry.Manifest.Sequence, instant)
-	require.NoError(t, err)
-	require.Equal(t, int64(1), affected, "the vault did not join the node's chain")
-
-	return root
-}
-
-// recordParticipants records what the version's becoming final makes known:
-// its participants, those of the roots a newcomer joined through, and the
-// holders it removed.
-func recordParticipants(
-	ctx context.Context,
-	t *testing.T,
-	versions *postgres.VaultVersionRepo,
-	vaultID ids.VaultID,
-	previous artifacts.VaultManifest,
-	entry artifacts.LineageEntry,
-	roots []artifacts.VaultManifest,
-	instant time.Time,
-) {
-	t.Helper()
-
-	known := make([]vault.KnownParticipant, 0, (len(roots)+1)*len(entry.Manifest.Participants))
-	for _, root := range roots {
-		known = append(known, knownFrom(root)...)
-	}
-
-	known = append(known, knownFrom(entry.Manifest)...)
-
-	require.NoError(t, versions.AddKnown(ctx, vaultID, known, instant))
-
-	removed := make([]vault.RemovedParticipant, 0, 1)
-	for _, holder := range vault.RemovedBy(previous, entry.Manifest) {
-		removed = append(removed, vault.RemovedParticipant{
-			SignerID: ids.SignerID(holder.SignerID), IdentityFingerprint: holder.IdentityKeyFingerprint,
-			EncryptionFingerprint: holder.EncryptionKeyFingerprint, RemovedByVaultHash: entry.Manifest.Hash(),
-		})
-	}
-
-	require.NoError(t, versions.AddRemoved(ctx, vaultID, removed, instant))
 }
 
 func knownFrom(version artifacts.VaultManifest) []vault.KnownParticipant {

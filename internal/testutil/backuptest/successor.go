@@ -20,12 +20,21 @@ import (
 // version signs its acceptance with its own identity, so the entry passes
 // VerifyAcceptances.
 //
-// The newcomer and every kept holder remember that the version follows
-// previous: StoreFinalSuccessor joins the newcomer to the vault through it.
+// previous must be a version the kept holders hold: FirstVersion, or an
+// earlier Successor they were seated in. Every holder of the new version
+// then knows the lineage from the vault's first version up to it, and the
+// newcomer alone is invited on the lineage up to previous, through which
+// StoreFinalSuccessor joins it to the vault. Seats can be replaced in a row
+// this way, the same seat included.
 func Successor(
 	t *testing.T, previous artifacts.VaultManifest, keep []Party, newcomer Party, replaces ids.SignerID,
 ) artifacts.LineageEntry {
 	t.Helper()
+
+	require.NotEmpty(t, keep, "a successor keeps at least one holder")
+
+	base, held := keep[0].lineages.lineageOf(previous.Hash())
+	require.True(t, held, "party %s does not hold the version the successor follows", keep[0].ID)
 
 	instant := now()
 	next := artifacts.VaultManifest{
@@ -67,10 +76,18 @@ func Successor(
 
 	for _, holder := range holders {
 		entry.Acceptances = append(entry.Acceptances, vaultAcceptance(t, holder, next.Hash(), instant.UnixMilli()))
-		holder.lineages.remember(entry, previous)
 	}
 
 	require.NoError(t, entry.VerifyAcceptances())
+
+	lineage := append(slices.Clone(base), entry)
+	require.NoError(t, artifacts.VerifyLineage(lineage))
+
+	for _, holder := range holders {
+		holder.lineages.hold(lineage)
+	}
+
+	newcomer.lineages.invite(next.Hash(), base)
 
 	return entry
 }

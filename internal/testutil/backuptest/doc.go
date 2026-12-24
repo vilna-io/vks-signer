@@ -16,6 +16,14 @@
 // ceremony's parties on one backend can end up waiting on each other inside a
 // library call.
 //
+// A stored node has rows only where StoreNode and StoreFinalSuccessor say.
+// Tables a production node also has rows in stay empty, and a test that
+// counts or reads them seeds them itself: audit_events (no event is
+// appended), ceremony_attempts (no key generation or activation attempt is
+// recorded), hub_pairing (the node is paired with no hub), vault_invitations
+// of a kept holder (its successors carry no invitation), and
+// vault_known_participants of origin accepted_proposal for a kept holder.
+//
 // Nothing in the package takes a database of its own: StoreNode and
 // StoreFinalSuccessor write into the one a test hands them, so a test holds
 // exactly the databases it asks pgtest for.

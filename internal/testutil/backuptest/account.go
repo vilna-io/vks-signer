@@ -139,7 +139,7 @@ func generateKey(
 	errs := make([]error, len(parties))
 
 	runAll(t, len(parties), func(i int) {
-		results[i], errs[i] = parties[i].Backend.CreateShare(t.Context(), cbmpc.CreateShareRequest{
+		results[i], errs[i] = parties[i].createShare(t.Context(), cbmpc.CreateShareRequest{
 			Self: parties[i].ID, Roster: roster, Version: version, Suite: suite,
 		}, transports[parties[i].ID])
 	})
@@ -246,7 +246,7 @@ func activationTest(
 
 	runAll(t, len(members), func(i int) {
 		party := signers[i]
-		signatures[i], errs[i] = party.Backend.SignDigests(t.Context(), cbmpc.SignDigestsRequest{
+		signatures[i], errs[i] = party.signDigests(t.Context(), cbmpc.SignDigestsRequest{
 			Self: party.ID, Quorum: members, Version: version, Suite: suite, MaterialSuite: suite,
 			Requests: []chain.SigningRequest{{Index: 0, Message: digest[:], Label: "activation self-test"}},
 		}, shares[party.ID], transports[party.ID])

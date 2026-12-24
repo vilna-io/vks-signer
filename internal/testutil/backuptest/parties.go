@@ -11,8 +11,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/chain"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
@@ -77,8 +79,25 @@ func newParty(t *testing.T) Party {
 		Identity:   identity,
 		decisions:  decisions,
 		identities: store,
-		lineages:   &lineageMemory{mu: sync.Mutex{}, previous: map[string]artifacts.VaultManifest{}},
+		lineages:   newLineageMemory(),
 	}
+}
+
+// createShare runs the party's side of a key generation on its own backend.
+// Every ceremony of the fixture reaches a backend through these two methods
+// only, so no party can run on another's.
+func (p Party) createShare(
+	ctx context.Context, request mpc.CreateShareRequest, transport cbmpc.Transport,
+) (mpc.CreateShareResult, error) {
+	return p.Backend.CreateShare(ctx, request, transport) //nolint:wrapcheck // the caller asserts the error.
+}
+
+// signDigests runs the party's side of a signing ceremony with its share,
+// on its own backend.
+func (p Party) signDigests(
+	ctx context.Context, request mpc.SignDigestsRequest, share mpc.Material, transport cbmpc.Transport,
+) ([]chain.Signature, error) {
+	return p.Backend.SignDigests(ctx, request, share, transport) //nolint:wrapcheck // the caller asserts the error.
 }
 
 // participant is how a vault version pins the party: by its two real
@@ -139,27 +158,58 @@ func (s *identityStore) Insert(_ context.Context, bundle *domainsigner.Bundle) (
 	return true, nil
 }
 
-// lineageMemory is what a party was shown of the versions it was invited
-// to: the version each one follows, by the invited version's hash. A
-// newcomer joins a vault through it, because the lineage entry of a version
-// names its predecessor by hash alone.
+// lineageMemory is what a party knows of its vaults' lineages, outside any
+// database: for every version it holds, the lineage from the vault's first
+// version up to that version (known); and for every version it was invited to
+// as a newcomer, the lineage up to the version it follows (invited), as its
+// invitation carries it. A lineage entry names its predecessor by hash alone,
+// so Successor builds the next lineage from what a kept holder knows, and a
+// newcomer joins a vault through what it was invited with.
 type lineageMemory struct {
-	mu       sync.Mutex
-	previous map[string]artifacts.VaultManifest
+	mu      sync.Mutex
+	known   map[string][]artifacts.LineageEntry
+	invited map[string][]artifacts.LineageEntry
 }
 
-func (m *lineageMemory) remember(entry artifacts.LineageEntry, previous artifacts.VaultManifest) {
+func newLineageMemory() *lineageMemory {
+	return &lineageMemory{
+		mu: sync.Mutex{}, known: map[string][]artifacts.LineageEntry{}, invited: map[string][]artifacts.LineageEntry{},
+	}
+}
+
+// hold records lineage, whose last entry is a version the party holds.
+func (m *lineageMemory) hold(lineage []artifacts.LineageEntry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	m.previous[entry.Manifest.Hash()] = previous
+	m.known[lineage[len(lineage)-1].Manifest.Hash()] = slices.Clone(lineage)
 }
 
-func (m *lineageMemory) previousOf(vaultHash string) (artifacts.VaultManifest, bool) {
+// lineageOf is the lineage up to the held version with vaultHash.
+func (m *lineageMemory) lineageOf(vaultHash string) ([]artifacts.LineageEntry, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	previous, ok := m.previous[vaultHash]
+	lineage, ok := m.known[vaultHash]
 
-	return previous, ok
+	return slices.Clone(lineage), ok
+}
+
+// invite records that the party was invited, as a newcomer, to the version
+// with vaultHash on lineage, which ends at the version it follows.
+func (m *lineageMemory) invite(vaultHash string, lineage []artifacts.LineageEntry) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	m.invited[vaultHash] = slices.Clone(lineage)
+}
+
+// invitation is the lineage the party was invited to vaultHash on.
+func (m *lineageMemory) invitation(vaultHash string) ([]artifacts.LineageEntry, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	lineage, ok := m.invited[vaultHash]
+
+	return slices.Clone(lineage), ok
 }
