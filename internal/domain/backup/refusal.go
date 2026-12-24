@@ -15,8 +15,9 @@ package backup
 //     ahead of the node's clock;
 //   - round_id_lower: the round id is not greater than the greatest round id
 //     the node saw for the account;
-//   - round_limit: the account already has MaxUnconfirmedRounds attested
-//     rounds of the version newer than its newest confirmed one;
+//   - round_limit: the node already stores MaxUnconfirmedRounds attested
+//     rounds of the account and version, older or newer than its newest
+//     confirmed one;
 //   - account_unknown: the node holds the account in another vault;
 //   - certificate_missing: the node's own account has no active
 //     certificate, or the frame carries none for a holder without the

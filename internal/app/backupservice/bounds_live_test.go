@@ -119,6 +119,112 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 			live.count(t, "SELECT count(*) FROM backup_rounds"), live.count(t, "SELECT count(*) FROM backup_copies"))
 	})
 
+	// Three times over, with honest holders, the hub runs seven full rounds,
+	// one round in which it relays the node's own copy alone and has every
+	// holder confirm that list, then one more full round; a start it cannot
+	// make is refused for the round limit. A confirmed list deletes the
+	// older copies of the seats it names, and nothing else, so after the
+	// first time the node holds, of three seats:
+	//   - rounds 1 to 7 attested, each with the copies of A and C (14): the
+	//     confirmed round 8 deleted their copies of B, the seat it names;
+	//   - round 8 confirmed, with B's copy (1);
+	//   - round 9 attested, with every seat's copy (3);
+	// 18 copies in 9 round rows, 8 attested rounds holding copies. Every
+	// later start is refused, so the second and third time change nothing.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("partial confirmations", func(t *testing.T) {
+		const (
+			cycles     = 3
+			fullBefore = backup.MaxUnconfirmedRounds - 1
+		)
+
+		live := newWorld(t)
+		alice, carol := live.all[0], live.all[2]
+		current := live.current.Hash()
+
+		attestedOf := func() int {
+			return live.count(t, `SELECT count(*) FROM backup_rounds
+				WHERE state = 'attested' AND vault_hash = $1`, current)
+		}
+
+		// full takes part in a round with every seat's copy, or is refused
+		// for the round limit.
+		full := func() {
+			frame := live.frame(t)
+			outcome := live.start(t, frame)
+
+			if outcome.Refused {
+				require.Equal(t, backup.RefusalRoundLimit, outcome.Reason)
+
+				return
+			}
+
+			round, found := live.storedRound(t, live.account.ID, frame.RoundID)
+			require.True(t, found)
+
+			attested := live.verify(t, copiesFrame(round,
+				live.copyOf(t, alice, round), ownCopy(t, round), live.copyOf(t, carol, round)))
+			require.False(t, attested.Refused, "refused: %s", attested.Reason)
+		}
+
+		for cycle := range cycles {
+			for range fullBefore {
+				full()
+				require.LessOrEqual(t, attestedOf(), backup.MaxUnconfirmedRounds)
+			}
+
+			frame := live.frame(t)
+			if outcome := live.start(t, frame); outcome.Refused {
+				require.Equal(t, backup.RefusalRoundLimit, outcome.Reason)
+			} else {
+				round, found := live.storedRound(t, live.account.ID, frame.RoundID)
+				require.True(t, found)
+
+				attested := live.verify(t, copiesFrame(round, ownCopy(t, round)))
+				require.False(t, attested.Refused, "refused: %s", attested.Reason)
+
+				stored, _ := live.storedRound(t, live.account.ID, frame.RoundID)
+				live.confirmedHonestly(t, stored)
+			}
+
+			full()
+
+			require.Equal(t, backup.MaxUnconfirmedRounds, attestedOf(), "cycle %d", cycle)
+			require.Equal(t, 18, live.count(t, "SELECT count(*) FROM backup_copies"), "cycle %d", cycle)
+			require.Equal(t, 9, live.count(t, "SELECT count(*) FROM backup_rounds"), "cycle %d", cycle)
+			require.Equal(t, 1, live.count(t, "SELECT count(*) FROM backup_rounds WHERE state = 'confirmed'"))
+			requireRefused(t, live.start(t, live.frame(t)), backup.RefusalRoundLimit)
+		}
+
+		require.Equal(t, 1, live.eventsOf(t, "backup_round_confirmed"))
+		t.Logf("attested rounds %d, copies %d, round rows %d", attestedOf(),
+			live.count(t, "SELECT count(*) FROM backup_copies"), live.count(t, "SELECT count(*) FROM backup_rounds"))
+	})
+
+	// Nine rounds, each attested and confirmed with the copy of one seat, the
+	// seats taken in turn A, B, C: confirmed rounds are never counted against
+	// the limit, yet each confirmation deletes the older copies of its seat,
+	// and the round it empties goes. From the third round on the node holds
+	// the three newest confirmed rounds, one copy each, one per seat.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("confirmations of one seat in turn", func(t *testing.T) {
+		const rounds = 9
+
+		live := newWorld(t)
+		parties := []backuptest.Party{live.all[0], live.self, live.all[2]}
+
+		for index := range rounds {
+			round := live.attestedWith(t, parties[index%len(parties)])
+			live.confirmedHonestly(t, round)
+
+			held := min(index+1, len(parties))
+			require.Equal(t, held, live.count(t, "SELECT count(*) FROM backup_rounds"))
+			require.Equal(t, held, live.count(t, "SELECT count(*) FROM backup_rounds WHERE state = 'confirmed'"))
+			require.Equal(t, held, live.count(t, "SELECT count(*) FROM backup_copies"))
+			require.Equal(t, 1, live.copiesPerSeat(t), "a seat holds more than one copy")
+		}
+	})
+
 	// One holder announces issue after issue, each thirteen hours after the
 	// last, and under every issue a second key of the same issue: the node
 	// keeps one announcement row per other holder and records the conflict

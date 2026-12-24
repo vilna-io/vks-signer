@@ -6,8 +6,13 @@ import "time"
 // and the delays the node waits by its own clock.
 const (
 	// MaxUnconfirmedRounds is how many attested rounds of an account's
-	// current vault version, newer than the newest round the node confirmed,
-	// it keeps copies of. A round beyond them is refused (RefusalRoundLimit).
+	// current vault version the node stores, whatever their order against
+	// the newest round it confirmed. Once that many hold copies, a start of
+	// a further round of the version is refused (RefusalRoundLimit) until a
+	// confirmation confirms or empties one of them: a confirmed round is not
+	// counted, and a round left without a copy is deleted. An honest hub spends at
+	// most four rounds per account and version, so it does not reach the
+	// limit.
 	MaxUnconfirmedRounds = 8
 
 	// IssueRaiseInterval is the shortest time, by the node's clock, between

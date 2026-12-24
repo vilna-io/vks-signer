@@ -162,9 +162,14 @@ func currentFor(memory vault.Memory, vaultHash string, self ids.SignerID) (vault
 }
 
 // roundAdmitted judges the frame's round id against the greatest the node
-// saw for the account, and the account's attested rounds of the version
-// newer than its newest confirmed one against the limit. An account whose
-// backup record names another vault is refused.
+// saw for the account, and every attested round of the account and version
+// the node stores against the limit, whatever its order against the newest
+// confirmed one: a confirmed list need not name every seat, and an older
+// attested round keeps the copies of the seats it does not name. Once
+// MaxUnconfirmedRounds attested rounds of the version hold copies, the node
+// takes no further round of that version for the account until a
+// confirmation confirms or empties one of them. An account whose backup record names
+// another vault is refused.
 func (r *Rounds) roundAdmitted(
 	ctx context.Context, frame pairing.BackupFrame, vaultID ids.VaultID, vaultHash string, now time.Time,
 ) error {
@@ -182,8 +187,7 @@ func (r *Rounds) roundAdmitted(
 		return refuse(reason)
 	}
 
-	unconfirmed, err := r.backups.CountUnconfirmed(ctx, frame.AccountID, vaultHash,
-		record.ConfirmedRoundID.Or(ids.RoundID{}))
+	unconfirmed, err := r.backups.CountUnconfirmed(ctx, frame.AccountID, vaultHash)
 	if err != nil {
 		return werr.Wrapf(err, "counting the account's unconfirmed rounds")
 	}

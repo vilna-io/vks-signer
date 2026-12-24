@@ -374,10 +374,10 @@ func TestDeleteStartedRemovesOnlyTheStartedRound(t *testing.T) {
 		"only the attested round's key set is left")
 }
 
-// The bound on unconfirmed rounds counts the attested rounds of one version
-// whose id is greater than the bound: neither a started nor a confirmed
-// round, another version's or an older one.
-func TestCountUnconfirmedCountsOnlyAttestedRoundsOfTheVersionAfterTheBound(t *testing.T) {
+// The bound on unconfirmed rounds counts every stored attested round of one
+// version, older or newer than a confirmed one: neither a started nor a
+// confirmed round, nor another version's.
+func TestCountUnconfirmedCountsEveryAttestedRoundOfTheVersion(t *testing.T) {
 	t.Parallel()
 
 	store := newBackupStore(t)
@@ -385,6 +385,7 @@ func TestCountUnconfirmedCountsOnlyAttestedRoundsOfTheVersionAfterTheBound(t *te
 	current := hashOf("version one")
 	previous := hashOf("version zero")
 
+	fixture.attested(t, roundAt(1), current, "a-seat")
 	fixture.attested(t, roundAt(2), current, "a-seat")
 	fixture.confirm(t, roundAt(2))
 	fixture.attested(t, roundAt(3), current, "a-seat")
@@ -393,17 +394,9 @@ func TestCountUnconfirmedCountsOnlyAttestedRoundsOfTheVersionAfterTheBound(t *te
 	fixture.attested(t, roundAt(6), current, "a-seat")
 	fixture.start(t, roundAt(7), current)
 
-	count := func(after ids.RoundID) int64 {
-		counted, err := store.backups.CountUnconfirmed(t.Context(), fixture.account, current, after)
-		require.NoError(t, err)
-
-		return counted
-	}
-
-	require.Equal(t, int64(3), count(ids.RoundID{}), "every attested round of the version")
-	require.Equal(t, int64(3), count(roundAt(2)))
-	require.Equal(t, int64(2), count(roundAt(3)), "the bound itself is not counted")
-	require.Equal(t, int64(0), count(roundAt(6)))
+	counted, err := store.backups.CountUnconfirmed(t.Context(), fixture.account, current)
+	require.NoError(t, err)
+	require.Equal(t, int64(4), counted, "rounds 1, 3, 5 and 6")
 }
 
 func (f *accountRounds) deleteOlder(t *testing.T, roundID ids.RoundID, seats ...string) int64 {

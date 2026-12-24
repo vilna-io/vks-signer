@@ -141,7 +141,7 @@ type BackupStore interface {
 	Round(ctx context.Context, accountID ids.AccountID, roundID ids.RoundID) (backup.Round, bool, error)
 	InsertRound(ctx context.Context, round backup.Round) error
 	DeleteStarted(ctx context.Context, accountID ids.AccountID) (int64, error)
-	CountUnconfirmed(ctx context.Context, accountID ids.AccountID, vaultHash string, after ids.RoundID) (int64, error)
+	CountUnconfirmed(ctx context.Context, accountID ids.AccountID, vaultHash string) (int64, error)
 }
 
 // CopyStore keeps the copies of a round the node verified and the pin of

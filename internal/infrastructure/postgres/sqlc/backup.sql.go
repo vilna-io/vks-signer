@@ -444,17 +444,20 @@ FROM backup_rounds
 WHERE account_id = $1
   AND state = 'attested'
   AND vault_hash = $2
-  AND round_id > $3
 `
 
 type BackupRoundCountUnconfirmedParams struct {
 	AccountID uuid.UUID `db:"account_id"`
 	VaultHash string    `db:"vault_hash"`
-	After     uuid.UUID `db:"after"`
 }
 
+// The account's stored attested rounds of one vault version, whatever their
+// order against the newest round the node confirmed: a copy goes only when a
+// newer confirmed round holds a copy of the same seat, so an older attested
+// round may keep copies for good, and every stored one counts. The primary
+// key's account prefix serves it, and an account holds few rounds.
 func (q *Queries) BackupRoundCountUnconfirmed(ctx context.Context, db DBTX, arg BackupRoundCountUnconfirmedParams) (int64, error) {
-	row := db.QueryRow(ctx, backupRoundCountUnconfirmed, arg.AccountID, arg.VaultHash, arg.After)
+	row := db.QueryRow(ctx, backupRoundCountUnconfirmed, arg.AccountID, arg.VaultHash)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

@@ -383,10 +383,9 @@ func TestRoundIdentifiersAreVersionSevenAndBounded(t *testing.T) {
 	requirePublished(t, live.start(t, withID(backuptest.RoundID(t, now.Add(backup.MaxRoundIDLead)))))
 }
 
-// The node keeps at most eight attested rounds of a version newer than the
-// account's newest confirmed round: the ninth start is refused, a
-// confirmation makes room for one more, and a new final version starts the
-// count again.
+// The node keeps at most eight attested rounds of a version: the ninth start
+// is refused, a confirmation makes room for one more, as a confirmed round
+// is not counted, and a new final version starts the count again.
 func TestTheNodeTakesPartInAtMostEightUnconfirmedRoundsPerVersion(t *testing.T) {
 	t.Parallel()
 
@@ -414,6 +413,44 @@ func TestTheNodeTakesPartInAtMostEightUnconfirmedRoundsPerVersion(t *testing.T) 
 
 	live.succeed(t)
 	requirePublished(t, live.start(t, live.frame(t)))
+}
+
+// A confirmed round whose list names one seat deletes the older copies of
+// that seat alone: the older attested rounds keep the other seats' copies,
+// and they still count against the limit. With seven full rounds and the
+// confirmed one stored, one more round is taken part in, and the start after
+// it is refused.
+func TestAttestedRoundsOlderThanAConfirmedOneCountAgainstTheLimit(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice, carol := live.all[0], live.all[2]
+
+	full := make([]backup.Round, 0, backup.MaxUnconfirmedRounds-1)
+	for range backup.MaxUnconfirmedRounds - 1 {
+		full = append(full, live.attestedWith(t, alice, live.self, carol))
+	}
+
+	partial := live.attestedWith(t, live.self)
+	live.confirmedHonestly(t, partial)
+
+	kept := sortedSeats(live.seatOf(t, alice), live.seatOf(t, carol))
+
+	for _, round := range full {
+		stored, found := live.storedRound(t, round.AccountID, round.RoundID)
+		require.True(t, found)
+		require.Equal(t, backup.RoundStateAttested, stored.State)
+
+		seats := make([]string, 0, len(kept))
+		for _, held := range live.copiesOf(t, round) {
+			seats = append(seats, held.Seat)
+		}
+
+		require.Equal(t, kept, sortedSeats(seats...), "an older round lost a seat the confirmed list does not name")
+	}
+
+	live.attestedWith(t, alice, live.self, carol)
+	requireRefused(t, live.start(t, live.frame(t)), backup.RefusalRoundLimit)
 }
 
 // A start of a round the node stored is answered with the stored copy,
