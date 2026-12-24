@@ -218,13 +218,16 @@ func (s *Service) decideLater(
 
 // answerCommitted answers a decision this call committed with the
 // invitation as a read after the commit shows it. The decision stands
-// whatever the read answers: a read that fails is reported as it failed.
+// whatever the read answers. A read that fails is answered as decidedLater
+// answers a repeat of the decision whose read fails: backend.failure joined
+// to the cause, so the first answer and every retry carry one class.
 func (s *Service) answerCommitted(
 	ctx context.Context, invitationID ids.InvitationID, self ids.SignerID, decision string,
 ) (InvitationResp, error) {
 	resp, err := s.readInvitation(ctx, invitationID, null.From(vault.InvitationKindReplacement), null.From(self))
 	if err != nil {
-		return InvitationResp{}, werr.Wrapf(err, "%s is recorded; reading the invitation to answer with", decision)
+		return InvitationResp{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err),
+			"%s is recorded; reading the invitation to answer with", decision)
 	}
 
 	return resp, nil
@@ -351,6 +354,12 @@ func (s *Service) commitLaterIn(
 // decision on the invitation, for an acceptance every participant of the
 // version as known from a version the managers accepted, and the audit
 // event, last.
+//
+// None of these writes touches what accountsAtRisk reads -- the accounts,
+// the backup rounds and copies, the held recovery key issues, the vault's
+// versions, chain and removed participants -- and the answer of an
+// acceptance relies on it: commitLaterIn answers with the list judged before
+// these writes. A write here to any of those would make that answer stale.
 func (s *Service) storeLater(
 	ctx context.Context, judged laterJudgement, signed signedDecision, actor audit.Actor, now time.Time,
 ) error {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -1281,8 +1283,10 @@ func TestARejectionSignedBeforeTheVaultMovedIsDiscarded(t *testing.T) {
 // A rejection and a revocation never depend on the at-risk list. When the
 // list cannot be computed -- a fact cannot be read, or the stored rows do not
 // fit the node's memory of the vault -- each is committed with its audit
-// event, and the request reports the error of the read that answers it. An
-// acceptance is refused there and commits nothing.
+// event, and the request reports that the read answering it failed, as
+// backend.failure: the first answer and a retry carry the same class. An
+// acceptance is refused there and commits nothing, also when the list fails
+// only under the vault lock, after the acceptance was signed.
 func TestARejectionAndARevocationDoNotDependOnTheAtRiskList(t *testing.T) {
 	t.Parallel()
 
@@ -1316,7 +1320,11 @@ func TestARejectionAndARevocationDoNotDependOnTheAtRiskList(t *testing.T) {
 		require.Equal(t, before, live.snapshot(t), "%s: a refused acceptance wrote something", name)
 
 		_, err = failing.reject(t.Context(), rejecting.InvitationID)
-		require.Error(t, err, "%s: the answer of the rejection was shown without its list", name)
+		requireCommittedAnswerFailed(t, err, func() error {
+			_, retryErr := failing.reject(t.Context(), rejecting.InvitationID)
+
+			return retryErr
+		}, name)
 
 		stored := live.invitationOf(t, rejecting.VaultHash)
 		require.Equal(t, vault.InvitationStateRejected, stored.State, name)
@@ -1340,13 +1348,66 @@ func TestARejectionAndARevocationDoNotDependOnTheAtRiskList(t *testing.T) {
 		failing.clock.set(decisions.clock.Now())
 
 		_, err := failing.revoke(t.Context(), run.invitation.InvitationID, true)
-		require.Error(t, err, "%s: the answer of the revocation was shown without its list", name)
+		requireCommittedAnswerFailed(t, err, func() error {
+			_, retryErr := failing.revoke(t.Context(), run.invitation.InvitationID, true)
+
+			return retryErr
+		}, name)
 
 		stored := live.invitationOf(t, run.next.Hash())
 		require.NotNil(t, stored.Revocation, "%s: the revocation is not stored", name)
 		require.Contains(t, live.eventsOf(t, run.member.vaultID),
 			event(audit.EventTypeVaultVersionRevoked, stored.Revocation.ArtifactHash, run.member.vaultID), name)
 	}
+
+	member := live.memberVault(t)
+	invitation := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+	body := decisions.marks(t, invitation.InvitationID)
+	unlockedOnly := &readableOnce{facts: backuptest.StoredFacts(live.apiHandle(t, 2))}
+	failing := live.decisionsOver(t, nil, unlockedOnly)
+	before := live.snapshot(t)
+
+	_, err := failing.accept(t.Context(), invitation.InvitationID, body)
+	require.ErrorIs(t, err, errTestDouble)
+	require.Equal(t, int32(2), unlockedOnly.reads.Load(), "the list was not judged again under the lock")
+	require.Equal(t, 1, failing.identity.calls(), "the acceptance was signed before the lock")
+	require.Equal(t, before, live.snapshot(t), "a signature made for a list that failed under the lock is stored")
+	require.Equal(t, vault.InvitationStatePending, live.invitationOf(t, invitation.VaultHash).State)
+}
+
+// requireCommittedAnswerFailed checks that a decision committed but not
+// read back is answered as backend.failure, and that a retry is answered with
+// the same class.
+func requireCommittedAnswerFailed(t *testing.T, first error, retry func() error, name string) {
+	t.Helper()
+
+	require.ErrorIs(t, first, errorz.BackendFailure, name)
+
+	again := retry()
+	require.ErrorIs(t, again, errorz.BackendFailure, name)
+	require.Equal(t, errorz.Resolve(first), errorz.Resolve(again), "%s: a retry answers another class", name)
+}
+
+// readableOnce is the backup tables when their rounds can be read once, by
+// the unlocked judgement of an acceptance, and fail every later read.
+type readableOnce struct {
+	facts vaultservice.BackupFacts
+	reads atomic.Int32
+}
+
+func (r *readableOnce) ConfirmedRounds(ctx context.Context, vaultID ids.VaultID) ([]backup.ConfirmedRound, error) {
+	if r.reads.Add(1) > 1 {
+		return nil, errTestDouble
+	}
+
+	return r.facts.ConfirmedRounds(ctx, vaultID)
+}
+
+func (r *readableOnce) HeldIssues(
+	ctx context.Context, vaultID ids.VaultID, self ids.SignerID,
+) (backup.HeldIssues, error) {
+	return r.facts.HeldIssues(ctx, vaultID, self)
 }
 
 // Tens of thousands of accounts, each with a confirmed round that holds a
@@ -1399,7 +1460,12 @@ func TestThirtyThousandAccountsWithConfirmedRoundsAreJudgedInBulk(t *testing.T) 
 
 // copyRounds gives every account in to the confirmed rounds of from, with
 // their key sets and copies, in one statement per table: what the signer
-// process stores for each of them, written at once.
+// process stores for each of them, written at once. Every copied round keeps
+// from's certificate hash and the bytes of its attestation and result, so
+// the rounds of two accounts name one certificate. That does not matter here:
+// every account in to is one the node holds, so its own version comes from
+// its account row, and the restorability read reads neither the certificate
+// of a held account's round nor any attestation.
 func copyRounds(t *testing.T, owner postgres.Handle, from ids.AccountID, to []ids.AccountID) {
 	t.Helper()
 
