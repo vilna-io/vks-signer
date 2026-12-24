@@ -30,7 +30,12 @@ import (
 //     accept, and only then makes it final, so a kept holder here has no
 //     invitation and no accepted_proposal rows for the version;
 //   - a vault's first version is accepted with a fresh signature of the
-//     party's API custodian, made when the node is stored.
+//     party's API custodian, made when the node is stored;
+//   - a holder of a first version that names seats, stored with StoreNode
+//     and moved on with StoreFinalSuccessor, keeps no root entry (the first
+//     version with every participant's acceptance): the product stores it
+//     from the first lineage it verifies, and the fixture relays none. A
+//     newcomer keeps the one its invitation carried, as the product does.
 //
 // A newcomer's join follows the product's steps: the lineage stored for the
 // proposal, the proposal pending with its invitation, the managers'

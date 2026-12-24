@@ -145,15 +145,24 @@ type world struct {
 	minted      int
 }
 
-// newWorld is the node B of a two-of-three first-layout vault {A, B, C}
-// holding the vault's certified account, with its recovery key issued.
+// newWorld is the node B of a two-of-three vault {A, B, C} holding the
+// vault's certified account, with its recovery key issued, all of it made
+// in the current shape.
 func newWorld(t *testing.T) *world {
 	t.Helper()
 
-	base := newNode(t)
+	return newWorldIn(t, currentShape())
+}
+
+// newWorldIn is newWorld's node with the vault and the account made in
+// made.
+func newWorldIn(t *testing.T, made shape) *world {
+	t.Helper()
+
+	base := newNodeIn(t, made)
 	holders := base.all[:3]
-	first := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
-	certified := backuptest.CertifiedAccount(t, holders, first, chains())
+	first := made.first(t, holders, backuptest.AnyTwo(holders))
+	certified := made.certify(t, holders, first, chains())
 
 	backuptest.StoreNode(t, base.database, base.self, first, &certified)
 
@@ -177,14 +186,22 @@ func newWorld(t *testing.T) *world {
 // newNewcomerWorld is the node D of a vault whose first version {A, B, C}
 // holds a certified account, seated in the next version in C's place: a
 // holder that does not hold the account. Its frames carry the account's
-// certificate.
+// certificate. The vault and the account are made in the current shape.
 func newNewcomerWorld(t *testing.T) *world {
 	t.Helper()
 
-	base := newNode(t)
+	return newNewcomerWorldIn(t, currentShape())
+}
+
+// newNewcomerWorldIn is newNewcomerWorld's node with the vault and the
+// account made in made.
+func newNewcomerWorldIn(t *testing.T, made shape) *world {
+	t.Helper()
+
+	base := newNodeIn(t, made)
 	holders := base.others[:3]
-	first := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
-	certified := backuptest.CertifiedAccount(t, holders, first, chains())
+	first := made.first(t, holders, backuptest.AnyTwo(holders))
+	certified := made.certify(t, holders, first, chains())
 	entry := backuptest.Successor(t, first, holders[:2], base.self, holders[2].ID)
 
 	backuptest.StoreFinalSuccessor(t, base.database, base.self, entry)

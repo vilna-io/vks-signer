@@ -147,6 +147,40 @@ func chainOf(row *vault.Vault, versions []vault.Version) []vault.Version {
 	return chain
 }
 
+// Chain reads the node's chain of final versions of a vault as storage holds
+// it (chainOf): its first version at index 0, every later final version by
+// depth. A vault the node holds no row of, or one not on its chain, has
+// none. It reads outside a unit: a version that became final stays final, so
+// two statements read apart never show the node a version it did not make
+// final.
+func (r *VaultVersionRepo) Chain(ctx context.Context, vaultID ids.VaultID) ([]vault.Version, error) {
+	row, found, err := lookup(r.sql.VaultFindByVaultID(ctx, r.Client(ctx), vaultID.UUID()))
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "getting vault for its chain")
+	}
+
+	if !found {
+		return nil, nil
+	}
+
+	stored, err := r.decoder.Vault(row)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault for its chain")
+	}
+
+	rows, err := r.sql.VaultVersionSelectByVault(ctx, r.Client(ctx), vaultID.UUID())
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading vault versions for the chain")
+	}
+
+	versions, err := r.decoder.Versions(rows)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault versions for the chain")
+	}
+
+	return chainOf(stored, versions), nil
+}
+
 // VersionByHash reads one version: a later version from its own row, the
 // first version from the vault row.
 func (r *VaultVersionRepo) VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error) {

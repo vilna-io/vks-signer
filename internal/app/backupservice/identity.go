@@ -43,7 +43,7 @@ func selfIdentity(ctx context.Context, signer Signer) (domainsigner.Identity, er
 
 // holderKeys returns the identity key of every holder of current: from
 // current.Entry's verified acceptances for a later version, from the
-// certificate's key generation attestations for a first version (the
+// certificate's attestations of the key for a first version (the
 // certificate's version must be current), and the node's own key.
 // Fingerprints are checked by the core functions that take these keys.
 //
@@ -74,7 +74,10 @@ func holderKeys(
 }
 
 // firstVersionKeys are the holders' identity keys of a first version, from
-// the key generation attestations of a certificate made under it.
+// the attestations of a certificate made under it: its key attestations in
+// the second layout, its key generation attestations in the first. Each
+// layout carries one kind only, and the certificate's verification bound
+// every attestation's key to its signer's fingerprint in the version.
 func firstVersionKeys(
 	current vault.Version, certificate *artifacts.AccountCertificate,
 ) (map[uuid.UUID]identity.PublicKey, error) {
@@ -83,15 +86,39 @@ func firstVersionKeys(
 			"the account certificate is not made under the vault's first version")
 	}
 
-	keys := make(map[uuid.UUID]identity.PublicKey, len(certificate.DKGAttestations)+1)
+	if certificate.Version == artifacts.AccountCertificateVersion2 {
+		return keyAttestationKeys(certificate.KeyAttestations), nil
+	}
 
-	for _, attestation := range certificate.DKGAttestations {
+	return dkgAttestationKeys(certificate.DKGAttestations), nil
+}
+
+// keyAttestationKeys are the identity keys the key attestations of a
+// second-layout certificate carry, by signer.
+func keyAttestationKeys(attestations []*artifacts.KeyAttestation) map[uuid.UUID]identity.PublicKey {
+	keys := make(map[uuid.UUID]identity.PublicKey, len(attestations)+1)
+
+	for _, attestation := range attestations {
 		if attestation != nil {
 			keys[attestation.SignerID] = attestation.IdentityPublicKey
 		}
 	}
 
-	return keys, nil
+	return keys
+}
+
+// dkgAttestationKeys are the identity keys the key generation attestations
+// of a first-layout certificate carry, by signer.
+func dkgAttestationKeys(attestations []*artifacts.DKGAttestation) map[uuid.UUID]identity.PublicKey {
+	keys := make(map[uuid.UUID]identity.PublicKey, len(attestations)+1)
+
+	for _, attestation := range attestations {
+		if attestation != nil {
+			keys[attestation.SignerID] = attestation.IdentityPublicKey
+		}
+	}
+
+	return keys
 }
 
 // laterVersionKeys are the holders' identity keys of a later version, from

@@ -356,9 +356,9 @@ func (u vaultUnit) storeNewcomer(
 	}
 
 	if memory.Vault == nil {
-		err = u.joinRow(ctx, lineage[0].Manifest, changedAt)
+		err = u.joinRow(ctx, lineage[0], changedAt)
 	} else {
-		err = u.retakeJoining(ctx, memory, manifest, lineage[0].Manifest, changedAt)
+		err = u.retakeJoining(ctx, memory, manifest, lineage[0], changedAt)
 	}
 
 	if errors.Is(err, errNoRoom) {
@@ -395,9 +395,10 @@ func (u vaultUnit) storeNewcomer(
 // more.
 var errNoRoom = errors.New("no room for another joining vault")
 
-// joinRow creates the joining row of a vault the node has no row of, once
-// the bound on joining vaults made room.
-func (u vaultUnit) joinRow(ctx context.Context, root artifacts.VaultManifest, changedAt time.Time) error {
+// joinRow creates the joining row of a vault the node has no row of, holding
+// root, the first entry of the lineage the proposal was judged on, once the
+// bound on joining vaults made room.
+func (u vaultUnit) joinRow(ctx context.Context, root artifacts.LineageEntry, changedAt time.Time) error {
 	room, err := u.vaults.MakeRoomForJoining(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "making room for a joining vault")
@@ -428,7 +429,7 @@ func (u vaultUnit) joinRow(ctx context.Context, root artifacts.VaultManifest, ch
 // decision of either kind and counts against the bound on joining vaults
 // again, so room is made there first.
 func (u vaultUnit) retakeJoining(
-	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest, root artifacts.VaultManifest,
+	ctx context.Context, memory vault.Memory, manifest artifacts.VaultManifest, root artifacts.LineageEntry,
 	changedAt time.Time,
 ) error {
 	err := u.dropUndecided(ctx, memory, manifest, func(vault.Version) bool { return true })
@@ -436,7 +437,7 @@ func (u vaultUnit) retakeJoining(
 		return err
 	}
 
-	if root.Hash() != memory.Vault.VaultHash && holdsOwnRejection(memory) {
+	if root.Manifest.Hash() != memory.Vault.VaultHash && holdsOwnRejection(memory) {
 		room, roomErr := u.vaults.MakeRoomForJoining(ctx)
 		if roomErr != nil {
 			return werr.Wrapf(roomErr, "making room for a joining vault that forgets its rejections")
@@ -470,12 +471,12 @@ func followsHeldVersion(memory vault.Memory, manifest artifacts.VaultManifest) b
 	return held
 }
 
-// takeRoot gives a joining vault the lineage's first version when it holds
-// another.
+// takeRoot gives a joining vault the lineage's first version, with its root
+// entry, when it holds another.
 func (u vaultUnit) takeRoot(
-	ctx context.Context, row *vault.Vault, root artifacts.VaultManifest, changedAt time.Time,
+	ctx context.Context, row *vault.Vault, root artifacts.LineageEntry, changedAt time.Time,
 ) error {
-	if root.Hash() == row.VaultHash {
+	if root.Manifest.Hash() == row.VaultHash {
 		return nil
 	}
 

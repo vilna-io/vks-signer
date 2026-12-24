@@ -10,7 +10,7 @@ one-shot migrator before starting the worker and API.
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
 | Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Reads the public columns of recovery keys and verified announcements, backup accounts, rounds and their key sets, and which copies are held by hash. Cannot read `key_material`, a sealed recovery key, an announcement's bytes, a copy's bytes or the backup pins. |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. Cannot insert or update manager verdicts or revocations, or update or delete a recovery key. |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, stores once the acceptances of a vault's first version, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. Cannot insert or update manager verdicts or revocations, or update or delete a recovery key. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -170,6 +170,26 @@ it when it seals its own recovery private key.
 
 The downs of 000029 to 000031 refuse while their tables hold rows.
 
+Migration 000032 adds `vaults.root_entry_canonical`, the vault's first
+version together with every participant's acceptance of it, as the lineage
+entry a verified lineage carries it in (later versions keep theirs in
+`vault_versions.entry_canonical`). Only a first version that names seats has
+acceptances: the column stays empty for every vault whose first version uses
+the first manifest layout, and for one of the second layout until a lineage
+the node verified brings them. The node stores the entry only for the first
+version the row holds, and keeps the first entry it stored. It stores one
+from a lineage only in a vault it takes part in (accepted, or joined through a
+later version), never for an invitation still open, rejected or expired; a
+joining row takes the entry with its first version. The signer
+capability may insert and update the column; the API capability may not
+write it. `vaults_guard` admits two changes of it: from empty to a value, and
+any change made together with the first version of a joining vault whose
+managers decided nothing, which takes the entry of the first version it
+takes, or none. Every other change, emptying the column included, is refused
+to every role. Its down revokes the grants, restores the previous guard and
+drops the column; it loses only acceptances that the lineages a hub relays
+carry again.
+
 Two restores are supported: a full restore of a dump into a new database, as
 described under coordinated backup and restore, and a data-only restore run by
 the migration owner into a database migrated to the same version. The guards
@@ -179,7 +199,7 @@ check restored rows against the rules they apply to later changes: restore
 only a dump of this installation.
 
 Where the bundled update script is not used, upgrade to migrations 000025 to
-000031 in this order: stop the API and the signer, apply the migrations, start
+000032 in this order: stop the API and the signer, apply the migrations, start
 the signer, then the API.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion

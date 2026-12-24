@@ -406,62 +406,74 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 
 	// A holder without the account takes part in rounds under the frame's
 	// certificate while the hub alternates honest and forged copies of one
-	// seat: the node pins each seat once, records the forged seat's
-	// mismatch once, keeps the certificate on its round rows alone and holds
-	// no account or certificate row of the account.
+	// seat: the node pins each seat once, keeps the certificate on its round
+	// rows alone and holds no account or certificate row of the account. The
+	// forged copy reaches the pin under a first-layout certificate only, and
+	// the node records the seat's mismatch once: a second-layout certificate
+	// records every seat's own public share, and the round's checks refuse
+	// the copy before any pin is read, so nothing is recorded. Either way the
+	// forged copy is never attested.
 	//nolint:paralleltest // the subtests run in turn; see above.
-	t.Run("pins and certificates", func(t *testing.T) {
-		const rounds = 12
+	for name, made := range map[string]struct {
+		shape      shape
+		mismatches int
+	}{
+		"pins and certificates":                         {currentShape(), 0},
+		"pins and certificates, a first-layout account": {earlierShape(), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			const rounds = 12
 
-		live := newNewcomerWorld(t)
-		alice, bob := live.members[0], live.members[1]
-		other := live.otherAccount(t)
-		seats := len(live.members) - 1
-		audited := live.count(t, "SELECT count(*) FROM audit_events")
+			live := newNewcomerWorldIn(t, made.shape)
+			alice, bob := live.members[0], live.members[1]
+			other := live.otherAccount(t)
+			seats := len(live.members) - 1
+			audited := live.count(t, "SELECT count(*) FROM audit_events")
 
-		for index := range rounds {
-			round := live.started(t)
-			require.Nil(t, round.OwnCopy)
+			for index := range rounds {
+				round := live.started(t)
+				require.Nil(t, round.OwnCopy)
 
-			bobsCopy := live.copyOf(t, bob, round)
-			if index%2 == 1 {
-				bobsCopy = live.copyWith(t, bob, round, backuptest.CopyMaking{Share: other.Shares[bob.ID]})
+				bobsCopy := live.copyOf(t, bob, round)
+				if index%2 == 1 {
+					bobsCopy = live.copyWith(t, bob, round, backuptest.CopyMaking{Share: other.Shares[bob.ID]})
+				}
+
+				attested := live.verify(t, copiesFrame(round, live.copyOf(t, alice, round), bobsCopy))
+				require.False(t, attested.Refused, "refused: %s", attested.Reason)
+
+				stored, found := live.storedRound(t, round.AccountID, round.RoundID)
+				require.True(t, found)
+				live.confirmedHonestly(t, stored)
+
+				// A pin is one row per account and seat by the table's key, so
+				// its total is the bound.
+				require.Equal(t, seats, live.count(t, "SELECT count(*) FROM backup_pins"))
+				require.LessOrEqual(t, live.copiesPerSeat(t), 1, "a seat holds more than one copy")
+				require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_copies"), seats)
+				require.Equal(t, 1, live.eventsOf(t, "backup_round_confirmed"))
+				require.LessOrEqual(t, live.eventsOf(t, "backup_share_mismatch_recorded"), made.mismatches)
+				require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_rounds"), 2)
+				require.Equal(t, live.count(t, "SELECT count(*) FROM backup_rounds"),
+					live.count(t, "SELECT count(*) FROM backup_rounds WHERE certificate_file IS NOT NULL"))
 			}
 
-			attested := live.verify(t, copiesFrame(round, live.copyOf(t, alice, round), bobsCopy))
-			require.False(t, attested.Refused, "refused: %s", attested.Reason)
-
-			stored, found := live.storedRound(t, round.AccountID, round.RoundID)
-			require.True(t, found)
-			live.confirmedHonestly(t, stored)
-
-			// A pin is one row per account and seat by the table's key, so its
-			// total is the bound.
-			require.Equal(t, seats, live.count(t, "SELECT count(*) FROM backup_pins"))
-			require.LessOrEqual(t, live.copiesPerSeat(t), 1, "a seat holds more than one copy")
-			require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_copies"), seats)
-			require.Equal(t, 1, live.eventsOf(t, "backup_round_confirmed"))
-			require.LessOrEqual(t, live.eventsOf(t, "backup_share_mismatch_recorded"), 1)
-			require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_rounds"), 2)
-			require.Equal(t, live.count(t, "SELECT count(*) FROM backup_rounds"),
-				live.count(t, "SELECT count(*) FROM backup_rounds WHERE certificate_file IS NOT NULL"))
-		}
-
-		require.Equal(t, 1, live.eventsOf(t, "backup_share_mismatch_recorded"))
-		require.Equal(t, audited+2, live.count(t, "SELECT count(*) FROM audit_events"),
-			"a round wrote an audit row beyond its confirmation and the mismatch")
-		require.Zero(t, live.count(t, "SELECT count(*) FROM accounts"))
-		require.Zero(t, live.count(t, "SELECT count(*) FROM account_certificates"))
-		// One account record. The last round, whose copy of B is forged, is
-		// confirmed with A's copy alone and deletes A's older copy only, so
-		// the round before it stays with B's copy: two rounds, each with a
-		// key set entry per seat of the version, 2 × 3.
-		require.Equal(t, 2, live.count(t, "SELECT count(*) FROM backup_rounds"))
-		require.Equal(t, [2]int{1, 2 * len(live.members)}, live.accountsAndKeys(t))
-		t.Logf("pins %d, mismatch events %d, round rows %d",
-			live.count(t, "SELECT count(*) FROM backup_pins"), live.eventsOf(t, "backup_share_mismatch_recorded"),
-			live.count(t, "SELECT count(*) FROM backup_rounds"))
-	})
+			require.Equal(t, made.mismatches, live.eventsOf(t, "backup_share_mismatch_recorded"))
+			require.Equal(t, audited+1+made.mismatches, live.count(t, "SELECT count(*) FROM audit_events"),
+				"a round wrote an audit row beyond its confirmation and the mismatch")
+			require.Zero(t, live.count(t, "SELECT count(*) FROM accounts"))
+			require.Zero(t, live.count(t, "SELECT count(*) FROM account_certificates"))
+			// One account record. The last round, whose copy of B is forged, is
+			// confirmed with A's copy alone and deletes A's older copy only, so
+			// the round before it stays with B's copy: two rounds, each with a
+			// key set entry per seat of the version, 2 × 3.
+			require.Equal(t, 2, live.count(t, "SELECT count(*) FROM backup_rounds"))
+			require.Equal(t, [2]int{1, 2 * len(live.members)}, live.accountsAndKeys(t))
+			t.Logf("pins %d, mismatch events %d, round rows %d",
+				live.count(t, "SELECT count(*) FROM backup_pins"), live.eventsOf(t, "backup_share_mismatch_recorded"),
+				live.count(t, "SELECT count(*) FROM backup_rounds"))
+		})
+	}
 
 	// Fifty starts of new rounds, none of them attested: each replaces the
 	// one before, so the node holds one started round and its copy.

@@ -230,7 +230,7 @@ func (r *Rounds) certificateOf(
 }
 
 // framedCertificate assembles and verifies the frame's certificate for a
-// holder without the account.
+// holder without the account, against the node's own chain of the vault.
 func (r *Rounds) framedCertificate(
 	frame pairing.BackupFrame, memory vault.Memory,
 ) (*artifacts.AccountCertificate, error) {
@@ -253,7 +253,7 @@ func (r *Rounds) framedCertificate(
 	certificate, err := artifact.AssembleCertificate(frame.Certificate.Canonical, acceptances)
 	if err == nil {
 		err = artifact.VerifyFinalCertificate(certificate,
-			artifact.FinalBinding{AccountID: frame.AccountID, VaultHashes: hashes}, r.chains)
+			artifact.FinalBinding{AccountID: frame.AccountID, Chain: hashes}, r.chains)
 	}
 
 	if errors.Is(err, artifact.ErrCertificateInvalid) {

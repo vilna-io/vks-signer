@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/chain/evm"
@@ -46,9 +47,36 @@ func migrations() string {
 //nolint:exhaustive // the fixture's account names one format, so the set carries exactly its family.
 func chains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
 
+// shape is how the vaults and accounts a test stores are made: the first
+// version of a vault, and the certificate of an account made on it.
+type shape struct {
+	first   func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
+	certify func(*testing.T, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
+}
+
+// currentShape is the shape the product makes a new vault and a new account
+// in: a first version that names seats, a certificate of the second layout.
+func currentShape() shape {
+	return shape{first: backuptest.FirstVersionV2, certify: backuptest.CertifiedAccount}
+}
+
+// earlierShape is the shape an earlier build made them in: a first-layout
+// first version, a certificate of the first layout.
+func earlierShape() shape {
+	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccountV1}
+}
+
+// mixedShape is an account this build certifies in a vault an earlier
+// build made: a first-layout first version, a certificate of the second
+// layout.
+func mixedShape() shape {
+	return shape{first: backuptest.FirstVersion, certify: backuptest.CertifiedAccount}
+}
+
 // node is one signer's database and the parties around it: self is the
 // node, all holds every party sorted by id (self among them) and others
-// every party but self, in the same order.
+// every party but self, in the same order. shape is how the vaults and
+// accounts it stores are made.
 type node struct {
 	database *pgtest.Database
 	owner    postgres.Handle
@@ -56,9 +84,18 @@ type node struct {
 	self     backuptest.Party
 	all      []backuptest.Party
 	others   []backuptest.Party
+	shape    shape
 }
 
+// newNode is a node whose vaults and accounts are made in the current shape.
 func newNode(t *testing.T) *node {
+	t.Helper()
+
+	return newNodeIn(t, currentShape())
+}
+
+// newNodeIn is a node whose vaults and accounts are made in made.
+func newNodeIn(t *testing.T, made shape) *node {
 	t.Helper()
 
 	all := backuptest.NewParties(t, 5)
@@ -88,6 +125,7 @@ func newNode(t *testing.T) *node {
 
 	live := &node{
 		database: database, owner: owner, worker: postgres.NewHandle(pool), self: self, all: all, others: others,
+		shape: made,
 	}
 
 	return live
@@ -101,8 +139,8 @@ func (nd *node) certified(t *testing.T) artifacts.VaultManifest {
 	t.Helper()
 
 	holders := nd.all[:3]
-	version := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
-	account := backuptest.CertifiedAccount(t, holders, version, chains())
+	version := nd.shape.first(t, holders, backuptest.AnyTwo(holders))
+	account := nd.shape.certify(t, holders, version, chains())
 
 	backuptest.StoreNode(t, nd.database, nd.self, version, &account)
 
@@ -115,7 +153,7 @@ func (nd *node) joined(t *testing.T) artifacts.LineageEntry {
 	t.Helper()
 
 	holders := nd.others[:3]
-	first := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	first := nd.shape.first(t, holders, backuptest.AnyTwo(holders))
 	entry := backuptest.Successor(t, first, holders[:2], nd.self, holders[2].ID)
 
 	backuptest.StoreFinalSuccessor(t, nd.database, nd.self, entry)
@@ -212,7 +250,7 @@ func (nd *node) firstVersion(
 	t.Helper()
 
 	holders := nd.all[:3]
-	version := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	version := nd.shape.first(t, holders, backuptest.AnyTwo(holders))
 	store(t, nd.database, nd.self, version)
 
 	return ids.VaultID(version.VaultID)
@@ -224,7 +262,7 @@ func (nd *node) joining(t *testing.T) ids.VaultID {
 	t.Helper()
 
 	holders := nd.others[:3]
-	first := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	first := nd.shape.first(t, holders, backuptest.AnyTwo(holders))
 	entry := backuptest.Successor(t, first, holders[:2], nd.self, holders[2].ID)
 
 	backuptest.StoreJoining(t, nd.database, nd.self, entry)

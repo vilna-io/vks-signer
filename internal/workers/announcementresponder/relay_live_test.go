@@ -24,9 +24,11 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
@@ -95,10 +97,15 @@ func (p *relayParty) Metadata(context.Context) (domainsigner.Identity, error) {
 	return domainsigner.Identity{SignerID: p.signerID, IdentityPublicKey: p.public}, nil
 }
 
-func (p *relayParty) SignDKGAttestation(
-	_ context.Context, value domainsigner.DKGAttestationCanonical,
-) ([]byte, error) {
-	return coreidentity.Sign(p.identity, canonical.DomainDKGAttestation, value)
+func (p *relayParty) SignKeyAttestation(
+	_ context.Context, value artifacts.KeyAttestation,
+) (artifact.Signed, error) {
+	signed, err := artifacts.NewKeyAttestation(p.identity, value)
+	if err != nil {
+		return artifact.Signed{}, err
+	}
+
+	return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
 }
 
 func (p *relayParty) SignActivationAttestation(
@@ -128,6 +135,30 @@ func (p *relayParty) participant() artifacts.Participant {
 		IdentityKeyFingerprint:   p.public.Fingerprint(),
 		EncryptionKeyFingerprint: p.encPublic.Fingerprint(),
 	}
+}
+
+// relayOwnPublicShare opens the share party sealed into stored and asks the
+// library for its public part, the value party's key attestation must name.
+func relayOwnPublicShare(t *testing.T, party *relayParty, stored *account.Material) []byte {
+	t.Helper()
+
+	sealed, err := secret.DecodeSealed(stored.SealedBytes)
+	require.NoError(t, err)
+
+	opened, err := party.custody.Open(t.Context(), domainsigner.MaterialBinding{
+		AccountID:      stored.AccountID,
+		KeyEpoch:       uint64(stored.KeyEpoch),
+		Suite:          stored.Suite,
+		BackendVersion: stored.BackendVersion,
+	}, sealed)
+	require.NoError(t, err)
+
+	defer opened.Zero()
+
+	share, err := cbmpc.New().OwnPublicShare(t.Context(), opened)
+	require.NoError(t, err)
+
+	return share
 }
 
 // endedAttempts records every attempt a local refusal ended. A ceremony that
@@ -1089,10 +1120,12 @@ func TestThreeRuntimesGenerateOneKeyThroughTheirSessions(t *testing.T) {
 	live := newRelayVault(t, throughSession)
 	results := relayRunDKG(t, live, live.attempt())
 
-	attestations := make([]*artifacts.DKGAttestation, len(results))
+	attestations := make([]*artifacts.KeyAttestation, len(results))
 
 	for index, result := range results {
-		decoded, err := artifacts.DecodeDKGAttestation(result.Attestation.Canonical)
+		party := live.parties[index]
+
+		decoded, err := artifacts.DecodeKeyAttestation(result.Attestation.Canonical)
 		require.NoError(t, err)
 
 		// The decoder returns no signature: it stands OVER these bytes and
@@ -1102,13 +1135,24 @@ func TestThreeRuntimesGenerateOneKeyThroughTheirSessions(t *testing.T) {
 		profile, known := keyprofile.For(live.accountM.Protocol.Suite)
 		require.True(t, known)
 
-		require.NoErrorf(t, decoded.Verify(live.parties[index].public, profile),
+		require.NoErrorf(t, decoded.Verify(party.public, profile),
 			"party %d's attestation does not verify under its own identity key", index)
+
+		seat, seated := live.vaultManifest.SeatOf(party.signerID.UUID())
+		require.True(t, seated)
+		require.Equalf(t, seat, decoded.Seat, "party %d attested another seat than its own", index)
+
+		require.Equalf(t, relayOwnPublicShare(t, party, result.Material), decoded.OwnPublicShare,
+			"party %d attested another own public share than its stored share holds", index)
+		require.Equalf(t, artifacts.KeyOriginDKG, decoded.Origin,
+			"party %d attested a key of another origin than its key generation", index)
+		require.Emptyf(t, decoded.BaseCertificateHash,
+			"party %d's generated key names a base certificate", index)
 
 		attestations[index] = decoded
 	}
 
-	field, agreed := artifacts.AgreeOn(attestations)
+	field, agreed := artifacts.AgreeOnKeyAttestations(attestations)
 	require.Truef(t, agreed, "the three parties disagree about %s", field)
 
 	for index, result := range results {

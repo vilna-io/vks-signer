@@ -12,10 +12,12 @@ import (
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
 
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 )
 
 // activationNonceLen is the length of an activation challenge's one-time
@@ -38,20 +40,26 @@ type Account struct {
 	// Certificate is final: the key generation attestations, an activation
 	// test for every minimal quorum and every participant's acceptance.
 	Certificate *artifacts.AccountCertificate
+	// Attested is each party's key attestation as its custodian signed it,
+	// the pair a node stores as its answer to the key generation. It is nil
+	// for an account certified in the first layout.
+	Attested map[ids.SignerID]artifact.Signed
 }
 
-// CertifiedAccount makes an EVM account of version and certifies it the way
-// the product does. The key generation runs with each party's own backend
-// over a mesh of its own; every minimal quorum of the version's rule then
-// signs its activation challenge through SignDigests, again each member on
-// its own backend; every party signs its key generation and activation
+// CertifiedAccountV1 makes an EVM account of version and certifies it in
+// the first certificate layout, the way an earlier build's hub certified
+// one: key generation attestations, no seats, no own public shares and no
+// lineage. The key generation runs with each party's own backend over a
+// mesh of its own; every minimal quorum of the version's rule then signs
+// its activation challenge through SignDigests, again each member on its
+// own backend; every party signs its key generation and activation
 // attestations and its acceptance with its custodian. chains must serve the
 // EVM family, through which the address is derived.
 //
 // The certificate passes artifact.VerifyCertificate for every party under
 // its own local view, and artifact.VerifyFinalCertificate for any node that
 // verified version.
-func CertifiedAccount(
+func CertifiedAccountV1(
 	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 ) Account {
 	t.Helper()
@@ -119,7 +127,185 @@ func CertifiedAccount(
 			certificateAcceptance(t, party, certificate, instant))
 	}
 
-	return Account{ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate}
+	return Account{
+		ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate,
+		Attested: nil,
+	}
+}
+
+// CertifiedAccount makes an EVM account of version and certifies it in the
+// second certificate layout, the way the product certifies a new account.
+// The key generation, the activation tests and the acceptances run as
+// CertifiedAccountV1 runs them; each party then attests the key with its
+// custodian, naming its seat in version and the own public share its
+// backend reads from its share, and the certificate carries the lineage of
+// version every party holds. version must be a version the parties hold:
+// FirstVersion, FirstVersionV2, AcceptFirstVersion or a Successor they are
+// seated in. chains must serve the EVM family.
+//
+// The certificate passes artifact.VerifyCertificate for every party under
+// its own local view, its seat and the attestation it signed (Attested)
+// included, and artifact.VerifyFinalCertificate for a node whose chain is
+// the lineage or continues it.
+func CertifiedAccount(
+	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+) Account {
+	t.Helper()
+
+	return certifiedAt(t, parties, version, chains, 0, "")
+}
+
+// ContinuingAccount is an account CertifiedAccount makes, certified the way
+// a later certificate of an account is: at keyEpoch, above zero, naming
+// previous as the certificate it continues, every party attesting its share
+// as carried for the key of that certificate. Every core check of the
+// certificate passes; this build refuses it wherever it arrives, since it
+// does not check a certificate against the one it continues.
+func ContinuingAccount(
+	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+	keyEpoch uint64, previous string,
+) Account {
+	t.Helper()
+
+	require.Positive(t, keyEpoch, "a continuing certificate is above key epoch zero")
+	require.NotEmpty(t, previous, "a continuing certificate names the certificate it continues")
+
+	return certifiedAt(t, parties, version, chains, keyEpoch, previous)
+}
+
+// certifiedAt is CertifiedAccount at keyEpoch, naming previous: the
+// account's first certificate at key epoch 0 with no previous certificate,
+// or a later one.
+func certifiedAt(
+	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+	keyEpoch uint64, previous string,
+) Account {
+	t.Helper()
+
+	instant := now()
+	descriptor := parties[0].Backend.Descriptors()[0]
+
+	lineage, held := parties[0].lineages.lineageOf(version.Hash())
+	require.True(t, held, "party %s does not hold the version the account is made under", parties[0].ID)
+
+	manifest := artifacts.AccountManifest{
+		Version:       artifacts.AccountManifestVersion,
+		AccountID:     uuid.Must(uuid.NewV7()),
+		VaultHash:     version.Hash(),
+		AddressFormat: protocol.AddressFormatEVM,
+		Protocol: artifacts.ProtocolBlock{
+			Suite:          descriptor.Suite,
+			Scheme:         descriptor.Scheme,
+			Curve:          descriptor.Curve,
+			Backend:        descriptor.Backend,
+			BackendVersion: descriptor.Version,
+		},
+		KeyEpoch:        keyEpoch,
+		CreatedAtUnixMs: instant.Add(-time.Minute).UnixMilli(),
+		ExpiresAtUnixMs: instant.Add(accountWindow).UnixMilli(),
+	}
+	require.NoError(t, manifest.Validate())
+
+	shares, publicKey := generateKey(t, parties, version, descriptor.Suite)
+
+	certificate := &artifacts.AccountCertificate{
+		Version:                 artifacts.AccountCertificateVersion2,
+		AccountID:               manifest.AccountID,
+		VaultManifest:           version,
+		VaultHash:               version.Hash(),
+		AccountManifest:         manifest,
+		AccountManifestHash:     manifest.Hash(),
+		KeyEpoch:                manifest.KeyEpoch,
+		DKGAttemptID:            uuid.Must(uuid.NewV7()),
+		PublicKey:               publicKey,
+		Address:                 deriveAddress(t, chains, manifest.AddressFormat, publicKey),
+		DKGAttestations:         nil,
+		ActivationTests:         nil,
+		Acceptances:             nil,
+		CreatedAtUnixMs:         instant.UnixMilli(),
+		KeyAttestations:         nil,
+		PreviousCertificateHash: previous,
+		Lineage:                 lineage,
+	}
+
+	attested := make(map[ids.SignerID]artifact.Signed, len(parties))
+
+	for _, party := range parties {
+		signed, attestation := keyAttestation(t, party, version, shares[party.ID], certificate, instant)
+		attested[party.ID] = signed
+		certificate.KeyAttestations = append(certificate.KeyAttestations, attestation)
+	}
+
+	quorums, err := version.AccessRule.MinimalQuorums()
+	require.NoError(t, err)
+
+	for _, quorum := range quorums {
+		certificate.ActivationTests = append(certificate.ActivationTests,
+			activationTest(t, parties, version, shares, certificate, quorum, descriptor.Suite, instant))
+	}
+
+	for _, party := range parties {
+		certificate.Acceptances = append(certificate.Acceptances,
+			certificateAcceptance(t, party, certificate, instant))
+	}
+
+	return Account{
+		ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate,
+		Attested: attested,
+	}
+}
+
+// keyAttestation is party's signed statement of the key it holds a share
+// of, in the form a certificate of the second layout carries: its seat in
+// version, the own public share its backend reads from share, the key
+// generation as origin, or the key of the certificate a later certificate
+// continues, carried. It is signed with party's custodian, as the node
+// signs the attestation it reports, and returned both as the signed pair
+// and decoded as the certificate carries it.
+func keyAttestation(
+	t *testing.T,
+	party Party,
+	version artifacts.VaultManifest,
+	share mpc.Material,
+	certificate *artifacts.AccountCertificate,
+	instant time.Time,
+) (artifact.Signed, *artifacts.KeyAttestation) {
+	t.Helper()
+
+	seat, seated := version.SeatOf(party.ID.UUID())
+	require.True(t, seated, "party %s holds no seat in the version", party.ID)
+
+	ownPublicShare, err := party.Backend.OwnPublicShare(t.Context(), share)
+	require.NoError(t, err)
+
+	origin := artifacts.KeyOriginDKG
+	if certificate.PreviousCertificateHash != "" {
+		origin = artifacts.KeyOriginCarried
+	}
+
+	//nolint:exhaustruct_v5 // the custodian sets the version, the identity key and the signature.
+	signed, err := party.Custodian.SignKeyAttestation(t.Context(), artifacts.KeyAttestation{
+		AccountID:           certificate.AccountID,
+		AccountManifestHash: certificate.AccountManifestHash,
+		KeyEpoch:            certificate.KeyEpoch,
+		AttemptID:           certificate.DKGAttemptID,
+		PublicKey:           certificate.PublicKey,
+		Address:             certificate.Address,
+		SignerID:            party.ID.UUID(),
+		Seat:                seat,
+		OwnPublicShare:      ownPublicShare,
+		Origin:              origin,
+		BaseCertificateHash: certificate.PreviousCertificateHash,
+		CreatedAtUnixMs:     instant.UnixMilli(),
+	})
+	require.NoError(t, err)
+
+	attestation, err := artifacts.DecodeKeyAttestation(signed.Canonical)
+	require.NoError(t, err)
+
+	attestation.IdentitySignature = signed.IdentitySignature
+
+	return signed, attestation
 }
 
 // generateKey runs one key generation over version, every party on its own
@@ -173,14 +359,16 @@ func deriveAddress(t *testing.T, chains chain.Set, format protocol.AddressFormat
 }
 
 // dkgAttestation is party's signed statement of what the key generation
-// produced.
+// produced, in the form a certificate of the first layout carries. It is
+// signed with party's custodian through the test seam, since no production
+// path signs one.
 func dkgAttestation(
 	t *testing.T, party Party, certificate *artifacts.AccountCertificate, instant time.Time,
 ) *artifacts.DKGAttestation {
 	t.Helper()
 
-	attestation := &artifacts.DKGAttestation{
-		Version:             artifacts.DKGAttestationVersion,
+	//nolint:exhaustruct_v5 // the custodian sets the version, the identity key and the signature.
+	attestation, err := keyprotector.SignDKGAttestationForTest(t.Context(), party.Custodian, artifacts.DKGAttestation{
 		AccountID:           certificate.AccountID,
 		AccountManifestHash: certificate.AccountManifestHash,
 		KeyEpoch:            certificate.KeyEpoch,
@@ -188,16 +376,9 @@ func dkgAttestation(
 		PublicKey:           certificate.PublicKey,
 		Address:             certificate.Address,
 		SignerID:            party.ID.UUID(),
-		IdentityPublicKey:   party.Identity.IdentityPublicKey,
 		CreatedAtUnixMs:     instant.UnixMilli(),
-		IdentitySignature:   nil,
-	}
-
-	signature, err := party.Custodian.SignDKGAttestation(
-		t.Context(), domainsigner.DKGAttestationCanonical(attestation.Canonical()))
+	})
 	require.NoError(t, err)
-
-	attestation.IdentitySignature = signature
 
 	return attestation
 }

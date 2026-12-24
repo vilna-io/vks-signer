@@ -572,3 +572,47 @@ func TestIsRemoved(t *testing.T) {
 	require.False(t, memory.IsRemoved(ids.NewSignerID()))
 	require.False(t, vault.Memory{}.IsRemoved(removed))
 }
+
+// A newcomer to a vault whose first version names seats rebuilds a lineage
+// that verifies only with the acceptances stored for that first version:
+// without them the root of the lineage fails the core's check.
+func TestANewcomerLineageOfAFormatTwoRootVerifies(t *testing.T) {
+	t.Parallel()
+
+	who := newCast(t)
+	created, rootEntry := who.firstWithSeats(t)
+	proposed := valid(t, created, seats{artifacts.NewSeat(signer(holderC)): who.member(newcomerD)})
+	proposal := storedVersion(proposed, vault.VersionStatusPending)
+
+	for _, tc := range []struct {
+		name     string
+		entry    *artifacts.LineageEntry
+		verifies bool
+	}{
+		{"with the stored root entry", &rootEntry, true},
+		{"without it", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			memory := vault.Memory{
+				Vault: rowOf(vault.StateJoining, created, tc.entry), Versions: []vault.Version{proposal},
+			}
+
+			lineage, ok := memory.NewcomerLineage(proposed.Hash())
+			require.True(t, ok)
+			require.Len(t, lineage, 1)
+			require.Equal(t, created, lineage[0].Manifest)
+
+			err := artifacts.VerifyLineage(append(lineage, who.entry(t, proposed)))
+			if tc.verifies {
+				require.NoError(t, err)
+				require.Equal(t, rootEntry.Canonical(), lineage[0].Canonical())
+
+				return
+			}
+
+			require.Error(t, err)
+		})
+	}
+}

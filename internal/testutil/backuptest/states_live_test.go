@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -22,6 +23,12 @@ import (
 func TestTheFirstVersionBuildersStoreTheStatesTheyName(t *testing.T) {
 	t.Parallel()
 
+	forEachFirstVersion(t, theFirstVersionBuildersStoreTheStatesTheyName)
+}
+
+func theFirstVersionBuildersStoreTheStatesTheyName(t *testing.T, firstVersion firstVersionBuilder) {
+	t.Helper()
+
 	parties := backuptest.NewParties(t, 3)
 	self := parties[0]
 	database := pgtest.New(t, migrations())
@@ -38,7 +45,7 @@ func TestTheFirstVersionBuildersStoreTheStatesTheyName(t *testing.T) {
 	}
 
 	for _, builder := range builders {
-		version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
+		version := firstVersion(t, parties, backuptest.AnyTwo(parties))
 		builder.store(t, database, self, version)
 
 		row := readVault(t, database, ids.VaultID(version.VaultID))
@@ -67,9 +74,15 @@ func TestTheFirstVersionBuildersStoreTheStatesTheyName(t *testing.T) {
 func TestTheJoiningBuilderStoresAnUndecidedProposal(t *testing.T) {
 	t.Parallel()
 
+	forEachFirstVersion(t, theJoiningBuilderStoresAnUndecidedProposal)
+}
+
+func theJoiningBuilderStoresAnUndecidedProposal(t *testing.T, firstVersion firstVersionBuilder) {
+	t.Helper()
+
 	parties := backuptest.NewParties(t, 4)
 	holders, newcomer := parties[:3], parties[3]
-	first := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	first := firstVersion(t, holders, backuptest.AnyTwo(holders))
 	entry := backuptest.Successor(t, first, holders[:2], newcomer, holders[2].ID)
 	database := pgtest.New(t, migrations())
 
@@ -114,9 +127,15 @@ func TestTheJoiningBuilderStoresAnUndecidedProposal(t *testing.T) {
 func TestGiveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp(t *testing.T) {
 	t.Parallel()
 
+	forEachFirstVersion(t, giveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp)
+}
+
+func giveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp(t *testing.T, firstVersion firstVersionBuilder) {
+	t.Helper()
+
 	parties := backuptest.NewParties(t, 4)
 	holders, self := parties[:3], parties[0]
-	version := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	version := firstVersion(t, holders, backuptest.AnyTwo(holders))
 	removing := backuptest.Successor(t, version, holders[1:], parties[3], self.ID)
 	database := pgtest.New(t, migrations())
 	vaultID := ids.VaultID(version.VaultID)
@@ -159,9 +178,15 @@ func TestGiveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp(t *testing.T) {
 func TestStoreConflictRecordsTheConflictAndKeepsTheChain(t *testing.T) {
 	t.Parallel()
 
+	forEachFirstVersion(t, storeConflictRecordsTheConflictAndKeepsTheChain)
+}
+
+func storeConflictRecordsTheConflictAndKeepsTheChain(t *testing.T, firstVersion firstVersionBuilder) {
+	t.Helper()
+
 	parties := backuptest.NewParties(t, 5)
 	holders, self := parties[:3], parties[1]
-	first := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	first := firstVersion(t, holders, backuptest.AnyTwo(holders))
 	kept := []backuptest.Party{holders[0], holders[1]}
 	own := backuptest.Successor(t, first, kept, parties[3], holders[2].ID)
 	conflicting := backuptest.Successor(t, first, kept, parties[4], holders[2].ID)
@@ -240,4 +265,25 @@ func readNodeIdentity(t *testing.T, database *pgtest.Database, self ids.SignerID
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, self, identity.SignerID)
+}
+
+// firstVersionBuilder makes a vault's first version for the parties under
+// the rule.
+type firstVersionBuilder func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
+
+// forEachFirstVersion runs check once for a first version of either
+// layout: one of the first layout and a created one that names seats.
+func forEachFirstVersion(t *testing.T, check func(*testing.T, firstVersionBuilder)) {
+	t.Helper()
+
+	for name, build := range map[string]firstVersionBuilder{
+		"a first-layout first version":     backuptest.FirstVersion,
+		"a first version that names seats": backuptest.FirstVersionV2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			check(t, build)
+		})
+	}
 }

@@ -195,7 +195,7 @@ func TestClassNamesAreTheirPublishedText(t *testing.T) {
 	}
 
 	require.Equal(t, []string{
-		"vault_acceptance", "dkg_attestation", "activation_attestation",
+		"vault_acceptance", "key_attestation", "activation_attestation",
 		"certificate_acceptance", "transaction_approval", "transaction_result",
 	}, response)
 }

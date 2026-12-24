@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
@@ -248,7 +249,10 @@ func versionUnitBound(
 		{"VaultRepo.InsertJoining", func(ctx context.Context) { _, _ = vaults.InsertJoining(ctx, parent) }},
 		{"VaultRepo.MakeRoomForJoining", func(ctx context.Context) { _, _ = vaults.MakeRoomForJoining(ctx) }},
 		{"VaultRepo.ReplaceJoiningRoot", func(ctx context.Context) {
-			_, _ = vaults.ReplaceJoiningRoot(ctx, vaultID, parent.Manifest, now)
+			_, _ = vaults.ReplaceJoiningRoot(ctx, vaultID, artifacts.LineageEntry{Manifest: parent.Manifest}, now)
+		}},
+		{"VaultRepo.SetRootEntry", func(ctx context.Context) {
+			_ = vaults.SetRootEntry(ctx, vaultID, artifacts.LineageEntry{Manifest: parent.Manifest}, now)
 		}},
 		{"VaultRepo.SetMembership", func(ctx context.Context) {
 			_, _ = vaults.SetMembership(ctx, vaultID, vault.MembershipReplaced, now)

@@ -223,8 +223,10 @@ func (m Memory) IsRemoved(id ids.SignerID) bool { return isRemoved(m.Removed, id
 
 // NewcomerLineage reads back the lineage that leads a joining node to a
 // stored proposal, root entry first: the first version the vault row holds,
-// then each provisional version on the way to the proposal's previous
-// version. The walk starts at the proposal's previous hash and follows each
+// with the acceptances stored for it (none for a first version of the first
+// layout, and none yet when they were not stored), then each provisional
+// version on the way to the proposal's previous version. The walk starts at
+// the proposal's previous hash and follows each
 // provisional row's previous hash until it reaches the root, one sequence
 // lower at each step. It answers false when the vault is not joining, the
 // proposal is not stored exactly once as a proposal, or the walk does not
@@ -245,7 +247,7 @@ func (m Memory) NewcomerLineage(proposalHash string) ([]artifacts.LineageEntry, 
 	}
 
 	lineage := make([]artifacts.LineageEntry, proposal.Sequence)
-	lineage[0] = artifacts.LineageEntry{Manifest: m.Vault.Manifest, Acceptances: nil}
+	lineage[0] = *m.Vault.rootEntry()
 	cursor := proposal.PreviousVaultHash
 
 	for sequence := proposal.Sequence - 1; sequence > 0; sequence-- {

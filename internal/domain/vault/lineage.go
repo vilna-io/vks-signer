@@ -68,17 +68,39 @@ func CompareLineage(chain []Version, entries []artifacts.LineageEntry) LineageCo
 	}
 }
 
+// IsFirstVersion reports whether manifest is of a form a vault's first
+// version takes: the first layout, or a created version of the second, which
+// names seats. Any other version of the second layout follows a version
+// before it. It judges the form alone; whether the manifest is valid stays
+// with Validate.
+func IsFirstVersion(manifest artifacts.VaultManifest) bool {
+	switch manifest.Version {
+	case artifacts.VaultManifestVersion1:
+		return true
+	case artifacts.VaultManifestVersion2:
+		return manifest.Change == artifacts.ChangeCreated
+	default:
+		return false
+	}
+}
+
 // CheckNewcomerLineage reports whether entries is a lineage a node joining
-// the vault may take proposed on: it passes artifacts.VerifyLineage, its root
-// is a first-layout first version, and its last entry is the version proposed
-// follows. It verifies the lineage itself, so the caller passes the entries
-// as it rebuilt them from storage or received them, and needs to have done
-// nothing first; whether the root is the vault's genuine first version stays
-// with the caller.
+// the vault may take proposed on: its root is a first version (IsFirstVersion),
+// it passes artifacts.VerifyLineage -- which requires every participant's
+// acceptance of a root that names seats, so the node, holding no acceptance
+// of its own there, verifies them all -- and its last entry is the version
+// proposed follows. It verifies the lineage itself, so the caller passes the
+// entries as it rebuilt them from storage or received them, and needs to
+// have done nothing first; whether the root is the vault's genuine first
+// version stays with the caller.
 //
 // A refusal wraps ErrLineageMismatch and names the check that failed, never
 // the content of the lineage.
 func CheckNewcomerLineage(entries []artifacts.LineageEntry, proposed artifacts.VaultManifest) error {
+	if len(entries) > 0 && !IsFirstVersion(entries[0].Manifest) {
+		return werr.Wrapf(ErrLineageMismatch, "the lineage root is not a first version")
+	}
+
 	err := artifacts.VerifyLineage(entries)
 	if err != nil {
 		if refusal, ok := errors.AsType[*artifacts.LineageError](err); ok {
@@ -87,11 +109,6 @@ func CheckNewcomerLineage(entries []artifacts.LineageEntry, proposed artifacts.V
 		}
 
 		return werr.Wrapf(ErrLineageMismatch, "the lineage does not verify")
-	}
-
-	if root := entries[0].Manifest.Version; root != artifacts.VaultManifestVersion1 {
-		return werr.Wrapf(ErrLineageMismatch, "the lineage root has layout %d, want %d",
-			root, artifacts.VaultManifestVersion1)
 	}
 
 	if entries[len(entries)-1].Manifest.Hash() != proposed.PreviousVaultHash {

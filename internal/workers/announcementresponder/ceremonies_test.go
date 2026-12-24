@@ -47,9 +47,7 @@ func TestDKGRunsUnderTheAccountBinding(t *testing.T) {
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("sig")},
-	}
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: sample.keyAttestation(t, attempt)}
 	dkgRequests := self.runDKG(t, dkgResult, nil)
 	begin := self.begin(t)
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
@@ -75,9 +73,10 @@ func TestDKGRunsUnderTheAccountBinding(t *testing.T) {
 	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
 }
 
-// The whole DKG round trip: admission, adoption, execution, and the wire
-// answer carrying the exact bytes the attempt committed.
-func TestControlAccountManifestAdmitsAndAnswersTheDKGAttestation(t *testing.T) {
+// The whole key generation round trip: admission, adoption, execution, and
+// the wire answer carrying the exact bytes the attempt committed, in the key
+// attestation frame.
+func TestControlAccountManifestAdmitsAndAnswersTheKeyAttestation(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -88,24 +87,25 @@ func TestControlAccountManifestAdmitsAndAnswersTheDKGAttestation(t *testing.T) {
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("the attestation"), IdentitySignature: []byte("the signature")},
-	}
+	attestation := sample.keyAttestation(t, attempt)
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: attestation}
 	self.runDKG(t, dkgResult, nil)
 	begin := self.begin(t)
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
-	succeeded.ResponseBytes = artifact.SignedResponse(dkgResult.Attestation).Encode()
+	succeeded.ResponseBytes = artifact.SignedResponse(attestation).Encode()
 	succeededRow := self.succeed(t, succeeded, nil)
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	response := requireResponse(t, frame, pairing.ResponseDKGAttestation)
-	require.Equal(t, []byte("the attestation"), response.Artifact.Canonical)
-	require.Equal(t, []byte("the signature"), response.Artifact.IdentitySignature)
+	response := requireResponse(t, frame, pairing.ResponseKeyAttestation)
+	require.Equal(t, attestation.Canonical, response.Artifact.Canonical)
+	require.Equal(t, attestation.IdentitySignature, response.Artifact.IdentitySignature)
 
 	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
 	outcome := waittest.Within(t, succeededRow, recordWait, "the outcome was never committed")
-	require.Equal(t, audit.EventTypeDKGAttestationEmitted, outcome.AuditEvent)
+	require.Equal(t, audit.EventTypeKeyAttestationEmitted, outcome.AuditEvent)
+	require.Equal(t, artifact.SignedResponse(attestation), outcome.Response,
+		"the outcome records another response than the one answered")
 	require.Equal(t, account.EpochStateAttested, outcome.EpochState)
 }
 
@@ -118,23 +118,76 @@ func TestControlAccountManifestResendsAStoredAttestationWithoutRunningAnything(t
 	sample := newFixture(t)
 	withAcceptedVault(self, sample)
 
-	attempt := attemptID(t)
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 
-	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
-	response := artifact.Response{Canonical: []byte("stored attestation"), IdentitySignature: []byte("stored sig")}
-	succeeded.ResponseBytes = response.Encode()
+	succeeded, attestation := sample.keyAttemptRow(t)
 	self.admissions.attempt = succeeded
 
-	frame := self.announce(t, sample.accountManifestControl(attempt))
+	frame := self.announce(t, sample.accountManifestControl(succeeded.AttemptID))
 
-	answer := requireResponse(t, frame, pairing.ResponseDKGAttestation)
-	require.Equal(t, []byte("stored attestation"), answer.Artifact.Canonical)
-	require.Equal(t, []byte("stored sig"), answer.Artifact.IdentitySignature)
+	answer := requireResponse(t, frame, pairing.ResponseKeyAttestation)
+	require.Equal(t, attestation.Canonical, answer.Artifact.Canonical)
+	require.Equal(t, attestation.IdentitySignature, answer.Artifact.IdentitySignature)
 
 	// No Begin and no RunDKG expectation is armed: an unexpected call fails
 	// the test by name, which is how the mocks spell "a resend ran the
 	// ceremony again".
+}
+
+// A succeeded key generation whose stored answer is a DKG attestation is not
+// resent in the key attestation frame: the Hub would read one artifact as
+// another. The repeat is answered as a stale attempt, so the Hub replaces it,
+// nothing runs and nothing is written, and the worker keeps answering.
+func TestARepeatOfAnAttemptAnEarlierBuildCompletedIsNotAnsweredAsAKeyAttestation(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+
+	succeeded := sample.dkgAttemptRow(t)
+	self.admissions.attempt = succeeded
+
+	for range 2 {
+		frame := self.announce(t, sample.accountManifestControl(succeeded.AttemptID))
+
+		refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+		require.Equal(t, succeeded.AttemptID, refusal.AttemptID)
+		require.Nil(t, frame.Response, "a stored DKG attestation was answered as a response")
+	}
+
+	// No Begin, RunDKG, Succeed, Fail or evidence expectation is armed: an
+	// unexpected call fails the test by name, which is how the mocks spell
+	// "the repeat ran or recorded something".
+}
+
+// A stored key generation answer that is neither a key attestation nor a DKG
+// attestation is this signer's own storage fault, not a stale attempt: the
+// repeat is reported as a storage failure, so it stays visible and due, and
+// the Hub is told nothing it could read as a verdict on the attempt. The
+// error is returned, never raised: the session and the process go on.
+func TestARepeatWhoseStoredAnswerIsNeitherAttestationIsAStorageFault(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+
+	succeeded := sample.dkgAttemptRow(t)
+	succeeded.ResponseBytes = artifact.Response{
+		Canonical: []byte("neither attestation"), IdentitySignature: []byte("signature"),
+	}.Encode()
+	self.admissions.attempt = succeeded
+
+	frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(succeeded.AttemptID), nil)
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.Nil(t, frame, "a corrupted stored answer was answered to the Hub")
+
+	// No Begin, RunDKG, Succeed, Fail or evidence expectation is armed.
 }
 
 // An attempt this process is not running any more -- a restart destroyed it
@@ -311,9 +364,7 @@ func TestAReAnnouncementLandingBetweenRunDKGsReturnAndItsCommitStaysRefused(t *t
 	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 	require.NoError(t, err, "the fixture's own registration must succeed")
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("sig")},
-	}
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: sample.keyAttestation(t, attempt)}
 	// The release RunDKG would have handed back to runDKGAttempt: this
 	// fixture's own Open, not a no-op, so the probe below is asking the
 	// SAME registry entry the product's own call would be holding open.
@@ -374,9 +425,7 @@ func TestAReAnnouncementWhoseReadPredatesItsSiblingsCommitIsRefusedWhenItReaches
 		ExpiresAtUnixMs:     testNow().Add(time.Hour).UnixMilli(),
 	}
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("sig")},
-	}
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: sample.keyAttestation(t, attempt)}
 
 	running := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateRunning)
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
@@ -463,9 +512,7 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 	require.NoError(t, err, "the fixture's own registration must succeed")
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("sig")},
-	}
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: sample.keyAttestation(t, attempt)}
 	self.runDKGWithRelease(t, dkgResult, opened.Release, nil)
 	begin := self.begin(t)
 
@@ -613,6 +660,77 @@ func TestAnAccountManifestAnnouncedUnderAnotherKeyEpochIsRefusedBeforeAdmission(
 	// No RunDKG expectation is armed: an unexpected call fails the test by
 	// name — "a contradictory announcement started the key generation".
 	require.Empty(t, self.evidence.recorded, "a contradictory announcement recorded a security event")
+}
+
+// An account manifest above key epoch zero names a later key of an account,
+// which this signer never generates. Whatever the Hub sends -- epoch 1, or one
+// past what any column could store -- for an account the signer does not hold
+// and for one it holds and activated alike, the answer is the stale-attempt
+// refusal naming the announced attempt, and the signer writes nothing: no
+// account, no epoch, no attempt, no share, no audit event and no security
+// evidence, so a known account is not answered as a reused identifier.
+//
+// It runs on the product path over real databases, because "nothing" is a
+// statement about rows.
+//
+//nolint:paralleltest // three throwaway databases per test; see product_live_test.go.
+func TestAnAccountManifestAboveKeyEpochZeroIsRefusedAndLeavesNothing(t *testing.T) {
+	live := newLiveVault(t)
+	live.runKeyGeneration(t, ids.AttemptID(uuid.Must(uuid.NewV7())))
+	live.activate(t)
+
+	signer := live.signers[0]
+	before := ceremonyRows(t, signer)
+
+	for name, accountID := range map[string]uuid.UUID{
+		"an unknown account":      uuid.Must(uuid.NewV7()),
+		"a known, active account": live.accountID,
+	} {
+		for _, epoch := range []uint64{1, 1 << 63} {
+			manifest := live.accountM
+			manifest.AccountID = accountID
+			manifest.KeyEpoch = epoch
+			require.NoError(t, manifest.Validate())
+
+			attempt := ids.AttemptID(uuid.Must(uuid.NewV7()))
+			control := live.keyGenerationStart(attempt)
+			control.Canonical = manifest.Canonical()
+			control.AccountID = ids.AccountID(accountID)
+			control.KeyEpoch = epoch
+
+			frame, err := signer.worker.Announce(t.Context(), control, nil)
+			require.NoError(t, err, "%s at key epoch %d", name, epoch)
+
+			refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			require.Contains(t, refusal.Message, "cannot be admitted", "%s at key epoch %d", name, epoch)
+			require.Equal(t, attempt, refusal.AttemptID, "%s at key epoch %d", name, epoch)
+			require.Equal(t, ids.AccountID(accountID), refusal.AccountID, "%s at key epoch %d", name, epoch)
+			require.Equal(t, manifest.Hash(), string(refusal.AccountManifestHash), "%s at key epoch %d", name, epoch)
+
+			require.Equal(t, before, ceremonyRows(t, signer),
+				"a refused manifest for %s at key epoch %d wrote a row", name, epoch)
+		}
+	}
+}
+
+// ceremonyRows counts every table an account manifest could write to.
+func ceremonyRows(t *testing.T, signer *liveSigner) map[string]int64 {
+	t.Helper()
+
+	counts := map[string]int64{}
+
+	for _, table := range []string{
+		"accounts", "account_epochs", "ceremony_attempts", "key_material", "audit_events",
+	} {
+		var count int64
+
+		require.NoError(t, signer.handle.Client(t.Context()).
+			QueryRow(t.Context(), "SELECT count(*) FROM "+table).Scan(&count))
+
+		counts[table] = count
+	}
+
+	return counts
 }
 
 // ---------------------------------------------------------------------------

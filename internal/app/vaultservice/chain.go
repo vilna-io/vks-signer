@@ -135,7 +135,10 @@ func (u vaultUnit) recordConflict(
 // withdrawn for the node, and never moves the chain. A lineage equal to the
 // chain or a shorter start of it, one that does not start at the node's first
 // version, and one for a vault with no final version of the node's own change
-// nothing. The outcome names what happened to each version acted on.
+// nothing. Whatever it finds, a lineage that starts at the vault's own first
+// version brings that version's acceptances, which the node keeps when it
+// holds none yet (keepRootEntry). The outcome names what happened to each
+// version acted on.
 func (u vaultUnit) applyMemberLineage(
 	ctx context.Context, memory vault.Memory, entries []artifacts.LineageEntry,
 ) (ChainOutcome, error) {
@@ -165,13 +168,18 @@ func (u vaultUnit) applyMemberLineage(
 		return ChainOutcome{}, err
 	}
 
-	if _, ok := memory.CurrentFinal(); !ok {
-		return noChange(memory.Vault.VaultID).with(last, vault.ChainChangeNothingChanged).outcome(), nil
-	}
-
 	changedAt := u.now()
 
-	pending, err := u.placeLineage(ctx, memory, entries, changedAt)
+	kept, err := u.keepRootEntry(ctx, memory, row, entries[0], changedAt)
+	if err != nil {
+		return ChainOutcome{}, err
+	}
+
+	if _, ok := kept.CurrentFinal(); !ok {
+		return noChange(kept.Vault.VaultID).with(last, vault.ChainChangeNothingChanged).outcome(), nil
+	}
+
+	pending, err := u.placeLineage(ctx, kept, entries, changedAt)
 	if err != nil {
 		return ChainOutcome{}, err
 	}
@@ -181,6 +189,30 @@ func (u vaultUnit) applyMemberLineage(
 	}
 
 	return u.finish(ctx, pending, changedAt)
+}
+
+// keepRootEntry stores root, the first entry of a verified lineage, as the
+// vault's first version with every participant's acceptance, when it is the
+// vault's own first version, names seats, and the row of a vault the node
+// takes part in holds no such entry yet: whatever the lineage then shows
+// against the chain, its root verified. The first entry kept stays; a later
+// one in other bytes -- a participant may sign twice, a hub may send either
+// -- is left as it is. After a write it reads the memory again, so the rest
+// of the unit sees the row as it now stands.
+func (u vaultUnit) keepRootEntry(
+	ctx context.Context, memory vault.Memory, row *vault.Vault, root artifacts.LineageEntry, changedAt time.Time,
+) (vault.Memory, error) {
+	member := row.State == vault.StateAccepted || row.State == vault.StateJoined
+	if !member || !row.AwaitsRootEntry() || root.Manifest.Hash() != row.VaultHash {
+		return memory, nil
+	}
+
+	err := u.vaults.SetRootEntry(ctx, row.VaultID, root, changedAt)
+	if err != nil {
+		return memory, werr.Wrapf(err, "keeping the acceptances of the vault's first version")
+	}
+
+	return u.reread(ctx, memory)
 }
 
 // placeLineage writes every row of applyMemberLineage for the way the lineage

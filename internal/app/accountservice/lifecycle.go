@@ -46,8 +46,9 @@ type CloseEpochs interface {
 // holds: the first version from the vault row, a later one from the versions
 // it stored. Beside that read the admission gate needs what decides whether
 // the vault takes a new account at all: its current final version, the only
-// one a new account's key is generated under, whether this signer still
-// holds a seat in it, and the participants it knows were removed from it.
+// one a new account's key is generated under, of either manifest layout and
+// at any depth; whether this signer still holds a seat in it; and the
+// participants it knows were removed from it.
 type VersionReader interface {
 	VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error)
 	CurrentFinal(ctx context.Context, vaultID ids.VaultID) (vault.Version, bool, error)

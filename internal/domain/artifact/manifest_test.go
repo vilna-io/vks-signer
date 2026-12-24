@@ -109,31 +109,29 @@ func TestAnAccountManifestPastItsWindowIsRefused(t *testing.T) {
 		artifact.ErrManifestExpired)
 }
 
-// The key epoch is an untrusted uint64 on the wire and a signed int64 in every
-// column that stores it, and vks-core bounds neither: Validate reads the
-// version, the id, the vault hash, the format/suite pair, the protocol block
-// and the window, and nothing else. A manifest naming an epoch past MaxInt64
-// is refused HERE, at the ingress, so the cast further down cannot wrap it
-// into a negative epoch -- which would arrive as a CHECK constraint the Hub
-// redelivers forever instead of the terminal answer a permanent input defect
-// earns.
-func TestAnAccountManifestNamingAnUnstorableKeyEpochIsRefused(t *testing.T) {
+// A key epoch above zero names a later key of an existing account, which
+// only a transfer of the account to other holders produces, and this signer
+// runs no transfer: the manifest is refused whatever the epoch, also past
+// MaxInt64, where the epoch could not be stored either. vks-core bounds
+// neither (Validate reads the version, the id, the vault hash, the
+// format/suite pair, the protocol block and the window), so the refusal is
+// this signer's own. Epoch zero is admitted.
+func TestAnAccountManifestAboveKeyEpochZeroIsRefused(t *testing.T) {
 	t.Parallel()
 
 	fixture := newCertFixture(t)
 
-	hostile := fixture.account
-	hostile.KeyEpoch = math.MaxInt64 + 1
-	require.NoError(t, hostile.Validate(),
-		"vks-core does not bound the key epoch; the bound this test names is this signer's own")
+	for _, epoch := range []uint64{1, math.MaxInt64, math.MaxInt64 + 1, math.MaxUint64} {
+		hostile := fixture.account
+		hostile.KeyEpoch = epoch
+		require.NoError(t, hostile.Validate(),
+			"vks-core does not bound the key epoch; the refusal this test names is this signer's own")
 
-	require.ErrorIs(t,
-		artifact.CheckAccountManifest(hostile, fixture.vault, fixture.now),
-		artifact.ErrManifestMismatch)
+		err := artifact.CheckAccountManifest(hostile, fixture.vault, fixture.now)
+		require.ErrorIs(t, err, artifact.ErrManifestMismatch, "key epoch %d", epoch)
+		require.ErrorIs(t, err, artifact.ErrKeyEpochUnsupported, "key epoch %d", epoch)
+	}
 
-	// The boundary itself is storable, so the refusal is a bound rather than
-	// an off-by-one that would refuse a legal epoch.
-	edge := fixture.account
-	edge.KeyEpoch = math.MaxInt64
-	require.NoError(t, artifact.CheckAccountManifest(edge, fixture.vault, fixture.now))
+	require.Zero(t, fixture.account.KeyEpoch)
+	require.NoError(t, artifact.CheckAccountManifest(fixture.account, fixture.vault, fixture.now))
 }

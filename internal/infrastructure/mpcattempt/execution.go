@@ -114,6 +114,9 @@ type MPC interface {
 	SignDigests(
 		ctx context.Context, req mpc.SignDigestsRequest, m mpc.Material, transport Transport,
 	) ([]chain.Signature, error)
+	// OwnPublicShare reports the public part of this signer's own share, the
+	// compressed point its key attestation names. The material is borrowed.
+	OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error)
 }
 
 // Bindings is what an adopted attempt runs under, as this signer committed it:
@@ -173,9 +176,13 @@ type MaterialCustody interface {
 // Attestor is the identity capability an attempt's own statements need: who
 // this signer is, and one signature per attestation domain. It cannot sign a
 // manager decision, a session hello or an audit link.
+//
+// SignKeyAttestation builds the signed attestation itself: the identity key
+// the attestation carries is the one that signs it, and only the custodian
+// holds that key.
 type Attestor interface {
 	Metadata(ctx context.Context) (domainsigner.Identity, error)
-	SignDKGAttestation(ctx context.Context, value domainsigner.DKGAttestationCanonical) ([]byte, error)
+	SignKeyAttestation(ctx context.Context, value artifacts.KeyAttestation) (artifact.Signed, error)
 	SignActivationAttestation(
 		ctx context.Context, value domainsigner.ActivationAttestationCanonical,
 	) ([]byte, error)
@@ -267,6 +274,11 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 		return none, nil, err
 	}
 
+	seat, err := seatOf(committed, self.SignerID)
+	if err != nil {
+		return none, nil, err
+	}
+
 	opened, err := e.attempt(ctx, request.Attempt, committed, session, account.AttemptKindDKG)
 	if err != nil {
 		return none, nil, err
@@ -292,25 +304,61 @@ func (e *Execution) RunDKG(ctx context.Context, request mpc.DKGRequest) (mpc.DKG
 	// whichever way this returns. Nothing above ever holds a plaintext.
 	defer result.Material.Zero()
 
-	material, err := e.seal(opened.Context, request.Attempt, committed.account.Protocol, result)
+	kept, err := e.keep(opened.Context, self, request.Attempt, committed, seat, result)
 	if err != nil {
 		return none, release, err
 	}
 
-	attestation, err := e.attest(opened.Context, self, request.Attempt, committed, material)
+	return kept, release, nil
+}
+
+// keep turns the plaintext share a key generation returned into what the
+// attempt commits: the sealed share and this signer's key attestation.
+//
+// The public part of the share is read from the plaintext before it is
+// sealed, so the custody gate is never held while the library computes. The
+// share stays the caller's to zero.
+func (e *Execution) keep(
+	ctx context.Context,
+	self domainsigner.Identity,
+	adopted *account.Attempt,
+	committed commitment,
+	seat string,
+	result mpc.CreateShareResult,
+) (mpc.DKGResult, error) {
+	var none mpc.DKGResult
+
+	ownPublicShare, err := e.backend.OwnPublicShare(ctx, result.Material)
 	if err != nil {
-		return none, release, err
+		return none, werr.Wrapf(err, "reading the public part of this signer's share")
 	}
 
-	return mpc.DKGResult{Attestation: attestation, Material: material}, release, nil
+	material, err := e.seal(ctx, adopted, committed.account.Protocol, result)
+	if err != nil {
+		return none, err
+	}
+
+	attestation, err := e.attest(ctx, self, adopted, committed, holding{
+		seat: seat, ownPublicShare: ownPublicShare, material: material,
+	})
+	if err != nil {
+		return none, err
+	}
+
+	return mpc.DKGResult{Attestation: attestation, Material: material}, nil
 }
 
 // keyGenerationUnder reads what one key generation runs under and refuses it
-// unless the Hub announced it under the manifest this signer admitted
-// (announcedUnder) and that manifest names the vault's current version
-// (currentVersion).
+// unless the account is at key epoch 0 (firstKeyEpoch), the Hub announced it
+// under the manifest this signer admitted (announcedUnder) and that manifest
+// names the vault's current version (currentVersion).
 func (e *Execution) keyGenerationUnder(ctx context.Context, request mpc.DKGRequest) (commitment, error) {
 	committed, err := e.committed(ctx, request.Attempt)
+	if err != nil {
+		return commitment{}, err
+	}
+
+	err = firstKeyEpoch(committed)
 	if err != nil {
 		return commitment{}, err
 	}
@@ -328,8 +376,27 @@ func (e *Execution) keyGenerationUnder(ctx context.Context, request mpc.DKGReque
 	return committed, nil
 }
 
+// firstKeyEpoch refuses a key generation for an account above key epoch 0.
+// A key is generated only for a new account, and a new account is at key
+// epoch 0. Admission already refuses a manifest above it, and this is the
+// same rule where the native work starts: an account row above key epoch 0
+// is refused before any peer is resolved or anything is computed.
+func firstKeyEpoch(committed commitment) error {
+	if committed.account.KeyEpoch != 0 {
+		return werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"account %s is at key epoch %d, and a key is generated only at key epoch 0",
+			committed.account.AccountID,
+			committed.account.KeyEpoch,
+		)
+	}
+
+	return nil
+}
+
 // currentVersion refuses a key generation under any vault version but this
-// signer's current final one of the first layout (vault.AdmitsKeyGeneration).
+// signer's current final one, of either manifest layout and at any depth
+// (vault.AdmitsKeyGeneration).
 //
 // Admission already refused an account naming such a version, and this is
 // the same rule where the native work starts: an account admitted while its
@@ -447,45 +514,72 @@ func (e *Execution) seal(
 	return material, nil
 }
 
+// holding is what this signer holds of the key a generation produced: the
+// seat its share is bound to, the public part of that share and the sealed
+// share itself.
+type holding struct {
+	seat           string
+	ownPublicShare []byte
+	material       *account.Material
+}
+
+// seatOf is the seat this signer holds in the version the account names.
+// The session admission already found this signer among the version's
+// participants, so a version that names no seat for it is one this build
+// cannot run a ceremony under.
+func seatOf(committed commitment, self ids.SignerID) (string, error) {
+	seat, seated := committed.vault.SeatOf(self.UUID())
+	if !seated {
+		return "", werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the vault version account %s names holds no seat for this signer",
+			committed.account.AccountID,
+		)
+	}
+
+	return seat, nil
+}
+
 // attest builds and signs this signer's statement of what the key generation
-// produced, over the key it just derived and the one address that key answers
-// to under the account's own address format.
+// produced: the key it just derived, the one address that key answers to
+// under the account's own address format, the seat this signer's share is
+// bound to and the public part of that share.
 func (e *Execution) attest(
 	ctx context.Context,
 	self domainsigner.Identity,
 	adopted *account.Attempt,
 	committed commitment,
-	material *account.Material,
+	held holding,
 ) (artifact.Signed, error) {
 	var none artifact.Signed
 
-	address, err := e.deriveAddress(committed.account, material)
+	address, err := e.deriveAddress(committed.account, held.material)
 	if err != nil {
 		return none, err
 	}
 
-	//nolint:exhaustruct_v5 // Version and the signature are set below, in that order.
-	attestation := artifacts.DKGAttestation{
-		Version:             artifacts.DKGAttestationVersion,
+	//nolint:exhaustruct_v5 // the custodian sets the version, the identity key and the signature.
+	attestation := artifacts.KeyAttestation{
 		AccountID:           adopted.AccountID.UUID(),
 		AccountManifestHash: committed.accountManifestHash,
 		KeyEpoch:            uint64(adopted.KeyEpoch),
 		AttemptID:           adopted.AttemptID.UUID(),
-		PublicKey:           material.PublicKey,
+		PublicKey:           held.material.PublicKey,
 		Address:             address,
 		SignerID:            self.SignerID.UUID(),
-		IdentityPublicKey:   self.IdentityPublicKey,
+		Seat:                held.seat,
+		OwnPublicShare:      held.ownPublicShare,
+		Origin:              artifacts.KeyOriginDKG,
+		BaseCertificateHash: "",
 		CreatedAtUnixMs:     e.now().UnixMilli(),
 	}
 
-	canonicalBytes := attestation.Canonical()
-
-	signature, err := e.identity.SignDKGAttestation(ctx, domainsigner.DKGAttestationCanonical(canonicalBytes))
+	signed, err := e.identity.SignKeyAttestation(ctx, attestation)
 	if err != nil {
-		return none, werr.Wrapf(err, "signing the DKG attestation")
+		return none, werr.Wrapf(err, "signing the key attestation")
 	}
 
-	return artifact.Signed{Canonical: canonicalBytes, IdentitySignature: signature}, nil
+	return signed, nil
 }
 
 // deriveAddress derives the account's address from its locally produced key

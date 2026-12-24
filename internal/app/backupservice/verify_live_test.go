@@ -116,16 +116,74 @@ func TestTwoValidCopiesForOneSeatKeepNeither(t *testing.T) {
 	require.Equal(t, []string{live.seatOf(t, live.self)}, live.pinnedSeats(t, live.account.ID))
 }
 
+// Under a second-layout certificate, which records every seat's own public
+// share, a copy carrying another own public share than its seat's record is
+// refused by the round's checks before the library sees it, and the node
+// attests nothing: a holder's copy of another share it holds, the node's own
+// seat's copy of another share, and a copy that claims another seat's
+// recorded share. No pin and no mismatch evidence is written for any.
+func TestACopyWhoseOwnShareDiffersFromTheCertificateIsNotAttested(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice, carol := live.all[0], live.all[2]
+	other := live.otherAccount(t)
+	round := live.started(t)
+
+	recorded := func(party backuptest.Party) []byte {
+		t.Helper()
+
+		for _, attestation := range live.account.Certificate.KeyAttestations {
+			if attestation.SignerID == party.ID.UUID() {
+				return attestation.OwnPublicShare
+			}
+		}
+
+		require.FailNow(t, "the certificate records no share of the party")
+
+		return nil
+	}
+
+	forged := []pairing.SignedArtifact{
+		live.copyWith(t, alice, round, backuptest.CopyMaking{Share: other.Shares[alice.ID]}),
+		live.copyWith(t, live.self, round, backuptest.CopyMaking{Share: other.Shares[live.self.ID]}),
+		live.copyWith(t, carol, round, backuptest.CopyMaking{Change: func(b *artifacts.ShareBackup) {
+			b.OwnPublicShare = recorded(alice)
+		}}),
+	}
+
+	library := &verifyLibrary{Library: live.self.Backend}
+	signer := &attestationSigner{Signer: live.self.Custodian}
+
+	outcome := live.verify(t, copiesFrame(round, forged...), func(p *backupservice.RoundsParams) {
+		p.Library, p.Signer = library, signer
+	})
+	requireRefused(t, outcome, backup.RefusalNothingVerified)
+	require.Zero(t, library.calls(), "a copy the certificate contradicts reached the library")
+	require.Zero(t, signer.signed.Load(), "an attestation was signed")
+	require.Equal(t, [2]int{}, live.copyRows(t))
+	require.Zero(t, live.eventsOf(t, "backup_share_mismatch_recorded"))
+
+	stored, found := live.storedRound(t, round.AccountID, round.RoundID)
+	require.True(t, found)
+	require.Equal(t, backup.RoundStateStarted, stored.State)
+}
+
 // Once a seat is pinned, a later round's copy of it carrying another own
 // public share is left out, though it is validly signed and its ciphertext
 // is valid for the share it carries. The earlier round's copies all stay,
 // the pin stays, and the node records the mismatch once for the seat over
 // three such frames; the record commits although the frame it came in
 // fails afterwards.
+//
+// Only a first-layout certificate admits such a copy as far as the pin: a
+// second-layout one records every seat's own public share, and the round's
+// checks refuse a copy that differs from it before any pin is read
+// (TestACopyWhoseOwnShareDiffersFromTheCertificateIsNotAttested).
 func TestALaterCopyWithAnotherOwnPublicShareIsNotAttested(t *testing.T) {
 	t.Parallel()
 
-	live := newWorld(t)
+	live := newWorldIn(t, earlierShape())
 	alice, carol := live.all[0], live.all[2]
 	other := live.otherAccount(t)
 
@@ -175,11 +233,13 @@ func TestALaterCopyWithAnotherOwnPublicShareIsNotAttested(t *testing.T) {
 }
 
 // Two validly signed copies of one pinned seat, one of them contradicting
-// the pin: the evidence is recorded once, and neither copy is kept.
+// the pin: the evidence is recorded once, and neither copy is kept. Only a
+// first-layout certificate admits the contradicting copy as far as the pin;
+// a second-layout one refuses it in the round's checks.
 func TestTwoCopiesOfAPinnedSeatOneContradictingKeepNeither(t *testing.T) {
 	t.Parallel()
 
-	live := newWorld(t)
+	live := newWorldIn(t, earlierShape())
 	alice := live.all[0]
 	other := live.otherAccount(t)
 
@@ -239,11 +299,13 @@ func TestAFaultOfTheNodesOwnVersionIsAnErrorNotARefusal(t *testing.T) {
 
 // A copy of the node's own seat must carry the share the node holds: one
 // validly signed by the node itself over another share is left out before
-// the library checks it.
+// the library checks it. Only a first-layout certificate leaves this check
+// to the node's own share; a second-layout one records the seat's own
+// public share, and the round's checks refuse the copy first.
 func TestTheOwnSeatsCopyMustCarryTheShareTheNodeHolds(t *testing.T) {
 	t.Parallel()
 
-	live := newWorld(t)
+	live := newWorldIn(t, earlierShape())
 	alice := live.all[0]
 	other := live.otherAccount(t)
 	round := live.started(t)

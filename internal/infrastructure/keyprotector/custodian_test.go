@@ -18,6 +18,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/keyprofile"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -751,6 +752,85 @@ func TestOwnShareBackupAndAttestationCarryThisSignersID(t *testing.T) {
 		IdentitySignature: nil,
 	})
 	require.ErrorIs(t, err, errorz.BackendFailure, "an attestation of no copies was signed")
+}
+
+// A key attestation is signed with this signer's identity key and carries
+// this signer's id and identity key whatever value names; a value the
+// attestation's own rules refuse is not signed.
+func TestOwnKeyAttestationIsSignedByThisSigner(t *testing.T) {
+	t.Parallel()
+
+	custodian, bundle := openTestSigner(t, newSignerDataDir(t))
+
+	// The secp256k1 generator, uncompressed and compressed: valid points and
+	// no key.
+	publicKey, err := hex.DecodeString("0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798" +
+		"483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8")
+	require.NoError(t, err)
+	ownPublicShare, err := hex.DecodeString("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+	require.NoError(t, err)
+
+	value := artifacts.KeyAttestation{
+		Version:             0,
+		AccountID:           uuid.New(),
+		AccountManifestHash: artifact.Hash([]byte("an account manifest")),
+		KeyEpoch:            0,
+		AttemptID:           uuid.New(),
+		PublicKey:           publicKey,
+		Address:             "an address",
+		SignerID:            uuid.New(),
+		Seat:                artifacts.SeatPrefix + uuid.NewString(),
+		OwnPublicShare:      ownPublicShare,
+		Origin:              artifacts.KeyOriginDKG,
+		BaseCertificateHash: "",
+		IdentityPublicKey:   nil,
+		CreatedAtUnixMs:     1,
+		IdentitySignature:   nil,
+	}
+
+	signed, err := custodian.SignKeyAttestation(t.Context(), value)
+	require.NoError(t, err)
+
+	attestation, err := artifacts.DecodeKeyAttestation(signed.Canonical)
+	require.NoError(t, err)
+	attestation.IdentitySignature = signed.IdentitySignature
+
+	profile, known := keyprofile.For(protocol.SuiteCBMPCEcdsaMPACv1)
+	require.True(t, known)
+	require.NoError(t, attestation.Verify(bundle.IdentityPublicKey, profile))
+	require.Equal(t, bundle.SignerID.UUID(), attestation.SignerID)
+	require.Equal(t, bundle.IdentityPublicKey, attestation.IdentityPublicKey)
+	require.Equal(t, value.Seat, attestation.Seat)
+	require.Equal(t, ownPublicShare, attestation.OwnPublicShare)
+
+	refused := value
+	refused.BaseCertificateHash = artifact.Hash([]byte("a certificate"))
+	_, err = custodian.SignKeyAttestation(t.Context(), refused)
+	require.ErrorIs(t, err, errorz.BackendFailure, "a generated key naming a base certificate was signed")
+}
+
+// The test seam signs a DKG attestation with this signer's identity key and
+// id, as the attestations of a first-layout certificate are.
+func TestTheDKGAttestationSeamSignsWithThisSigner(t *testing.T) {
+	t.Parallel()
+
+	custodian, bundle := openTestSigner(t, newSignerDataDir(t))
+
+	attestation, err := SignDKGAttestationForTest(t.Context(), custodian, artifacts.DKGAttestation{
+		AccountID:           uuid.New(),
+		AccountManifestHash: artifact.Hash([]byte("an account manifest")),
+		AttemptID:           uuid.New(),
+		PublicKey:           []byte("an account key"),
+		Address:             "an address",
+		SignerID:            uuid.New(),
+		CreatedAtUnixMs:     1,
+	})
+	require.NoError(t, err)
+
+	require.Equal(t, bundle.SignerID.UUID(), attestation.SignerID)
+	require.Equal(t, bundle.IdentityPublicKey, attestation.IdentityPublicKey)
+	require.NoError(t, identity.Verify(bundle.IdentityPublicKey, canonical.DomainDKGAttestation,
+		attestation.Canonical(), attestation.IdentitySignature))
 }
 
 // The API process never holds a recovery private key and never signs a

@@ -1,6 +1,12 @@
 package announcementresponder
 
 import (
+	"context"
+
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
@@ -19,6 +25,14 @@ const DedupeCapacity = dedupeCapacity
 // ProtocolCodeForTest exposes the production resolver to external tests
 // without duplicating its classification table.
 func ProtocolCodeForTest(err error) pairing.ErrorCode { return protocolCode(err) }
+
+// LocalCertificateForTest is localCertificate, for the external tests of what
+// the certificate checks read from this signer's own storage.
+func (w *Worker) LocalCertificateForTest(
+	ctx context.Context, existing *account.Account, certificate *artifacts.AccountCertificate,
+) (artifact.Local, error) {
+	return w.localCertificate(ctx, existing, certificate)
+}
 
 // DeadlineUnixMsForTest reads the ONE deadline a live attempt is currently
 // bounded by (attempt.go's deadlineUnixMs, under its own lock), for the

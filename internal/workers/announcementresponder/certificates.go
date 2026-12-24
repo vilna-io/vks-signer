@@ -19,16 +19,17 @@ import (
 // certificate reacts to the Hub's announcement of an account certificate, in
 // either of the two rounds it has.
 //
-// Round one is the draft: every DKG attestation and activation test present,
-// no acceptances. The signer verifies what a draft can be verified on
-// (artifact.VerifyDraftCertificate: vks-core's thirteen checks plus this
+// Round one is the draft: every attestation and activation test present, no
+// acceptances. The signer verifies what a draft can be verified on
+// (artifact.VerifyDraftCertificate: vks-core's draft checks plus this
 // signer's own local ones) and answers with its own signed acceptance, which
 // is the only thing the Hub is still missing. Round two is the complete
-// certificate: the full fifteen-check verification runs with every
-// participant's acceptance in place, and only then does this signer make the
-// epoch active. The rounds exist because a CertificateAcceptance binds the
-// certificate's own hash, which AccountCertificate.Canonical is built to make
-// computable before any acceptance exists (the fixpoint, kept).
+// certificate: the full verification runs with every participant's
+// acceptance in place, and only then does this signer make the epoch active.
+// Nothing is signed or stored for a certificate that failed any check. The
+// rounds exist because a CertificateAcceptance binds the certificate's own
+// hash, which AccountCertificate.Canonical is built to make computable
+// before any acceptance exists (the fixpoint, kept).
 func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.SignerFrame, error) {
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
 	if err != nil {
@@ -120,10 +121,15 @@ func (w *Worker) resolveCertificateLocal(
 }
 
 // localCertificate builds the local half every certificate check needs
-// (domain/artifact.Local): the vault manifest this signer accepted, and the
-// public key and address this signer's OWN DKG produced — read from the DKG
-// attestation this signer stored as its response to the attempt the
-// certificate names, never from the certificate's own claims about them.
+// (domain/artifact.Local): the vault manifest this signer accepted, its chain
+// of final versions of that vault, and the public key and address this
+// signer's OWN key generation produced — read from the attestation this
+// signer stored as its response to the attempt the certificate names, never
+// from the certificate's own claims about them.
+//
+// The stored attestation is a key attestation, which also gives the seat and
+// the attestation itself, or, for an account whose key generation stored one,
+// a DKG attestation (ownAttestation).
 func (w *Worker) localCertificate(
 	ctx context.Context, existing *account.Account, certificate *artifacts.AccountCertificate,
 ) (artifact.Local, error) {
@@ -136,39 +142,92 @@ func (w *Worker) localCertificate(
 
 	dkgAttempt, hasDKG, err := w.ceremonies.Attempt(ctx, ids.AttemptID(certificate.DKGAttemptID))
 	if err != nil {
-		return none, werr.Wrapf(err, "reading this signer's own DKG attempt")
+		return none, werr.Wrapf(err, "reading this signer's own key generation attempt")
 	}
 
 	if !hasDKG || len(dkgAttempt.ResponseBytes) == 0 {
 		return none, werr.Wrapf(
 			artifact.ErrLocalIncomplete,
-			"this signer holds no DKG result for the attempt this certificate names",
+			"this signer holds no key generation result for the attempt this certificate names",
 		)
 	}
 
 	response, err := artifact.DecodeResponse(dkgAttempt.ResponseBytes)
 	if err != nil {
-		return none, werr.Wrapf(err, "decoding this signer's own DKG attestation")
+		return none, werr.Wrapf(err, "decoding this signer's own key generation answer")
 	}
 
-	attestation, err := artifacts.DecodeDKGAttestation(response.Canonical)
-	if err != nil {
-		return none, werr.Wrapf(err, "decoding this signer's own DKG attestation")
-	}
+	var (
+		vaultManifest artifacts.VaultManifest
+		links         []string
+	)
 
-	var vaultManifest artifacts.VaultManifest
 	if accepted != nil {
 		vaultManifest = accepted.Manifest
+
+		links, err = w.chainOf(ctx, accepted.VaultID)
+		if err != nil {
+			return none, err
+		}
 	}
 
-	return artifact.Local{
-		Vault:               vaultManifest,
-		AccountID:           existing.AccountID,
-		AccountManifestHash: account.PrefixedHash(existing.AccountManifestHash),
-		KeyEpoch:            uint64(existing.KeyEpoch),
-		PublicKey:           attestation.PublicKey,
-		Address:             attestation.Address,
-	}, nil
+	local, err := ownAttestation(response)
+	if err != nil {
+		return none, err
+	}
+
+	local.Vault = vaultManifest
+	local.Chain = links
+	local.AccountID = existing.AccountID
+	local.AccountManifestHash = account.PrefixedHash(existing.AccountManifestHash)
+	local.KeyEpoch = uint64(existing.KeyEpoch)
+
+	return local, nil
+}
+
+// chainOf is this signer's chain of final versions of the vault by hash, its
+// first version at index 0.
+func (w *Worker) chainOf(ctx context.Context, vaultID ids.VaultID) ([]string, error) {
+	versions, err := w.acceptedVaults.Chain(ctx, vaultID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading this signer's chain of the vault")
+	}
+
+	hashes := make([]string, 0, len(versions))
+	for _, version := range versions {
+		hashes = append(hashes, version.VaultHash)
+	}
+
+	return hashes, nil
+}
+
+// ownAttestation reads the attested half of the local view from this
+// signer's stored key generation answer: a key attestation, or else a DKG
+// attestation. A stored answer that is neither is a storage fault.
+func ownAttestation(response artifact.Response) (artifact.Local, error) {
+	var none artifact.Local
+
+	keyAttestation, keyErr := artifacts.DecodeKeyAttestation(response.Canonical)
+	if keyErr == nil {
+		//nolint:exhaustruct_v5 // the caller sets the stored bindings.
+		return artifact.Local{
+			PublicKey: keyAttestation.PublicKey,
+			Address:   keyAttestation.Address,
+			Seat:      keyAttestation.Seat,
+			KeyAttestation: artifact.Signed{
+				Canonical: response.Canonical, IdentitySignature: response.IdentitySignature,
+			},
+		}, nil
+	}
+
+	dkgAttestation, dkgErr := artifacts.DecodeDKGAttestation(response.Canonical)
+	if dkgErr != nil {
+		return none, werr.Wrapf(errors.Join(errorz.StorageFailure, keyErr, dkgErr),
+			"this signer's own key generation answer is neither a key attestation nor a DKG attestation")
+	}
+
+	//nolint:exhaustruct_v5 // the caller sets the stored bindings; a DKG attestation names no seat.
+	return artifact.Local{PublicKey: dkgAttestation.PublicKey, Address: dkgAttestation.Address}, nil
 }
 
 // verifyCertificate runs the verification the announced round allows, and
@@ -183,7 +242,7 @@ func (w *Worker) localCertificate(
 // entirely, so both rounds announce the same artifact and only the frame
 // differs. A draft is verified with VerifyDraftCertificate; a complete
 // certificate has its acceptances decoded from the frame, attached, and is
-// verified with VerifyCertificate over all fifteen checks.
+// verified with VerifyCertificate over all of vks-core's checks.
 func verifyCertificate(
 	certificate *artifacts.AccountCertificate,
 	control announcement,

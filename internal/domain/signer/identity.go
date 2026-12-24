@@ -47,11 +47,6 @@ type SessionHelloCanonical []byte
 // certificate is not a manager action and never travels through the API.
 type CertificateAcceptanceCanonical []byte
 
-// DKGAttestationCanonical is the canonical DKG-result attestation body. Like
-// the certificate acceptance it is the signer process's own: an attestation is
-// what a finished key generation produced, never a manager decision.
-type DKGAttestationCanonical []byte
-
 // ActivationAttestationCanonical is the canonical activation-attestation body,
 // signed by every quorum member that took part in a self-test.
 type ActivationAttestationCanonical []byte

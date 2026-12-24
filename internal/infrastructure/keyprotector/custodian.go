@@ -512,21 +512,6 @@ func (c *SignerCustodian) SignCertificateAcceptance(
 	return signIdentity(ctx, c.keys, canonical.DomainCertificateAcceptance, []byte(value))
 }
 
-// SignDKGAttestation signs this signer's statement of what a finished key
-// generation produced. It is on the signer custodian alone: an attestation is
-// derived from the share this process holds and from nothing a manager said,
-// and no HTTP route reaches it.
-func (c *SignerCustodian) SignDKGAttestation(
-	ctx context.Context,
-	value domainsigner.DKGAttestationCanonical,
-) ([]byte, error) {
-	if c == nil {
-		return nil, closedError()
-	}
-
-	return signIdentity(ctx, c.keys, canonical.DomainDKGAttestation, []byte(value))
-}
-
 // SignActivationAttestation signs this signer's proof that it took part in one
 // minimal quorum's self-test. Same custodian, same reason.
 func (c *SignerCustodian) SignActivationAttestation(
@@ -632,6 +617,32 @@ func (c *SignerCustodian) SignRecoveryKey(
 		signed, err := artifacts.NewRecoveryKey(private, value)
 		if err != nil {
 			return artifact.Signed{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "signing own recovery key")
+		}
+
+		return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
+	})
+}
+
+// SignKeyAttestation signs this signer's statement about the account key it
+// holds a share of. The signer id in value is replaced with this signer's,
+// and the identity key it carries is the one that signs it. It is on the
+// signer custodian alone: an attestation is derived from the share this
+// process holds and from nothing a manager said, and no HTTP route reaches
+// it.
+func (c *SignerCustodian) SignKeyAttestation(
+	ctx context.Context,
+	value artifacts.KeyAttestation,
+) (artifact.Signed, error) {
+	if c == nil || c.keys == nil {
+		return artifact.Signed{}, closedError()
+	}
+
+	value.SignerID = c.metadata.SignerID.UUID()
+
+	return signArtifact(ctx, c.keys, func(private identity.PrivateKey) (artifact.Signed, error) {
+		signed, err := artifacts.NewKeyAttestation(private, value)
+		if err != nil {
+			return artifact.Signed{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "signing own key attestation")
 		}
 
 		return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil

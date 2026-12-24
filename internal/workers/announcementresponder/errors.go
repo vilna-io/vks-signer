@@ -1,9 +1,11 @@
 package announcementresponder
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -41,15 +43,60 @@ func answer(class pairing.ResponseClass, stored []byte) (*pairing.SignerFrame, e
 // it produced, quorum signature included, so a reannouncement reproduces the
 // first answer byte for byte and in the same shape. Nothing here re-signs and
 // nothing here reconstructs.
-func answerAttempt(class pairing.ResponseClass, stored []byte) (*pairing.SignerFrame, error) {
+//
+// The stored artifact decides whether the class can carry it (carries): a
+// key generation answered with a DKG attestation is refused as a stale
+// attempt rather than put into a key attestation frame, so the Hub replaces
+// the attempt instead of reading one artifact as another. A stored answer
+// that is neither attestation is this signer's own storage fault: it is
+// returned as one, so it is reported and the control stays due, and the Hub
+// is told nothing.
+func answerAttempt(
+	class pairing.ResponseClass, stored []byte, control announcement,
+) (*pairing.SignerFrame, error) {
 	response, err := artifact.DecodeResponse(stored)
 	if err != nil {
 		return nil, werr.Wrapf(err, "the stored %s is not an attempt response container", class)
 	}
 
+	carried, err := carries(class, response)
+	if err != nil {
+		return nil, err
+	}
+
+	if !carried {
+		return refuse(pairing.ErrorStaleAttempt,
+			"this attempt's stored answer is not a key attestation", control), nil
+	}
+
 	return signedAnswer(class, pairing.SignedArtifact{
 		Canonical: response.Canonical, IdentitySignature: response.IdentitySignature,
 	}, response.QuorumSignature), nil
+}
+
+// carries reports whether a stored response is an artifact of class. Only
+// the key attestation class is checked, because a key generation attempt is
+// the one kind whose row may hold either of two artifacts: the key
+// attestation this node signs, or a DKG attestation stored by a node that
+// reported one. The second is not carried; bytes that are neither are a
+// StorageFailure. The other classes have one shape each.
+func carries(class pairing.ResponseClass, response artifact.Response) (bool, error) {
+	if class != pairing.ResponseKeyAttestation {
+		return true, nil
+	}
+
+	_, keyErr := artifacts.DecodeKeyAttestation(response.Canonical)
+	if keyErr == nil {
+		return true, nil
+	}
+
+	_, dkgErr := artifacts.DecodeDKGAttestation(response.Canonical)
+	if dkgErr == nil {
+		return false, nil
+	}
+
+	return false, werr.Wrapf(errors.Join(errorz.StorageFailure, keyErr, dkgErr),
+		"this attempt's stored answer is neither a key attestation nor a DKG attestation")
 }
 
 // signedAnswer builds a response from an already-decoded pair. quorumSignature

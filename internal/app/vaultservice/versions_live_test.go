@@ -16,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
@@ -83,6 +84,96 @@ func (l *chainLive) firstVersionOf(t *testing.T, vaultID uuid.UUID, holders ...c
 	require.NoError(t, manifest.Validate())
 
 	return manifest
+}
+
+// firstVersionWithSeats is a created first version of the vault with this
+// id that names a seat of its own for each holder, any two of them signing.
+func (l *chainLive) firstVersionWithSeats(
+	t *testing.T, vaultID uuid.UUID, holders ...chainHolder,
+) artifacts.VaultManifest {
+	t.Helper()
+
+	manifest := artifacts.VaultManifest{
+		Version: artifacts.VaultManifestVersion2, VaultID: vaultID, Change: artifacts.ChangeCreated,
+		AccessRule:      accessrule.Rule{Threshold: 2},
+		CreatedAtUnixMs: l.now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: l.now.Add(time.Hour).UnixMilli(),
+	}
+
+	for _, holder := range byID(holders) {
+		manifest.Participants = append(manifest.Participants, holder.participant(artifacts.NewSeat(uuid.New())))
+		manifest.AccessRule.Optional = append(manifest.AccessRule.Optional, holder.id)
+	}
+
+	require.NoError(t, manifest.Validate())
+
+	return manifest
+}
+
+// resigned is entry with the acceptance of one participant signed once more,
+// at another instant: as valid as the first, in other bytes.
+func resigned(
+	t *testing.T, entry artifacts.LineageEntry, holder chainHolder, at time.Time,
+) artifacts.LineageEntry {
+	t.Helper()
+
+	acceptance, err := artifacts.NewVaultAcceptance(holder.private, entry.Manifest.Hash(), holder.id,
+		artifacts.DecisionAccepted, at.UnixMilli())
+	require.NoError(t, err)
+
+	again := withAcceptance(entry, artifacts.SignedVaultDecision{
+		Acceptance: acceptance, IdentityPublicKey: holder.public,
+	})
+	require.NoError(t, again.VerifyAcceptances())
+	require.NotEqual(t, entry.Canonical(), again.Canonical(), "the premise fails")
+
+	return again
+}
+
+// forged is entry with the acceptance of one participant signed by a key
+// the version does not record for it.
+func (l *chainLive) forged(t *testing.T, entry artifacts.LineageEntry, holder chainHolder) artifacts.LineageEntry {
+	t.Helper()
+
+	impostor := newChainHolder(t)
+
+	acceptance, err := artifacts.NewVaultAcceptance(impostor.private, entry.Manifest.Hash(), holder.id,
+		artifacts.DecisionAccepted, l.now.UnixMilli())
+	require.NoError(t, err)
+
+	forged := withAcceptance(entry, artifacts.SignedVaultDecision{
+		Acceptance: acceptance, IdentityPublicKey: impostor.public,
+	})
+	require.Error(t, forged.VerifyAcceptances(), "the premise fails")
+
+	return forged
+}
+
+// withAcceptance is entry with the acceptance of the decision's signer
+// replaced by decision.
+func withAcceptance(entry artifacts.LineageEntry, decision artifacts.SignedVaultDecision) artifacts.LineageEntry {
+	acceptances := slices.Clone(entry.Acceptances)
+	for index := range acceptances {
+		if acceptances[index].Acceptance.SignerID == decision.Acceptance.SignerID {
+			acceptances[index] = decision
+		}
+	}
+
+	return artifacts.LineageEntry{Manifest: entry.Manifest, Acceptances: acceptances}
+}
+
+// seatedJoinPath is a joinPath whose first version names seats, carried in
+// its lineage with every participant's acceptance.
+func (l *chainLive) seatedJoinPath(t *testing.T, vaultID uuid.UUID) joinPath {
+	t.Helper()
+
+	path := joinPath{x: l.holder(t), y: l.holder(t), z: l.holder(t), w: l.holder(t)}
+	path.root = l.firstVersionWithSeats(t, vaultID, path.x, path.y, path.z)
+	path.v1 = successor(t, path.root, l.now, map[uuid.UUID]chainHolder{path.z.id: path.w})
+	path.proposal = successor(t, path.v1, l.now, map[uuid.UUID]chainHolder{path.w.id: l.self})
+	path.lineage = []artifacts.LineageEntry{l.entry(t, path.root), l.entry(t, path.v1)}
+	path.vaultID = ids.VaultID(vaultID)
+
+	return path
 }
 
 // joinPath is a vault this node is not in yet: a first version held by x, y
@@ -1099,35 +1190,198 @@ func TestAnExpiredProposalOnAVersionTheVaultDoesNotHoldIsDropped(t *testing.T) {
 	require.Equal(t, hashes(path.lineage), hashes(lineage))
 }
 
-// A lineage whose first version is not of the first layout is not held: a
-// vault's first version is stored in the first layout only.
-func TestALineageFromASecondLayoutFirstVersionIsDropped(t *testing.T) {
+// A newcomer joins a vault whose first version names seats like any other:
+// the joining row keeps the first version with every participant's
+// acceptance as the lineage brought them, and once its managers accepted the
+// proposal and every participant's acceptance of it arrives, its chain is
+// final up to the proposal, rebuilt from that root.
+func TestANewcomerJoinsAVaultWhoseFirstVersionCarriesSeats(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
-	holders := byID([]chainHolder{live.holder(t), live.holder(t), live.holder(t)})
+	path := live.seatedJoinPath(t, uuid.Must(uuid.NewV7()))
 
-	created := artifacts.VaultManifest{
-		Version: artifacts.VaultManifestVersion2, VaultID: uuid.Must(uuid.NewV7()), Change: artifacts.ChangeCreated,
-		AccessRule:      accessrule.Rule{Threshold: 2},
-		CreatedAtUnixMs: live.now.Add(-time.Hour).UnixMilli(), ExpiresAtUnixMs: live.now.Add(time.Hour).UnixMilli(),
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
+
+	row := live.vault(t, path.vaultID)
+	require.Equal(t, vault.StateJoining, row.State)
+	require.Equal(t, path.root.Hash(), row.VaultHash)
+	require.NotNil(t, row.RootEntry, "the joining row dropped the acceptances of its first version")
+	require.Equal(t, path.lineage[0].Canonical(), row.RootEntry.Canonical())
+
+	live.managersAccept(t, live.invitationOf(t, path.proposal.Hash()))
+
+	handled := live.notify(t, path.proposal, pairing.NoticeOutcomeAcceptedByAll,
+		live.acceptedByAll(t, path.proposal)...)
+	require.Contains(t, changesOf(handled), vault.ChainChangeMadeFinal)
+
+	row = live.vault(t, path.vaultID)
+	require.Equal(t, vault.StateJoined, row.State)
+	require.Equal(t, uint64(2), row.FinalSequence)
+	require.Equal(t, map[uint64]string{1: path.v1.Hash(), 2: path.proposal.Hash()}, live.finals(t, path.vaultID))
+	require.Equal(t, path.lineage[0].Canonical(), row.RootEntry.Canonical())
+}
+
+// A joining node whose managers decided nothing takes a proposal resting on
+// another first version: the row's first version and the acceptances kept
+// with it change together.
+func TestAJoiningRowReplacesItsRootEntryWithItsRoot(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	vaultID := uuid.Must(uuid.NewV7())
+	path := live.seatedJoinPath(t, vaultID)
+	other := live.seatedJoinPath(t, vaultID)
+
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, path.vaultID, path.lineage...).Handling)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, path.proposal).Handling)
+	require.Equal(t, path.lineage[0].Canonical(), live.vault(t, path.vaultID).RootEntry.Canonical())
+
+	require.Equal(t, vault.HandlingLineageHeld, live.sendLineage(t, other.vaultID, other.lineage...).Handling)
+	require.Equal(t, vault.HandlingStoredPending, live.invite(t, other.proposal).Handling)
+
+	row := live.vault(t, other.vaultID)
+	require.Equal(t, other.root.Hash(), row.VaultHash)
+	require.NotNil(t, row.RootEntry)
+	require.Equal(t, other.lineage[0].Canonical(), row.RootEntry.Canonical(),
+		"the row's first version changed without the acceptances kept with it")
+}
+
+// A member of a vault whose first version names seats keeps that version's
+// acceptances from the first verified lineage that starts there, whether it
+// repeats the chain or extends it. A later lineage whose first version
+// carries other valid bytes -- a participant signed its acceptance twice --
+// is taken as any other and changes nothing of what is kept.
+func TestAMemberKeepsTheRootAcceptancesALineageBrings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a lineage equal to the chain", func(t *testing.T) {
+		t.Parallel()
+
+		live := newChainLive(t)
+		second, third := live.holder(t), live.holder(t)
+		first := live.firstVersionWithSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
+		vaultID := live.acceptedVault(t, first)
+		require.Nil(t, live.vault(t, vaultID).RootEntry, "the premise fails")
+
+		root := live.entry(t, first)
+		handled := live.sendLineage(t, vaultID, root)
+		require.Equal(t, vault.HandlingLineageApplied, handled.Handling)
+		require.Equal(t, []vault.ChainChange{vault.ChainChangeNothingChanged}, handled.Changes)
+
+		kept := live.vault(t, vaultID).RootEntry
+		require.NotNil(t, kept, "the member dropped the acceptances of its first version")
+		require.Equal(t, root.Canonical(), kept.Canonical())
+
+		before := live.snapshot(t)
+		again := live.sendLineage(t, vaultID, resigned(t, root, second, live.now.Add(time.Second)))
+		require.Equal(t, vault.HandlingLineageApplied, again.Handling)
+		require.Equal(t, before, live.snapshot(t), "a second root entry replaced the first")
+	})
+
+	t.Run("a lineage that extends the chain", func(t *testing.T) {
+		t.Parallel()
+
+		live := newChainLive(t)
+		second, third := live.holder(t), live.holder(t)
+		first := live.firstVersionWithSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
+		vaultID := live.acceptedVault(t, first)
+		next := successor(t, first, live.now, map[uuid.UUID]chainHolder{third.id: live.holder(t)})
+
+		root := live.entry(t, first)
+		handled := live.sendLineage(t, vaultID, root, live.entry(t, next))
+		require.Equal(t, vault.HandlingLineageApplied, handled.Handling)
+		require.Equal(t, []vault.ChainChange{vault.ChainChangeMadeFinal}, handled.Changes)
+		require.Equal(t, map[uint64]string{1: next.Hash()}, live.finals(t, vaultID))
+
+		kept := live.vault(t, vaultID).RootEntry
+		require.NotNil(t, kept)
+		require.Equal(t, root.Canonical(), kept.Canonical())
+
+		before := live.snapshot(t)
+		again := live.sendLineage(t, vaultID, resigned(t, root, third, live.now.Add(time.Second)), live.entry(t, next))
+		require.Equal(t, vault.HandlingLineageApplied, again.Handling)
+		require.Equal(t, before, live.snapshot(t), "a second root entry replaced the first")
+	})
+}
+
+// A verified lineage of a vault whose first version names seats stores
+// nothing of it while the managers have not accepted that version, or after
+// they rejected it.
+func TestALineageBeforeTheDecisionStoresNoRootEntry(t *testing.T) {
+	t.Parallel()
+
+	for _, state := range []vault.State{vault.StateInvited, vault.StateRejected} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+
+			live := newChainLive(t)
+			first := live.firstVersionWithSeats(t, uuid.Must(uuid.NewV7()), live.self, live.holder(t), live.holder(t))
+			vaultID := live.decidedVault(t, first, state)
+
+			before := live.snapshot(t)
+			require.Equal(t, vault.DroppedFor(vault.DropReasonNotJoinable),
+				live.sendLineage(t, vaultID, live.entry(t, first)))
+			require.Equal(t, before, live.snapshot(t))
+			require.Nil(t, live.vault(t, vaultID).RootEntry)
+		})
 	}
+}
 
-	for _, holder := range holders {
-		participant := holder.participant(artifacts.NewSeat(holder.id))
-		created.Participants = append(created.Participants, participant)
-		created.AccessRule.Optional = append(created.AccessRule.Optional, holder.id)
-	}
+// A fork of a vault whose first version names seats is recorded whether or
+// not the node holds that version's acceptances. A member that holds none
+// answers a notice of a forking version by asking for the vault's lineage and
+// stores nothing; the lineage that shows the fork brings the root's
+// acceptances itself: the root is kept, and the conflict and the holders the
+// fork removed are recorded. One whose root acceptances do not verify is
+// dropped and stores nothing. Once the root is kept, a notice of a further
+// fork is rebuilt into a lineage from it and records the conflict without
+// asking for anything.
+func TestAForkOfAVaultWithSeatsIsRecorded(t *testing.T) {
+	t.Parallel()
 
-	require.NoError(t, created.Validate())
+	live := newChainLive(t)
+	second, third := live.holder(t), live.holder(t)
+	first := live.firstVersionWithSeats(t, uuid.Must(uuid.NewV7()), live.self, second, third)
+	vaultID := live.acceptedVault(t, first)
+	next := successor(t, first, live.now, map[uuid.UUID]chainHolder{third.id: live.holder(t)})
+	fork := successor(t, first, live.now.Add(-time.Second), map[uuid.UUID]chainHolder{second.id: live.holder(t)})
 
-	root := live.entry(t, created)
-	require.NoError(t, artifacts.VerifyLineage([]artifacts.LineageEntry{root}), "the premise fails")
+	live.invited(t, next)
+	live.notify(t, next, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, next)...)
+	require.Equal(t, map[uint64]string{1: next.Hash()}, live.finals(t, vaultID))
+
+	live.requireNothingChanged(t, vault.HandledAs(vault.HandlingLineageRequested), fork,
+		pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, fork)...)
+	require.Equal(t, []ids.VaultID{vaultID}, live.requester.calls())
 
 	before := live.snapshot(t)
-	require.Equal(t, vault.DroppedFor(vault.DropReasonRootLayout),
-		live.sendLineage(t, ids.VaultID(created.VaultID), root))
-	require.Equal(t, before, live.snapshot(t))
+	forged := live.forged(t, live.entry(t, first), second)
+	require.Equal(t, vault.DroppedFor(vault.DropReasonUnverified),
+		live.sendLineage(t, vaultID, forged, live.entry(t, fork)))
+	require.Equal(t, before, live.snapshot(t), "a lineage whose root does not verify left a trace")
+	require.Nil(t, live.vault(t, vaultID).RootEntry)
+
+	root := live.entry(t, first)
+	handled := live.sendLineage(t, vaultID, root, live.entry(t, fork))
+	require.Equal(t, vault.HandlingLineageApplied, handled.Handling)
+	require.Equal(t, []vault.ChainChange{vault.ChainChangeConflictRecorded}, handled.Changes)
+	require.Equal(t, 1, live.rows(t, "vault_conflicts", ""))
+	require.Equal(t, map[uint64]string{1: next.Hash()}, live.finals(t, vaultID))
+	require.Equal(t, signerIDs(second, third), removedIDs(live.memory(t, vaultID)))
+	require.Len(t, live.reporter.calls(), 1)
+
+	kept := live.vault(t, vaultID).RootEntry
+	require.NotNil(t, kept, "the member dropped the acceptances of its first version")
+	require.Equal(t, root.Canonical(), kept.Canonical())
+
+	another := successor(t, first, live.now.Add(-2*time.Second), map[uuid.UUID]chainHolder{third.id: live.holder(t)})
+	noticed := live.notify(t, another, pairing.NoticeOutcomeAcceptedByAll, live.acceptedByAll(t, another)...)
+	require.Equal(t, vault.HandlingNoticeApplied, noticed.Handling)
+	require.Equal(t, []vault.ChainChange{vault.ChainChangeConflictRecorded}, changesOf(noticed))
+	require.Equal(t, 2, live.rows(t, "vault_conflicts", ""))
+	require.Len(t, live.requester.calls(), 1, "a member holding the root asked for a lineage")
 }
 
 // The node's own acceptance of a stored version above the chain's depth is

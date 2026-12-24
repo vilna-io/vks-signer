@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
@@ -476,7 +477,9 @@ func (s *versionStore) countRows(t *testing.T, statement string, arguments ...an
 
 // The first version of a vault is its row: the resolver reads it from there,
 // as the current final version while the chain reaches no further, and a
-// joining vault's first version as the root of its lineage.
+// joining vault's first version as the root of its lineage. The chain read
+// alone is that version for an accepted vault, and nothing for a vault not
+// on the node's chain or not stored.
 func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 	t.Parallel()
 
@@ -509,7 +512,20 @@ func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 		if tc.final {
 			require.Equal(t, version, current)
 		}
+
+		chain, err := store.versions.Chain(t.Context(), tc.row.VaultID)
+		require.NoError(t, err)
+
+		if tc.final {
+			require.Equal(t, []vault.Version{version}, chain)
+		} else {
+			require.Empty(t, chain, "a vault not on the node's chain has a chain")
+		}
 	}
+
+	chain, err := store.versions.Chain(t.Context(), ids.VaultID(uuid.New()))
+	require.NoError(t, err)
+	require.Empty(t, chain, "a vault the node holds no row of has a chain")
 
 	store.read(t, func(ctx context.Context) error {
 		memory, err := store.apiVersions.LoadMemory(ctx, accepted.VaultID)
@@ -530,7 +546,8 @@ func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 }
 
 // A later version reads back as it was stored, from its own row, and once the
-// chain advances onto it, as the current final version.
+// chain advances onto it, as the current final version and as the chain's
+// second link.
 func TestTheResolverReadsALaterVersion(t *testing.T) {
 	t.Parallel()
 
@@ -573,6 +590,10 @@ func TestTheResolverReadsALaterVersion(t *testing.T) {
 		fromMemory, ok := memory.CurrentFinal()
 		require.True(t, ok)
 		require.Equal(t, version, fromMemory)
+
+		chain, err := store.versions.Chain(ctx, parent.VaultID)
+		require.NoError(t, err)
+		require.Equal(t, memory.Chain, chain, "the chain read alone is not the chain of the vault's memory")
 
 		return nil
 	})
@@ -1283,7 +1304,8 @@ func TestReplaceJoiningRootRefusedOnceDecided(t *testing.T) {
 
 		store.asWorker(t, joining.VaultID, func(ctx context.Context) error {
 			var err error
-			affected, err = store.vaults.ReplaceJoiningRoot(ctx, joining.VaultID, root, store.now.Add(time.Minute))
+			affected, err = store.vaults.ReplaceJoiningRoot(ctx, joining.VaultID,
+				artifacts.LineageEntry{Manifest: root, Acceptances: nil}, store.now.Add(time.Minute))
 
 			return err
 		})
@@ -1876,12 +1898,13 @@ func TestAJoiningRootIsKeptWhileARejectionOnItIsRemembered(t *testing.T) {
 	root.CreatedAtUnixMs++
 	require.NotEqual(t, joining.VaultHash, root.Hash())
 
-	replace := func(at time.Time) int64 {
+	replace := func(changedAt time.Time) int64 {
 		var replaced int64
 
 		store.asWorker(t, joining.VaultID, func(ctx context.Context) error {
 			var err error
-			replaced, err = store.vaults.ReplaceJoiningRoot(ctx, joining.VaultID, root, at)
+			replaced, err = store.vaults.ReplaceJoiningRoot(ctx, joining.VaultID,
+				artifacts.LineageEntry{Manifest: root, Acceptances: nil}, changedAt)
 
 			return err
 		})
@@ -1899,4 +1922,306 @@ func TestAJoiningRootIsKeptWhileARejectionOnItIsRemembered(t *testing.T) {
 	require.False(t, store.invitationPresent(t, rejected.version.VaultHash))
 	require.False(t, store.present(t, entry.Manifest.Hash()), "a lineage entry of the old first version was kept")
 	require.Equal(t, root.Hash(), store.reload(t, joining.VaultID).VaultHash)
+}
+
+// seatedRoot is a first version that names the seats of two participants,
+// whose identity keys are generated at test time so that their acceptances
+// verify. Nothing of it outlives the test.
+type seatedRoot struct {
+	manifest artifacts.VaultManifest
+	keys     map[uuid.UUID]identity.PrivateKey
+	pubs     map[uuid.UUID]identity.PublicKey
+}
+
+func newSeatedRoot(t *testing.T, vaultID uuid.UUID, created time.Time) seatedRoot {
+	t.Helper()
+
+	root := seatedRoot{keys: map[uuid.UUID]identity.PrivateKey{}, pubs: map[uuid.UUID]identity.PublicKey{}}
+	signers := []uuid.UUID{uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())}
+	slices.SortFunc(signers, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+
+	participants := make([]artifacts.Participant, 0, len(signers))
+
+	for _, signer := range signers {
+		pub, priv, err := identity.Generate(rand.Reader)
+		require.NoError(t, err)
+
+		root.keys[signer], root.pubs[signer] = priv, pub
+		participants = append(participants, artifacts.Participant{
+			SignerID: signer, Seat: artifacts.NewSeat(uuid.Must(uuid.NewV7())),
+			IdentityKeyFingerprint:   pub.Fingerprint(),
+			EncryptionKeyFingerprint: identity.Fingerprint(hashOf("encryption " + signer.String())),
+		})
+	}
+
+	root.manifest = artifacts.VaultManifest{
+		Version: artifacts.VaultManifestVersion2, VaultID: vaultID, Sequence: 0, PreviousVaultHash: "",
+		Change: artifacts.ChangeCreated, Participants: participants,
+		AccessRule:      accessrule.Rule{Required: signers[:1], Optional: signers[1:], Threshold: 1},
+		CreatedAtUnixMs: created.UnixMilli(), ExpiresAtUnixMs: created.Add(time.Hour).UnixMilli(),
+	}
+	require.NoError(t, root.manifest.Validate())
+
+	return root
+}
+
+// entry is the root with an acceptance by every participant, decided at
+// decidedAt: two calls with different instants are two valid entries of the
+// same root with different bytes.
+func (r seatedRoot) entry(t *testing.T, decidedAt time.Time) artifacts.LineageEntry {
+	t.Helper()
+
+	entry := artifacts.LineageEntry{Manifest: r.manifest, Acceptances: nil}
+
+	for _, participant := range r.manifest.Participants {
+		acceptance, err := artifacts.NewVaultAcceptance(r.keys[participant.SignerID], r.manifest.Hash(),
+			participant.SignerID, artifacts.DecisionAccepted, decidedAt.UnixMilli())
+		require.NoError(t, err)
+
+		entry.Acceptances = append(entry.Acceptances, artifacts.SignedVaultDecision{
+			Acceptance: acceptance, IdentityPublicKey: r.pubs[participant.SignerID],
+		})
+	}
+
+	require.NoError(t, entry.VerifyAcceptances())
+
+	return entry
+}
+
+// acceptedVaultOf is a vault whose first version is root, invited and then
+// accepted by its managers through the API.
+func (s *versionStore) acceptedVaultOf(t *testing.T, root artifacts.VaultManifest) *vault.Vault {
+	t.Helper()
+
+	return s.vaultOf(t, root, vault.StateAccepted)
+}
+
+// vaultOf is a vault whose first version is root, invited and then left
+// open, decided by its managers through the API (accepted or rejected), or
+// expired.
+func (s *versionStore) vaultOf(t *testing.T, root artifacts.VaultManifest, state vault.State) *vault.Vault {
+	t.Helper()
+
+	value, err := vault.NewVault(vault.Params{
+		VaultID: ids.VaultID(root.VaultID), Manifest: root, ExpiresAt: s.now.Add(time.Hour),
+	}, s.now.Add(-time.Minute))
+	require.NoError(t, err)
+
+	inserted, err := s.vaults.Insert(t.Context(), value)
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	if state == vault.StateInvited {
+		return s.reload(t, value.VaultID)
+	}
+
+	if state == vault.StateExpired {
+		_, err = s.owner.Exec(t.Context(), `UPDATE vaults SET state = 'expired' WHERE vault_id = $1`,
+			value.VaultID.UUID())
+		require.NoError(t, err)
+
+		return s.reload(t, value.VaultID)
+	}
+
+	value.State = state
+	value.DecidedAt = null.From(s.now)
+	value.Acceptance = &vault.StoredAcceptance{
+		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager acceptance"),
+		ArtifactHash: hashOf("manager acceptance " + value.VaultHash), DecidedAt: s.now,
+	}
+	value.UpdatedAt = s.now
+
+	s.asAPI(t, value.VaultID, func(ctx context.Context) error {
+		affected, err := s.apiVaults.UpdateDecision(ctx, value)
+		require.Equal(t, int64(1), affected)
+
+		return err
+	})
+
+	return s.reload(t, value.VaultID)
+}
+
+func (s *versionStore) setRootEntry(t *testing.T, vaultID ids.VaultID, entry artifacts.LineageEntry) error {
+	t.Helper()
+
+	var setErr error
+
+	require.NoError(t, s.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, _, err := s.vaults.GetLockByVaultID(ctx, vaultID)
+		if err != nil {
+			return err
+		}
+
+		setErr = s.vaults.SetRootEntry(ctx, vaultID, entry, s.now)
+
+		return nil
+	}))
+
+	return setErr
+}
+
+func (s *versionStore) storedRootEntry(t *testing.T, vaultID ids.VaultID) []byte {
+	t.Helper()
+
+	var stored []byte
+	require.NoError(t, s.owner.QueryRow(t.Context(),
+		`SELECT root_entry_canonical FROM vaults WHERE vault_id = $1`, vaultID.UUID()).Scan(&stored))
+
+	return stored
+}
+
+// The acceptances of a first version that names seats are stored with the
+// row and read back as the entry they were stored as.
+func TestSetRootEntryStoresAVerifiedRoot(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	accepted := store.acceptedVaultOf(t, root.manifest)
+	require.Nil(t, accepted.RootEntry, "an accepted vault holds no acceptances before a lineage brings them")
+
+	entry := root.entry(t, store.now)
+	require.NoError(t, store.setRootEntry(t, accepted.VaultID, entry))
+
+	reloaded := store.reload(t, accepted.VaultID)
+	require.NotNil(t, reloaded.RootEntry)
+	require.Equal(t, entry.Canonical(), reloaded.RootEntry.Canonical())
+	require.Equal(t, root.manifest.Hash(), reloaded.RootEntry.Manifest.Hash())
+	require.NoError(t, reloaded.RootEntry.VerifyAcceptances())
+}
+
+// A lineage brings the acceptances of a first version only into a vault the
+// node takes part in: for an invitation still open, rejected or expired the
+// call stores nothing and is no error.
+func TestSetRootEntryWritesOnlyInAVaultTheNodeTakesPartIn(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+
+	for _, state := range []vault.State{vault.StateInvited, vault.StateRejected, vault.StateExpired} {
+		root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+		row := store.vaultOf(t, root.manifest, state)
+		require.Equal(t, state, row.State)
+
+		require.NoError(t, store.setRootEntry(t, row.VaultID, root.entry(t, store.now)), state)
+		require.Nil(t, store.storedRootEntry(t, row.VaultID), "a root entry was stored for a vault %s", state)
+	}
+
+	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	row := store.vaultOf(t, root.manifest, vault.StateAccepted)
+	entry := root.entry(t, store.now)
+
+	require.NoError(t, store.setRootEntry(t, row.VaultID, entry))
+	require.Equal(t, entry.Canonical(), store.storedRootEntry(t, row.VaultID))
+}
+
+// A later valid entry of the same root with other bytes leaves the first one
+// stored and is no error.
+func TestASecondRootEntryIsIgnored(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	accepted := store.acceptedVaultOf(t, root.manifest)
+
+	first, second := root.entry(t, store.now), root.entry(t, store.now.Add(time.Second))
+	require.NotEqual(t, first.Canonical(), second.Canonical())
+
+	require.NoError(t, store.setRootEntry(t, accepted.VaultID, first))
+	require.NoError(t, store.setRootEntry(t, accepted.VaultID, second))
+	require.NoError(t, store.setRootEntry(t, accepted.VaultID, first))
+
+	require.Equal(t, first.Canonical(), store.storedRootEntry(t, accepted.VaultID))
+}
+
+// An entry of another first version is a storage failure and writes
+// nothing, as is an entry for a vault with no row. A first version of the
+// first layout carries no acceptances, and its row keeps none.
+func TestSetRootEntryRefusesAnotherRoot(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	vaultID := uuid.Must(uuid.NewV7())
+	root := newSeatedRoot(t, vaultID, store.now.Add(-time.Hour))
+	accepted := store.acceptedVaultOf(t, root.manifest)
+
+	other := newSeatedRoot(t, vaultID, store.now.Add(-2*time.Hour))
+	err := store.setRootEntry(t, accepted.VaultID, other.entry(t, store.now))
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.Nil(t, store.storedRootEntry(t, accepted.VaultID))
+
+	missing := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	err = store.setRootEntry(t, ids.VaultID(missing.manifest.VaultID), missing.entry(t, store.now))
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	firstLayout := store.acceptedVault(t)
+	require.NoError(t, store.setRootEntry(t, firstLayout.VaultID,
+		artifacts.LineageEntry{Manifest: firstLayout.Manifest, Acceptances: nil}))
+	require.Nil(t, store.storedRootEntry(t, firstLayout.VaultID))
+}
+
+// A row whose root entry is the first version of another vault is refused
+// before anything is written, though the row's hash is the entry's.
+func TestARowWithTheRootEntryOfAnotherVaultIsRefused(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	entry := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour)).entry(t, store.now)
+
+	row := vault.NewJoining(entry, store.now)
+	row.VaultID = ids.VaultID(uuid.Must(uuid.NewV7()))
+
+	err := store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, insertErr := store.vaults.InsertJoining(ctx, row)
+
+		return insertErr
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	var rows int
+
+	require.NoError(t, store.owner.QueryRow(t.Context(), "SELECT count(*) FROM vaults").Scan(&rows))
+	require.Zero(t, rows, "a vault row was stored")
+}
+
+// A joining row holds the acceptances of the root it is created with, and
+// takes those of the root it replaces it with; a root of the first layout
+// leaves the column empty.
+func TestAJoiningRowKeepsTheEntryOfItsRoot(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	vaultID := uuid.Must(uuid.NewV7())
+	root := newSeatedRoot(t, vaultID, store.now.Add(-time.Hour))
+	entry := root.entry(t, store.now)
+
+	require.NoError(t, store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		inserted, err := store.vaults.InsertJoining(ctx, vault.NewJoining(entry, store.now))
+		require.True(t, inserted)
+
+		return err
+	}))
+	require.Equal(t, entry.Canonical(), store.storedRootEntry(t, ids.VaultID(vaultID)))
+
+	replace := func(root artifacts.LineageEntry) {
+		t.Helper()
+
+		store.asWorker(t, ids.VaultID(vaultID), func(ctx context.Context) error {
+			affected, err := store.vaults.ReplaceJoiningRoot(ctx, ids.VaultID(vaultID), root, store.now)
+			require.Equal(t, int64(1), affected)
+
+			return err
+		})
+	}
+
+	another := newSeatedRoot(t, vaultID, store.now.Add(-2*time.Hour)).entry(t, store.now)
+	replace(another)
+	reloaded := store.reload(t, ids.VaultID(vaultID))
+	require.Equal(t, another.Manifest.Hash(), reloaded.VaultHash)
+	require.Equal(t, another.Canonical(), reloaded.RootEntry.Canonical())
+
+	replace(artifacts.LineageEntry{Manifest: repositoryTestVaultManifest(vaultID), Acceptances: nil})
+	reloaded = store.reload(t, ids.VaultID(vaultID))
+	require.Nil(t, reloaded.RootEntry)
+	require.Nil(t, store.storedRootEntry(t, ids.VaultID(vaultID)))
 }

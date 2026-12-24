@@ -361,21 +361,84 @@ func (*Encoder) HeldLineage(
 	}, nil
 }
 
-// JoiningRoot replaces the first version of a joining vault with root.
+// firstVersionOf refuses a manifest that is not a first version of the
+// vault.
+func firstVersionOf(manifest artifacts.VaultManifest, vaultID ids.VaultID) error {
+	if manifest.Sequence != 0 || manifest.VaultID != vaultID.UUID() {
+		return werr.Wrapf(errorz.StorageFailure, "the manifest is not a first version of this vault")
+	}
+
+	return nil
+}
+
+// rootEntryFor encodes the root entry a vault row keeps, refusing one that
+// carries no acceptances: only a first version that names seats has a root
+// entry. A nil entry is stored as none. Which first version the entry must
+// be is the caller's check.
+func rootEntryFor(entry *artifacts.LineageEntry) ([]byte, error) {
+	if entry == nil {
+		return nil, nil
+	}
+
+	if entry.Manifest.Version != artifacts.VaultManifestVersion2 || len(entry.Acceptances) == 0 {
+		return nil, werr.Wrapf(errorz.StorageFailure,
+			"a root entry is a first version that names seats, with its acceptances")
+	}
+
+	return entry.Canonical(), nil
+}
+
+// JoiningRoot replaces the first version of a joining vault with the
+// manifest of root, and its root entry with root when the manifest names
+// seats; a first version of the first layout leaves the row none.
 func (*Encoder) JoiningRoot(
 	vaultID ids.VaultID,
-	root artifacts.VaultManifest,
+	root artifacts.LineageEntry,
 	changedAt time.Time,
 ) (sqlc.VaultReplaceJoiningRootParams, error) {
 	var none sqlc.VaultReplaceJoiningRootParams
 
-	if root.Sequence != 0 || root.VaultID != vaultID.UUID() {
-		return none, werr.Wrapf(errorz.StorageFailure, "the manifest is not a first version of this vault")
+	manifest := root.Manifest
+
+	err := firstVersionOf(manifest, vaultID)
+	if err != nil {
+		return none, err
+	}
+
+	rootEntry, err := rootEntryFor(vault.RootEntryOf(root))
+	if err != nil {
+		return none, err
 	}
 
 	return sqlc.VaultReplaceJoiningRootParams{
-		VaultHash: root.Hash(), ManifestCanonical: root.Canonical(), UpdatedAt: pgconv.Timestamptz(changedAt),
-		ExpiresAt: pgconv.Timestamptz(time.UnixMilli(root.ExpiresAtUnixMs).UTC()), VaultID: vaultID.UUID(),
+		VaultHash: manifest.Hash(), ManifestCanonical: manifest.Canonical(), RootEntryCanonical: rootEntry,
+		UpdatedAt: pgconv.Timestamptz(changedAt),
+		ExpiresAt: pgconv.Timestamptz(time.UnixMilli(manifest.ExpiresAtUnixMs).UTC()), VaultID: vaultID.UUID(),
 		Cutoff: pgconv.Timestamptz(vault.RetentionCutoff(changedAt)),
+	}, nil
+}
+
+// RootEntry writes the root entry of a vault's first version, if the row
+// holds none yet. The statement compares the entry's hash with the row's.
+func (*Encoder) RootEntry(
+	vaultID ids.VaultID,
+	entry artifacts.LineageEntry,
+	changedAt time.Time,
+) (sqlc.VaultSetRootEntryParams, error) {
+	var none sqlc.VaultSetRootEntryParams
+
+	err := firstVersionOf(entry.Manifest, vaultID)
+	if err != nil {
+		return none, err
+	}
+
+	encoded, err := rootEntryFor(&entry)
+	if err != nil {
+		return none, err
+	}
+
+	return sqlc.VaultSetRootEntryParams{
+		VaultID: vaultID.UUID(), RootEntryCanonical: encoded, UpdatedAt: pgconv.Timestamptz(changedAt),
+		VaultHash: entry.Manifest.Hash(),
 	}, nil
 }

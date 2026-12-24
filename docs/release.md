@@ -6,6 +6,24 @@ Preserve separate operator provisioning, migrator credentials and API/worker ide
 
 The native compatibility identity stored with accounts is distinct from build provenance. Updating the wrapper commit must not silently change account compatibility, protocol bytes or supported signing policies. Linux amd64/arm64 and macOS amd64/arm64 remain the native targets; claiming qualification requires testing the actual target, not cross-compilation alone.
 
+## Upgrading to key attestations
+
+This build answers a key generation with a key attestation and accepts new accounts only with a certificate of the second layout ([accounts](overview.md#accounts)).
+
+**Before the upgrade.** A new account needs a paired Hub that accepts the `key_attestation` frame and certifies accounts with key attestations, and every signer of the vault running a build that attests keys the same way: a certificate of the second layout needs a key attestation for every seat, and this build refuses a certificate of the first layout for an account it attested with a key attestation. With a Hub that does not accept the frame, no account this build takes part in creating can be certified; a Hub that answers the frame as unsupported shows in the worker log as "the Hub did not recognise a frame this signer sent".
+
+**The order.** Upgrade the Hub together with the signers or before them. Create no vault and no account until the Hub and every signer of the vault run a build with key attestations.
+
+**After the upgrade.** Vaults and accounts made before keep signing and backing up, whichever build each signer runs. For an account whose key generation the earlier build answered and whose certificate was not complete at the upgrade, the node:
+
+- answers a repeat of the account's manifest with the stale-attempt error, and never puts the earlier attestation in a `key_attestation` frame;
+- verifies a certificate of the first layout as before and, once it accepts the complete one, makes the account active;
+- refuses a certificate of the second layout.
+
+Such an account completes only if the Hub certifies it in the first layout. Otherwise it stays unfinished, and nothing on the node ends it: only the Hub's closure of the account does. While it stays unfinished, the vault takes no new account, since a vault has one unfinished account at a time: the earlier account shows as `provisioning` in `GET /v1/accounts`, and a new account's manifest stays unanswered. Each time the Hub announces that manifest, the worker logs "control reaction failed, leaving it due" and writes an `account_refused_in_progress` audit event for the vault. Create the account again once the Hub has closed the first one.
+
+**Going back.** Once this build has answered a key generation, returning to the previous image needs the database dump taken before the upgrade, restored together with the master-key directory and configuration backed up with it: the stored answer of such an attempt is a key attestation, which the previous build does not know.
+
 ## Manual image release
 
 Run the **Release image** workflow manually with a candidate version such as

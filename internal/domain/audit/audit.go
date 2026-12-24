@@ -31,8 +31,11 @@ import (
 // account_refused_max_accounts (the ceiling) or account_refused_in_progress
 // (the vault's previous account had not finished its key generation). The
 // ceremony, material, certificate and transaction events follow the same
-// shape over one account epoch; mismatch_detected and replay_detected are the
-// security findings, startup_integrity_failure the startup one, and
+// shape over one account epoch. A finished key generation is recorded as
+// key_attestation_emitted; dkg_attestation_emitted names the same step on rows
+// whose stored answer is a DKG attestation, and this build does not write
+// it. The security findings are mismatch_detected and replay_detected,
+// startup_integrity_failure is the startup one, and
 // transaction_received records admission, with the related transaction events
 // preserving refusals, decisions and results across redelivery. The backup
 // events are recovery_key_issued (the node issued a recovery key for a vault),
@@ -59,7 +62,8 @@ import (
 // CeremonyAborted=ceremony_aborted, MismatchDetected=mismatch_detected,
 // ReplayDetected=replay_detected, MaterialPersisted=material_persisted,
 // MaterialQuarantined=material_quarantined, MaterialActivated=material_activated,
-// DKGAttestationEmitted=dkg_attestation_emitted, ActivationSigned=activation_signed,
+// DKGAttestationEmitted=dkg_attestation_emitted, KeyAttestationEmitted=key_attestation_emitted,
+// ActivationSigned=activation_signed,
 // CertificateAccepted=certificate_accepted, StartupIntegrityFailure=startup_integrity_failure,
 // TransactionReceived=transaction_received, TransactionRefused=transaction_refused,
 // TransactionDecided=transaction_decided, TransactionSigned=transaction_signed,

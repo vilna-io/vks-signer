@@ -36,13 +36,34 @@ func (*Encoder) HubPairingInsert(value *pairing.HubPairing) sqlc.HubPairingInser
 	}
 }
 
-func (*Encoder) VaultInsert(value *vault.Vault) sqlc.VaultInsertParams {
+// VaultInsert stores a vault row with its first version and, when the row
+// holds one, the root entry of that version: a first version of the row's
+// vault, the one the row stores.
+func (*Encoder) VaultInsert(value *vault.Vault) (sqlc.VaultInsertParams, error) {
+	var none sqlc.VaultInsertParams
+
+	if value.RootEntry != nil {
+		err := firstVersionOf(value.RootEntry.Manifest, value.VaultID)
+		if err != nil {
+			return none, err
+		}
+
+		if value.RootEntry.Manifest.Hash() != value.VaultHash {
+			return none, werr.Wrapf(errorz.StorageFailure, "the root entry is not the first version it is stored with")
+		}
+	}
+
+	rootEntry, err := rootEntryFor(value.RootEntry)
+	if err != nil {
+		return none, err
+	}
+
 	return sqlc.VaultInsertParams{
 		VaultID: value.VaultID.UUID(), VaultHash: value.VaultHash, State: string(value.State),
-		ManifestCanonical: value.Manifest.Canonical(), ReceivedAt: pgconv.Timestamptz(value.ReceivedAt),
-		ExpiresAt: pgconv.Timestamptz(value.ExpiresAt), CreatedAt: pgconv.Timestamptz(value.CreatedAt),
-		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
-	}
+		ManifestCanonical: value.Manifest.Canonical(), RootEntryCanonical: rootEntry,
+		ReceivedAt: pgconv.Timestamptz(value.ReceivedAt), ExpiresAt: pgconv.Timestamptz(value.ExpiresAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
+	}, nil
 }
 
 func (*Encoder) VaultDecision(value *vault.Vault) sqlc.VaultUpdateDecisionParams {

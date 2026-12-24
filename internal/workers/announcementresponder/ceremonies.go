@@ -119,6 +119,10 @@ func checkAccountManifest(
 			"this account manifest's window has elapsed", control)
 	}
 
+	if errors.Is(err, artifact.ErrKeyEpochUnsupported) {
+		return refuse(pairing.ErrorStaleAttempt, "this account manifest cannot be admitted", control)
+	}
+
 	return refuse(pairing.ErrorStaleAttempt,
 		"this account manifest does not name a vault this signer has accepted", control)
 }
@@ -286,7 +290,7 @@ func (w *Worker) runDKGAttempt(
 	live pairing.Deadline,
 	parent time.Time,
 ) (*pairing.SignerFrame, error) {
-	settled, run, err := w.settleLive(ctx, attempt, pairing.ResponseDKGAttestation, control, live, parent)
+	settled, run, err := w.settleLive(ctx, attempt, pairing.ResponseKeyAttestation, control, live, parent)
 	if err != nil || !run {
 		return settled, err
 	}
@@ -316,7 +320,7 @@ func (w *Worker) runDKGAttempt(
 		Response:   artifact.SignedResponse(result.Attestation),
 		Material:   result.Material,
 		EpochState: account.EpochStateAttested,
-		AuditEvent: audit.EventTypeDKGAttestationEmitted,
+		AuditEvent: audit.EventTypeKeyAttestationEmitted,
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "recording the key generation outcome")
@@ -325,7 +329,7 @@ func (w *Worker) runDKGAttempt(
 	// From the row, not from the outcome: an attempt that had already gone
 	// terminal commits nothing, and answering with an attestation no row holds
 	// is exactly what the committed-bytes rule exists to prevent.
-	answered, _, err := settle(committed, pairing.ResponseDKGAttestation, control)
+	answered, _, err := settle(committed, pairing.ResponseKeyAttestation, control)
 
 	return answered, err
 }

@@ -118,10 +118,15 @@ func (s *liveSigner) SignCertificateAcceptance(
 	return coreidentity.Sign(s.identity, canonical.DomainCertificateAcceptance, value)
 }
 
-func (s *liveSigner) SignDKGAttestation(
-	_ context.Context, value domainsigner.DKGAttestationCanonical,
-) ([]byte, error) {
-	return coreidentity.Sign(s.identity, canonical.DomainDKGAttestation, value)
+func (s *liveSigner) SignKeyAttestation(
+	_ context.Context, value artifacts.KeyAttestation,
+) (artifact.Signed, error) {
+	signed, err := artifacts.NewKeyAttestation(s.identity, value)
+	if err != nil {
+		return artifact.Signed{}, err
+	}
+
+	return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
 }
 
 func (s *liveSigner) SignActivationAttestation(
@@ -661,7 +666,7 @@ func TestAKeyGenerationCommitsItsShareAndAnswersNoTerminalCode(t *testing.T) {
 	for index, answer := range answers {
 		require.NotNil(t, answer, "signer %d answered nothing", index)
 		require.Equal(t, pairing.SignerFrameResponse, answer.Kind)
-		require.Equal(t, pairing.ResponseDKGAttestation, answer.Response.Class)
+		require.Equal(t, pairing.ResponseKeyAttestation, answer.Response.Class)
 
 		signer := live.signers[index]
 

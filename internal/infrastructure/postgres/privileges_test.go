@@ -252,11 +252,11 @@ func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 				selects: true,
 				insert: []string{
 					"vault_id", "vault_hash", "state", "manifest_canonical", "received_at", "expires_at",
-					"created_at", "updated_at",
+					"created_at", "updated_at", "root_entry_canonical",
 				},
 				update: []string{
 					"state", "updated_at", "final_sequence", "membership", "restored_from_backup",
-					"vault_hash", "manifest_canonical", "received_at", "expires_at",
+					"vault_hash", "manifest_canonical", "received_at", "expires_at", "root_entry_canonical",
 				},
 				delete: true,
 			},
@@ -620,6 +620,7 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 			read("vaults", true),
 			update("vaults", "decision", true),
 			update("vaults", "membership", false),
+			update("vaults", "root_entry_canonical", false),
 			remove("vaults", false),
 
 			read("vault_versions", true),
@@ -658,6 +659,7 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 			update("vaults", "membership", true),
 			update("vaults", "restored_from_backup", true),
 			update("vaults", "vault_hash", true),
+			update("vaults", "root_entry_canonical", true),
 			remove("vaults", true),
 			update("vaults", "decided_at", false),
 

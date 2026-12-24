@@ -29,10 +29,12 @@ import (
 //     leads to (one per vault, the bound on held lineages evicting the
 //     oldest). In a joining vault it is also bound at once to the newest
 //     stored undecided proposal that follows its last version, when it starts
-//     at the first version the vault holds. Its first version must be of the
-//     first layout, and must be the vault's own once its managers decided
-//     anything there or while the node must still remember a rejection of
-//     its own of a proposal resting on it (vault.Memory.RootFixed);
+//     at the first version the vault holds. Its first version must be the
+//     vault's own once its managers decided anything there or while the node
+//     must still remember a rejection of its own of a proposal resting on it
+//     (vault.Memory.RootFixed). A first version that names seats comes with
+//     every participant's acceptance, which the verification above checked
+//     and the joining row keeps with it;
 //   - anything else: dropped.
 func (s *Versions) Lineage(
 	ctx context.Context, vaultID ids.VaultID, entries []artifacts.LineageEntry,
@@ -97,7 +99,9 @@ func (u vaultUnit) newcomerLineage(
 	root := entries[0].Manifest
 
 	switch {
-	case root.Version != artifacts.VaultManifestVersion1:
+	case !vault.IsFirstVersion(root):
+		// The verification refuses such a root already; this keeps the rule
+		// with the code that relies on it.
 		return vault.DroppedFor(vault.DropReasonRootLayout), nil
 	case memory.Vault == nil:
 		return u.holdLineage(ctx, entries)

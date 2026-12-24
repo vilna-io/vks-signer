@@ -1,9 +1,13 @@
+-- The root entry is set only on the joining row of a vault whose first
+-- version names seats, from the lineage the node verified; an invitation is
+-- inserted without it.
 -- name: VaultInsert :one
 INSERT INTO vaults (
     vault_id,
     vault_hash,
     state,
     manifest_canonical,
+    root_entry_canonical,
     received_at,
     expires_at,
     created_at,
@@ -13,6 +17,7 @@ INSERT INTO vaults (
     sqlc.arg('vault_hash'),
     sqlc.arg('state'),
     sqlc.arg('manifest_canonical'),
+    sqlc.narg('root_entry_canonical'),
     sqlc.arg('received_at'),
     sqlc.arg('expires_at'),
     sqlc.arg('created_at'),
@@ -232,7 +237,9 @@ DELETE FROM vaults
 WHERE vaults.vault_id IN (SELECT target.vault_id FROM target);
 
 -- A joining vault whose managers decided nothing takes a different first
--- version, and loses every lineage entry it stored on the previous one.
+-- version, with the root entry of that version (empty for a first version of
+-- the first layout), and loses every lineage entry it stored on the previous
+-- one.
 -- "Decided" means a manager decision on one of its invitations: that is when
 -- the managers anchored the first version. The eviction statements spare more
 -- (removal records, acceptances known only by hash), because they delete the
@@ -252,6 +259,7 @@ WITH replaced AS (
     UPDATE vaults
     SET vault_hash = sqlc.arg('vault_hash'),
         manifest_canonical = sqlc.arg('manifest_canonical'),
+        root_entry_canonical = sqlc.narg('root_entry_canonical'),
         received_at = sqlc.arg('updated_at'),
         expires_at = sqlc.arg('expires_at'),
         updated_at = sqlc.arg('updated_at')
@@ -284,6 +292,32 @@ WITH replaced AS (
     RETURNING vault_versions.vault_hash
 )
 SELECT count(*) FROM replaced;
+
+-- The acceptances of the vault's first version, written once: only while
+-- the row holds none, only for the first version the row holds, and only in
+-- a vault the node takes part in (accepted, or joined through a later
+-- version). An invitation still open, rejected or expired keeps none, and a
+-- joining row takes its entry with its first version, never here. A later
+-- entry of the same first version with other bytes changes nothing. The
+-- row's first version is returned whether or not it was written, so that the
+-- caller tells an entry of another first version (or no row) from one that
+-- came second.
+-- name: VaultSetRootEntry :one
+WITH target AS (
+    SELECT vaults.vault_hash
+    FROM vaults
+    WHERE vaults.vault_id = sqlc.arg('vault_id')
+), written AS (
+    UPDATE vaults
+    SET root_entry_canonical = sqlc.arg('root_entry_canonical'),
+        updated_at = sqlc.arg('updated_at')
+    WHERE vaults.vault_id = sqlc.arg('vault_id')
+      AND vaults.vault_hash = sqlc.arg('vault_hash')
+      AND vaults.state IN ('accepted', 'joined')
+      AND vaults.root_entry_canonical IS NULL
+    RETURNING vaults.vault_id
+)
+SELECT target.vault_hash FROM target;
 
 -- A seat given up stays given up.
 -- name: VaultSetMembership :execrows

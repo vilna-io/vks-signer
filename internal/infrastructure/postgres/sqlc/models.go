@@ -336,6 +336,7 @@ type Vault struct {
 	FinalSequence         int64              `db:"final_sequence"`
 	Membership            string             `db:"membership"`
 	RestoredFromBackup    bool               `db:"restored_from_backup"`
+	RootEntryCanonical    []byte             `db:"root_entry_canonical"`
 }
 
 type VaultConflict struct {

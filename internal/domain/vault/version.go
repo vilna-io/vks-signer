@@ -96,8 +96,12 @@ func (v Version) HeldAsVault() bool {
 // closed undecided is expired_only, the one status only a first version
 // takes; one the managers rejected is withdrawn,
 // since it can no longer become final. A final or provisional first version
-// carries its lineage entry, which for a first version holds the manifest and
-// no acceptances. A nil row has no first version and is not on the chain. A
+// carries its lineage entry: the row's RootEntry, with the acceptances a
+// verified lineage brought, when it holds one, and otherwise the manifest
+// with no acceptances (always so for a first version of the first layout).
+// The status does not depend on the acceptances: the managers' acceptance
+// alone puts a first version on the chain. A nil row has no first version
+// and is not on the chain. A
 // row in a state the package does not declare is not on the chain either, and
 // its first version reads as withdrawn, with no cause.
 func VersionZero(v *Vault) (Version, bool) {
@@ -128,10 +132,10 @@ func VersionZero(v *Vault) (Version, bool) {
 	case StateAccepted, StateJoined:
 		onChain = true
 		version.Status = VersionStatusFinal
-		version.Entry = &artifacts.LineageEntry{Manifest: v.Manifest, Acceptances: nil}
+		version.Entry = v.rootEntry()
 	case StateJoining:
 		version.Status = VersionStatusProvisional
-		version.Entry = &artifacts.LineageEntry{Manifest: v.Manifest, Acceptances: nil}
+		version.Entry = v.rootEntry()
 	case StateRejected:
 		version.Status = VersionStatusWithdrawn
 		version.WithdrawalCause = null.From(WithdrawalCauseRejected)
@@ -146,4 +150,14 @@ func VersionZero(v *Vault) (Version, bool) {
 	}
 
 	return version, onChain
+}
+
+// rootEntry is the lineage entry of the row's first version: a copy of the
+// stored RootEntry, or the manifest with no acceptances when none is stored.
+func (v *Vault) rootEntry() *artifacts.LineageEntry {
+	if v.RootEntry != nil {
+		return cloneEntry(v.RootEntry)
+	}
+
+	return &artifacts.LineageEntry{Manifest: v.Manifest, Acceptances: nil}
 }

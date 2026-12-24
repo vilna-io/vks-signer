@@ -421,7 +421,9 @@ func TestALaterVersionWithoutAStoredDecisionIsNotAnswered(t *testing.T) {
 }
 
 // A first-layout invitation keeps the first-version path, and so does a
-// second-layout version of sequence 0, which that path refuses.
+// second-layout version of sequence 0, a created version that names seats:
+// it is stored there, and the managers' decision stored for it is answered
+// as the node's vault acceptance.
 func TestAFirstVersionInvitationKeepsTheFirstVersionPath(t *testing.T) {
 	t.Parallel()
 
@@ -430,11 +432,21 @@ func TestAFirstVersionInvitationKeepsTheFirstVersionPath(t *testing.T) {
 	self.vaults.value = sample.vaultRow(vault.StateInvited)
 
 	require.Nil(t, self.announce(t, sample.vaultControl()))
-	require.Nil(t, self.announce(t, pairing.Control{
-		Class: pairing.ControlVaultInvitation, Canonical: sample.laterManifest(t, 0).Canonical(),
-	}))
+
+	created := sample.laterManifest(t, 0)
+	decided := sample.vaultRow(vault.StateAccepted)
+	decided.VaultHash, decided.Manifest = created.Hash(), created
+	decided.Acceptance = storedVaultAcceptance([]byte("the managers' acceptance"), []byte("its signature"))
+	self.vaults.value = decided
+
+	frame := self.announce(t, pairing.Control{Class: pairing.ControlVaultInvitation, Canonical: created.Canonical()})
+
+	response := requireResponse(t, frame, pairing.ResponseVaultAcceptance)
+	require.Equal(t, []byte("the managers' acceptance"), response.Artifact.Canonical)
+	require.Equal(t, []byte("its signature"), response.Artifact.IdentitySignature)
 
 	require.Len(t, self.vaults.announced, 2)
+	require.Equal(t, created.Hash(), self.vaults.announced[1].Hash())
 	require.Empty(t, self.versions.invited, "a first version took the later-version path")
 }
 

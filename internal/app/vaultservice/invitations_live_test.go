@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/chain/evm"
@@ -1291,15 +1292,39 @@ func TestListItemsCarryCountsAndTheHash(t *testing.T) {
 // confirmed, through the certificate file it stored with the round. That
 // account is judged under the version its certificate names, and listed.
 // Once two of its confirmed rounds name different certificates, the read
-// fails: neither is chosen.
+// fails: neither is chosen. The certificate file is read in either layout:
+// of the second for an account of a vault that names seats, of the first
+// for one an earlier build made.
 func TestAnInvitationCoversAccountsKnownOnlyFromConfirmedRounds(t *testing.T) {
 	t.Parallel()
+
+	for name, made := range map[string]struct {
+		first   func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest
+		certify func(*testing.T, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account
+	}{
+		"a second-layout certificate": {backuptest.FirstVersionV2, backuptest.CertifiedAccount},
+		"a first-layout certificate":  {backuptest.FirstVersion, backuptest.CertifiedAccountV1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			accountsKnownOnlyFromConfirmedRounds(t, made.first, made.certify)
+		})
+	}
+}
+
+func accountsKnownOnlyFromConfirmedRounds(
+	t *testing.T,
+	makeFirst func(*testing.T, []backuptest.Party, accessrule.Rule) artifacts.VaultManifest,
+	certify func(*testing.T, []backuptest.Party, artifacts.VaultManifest, chain.Set) backuptest.Account,
+) {
+	t.Helper()
 
 	parties := backuptest.NewParties(t, 5)
 	a, b, c, joiner, taker := parties[0], parties[1], parties[2], parties[3], parties[4]
 
-	first := backuptest.FirstVersion(t, parties[:3], backuptest.AnyTwo(parties[:3]))
-	made := backuptest.CertifiedAccount(t, parties[:3], first, accountChains())
+	first := makeFirst(t, parties[:3], backuptest.AnyTwo(parties[:3]))
+	made := certify(t, parties[:3], first, accountChains())
 	joined := backuptest.Successor(t, first, []backuptest.Party{a, b}, joiner, c.ID)
 	leaving := backuptest.Successor(t, joined.Manifest, []backuptest.Party{a, joiner}, taker, b.ID)
 

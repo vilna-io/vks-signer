@@ -192,6 +192,7 @@ const (
 	refusedIntoJoined      = "a vault becomes joined only from joining"
 	refusedLeavingJoined   = "a joined vault stays joined"
 	refusedRootChange      = "the first version of a vault is immutable"
+	refusedRootEntry       = "the acceptances of a first version are written once"
 	refusedSeatTakenBack   = "a seat given up is not taken back"
 	refusedFinalDelete     = "a final vault version cannot be deleted"
 	refusedTerminalStatus  = "a final or withdrawn vault version keeps its status"
@@ -590,6 +591,117 @@ func TestTheFirstVersionIsImmutable(t *testing.T) {
 			`UPDATE vaults SET state = 'joined', final_sequence = 1 WHERE vault_id = $1`, decidedJoining)
 		require.NoError(t, err)
 		require.Equal(t, int64(1), affected)
+	})
+}
+
+// The acceptances of a first version are written once: the column goes from
+// empty to a value and keeps it, whoever writes. Only an undecided joining
+// row, which may take another first version, changes it together with that
+// first version, and never alone. The API cannot write it at all.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestTheRootEntryIsWrittenOnce(t *testing.T) {
+	t.Parallel()
+
+	schema := newVersionSchema(t)
+	first, second := []byte("first root entry"), []byte("another root entry")
+
+	withEntry := func(t *testing.T, state string) uuid.UUID {
+		t.Helper()
+
+		vaultID := schema.vault(t, state)
+		affected, err := schema.signer.Exec(t.Context(),
+			`UPDATE vaults SET root_entry_canonical = $2 WHERE vault_id = $1`, vaultID, first)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected.RowsAffected())
+
+		return vaultID
+	}
+
+	setEntry := `UPDATE vaults SET root_entry_canonical = $2 WHERE vault_id = $1`
+
+	for _, state := range []string{"invited", "accepted", "joining", "joined"} {
+		t.Run("empty to a value on "+state, func(t *testing.T) {
+			affected, err := execInRollback(t, schema.signer, setEntry, schema.vault(t, state), first)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), affected)
+		})
+	}
+
+	accepted := withEntry(t, "accepted")
+
+	t.Run("the same value again", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.signer, setEntry, accepted, first)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
+
+	for _, conn := range []struct {
+		name string
+		conn *pgx.Conn
+	}{{"the signer", schema.signer}, {"the owner", schema.owner}} {
+		t.Run(conn.name+" cannot write another value", func(t *testing.T) {
+			_, err := execInRollback(t, conn.conn, setEntry, accepted, second)
+			requireRefusedBy(t, err, refusedRootEntry)
+		})
+		t.Run(conn.name+" cannot empty it", func(t *testing.T) {
+			_, err := execInRollback(t, conn.conn, setEntry, accepted, nil)
+			requireRefusedBy(t, err, refusedRootEntry)
+		})
+	}
+
+	t.Run("the API cannot write it", func(t *testing.T) {
+		_, err := execInRollback(t, schema.api, setEntry, schema.vault(t, "accepted"), first)
+		require.Equal(t, "42501", postgresCode(t, err))
+	})
+
+	undecided := withEntry(t, "joining")
+	withRoot := `UPDATE vaults SET vault_hash = $2, manifest_canonical = $3, root_entry_canonical = $4 WHERE vault_id = $1`
+
+	t.Run("an undecided joining row changes it with its first version", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.signer, withRoot,
+			undecided, randomHash(t), []byte("another first version"), second)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
+
+	t.Run("an undecided joining row empties it with its first version", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.signer, withRoot,
+			undecided, randomHash(t), []byte("another first version"), nil)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
+
+	t.Run("an undecided joining row does not change it alone", func(t *testing.T) {
+		_, err := execInRollback(t, schema.signer, setEntry, undecided, second)
+		requireRefusedBy(t, err, refusedRootEntry)
+	})
+
+	decided := withEntry(t, "joining")
+	_, invitationID := schema.invitedVersion(t, decided)
+	schema.decide(t, invitationID, "accepted")
+
+	t.Run("a decided joining row keeps it with its first version", func(t *testing.T) {
+		_, err := execInRollback(t, schema.signer, withRoot,
+			decided, randomHash(t), []byte("another first version"), second)
+		requireRefusedBy(t, err, refusedRootChange)
+	})
+
+	t.Run("the signer inserts a joining row with it", func(t *testing.T) {
+		affected, err := execInRollback(t, schema.signer, `
+			INSERT INTO vaults (
+				vault_id, vault_hash, state, manifest_canonical, root_entry_canonical,
+				received_at, expires_at, created_at, updated_at
+			) VALUES ($1, $2, 'joining', $3, $4, $5, $6, $5, $5)`,
+			uuid.Must(uuid.NewV7()), randomHash(t), []byte("first version manifest"), first,
+			schema.now, schema.now.Add(time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+	})
+
+	t.Run("an empty value is refused", func(t *testing.T) {
+		_, err := execInRollback(t, schema.signer, setEntry, schema.vault(t, "accepted"), []byte{})
+		requireRefusedBy(t, err, "vaults_root_entry_canonical_check")
 	})
 }
 

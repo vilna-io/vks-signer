@@ -21,6 +21,13 @@ var (
 	// bytes through the same comparison.
 	ErrManifestMismatch = errors.New("artifact: this artifact does not describe what this signer holds")
 
+	// ErrKeyEpochUnsupported reports an account manifest above key epoch
+	// zero. Such a manifest names a later key of an existing account, which
+	// this signer never generates. It is always joined with
+	// ErrManifestMismatch, whose permanence it shares, and says which of the
+	// manifest's defects it is.
+	ErrKeyEpochUnsupported = errors.New("artifact: this account manifest names a key epoch above zero")
+
 	// ErrManifestExpired reports a manifest whose own window has elapsed
 	// against wall-clock time.
 	//
