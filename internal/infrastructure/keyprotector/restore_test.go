@@ -17,6 +17,7 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
@@ -288,31 +289,43 @@ func TestSealRestorePartRefusesNoPartialAndAnElapsedDeadline(t *testing.T) {
 	require.Empty(t, signed.Canonical)
 }
 
-// When a later part does not open, every part opened before it is zeroed
-// before the failure is reported.
+// When a later part does not open, or is missing, every part opened before
+// it is zeroed before the failure is reported.
 func TestOpenRestorePartsZeroesWhatItOpenedOnFailure(t *testing.T) {
 	t.Parallel()
 
 	world := newRestoreWorld(t)
-	mine, _ := world.sealTo(t, world.holder)
 	theirs, _ := world.sealTo(t, world.other)
-	leaves := []artifacts.RestoreLeafPart{
-		{Seat: world.issuer.seat, Part: mine},
-		{Seat: world.issuer.seat, Part: theirs},
+
+	for name, second := range map[string]*artifacts.ShareRestorePart{
+		"sealed to another signer": theirs,
+		"missing":                  nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			mine, _ := world.sealTo(t, world.holder)
+			leaves := []artifacts.RestoreLeafPart{
+				{Seat: world.issuer.seat, Part: mine},
+				{Seat: world.issuer.seat, Part: second},
+			}
+
+			opened := make([]*secret.Buf, len(leaves))
+			recipient := envelope.EncryptionPrivateKey(world.holder.custodian.keys.encryption.Bytes())
+
+			err := openLeaves(leaves, world.issuers(), recipient, opened)
+			require.ErrorIs(t, err, ErrPartUnopened)
+			require.NotNil(t, opened[0], "the first part did not open")
+			require.Equal(t, partialBytes, opened[0].Len())
+			require.True(t, bytes.Equal(make([]byte, partialBytes), opened[0].Bytes()),
+				"an opened part outlived the failure")
+			require.Nil(t, opened[1])
+		})
 	}
-
-	opened := make([]*secret.Buf, len(leaves))
-	recipient := envelope.EncryptionPrivateKey(world.holder.custodian.keys.encryption.Bytes())
-
-	err := openLeaves(leaves, world.issuers(), recipient, opened)
-	require.ErrorIs(t, err, ErrPartUnopened)
-	require.NotNil(t, opened[0], "the first part did not open")
-	require.Equal(t, partialBytes, opened[0].Len())
-	require.True(t, bytes.Equal(make([]byte, partialBytes), opened[0].Bytes()), "an opened part outlived the failure")
-	require.Nil(t, opened[1])
 }
 
-// A closed custodian opens and signs nothing for a restore.
+// A closed custodian opens, seals and signs nothing for a restore, and says
+// it is closed.
 func TestAClosedCustodianRestoresNothing(t *testing.T) {
 	t.Parallel()
 
@@ -320,14 +333,51 @@ func TestAClosedCustodianRestoresNothing(t *testing.T) {
 	part, _ := world.sealTo(t, world.holder)
 	restore := world.holder.custodian.Restore()
 
+	binding := domainsigner.RecoveryKeyBinding{VaultID: ids.VaultID(world.version.VaultID), Issue: 1}
+	sealedKey, err := world.holder.custodian.Recovery().Seal(t.Context(), binding, secret.NewBuf(partialBytes))
+	require.NoError(t, err)
+
 	require.NoError(t, world.holder.custodian.Close(t.Context()))
 
-	_, err := restore.OpenRestoreParts(t.Context(),
-		[]artifacts.RestoreLeafPart{{Seat: world.issuer.seat, Part: part}}, world.issuers())
-	require.Error(t, err)
+	_, err = restore.OpenRecoveryKey(t.Context(), binding, sealedKey)
+	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian opened a recovery key")
+
+	sealing := world.part(world.issuer)
+	_, err = restore.SealRestorePart(t.Context(), sealing,
+		world.seal(world.issuer.bundle.EncryptionPublicKey, sealing), secret.NewBuf(partialBytes))
+	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian sealed a part")
 
 	refusal := world.part(world.issuer)
 	refusal.Refusal = artifacts.RestoreRefusalCopyUnknown
 	_, err = restore.SignRestoreRefusal(t.Context(), refusal)
-	require.Error(t, err)
+	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian signed a refusal")
+
+	_, err = restore.OpenRestoreParts(t.Context(),
+		[]artifacts.RestoreLeafPart{{Seat: world.issuer.seat, Part: part}}, world.issuers())
+	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian opened a part")
+
+	_, err = restore.SignShareRestoreAttestation(t.Context(), artifacts.ShareRestoreAttestation{
+		Version:             0,
+		VaultID:             sealing.VaultID,
+		AccountID:           sealing.AccountID,
+		AccountManifestHash: sealing.AccountManifestHash,
+		KeyEpoch:            sealing.KeyEpoch,
+		Seat:                world.holder.seat,
+		AttemptID:           sealing.AttemptID,
+		BackupHash:          sealing.BackupHash,
+		SignerID:            uuid.Nil,
+		Refusal:             artifacts.RestoreAttestationBackupInvalid,
+		OwnPublicShare:      nil,
+		CreatedAtUnixMs:     sealing.CreatedAtUnixMs,
+		IdentitySignature:   nil,
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian signed an attestation")
+
+	_, err = restore.SealMaterial(t.Context(), domainsigner.MaterialBinding{
+		AccountID:      ids.AccountID(sealing.AccountID),
+		KeyEpoch:       sealing.KeyEpoch,
+		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
+		BackendVersion: "a backend version",
+	}, secret.NewBuf(partialBytes))
+	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian sealed material")
 }

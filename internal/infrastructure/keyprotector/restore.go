@@ -189,9 +189,9 @@ func (c *RestoreCustodian) OpenRestoreParts(
 	return opened, nil
 }
 
-// openLeaves opens parts into opened, which has one slot per part. When a
-// part does not open it zeroes every part opened before it and reports
-// ErrPartUnopened.
+// openLeaves opens parts into opened, which has one slot per part. Unless
+// every part opens it zeroes every part opened, on every exit, a panic
+// included, and reports ErrPartUnopened.
 func openLeaves(
 	parts []artifacts.RestoreLeafPart,
 	issuers map[uuid.UUID]identity.PublicKey,
@@ -202,22 +202,27 @@ func openLeaves(
 		return werr.Wrapf(ErrPartUnopened, "opening restore parts")
 	}
 
+	done := false
+	defer func() {
+		if !done {
+			zeroAll(opened)
+		}
+	}()
+
 	for i, leaf := range parts {
 		if leaf.Part == nil {
-			zeroAll(opened)
-
 			return werr.Wrapf(ErrPartUnopened, "opening restore parts")
 		}
 
 		partial, err := leaf.Part.Open(issuers[leaf.Part.IssuerSignerID], recipient)
 		if err != nil {
-			zeroAll(opened)
-
 			return werr.Wrapf(ErrPartUnopened, "opening restore parts")
 		}
 
 		opened[i] = secret.WrapBuf(partial)
 	}
+
+	done = true
 
 	return nil
 }
