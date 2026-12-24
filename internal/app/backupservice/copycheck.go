@@ -124,8 +124,9 @@ func validCopy(pair pairing.SignedArtifact, look verifying, setHash string) (cop
 // every copy: its current version passes the core's own validation, it holds
 // a valid identity key with the version's fingerprint for every holder of
 // the version, and the certificate is the round's account's in the round's
-// vault. The certificate's layout needs no check here: both ways the node
-// reads a certificate back refuse a layout the core does not support.
+// vault. The certificate's layout needs no check here: the core's round
+// checks read both layouts, and a certificate of the second layout records
+// the own public share of every seat, which they compare each copy with.
 func ownInputs(
 	current vault.Version, certificate *artifacts.AccountCertificate, holders map[uuid.UUID]identity.PublicKey,
 	round backup.Round,

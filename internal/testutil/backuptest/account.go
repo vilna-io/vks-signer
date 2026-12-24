@@ -123,6 +123,138 @@ func CertifiedAccount(
 	return Account{ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate}
 }
 
+// CertifiedAccountV2 makes an EVM account of version and certifies it in the
+// second certificate layout, the way a hub certifies an account whose
+// holders report key attestations. The key generation, the activation tests
+// and the acceptances run as CertifiedAccount runs them; each party then
+// attests the key with its custodian, naming its seat in version and the
+// own public share its backend reads from its share, and the certificate
+// carries the lineage of version every party holds. version must be a
+// version the parties hold: FirstVersion, FirstVersionV2 or a Successor
+// they are seated in. chains must serve the EVM family.
+//
+// The certificate passes artifact.VerifyCertificate for every party under
+// its own local view, its seat and attestation included, and
+// artifact.VerifyFinalCertificate for a node whose chain is the lineage or
+// continues it.
+func CertifiedAccountV2(
+	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+) Account {
+	t.Helper()
+
+	instant := now()
+	descriptor := parties[0].Backend.Descriptors()[0]
+
+	lineage, held := parties[0].lineages.lineageOf(version.Hash())
+	require.True(t, held, "party %s does not hold the version the account is made under", parties[0].ID)
+
+	manifest := artifacts.AccountManifest{
+		Version:       artifacts.AccountManifestVersion,
+		AccountID:     uuid.Must(uuid.NewV7()),
+		VaultHash:     version.Hash(),
+		AddressFormat: protocol.AddressFormatEVM,
+		Protocol: artifacts.ProtocolBlock{
+			Suite:          descriptor.Suite,
+			Scheme:         descriptor.Scheme,
+			Curve:          descriptor.Curve,
+			Backend:        descriptor.Backend,
+			BackendVersion: descriptor.Version,
+		},
+		KeyEpoch:        0,
+		CreatedAtUnixMs: instant.Add(-time.Minute).UnixMilli(),
+		ExpiresAtUnixMs: instant.Add(accountWindow).UnixMilli(),
+	}
+	require.NoError(t, manifest.Validate())
+
+	shares, publicKey := generateKey(t, parties, version, descriptor.Suite)
+
+	certificate := &artifacts.AccountCertificate{
+		Version:                 artifacts.AccountCertificateVersion2,
+		AccountID:               manifest.AccountID,
+		VaultManifest:           version,
+		VaultHash:               version.Hash(),
+		AccountManifest:         manifest,
+		AccountManifestHash:     manifest.Hash(),
+		KeyEpoch:                manifest.KeyEpoch,
+		DKGAttemptID:            uuid.Must(uuid.NewV7()),
+		PublicKey:               publicKey,
+		Address:                 deriveAddress(t, chains, manifest.AddressFormat, publicKey),
+		DKGAttestations:         nil,
+		ActivationTests:         nil,
+		Acceptances:             nil,
+		CreatedAtUnixMs:         instant.UnixMilli(),
+		KeyAttestations:         nil,
+		PreviousCertificateHash: "",
+		Lineage:                 lineage,
+	}
+
+	for _, party := range parties {
+		certificate.KeyAttestations = append(certificate.KeyAttestations,
+			keyAttestation(t, party, version, shares[party.ID], certificate, instant))
+	}
+
+	quorums, err := version.AccessRule.MinimalQuorums()
+	require.NoError(t, err)
+
+	for _, quorum := range quorums {
+		certificate.ActivationTests = append(certificate.ActivationTests,
+			activationTest(t, parties, version, shares, certificate, quorum, descriptor.Suite, instant))
+	}
+
+	for _, party := range parties {
+		certificate.Acceptances = append(certificate.Acceptances,
+			certificateAcceptance(t, party, certificate, instant))
+	}
+
+	return Account{ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate}
+}
+
+// keyAttestation is party's signed statement of the key it holds a share
+// of, in the form a certificate of the second layout carries: its seat in
+// version, the own public share its backend reads from share, the key
+// generation as origin. It is signed with party's custodian, as the node
+// signs the attestation it reports.
+func keyAttestation(
+	t *testing.T,
+	party Party,
+	version artifacts.VaultManifest,
+	share mpc.Material,
+	certificate *artifacts.AccountCertificate,
+	instant time.Time,
+) *artifacts.KeyAttestation {
+	t.Helper()
+
+	seat, seated := version.SeatOf(party.ID.UUID())
+	require.True(t, seated, "party %s holds no seat in the version", party.ID)
+
+	ownPublicShare, err := party.Backend.OwnPublicShare(t.Context(), share)
+	require.NoError(t, err)
+
+	//nolint:exhaustruct_v5 // the custodian sets the version, the identity key and the signature.
+	signed, err := party.Custodian.SignKeyAttestation(t.Context(), artifacts.KeyAttestation{
+		AccountID:           certificate.AccountID,
+		AccountManifestHash: certificate.AccountManifestHash,
+		KeyEpoch:            certificate.KeyEpoch,
+		AttemptID:           certificate.DKGAttemptID,
+		PublicKey:           certificate.PublicKey,
+		Address:             certificate.Address,
+		SignerID:            party.ID.UUID(),
+		Seat:                seat,
+		OwnPublicShare:      ownPublicShare,
+		Origin:              artifacts.KeyOriginDKG,
+		BaseCertificateHash: "",
+		CreatedAtUnixMs:     instant.UnixMilli(),
+	})
+	require.NoError(t, err)
+
+	attestation, err := artifacts.DecodeKeyAttestation(signed.Canonical)
+	require.NoError(t, err)
+
+	attestation.IdentitySignature = signed.IdentitySignature
+
+	return attestation
+}
+
 // generateKey runs one key generation over version, every party on its own
 // backend, and returns each party's share and the account's public key.
 func generateKey(

@@ -540,17 +540,18 @@ func TestANewerStartReplacesTheUnattestedOne(t *testing.T) {
 }
 
 // A holder without the account takes part under the frame's certificate
-// only once it verified it: a frame without one, a later-layout one, one
-// without acceptances and one made under a vault version the node never
-// verified are refused; a valid one is stored with its file and the node
-// publishes no copy of a share it does not hold.
+// only once it verified it: a frame without one, a first-layout one
+// relabelled as the second layout, one without acceptances and one made
+// under a vault version the node never verified are refused; a valid one is
+// stored with its file and the node publishes no copy of a share it does not
+// hold.
 func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 	t.Parallel()
 
 	live := newNewcomerWorld(t)
 
-	// A later-layout certificate that assembles: what refuses it is the
-	// layout check, not its decoding.
+	// A first-layout certificate relabelled as the second layout assembles:
+	// what refuses it is verification, not its decoding.
 	later := *live.account.Certificate
 	later.Version = artifacts.AccountCertificateVersion2
 	laterFrame := certificateFrame(&later)
@@ -574,7 +575,7 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 		reason      backup.Refusal
 	}{
 		"no certificate":       {nil, live.account.ID, backup.RefusalCertificateMissing},
-		"a later layout":       {laterFrame, live.account.ID, backup.RefusalCertificateInvalid},
+		"a relabelled layout":  {laterFrame, live.account.ID, backup.RefusalCertificateInvalid},
 		"no acceptances":       {&bare, live.account.ID, backup.RefusalCertificateInvalid},
 		"off the node's chain": {certificateFrame(foreign.Certificate), foreign.ID, backup.RefusalCertificateInvalid},
 	} {

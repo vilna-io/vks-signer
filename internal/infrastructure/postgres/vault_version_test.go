@@ -477,7 +477,9 @@ func (s *versionStore) countRows(t *testing.T, statement string, arguments ...an
 
 // The first version of a vault is its row: the resolver reads it from there,
 // as the current final version while the chain reaches no further, and a
-// joining vault's first version as the root of its lineage.
+// joining vault's first version as the root of its lineage. The chain read
+// alone is that version for an accepted vault, and nothing for a vault not
+// on the node's chain or not stored.
 func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 	t.Parallel()
 
@@ -510,7 +512,20 @@ func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 		if tc.final {
 			require.Equal(t, version, current)
 		}
+
+		chain, err := store.versions.Chain(t.Context(), tc.row.VaultID)
+		require.NoError(t, err)
+
+		if tc.final {
+			require.Equal(t, []vault.Version{version}, chain)
+		} else {
+			require.Empty(t, chain, "a vault not on the node's chain has a chain")
+		}
 	}
+
+	chain, err := store.versions.Chain(t.Context(), ids.VaultID(uuid.New()))
+	require.NoError(t, err)
+	require.Empty(t, chain, "a vault the node holds no row of has a chain")
 
 	store.read(t, func(ctx context.Context) error {
 		memory, err := store.apiVersions.LoadMemory(ctx, accepted.VaultID)
@@ -531,7 +546,8 @@ func TestTheResolverReadsVersionZeroFromTheVaultRow(t *testing.T) {
 }
 
 // A later version reads back as it was stored, from its own row, and once the
-// chain advances onto it, as the current final version.
+// chain advances onto it, as the current final version and as the chain's
+// second link.
 func TestTheResolverReadsALaterVersion(t *testing.T) {
 	t.Parallel()
 
@@ -574,6 +590,10 @@ func TestTheResolverReadsALaterVersion(t *testing.T) {
 		fromMemory, ok := memory.CurrentFinal()
 		require.True(t, ok)
 		require.Equal(t, version, fromMemory)
+
+		chain, err := store.versions.Chain(ctx, parent.VaultID)
+		require.NoError(t, err)
+		require.Equal(t, memory.Chain, chain, "the chain read alone is not the chain of the vault's memory")
 
 		return nil
 	})

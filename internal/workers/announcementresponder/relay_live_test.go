@@ -1144,6 +1144,10 @@ func TestThreeRuntimesGenerateOneKeyThroughTheirSessions(t *testing.T) {
 
 		require.Equalf(t, relayOwnPublicShare(t, party, result.Material), decoded.OwnPublicShare,
 			"party %d attested another own public share than its stored share holds", index)
+		require.Equalf(t, artifacts.KeyOriginDKG, decoded.Origin,
+			"party %d attested a key of another origin than its key generation", index)
+		require.Emptyf(t, decoded.BaseCertificateHash,
+			"party %d's generated key names a base certificate", index)
 
 		attestations[index] = decoded
 	}

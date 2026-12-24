@@ -218,7 +218,9 @@ func TestTheAttemptIsRegisteredBeforeTheComputationBegins(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"resolve", "register", "compute"}, order.taken()[:3],
+	taken := order.taken()
+	require.GreaterOrEqual(t, len(taken), 3, "the execution took fewer steps than resolve, register and compute")
+	require.Equal(t, []string{"resolve", "register", "compute"}, taken[:3],
 		"the computation began before the attempt was live")
 }
 

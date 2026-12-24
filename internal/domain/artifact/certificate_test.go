@@ -121,28 +121,152 @@ func TestCertificateVerificationUsesCoreChecks(t *testing.T) {
 	}
 }
 
-// A certificate in the second layout continues a key across vault versions,
-// which this signer does not verify yet. Both rounds refuse it on its layout
-// alone, before any core check runs over it.
-func TestALayoutTwoCertificateIsRefusedBeforeCoreChecks(t *testing.T) {
+// A draft of the second layout is verified against what this signer holds
+// itself, after every core check passed: the attestation for its own seat
+// must be the one it stored, byte for byte, the lineage must be its own chain
+// of the vault or a start of it, and the vault manifest must be the version
+// it stored. Each refused case is a certificate vks-core accepts, so the
+// refusal is this signer's own.
+func TestALayoutTwoDraftIsVerifiedAgainstTheNodesOwnFacts(t *testing.T) {
+	t.Parallel()
+
+	world := newLayoutTwo(t)
+	self := world.parties[0]
+
+	require.NoError(t, artifact.VerifyDraftCertificate(world.draft(t), world.local(), world.families()),
+		"a draft that matches everything this signer holds was refused")
+	require.NoError(t, artifact.VerifyCertificate(world.complete(t), world.local(), world.families()),
+		"a complete certificate that matches everything this signer holds was refused")
+
+	cases := map[string]struct {
+		bend  func(*artifacts.AccountCertificate)
+		local func(*artifact.Local)
+	}{
+		"its seat carries another own public share, signed by this signer": {
+			bend: func(c *artifacts.AccountCertificate) {
+				c.KeyAttestations[0] = world.keyAttestation(t, self, world.dkgAttemptID, ownPublicShare(t))
+			},
+			local: func(*artifact.Local) {},
+		},
+		"its seat carries another holder's own public share, signed by this signer": {
+			bend: func(c *artifacts.AccountCertificate) {
+				c.KeyAttestations[0] = world.keyAttestation(t, self, world.dkgAttemptID,
+					world.attestations[1].OwnPublicShare)
+			},
+			local: func(*artifact.Local) {},
+		},
+		"the stored attestation is of another attempt": {
+			bend: func(*artifacts.AccountCertificate) {},
+			local: func(local *artifact.Local) {
+				other := world.keyAttestation(t, self, uuid.New(), world.attestations[0].OwnPublicShare)
+				local.KeyAttestation = artifact.Signed{
+					Canonical: other.Canonical(), IdentitySignature: other.IdentitySignature,
+				}
+			},
+		},
+		"the lineage starts at another vault's first version": {
+			bend:  func(*artifacts.AccountCertificate) {},
+			local: func(local *artifact.Local) { local.Chain = newLayoutTwo(t).chain() },
+		},
+		"this signer holds no chain of the vault": {
+			bend:  func(*artifacts.AccountCertificate) {},
+			local: func(local *artifact.Local) { local.Chain = nil },
+		},
+		"the vault manifest is not the stored version": {
+			bend: func(*artifacts.AccountCertificate) {},
+			local: func(local *artifact.Local) {
+				moved := world.vault
+				moved.ExpiresAtUnixMs += 1000
+				local.Vault = moved
+			},
+		},
+		"this signer stored a DKG attestation": {
+			bend: func(*artifacts.AccountCertificate) {},
+			local: func(local *artifact.Local) {
+				local.Seat = ""
+				local.KeyAttestation = artifact.Signed{Canonical: nil, IdentitySignature: nil}
+			},
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			certificate := world.draft(t)
+			tc.bend(certificate)
+
+			require.True(t, certificate.VerifyDraft(world.families()).OK(),
+				"vks-core refuses the bent draft, so the case proves nothing about this signer's own checks")
+
+			local := world.local()
+			tc.local(&local)
+
+			err := artifact.VerifyDraftCertificate(certificate, local, world.families())
+			require.ErrorIs(t, err, artifact.ErrManifestMismatch)
+		})
+	}
+}
+
+// A certificate that names a previous certificate continues a key this
+// signer would have to check against that certificate, which it does not do.
+// It is refused in either round and on either side of holding the account,
+// before any core check runs over it.
+func TestALayoutTwoCertificateThatContinuesAnotherIsRefused(t *testing.T) {
+	t.Parallel()
+
+	world := newLayoutTwo(t)
+
+	for name, bend := range map[string]func(*artifacts.AccountCertificate){
+		"a previous certificate hash": func(c *artifacts.AccountCertificate) { c.PreviousCertificateHash = otherHash },
+		"key epoch 1":                 func(c *artifacts.AccountCertificate) { c.KeyEpoch = 1 },
+	} {
+		draft := world.draft(t)
+		bend(draft)
+
+		complete := world.complete(t)
+		bend(complete)
+
+		for round, err := range map[string]error{
+			"the draft round":    artifact.VerifyDraftCertificate(draft, world.local(), world.families()),
+			"the complete round": artifact.VerifyCertificate(complete, world.local(), world.families()),
+			"a holder without the account": artifact.VerifyFinalCertificate(
+				complete, world.binding(world.chain()), world.families()),
+		} {
+			require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s accepted %s", round, name)
+			require.NotContainsf(t, err.Error(), "failed at check", "%s ran the core checks over %s", round, name)
+		}
+	}
+}
+
+// A certificate of the first layout, as an earlier build certified its
+// accounts, verifies as it always has: for this signer's own account in both
+// rounds, and for a holder without the account.
+func TestALayoutOneCertificateOfAnEarlierBuildStillVerifies(t *testing.T) {
 	t.Parallel()
 
 	fixture := newCertFixture(t)
 
-	draft := fixture.draft(t)
-	draft.Version = artifacts.AccountCertificateVersion2
+	require.NoError(t, artifact.VerifyDraftCertificate(fixture.draft(t), fixture.local(), fixture.families()),
+		"held, the draft round")
+	require.NoError(t, artifact.VerifyCertificate(fixture.complete(t), fixture.local(), fixture.families()),
+		"held, the complete round")
 
 	complete := fixture.complete(t)
-	complete.Version = artifacts.AccountCertificateVersion2
+	assembled, err := artifact.AssembleCertificate(complete.Canonical(), signedAcceptances(complete))
+	require.NoError(t, err)
+	require.NoError(t, artifact.VerifyFinalCertificate(assembled, fixture.binding(), fixture.families()),
+		"not held")
 
-	for name, err := range map[string]error{
-		"the draft round":    artifact.VerifyDraftCertificate(draft, fixture.local(), fixture.families()),
-		"the complete round": artifact.VerifyCertificate(complete, fixture.local(), fixture.families()),
-	} {
-		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s accepted a second-layout certificate", name)
-		require.NotContainsf(t, err.Error(), "failed at check",
-			"%s ran the core checks over a second-layout certificate", name)
-	}
+	// This signer attested the key in a key attestation: a first-layout
+	// certificate does not carry it, so it is not this signer's account.
+	own := fixture.keyAttestation(t, fixture.parties[0], fixture.dkgAttemptID, ownPublicShare(t))
+	local := fixture.local()
+	local.Seat = own.Seat
+	local.KeyAttestation = artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature}
+
+	require.ErrorIs(t, artifact.VerifyDraftCertificate(fixture.draft(t), local, fixture.families()),
+		artifact.ErrManifestMismatch)
 }
 
 // The local half, which vks-core cannot do: a certificate can be entirely
@@ -314,26 +438,42 @@ func TestAFinalCertificateWithoutItsAcceptancesIsRefused(t *testing.T) {
 	}
 }
 
-// A second-layout certificate is refused on its layout alone, before any core
-// check runs over it.
-func TestAFinalCertificateOfAnotherLayoutIsRefused(t *testing.T) {
+// A holder without the account verifies a second-layout certificate against
+// its own chain of the vault: the certificate's version must be on it and its
+// lineage must be the chain or a start of it.
+func TestAFinalCertificateOfAnAccountTheNodeDoesNotHold(t *testing.T) {
 	t.Parallel()
 
-	fixture := newCertFixture(t)
-	complete := fixture.complete(t)
+	world := newLayoutTwo(t)
+	complete := world.complete(t)
 
 	assembled, err := artifact.AssembleCertificate(complete.Canonical(), signedAcceptances(complete))
 	require.NoError(t, err)
 
-	assembled.Version = artifacts.AccountCertificateVersion2
+	require.NoError(t, artifact.VerifyFinalCertificate(assembled, world.binding(world.chain()), world.families()),
+		"made under the node's current version, the lineage equal to the chain")
+	require.NoError(t, artifact.VerifyFinalCertificate(assembled, world.binding(world.laterChain()), world.families()),
+		"made under an earlier version of the chain, the lineage a start of it")
 
-	err = artifact.VerifyFinalCertificate(assembled, fixture.binding(), fixture.families())
-	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
-	require.NotContains(t, err.Error(), "failed at check")
+	// A version on the chain whose lineage is not a start of it: the chain
+	// holds the version past another first version.
+	shifted := append(newLayoutTwo(t).chain(), world.chain()...)
 
-	err = artifact.VerifyFinalCertificate(nil, fixture.binding(), fixture.families())
+	for name, chain := range map[string][]string{
+		"a version not on the chain":                 newLayoutTwo(t).chain(),
+		"a lineage that is not a start of the chain": shifted,
+	} {
+		err := artifact.VerifyFinalCertificate(assembled, world.binding(chain), world.families())
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s was accepted", name)
+		require.NotContainsf(t, err.Error(), "failed at check", "%s failed a core check, not the node's own", name)
+	}
+
+	err = artifact.VerifyFinalCertificate(nil, world.binding(world.chain()), world.families())
 	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
 }
+
+// The frame's bytes come from the hub: every malformed shape is a refusal that
+// names no byte, and a list longer than any vault is refused before decoding.
 
 // The frame's bytes come from the hub: every malformed shape is a refusal that
 // names no byte, and a list longer than any vault is refused before decoding.
@@ -373,8 +513,8 @@ func TestAssemblingACertificateRefusesMalformedFrames(t *testing.T) {
 // certificate to: its account and the vault version it verified.
 func (f *certFixture) binding() artifact.FinalBinding {
 	return artifact.FinalBinding{
-		AccountID:   ids.AccountID(f.account.AccountID),
-		VaultHashes: []string{"sha256:" + strings.Repeat("0", 64), f.vault.Hash()},
+		AccountID: ids.AccountID(f.account.AccountID),
+		Chain:     []string{"sha256:" + strings.Repeat("0", 64), f.vault.Hash()},
 	}
 }
 
@@ -393,8 +533,8 @@ func TestACertificateUnderAVaultVersionTheSignerDidNotVerifyIsRefused(t *testing
 		"the forged certificate passes every core check")
 
 	bound := artifact.FinalBinding{
-		AccountID:   ids.AccountID(certificate.AccountID),
-		VaultHashes: []string{verified.vault.Hash()},
+		AccountID: ids.AccountID(certificate.AccountID),
+		Chain:     []string{verified.vault.Hash()},
 	}
 
 	err := artifact.VerifyFinalCertificate(certificate, bound, forged.families())
@@ -426,7 +566,7 @@ func TestAnEmptyFinalBindingIsRefused(t *testing.T) {
 	noAccount.AccountID = ids.AccountID{}
 
 	noVersion := fixture.binding()
-	noVersion.VaultHashes = nil
+	noVersion.Chain = nil
 
 	for name, bound := range map[string]artifact.FinalBinding{
 		"the zero binding": {},

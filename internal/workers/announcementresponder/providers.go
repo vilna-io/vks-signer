@@ -39,9 +39,9 @@ func ProvideLineageRequester(plane *VaultPlane) vaultservice.LineageRequester { 
 func ProvideConflictReporter(plane *VaultPlane) vaultservice.ConflictReporter { return plane }
 
 // ProvideVersionReader hands the worker the vault version repository
-// directly: the one read this port names — a vault version by its own hash —
-// is already the repository's own method, so an interface wrapper here would
-// narrow nothing.
+// directly: the two reads this port names — a vault version by its own hash
+// and a vault's chain of final versions — are already the repository's own
+// methods, so an interface wrapper here would narrow nothing.
 func ProvideVersionReader(repo *postgres.VaultVersionRepo) VersionReader { return repo }
 
 // ProvideAccounts binds the account read to the signer process's own half of

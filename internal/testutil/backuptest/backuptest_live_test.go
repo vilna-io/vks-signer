@@ -87,8 +87,72 @@ func TestTheFixtureCertificatePassesFullVerification(t *testing.T) {
 	}
 
 	require.NoError(t, artifact.VerifyFinalCertificate(certificate, artifact.FinalBinding{
-		AccountID: live.account.ID, VaultHashes: []string{live.version.Hash()},
+		AccountID: live.account.ID, Chain: chainOf(live.version),
 	}, chains()))
+}
+
+// chainOf is the chain by hash of a node whose current final version is the
+// first version of the vault.
+func chainOf(first artifacts.VaultManifest) []string { return []string{first.Hash()} }
+
+// The second-layout certificate is one every holder accepts as its own,
+// under a first version of either layout: the full core verification passes
+// under each holder's local view, its seat, its own attestation and its
+// chain included, and under the binding a holder without the account uses.
+func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
+	t.Parallel()
+
+	for name, first := range map[string]func(*testing.T, []backuptest.Party) artifacts.VaultManifest{
+		"a first version of the first layout": func(t *testing.T, parties []backuptest.Party) artifacts.VaultManifest {
+			t.Helper()
+
+			return backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
+		},
+		"a first version that names seats": func(t *testing.T, parties []backuptest.Party) artifacts.VaultManifest {
+			t.Helper()
+
+			return backuptest.FirstVersionV2(t, parties, backuptest.AnyTwo(parties))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			parties := backuptest.NewParties(t, 3)
+			version := first(t, parties)
+			certified := backuptest.CertifiedAccountV2(t, parties, version, chains())
+			certificate := certified.Certificate
+
+			require.Equal(t, artifacts.AccountCertificateVersion2, certificate.Version)
+			require.Len(t, certificate.KeyAttestations, 3)
+			require.Empty(t, certificate.DKGAttestations)
+			require.Len(t, certificate.Acceptances, 3)
+
+			for index, party := range parties {
+				own := certificate.KeyAttestations[index]
+				require.Equal(t, party.ID.UUID(), own.SignerID)
+
+				local := artifact.Local{
+					Vault:               version,
+					AccountID:           certified.ID,
+					AccountManifestHash: certified.Manifest.Hash(),
+					KeyEpoch:            certified.Manifest.KeyEpoch,
+					PublicKey:           certificate.PublicKey,
+					Address:             certificate.Address,
+					Seat:                own.Seat,
+					KeyAttestation: artifact.Signed{
+						Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature,
+					},
+					Chain: chainOf(version),
+				}
+
+				require.NoError(t, artifact.VerifyCertificate(certificate, local, chains()), "party %s", party.ID)
+			}
+
+			require.NoError(t, artifact.VerifyFinalCertificate(certificate, artifact.FinalBinding{
+				AccountID: certified.ID, Chain: chainOf(version),
+			}, chains()))
+		})
+	}
 }
 
 // The successor replaces one holder with a newcomer, every participant

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -256,4 +257,142 @@ func TestCertificateActivationRefusesTerminatedAccount(t *testing.T) {
 	requireRefusal(t, first, pairing.ErrorAccountStateInvalid)
 	require.Equal(t, first, second)
 	require.Empty(t, self.evidence.recorded)
+}
+
+// withLayoutTwoCertificateFixture is an account of a vault whose first
+// version names seats, provisioning, whose key generation this signer
+// answered with a key attestation: the attempt row is read back once per
+// certificate announcement. It returns the stored attestation.
+func withLayoutTwoCertificateFixture(t *testing.T, deliveries int) (*harness, *fixture, artifact.Signed) {
+	t.Helper()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	sample.namingSeats(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	withAcceptedVault(self, sample)
+
+	row, own := sample.keyAttemptRow(t)
+	self.ceremonies.EXPECT().Attempt(mock.Anything, row.AttemptID).Return(row, true, nil).Times(deliveries)
+
+	return self, sample, own
+}
+
+// A certificate of the second layout that carries this signer's own
+// attestation and a lineage that is its chain of the vault is accepted in
+// the draft round and makes the account active in the complete round.
+func TestALayoutTwoCertificateIsAcceptedAndActivatesTheAccount(t *testing.T) {
+	t.Parallel()
+
+	self, sample, own := withLayoutTwoCertificateFixture(t, 2)
+	certificate := sample.certificateV2(t, own)
+
+	stored := &account.Certificate{
+		AcceptanceBytes: artifact.Signed{Canonical: []byte("my acceptance"), IdentitySignature: []byte("sig")}.Encode(),
+	}
+	draftAccepted := self.acceptCertificate(t, stored, nil)
+
+	draft := self.announce(t, sample.certificateControl(certificate, nil))
+	requireResponse(t, draft, pairing.ResponseCertificateAcceptance)
+
+	checks := waittest.Within(t, draftAccepted, recordWait, "the draft's acceptance was never recorded")
+	require.Equal(t, certificate.Hash(), checks.CertificateHash)
+
+	completeAccepted := self.acceptCertificate(t, stored, nil)
+	activated := self.activate(t, nil)
+
+	complete := self.announce(t,
+		sample.certificateControl(certificate, sample.acceptancesFor(t, certificate, sample.roster)))
+	requireResponse(t, complete, pairing.ResponseCertificateAcceptance)
+
+	waittest.Within(t, completeAccepted, recordWait, "the complete round's acceptance was never recorded")
+	activation := waittest.Within(t, activated, recordWait, "the account was never activated")
+	require.Equal(t, certificate.Hash(), activation.CertificateHash)
+	require.Equal(t, certificate.PublicKey, activation.PublicKey)
+	require.Equal(t, certificate.Address, activation.Address)
+}
+
+// A hub chooses every byte of the certificate frame. A certificate whose
+// attestation for this signer's seat is not the one this signer stored is
+// refused before any acceptance is signed, even when this signer's own key
+// signed it: a re-signed attestation over another own public share passes
+// every core check. So is a certificate whose lineage does not start at this
+// signer's first version of the vault.
+func TestALayoutTwoCertificateThatIsNotThisSignersOwnIsRefused(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]func(t *testing.T, self *harness, sample *fixture, own artifact.Signed) *artifacts.AccountCertificate{
+		"its own seat carries another own public share": func(
+			t *testing.T, _ *harness, sample *fixture, own artifact.Signed,
+		) *artifacts.AccountCertificate {
+			t.Helper()
+
+			certificate := sample.certificateV2(t, own)
+			for index, attestation := range certificate.KeyAttestations {
+				if attestation.SignerID == sample.signerID.UUID() {
+					certificate.KeyAttestations[index] = sample.keyAttestationOf(t, sample.signerID)
+				}
+			}
+
+			return certificate
+		},
+		"its lineage is not this signer's chain": func(
+			t *testing.T, self *harness, sample *fixture, own artifact.Signed,
+		) *artifacts.AccountCertificate {
+			t.Helper()
+
+			// The certificate is coherent; this signer's chain of the vault
+			// starts at another first version.
+			other := newFixture(t)
+			other.namingSeats(t)
+
+			zero, onChain := vault.VersionZero(other.vaultRow(vault.StateAccepted))
+			require.True(t, onChain)
+
+			self.acceptedVaults.chain = []vault.Version{zero}
+
+			return sample.certificateV2(t, own)
+		},
+	}
+
+	for name, bend := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			self, sample, own := withLayoutTwoCertificateFixture(t, 1)
+			certificate := bend(t, self, sample, own)
+
+			require.True(t, certificate.VerifyDraft(testChains).OK(),
+				"vks-core refuses the certificate, so the case proves nothing about this signer's own checks")
+
+			frame := self.announce(t, sample.certificateControl(certificate, nil))
+
+			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			// No Accept expectation is armed: an unexpected call fails the
+			// test by name, which is how the mock spells "an acceptance was
+			// signed".
+		})
+	}
+}
+
+// An account whose key generation this signer answered with a key
+// attestation is certified in the second layout only: a first-layout
+// certificate of it, even one every core check accepts, is refused.
+func TestALayoutOneCertificateOfAKeyAttestedAccountIsRefused(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	withAcceptedVault(self, sample)
+
+	row, _ := sample.keyAttemptRow(t)
+	self.ceremonies.EXPECT().Attempt(mock.Anything, row.AttemptID).Return(row, true, nil).Once()
+
+	certificate := sample.certificate(t)
+	require.True(t, certificate.VerifyDraft(testChains).OK())
+
+	frame := self.announce(t, sample.certificateControl(certificate, nil))
+
+	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
 }

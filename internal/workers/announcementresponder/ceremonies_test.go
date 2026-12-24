@@ -163,6 +163,33 @@ func TestARepeatOfAnAttemptAnEarlierBuildCompletedIsNotAnsweredAsAKeyAttestation
 	// "the repeat ran or recorded something".
 }
 
+// A stored key generation answer that is neither a key attestation nor a DKG
+// attestation is this signer's own storage fault, not a stale attempt: the
+// repeat is reported as a storage failure, so it stays visible and due, and
+// the Hub is told nothing it could read as a verdict on the attempt. The
+// error is returned, never raised: the session and the process go on.
+func TestARepeatWhoseStoredAnswerIsNeitherAttestationIsAStorageFault(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+
+	succeeded := sample.dkgAttemptRow(t)
+	succeeded.ResponseBytes = artifact.Response{
+		Canonical: []byte("neither attestation"), IdentitySignature: []byte("signature"),
+	}.Encode()
+	self.admissions.attempt = succeeded
+
+	frame, err := self.worker.Announce(t.Context(), sample.accountManifestControl(succeeded.AttemptID), nil)
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.Nil(t, frame, "a corrupted stored answer was answered to the Hub")
+
+	// No Begin, RunDKG, Succeed, Fail or evidence expectation is armed.
+}
+
 // An attempt this process is not running any more -- a restart destroyed it
 // -- is answered NATIVE_STATE_LOST, which is what lets the Hub mint a
 // replacement.
@@ -337,9 +364,7 @@ func TestAReAnnouncementLandingBetweenRunDKGsReturnAndItsCommitStaysRefused(t *t
 	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 	require.NoError(t, err, "the fixture's own registration must succeed")
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("sig")},
-	}
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: sample.keyAttestation(t, attempt)}
 	// The release RunDKG would have handed back to runDKGAttempt: this
 	// fixture's own Open, not a no-op, so the probe below is asking the
 	// SAME registry entry the product's own call would be holding open.
@@ -400,9 +425,7 @@ func TestAReAnnouncementWhoseReadPredatesItsSiblingsCommitIsRefusedWhenItReaches
 		ExpiresAtUnixMs:     testNow().Add(time.Hour).UnixMilli(),
 	}
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("sig")},
-	}
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: sample.keyAttestation(t, attempt)}
 
 	running := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateRunning)
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
@@ -489,9 +512,7 @@ func TestShutdownSweepsAnAttemptWhoseCommitIsStillInFlight(t *testing.T) {
 	opened, err := self.relay.Open(t.Context(), binding, pairing.Roster{}, sample.roster[0])
 	require.NoError(t, err, "the fixture's own registration must succeed")
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("sig")},
-	}
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: sample.keyAttestation(t, attempt)}
 	self.runDKGWithRelease(t, dkgResult, opened.Release, nil)
 	begin := self.begin(t)
 

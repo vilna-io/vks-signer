@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 
 	"github.com/gokern/werr/v2"
@@ -19,9 +20,12 @@ import (
 //
 // PublicKey and Address are the ones this signer's own key generation
 // attested. Seat and KeyAttestation are set when the stored attestation is a
-// key attestation: the seat it names and the stored attestation itself, byte
-// for byte. For an account whose stored attestation is a DKG attestation both
-// are empty.
+// key attestation: the seat it names and the stored attestation itself, its
+// canonical bytes and its signature, byte for byte. For an account whose
+// stored attestation is a DKG attestation both are empty. Chain is this
+// signer's chain of final versions of the vault by hash, its first version
+// at index 0, which the lineage a certificate of the second layout carries
+// is placed against (onChain).
 type Local struct {
 	Vault               artifacts.VaultManifest
 	AccountID           ids.AccountID
@@ -31,10 +35,14 @@ type Local struct {
 	Address             string
 	Seat                string
 	KeyAttestation      Signed
+	Chain               []string
 }
 
-// VerifyDraftCertificate runs vks-core's thirteen draft checks over an
-// announced certificate and then the local ones.
+// VerifyDraftCertificate runs vks-core's draft checks over an announced
+// certificate and then the local ones: thirteen for the first layout, and for
+// the second the thirteen in their second-layout form and the five lineage
+// and seat checks. A certificate of the second layout that continues an
+// earlier certificate is refused before any of them (firstCertificate).
 //
 // chains is the set of chain families this process serves; check 7 derives
 // the account's address through the family that serves the manifest's
@@ -53,7 +61,7 @@ func VerifyDraftCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
 	}
 
-	err := firstLayout(certificate)
+	err := firstCertificate(certificate)
 	if err != nil {
 		return err
 	}
@@ -61,9 +69,11 @@ func VerifyDraftCertificate(
 	return verified(certificate, local, certificate.VerifyDraft(chains))
 }
 
-// VerifyCertificate runs vks-core's full fifteen checks — the draft's thirteen
-// plus the two that stand over the collected acceptances — and then the local
-// ones.
+// VerifyCertificate runs vks-core's full checks — the draft's plus the two
+// that stand over the collected acceptances, fifteen for the first layout and
+// twenty for the second — and then the local ones. A certificate of the
+// second layout that continues an earlier certificate is refused before any
+// of them (firstCertificate).
 //
 // It is what runs in the second round, before this signer makes the epoch
 // active. Every check vks-core offers is required to pass, and check 7 is the
@@ -78,7 +88,7 @@ func VerifyCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
 	}
 
-	err := firstLayout(certificate)
+	err := firstCertificate(certificate)
 	if err != nil {
 		return err
 	}
@@ -124,11 +134,11 @@ func AssembleCertificate(canonical []byte, acceptances []Signed) (*artifacts.Acc
 }
 
 // FinalBinding is what a certificate of an account this signer does not hold
-// is matched to: the account the frame names, and the hashes of the vault
-// versions this signer verified itself.
+// is matched to: the account the frame names, and this signer's chain of
+// final versions of the vault by hash, its first version at index 0.
 type FinalBinding struct {
-	AccountID   ids.AccountID
-	VaultHashes []string
+	AccountID ids.AccountID
+	Chain     []string
 }
 
 // VerifyFinalCertificate verifies a complete certificate of an account this
@@ -141,15 +151,18 @@ type FinalBinding struct {
 // that passes every core check under a manifest of keys it chose itself, so
 // the core checks alone prove nothing about whose vault it is. The
 // certificate is therefore refused unless it certifies bound.AccountID and
-// names, as its vault hash, one of bound.VaultHashes. A binding with no
-// account or no version is the caller's defect and refuses, so no caller can
-// accept a certificate by failing to say what it holds.
+// names, as its vault hash, a version on bound.Chain; a certificate of the
+// second layout must also carry a lineage that is bound.Chain or a start of
+// it (onChain). A binding with no account or no version is the caller's
+// defect and refuses, so no caller can accept a certificate by failing to
+// say what it holds.
 //
-// The layout is refused first, as VerifyCertificate refuses it, then
-// vks-core's fifteen checks run, then the binding is compared. chains is the
-// set of chain families this process serves: a family it does not serve fails
-// the address check, and the certificate is refused. Every refusal wraps
-// ErrCertificateInvalid and quotes none of the certificate's bytes.
+// A certificate of the second layout that continues an earlier certificate
+// is refused first (firstCertificate), then vks-core's checks run, then the
+// binding is compared. chains is the set of chain families this process
+// serves: a family it does not serve fails the address check, and the
+// certificate is refused. Every refusal wraps ErrCertificateInvalid and
+// quotes none of the certificate's bytes.
 func VerifyFinalCertificate(
 	certificate *artifacts.AccountCertificate, bound FinalBinding, chains chain.Set,
 ) error {
@@ -157,11 +170,11 @@ func VerifyFinalCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
 	}
 
-	if len(bound.VaultHashes) == 0 || bound.AccountID.IsZero() {
+	if len(bound.Chain) == 0 || bound.AccountID.IsZero() {
 		return werr.Wrapf(ErrCertificateInvalid, "the binding names no account or no verified vault version")
 	}
 
-	err := firstLayout(certificate)
+	err := firstCertificate(certificate)
 	if err != nil {
 		return err
 	}
@@ -175,19 +188,63 @@ func VerifyFinalCertificate(
 		return werr.Wrapf(ErrCertificateInvalid, "it certifies another account than %s", bound.AccountID)
 	}
 
-	if !slices.Contains(bound.VaultHashes, certificate.VaultHash) {
+	if !slices.Contains(bound.Chain, certificate.VaultHash) {
 		return werr.Wrapf(ErrCertificateInvalid, "it is made under a vault version this signer did not verify")
+	}
+
+	err = onChain(certificate, bound.Chain)
+	if err != nil {
+		return werr.Wrapf(errors.Join(ErrCertificateInvalid, err), "the certificate's lineage")
 	}
 
 	return nil
 }
 
-// firstLayout refuses every certificate layout but the first before any core
-// check runs. A later layout continues a key across vault versions, and this
-// signer keeps no record of a version after its vault's first.
-func firstLayout(certificate *artifacts.AccountCertificate) error {
-	if certificate.Version != artifacts.AccountCertificateVersion1 {
-		return werr.Wrapf(ErrCertificateInvalid, "it is not a first-layout certificate")
+// firstCertificate refuses a certificate of the second layout that names a
+// previous certificate or a key epoch above zero, before any core check
+// runs. Such a certificate continues a key the earlier certificate
+// certified, and this signer does not check a certificate against the one
+// it continues, so it accepts none. A certificate of the first layout names
+// no previous certificate and is left to the checks as it always was.
+func firstCertificate(certificate *artifacts.AccountCertificate) error {
+	if certificate.Version != artifacts.AccountCertificateVersion2 {
+		return nil
+	}
+
+	if certificate.PreviousCertificateHash != "" || certificate.KeyEpoch != 0 {
+		return werr.Wrapf(ErrCertificateInvalid,
+			"it continues an earlier certificate, which this signer does not verify")
+	}
+
+	return nil
+}
+
+// onChain refuses a certificate of the second layout whose lineage is not
+// this signer's chain or a start of it: version by version from the first,
+// each entry's manifest must hash to the version the chain holds at its
+// index, and the lineage may not reach past the chain. These are the equal
+// and prefix relations of vault.CompareLineage; a domain package does not
+// import another, so the comparison is made here over the chain's hashes.
+//
+// vks-core proves the lineage continuous, accepted and ending at the
+// certificate's vault manifest; that its first version is the vault's own
+// first version, and every later one a version this signer made final, only
+// the chain the signer stored can say. A certificate of the first layout
+// carries no lineage. A refusal wraps ErrManifestMismatch.
+func onChain(certificate *artifacts.AccountCertificate, links []string) error {
+	if certificate.Version != artifacts.AccountCertificateVersion2 {
+		return nil
+	}
+
+	lineage := certificate.Lineage
+	if len(lineage) == 0 || len(lineage) > len(links) {
+		return werr.Wrapf(ErrManifestMismatch, "it carries a lineage that is not this signer's chain of the vault")
+	}
+
+	for index, entry := range lineage {
+		if entry.Manifest.Hash() != links[index] {
+			return werr.Wrapf(ErrManifestMismatch, "it carries a lineage that is not this signer's chain of the vault")
+		}
 	}
 
 	return nil
@@ -319,7 +376,54 @@ func checkLocalKey(certificate *artifacts.AccountCertificate, local Local) error
 		)
 	}
 
-	return nil
+	return checkLocalLayout(certificate, local)
+}
+
+// checkLocalLayout is what the certificate's layout adds to the local half.
+//
+// The layout must be the one this signer attested the key in: a key
+// attestation is carried by the second layout only, a DKG attestation by the
+// first only. A certificate of the second layout must then carry, for this
+// signer's seat, exactly the attestation this signer stored, its canonical
+// bytes and its signature: vks-core proves each attestation is signed by its
+// seat's holder, and only this signer knows which own public share, attempt
+// and seat it signed. Its lineage must be this signer's chain or a start of
+// it (onChain).
+func checkLocalLayout(certificate *artifacts.AccountCertificate, local Local) error {
+	attestedKey := len(local.KeyAttestation.Canonical) != 0
+
+	if certificate.Version != artifacts.AccountCertificateVersion2 {
+		if attestedKey {
+			return werr.Wrapf(ErrManifestMismatch,
+				"account %s is certified in a layout that does not carry this signer's key attestation",
+				local.AccountID)
+		}
+
+		return nil
+	}
+
+	if !attestedKey {
+		return werr.Wrapf(ErrManifestMismatch,
+			"account %s is certified in a layout that does not carry this signer's DKG attestation",
+			local.AccountID)
+	}
+
+	index := slices.IndexFunc(certificate.KeyAttestations, func(attestation *artifacts.KeyAttestation) bool {
+		return attestation != nil && attestation.Seat == local.Seat
+	})
+	if index < 0 {
+		return werr.Wrapf(ErrManifestMismatch, "account %s is certified without this signer's seat", local.AccountID)
+	}
+
+	own := certificate.KeyAttestations[index]
+	if !bytes.Equal(own.Canonical(), local.KeyAttestation.Canonical) ||
+		!bytes.Equal(own.IdentitySignature, local.KeyAttestation.IdentitySignature) {
+		return werr.Wrapf(ErrManifestMismatch,
+			"account %s is certified under a key attestation for this signer's seat that this signer did not sign",
+			local.AccountID)
+	}
+
+	return onChain(certificate, local.Chain)
 }
 
 // complete refuses a local half that would make the comparisons vacuous.

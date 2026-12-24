@@ -338,3 +338,175 @@ func ecdsaProfile(t *testing.T) keyprofile.Profile {
 
 	return profile
 }
+
+// layoutTwo is the fixture's world certified in the second layout: the
+// vault's first version names a seat for every participant and carries every
+// participant's acceptance, and every participant attests the key with its
+// seat and an own public share of its own. parties[0] is this signer.
+//
+// The attestations are signed once, here, so this signer's stored
+// attestation and the one every certificate built from the fixture carries
+// are the same bytes, as they are when the hub relays the attestation this
+// signer reported.
+type layoutTwo struct {
+	*certFixture
+
+	root         artifacts.LineageEntry
+	attestations []*artifacts.KeyAttestation
+}
+
+func newLayoutTwo(t *testing.T) *layoutTwo {
+	t.Helper()
+
+	fixture := newCertFixture(t)
+
+	manifest := fixture.vault
+	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Change = artifacts.ChangeCreated
+	manifest.AccessRule = manifest.AccessRule.Canonicalize()
+	manifest.Participants = slices.Clone(manifest.Participants)
+
+	for index := range manifest.Participants {
+		manifest.Participants[index].Seat = artifacts.NewSeat(uuid.New())
+	}
+
+	require.NoError(t, manifest.Validate())
+
+	fixture.vault = manifest
+	fixture.account.VaultHash = manifest.Hash()
+	require.NoError(t, fixture.account.Validate())
+
+	root := artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
+
+	for _, party := range fixture.parties {
+		acceptance, err := artifacts.NewVaultAcceptance(party.private, manifest.Hash(), party.signerID,
+			artifacts.DecisionAccepted, fixture.now.UnixMilli())
+		require.NoError(t, err)
+
+		root.Acceptances = append(root.Acceptances,
+			artifacts.SignedVaultDecision{Acceptance: acceptance, IdentityPublicKey: party.public})
+	}
+
+	require.NoError(t, artifacts.VerifyLineage([]artifacts.LineageEntry{root}))
+
+	world := &layoutTwo{certFixture: fixture, root: root, attestations: nil}
+
+	for _, party := range fixture.parties {
+		world.attestations = append(world.attestations,
+			world.keyAttestation(t, party, fixture.dkgAttemptID, ownPublicShare(t)))
+	}
+
+	return world
+}
+
+// keyAttestation is party's attestation of the fixture's key under attempt,
+// with own as its own public share and the seat the fixture's vault gives
+// it.
+func (f *certFixture) keyAttestation(
+	t *testing.T, party certParty, attempt uuid.UUID, own []byte,
+) *artifacts.KeyAttestation {
+	t.Helper()
+
+	seat, seated := f.vault.SeatOf(party.signerID)
+	require.True(t, seated)
+
+	attestation, err := artifacts.NewKeyAttestation(party.private, artifacts.KeyAttestation{
+		AccountID:           f.account.AccountID,
+		AccountManifestHash: f.account.Hash(),
+		KeyEpoch:            f.account.KeyEpoch,
+		AttemptID:           attempt,
+		PublicKey:           f.publicKey,
+		Address:             f.address,
+		SignerID:            party.signerID,
+		Seat:                seat,
+		OwnPublicShare:      own,
+		Origin:              artifacts.KeyOriginDKG,
+		BaseCertificateHash: "",
+		CreatedAtUnixMs:     f.now.UnixMilli(),
+	})
+	require.NoError(t, err)
+
+	return attestation
+}
+
+// ownPublicShare is a compressed secp256k1 point of a key made for the
+// test: the form an own public share takes. Only the point is kept.
+func ownPublicShare(t *testing.T) []byte {
+	t.Helper()
+
+	key, err := secp256k1.GeneratePrivateKey()
+	require.NoError(t, err)
+
+	return key.PubKey().SerializeCompressed()
+}
+
+// draft is the second-layout certificate as the first round announces it:
+// every key attestation, the lineage of the vault's first version and every
+// activation test, no acceptances. Each call carries copies of the
+// attestations, so a test that bends one bends its own certificate only.
+func (f *layoutTwo) draft(t *testing.T) *artifacts.AccountCertificate {
+	t.Helper()
+
+	certificate := f.certFixture.draft(t)
+	certificate.Version = artifacts.AccountCertificateVersion2
+	certificate.DKGAttestations = nil
+	certificate.Lineage = []artifacts.LineageEntry{f.root}
+	certificate.PreviousCertificateHash = ""
+	certificate.KeyAttestations = make([]*artifacts.KeyAttestation, 0, len(f.attestations))
+
+	for _, attestation := range f.attestations {
+		copied := *attestation
+		certificate.KeyAttestations = append(certificate.KeyAttestations, &copied)
+	}
+
+	return certificate
+}
+
+// complete is the second-layout draft with one acceptance from every
+// participant.
+func (f *layoutTwo) complete(t *testing.T) *artifacts.AccountCertificate {
+	t.Helper()
+
+	certificate := f.draft(t)
+	certificate.Acceptances = f.acceptancesFor(t, certificate, f.parties)
+
+	return certificate
+}
+
+// chain is the node's chain of the vault by hash while its first version is
+// its current final version.
+func (f *layoutTwo) chain() []string { return []string{f.vault.Hash()} }
+
+// laterChain is the node's chain after a later version of the vault became
+// final. Only the later version's hash is read when a lineage is placed
+// against a chain, so it is a manifest that follows the first version and
+// nothing more.
+func (f *layoutTwo) laterChain() []string {
+	later := f.vault
+	later.Sequence = 1
+	later.PreviousVaultHash = f.vault.Hash()
+	later.Change = artifacts.ChangeReplacement
+	later.CreatedAtUnixMs++
+
+	return append(f.chain(), later.Hash())
+}
+
+// local is what this signer holds about the second-layout account: the
+// first-layout local half, the seat and the attestation it stored, and its
+// chain of the vault.
+func (f *layoutTwo) local() artifact.Local {
+	local := f.certFixture.local()
+	own := f.attestations[0]
+
+	local.Seat = own.Seat
+	local.KeyAttestation = artifact.Signed{Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature}
+	local.Chain = f.chain()
+
+	return local
+}
+
+// binding is what a holder without the account matches the second-layout
+// certificate to: its account and the node's chain.
+func (f *layoutTwo) binding(links []string) artifact.FinalBinding {
+	return artifact.FinalBinding{AccountID: ids.AccountID(f.account.AccountID), Chain: links}
+}
