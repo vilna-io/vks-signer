@@ -1237,7 +1237,7 @@ func (h *harness) dependencies(restoreAnnounced bool) workersannouncementrespond
 		Relay:            h.relay,
 		Chains:           testChains,
 		Now:              testNow,
-		RestoreAnnounced: restoreAnnounced,
+		RestoreAnnounced: workersannouncementresponder.RestoreAnnouncement(restoreAnnounced),
 	}
 }
 

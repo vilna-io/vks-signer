@@ -127,6 +127,10 @@ type Histories interface {
 	Record(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Recorded, error)
 }
 
+// RestoreAnnouncement says whether this build announces share restore. It is
+// a type of its own so that the composition root provides it by name.
+type RestoreAnnouncement bool
+
 // Closer applies the Hub's own terminal statement about one account.
 //
 // It is a port beside Ceremonies rather than a method of it because a closure
@@ -234,8 +238,7 @@ type Dependencies struct {
 	Chains         chain.Set
 	Now            func() time.Time
 
-	// RestoreAnnounced says whether this build announces share restore.
-	RestoreAnnounced bool
+	RestoreAnnounced RestoreAnnouncement
 }
 
 func New(deps Dependencies) *Worker {
@@ -255,7 +258,7 @@ func New(deps Dependencies) *Worker {
 		chains:         deps.Chains,
 		now:            deps.Now,
 
-		restoreAnnounced: deps.RestoreAnnounced,
+		restoreAnnounced: bool(deps.RestoreAnnounced),
 		vaultFrames:      atomic.Int64{},
 	}
 }

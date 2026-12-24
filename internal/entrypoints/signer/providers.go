@@ -363,6 +363,7 @@ func ProvideHistories(histories *transferservice.Histories) workersannouncementr
 // ProvideRestoreAnnounced tells the announcement responder whether the hello
 // announces share restore: a certificate of an account the node never
 // admitted is kept as history only then.
-func ProvideRestoreAnnounced(announcement pairing.Announcement) bool {
-	return slices.Contains(announcement.Capabilities, support.AccountRestoreV1)
+func ProvideRestoreAnnounced(announcement pairing.Announcement) workersannouncementresponder.RestoreAnnouncement {
+	return workersannouncementresponder.RestoreAnnouncement(
+		slices.Contains(announcement.Capabilities, support.AccountRestoreV1))
 }

@@ -200,7 +200,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		return nil, err
 	}
 	announcementresponderHistories := ProvideHistories(histories)
-	bool2 := ProvideRestoreAnnounced(announcement)
+	restoreAnnouncement := ProvideRestoreAnnounced(announcement)
 	dependencies := announcementresponder2.Dependencies{
 		Vaults:           vaults,
 		Versions:         vaultVersions,
@@ -216,7 +216,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Relay:            relay,
 		Chains:           chains,
 		Now:              v,
-		RestoreAnnounced: bool2,
+		RestoreAnnounced: restoreAnnouncement,
 	}
 	worker := announcementresponder2.New(dependencies)
 	controlReactions := announcementresponder.ProvideControlReactions(worker)

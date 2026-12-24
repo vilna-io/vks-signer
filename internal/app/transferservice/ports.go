@@ -28,14 +28,12 @@ type VaultLocker interface {
 	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
 }
 
-// Versions reads the node's own memory of a vault. LoadMemory reads several
-// tables, so it runs inside a unit or a consistent read.
+// Versions reads the node's own memory of a vault. It reads several tables,
+// so it runs inside a unit or a consistent read.
 //
 // Implemented by internal/infrastructure/postgres.VaultVersionRepo.
 type Versions interface {
 	LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error)
-	VersionByHash(ctx context.Context, vaultHash string) (vault.Version, bool, error)
-	Membership(ctx context.Context, vaultID ids.VaultID) (vault.Membership, bool, error)
 }
 
 // AccountReader reads the account rows the node holds; false when it holds

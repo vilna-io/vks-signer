@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -125,9 +127,16 @@ func newNode(t *testing.T, made shape) *node {
 func (nd *node) histories(t *testing.T) *transferservice.Histories {
 	t.Helper()
 
+	return nd.historiesLocking(t, postgres.NewVaultRepo(nd.worker))
+}
+
+// historiesLocking is histories with vaults as the vault locker.
+func (nd *node) historiesLocking(t *testing.T, vaults transferservice.VaultLocker) *transferservice.Histories {
+	t.Helper()
+
 	histories, err := transferservice.NewHistories(transferservice.HistoriesParams{
 		Manager:   postgres.NewManager(nd.worker),
-		Vaults:    postgres.NewVaultRepo(nd.worker),
+		Vaults:    vaults,
 		Versions:  postgres.NewVaultVersionRepo(nd.worker),
 		Accounts:  postgres.NewAccountRepo(nd.worker),
 		Histories: postgres.NewHistoryRepo(nd.worker),
@@ -556,6 +565,101 @@ func sortParties(parties []backuptest.Party) {
 
 		return bytes.Compare(left[:], right[:])
 	})
+}
+
+// watchedLocker runs before ahead of the first vault lock taken through it:
+// between the first judgement of a certificate and the unit that stores it.
+type watchedLocker struct {
+	transferservice.VaultLocker
+
+	once   sync.Once
+	before func()
+}
+
+func (l *watchedLocker) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	l.once.Do(l.before)
+
+	return l.VaultLocker.GetLockByVaultID(ctx, vaultID)
+}
+
+// What changed between the first judgement and the unit that stores is
+// judged again under the vault lock: a vault marked restored from a backup,
+// or a seat given up, meanwhile refuses the certificate and stores nothing.
+func TestTheVaultIsJudgedAgainUnderItsLock(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, nd *node, made vaultOfOthers) func()
+	}{
+		{
+			name: "the vault is marked restored from a backup",
+			change: func(t *testing.T, nd *node, made vaultOfOthers) func() {
+				t.Helper()
+
+				return func() { nd.markRestored(t, ids.VaultID(made.first.VaultID)) }
+			},
+		},
+		{
+			name: "the node gives its seat up",
+			change: func(t *testing.T, nd *node, made vaultOfOthers) func() {
+				t.Helper()
+
+				removing := backuptest.Successor(t, made.joining.Manifest, made.holders[:2], nd.others[3], nd.self.ID)
+
+				return func() { backuptest.GiveUpSeat(t, nd.database, nd.self, removing) }
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newNode(t, currentShape())
+			made := live.joined(t)
+			locker := &watchedLocker{
+				VaultLocker: postgres.NewVaultRepo(live.worker), once: sync.Once{}, before: tc.change(t, live, made),
+			}
+
+			require.Equal(t, transfer.RecordedRefused,
+				record(t, live.historiesLocking(t, locker), made.account.ID, frameOf(made.account.Certificate)))
+			require.Empty(t, live.rows(t))
+		})
+	}
+}
+
+// A certificate of an epoch the account already has a row for, other than
+// the one stored, is answered stored: the account has its row for the
+// epoch, and the row stored first stays.
+func TestADifferentCertificateOfAStoredEpochKeepsTheFirstRow(t *testing.T) {
+	t.Parallel()
+
+	live := newNode(t, currentShape())
+	made := live.joined(t)
+	vaultID := ids.VaultID(made.first.VaultID)
+
+	// The row a first certificate of the epoch left, standing in as a
+	// hash and bytes the service does not read back.
+	first := transfer.History{
+		AccountID: made.account.ID, KeyEpoch: 0, VaultID: vaultID, VaultHash: made.first.Hash(),
+		CertificateHash: "sha256:" + strings.Repeat("ab", 32), File: []byte("the certificate stored first"),
+		StoredAt: time.Now().UTC(),
+	}
+	live.inOwnerUnit(t, func(ctx context.Context) {
+		handle := postgres.NewHandle(live.database.Pool(t))
+
+		_, _, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, vaultID)
+		require.NoError(t, err)
+
+		stored, err := postgres.NewHistoryRepo(handle).Put(ctx, first)
+		require.NoError(t, err)
+		require.True(t, stored)
+	})
+
+	before := live.rows(t)
+
+	require.Equal(t, transfer.RecordedStored,
+		record(t, live.histories(t), made.account.ID, frameOf(made.account.Certificate)))
+	require.Equal(t, before, live.rows(t), "the row stored first stays")
 }
 
 // The certificate of an account the node holds is not history: the node
