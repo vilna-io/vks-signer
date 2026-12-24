@@ -1,0 +1,363 @@
+package backupservice_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
+)
+
+// A hub is not trusted, and nothing it sends across the backup paths, alone
+// or with one holder's genuine artifacts, makes the node's stored state grow
+// without bound. Each subtest drives one bound with genuine artifacts signed
+// by the fixture's parties and forged ones, and reads the node's tables after
+// every frame. The subtests run one after another, each on a node of its
+// own, so the test holds one database at a time.
+//
+//nolint:tparallel // each subtest takes a database of its own; they run in turn so the test holds one at a time.
+func TestAHostileHubCannotGrowBackupState(t *testing.T) {
+	t.Parallel()
+
+	// A hundred rounds for one target, each started, copied, attested and
+	// confirmed: the node holds one copy per seat, at most two round rows
+	// and one confirmation event, and writes no other audit row.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("endless genuine rounds for one target", func(t *testing.T) {
+		const rounds = 100
+
+		live := newWorld(t)
+		alice, carol := live.all[0], live.all[2]
+		seats := len(live.members)
+		audited := live.count(t, "SELECT count(*) FROM audit_events")
+
+		mostRounds, mostCopies := 0, 0
+
+		for range rounds {
+			round := live.attestedWith(t, alice, live.self, carol)
+			mostRounds = max(mostRounds, live.count(t, "SELECT count(*) FROM backup_rounds"))
+			mostCopies = max(mostCopies, live.count(t, "SELECT count(*) FROM backup_copies"))
+			require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_rounds"), 2)
+
+			live.confirmedHonestly(t, round)
+
+			require.LessOrEqual(t, live.copiesPerSeat(t), 1, "a seat holds more than one copy")
+			require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_copies"), seats)
+			require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_rounds"), 2)
+			require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_pins"), seats)
+			require.Equal(t, 1, live.eventsOf(t, "backup_round_confirmed"))
+		}
+
+		require.Equal(t, audited+1, live.count(t, "SELECT count(*) FROM audit_events"),
+			"a start, a copy or an attestation wrote an audit row")
+		t.Logf("most round rows %d, most copies before a result %d, after the last result: copies %d, rounds %d",
+			mostRounds, mostCopies, live.count(t, "SELECT count(*) FROM backup_copies"),
+			live.count(t, "SELECT count(*) FROM backup_rounds"))
+	})
+
+	// Twenty genuine rounds whose copies the hub relays and whose result it
+	// never sends: the node attests eight rounds of the version, refuses the
+	// starts of the ninth to the twentieth for the round limit, stores no copy
+	// of a round it refused and keeps no unattested round.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("rounds never confirmed", func(t *testing.T) {
+		const rounds = 20
+
+		live := newWorld(t)
+		alice, carol := live.all[0], live.all[2]
+
+		for index := range rounds {
+			frame := live.frame(t)
+			outcome := live.start(t, frame)
+
+			if index < backup.MaxUnconfirmedRounds {
+				requirePublished(t, outcome)
+
+				round, found := live.storedRound(t, live.account.ID, frame.RoundID)
+				require.True(t, found)
+
+				attested := live.verify(t, copiesFrame(round,
+					live.copyOf(t, alice, round), ownCopy(t, round), live.copyOf(t, carol, round)))
+				require.False(t, attested.Refused, "refused: %s", attested.Reason)
+
+				continue
+			}
+
+			requireRefused(t, outcome, backup.RefusalRoundLimit)
+
+			// The copies of a round the node refused are judged against no
+			// round and stored nowhere.
+			unstarted := backup.Round{
+				AccountID: live.account.ID, RoundID: frame.RoundID, VaultHash: frame.VaultHash,
+				KeySet: *live.keySet(t, frame),
+			}
+			requireRefused(t, live.verify(t, copiesFrame(unstarted,
+				live.copyOf(t, alice, unstarted), live.copyOf(t, carol, unstarted))), backup.RefusalNoStart)
+		}
+
+		require.Equal(t, backup.MaxUnconfirmedRounds, live.count(t,
+			"SELECT count(*) FROM backup_rounds WHERE state = 'attested' AND vault_hash = $1", live.current.Hash()))
+		require.Equal(t, backup.MaxUnconfirmedRounds, live.count(t, "SELECT count(*) FROM backup_rounds"))
+		require.Zero(t, live.count(t, "SELECT count(*) FROM backup_rounds WHERE state = 'started'"))
+		require.Equal(t, backup.MaxUnconfirmedRounds*len(live.members),
+			live.count(t, "SELECT count(*) FROM backup_copies"))
+		require.Zero(t, live.eventsOf(t, "backup_round_confirmed"))
+		t.Logf("attested rounds %d, copies %d",
+			live.count(t, "SELECT count(*) FROM backup_rounds"), live.count(t, "SELECT count(*) FROM backup_copies"))
+	})
+
+	// One holder announces issue after issue, each thirteen hours after the
+	// last, and under every issue a second key of the same issue: the node
+	// keeps one announcement row per other holder and records the conflict
+	// once for the holder, whatever the number of issues.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("unlimited issues with two keys each", func(t *testing.T) {
+		const issues = 500
+
+		live := newWorld(t)
+		alice := live.all[0]
+		const conflictEvent = "recovery_key_conflict_recorded"
+		others := len(live.members) - 1
+
+		for issue := uint64(1); issue <= issues; issue++ {
+			live.clock.advance(backup.IssueRaiseInterval + time.Hour)
+
+			held := heldWindow(issue)
+			first := backuptest.Announce(t, alice, live.vaultID, issue, held, recoveryPublicKey(t, alice),
+				live.clock.now())
+			second := backuptest.Announce(t, alice, live.vaultID, issue, held, recoveryPublicKey(t, alice),
+				live.clock.now())
+
+			requirePublished(t, live.start(t,
+				live.frameWith(t, live.keysWith(map[ids.SignerID]pairing.SignedArtifact{alice.ID: first}))))
+			requireRefused(t, live.start(t,
+				live.frameWith(t, live.keysWith(map[ids.SignerID]pairing.SignedArtifact{alice.ID: second}))),
+				backup.RefusalReplayedKey)
+
+			require.Equal(t, others, live.count(t, "SELECT count(*) FROM recovery_keys_seen"))
+			require.Equal(t, 1, live.eventsOf(t, conflictEvent))
+			require.Equal(t, 1, live.count(t, "SELECT count(*) FROM backup_rounds"))
+		}
+
+		require.Equal(t, int64(issues), live.seenIssueOf(t, alice.ID))
+		require.Equal(t, 1, live.count(t, `SELECT count(*) FROM audit_events
+			WHERE event_type = $1 AND vault_id = $2`, conflictEvent, live.vaultID.UUID()))
+		t.Logf("announcement rows %d, conflict events %d",
+			live.count(t, "SELECT count(*) FROM recovery_keys_seen"), live.eventsOf(t, conflictEvent))
+	})
+
+	// The announcements the node holds, replayed in a thousand starts of new
+	// rounds, are taken part in and write no audit row and change no
+	// recorded announcement.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("replays", func(t *testing.T) {
+		const starts = 1000
+
+		live := newWorld(t)
+		requirePublished(t, live.start(t, live.frame(t)))
+
+		audited := live.count(t, "SELECT count(*) FROM audit_events")
+		seen := live.seenSnapshot(t)
+
+		for range starts {
+			requirePublished(t, live.start(t, live.frame(t)))
+		}
+
+		require.Equal(t, audited, live.count(t, "SELECT count(*) FROM audit_events"), "a replay wrote an audit row")
+		require.Equal(t, seen, live.seenSnapshot(t), "a replay changed a recorded announcement")
+		require.Equal(t, [4]int{1, 1, len(live.members), len(live.members) - 1}, live.backupRows(t))
+		t.Logf("audit rows added 0, rows %v", live.backupRows(t))
+	})
+
+	// A start whose round id lies a year ahead of the node's clock is
+	// refused, before and after the node saw an honest round, and moves
+	// nothing: the greatest round id stays, and a later honest start is
+	// taken part in.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("far-future id", func(t *testing.T) {
+		live := newWorld(t)
+
+		farFuture := func() pairing.BackupFrame {
+			frame := live.frame(t)
+			frame.RoundID = backuptest.RoundID(t, live.clock.now().AddDate(1, 0, 0))
+
+			return frame
+		}
+
+		requireRefused(t, live.start(t, farFuture()), backup.RefusalRoundIDAhead)
+		require.Equal(t, [4]int{}, live.backupRows(t))
+
+		honest := live.frame(t)
+		requirePublished(t, live.start(t, honest))
+
+		rows := live.backupRows(t)
+
+		requireRefused(t, live.start(t, farFuture()), backup.RefusalRoundIDAhead)
+		require.Equal(t, rows, live.backupRows(t))
+
+		record, recorded := live.backupRecord(t, live.account.ID)
+		require.True(t, recorded)
+		require.Equal(t, honest.RoundID, record.GreatestRoundID, "a refused id moved the greatest round id")
+
+		later := live.frame(t)
+		requirePublished(t, live.start(t, later))
+
+		record, _ = live.backupRecord(t, live.account.ID)
+		require.Equal(t, later.RoundID, record.GreatestRoundID)
+	})
+
+	// A thousand starts for random accounts with no certificate and a
+	// thousand with a certificate stripped of its acceptances, and copies and
+	// results for such accounts: the node records no account, round, key,
+	// announcement, copy, pin or audit row.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("unknown accounts", func(t *testing.T) {
+		const starts = 1000
+
+		live := newWorld(t)
+		audited := live.count(t, "SELECT count(*) FROM audit_events")
+		stripped := &pairing.CertificateFrame{Canonical: live.account.Certificate.Canonical(), Acceptances: nil}
+
+		unknown := func(certificate *pairing.CertificateFrame) pairing.BackupFrame {
+			frame := live.frame(t)
+			frame.AccountID = ids.AccountID(uuid.Must(uuid.NewV7()))
+			frame.Certificate = certificate
+
+			return frame
+		}
+
+		for range starts {
+			requireRefused(t, live.start(t, unknown(nil)), backup.RefusalCertificateMissing)
+			requireRefused(t, live.start(t, unknown(stripped)), backup.RefusalCertificateInvalid)
+		}
+
+		frame := unknown(nil)
+		round := backup.Round{
+			AccountID: frame.AccountID, RoundID: frame.RoundID, VaultHash: frame.VaultHash,
+			VaultID: live.vaultID, KeySet: *live.keySet(t, frame),
+		}
+		alicesCopy := live.copyOf(t, live.all[0], round)
+		copied, err := artifacts.DecodeShareBackup(alicesCopy.Canonical)
+		require.NoError(t, err)
+
+		refs := []artifacts.BackupRef{{Seat: copied.Seat, BackupHash: copied.Hash()}}
+
+		requireRefused(t, live.verify(t, copiesFrame(round, alicesCopy)), backup.RefusalNoStart)
+		requireRefused(t, live.result(t, resultFrame(round,
+			live.attestationBy(t, live.all[0], round, refs, nil))), backup.RefusalNoStart)
+
+		require.Equal(t, [4]int{}, live.backupRows(t))
+		require.Equal(t, [2]int{}, live.copyRows(t))
+		require.Equal(t, audited, live.count(t, "SELECT count(*) FROM audit_events"))
+	})
+
+	// A holder without the account takes part in rounds under the frame's
+	// certificate while the hub alternates honest and forged copies of one
+	// seat: the node pins each seat once, records the forged seat's
+	// mismatch once, keeps the certificate on its round rows alone and holds
+	// no account or certificate row of the account.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("pins and certificates", func(t *testing.T) {
+		const rounds = 12
+
+		live := newNewcomerWorld(t)
+		alice, bob := live.members[0], live.members[1]
+		other := live.otherAccount(t)
+		seats := len(live.members) - 1
+
+		for index := range rounds {
+			round := live.started(t)
+			require.Nil(t, round.OwnCopy)
+
+			bobsCopy := live.copyOf(t, bob, round)
+			if index%2 == 1 {
+				bobsCopy = live.copyWith(t, bob, round, copyMaking{share: other.Shares[bob.ID]})
+			}
+
+			attested := live.verify(t, copiesFrame(round, live.copyOf(t, alice, round), bobsCopy))
+			require.False(t, attested.Refused, "refused: %s", attested.Reason)
+
+			stored, found := live.storedRound(t, round.AccountID, round.RoundID)
+			require.True(t, found)
+			live.confirmedHonestly(t, stored)
+
+			require.LessOrEqual(t, live.count(t, `SELECT coalesce(max(n), 0) FROM
+				(SELECT count(*) AS n FROM backup_pins GROUP BY account_id, seat) AS per_seat`), 1)
+			require.Equal(t, seats, live.count(t, "SELECT count(*) FROM backup_pins"))
+			require.LessOrEqual(t, live.eventsOf(t, "backup_share_mismatch_recorded"), 1)
+			require.LessOrEqual(t, live.count(t, "SELECT count(*) FROM backup_rounds"), 2)
+			require.Equal(t, live.count(t, "SELECT count(*) FROM backup_rounds"),
+				live.count(t, "SELECT count(*) FROM backup_rounds WHERE certificate_file IS NOT NULL"))
+		}
+
+		require.Equal(t, 1, live.eventsOf(t, "backup_share_mismatch_recorded"))
+		require.Zero(t, live.count(t, "SELECT count(*) FROM accounts"))
+		require.Zero(t, live.count(t, "SELECT count(*) FROM account_certificates"))
+		t.Logf("pins %d, mismatch events %d, round rows %d",
+			live.count(t, "SELECT count(*) FROM backup_pins"), live.eventsOf(t, "backup_share_mismatch_recorded"),
+			live.count(t, "SELECT count(*) FROM backup_rounds"))
+	})
+
+	// Fifty starts of new rounds, none of them attested: each replaces the
+	// one before, so the node holds one started round and its copy.
+	//nolint:paralleltest // the subtests run in turn; see above.
+	t.Run("own copies", func(t *testing.T) {
+		const starts = 50
+
+		live := newWorld(t)
+
+		for range starts {
+			frame := live.frame(t)
+			requirePublished(t, live.start(t, frame))
+
+			require.Equal(t, 1, live.count(t, "SELECT count(*) FROM backup_rounds WHERE state = 'started'"))
+			require.Equal(t, 1, live.count(t, "SELECT count(*) FROM backup_rounds"))
+			require.Equal(t, 1, live.count(t, `SELECT count(*) FROM backup_rounds
+				WHERE round_id = $1 AND own_copy_canonical IS NOT NULL`, frame.RoundID.UUID()))
+		}
+	})
+}
+
+// copiesPerSeat is the most copies the node holds of one seat of one
+// account.
+func (nd *node) copiesPerSeat(t *testing.T) int {
+	t.Helper()
+
+	return nd.count(t, `SELECT coalesce(max(n), 0) FROM
+		(SELECT count(*) AS n FROM backup_copies GROUP BY account_id, seat) AS per_seat`)
+}
+
+// seenIssueOf is the issue of the announcement the node holds from signer.
+func (nd *node) seenIssueOf(t *testing.T, signerID ids.SignerID) int64 {
+	t.Helper()
+
+	var issue int64
+	require.NoError(t, nd.database.Owner.QueryRow(t.Context(),
+		"SELECT issue FROM recovery_keys_seen WHERE signer_id = $1", signerID.UUID()).Scan(&issue))
+
+	return issue
+}
+
+// heldWindow is the issues a holder announcing issue still holds: the
+// newest ones, at most as many as an announcement may list.
+func heldWindow(issue uint64) []uint64 {
+	const most = 64
+
+	first := uint64(1)
+	if issue > most {
+		first = issue - most + 1
+	}
+
+	held := make([]uint64, 0, most)
+	for number := first; number <= issue; number++ {
+		held = append(held, number)
+	}
+
+	return held
+}
