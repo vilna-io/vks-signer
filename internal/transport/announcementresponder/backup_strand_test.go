@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -34,9 +35,9 @@ func backupAnnouncement() pairing.Announcement {
 }
 
 // useBackupSessions composes the supervisor anew with the backup plane
-// behind it, under a hello that announces share backups. It belongs before
+// behind it, under a hello with the given announcement. It belongs before
 // start, like the seams it sits beside.
-func (h *harness) useBackupSessions(t *testing.T, session *fakeBackupSession) {
+func (h *harness) useBackupSessions(t *testing.T, session *fakeBackupSession, announcement pairing.Announcement) {
 	t.Helper()
 
 	sessions := announcementresponder.NewMockBackupSessions(t)
@@ -59,7 +60,7 @@ func (h *harness) useBackupSessions(t *testing.T, session *fakeBackupSession) {
 		Support:      h.support,
 		Backup:       sessions,
 		Config:       h.config,
-		Announcement: backupAnnouncement(),
+		Announcement: announcement,
 	}, nil)
 }
 
@@ -183,11 +184,22 @@ func connectedWithBackups(
 ) (*harness, *fakeDialer, *fakeStream) {
 	t.Helper()
 
+	return connectedAnnouncing(t, session, tune, backupAnnouncement())
+}
+
+// connectedAnnouncing is a connected session whose backup plane is session,
+// under a hello with the given announcement.
+func connectedAnnouncing(
+	t *testing.T, session *fakeBackupSession, tune func(*announcementresponder.Config),
+	announcement pairing.Announcement,
+) (*harness, *fakeDialer, *fakeStream) {
+	t.Helper()
+
 	dialer := alwaysOpens()
 	self := newHarness(t, dialer, tune)
 	self.pairings.appear()
 	self.expectMaybeSessions(t)
-	self.useBackupSessions(t, session)
+	self.useBackupSessions(t, session, announcement)
 
 	self.start(t)
 
@@ -235,15 +247,70 @@ func TestAFullBackupQueueStillCompletesARound(t *testing.T) {
 	stream.push(t, backupHubFrame(dropped))
 	marker(t, stream)
 
+	// The strand is still inside the first frame, so this is decided: the
+	// start offered to the full queue was dropped, not kept for later.
+	require.Equal(t, []ids.RoundID{busy.RoundID}, session.rounds(),
+		"the start offered while the queue was full was kept")
+
 	close(release)
+
+	// The hub repeats the start until it is handled. How many repeats that
+	// takes depends on when the strand gives the first frame's place back,
+	// which nothing outside the session sees, so only the outcome is pinned:
+	// the repeat is handled after the first frame and its copy is sent.
 	session.awaitHandledRound(t, stream, dropped)
 
 	sent := awaitFrame(t, stream, func(frame pairing.SignerFrame) bool {
 		return frame.Kind == pairing.SignerFrameShareBackup && bytes.Equal(frame.Artifact.Canonical, dropped.RoundID[:])
 	}, "the copy of the repeated start never reached the Hub")
 	require.NotNil(t, sent.Artifact)
-	require.Equal(t, []ids.RoundID{busy.RoundID, dropped.RoundID}, session.rounds(),
-		"the start offered while the queue was full was handled anyway, or the repeat was not")
+
+	handled := session.rounds()
+	require.Equal(t, busy.RoundID, handled[0])
+	require.Contains(t, handled[1:], dropped.RoundID)
+}
+
+// Until the hello announces share backups the session takes no part in
+// them: whatever backup frames a hub sends -- each class, more of them than
+// the lane holds, and one outside the contract -- none reaches the plane,
+// no backup strand attaches or runs a key pass, and nothing is logged.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestNothingOfABackupFrameRunsBeforeShareBackupsAreAnnounced(t *testing.T) {
+	logs := captureLogs(t)
+
+	session := newFakeBackupSession(
+		func(_ context.Context, frame pairing.BackupFrame, _ int) (*pairing.SignerFrame, backup.Outcome, error) {
+			return copyFor(frame), backup.Outcome{}, nil
+		})
+
+	_, _, stream := connectedAnnouncing(t, session, nil, testAnnouncement())
+	before := len(logs.String())
+
+	for _, class := range pairing.BackupClassValues() {
+		for range testConfig().BackupQueueCapacity + 4 {
+			frame := roundStart()
+			frame.Class = class
+			stream.push(t, backupHubFrame(frame))
+		}
+	}
+
+	stream.pushRefused(t, pairing.HubFrame{Kind: pairing.HubFrameBackup},
+		werr.Wrapf(pairing.ErrUndecodableFrame, "a backup frame outside the contract"))
+	marker(t, stream)
+
+	require.Empty(t, session.rounds(), "a backup frame reached the plane before share backups were announced")
+	require.Zero(t, session.attaches.Load(), "a backup strand attached before share backups were announced")
+	require.Zero(t, session.passes.Load(), "a key pass ran before share backups were announced")
+	require.Zero(t, countFrames(stream, pairing.SignerFrameShareBackup))
+
+	for line := range strings.SplitSeq(logs.String()[before:], "\n") {
+		if line == "" {
+			continue
+		}
+
+		require.Contains(t, line, "does not recognise", "a line other than the marker's was logged: %s", line)
+	}
 }
 
 func TestABackupFrameNeverEndsTheProcess(t *testing.T) {
@@ -295,29 +362,47 @@ func TestABackupFrameNeverEndsTheProcess(t *testing.T) {
 	require.NoError(t, self.stop(t))
 }
 
+// The lane's drops and the stages' refusals each have a budget of their
+// own: a hub flooding the lane spends the drops' lines and leaves the first
+// refusals of a stage spoken. Neither line echoes anything the hub sent but
+// the class and the round.
+//
 //nolint:paralleltest // swaps the global zerolog writer.
 func TestBackupRefusalsAreLoggedWithinABudget(t *testing.T) {
 	logs := captureLogs(t)
 
+	release := make(chan struct{})
 	session := newFakeBackupSession(
-		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, backup.Outcome, error) {
+		func(_ context.Context, _ pairing.BackupFrame, call int) (*pairing.SignerFrame, backup.Outcome, error) {
+			if call == 1 {
+				<-release
+			}
+
 			return nil, backup.Outcome{Refused: true, Reason: backup.RefusalNoStart}, nil
 		})
 
-	_, _, stream := connectedWithBackups(t, session, nil)
+	// Room for the frame being handled and the next one: a frame sent once
+	// the last one reached the plane always finds its place.
+	_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
+		config.BackupQueueCapacity = 2
+	})
 
-	sent := make([]pairing.BackupFrame, 0, 1024)
+	sent := make([]pairing.BackupFrame, 0, 1100)
+
+	hostile := func() pairing.BackupFrame {
+		frame := roundStart()
+		frame.Class = pairing.BackupClassShareBackups
+		frame.Backups = []pairing.SignedArtifact{
+			{Canonical: []byte(hostileBytes), IdentitySignature: bytes.Repeat([]byte{0x03}, 64)},
+		}
+		sent = append(sent, frame)
+
+		return frame
+	}
 
 	send := func(count int) {
 		for range count {
-			frame := roundStart()
-			frame.Class = pairing.BackupClassShareBackups
-			frame.Backups = []pairing.SignedArtifact{
-				{Canonical: []byte(hostileBytes), IdentitySignature: bytes.Repeat([]byte{0x03}, 64)},
-			}
-			sent = append(sent, frame)
-
-			stream.push(t, backupHubFrame(frame))
+			stream.push(t, backupHubFrame(hostile()))
 			session.awaitHandled(t)
 		}
 	}
@@ -334,8 +419,25 @@ func TestBackupRefusalsAreLoggedWithinABudget(t *testing.T) {
 		return count
 	}
 
-	send(100)
-	require.Equal(t, 8, lines("refusing a backup frame"), "the first refusals were not logged within the budget")
+	// The strand holds the first frame and the lane one more: the next 40
+	// are dropped.
+	send(1)
+	stream.push(t, backupHubFrame(hostile()))
+
+	for range 40 {
+		stream.push(t, backupHubFrame(hostile()))
+	}
+
+	marker(t, stream)
+	require.Equal(t, 8, lines("dropping the backup frame"), "the drops were not logged within their budget")
+	require.Zero(t, lines("refusing a backup frame"))
+
+	close(release)
+	session.awaitHandled(t)
+
+	send(98)
+	require.Equal(t, 8, lines("refusing a backup frame"),
+		"a flood of drops silenced the refusals, or they were not logged within their budget")
 	require.Zero(t, lines("keeps sending backup frames"))
 
 	send(1024 - 100)
@@ -346,7 +448,7 @@ func TestBackupRefusalsAreLoggedWithinABudget(t *testing.T) {
 		require.NotContains(t, line, hostileBytes, "a log line echoes the bytes the hub sent")
 		require.NotContains(t, line, sent[0].VaultHash, "a log line echoes the vault hash the hub sent")
 
-		for _, frame := range sent[:8] {
+		for _, frame := range sent[:50] {
 			require.NotContains(t, line, frame.AccountID.String(), "a log line echoes the account the hub named")
 		}
 	}

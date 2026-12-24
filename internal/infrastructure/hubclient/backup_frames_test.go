@@ -235,6 +235,20 @@ func TestBackupFrameBoundsAreCheckedBeforeDecoding(t *testing.T) {
 	shortKey := wireAttestation([]byte("attestation"), 1)
 	shortKey.SetIdentityPublicKey(identityKey(1)[:31])
 
+	shortAttestationSignature := wireAttestation([]byte("attestation"), 1)
+	shortAttestationSignature.SetIdentitySignature(signature(1)[:63])
+
+	shortCopySignature := wireShareBackup([]byte("copy"), 1)
+	shortCopySignature.SetIdentitySignature(signature(1)[:63])
+
+	sixCopies := make([]*relayv1.ShareBackup, 0, 6)
+	for index := range 6 {
+		sixCopies = append(sixCopies, wireShareBackup([]byte("copy"), byte(index)))
+	}
+
+	emptyCertificate := wireCertificate()
+	emptyCertificate.SetCertificateCanonical(nil)
+
 	badAcceptance := wireCertificate()
 	badAcceptance.GetAcceptances()[0].SetIdentitySignature(signature(1)[:63])
 
@@ -252,7 +266,12 @@ func TestBackupFrameBoundsAreCheckedBeforeDecoding(t *testing.T) {
 		"a copy past its bound": shareBackupsFrame(id, []*relayv1.ShareBackup{
 			wireShareBackup(overLong(backup.MaxShareBackupCanonicalBytes, 0x22), 1),
 		}),
-		"no copy": shareBackupsFrame(id, nil),
+		"no copy":                              shareBackupsFrame(id, nil),
+		"six copies":                           shareBackupsFrame(id, sixCopies),
+		"a copy signature of 63 bytes":         shareBackupsFrame(id, []*relayv1.ShareBackup{shortCopySignature}),
+		"an attestation signature of 63 bytes": roundResultFrame(id, attestations(shortAttestationSignature)),
+		"an empty certificate canonical": roundStartFrame(id, keys(wireRecoveryKey([]byte("k"), 1)),
+			emptyCertificate),
 		"an attestation past its bound": roundResultFrame(id, attestations(wireAttestation(
 			overLong(backup.MaxAttestationCanonicalBytes, 0x33), 1))),
 		"an identity key of 31 bytes": roundResultFrame(id, attestations(shortKey)),

@@ -740,6 +740,16 @@ type fakeStream struct {
 	// relay plane.
 	bundles  []pairing.SignerBundle
 	resolved [][]ids.SignerID
+
+	// refusedReads are reads that each answer one frame the adapter refused,
+	// its kind and the refusal together, after which the stream reads on.
+	refusedReads chan refusedRead
+}
+
+// refusedRead is one read the adapter answers with a refusal.
+type refusedRead struct {
+	frame pairing.HubFrame
+	err   error
 }
 
 func newFakeStream() *fakeStream {
@@ -749,6 +759,7 @@ func newFakeStream() *fakeStream {
 		recvErr: nil, recvFrame: pairing.HubFrame{},
 		failing: make(chan struct{}), done: make(chan struct{}), blocking: nil,
 		bundles: nil, resolved: nil,
+		refusedReads: make(chan refusedRead, 8),
 	}
 }
 
@@ -802,6 +813,8 @@ func (f *fakeStream) Recv() (pairing.HubFrame, error) {
 	select {
 	case frame := <-f.inbound:
 		return frame, nil
+	case read := <-f.refusedReads:
+		return read.frame, read.err
 	case <-f.failing:
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -884,6 +897,18 @@ func (f *fakeStream) push(t *testing.T, frame pairing.HubFrame) {
 	case f.inbound <- frame:
 	case <-time.After(patience):
 		t.Fatal("the session never read a frame the Hub offered")
+	}
+}
+
+// pushRefused hands down one frame the adapter refused, as a frame outside
+// the contract reaches the session: its kind and the refusal, nothing else.
+func (f *fakeStream) pushRefused(t *testing.T, frame pairing.HubFrame, err error) {
+	t.Helper()
+
+	select {
+	case f.refusedReads <- refusedRead{frame: frame, err: err}:
+	case <-time.After(patience):
+		t.Fatal("the session never read a refused frame the Hub offered")
 	}
 }
 

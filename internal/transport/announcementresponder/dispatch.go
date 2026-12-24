@@ -396,29 +396,10 @@ func (q *backupQueue) offer(frame pairing.BackupFrame) bool {
 	return true
 }
 
-// take blocks until a frame is waiting or ctx ends, and hands out the next
-// one: the oldest frame of the vault whose turn it is. The frame's key stays
-// held until the caller reports it done.
-func (q *backupQueue) take(ctx context.Context) (pairing.BackupFrame, bool) {
-	for {
-		select {
-		case <-q.ready:
-		case <-ctx.Done():
-			var none pairing.BackupFrame
-
-			return none, false
-		}
-
-		frame, ok := q.pop()
-		if ok {
-			return frame, true
-		}
-	}
-}
-
-// pop hands out the next waiting frame, or reports there is none. It is what
-// take runs after taking a token, and what a strand that selects on ready
-// itself runs.
+// pop hands out the next waiting frame, or reports there is none: the oldest
+// frame of the vault whose turn it is. The strand runs it once it took a
+// token from ready. The frame's key stays held until the strand reports it
+// done.
 func (q *backupQueue) pop() (pairing.BackupFrame, bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()

@@ -323,6 +323,6 @@ func ProvideBackupPlaneParams(
 	rounds *backupservice.Rounds, keys *backupservice.Keys, announcement pairing.Announcement,
 ) workersannouncementresponder.BackupPlaneParams {
 	return workersannouncementresponder.BackupPlaneParams{
-		Announced: announcesShareBackups(announcement), Rounds: rounds, Keys: keys,
+		Announced: announcement.AnnouncesShareBackups(), Rounds: rounds, Keys: keys,
 	}
 }

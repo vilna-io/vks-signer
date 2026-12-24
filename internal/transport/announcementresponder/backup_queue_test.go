@@ -3,7 +3,6 @@ package announcementresponder
 
 import (
 	"bytes"
-	"context"
 	"testing"
 	"time"
 
@@ -29,14 +28,18 @@ func vaultHash(tag byte) string {
 	return "sha256:" + string(bytes.Repeat([]byte{'a' + tag%6}, 64))
 }
 
-// takeNow takes one frame from a queue that is expected to hold one.
+// takeNow takes one frame as the backup strand does: a token from ready,
+// then the frame whose turn it is, from a queue expected to hold one.
 func takeNow(t *testing.T, queue *backupQueue) pairing.BackupFrame {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
+	select {
+	case <-queue.ready:
+	case <-time.After(time.Second):
+		t.Fatal("the queue signalled no frame")
+	}
 
-	frame, ok := queue.take(ctx)
+	frame, ok := queue.pop()
 	require.True(t, ok, "the queue held no frame")
 
 	return frame

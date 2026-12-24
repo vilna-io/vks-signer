@@ -1,6 +1,7 @@
 package pairing
 
 import (
+	"slices"
 	"time"
 
 	"github.com/vilna-io/vks-core/support"
@@ -15,6 +16,13 @@ import (
 type Announcement struct {
 	Release      support.Release
 	Capabilities []support.Capability
+}
+
+// AnnouncesShareBackups reports whether the announcement names share
+// backups. Until it does, the node takes no part in backup rounds and issues
+// and announces no recovery key.
+func (a Announcement) AnnouncesShareBackups() bool {
+	return slices.Contains(a.Capabilities, support.AccountBackupV1)
 }
 
 // CapabilityNames renders capabilities as their names, in the order given:

@@ -80,7 +80,8 @@ func TestACopyMadeByARoundOpensWithTheStoredRecoveryKeys(t *testing.T) {
 	t.Cleanup(func() { cbmpclib.ZeroizeSlices(rows) })
 
 	require.NoError(t, err)
-	require.Len(t, rows, 1, "the copy encrypts one scalar")
+	// Lengths only: a failing assertion must never print the scalars.
+	require.Equal(t, 1, len(rows), "the copy encrypts one scalar") //nolint:testifylint // require.Len prints the rows
 
 	held := live.heldScalar(t)
 	require.True(t, bytes.Equal(held, rows[0]), "the restored scalar is not the share the node holds")
@@ -104,7 +105,8 @@ func TestACopyMadeByARoundOpensWithTheStoredRecoveryKeys(t *testing.T) {
 	t.Cleanup(func() { cbmpclib.ZeroizeSlices(alone) })
 
 	require.Error(t, err)
-	require.Empty(t, alone)
+	// The length only: a failing assertion must never print what came back.
+	require.Zero(t, len(alone)) //nolint:testifylint // require.Empty prints the value
 	requireQuorumRefused(t, err)
 }
 

@@ -357,43 +357,24 @@ func (s *session) handleBackup(
 }
 
 // logBackupRefusal and logBackupFailure log a backup frame that came to
-// nothing, within the session's budget: the class, the round and the
-// refusal, or the class of the node's own failure, and no byte the hub sent.
+// nothing at its stage, within the stage's own budget (backupRefusals), apart
+// from the lane's drops: the class, the round and the refusal, or the class
+// of the node's own failure, and no byte the hub sent.
 func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason backup.Refusal) {
-	count, speak := s.countBackupRefusal()
-
-	switch {
-	case speak:
+	s.budgeted(&s.backupRefusals, func() {
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
 			Str("reason", reason.String()).Msg("refusing a backup frame")
-	case count%refusalLogInterval == 0:
-		log.Warn().
-			Int64("refused_so_far", count).
-			Msg("the Hub keeps sending backup frames this signer drops or refuses")
-	default:
-		// Past the budget and not on a reporting tick: counted, not spoken
-		// about.
-	}
+	})
 }
 
 func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
-	count, speak := s.countBackupRefusal()
-
 	failure := "backend.failure"
 	if resolved := errorz.Resolve(err); resolved != nil {
 		failure = resolved.Code
 	}
 
-	switch {
-	case speak:
+	s.budgeted(&s.backupRefusals, func() {
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
 			Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
-	case count%refusalLogInterval == 0:
-		log.Warn().
-			Int64("refused_so_far", count).
-			Msg("the Hub keeps sending backup frames this signer drops or refuses")
-	default:
-		// Past the budget and not on a reporting tick: counted, not spoken
-		// about.
-	}
+	})
 }

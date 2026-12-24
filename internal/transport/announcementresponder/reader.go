@@ -199,8 +199,8 @@ func (s *session) takesBackups() bool { return s.backupSessions != nil && s.back
 // admitBackup hands one backup frame to the backup lane. A frame the lane
 // cannot take -- it is full, or the frame's round is being handled -- is
 // dropped, and the hub repeats what is still due. The log line is throttled
-// with the session's budget, on a plane of its own, and names the class and
-// the round and nothing else the hub sent.
+// with the lane's own budget (backupDrops) and names the class and the round
+// and nothing else the hub sent.
 func (s *session) admitBackup(frame *pairing.BackupFrame) {
 	if frame == nil || !s.takesBackups() || !s.admits() {
 		return
@@ -210,49 +210,43 @@ func (s *session) admitBackup(frame *pairing.BackupFrame) {
 		return
 	}
 
-	count, speak := s.countBackupRefusal()
-
-	switch {
-	case speak:
+	s.budgeted(&s.backupDrops, func() {
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
 			Msg("the backup lane is full or already handling the round, dropping the backup frame")
-	case count%refusalLogInterval == 0:
-		log.Warn().
-			Int64("refused_so_far", count).
-			Msg("the Hub keeps sending backup frames this signer drops or refuses")
-	default:
-		// Past the budget and not on a reporting tick: counted, not spoken
-		// about.
-	}
+	})
 }
 
 // dropRefusedBackup drops a backup frame outside the relay contract. It
 // carried nothing inland but its kind, so the line names nothing else, and
-// it is throttled with the backup plane's budget.
+// it is throttled with the lane's own budget.
 func (s *session) dropRefusedBackup() {
 	if !s.takesBackups() {
 		return
 	}
 
-	count, speak := s.countBackupRefusal()
+	s.budgeted(&s.backupDrops, func() {
+		log.Warn().Str("frame", pairing.HubFrameBackup.String()).
+			Msg("the Hub sent a backup frame outside the relay contract, dropping it")
+	})
+}
+
+// budgeted counts one backup frame that came to nothing on counter's plane
+// and logs it with spoken while the budget lasts, then only a tally on every
+// reporting tick.
+func (*session) budgeted(counter *atomic.Int64, spoken func()) {
+	count, speak := countRefusal(counter)
 
 	switch {
 	case speak:
-		log.Warn().Str("frame", pairing.HubFrameBackup.String()).
-			Msg("the Hub sent a backup frame outside the relay contract, dropping it")
+		spoken()
 	case count%refusalLogInterval == 0:
-		log.Warn().
-			Int64("refused_so_far", count).
+		log.Warn().Int64("refused_so_far", count).
 			Msg("the Hub keeps sending backup frames this signer drops or refuses")
 	default:
 		// Past the budget and not on a reporting tick: counted, not spoken
 		// about.
 	}
 }
-
-// countBackupRefusal counts one backup frame this session dropped, refused
-// or failed to handle.
-func (s *session) countBackupRefusal() (int64, bool) { return countRefusal(&s.backupRefusals) }
 
 // refuseUnknown answers a frame this build does not recognise with
 // UNSUPPORTED_MESSAGE, and the session goes on.
