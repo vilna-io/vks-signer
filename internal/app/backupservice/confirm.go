@@ -212,15 +212,21 @@ func (r *Rounds) judgeResult(
 	return confirming{round: round, listed: listed, result: result}, nil
 }
 
+// minResultAttestations is the fewest attestations the contract lets a
+// round's result carry: a vault has at least two holders, and every one of
+// them attests.
+const minResultAttestations = 2
+
 // attestationsOf bounds and decodes the frame's attestations, each with the
 // signature and identity key the frame carried beside it, and returns them
 // as the result is stored and as the core confirms them. A list outside the
-// contract's bounds, or any attestation outside its own or that does not
-// decode, is false.
+// contract's bounds, minResultAttestations to accessrule.MaxParticipants,
+// or any attestation outside its own bounds or that does not decode, is
+// false.
 func attestationsOf(
 	signed []pairing.SignedBackupAttestation,
 ) ([]backup.SignedAttestation, []artifacts.AttributedBackupAttestation, bool) {
-	if len(signed) == 0 || len(signed) > accessrule.MaxParticipants {
+	if len(signed) < minResultAttestations || len(signed) > accessrule.MaxParticipants {
 		return nil, nil, false
 	}
 

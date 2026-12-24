@@ -23,7 +23,8 @@ import (
 
 // A result confirms the round only when every holder attests exactly the
 // list the node itself attested: another list, even one the node's own
-// signature stands over, an attestation from a party that holds no seat, a
+// signature stands over, the same seats with one copy's hash changed, an
+// attestation from a party that holds no seat, a
 // missing attestation, and attestations over another key set, as when a hub
 // handed the holders different sets, confirm nothing and delete nothing.
 func TestAResultConfirmsOnlyTheExactListTheNodeAttested(t *testing.T) {
@@ -39,6 +40,8 @@ func TestAResultConfirmsOnlyTheExactListTheNodeAttested(t *testing.T) {
 	refs := listOf(t, round)
 	shorter := refs[:2]
 	otherSet := func(a *artifacts.BackupAttestation) { a.KeySetHash = artifact.Hash([]byte("another key set")) }
+	otherHash := slices.Clone(refs)
+	otherHash[1].BackupHash = artifact.Hash([]byte("another copy"))
 
 	for name, attestations := range map[string][]pairing.SignedBackupAttestation{
 		"the others attest another list": {
@@ -48,6 +51,10 @@ func TestAResultConfirmsOnlyTheExactListTheNodeAttested(t *testing.T) {
 		"every holder attests another list": {
 			live.attestationBy(t, live.self, round, shorter, nil),
 			live.attestationBy(t, alice, round, shorter, nil), live.attestationBy(t, carol, round, shorter, nil),
+		},
+		"every holder attests the same seats with another copy hash": {
+			live.attestationBy(t, live.self, round, otherHash, nil),
+			live.attestationBy(t, alice, round, otherHash, nil), live.attestationBy(t, carol, round, otherHash, nil),
 		},
 		"a party without a seat attests": {
 			live.ownAttestation(t, round),
@@ -173,6 +180,8 @@ func TestAttestedCopiesStayWithoutConfirmation(t *testing.T) {
 		rounds = append(rounds, live.attestedWith(t, alice, live.self, carol))
 	}
 
+	before := live.copiesSnapshot(t, rounds)
+
 	for _, round := range rounds {
 		without := live.honestResult(t, round, []backuptest.Party{alice, live.self})
 		requireRefused(t, live.result(t, without), backup.RefusalAttestationMismatch)
@@ -182,6 +191,8 @@ func TestAttestedCopiesStayWithoutConfirmation(t *testing.T) {
 		live.requireStillAttested(t, round)
 		require.Len(t, live.copiesOf(t, round), 3)
 	}
+
+	require.Equal(t, before, live.copiesSnapshot(t, rounds))
 
 	require.Equal(t, 3*backup.MaxUnconfirmedRounds, live.copyRows(t)[0])
 	require.Zero(t, live.eventsOf(t, "backup_round_confirmed"))
@@ -495,7 +506,7 @@ func TestAResultListingCopiesTheNodeNoLongerHoldsIsRefused(t *testing.T) {
 }
 
 // Results of any shape a hub can send are refused without a panic or a
-// row: no attestations, more than the contract allows, garbage, an
+// row: no attestations, one, more than the contract allows, garbage, an
 // oversized attestation, a short signature, a short public key, another
 // holder's identity key beside an attestation, and one attestation five
 // times.
@@ -541,6 +552,7 @@ func TestAMalformedResultIsRefusedWithoutAPanic(t *testing.T) {
 		"a short public key":         withOwn(shortKey),
 		"another holder's key":       withOwn(foreignKey),
 		"one attestation five times": slices.Repeat([]pairing.SignedBackupAttestation{own}, 5),
+		"one attestation":            {own},
 	} {
 		requireRefused(t, live.result(t, resultFrame(round, attestations...)), backup.RefusalAttestationMismatch)
 		live.requireStillAttested(t, round)
@@ -548,4 +560,23 @@ func TestAMalformedResultIsRefusedWithoutAPanic(t *testing.T) {
 	}
 
 	require.Zero(t, live.eventsOf(t, "backup_round_confirmed"))
+}
+
+// A holder that does not hold the account records the round's confirmation
+// under the vault alone: the event names no account.
+func TestAConfirmationByAHolderWithoutTheAccountNamesTheVaultAlone(t *testing.T) {
+	t.Parallel()
+
+	live := newNewcomerWorld(t)
+	alice, bob := live.members[0], live.members[1]
+
+	round := live.attestedWith(t, alice, bob)
+	require.Nil(t, round.OwnCopy)
+
+	live.confirmedHonestly(t, round)
+
+	require.Equal(t, 1, live.eventsOf(t, "backup_round_confirmed"))
+	require.Equal(t, 1, live.count(t, `SELECT count(*) FROM audit_events
+		WHERE event_type = 'backup_round_confirmed' AND event_payload_hash = $1
+		AND vault_id = $2 AND account_id IS NULL`, confirmationPayload(round), live.vaultID.UUID()))
 }

@@ -190,6 +190,19 @@ func (w *world) copyHashes(t *testing.T, round backup.Round) map[string]string {
 	return hashes
 }
 
+// copiesSnapshot is the seat and hash of every copy the node holds of each
+// of rounds, by round.
+func (w *world) copiesSnapshot(t *testing.T, rounds []backup.Round) map[ids.RoundID]map[string]string {
+	t.Helper()
+
+	snapshot := make(map[ids.RoundID]map[string]string, len(rounds))
+	for _, round := range rounds {
+		snapshot[round.RoundID] = w.copyHashes(t, round)
+	}
+
+	return snapshot
+}
+
 // confirmationPayload is the payload the node's confirmation event of round
 // carries: the hash of its own attestation as a stored signed artifact.
 func confirmationPayload(round backup.Round) string {
