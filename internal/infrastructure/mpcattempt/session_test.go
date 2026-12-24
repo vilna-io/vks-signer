@@ -382,6 +382,25 @@ func TestKeyGenerationRunsOnlyUnderTheCurrentVersion(t *testing.T) {
 	}
 }
 
+// TestAKeyGenerationInAVaultWithAConflictRefusesAHolderTheForkRemoved
+// checks that a conflict lets a key generation run under the node's own
+// current final version only while no holder that version names was removed
+// by the forking version: such a holder is refused like any other removed
+// participant, before any peer is resolved or anything is computed.
+func TestAKeyGenerationInAVaultWithAConflictRefusesAHolderTheForkRemoved(t *testing.T) {
+	t.Parallel()
+
+	live := newMPCVault(t)
+	own := live.laterVersion(t, vault.VersionStatusFinal)
+	live.nameVersion(t, own.VaultHash)
+	live.conflictReplacing(t, 2, newMPCParty(t))
+
+	party := newSessionParty(t, live)
+	err := sessions()[0].run(t, party, nil)
+
+	requireUntrusted(t, party, err)
+}
+
 // seatFirstVersion makes the vault's first version, on every party, a created
 // version of the second layout in which each participant holds a seat of its
 // own, and the account name it.
@@ -413,6 +432,34 @@ func (v *mpcVault) replace(t *testing.T, index int, newcomer *mpcParty) {
 	t.Helper()
 
 	replaced := v.parties[index]
+	manifest := v.replacement(t, index, newcomer, artifacts.NewSeat)
+
+	version := vault.Version{
+		VaultID: v.vaultID, VaultHash: manifest.Hash(), Sequence: 1,
+		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: vault.VersionStatusFinal,
+		Entry:     &artifacts.LineageEntry{Manifest: manifest, Acceptances: nil},
+		ExpiresAt: v.now.Add(time.Hour), ReceivedAt: v.now, StatusAt: v.now,
+	}
+
+	record := removedRecord(replaced)
+	record.RemovedByVaultHash = version.VaultHash
+
+	for _, party := range v.parties {
+		party.bindings.later[version.VaultHash] = version
+		party.bindings.vault.FinalSequence = 1
+		party.bindings.removed = append(party.bindings.removed, record)
+	}
+}
+
+// replacement is version 1 of the vault in which the newcomer holds the seat
+// of the party at index, every other party keeping its own; seat names the
+// seat of each party of the first version by its signer id.
+func (v *mpcVault) replacement(
+	t *testing.T, index int, newcomer *mpcParty, seat func(uuid.UUID) string,
+) artifacts.VaultManifest {
+	t.Helper()
+
+	replaced := v.parties[index]
 
 	manifest := v.vault
 	manifest.Version = artifacts.VaultManifestVersion2
@@ -423,11 +470,11 @@ func (v *mpcVault) replace(t *testing.T, index int, newcomer *mpcParty) {
 
 	for _, party := range v.parties {
 		holder := party.participant()
-		holder.Seat = artifacts.NewSeat(party.signerID.UUID())
+		holder.Seat = seat(party.signerID.UUID())
 
 		if party == replaced {
 			holder = newcomer.participant()
-			holder.Seat = artifacts.NewSeat(replaced.signerID.UUID())
+			holder.Seat = seat(replaced.signerID.UUID())
 		}
 
 		manifest.Participants = append(manifest.Participants, holder)
@@ -454,19 +501,34 @@ func (v *mpcVault) replace(t *testing.T, index int, newcomer *mpcParty) {
 	manifest.AccessRule.Optional = swap(manifest.AccessRule.Optional)
 	require.NoError(t, manifest.Validate())
 
-	version := vault.Version{
-		VaultID: v.vaultID, VaultHash: manifest.Hash(), Sequence: 1,
-		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: vault.VersionStatusFinal,
-		Entry:     &artifacts.LineageEntry{Manifest: manifest, Acceptances: nil},
-		ExpiresAt: v.now.Add(time.Hour), ReceivedAt: v.now, StatusAt: v.now,
+	return manifest
+}
+
+// conflictReplacing records, on every party, what a verified version 1 that
+// forks from the node's own leaves behind: the holders it removed from the
+// first version, under its hash, as a fork records them. The chain stays on
+// the node's own version; the forking version is stored nowhere else.
+func (v *mpcVault) conflictReplacing(t *testing.T, index int, newcomer *mpcParty) {
+	t.Helper()
+
+	// The forking version keeps each first-layout seat by the name the first
+	// version gives it, which is what makes it a successor a lineage carries.
+	forking := v.replacement(t, index, newcomer, artifacts.PartyName)
+	require.NoError(t, artifacts.CheckSuccessor(v.vault, forking))
+
+	hash := forking.Hash()
+
+	removed := make([]vault.RemovedParticipant, 0, 1)
+	for _, holder := range vault.RemovedBy(v.vault, forking) {
+		removed = append(removed, vault.RemovedParticipant{
+			SignerID: ids.SignerID(holder.SignerID), IdentityFingerprint: holder.IdentityKeyFingerprint,
+			EncryptionFingerprint: holder.EncryptionKeyFingerprint, RemovedByVaultHash: hash,
+		})
 	}
 
-	record := removedRecord(replaced)
-	record.RemovedByVaultHash = version.VaultHash
+	require.Len(t, removed, 1, "the forking version removes exactly the replaced holder")
 
 	for _, party := range v.parties {
-		party.bindings.later[version.VaultHash] = version
-		party.bindings.vault.FinalSequence = 1
-		party.bindings.removed = append(party.bindings.removed, record)
+		party.bindings.removed = append(party.bindings.removed, removed...)
 	}
 }

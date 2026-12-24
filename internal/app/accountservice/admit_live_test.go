@@ -1,6 +1,7 @@
 package accountservice_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -701,6 +702,35 @@ func TestKeyGenerationInAVaultWithAConflictRunsUnderTheCurrentVersion(t *testing
 	require.Equal(t, account.StateProvisioning, created.State)
 }
 
+// A conflict lets a key generation run under the node's own current final
+// version only while no participant that version names was removed by the
+// other version: such a roster is refused like any other naming a removed
+// participant, and no account is created.
+func TestKeyGenerationInAVaultWithAConflictRefusesAParticipantTheOtherVersionRemoved(t *testing.T) {
+	t.Parallel()
+
+	live := newAdmitLive(t, 1000)
+
+	// A third holder, so a version that replaces one optional holder keeps a
+	// quorum and is a successor at all.
+	manifest := liveVaultManifest()
+	third := uuid.MustParse("01993c3c-0000-7000-8000-0000000000c1")
+	manifest.Participants = append(manifest.Participants, artifacts.Participant{
+		SignerID: third, IdentityKeyFingerprint: liveFingerprint(0x13), EncryptionKeyFingerprint: liveFingerprint(0x23),
+	})
+	manifest.AccessRule.Optional = append(manifest.AccessRule.Optional, third)
+
+	first := seedAcceptedVault(t, live.handle, live.manager, manifest)
+	own := live.laterVersion(t, first, vault.VersionStatusFinal, 0)
+	live.recordConflict(t, own, 2)
+
+	_, err := live.service.Admit(t.Context(), live.manifestFor(t, own.VaultHash))
+	require.ErrorIs(t, err, errorz.VaultStateInvalid)
+	require.ErrorContains(t, err, "not this signer's current one")
+
+	require.Zero(t, live.count(t), "a refused admission created an account")
+}
+
 // An account naming a vault version off this signer's chain — a later
 // version in any status it is stored in but final, or the first version of a vault this
 // signer is still joining — is refused with exactly the answer a vault hash
@@ -956,21 +986,51 @@ func (l *admitLive) giveUpSeat(t *testing.T, vaultID ids.VaultID) {
 }
 
 // recordConflict records that another version of own's depth claims to be
-// final beside it, and answers the other version's hash.
-func (l *admitLive) recordConflict(t *testing.T, own vault.Version) string {
+// final beside it, and answers the other version's hash. With replaced, the
+// other version is a successor of own's predecessor that gives the seats of
+// the participants at those indexes to newcomers, and the holders it removed
+// are recorded with the conflict under its hash, as a fork records them.
+func (l *admitLive) recordConflict(t *testing.T, own vault.Version, replaced ...int) string {
 	t.Helper()
-
-	conflicting := own.Manifest
-	conflicting.CreatedAtUnixMs -= time.Minute.Milliseconds()
-	require.NoError(t, conflicting.Validate())
 
 	vaults := postgres.NewVaultRepo(l.handle)
 	versions := postgres.NewVaultVersionRepo(l.handle)
+
+	conflicting := own.Manifest
+	conflicting.CreatedAtUnixMs -= time.Minute.Milliseconds()
+
+	var removed []vault.RemovedParticipant
+
+	if len(replaced) > 0 {
+		parent, found, err := vaults.GetByVaultHash(t.Context(), own.PreviousVaultHash)
+		require.NoError(t, err)
+		require.True(t, found, "the conflict is built over a first version")
+
+		conflicting = replacing(t, parent.Manifest, replaced)
+
+		for _, holder := range vault.RemovedBy(parent.Manifest, conflicting) {
+			removed = append(removed, vault.RemovedParticipant{
+				SignerID: ids.SignerID(holder.SignerID), IdentityFingerprint: holder.IdentityKeyFingerprint,
+				EncryptionFingerprint: holder.EncryptionKeyFingerprint, RemovedByVaultHash: conflicting.Hash(),
+			})
+		}
+
+		require.Len(t, removed, len(replaced), "the other version removes exactly the replaced holders")
+	}
+
+	require.NoError(t, conflicting.Validate())
 
 	require.NoError(t, l.manager.Do(t.Context(), func(ctx context.Context) error {
 		_, _, err := vaults.GetLockByVaultID(ctx, own.VaultID)
 		if err != nil {
 			return err
+		}
+
+		if len(removed) > 0 {
+			err = versions.AddRemoved(ctx, own.VaultID, removed, liveNow())
+			if err != nil {
+				return err
+			}
 		}
 
 		recorded, err := versions.InsertConflict(ctx, own.VaultID, vault.Conflict{
@@ -987,4 +1047,53 @@ func (l *admitLive) recordConflict(t *testing.T, own vault.Version) string {
 	}))
 
 	return conflicting.Hash()
+}
+
+// replacing is version 1 after previous in which a newcomer takes the seat of
+// each participant at the indexes and every other participant keeps its own,
+// each seat named as previous names it. It is a successor of previous.
+func replacing(t *testing.T, previous artifacts.VaultManifest, indexes []int) artifacts.VaultManifest {
+	t.Helper()
+
+	version := previous
+	version.Version = artifacts.VaultManifestVersion2
+	version.Sequence = 1
+	version.PreviousVaultHash = previous.Hash()
+	version.Change = artifacts.ChangeReplacement
+	version.Participants = slices.Clone(previous.Participants)
+	version.AccessRule.Required = slices.Clone(previous.AccessRule.Required)
+	version.AccessRule.Optional = slices.Clone(previous.AccessRule.Optional)
+
+	swapped := map[uuid.UUID]uuid.UUID{}
+
+	for i := range version.Participants {
+		seat, _ := previous.SeatOf(version.Participants[i].SignerID)
+		version.Participants[i].Seat = seat
+	}
+
+	for n, index := range indexes {
+		newcomer := uuid.Must(uuid.NewV7())
+		swapped[version.Participants[index].SignerID] = newcomer
+		version.Participants[index].SignerID = newcomer
+		version.Participants[index].IdentityKeyFingerprint = liveFingerprint(byte(0x31 + n))
+		version.Participants[index].EncryptionKeyFingerprint = liveFingerprint(byte(0x41 + n))
+	}
+
+	for _, members := range []*[]uuid.UUID{&version.AccessRule.Required, &version.AccessRule.Optional} {
+		for i, member := range *members {
+			if newcomer, ok := swapped[member]; ok {
+				(*members)[i] = newcomer
+			}
+		}
+	}
+
+	slices.SortFunc(version.Participants, func(left, right artifacts.Participant) int {
+		return bytes.Compare(left.SignerID[:], right.SignerID[:])
+	})
+	version.AccessRule = version.AccessRule.Canonicalize()
+
+	require.NoError(t, version.Validate())
+	require.NoError(t, artifacts.CheckSuccessor(previous, version))
+
+	return version
 }
