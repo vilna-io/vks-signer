@@ -76,9 +76,8 @@ var errPinMoved = errors.New("a seat was pinned to another share while its copy 
 //     passed;
 //  4. in one unit that locks the vault row first, judge the round, the
 //     node's part in it, the own issue and the pins again and store the
-//     attestation,
-//     the copies and the pins of the seats not pinned yet. A changed
-//     judgement discards the attestation.
+//     attestation, the copies and the pins of the seats not pinned yet. A
+//     changed judgement discards the attestation.
 func (r *Rounds) Verify(ctx context.Context, frame pairing.BackupFrame) (backup.Outcome, error) {
 	var none backup.Outcome
 
@@ -237,6 +236,11 @@ func (r *Rounds) judgeCopies(
 	holders, err := holderKeys(current, certificate, self)
 	if err != nil {
 		return none, werr.Wrapf(err, "reading the holders' identity keys")
+	}
+
+	err = ownInputs(current, certificate, holders, round)
+	if err != nil {
+		return none, err
 	}
 
 	pins, err := r.copies.Pins(ctx, round.AccountID)
@@ -485,8 +489,7 @@ func (r *Rounds) rejudge(
 	}
 
 	for _, candidate := range passed {
-		pin := pinOf(pins, candidate.backup.Seat)
-		if pin != nil && !bytes.Equal(pin.OwnPublicShare, candidate.backup.OwnPublicShare) {
+		if contradictsPin(pins, candidate.backup) {
 			return werr.Wrap(errPinMoved)
 		}
 	}

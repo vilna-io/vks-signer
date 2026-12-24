@@ -22,6 +22,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 )
 
@@ -62,6 +63,31 @@ func TestOnlyCopiesThatPassAreAttested(t *testing.T) {
 		live.seatOf(t, alice): honest, live.seatOf(t, live.self): own,
 	})
 	require.Equal(t, []string{live.seatOf(t, alice), live.seatOf(t, live.self)},
+		live.pinnedSeats(t, live.account.ID))
+}
+
+// A copy the library refuses leaves the frame's other copies attested: the
+// node attests exactly the two that pass, stores no copy and no pin of the
+// refused seat, and asks the library once for each candidate.
+func TestARefusedCopyLeavesTheOthersAttested(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice, carol := live.all[0], live.all[2]
+	round := live.started(t)
+
+	refused := live.copyWith(t, alice, round, copyMaking{labelSeat: live.seatOf(t, carol)})
+	honest := live.copyOf(t, carol, round)
+	own := ownCopy(t, round)
+	library := &verifyLibrary{Library: live.self.Backend}
+
+	outcome := live.verify(t, copiesFrame(round, refused, honest, own),
+		func(p *backupservice.RoundsParams) { p.Library = library })
+	live.requireAttested(t, outcome, round, map[string]pairing.SignedArtifact{
+		live.seatOf(t, carol): honest, live.seatOf(t, live.self): own,
+	})
+	require.Equal(t, 3, library.verifications())
+	require.Equal(t, sortedSeats(live.seatOf(t, live.self), live.seatOf(t, carol)),
 		live.pinnedSeats(t, live.account.ID))
 }
 
@@ -148,6 +174,69 @@ func TestALaterCopyWithAnotherOwnPublicShareIsNotAttested(t *testing.T) {
 		artifact.Hash(pairs[0].Encode()), live.vaultID.UUID(), live.account.ID.UUID()))
 }
 
+// Two validly signed copies of one pinned seat, one of them contradicting
+// the pin: the evidence is recorded once, and neither copy is kept.
+func TestTwoCopiesOfAPinnedSeatOneContradictingKeepNeither(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice := live.all[0]
+	other := live.otherAccount(t)
+
+	first := live.started(t)
+	pinned := live.copyOf(t, alice, first)
+	live.requireAttested(t, live.verify(t, copiesFrame(first, pinned)), first,
+		map[string]pairing.SignedArtifact{live.seatOf(t, alice): pinned})
+
+	round := live.started(t)
+	forged := live.copyWith(t, alice, round, copyMaking{share: other.Shares[alice.ID]})
+	honest := live.copyOf(t, alice, round)
+	own := ownCopy(t, round)
+	library := &verifyLibrary{Library: live.self.Backend}
+
+	outcome := live.verify(t, copiesFrame(round, forged, honest, own),
+		func(p *backupservice.RoundsParams) { p.Library = library })
+	live.requireAttested(t, outcome, round, map[string]pairing.SignedArtifact{live.seatOf(t, live.self): own})
+	require.Equal(t, 1, library.verifications(), "a copy of the contested seat reached the library")
+	require.Equal(t, 1, live.eventsOf(t, "backup_share_mismatch_recorded"))
+}
+
+// A fault of the node's own stored version, which the round's checks would
+// meet whatever copy they judge, is the node's error before any copy is
+// judged, never the refusal of every copy: here its current version records
+// for a holder another holder's identity key fingerprint.
+func TestAFaultOfTheNodesOwnVersionIsAnErrorNotARefusal(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice, carol := live.all[0], live.all[2]
+	round := live.started(t)
+	frame := copiesFrame(round, live.copyOf(t, alice, round), ownCopy(t, round))
+	library := &verifyLibrary{Library: live.self.Backend}
+
+	_, err := live.rounds(t, live.clock.now, func(p *backupservice.RoundsParams) {
+		p.Library = library
+		p.Versions = changedVersions{Versions: p.Versions, change: func(memory *vault.Memory) {
+			last := len(memory.Chain) - 1
+			if last < 0 {
+				return
+			}
+
+			manifest := &memory.Chain[last].Manifest
+			manifest.Participants = slices.Clone(manifest.Participants)
+
+			for index, participant := range manifest.Participants {
+				if participant.SignerID == alice.ID.UUID() {
+					manifest.Participants[index].IdentityKeyFingerprint = carol.Identity.IdentityPublicKey.Fingerprint()
+				}
+			}
+		}}
+	}).Verify(t.Context(), frame)
+	require.Error(t, err)
+	require.Zero(t, library.calls())
+	require.Equal(t, [2]int{}, live.copyRows(t))
+}
+
 // A copy of the node's own seat must carry the share the node holds: one
 // validly signed by the node itself over another share is left out before
 // the library checks it.
@@ -171,10 +260,11 @@ func TestTheOwnSeatsCopyMustCarryTheShareTheNodeHolds(t *testing.T) {
 	require.Equal(t, []string{live.seatOf(t, alice)}, live.pinnedSeats(t, live.account.ID))
 }
 
-// A failure of the node's own -- its context cancelled inside the library's
-// check, its store failing as it records the attestation, the wait for the
-// library ending on its deadline -- is an error: nothing is attested,
-// stored or pinned, and the repeated frame is handled again and attested.
+// A failure of the node's own -- the library's check handed a context
+// cancelled before the call, its store failing as it records the
+// attestation, the library's check handed a context whose deadline passed
+// before the call -- is an error: nothing is attested, stored or pinned,
+// and the repeated frame is handled again and attested.
 func TestAnOwnFailureAttestsNothingAndTheRepeatAttests(t *testing.T) {
 	t.Parallel()
 
@@ -193,7 +283,7 @@ func TestAnOwnFailureAttestsNothingAndTheRepeatAttests(t *testing.T) {
 		option roundsOption
 		is     error
 	}{
-		"cancelled inside the check": {func(p *backupservice.RoundsParams) {
+		"a context cancelled before the check": {func(p *backupservice.RoundsParams) {
 			p.Library = &verifyLibrary{Library: p.Library, verify: func(
 				ctx context.Context, _ mpc.VerifyShareRequest, next func(context.Context) error,
 			) error {
@@ -206,7 +296,7 @@ func TestAnOwnFailureAttestsNothingAndTheRepeatAttests(t *testing.T) {
 		"the store failing": {func(p *backupservice.RoundsParams) {
 			p.Copies = failingCopies{CopyStore: p.Copies, fail: errFailed}
 		}, errFailed},
-		"the wait for the library ending on its deadline": {func(p *backupservice.RoundsParams) {
+		"a context past its deadline before the check": {func(p *backupservice.RoundsParams) {
 			p.Library = &verifyLibrary{Library: p.Library, verify: func(
 				ctx context.Context, _ mpc.VerifyShareRequest, next func(context.Context) error,
 			) error {
@@ -658,4 +748,11 @@ func seatIn(t *testing.T, version artifacts.VaultManifest, party backuptest.Part
 	require.True(t, seated)
 
 	return seat
+}
+
+// sortedSeats is seats in ascending order.
+func sortedSeats(seats ...string) []string {
+	slices.Sort(seats)
+
+	return seats
 }

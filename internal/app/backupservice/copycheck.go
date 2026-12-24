@@ -8,15 +8,16 @@ import (
 	"slices"
 
 	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/domain/secret"
-	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -63,10 +64,8 @@ func screen(signed []pairing.SignedArtifact, look verifying) screened {
 	}
 
 	for _, candidate := range valid {
-		pin := pinOf(look.pins, candidate.backup.Seat)
-
 		switch {
-		case pin != nil && !bytes.Equal(pin.OwnPublicShare, candidate.backup.OwnPublicShare):
+		case contradictsPin(look.pins, candidate.backup):
 			result.contradicting = append(result.contradicting, candidate)
 		case named[candidate.backup.Seat] > 1:
 		default:
@@ -103,13 +102,60 @@ func validCopy(pair pairing.SignedArtifact, look verifying, setHash string) (cop
 
 	err = artifacts.CheckBackupForRound(decoded, holder, look.current.Manifest, look.certificate,
 		look.round.RoundID.UUID(), setHash)
-	if err != nil || look.memory.IsRemoved(ids.SignerID(decoded.SignerID)) {
+	if err != nil {
+		return none, false
+	}
+
+	// A second line behind the core's check of the seat's holder: a signer
+	// a version removed holds no seat of the node's current version, so no
+	// state the product builds reaches this. The rule is the holder check.
+	if look.memory.IsRemoved(ids.SignerID(decoded.SignerID)) {
 		return none, false
 	}
 
 	return copied{backup: decoded, signed: backup.Signed{
 		Canonical: bytes.Clone(pair.Canonical), IdentitySignature: bytes.Clone(pair.IdentitySignature),
 	}}, true
+}
+
+// ownInputs checks, once and before any copy is judged, the node's own
+// values the round's checks rely on whatever a copy says, so that a fault
+// of the node's own storage is its error and never reads as the refusal of
+// every copy: its current version passes the core's own validation, it holds
+// a valid identity key with the version's fingerprint for every holder of
+// the version, and the certificate is the round's account's in the round's
+// vault. The certificate's layout needs no check here: both ways the node
+// reads a certificate back refuse a layout the core does not support.
+func ownInputs(
+	current vault.Version, certificate *artifacts.AccountCertificate, holders map[uuid.UUID]identity.PublicKey,
+	round backup.Round,
+) error {
+	err := current.Manifest.Validate()
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "the node's current version does not validate")
+	}
+
+	for _, participant := range current.Manifest.Participants {
+		key, known := holders[participant.SignerID]
+		if !known || key.Valid() != nil || key.Fingerprint() != participant.IdentityKeyFingerprint {
+			return werr.Wrapf(errorz.StorageFailure,
+				"the node holds no valid identity key of a holder of its current version")
+		}
+	}
+
+	if certificate.AccountID != round.AccountID.UUID() || certificate.VaultManifest.VaultID != round.VaultID.UUID() {
+		return werr.Wrapf(errorz.StorageFailure, "the round's certificate is not its account's in its vault")
+	}
+
+	return nil
+}
+
+// contradictsPin reports whether value's seat is pinned to another own
+// public share than value carries.
+func contradictsPin(pins []backup.Pin, value *artifacts.ShareBackup) bool {
+	pin := pinOf(pins, value.Seat)
+
+	return pin != nil && !bytes.Equal(pin.OwnPublicShare, value.OwnPublicShare)
 }
 
 func pinOf(pins []backup.Pin, seat string) *backup.Pin {
@@ -161,10 +207,13 @@ func (r *Rounds) checkCopy(
 		return false, nil
 	}
 
+	// The copy passed the round's checks, so its seat is one of the node's
+	// own version: every value the label is made of is the node's own, and a
+	// label it cannot make is its own failure.
 	label, err := artifacts.BackupLabel(look.round.VaultID.UUID(), look.round.AccountID.UUID(), value.Seat,
 		look.current.VaultHash, setHash)
 	if err != nil {
-		return false, nil //nolint:nilerr // a label the copy's seat cannot make refuses that copy alone.
+		return false, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "deriving a copy's label")
 	}
 
 	err = r.library.VerifyShare(ctx, mpc.VerifyShareRequest{
@@ -197,21 +246,11 @@ func (r *Rounds) ownPublicShare(ctx context.Context, look verifying, candidates 
 		return nil, nil
 	}
 
-	sealed, err := secret.DecodeSealed(material.SealedBytes)
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding the sealed share")
-	}
-
-	share, err := r.custody.OpenMaterial(ctx, domainsigner.MaterialBinding{
-		AccountID:      material.AccountID,
-		KeyEpoch:       uint64(material.KeyEpoch),
-		Suite:          material.Suite,
-		BackendVersion: material.BackendVersion,
-	}, sealed)
+	share, err := r.openShare(ctx, material)
 	defer share.Zero()
 
 	if err != nil {
-		return nil, werr.Wrapf(err, "opening the node's share")
+		return nil, err
 	}
 
 	public, err := r.library.OwnPublicShare(ctx, share)

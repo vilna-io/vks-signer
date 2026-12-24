@@ -1,7 +1,6 @@
 package backupservice
 
 import (
-	"bytes"
 	"context"
 	"time"
 
@@ -55,8 +54,7 @@ func (r *Rounds) recordMismatch(
 	ctx context.Context, accountID ids.AccountID, subject audit.Subject, pins []backup.Pin, contradiction copied,
 	now time.Time,
 ) error {
-	pin := pinOf(pins, contradiction.backup.Seat)
-	if pin == nil || bytes.Equal(pin.OwnPublicShare, contradiction.backup.OwnPublicShare) {
+	if !contradictsPin(pins, contradiction.backup) {
 		return nil
 	}
 

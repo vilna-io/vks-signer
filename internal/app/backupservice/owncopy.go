@@ -8,6 +8,7 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -68,23 +69,11 @@ func (r *Rounds) ownCopy(
 func (r *Rounds) encrypt(ctx context.Context, look started, label string) (mpc.EncryptedShare, error) {
 	var none mpc.EncryptedShare
 
-	material := look.publish.material
-
-	sealed, err := secret.DecodeSealed(material.SealedBytes)
-	if err != nil {
-		return none, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding the sealed share")
-	}
-
-	share, err := r.custody.OpenMaterial(ctx, domainsigner.MaterialBinding{
-		AccountID:      material.AccountID,
-		KeyEpoch:       uint64(material.KeyEpoch),
-		Suite:          material.Suite,
-		BackendVersion: material.BackendVersion,
-	}, sealed)
+	share, err := r.openShare(ctx, look.publish.material)
 	defer share.Zero()
 
 	if err != nil {
-		return none, werr.Wrapf(err, "opening the node's share")
+		return none, err
 	}
 
 	encrypted, err := r.library.EncryptShare(ctx, mpc.EncryptShareRequest{
@@ -99,4 +88,27 @@ func (r *Rounds) encrypt(ctx context.Context, look started, label string) (mpc.E
 	}
 
 	return encrypted, nil
+}
+
+// openShare opens the node's sealed share under its binding and returns the
+// buffer, which belongs to the caller: the caller defers its zero right
+// after the call, before it looks at the error, so the share is zeroed
+// however the caller returns, a panic included.
+func (r *Rounds) openShare(ctx context.Context, material *account.Material) (*secret.Buf, error) {
+	sealed, err := secret.DecodeSealed(material.SealedBytes)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding the sealed share")
+	}
+
+	share, err := r.custody.OpenMaterial(ctx, domainsigner.MaterialBinding{
+		AccountID:      material.AccountID,
+		KeyEpoch:       uint64(material.KeyEpoch),
+		Suite:          material.Suite,
+		BackendVersion: material.BackendVersion,
+	}, sealed)
+	if err != nil {
+		return share, werr.Wrapf(err, "opening the node's share")
+	}
+
+	return share, nil
 }
