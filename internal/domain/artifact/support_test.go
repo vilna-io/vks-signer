@@ -343,6 +343,9 @@ func ecdsaProfile(t *testing.T) keyprofile.Profile {
 // vault's first version names a seat for every participant and carries every
 // participant's acceptance, and every participant attests the key with its
 // seat and an own public share of its own. parties[0] is this signer.
+// lineage is the vault's lineage up to the version the account is made
+// under: the first version alone, or with a later version after it
+// (newLaterLayoutTwo).
 //
 // The attestations are signed once, here, so this signer's stored
 // attestation and the one every certificate built from the fixture carries
@@ -351,7 +354,7 @@ func ecdsaProfile(t *testing.T) keyprofile.Profile {
 type layoutTwo struct {
 	*certFixture
 
-	root         artifacts.LineageEntry
+	lineage      []artifacts.LineageEntry
 	attestations []*artifacts.KeyAttestation
 }
 
@@ -372,31 +375,104 @@ func newLayoutTwo(t *testing.T) *layoutTwo {
 
 	require.NoError(t, manifest.Validate())
 
-	fixture.vault = manifest
-	fixture.account.VaultHash = manifest.Hash()
-	require.NoError(t, fixture.account.Validate())
+	world := &layoutTwo{certFixture: fixture, lineage: nil, attestations: nil}
+	world.makeUnder(t, []artifacts.LineageEntry{accepted(t, fixture, manifest, fixture.parties)})
 
-	root := artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
+	return world
+}
 
-	for _, party := range fixture.parties {
+// newLaterLayoutTwo is the second-layout world one version later: the
+// vault's first version seats another holder where parties[2] sits, the
+// version after it gives that seat to parties[2], and the account is made
+// under the later version, so the certificate's lineage holds both.
+func newLaterLayoutTwo(t *testing.T) *layoutTwo {
+	t.Helper()
+
+	world := newLayoutTwo(t)
+	later := world.vault
+	leaving := newCertParty(t)
+	arriving := world.parties[2]
+
+	first := later
+	first.Participants = slices.Clone(later.Participants)
+
+	for index, participant := range first.Participants {
+		if participant.SignerID == arriving.signerID {
+			first.Participants[index] = artifacts.Participant{
+				SignerID: leaving.signerID, Seat: participant.Seat,
+				IdentityKeyFingerprint:   leaving.public.Fingerprint(),
+				EncryptionKeyFingerprint: leaving.encFingerprint,
+			}
+		}
+	}
+
+	slices.SortFunc(first.Participants, func(left, right artifacts.Participant) int {
+		return bytes.Compare(left.SignerID[:], right.SignerID[:])
+	})
+
+	first.AccessRule = accessrule.Rule{
+		Required:  []accessrule.SignerID{world.parties[0].signerID},
+		Optional:  []accessrule.SignerID{world.parties[1].signerID, leaving.signerID},
+		Threshold: 1,
+	}.Canonicalize()
+	require.NoError(t, first.Validate())
+
+	later.Sequence = 1
+	later.PreviousVaultHash = first.Hash()
+	later.Change = artifacts.ChangeReplacement
+	require.NoError(t, artifacts.CheckSuccessor(first, later))
+
+	holders := []certParty{world.parties[0], world.parties[1], leaving}
+	slices.SortFunc(holders, func(left, right certParty) int {
+		return bytes.Compare(left.signerID[:], right.signerID[:])
+	})
+
+	world.makeUnder(t, []artifacts.LineageEntry{
+		accepted(t, world.certFixture, first, holders),
+		accepted(t, world.certFixture, later, world.parties),
+	})
+
+	return world
+}
+
+// makeUnder makes the fixture's account under the last version of lineage,
+// a lineage that verifies, and has every party attest the key under it.
+func (f *layoutTwo) makeUnder(t *testing.T, lineage []artifacts.LineageEntry) {
+	t.Helper()
+
+	require.NoError(t, artifacts.VerifyLineage(lineage))
+
+	f.lineage = lineage
+	f.vault = lineage[len(lineage)-1].Manifest
+	f.account.VaultHash = f.vault.Hash()
+	require.NoError(t, f.account.Validate())
+
+	f.attestations = nil
+
+	for _, party := range f.parties {
+		f.attestations = append(f.attestations, f.keyAttestation(t, party, f.dkgAttemptID, ownPublicShare(t)))
+	}
+}
+
+// accepted is manifest with the acceptance of every one of parties, which
+// must be its participants in signer-id order.
+func accepted(
+	t *testing.T, fixture *certFixture, manifest artifacts.VaultManifest, parties []certParty,
+) artifacts.LineageEntry {
+	t.Helper()
+
+	entry := artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
+
+	for _, party := range parties {
 		acceptance, err := artifacts.NewVaultAcceptance(party.private, manifest.Hash(), party.signerID,
 			artifacts.DecisionAccepted, fixture.now.UnixMilli())
 		require.NoError(t, err)
 
-		root.Acceptances = append(root.Acceptances,
+		entry.Acceptances = append(entry.Acceptances,
 			artifacts.SignedVaultDecision{Acceptance: acceptance, IdentityPublicKey: party.public})
 	}
 
-	require.NoError(t, artifacts.VerifyLineage([]artifacts.LineageEntry{root}))
-
-	world := &layoutTwo{certFixture: fixture, root: root, attestations: nil}
-
-	for _, party := range fixture.parties {
-		world.attestations = append(world.attestations,
-			world.keyAttestation(t, party, fixture.dkgAttemptID, ownPublicShare(t)))
-	}
-
-	return world
+	return entry
 }
 
 // keyAttestation is party's attestation of the fixture's key under attempt,
@@ -450,7 +526,7 @@ func (f *layoutTwo) draft(t *testing.T) *artifacts.AccountCertificate {
 	certificate := f.certFixture.draft(t)
 	certificate.Version = artifacts.AccountCertificateVersion2
 	certificate.DKGAttestations = nil
-	certificate.Lineage = []artifacts.LineageEntry{f.root}
+	certificate.Lineage = slices.Clone(f.lineage)
 	certificate.PreviousCertificateHash = ""
 	certificate.KeyAttestations = make([]*artifacts.KeyAttestation, 0, len(f.attestations))
 
@@ -473,17 +549,25 @@ func (f *layoutTwo) complete(t *testing.T) *artifacts.AccountCertificate {
 	return certificate
 }
 
-// chain is the node's chain of the vault by hash while its first version is
-// its current final version.
-func (f *layoutTwo) chain() []string { return []string{f.vault.Hash()} }
+// chain is the node's chain of the vault by hash while the version the
+// account is made under is its current final version: the hashes of the
+// lineage.
+func (f *layoutTwo) chain() []string {
+	links := make([]string, 0, len(f.lineage))
+	for _, entry := range f.lineage {
+		links = append(links, entry.Manifest.Hash())
+	}
+
+	return links
+}
 
 // laterChain is the node's chain after a later version of the vault became
 // final. Only the later version's hash is read when a lineage is placed
-// against a chain, so it is a manifest that follows the first version and
-// nothing more.
+// against a chain, so it is a manifest that follows the account's version
+// and nothing more.
 func (f *layoutTwo) laterChain() []string {
 	later := f.vault
-	later.Sequence = 1
+	later.Sequence++
 	later.PreviousVaultHash = f.vault.Hash()
 	later.Change = artifacts.ChangeReplacement
 	later.CreatedAtUnixMs++

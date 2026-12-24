@@ -396,3 +396,35 @@ func TestALayoutOneCertificateOfAKeyAttestedAccountIsRefused(t *testing.T) {
 
 	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
 }
+
+// A first-layout certificate above key epoch zero continues a key, which
+// this signer does not check a certificate against. It is refused in either
+// round before any acceptance is signed, whatever epoch the account row
+// holds.
+func TestALayoutOneCertificateAboveKeyEpochZeroIsRefusedBeforeAnythingIsSigned(t *testing.T) {
+	t.Parallel()
+
+	for name, complete := range map[string]bool{"the draft": false, "the complete certificate": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			self, sample := withAcceptedCertificateFixture(t, 1)
+			self.accounts.value.KeyEpoch = 1
+
+			certificate := sample.certificate(t)
+			certificate.KeyEpoch = 1
+
+			var acceptances []pairing.SignedArtifact
+			if complete {
+				acceptances = sample.acceptancesFor(t, certificate, sample.roster)
+			}
+
+			frame := self.announce(t, sample.certificateControl(certificate, acceptances))
+
+			requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			// No Accept expectation is armed: an unexpected call fails the
+			// test by name, which is how the mock spells "an acceptance was
+			// signed".
+		})
+	}
+}

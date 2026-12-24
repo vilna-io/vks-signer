@@ -1,6 +1,7 @@
 package artifact_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 // The happy path, in both rounds. It is asserted first and on its own because
@@ -236,6 +238,37 @@ func TestALayoutTwoCertificateThatContinuesAnotherIsRefused(t *testing.T) {
 			require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s accepted %s", round, name)
 			require.NotContainsf(t, err.Error(), "failed at check", "%s ran the core checks over %s", round, name)
 		}
+	}
+}
+
+// A certificate of the first layout above key epoch zero continues a key
+// as well, though its layout names no previous certificate. It is refused
+// like one of the second layout: as a draft and as a complete certificate
+// of an account this signer holds, and for an account it does not hold,
+// before any core check runs. Every core check accepts it, so the refusal
+// is this signer's own.
+func TestALayoutOneCertificateAboveKeyEpochZeroIsRefused(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	fixture.account.KeyEpoch = 1
+	require.NoError(t, fixture.account.Validate())
+
+	draft := fixture.draft(t)
+	complete := fixture.complete(t)
+	require.True(t, draft.VerifyDraft(fixture.families()).OK(), "vks-core refuses the draft")
+	require.True(t, complete.Verify(fixture.families()).OK(), "vks-core refuses the complete certificate")
+
+	assembled, err := artifact.AssembleCertificate(complete.Canonical(), signedAcceptances(complete))
+	require.NoError(t, err)
+
+	for round, err := range map[string]error{
+		"the draft round":              artifact.VerifyDraftCertificate(draft, fixture.local(), fixture.families()),
+		"the complete round":           artifact.VerifyCertificate(complete, fixture.local(), fixture.families()),
+		"a holder without the account": artifact.VerifyFinalCertificate(assembled, fixture.binding(), fixture.families()),
+	} {
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s accepted the certificate", round)
+		require.NotContainsf(t, err.Error(), "failed at check", "%s ran the core checks", round)
 	}
 }
 
@@ -472,8 +505,81 @@ func TestAFinalCertificateOfAnAccountTheNodeDoesNotHold(t *testing.T) {
 	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
 }
 
-// The frame's bytes come from the hub: every malformed shape is a refusal that
-// names no byte, and a list longer than any vault is refused before decoding.
+// The lineage check over a second-layout certificate accepts exactly the
+// lineages vault.CompareLineage places as equal to the node's chain or a
+// start of it, whether the node holds the account or not. The certificate
+// is made under the vault's second version, so its lineage holds two
+// entries and every relation has a chain that produces it. An empty lineage
+// is refused by vks-core's own checks before the node's; the others pass
+// every core check, so their refusal is the node's own.
+func TestTheLineageCheckAcceptsWhatCompareLineageCallsEqualOrPrefix(t *testing.T) {
+	t.Parallel()
+
+	world := newLaterLayoutTwo(t)
+	links := world.chain()
+	require.Len(t, links, 2)
+
+	foreign := newLaterLayoutTwo(t).chain()
+	after := world.laterChain()[2]
+
+	kept := func(*artifacts.AccountCertificate) {}
+	emptied := func(c *artifacts.AccountCertificate) { c.Lineage = nil }
+
+	cases := map[string]struct {
+		chain    []string
+		lineage  func(*artifacts.AccountCertificate)
+		relation vault.LineageRelation
+	}{
+		"equal":                         {links, kept, vault.LineageRelationEqual},
+		"a start of the chain":          {append(slices.Clone(links), after), kept, vault.LineageRelationPrefix},
+		"longer than the chain":         {links[:1], kept, vault.LineageRelationExtends},
+		"a fork after the first":        {[]string{links[0], foreign[1]}, kept, vault.LineageRelationFork},
+		"another vault's first version": {[]string{foreign[0], links[1]}, kept, vault.LineageRelationUnanchored},
+		"an empty lineage":              {links, emptied, vault.LineageRelationUnanchored},
+	}
+
+	seen := map[vault.LineageRelation]bool{}
+
+	for name, tc := range cases {
+		complete := world.draft(t)
+		tc.lineage(complete)
+		complete.Acceptances = world.acceptancesFor(t, complete, world.parties)
+
+		chain := make([]vault.Version, 0, len(tc.chain))
+		for _, link := range tc.chain {
+			chain = append(chain, vault.Version{VaultHash: link}) //nolint:exhaustruct // only the hash is compared.
+		}
+
+		relation := vault.CompareLineage(chain, complete.Lineage).Relation
+		require.Equalf(t, tc.relation, relation, "%s is not the relation the case names", name)
+
+		seen[relation] = true
+		onChain := relation == vault.LineageRelationEqual || relation == vault.LineageRelationPrefix
+
+		local := world.local()
+		local.Chain = tc.chain
+
+		for round, err := range map[string]error{
+			"held":     artifact.VerifyCertificate(complete, local, world.families()),
+			"not held": artifact.VerifyFinalCertificate(complete, world.binding(tc.chain), world.families()),
+		} {
+			if onChain {
+				require.NoErrorf(t, err, "%s, %s: a lineage on the chain was refused", name, round)
+
+				continue
+			}
+
+			require.Errorf(t, err, "%s, %s: a lineage off the chain was accepted", name, round)
+
+			if len(complete.Lineage) != 0 {
+				require.NotContainsf(t, err.Error(), "failed at check",
+					"%s, %s: a core check refused it, not the node's own", name, round)
+			}
+		}
+	}
+
+	require.Len(t, seen, len(vault.LineageRelationValues()), "a relation has no case")
+}
 
 // The frame's bytes come from the hub: every malformed shape is a refusal that
 // names no byte, and a list longer than any vault is refused before decoding.

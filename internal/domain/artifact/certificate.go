@@ -41,8 +41,8 @@ type Local struct {
 // VerifyDraftCertificate runs vks-core's draft checks over an announced
 // certificate and then the local ones: thirteen for the first layout, and for
 // the second the thirteen in their second-layout form and the five lineage
-// and seat checks. A certificate of the second layout that continues an
-// earlier certificate is refused before any of them (firstCertificate).
+// and seat checks. A certificate that continues an earlier certificate, in
+// either layout, is refused before any of them (firstCertificate).
 //
 // chains is the set of chain families this process serves; check 7 derives
 // the account's address through the family that serves the manifest's
@@ -71,8 +71,8 @@ func VerifyDraftCertificate(
 
 // VerifyCertificate runs vks-core's full checks — the draft's plus the two
 // that stand over the collected acceptances, fifteen for the first layout and
-// twenty for the second — and then the local ones. A certificate of the
-// second layout that continues an earlier certificate is refused before any
+// twenty for the second — and then the local ones. A certificate that
+// continues an earlier certificate, in either layout, is refused before any
 // of them (firstCertificate).
 //
 // It is what runs in the second round, before this signer makes the epoch
@@ -157,8 +157,8 @@ type FinalBinding struct {
 // defect and refuses, so no caller can accept a certificate by failing to
 // say what it holds.
 //
-// A certificate of the second layout that continues an earlier certificate
-// is refused first (firstCertificate), then vks-core's checks run, then the
+// A certificate that continues an earlier certificate, in either layout, is
+// refused first (firstCertificate), then vks-core's checks run, then the
 // binding is compared. chains is the set of chain families this process
 // serves: a family it does not serve fails the address check, and the
 // certificate is refused. Every refusal wraps ErrCertificateInvalid and
@@ -200,18 +200,15 @@ func VerifyFinalCertificate(
 	return nil
 }
 
-// firstCertificate refuses a certificate of the second layout that names a
-// previous certificate or a key epoch above zero, before any core check
-// runs. Such a certificate continues a key the earlier certificate
-// certified, and this signer does not check a certificate against the one
-// it continues, so it accepts none. A certificate of the first layout names
-// no previous certificate and is left to the checks as it always was.
+// firstCertificate refuses, before any core check runs, a certificate of
+// either layout above key epoch zero and one that names a previous
+// certificate (only the second layout can carry one). Such a certificate
+// continues a key an earlier certificate certified, and this signer does not
+// check a certificate against the one it continues, so it accepts none.
+// Accounts are created at key epoch zero, so no certificate of an account
+// this signer took part in creating is refused here.
 func firstCertificate(certificate *artifacts.AccountCertificate) error {
-	if certificate.Version != artifacts.AccountCertificateVersion2 {
-		return nil
-	}
-
-	if certificate.PreviousCertificateHash != "" || certificate.KeyEpoch != 0 {
+	if certificate.KeyEpoch != 0 || certificate.PreviousCertificateHash != "" {
 		return werr.Wrapf(ErrCertificateInvalid,
 			"it continues an earlier certificate, which this signer does not verify")
 	}
