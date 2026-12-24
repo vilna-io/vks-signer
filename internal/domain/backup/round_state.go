@@ -8,7 +8,9 @@ package backup
 //   - confirmed: the node verified the round's result from the holders'
 //     attestations.
 //
-// A round only moves forward, one state at a time.
+// The states are ordered: started, then attested, then confirmed. This
+// package only names them; the code that moves a stored round keeps it to
+// that order.
 //
 // ENUM(started, attested, confirmed)
 //

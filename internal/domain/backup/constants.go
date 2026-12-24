@@ -35,6 +35,11 @@ const (
 	// with room for the rest of the artifact.
 	MaxShareBackupCanonicalBytes = 270336
 
+	// MaxResultCanonicalBytes is the longest stored result of a round: the
+	// most attestations a vault has participants, each at its bounds, fit
+	// well within it.
+	MaxResultCanonicalBytes = 16384
+
 	// KeyPassBatch is the most recovery keys one pass over the vaults
 	// issues.
 	KeyPassBatch = 16

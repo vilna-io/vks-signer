@@ -2,9 +2,11 @@ package backup
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"errors"
 
 	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/canonical"
 )
 
@@ -25,7 +27,25 @@ type SignedAttestation struct {
 // EncodeResult returns the bytes a confirmed round's result is stored as: a
 // canonical list of the attestations in their order, each as its three
 // fields. The result shares no memory with the attestations.
-func EncodeResult(attestations []SignedAttestation) []byte {
+//
+// It refuses with ErrInvalidResult what DecodeResult refuses: more than
+// accessrule.MaxParticipants attestations, an empty field, a canonical
+// attestation longer than MaxAttestationCanonicalBytes, and a signature or
+// public key of another length than an identity key's. Within those bounds
+// a result is never longer than MaxResultCanonicalBytes.
+func EncodeResult(attestations []SignedAttestation) ([]byte, error) {
+	if len(attestations) > accessrule.MaxParticipants {
+		return nil, werr.Wrapf(ErrInvalidResult, "a result holds %d attestations, at most %d",
+			len(attestations), accessrule.MaxParticipants)
+	}
+
+	for index, attestation := range attestations {
+		err := attestation.validate()
+		if err != nil {
+			return nil, werr.Wrapf(err, "attestation %d", index)
+		}
+	}
+
 	return canonical.New().
 		Repeated(len(attestations), func(i int, sub *canonical.Encoder) {
 			attestation := attestations[i]
@@ -35,13 +55,19 @@ func EncodeResult(attestations []SignedAttestation) []byte {
 				Bytes(attestation.IdentityPublicKey).
 				Finish())
 		}).
-		Finish()
+		Finish(), nil
 }
 
-// DecodeResult reverses EncodeResult. It refuses with ErrInvalidResult every
-// input EncodeResult did not write, and an attestation with an empty field,
-// which no verified result holds. The result shares no memory with raw.
+// DecodeResult reverses EncodeResult. It refuses with ErrInvalidResult input
+// longer than MaxResultCanonicalBytes before decoding it, every input
+// EncodeResult did not write, and every attestation list EncodeResult
+// refuses. The result shares no memory with raw.
 func DecodeResult(raw []byte) ([]SignedAttestation, error) {
+	if len(raw) > MaxResultCanonicalBytes {
+		return nil, werr.Wrapf(ErrInvalidResult, "a result has %d bytes, at most %d",
+			len(raw), MaxResultCanonicalBytes)
+	}
+
 	decoder, err := canonical.NewDecoder(raw)
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(ErrInvalidResult, err), "reading the result")
@@ -55,6 +81,11 @@ func DecodeResult(raw []byte) ([]SignedAttestation, error) {
 	err = decoder.Finish()
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(ErrInvalidResult, err), "finishing the result")
+	}
+
+	if len(elements) > accessrule.MaxParticipants {
+		return nil, werr.Wrapf(ErrInvalidResult, "a result holds %d attestations, at most %d",
+			len(elements), accessrule.MaxParticipants)
 	}
 
 	attestations := make([]SignedAttestation, 0, len(elements))
@@ -87,10 +118,6 @@ func decodeAttestation(element []byte) (SignedAttestation, error) {
 			return none, werr.Wrapf(errors.Join(ErrInvalidResult, fieldErr), "reading an attestation field")
 		}
 
-		if len(field) == 0 {
-			return none, werr.Wrapf(ErrInvalidResult, "an attestation field is empty")
-		}
-
 		fields = append(fields, bytes.Clone(field))
 	}
 
@@ -99,5 +126,29 @@ func decodeAttestation(element []byte) (SignedAttestation, error) {
 		return none, werr.Wrapf(errors.Join(ErrInvalidResult, err), "finishing an attestation")
 	}
 
-	return SignedAttestation{Canonical: fields[0], IdentitySignature: fields[1], IdentityPublicKey: fields[2]}, nil
+	attestation := SignedAttestation{Canonical: fields[0], IdentitySignature: fields[1], IdentityPublicKey: fields[2]}
+
+	err = attestation.validate()
+	if err != nil {
+		return none, err
+	}
+
+	return attestation, nil
+}
+
+// validate applies the bounds a stored attestation keeps.
+func (a SignedAttestation) validate() error {
+	switch {
+	case len(a.Canonical) == 0 || len(a.Canonical) > MaxAttestationCanonicalBytes:
+		return werr.Wrapf(ErrInvalidResult, "an attestation has %d canonical bytes, want 1 to %d",
+			len(a.Canonical), MaxAttestationCanonicalBytes)
+	case len(a.IdentitySignature) != ed25519.SignatureSize:
+		return werr.Wrapf(ErrInvalidResult, "an attestation signature has %d bytes, want %d",
+			len(a.IdentitySignature), ed25519.SignatureSize)
+	case len(a.IdentityPublicKey) != ed25519.PublicKeySize:
+		return werr.Wrapf(ErrInvalidResult, "an attestation public key has %d bytes, want %d",
+			len(a.IdentityPublicKey), ed25519.PublicKeySize)
+	default:
+		return nil
+	}
 }
