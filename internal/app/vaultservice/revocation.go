@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 
@@ -44,9 +43,16 @@ import (
 // the vault row first, reads the memory again and judges again at a fresh
 // instant from the clock before it stores the revocation and its audit event
 // together. A signature made for a state that no longer holds is discarded:
-// never stored, never sent. The hub receives the stored revocation as the
-// answer to its next invitation of the version (vault.Invitation.Latest),
-// never from this process.
+// never stored, never sent.
+//
+// A revocation never depends on the at-risk list: it is judged and committed
+// without it, and its answer is read after the commit, by the read a GET of
+// the invitation makes. If that read fails, the request reports the error
+// and the revocation stands; the managers read the invitation again.
+//
+// The hub receives the stored revocation as the answer to its next
+// invitation of the version (vault.Invitation.Latest), never from this
+// process.
 func (s *Service) RevokeInvitation(
 	ctx context.Context, principal auth.Principal, dto RevokeDTO,
 ) (InvitationResp, error) {
@@ -60,8 +66,13 @@ func (s *Service) RevokeInvitation(
 		return InvitationResp{}, err
 	}
 
+	self, err := s.self(ctx)
+	if err != nil {
+		return InvitationResp{}, err
+	}
+
 	if first.settled {
-		return s.decidedLater(ctx, request.invitationID)
+		return s.decidedLater(ctx, request.invitationID, self.SignerID)
 	}
 
 	proposed := proposedDecision{
@@ -74,21 +85,14 @@ func (s *Service) RevokeInvitation(
 		return InvitationResp{}, err
 	}
 
-	var resp InvitationResp
-
 	err = s.manager.Do(ctx, func(ctx context.Context) error {
-		var commitErr error
-
-		resp, commitErr = s.commitRevocationIn(ctx, principal, request, proposed,
-			storedAcceptance(proposed, signedBytes))
-
-		return commitErr
+		return s.commitRevocationIn(ctx, principal, request, proposed, storedAcceptance(proposed, signedBytes))
 	})
 	if err != nil {
 		return InvitationResp{}, werr.Wrapf(err, "recording the revocation of the acceptance")
 	}
 
-	return resp, nil
+	return s.answerCommitted(ctx, request.invitationID, self.SignerID, "the revocation")
 }
 
 // revocationRequest is one revocation the managers asked for: which
@@ -171,53 +175,43 @@ func (s *Service) judgeRevocationIn(
 }
 
 // commitRevocationIn is the revocation's transaction: authorize, lock the
-// vault row, read the memory and judge again at a fresh instant, store what
-// is still open with its audit event, and read the answer.
+// vault row, read the memory and judge again at a fresh instant, and store
+// what is still open with its audit event.
 func (s *Service) commitRevocationIn(
 	ctx context.Context, principal auth.Principal, request revocationRequest,
 	proposed proposedDecision, stored *vault.StoredAcceptance,
-) (InvitationResp, error) {
+) error {
 	actor, err := s.authorize(ctx, principal)
 	if err != nil {
-		return InvitationResp{}, err
+		return err
 	}
 
 	_, present, err := s.repo.GetLockByVaultID(ctx, proposed.VaultID)
 	if err != nil {
-		return InvitationResp{}, werr.Wrapf(err, "locking the vault")
+		return werr.Wrapf(err, "locking the vault")
 	}
 
 	if !present {
-		return InvitationResp{}, werr.Wrapf(errorz.InvitationNotFound,
-			"this signer has no invitation with that identifier")
+		return werr.Wrapf(errorz.InvitationNotFound, "this signer has no invitation with that identifier")
 	}
 
 	memory, err := s.invitations.LoadMemory(ctx, proposed.VaultID)
 	if err != nil {
-		return InvitationResp{}, werr.Wrapf(err, "reading the vault under its lock")
+		return werr.Wrapf(err, "reading the vault under its lock")
 	}
 
 	now := decisionInstant(s.now())
 
 	judged, err := judgeRevocation(memory, request, now)
 	if err != nil {
-		return InvitationResp{}, err
+		return err
 	}
 
-	if !judged.settled {
-		err = s.storeRevocation(ctx, judged.invitation, proposed, stored, actor, now)
-		if err != nil {
-			return InvitationResp{}, err
-		}
+	if judged.settled {
+		return nil
 	}
 
-	item, err := s.lookupInvitation(ctx, request.invitationID, null.From(vault.InvitationKindReplacement),
-		null.Null[ids.SignerID]{})
-	if err != nil {
-		return InvitationResp{}, err
-	}
-
-	return InvitationResp{Item: item}, nil
+	return s.storeRevocation(ctx, judged.invitation, proposed, stored, actor, now)
 }
 
 // storeRevocation writes the revocation judged open under the lock on the

@@ -25,6 +25,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -118,7 +119,7 @@ func (l *chainLive) decisionsOver(
 	}
 
 	if facts == nil {
-		facts = storedFacts(api)
+		facts = backuptest.StoredFacts(api)
 	}
 
 	authorizer, principal := businessPrincipal(t, l.owner, l.ownerUnit, "fixture-owner")
@@ -1275,4 +1276,150 @@ func TestARejectionSignedBeforeTheVaultMovedIsDiscarded(t *testing.T) {
 			require.Empty(t, live.eventsOf(t, member.vaultID), "a discarded rejection was audited")
 		})
 	}
+}
+
+// A rejection and a revocation never depend on the at-risk list. When the
+// list cannot be computed -- a fact cannot be read, or the stored rows do not
+// fit the node's memory of the vault -- each is committed with its audit
+// event, and the request reports the error of the read that answers it. An
+// acceptance is refused there and commits nothing.
+func TestARejectionAndARevocationDoNotDependOnTheAtRiskList(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	// poisoned leaves the vault's at-risk list uncomputable for failing.
+	for name, poisoned := range map[string]func(vaultID ids.VaultID) *apiDecisions{
+		"a fact cannot be read": func(ids.VaultID) *apiDecisions {
+			return live.decisionsOver(t, nil, failingFacts{roundsFail: true})
+		},
+		"the stored rows do not fit the memory": func(vaultID ids.VaultID) *apiDecisions {
+			live.accountsOn(t, vaultID, hashOf("a version this node does not hold"), 1)
+
+			return decisions
+		},
+	} {
+		member := live.memberVault(t)
+		accepting := live.invited(t,
+			successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+		rejecting := live.invited(t, successor(t, member.first, live.now.Add(time.Second),
+			map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+		body := decisions.marks(t, accepting.InvitationID)
+		failing := poisoned(member.vaultID)
+
+		before, signed := live.snapshot(t), failing.identity.calls()
+
+		_, err := failing.accept(t.Context(), accepting.InvitationID, body)
+		require.Error(t, err, name)
+		require.Equal(t, signed, failing.identity.calls(), "%s: a refused acceptance was signed", name)
+		require.Equal(t, before, live.snapshot(t), "%s: a refused acceptance wrote something", name)
+
+		_, err = failing.reject(t.Context(), rejecting.InvitationID)
+		require.Error(t, err, "%s: the answer of the rejection was shown without its list", name)
+
+		stored := live.invitationOf(t, rejecting.VaultHash)
+		require.Equal(t, vault.InvitationStateRejected, stored.State, name)
+		require.Contains(t, live.eventsOf(t, member.vaultID),
+			event(audit.EventTypeVaultVersionRejected, stored.Manager.ArtifactHash, member.vaultID), name)
+	}
+
+	for name, poisoned := range map[string]func(vaultID ids.VaultID) *apiDecisions{
+		"a fact cannot be read": func(ids.VaultID) *apiDecisions {
+			return live.decisionsOver(t, nil, failingFacts{roundsFail: false})
+		},
+		"the stored rows do not fit the memory": func(vaultID ids.VaultID) *apiDecisions {
+			live.accountsOn(t, vaultID, hashOf("another version this node does not hold"), 1)
+
+			return live.decisions(t, nil)
+		},
+	} {
+		decisions.clock.set(live.now)
+		run := live.revocable(t, decisions)
+		failing := poisoned(run.member.vaultID)
+		failing.clock.set(decisions.clock.Now())
+
+		_, err := failing.revoke(t.Context(), run.invitation.InvitationID, true)
+		require.Error(t, err, "%s: the answer of the revocation was shown without its list", name)
+
+		stored := live.invitationOf(t, run.next.Hash())
+		require.NotNil(t, stored.Revocation, "%s: the revocation is not stored", name)
+		require.Contains(t, live.eventsOf(t, run.member.vaultID),
+			event(audit.EventTypeVaultVersionRevoked, stored.Revocation.ArtifactHash, run.member.vaultID), name)
+	}
+}
+
+// Tens of thousands of accounts, each with a confirmed round that holds a
+// copy of the leaving seat, are judged in bulk: every account stays
+// restorable, the list is empty, and the version is accepted by the empty
+// list's hash. The test logs how long one read and one acceptance take.
+func TestThirtyThousandAccountsWithConfirmedRoundsAreJudgedInBulk(t *testing.T) {
+	t.Parallel()
+
+	const accounts = 30_000
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	kept, leaving, staying := live.holder(t), live.holder(t), live.holder(t)
+	first := live.firstVersion(t, live.self, kept, leaving, staying)
+	vaultID := live.acceptedVault(t, first)
+	stored := live.accountsOn(t, vaultID, first.Hash(), accounts)
+
+	for _, holder := range []chainHolder{kept, staying} {
+		holdsIssues(t, live.owner, vaultID, holder.signerID(), live.now, 1)
+	}
+
+	confirmRound(t, live.owner, roundOf{
+		account: stored[0], version: first, seats: []string{seatOf(t, first, leaving.id)},
+	}, live.now)
+	copyRounds(t, live.owner, stored[0], stored[1:])
+
+	invitation := live.invited(t,
+		successor(t, first, live.now, map[uuid.UUID]chainHolder{leaving.id: live.holder(t)}))
+
+	started := time.Now()
+	shown := decisions.invitation(t, invitation.InvitationID)
+	read := time.Since(started)
+
+	require.Empty(t, shown.AccountsLosingSigning)
+	require.Empty(t, shown.AccountsLosingRestorability, "every account's leaving seat has a copy that opens")
+	require.Equal(t, emptyAtRiskHash, shown.AccountsAtRiskHash)
+
+	body := decisions.marks(t, invitation.InvitationID)
+
+	started = time.Now()
+	answer, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+	accepted := time.Since(started)
+
+	require.NoError(t, err)
+	require.Equal(t, "accepted", answer.State)
+	t.Logf("%d accounts with a confirmed round each: one read %s, one acceptance %s", accounts, read, accepted)
+}
+
+// copyRounds gives every account in to the confirmed rounds of from, with
+// their key sets and copies, in one statement per table: what the signer
+// process stores for each of them, written at once.
+func copyRounds(t *testing.T, owner postgres.Handle, from ids.AccountID, to []ids.AccountID) {
+	t.Helper()
+
+	accountIDs := make([]string, 0, len(to))
+	for _, accountID := range to {
+		accountIDs = append(accountIDs, accountID.String())
+	}
+
+	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
+		for _, table := range []string{"backup_accounts", "backup_rounds", "backup_round_keys", "backup_copies"} {
+			_, err := owner.TxClient(ctx).Exec(ctx, `INSERT INTO `+table+`
+				SELECT (jsonb_populate_record(NULL::`+table+`,
+					to_jsonb(stored) || jsonb_build_object('account_id', target.id))).*
+				FROM `+table+` AS stored, unnest($2::text[]) AS target(id)
+				WHERE stored.account_id = $1`, from.UUID(), accountIDs)
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}))
 }

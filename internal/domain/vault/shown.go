@@ -36,6 +36,34 @@ func (m Memory) ManifestOf(vaultHash string) (artifacts.VaultManifest, bool) {
 	return version.Manifest, ok
 }
 
+// Manifests is ManifestOf for every hash at once: the manifest of each
+// version the memory holds exactly once, by hash. A caller that looks up many
+// versions builds it once instead of scanning the memory for each.
+func (m Memory) Manifests() map[string]artifacts.VaultManifest {
+	counts := make(map[string]int, len(m.Versions)+1)
+	for _, version := range m.Versions {
+		counts[version.VaultHash]++
+	}
+
+	if m.Vault != nil {
+		counts[m.Vault.VaultHash]++
+	}
+
+	manifests := make(map[string]artifacts.VaultManifest, len(counts))
+
+	for _, version := range m.Versions {
+		if counts[version.VaultHash] == 1 {
+			manifests[version.VaultHash] = version.Manifest
+		}
+	}
+
+	if m.Vault != nil && counts[m.Vault.VaultHash] == 1 {
+		manifests[m.Vault.VaultHash] = m.Vault.Manifest
+	}
+
+	return manifests
+}
+
 // OwnSeat is the seat this node holds in the vault: the seat the newest
 // version of its chain that seats it gives it, else the one the first
 // version the vault row holds gives it. A node that gave up its seat is

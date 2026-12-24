@@ -174,7 +174,7 @@ WHERE r.account_id = sqlc.arg('account_id')
 -- The confirmed rounds of a vault. The API reads it, so it names only the
 -- columns that role is granted.
 -- name: BackupRoundSelectConfirmedByVault :many
-SELECT account_id, round_id, vault_hash, key_set_hash, certificate_file
+SELECT account_id, round_id, vault_hash, key_set_hash, certificate_hash, certificate_file
 FROM backup_rounds
 WHERE vault_id = sqlc.arg('vault_id')
   AND state = 'confirmed'

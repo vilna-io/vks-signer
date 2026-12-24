@@ -601,7 +601,8 @@ func (*Decoder) ConfirmedRounds(
 
 		result = append(result, backup.ConfirmedRound{
 			AccountID: ids.AccountID(row.AccountID), RoundID: ids.RoundID(row.RoundID), VaultHash: row.VaultHash,
-			Keys: set.Entries, Seats: seatsOf[key], CertificateFile: bytes.Clone(row.CertificateFile),
+			Keys: set.Entries, Seats: seatsOf[key], CertificateHash: row.CertificateHash,
+			CertificateFile: bytes.Clone(row.CertificateFile),
 		})
 	}
 

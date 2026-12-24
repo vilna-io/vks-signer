@@ -724,7 +724,7 @@ func (q *Queries) BackupRoundKeySelectConfirmedByVault(ctx context.Context, db D
 }
 
 const backupRoundSelectConfirmedByVault = `-- name: BackupRoundSelectConfirmedByVault :many
-SELECT account_id, round_id, vault_hash, key_set_hash, certificate_file
+SELECT account_id, round_id, vault_hash, key_set_hash, certificate_hash, certificate_file
 FROM backup_rounds
 WHERE vault_id = $1
   AND state = 'confirmed'
@@ -736,6 +736,7 @@ type BackupRoundSelectConfirmedByVaultRow struct {
 	RoundID         uuid.UUID `db:"round_id"`
 	VaultHash       string    `db:"vault_hash"`
 	KeySetHash      string    `db:"key_set_hash"`
+	CertificateHash string    `db:"certificate_hash"`
 	CertificateFile []byte    `db:"certificate_file"`
 }
 
@@ -755,6 +756,7 @@ func (q *Queries) BackupRoundSelectConfirmedByVault(ctx context.Context, db DBTX
 			&i.RoundID,
 			&i.VaultHash,
 			&i.KeySetHash,
+			&i.CertificateHash,
 			&i.CertificateFile,
 		); err != nil {
 			return nil, err

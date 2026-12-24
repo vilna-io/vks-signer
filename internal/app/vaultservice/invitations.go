@@ -98,6 +98,11 @@ func (s *Service) ListInvitations(
 		return ListInvitationsResp{}, werr.Wrapf(err, "validating invitation pagination")
 	}
 
+	self, err := s.self(ctx)
+	if err != nil {
+		return ListInvitationsResp{}, err
+	}
+
 	query := vault.InvitationQuery{
 		Shown: shown, InvitationID: null.Null[ids.InvitationID]{}, VaultID: null.Null[ids.VaultID]{},
 		Kind: null.Null[vault.InvitationKind]{}, Now: s.now(),
@@ -119,7 +124,7 @@ func (s *Service) ListInvitations(
 			return werr.Wrapf(selectErr, "counting invitations")
 		}
 
-		items, selectErr = newInvitationReader(s, null.Null[ids.SignerID]{}).views(ctx, rows)
+		items, selectErr = newInvitationReader(s, null.From(self.SignerID)).views(ctx, rows)
 
 		return selectErr
 	})
@@ -145,22 +150,29 @@ func (s *Service) FindInvitation(
 		return InvitationResp{}, err
 	}
 
-	return s.readInvitation(ctx, invitationID, null.Null[vault.InvitationKind]{})
+	self, err := s.self(ctx)
+	if err != nil {
+		return InvitationResp{}, err
+	}
+
+	return s.readInvitation(ctx, invitationID, null.Null[vault.InvitationKind]{}, null.From(self.SignerID))
 }
 
 // readInvitation reads one invitation by its id, of one kind when kind is
-// set, in one consistent read.
+// set, in one consistent read. self is this node's signer id, read before;
+// only a read of a first version may go without it.
 func (s *Service) readInvitation(
 	ctx context.Context,
 	invitationID ids.InvitationID,
 	kind null.Null[vault.InvitationKind],
+	self null.Null[ids.SignerID],
 ) (InvitationResp, error) {
 	var item view.InvitationView
 
 	err := s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
 		var lookupErr error
 
-		item, lookupErr = s.lookupInvitation(ctx, invitationID, kind, null.Null[ids.SignerID]{})
+		item, lookupErr = s.lookupInvitation(ctx, invitationID, kind, newInvitationReader(s, self))
 
 		return lookupErr
 	})
@@ -172,13 +184,12 @@ func (s *Service) readInvitation(
 }
 
 // lookupInvitation reads one invitation by its id, of one kind when kind is
-// set, in the caller's unit. self is this node's signer id when the caller
-// read it already.
+// set, in the caller's unit, with the reader of that unit.
 func (s *Service) lookupInvitation(
 	ctx context.Context,
 	invitationID ids.InvitationID,
 	kind null.Null[vault.InvitationKind],
-	self null.Null[ids.SignerID],
+	reader *invitationReader,
 ) (view.InvitationView, error) {
 	pager, err := invitationListSpec.Build(paging.Pagination{SortBy: "", Limit: lookupLimit, Page: 1})
 	if err != nil {
@@ -201,7 +212,7 @@ func (s *Service) lookupInvitation(
 			"this signer has no invitation with that identifier")
 	}
 
-	views, err := newInvitationReader(s, self).views(ctx, []vault.InvitationRow{row})
+	views, err := reader.views(ctx, []vault.InvitationRow{row})
 	if err != nil {
 		return view.InvitationView{}, err
 	}
@@ -227,14 +238,16 @@ func laterFirst(rows []vault.InvitationRow) (vault.InvitationRow, bool) {
 	return rows[0], true
 }
 
-// invitationReader shows the lines of one consistent read, reading each
-// vault's memory, accounts and backup facts once.
+// invitationReader shows the lines of one consistent read or unit, reading
+// each vault's memory, accounts and backup facts once, and computing each
+// version's at-risk list once.
 type invitationReader struct {
 	service  *Service
 	self     null.Null[ids.SignerID]
 	memories map[ids.VaultID]vault.Memory
 	accounts map[ids.VaultID][]*account.Account
 	facts    map[ids.VaultID]vaultFacts
+	lists    map[string][]vault.AtRisk
 }
 
 // vaultFacts is what the backup tables hold of one vault (BackupFacts).
@@ -244,12 +257,14 @@ type vaultFacts struct {
 }
 
 // newInvitationReader is a reader for one consistent read or unit. self is
-// this node's signer id when the caller read it already; otherwise it is
-// read from the identity the first time a line needs it.
+// this node's signer id, read before the read or the unit opened; a reader
+// without it shows first versions only, and refuses to compute an at-risk
+// list.
 func newInvitationReader(s *Service, self null.Null[ids.SignerID]) *invitationReader {
 	return &invitationReader{
 		service: s, self: self, memories: map[ids.VaultID]vault.Memory{},
 		accounts: map[ids.VaultID][]*account.Account{}, facts: map[ids.VaultID]vaultFacts{},
+		lists: map[string][]vault.AtRisk{},
 	}
 }
 
@@ -326,25 +341,39 @@ func (r *invitationReader) memory(ctx context.Context, vaultID ids.VaultID) (vau
 // node's own rows, read in the caller's consistent read or unit; any of them
 // that cannot be read or does not fit the node's memory fails the call, so
 // the list is never shorter than the facts make it.
+//
+// The list is computed once per version and reader: a unit that judged an
+// acceptance and then shows its answer computes it once. The memory's
+// versions are indexed by hash once per computation.
 func (r *invitationReader) accountsAtRisk(
 	ctx context.Context, memory vault.Memory, proposed artifacts.VaultManifest,
 ) ([]vault.AtRisk, error) {
+	key := memory.Vault.VaultID.String() + " " + proposed.Hash()
+	if list, computed := r.lists[key]; computed {
+		return list, nil
+	}
+
 	held, err := r.heldAccounts(ctx, memory.Vault.VaultID)
 	if err != nil {
 		return nil, err
 	}
 
-	signing, err := accountsLosingSigning(memory, held, proposed)
+	manifests := memory.Manifests()
+
+	signing, err := accountsLosingSigning(manifests, memory.Removed, held, proposed)
 	if err != nil {
 		return nil, err
 	}
 
-	restorability, err := r.accountsLosingRestorability(ctx, memory, held, proposed)
+	restorability, err := r.accountsLosingRestorability(ctx, memory, manifests, held, proposed)
 	if err != nil {
 		return nil, err
 	}
 
-	return vault.AccountsAtRisk(signing, restorability), nil
+	list := vault.AccountsAtRisk(signing, restorability)
+	r.lists[key] = list
+
+	return list, nil
 }
 
 // heldAccounts is the vault's accounts the node holds, read once per vault.
@@ -371,9 +400,9 @@ func (r *invitationReader) backupFacts(ctx context.Context, vaultID ids.VaultID)
 		return facts, nil
 	}
 
-	self, err := r.selfID(ctx)
-	if err != nil {
-		return vaultFacts{}, err
+	self, known := r.self.Get()
+	if !known {
+		return vaultFacts{}, werr.Wrapf(errorz.BackendFailure, "this signer's id was not read before the read")
 	}
 
 	rounds, err := r.service.backups.ConfirmedRounds(ctx, vaultID)
@@ -392,33 +421,18 @@ func (r *invitationReader) backupFacts(ctx context.Context, vaultID ids.VaultID)
 	return facts, nil
 }
 
-// selfID is this node's signer id, read from the identity once.
-func (r *invitationReader) selfID(ctx context.Context) (ids.SignerID, error) {
-	if self, known := r.self.Get(); known {
-		return self, nil
-	}
-
-	self, err := r.service.self(ctx)
-	if err != nil {
-		return ids.SignerID{}, err
-	}
-
-	r.self = null.From(self.SignerID)
-
-	return self.SignerID, nil
-}
-
 // accountsLosingSigning names the vault's accounts that the proposal would
 // leave unable to sign, each judged under the version its manifest names by
 // hash. An account whose version the memory does not hold fails the read: an
 // empty answer would read as "no account at risk".
 func accountsLosingSigning(
-	memory vault.Memory, held []*account.Account, proposed artifacts.VaultManifest,
+	manifests map[string]artifacts.VaultManifest, removed []vault.RemovedParticipant, held []*account.Account,
+	proposed artifacts.VaultManifest,
 ) ([]ids.AccountID, error) {
 	versions := make([]vault.AccountVersion, 0, len(held))
 
 	for _, stored := range held {
-		version, ok := memory.ManifestOf(stored.Manifest.VaultHash)
+		version, ok := manifests[stored.Manifest.VaultHash]
 		if !ok {
 			return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, vault.ErrIncompleteMemory),
 				"the vault version of account %s is not stored", stored.AccountID)
@@ -427,7 +441,7 @@ func accountsLosingSigning(
 		versions = append(versions, vault.AccountVersion{AccountID: stored.AccountID, Version: version})
 	}
 
-	losing, err := vault.AccountsLosingSigning(versions, proposed, memory.Removed)
+	losing, err := vault.AccountsLosingSigning(versions, proposed, removed)
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "naming the accounts that would lose signing")
 	}
@@ -446,9 +460,12 @@ func accountsLosingSigning(
 //     names; a version the memory does not hold fails the call, as for
 //     signing;
 //   - an account the node does not hold is judged under the version the
-//     certificate file of its newest confirmed round names. A round of such
-//     an account stored without its file, a file that does not decode, names
-//     another account or a version the memory does not hold fails the call;
+//     certificate of its confirmed rounds names. Every one of those rounds
+//     must have run under the same certificate (by its stored hash), and
+//     the newest one's file must be that certificate: rounds that disagree,
+//     a round stored without its file, a file that does not decode, is not
+//     the certificate its round names, names another account or a version
+//     the memory does not hold fail the call;
 //   - a round whose version the memory does not hold fails the call; one
 //     whose version is not a final version of the chain fails it too (the
 //     core refuses it). A round that ran under a final version later than
@@ -460,7 +477,8 @@ func accountsLosingSigning(
 //
 // A vault with no such account lists none without consulting the core.
 func (r *invitationReader) accountsLosingRestorability(
-	ctx context.Context, memory vault.Memory, held []*account.Account, proposed artifacts.VaultManifest,
+	ctx context.Context, memory vault.Memory, manifests map[string]artifacts.VaultManifest,
+	held []*account.Account, proposed artifacts.VaultManifest,
 ) ([]ids.AccountID, error) {
 	facts, err := r.backupFacts(ctx, memory.Vault.VaultID)
 	if err != nil {
@@ -469,7 +487,7 @@ func (r *invitationReader) accountsLosingRestorability(
 
 	chain, later, follows := chainBefore(memory, proposed)
 
-	accounts, err := restorabilityAccounts(memory, held, facts.rounds, later)
+	accounts, err := restorabilityAccounts(manifests, held, facts.rounds, later)
 	if err != nil {
 		return nil, err
 	}
@@ -527,14 +545,15 @@ func chainBefore(
 // do not count. Each case it refuses is listed on
 // accountsLosingRestorability.
 func restorabilityAccounts(
-	memory vault.Memory, held []*account.Account, rounds []backup.ConfirmedRound, later map[string]struct{},
+	manifests map[string]artifacts.VaultManifest, held []*account.Account, rounds []backup.ConfirmedRound,
+	later map[string]struct{},
 ) ([]backup.RestorabilityAccount, error) {
 	roundsOf, order := roundsByAccount(rounds)
 	accounts := make([]backup.RestorabilityAccount, 0, len(held)+len(order))
 	holds := make(map[ids.AccountID]struct{}, len(held))
 
 	for _, stored := range held {
-		judged, err := heldRestorability(memory, stored, roundsOf[stored.AccountID], later)
+		judged, err := heldRestorability(manifests, stored, roundsOf[stored.AccountID], later)
 		if err != nil {
 			return nil, err
 		}
@@ -548,12 +567,12 @@ func restorabilityAccounts(
 			continue
 		}
 
-		own, err := certifiedVersion(memory, accountID, roundsOf[accountID])
+		own, err := certifiedVersion(manifests, accountID, roundsOf[accountID])
 		if err != nil {
 			return nil, err
 		}
 
-		judged, err := restorabilityAccount(memory, accountID, own, roundsOf[accountID], later)
+		judged, err := restorabilityAccount(manifests, accountID, own, roundsOf[accountID], later)
 		if err != nil {
 			return nil, err
 		}
@@ -567,15 +586,16 @@ func restorabilityAccounts(
 // heldRestorability is an account the node holds, judged under the version
 // its manifest names.
 func heldRestorability(
-	memory vault.Memory, stored *account.Account, rounds []backup.ConfirmedRound, later map[string]struct{},
+	manifests map[string]artifacts.VaultManifest, stored *account.Account, rounds []backup.ConfirmedRound,
+	later map[string]struct{},
 ) (backup.RestorabilityAccount, error) {
-	own, ok := memory.ManifestOf(stored.Manifest.VaultHash)
+	own, ok := manifests[stored.Manifest.VaultHash]
 	if !ok {
 		return backup.RestorabilityAccount{}, werr.Wrapf(errors.Join(errorz.BackendFailure, vault.ErrIncompleteMemory),
 			"the vault version of account %s is not stored", stored.AccountID)
 	}
 
-	return restorabilityAccount(memory, stored.AccountID, own, rounds, later)
+	return restorabilityAccount(manifests, stored.AccountID, own, rounds, later)
 }
 
 // roundsByAccount groups the confirmed rounds by account, and names the
@@ -598,10 +618,10 @@ func roundsByAccount(rounds []backup.ConfirmedRound) (map[ids.AccountID][]backup
 // restorabilityAccount is one account judged under its own version with the
 // rounds that count for it.
 func restorabilityAccount(
-	memory vault.Memory, accountID ids.AccountID, own artifacts.VaultManifest, rounds []backup.ConfirmedRound,
-	later map[string]struct{},
+	manifests map[string]artifacts.VaultManifest, accountID ids.AccountID, own artifacts.VaultManifest,
+	rounds []backup.ConfirmedRound, later map[string]struct{},
 ) (backup.RestorabilityAccount, error) {
-	placed, err := restorableRounds(memory, rounds, later)
+	placed, err := restorableRounds(manifests, rounds, later)
 	if err != nil {
 		return backup.RestorabilityAccount{}, err
 	}
@@ -612,12 +632,12 @@ func restorabilityAccount(
 // restorableRounds places an account's confirmed rounds on the versions they
 // ran under, leaving out those that ran under a version in later.
 func restorableRounds(
-	memory vault.Memory, rounds []backup.ConfirmedRound, later map[string]struct{},
+	manifests map[string]artifacts.VaultManifest, rounds []backup.ConfirmedRound, later map[string]struct{},
 ) ([]backup.RestorableRound, error) {
 	placed := make([]backup.RestorableRound, 0, len(rounds))
 
 	for _, round := range rounds {
-		version, ok := memory.ManifestOf(round.VaultHash)
+		version, ok := manifests[round.VaultHash]
 		if !ok {
 			return nil, werr.Wrapf(errors.Join(errorz.BackendFailure, vault.ErrIncompleteMemory),
 				"the vault version backup round %s of account %s ran under is not stored",
@@ -636,26 +656,44 @@ func restorableRounds(
 	return placed, nil
 }
 
-// certifiedVersion is the version an account the node does not hold was
-// made under, as the certificate file of its newest confirmed round names
-// it. rounds is not empty.
-func certifiedVersion(
-	memory vault.Memory, accountID ids.AccountID, rounds []backup.ConfirmedRound,
-) (artifacts.VaultManifest, error) {
-	var none artifacts.VaultManifest
-
+// newestOfOneCertificate is the newest of an account's confirmed rounds,
+// once every round is known to carry a certificate file and to name the same
+// certificate by hash. rounds is not empty.
+func newestOfOneCertificate(accountID ids.AccountID, rounds []backup.ConfirmedRound) (backup.ConfirmedRound, error) {
 	newest := rounds[0]
 
 	for _, round := range rounds {
 		if len(round.CertificateFile) == 0 {
-			return none, werr.Wrapf(errorz.StorageFailure,
+			return newest, werr.Wrapf(errorz.StorageFailure,
 				"backup round %s of account %s, which this signer does not hold, has no certificate file",
 				round.RoundID, accountID)
+		}
+
+		if round.CertificateHash != newest.CertificateHash {
+			return newest, werr.Wrapf(errorz.StorageFailure,
+				"the confirmed backup rounds of account %s ran under different certificates", accountID)
 		}
 
 		if round.RoundID.Compare(newest.RoundID) > 0 {
 			newest = round
 		}
+	}
+
+	return newest, nil
+}
+
+// certifiedVersion is the version an account the node does not hold was
+// made under, as the certificate its confirmed rounds ran under names it.
+// rounds is not empty. Every round must name the same certificate by hash;
+// the newest round's file is decoded and must be that certificate.
+func certifiedVersion(
+	manifests map[string]artifacts.VaultManifest, accountID ids.AccountID, rounds []backup.ConfirmedRound,
+) (artifacts.VaultManifest, error) {
+	var none artifacts.VaultManifest
+
+	newest, err := newestOfOneCertificate(accountID, rounds)
+	if err != nil {
+		return none, err
 	}
 
 	certificate, err := artifacts.DecodeAccountCertificateFile(newest.CertificateFile)
@@ -664,12 +702,17 @@ func certifiedVersion(
 			"the certificate file of backup round %s of account %s does not decode", newest.RoundID, accountID)
 	}
 
+	if certificate.Hash() != newest.CertificateHash {
+		return none, werr.Wrapf(errorz.StorageFailure,
+			"the certificate file of backup round %s is not the certificate the round ran under", newest.RoundID)
+	}
+
 	if ids.AccountID(certificate.AccountID) != accountID {
 		return none, werr.Wrapf(errorz.StorageFailure,
 			"the certificate file of backup round %s names another account than %s", newest.RoundID, accountID)
 	}
 
-	own, ok := memory.ManifestOf(certificate.VaultHash)
+	own, ok := manifests[certificate.VaultHash]
 	if !ok {
 		return none, werr.Wrapf(errors.Join(errorz.BackendFailure, vault.ErrIncompleteMemory),
 			"the vault version account %s was made under is not stored", accountID)

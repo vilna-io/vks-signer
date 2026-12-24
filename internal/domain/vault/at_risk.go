@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -60,6 +61,7 @@ func AccountsLosingSigning(
 
 	seen := make(map[ids.AccountID]struct{}, len(accounts))
 	losing := make([]ids.AccountID, 0, len(accounts))
+	valid := []artifacts.VaultManifest{proposed}
 
 	for _, held := range accounts {
 		if _, repeated := seen[held.AccountID]; repeated {
@@ -68,7 +70,7 @@ func AccountsLosingSigning(
 
 		seen[held.AccountID] = struct{}{}
 
-		if held.Version.Validate() != nil {
+		if !validates(&valid, held.Version) {
 			return nil, werr.Wrapf(ErrInvalidAccountVersion,
 				"the vault version of account %s fails validation", held.AccountID)
 		}
@@ -86,6 +88,30 @@ func AccountsLosingSigning(
 	slices.SortFunc(losing, ids.AccountID.Compare)
 
 	return losing, nil
+}
+
+// maxValidVersions bounds the versions validates remembers.
+const maxValidVersions = 64
+
+// validates reports whether version passes Validate, remembering in valid
+// the versions it found valid, so that a version many accounts share is
+// validated once: equal manifests validate alike.
+func validates(valid *[]artifacts.VaultManifest, version artifacts.VaultManifest) bool {
+	for _, known := range *valid {
+		if reflect.DeepEqual(known, version) {
+			return true
+		}
+	}
+
+	if version.Validate() != nil {
+		return false
+	}
+
+	if len(*valid) < maxValidVersions {
+		*valid = append(*valid, version)
+	}
+
+	return true
 }
 
 // keptHolders returns the signer ids of own's holders that proposed keeps on

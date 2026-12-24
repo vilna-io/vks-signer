@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"reflect"
 	"slices"
 
 	"github.com/gokern/werr/v2"
@@ -17,14 +18,16 @@ type HeldIssues map[ids.SignerID][]uint64
 
 // ConfirmedRound is what a confirmed round of a vault tells about its
 // account's restorability: the version and recovery key set it ran under,
-// the seats whose copies the node holds of it, and the account certificate's
-// file when the node does not hold the account itself (nil otherwise).
+// the seats whose copies the node holds of it, the hash of the account
+// certificate it ran under, and that certificate's file when the node does
+// not hold the account itself (nil otherwise).
 type ConfirmedRound struct {
 	AccountID       ids.AccountID
 	RoundID         ids.RoundID
 	VaultHash       string
 	Keys            []artifacts.RecoveryKeySetEntry
 	Seats           []string
+	CertificateHash string
 	CertificateFile []byte
 }
 
@@ -111,9 +114,10 @@ func AccountsLosingRestorability(
 
 	seen := make(map[ids.AccountID]struct{}, len(accounts))
 	losing := make([]ids.AccountID, 0, len(accounts))
+	known := knownVersions{chain: chain, positions: positions, valid: append(slices.Clone(chain), proposed)}
 
 	for _, account := range accounts {
-		rounds, checkErr := checkAccount(account, ids.VaultID(proposed.VaultID), positions, seen)
+		rounds, checkErr := checkAccount(account, ids.VaultID(proposed.VaultID), &known, seen)
 		if checkErr != nil {
 			return nil, checkErr
 		}
@@ -164,6 +168,54 @@ func follows(next, previous artifacts.VaultManifest) bool {
 		next.PreviousVaultHash == previous.Hash()
 }
 
+// knownVersions is what one call has checked of the versions its accounts
+// and rounds name, so that a version many accounts share is validated and
+// hashed once: the chain's positions, and the versions found valid, the
+// chain and the proposal first. Equal manifests validate alike and have
+// equal hashes, so comparing a version with one already checked stands in
+// for checking it again.
+type knownVersions struct {
+	chain     []artifacts.VaultManifest
+	positions map[string]int
+	valid     []artifacts.VaultManifest
+}
+
+// maxKnownVersions bounds the versions knownVersions remembers beyond the
+// chain and the proposal; a version past it is checked each time.
+const maxKnownVersions = 64
+
+// validates reports whether version passes Validate.
+func (k *knownVersions) validates(version artifacts.VaultManifest) bool {
+	for _, valid := range k.valid {
+		if reflect.DeepEqual(valid, version) {
+			return true
+		}
+	}
+
+	if version.Validate() != nil {
+		return false
+	}
+
+	if len(k.valid) < len(k.chain)+1+maxKnownVersions {
+		k.valid = append(k.valid, version)
+	}
+
+	return true
+}
+
+// position is the position in the chain of the version with version's hash.
+func (k *knownVersions) position(version artifacts.VaultManifest) (int, bool) {
+	for index, final := range k.chain {
+		if reflect.DeepEqual(final, version) {
+			return index, true
+		}
+	}
+
+	position, known := k.positions[version.Hash()]
+
+	return position, known
+}
+
 // positionedRound is a round with the position of its version in the chain.
 type positionedRound struct {
 	round    RestorableRound
@@ -173,7 +225,7 @@ type positionedRound struct {
 // checkAccount checks one account and records it in seen, returning its
 // rounds placed on the chain.
 func checkAccount(
-	account RestorabilityAccount, vaultID ids.VaultID, positions map[string]int, seen map[ids.AccountID]struct{},
+	account RestorabilityAccount, vaultID ids.VaultID, known *knownVersions, seen map[ids.AccountID]struct{},
 ) ([]positionedRound, error) {
 	if _, repeated := seen[account.AccountID]; repeated {
 		return nil, werr.Wrapf(ErrInvalidAccount, "account %s is listed more than once", account.AccountID)
@@ -181,7 +233,7 @@ func checkAccount(
 
 	seen[account.AccountID] = struct{}{}
 
-	if account.Own.Validate() != nil {
+	if !known.validates(account.Own) {
 		return nil, werr.Wrapf(ErrInvalidAccount, "the vault version of account %s fails validation", account.AccountID)
 	}
 
@@ -193,8 +245,8 @@ func checkAccount(
 	rounds := make([]positionedRound, 0, len(account.Rounds))
 
 	for _, round := range account.Rounds {
-		position, known := positions[round.Version.Hash()]
-		if !known {
+		position, inChain := known.position(round.Version)
+		if !inChain {
 			return nil, werr.Wrapf(ErrInvalidAccount,
 				"round %s of account %s ran under a version the chain does not hold", round.RoundID, account.AccountID)
 		}

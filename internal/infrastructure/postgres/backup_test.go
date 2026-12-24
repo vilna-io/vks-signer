@@ -624,8 +624,8 @@ func TestBackupRowsKeepTheirBounds(t *testing.T) {
 }
 
 // The API reads the restorability facts: the held issues of a vault, its
-// own included, and its confirmed rounds with their key sets, held seats and
-// certificate files. It cannot read a copy.
+// own included, and its confirmed rounds with their key sets, held seats,
+// certificate hashes and certificate files. It cannot read a copy.
 func TestTheAPIRoleReadsRestorabilityFacts(t *testing.T) {
 	t.Parallel()
 
@@ -678,11 +678,13 @@ func TestTheAPIRoleReadsRestorabilityFacts(t *testing.T) {
 	want := []backup.ConfirmedRound{
 		{
 			AccountID: held.account, RoundID: roundAt(2), VaultHash: hash, Keys: held.keySet(hash).Entries,
-			Seats: []string{"Z-seat", "a-seat"}, CertificateFile: nil,
+			Seats: []string{"Z-seat", "a-seat"}, CertificateHash: hashOf("certificate " + held.account.String()),
+			CertificateFile: nil,
 		},
 		{
 			AccountID: notHeld.account, RoundID: roundAt(4), VaultHash: hash, Keys: notHeld.keySet(hash).Entries,
-			Seats: []string{"b-seat"}, CertificateFile: []byte("certificate file"),
+			Seats: []string{"b-seat"}, CertificateHash: hashOf("certificate " + notHeld.account.String()),
+			CertificateFile: []byte("certificate file"),
 		},
 	}
 	if want[0].AccountID.Compare(want[1].AccountID) > 0 {
