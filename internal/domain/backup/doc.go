@@ -21,6 +21,8 @@
 // moved forward), ErrVaultJoining, ErrLowerIssue and ErrAccountInAnotherVault
 // (nothing was recorded), and ErrUndecodableKey (a stored recovery key was read
 // and did not decode). Class 3 here: ErrInvalidResult (a stored result is not this
-// package's encoding) and the ErrInvalid<Type> parse refusals of the generated
-// enums. A refusal of a hub message is not an error: it is a Refusal value.
+// package's encoding), ErrInvalidProposal, ErrInvalidChain and
+// ErrInvalidAccount (AccountsLosingRestorability was given input it cannot
+// judge) and the ErrInvalid<Type> parse refusals of the generated enums. A
+// refusal of a hub message is not an error: it is a Refusal value.
 package backup

@@ -1,7 +1,11 @@
 package vault
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
+	"strings"
 
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -113,4 +117,98 @@ func keptHolders(own, proposed artifacts.VaultManifest, removed []RemovedPartici
 	}
 
 	return kept
+}
+
+// AtRisk is one account of the at-risk list an operator confirms before
+// accepting a version, with what the account would lose.
+type AtRisk struct {
+	AccountID ids.AccountID
+	Reason    AtRiskReason
+}
+
+// atRiskListTag opens the text AtRiskHash hashes and names its encoding.
+const atRiskListTag = "vks-accounts-at-risk-v1"
+
+// AccountsAtRisk builds the at-risk list from the accounts that would lose
+// signing (AccountsLosingSigning) and those that would lose restorability:
+// the signing entries first, then the restorability ones, each part ascending
+// by account id. An account in both is listed once, as signing; an account
+// given twice under one reason is listed once. The list is empty, never nil,
+// when nothing is at risk. The inputs are not modified.
+func AccountsAtRisk(signing, restorability []ids.AccountID) []AtRisk {
+	list := make([]AtRisk, 0, len(signing)+len(restorability))
+	listed := make(map[ids.AccountID]struct{}, len(signing)+len(restorability))
+
+	for _, part := range []struct {
+		accounts []ids.AccountID
+		reason   AtRiskReason
+	}{
+		{accounts: signing, reason: AtRiskReasonSigning},
+		{accounts: restorability, reason: AtRiskReasonRestorability},
+	} {
+		sorted := slices.Clone(part.accounts)
+		slices.SortFunc(sorted, ids.AccountID.Compare)
+
+		for _, accountID := range sorted {
+			if _, repeated := listed[accountID]; repeated {
+				continue
+			}
+
+			listed[accountID] = struct{}{}
+			list = append(list, AtRisk{AccountID: accountID, Reason: part.reason})
+		}
+	}
+
+	return list
+}
+
+// AtRiskHash is the hash an operator's acceptance names the at-risk list by:
+// "sha256:" and the lowercase hex SHA-256 of the line
+// "vks-accounts-at-risk-v1" followed by one line "<account id> <reason>" per
+// entry, the id in its lowercase hyphenated form, every line ended by "\n".
+// The entries are hashed in the order of the at-risk list: signing entries
+// first, ascending by account id within a reason. The hash puts a copy of
+// list in that order itself, so one list has one hash whatever order it is
+// given in; the list itself is not modified, and an entry it holds twice is
+// hashed twice (AccountsAtRisk builds a list without such entries). The
+// empty list hashes the first line alone.
+func AtRiskHash(list []AtRisk) string {
+	ordered := slices.Clone(list)
+	slices.SortStableFunc(ordered, func(a, b AtRisk) int {
+		if byReason := cmp.Compare(reasonRank(a.Reason), reasonRank(b.Reason)); byReason != 0 {
+			return byReason
+		}
+
+		return a.AccountID.Compare(b.AccountID)
+	})
+
+	var text strings.Builder
+
+	text.WriteString(atRiskListTag)
+	text.WriteByte('\n')
+
+	for _, entry := range ordered {
+		text.WriteString(entry.AccountID.String())
+		text.WriteByte(' ')
+		text.WriteString(entry.Reason.String())
+		text.WriteByte('\n')
+	}
+
+	sum := sha256.Sum256([]byte(text.String()))
+
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// reasonRank is reason's place in the at-risk list, the order the enum
+// declares: signing first, then restorability. A value outside the enum goes
+// after every reason.
+func reasonRank(reason AtRiskReason) int {
+	reasons := AtRiskReasonValues()
+
+	rank := slices.Index(reasons, reason)
+	if rank < 0 {
+		return len(reasons)
+	}
+
+	return rank
 }

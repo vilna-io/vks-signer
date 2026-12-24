@@ -32,3 +32,19 @@ var ErrRoundNotInState = errors.New("the backup round is not in the state the mo
 // not decode. The read itself succeeded, so the failure is the row's and not
 // the database's.
 var ErrUndecodableKey = errors.New("a stored recovery key does not decode")
+
+// ErrInvalidProposal reports a proposed vault version AccountsLosingRestorability
+// cannot judge: it fails validation or does not follow the last version of
+// the chain it was given.
+var ErrInvalidProposal = errors.New("the proposed vault version cannot be judged for restorability")
+
+// ErrInvalidChain reports a chain of final versions AccountsLosingRestorability
+// cannot judge against: it is empty, one of its versions fails validation or
+// belongs to another vault, or a version does not follow the one before it.
+var ErrInvalidChain = errors.New("the chain of final vault versions cannot be judged")
+
+// ErrInvalidAccount reports an account AccountsLosingRestorability cannot
+// judge: its own version fails validation or belongs to another vault, it is
+// given twice, or one of its rounds ran under a version the chain does not
+// hold.
+var ErrInvalidAccount = errors.New("an account's restorability cannot be judged")
