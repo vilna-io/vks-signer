@@ -44,11 +44,11 @@ func TestOnlyCopiesThatPassAreAttested(t *testing.T) {
 	round := live.started(t)
 	honest := live.copyOf(t, alice, round)
 	own := ownCopy(t, round)
-	otherRound := live.copyWith(t, alice, round, copyMaking{change: func(b *artifacts.ShareBackup) {
+	otherRound := live.copyWith(t, alice, round, backuptest.CopyMaking{Change: func(b *artifacts.ShareBackup) {
 		b.RoundID = backuptest.RoundID(t, live.clock.now()).UUID()
 	}})
-	failing := live.copyWith(t, alice, round, copyMaking{labelSeat: live.seatOf(t, live.self)})
-	removed := live.copyWith(t, carol, round, copyMaking{seat: removedSeat})
+	failing := live.copyWith(t, alice, round, backuptest.CopyMaking{LabelSeat: live.seatOf(t, live.self)})
+	removed := live.copyWith(t, carol, round, backuptest.CopyMaking{Seat: removedSeat})
 
 	library := &verifyLibrary{Library: live.self.Backend}
 	withLibrary := func(p *backupservice.RoundsParams) { p.Library = library }
@@ -76,7 +76,7 @@ func TestARefusedCopyLeavesTheOthersAttested(t *testing.T) {
 	alice, carol := live.all[0], live.all[2]
 	round := live.started(t)
 
-	refused := live.copyWith(t, alice, round, copyMaking{labelSeat: live.seatOf(t, carol)})
+	refused := live.copyWith(t, alice, round, backuptest.CopyMaking{LabelSeat: live.seatOf(t, carol)})
 	honest := live.copyOf(t, carol, round)
 	own := ownCopy(t, round)
 	library := &verifyLibrary{Library: live.self.Backend}
@@ -101,7 +101,7 @@ func TestTwoValidCopiesForOneSeatKeepNeither(t *testing.T) {
 	round := live.started(t)
 
 	first := live.copyOf(t, alice, round)
-	second := live.copyWith(t, alice, round, copyMaking{change: func(b *artifacts.ShareBackup) {
+	second := live.copyWith(t, alice, round, backuptest.CopyMaking{Change: func(b *artifacts.ShareBackup) {
 		b.CreatedAtUnixMs--
 	}})
 	require.NotEqual(t, first.Canonical, second.Canonical)
@@ -143,7 +143,7 @@ func TestALaterCopyWithAnotherOwnPublicShareIsNotAttested(t *testing.T) {
 
 	for attempt := range 3 {
 		round := live.started(t)
-		forged := live.copyWith(t, alice, round, copyMaking{share: other.Shares[alice.ID]})
+		forged := live.copyWith(t, alice, round, backuptest.CopyMaking{Share: other.Shares[alice.ID]})
 		carolCopy := live.copyOf(t, carol, round)
 		frame := copiesFrame(round, forged, ownCopy(t, round), carolCopy)
 
@@ -189,7 +189,7 @@ func TestTwoCopiesOfAPinnedSeatOneContradictingKeepNeither(t *testing.T) {
 		map[string]pairing.SignedArtifact{live.seatOf(t, alice): pinned})
 
 	round := live.started(t)
-	forged := live.copyWith(t, alice, round, copyMaking{share: other.Shares[alice.ID]})
+	forged := live.copyWith(t, alice, round, backuptest.CopyMaking{Share: other.Shares[alice.ID]})
 	honest := live.copyOf(t, alice, round)
 	own := ownCopy(t, round)
 	library := &verifyLibrary{Library: live.self.Backend}
@@ -248,7 +248,7 @@ func TestTheOwnSeatsCopyMustCarryTheShareTheNodeHolds(t *testing.T) {
 	other := live.otherAccount(t)
 	round := live.started(t)
 
-	forged := live.copyWith(t, live.self, round, copyMaking{share: other.Shares[live.self.ID]})
+	forged := live.copyWith(t, live.self, round, backuptest.CopyMaking{Share: other.Shares[live.self.ID]})
 	honest := live.copyOf(t, alice, round)
 	library := &verifyLibrary{Library: live.self.Backend}
 
@@ -387,7 +387,7 @@ func TestNoCopyPassesSoNothingIsAttested(t *testing.T) {
 	alice := live.all[0]
 	round := live.started(t)
 
-	failing := live.copyWith(t, alice, round, copyMaking{labelSeat: live.seatOf(t, live.self)})
+	failing := live.copyWith(t, alice, round, backuptest.CopyMaking{LabelSeat: live.seatOf(t, live.self)})
 	signer := &attestationSigner{Signer: live.self.Custodian}
 
 	outcome := live.verify(t, copiesFrame(round, badSignature(ownCopy(t, round)), failing),
@@ -459,7 +459,7 @@ func TestAPinIsWrittenOnlyFromAVerifiedCopy(t *testing.T) {
 	alice := live.all[0]
 	round := live.started(t)
 
-	failing := live.copyWith(t, alice, round, copyMaking{labelSeat: live.seatOf(t, live.self)})
+	failing := live.copyWith(t, alice, round, backuptest.CopyMaking{LabelSeat: live.seatOf(t, live.self)})
 	requireRefused(t, live.verify(t, copiesFrame(round, failing)), backup.RefusalNothingVerified)
 	require.Empty(t, live.pinsOf(t, live.account.ID))
 
@@ -711,9 +711,8 @@ func TestAMalformedShareBackupsIsRefusedWithoutAPanic(t *testing.T) {
 
 	repeated := make([]pairing.SignedArtifact, 0, 5)
 	for shift := range 5 {
-		repeated = append(repeated, live.copyWith(t, alice, round, copyMaking{change: func(b *artifacts.ShareBackup) {
-			b.CreatedAtUnixMs -= int64(shift)
-		}}))
+		earlier := backuptest.CopyMaking{Change: func(b *artifacts.ShareBackup) { b.CreatedAtUnixMs -= int64(shift) }}
+		repeated = append(repeated, live.copyWith(t, alice, round, earlier))
 	}
 
 	oversized := pairing.SignedArtifact{

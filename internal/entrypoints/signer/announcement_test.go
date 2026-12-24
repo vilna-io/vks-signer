@@ -172,7 +172,10 @@ func TestTheAnnouncementCarriesAccountBackup(t *testing.T) {
 
 // The backup plane takes part in share backups because the build's hello
 // announces them, and only then: an announcement without the capability
-// leaves the plane silent.
+// leaves the plane silent. This pins the wiring of the one switch, the
+// parameter the plane is composed with; what the switch turns on is pinned
+// end to end by the session test of a backup round
+// (TestABackupRoundRunsThroughASession).
 func TestTheBackupPlaneIsEnabledByTheAnnouncement(t *testing.T) {
 	t.Parallel()
 

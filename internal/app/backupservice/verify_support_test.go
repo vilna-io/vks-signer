@@ -42,76 +42,30 @@ func (w *world) started(t *testing.T) backup.Round {
 	return round
 }
 
-// copyMaking is how copyWith makes a holder's copy: for seat (its own seat
-// in the world's version when empty), from share (the holder's
-// share of the world's account when nil), encrypted under the label of
-// labelSeat (its own seat when empty), with change applied to the copy
-// before it is signed.
-type copyMaking struct {
-	// seat, when set, is the seat the copy names, held or not.
-	seat      string
-	share     mpc.Material
-	labelSeat string
-	change    func(*artifacts.ShareBackup)
-}
-
 // copyOf is party's honest copy of its share for round, made and signed by
 // party itself under the world's current version.
 func (w *world) copyOf(t *testing.T, party backuptest.Party, round backup.Round) pairing.SignedArtifact {
 	t.Helper()
 
-	return w.copyWith(t, party, round, copyMaking{seat: "", share: nil, labelSeat: "", change: nil})
+	return w.copyWith(t, party, round, backuptest.CopyMaking{})
 }
 
-// copyWith is party's copy for round made as making says, signed by party.
+// copyWith is party's copy for round made as making says, signed by party:
+// the round's version, hashes, account and time come from the world, the
+// seat, share, label seat and change from making.
 func (w *world) copyWith(
-	t *testing.T, party backuptest.Party, round backup.Round, making copyMaking,
+	t *testing.T, party backuptest.Party, round backup.Round, making backuptest.CopyMaking,
 ) pairing.SignedArtifact {
 	t.Helper()
 
-	seat := making.seat
-	if seat == "" {
-		var seated bool
+	making.Version = w.current
+	making.VaultHash = round.VaultHash
+	making.KeySet = round.KeySet
+	making.Account = w.account
+	making.RoundID = round.RoundID
+	making.CreatedAt = w.clock.now()
 
-		seat, seated = w.current.SeatOf(party.ID.UUID())
-		require.True(t, seated, "the party holds no seat in the world's version")
-	}
-
-	share := making.share
-	if share == nil {
-		share = w.account.Shares[party.ID]
-	}
-
-	labelSeat := making.labelSeat
-	if labelSeat == "" {
-		labelSeat = seat
-	}
-
-	setHash := round.KeySet.Hash()
-
-	label, err := artifacts.BackupLabel(w.vaultID.UUID(), w.account.ID.UUID(), labelSeat, round.VaultHash, setHash)
-	require.NoError(t, err)
-
-	encrypted, err := party.Backend.EncryptShare(t.Context(), mpc.EncryptShareRequest{
-		Leaves: mpc.BackupLeaves{Version: w.current, KeySet: round.KeySet}, Label: label,
-	}, share)
-	require.NoError(t, err)
-
-	value := artifacts.ShareBackup{
-		Version: 0, VaultID: w.vaultID.UUID(), AccountID: w.account.ID.UUID(), Seat: seat,
-		SignerID: party.ID.UUID(), VaultHash: round.VaultHash, KeySetHash: setHash, RoundID: round.RoundID.UUID(),
-		OwnPublicShare: encrypted.OwnPublicShare, PublicShare: encrypted.PublicShare,
-		Ciphertext: encrypted.Ciphertext, CreatedAtUnixMs: w.clock.now().UnixMilli(), IdentitySignature: nil,
-	}
-
-	if making.change != nil {
-		making.change(&value)
-	}
-
-	signed, err := party.Custodian.SignShareBackup(t.Context(), value)
-	require.NoError(t, err)
-
-	return pairing.SignedArtifact{Canonical: signed.Canonical, IdentitySignature: signed.IdentitySignature}
+	return backuptest.ShareCopy(t, party, making)
 }
 
 // ownCopy is the node's own copy of round, as it published it.

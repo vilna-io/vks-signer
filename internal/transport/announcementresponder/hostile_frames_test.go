@@ -138,12 +138,20 @@ func connectedOverTheWire(t *testing.T) (*relaytest.Relay, *harness) {
 }
 
 // awaitUnsupportedOnTheWire reads what the signer sent until want
-// UNSUPPORTED_MESSAGE answers have arrived.
+// UNSUPPORTED_MESSAGE answers have arrived, within wireWait: heartbeats keep
+// every single read inside its patience, so only an overall deadline ends
+// the wait for answers that never come.
 func awaitUnsupportedOnTheWire(t *testing.T, relay *relaytest.Relay, want int) {
 	t.Helper()
 
+	deadline := time.Now().Add(wireWait)
+
 	seen := 0
 	for seen < want {
+		if !time.Now().Before(deadline) {
+			t.Fatalf("the signer sent %d of %d unsupported answers", seen, want)
+		}
+
 		frame := relay.Receive(t)
 		if frame.WhichPayload() == relayv1.SignerFrame_ProtocolError_case &&
 			frame.GetProtocolError().GetCode() == relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE {

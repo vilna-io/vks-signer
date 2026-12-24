@@ -118,15 +118,15 @@ func TestABackupRoundRunsThroughASession(t *testing.T) {
 			continue
 		}
 
-		keys = append(keys, backuptest.Announce(t, party, vaultID, 1, []uint64{1}, recoveryPublicKey(t, party),
-			time.Now()))
+		publicKey := backuptest.RecoveryPublicKey(t, party)
+		keys = append(keys, backuptest.Announce(t, party, vaultID, 1, []uint64{1}, publicKey, time.Now()))
 	}
 
 	start := pairing.BackupFrame{
 		Class: pairing.BackupClassRoundStart, AccountID: certified.ID,
 		RoundID: ids.RoundID(uuid.Must(uuid.NewV7())), VaultHash: version.Hash(), RecoveryKeys: keys,
 	}
-	keySet := recoveryKeySet(t, version, parties, keys)
+	keySet := backuptest.KeySet(t, version, parties, keys)
 
 	relay.Send(t, relaytest.BackupRoundStartFrame(start, time.Now().Add(time.Hour)))
 
@@ -134,7 +134,7 @@ func TestABackupRoundRunsThroughASession(t *testing.T) {
 	ownCopy := pairing.SignedArtifact{
 		Canonical: published.GetCanonical(), IdentitySignature: published.GetIdentitySignature(),
 	}
-	requireOwnCopy(t, ownCopy, self, start, keySet)
+	requireOwnCopy(t, ownCopy, parties, self, version, certified, start, keySet)
 
 	// The copies: each holder's own, the node's as it published it.
 	copies := make([]pairing.SignedArtifact, 0, len(parties))
@@ -146,7 +146,10 @@ func TestABackupRoundRunsThroughASession(t *testing.T) {
 			continue
 		}
 
-		copies = append(copies, holderCopy(t, party, version, certified, keySet, start.RoundID))
+		copies = append(copies, backuptest.ShareCopy(t, party, backuptest.CopyMaking{
+			Version: version, VaultHash: start.VaultHash, KeySet: keySet, Account: certified, RoundID: start.RoundID,
+			Seat: "", Share: nil, LabelSeat: "", Change: nil, CreatedAt: time.Now(),
+		}))
 	}
 
 	relay.Send(t, relaytest.ShareBackupsFrame(pairing.BackupFrame{
@@ -175,7 +178,10 @@ func TestABackupRoundRunsThroughASession(t *testing.T) {
 			continue
 		}
 
-		attestations = append(attestations, holderAttestation(t, party, version, start, keySet, refs))
+		attestations = append(attestations, backuptest.Attestation(t, party, backuptest.AttestationMaking{
+			VaultID: vaultID, AccountID: start.AccountID, VaultHash: start.VaultHash, KeySetHash: keySet.Hash(),
+			RoundID: start.RoundID, Refs: refs, Change: nil, CreatedAt: time.Now(),
+		}))
 	}
 
 	relay.Send(t, relaytest.BackupRoundResultFrame(pairing.BackupFrame{
@@ -257,14 +263,19 @@ func workerHandle(t *testing.T, database *pgtest.Database) postgres.Handle {
 	return postgres.NewHandle(pool)
 }
 
+// wireWait bounds a wait for a frame on the real wire as a whole: heartbeats
+// keep every single read inside its patience, so a frame that never comes
+// would otherwise be waited for until the test binary's own timeout.
+const wireWait = 4 * patience
+
 // awaitSignerFrame reads what the signer sent, heartbeats and all, until a
-// frame that has the payload arrives.
+// frame that has the payload arrives, within wireWait.
 func awaitSignerFrame(
 	t *testing.T, relay *relaytest.Relay, has func(*relayv1.SignerFrame) bool,
 ) *relayv1.SignerFrame {
 	t.Helper()
 
-	deadline := time.Now().Add(4 * patience)
+	deadline := time.Now().Add(wireWait)
 
 	for time.Now().Before(deadline) {
 		frame := relay.Receive(t)
@@ -276,98 +287,6 @@ func awaitSignerFrame(
 	t.Fatal("the signer never sent the frame awaited")
 
 	return nil
-}
-
-// recoveryPublicKey is a fresh recovery public key of party's library; the
-// private half is zeroed at once.
-func recoveryPublicKey(t *testing.T, party backuptest.Party) []byte {
-	t.Helper()
-
-	public, private, err := party.Backend.GenerateRecoveryKey(t.Context())
-	require.NoError(t, err)
-	private.Zero()
-
-	return public
-}
-
-// recoveryKeySet is the set a holder builds from keys under version, built
-// here the same way.
-func recoveryKeySet(
-	t *testing.T, version artifacts.VaultManifest, parties []backuptest.Party, keys []pairing.SignedArtifact,
-) artifacts.RecoveryKeySet {
-	t.Helper()
-
-	attributed := make([]artifacts.AttributedRecoveryKey, 0, len(keys))
-
-	for _, signed := range keys {
-		key, err := artifacts.DecodeRecoveryKey(signed.Canonical)
-		require.NoError(t, err)
-
-		key.IdentitySignature = signed.IdentitySignature
-
-		index := slices.IndexFunc(parties, func(p backuptest.Party) bool { return p.ID.UUID() == key.SignerID })
-		require.GreaterOrEqual(t, index, 0)
-
-		attributed = append(attributed, artifacts.AttributedRecoveryKey{
-			Key: key, IdentityPublicKey: parties[index].Identity.IdentityPublicKey,
-		})
-	}
-
-	set, err := artifacts.NewRecoveryKeySet(version, attributed)
-	require.NoError(t, err)
-
-	return *set
-}
-
-// holderCopy is party's own copy of its share of certified for the round,
-// encrypted to keySet on party's own backend and signed by party.
-func holderCopy(
-	t *testing.T, party backuptest.Party, version artifacts.VaultManifest, certified backuptest.Account,
-	keySet artifacts.RecoveryKeySet, roundID ids.RoundID,
-) pairing.SignedArtifact {
-	t.Helper()
-
-	seat, seated := version.SeatOf(party.ID.UUID())
-	require.True(t, seated)
-
-	label, err := artifacts.BackupLabel(version.VaultID, certified.ID.UUID(), seat, version.Hash(), keySet.Hash())
-	require.NoError(t, err)
-
-	encrypted, err := party.Backend.EncryptShare(t.Context(), mpc.EncryptShareRequest{
-		Leaves: mpc.BackupLeaves{Version: version, KeySet: keySet}, Label: label,
-	}, certified.Shares[party.ID])
-	require.NoError(t, err)
-
-	signed, err := party.Custodian.SignShareBackup(t.Context(), artifacts.ShareBackup{
-		Version: 0, VaultID: version.VaultID, AccountID: certified.ID.UUID(), Seat: seat,
-		SignerID: party.ID.UUID(), VaultHash: version.Hash(), KeySetHash: keySet.Hash(), RoundID: roundID.UUID(),
-		OwnPublicShare: encrypted.OwnPublicShare, PublicShare: encrypted.PublicShare,
-		Ciphertext: encrypted.Ciphertext, CreatedAtUnixMs: time.Now().UnixMilli(), IdentitySignature: nil,
-	})
-	require.NoError(t, err)
-
-	return pairing.SignedArtifact{Canonical: signed.Canonical, IdentitySignature: signed.IdentitySignature}
-}
-
-// holderAttestation is party's own signed attestation of the round listing
-// refs, paired with party's identity key.
-func holderAttestation(
-	t *testing.T, party backuptest.Party, version artifacts.VaultManifest, start pairing.BackupFrame,
-	keySet artifacts.RecoveryKeySet, refs []artifacts.BackupRef,
-) pairing.SignedBackupAttestation {
-	t.Helper()
-
-	signed, err := party.Custodian.SignBackupAttestation(t.Context(), artifacts.BackupAttestation{
-		Version: 0, VaultID: version.VaultID, AccountID: start.AccountID.UUID(), VaultHash: start.VaultHash,
-		KeySetHash: keySet.Hash(), RoundID: start.RoundID.UUID(), SignerID: party.ID.UUID(),
-		Backups: refs, CreatedAtUnixMs: time.Now().UnixMilli(), IdentitySignature: nil,
-	})
-	require.NoError(t, err)
-
-	return pairing.SignedBackupAttestation{
-		Canonical: signed.Canonical, IdentitySignature: signed.IdentitySignature,
-		IdentityPublicKey: bytes.Clone(party.Identity.IdentityPublicKey),
-	}
 }
 
 // requireOwnRecoveryKey checks that signed is the node's first recovery key
@@ -386,9 +305,14 @@ func requireOwnRecoveryKey(t *testing.T, signed pairing.SignedArtifact, self bac
 }
 
 // requireOwnCopy checks that signed is the node's copy of its own seat for
-// the round start names, under keySet, signed with its identity.
+// the round start names, under keySet, signed with its identity: the seat is
+// the node's seat in version, the own public share is the public part of the
+// node's share of certified as another holder's library derives it from the
+// fixture's share, and another holder's library verifies the ciphertext
+// against that share and the account's key.
 func requireOwnCopy(
-	t *testing.T, signed pairing.SignedArtifact, self backuptest.Party, start pairing.BackupFrame,
+	t *testing.T, signed pairing.SignedArtifact, parties []backuptest.Party, self backuptest.Party,
+	version artifacts.VaultManifest, certified backuptest.Account, start pairing.BackupFrame,
 	keySet artifacts.RecoveryKeySet,
 ) {
 	t.Helper()
@@ -399,11 +323,32 @@ func requireOwnCopy(
 	copied.IdentitySignature = signed.IdentitySignature
 	require.NoError(t, copied.Verify(self.Identity.IdentityPublicKey))
 	require.Equal(t, self.ID.UUID(), copied.SignerID)
+	require.Equal(t, version.VaultID, copied.VaultID)
 	require.Equal(t, start.AccountID.UUID(), copied.AccountID)
 	require.Equal(t, start.RoundID.UUID(), copied.RoundID)
 	require.Equal(t, start.VaultHash, copied.VaultHash)
 	require.Equal(t, keySet.Hash(), copied.KeySetHash)
-	require.NotEmpty(t, copied.Ciphertext)
+
+	seat, seated := version.SeatOf(self.ID.UUID())
+	require.True(t, seated)
+	require.Equal(t, seat, copied.Seat, "the copy names a seat other than the node's")
+
+	index := slices.IndexFunc(parties, func(p backuptest.Party) bool { return p.ID != self.ID })
+	other := parties[index]
+
+	ownPublicShare, err := other.Backend.OwnPublicShare(t.Context(), certified.Shares[self.ID])
+	require.NoError(t, err)
+	require.Equal(t, ownPublicShare, copied.OwnPublicShare,
+		"the copy's own public share is not the public part of the node's share")
+
+	label, err := artifacts.BackupLabel(version.VaultID, certified.ID.UUID(), seat, start.VaultHash, keySet.Hash())
+	require.NoError(t, err)
+
+	require.NoError(t, other.Backend.VerifyShare(t.Context(), mpc.VerifyShareRequest{
+		Leaves: mpc.BackupLeaves{Version: version, KeySet: keySet}, Label: label,
+		OwnPublicShare: ownPublicShare, PublicShare: copied.PublicShare,
+		AccountPublicKey: certified.Certificate.PublicKey, Ciphertext: copied.Ciphertext,
+	}), "another holder's library refused the node's copy")
 }
 
 // requireOwnAttestation checks that wire is the node's attestation of the

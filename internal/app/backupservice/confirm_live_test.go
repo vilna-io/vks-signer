@@ -216,7 +216,7 @@ func TestResultsAreAppliedInRoundOrder(t *testing.T) {
 	// Alice raises her recovery key, so the next round runs under another
 	// key set and makes the account restorable under another target.
 	live.clock.advance(backup.IssueRaiseInterval + time.Minute)
-	live.announced[alice.ID] = live.announce(t, alice, live.vaultID, 2, recoveryPublicKey(t, alice))
+	live.announced[alice.ID] = live.announce(t, alice, live.vaultID, 2, backuptest.RecoveryPublicKey(t, alice))
 
 	second := live.attestedWith(t, alice, live.self)
 	require.NotEqual(t, first.Target().Key(), second.Target().Key())
@@ -318,7 +318,7 @@ func TestAnOwnFailureThenTheRepeatConfirms(t *testing.T) {
 	// account's and its confirmation writes an event: the audit chain is
 	// reached.
 	live.clock.advance(backup.IssueRaiseInterval + time.Minute)
-	live.announced[alice.ID] = live.announce(t, alice, live.vaultID, 2, recoveryPublicKey(t, alice))
+	live.announced[alice.ID] = live.announce(t, alice, live.vaultID, 2, backuptest.RecoveryPublicKey(t, alice))
 
 	round := live.started(t)
 	copies := copiesFrame(round, live.copyOf(t, alice, round), ownCopy(t, round))

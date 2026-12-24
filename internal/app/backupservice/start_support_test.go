@@ -166,7 +166,8 @@ func newWorld(t *testing.T) *world {
 
 	for _, party := range holders {
 		if party.ID != base.self.ID {
-			built.announced[party.ID] = built.announce(t, party, built.vaultID, 1, recoveryPublicKey(t, party))
+			built.announced[party.ID] = built.announce(t, party, built.vaultID, 1,
+				backuptest.RecoveryPublicKey(t, party))
 		}
 	}
 
@@ -198,7 +199,7 @@ func newNewcomerWorld(t *testing.T) *world {
 	built.own = built.issueOwnKey(t)
 
 	for _, party := range holders[:2] {
-		built.announced[party.ID] = built.announce(t, party, built.vaultID, 1, recoveryPublicKey(t, party))
+		built.announced[party.ID] = built.announce(t, party, built.vaultID, 1, backuptest.RecoveryPublicKey(t, party))
 	}
 
 	return built
@@ -217,7 +218,7 @@ func (w *world) succeed(t *testing.T) {
 	w.current = entry.Manifest
 	w.members = []backuptest.Party{alice, w.self, dave}
 	delete(w.announced, carol.ID)
-	w.announced[dave.ID] = w.announce(t, dave, w.vaultID, 1, recoveryPublicKey(t, dave))
+	w.announced[dave.ID] = w.announce(t, dave, w.vaultID, 1, backuptest.RecoveryPublicKey(t, dave))
 }
 
 // issueOwnKey runs the node's key pass and returns its key of the vault.
@@ -246,18 +247,6 @@ func (w *world) announce(
 	}
 
 	return backuptest.Announce(t, party, vaultID, issue, held, publicKey, w.clock.now())
-}
-
-// recoveryPublicKey is a fresh recovery public key of party's library; the
-// private half is zeroed at once.
-func recoveryPublicKey(t *testing.T, party backuptest.Party) []byte {
-	t.Helper()
-
-	public, private, err := party.Backend.GenerateRecoveryKey(t.Context())
-	require.NoError(t, err)
-	private.Zero()
-
-	return public
 }
 
 // ownAnnouncement is the node's own announcement as a frame carries it.
@@ -330,29 +319,10 @@ func certificateFrame(certificate *artifacts.AccountCertificate) *pairing.Certif
 
 // keySet is the set the node builds from the frame's keys under its current
 // version, built here the same way.
-func (w *world) keySet(t *testing.T, frame pairing.BackupFrame) *artifacts.RecoveryKeySet {
+func (w *world) keySet(t *testing.T, frame pairing.BackupFrame) artifacts.RecoveryKeySet {
 	t.Helper()
 
-	attributed := make([]artifacts.AttributedRecoveryKey, 0, len(frame.RecoveryKeys))
-
-	for _, signed := range frame.RecoveryKeys {
-		key, err := artifacts.DecodeRecoveryKey(signed.Canonical)
-		require.NoError(t, err)
-
-		key.IdentitySignature = signed.IdentitySignature
-
-		index := slices.IndexFunc(w.all, func(p backuptest.Party) bool { return p.ID.UUID() == key.SignerID })
-		require.GreaterOrEqual(t, index, 0)
-
-		attributed = append(attributed, artifacts.AttributedRecoveryKey{
-			Key: key, IdentityPublicKey: w.all[index].Identity.IdentityPublicKey,
-		})
-	}
-
-	set, err := artifacts.NewRecoveryKeySet(w.current, attributed)
-	require.NoError(t, err)
-
-	return set
+	return backuptest.KeySet(t, w.current, w.all, frame.RecoveryKeys)
 }
 
 // start runs Start with the service composed with options, at the world's

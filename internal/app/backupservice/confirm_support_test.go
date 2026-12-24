@@ -69,23 +69,11 @@ func (w *world) attestationBy(
 ) pairing.SignedBackupAttestation {
 	t.Helper()
 
-	value := artifacts.BackupAttestation{
-		Version: 0, VaultID: w.vaultID.UUID(), AccountID: round.AccountID.UUID(), VaultHash: round.VaultHash,
-		KeySetHash: round.KeySet.Hash(), RoundID: round.RoundID.UUID(), SignerID: party.ID.UUID(),
-		Backups: refs, CreatedAtUnixMs: w.clock.now().UnixMilli(), IdentitySignature: nil,
-	}
-
-	if change != nil {
-		change(&value)
-	}
-
-	signed, err := party.Custodian.SignBackupAttestation(t.Context(), value)
-	require.NoError(t, err)
-
-	return pairing.SignedBackupAttestation{
-		Canonical: signed.Canonical, IdentitySignature: signed.IdentitySignature,
-		IdentityPublicKey: bytes.Clone(party.Identity.IdentityPublicKey),
-	}
+	return backuptest.Attestation(t, party, backuptest.AttestationMaking{
+		VaultID: w.vaultID, AccountID: round.AccountID, VaultHash: round.VaultHash,
+		KeySetHash: round.KeySet.Hash(), RoundID: round.RoundID, Refs: refs, Change: change,
+		CreatedAt: w.clock.now(),
+	})
 }
 
 // ownAttestation is the node's own stored attestation of round as a result

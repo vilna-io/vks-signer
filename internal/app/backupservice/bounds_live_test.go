@@ -102,7 +102,7 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 			// round and stored nowhere.
 			unstarted := backup.Round{
 				AccountID: live.account.ID, RoundID: frame.RoundID, VaultHash: frame.VaultHash,
-				KeySet: *live.keySet(t, frame),
+				KeySet: live.keySet(t, frame),
 			}
 			requireRefused(t, live.verify(t, copiesFrame(unstarted,
 				live.copyOf(t, alice, unstarted), live.copyOf(t, carol, unstarted))), backup.RefusalNoStart)
@@ -137,9 +137,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 			live.clock.advance(backup.IssueRaiseInterval + time.Hour)
 
 			held := heldWindow(issue)
-			first := backuptest.Announce(t, alice, live.vaultID, issue, held, recoveryPublicKey(t, alice),
+			first := backuptest.Announce(t, alice, live.vaultID, issue, held, backuptest.RecoveryPublicKey(t, alice),
 				live.clock.now())
-			second := backuptest.Announce(t, alice, live.vaultID, issue, held, recoveryPublicKey(t, alice),
+			second := backuptest.Announce(t, alice, live.vaultID, issue, held, backuptest.RecoveryPublicKey(t, alice),
 				live.clock.now())
 
 			requirePublished(t, live.start(t,
@@ -260,7 +260,7 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 		frame := unknown()
 		round := backup.Round{
 			AccountID: frame.AccountID, RoundID: frame.RoundID, VaultHash: frame.VaultHash,
-			VaultID: live.vaultID, KeySet: *live.keySet(t, frame),
+			VaultID: live.vaultID, KeySet: live.keySet(t, frame),
 		}
 		alicesCopy := live.copyOf(t, live.members[0], round)
 		copied, err := artifacts.DecodeShareBackup(alicesCopy.Canonical)
@@ -298,7 +298,7 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 
 			bobsCopy := live.copyOf(t, bob, round)
 			if index%2 == 1 {
-				bobsCopy = live.copyWith(t, bob, round, copyMaking{share: other.Shares[bob.ID]})
+				bobsCopy = live.copyWith(t, bob, round, backuptest.CopyMaking{Share: other.Shares[bob.ID]})
 			}
 
 			attested := live.verify(t, copiesFrame(round, live.copyOf(t, alice, round), bobsCopy))

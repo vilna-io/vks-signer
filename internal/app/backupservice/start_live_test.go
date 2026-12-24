@@ -204,7 +204,7 @@ func TestAKeySetWithAForeignKeyIsRefused(t *testing.T) {
 	live := newWorld(t)
 	alice, carol, erin := live.all[0], live.all[2], live.all[4]
 
-	shared := recoveryPublicKey(t, alice)
+	shared := backuptest.RecoveryPublicKey(t, alice)
 	announcedCarol := live.announced[carol.ID]
 
 	foreignSignature := pairing.SignedArtifact{
@@ -213,7 +213,7 @@ func TestAKeySetWithAForeignKeyIsRefused(t *testing.T) {
 
 	cases := map[string][]pairing.SignedArtifact{
 		"a non-participant's key": live.keysWith(map[ids.SignerID]pairing.SignedArtifact{
-			carol.ID: live.announce(t, erin, live.vaultID, 1, recoveryPublicKey(t, erin)),
+			carol.ID: live.announce(t, erin, live.vaultID, 1, backuptest.RecoveryPublicKey(t, erin)),
 		}),
 		"a key signed by another identity": live.keysWith(map[ids.SignerID]pairing.SignedArtifact{
 			carol.ID: foreignSignature,
@@ -224,7 +224,8 @@ func TestAKeySetWithAForeignKeyIsRefused(t *testing.T) {
 			carol.ID: live.announce(t, carol, live.vaultID, 1, shared),
 		}),
 		"a key of another vault": live.keysWith(map[ids.SignerID]pairing.SignedArtifact{
-			carol.ID: live.announce(t, carol, ids.VaultID(uuid.Must(uuid.NewV7())), 1, recoveryPublicKey(t, carol)),
+			carol.ID: live.announce(t, carol, ids.VaultID(uuid.Must(uuid.NewV7())), 1,
+				backuptest.RecoveryPublicKey(t, carol)),
 		}),
 	}
 
@@ -257,7 +258,7 @@ func TestAReplayedAnnouncementIsRefused(t *testing.T) {
 	requirePublished(t, live.start(t, live.frame(t)))
 	require.Zero(t, live.eventsOf(t, conflictEvent), "a replay of the stored announcement recorded a conflict")
 
-	otherKey := live.announce(t, alice, live.vaultID, 1, recoveryPublicKey(t, alice))
+	otherKey := live.announce(t, alice, live.vaultID, 1, backuptest.RecoveryPublicKey(t, alice))
 	rounds, seen := live.roundsSnapshot(t), live.seenSnapshot(t)
 
 	for range 3 {
@@ -270,7 +271,7 @@ func TestAReplayedAnnouncementIsRefused(t *testing.T) {
 	require.Equal(t, seen, live.seenSnapshot(t), "a refused frame changed a recorded announcement")
 	require.Equal(t, 1, live.count(t, "SELECT count(*) FROM recovery_keys_seen WHERE conflict_recorded_at IS NOT NULL"))
 
-	raised := live.announce(t, alice, live.vaultID, 2, recoveryPublicKey(t, alice))
+	raised := live.announce(t, alice, live.vaultID, 2, backuptest.RecoveryPublicKey(t, alice))
 	withRaised := map[ids.SignerID]pairing.SignedArtifact{alice.ID: raised}
 
 	live.clock.advance(backup.IssueRaiseInterval - time.Minute)
@@ -297,8 +298,10 @@ func TestTheOwnEntryMustBeTheNodesNewestKey(t *testing.T) {
 		return keys
 	}
 
+	anotherKey := backuptest.RecoveryPublicKey(t, live.self)
+
 	cases := map[string][]pairing.SignedArtifact{
-		"another public key": withOwn(live.announce(t, live.self, live.vaultID, 1, recoveryPublicKey(t, live.self))),
+		"another public key": withOwn(live.announce(t, live.self, live.vaultID, 1, anotherKey)),
 		"another issue":      withOwn(live.announce(t, live.self, live.vaultID, 2, live.own.PublicKey)),
 	}
 
@@ -321,9 +324,9 @@ func TestTheOwnEntryMustBeTheNodesNewestKey(t *testing.T) {
 	unkeyed.own = backup.OwnKey{}
 
 	keys := []pairing.SignedArtifact{
-		unkeyed.announce(t, live.self, unkeyed.vaultID, 1, recoveryPublicKey(t, live.self)),
-		unkeyed.announce(t, holders[0], unkeyed.vaultID, 1, recoveryPublicKey(t, holders[0])),
-		unkeyed.announce(t, holders[2], unkeyed.vaultID, 1, recoveryPublicKey(t, holders[2])),
+		unkeyed.announce(t, live.self, unkeyed.vaultID, 1, backuptest.RecoveryPublicKey(t, live.self)),
+		unkeyed.announce(t, holders[0], unkeyed.vaultID, 1, backuptest.RecoveryPublicKey(t, holders[0])),
+		unkeyed.announce(t, holders[2], unkeyed.vaultID, 1, backuptest.RecoveryPublicKey(t, holders[2])),
 	}
 
 	requireRefused(t, unkeyed.start(t, unkeyed.frameWith(t, keys)), backup.RefusalOwnKeyMismatch)
