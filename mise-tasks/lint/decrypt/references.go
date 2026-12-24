@@ -16,6 +16,9 @@ import (
 type reference struct {
 	rel      string
 	position token.Position
+	// direct is whether the use is the function operand of a call: a method
+	// value or a method expression could be stored and called from anywhere.
+	direct bool
 }
 
 func (r reference) String() string {
@@ -44,9 +47,11 @@ func (s source) at(pos token.Pos) string {
 func (s source) references(refs map[object]map[string]reference) []string {
 	var findings []string
 
+	direct := s.directCalls()
+
 	ast.Inspect(s.file, func(node ast.Node) bool {
 		if ident, ok := node.(*ast.Ident); ok {
-			findings = append(findings, s.referenceAt(ident, refs)...)
+			findings = append(findings, s.referenceAt(ident, direct[ident], refs)...)
 		}
 
 		return true
@@ -55,8 +60,38 @@ func (s source) references(refs map[object]map[string]reference) []string {
 	return findings
 }
 
-// referenceAt records or judges the use of one identifier.
-func (s source) referenceAt(ident *ast.Ident, refs map[object]map[string]reference) []string {
+// directCalls are the identifiers that name the function a call calls: a
+// function, or a method selected on a value. A method expression,
+// `(*T).Method(x)`, is not one.
+func (s source) directCalls() map[*ast.Ident]bool {
+	direct := map[*ast.Ident]bool{}
+
+	ast.Inspect(s.file, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+
+		switch fun := ast.Unparen(call.Fun).(type) {
+		case *ast.Ident:
+			direct[fun] = true
+		case *ast.SelectorExpr:
+			selection, isSelection := s.pkg.TypesInfo.Selections[fun]
+			if !isSelection || selection.Kind() == types.MethodVal {
+				direct[fun.Sel] = true
+			}
+		default:
+		}
+
+		return true
+	})
+
+	return direct
+}
+
+// referenceAt records or judges the use of one identifier; direct says
+// whether it is the function operand of a call.
+func (s source) referenceAt(ident *ast.Ident, direct bool, refs map[object]map[string]reference) []string {
 	used := s.pkg.TypesInfo.Uses[ident]
 
 	key, ok := keyOf(used)
@@ -68,7 +103,7 @@ func (s source) referenceAt(ident *ast.Ident, refs map[object]map[string]referen
 
 	switch {
 	case isGuarded:
-		use := reference{rel: s.rel, position: s.pkg.Fset.Position(ident.Pos())}
+		use := reference{rel: s.rel, position: s.pkg.Fset.Position(ident.Pos()), direct: direct}
 		if refs[key] == nil {
 			refs[key] = map[string]reference{}
 		}
@@ -88,30 +123,45 @@ func (s source) referenceAt(ident *ast.Ident, refs map[object]map[string]referen
 }
 
 // misplaced returns a finding for every reference to a guarded object outside
-// its file and for every one after the first inside it.
+// its file, for every one inside it that is not a direct call, and for every
+// one after the first inside it.
 func misplaced(refs map[object]map[string]reference) []string {
-	var findings []string
+	findings := make([]string, 0, len(refs))
 
 	for key, uses := range refs {
-		allowed := guarded[key]
+		findings = append(findings, misplacedUses(key, uses)...)
+	}
 
-		var inside []reference
+	return findings
+}
 
-		for _, use := range uses {
-			if use.rel != allowed {
-				findings = append(findings, fmt.Sprintf("%s: %s may be referenced only from %s", use, key, allowed))
+// misplacedUses judges the uses of one guarded object.
+func misplacedUses(key object, uses map[string]reference) []string {
+	allowed := guarded[key]
 
-				continue
-			}
+	var findings []string
 
-			inside = append(inside, use)
+	inside := make([]reference, 0, len(uses))
+
+	for _, use := range uses {
+		switch {
+		case use.rel != allowed:
+			findings = append(findings, fmt.Sprintf("%s: %s may be referenced only from %s", use, key, allowed))
+
+			continue
+		case !use.direct:
+			findings = append(findings, fmt.Sprintf("%s: %s must be called directly in %s, not taken as a value",
+				use, key, allowed))
+		default:
 		}
 
-		slices.SortFunc(inside, func(a, b reference) int { return a.position.Offset - b.position.Offset })
+		inside = append(inside, use)
+	}
 
-		for _, use := range inside[min(1, len(inside)):] {
-			findings = append(findings, fmt.Sprintf("%s: %s is referenced more than once in %s", use, key, allowed))
-		}
+	slices.SortFunc(inside, func(a, b reference) int { return a.position.Offset - b.position.Offset })
+
+	for _, use := range inside[min(1, len(inside)):] {
+		findings = append(findings, fmt.Sprintf("%s: %s is referenced more than once in %s", use, key, allowed))
 	}
 
 	return findings
@@ -208,34 +258,53 @@ func methodSignature(pkg *types.Package, key object) *types.Signature {
 
 // methodSets returns a finding for every interface in the file, other than
 // the declaration of a port, whose method set stands for a guarded method:
-// a declaration, a literal, an embedding or a constraint, and the target of
-// every type assertion and type switch case, the ports included.
+// a declaration, a literal, an embedding, a constraint or an instance of a
+// generic interface, and the target of every type assertion and type switch
+// case, the ports included.
 func (s source) methodSets() []string {
 	ports := s.portDeclarations()
 
 	var findings []string
 
 	ast.Inspect(s.file, func(node ast.Node) bool {
-		switch current := node.(type) {
-		case *ast.TypeSpec:
-			if !ports[current] {
-				findings = append(findings, s.holds(current.Pos(), s.pkg.TypesInfo.TypeOf(current.Name))...)
-			}
-		case *ast.InterfaceType:
-			if !ports[current] {
-				findings = append(findings, s.holds(current.Pos(), s.pkg.TypesInfo.TypeOf(current))...)
-			}
-		case *ast.TypeAssertExpr:
-			findings = append(findings, s.holds(current.Pos(), s.typeOf(current.Type))...)
-		case *ast.TypeSwitchStmt:
-			findings = append(findings, s.caseTypes(current)...)
-		default:
-		}
+		findings = append(findings, s.methodSetAt(node, ports)...)
 
 		return true
 	})
 
 	return findings
+}
+
+// methodSetAt returns the findings of one node of methodSets.
+func (s source) methodSetAt(node ast.Node, ports map[ast.Node]bool) []string {
+	switch current := node.(type) {
+	case *ast.TypeSpec:
+		if ports[current] {
+			return nil
+		}
+
+		return s.holds(current.Pos(), s.pkg.TypesInfo.TypeOf(current.Name))
+	case *ast.InterfaceType:
+		if ports[current] {
+			return nil
+		}
+
+		return s.holds(current.Pos(), s.pkg.TypesInfo.TypeOf(current))
+	case *ast.TypeAssertExpr:
+		return s.holds(current.Pos(), s.typeOf(current.Type))
+	case *ast.TypeSwitchStmt:
+		return s.caseTypes(current)
+	case *ast.Ident:
+		// An instance of a generic interface has the method set of its type
+		// arguments, which its declaration does not show.
+		if instance, isInstance := s.pkg.TypesInfo.Instances[current]; isInstance {
+			return s.holds(current.Pos(), instance.Type)
+		}
+
+		return nil
+	default:
+		return nil
+	}
 }
 
 // caseTypes returns the findings of a type switch's case types.

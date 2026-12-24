@@ -89,7 +89,9 @@ func skipped(path, name string) bool {
 	return err == nil
 }
 
-// tagsOf adds the tags of the file's build constraint to found.
+// tagsOf adds the tags of the file's build constraints to found: its
+// //go:build line and any legacy // +build lines, which the go tool honours
+// in a file that has no //go:build line.
 func tagsOf(path string, found map[string]bool) error {
 	file, err := os.Open(path) //nolint:gosec // a file of the module the walk found
 	if err != nil {
@@ -104,7 +106,7 @@ func tagsOf(path string, found map[string]bool) error {
 			break
 		}
 
-		if !constraint.IsGoBuild(line) {
+		if !constraint.IsGoBuild(line) && !constraint.IsPlusBuild(line) {
 			continue
 		}
 

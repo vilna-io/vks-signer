@@ -7,8 +7,10 @@
 // production files name, and reports
 //
 //   - every reference, a call or a method value, to a guarded object outside
-//     the one file the table below allows it in, and every reference after
-//     the first inside that file;
+//     the one file the table below allows it in, every one in that file that
+//     is not the function operand of a call (a method value or a method
+//     expression, which could be stored and called from anywhere), and
+//     every reference after the first inside that file;
 //   - every reference to a function of the MPC binding
 //     (github.com/coinbase/cb-mpc-go/pkg/mpc) whose name contains Decrypt,
 //     Aggregate or Attach outside the adapter's restore file, so that a
@@ -16,7 +18,8 @@
 //   - every interface other than the transfer service's two ports whose
 //     method set holds a guarded method or a method of the same name and an
 //     identical signature: declared, written as a literal, embedded, used as
-//     a constraint, asserted to or named in a type switch case, the two ports
+//     a constraint, named as an instance of a generic interface, asserted to
+//     or named in a type switch case, the two ports
 //     included as the target of an assertion or a case; and every call
 //     through such an interface. Go interfaces are structural, so a value
 //     kept behind any port, or as `any`, could otherwise be asserted to a
@@ -41,7 +44,8 @@
 // What it does not see, so that nobody reads a clean run as a proof: calls
 // made through reflection (reflect.Value.MethodByName and the like), symbols
 // reached with //go:linkname or through cgo, files that build only for
-// another operating system or architecture than the one it runs on, build
+// another operating system or architecture than the one it runs on, files
+// that build only without cgo or only under another compiler than gc, build
 // tags that no production file of the module names, and combinations of
 // build tags (each tag is loaded on its own). Test files are not read.
 package main

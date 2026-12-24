@@ -193,10 +193,29 @@ func TestAProviderMayConvertToItsPort(t *testing.T) {
 	requireNoFinding(t, "foreign_port_in_provider")
 }
 
+// conversions are the findings of the conversion rule.
+func conversions(found []string) []string {
+	var out []string
+
+	for _, finding := range found {
+		if strings.Contains(finding, " and is converted to ") {
+			out = append(out, finding)
+		}
+	}
+
+	return out
+}
+
+// A struct that embeds the custodian carries its methods by promotion.
 func TestAnEmbeddingWrapperIsAFinding(t *testing.T) {
 	t.Parallel()
 
-	requireFindingsIn(t, "embedding_wrapper", "internal/app/other/wrap.go")
+	found := requireFindingsIn(t, "embedding_wrapper", "internal/app/other/wrap.go")
+	converted := conversions(found)
+	require.Len(t, converted, 1, found)
+	require.True(t, strings.HasPrefix(converted[0], "internal/app/other/wrap.go:9: "), converted)
+	require.Contains(t, converted[0], "other.wrapper carries")
+	require.Contains(t, converted[0], "RestoreCustodian).OpenRecoveryKey")
 }
 
 func TestAPortConvertedToAnotherInterfaceIsAFinding(t *testing.T) {
@@ -209,7 +228,49 @@ func TestAPortConvertedToAnotherInterfaceIsAFinding(t *testing.T) {
 func TestATypeArgumentIsAConversion(t *testing.T) {
 	t.Parallel()
 
-	requireFindingsIn(t, "type_argument", "internal/app/other/generic.go")
+	found := requireFindingsIn(t, "type_argument", "internal/app/other/generic.go")
+	converted := conversions(found)
+	require.Len(t, converted, 1, found)
+	require.True(t, strings.HasPrefix(converted[0], "internal/app/other/generic.go:9: "), converted)
+	require.Contains(t, converted[0], "cbmpc.Backend carries")
+}
+
+// The one permitted reference in an allowed file is a direct call: a method
+// value kept in a variable or a field, or a method expression, could be
+// called from anywhere.
+func TestThePermittedReferenceIsADirectCall(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"hook_variable", "hook_field", "hook_method_expression"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			found := requireFindingsIn(t, name, "internal/app/transferservice/restore.go")
+			require.Len(t, found, 1, found)
+			require.Contains(t, found[0], "must be called directly")
+		})
+	}
+}
+
+// An instance of a generic interface holds the methods its type arguments
+// make, which the generic declaration does not show.
+func TestAnInstanceOfAGenericInterfaceIsAFinding(t *testing.T) {
+	t.Parallel()
+
+	found := requireFindingsIn(t, "generic_interface", "internal/app/backupservice/port.go")
+	require.Len(t, found, 1, found)
+	require.True(t, strings.HasPrefix(found[0], "internal/app/backupservice/port.go:5: "), found)
+}
+
+// A file whose only constraint is a legacy +build line is read under its tag.
+func TestAFileBehindALegacyBuildLineIsRead(t *testing.T) {
+	t.Parallel()
+
+	tags, err := buildTags(filepath.Join("testdata", "cases", "tagged_legacy"))
+	require.NoError(t, err)
+	require.Equal(t, []string{"legacy"}, tags)
+
+	requireFindingsIn(t, "tagged_legacy", "internal/app/backupservice/legacy.go")
 }
 
 // The test-world package may convert to the ports; a package whose path
