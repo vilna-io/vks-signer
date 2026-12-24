@@ -267,6 +267,7 @@ Table "audit_events" {
   Indexes {
     (signer_id, sequence) [type: btree, unique, name: "audit_events_signer_sequence_key"]
     (created_at, event_id) [type: btree, name: "audit_events_page_idx"]
+    (event_type, event_payload_hash) [type: btree, name: "audit_events_transfer_payload_idx"]
   }
 }
 
@@ -659,6 +660,52 @@ Table "account_history" {
   }
 }
 
+Table "transfer_tries" {
+  "account_id" uuid [not null]
+  "key_epoch" int8 [not null, check: `key_epoch >= 1`]
+  "vault_id" uuid [not null]
+  "attempt_id" uuid [unique, not null]
+  "manifest_canonical" bytea [not null, check: `(octet_length(manifest_canonical) >= 1) AND (octet_length(manifest_canonical) <= 2048)`]
+  "manifest_hash" text [not null, check: `(char_length(manifest_hash) = 71) AND ("left"(manifest_hash, 7) = 'sha256:'::text)`]
+  "target_vault_hash" text [not null, check: `(char_length(target_vault_hash) = 71) AND ("left"(target_vault_hash, 7) = 'sha256:'::text)`]
+  "base_certificate_hash" text [not null, check: `(char_length(base_certificate_hash) = 71) AND ("left"(base_certificate_hash, 7) = 'sha256:'::text)`]
+  "base_key_epoch" int8 [not null]
+  "role" text [not null, check: `role = ANY (ARRAY['kept'::text, 'new'::text])`]
+  "own_seat" text [not null, check: `(char_length(own_seat) >= 1) AND (char_length(own_seat) <= 256)`]
+  "expires_at" timestamptz [not null]
+  "admitted_at" timestamptz [not null]
+  "attestation_canonical" bytea [check: `octet_length(attestation_canonical) <= 2048`]
+  "attestation_signature" bytea [check: `octet_length(attestation_signature) = 64`]
+  "attested_at" timestamptz
+
+  Checks {
+    `(base_key_epoch >= 0) AND (base_key_epoch < key_epoch)` [name: 'transfer_tries_base_key_epoch_check']
+    `((attestation_canonical IS NULL) AND (attestation_signature IS NULL) AND (attested_at IS NULL)) OR ((attestation_canonical IS NOT NULL) AND (attestation_signature IS NOT NULL) AND (attested_at IS NOT NULL) AND (role = 'new'::text))` [name: 'transfer_tries_attestation_shape_check']
+  }
+
+  Indexes {
+    (account_id, key_epoch) [pk, type: btree, name: "transfer_tries_pkey"]
+    (account_id, key_epoch, attempt_id) [type: btree, unique, name: "transfer_tries_attempt_key"]
+    expires_at [type: btree, name: "transfer_tries_expiry_idx"]
+  }
+}
+
+Table "transfer_answers" {
+  "account_id" uuid [not null]
+  "key_epoch" int8 [not null]
+  "attempt_id" uuid [not null]
+  "seat" text [not null, check: `(char_length(seat) >= 1) AND (char_length(seat) <= 256)`]
+  "backup_hash" text [not null, check: `(char_length(backup_hash) = 71) AND ("left"(backup_hash, 7) = 'sha256:'::text)`]
+  "refusal" text [check: `refusal = ANY (ARRAY['version_not_current'::text, 'no_seat'::text, 'holder_unchanged'::text, 'holder_not_eligible'::text, 'copy_unknown'::text, 'copy_mismatch'::text, 'not_a_leaf'::text])`]
+  "part_canonical" bytea [not null, check: `(octet_length(part_canonical) >= 1) AND (octet_length(part_canonical) <= 8192)`]
+  "part_signature" bytea [not null, check: `octet_length(part_signature) = 64`]
+  "stored_at" timestamptz [not null]
+
+  Indexes {
+    (account_id, key_epoch, seat) [pk, type: btree, name: "transfer_answers_pkey"]
+  }
+}
+
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]
 
 Ref "account_epochs_account_fkey":"accounts"."account_id" <? "account_epochs"."account_id" [delete: restrict]
@@ -710,6 +757,10 @@ Ref "recovery_keys_seen_vault_fkey":"vaults"."vault_id" <? "recovery_keys_seen".
 Ref "transactions_epoch_identity_fkey":"account_epochs".("account_id", "key_epoch") <? "transactions".("account_id", "key_epoch") [delete: restrict]
 
 Ref "transactions_signing_attempt_identity_fkey":"ceremony_attempts".("attempt_id", "account_id", "key_epoch", "kind") ?<? "transactions".("signing_attempt_id", "account_id", "key_epoch", "signing_attempt_kind") [delete: restrict]
+
+Ref "transfer_answers_try_fkey":"transfer_tries".("account_id", "key_epoch", "attempt_id") <? "transfer_answers".("account_id", "key_epoch", "attempt_id") [delete: cascade]
+
+Ref "transfer_tries_vault_fkey":"vaults"."vault_id" <? "transfer_tries"."vault_id" [delete: restrict]
 
 Ref "vault_conflicts_vault_fkey":"vaults"."vault_id" <? "vault_conflicts"."vault_id" [delete: restrict]
 

@@ -28,6 +28,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -402,6 +403,63 @@ func TestTwoConcurrentAdmissionsOpenOneKeyGenerationPerVault(t *testing.T) {
 	require.Equal(t, 1, admitted, "one vault opened %d key generations at once", admitted)
 	require.Equal(t, 1, refused, "the loser was not told the vault was busy")
 	require.Equal(t, int64(1), live.count(t))
+}
+
+// A manifest at epoch 0 for an account of which the node holds a history row
+// or a try is not a key generation: the account exists elsewhere. It is
+// refused as a manifest that cannot be admitted, no account row is written
+// and no evidence is recorded.
+func TestKeyGenerationRefusesAnAccountWithHistoryOrATry(t *testing.T) {
+	t.Parallel()
+
+	live := newAdmitLive(t, 1000)
+	stored, found, err := postgres.NewVaultRepo(live.handle).GetByVaultHash(t.Context(), live.vaultHash)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	vaultID := stored.VaultID
+	hash := artifact.Hash
+
+	for name, seed := range map[string]func(ctx context.Context, accountID ids.AccountID) error{
+		"a history row": func(ctx context.Context, accountID ids.AccountID) error {
+			_, putErr := postgres.NewHistoryRepo(live.handle).Put(ctx, transfer.History{
+				AccountID: accountID, KeyEpoch: 0, VaultID: vaultID, VaultHash: live.vaultHash,
+				CertificateHash: hash([]byte("certificate " + accountID.String())),
+				File:            []byte("certificate"), StoredAt: liveNow(),
+			})
+
+			return putErr
+		},
+		"a try": func(ctx context.Context, accountID ids.AccountID) error {
+			_, putErr := postgres.NewTransferRepo(live.handle).PutTry(ctx, transfer.Try{
+				AccountID: accountID, KeyEpoch: 1, VaultID: vaultID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
+				Manifest: []byte("manifest"), ManifestHash: hash([]byte("manifest")),
+				TargetHash: hash([]byte("target")), BaseCertificateHash: hash([]byte("base")), BaseKeyEpoch: 0,
+				Role: transfer.RoleNew, OwnSeat: "seat-1", ExpiresAt: liveNow().Add(time.Hour), AdmittedAt: liveNow(),
+			})
+
+			return putErr
+		},
+	} {
+		manifest := live.manifestFor(t, live.vaultHash)
+		require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {
+			return seed(ctx, ids.AccountID(manifest.AccountID))
+		}), name)
+
+		before := live.auditEvents(t)
+
+		_, err := live.service.Admit(t.Context(), manifest)
+		require.ErrorIs(t, err, errorz.AccountManifestInvalid, "an account with %s was admitted", name)
+
+		_, found, err := postgres.NewAccountRepo(live.handle).
+			GetByAccountID(t.Context(), ids.AccountID(manifest.AccountID))
+		require.NoError(t, err)
+		require.False(t, found, "an account with %s was written", name)
+		require.Equal(t, before, live.auditEvents(t), "the refusal of an account with %s was recorded", name)
+	}
+
+	_, err = live.service.Admit(t.Context(), live.manifestFor(t, live.vaultHash))
+	require.NoError(t, err, "an account the node holds nothing of was refused")
 }
 
 // admission is one racer's answer: the account it was given, or the refusal.

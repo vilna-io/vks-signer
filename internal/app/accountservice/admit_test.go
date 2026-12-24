@@ -189,6 +189,11 @@ func (a *admitAccounts) Count(context.Context) (int64, error) { return a.count, 
 
 func (a *admitAccounts) CountNonterminal(context.Context) (int64, error) { return a.count, nil }
 
+// HasTransferState finds no transfer state: this harness holds none.
+func (*admitAccounts) HasTransferState(context.Context, ids.AccountID) (bool, error) {
+	return false, nil
+}
+
 // CountUnfinishedByVault counts what the index indexes: the vault's accounts
 // still in PROVISIONING.
 func (a *admitAccounts) CountUnfinishedByVault(_ context.Context, vaultID ids.VaultID) (int64, error) {

@@ -21,6 +21,9 @@ type ChainRepository interface {
 	Insert(ctx context.Context, value *audit.Event) error
 	GetLatestBySignerID(ctx context.Context, signerID ids.SignerID) (*audit.Event, bool, error)
 	GetLatestByAccountID(ctx context.Context, accountID ids.AccountID) (*audit.Event, bool, error)
+	// FindByTypeAndPayload reads the earliest event of one of the types
+	// appended once per fact with the payload hash.
+	FindByTypeAndPayload(ctx context.Context, eventType audit.EventType, payloadHash string) (*audit.Event, bool, error)
 }
 
 // EventReader is the page read the management listing makes.

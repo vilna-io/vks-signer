@@ -266,6 +266,12 @@ func (*appendRepository) GetLatestByAccountID(
 	return nil, false, nil
 }
 
+func (*appendRepository) FindByTypeAndPayload(
+	context.Context, audit.EventType, string,
+) (*audit.Event, bool, error) {
+	return nil, false, nil
+}
+
 func (*appendRepository) SelectAll(context.Context, paging.PagerSQL) ([]*audit.Event, error) {
 	return nil, nil
 }

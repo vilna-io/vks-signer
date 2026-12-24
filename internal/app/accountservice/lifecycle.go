@@ -22,9 +22,14 @@ type AccountRepository interface {
 	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	GetLockByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
 	UpdateProjection(ctx context.Context, value *account.Account) (int64, error)
-	// CountNonterminal is the signer-wide admission ceiling's read. Failed
-	// accounts remain history but do not consume a live-account slot.
+	// CountNonterminal is the signer-wide admission ceiling's read: the
+	// accounts in provisioning or active, and every account the node holds no
+	// row of but a transfer try, once. Failed accounts remain history but do
+	// not consume a live-account slot.
 	CountNonterminal(ctx context.Context) (int64, error)
+	// HasTransferState reports whether the node holds a history row or a
+	// transfer try of the account: the account exists elsewhere.
+	HasTransferState(ctx context.Context, accountID ids.AccountID) (bool, error)
 	// CountUnfinishedByVault is the one-key-generation-per-vault gate's read.
 	// It is meaningful only under the admission's own lock, which is where
 	// Admit calls it.

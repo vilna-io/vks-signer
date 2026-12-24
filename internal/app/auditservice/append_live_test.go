@@ -5,6 +5,8 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -89,11 +91,118 @@ func TestAnAppendRolledBackLeavesNoLink(t *testing.T) {
 	require.Zero(t, live.count(t, "SELECT count(*) FROM audit_events"))
 }
 
+// An event of a once-per-fact type is found by its type and payload hash,
+// and when the pair occurs more than once the earliest link answers. A pair
+// of another payload, or of a type outside the once-per-fact set, is not
+// found.
+func TestAnAuditEventIsFoundByItsTypeAndPayload(t *testing.T) {
+	t.Parallel()
+
+	live := newLiveAudit(t)
+	repo := postgres.NewAuditEventRepo(live.handle)
+	payload := livePayload("limit")
+
+	var first *audit.Event
+
+	for _, eventType := range []audit.EventType{
+		audit.EventTypeAccountRefusedMaxAccounts, audit.EventTypeAccountRefusedMaxAccounts, audit.EventTypeHubPaired,
+	} {
+		require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {
+			event, err := live.service.Append(ctx, audit.Subject{}, eventType, payload, time.Now().UTC())
+			if first == nil {
+				first = event
+			}
+
+			return err
+		}))
+	}
+
+	found, ok, err := repo.FindByTypeAndPayload(t.Context(), audit.EventTypeAccountRefusedMaxAccounts, payload)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, first.EventID, found.EventID, "a later link of the pair answered")
+
+	_, ok, err = repo.FindByTypeAndPayload(t.Context(), audit.EventTypeAccountRefusedMaxAccounts, livePayload("other"))
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	_, ok, err = repo.FindByTypeAndPayload(t.Context(), audit.EventTypeHubPaired, payload)
+	require.NoError(t, err)
+	require.False(t, ok, "an event outside the once-per-fact types was found")
+}
+
+// Concurrent appends of one type and payload hash add one link between them,
+// and every call answers with that link; another payload hash adds its own.
+func TestAppendIfAbsentAppendsOncePerTypeAndPayload(t *testing.T) {
+	t.Parallel()
+
+	live := newLiveAudit(t)
+	payload := livePayload("once")
+
+	const appends = 4
+
+	start := make(chan struct{})
+	results := make(chan *audit.Event, appends)
+	failures := make(chan error, appends)
+
+	for range appends {
+		go func() {
+			<-start
+
+			var event *audit.Event
+
+			failures <- live.manager.Do(t.Context(), func(ctx context.Context) error {
+				var err error
+				event, err = live.service.AppendIfAbsent(
+					ctx, audit.Subject{}, audit.EventTypeAccountRefusedMaxAccounts, payload, time.Now().UTC())
+
+				return err
+			})
+			results <- event
+		}()
+	}
+
+	close(start)
+
+	answered := make([]ids.EventID, 0, appends)
+
+	for range appends {
+		require.NoError(t, <-failures)
+
+		event := <-results
+		require.NotNil(t, event)
+
+		answered = append(answered, event.EventID)
+	}
+
+	require.Equal(t, int64(1), live.count(t, "SELECT count(*) FROM audit_events"), "the pair was appended twice")
+
+	for _, eventID := range answered {
+		require.Equal(t, answered[0], eventID, "a call answered with another link")
+	}
+
+	require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {
+		_, err := live.service.AppendIfAbsent(
+			ctx, audit.Subject{}, audit.EventTypeAccountRefusedMaxAccounts, livePayload("another"), time.Now().UTC())
+
+		return err
+	}))
+	require.Equal(t, int64(2), live.count(t, "SELECT count(*) FROM audit_events"))
+}
+
+// livePayload is a payload hash of its own for each label.
+func livePayload(label string) string {
+	digest := sha256.Sum256([]byte(label))
+
+	return "sha256:" + hex.EncodeToString(digest[:])
+}
+
 // ── the live fixture ──────────────────────────────────────────────────────
 
 type liveAudit struct {
 	service  *auditservice.Chain
 	manager  *postgres.Manager
+	handle   postgres.Handle
 	database *pgtest.Database
 }
 
@@ -109,6 +218,7 @@ func newLiveAudit(t *testing.T) *liveAudit {
 	return &liveAudit{
 		service:  auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity),
 		manager:  manager,
+		handle:   handle,
 		database: database,
 	}
 }

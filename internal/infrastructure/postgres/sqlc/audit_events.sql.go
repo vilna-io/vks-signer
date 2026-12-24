@@ -33,6 +33,49 @@ func (q *Queries) AuditEventCount(ctx context.Context, db DBTX) (int64, error) {
 	return count, err
 }
 
+const auditEventFindByTypeAndPayload = `-- name: AuditEventFindByTypeAndPayload :one
+SELECT event_id, signer_id, vault_id, account_id, sequence, previous_event_hash, event_type, event_payload_hash, canonical_bytes, canonical_hash, identity_signature, created_at, updated_at, actor_kind, actor_user_id, actor_login_snapshot
+FROM audit_events
+WHERE event_type = $1
+  AND event_payload_hash = $2
+  AND event_type IN ('restore_part_issued', 'share_restored', 'account_refused_max_accounts')
+ORDER BY sequence
+LIMIT 1
+`
+
+type AuditEventFindByTypeAndPayloadParams struct {
+	EventType        string `db:"event_type"`
+	EventPayloadHash string `db:"event_payload_hash"`
+}
+
+// The first event of one of the once-per-fact types with the payload hash.
+// The type list is the predicate of audit_events_transfer_payload_idx,
+// spelled out so that every plan of the statement can use the index; an
+// event of another type is never found.
+func (q *Queries) AuditEventFindByTypeAndPayload(ctx context.Context, db DBTX, arg AuditEventFindByTypeAndPayloadParams) (AuditEvent, error) {
+	row := db.QueryRow(ctx, auditEventFindByTypeAndPayload, arg.EventType, arg.EventPayloadHash)
+	var i AuditEvent
+	err := row.Scan(
+		&i.EventID,
+		&i.SignerID,
+		&i.VaultID,
+		&i.AccountID,
+		&i.Sequence,
+		&i.PreviousEventHash,
+		&i.EventType,
+		&i.EventPayloadHash,
+		&i.CanonicalBytes,
+		&i.CanonicalHash,
+		&i.IdentitySignature,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ActorKind,
+		&i.ActorUserID,
+		&i.ActorLoginSnapshot,
+	)
+	return i, err
+}
+
 const auditEventFindLatestByAccountID = `-- name: AuditEventFindLatestByAccountID :one
 SELECT event_id, signer_id, vault_id, account_id, sequence, previous_event_hash, event_type, event_payload_hash, canonical_bytes, canonical_hash, identity_signature, created_at, updated_at, actor_kind, actor_user_id, actor_login_snapshot
 FROM audit_events
