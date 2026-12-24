@@ -152,6 +152,36 @@ func CertifiedAccount(
 ) Account {
 	t.Helper()
 
+	return certifiedAt(t, parties, version, chains, 0, "")
+}
+
+// ContinuingAccount is an account CertifiedAccount makes, certified the way
+// a later certificate of an account is: at keyEpoch, above zero, naming
+// previous as the certificate it continues, every party attesting its share
+// as carried for the key of that certificate. Every core check of the
+// certificate passes; this build refuses it wherever it arrives, since it
+// does not check a certificate against the one it continues.
+func ContinuingAccount(
+	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+	keyEpoch uint64, previous string,
+) Account {
+	t.Helper()
+
+	require.Positive(t, keyEpoch, "a continuing certificate is above key epoch zero")
+	require.NotEmpty(t, previous, "a continuing certificate names the certificate it continues")
+
+	return certifiedAt(t, parties, version, chains, keyEpoch, previous)
+}
+
+// certifiedAt is CertifiedAccount at keyEpoch, naming previous: the
+// account's first certificate at key epoch 0 with no previous certificate,
+// or a later one.
+func certifiedAt(
+	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
+	keyEpoch uint64, previous string,
+) Account {
+	t.Helper()
+
 	instant := now()
 	descriptor := parties[0].Backend.Descriptors()[0]
 
@@ -170,7 +200,7 @@ func CertifiedAccount(
 			Backend:        descriptor.Backend,
 			BackendVersion: descriptor.Version,
 		},
-		KeyEpoch:        0,
+		KeyEpoch:        keyEpoch,
 		CreatedAtUnixMs: instant.Add(-time.Minute).UnixMilli(),
 		ExpiresAtUnixMs: instant.Add(accountWindow).UnixMilli(),
 	}
@@ -194,7 +224,7 @@ func CertifiedAccount(
 		Acceptances:             nil,
 		CreatedAtUnixMs:         instant.UnixMilli(),
 		KeyAttestations:         nil,
-		PreviousCertificateHash: "",
+		PreviousCertificateHash: previous,
 		Lineage:                 lineage,
 	}
 
@@ -228,7 +258,8 @@ func CertifiedAccount(
 // keyAttestation is party's signed statement of the key it holds a share
 // of, in the form a certificate of the second layout carries: its seat in
 // version, the own public share its backend reads from share, the key
-// generation as origin. It is signed with party's custodian, as the node
+// generation as origin, or the key of the certificate a later certificate
+// continues, carried. It is signed with party's custodian, as the node
 // signs the attestation it reports, and returned both as the signed pair
 // and decoded as the certificate carries it.
 func keyAttestation(
@@ -247,6 +278,11 @@ func keyAttestation(
 	ownPublicShare, err := party.Backend.OwnPublicShare(t.Context(), share)
 	require.NoError(t, err)
 
+	origin := artifacts.KeyOriginDKG
+	if certificate.PreviousCertificateHash != "" {
+		origin = artifacts.KeyOriginCarried
+	}
+
 	//nolint:exhaustruct_v5 // the custodian sets the version, the identity key and the signature.
 	signed, err := party.Custodian.SignKeyAttestation(t.Context(), artifacts.KeyAttestation{
 		AccountID:           certificate.AccountID,
@@ -258,8 +294,8 @@ func keyAttestation(
 		SignerID:            party.ID.UUID(),
 		Seat:                seat,
 		OwnPublicShare:      ownPublicShare,
-		Origin:              artifacts.KeyOriginDKG,
-		BaseCertificateHash: "",
+		Origin:              origin,
+		BaseCertificateHash: certificate.PreviousCertificateHash,
 		CreatedAtUnixMs:     instant.UnixMilli(),
 	})
 	require.NoError(t, err)

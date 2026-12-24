@@ -580,12 +580,16 @@ func TestANewerStartReplacesTheUnattestedOne(t *testing.T) {
 }
 
 // A holder without the account takes part under the frame's certificate
-// only once it verified it: a frame without one, one relabelled as the first
-// layout, one that names a previous certificate, one above key epoch zero,
-// one without acceptances and one made under a vault version the node never
+// only once it verified it: a frame without one, one relabelled as the
+// first layout, one that continues an earlier certificate, one
+// without acceptances and one made under a vault version the node never
 // verified are refused; a valid one, of the second layout and made under the
 // vault's first version, which the newcomer's chain starts with, is stored
 // with its file and the node publishes no copy of a share it does not hold.
+//
+// The continuing certificate is signed whole by its holders, above key
+// epoch zero and naming the account's certificate as the one it continues,
+// and passes every core check: the refusal is the node's own.
 func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 	t.Parallel()
 
@@ -600,11 +604,9 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 	_, err := artifact.AssembleCertificate(relabelledFrame.Canonical, signedOf(relabelledFrame.Acceptances))
 	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
 
-	continuing := *live.account.Certificate
-	continuing.PreviousCertificateHash = "sha256:" + strings.Repeat("1", 64)
-
-	nextEpoch := *live.account.Certificate
-	nextEpoch.KeyEpoch = 1
+	continuing := backuptest.ContinuingAccount(
+		t, live.others[:3], live.first, chains(), 1, live.account.Certificate.Hash())
+	require.True(t, continuing.Certificate.Verify(chains()).OK(), "vks-core refuses the continuing certificate")
 
 	bare := *certificateFrame(live.account.Certificate)
 	bare.Acceptances = nil
@@ -621,12 +623,13 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 		account     ids.AccountID
 		reason      backup.Refusal
 	}{
-		"no certificate":         {nil, live.account.ID, backup.RefusalCertificateMissing},
-		"a relabelled layout":    {relabelledFrame, live.account.ID, backup.RefusalCertificateInvalid},
-		"a previous certificate": {certificateFrame(&continuing), live.account.ID, backup.RefusalCertificateInvalid},
-		"above key epoch zero":   {certificateFrame(&nextEpoch), live.account.ID, backup.RefusalCertificateInvalid},
-		"no acceptances":         {&bare, live.account.ID, backup.RefusalCertificateInvalid},
-		"off the node's chain":   {certificateFrame(foreign.Certificate), foreign.ID, backup.RefusalCertificateInvalid},
+		"no certificate":      {nil, live.account.ID, backup.RefusalCertificateMissing},
+		"a relabelled layout": {relabelledFrame, live.account.ID, backup.RefusalCertificateInvalid},
+		"a continuing certificate": {
+			certificateFrame(continuing.Certificate), continuing.ID, backup.RefusalCertificateInvalid,
+		},
+		"no acceptances":       {&bare, live.account.ID, backup.RefusalCertificateInvalid},
+		"off the node's chain": {certificateFrame(foreign.Certificate), foreign.ID, backup.RefusalCertificateInvalid},
 	} {
 		frame := live.frame(t)
 		frame.Certificate, frame.AccountID = refused.certificate, refused.account
@@ -644,6 +647,33 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 	require.Nil(t, round.OwnCopy)
 	require.Equal(t, live.account.Certificate.Hash(), round.CertificateHash)
 	require.Equal(t, live.account.Certificate.EncodeFile(), round.CertificateFile)
+}
+
+// A first-layout certificate relabelled as the second layout, as a holder
+// without the account receives one of an account an earlier build made,
+// assembles: what refuses it is verification, not its decoding. The round
+// does not start and nothing is stored.
+func TestAFirstLayoutCertificateRelabelledAsTheSecondIsRefused(t *testing.T) {
+	t.Parallel()
+
+	live := newNewcomerWorldIn(t, earlierShape())
+	require.Equal(t, artifacts.AccountCertificateVersion1, live.account.Certificate.Version)
+
+	relabelled := *live.account.Certificate
+	relabelled.Version = artifacts.AccountCertificateVersion2
+	relabelledFrame := certificateFrame(&relabelled)
+	assembled, err := artifact.AssembleCertificate(relabelledFrame.Canonical, signedOf(relabelledFrame.Acceptances))
+	require.NoError(t, err)
+	require.Equal(t, artifacts.AccountCertificateVersion2, assembled.Version)
+
+	frame := live.frame(t)
+	frame.Certificate = relabelledFrame
+
+	requireRefused(t, live.start(t, frame), backup.RefusalCertificateInvalid)
+	require.Equal(t, [4]int{}, live.backupRows(t))
+
+	// The certificate as it was made starts the round.
+	requireNoCopy(t, live.start(t, live.frame(t)))
 }
 
 // A certificate that passes every core check under a manifest of the

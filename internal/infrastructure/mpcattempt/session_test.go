@@ -432,7 +432,8 @@ func (v *mpcVault) replace(t *testing.T, index int, newcomer *mpcParty) {
 	t.Helper()
 
 	replaced := v.parties[index]
-	manifest := v.replacement(t, index, newcomer, artifacts.NewSeat)
+	manifest := v.replacement(t, index, newcomer, artifacts.PartyName)
+	require.NoError(t, artifacts.CheckSuccessor(v.vault, manifest))
 
 	version := vault.Version{
 		VaultID: v.vaultID, VaultHash: manifest.Hash(), Sequence: 1,

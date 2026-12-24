@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -16,9 +17,15 @@ import (
 func TestAKeptHolderWithoutItsNodeIsRefused(t *testing.T) {
 	t.Parallel()
 
+	forEachFirstVersion(t, aKeptHolderWithoutItsNodeIsRefused)
+}
+
+func aKeptHolderWithoutItsNodeIsRefused(t *testing.T, firstVersion firstVersionBuilder) {
+	t.Helper()
+
 	parties := NewParties(t, 4)
 	holders, newcomer := parties[:3], parties[3]
-	first := FirstVersion(t, holders, AnyTwo(holders))
+	first := firstVersion(t, holders, AnyTwo(holders))
 	entry := Successor(t, first, holders[:2], newcomer, holders[2].ID)
 
 	_, err := newcomerLineage(holders[0], entry)
@@ -47,9 +54,15 @@ func TestAKeptHolderWithoutItsNodeIsRefused(t *testing.T) {
 func TestAReplacedNodeTakesNoLaterVersion(t *testing.T) {
 	t.Parallel()
 
+	forEachFirstVersion(t, aReplacedNodeTakesNoLaterVersion)
+}
+
+func aReplacedNodeTakesNoLaterVersion(t *testing.T, firstVersion firstVersionBuilder) {
+	t.Helper()
+
 	parties := NewParties(t, 4)
 	holders, newcomer := parties[:3], parties[3]
-	first := FirstVersion(t, holders, AnyTwo(holders))
+	first := firstVersion(t, holders, AnyTwo(holders))
 	entry := Successor(t, first, holders[:2], newcomer, holders[2].ID)
 
 	row := vault.NewJoining(artifacts.LineageEntry{Manifest: first, Acceptances: nil}, now())
@@ -67,4 +80,25 @@ func TestAReplacedNodeTakesNoLaterVersion(t *testing.T) {
 
 	require.ErrorIs(t, checkHolder(newcomer.ID, row, current, entry), errRole,
 		"a node seated nowhere in its current version moves onto no later one")
+}
+
+// firstVersionBuilder makes a vault's first version for the parties under
+// the rule.
+type firstVersionBuilder func(*testing.T, []Party, accessrule.Rule) artifacts.VaultManifest
+
+// forEachFirstVersion runs check once for a first version of either
+// layout: one of the first layout and a created one that names seats.
+func forEachFirstVersion(t *testing.T, check func(*testing.T, firstVersionBuilder)) {
+	t.Helper()
+
+	for name, build := range map[string]firstVersionBuilder{
+		"a first-layout first version":     FirstVersion,
+		"a first version that names seats": FirstVersionV2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			check(t, build)
+		})
+	}
 }

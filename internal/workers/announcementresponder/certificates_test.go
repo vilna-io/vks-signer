@@ -397,10 +397,13 @@ func TestALayoutOneCertificateOfAKeyAttestedAccountIsRefused(t *testing.T) {
 	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
 }
 
-// A first-layout certificate above key epoch zero continues a key, which
-// this signer does not check a certificate against. It is refused in either
-// round before any acceptance is signed, whatever epoch the account row
-// holds.
+// A first-layout certificate at key epoch 1 of an account row at key epoch
+// 1 is refused in either round with the stale-attempt answer, and no
+// acceptance is signed. The certificate keeps the attestations and
+// acceptances of the fixture, made at key epoch 0, so the core checks refuse
+// it as well: this pins the worker's answer, not which check refuses. That
+// the node refuses a certificate above key epoch zero on its own, one every
+// core check accepts, is pinned in domain/artifact.
 func TestALayoutOneCertificateAboveKeyEpochZeroIsRefusedBeforeAnythingIsSigned(t *testing.T) {
 	t.Parallel()
 
