@@ -16,6 +16,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 )
 
@@ -290,6 +291,27 @@ func TestEncryptRefusesMaterialOfAnotherVersion(t *testing.T) {
 
 	require.ErrorIs(t, err, mpc.ErrManifestMismatch)
 	require.Zero(t, calls.Load(), "the library was called for material of another version")
+}
+
+// Key material whose framing names the version but whose key blob the
+// library cannot read is this signer's own fault: the encryption fails with
+// an error that is no verdict about the recovery keys it was handed.
+func TestAnUnreadableOwnKeyBlobIsNoRefusalOfTheKeys(t *testing.T) {
+	t.Parallel()
+
+	vault := newBackupVault(t)
+	holder := vault.roster[0]
+	set := vault.keySet(t, cbmpc.New())
+	broken := secret.WrapBuf([]byte(framedUnder(vault.version.AccessRule, randomBytes(t, 64))))
+	t.Cleanup(broken.Zero)
+
+	_, err := cbmpc.New().EncryptShare(t.Context(), mpc.EncryptShareRequest{
+		Leaves: mpc.BackupLeaves{Version: vault.version, KeySet: set},
+		Label:  vault.label(t, holder, set),
+	}, broken)
+
+	require.Error(t, err)
+	require.NotErrorIs(t, err, mpc.ErrShareRefused)
 }
 
 func TestEncryptRefusesAKeySetThatDoesNotCoverTheSeats(t *testing.T) {

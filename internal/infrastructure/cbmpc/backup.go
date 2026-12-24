@@ -103,9 +103,13 @@ func (b *Backend) OwnPublicShare(ctx context.Context, material Material) ([]byte
 // (ErrInvalidAccess otherwise). Both are checked before any library call.
 //
 // The private scalar is detached from the key blob, encrypted and zeroed on
-// every path. The material is borrowed, never zeroed. Every error a library
-// call returns here is joined with mpc.ErrShareRefused, a malformed recovery
-// key among them; ending ctx before a call is not.
+// every path. The material is borrowed, never zeroed. An error of the
+// encryption to the recovery keys, or of its check of its own ciphertext, is
+// joined with mpc.ErrShareRefused: those calls run over the keys the caller
+// was handed, a malformed recovery key among them. An error of the two calls
+// that read only this signer's own key blob (its public share and the
+// detached scalar) is this signer's own fault and is not; nor is ending ctx
+// before a call.
 func (b *Backend) EncryptShare(
 	ctx context.Context, req mpc.EncryptShareRequest, material Material,
 ) (mpc.EncryptedShare, error) {
@@ -124,7 +128,7 @@ func (b *Backend) EncryptShare(
 	ownShare, err := heldCall(ctx, b, func() ([]byte, error) {
 		share, callErr := cbmpc.ECDSAMPGetPublicShareCompressed(keyBlob)
 
-		return share, refused(opBackupPublicShare, callErr)
+		return share, ownFault(opBackupPublicShare, callErr)
 	})
 	if err != nil {
 		return none, werr.Wrapf(err, "encrypt share")
@@ -159,7 +163,7 @@ func (b *Backend) encryptScalar(
 	parts, err := heldCall(ctx, b, func() (detached, error) {
 		public, scalar, callErr := cbmpc.ECDSAMPDetachPrivateScalar(keyBlob)
 
-		return detached{public: public, scalar: scalar}, refused(opBackupDetach, callErr)
+		return detached{public: public, scalar: scalar}, ownFault(opBackupDetach, callErr)
 	})
 	// The scalar is zeroed however this returns, a failed detach included.
 	defer cbmpc.Zeroize(parts.scalar)
@@ -343,6 +347,17 @@ func leafNames(access accessStructure) []string {
 	names = append(names, access.required...)
 
 	return append(names, access.optional...)
+}
+
+// ownFault maps a library error of a share backup call over this signer's
+// own key blob alone. It is no verdict about any value the caller was
+// handed, so it carries no mpc.ErrShareRefused. A nil error stays nil.
+func ownFault(operation mpcOperation, err error) error {
+	if err == nil {
+		return nil
+	}
+
+	return werr.Wrap(backendError(operation, err))
 }
 
 // refused maps a library error of a share backup call and marks it a verdict

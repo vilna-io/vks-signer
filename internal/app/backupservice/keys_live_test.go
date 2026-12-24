@@ -134,12 +134,13 @@ func TestAVaultThatChangesBeforeTheUnitIsRefusedUnderTheLock(t *testing.T) {
 	live := newNode(t)
 	restored := live.joined(t)
 	leaving := live.joined(t)
-	givingUp := ids.VaultID(live.joined(t).Manifest.VaultID)
+	givingUpEntry := live.joined(t)
+	givingUp, removing := ids.VaultID(givingUpEntry.Manifest.VaultID), live.removing(t, givingUpEntry)
 
 	changes := map[ids.VaultID]func(){
 		ids.VaultID(restored.Manifest.VaultID): func() { live.markRestored(t, ids.VaultID(restored.Manifest.VaultID)) },
 		ids.VaultID(leaving.Manifest.VaultID):  func() { live.replaceSeat(t, leaving) },
-		givingUp:                               func() { backuptest.GiveUpSeat(t, live.database, live.self, givingUp) },
+		givingUp:                               func() { backuptest.GiveUpSeat(t, live.database, live.self, removing) },
 	}
 
 	library := &watchedLibrary{Library: live.self.Backend}

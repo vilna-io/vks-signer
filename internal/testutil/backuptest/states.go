@@ -2,6 +2,7 @@ package backuptest
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -166,24 +167,51 @@ func storeManagersDecision(
 	}))
 }
 
-// GiveUpSeat records in database that self gave up its seat in the vault,
-// as the node does when a conflicting final version it records removes it:
-// in one unit, the vault row locked first, membership replaced at the
-// instant it runs. The node's chain does not move, so its current final
-// version still seats it. The vault must be one self holds in database
-// (StoreNode or StoreFinalSuccessor) and still be a member of.
-func GiveUpSeat(t *testing.T, database *pgtest.Database, self Party, vaultID ids.VaultID) {
+// GiveUpSeat records in database that self gave up its seat in the vault
+// because of removing, as the node records a final version shown to it one
+// deeper than its own current final version that gives its seat to another:
+// in one unit, the vault row locked first, the holders removing removed from
+// the node's current final version recorded as removed under removing, then
+// membership replaced. The chain does not move, so the node's current final
+// version still seats it.
+//
+// removing must follow the node's current final version, carry every
+// participant's acceptance and remove self; self must still be a member.
+// It is typically a Successor of that version with self as the seat it
+// replaces.
+func GiveUpSeat(t *testing.T, database *pgtest.Database, self Party, removing artifacts.LineageEntry) {
 	t.Helper()
+
+	require.NoError(t, removing.VerifyAcceptances())
 
 	instant := now()
 	handle := postgres.NewHandle(database.Pool(t))
-	vaults := postgres.NewVaultRepo(handle)
+	vaultID := ids.VaultID(removing.Manifest.VaultID)
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
+		vaults := postgres.NewVaultRepo(handle)
+		versions := postgres.NewVaultVersionRepo(handle)
+
 		row, found, err := vaults.GetLockByVaultID(ctx, vaultID)
 		require.NoError(t, err)
 		require.True(t, found, "party %s holds no row of the vault", self.ID)
 		require.Equal(t, vault.MembershipMember, row.Membership, "party %s gave up its seat already", self.ID)
+
+		memory, err := versions.LoadMemory(ctx, vaultID)
+		require.NoError(t, err)
+
+		current, onChain := memory.CurrentFinal()
+		require.True(t, onChain, "the node's chain of the vault reaches no final version")
+		require.Equal(t, current.VaultHash, removing.Manifest.PreviousVaultHash,
+			"the removing version does not follow the node's current final version")
+		require.NoError(t, artifacts.CheckSuccessor(current.Manifest, removing.Manifest))
+
+		removed := removedBy(current.Manifest, removing.Manifest)
+		require.True(t, slices.ContainsFunc(removed, func(gone vault.RemovedParticipant) bool {
+			return gone.SignerID == self.ID
+		}), "the version does not remove party %s", self.ID)
+
+		require.NoError(t, versions.AddRemoved(ctx, vaultID, removed, instant))
 
 		affected, err := vaults.SetMembership(ctx, vaultID, vault.MembershipReplaced, instant)
 		require.NoError(t, err)
@@ -191,4 +219,21 @@ func GiveUpSeat(t *testing.T, database *pgtest.Database, self Party, vaultID ids
 
 		return nil
 	}))
+}
+
+// removedBy is the holders version removed from previous, as the node
+// records them.
+func removedBy(previous, version artifacts.VaultManifest) []vault.RemovedParticipant {
+	hash := version.Hash()
+	holders := vault.RemovedBy(previous, version)
+	removed := make([]vault.RemovedParticipant, 0, len(holders))
+
+	for _, holder := range holders {
+		removed = append(removed, vault.RemovedParticipant{
+			SignerID: ids.SignerID(holder.SignerID), IdentityFingerprint: holder.IdentityKeyFingerprint,
+			EncryptionFingerprint: holder.EncryptionKeyFingerprint, RemovedByVaultHash: hash,
+		})
+	}
+
+	return removed
 }

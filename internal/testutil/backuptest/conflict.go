@@ -23,6 +23,9 @@ import (
 // is given up when it is one of them, and the conflict between self's own
 // version of the depth and conflicting is recorded. The chain does not move.
 //
+// As the product, it refuses (fails the test) a node that no longer holds
+// its seat and a vault holding as many conflicts as the node keeps.
+//
 // conflicting is typically a second Successor of the version self's own
 // successor follows, giving the same seat to another newcomer.
 func StoreConflict(t *testing.T, database *pgtest.Database, self Party, conflicting artifacts.LineageEntry) {
@@ -40,15 +43,21 @@ func StoreConflict(t *testing.T, database *pgtest.Database, self Party, conflict
 		vaults := postgres.NewVaultRepo(handle)
 		versions := postgres.NewVaultVersionRepo(handle)
 
-		_, found, err := vaults.GetLockByVaultID(ctx, vaultID)
+		row, found, err := vaults.GetLockByVaultID(ctx, vaultID)
 		require.NoError(t, err)
 		require.True(t, found, "party %s holds no row of the vault", self.ID)
+		require.Equal(t, vault.MembershipMember, row.Membership,
+			"party %s gave up its seat and records no conflict", self.ID)
 
 		memory, err := versions.LoadMemory(ctx, vaultID)
 		require.NoError(t, err)
 
 		current, onChain := memory.CurrentFinal()
 		require.True(t, onChain, "the node's chain of the vault reaches no final version")
+		require.True(t, seated(current.Manifest, self.ID),
+			"party %s holds no seat in its current final version", self.ID)
+		require.Less(t, len(memory.Conflicts), vault.MaxConflictsPerVault,
+			"the vault holds as many conflicts as the node keeps")
 		require.True(t, depth >= 1 && depth <= current.Sequence, "the chain does not reach the conflicting depth")
 
 		own, previous := memory.Chain[depth], memory.Chain[depth-1]
@@ -57,13 +66,7 @@ func StoreConflict(t *testing.T, database *pgtest.Database, self Party, conflict
 		require.Equal(t, previous.VaultHash, conflicting.Manifest.PreviousVaultHash)
 		require.NoError(t, artifacts.CheckSuccessor(previous.Manifest, conflicting.Manifest))
 
-		removed := make([]vault.RemovedParticipant, 0, len(previous.Manifest.Participants))
-		for _, holder := range vault.RemovedBy(previous.Manifest, conflicting.Manifest) {
-			removed = append(removed, vault.RemovedParticipant{
-				SignerID: ids.SignerID(holder.SignerID), IdentityFingerprint: holder.IdentityKeyFingerprint,
-				EncryptionFingerprint: holder.EncryptionKeyFingerprint, RemovedByVaultHash: hash,
-			})
-		}
+		removed := removedBy(previous.Manifest, conflicting.Manifest)
 
 		require.NoError(t, versions.AddRemoved(ctx, vaultID, removed, instant))
 

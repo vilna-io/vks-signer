@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,10 +16,13 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
 // A start under the node's current final version is answered with the
@@ -135,7 +139,8 @@ func TestAStartIsRefusedWithoutASeatMembershipOrWhenRestored(t *testing.T) {
 
 	givenUp := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
 	backuptest.StoreAccepted(t, live.database, live.self, givenUp)
-	backuptest.GiveUpSeat(t, live.database, live.self, ids.VaultID(givenUp.VaultID))
+	backuptest.GiveUpSeat(t, live.database, live.self,
+		backuptest.Successor(t, givenUp, []backuptest.Party{alice, carol}, dave, live.self.ID))
 
 	restored := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
 	backuptest.StoreAccepted(t, live.database, live.self, restored)
@@ -158,9 +163,10 @@ func TestAStartIsRefusedWithoutASeatMembershipOrWhenRestored(t *testing.T) {
 		require.Equal(t, before, live.backupRows(t))
 	}
 
+	leaving := backuptest.Successor(t, live.first, []backuptest.Party{alice, carol}, dave, live.self.ID)
 	library := &shareLibrary{Library: live.self.Backend}
 	signer := &copySigner{Signer: live.self.Custodian, before: func() {
-		backuptest.GiveUpSeat(t, live.database, live.self, live.vaultID)
+		backuptest.GiveUpSeat(t, live.database, live.self, leaving)
 	}}
 
 	outcome := live.start(t, live.frame(t), func(p *backupservice.RoundsParams) {
@@ -252,6 +258,7 @@ func TestAReplayedAnnouncementIsRefused(t *testing.T) {
 	require.Zero(t, live.eventsOf(t, conflictEvent), "a replay of the stored announcement recorded a conflict")
 
 	otherKey := live.announce(t, alice, live.vaultID, 1, recoveryPublicKey(t, alice))
+	rounds, seen := live.roundsSnapshot(t), live.seenSnapshot(t)
 
 	for range 3 {
 		frame := live.frameWith(t, live.keysWith(map[ids.SignerID]pairing.SignedArtifact{alice.ID: otherKey}))
@@ -259,6 +266,9 @@ func TestAReplayedAnnouncementIsRefused(t *testing.T) {
 	}
 
 	require.Equal(t, 1, live.eventsOf(t, conflictEvent))
+	require.Equal(t, rounds, live.roundsSnapshot(t), "a refused frame changed a round")
+	require.Equal(t, seen, live.seenSnapshot(t), "a refused frame changed a recorded announcement")
+	require.Equal(t, 1, live.count(t, "SELECT count(*) FROM recovery_keys_seen WHERE conflict_recorded_at IS NOT NULL"))
 
 	raised := live.announce(t, alice, live.vaultID, 2, recoveryPublicKey(t, alice))
 	withRaised := map[ids.SignerID]pairing.SignedArtifact{alice.ID: raised}
@@ -457,8 +467,14 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 
 	live := newNewcomerWorld(t)
 
+	// A later-layout certificate that assembles: what refuses it is the
+	// layout check, not its decoding.
 	later := *live.account.Certificate
 	later.Version = artifacts.AccountCertificateVersion2
+	laterFrame := certificateFrame(&later)
+	assembled, err := artifact.AssembleCertificate(laterFrame.Canonical, signedOf(laterFrame.Acceptances))
+	require.NoError(t, err)
+	require.Equal(t, artifacts.AccountCertificateVersion2, assembled.Version)
 
 	bare := *certificateFrame(live.account.Certificate)
 	bare.Acceptances = nil
@@ -476,7 +492,7 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 		reason      backup.Refusal
 	}{
 		"no certificate":       {nil, live.account.ID, backup.RefusalCertificateMissing},
-		"a later layout":       {certificateFrame(&later), live.account.ID, backup.RefusalCertificateInvalid},
+		"a later layout":       {laterFrame, live.account.ID, backup.RefusalCertificateInvalid},
 		"no acceptances":       {&bare, live.account.ID, backup.RefusalCertificateInvalid},
 		"off the node's chain": {certificateFrame(foreign.Certificate), foreign.ID, backup.RefusalCertificateInvalid},
 	} {
@@ -613,7 +629,8 @@ func TestNothingIsSignedOrEncryptedInsideATransaction(t *testing.T) {
 }
 
 // The node's opened share is zeroed however a start ends: taken part, the
-// library failing, the signer failing or panicking.
+// library failing or panicking inside the encryption, the signer failing or
+// panicking.
 func TestTheShareIsZeroedOnEveryPath(t *testing.T) {
 	t.Parallel()
 
@@ -641,8 +658,14 @@ func TestTheShareIsZeroedOnEveryPath(t *testing.T) {
 	frame := live.frame(t)
 	require.Panics(t, func() { _, _ = panicking.Start(t.Context(), frame) })
 
-	shares := append(library.handed(), failing.handed()...)
-	require.Len(t, shares, 4)
+	// A panic inside the encryption itself: only the deferred zero runs.
+	exploding := &shareLibrary{Library: live.self.Backend, before: func() { panic("the library panicked") }}
+	inLibrary := live.rounds(t, live.clock.now, func(p *backupservice.RoundsParams) { p.Library = exploding })
+	frame = live.frame(t)
+	require.Panics(t, func() { _, _ = inLibrary.Start(t.Context(), frame) })
+
+	shares := slices.Concat(library.handed(), failing.handed(), exploding.handed())
+	require.Len(t, shares, 5)
 
 	for _, share := range shares {
 		require.NotZero(t, share.Len(), "an emptied buffer would pass this trivially")
@@ -684,4 +707,147 @@ func TestAMalformedStartIsRefusedWithoutAPanic(t *testing.T) {
 		require.True(t, outcome.Refused, name)
 		require.Equal(t, [4]int{}, live.backupRows(t), name)
 	}
+}
+
+// A fault of the node's own storage is the node's failure, never a verdict
+// on the frame: a first-version certificate of the node's own that is not
+// made under the version, an active certificate that is not stored, a later
+// version stored without its entry and stored acceptances that no longer
+// verify each end the start with an error, no refusal and no row.
+func TestTheNodesOwnStorageFaultsAreErrorsNotRefusals(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+
+	elsewhere := *live.account.Certificate
+	elsewhere.VaultHash = "sha256:" + strings.Repeat("1", 64)
+	elsewhereRow := &account.Certificate{
+		AccountID: live.account.ID, KeyEpoch: 0, CertificateBytes: elsewhere.Canonical(),
+		CertificateHash: elsewhere.Hash(), AcceptanceBytes: nil, AcceptanceHash: "",
+		CreatedAt: live.clock.now(), UpdatedAt: live.clock.now(),
+	}
+
+	requireOwnFault := func(name string, option roundsOption) {
+		t.Helper()
+
+		outcome, err := live.rounds(t, live.clock.now, option).Start(t.Context(), live.frame(t))
+		require.Error(t, err, name)
+		require.False(t, outcome.Refused, name)
+		require.Empty(t, outcome.Reason, name)
+		require.Equal(t, [4]int{}, live.backupRows(t), name)
+	}
+
+	requireOwnFault("a first-version certificate under another version", func(p *backupservice.RoundsParams) {
+		p.Accounts = changedAccounts{
+			AccountReader: p.Accounts,
+			account: func(held *account.Account) {
+				held.ActiveCertificateHash = null.From(elsewhere.Hash())
+			},
+			certificate: func() (*account.Certificate, bool) { return elsewhereRow, true },
+		}
+	})
+
+	requireOwnFault("an active certificate that is not stored", func(p *backupservice.RoundsParams) {
+		p.Accounts = changedAccounts{
+			AccountReader: p.Accounts, certificate: func() (*account.Certificate, bool) { return nil, false },
+		}
+	})
+
+	live.succeed(t)
+
+	requireOwnFault("a later version stored without its entry", func(p *backupservice.RoundsParams) {
+		p.Versions = changedVersions{Versions: p.Versions, change: func(memory *vault.Memory) {
+			memory.Chain[len(memory.Chain)-1].Entry = nil
+		}}
+	})
+
+	requireOwnFault("stored acceptances that no longer verify", func(p *backupservice.RoundsParams) {
+		p.Versions = changedVersions{Versions: p.Versions, change: func(memory *vault.Memory) {
+			last := &memory.Chain[len(memory.Chain)-1]
+			entry := *last.Entry
+			entry.Acceptances = slices.Clone(entry.Acceptances)
+
+			decision := *entry.Acceptances[0].Acceptance
+			decision.IdentitySignature = bytes.Clone(decision.IdentitySignature)
+			decision.IdentitySignature[0] ^= 0xff
+			entry.Acceptances[0].Acceptance = &decision
+
+			last.Entry = &entry
+		}}
+	})
+
+	requirePublished(t, live.start(t, live.frame(t)))
+}
+
+// A round another start stored between this start's first judgement and its
+// unit is answered with the stored copy: one row, and both starts answer the
+// same bytes.
+func TestARoundStoredMeanwhileIsAnsweredWithTheStoredCopy(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	frame := live.frame(t)
+
+	var inner backup.Outcome
+
+	signer := &copySigner{Signer: live.self.Custodian, before: func() { inner = live.start(t, frame) }}
+
+	outer := live.start(t, frame, func(p *backupservice.RoundsParams) { p.Signer = signer })
+	requirePublished(t, inner)
+	requirePublished(t, outer)
+	require.Equal(t, inner.Answer, outer.Answer)
+
+	round, found := live.storedRound(t, live.account.ID, frame.RoundID)
+	require.True(t, found)
+	require.Equal(t, inner.Answer, round.OwnCopy)
+	require.Equal(t, 1, live.count(t, "SELECT count(*) FROM backup_rounds"))
+	require.Equal(t, int32(1), signer.signed.Load())
+}
+
+// Two starts of one account at once are decided under the vault's lock: the
+// newer round, stored first, stays; the older one, judged again after it,
+// is refused as lower, and its copy is discarded.
+func TestTwoStartsAtOnceForOneAccount(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	older, newer := live.frame(t), live.frame(t)
+
+	barrier := pgtest.InstallInsertBarrier(t, live.database, "backup_rounds")
+	release := pgtest.HoldInsertBarrier(t, live.database, barrier)
+
+	type startResult struct {
+		outcome backup.Outcome
+		err     error
+	}
+
+	run := func(rounds *backupservice.Rounds, frame pairing.BackupFrame, done chan<- startResult) {
+		outcome, err := rounds.Start(t.Context(), frame)
+		done <- startResult{outcome: outcome, err: err}
+	}
+
+	newerRounds, olderRounds := live.rounds(t, live.clock.now), live.rounds(t, live.clock.now)
+	newerDone, olderDone := make(chan startResult, 1), make(chan startResult, 1)
+
+	go run(newerRounds, newer, newerDone)
+	pgtest.AwaitBlockedWriters(t, live.database, 1, raceWait, "the newer start does not reach the insert")
+
+	go run(olderRounds, older, olderDone)
+	pgtest.AwaitRowLockWaiters(t, live.database, 1, raceWait, "the older start does not wait on the vault lock")
+
+	release()
+
+	fromNewer, fromOlder := <-newerDone, <-olderDone
+	require.NoError(t, fromNewer.err)
+	require.NoError(t, fromOlder.err)
+	requirePublished(t, fromNewer.outcome)
+	requireRefused(t, fromOlder.outcome, backup.RefusalRoundIDLower)
+
+	_, found := live.storedRound(t, live.account.ID, newer.RoundID)
+	require.True(t, found)
+	require.Equal(t, 1, live.count(t, "SELECT count(*) FROM backup_rounds"))
+
+	record, recorded := live.backupRecord(t, live.account.ID)
+	require.True(t, recorded)
+	require.Equal(t, newer.RoundID, record.GreatestRoundID)
 }

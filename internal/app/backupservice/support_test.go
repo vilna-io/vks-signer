@@ -139,9 +139,15 @@ func (nd *node) replaced(t *testing.T) ids.VaultID {
 func (nd *node) replaceSeat(t *testing.T, entry artifacts.LineageEntry) {
 	t.Helper()
 
-	last := backuptest.Successor(t, entry.Manifest, nd.others[:2], nd.others[3], nd.self.ID)
+	backuptest.StoreFinalSuccessor(t, nd.database, nd.self, nd.removing(t, entry))
+}
 
-	backuptest.StoreFinalSuccessor(t, nd.database, nd.self, last)
+// removing is a version following entry, the vault the node joined, that
+// gives the node's seat to another party.
+func (nd *node) removing(t *testing.T, entry artifacts.LineageEntry) artifacts.LineageEntry {
+	t.Helper()
+
+	return backuptest.Successor(t, entry.Manifest, nd.others[:2], nd.others[3], nd.self.ID)
 }
 
 // seatGivenUp stores a vault the node joined and then gave its seat up in
@@ -150,10 +156,10 @@ func (nd *node) replaceSeat(t *testing.T, entry artifacts.LineageEntry) {
 func (nd *node) seatGivenUp(t *testing.T) ids.VaultID {
 	t.Helper()
 
-	vaultID := ids.VaultID(nd.joined(t).Manifest.VaultID)
-	backuptest.GiveUpSeat(t, nd.database, nd.self, vaultID)
+	entry := nd.joined(t)
+	backuptest.GiveUpSeat(t, nd.database, nd.self, nd.removing(t, entry))
 
-	return vaultID
+	return ids.VaultID(entry.Manifest.VaultID)
 }
 
 // restored stores a vault the node joined, marked as restored from a backup.

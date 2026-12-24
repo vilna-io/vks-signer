@@ -108,32 +108,48 @@ func TestTheJoiningBuilderStoresAnUndecidedProposal(t *testing.T) {
 }
 
 // A node that gave up its seat keeps its chain: the vault stays accepted at
-// the same current final version, which still seats the node, and only the
-// membership says replaced.
+// the same current final version, which still seats the node; the
+// membership says replaced and the node is recorded as removed by the
+// version that removed it.
 func TestGiveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp(t *testing.T) {
 	t.Parallel()
 
-	parties := backuptest.NewParties(t, 3)
-	self := parties[0]
-	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
+	parties := backuptest.NewParties(t, 4)
+	holders, self := parties[:3], parties[0]
+	version := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	removing := backuptest.Successor(t, version, holders[1:], parties[3], self.ID)
 	database := pgtest.New(t, migrations())
 	vaultID := ids.VaultID(version.VaultID)
 
 	backuptest.StoreAccepted(t, database, self, version)
-	backuptest.GiveUpSeat(t, database, self, vaultID)
+	backuptest.GiveUpSeat(t, database, self, removing)
 
 	row := readVault(t, database, vaultID)
 	require.Equal(t, vault.MembershipReplaced, row.Membership)
 	require.Equal(t, vault.StateAccepted, row.State)
 
-	current, onChain, err := postgres.NewVaultVersionRepo(postgres.NewHandle(database.Pool(t))).
-		CurrentFinal(t.Context(), vaultID)
-	require.NoError(t, err)
+	handle := postgres.NewHandle(database.Pool(t))
+
+	var memory vault.Memory
+
+	require.NoError(t, postgres.NewManager(handle).DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		var err error
+
+		memory, err = postgres.NewVaultVersionRepo(handle).LoadMemory(ctx, vaultID)
+
+		return err
+	}))
+
+	current, onChain := memory.CurrentFinal()
 	require.True(t, onChain)
 	require.Equal(t, version.Hash(), current.VaultHash)
 
 	_, seated := current.Manifest.SeatOf(self.ID.UUID())
 	require.True(t, seated)
+
+	require.Len(t, memory.Removed, 1)
+	require.Equal(t, self.ID, memory.Removed[0].SignerID)
+	require.Equal(t, removing.Manifest.Hash(), memory.Removed[0].RemovedByVaultHash)
 }
 
 // A recorded conflict leaves the chain where it is: the node's current

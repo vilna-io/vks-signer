@@ -22,6 +22,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 )
@@ -622,13 +623,81 @@ func (c *shareCustody) OpenMaterial(
 	return c.Custody.OpenMaterial(ctx, binding, sealed)
 }
 
-// changedAccounts reads the node's accounts and shares, with change applied
-// to each account and share it reads.
+// changedAccounts reads the node's accounts, shares and certificates, with
+// change applied to each it reads; certificate, when set, answers in place
+// of the stored certificate.
 type changedAccounts struct {
 	backupservice.AccountReader
 
-	account  func(*account.Account)
-	material func(*account.Material)
+	account     func(*account.Account)
+	material    func(*account.Material)
+	certificate func() (*account.Certificate, bool)
+}
+
+func (r changedAccounts) Certificate(
+	ctx context.Context, accountID ids.AccountID, keyEpoch int64,
+) (*account.Certificate, bool, error) {
+	if r.certificate != nil {
+		stored, found := r.certificate()
+
+		return stored, found, nil
+	}
+
+	return r.AccountReader.Certificate(ctx, accountID, keyEpoch)
+}
+
+// changedVersions reads the node's vault memory with change applied to each
+// memory it reads.
+type changedVersions struct {
+	backupservice.Versions
+
+	change func(*vault.Memory)
+}
+
+func (v changedVersions) LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error) {
+	memory, err := v.Versions.LoadMemory(ctx, vaultID)
+	if err == nil {
+		v.change(&memory)
+	}
+
+	return memory, err
+}
+
+// signedOf is a frame's signed pairs as the artifact package takes them.
+func signedOf(pairs []pairing.SignedArtifact) []artifact.Signed {
+	signed := make([]artifact.Signed, 0, len(pairs))
+	for _, pair := range pairs {
+		signed = append(signed, artifact.Signed{Canonical: pair.Canonical, IdentitySignature: pair.IdentitySignature})
+	}
+
+	return signed
+}
+
+// roundsSnapshot is every round row of the node with its state.
+func (nd *node) roundsSnapshot(t *testing.T) string {
+	t.Helper()
+
+	var snapshot string
+	require.NoError(t, nd.database.Owner.QueryRow(t.Context(), `
+		SELECT coalesce(string_agg(account_id::text || ' ' || round_id::text || ' ' || state, ',' ORDER BY round_id), '')
+		FROM backup_rounds`).Scan(&snapshot))
+
+	return snapshot
+}
+
+// seenSnapshot is every recorded announcement of the node, apart from when
+// a conflict was recorded against it.
+func (nd *node) seenSnapshot(t *testing.T) string {
+	t.Helper()
+
+	var snapshot string
+	require.NoError(t, nd.database.Owner.QueryRow(t.Context(), `
+		SELECT coalesce(string_agg(md5(signer_id::text || issue::text || encode(public_key, 'hex') ||
+			held_issues::text || encode(announcement_canonical, 'hex') || encode(announcement_signature, 'hex') ||
+			raised_at::text), ',' ORDER BY signer_id), '')
+		FROM recovery_keys_seen`).Scan(&snapshot))
+
+	return snapshot
 }
 
 func (r changedAccounts) GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
