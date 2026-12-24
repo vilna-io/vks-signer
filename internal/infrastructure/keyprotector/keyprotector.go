@@ -273,8 +273,9 @@ func (m masterKeyStat) checkPermissions() error {
 }
 
 // Seal encrypts with a fresh data key and wraps that key under a master-key
-// derivation. Both encryption layers authenticate the supplied AAD.
-func (p *Protector) Seal(plaintext *secret.Buf, aad secret.AAD) (secret.Sealed, error) {
+// derivation. Both encryption layers authenticate the canonical bytes of the
+// supplied binding.
+func (p *Protector) Seal(plaintext *secret.Buf, aad secret.Binding) (secret.Sealed, error) {
 	if p == nil {
 		return secret.Sealed{}, werr.Wrapf(errorz.StorageFailure, "key protector is closed")
 	}
@@ -292,6 +293,9 @@ func (p *Protector) Seal(plaintext *secret.Buf, aad secret.AAD) (secret.Sealed, 
 
 	if plaintext == nil {
 		return secret.Sealed{}, werr.Wrapf(errorz.BackendFailure, "nothing to seal")
+	}
+	if aad == nil {
+		return secret.Sealed{}, werr.Wrapf(errorz.BackendFailure, "sealing needs a binding")
 	}
 
 	binding := aad.Canonical()
@@ -339,7 +343,7 @@ func (p *Protector) Seal(plaintext *secret.Buf, aad secret.AAD) (secret.Sealed, 
 // failure without saying which layer failed: the caller cannot act on the
 // difference, and naming it would tell an attacker which half of a tampered
 // row was rejected.
-func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secret.Buf, error) {
+func (p *Protector) Unseal(sealed secret.Sealed, aad secret.Binding) (*secret.Buf, error) {
 	if p == nil {
 		return nil, werr.Wrapf(errorz.StorageFailure, "key protector is closed")
 	}
@@ -352,7 +356,7 @@ func (p *Protector) Unseal(sealed secret.Sealed, aad secret.AAD) (*secret.Buf, e
 		return nil, err
 	}
 
-	err = validateSealed(sealed)
+	err = validateUnsealInput(sealed, aad)
 	if err != nil {
 		return nil, err
 	}
@@ -451,6 +455,16 @@ func isAllZero(b []byte) bool {
 	}
 
 	return true
+}
+
+// validateUnsealInput refuses a missing binding before the sealed object's
+// own shape is checked.
+func validateUnsealInput(sealed secret.Sealed, aad secret.Binding) error {
+	if aad == nil {
+		return werr.Wrapf(errorz.BackendFailure, "unsealing needs a binding")
+	}
+
+	return validateSealed(sealed)
 }
 
 // validate rejects a Sealed whose shape cannot be fed to the AEAD.

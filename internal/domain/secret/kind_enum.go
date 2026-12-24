@@ -17,6 +17,8 @@ const (
 	KindEncryption Kind = "ENCRYPTION"
 	// KindMaterial is a Kind of type material.
 	KindMaterial Kind = "MATERIAL"
+	// KindRecoveryKey is a Kind of type recovery_key.
+	KindRecoveryKey Kind = "RECOVERY_KEY"
 )
 
 var ErrInvalidKind = errors.New("not a valid Kind")
@@ -27,6 +29,7 @@ func KindValues() []Kind {
 		KindIdentity,
 		KindEncryption,
 		KindMaterial,
+		KindRecoveryKey,
 	}
 }
 
@@ -43,9 +46,10 @@ func (x Kind) IsValid() bool {
 }
 
 var _KindValue = map[string]Kind{
-	"IDENTITY":   KindIdentity,
-	"ENCRYPTION": KindEncryption,
-	"MATERIAL":   KindMaterial,
+	"IDENTITY":     KindIdentity,
+	"ENCRYPTION":   KindEncryption,
+	"MATERIAL":     KindMaterial,
+	"RECOVERY_KEY": KindRecoveryKey,
 }
 
 // ParseKind attempts to convert a string to a Kind.

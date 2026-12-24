@@ -11,6 +11,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -81,6 +82,16 @@ func Wire(
 		ProvideMPCBackend,
 		ProvideNativeAttempts,
 		ProvideClock,
+
+		ProvideBackupLibrary,
+		ProvideBackupCustody,
+		ProvideBackupAccounts,
+		ProvideKeysParams,
+		ProvideRoundsParams,
+		ProvideBackupPlaneParams,
+		backupservice.NewKeys,
+		backupservice.NewRounds,
+		workersannouncementresponder.NewBackupPlane,
 	))
 }
 

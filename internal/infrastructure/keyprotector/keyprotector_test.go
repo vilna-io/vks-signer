@@ -151,6 +151,21 @@ func TestUnsealRejectsAChangedAAD(t *testing.T) {
 	}
 }
 
+func TestSealAndUnsealRefuseANilBinding(t *testing.T) {
+	t.Parallel()
+
+	p := newProtector(t)
+
+	_, err := p.Seal(secret.WrapBuf([]byte("key material")), nil)
+	require.Error(t, err)
+
+	sealed, err := p.Seal(secret.WrapBuf([]byte("key material")),
+		secret.KeyAAD(secret.KindIdentity, ids.SignerID(uuid.New())))
+	require.NoError(t, err)
+	_, err = p.Unseal(sealed, nil)
+	require.Error(t, err)
+}
+
 func TestCanonicalAADDistinguishesAFieldBoundaryShift(t *testing.T) {
 	t.Parallel()
 

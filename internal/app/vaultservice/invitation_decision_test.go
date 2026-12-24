@@ -2,7 +2,10 @@ package vaultservice_test
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,11 +21,13 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -100,9 +105,39 @@ type apiDecisions struct {
 func (l *chainLive) decisions(t *testing.T, accounts vaultservice.VaultAccounts) *apiDecisions {
 	t.Helper()
 
+	return l.decisionsOver(t, accounts, nil)
+}
+
+// decisionsOver is decisions with facts, when set, standing in for the
+// backup tables.
+func (l *chainLive) decisionsOver(
+	t *testing.T, accounts vaultservice.VaultAccounts, facts vaultservice.BackupFacts,
+) *apiDecisions {
+	t.Helper()
+
+	return l.decisionsManaged(t, accounts, facts, nil)
+}
+
+// decisionsManaged is decisionsOver with the service's manager wrapped by
+// wrap, when set.
+func (l *chainLive) decisionsManaged(
+	t *testing.T, accounts vaultservice.VaultAccounts, facts vaultservice.BackupFacts,
+	wrap func(vaultservice.Manager) vaultservice.Manager,
+) *apiDecisions {
+	t.Helper()
+
 	api := l.apiHandle(t, 6)
+
+	var manager vaultservice.Manager = postgres.NewManager(api)
+	if wrap != nil {
+		manager = wrap(manager)
+	}
 	if accounts == nil {
 		accounts = postgres.NewAccountRepo(api)
+	}
+
+	if facts == nil {
+		facts = backuptest.StoredFacts(api)
 	}
 
 	authorizer, principal := businessPrincipal(t, l.owner, l.ownerUnit, "fixture-owner")
@@ -111,9 +146,9 @@ func (l *chainLive) decisions(t *testing.T, accounts vaultservice.VaultAccounts)
 
 	service, err := vaultservice.New(vaultservice.Params{
 		Authorizer: authorizer, Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(api), identity),
-		DomainMapper: vaultservice.NewDomainMapper(), Identity: identity, Manager: postgres.NewManager(api),
+		DomainMapper: vaultservice.NewDomainMapper(), Identity: identity, Manager: manager,
 		Repo: postgres.NewVaultRepo(api), Invitations: postgres.NewVaultVersionRepo(api), Accounts: accounts,
-		RespMapper: vaultservice.NewRespMapper(), Now: clock.Now,
+		BackupFacts: facts, RespMapper: vaultservice.NewRespMapper(), Now: clock.Now,
 	})
 	require.NoError(t, err)
 
@@ -162,8 +197,8 @@ func (d *apiDecisions) marks(t *testing.T, id ids.InvitationID) *vaultservice.Ac
 
 	return &vaultservice.AcceptBody{
 		VersionHashConfirmed: shown.VaultHash, NewHoldersConfirmed: true,
-		RemovedConfirmed:  null.From(append([]uuid.UUID{}, shown.RemovedParticipants...)),
-		AccountsConfirmed: null.From(append([]uuid.UUID{}, shown.AccountsLosingSigning...)),
+		RemovedConfirmed: null.From(append([]uuid.UUID{}, shown.RemovedParticipants...)),
+		AtRiskHash:       null.From(shown.AccountsAtRiskHash),
 	}
 }
 
@@ -238,7 +273,7 @@ func TestALaterVersionIsAcceptedWithItsMarks(t *testing.T) {
 
 	marks := decisions.marks(t, invitation.InvitationID)
 	require.Equal(t, []uuid.UUID{member.c.id}, marks.RemovedConfirmed.Val)
-	require.Empty(t, marks.AccountsConfirmed.Val)
+	require.Equal(t, emptyAtRiskHash, marks.AtRiskHash.Val)
 
 	answer, err := decisions.accept(t.Context(), invitation.InvitationID, marks)
 	require.NoError(t, err)
@@ -259,7 +294,8 @@ func TestALaterVersionIsAcceptedWithItsMarks(t *testing.T) {
 
 	stored := live.invitationOf(t, proposal.Hash()).Manager
 	digest := vault.AcceptanceMarks{
-		VersionHash: proposal.Hash(), NewHolders: true, Removed: []ids.SignerID{member.c.signerID()}, Accounts: nil,
+		VersionHash: proposal.Hash(), NewHolders: true, Removed: []ids.SignerID{member.c.signerID()},
+		AtRiskHash: emptyAtRiskHash,
 	}.Digest(stored.ArtifactHash)
 	require.Equal(t, []string{event(audit.EventTypeVaultVersionAccepted, digest, member.vaultID)},
 		live.eventsOf(t, member.vaultID), "the acceptance is audited by its marks")
@@ -349,8 +385,11 @@ func TestAcceptanceWithoutEachMarkIsRefused(t *testing.T) {
 		"removed participants not given": without(func(b *vaultservice.AcceptBody) {
 			b.RemovedConfirmed = null.Null[[]uuid.UUID]{}
 		}),
-		"accounts not given": without(func(b *vaultservice.AcceptBody) {
-			b.AccountsConfirmed = null.Null[[]uuid.UUID]{}
+		"at-risk hash not given": without(func(b *vaultservice.AcceptBody) {
+			b.AtRiskHash = null.Null[string]{}
+		}),
+		"an at-risk hash of another shape": without(func(b *vaultservice.AcceptBody) {
+			b.AtRiskHash = null.From(strings.ToUpper(b.AtRiskHash.Val))
 		}),
 	} {
 		live.requireRefusedUnsigned(t, decisions, errorz.InvitationMarksMissing, func() error {
@@ -412,11 +451,12 @@ func TestAcceptanceRequiresEveryRemovedParticipantMark(t *testing.T) {
 	require.Len(t, live.memory(t, vaultID).LiveAcceptances(), 1)
 }
 
-// The accounts confirmed are compared with the accounts the node computes,
-// in the deciding transaction, would lose signing: nothing the hub sent
-// names them, so an empty list is refused where an account is at risk, and
-// an account named where none is at risk is refused too.
-func TestAcceptanceRequiresTheAccountsListEvenWhenTheHubNamedNone(t *testing.T) {
+// The hash confirmed is compared with the hash of the at-risk list the node
+// computes in the deciding transaction: nothing the hub sent names the
+// accounts, so the empty list's hash is refused where an account is at risk,
+// and the hash of a list naming an account where none loses signing is
+// refused too. The audited marks carry the hash that was confirmed.
+func TestAcceptanceRequiresTheAtRiskHashEvenWhenTheHubNamedNone(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
@@ -433,23 +473,27 @@ func TestAcceptanceRequiresTheAccountsListEvenWhenTheHubNamedNone(t *testing.T) 
 	keeping := live.invited(t,
 		successor(t, next, live.now.Add(time.Second), map[uuid.UUID]chainHolder{newcomer.id: live.holder(t)}))
 
-	accounts := func(id ids.InvitationID, listed ...uuid.UUID) *vaultservice.AcceptBody {
+	confirming := func(id ids.InvitationID, list []vault.AtRisk) *vaultservice.AcceptBody {
 		body := decisions.marks(t, id)
-		body.AccountsConfirmed = null.From(listed)
+		body.AtRiskHash = null.From(vault.AtRiskHash(list))
 
 		return body
 	}
 
+	other := ids.AccountID(uuid.Must(uuid.NewV7()))
+
 	for _, attempt := range []struct {
 		invitation ids.InvitationID
-		listed     []uuid.UUID
+		list       []vault.AtRisk
 	}{
 		{losing.InvitationID, nil},
-		{losing.InvitationID, []uuid.UUID{onFirst.UUID(), uuid.Must(uuid.NewV7())}},
-		{losing.InvitationID, []uuid.UUID{uuid.Must(uuid.NewV7())}},
-		{keeping.InvitationID, []uuid.UUID{onFirst.UUID()}},
+		{losing.InvitationID, atRisk([]ids.AccountID{onFirst, other}, nil)},
+		{losing.InvitationID, atRisk(nil, []ids.AccountID{onFirst})},
+		{losing.InvitationID, atRisk([]ids.AccountID{other}, nil)},
+		{keeping.InvitationID, atRisk([]ids.AccountID{onFirst}, nil)},
+		{keeping.InvitationID, nil},
 	} {
-		body := accounts(attempt.invitation, attempt.listed...)
+		body := confirming(attempt.invitation, attempt.list)
 		live.requireRefusedUnsigned(t, decisions, errorz.InvitationAccountsUnconfirmed, func() error {
 			_, err := decisions.accept(t.Context(), attempt.invitation, body)
 
@@ -457,43 +501,329 @@ func TestAcceptanceRequiresTheAccountsListEvenWhenTheHubNamedNone(t *testing.T) 
 		})
 	}
 
-	_, err := decisions.accept(t.Context(), losing.InvitationID, accounts(losing.InvitationID, onFirst.UUID()))
+	confirmed := vault.AtRiskHash(atRisk([]ids.AccountID{onFirst}, nil))
+	require.Equal(t, confirmed, decisions.invitation(t, losing.InvitationID).AccountsAtRiskHash)
+	require.Equal(t, vault.AtRiskHash(atRisk(nil, []ids.AccountID{onFirst})),
+		decisions.invitation(t, keeping.InvitationID).AccountsAtRiskHash,
+		"the account keeps signing there and loses restorability")
+
+	_, err := decisions.accept(t.Context(), losing.InvitationID,
+		confirming(losing.InvitationID, atRisk([]ids.AccountID{onFirst}, nil)))
 	require.NoError(t, err)
 
 	stored := live.invitationOf(t, losing.VaultHash).Manager
 	require.Contains(t, live.eventsOf(t, member.vaultID), event(audit.EventTypeVaultVersionAccepted,
 		vault.AcceptanceMarks{
 			VersionHash: losing.VaultHash, NewHolders: true,
-			Removed: []ids.SignerID{member.b.signerID()}, Accounts: []ids.AccountID{onFirst},
-		}.Digest(stored.ArtifactHash), member.vaultID), "the accounts confirmed are in the audited marks")
+			Removed: []ids.SignerID{member.b.signerID()}, AtRiskHash: confirmed,
+		}.Digest(stored.ArtifactHash), member.vaultID), "the hash confirmed is in the audited marks")
 }
 
+// The managers accept a later version by the hash of the at-risk list they
+// read. A missing hash is a missing mark; another hash is refused. A round
+// confirmed after they read the invitation shrinks the list: the hash they
+// read is refused, even when the round is confirmed after the acceptance was
+// signed and before it is stored, and the hash of the list read again is
+// accepted.
+func TestAcceptConfirmsByTheAtRiskHash(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	kept, leaving, staying := live.holder(t), live.holder(t), live.holder(t)
+	first := live.firstVersion(t, live.self, kept, leaving, staying)
+	vaultID := live.acceptedVault(t, first)
+	accountIDs := live.accountsOn(t, vaultID, first.Hash(), 2)
+	invitation := live.invited(t,
+		successor(t, first, live.now, map[uuid.UUID]chainHolder{leaving.id: live.holder(t)}))
+
+	read := decisions.marks(t, invitation.InvitationID)
+	require.Equal(t, vault.AtRiskHash(atRisk(nil, accountIDs)), read.AtRiskHash.Val)
+
+	missing := *read
+	missing.AtRiskHash = null.Null[string]{}
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationMarksMissing, func() error {
+		_, err := decisions.accept(t.Context(), invitation.InvitationID, &missing)
+
+		return err
+	})
+
+	another := *read
+	another.AtRiskHash = null.From(emptyAtRiskHash)
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationAccountsUnconfirmed, func() error {
+		_, err := decisions.accept(t.Context(), invitation.InvitationID, &another)
+
+		return err
+	})
+
+	for _, holder := range []chainHolder{kept, staying} {
+		holdsIssues(t, live.owner, vaultID, holder.signerID(), live.now, 1)
+	}
+
+	restored := func(accountID ids.AccountID) {
+		confirmRound(t, live.owner, roundOf{
+			account: accountID, version: first, seats: []string{seatOf(t, first, leaving.id)},
+		}, live.now)
+	}
+
+	restored(accountIDs[0])
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationAccountsUnconfirmed, func() error {
+		_, err := decisions.accept(t.Context(), invitation.InvitationID, read)
+
+		return err
+	})
+
+	reread := decisions.marks(t, invitation.InvitationID)
+	require.Equal(t, vault.AtRiskHash(atRisk(nil, accountIDs[1:])), reread.AtRiskHash.Val,
+		"the leaving seat's copy opens under the two holders that stay")
+
+	decisions.identity.afterSign = func() { restored(accountIDs[1]) }
+	before := live.snapshot(t)
+
+	_, err := decisions.accept(t.Context(), invitation.InvitationID, reread)
+	require.ErrorIs(t, err, errorz.InvitationAccountsUnconfirmed)
+	require.Equal(t, 1, decisions.identity.calls(), "the list changed after the acceptance was signed")
+	require.Equal(t, before, live.snapshot(t), "a signature made for a list that no longer holds is stored")
+
+	decisions.identity.afterSign = nil
+
+	final := decisions.marks(t, invitation.InvitationID)
+	require.Equal(t, emptyAtRiskHash, final.AtRiskHash.Val)
+
+	answer, err := decisions.accept(t.Context(), invitation.InvitationID, final)
+	require.NoError(t, err)
+	require.Equal(t, "accepted", answer.State)
+	require.Equal(t, emptyAtRiskHash, answer.AccountsAtRiskHash)
+}
+
+// With nothing at risk the acceptance still names the at-risk list, by the
+// empty list's hash.
+func TestAcceptingWithNothingAtRiskNeedsTheEmptyListHash(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	proposal := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
+	invitation := live.invited(t, proposal)
+
+	body := decisions.marks(t, invitation.InvitationID)
+	require.Equal(t, "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b", body.AtRiskHash.Val)
+
+	unnamed := *body
+	unnamed.AtRiskHash = null.Null[string]{}
+	live.requireRefusedUnsigned(t, decisions, errorz.InvitationMarksMissing, func() error {
+		_, err := decisions.accept(t.Context(), invitation.InvitationID, &unnamed)
+
+		return err
+	})
+
+	_, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+	require.NoError(t, err)
+
+	stored := live.invitationOf(t, proposal.Hash()).Manager
+	require.Equal(t, []string{event(audit.EventTypeVaultVersionAccepted, vault.AcceptanceMarks{
+		VersionHash: proposal.Hash(), NewHolders: true, Removed: []ids.SignerID{member.c.signerID()},
+		AtRiskHash: "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b",
+	}.Digest(stored.ArtifactHash), member.vaultID)}, live.eventsOf(t, member.vaultID))
+}
+
+// Tens of thousands of accounts at risk are read in one invitation and
+// accepted by their hash: the read lists every id, and the acceptance names
+// them in a body far under the API's request bound.
+func TestAnInvitationWithThirtyThousandAccountsAtRiskIsAccepted(t *testing.T) {
+	t.Parallel()
+
+	const accounts = 30_000
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	member := live.memberVault(t)
+	stored := live.accountsOn(t, member.vaultID, member.first.Hash(), accounts)
+	invitation := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+
+	shown := decisions.invitation(t, invitation.InvitationID)
+	require.Len(t, shown.AccountsLosingRestorability, accounts)
+	require.Equal(t, accountsUUIDs(stored...), shown.AccountsLosingRestorability)
+	require.Equal(t, vault.AtRiskHash(atRisk(nil, stored)), shown.AccountsAtRiskHash)
+
+	body := decisions.marks(t, invitation.InvitationID)
+
+	wire, err := json.Marshal(map[string]any{
+		"version_hash_confirmed": body.VersionHashConfirmed, "new_holders_confirmed": body.NewHoldersConfirmed,
+		"removed_participants_confirmed": body.RemovedConfirmed.Val, "accounts_at_risk_hash": body.AtRiskHash.Val,
+	})
+	require.NoError(t, err)
+	require.Less(t, len(wire), requestBound)
+
+	answer, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+	require.NoError(t, err)
+	require.Equal(t, "accepted", answer.State)
+	require.Len(t, answer.AccountsLosingRestorability, accounts)
+}
+
+// The first look of an acceptance reads the accounts at risk in one
+// consistent read, as a read of the invitation does: the confirmed rounds a
+// worker's retention removes meanwhile are never seen half gone. The
+// judgement under the lock reads them in its own unit.
+func TestTheFirstLookOfAnAcceptanceReadsTheAccountsAtRiskInOneSnapshot(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	member := live.memberVault(t)
+	live.accountsOn(t, member.vaultID, member.first.Hash(), 1)
+	invitation := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+	body := live.decisions(t, nil).marks(t, invitation.InvitationID)
+
+	facts := &snapshotFacts{BackupFacts: backuptest.StoredFacts(live.apiHandle(t, 2))}
+	decisions := live.decisionsManaged(t, nil, facts, func(manager vaultservice.Manager) vaultservice.Manager {
+		return markingManager{Manager: manager}
+	})
+
+	_, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+	require.NoError(t, err)
+	require.Equal(t, []bool{true, false}, facts.reads(),
+		"the first look did not read the confirmed rounds in a consistent read")
+}
+
+// markingManager marks the context of every consistent read it opens.
+type markingManager struct {
+	vaultservice.Manager
+}
+
+type consistentReadKey struct{}
+
+func (m markingManager) DoConsistentRead(ctx context.Context, fn func(context.Context) error) error {
+	return m.Manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		return fn(context.WithValue(ctx, consistentReadKey{}, true))
+	})
+}
+
+// snapshotFacts records, for each read of the confirmed rounds, whether it
+// ran inside a consistent read.
+type snapshotFacts struct {
+	vaultservice.BackupFacts
+
+	mu      sync.Mutex
+	insides []bool
+}
+
+func (f *snapshotFacts) ConfirmedRounds(ctx context.Context, vaultID ids.VaultID) ([]backup.ConfirmedRound, error) {
+	inside, marked := ctx.Value(consistentReadKey{}).(bool)
+
+	f.mu.Lock()
+	f.insides = append(f.insides, marked && inside)
+	f.mu.Unlock()
+
+	return f.BackupFacts.ConfirmedRounds(ctx, vaultID)
+}
+
+func (f *snapshotFacts) reads() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]bool(nil), f.insides...)
+}
+
+// A page of the invitation list that shows five later versions of one vault
+// with thirty thousand accounts, each with a confirmed round, is read, and
+// so is one of the invitations; the test logs how long each read takes and
+// asserts no time, since a timing bound would depend on the machine.
+func TestAPageOfFiveInvitationsOfALargeVaultIsRead(t *testing.T) {
+	t.Parallel()
+
+	const (
+		accounts    = 30_000
+		invitations = 5
+	)
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	kept, leaving, staying := live.holder(t), live.holder(t), live.holder(t)
+	first := live.firstVersion(t, live.self, kept, leaving, staying)
+	vaultID := live.acceptedVault(t, first)
+	stored := live.accountsOn(t, vaultID, first.Hash(), accounts)
+
+	for _, holder := range []chainHolder{kept, staying} {
+		holdsIssues(t, live.owner, vaultID, holder.signerID(), live.now, 1)
+	}
+
+	confirmRound(t, live.owner, roundOf{
+		account: stored[0], version: first, seats: []string{seatOf(t, first, leaving.id)},
+	}, live.now)
+	copyRounds(t, live.owner, stored[0], stored[1:])
+
+	invited := make([]vault.Invitation, 0, invitations)
+	for range invitations {
+		invited = append(invited, live.invited(t,
+			successor(t, first, live.now, map[uuid.UUID]chainHolder{leaving.id: live.holder(t)})))
+	}
+
+	started := time.Now()
+	page, err := decisions.service.ListInvitations(t.Context(), decisions.principal, vaultservice.ListDTO{
+		Filter:     vaultservice.Filter{States: nil},
+		Pagination: vaultservice.Pagination{SortBy: "", Limit: invitations, Page: 1},
+	})
+	listed := time.Since(started)
+
+	require.NoError(t, err)
+	require.Len(t, page.Items, invitations)
+
+	for _, item := range page.Items {
+		require.Empty(t, item.AccountsLosingRestorability)
+	}
+
+	started = time.Now()
+	shown := decisions.invitation(t, invited[0].InvitationID)
+	read := time.Since(started)
+
+	require.Empty(t, shown.AccountsLosingRestorability)
+	t.Logf("%d accounts with a confirmed round each: a page of %d invitations %s, one read %s",
+		accounts, invitations, listed, read)
+}
+
+// requestBound is the most bytes the management API reads of a request body.
+const requestBound = 1 << 20
+
 // An acceptance whose accounts at risk cannot be computed fails as the
-// node's own fault: it is never read as "no account at risk", and nothing is
-// signed or written.
+// node's own fault, whichever fact cannot be read -- the accounts, the
+// confirmed rounds or the issues the holders still hold: it is never read as
+// "no account at risk", and nothing is signed or written.
 func TestAnAcceptanceWhoseAccountsCannotBeReadFails(t *testing.T) {
 	t.Parallel()
 
 	live := newChainLive(t)
 	decisions := live.decisions(t, nil)
-	failing := live.decisions(t, failingAccounts{})
 
 	member := live.memberVault(t)
+	live.accountsOn(t, member.vaultID, member.first.Hash(), 1)
 	proposal := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)})
 	invitation := live.invited(t, proposal)
 	body := decisions.marks(t, invitation.InvitationID)
 
-	before := live.snapshot(t)
+	for name, failing := range map[string]*apiDecisions{
+		"the accounts":    live.decisions(t, failingAccounts{}),
+		"the rounds":      live.decisionsOver(t, nil, failingFacts{roundsFail: true}),
+		"the held issues": live.decisionsOver(t, nil, failingFacts{roundsFail: false}),
+	} {
+		before := live.snapshot(t)
 
-	_, err := failing.accept(t.Context(), invitation.InvitationID, body)
-	require.ErrorIs(t, err, errTestDouble)
+		_, err := failing.accept(t.Context(), invitation.InvitationID, body)
+		require.ErrorIs(t, err, errTestDouble, name)
 
-	for _, code := range []*errorz.Error{errorz.InvitationAccountsUnconfirmed, errorz.InvitationMarksMissing} {
-		require.NotErrorIs(t, err, code)
+		for _, code := range []*errorz.Error{errorz.InvitationAccountsUnconfirmed, errorz.InvitationMarksMissing} {
+			require.NotErrorIs(t, err, code, name)
+		}
+
+		require.Zero(t, failing.identity.calls(), name)
+		require.Equal(t, before, live.snapshot(t), name)
 	}
-
-	require.Zero(t, failing.identity.calls())
-	require.Equal(t, before, live.snapshot(t))
 }
 
 // The deadline is judged again under the vault lock by a fresh reading of
@@ -556,7 +886,7 @@ func TestAFirstVersionIsAcceptedWithoutABody(t *testing.T) {
 
 	_, err = decisions.accept(t.Context(), ids.InvitationID(confirmed), &vaultservice.AcceptBody{
 		VersionHashConfirmed: hashOf("not this vault"), NewHoldersConfirmed: false,
-		RemovedConfirmed: null.From([]uuid.UUID{uuid.Must(uuid.NewV7())}), AccountsConfirmed: null.Null[[]uuid.UUID]{},
+		RemovedConfirmed: null.From([]uuid.UUID{uuid.Must(uuid.NewV7())}), AtRiskHash: null.From(hashOf("no list")),
 	})
 	require.NoError(t, err, "a first version's acceptance reads no confirmation")
 	require.Equal(t, vault.StateAccepted, live.vault(t, confirmed).State)
@@ -626,6 +956,7 @@ func TestANewcomerAcceptanceReverifiesItsLineage(t *testing.T) {
 	require.Len(t, live.eventsOf(t, intact.vaultID), 1, "the acceptance in a joining vault names the vault")
 	require.Equal(t, event(audit.EventTypeVaultVersionAccepted, vault.AcceptanceMarks{
 		VersionHash: intact.proposal.Hash(), NewHolders: true, Removed: []ids.SignerID{intact.w.signerID()},
+		AtRiskHash: emptyAtRiskHash,
 	}.Digest(stored.ArtifactHash), intact.vaultID), live.eventsOf(t, intact.vaultID)[0])
 }
 
@@ -1085,4 +1416,214 @@ func TestARejectionSignedBeforeTheVaultMovedIsDiscarded(t *testing.T) {
 			require.Empty(t, live.eventsOf(t, member.vaultID), "a discarded rejection was audited")
 		})
 	}
+}
+
+// A rejection and a revocation never depend on the at-risk list. When the
+// list cannot be computed -- a fact cannot be read, or the stored rows do not
+// fit the node's memory of the vault -- each is committed with its audit
+// event, and the request reports that the read answering it failed, as
+// backend.failure: the first answer and a retry carry the same class. An
+// acceptance is refused there and commits nothing, also when the list fails
+// only under the vault lock, after the acceptance was signed.
+func TestARejectionAndARevocationDoNotDependOnTheAtRiskList(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	// poisoned leaves the vault's at-risk list uncomputable for failing.
+	for name, poisoned := range map[string]func(vaultID ids.VaultID) *apiDecisions{
+		"a fact cannot be read": func(ids.VaultID) *apiDecisions {
+			return live.decisionsOver(t, nil, failingFacts{roundsFail: true})
+		},
+		"the stored rows do not fit the memory": func(vaultID ids.VaultID) *apiDecisions {
+			live.accountsOn(t, vaultID, hashOf("a version this node does not hold"), 1)
+
+			return decisions
+		},
+	} {
+		member := live.memberVault(t)
+		accepting := live.invited(t,
+			successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+		rejecting := live.invited(t, successor(t, member.first, live.now.Add(time.Second),
+			map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+		body := decisions.marks(t, accepting.InvitationID)
+		failing := poisoned(member.vaultID)
+
+		before, signed := live.snapshot(t), failing.identity.calls()
+
+		_, err := failing.accept(t.Context(), accepting.InvitationID, body)
+		require.Error(t, err, name)
+		require.Equal(t, signed, failing.identity.calls(), "%s: a refused acceptance was signed", name)
+		require.Equal(t, before, live.snapshot(t), "%s: a refused acceptance wrote something", name)
+
+		_, err = failing.reject(t.Context(), rejecting.InvitationID)
+		requireCommittedAnswerFailed(t, err, func() error {
+			_, retryErr := failing.reject(t.Context(), rejecting.InvitationID)
+
+			return retryErr
+		}, name)
+
+		stored := live.invitationOf(t, rejecting.VaultHash)
+		require.Equal(t, vault.InvitationStateRejected, stored.State, name)
+		require.Contains(t, live.eventsOf(t, member.vaultID),
+			event(audit.EventTypeVaultVersionRejected, stored.Manager.ArtifactHash, member.vaultID), name)
+	}
+
+	for name, poisoned := range map[string]func(vaultID ids.VaultID) *apiDecisions{
+		"a fact cannot be read": func(ids.VaultID) *apiDecisions {
+			return live.decisionsOver(t, nil, failingFacts{roundsFail: false})
+		},
+		"the stored rows do not fit the memory": func(vaultID ids.VaultID) *apiDecisions {
+			live.accountsOn(t, vaultID, hashOf("another version this node does not hold"), 1)
+
+			return live.decisions(t, nil)
+		},
+	} {
+		decisions.clock.set(live.now)
+		run := live.revocable(t, decisions)
+		failing := poisoned(run.member.vaultID)
+		failing.clock.set(decisions.clock.Now())
+
+		_, err := failing.revoke(t.Context(), run.invitation.InvitationID, true)
+		requireCommittedAnswerFailed(t, err, func() error {
+			_, retryErr := failing.revoke(t.Context(), run.invitation.InvitationID, true)
+
+			return retryErr
+		}, name)
+
+		stored := live.invitationOf(t, run.next.Hash())
+		require.NotNil(t, stored.Revocation, "%s: the revocation is not stored", name)
+		require.Contains(t, live.eventsOf(t, run.member.vaultID),
+			event(audit.EventTypeVaultVersionRevoked, stored.Revocation.ArtifactHash, run.member.vaultID), name)
+	}
+
+	member := live.memberVault(t)
+	invitation := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+	body := decisions.marks(t, invitation.InvitationID)
+	unlockedOnly := &readableOnce{facts: backuptest.StoredFacts(live.apiHandle(t, 2))}
+	failing := live.decisionsOver(t, nil, unlockedOnly)
+	before := live.snapshot(t)
+
+	_, err := failing.accept(t.Context(), invitation.InvitationID, body)
+	require.ErrorIs(t, err, errTestDouble)
+	require.Equal(t, int32(2), unlockedOnly.reads.Load(), "the list was not judged again under the lock")
+	require.Equal(t, 1, failing.identity.calls(), "the acceptance was signed before the lock")
+	require.Equal(t, before, live.snapshot(t), "a signature made for a list that failed under the lock is stored")
+	require.Equal(t, vault.InvitationStatePending, live.invitationOf(t, invitation.VaultHash).State)
+}
+
+// requireCommittedAnswerFailed checks that a decision committed but not
+// read back is answered as backend.failure, and that a retry is answered with
+// the same class.
+func requireCommittedAnswerFailed(t *testing.T, first error, retry func() error, name string) {
+	t.Helper()
+
+	require.ErrorIs(t, first, errorz.BackendFailure, name)
+
+	again := retry()
+	require.ErrorIs(t, again, errorz.BackendFailure, name)
+	require.Equal(t, errorz.Resolve(first), errorz.Resolve(again), "%s: a retry answers another class", name)
+}
+
+// readableOnce is the backup tables when their rounds can be read once, by
+// the unlocked judgement of an acceptance, and fail every later read.
+type readableOnce struct {
+	facts vaultservice.BackupFacts
+	reads atomic.Int32
+}
+
+func (r *readableOnce) ConfirmedRounds(ctx context.Context, vaultID ids.VaultID) ([]backup.ConfirmedRound, error) {
+	if r.reads.Add(1) > 1 {
+		return nil, errTestDouble
+	}
+
+	return r.facts.ConfirmedRounds(ctx, vaultID)
+}
+
+func (r *readableOnce) HeldIssues(
+	ctx context.Context, vaultID ids.VaultID, self ids.SignerID,
+) (backup.HeldIssues, error) {
+	return r.facts.HeldIssues(ctx, vaultID, self)
+}
+
+// Tens of thousands of accounts, each with a confirmed round that holds a
+// copy of the leaving seat, are judged in bulk: every account stays
+// restorable, the list is empty, and the version is accepted by the empty
+// list's hash. The test logs how long one read and one acceptance take.
+func TestThirtyThousandAccountsWithConfirmedRoundsAreJudgedInBulk(t *testing.T) {
+	t.Parallel()
+
+	const accounts = 30_000
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	kept, leaving, staying := live.holder(t), live.holder(t), live.holder(t)
+	first := live.firstVersion(t, live.self, kept, leaving, staying)
+	vaultID := live.acceptedVault(t, first)
+	stored := live.accountsOn(t, vaultID, first.Hash(), accounts)
+
+	for _, holder := range []chainHolder{kept, staying} {
+		holdsIssues(t, live.owner, vaultID, holder.signerID(), live.now, 1)
+	}
+
+	confirmRound(t, live.owner, roundOf{
+		account: stored[0], version: first, seats: []string{seatOf(t, first, leaving.id)},
+	}, live.now)
+	copyRounds(t, live.owner, stored[0], stored[1:])
+
+	invitation := live.invited(t,
+		successor(t, first, live.now, map[uuid.UUID]chainHolder{leaving.id: live.holder(t)}))
+
+	started := time.Now()
+	shown := decisions.invitation(t, invitation.InvitationID)
+	read := time.Since(started)
+
+	require.Empty(t, shown.AccountsLosingSigning)
+	require.Empty(t, shown.AccountsLosingRestorability, "every account's leaving seat has a copy that opens")
+	require.Equal(t, emptyAtRiskHash, shown.AccountsAtRiskHash)
+
+	body := decisions.marks(t, invitation.InvitationID)
+
+	started = time.Now()
+	answer, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+	accepted := time.Since(started)
+
+	require.NoError(t, err)
+	require.Equal(t, "accepted", answer.State)
+	t.Logf("%d accounts with a confirmed round each: one read %s, one acceptance %s", accounts, read, accepted)
+}
+
+// copyRounds gives every account in to the confirmed rounds of from, with
+// their key sets and copies, in one statement per table: what the signer
+// process stores for each of them, written at once. Every copied round keeps
+// from's certificate hash and the bytes of its attestation and result, so
+// the rounds of two accounts name one certificate. That does not matter here:
+// every account in to is one the node holds, so its own version comes from
+// its account row, and the restorability read reads neither the certificate
+// of a held account's round nor any attestation.
+func copyRounds(t *testing.T, owner postgres.Handle, from ids.AccountID, to []ids.AccountID) {
+	t.Helper()
+
+	accountIDs := make([]string, 0, len(to))
+	for _, accountID := range to {
+		accountIDs = append(accountIDs, accountID.String())
+	}
+
+	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
+		for _, table := range []string{"backup_accounts", "backup_rounds", "backup_round_keys", "backup_copies"} {
+			_, err := owner.TxClient(ctx).Exec(ctx, `INSERT INTO `+table+`
+				SELECT (jsonb_populate_record(NULL::`+table+`,
+					to_jsonb(stored) || jsonb_build_object('account_id', target.id))).*
+				FROM `+table+` AS stored, unnest($2::text[]) AS target(id)
+				WHERE stored.account_id = $1`, from.UUID(), accountIDs)
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}))
 }

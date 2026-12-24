@@ -129,13 +129,14 @@ func TestAnAcceptanceBodyReachesTheServiceAsSent(t *testing.T) {
 	invitationID := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d3")
 	removed := uuid.MustParse("01993c3c-0000-7000-8000-0000000000d8")
 	hash := "sha256:" + strings.Repeat("ab", 32)
+	atRisk := "sha256:" + strings.Repeat("cd", 32)
 	vaults := &stubVaults{decided: decidedVault(t, invitationID, vault.DecisionAccepted)}
 	server := newTestServer(t, &deps{vaults: vaults})
 	path := "/v1/invitations/" + invitationID.String() + "/actions/accept"
 
 	got := do(t, server, http.MethodPost, path, "application/json",
 		`{"version_hash_confirmed":"`+hash+`","new_holders_confirmed":true,`+
-			`"removed_participants_confirmed":["`+removed.String()+`"],"accounts_losing_signing_confirmed":[]}`)
+			`"removed_participants_confirmed":["`+removed.String()+`"],"accounts_at_risk_hash":"`+atRisk+`"}`)
 	require.Equal(t, http.StatusOK, got.status)
 
 	got = do(t, server, http.MethodPost, path, "application/json", `{"new_holders_confirmed":false}`)
@@ -144,17 +145,20 @@ func TestAnAcceptanceBodyReachesTheServiceAsSent(t *testing.T) {
 	require.Equal(t, []vaultservice.AcceptDTO{
 		{InvitationID: invitationID, Body: &vaultservice.AcceptBody{
 			VersionHashConfirmed: hash, NewHoldersConfirmed: true,
-			RemovedConfirmed: null.From([]uuid.UUID{removed}), AccountsConfirmed: null.From([]uuid.UUID{}),
+			RemovedConfirmed: null.From([]uuid.UUID{removed}), AtRiskHash: null.From(atRisk),
 		}},
 		{InvitationID: invitationID, Body: &vaultservice.AcceptBody{
 			VersionHashConfirmed: "", NewHoldersConfirmed: false,
-			RemovedConfirmed: null.Null[[]uuid.UUID]{}, AccountsConfirmed: null.Null[[]uuid.UUID]{},
+			RemovedConfirmed: null.Null[[]uuid.UUID]{}, AtRiskHash: null.Null[string]{},
 		}},
 	}, vaults.accepted)
 
 	for _, body := range []string{
 		`{"decision":"rejected","decision_source":"automatic"}`,
 		`{"version_hash_confirmed":"sha256:short"}`,
+		`{"accounts_at_risk_hash":"sha256:short"}`,
+		`{"accounts_at_risk_hash":"sha256:` + strings.Repeat("CD", 32) + `"}`,
+		`{"accounts_losing_signing_confirmed":[]}`,
 		`{"removed_participants_confirmed":["not-a-uuid"]}`,
 		`{"new_holders_confirmed":"yes"}`,
 	} {

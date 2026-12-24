@@ -314,3 +314,136 @@ func (q *mpcQueue) take(ctx context.Context) (mpcItem, bool) {
 		return none, false
 	}
 }
+
+// backupQueue is the bounded backup lane: the backup frames a session holds
+// for its one backup strand, a first-in-first-out list per vault version and
+// the vaults served in turn, so a hub flooding one vault's rounds cannot keep
+// another vault's waiting behind them.
+//
+// It holds at most capacity frames, the one the strand is handling included:
+// the memory a hub can make it hold is capacity times the largest frame the
+// relay contract lets it send (4 MiB), whatever it sends and however fast. A
+// frame offered to a full queue is dropped, never waited for, so the reader
+// goes straight back to the stream; the hub repeats what is still due.
+//
+// A frame is held under its key (pairing.BackupKey: class, account, round).
+// A frame offered under a key already waiting replaces the waiting one in its
+// place, so a repeated round takes no second place and the later frame is
+// the one handled. A frame offered under the key the strand is handling is
+// dropped: its round is being worked, and the hub repeats it if it is still
+// due once the strand is done.
+type backupQueue struct {
+	mu       sync.Mutex
+	capacity int
+	// waiting holds the frames not yet taken, by key; vaults holds each
+	// vault's keys in arrival order, and turn the vaults with a frame
+	// waiting, in the order they are served.
+	waiting map[pairing.BackupKey]pairing.BackupFrame
+	vaults  map[string][]pairing.BackupKey
+	turn    []string
+	// working holds the keys the strand took and has not reported done.
+	working map[pairing.BackupKey]struct{}
+	// ready carries one token per waiting frame: a replacement adds none,
+	// and the capacity bounds the tokens, so a send on it never blocks.
+	ready chan struct{}
+}
+
+func newBackupQueue(capacity int) *backupQueue {
+	return &backupQueue{
+		mu:       sync.Mutex{},
+		capacity: capacity,
+		waiting:  make(map[pairing.BackupKey]pairing.BackupFrame, capacity),
+		vaults:   make(map[string][]pairing.BackupKey),
+		turn:     make([]string, 0, capacity),
+		working:  make(map[pairing.BackupKey]struct{}, 1),
+		ready:    make(chan struct{}, capacity),
+	}
+}
+
+// offer admits one frame, reporting false when it was dropped: the queue is
+// full, or the frame's round is the one being handled. It never blocks.
+func (q *backupQueue) offer(frame pairing.BackupFrame) bool {
+	key := frame.Key()
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	if _, held := q.working[key]; held {
+		return false
+	}
+
+	if _, held := q.waiting[key]; held {
+		// The later frame takes the earlier one's place; the earlier one is
+		// gone with it.
+		q.waiting[key] = frame
+
+		return true
+	}
+
+	if len(q.waiting)+len(q.working) >= q.capacity {
+		return false
+	}
+
+	vault := frame.VaultHash
+	if len(q.vaults[vault]) == 0 {
+		q.turn = append(q.turn, vault)
+	}
+
+	q.vaults[vault] = append(q.vaults[vault], key)
+	q.waiting[key] = frame
+	q.ready <- struct{}{}
+
+	return true
+}
+
+// pop hands out the next waiting frame, or reports there is none: the oldest
+// frame of the vault whose turn it is. The strand runs it once it took a
+// token from ready. The frame's key stays held until the strand reports it
+// done.
+func (q *backupQueue) pop() (pairing.BackupFrame, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	if len(q.turn) == 0 {
+		var none pairing.BackupFrame
+
+		return none, false
+	}
+
+	vault := q.turn[0]
+	q.turn = q.turn[1:]
+
+	keys := q.vaults[vault]
+	key := keys[0]
+	keys[0] = ""
+
+	if rest := keys[1:]; len(rest) > 0 {
+		q.vaults[vault] = rest
+		q.turn = append(q.turn, vault)
+	} else {
+		delete(q.vaults, vault)
+	}
+
+	frame := q.waiting[key]
+	delete(q.waiting, key)
+	q.working[key] = struct{}{}
+
+	return frame, true
+}
+
+// done releases the place of a frame the strand has finished with.
+func (q *backupQueue) done(key pairing.BackupKey) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	delete(q.working, key)
+}
+
+// held reports how many frames the queue holds, waiting or being handled,
+// which is what its capacity bounds.
+func (q *backupQueue) held() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	return len(q.waiting) + len(q.working)
+}

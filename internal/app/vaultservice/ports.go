@@ -1,9 +1,28 @@
 package vaultservice
 
 import (
+	"context"
+
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
+
+// BackupFacts is what the node's own backup tables say about the
+// restorability of a vault's accounts, as the API process reads them: the
+// rounds it confirmed, with their key sets, the seats of the copies it holds
+// and, for an account it does not hold, the certificate file; and the
+// recovery key issues each holder still holds, the node's own under self.
+// Both read several tables, inside the caller's consistent read or unit.
+// Nothing here is what a hub sent: only rows the signer process stored after
+// it verified them.
+//
+// Implemented in internal/entrypoints/api over the backup and recovery key
+// repositories.
+type BackupFacts interface {
+	ConfirmedRounds(ctx context.Context, vaultID ids.VaultID) ([]backup.ConfirmedRound, error)
+	HeldIssues(ctx context.Context, vaultID ids.VaultID, self ids.SignerID) (backup.HeldIssues, error)
+}
 
 // LineageRequester asks the paired Hub for the complete lineage of one vault,
 // through whichever session is attached. It never waits on the Hub: true means

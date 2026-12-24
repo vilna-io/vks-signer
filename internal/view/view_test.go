@@ -649,16 +649,21 @@ func (c versionCast) laterDetail(shown vault.ShownState) vault.InvitationDetail 
 
 // A later version's invitation shows every seat with its holder, and the
 // previous holder exactly where the seat changes hands; the participants it
-// removes; and only what the node itself computed or recorded beside them.
+// removes; and only what the node itself computed or recorded beside them:
+// the at-risk list split by what each account loses, an account in both
+// parts shown once as losing signing, with the hash of the whole list.
 func TestInvitationShowsSeatsTheirPreviousHoldersAndTheRemovedParticipants(t *testing.T) {
 	t.Parallel()
 
 	cast := newVersionCast(t)
 	atRisk := uuid.Must(uuid.NewV7())
+	restorable := uuid.Must(uuid.NewV7())
+	list := vault.AccountsAtRisk([]ids.AccountID{ids.AccountID(atRisk)},
+		[]ids.AccountID{ids.AccountID(restorable), ids.AccountID(atRisk)})
 
 	got := view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), view.InvitationFactsInput{
-		AccountsLosingSigning: []ids.AccountID{ids.AccountID(atRisk)},
-		RemovedByAcceptances:  nil,
+		AccountsAtRisk:       list,
+		RemovedByAcceptances: nil,
 	})
 
 	require.Equal(t, "replacement", got.Kind)
@@ -669,6 +674,8 @@ func TestInvitationShowsSeatsTheirPreviousHoldersAndTheRemovedParticipants(t *te
 	require.Equal(t, "pending", got.State)
 	require.Equal(t, []uuid.UUID{cast.b.SignerID}, got.RemovedParticipants)
 	require.Equal(t, []uuid.UUID{atRisk}, got.AccountsLosingSigning)
+	require.Equal(t, []uuid.UUID{restorable}, got.AccountsLosingRestorability)
+	require.Equal(t, vault.AtRiskHash(list), got.AccountsAtRiskHash)
 	require.Empty(t, got.Warnings)
 	require.NotNil(t, got.Warnings)
 
@@ -709,8 +716,8 @@ func TestWarningsNameKeptRemovedParticipants(t *testing.T) {
 	elsewhere := uuid.Must(uuid.NewV7())
 
 	got := view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), view.InvitationFactsInput{
-		AccountsLosingSigning: []ids.AccountID{},
-		RemovedByAcceptances:  []ids.SignerID{ids.SignerID(cast.a.SignerID), ids.SignerID(elsewhere)},
+		AccountsAtRisk:       []vault.AtRisk{},
+		RemovedByAcceptances: []ids.SignerID{ids.SignerID(cast.a.SignerID), ids.SignerID(elsewhere)},
 	})
 
 	require.Equal(t, []view.InvitationWarningView{
@@ -718,8 +725,8 @@ func TestWarningsNameKeptRemovedParticipants(t *testing.T) {
 	}, got.Warnings, "A is kept although an accepted version removed it; a participant not seated here is no warning")
 
 	removedOnly := view.ToInvitationView(cast.laterDetail(vault.ShownStatePending), view.InvitationFactsInput{
-		AccountsLosingSigning: []ids.AccountID{},
-		RemovedByAcceptances:  []ids.SignerID{ids.SignerID(cast.b.SignerID)},
+		AccountsAtRisk:       []vault.AtRisk{},
+		RemovedByAcceptances: []ids.SignerID{ids.SignerID(cast.b.SignerID)},
 	})
 	require.Empty(t, removedOnly.Warnings, "a participant this version removes too is not kept")
 }
@@ -730,7 +737,7 @@ func TestRevocableFromIsShownOnlyForAnOpenAcceptance(t *testing.T) {
 	t.Parallel()
 
 	cast := newVersionCast(t)
-	facts := view.InvitationFactsInput{AccountsLosingSigning: []ids.AccountID{}, RemovedByAcceptances: nil}
+	facts := view.InvitationFactsInput{AccountsAtRisk: []vault.AtRisk{}, RemovedByAcceptances: nil}
 
 	accepted := cast.laterDetail(vault.ShownStateAccepted)
 	accepted.Decision = null.From(vault.DecisionAccepted)
@@ -757,7 +764,7 @@ func TestTheExpiryNoticeNamesOnlyVerifiedAcceptances(t *testing.T) {
 	t.Parallel()
 
 	cast := newVersionCast(t)
-	facts := view.InvitationFactsInput{AccountsLosingSigning: []ids.AccountID{}, RemovedByAcceptances: nil}
+	facts := view.InvitationFactsInput{AccountsAtRisk: []vault.AtRisk{}, RemovedByAcceptances: nil}
 	received := time.Unix(1_700_001_000, 0).UTC()
 
 	empty := cast.laterDetail(vault.ShownStateAccepted)
@@ -788,7 +795,8 @@ func TestTheExpiryNoticeNamesOnlyVerifiedAcceptances(t *testing.T) {
 }
 
 // The invitation to a first version is the vault's own: its id is the vault
-// id, it follows nothing, removes nobody and puts no account at risk.
+// id, it follows nothing, removes nobody and puts no account at risk, so its
+// at-risk hash is the empty list's.
 func TestTheFirstVersionInvitationIsTheVaultsOwn(t *testing.T) {
 	t.Parallel()
 
@@ -803,7 +811,7 @@ func TestTheFirstVersionInvitationIsTheVaultsOwn(t *testing.T) {
 			ExpiresAt: time.Unix(1_700_000_400, 0).UTC(),
 		},
 		Manifest: cast.first, Decision: null.From(vault.DecisionAccepted), DecidedAt: null.From(decided),
-	}, view.InvitationFactsInput{AccountsLosingSigning: nil, RemovedByAcceptances: nil})
+	}, view.InvitationFactsInput{AccountsAtRisk: nil, RemovedByAcceptances: nil})
 
 	require.Equal(t, "vault", got.Kind)
 	require.Equal(t, cast.first.VaultID, got.InvitationID)
@@ -812,6 +820,9 @@ func TestTheFirstVersionInvitationIsTheVaultsOwn(t *testing.T) {
 	require.Empty(t, got.RemovedParticipants)
 	require.NotNil(t, got.AccountsLosingSigning)
 	require.Empty(t, got.AccountsLosingSigning)
+	require.NotNil(t, got.AccountsLosingRestorability)
+	require.Empty(t, got.AccountsLosingRestorability)
+	require.Equal(t, "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b", got.AccountsAtRiskHash)
 	require.False(t, got.RevocableFrom.Valid, "a first version is never revoked")
 	require.Equal(t, "accepted", got.Decision)
 	require.Len(t, got.Seats, 3)

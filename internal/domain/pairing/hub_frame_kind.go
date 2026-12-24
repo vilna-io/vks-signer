@@ -17,7 +17,11 @@ package pairing
 // Update_required is the Hub's signed refusal of this signer's hello. It is
 // valid only in place of the Hub's hello, never inside an established session.
 //
-// ENUM(unknown, hello, update_required, heartbeat, control, envelope, relay_stored, error, ceremony_abort, directory_activity)
+// Backup is one of the three frames of a backup round (BackupFrame). It has a
+// plane of its own: one backup strand per session takes them in turn from a
+// bounded queue, apart from the control and MPC lanes.
+//
+// ENUM(unknown, hello, update_required, heartbeat, control, envelope, relay_stored, error, ceremony_abort, directory_activity, backup)
 //
 //go:generate go tool go-enum --values --noprefix --prefix HubFrame
 type HubFrameKind string

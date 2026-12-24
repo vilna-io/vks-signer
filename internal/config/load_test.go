@@ -175,6 +175,37 @@ func TestLoadWithOptionsStillValidates(t *testing.T) {
 	require.ErrorContains(t, err, "SIGNER_HUB_DIAL_TIMEOUT must be greater than 0")
 }
 
+// The backup queue holds at most 256 frames whatever an operator sets: its
+// memory is its capacity times the largest frame a hub may send.
+func TestTheBackupQueueCapacityIsBounded(t *testing.T) {
+	t.Parallel()
+
+	signer := func(capacity string) (SignerEnv, error) {
+		return LoadWithOptions[SignerEnv](env.Options{Environment: map[string]string{
+			"SIGNER_DATABASE_URL":          "postgres://localhost/app",
+			"SIGNER_DATA_DIR":              "/var/lib/vks-signer",
+			"SIGNER_BACKUP_QUEUE_CAPACITY": capacity,
+		}})
+	}
+
+	_, err := signer("257")
+	require.ErrorContains(t, err, "SIGNER_BACKUP_QUEUE_CAPACITY must be at most 256")
+
+	_, err = signer("0")
+	require.ErrorContains(t, err, "SIGNER_BACKUP_QUEUE_CAPACITY must be greater than 0")
+
+	loaded, err := signer("256")
+	require.NoError(t, err)
+	require.Equal(t, 256, loaded.HubSession.BackupQueueCapacity)
+
+	_, err = LoadWithOptions[SignerEnv](env.Options{Environment: map[string]string{
+		"SIGNER_DATABASE_URL":             "postgres://localhost/app",
+		"SIGNER_DATA_DIR":                 "/var/lib/vks-signer",
+		"SIGNER_BACKUP_KEY_PASS_INTERVAL": "0s",
+	}})
+	require.ErrorContains(t, err, "SIGNER_BACKUP_KEY_PASS_INTERVAL must be greater than 0")
+}
+
 type hostEnv struct {
 	Domains string `env:"HOST_DOMAINS" envDefault:"example.com" validate:"hostname_rfc1123"`
 	Level   string `env:"HOST_LEVEL"   envDefault:"abc"         validate:"alpha"`

@@ -71,6 +71,12 @@ func (s *session) refuseFrame(ctx context.Context, frame pairing.HubFrame, cause
 		return
 	}
 
+	if frame.Kind == pairing.HubFrameBackup {
+		s.dropRefusedBackup()
+
+		return
+	}
+
 	if frame.Kind != pairing.HubFrameEnvelope || frame.Envelope == nil {
 		s.logDroppedControl(frame, cause)
 
@@ -150,6 +156,8 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 		s.admitRelayFrame(frame)
 	case pairing.HubFrameError:
 		return s.acceptProtocolError(frame.Error)
+	case pairing.HubFrameBackup:
+		s.admitBackup(frame.Backup)
 	case pairing.HubFrameDirectoryActivity:
 	case pairing.HubFrameUnknown, "":
 		// A frame this build does not recognise, or one that never said what
@@ -180,6 +188,63 @@ func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 			mpcItem{envelope: nil, receipt: nil, terminal: nil, extend: nil, abort: frame.CeremonyAbort},
 			"ceremony_abort")
 	default:
+	}
+}
+
+// takesBackups reports whether this session takes backup frames at all: a
+// backup plane is composed and the session's hello announced share backups.
+// A session that does not drops each one without a word.
+func (s *session) takesBackups() bool { return s.backupSessions != nil && s.backupAnnounced }
+
+// admitBackup hands one backup frame to the backup lane. A frame the lane
+// cannot take -- it is full, or the frame's round is being handled -- is
+// dropped, and the hub repeats what is still due. The log line is throttled
+// with the lane's own budget (backupDrops) and names the class and the round
+// and nothing else the hub sent.
+func (s *session) admitBackup(frame *pairing.BackupFrame) {
+	if frame == nil || !s.takesBackups() || !s.admits() {
+		return
+	}
+
+	if s.backup.offer(*frame) {
+		return
+	}
+
+	s.budgeted(&s.backupDrops, func() {
+		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
+			Msg("the backup lane is full or already handling the round, dropping the backup frame")
+	})
+}
+
+// dropRefusedBackup drops a backup frame outside the relay contract. It
+// carried nothing inland but its kind, so the line names nothing else, and
+// it is throttled with the lane's own budget.
+func (s *session) dropRefusedBackup() {
+	if !s.takesBackups() {
+		return
+	}
+
+	s.budgeted(&s.backupDrops, func() {
+		log.Warn().Str("frame", pairing.HubFrameBackup.String()).
+			Msg("the Hub sent a backup frame outside the relay contract, dropping it")
+	})
+}
+
+// budgeted counts one backup frame that came to nothing on counter's plane
+// and logs it with spoken while the budget lasts, then only a tally on every
+// reporting tick.
+func (*session) budgeted(counter *atomic.Int64, spoken func()) {
+	count, speak := countRefusal(counter)
+
+	switch {
+	case speak:
+		spoken()
+	case count%refusalLogInterval == 0:
+		log.Warn().Int64("refused_so_far", count).
+			Msg("the Hub keeps sending backup frames this signer drops or refuses")
+	default:
+		// Past the budget and not on a reporting tick: counted, not spoken
+		// about.
 	}
 }
 

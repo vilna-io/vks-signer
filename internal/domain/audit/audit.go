@@ -34,7 +34,14 @@ import (
 // shape over one account epoch; mismatch_detected and replay_detected are the
 // security findings, startup_integrity_failure the startup one, and
 // transaction_received records admission, with the related transaction events
-// preserving refusals, decisions and results across redelivery.
+// preserving refusals, decisions and results across redelivery. The backup
+// events are recovery_key_issued (the node issued a recovery key for a vault),
+// recovery_key_conflict_recorded (a participant signed two different keys under
+// one issue), backup_share_mismatch_recorded (a verified copy of a seat carries
+// another own public share than the one pinned for it) and
+// backup_round_confirmed (the node confirmed a backup round of an account
+// under a target it had not recorded for it). No event records the start of a
+// round, a copy or an attestation.
 //
 // ENUM(SignerInitialized=signer_initialized, HubPaired=hub_paired, HubUnpaired=hub_unpaired,
 // RPCSourceReplaced=rpc_source_replaced, RPCSourceDeleted=rpc_source_deleted,
@@ -55,7 +62,11 @@ import (
 // DKGAttestationEmitted=dkg_attestation_emitted, ActivationSigned=activation_signed,
 // CertificateAccepted=certificate_accepted, StartupIntegrityFailure=startup_integrity_failure,
 // TransactionReceived=transaction_received, TransactionRefused=transaction_refused,
-// TransactionDecided=transaction_decided, TransactionSigned=transaction_signed)
+// TransactionDecided=transaction_decided, TransactionSigned=transaction_signed,
+// RecoveryKeyIssued=recovery_key_issued,
+// RecoveryKeyConflictRecorded=recovery_key_conflict_recorded,
+// BackupShareMismatchRecorded=backup_share_mismatch_recorded,
+// BackupRoundConfirmed=backup_round_confirmed)
 //
 //go:generate go tool go-enum --values
 type EventType string

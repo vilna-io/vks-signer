@@ -126,7 +126,8 @@ func (s *Service) commitAndRead(
 			return err
 		}
 
-		decided, err = s.lookupInvitation(ctx, ids.InvitationID(updated.VaultID), null.From(vault.InvitationKindVault))
+		decided, err = s.lookupInvitation(ctx, ids.InvitationID(updated.VaultID), null.From(vault.InvitationKindVault),
+			newInvitationReader(s, null.Null[ids.SignerID]{}))
 
 		return err
 	})
@@ -142,7 +143,8 @@ func (s *Service) commitAndRead(
 // was written by this call, so a read that fails leaves nothing behind, and
 // asking again returns the same stored decision.
 func (s *Service) decidedInvitation(ctx context.Context, vaultID ids.VaultID) (DecideResp, error) {
-	decided, err := s.readInvitation(ctx, ids.InvitationID(vaultID), null.From(vault.InvitationKindVault))
+	decided, err := s.readInvitation(ctx, ids.InvitationID(vaultID), null.From(vault.InvitationKindVault),
+		null.Null[ids.SignerID]{})
 	if err != nil {
 		return DecideResp{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "reading the decided invitation")
 	}

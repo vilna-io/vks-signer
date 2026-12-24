@@ -204,14 +204,15 @@ func hasColumnPrivilege(t *testing.T, conn *pgx.Conn, role, table, column, privi
 	return got
 }
 
-// grantsOf is what one role holds on one table: SELECT on every column, the
-// columns it may insert and update, and DELETE. Nothing else is held:
-// TRUNCATE, REFERENCES and TRIGGER never are.
+// grantsOf is what one role holds on one table: SELECT on every column or on
+// the listed columns alone, the columns it may insert and update, and DELETE.
+// Nothing else is held: TRUNCATE, REFERENCES and TRIGGER never are.
 type grantsOf struct {
-	selects bool
-	insert  []string
-	update  []string
-	delete  bool
+	selects       bool
+	selectColumns []string
+	insert        []string
+	update        []string
+	delete        bool
 }
 
 func allColumns(t *testing.T, conn *pgx.Conn, table string) []string {
@@ -233,7 +234,7 @@ func allColumns(t *testing.T, conn *pgx.Conn, table string) []string {
 // read from the catalog for every column of every table, so that a grant on
 // a column nobody listed shows up as well as a missing one.
 //
-//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+//nolint:tparallel // Subtests deliberately share one rollback-only connection per role.
 func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 	t.Parallel()
 
@@ -316,6 +317,15 @@ func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 		},
 	}
 
+	requireExactGrants(t, owner, grants)
+}
+
+// requireExactGrants reads every cell of the grants on the named tables from
+// the catalog, for every column of every table and both runtime roles, so
+// that a grant on a column nobody listed shows up as well as a missing one.
+func requireExactGrants(t *testing.T, owner *pgx.Conn, grants map[string]map[string]grantsOf) {
+	t.Helper()
+
 	for table, roles := range grants {
 		for role, want := range roles {
 			t.Run(table+" "+role, func(t *testing.T) {
@@ -325,9 +335,9 @@ func TestVaultVersionTablesHoldExactlyTheirGrants(t *testing.T) {
 					require.False(t, hasTablePrivilege(t, owner, role, table, privilege), privilege)
 				}
 
-				for _, column := range all(table) {
-					require.Equal(t, want.selects, hasColumnPrivilege(t, owner, role, table, column, "SELECT"),
-						"SELECT(%s)", column)
+				for _, column := range allColumns(t, owner, table) {
+					require.Equal(t, want.selects || slices.Contains(want.selectColumns, column),
+						hasColumnPrivilege(t, owner, role, table, column, "SELECT"), "SELECT(%s)", column)
 					require.Equal(t, slices.Contains(want.insert, column),
 						hasColumnPrivilege(t, owner, role, table, column, "INSERT"), "INSERT(%s)", column)
 					require.Equal(t, slices.Contains(want.update, column),
@@ -701,4 +711,98 @@ func TestVaultVersionGrantsHoldUnderTheRuntimeRoles(t *testing.T) {
 			{name: "truncate vault_pending_lineages", statement: `TRUNCATE vault_pending_lineages`},
 		})
 	})
+}
+
+// The grants on the tables of recovery keys, backup rounds, copies and pins.
+// The signer process stores them all; the API reads what restorability is
+// computed from and never a sealed key, a signed announcement or a copy.
+//
+//nolint:tparallel // Subtests deliberately share one connection.
+func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+	all := func(table string) []string { return allColumns(t, owner, table) }
+
+	requireExactGrants(t, owner, map[string]map[string]grantsOf{
+		"recovery_keys": {
+			apiRole:    {selectColumns: []string{"vault_id", "issue", "public_key", "created_at"}},
+			signerRole: {selects: true, insert: all("recovery_keys")},
+		},
+		"recovery_keys_seen": {
+			apiRole: {selectColumns: []string{"vault_id", "signer_id", "issue", "held_issues"}},
+			signerRole: {
+				selects: true, insert: all("recovery_keys_seen"),
+				update: []string{
+					"issue", "public_key", "held_issues", "announcement_canonical", "announcement_signature",
+					"raised_at", "conflict_recorded_at", "updated_at",
+				},
+			},
+		},
+		"backup_accounts": {
+			apiRole: {selects: true},
+			signerRole: {
+				selects: true, insert: all("backup_accounts"),
+				update: []string{"greatest_round_id", "confirmed_round_id", "confirmed_target", "updated_at"},
+			},
+		},
+		"backup_rounds": {
+			apiRole: {selectColumns: []string{
+				"account_id", "round_id", "vault_id", "vault_hash", "key_set_hash", "certificate_hash",
+				"certificate_file", "state",
+			}},
+			signerRole: {
+				selects: true, insert: all("backup_rounds"), delete: true,
+				update: []string{
+					"state", "attestation_canonical", "attestation_signature", "attested_at", "result_canonical",
+					"confirmed_at",
+				},
+			},
+		},
+		"backup_round_keys": {
+			apiRole:    {selects: true},
+			signerRole: {selects: true, insert: all("backup_round_keys"), delete: true},
+		},
+		"backup_copies": {
+			apiRole:    {selectColumns: []string{"account_id", "round_id", "seat", "signer_id", "backup_hash"}},
+			signerRole: {selects: true, insert: all("backup_copies"), delete: true},
+		},
+		"backup_pins": {
+			apiRole:    {},
+			signerRole: {selects: true, insert: all("backup_pins"), update: []string{"mismatch_recorded_at"}},
+		},
+	})
+}
+
+// A recovery key is the node's own and is kept as it was issued: neither
+// runtime role may rewrite or delete one, and only the signer process stores
+// one.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
+func TestNoRoleUpdatesOrDeletesARecoveryKey(t *testing.T) {
+	t.Parallel()
+
+	fixture := newBackupFixture(t)
+	vaultID := fixture.vault(t, "accepted")
+	statement, arguments := fixture.recoveryKeyInsert(t, vaultID, 1)
+
+	for role, conn := range map[string]*pgx.Conn{apiRole: fixture.api, signerRole: fixture.signer} {
+		t.Run(role, func(t *testing.T) {
+			columns := allColumns(t, fixture.owner, "recovery_keys")
+			cases := make([]statementCase, 0, 2+len(columns))
+			cases = append(cases,
+				statementCase{name: "delete", statement: `DELETE FROM recovery_keys WHERE false`},
+				statementCase{name: "insert", statement: statement, arguments: arguments, allowed: role == signerRole},
+			)
+			for _, column := range columns {
+				cases = append(cases, statementCase{
+					name:      "update " + column,
+					statement: `UPDATE recovery_keys SET ` + column + ` = ` + column + ` WHERE false`,
+				})
+			}
+
+			runStatementCases(t, conn, cases)
+		})
+	}
 }

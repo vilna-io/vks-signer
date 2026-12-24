@@ -48,14 +48,15 @@ type AcceptDTO struct {
 // AcceptBody is what the managers confirmed with the administrators of the
 // other participants before they accept a later version, as they sent it:
 // the version's hash, that the fingerprints of every new holder are the ones
-// those nodes show, the participants the version removes, and the accounts
-// that lose signing once it is in force. A list they did not send at all is
-// not set; an empty one they sent is set and empty.
+// those nodes show, the participants the version removes, and the hash of
+// the at-risk list -- the accounts that lose signing or restorability once it
+// is in force -- they read. A list or a hash they did not send at all is not
+// set; an empty list they sent is set and empty.
 type AcceptBody struct {
 	VersionHashConfirmed string
 	NewHoldersConfirmed  bool
 	RemovedConfirmed     null.Null[[]uuid.UUID]
-	AccountsConfirmed    null.Null[[]uuid.UUID]
+	AtRiskHash           null.Null[string]
 }
 
 // RevokeDTO is the managers' revocation of their acceptance of a later

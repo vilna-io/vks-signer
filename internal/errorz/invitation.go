@@ -41,12 +41,13 @@ var (
 		"a required confirmation is missing or does not match the invitation",
 	)
 
-	// InvitationAccountsUnconfirmed: the accounts the managers confirmed are
-	// not exactly the accounts that would lose signing.
+	// InvitationAccountsUnconfirmed: the at-risk hash the managers confirmed
+	// is not the hash of the accounts at risk the node computes when it
+	// commits the acceptance.
 	InvitationAccountsUnconfirmed = New(
 		"invitation.accounts_unconfirmed",
 		Precondition,
-		"the confirmed accounts are not the accounts that would lose signing",
+		"the confirmed hash is not the hash of the accounts at risk; read the invitation again",
 	)
 
 	// InvitationRevocationNotAllowed: the acceptance cannot be revoked in the

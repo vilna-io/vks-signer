@@ -48,6 +48,14 @@ type session struct {
 	// vaultSessions is the vault plane this session publishes itself to, or
 	// nil when none is composed.
 	vaultSessions VaultSessions
+	// backupSessions is the backup plane this session's backup strand
+	// attaches to, or nil when none is composed; backup is the session's
+	// backup lane. backupAnnounced is whether this session's hello announced
+	// share backups: until it did, no backup strand runs and every backup
+	// frame is dropped without a word, before it takes a place in the lane.
+	backupSessions  BackupSessions
+	backup          *backupQueue
+	backupAnnounced bool
 
 	// generation is the durable fence this session was opened under. The Hub
 	// echoes it on every heartbeat, and a beat naming another one says this
@@ -101,6 +109,13 @@ type session struct {
 	// ignoredErrors counts the protocol errors this session does not act on,
 	// for the same throttle, on a plane of its own.
 	ignoredErrors atomic.Int64
+	// backupDrops counts the backup frames the lane dropped -- full, already
+	// handling the round, or outside the contract -- and backupRefusals the
+	// ones refused or failed at their stage, for the same throttle, each on a
+	// plane of its own: a hub flooding the lane must not silence the first
+	// refusal of a round.
+	backupDrops    atomic.Int64
+	backupRefusals atomic.Int64
 
 	// refusals is the session-scope refusalMemory: a reconnect forgets it,
 	// which costs one re-run per control per session and no more.
@@ -894,6 +909,10 @@ func (s *Supervisor) serve(
 		inner.AddFunc(sess.vaultStrand)
 	}
 
+	if sess.takesBackups() {
+		inner.AddFunc(sess.backupStrand)
+	}
+
 	err := inner.Run(ctx)
 	if err != nil {
 		return werr.Wrapf(err, "running the Hub session")
@@ -919,6 +938,9 @@ func (s *Supervisor) newSession(
 		controlReactions: s.deps.Control,
 		mpcReactions:     s.deps.MPC,
 		vaultSessions:    s.deps.Vault,
+		backupSessions:   s.deps.Backup,
+		backup:           newBackupQueue(s.deps.Config.BackupQueueCapacity),
+		backupAnnounced:  s.deps.Announcement.AnnouncesShareBackups(),
 		generation:       generationOf(pinned),
 		settings:         s.deps.Settings,
 		announcedName:    announced,
@@ -928,6 +950,8 @@ func (s *Supervisor) newSession(
 		controlRefusals:  atomic.Int64{},
 		unknownFrames:    atomic.Int64{},
 		ignoredErrors:    atomic.Int64{},
+		backupDrops:      atomic.Int64{},
+		backupRefusals:   atomic.Int64{},
 		refusals:         refusalMemory{mu: sync.Mutex{}, answers: nil},
 		sendLease:        make(chan struct{}, 1),
 		cancel:           cancel,

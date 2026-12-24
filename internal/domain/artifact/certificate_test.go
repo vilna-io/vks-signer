@@ -1,10 +1,12 @@
 package artifact_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -261,4 +263,177 @@ func lowercased(address string) string {
 	}
 
 	return string(out)
+}
+
+// signedAcceptances splits a certificate's acceptances into the pairs a relay
+// frame carries beside the certificate's canonical bytes.
+func signedAcceptances(certificate *artifacts.AccountCertificate) []artifact.Signed {
+	signed := make([]artifact.Signed, 0, len(certificate.Acceptances))
+
+	for _, acceptance := range certificate.Acceptances {
+		signed = append(signed, artifact.Signed{
+			Canonical:         acceptance.Canonical(),
+			IdentitySignature: acceptance.IdentitySignature,
+		})
+	}
+
+	return signed
+}
+
+// A holder that does not hold the account rebuilds the certificate from the
+// frame and verifies it with every core check and no local one.
+func TestAnAssembledFinalCertificateVerifies(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	complete := fixture.complete(t)
+
+	assembled, err := artifact.AssembleCertificate(complete.Canonical(), signedAcceptances(complete))
+	require.NoError(t, err)
+	require.Equal(t, complete.Hash(), assembled.Hash())
+	require.NoError(t, artifact.VerifyFinalCertificate(assembled, fixture.binding(), fixture.families()))
+}
+
+func TestAFinalCertificateWithoutItsAcceptancesIsRefused(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	complete := fixture.complete(t)
+
+	for name, acceptances := range map[string][]artifact.Signed{
+		"none":         nil,
+		"one short":    signedAcceptances(complete)[1:],
+		"one repeated": append(signedAcceptances(complete)[1:], signedAcceptances(complete)[1]),
+	} {
+		assembled, err := artifact.AssembleCertificate(complete.Canonical(), acceptances)
+		require.NoErrorf(t, err, "%s: assembly judges nothing", name)
+
+		err = artifact.VerifyFinalCertificate(assembled, fixture.binding(), fixture.families())
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid,
+			"%s: a certificate short of acceptances verified", name)
+	}
+}
+
+// A second-layout certificate is refused on its layout alone, before any core
+// check runs over it.
+func TestAFinalCertificateOfAnotherLayoutIsRefused(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	complete := fixture.complete(t)
+
+	assembled, err := artifact.AssembleCertificate(complete.Canonical(), signedAcceptances(complete))
+	require.NoError(t, err)
+
+	assembled.Version = artifacts.AccountCertificateVersion2
+
+	err = artifact.VerifyFinalCertificate(assembled, fixture.binding(), fixture.families())
+	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+	require.NotContains(t, err.Error(), "failed at check")
+
+	err = artifact.VerifyFinalCertificate(nil, fixture.binding(), fixture.families())
+	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+}
+
+// The frame's bytes come from the hub: every malformed shape is a refusal that
+// names no byte, and a list longer than any vault is refused before decoding.
+func TestAssemblingACertificateRefusesMalformedFrames(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	complete := fixture.complete(t)
+	acceptances := signedAcceptances(complete)
+
+	tooMany := make([]artifact.Signed, 0, accessrule.MaxParticipants+1)
+	for range accessrule.MaxParticipants + 1 {
+		tooMany = append(tooMany, acceptances[0])
+	}
+
+	cases := map[string]struct {
+		canonical   []byte
+		acceptances []artifact.Signed
+	}{
+		"no canonical bytes":      {canonical: nil, acceptances: acceptances},
+		"garbage canonical bytes": {canonical: []byte{0xff, 0xff, 0xff}, acceptances: acceptances},
+		"a garbage acceptance": {
+			canonical:   complete.Canonical(),
+			acceptances: []artifact.Signed{{Canonical: []byte{0x01, 0x00}, IdentitySignature: nil}},
+		},
+		"more acceptances than any vault has participants": {canonical: complete.Canonical(), acceptances: tooMany},
+	}
+
+	for name, tc := range cases {
+		certificate, err := artifact.AssembleCertificate(tc.canonical, tc.acceptances)
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s was assembled", name)
+		require.Nilf(t, certificate, "%s returned a certificate", name)
+	}
+}
+
+// binding is what a holder without the account matches the fixture's
+// certificate to: its account and the vault version it verified.
+func (f *certFixture) binding() artifact.FinalBinding {
+	return artifact.FinalBinding{
+		AccountID:   ids.AccountID(f.account.AccountID),
+		VaultHashes: []string{"sha256:" + strings.Repeat("0", 64), f.vault.Hash()},
+	}
+}
+
+// A hub can build a certificate that passes every core check under a vault
+// manifest of keys it chose: the certificate below is exactly that, a
+// self-consistent world of other parties. It is refused because its vault
+// hash is not one this signer verified.
+func TestACertificateUnderAVaultVersionTheSignerDidNotVerifyIsRefused(t *testing.T) {
+	t.Parallel()
+
+	verified := newCertFixture(t)
+	forged := newCertFixture(t)
+	certificate := forged.complete(t)
+
+	require.NoError(t, artifact.VerifyFinalCertificate(certificate, forged.binding(), forged.families()),
+		"the forged certificate passes every core check")
+
+	bound := artifact.FinalBinding{
+		AccountID:   ids.AccountID(certificate.AccountID),
+		VaultHashes: []string{verified.vault.Hash()},
+	}
+
+	err := artifact.VerifyFinalCertificate(certificate, bound, forged.families())
+	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+	require.NotContains(t, err.Error(), certificate.VaultHash, "the refusal quotes the certificate")
+}
+
+func TestACertificateOfAnotherAccountIsRefused(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	certificate := fixture.complete(t)
+
+	bound := fixture.binding()
+	bound.AccountID = ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000099"))
+
+	err := artifact.VerifyFinalCertificate(certificate, bound, fixture.families())
+	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+	require.NotContains(t, err.Error(), certificate.AccountID.String(), "the refusal quotes the certificate")
+}
+
+func TestAnEmptyFinalBindingIsRefused(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	certificate := fixture.complete(t)
+
+	noAccount := fixture.binding()
+	noAccount.AccountID = ids.AccountID{}
+
+	noVersion := fixture.binding()
+	noVersion.VaultHashes = nil
+
+	for name, bound := range map[string]artifact.FinalBinding{
+		"the zero binding": {},
+		"no account":       noAccount,
+		"no version":       noVersion,
+	} {
+		err := artifact.VerifyFinalCertificate(certificate, bound, fixture.families())
+		require.ErrorIsf(t, err, artifact.ErrCertificateInvalid, "%s accepted a certificate", name)
+	}
 }

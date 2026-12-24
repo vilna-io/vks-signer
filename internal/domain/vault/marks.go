@@ -13,7 +13,8 @@ import (
 // administrators of the other participants, before they accept a later
 // version of a vault: the version's hash, that every new holder's
 // fingerprints are the ones that holder's node shows, the participants the
-// version removes, and the accounts that lose signing once it is in force.
+// version removes, and the at-risk list -- the accounts that lose signing or
+// restorability once it is in force -- by its hash (AtRiskHash).
 //
 // An acceptance is signed only when each mark equals what the node computes
 // itself; the marks are then recorded by their digest in the acceptance's
@@ -22,26 +23,21 @@ type AcceptanceMarks struct {
 	VersionHash string
 	NewHolders  bool
 	Removed     []ids.SignerID
-	Accounts    []ids.AccountID
+	AtRiskHash  string
 }
 
 // marksDomain separates the digest of the marks from every hash the node
-// signs or publishes.
-const marksDomain canonical.Domain = "VKS_SIGNER_ACCEPTANCE_MARKS_V1"
+// signs or publishes, and names the encoding Digest writes.
+const marksDomain canonical.Domain = "VKS_SIGNER_ACCEPTANCE_MARKS_V2"
 
 // Digest names the marks together with the acceptance they were given for,
-// in the form of every audit payload. The participants and the accounts are
-// sets: each is digested ascending, every member once, so the order the
-// managers listed them in does not change the digest.
+// in the form of every audit payload. The participants are a set, digested
+// ascending, every member once, so the order the managers listed them in
+// does not change the digest; the at-risk list is digested by its hash.
 func (m AcceptanceMarks) Digest(acceptanceHash string) string {
 	removed := make([][16]byte, 0, len(m.Removed))
 	for _, id := range m.Removed {
 		removed = append(removed, [16]byte(id.UUID()))
-	}
-
-	accounts := make([][16]byte, 0, len(m.Accounts))
-	for _, id := range m.Accounts {
-		accounts = append(accounts, [16]byte(id.UUID()))
 	}
 
 	var newHolders uint64
@@ -54,7 +50,7 @@ func (m AcceptanceMarks) Digest(acceptanceHash string) string {
 		String(acceptanceHash).
 		Uint64(newHolders).
 		Nested(idSet(removed)).
-		Nested(idSet(accounts)).
+		String(m.AtRiskHash).
 		Finish()
 
 	return canonical.HashString(marksDomain, encoded)

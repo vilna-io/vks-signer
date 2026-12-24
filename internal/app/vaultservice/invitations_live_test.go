@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"net/url"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,15 +16,23 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/chain/evm"
+	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/factories/fakeaccount"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/view"
 )
 
@@ -42,29 +52,98 @@ type apiReads struct {
 func (l *chainLive) reads(t *testing.T, accounts vaultservice.VaultAccounts) apiReads {
 	t.Helper()
 
-	api := l.apiHandle(t, 2)
+	return l.readsOver(t, accounts, nil)
+}
+
+// readsOver is reads with facts, when set, standing in for the backup
+// tables.
+func (l *chainLive) readsOver(
+	t *testing.T, accounts vaultservice.VaultAccounts, facts vaultservice.BackupFacts,
+) apiReads {
+	t.Helper()
+
+	return composeReads(t, readsSetup{
+		dsn: l.dsn, owner: l.owner, identity: l.identity, now: func() time.Time { return l.now },
+		accounts: accounts, facts: facts,
+	})
+}
+
+// readsSetup is what composeReads composes the reads over: the database at
+// dsn and its owner, this node's identity and clock, and, when set, what
+// stands in for the accounts and the backup tables.
+type readsSetup struct {
+	dsn      string
+	owner    postgres.Handle
+	identity vaultservice.Identity
+	now      func() time.Time
+	accounts vaultservice.VaultAccounts
+	facts    vaultservice.BackupFacts
+}
+
+// composeReads composes the management service under the API role, with an
+// owner's principal.
+func composeReads(t *testing.T, setup readsSetup) apiReads {
+	t.Helper()
+
+	api := apiHandle(t, setup.dsn, 2)
+
+	accounts, facts := setup.accounts, setup.facts
 	if accounts == nil {
 		accounts = postgres.NewAccountRepo(api)
 	}
 
-	authorizer, principal := businessPrincipal(t, l.owner, l.ownerUnit, "fixture-owner")
+	if facts == nil {
+		facts = backuptest.StoredFacts(api)
+	}
+
+	authorizer, principal := businessPrincipal(t, setup.owner, postgres.NewManager(setup.owner), "fixture-owner")
 
 	service, err := vaultservice.New(vaultservice.Params{
 		Authorizer: authorizer, Auditor: &testAuditor{}, DomainMapper: vaultservice.NewDomainMapper(),
-		Identity: l.identity, Manager: postgres.NewManager(api), Repo: postgres.NewVaultRepo(api),
-		Invitations: postgres.NewVaultVersionRepo(api), Accounts: accounts,
-		RespMapper: vaultservice.NewRespMapper(), Now: func() time.Time { return l.now },
+		Identity: setup.identity, Manager: postgres.NewManager(api), Repo: postgres.NewVaultRepo(api),
+		Invitations: postgres.NewVaultVersionRepo(api), Accounts: accounts, BackupFacts: facts,
+		RespMapper: vaultservice.NewRespMapper(), Now: setup.now,
 	})
 	require.NoError(t, err)
 
 	return apiReads{service: service, principal: principal}
 }
 
+// failingFacts is the backup tables when one of their reads fails: the
+// confirmed rounds when roundsFail is set, the held issues otherwise.
+type failingFacts struct {
+	roundsFail bool
+}
+
+func (f failingFacts) ConfirmedRounds(context.Context, ids.VaultID) ([]backup.ConfirmedRound, error) {
+	if f.roundsFail {
+		return nil, errTestDouble
+	}
+
+	return []backup.ConfirmedRound{}, nil
+}
+
+func (f failingFacts) HeldIssues(context.Context, ids.VaultID, ids.SignerID) (backup.HeldIssues, error) {
+	if !f.roundsFail {
+		return nil, errTestDouble
+	}
+
+	return backup.HeldIssues{}, nil
+}
+
 // apiHandle is a pool of conns connections under the API process's role.
 func (l *chainLive) apiHandle(t *testing.T, conns int32) postgres.Handle {
 	t.Helper()
 
-	dsn, err := url.Parse(l.dsn)
+	return apiHandle(t, l.dsn, conns)
+}
+
+// apiHandle is a pool of conns connections to the database at raw under the
+// API process's role.
+func apiHandle(t *testing.T, raw string, conns int32) postgres.Handle {
+	t.Helper()
+
+	dsn, err := url.Parse(raw)
 	require.NoError(t, err)
 	dsn.User = url.UserPassword("signer_dev_api", "signer_dev_api")
 
@@ -872,4 +951,555 @@ func TestAnExpiredLaterVersionIsShownExpired(t *testing.T) {
 	require.Empty(t, listed.Items[0].Decision)
 	require.False(t, listed.Items[0].RevocableFrom.Valid)
 	require.Zero(t, reads.list(t, "", 100, 1, "pending", "withdrawn").Total, "an expired line is shown once")
+}
+
+// accountsOn stores count active accounts of the vault created under the
+// version with this hash, in one statement per table, and returns them
+// ascending. The rows are the ones the at-risk list reads: each account's
+// own manifest names its version. The share, the epoch and the certificate a
+// key generation leaves are not made: one epoch and one certificate row per
+// account stand in for them, carrying no key, only because an active
+// account row references them.
+func (l *chainLive) accountsOn(t *testing.T, vaultID ids.VaultID, versionHash string, count int) []ids.AccountID {
+	t.Helper()
+
+	return storeAccountsOn(t, l.owner, vaultID, versionHash, count, l.now)
+}
+
+func storeAccountsOn(
+	t *testing.T, owner postgres.Handle, vaultID ids.VaultID, versionHash string, count int, now time.Time,
+) []ids.AccountID {
+	t.Helper()
+
+	stored := make([]ids.AccountID, 0, count)
+	accountIDs := make([]string, 0, count)
+	manifests := make([][]byte, 0, count)
+	hashes := make([]string, 0, count)
+
+	var template *account.Account
+
+	for range count {
+		manifest := fakeaccount.Manifest()
+		manifest.VaultHash = versionHash
+		require.NoError(t, manifest.Validate())
+
+		value, err := account.NewAccount(vaultID, *manifest, now)
+		require.NoError(t, err)
+
+		template = value
+		stored = append(stored, value.AccountID)
+		accountIDs = append(accountIDs, value.AccountID.String())
+		manifests = append(manifests, manifest.Canonical())
+		hashes = append(hashes, value.AccountManifestHash)
+	}
+
+	require.NotNil(t, template, "no account to store")
+
+	statements := []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO accounts (account_id, vault_id, address_format, chain_family, suite, key_epoch, state,
+			manifest_canonical, account_manifest_hash, public_key, address, created_at, updated_at)
+		  SELECT a.id::uuid, $2, $3, $4, $5, 0, 'failed', a.manifest, a.hash, '\x02'::bytea, 'stand-in', $6, $6
+		  FROM unnest($1::text[], $7::bytea[], $8::text[]) AS a(id, manifest, hash)`,
+			[]any{accountIDs, vaultID.UUID(), string(template.AddressFormat), string(template.Family),
+				string(template.Suite), now, manifests, hashes}},
+		{`INSERT INTO account_epochs (account_id, key_epoch, state, created_at, updated_at)
+		  SELECT id::uuid, 0, 'active', $2, $2 FROM unnest($1::text[]) AS id`, []any{accountIDs, now}},
+		{`INSERT INTO account_certificates (account_id, key_epoch, certificate_bytes, certificate_hash,
+			acceptance_bytes, acceptance_hash, created_at, updated_at)
+		  SELECT id::uuid, 0, '\x01'::bytea, 'sha256:' || encode(sha256(uuid_send(id::uuid)), 'hex'),
+			'\x01'::bytea, 'sha256:' || encode(sha256(uuid_send(id::uuid)), 'hex'), $2, $2
+		  FROM unnest($1::text[]) AS id`, []any{accountIDs, now}},
+		{`UPDATE accounts SET state = 'active',
+			active_certificate_hash = 'sha256:' || encode(sha256(uuid_send(account_id)), 'hex')
+		  WHERE account_id = ANY($1::text[]::uuid[])`, []any{accountIDs}},
+	}
+
+	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
+		for _, statement := range statements {
+			_, err := owner.TxClient(ctx).Exec(ctx, statement.sql, statement.args...)
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}))
+
+	slices.SortFunc(stored, ids.AccountID.Compare)
+
+	return stored
+}
+
+// roundOf is a round the node took part in for an account, as it stores one:
+// under version, with a key set that names every holder of version on its
+// seat under issue 1, and the copies the node verified of seats.
+type roundOf struct {
+	account ids.AccountID
+	version artifacts.VaultManifest
+	seats   []string
+	// certificate is the account certificate's file, kept only for an
+	// account the node does not hold.
+	certificate *artifacts.AccountCertificate
+	// certificateHash, when set, is the certificate the round names in
+	// place of the one its file holds.
+	certificateHash string
+}
+
+// confirmRound stores the round confirmed, through the steps the signer
+// process takes: the account's backup record, the round started, attested
+// with its copies, then confirmed.
+func confirmRound(t *testing.T, owner postgres.Handle, round roundOf, now time.Time) {
+	t.Helper()
+
+	roundID := ids.RoundID(uuid.Must(uuid.NewV7()))
+	vaultID := ids.VaultID(round.version.VaultID)
+	set := artifacts.RecoveryKeySet{VaultID: round.version.VaultID, VaultHash: round.version.Hash()}
+
+	for index, holder := range round.version.Participants {
+		seat, seated := round.version.SeatOf(holder.SignerID)
+		require.True(t, seated)
+
+		set.Entries = append(set.Entries, artifacts.RecoveryKeySetEntry{
+			Seat: seat, SignerID: holder.SignerID, Issue: 1, PublicKey: bytes.Repeat([]byte{byte(0x10 + index)}, 65),
+		})
+	}
+
+	slices.SortFunc(set.Entries, func(a, b artifacts.RecoveryKeySetEntry) int {
+		return strings.Compare(a.Seat, b.Seat)
+	})
+
+	stored := backup.Round{
+		AccountID: round.account, RoundID: roundID, VaultID: vaultID, VaultHash: round.version.Hash(),
+		KeySet: set, CertificateHash: hashOf("certificate of " + round.account.String()),
+		State: backup.RoundStateStarted, StartedAt: now,
+		OwnCopy: &backup.Signed{
+			Canonical: bytes.Repeat([]byte{0xc0}, 300), IdentitySignature: bytes.Repeat([]byte{0xc1}, 64),
+		},
+	}
+
+	if round.certificate != nil {
+		stored.CertificateHash = round.certificate.Hash()
+		stored.CertificateFile = round.certificate.EncodeFile()
+		stored.OwnCopy = nil
+	}
+
+	if round.certificateHash != "" {
+		stored.CertificateHash = round.certificateHash
+	}
+
+	copies := make([]backup.Copy, 0, len(round.seats))
+
+	for _, seat := range round.seats {
+		holder, held := round.version.HolderOf(seat)
+		require.True(t, held, "the version holds no seat %s", seat)
+
+		copies = append(copies, backup.Copy{
+			AccountID: round.account, RoundID: roundID, Seat: seat, SignerID: ids.SignerID(holder.SignerID),
+			BackupHash: hashOf("copy " + roundID.String() + " " + seat), OwnPublicShare: bytes.Repeat([]byte{0x02}, 33),
+			Artifact: backup.Signed{
+				Canonical: bytes.Repeat([]byte{0xb0}, 500), IdentitySignature: bytes.Repeat([]byte{0xb1}, 64),
+			},
+		})
+	}
+
+	backups := postgres.NewBackupRepo(owner)
+
+	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
+		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, vaultID)
+		if err != nil {
+			return err
+		}
+
+		err = backups.PutAccount(ctx, backup.AccountRounds{
+			AccountID: round.account, VaultID: vaultID, GreatestRoundID: roundID,
+		}, now)
+		if err != nil {
+			return err
+		}
+
+		err = backups.InsertRound(ctx, stored)
+		if err != nil {
+			return err
+		}
+
+		err = backups.RecordAttestation(ctx, round.account, roundID, backup.Signed{
+			Canonical: []byte("attestation " + roundID.String()), IdentitySignature: bytes.Repeat([]byte{0xa1}, 64),
+		}, copies, now)
+		if err != nil {
+			return err
+		}
+
+		return backups.Confirm(ctx, round.account, roundID, []backup.SignedAttestation{{
+			Canonical: []byte("result " + roundID.String()), IdentitySignature: bytes.Repeat([]byte{0xe1}, 64),
+			IdentityPublicKey: bytes.Repeat([]byte{0xe2}, 32),
+		}}, now)
+	}))
+}
+
+// holdsIssues records the newest recovery key announcement the node verified
+// from a holder of the vault: it still holds issues.
+func holdsIssues(
+	t *testing.T, owner postgres.Handle, vaultID ids.VaultID, holder ids.SignerID, now time.Time, issues ...uint64,
+) {
+	t.Helper()
+
+	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
+		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, vaultID)
+		if err != nil {
+			return err
+		}
+
+		return postgres.NewRecoveryKeyRepo(owner).PutSeen(ctx, backup.SeenKey{
+			VaultID: vaultID, SignerID: holder, Issue: slices.Max(issues), PublicKey: bytes.Repeat([]byte{0x04}, 65),
+			HeldIssues: issues, RaisedAt: now,
+			Announcement: backup.Signed{
+				Canonical:         []byte("announcement of " + holder.String()),
+				IdentitySignature: bytes.Repeat([]byte{0xd1}, 64),
+			},
+		}, now)
+	}))
+}
+
+// seatOf is the seat the holder holds in version.
+func seatOf(t *testing.T, version artifacts.VaultManifest, holder uuid.UUID) string {
+	t.Helper()
+
+	seat, seated := version.SeatOf(holder)
+	require.True(t, seated, "the version does not seat %s", holder)
+
+	return seat
+}
+
+// atRisk is the at-risk list the managers confirm, written out by hand: the
+// accounts that lose signing, then those that lose restorability.
+func atRisk(signing, restorability []ids.AccountID) []vault.AtRisk {
+	list := make([]vault.AtRisk, 0, len(signing)+len(restorability))
+
+	for _, accountID := range signing {
+		list = append(list, vault.AtRisk{AccountID: accountID, Reason: vault.AtRiskReasonSigning})
+	}
+
+	for _, accountID := range restorability {
+		list = append(list, vault.AtRisk{AccountID: accountID, Reason: vault.AtRiskReasonRestorability})
+	}
+
+	return list
+}
+
+func accountsUUIDs(values ...ids.AccountID) []uuid.UUID {
+	out := make([]uuid.UUID, 0, len(values))
+	for _, value := range values {
+		out = append(out, value.UUID())
+	}
+
+	return out
+}
+
+// emptyAtRiskHash is the hash of the empty at-risk list.
+const emptyAtRiskHash = "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b"
+
+// A vault version whose leaving holder never published a copy of its seat:
+// no account the leaving holder's seat belongs to can be restored once the
+// version is in force, whatever the copies of the other seats. Every such
+// account is listed as losing restorability; one that also loses signing is
+// listed once, as losing signing; and the hash is the at-risk list's.
+func TestAnInvitationListsAccountsLosingRestorability(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	member := live.memberVault(t)
+	newcomer := live.holder(t)
+	next := successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: newcomer})
+	live.invited(t, next)
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	onFirst := live.accountsOn(t, member.vaultID, member.first.Hash(), 1)
+	onNext := live.accountsOn(t, member.vaultID, next.Hash(), 2)
+
+	for _, holder := range []chainHolder{live.self, newcomer} {
+		holdsIssues(t, live.owner, member.vaultID, holder.signerID(), live.now, 1)
+	}
+
+	confirmRound(t, live.owner, roundOf{
+		account: onNext[0], version: next,
+		seats: []string{seatOf(t, next, live.self.id), seatOf(t, next, newcomer.id)},
+	}, live.now)
+
+	leaving := live.invited(t, successor(t, next, live.now, map[uuid.UUID]chainHolder{member.b.id: live.holder(t)}))
+
+	shown := reads.invitation(t, leaving.InvitationID)
+	require.Equal(t, accountsUUIDs(onFirst...), shown.AccountsLosingSigning,
+		"the account keeps one holder of its version's two")
+	require.Equal(t, accountsUUIDs(onNext...), shown.AccountsLosingRestorability,
+		"no copy of the leaving holder's seat restores either account; the one losing signing is listed once")
+	require.Equal(t, vault.AtRiskHash(atRisk(onFirst, onNext)), shown.AccountsAtRiskHash)
+
+	failing := live.readsOver(t, nil, failingFacts{roundsFail: true})
+
+	_, err := failing.service.FindInvitation(t.Context(), failing.principal, leaving.InvitationID)
+	require.ErrorIs(t, err, errTestDouble, "the read fails rather than show a shorter list")
+
+	failing = live.readsOver(t, nil, failingFacts{roundsFail: false})
+
+	_, err = failing.service.ListInvitations(t.Context(), failing.principal, vaultservice.ListDTO{})
+	require.ErrorIs(t, err, errTestDouble, "the page fails rather than show a line without its accounts")
+
+	first, err := failing.service.FindInvitation(t.Context(), failing.principal, ids.InvitationID(member.vaultID))
+	require.NoError(t, err, "a first version reads no backup")
+	require.Equal(t, emptyAtRiskHash, first.Item.AccountsAtRiskHash)
+}
+
+// A line of the list carries what the single read shows of its accounts at
+// risk: the same lists, from which the transport writes only the counts, and
+// the same hash; a first version's line carries the empty list's hash.
+func TestListItemsCarryCountsAndTheHash(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	member := live.memberVault(t)
+	onFirst := live.accountsOn(t, member.vaultID, member.first.Hash(), 3)
+	leaving := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+
+	single := reads.invitation(t, leaving.InvitationID)
+	require.Equal(t, accountsUUIDs(onFirst...), single.AccountsLosingRestorability)
+	require.Empty(t, single.AccountsLosingSigning)
+
+	lines := map[uuid.UUID]view.InvitationView{}
+	for _, item := range reads.list(t, "received_at", 100, 1).Items {
+		lines[item.InvitationID] = item
+	}
+
+	require.Len(t, lines, 2)
+
+	line := lines[leaving.InvitationID.UUID()]
+	require.Equal(t, single.AccountsAtRiskHash, line.AccountsAtRiskHash)
+	require.Equal(t, single.AccountsLosingRestorability, line.AccountsLosingRestorability)
+	require.Equal(t, single.AccountsLosingSigning, line.AccountsLosingSigning)
+	require.Equal(t, emptyAtRiskHash, lines[member.vaultID.UUID()].AccountsAtRiskHash)
+}
+
+// A node that joined a vault with a later version holds no row of an account
+// made before it joined; it knows the account only from a round it
+// confirmed, through the certificate file it stored with the round. That
+// account is judged under the version its certificate names, and listed.
+// Once two of its confirmed rounds name different certificates, the read
+// fails: neither is chosen.
+func TestAnInvitationCoversAccountsKnownOnlyFromConfirmedRounds(t *testing.T) {
+	t.Parallel()
+
+	parties := backuptest.NewParties(t, 5)
+	a, b, c, joiner, taker := parties[0], parties[1], parties[2], parties[3], parties[4]
+
+	first := backuptest.FirstVersion(t, parties[:3], backuptest.AnyTwo(parties[:3]))
+	made := backuptest.CertifiedAccount(t, parties[:3], first, accountChains())
+	joined := backuptest.Successor(t, first, []backuptest.Party{a, b}, joiner, c.ID)
+	leaving := backuptest.Successor(t, joined.Manifest, []backuptest.Party{a, joiner}, taker, b.ID)
+
+	database := pgtest.New(t, filepath.Join("..", "..", "..", "database", "postgres", "migrations"))
+	owner := postgres.NewHandle(database.Pool(t))
+	backuptest.StoreFinalSuccessor(t, database, joiner, joined)
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	invitation := storeInvitation(t, owner, leaving.Manifest, now)
+	reads := composeReads(t, readsSetup{
+		dsn: database.DSN, owner: owner, identity: metadataOnly{joiner.Identity}, now: func() time.Time { return now },
+	})
+
+	before := reads.invitation(t, invitation.InvitationID)
+	require.Empty(t, before.AccountsLosingRestorability, "the node knows no account of the vault yet")
+	require.Equal(t, emptyAtRiskHash, before.AccountsAtRiskHash)
+
+	confirmRound(t, owner, roundOf{
+		account: made.ID, version: joined.Manifest, seats: []string{seatOf(t, joined.Manifest, joiner.ID.UUID())},
+		certificate: made.Certificate,
+	}, now)
+
+	shown := reads.invitation(t, invitation.InvitationID)
+	require.Empty(t, shown.AccountsLosingSigning, "the node holds no share of the account")
+	require.Equal(t, accountsUUIDs(made.ID), shown.AccountsLosingRestorability,
+		"the leaving holder's seat of the account's own version has no copy that can be opened")
+	require.Equal(t, vault.AtRiskHash(atRisk(nil, []ids.AccountID{made.ID})), shown.AccountsAtRiskHash)
+
+	confirmRound(t, owner, roundOf{
+		account: made.ID, version: joined.Manifest, seats: []string{seatOf(t, joined.Manifest, joiner.ID.UUID())},
+		certificate: made.Certificate, certificateHash: hashOf("another certificate of the account"),
+	}, now)
+
+	_, err := reads.service.FindInvitation(t.Context(), reads.principal, invitation.InvitationID)
+	require.ErrorIs(t, err, errorz.StorageFailure,
+		"rounds of one account under two certificates leave no version to judge it under")
+}
+
+// storeInvitation stores a later version pending with its invitation, as the
+// signer process stores one it received.
+func storeInvitation(
+	t *testing.T, owner postgres.Handle, manifest artifacts.VaultManifest, now time.Time,
+) vault.Invitation {
+	t.Helper()
+
+	received := now.Add(-time.Minute)
+	version := vault.Version{
+		VaultID: ids.VaultID(manifest.VaultID), VaultHash: manifest.Hash(), Sequence: manifest.Sequence,
+		PreviousVaultHash: manifest.PreviousVaultHash, Manifest: manifest, Status: vault.VersionStatusPending,
+		ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), ReceivedAt: received, StatusAt: received,
+	}
+	invitation := vault.Invitation{
+		InvitationID: ids.NewInvitationID(), VaultID: version.VaultID, VaultHash: version.VaultHash,
+		Kind: vault.InvitationKindReplacement, State: vault.InvitationStatePending,
+		ExpiresAt: version.ExpiresAt, ReceivedAt: received, CreatedAt: received, UpdatedAt: received,
+	}
+
+	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
+		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, version.VaultID)
+		if err != nil {
+			return err
+		}
+
+		versions := postgres.NewVaultVersionRepo(owner)
+
+		err = versions.InsertVersion(ctx, version)
+		if err != nil {
+			return err
+		}
+
+		return versions.InsertInvitation(ctx, invitation)
+	}))
+
+	return invitation
+}
+
+// metadataOnly is a node's identity as a read needs it: who the node is.
+type metadataOnly struct {
+	identity domainsigner.Identity
+}
+
+func (m metadataOnly) Metadata(context.Context) (domainsigner.Identity, error) {
+	return m.identity, nil
+}
+
+func (metadataOnly) SignVaultDecisionCanonical(context.Context, domainsigner.VaultDecisionCanonical) ([]byte, error) {
+	return nil, errTestDouble
+}
+
+// accountChains is the set the fixture's EVM account is certified under.
+//
+//nolint:exhaustive // the fixture's account names one format, so the set carries exactly its family.
+func accountChains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Family{}} }
+
+// An invitation to a version that does not follow the node's current final
+// version is shown in full too, never refused for the rounds the node
+// confirmed since. A round that ran under a final version later than the one
+// the invitation's version follows says nothing of what that version keeps
+// and does not count: an account that keeps signing there and whose only
+// copy of the leaving seat is from such a round is listed as losing
+// restorability. A version that follows no final version of the node's
+// chain can never be in force for the node, and lists every account.
+func TestTheAtRiskListOfAVersionOffTheCurrentFinalVersion(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	b, c, other := live.holder(t), live.holder(t), live.holder(t)
+	first := live.firstVersion(t, live.self, b, c, other)
+	vaultID := live.acceptedVault(t, first)
+	newcomer := live.holder(t)
+	next := successor(t, first, live.now, map[uuid.UUID]chainHolder{c.id: newcomer})
+	live.invited(t, next)
+	stale := live.invited(t,
+		successor(t, first, live.now.Add(time.Second), map[uuid.UUID]chainHolder{b.id: live.holder(t)}))
+	require.NoError(t, live.makeFinal(t, live.entry(t, next)))
+
+	onFirst := live.accountsOn(t, vaultID, first.Hash(), 1)
+
+	for _, holder := range []chainHolder{live.self, b, other, newcomer} {
+		holdsIssues(t, live.owner, vaultID, holder.signerID(), live.now, 1)
+	}
+
+	confirmRound(t, live.owner, roundOf{
+		account: onFirst[0], version: next, seats: []string{seatOf(t, next, b.id)},
+	}, live.now)
+
+	shown := reads.invitation(t, stale.InvitationID)
+	require.Empty(t, shown.AccountsLosingSigning, "the two holders the stale version keeps still sign")
+	require.Equal(t, accountsUUIDs(onFirst...), shown.AccountsLosingRestorability,
+		"the round under the later final version does not count for the version that follows the first")
+
+	orphanHolder := live.holder(t)
+	orphan := successor(t, first, live.now.Add(2*time.Second), map[uuid.UUID]chainHolder{other.id: orphanHolder})
+	live.stored(t, orphan, vault.VersionStatusWithdrawn)
+	offChain := live.invited(t,
+		successor(t, orphan, live.now, map[uuid.UUID]chainHolder{orphanHolder.id: live.holder(t)}))
+
+	shown = reads.invitation(t, offChain.InvitationID)
+	require.Empty(t, shown.AccountsLosingSigning, "the two holders the version keeps still sign")
+	require.Equal(t, accountsUUIDs(onFirst...), shown.AccountsLosingRestorability,
+		"a version off the node's chain lists every account")
+}
+
+// The node's own seat counts toward restoring another seat through the
+// node's own recovery keys, not through an announcement it saw: a round
+// whose key set names the node's own issue opens the leaving seat's copy with
+// one other holder once the node holds that issue itself.
+func TestTheNodesOwnRecoveryKeysCountForItsSeat(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	reads := live.reads(t, nil)
+
+	kept, leaving, other := live.holder(t), live.holder(t), live.holder(t)
+	first := live.firstVersion(t, live.self, kept, leaving, other)
+	vaultID := live.acceptedVault(t, first)
+	onFirst := live.accountsOn(t, vaultID, first.Hash(), 1)
+	holdsIssues(t, live.owner, vaultID, kept.signerID(), live.now, 1)
+	confirmRound(t, live.owner, roundOf{
+		account: onFirst[0], version: first, seats: []string{seatOf(t, first, leaving.id)},
+	}, live.now)
+
+	invitation := live.invited(t,
+		successor(t, first, live.now, map[uuid.UUID]chainHolder{leaving.id: live.holder(t)}))
+	shown := reads.invitation(t, invitation.InvitationID)
+	require.Equal(t, accountsUUIDs(onFirst...), shown.AccountsLosingRestorability,
+		"one holder alone cannot open the copy")
+
+	ownIssue(t, live.owner, vaultID, 1, live.now)
+	require.Empty(t, reads.invitation(t, invitation.InvitationID).AccountsLosingRestorability,
+		"the node's own key and the other holder's open the copy")
+}
+
+// ownIssue stores one of the node's own recovery keys of the vault, of
+// issue, as the signer process stores the key it issues. The key is a stand
+// in: no private key is sealed in it.
+func ownIssue(t *testing.T, owner postgres.Handle, vaultID ids.VaultID, issue uint64, now time.Time) {
+	t.Helper()
+
+	require.NoError(t, postgres.NewManager(owner).Do(t.Context(), func(ctx context.Context) error {
+		_, _, err := postgres.NewVaultRepo(owner).GetLockByVaultID(ctx, vaultID)
+		if err != nil {
+			return err
+		}
+
+		inserted, err := postgres.NewRecoveryKeyRepo(owner).Insert(ctx, backup.OwnKey{
+			VaultID: vaultID, Issue: issue, PublicKey: bytes.Repeat([]byte{0x05}, 65),
+			Sealed: secret.Sealed{
+				KDFVersion: 1, WrappedDEK: bytes.Repeat([]byte{0xd1}, 40), DEKNonce: bytes.Repeat([]byte{0xd2}, 12),
+				Nonce: bytes.Repeat([]byte{0xd3}, 12), Ciphertext: bytes.Repeat([]byte{0xd4}, 48),
+			},
+			Announcement: backup.Signed{
+				Canonical: []byte("own announcement"), IdentitySignature: bytes.Repeat([]byte{0xd5}, 64),
+			},
+			CreatedAt: now,
+		})
+		require.True(t, inserted)
+
+		return err
+	}))
 }

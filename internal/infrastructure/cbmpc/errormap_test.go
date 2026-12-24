@@ -92,3 +92,34 @@ func TestBackendErrorMapsEveryCategoryCbMpcGoDeclares(t *testing.T) {
 		})
 	}
 }
+
+// A share backup call runs under no quorum, so a protocol failure there is
+// the backend refusing the call's values and never a refused quorum.
+func TestABackupProtocolFailureIsNoRefusedQuorum(t *testing.T) {
+	t.Parallel()
+
+	got := backendError(opBackupVerify, cbmpc.ErrProtocolFailure)
+
+	require.ErrorIs(t, got, ErrRefusedByBackend)
+	require.ErrorIs(t, got, cbmpc.ErrProtocolFailure)
+	require.NotErrorIs(t, got, mpc.ErrForbiddenQuorum)
+}
+
+// A failure of a share backup call over this signer's own key blob is the
+// signer's own fault, not a verdict about any value it was handed; a failure
+// of the encryption to the handed recovery keys is.
+func TestAFaultOfTheOwnKeyBlobIsNoVerdict(t *testing.T) {
+	t.Parallel()
+
+	for _, operation := range []mpcOperation{opBackupPublicShare, opBackupDetach} {
+		got := ownFault(operation, cbmpc.ErrProtocolFailure)
+
+		require.ErrorIs(t, got, ErrRefusedByBackend, operation)
+		require.NotErrorIs(t, got, mpc.ErrShareRefused, operation)
+		require.NoError(t, ownFault(operation, nil), operation)
+	}
+
+	for _, operation := range []mpcOperation{opBackupEncrypt, opBackupVerify} {
+		require.ErrorIs(t, refused(operation, cbmpc.ErrProtocolFailure), mpc.ErrShareRefused, operation)
+	}
+}

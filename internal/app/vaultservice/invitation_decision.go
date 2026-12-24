@@ -139,17 +139,25 @@ type laterJudgement struct {
 // decideLater decides an invitation to a later version in the order every
 // decision of this signer follows:
 //
-//  1. one short transaction authorizes the caller, reads the node's memory
-//     of the vault and judges the decision on it (judgeLater), so a decision
-//     the node would refuse is answered before an identity signature is
-//     spent;
+//  1. one short transaction authorizes the caller, then one consistent
+//     read reads the node's memory of the vault and judges the decision on
+//     it (judgeLater), so a decision the node would refuse is answered
+//     before an identity signature is spent;
 //  2. the decision is signed outside any transaction;
 //  3. one transaction authorizes again, locks the vault row first, reads the
 //     memory again under the lock and judges again with a fresh instant from
 //     the clock -- the version, the vault and the accounts may all have moved
 //     while the signature was made -- and only then stores the decision, for
 //     an acceptance the participants of the version as known ones, and the
-//     audit event, together. The answer is read in the same transaction.
+//     audit event, together.
+//
+// An acceptance fails closed: its marks, the at-risk hash included, are
+// judged in step 3 on the list computed in that transaction, any error there
+// commits nothing, and its answer is read in the same transaction with the
+// list already computed. A rejection never depends on the at-risk list: it
+// is judged without it, and its answer is read after the commit, by the read
+// a GET of the invitation makes. If that read fails, the request reports
+// the error and the rejection stands; the managers read the invitation again.
 //
 // A signature made for a state that no longer holds under the lock is
 // discarded: it is never stored and never sent. The hub receives a stored
@@ -159,6 +167,11 @@ func (s *Service) decideLater(
 	ctx context.Context, principal auth.Principal, request laterRequest,
 ) (InvitationResp, error) {
 	effects, err := laterEffectsOf(request.decision)
+	if err != nil {
+		return InvitationResp{}, err
+	}
+
+	err = judgeHashShape(request)
 	if err != nil {
 		return InvitationResp{}, err
 	}
@@ -176,7 +189,7 @@ func (s *Service) decideLater(
 	}
 
 	if first.settled {
-		return s.decidedLater(ctx, request.invitationID)
+		return s.decidedLater(ctx, request.invitationID, request.self.SignerID)
 	}
 
 	proposed := proposedDecision{
@@ -196,21 +209,51 @@ func (s *Service) decideLater(
 		return InvitationResp{}, werr.Wrapf(err, "recording the decision on the later version")
 	}
 
+	if request.decision != vault.DecisionAccepted {
+		return s.answerCommitted(ctx, request.invitationID, request.self.SignerID, "the rejection")
+	}
+
 	return resp, nil
 }
 
-// judgeUnlocked is step 1 of decideLater.
+// answerCommitted answers a decision this call committed with the
+// invitation as a read after the commit shows it. The decision stands
+// whatever the read answers. A read that fails is answered as decidedLater
+// answers a repeat of the decision whose read fails: backend.failure joined
+// to the cause, so the first answer and every retry carry one class.
+func (s *Service) answerCommitted(
+	ctx context.Context, invitationID ids.InvitationID, self ids.SignerID, decision string,
+) (InvitationResp, error) {
+	resp, err := s.readInvitation(ctx, invitationID, null.From(vault.InvitationKindReplacement), null.From(self))
+	if err != nil {
+		return InvitationResp{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err),
+			"%s is recorded; reading the invitation to answer with", decision)
+	}
+
+	return resp, nil
+}
+
+// judgeUnlocked is step 1 of decideLater: the caller is authorized in a
+// unit of its own, whose locks a read-only unit cannot take, and the facts
+// are then read in one consistent read, as a read of the invitation reads
+// them. The at-risk list joins several statements over the backup tables,
+// and a worker's confirmation may remove an older confirmed round with its
+// keys between two of them; one snapshot never sees that round half gone.
 func (s *Service) judgeUnlocked(
 	ctx context.Context, principal auth.Principal, request laterRequest, now time.Time,
 ) (laterJudgement, error) {
 	var judged laterJudgement
 
-	err := s.manager.Do(ctx, func(ctx context.Context) error {
+	authErr := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, err := s.authorize(ctx, principal)
-		if err != nil {
-			return err
-		}
 
+		return err
+	})
+	if authErr != nil {
+		return laterJudgement{}, werr.Wrapf(authErr, "judging the decision on the later version")
+	}
+
+	err := s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
 		invitation, found, err := s.invitations.GetInvitation(ctx, request.invitationID)
 		if err != nil {
 			return werr.Wrapf(err, "reading the invitation to decide")
@@ -225,7 +268,7 @@ func (s *Service) judgeUnlocked(
 			return werr.Wrapf(err, "reading the vault of the invitation")
 		}
 
-		judged, err = s.judgeLater(ctx, memory, request, now)
+		judged, err = judgeLater(ctx, memory, request, now, newInvitationReader(s, null.From(request.self.SignerID)))
 
 		return err
 	})
@@ -236,7 +279,9 @@ func (s *Service) judgeUnlocked(
 	return judged, nil
 }
 
-// commitLater is step 3 of decideLater.
+// commitLater is step 3 of decideLater. It answers an acceptance with the
+// invitation as committed, and a rejection with nothing (decideLater reads
+// it after the commit).
 func (s *Service) commitLater(
 	ctx context.Context, principal auth.Principal, request laterRequest, signed signedDecision,
 ) (InvitationResp, error) {
@@ -258,7 +303,8 @@ func (s *Service) commitLater(
 
 // commitLaterIn is commitLater inside its transaction: authorize, lock the
 // vault row, read the memory and judge again at a fresh instant, store what
-// is still open, and read the answer.
+// is still open, and for an acceptance read the answer with the reader that
+// judged it, which computed the at-risk list once.
 func (s *Service) commitLaterIn(
 	ctx context.Context, principal auth.Principal, request laterRequest, signed signedDecision,
 ) (InvitationResp, error) {
@@ -285,8 +331,9 @@ func (s *Service) commitLaterIn(
 	}
 
 	now := decisionInstant(s.now())
+	reader := newInvitationReader(s, null.From(request.self.SignerID))
 
-	judged, err := s.judgeLater(ctx, memory, request, now)
+	judged, err := judgeLater(ctx, memory, request, now, reader)
 	if err != nil {
 		return InvitationResp{}, err
 	}
@@ -298,7 +345,13 @@ func (s *Service) commitLaterIn(
 		}
 	}
 
-	item, err := s.lookupInvitation(ctx, request.invitationID, null.From(vault.InvitationKindReplacement))
+	if request.decision != vault.DecisionAccepted {
+		var answeredAfterCommit InvitationResp
+
+		return answeredAfterCommit, nil
+	}
+
+	item, err := s.lookupInvitation(ctx, request.invitationID, null.From(vault.InvitationKindReplacement), reader)
 	if err != nil {
 		return InvitationResp{}, err
 	}
@@ -310,6 +363,12 @@ func (s *Service) commitLaterIn(
 // decision on the invitation, for an acceptance every participant of the
 // version as known from a version the managers accepted, and the audit
 // event, last.
+//
+// None of these writes touches what accountsAtRisk reads -- the accounts,
+// the backup rounds and copies, the held recovery key issues, the vault's
+// versions, chain and removed participants -- and the answer of an
+// acceptance relies on it: commitLaterIn answers with the list judged before
+// these writes. A write here to any of those would make that answer stale.
 func (s *Service) storeLater(
 	ctx context.Context, judged laterJudgement, signed signedDecision, actor audit.Actor, now time.Time,
 ) error {
@@ -354,8 +413,10 @@ func (s *Service) storeLater(
 
 // decidedLater answers a decision committed before this call with the
 // invitation as it stands. Nothing was written by this call.
-func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationID) (InvitationResp, error) {
-	resp, err := s.readInvitation(ctx, invitationID, null.From(vault.InvitationKindReplacement))
+func (s *Service) decidedLater(
+	ctx context.Context, invitationID ids.InvitationID, self ids.SignerID,
+) (InvitationResp, error) {
+	resp, err := s.readInvitation(ctx, invitationID, null.From(vault.InvitationKindReplacement), null.From(self))
 	if err != nil {
 		return InvitationResp{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "reading the decided invitation")
 	}
@@ -397,9 +458,10 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 //   - the marks, each equal to what the node computes now: the version's
 //     hash, the new holders confirmed, exactly the participants the version
 //     removes from the version it follows (invitation.marks_missing), and
-//     exactly the accounts that would lose signing
-//     (invitation.accounts_unconfirmed). A mark not given at all is
-//     invitation.marks_missing.
+//     the hash of the at-risk list the node computes in this judgement, from
+//     the facts this unit reads (invitation.accounts_unconfirmed): a list
+//     that changed since the managers read it is refused, and they read it
+//     again. A mark not given at all is invitation.marks_missing.
 //
 // A repeated request follows one rule for both paths of a decision. A
 // requirement of the request itself is checked on every request, a repeat
@@ -407,10 +469,10 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 // the node computes is made only when the request decides something: once
 // the decision is stored, a repeated acceptance is answered with it whatever
 // marks it carries, because after the decision the computed sets -- the
-// removed participants, the accounts that would lose signing -- no longer
-// mean what the managers confirmed.
-func (s *Service) judgeLater(
-	ctx context.Context, memory vault.Memory, request laterRequest, now time.Time,
+// removed participants, the at-risk list -- no longer mean what the managers
+// confirmed.
+func judgeLater(
+	ctx context.Context, memory vault.Memory, request laterRequest, now time.Time, reader *invitationReader,
 ) (laterJudgement, error) {
 	var none laterJudgement
 
@@ -424,7 +486,7 @@ func (s *Service) judgeLater(
 		return none, err
 	}
 
-	judged.marks, err = s.judgeMarks(ctx, memory, judged.invitation, judged.version, request.body)
+	judged.marks, err = judgeMarks(ctx, memory, judged.invitation, judged.version, request.body, reader)
 	if err != nil {
 		return none, err
 	}
@@ -603,9 +665,11 @@ func judgeConsidered(memory vault.Memory, version vault.Version, self vault.Self
 }
 
 // judgeMarks compares each mark the managers gave with what the node
-// computes itself now, and returns the marks as the node computed them.
-func (s *Service) judgeMarks(
+// computes itself now, with the reader of the judging unit, and returns the
+// marks as the node computed them.
+func judgeMarks(
 	ctx context.Context, memory vault.Memory, invitation vault.Invitation, version vault.Version, body *AcceptBody,
+	reader *invitationReader,
 ) (vault.AcceptanceMarks, error) {
 	var none vault.AcceptanceMarks
 
@@ -625,24 +689,42 @@ func (s *Service) judgeMarks(
 			"the confirmed participants are not the ones the version removes")
 	}
 
-	accountsConfirmed, given := body.AccountsConfirmed.Get()
+	confirmed, given := body.AtRiskHash.Get()
 	if !given {
-		return none, werr.Wrapf(errorz.InvitationMarksMissing, "the accounts that would lose signing are not confirmed")
+		return none, werr.Wrapf(errorz.InvitationMarksMissing, "the at-risk list is not confirmed")
 	}
 
-	losing, err := newInvitationReader(s).accountsLosingSigning(ctx, memory, version.Manifest)
+	list, err := reader.accountsAtRisk(ctx, memory, version.Manifest)
 	if err != nil {
 		return none, err
 	}
 
-	if !vault.SameMembers(accountsConfirmed, accountUUIDs(losing)) {
+	computed := vault.AtRiskHash(list)
+	if confirmed != computed {
 		return none, werr.Wrapf(errorz.InvitationAccountsUnconfirmed,
-			"the confirmed accounts are not the accounts that would lose signing")
+			"the confirmed at-risk hash is not the hash of the accounts at risk")
 	}
 
 	return vault.AcceptanceMarks{
-		VersionHash: invitation.VaultHash, NewHolders: true, Removed: removed, Accounts: losing,
+		VersionHash: invitation.VaultHash, NewHolders: true, Removed: removed, AtRiskHash: computed,
 	}, nil
+}
+
+// judgeHashShape refuses, before anything is read, an acceptance whose
+// at-risk hash is not of the shape every at-risk hash has: no list hashes to
+// it, so it confirms none (invitation.marks_missing). A hash of the right
+// shape is compared with the node's as a plain string.
+func judgeHashShape(request laterRequest) error {
+	if request.decision != vault.DecisionAccepted || request.body == nil {
+		return nil
+	}
+
+	hash, given := request.body.AtRiskHash.Get()
+	if given && !vault.WellFormedAtRiskHash(hash) {
+		return werr.Wrapf(errorz.InvitationMarksMissing, "the confirmed at-risk hash is not an at-risk hash")
+	}
+
+	return nil
 }
 
 // removedByVersion names the participants the version removes from the
@@ -730,15 +812,6 @@ func (s *Service) self(ctx context.Context) (vault.Self, error) {
 }
 
 func signerUUIDs(values []ids.SignerID) []uuid.UUID {
-	out := make([]uuid.UUID, 0, len(values))
-	for _, value := range values {
-		out = append(out, value.UUID())
-	}
-
-	return out
-}
-
-func accountUUIDs(values []ids.AccountID) []uuid.UUID {
 	out := make([]uuid.UUID, 0, len(values))
 	for _, value := range values {
 		out = append(out, value.UUID())

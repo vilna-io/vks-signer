@@ -55,6 +55,10 @@ type VaultVersionRepo struct {
 // domain's sentinel, so the application layer recognises it.
 var ErrHeldLineageBusy = vault.ErrHeldLineageBusy
 
+// ErrUndecodableMemory is returned, wrapped, by LoadMemory for a row it read
+// and could not decode. It is the domain's sentinel.
+var ErrUndecodableMemory = vault.ErrUndecodableMemory
+
 // ErrLineageEntryAlreadyStored is returned, wrapped, by UpsertProvisional
 // when an entry of the lineage is already stored as a version of its own (a
 // proposal, a final version, anything but a lineage entry of this vault).
@@ -71,7 +75,8 @@ func NewVaultVersionRepo(handle Handle) *VaultVersionRepo {
 // LoadMemory reads everything the node knows about one vault. It reads
 // several tables, so it runs inside a unit: after the vault lock for a
 // writer, in a consistent read for a reader. No vault row is a Memory with a
-// nil Vault.
+// nil Vault. A row it read and cannot decode is ErrUndecodableMemory; a
+// statement that failed is not.
 func (r *VaultVersionRepo) LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error) {
 	client := r.TxClient(ctx)
 
@@ -85,7 +90,8 @@ func (r *VaultVersionRepo) LoadMemory(ctx context.Context, vaultID ids.VaultID) 
 	if found {
 		memory.Vault, err = r.decoder.Vault(row)
 		if err != nil {
-			return memory, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault for its memory")
+			return memory, werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
+				"decoding vault for its memory")
 		}
 	}
 
@@ -96,7 +102,8 @@ func (r *VaultVersionRepo) LoadMemory(ctx context.Context, vaultID ids.VaultID) 
 
 	memory.Versions, err = r.decoder.Versions(versions)
 	if err != nil {
-		return memory, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault versions")
+		return memory, werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
+			"decoding vault versions")
 	}
 
 	memory.Chain = chainOf(memory.Vault, memory.Versions)
@@ -108,7 +115,8 @@ func (r *VaultVersionRepo) LoadMemory(ctx context.Context, vaultID ids.VaultID) 
 
 	memory.Invitations, err = r.decoder.Invitations(invitations)
 	if err != nil {
-		return memory, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding vault invitations")
+		return memory, werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
+			"decoding vault invitations")
 	}
 
 	err = r.loadRemembered(ctx, client, vaultID, &memory)

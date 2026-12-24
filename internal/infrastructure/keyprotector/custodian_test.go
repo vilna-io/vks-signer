@@ -3,6 +3,7 @@ package keyprotector
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -23,6 +24,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 type memoryIdentityStore struct {
@@ -554,4 +556,236 @@ func TestOwnVaultRejectionIsARejectionByThisSigner(t *testing.T) {
 	require.NoError(t, custodian.Close(t.Context()))
 	_, err = custodian.SignOwnVaultRejection(t.Context(), vaultHash, decidedAt)
 	require.Error(t, err, "a closed custodian signed")
+}
+
+func openTestSigner(t *testing.T, dataDir string) (*SignerCustodian, *domainsigner.Bundle) {
+	t.Helper()
+
+	store := &memoryIdentityStore{}
+	custodian, err := OpenSigner(t.Context(), dataDir, store)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, custodian.Close(context.WithoutCancel(t.Context()))) })
+	bundle, _ := store.snapshot()
+
+	return custodian, bundle
+}
+
+func TestARecoveryKeyOpensOnlyUnderItsVaultAndIssue(t *testing.T) {
+	t.Parallel()
+
+	dataDir := newSignerDataDir(t)
+	custodian, bundle := openTestSigner(t, dataDir)
+	// Another identity under the same root key: only the signer id differs.
+	other, otherBundle := openTestSigner(t, dataDir)
+	require.NotEqual(t, bundle.SignerID, otherBundle.SignerID)
+
+	vaultID := ids.VaultID(uuid.New())
+	binding := domainsigner.RecoveryKeyBinding{VaultID: vaultID, Issue: 1}
+	plaintext := []byte("a recovery private key")
+
+	sealed, err := custodian.Recovery().Seal(t.Context(), binding, secret.WrapBuf(slices.Clone(plaintext)))
+	require.NoError(t, err)
+
+	opened, err := custodian.Recovery().Open(t.Context(), binding, sealed)
+	require.NoError(t, err)
+	require.Equal(t, plaintext, opened.Bytes())
+	opened.Zero()
+
+	refusals := map[string]func() error{
+		"another vault": func() error {
+			_, openErr := custodian.Recovery().Open(t.Context(),
+				domainsigner.RecoveryKeyBinding{VaultID: ids.VaultID(uuid.New()), Issue: 1}, sealed)
+
+			return openErr
+		},
+		"another issue": func() error {
+			_, openErr := custodian.Recovery().Open(t.Context(),
+				domainsigner.RecoveryKeyBinding{VaultID: vaultID, Issue: 2}, sealed)
+
+			return openErr
+		},
+		"another signer": func() error {
+			_, openErr := other.Recovery().Open(t.Context(), binding, sealed)
+
+			return openErr
+		},
+		"a material binding with the same id bytes": func() error {
+			_, openErr := custodian.recovery.protector.Unseal(sealed, secret.MaterialAAD(
+				bundle.SignerID, ids.AccountID(vaultID), 1, "", "",
+			))
+
+			return openErr
+		},
+		"a key binding of the recovery kind": func() error {
+			_, openErr := custodian.recovery.protector.Unseal(sealed,
+				secret.KeyAAD(secret.KindRecoveryKey, bundle.SignerID))
+
+			return openErr
+		},
+	}
+	for name, open := range refusals {
+		require.ErrorIs(t, open(), errorz.BackendFailure, "%s opened the recovery key", name)
+	}
+}
+
+func TestTheRecoveryCustodianCannotOpenMaterial(t *testing.T) {
+	t.Parallel()
+
+	custodian, _ := openTestSigner(t, newSignerDataDir(t))
+
+	accountID := uuid.New()
+	sealed, err := custodian.Material().Seal(t.Context(), domainsigner.MaterialBinding{
+		AccountID:      ids.AccountID(accountID),
+		KeyEpoch:       1,
+		Suite:          "",
+		BackendVersion: "",
+	}, secret.WrapBuf([]byte("account material")))
+	require.NoError(t, err)
+
+	_, err = custodian.Recovery().Open(t.Context(),
+		domainsigner.RecoveryKeyBinding{VaultID: ids.VaultID(accountID), Issue: 1}, sealed)
+	require.ErrorIs(t, err, errorz.BackendFailure)
+
+	require.NoError(t, custodian.Close(t.Context()))
+	_, err = custodian.Recovery().Seal(t.Context(),
+		domainsigner.RecoveryKeyBinding{VaultID: ids.VaultID(accountID), Issue: 1}, secret.WrapBuf([]byte("x")))
+	require.Error(t, err, "a closed custodian sealed")
+}
+
+func TestOwnRecoveryKeyIsSignedByThisSigner(t *testing.T) {
+	t.Parallel()
+
+	custodian, bundle := openTestSigner(t, newSignerDataDir(t))
+
+	vaultID := ids.VaultID(uuid.New())
+	publicKey := []byte("an opaque recovery public key")
+	createdAt := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC).UnixMilli()
+
+	signed, err := custodian.SignRecoveryKey(t.Context(), vaultID, 1, []uint64{1}, publicKey, createdAt)
+	require.NoError(t, err)
+
+	key, err := artifacts.DecodeRecoveryKey(signed.Canonical)
+	require.NoError(t, err)
+	key.IdentitySignature = signed.IdentitySignature
+	require.NoError(t, key.Verify(bundle.IdentityPublicKey))
+	require.Equal(t, bundle.SignerID.UUID(), key.SignerID)
+	require.Equal(t, vaultID.UUID(), key.VaultID)
+	require.Equal(t, uint64(1), key.Issue)
+	require.Equal(t, []uint64{1}, key.HeldIssues)
+	require.Equal(t, publicKey, key.PublicKey)
+	require.Equal(t, createdAt, key.CreatedAtUnixMs)
+	require.Equal(t, artifacts.RecoveryKeyVersion, key.Version)
+
+	_, err = custodian.SignRecoveryKey(t.Context(), vaultID, 1, []uint64{1, 2}, publicKey, createdAt)
+	require.ErrorIs(t, err, errorz.BackendFailure, "a held list not ending in the issue was signed")
+	_, err = custodian.SignRecoveryKey(t.Context(), vaultID, 2, []uint64{1}, publicKey, createdAt)
+	require.ErrorIs(t, err, errorz.BackendFailure, "an issue the held list does not end in was signed")
+}
+
+func TestOwnShareBackupAndAttestationCarryThisSignersID(t *testing.T) {
+	t.Parallel()
+
+	custodian, bundle := openTestSigner(t, newSignerDataDir(t))
+
+	foreign := uuid.New()
+	seat := artifacts.SeatPrefix + uuid.NewString()
+	vaultHash := artifact.Hash([]byte("a vault version"))
+	keySetHash := artifact.Hash([]byte("a recovery key set"))
+	// The secp256k1 generator, compressed: a valid point and no key.
+	ownPublicShare, err := hex.DecodeString("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+	require.NoError(t, err)
+
+	backupSigned, err := custodian.SignShareBackup(t.Context(), artifacts.ShareBackup{
+		Version:           0,
+		VaultID:           uuid.New(),
+		AccountID:         uuid.New(),
+		Seat:              seat,
+		SignerID:          foreign,
+		VaultHash:         vaultHash,
+		KeySetHash:        keySetHash,
+		RoundID:           uuid.New(),
+		OwnPublicShare:    ownPublicShare,
+		PublicShare:       []byte("an opaque public part"),
+		Ciphertext:        []byte("an opaque ciphertext"),
+		CreatedAtUnixMs:   1,
+		IdentitySignature: nil,
+	})
+	require.NoError(t, err)
+
+	backup, err := artifacts.DecodeShareBackup(backupSigned.Canonical)
+	require.NoError(t, err)
+	backup.IdentitySignature = backupSigned.IdentitySignature
+	require.NoError(t, backup.Verify(bundle.IdentityPublicKey))
+	require.Equal(t, bundle.SignerID.UUID(), backup.SignerID)
+
+	attestationSigned, err := custodian.SignBackupAttestation(t.Context(), artifacts.BackupAttestation{
+		Version:           0,
+		VaultID:           backup.VaultID,
+		AccountID:         backup.AccountID,
+		VaultHash:         vaultHash,
+		KeySetHash:        keySetHash,
+		RoundID:           backup.RoundID,
+		SignerID:          foreign,
+		Backups:           []artifacts.BackupRef{{Seat: seat, BackupHash: backup.Hash()}},
+		CreatedAtUnixMs:   1,
+		IdentitySignature: nil,
+	})
+	require.NoError(t, err)
+
+	attestation, err := artifacts.DecodeBackupAttestation(attestationSigned.Canonical)
+	require.NoError(t, err)
+	attestation.IdentitySignature = attestationSigned.IdentitySignature
+	require.NoError(t, attestation.Verify(bundle.IdentityPublicKey))
+	require.Equal(t, bundle.SignerID.UUID(), attestation.SignerID)
+
+	_, err = custodian.SignBackupAttestation(t.Context(), artifacts.BackupAttestation{
+		Version:           0,
+		VaultID:           backup.VaultID,
+		AccountID:         backup.AccountID,
+		VaultHash:         vaultHash,
+		KeySetHash:        keySetHash,
+		RoundID:           backup.RoundID,
+		SignerID:          foreign,
+		Backups:           nil,
+		CreatedAtUnixMs:   1,
+		IdentitySignature: nil,
+	})
+	require.ErrorIs(t, err, errorz.BackendFailure, "an attestation of no copies was signed")
+}
+
+// The API process never holds a recovery private key and never signs a
+// backup artifact: its custodian has none of these methods.
+func TestTheAPICustodianHasNoRecoveryCapability(t *testing.T) {
+	t.Parallel()
+
+	type recoveryCapable interface {
+		Recovery() *RecoveryCustodian
+	}
+	type recoveryKeySigner interface {
+		SignRecoveryKey(ctx context.Context, vaultID ids.VaultID, issue uint64, heldIssues []uint64,
+			publicKey []byte, createdAtUnixMs int64) (artifact.Signed, error)
+	}
+	type shareBackupSigner interface {
+		SignShareBackup(ctx context.Context, value artifacts.ShareBackup) (artifact.Signed, error)
+	}
+	type backupAttestationSigner interface {
+		SignBackupAttestation(ctx context.Context, value artifacts.BackupAttestation) (artifact.Signed, error)
+	}
+
+	var (
+		_ recoveryCapable         = (*SignerCustodian)(nil)
+		_ recoveryKeySigner       = (*SignerCustodian)(nil)
+		_ shareBackupSigner       = (*SignerCustodian)(nil)
+		_ backupAttestationSigner = (*SignerCustodian)(nil)
+	)
+
+	var api any = (*APICustodian)(nil)
+	_, ok := api.(recoveryCapable)
+	require.False(t, ok, "the API custodian exposes recovery key custody")
+	_, ok = api.(recoveryKeySigner)
+	require.False(t, ok, "the API custodian signs recovery keys")
+	_, ok = api.(shareBackupSigner)
+	require.False(t, ok, "the API custodian signs share backups")
+	_, ok = api.(backupAttestationSigner)
+	require.False(t, ok, "the API custodian signs backup attestations")
 }

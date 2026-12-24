@@ -114,6 +114,63 @@ type AuthUser struct {
 	UpdatedAt          pgtype.Timestamptz `db:"updated_at"`
 }
 
+type BackupAccount struct {
+	AccountID        uuid.UUID          `db:"account_id"`
+	VaultID          uuid.UUID          `db:"vault_id"`
+	GreatestRoundID  uuid.UUID          `db:"greatest_round_id"`
+	ConfirmedRoundID pgtype.UUID        `db:"confirmed_round_id"`
+	ConfirmedTarget  pgtype.Text        `db:"confirmed_target"`
+	UpdatedAt        pgtype.Timestamptz `db:"updated_at"`
+}
+
+type BackupCopy struct {
+	AccountID         uuid.UUID          `db:"account_id"`
+	RoundID           uuid.UUID          `db:"round_id"`
+	Seat              string             `db:"seat"`
+	SignerID          uuid.UUID          `db:"signer_id"`
+	BackupHash        string             `db:"backup_hash"`
+	OwnPublicShare    []byte             `db:"own_public_share"`
+	Canonical         []byte             `db:"canonical"`
+	IdentitySignature []byte             `db:"identity_signature"`
+	StoredAt          pgtype.Timestamptz `db:"stored_at"`
+}
+
+type BackupPin struct {
+	AccountID          uuid.UUID          `db:"account_id"`
+	Seat               string             `db:"seat"`
+	OwnPublicShare     []byte             `db:"own_public_share"`
+	PinnedAt           pgtype.Timestamptz `db:"pinned_at"`
+	MismatchRecordedAt pgtype.Timestamptz `db:"mismatch_recorded_at"`
+}
+
+type BackupRound struct {
+	AccountID            uuid.UUID          `db:"account_id"`
+	RoundID              uuid.UUID          `db:"round_id"`
+	VaultID              uuid.UUID          `db:"vault_id"`
+	VaultHash            string             `db:"vault_hash"`
+	KeySetHash           string             `db:"key_set_hash"`
+	CertificateHash      string             `db:"certificate_hash"`
+	CertificateFile      []byte             `db:"certificate_file"`
+	State                string             `db:"state"`
+	OwnCopyCanonical     []byte             `db:"own_copy_canonical"`
+	OwnCopySignature     []byte             `db:"own_copy_signature"`
+	AttestationCanonical []byte             `db:"attestation_canonical"`
+	AttestationSignature []byte             `db:"attestation_signature"`
+	ResultCanonical      []byte             `db:"result_canonical"`
+	StartedAt            pgtype.Timestamptz `db:"started_at"`
+	AttestedAt           pgtype.Timestamptz `db:"attested_at"`
+	ConfirmedAt          pgtype.Timestamptz `db:"confirmed_at"`
+}
+
+type BackupRoundKey struct {
+	AccountID uuid.UUID `db:"account_id"`
+	RoundID   uuid.UUID `db:"round_id"`
+	Seat      string    `db:"seat"`
+	SignerID  uuid.UUID `db:"signer_id"`
+	Issue     int64     `db:"issue"`
+	PublicKey []byte    `db:"public_key"`
+}
+
 type CeremonyAttempt struct {
 	AttemptID     uuid.UUID          `db:"attempt_id"`
 	AccountID     uuid.UUID          `db:"account_id"`
@@ -175,6 +232,29 @@ type KeyMaterial struct {
 	BackendVersion string             `db:"backend_version"`
 	CreatedAt      pgtype.Timestamptz `db:"created_at"`
 	UpdatedAt      pgtype.Timestamptz `db:"updated_at"`
+}
+
+type RecoveryKey struct {
+	VaultID               uuid.UUID          `db:"vault_id"`
+	Issue                 int64              `db:"issue"`
+	PublicKey             []byte             `db:"public_key"`
+	SealedPrivateKey      []byte             `db:"sealed_private_key"`
+	AnnouncementCanonical []byte             `db:"announcement_canonical"`
+	AnnouncementSignature []byte             `db:"announcement_signature"`
+	CreatedAt             pgtype.Timestamptz `db:"created_at"`
+}
+
+type RecoveryKeysSeen struct {
+	VaultID               uuid.UUID          `db:"vault_id"`
+	SignerID              uuid.UUID          `db:"signer_id"`
+	Issue                 int64              `db:"issue"`
+	PublicKey             []byte             `db:"public_key"`
+	HeldIssues            []int64            `db:"held_issues"`
+	AnnouncementCanonical []byte             `db:"announcement_canonical"`
+	AnnouncementSignature []byte             `db:"announcement_signature"`
+	RaisedAt              pgtype.Timestamptz `db:"raised_at"`
+	ConflictRecordedAt    pgtype.Timestamptz `db:"conflict_recorded_at"`
+	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
 }
 
 // API-only owner-selected RPC configuration; versioned ciphertext bound to signer, chain and source UUID

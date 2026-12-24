@@ -12,9 +12,10 @@ import (
 
 // ToAcceptDTO reads an acceptance: the invitation the route names and, when
 // a body was sent, the confirmations in it as the managers sent them. A list
-// they left out stays unset rather than becoming an empty one, because "not
-// confirmed" and "confirmed that there are none" are different answers. The
-// generated decoder has already refused a body the contract cannot have.
+// or a hash they left out stays unset rather than becoming an empty one,
+// because "not confirmed" and "confirmed that there are none" are different
+// answers. The generated decoder has already refused a body the contract
+// cannot have.
 func ToAcceptDTO(invitationID uuid.UUID, req oas.OptAcceptInvitationRequest) vaultservice.AcceptDTO {
 	body, sent := req.Get()
 	if !sent {
@@ -27,7 +28,7 @@ func ToAcceptDTO(invitationID uuid.UUID, req oas.OptAcceptInvitationRequest) vau
 			VersionHashConfirmed: string(body.VersionHashConfirmed.Or("")),
 			NewHoldersConfirmed:  body.NewHoldersConfirmed.Or(false),
 			RemovedConfirmed:     confirmedList(body.RemovedParticipantsConfirmed),
-			AccountsConfirmed:    confirmedList(body.AccountsLosingSigningConfirmed),
+			AtRiskHash:           confirmedHash(body.AccountsAtRiskHash),
 		},
 	}
 }
@@ -41,6 +42,16 @@ func confirmedList(values []uuid.UUID) null.Null[[]uuid.UUID] {
 	}
 
 	return null.From(slices.Clone(values))
+}
+
+// confirmedHash is a hash the managers sent, or unset when they sent none.
+func confirmedHash(value oas.OptHash) null.Null[string] {
+	hash, sent := value.Get()
+	if !sent {
+		return null.Null[string]{}
+	}
+
+	return null.From(string(hash))
 }
 
 // ToRevokeDTO reads a revocation: the invitation the route names and whether

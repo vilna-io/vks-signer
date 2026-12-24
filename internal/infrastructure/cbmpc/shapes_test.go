@@ -222,16 +222,16 @@ func assertQuorumRefused(
 func assertCreateShareRefusesTheRule(t *testing.T, roster []ids.SignerID, rule accessrule.Rule) {
 	t.Helper()
 
-	backend := cbmpc.New()
 	mesh := newMesh(roster)
 	results := make([]cbmpc.CreateShareResult, len(roster))
 	errs := make([]error, len(roster))
 
 	var workers sync.WaitGroup
 
+	// One backend per party, as every signer process holds its own.
 	for i, id := range roster {
 		workers.Go(func() {
-			results[i], errs[i] = backend.CreateShare(t.Context(), cbmpc.CreateShareRequest{
+			results[i], errs[i] = cbmpc.New().CreateShare(t.Context(), cbmpc.CreateShareRequest{
 				Self:    id,
 				Roster:  roster,
 				Version: versionOf(rule),

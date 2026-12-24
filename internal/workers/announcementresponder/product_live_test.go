@@ -43,6 +43,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/authtest"
+	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/relayhubtest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -308,6 +309,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Repo:         vaultRepo,
 		Invitations:  versionRepo,
 		Accounts:     accounts,
+		BackupFacts:  backuptest.StoredFacts(handle),
 		RespMapper:   vaultservice.NewRespMapper(),
 		Now:          productNow,
 	})

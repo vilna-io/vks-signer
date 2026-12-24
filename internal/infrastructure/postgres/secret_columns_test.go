@@ -170,3 +170,44 @@ func TestRPCSourceRepo_ReplaceFailureCarriesNoCiphertext(t *testing.T) {
 
 	requireCarriesNone(t, err, ciphertext)
 }
+
+// The API process never reads a sealed recovery key, a signed announcement or
+// the bytes of a backup copy, the node's own included; PostgreSQL refuses the
+// read, not the repository. What restorability is computed from stays
+// readable.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one connection.
+func TestTheAPIRoleCannotReadSealedKeysOrCopyBytes(t *testing.T) {
+	t.Parallel()
+
+	fixture := newBackupFixture(t)
+
+	for _, tc := range []struct {
+		table, column string
+	}{
+		{"recovery_keys", "sealed_private_key"},
+		{"recovery_keys", "announcement_canonical"},
+		{"recovery_keys_seen", "announcement_canonical"},
+		{"backup_copies", "canonical"},
+		{"backup_rounds", "own_copy_canonical"},
+	} {
+		t.Run(tc.table+"."+tc.column, func(t *testing.T) {
+			_, err := fixture.api.Exec(t.Context(), `SELECT `+tc.column+` FROM `+tc.table)
+			require.Equal(t, "42501", postgresCode(t, err))
+
+			_, err = fixture.signer.Exec(t.Context(), `SELECT `+tc.column+` FROM `+tc.table)
+			require.NoError(t, err, "the signer process reads what it stores")
+		})
+	}
+
+	for _, statement := range []string{
+		`SELECT vault_id, issue, public_key, created_at FROM recovery_keys`,
+		`SELECT vault_id, signer_id, issue, held_issues FROM recovery_keys_seen`,
+		`SELECT account_id, round_id, vault_id, vault_hash, key_set_hash, certificate_hash, certificate_file, state
+			FROM backup_rounds`,
+		`SELECT account_id, round_id, seat, signer_id, backup_hash FROM backup_copies`,
+	} {
+		_, err := fixture.api.Exec(t.Context(), statement)
+		require.NoError(t, err, statement)
+	}
+}

@@ -3,9 +3,9 @@
 VKS Signer is one self-hosted node of a threshold-signing group. It holds one participant's encrypted key shares and signs only what its local managers have approved, together with the other participants.
 
 - **Who calls it.** A local manager, over the management HTTP API (through the hosted or a self-hosted UI). A paired coordinator, over the authenticated outbound gRPC relay connection that the worker opens; nothing dials the node.
-- **What it owns.** Node identity and the master key, the encrypted key shares and cryptographic sessions (the signer worker), and local users, sessions, approvals, settings, pairing and the audit trail (the management API). Both processes share one PostgreSQL database and a protected data directory; the API cannot read the key-material table.
+- **What it owns.** Node identity and the master key, the encrypted key shares, the node's recovery keys, the share backup copies it verified and cryptographic sessions (the signer worker); local users, sessions, approvals, settings, pairing and the audit trail (the management API). Both processes share one PostgreSQL database and a protected data directory; the API cannot read the key-material table.
 - **What it promises.** Required participants are enforced cryptographically, not by approval policy alone. There is no endpoint that signs caller-provided bytes or digests. The one decision the worker signs without a manager is the node's own rejection of a later vault version whose window closed undecided or whose revision the client stopped, within a bounded number of such rejections per vault and across the node. A version the node first receives after its deadline is rejected the same way at the next expiry sweep; until then the managers see it as expired, and they can never decide it. The node signs no such rejection in a vault marked as restored from a backup, in a vault it gave up its seat in, for a version it already accepted, or when the bound is used up: the invitation is then only shown as expired. Approval does not change the bytes the native protocol signs. Persisted results are stored byte for byte and a retry reads them instead of signing again. Secrets never reach logs, traces or errors. A local participation completion is not a signature: only a stored signed result counts as signed. See [compatibility and security constraints](reference/security-constraints.md).
-- **What it does not own.** The coordinator and the other participants' nodes, the management UI (a separate project), and any deployment: contributor checks publish and deploy nothing. It does not recover lost key material: losing the master key or the key storage loses that participant.
+- **What it does not own.** The coordinator and the other participants' nodes, the management UI (a separate project), and any deployment: contributor checks publish and deploy nothing. It does not restore lost key material: losing the master key or the key storage loses that participant's shares on this node. The holders of a vault keep verified encrypted copies of each other's shares (see [share backups](#share-backups)); this build never decrypts a copy and has no operation that restores a share.
 
 ## How it is built
 
@@ -25,7 +25,7 @@ This is an early version with a short support window, set by the Hub operator. T
 
 **The release.** It comes from the version stamped into the build. A release tag `vX.Y.Z` and a pre-release tag such as `vX.Y.Z-rc.1` announce `X.Y.Z`. Every other build announces `0.0.0`: a build of a commit past a tag, a build of a modified tree (`-dirty`), a build with no version, a tag without a patch part such as `v1.2`, and a tag with a number above 999999.
 
-**The capabilities.** `account.dkg.v1`, `account.activate.v1`, `transaction.sign.v1`, `vault.accept.v1` and `vault.revise.v1`, plus one per chain family the build serves: `family.evm.v1`, `family.tron.v1` and `family.bitcoin.v1`. Solana is not served yet and is not announced. With `vault.revise.v1` the Hub may include the node in [later versions of a vault](#later-vault-versions) and send it proposals of later versions, notices of where a version stands, a vault's lineage and the decisions the Hub holds as this node's own. The node in turn asks for a vault's lineage and reports version conflicts. Share backup and share restore are not announced, and their frames, empty or breaking the contract's rules, are answered as unsupported after the handshake.
+**The capabilities.** `account.dkg.v1`, `account.activate.v1`, `transaction.sign.v1`, `vault.accept.v1`, `vault.revise.v1` and `account.backup.v1`, plus one per chain family the build serves: `family.evm.v1`, `family.tron.v1` and `family.bitcoin.v1`. Solana is not served yet and is not announced. With `vault.revise.v1` the Hub may include the node in [later versions of a vault](#later-vault-versions) and send it proposals of later versions, notices of where a version stands, a vault's lineage and the decisions the Hub holds as this node's own. The node in turn asks for a vault's lineage and reports version conflicts. With `account.backup.v1` the Hub may send backup round starts, copies and results (`backup_round_start`, `share_backups`, `backup_round_result`); the node announces a recovery key for each vault it holds a seat in, publishes an encrypted copy of its own share for each round it takes part in, and attests the copies it verified. Backup inventories and share restore are not announced: `backup_inventory_request` and the share restore frames, empty or breaking the contract's rules, are answered as unsupported after the handshake, and the session goes on.
 
 **The Hub's answer.** When the Hub accepts the connection, its signed hello carries a support state: `supported`, or `update_available` when a newer release exists. The answer may also carry a deadline, after which the Hub's policy no longer accepts this release, a flag that a mandatory update is pending (this release still connects until the deadline), a reason and a detail. A state this build does not know reads as `unknown`. A Hub hello that does not verify with the Hub identity key pinned at pairing, that does not decode, that names another Hub or signer, or that speaks another signer protocol is not trusted: nothing in it is recorded, the attempt ends with an error in the log, and the worker connects again at the reconnect backoff. The process keeps running.
 
@@ -66,14 +66,19 @@ A node not yet in the vault judges a proposal that would bring it in on the vaul
 
 ### Accepting and rejecting
 
-The invitation shows the version hash, the previous version's hash, every seat with its holder and previous holder, the participants the version removes, the accounts that would lose signing (their holders that keep their seats no longer satisfy the access rule of the account's own version) and warnings, such as a version that keeps a participant a version accepted by these managers removed. An acceptance carries four confirmations, each compared with what the node computes at that moment:
+The invitation shows the version hash, the previous version's hash, every seat with its holder and previous holder, the participants the version removes, the accounts at risk and warnings, such as a version that keeps a participant a version accepted by these managers removed. The accounts at risk are listed in two parts, an account in one part only:
+
+- `accounts_losing_signing`: the holders that keep their seats no longer satisfy the access rule of the account's own version;
+- `accounts_losing_restorability`: the account keeps signing, but the version changes a seat of it and no backup copy this node holds can restore that seat without its holder.
+
+`accounts_at_risk_hash` is the hash of the whole list. The node computes it from the vault versions, accounts and backup copies it holds, so it is never shorter than the truth for the accounts it knows; a node that joined the vault with a later version knows only the accounts it confirmed backup rounds for. [What the at-risk list counts](#what-the-at-risk-list-counts) explains how. The list view carries the counts and the hash, not the ids. An acceptance carries four confirmations, each compared with what the node computes at that moment:
 
 - `version_hash_confirmed`: the version hash. Compare it with the administrators of every other participant: nodes that show the same hash decide on the same version, and the hash covers the whole chain of versions before it;
 - `new_holders_confirmed`: the fingerprints of every new holder are the ones those nodes show to their own administrators. The Hub chooses which keys a proposal names; only the new holders' administrators can say whether those keys are theirs;
 - `removed_participants_confirmed`: exactly the removed participants. For each, its administrator, or the vault owner when the administrator cannot be reached, confirmed that the node is lost or leaves with this version. A Hub could otherwise remove a working participant;
-- `accounts_losing_signing_confirmed`: exactly the accounts that would lose signing. Read the invitation itself before accepting: the list view carries only the count.
+- `accounts_at_risk_hash`: the invitation's `accounts_at_risk_hash`, the hash of the empty list when nothing is at risk. Read the invitation itself before accepting, so that the accounts you confirm are the ones you saw.
 
-A missing or different confirmation is refused with `invitation.marks_missing`, a different account list with `invitation.accounts_unconfirmed`. A later version cannot be accepted while another acceptance of this node is live on the same previous version (`invitation.sibling_live`), or after its deadline (`invitation.expired`). A rejection needs no body; it is refused for a version this node already accepted.
+A missing or different version hash, new holders confirmation or list of removed participants is refused with `invitation.marks_missing`, and so is a missing `accounts_at_risk_hash`. An `accounts_at_risk_hash` other than the hash of the at-risk list the node computes when it commits the acceptance is refused with `invitation.accounts_unconfirmed`: the list changed, for example because a backup round was confirmed meanwhile, so read the invitation again and accept with its new hash. An acceptance needs the list: if the node cannot compute it, nothing is recorded and the request answers an internal error. A rejection and a [revocation](#revoking-an-acceptance) do not depend on that list: if the node cannot compute it, the decision is still recorded and the request answers `backend.failure` for the read that answers it. A retry answers the same error, and the decision shows in the audit log. A later version cannot be accepted while another acceptance of this node is live on the same previous version (`invitation.sibling_live`), or after its deadline (`invitation.expired`). A rejection needs no body; it is refused for a version this node already accepted.
 
 An acceptance cannot be taken back. It is signed and sent to the Hub as the answer to its next invitation of that version, and if every other participant accepts, the version becomes final. A [revocation](#revoking-an-acceptance) adds a rejection beside it and does not remove it.
 
@@ -120,3 +125,107 @@ A Hub can withhold or delay frames, propose versions nobody asked for, omit acce
 - grow the node's storage without bound: at most 8 undecided versions per vault and previous version (the oldest goes first), 16 vaults being joined without a decision, 16 lineages held for versions not yet received, 8 conflicts per vault and versions no deeper than sequence 63; a frame is at most 4 MiB, and a larger one ends the session at the transport; a frame is checked against the contract's rules when it is read, and every manifest, decision and lineage in it is then held to the largest a genuine one can be before it is hashed or verified; receiving a version writes no audit event;
 - make the node sign more than the bounded rejections above, or ask for lineages more than once a minute per vault and session;
 - get a version accepted without the managers, make one final without a verified acceptance by every participant, or seat a former participant again.
+
+## Share backups
+
+Share backups keep each seat's key share recoverable by the other holders of a vault when its participant is lost. Each holder encrypts its own share of an account so that only a set of the vault's holders that satisfies the vault's access rule can decrypt it together, and signs the result, a copy. Every holder checks every copy and keeps the ones that pass. This build makes, checks and keeps copies; it never decrypts one and has no operation that restores a share. The node takes part once it announces `account.backup.v1` ([capabilities](#releases-and-hub-support)); no manager decides anything about backups.
+
+The management API shows no recovery key, round or copy. What the operator sees is the audit trail, the worker log and the [at-risk list](#what-the-at-risk-list-counts) of an invitation.
+
+### Recovery keys
+
+A recovery key is a key pair the node makes for one vault so that the holders can encrypt copies to it. Each key carries an issue, a number that tells a holder's keys of one vault apart. The node issues one for each vault whose current final version seats it, while it still holds that seat and the vault is not marked as restored from a backup. A vault the node is still joining, has left or gave its seat up in gets none, and nothing the Hub sends changes that. The private key is sealed under the master key and never leaves the worker. This build issues one recovery key per vault, issue 1, and never replaces or revokes it. Each issue writes a `recovery_key_issued` audit event.
+
+The node signs an announcement of each key with its identity key and sends it to the Hub. A key pass runs when a session starts and then every `SIGNER_BACKUP_KEY_PASS_INTERVAL` (default `60s`): it issues the keys that are due, for at most 16 vaults per pass, and announces every key the session has not announced yet, so each new session announces them all again. A failed pass is logged and the next one tries again.
+
+### Taking part in a round
+
+A round is one backup of one account: the Hub starts it (`backup_round_start`) with the recovery key announcements of the vault's holders, and names the account, the vault version and a round id. The round's key set is the recovery key of each holder of that version, the keys every copy of the round is encrypted to. The node takes part only when all of these hold:
+
+- the round names the node's own current final version of the vault, the node holds a seat in it and has not given that seat up, and the vault is not marked as restored from a backup. A recorded [version conflict](#a-version-conflict) does not stop backups;
+- the round id is a UUIDv7 whose time is at most 24 hours ahead of the node's clock, and it is greater than the id of every round of the account the node took part in;
+- the node stores fewer than 8 attested rounds of the account and version, whatever their order against the rounds it confirmed. A round is attested once the node signed an attestation of its copies ([below](#checking-copies-and-attesting)); see [limits](#limits-and-storage);
+- the account certificate is in order: for an account the node holds, its own active certificate, which must still be its active one when the node stores the round; for one it does not hold, the certificate the start carries, which must verify under the chain families the node serves and name this account and a version of the node's own chain;
+- the node builds the key set itself from the announcements in the start. It verifies each under the identity key it already holds for that holder: from the verified acceptances of its current version, or for a first version from the key generation attestations of the account certificate. The set needs exactly one key per participant of the version, and the node's own entry must be its own recovery key;
+- every other holder's announcement passes the replay rule below.
+
+When the node holds the account with an active share and its seat has the same holder, with the same keys, as when the account was created, it encrypts its share to the key set, checks the result, signs the copy and answers with it. Otherwise it takes part without a copy of its own; a node that joined the vault with a later version holds no share of the accounts created before it. The node stores the round as started. A start it refuses is not answered and stores nothing beyond the evidence of a conflicting key; a repeated start is answered with the stored copy, if the node made one.
+
+**The replay rule.** The node keeps the newest announcement it verified from each other holder of a vault. It admits an announcement when it keeps none from that holder yet, when it is the same key again, or when it is a higher issue at least 12 hours after the node accepted the one it keeps. An older issue, a higher issue sooner than that, or another public key under the same issue refuses the whole start. Another key under the same issue is a conflict its holder signed: the node records the first one per vault and holder with a `recovery_key_conflict_recorded` audit event. The node changes the announcement it keeps only when it takes part in a round.
+
+### Checking copies and attesting
+
+The Hub then relays the holders' copies of the round (`share_backups`). The node checks them only for a round it started, while the round's version is still its current final version, the node holds a seat in that version and has not given it up, the vault is not marked as restored from a backup and, for an account the node holds, its active account certificate is still the one the round started under. It judges these conditions again when it stores the attestation, and when one no longer holds it discards the attestation it signed and stores no copy and no pin. It checks each copy on its own:
+
+- it is signed by its holder under the identity key the node holds for that holder;
+- it is made for this round, account certificate, version and key set;
+- its signer holds the copy's seat, and no version removed that signer;
+- its ciphertext passes the library's check under the node's own version and key set, against the account's public key;
+- a copy of the node's own seat carries the public share of the share the node holds;
+- it agrees with the seat's pin. The first copy of a seat the node attests pins the public share it carries for that account and seat. A later validly signed copy that carries another one is not attested, and the first such copy per account and seat is recorded with a `backup_share_mismatch_recorded` audit event.
+
+Two validly signed copies of one seat in one frame leave that seat out. The library reports some failures of its own, such as a failed allocation, the same way as a refused copy, so such a failure leaves a valid copy out of that one attestation.
+
+An attestation is the node's signed list, by seat and hash, of the copies that passed. Before it signs one, the node checks that it still holds the recovery key its entry in the key set names. It stores the copies that passed with the attestation and answers with it; a repeated frame is answered with the stored attestation. When no copy passes, nothing is stored or signed beyond the evidence of a mismatch, and the round stays started. A failure of the node's own, such as a database error, is not a verdict on the copies: nothing but the evidence of a mismatch is stored, the failure is logged, and the node handles the frame again when the Hub sends it again.
+
+### Confirming a round and keeping copies
+
+The round's result (`backup_round_result`) carries every holder's attestation. A result is never answered. The node confirms the round when all of these hold:
+
+- the round still runs under the node's current final version;
+- the node holds a seat in that version and has not given it up, and the vault is not marked as restored from a backup;
+- every attestation verifies under the identity key that version records for its holder;
+- the attestations all list the same copies;
+- that list is exactly the one the node attested;
+- the node holds every copy the list names.
+
+The list need not name every seat. When the confirmed round becomes the account's newest confirmed round and its target, the version, key set and certificate it ran under, differs from the one the node recorded for the account, the node writes a `backup_round_confirmed` audit event. A result for a round older than the newest confirmed one confirms that round and writes no event. No event records a start, a copy or an attestation.
+
+A confirmation deletes, in the account's older rounds, the copies of the seats its list names, and nothing else. That holds for a late result too: a result for an older round of the current version confirms it and deletes the copies of its listed seats in rounds older than it. Nothing else deletes a copy: not an attestation, not a new start, and not a result for a round whose version is no longer the node's current final version, which confirms nothing. A round left without a copy is deleted when a round is confirmed, unless it is the account's started round or its newest confirmed one.
+
+When the vault moves to a new version, the attested and confirmed rounds of the earlier version stay; an attested one can no longer be confirmed. A confirmation under the new version deletes the older copies of the seats it lists, whichever version they were made under. A seat whose holder changed gets no new copies for the accounts created before the change, since the new holder holds no share of them, so the copies of that seat stay: in the attested rounds of each earlier version, up to the limit per version, and in its confirmed round.
+
+### Limits and storage
+
+- At most 8 attested rounds of an account and vault version, older or newer than the newest round the node confirmed. Once 8 hold copies, the node takes no further round of that version for the account until one of them is confirmed or left without a copy.
+- One started round per account: a new start the node takes part in replaces the account's earlier started round.
+- At most one copy per seat in a round, and at most five seats in a vault. Across the account's confirmed rounds the node holds at most one copy of each seat: a confirmation deletes the older copies of the seats it lists, and an older round whose listed copy is gone can no longer be confirmed, since the node must hold every copy the list names. A confirmed round left without a copy is deleted unless it is the newest one.
+- One pin per account and seat, one kept announcement per vault and holder.
+- The backup frames of a session wait in one queue of at most `SIGNER_BACKUP_QUEUE_CAPACITY` frames (default `16`, at most `256`), each at most 4 MiB, the frame being handled included. A frame the full queue cannot take is dropped, as is a frame for the round being handled; the Hub must send it again. A frame for a round, account and kind already waiting replaces the waiting one. One backup strand, a single worker task, handles the frames one at a time, serving the vaults in turn.
+
+A Hub that confirms lists naming only some seats can bring an account to that limit. An older attested round keeps the copies of the seats a newer confirmed list does not name, so it still counts. A late result cannot confirm it once a newer confirmation deleted a copy its list names. Such an account then takes part in no further round of that version. Nothing is lost by that: the copies the node holds stay.
+
+A generation is the set of copies of one round, one per seat. With every round confirmed with a full list, the node keeps one generation per account, plus its own copy on that round's row. At most, per account and vault version with five seats, the node stores:
+
+- 8 attested rounds with up to 5 copies each, 40 copies;
+- confirmed rounds holding at most 5 copies in all, one per seat, so at most 5 such rounds;
+- 1 started round, which holds no copy but its own;
+- so at most 14 round rows, and the node's own copy, when it made one, on each of them: 14 more.
+
+That is at most 59 copies per account and version. A copy the library makes for five holders under a 3-of-5 rule is about 90 KB; its size grows with the number of holders and depends on the access rule. The contract admits at most 264 KiB. As an estimate for 1000 accounts of five seats: one generation is about 450 MB at that size and at most about 1.35 GB at the contract's bound; the most the node stores for one version is about 5.3 GB at that size and at most about 16 GB. Each earlier version can leave its own attested rounds on top, up to 8 per account.
+
+### What the at-risk list counts
+
+The [at-risk list](#accepting-and-rejecting) of an invitation names in `accounts_losing_restorability` the accounts that keep signing under the proposed version but have a seat whose holder the version changes and that no copy this node holds could restore. A seat is restorable when the node holds a copy of it from a round the node confirmed. The other seats of that round count toward opening the copy when they are not held by the seat's own holder, keep the same holder from the round's version up to the proposed version, and that holder still holds the recovery key the round encrypted to. Together they must satisfy the access rule of the round's version. Where the node's facts leave a case open, the account is listed.
+
+- Only rounds the node confirmed count; a round it attested and never saw confirmed does not. A round that ran under a final version later than the one the proposal follows does not count either.
+- For an account the node does not hold, it knows only what the rounds it confirmed tell it, including the version the account was created under, taken from the round's certificate. An account it neither holds nor confirmed a round for is not in the list.
+- The list is therefore never shorter than the truth for the accounts the node knows, and it can be longer than what the Hub or another participant shows: while a holder attests nothing, no round is confirmed.
+- The list and its hash are computed from what the node holds at the time of each read, for every invitation of a later version, decided ones included. The list of an invitation already decided can change later; what an acceptance confirmed is recorded in its audit event, as a digest of its confirmations, the at-risk hash among them.
+- A read of an invitation, and the list of invitations, fails as a whole when the stored facts of a vault are inconsistent, for example a vault version or an account certificate the node cannot resolve. The request answers an internal error (`backend.failure` or `storage.failure`) instead of a shorter list.
+
+### What a hostile Hub can do with backups
+
+A Hub can withhold or delay starts, copies and results, relay only some copies, never send a result, or confirm partial lists, so that rounds stay unconfirmed, accounts stay listed as losing restorability, and an account reaches the [limit](#limits-and-storage) and takes part in no further round of its version. A Hub can also keep the backup strand busy: every start with a fresh round id within the 24-hour lead is admitted and, when the node publishes a copy, costs it one encryption and check of its share. The node stores one started round per account, replacing the earlier one. A frame of copies of which none passes leaves the round started, so it can be sent again, each time costing the node its checks. That work runs on the one backup strand, one frame at a time; a signing ceremony waits at each of its computing steps for at most one backup library call.
+
+The native library can write a line to the worker's standard error for a call that fails, including a copy it refuses. These lines reach the stream the worker writes its log to, but they are not lines of that log, and no budget of the node limits them. A Hub together with one holder that signs copies the library refuses can cause such lines without limit. A ceremony step that fails can write such a line too, and a Hub together with a participant of the ceremony can cause those. The worker's standard error must therefore be bounded where it is collected: the bundled Compose file bounds it by default, and a worker run another way must be bounded by rotation or a size limit at its service manager or container runtime ([first launch](first-launch.md#2-start-the-node)).
+
+A Hub cannot:
+
+- choose who can decrypt a copy: the node builds the key set from its own current final version and announcements it verified, its own entry must be its own key, and a replayed or fast-raised key is refused;
+- make the node encrypt its share under another version, in a vault it gave its seat up in, or in a vault marked as restored from a backup;
+- make the node attest a copy it did not verify, or confirm a round other than the way the node attested it;
+- make the node delete a copy other than by a confirmation the node itself makes of a newer round that holds the same seat;
+- grow the node's storage or memory without bound: per account and version the limits above hold, a vault has at most 64 versions (sequence 0 to 63), and the queue holds at most its capacity. The worker's standard error is not covered: the library's lines there are bounded only where they are collected (above). The audit events are written once per issued key, once per vault and holder for a conflict, once per account and seat for a mismatch, and when an account's confirmed target changes; none is written for a start, a copy, an attestation or a replayed key;
+- end the process: a refused frame is dropped and logged within the session's log budget, a failure of the backup work is logged and the session goes on, and a panic on the backup strand ends that session only;
+- read a share: copies are encrypted to the holders' recovery keys, and this build never decrypts one.

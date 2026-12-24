@@ -2,8 +2,10 @@ package artifact
 
 import (
 	"bytes"
+	"slices"
 
 	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -76,6 +78,102 @@ func VerifyCertificate(
 	return verified(certificate, local, certificate.Verify(chains))
 }
 
+// AssembleCertificate builds a complete certificate from its canonical bytes
+// and its participants' signed acceptances, as a relay frame carries them: the
+// canonical encoding excludes the acceptances, so they travel beside it and are
+// attached here, each with the signature standing over it.
+//
+// Nothing is verified: the result is whatever the bytes say, for
+// VerifyFinalCertificate or VerifyCertificate to judge. A vault has at most
+// accessrule.MaxParticipants participants, so a longer acceptance list is
+// refused before any of it is decoded. Every refusal wraps
+// ErrCertificateInvalid and quotes none of the bytes.
+func AssembleCertificate(canonical []byte, acceptances []Signed) (*artifacts.AccountCertificate, error) {
+	if len(acceptances) > accessrule.MaxParticipants {
+		return nil, werr.Wrapf(ErrCertificateInvalid,
+			"it carries %d acceptances and a vault has at most %d participants",
+			len(acceptances), accessrule.MaxParticipants)
+	}
+
+	certificate, err := artifacts.DecodeAccountCertificate(canonical)
+	if err != nil {
+		return nil, werr.Wrapf(ErrCertificateInvalid, "its canonical bytes did not decode")
+	}
+
+	certificate.Acceptances = make([]*artifacts.CertificateAcceptance, 0, len(acceptances))
+
+	for index, signed := range acceptances {
+		acceptance, decodeErr := artifacts.DecodeCertificateAcceptance(signed.Canonical)
+		if decodeErr != nil {
+			return nil, werr.Wrapf(ErrCertificateInvalid, "acceptance %d did not decode", index)
+		}
+
+		acceptance.IdentitySignature = bytes.Clone(signed.IdentitySignature)
+		certificate.Acceptances = append(certificate.Acceptances, acceptance)
+	}
+
+	return certificate, nil
+}
+
+// FinalBinding is what a certificate of an account this signer does not hold
+// is matched to: the account the frame names, and the hashes of the vault
+// versions this signer verified itself.
+type FinalBinding struct {
+	AccountID   ids.AccountID
+	VaultHashes []string
+}
+
+// VerifyFinalCertificate verifies a complete certificate of an account this
+// signer does not hold: a holder that keeps another participant's backup copy
+// verifies the certificate the copy is made under with this, and has no local
+// key or address to compare it with.
+//
+// The vault manifest embedded in the certificate is the hub's claim until it
+// is matched to a version this signer verified. A hub can build a certificate
+// that passes every core check under a manifest of keys it chose itself, so
+// the core checks alone prove nothing about whose vault it is. The
+// certificate is therefore refused unless it certifies bound.AccountID and
+// names, as its vault hash, one of bound.VaultHashes. A binding with no
+// account or no version is the caller's defect and refuses, so no caller can
+// accept a certificate by failing to say what it holds.
+//
+// The layout is refused first, as VerifyCertificate refuses it, then
+// vks-core's fifteen checks run, then the binding is compared. chains is the
+// set of chain families this process serves: a family it does not serve fails
+// the address check, and the certificate is refused. Every refusal wraps
+// ErrCertificateInvalid and quotes none of the certificate's bytes.
+func VerifyFinalCertificate(
+	certificate *artifacts.AccountCertificate, bound FinalBinding, chains chain.Set,
+) error {
+	if certificate == nil {
+		return werr.Wrapf(ErrCertificateInvalid, "no certificate was announced")
+	}
+
+	if len(bound.VaultHashes) == 0 || bound.AccountID.IsZero() {
+		return werr.Wrapf(ErrCertificateInvalid, "the binding names no account or no verified vault version")
+	}
+
+	err := firstLayout(certificate)
+	if err != nil {
+		return err
+	}
+
+	err = coreVerified(certificate.Verify(chains))
+	if err != nil {
+		return err
+	}
+
+	if ids.AccountID(certificate.AccountID) != bound.AccountID {
+		return werr.Wrapf(ErrCertificateInvalid, "it certifies another account than %s", bound.AccountID)
+	}
+
+	if !slices.Contains(bound.VaultHashes, certificate.VaultHash) {
+		return werr.Wrapf(ErrCertificateInvalid, "it is made under a vault version this signer did not verify")
+	}
+
+	return nil
+}
+
 // firstLayout refuses every certificate layout but the first before any core
 // check runs. A later layout continues a key across vault versions, and this
 // signer keeps no record of a version after its vault's first.
@@ -100,6 +198,16 @@ func firstLayout(certificate *artifacts.AccountCertificate) error {
 func verified(
 	certificate *artifacts.AccountCertificate, local Local, result artifacts.VerifyResult,
 ) error {
+	err := coreVerified(result)
+	if err != nil {
+		return err
+	}
+
+	return checkLocal(certificate, local)
+}
+
+// coreVerified reports the first failing core check of result, by its name.
+func coreVerified(result artifacts.VerifyResult) error {
 	if !result.OK() {
 		failure, found := result.FirstFailure()
 		if !found {
@@ -113,7 +221,7 @@ func verified(
 		return werr.Wrapf(ErrCertificateInvalid, "it failed at check %q", failure.Name)
 	}
 
-	return checkLocal(certificate, local)
+	return nil
 }
 
 // checkLocal answers the three questions vks-core cannot: is this my vault, my

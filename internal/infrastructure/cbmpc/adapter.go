@@ -24,16 +24,27 @@ import (
 const signatureReceiver = 0
 
 // Backend runs this signer's ceremonies on cb-mpc's multi-party protocols in
-// their access-structure variants.
+// their access-structure variants, and the share backup calls beside them.
 //
-// It holds no state at all, which is what makes it safe to share: one value
-// serves every ceremony in the process, and the executor decides how many run
-// at once. Everything a run needs travels in its request -- the suite, the
-// roster, the rule, the material and the transport.
-type Backend struct{}
+// Its one piece of state is the library gate (gate.go): every call into cb-mpc
+// takes it, so no two library calls run at once. A backend is therefore one
+// process's library, and the worker holds exactly one. The parties of an
+// in-process test ceremony may share one or have one each, because a ceremony
+// holds the gate only while it computes. Everything else a run needs travels
+// in its request -- the suite, the roster, the rule, the material and the
+// transport.
+type Backend struct {
+	gate    gate
+	observe observer
+}
 
-// New returns the cb-mpc backend.
-func New() *Backend { return &Backend{} }
+// New returns the cb-mpc backend with its own library gate.
+func New() *Backend {
+	return &Backend{
+		gate:    newGate(),
+		observe: observer{waiting: nil, held: nil, released: nil, scalar: nil},
+	}
+}
 
 // CreateShare runs distributed key generation for one party and returns that
 // party's share of the account key, plus the account's public key.
@@ -61,7 +72,12 @@ func New() *Backend { return &Backend{} }
 //
 // The Material it returns belongs to the caller, which seals it, stores it
 // and zeroes it; this package keeps no reference (Material's ownership note).
-func (*Backend) CreateShare(
+//
+// It takes the library gate after its own checks, just before the protocol
+// starts, and gives it back on return; while it waits for a peer, its
+// transport gives the gate up (gate.go), so no other library call runs beside
+// one of its computing steps and none waits for its peers.
+func (b *Backend) CreateShare(
 	ctx context.Context, req CreateShareRequest, transport Transport,
 ) (CreateShareResult, error) {
 	empty := CreateShareResult{Material: nil, PublicKey: nil}
@@ -89,7 +105,7 @@ func (*Backend) CreateShare(
 		return empty, werr.Wrapf(errors.Join(err, ErrInvalidAccess), "keygen")
 	}
 
-	job, err := newJob(req.Self, req.Roster, req.Version, transport)
+	job, err := b.newJob(req.Self, req.Roster, req.Version, transport)
 	if err != nil {
 		return empty, werr.Wrapf(err, "keygen")
 	}
@@ -106,6 +122,14 @@ func (*Backend) CreateShare(
 	if err != nil {
 		return empty, werr.Wrapf(err, "keygen")
 	}
+
+	// The gate is taken only now, after every check that needs no library: a
+	// refused request answers with its refusal whatever the context says.
+	release, err := b.hold(ctx)
+	if err != nil {
+		return empty, werr.Wrapf(ceremonyEnded(err), "keygen")
+	}
+	defer release()
 
 	// The DKG quorum is the whole roster: every party contributes randomness to
 	// the joint secret, so no proper subset of the parties ever knew it.
@@ -150,7 +174,10 @@ func (*Backend) CreateShare(
 // The quorum is used in the order given, not sorted: every member is handed
 // the same list by the Hub, and each party's position in it is its index in
 // the protocol. Each member is named by the seat it holds in req.Version.
-func (*Backend) SignDigests(
+//
+// It holds the library gate as CreateShare does: while it computes, not
+// while it waits for a peer.
+func (b *Backend) SignDigests(
 	ctx context.Context,
 	req SignDigestsRequest,
 	material Material,
@@ -168,7 +195,7 @@ func (*Backend) SignDigests(
 
 	access, keyBlob, err := ceremonyOf(material, req.Version)
 	if err != nil {
-		return nil, err
+		return nil, werr.Wrapf(err, "sign")
 	}
 
 	if len(req.Requests) == 0 {
@@ -185,7 +212,7 @@ func (*Backend) SignDigests(
 		return nil, werr.Wrapf(err, "sign")
 	}
 
-	job, err := newJob(req.Self, req.Quorum, req.Version, transport)
+	job, err := b.newJob(req.Self, req.Quorum, req.Version, transport)
 	if err != nil {
 		return nil, werr.Wrapf(err, "sign")
 	}
@@ -197,8 +224,21 @@ func (*Backend) SignDigests(
 		return nil, werr.Wrapf(err, "sign")
 	}
 
+	// Taken after every check that needs no library, as in CreateShare.
+	release, err := b.hold(ctx)
+	if err != nil {
+		return nil, werr.Wrapf(ceremonyEnded(err), "sign")
+	}
+	defer release()
+
 	return runSigning(ctx, job, keyBlob, tree, req.Requests)
 }
+
+// ceremonyEnded classifies a ceremony whose context ended while it waited for
+// the library gate. It is the outcome of a context ending inside the protocol,
+// ErrTransport with the context's error kept in the chain (ErrTransport's
+// note), so a caller cannot tell where in the run the lease ran out.
+func ceremonyEnded(err error) error { return werr.Wrap(errors.Join(ErrTransport, err)) }
 
 // sameSuite compares the suite the MATERIAL was sealed under against the one
 // the account manifest declares.
@@ -227,18 +267,19 @@ func sameSuite(material, declared protocol.Suite) error {
 
 // ceremonyOf reads borrowed material and checks it belongs to version: its
 // header must name the version's seat rule. It returns that access structure
-// and the key blob, which aliases the material (decodeBlob's note).
+// and the key blob, which aliases the material (decodeBlob's note). Its errors
+// carry no operation label: the caller names its own.
 func ceremonyOf(material Material, version artifacts.VaultManifest) (accessStructure, []byte, error) {
 	none := accessStructure{required: nil, optional: nil, threshold: 0}
 
 	header, keyBlob, err := decodeBlob(material.Bytes())
 	if err != nil {
-		return none, nil, werr.Wrapf(err, "sign")
+		return none, nil, err
 	}
 
 	access, err := accessFrom(version)
 	if err != nil {
-		return none, nil, werr.Wrapf(err, "sign")
+		return none, nil, err
 	}
 
 	err = sameCeremony(header, access)
@@ -354,8 +395,9 @@ func runSigning(
 // disagree with: an incoherent header means the material is not what this
 // adapter wrote, and INVALID_BLOB is the whole of the honest answer.
 //
-// The material is borrowed: it is neither zeroed nor retained here.
-func (*Backend) PublicKey(_ context.Context, suite protocol.Suite, material Material) ([]byte, error) {
+// The material is borrowed: it is neither zeroed nor retained here. It holds
+// the library gate for the library calls, after its own checks.
+func (b *Backend) PublicKey(ctx context.Context, suite protocol.Suite, material Material) ([]byte, error) {
 	_, err := descriptorFor(suite)
 	if err != nil {
 		return nil, werr.Wrapf(err, "public key")
@@ -376,6 +418,12 @@ func (*Backend) PublicKey(_ context.Context, suite protocol.Suite, material Mate
 		return nil, werr.Wrapf(errors.Join(ErrInvalidBlob, err), "public key")
 	}
 
+	release, err := b.hold(ctx)
+	if err != nil {
+		return nil, werr.Wrapf(err, "public key")
+	}
+	defer release()
+
 	return publicKeyOfSuite(suite, keyBlob)
 }
 
@@ -388,7 +436,7 @@ func (*Backend) PublicKey(_ context.Context, suite protocol.Suite, material Mate
 // verifier of this account could use, and returning it would put an
 // underivable address in a signed attestation.
 func publicKeyOfSuite(suite protocol.Suite, keyBlob []byte) ([]byte, error) {
-	key, err := publicKeySEC1(keyBlob)
+	key, err := publicKeySEC1(opPublicKey, keyBlob)
 	if err != nil {
 		return nil, err
 	}
@@ -414,11 +462,13 @@ func publicKeyOfSuite(suite protocol.Suite, keyBlob []byte) ([]byte, error) {
 	return key, nil
 }
 
-// publicKeySEC1 reads the account's public key out of cb-mpc's own key blob.
-func publicKeySEC1(keyBlob []byte) ([]byte, error) {
+// publicKeySEC1 reads the account's public key out of cb-mpc's own key blob,
+// or out of a public blob with the scalar detached; operation names the
+// caller's call for backendError.
+func publicKeySEC1(operation mpcOperation, keyBlob []byte) ([]byte, error) {
 	compressed, err := cbmpc.ECDSAMPGetPublicKeyCompressed(keyBlob)
 	if err != nil {
-		return nil, backendError(opPublicKey, err)
+		return nil, backendError(operation, err)
 	}
 
 	// cb-mpc only exposes the compressed encoding. Decompressing needs the
@@ -440,7 +490,7 @@ func publicKeySEC1(keyBlob []byte) ([]byte, error) {
 // the version does not seat is refused rather than given a name of its own:
 // the shares of this vault are bound to its seats, and a party called
 // anything else is a party no share belongs to.
-func newJob(
+func (b *Backend) newJob(
 	self ids.SignerID, roster []ids.SignerID, version artifacts.VaultManifest, transport Transport,
 ) (cbmpc.JobMP, error) {
 	empty := cbmpc.JobMP{Self: 0, PartyNames: nil, Transport: nil}
@@ -478,7 +528,7 @@ func newJob(
 	return cbmpc.JobMP{
 		Self:       selfIndex,
 		PartyNames: names,
-		Transport:  &transportShim{roster: roster, inner: transport},
+		Transport:  &transportShim{roster: roster, inner: transport, backend: b},
 	}, nil
 }
 
@@ -526,9 +576,15 @@ func validateQuorum(quorum []ids.SignerID, version artifacts.VaultManifest) erro
 // transportShim presents this repository's id-addressed Transport as the
 // index-addressed one cb-mpc expects. Indices are positions in the roster of
 // the running job.
+//
+// It is also where a ceremony lets go of the library gate: the library calls
+// Send and Receive from inside a ceremony that holds the gate, and both give
+// it up around the inner transport call and take it again before returning
+// (gate.go). The checks before the inner call run under the gate.
 type transportShim struct {
-	roster []ids.SignerID
-	inner  Transport
+	roster  []ids.SignerID
+	inner   Transport
+	backend *Backend
 }
 
 func (s *transportShim) Send(ctx context.Context, toParty int, msg []byte) error {
@@ -542,7 +598,8 @@ func (s *transportShim) Send(ctx context.Context, toParty int, msg []byte) error
 		return werr.Wrapf(err, "send to %s", id)
 	}
 
-	err = s.inner.Send(id, msg)
+	s.released(ctx, func() { err = s.inner.Send(id, msg) })
+
 	if err != nil {
 		return werr.Wrapf(err, "send to %s", id)
 	}
@@ -561,7 +618,10 @@ func (s *transportShim) Receive(ctx context.Context, fromParty int) ([]byte, err
 		return nil, werr.Wrapf(err, "receive from %s", id)
 	}
 
-	msg, err := s.inner.Receive(id)
+	var msg []byte
+
+	s.released(ctx, func() { msg, err = s.inner.Receive(id) })
+
 	if err != nil {
 		return nil, werr.Wrapf(err, "receive from %s", id)
 	}
@@ -589,6 +649,17 @@ func (s *transportShim) ReceiveAll(ctx context.Context, fromParties []int) ([][]
 // closes it on its own terms.
 func (*transportShim) Close() error {
 	return nil
+}
+
+// released runs one inner transport call without the library gate. The gate
+// is taken again in a deferred call, so that it is held again before anything
+// else happens -- a panic in the inner transport included, which the library
+// recovers into a network error and goes on computing after.
+func (s *transportShim) released(ctx context.Context, call func()) {
+	s.backend.yield(ctx)
+	defer s.backend.resume(ctx)
+
+	call()
 }
 
 func (s *transportShim) id(index int) (ids.SignerID, error) {

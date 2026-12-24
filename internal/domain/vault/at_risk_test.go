@@ -1,6 +1,8 @@
 package vault_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 	"testing"
@@ -453,5 +455,127 @@ func TestAccountsLosingSigningRefusesInputItCannotJudge(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func atRisk(id string, reason vault.AtRiskReason) vault.AtRisk {
+	return vault.AtRisk{AccountID: ids.AccountID(uuid.MustParse(id)), Reason: reason}
+}
+
+const (
+	vectorOne   = "0190a0b1-0000-7000-8000-000000000001"
+	vectorTwo   = "0190a0b1-0000-7000-8000-000000000002"
+	vectorThree = "0190a0b1-0000-7000-8000-000000000003"
+)
+
+func TestAtRiskHashVectors(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, "sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b",
+		vault.AtRiskHash(nil), "the empty list")
+	require.Equal(t, vault.AtRiskHash(nil), vault.AtRiskHash([]vault.AtRisk{}), "an empty and a nil list")
+
+	listed := []vault.AtRisk{
+		atRisk(vectorTwo, vault.AtRiskReasonSigning),
+		atRisk(vectorOne, vault.AtRiskReasonRestorability),
+		atRisk(vectorThree, vault.AtRiskReasonRestorability),
+	}
+	require.Equal(t, "sha256:6df6547398d9021a48dda6c3cb08e40e16cf25cc23530fbaf1f917fd031cb370",
+		vault.AtRiskHash(listed), "signing first, then restorability, ascending within a reason")
+
+	// The same entries in another order are the same list: the hash orders
+	// them itself and never hashes the entries by id alone.
+	byID := []vault.AtRisk{listed[1], listed[0], listed[2]}
+	before := slices.Clone(byID)
+	require.Equal(t, vault.AtRiskHash(listed), vault.AtRiskHash(byID))
+	idOrdered := sha256.Sum256([]byte("vks-accounts-at-risk-v1\n" +
+		vectorOne + " restorability\n" + vectorTwo + " signing\n" + vectorThree + " restorability\n"))
+	require.Equal(t, "sha256:c25cf0029112f4b273162a8885896e0b12aea4b93175945bf35ee4a5611b5988",
+		"sha256:"+hex.EncodeToString(idOrdered[:]), "the text ordered by id alone")
+	require.NotEqual(t, "sha256:c25cf0029112f4b273162a8885896e0b12aea4b93175945bf35ee4a5611b5988",
+		vault.AtRiskHash(byID), "the order by id alone")
+	require.Equal(t, before, byID, "the input is not modified")
+}
+
+func TestAnAccountLosingBothIsListedOnceAsSigning(t *testing.T) {
+	t.Parallel()
+
+	got := vault.AccountsAtRisk(accountIDs(vectorTwo), accountIDs(vectorTwo))
+	require.Equal(t, []vault.AtRisk{atRisk(vectorTwo, vault.AtRiskReasonSigning)}, got)
+}
+
+func TestAccountsAtRisk(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name          string
+		signing       []ids.AccountID
+		restorability []ids.AccountID
+		want          []vault.AtRisk
+	}{
+		{name: "nothing at risk", signing: nil, restorability: nil, want: []vault.AtRisk{}},
+		{
+			name:          "signing first, then restorability, ascending within a reason",
+			signing:       accountIDs(vectorTwo),
+			restorability: accountIDs(vectorThree, vectorOne),
+			want: []vault.AtRisk{
+				atRisk(vectorTwo, vault.AtRiskReasonSigning),
+				atRisk(vectorOne, vault.AtRiskReasonRestorability),
+				atRisk(vectorThree, vault.AtRiskReasonRestorability),
+			},
+		},
+		{
+			name:          "two accounts losing both, given in descending order",
+			signing:       accountIDs(vectorThree, vectorOne),
+			restorability: accountIDs(vectorThree, vectorTwo, vectorOne),
+			want: []vault.AtRisk{
+				atRisk(vectorOne, vault.AtRiskReasonSigning),
+				atRisk(vectorThree, vault.AtRiskReasonSigning),
+				atRisk(vectorTwo, vault.AtRiskReasonRestorability),
+			},
+		},
+		{
+			name:          "an account given twice under one reason is listed once",
+			signing:       accountIDs(vectorOne, vectorOne),
+			restorability: accountIDs(vectorTwo, vectorTwo),
+			want: []vault.AtRisk{
+				atRisk(vectorOne, vault.AtRiskReasonSigning),
+				atRisk(vectorTwo, vault.AtRiskReasonRestorability),
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			signing, restorability := slices.Clone(tc.signing), slices.Clone(tc.restorability)
+
+			got := vault.AccountsAtRisk(tc.signing, tc.restorability)
+			require.NotNil(t, got, "the list is empty, never nil")
+			require.Equal(t, tc.want, got)
+			require.Equal(t, signing, tc.signing, "the input is not modified")
+			require.Equal(t, restorability, tc.restorability, "the input is not modified")
+		})
+	}
+}
+
+// Every hash AtRiskHash gives has the shape an acceptance must carry; a
+// value of another shape -- another prefix, length or case, or no prefix --
+// names no list.
+func TestTheShapeOfAnAtRiskHash(t *testing.T) {
+	t.Parallel()
+
+	empty := vault.AtRiskHash(vault.AccountsAtRisk(nil, nil))
+	require.True(t, vault.WellFormedAtRiskHash(empty))
+	require.True(t, vault.WellFormedAtRiskHash(vault.AtRiskHash(vault.AccountsAtRisk(
+		[]ids.AccountID{ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000002"))}, nil))))
+
+	for _, refused := range []string{
+		"", strings.TrimPrefix(empty, "sha256:"), "sha512:" + strings.TrimPrefix(empty, "sha256:"),
+		strings.ToUpper(empty[:7]) + empty[7:], "sha256:" + strings.ToUpper(strings.TrimPrefix(empty, "sha256:")),
+		empty[:len(empty)-1], empty + "0", "sha256:" + strings.Repeat("g", 64),
+	} {
+		require.False(t, vault.WellFormedAtRiskHash(refused), "%q", refused)
 	}
 }

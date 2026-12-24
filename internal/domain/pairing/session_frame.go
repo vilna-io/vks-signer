@@ -18,6 +18,7 @@ type HubFrame struct {
 	RelayStored    *RelayReceipt
 	Error          *ProtocolError
 	CeremonyAbort  *CeremonyAbort
+	Backup         *BackupFrame
 }
 
 // CeremonyAbort is the Hub's own statement that one ceremony attempt is over:
@@ -56,6 +57,9 @@ type SignerFrame struct {
 	DirectoryRequest *SignerDirectoryRequest
 	LineageRequest   *VaultLineageRequest
 	ConflictReport   *VaultConflictReport
+	// Artifact is the signed artifact of a recovery key announcement, a
+	// share backup or a backup attestation, sent as the node stored it.
+	Artifact *SignedArtifact
 }
 
 // VaultLineageRequest asks the Hub for the complete lineage of one vault.

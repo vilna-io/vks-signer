@@ -22,12 +22,9 @@ import (
 )
 
 // unsupportedPayloads are the payloads the contract declares and this build
-// does not handle: share backup and share restore.
+// does not handle: the backup inventory request and share restore.
 func unsupportedPayloads() []protoreflect.Name {
-	return []protoreflect.Name{
-		"backup_inventory_request", "backup_round_start", "share_backups",
-		"share_restore_request", "share_restore_bundle", "backup_round_result",
-	}
+	return []protoreflect.Name{"backup_inventory_request", "share_restore_request", "share_restore_bundle"}
 }
 
 // Whatever the Hub sends once the handshake is done, the process stays up and
@@ -93,6 +90,7 @@ func TestAFloodOfRefusedFramesStaysInsideTheLogBudget(t *testing.T) {
 		relaytest.RuleBreakingPayload(t, relaytest.HubFramePayload(t, "relay_stored")),
 		relaytest.RuleBreakingPayload(t, relaytest.HubFramePayload(t, "ceremony_abort")),
 		unmatchedDirectoryAnswer(),
+		relaytest.EmptyPayload(t, relaytest.HubFramePayload(t, "backup_inventory_request")),
 		relaytest.EmptyPayload(t, relaytest.HubFramePayload(t, "backup_round_start")),
 	}
 
@@ -140,12 +138,20 @@ func connectedOverTheWire(t *testing.T) (*relaytest.Relay, *harness) {
 }
 
 // awaitUnsupportedOnTheWire reads what the signer sent until want
-// UNSUPPORTED_MESSAGE answers have arrived.
+// UNSUPPORTED_MESSAGE answers have arrived, within wireWait: heartbeats keep
+// every single read inside its patience, so only an overall deadline ends
+// the wait for answers that never come.
 func awaitUnsupportedOnTheWire(t *testing.T, relay *relaytest.Relay, want int) {
 	t.Helper()
 
+	deadline := time.Now().Add(wireWait)
+
 	seen := 0
 	for seen < want {
+		if !time.Now().Before(deadline) {
+			t.Fatalf("the signer sent %d of %d unsupported answers", seen, want)
+		}
+
 		frame := relay.Receive(t)
 		if frame.WhichPayload() == relayv1.SignerFrame_ProtocolError_case &&
 			frame.GetProtocolError().GetCode() == relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE {

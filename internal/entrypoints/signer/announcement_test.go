@@ -55,9 +55,9 @@ func TestTheBuildVersionMapsToTheAnnouncedRelease(t *testing.T) {
 	}
 }
 
-// The capability list is the five actions plus one family capability for each
-// family this build serves. The Solana stub is in the chain set and serves
-// nothing, so it announces nothing.
+// The capability list is the five actions and share backups, plus one family
+// capability for each family this build serves. The Solana stub is in the
+// chain set and serves nothing, so it announces nothing.
 func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
 	t.Parallel()
 
@@ -66,6 +66,7 @@ func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
 
 	require.Equal(t, []support.Capability{
 		"account.activate.v1",
+		"account.backup.v1",
 		"account.dkg.v1",
 		"family.bitcoin.v1",
 		"family.evm.v1",
@@ -112,6 +113,7 @@ func TestTheAnnouncementFollowsTheChainSetItIsGiven(t *testing.T) {
 	require.Equal(t, support.Release{Major: 0, Minor: 10, Patch: 0}, announcement.Release)
 	require.Equal(t, []support.Capability{
 		"account.activate.v1",
+		"account.backup.v1",
 		"account.dkg.v1",
 		"family.evm.v1",
 		"transaction.sign.v1",
@@ -121,8 +123,7 @@ func TestTheAnnouncementFollowsTheChainSetItIsGiven(t *testing.T) {
 }
 
 // The hello promises later vault versions once, beside the capabilities it
-// already announced, and promises nothing the node does not handle yet:
-// share backup and restore stay out until their frames have handlers.
+// already announced.
 func TestTheHelloAnnouncesVaultRevision(t *testing.T) {
 	t.Parallel()
 
@@ -144,6 +145,7 @@ func TestTheHelloAnnouncesVaultRevision(t *testing.T) {
 	})
 	require.Equal(t, []support.Capability{
 		support.AccountActivateV1,
+		support.AccountBackupV1,
 		support.AccountDKGV1,
 		"family.bitcoin.v1",
 		"family.evm.v1",
@@ -151,6 +153,54 @@ func TestTheHelloAnnouncesVaultRevision(t *testing.T) {
 		support.TransactionSignV1,
 		support.VaultAcceptV1,
 	}, others)
-	require.NotContains(t, announcement.Capabilities, support.AccountBackupV1)
+}
+
+// The hello announces share backups once, in its sorted place, and promises
+// no share restore: the node answers the restore frames as unsupported.
+func TestTheAnnouncementCarriesAccountBackup(t *testing.T) {
+	t.Parallel()
+
+	announcement, err := ProvideAnnouncement("v1.2.3", ProvideChainSet())
+	require.NoError(t, err)
+
+	require.True(t, slices.IsSorted(announcement.Capabilities), "the capabilities are not in ascending order")
+	require.Equal(t, 1, countOf(announcement.Capabilities, support.AccountBackupV1),
+		"the hello must announce share backups exactly once")
 	require.NotContains(t, announcement.Capabilities, support.AccountRestoreV1)
+	require.True(t, announcement.AnnouncesShareBackups())
+}
+
+// The backup plane takes part in share backups because the build's hello
+// announces them, and only then: an announcement without the capability
+// leaves the plane silent. This pins the wiring of the one switch, the
+// parameter the plane is composed with; what the switch turns on is pinned
+// end to end by the session test of a backup round
+// (TestABackupRoundRunsThroughASession).
+func TestTheBackupPlaneIsEnabledByTheAnnouncement(t *testing.T) {
+	t.Parallel()
+
+	announcement, err := ProvideAnnouncement("v1.2.3", ProvideChainSet())
+	require.NoError(t, err)
+
+	require.True(t, ProvideBackupPlaneParams(nil, nil, announcement).Announced,
+		"the build announces share backups and its backup plane stays silent")
+
+	silent := announcement
+	silent.Capabilities = slices.DeleteFunc(slices.Clone(announcement.Capabilities),
+		func(capability support.Capability) bool { return capability == support.AccountBackupV1 })
+
+	require.False(t, ProvideBackupPlaneParams(nil, nil, silent).Announced,
+		"an announcement without share backups enabled the backup plane")
+}
+
+func countOf(capabilities []support.Capability, want support.Capability) int {
+	count := 0
+
+	for _, capability := range capabilities {
+		if capability == want {
+			count++
+		}
+	}
+
+	return count
 }

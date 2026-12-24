@@ -231,3 +231,29 @@ func TestARejectionIsRememberedUntilBothHalvesLieTheRetentionInThePast(t *testin
 	require.True(t, unplaced.RetainsOwnRejection(later.Add(30*vault.OwnRejectionRetention)),
 		"a rejection on a version the memory does not hold is remembered")
 }
+
+// The index of a memory's versions holds exactly what ManifestOf answers:
+// the first version from the vault row, a later version from its own row,
+// and nothing for a hash the memory holds twice or not at all.
+func TestTheManifestsIndexIsManifestOf(t *testing.T) {
+	t.Parallel()
+
+	cast := newShownCast(t)
+	stored := func(manifest artifacts.VaultManifest) vault.Version {
+		return vault.Version{VaultHash: manifest.Hash(), Sequence: manifest.Sequence, Manifest: manifest}
+	}
+	memory := vault.Memory{
+		Vault:    &vault.Vault{VaultHash: cast.first.Hash(), Manifest: cast.first},
+		Versions: []vault.Version{stored(cast.toD), stored(cast.toE), stored(cast.toE)},
+	}
+
+	index := memory.Manifests()
+	require.Len(t, index, 2)
+
+	for _, hash := range []string{cast.first.Hash(), cast.toD.Hash(), cast.toE.Hash(), "sha256:none"} {
+		want, held := memory.ManifestOf(hash)
+		got, indexed := index[hash]
+		require.Equal(t, held, indexed, hash)
+		require.Equal(t, want, got, hash)
+	}
+}
