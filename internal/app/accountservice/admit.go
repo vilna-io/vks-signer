@@ -228,7 +228,11 @@ func (s *Lifecycle) admittedVault(
 // participants -- take no lock on the vault row. The vault row must be the
 // first lock of any unit that takes it, and admission's unit takes the
 // settings row lock first (admitLocked); locking the vault here would put it
-// second. A
+// second. Nor does the account insert wait on the vault row: the vault row
+// lock holds back a delete of the row or a change of its key, not the key
+// share lock the insert's foreign key takes, so a unit that holds the vault
+// row and then waits on the settings row never waits on this admission in
+// turn. A
 // version that becomes final between these reads and the commit therefore
 // leaves an account admitted under a version that is no longer current; its
 // key generation is then refused when the session that runs it is admitted,

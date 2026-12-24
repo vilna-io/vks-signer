@@ -36,11 +36,17 @@ SELECT *
 FROM vaults
 WHERE vault_hash = sqlc.arg('vault_hash');
 
+-- The vault row lock serialises every unit of work on one vault, and holds
+-- back a delete of the row or a change of its key. It does not hold back an
+-- insert of a row that references the vault: such an insert takes the key
+-- share lock, which this one leaves free, so an account admitted under the
+-- settings row lock never waits on a unit that holds the vault row and then
+-- waits on the settings row.
 -- name: VaultGetLockByVaultID :one
 SELECT *
 FROM vaults
 WHERE vault_id = sqlc.arg('vault_id')
-FOR UPDATE;
+FOR NO KEY UPDATE;
 
 -- name: VaultUpdateDecision :execrows
 UPDATE vaults
