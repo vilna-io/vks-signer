@@ -63,6 +63,10 @@ func (b mpcBackend) SignDigests(
 	return b.backend.SignDigests(ctx, req, material, transport) //nolint:wrapcheck // the adapter's own wrapped error.
 }
 
+func (b mpcBackend) OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error) {
+	return b.backend.OwnPublicShare(ctx, material) //nolint:wrapcheck // the adapter's own wrapped error.
+}
+
 // nativeAttempts is the runtime's registry of live attempts as the executor's
 // registry: the executor asks for an opened attempt and the runtime answers in
 // its own type.

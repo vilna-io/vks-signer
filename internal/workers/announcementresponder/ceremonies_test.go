@@ -47,9 +47,7 @@ func TestDKGRunsUnderTheAccountBinding(t *testing.T) {
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("sig")},
-	}
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: sample.keyAttestation(t, attempt)}
 	dkgRequests := self.runDKG(t, dkgResult, nil)
 	begin := self.begin(t)
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
@@ -75,9 +73,10 @@ func TestDKGRunsUnderTheAccountBinding(t *testing.T) {
 	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
 }
 
-// The whole DKG round trip: admission, adoption, execution, and the wire
-// answer carrying the exact bytes the attempt committed.
-func TestControlAccountManifestAdmitsAndAnswersTheDKGAttestation(t *testing.T) {
+// The whole key generation round trip: admission, adoption, execution, and
+// the wire answer carrying the exact bytes the attempt committed, in the key
+// attestation frame.
+func TestControlAccountManifestAdmitsAndAnswersTheKeyAttestation(t *testing.T) {
 	t.Parallel()
 
 	self := newHarness(t)
@@ -88,24 +87,25 @@ func TestControlAccountManifestAdmitsAndAnswersTheDKGAttestation(t *testing.T) {
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
 
-	dkgResult := workersannouncementresponder.DKGResult{
-		Attestation: artifact.Signed{Canonical: []byte("the attestation"), IdentitySignature: []byte("the signature")},
-	}
+	attestation := sample.keyAttestation(t, attempt)
+	dkgResult := workersannouncementresponder.DKGResult{Attestation: attestation}
 	self.runDKG(t, dkgResult, nil)
 	begin := self.begin(t)
 	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
-	succeeded.ResponseBytes = artifact.SignedResponse(dkgResult.Attestation).Encode()
+	succeeded.ResponseBytes = artifact.SignedResponse(attestation).Encode()
 	succeededRow := self.succeed(t, succeeded, nil)
 
 	frame := self.announce(t, sample.accountManifestControl(attempt))
 
-	response := requireResponse(t, frame, pairing.ResponseDKGAttestation)
-	require.Equal(t, []byte("the attestation"), response.Artifact.Canonical)
-	require.Equal(t, []byte("the signature"), response.Artifact.IdentitySignature)
+	response := requireResponse(t, frame, pairing.ResponseKeyAttestation)
+	require.Equal(t, attestation.Canonical, response.Artifact.Canonical)
+	require.Equal(t, attestation.IdentitySignature, response.Artifact.IdentitySignature)
 
 	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
 	outcome := waittest.Within(t, succeededRow, recordWait, "the outcome was never committed")
-	require.Equal(t, audit.EventTypeDKGAttestationEmitted, outcome.AuditEvent)
+	require.Equal(t, audit.EventTypeKeyAttestationEmitted, outcome.AuditEvent)
+	require.Equal(t, artifact.SignedResponse(attestation), outcome.Response,
+		"the outcome records another response than the one answered")
 	require.Equal(t, account.EpochStateAttested, outcome.EpochState)
 }
 
@@ -118,23 +118,49 @@ func TestControlAccountManifestResendsAStoredAttestationWithoutRunningAnything(t
 	sample := newFixture(t)
 	withAcceptedVault(self, sample)
 
-	attempt := attemptID(t)
 	self.accounts.value = sample.accountRow(account.StateProvisioning)
 
-	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
-	response := artifact.Response{Canonical: []byte("stored attestation"), IdentitySignature: []byte("stored sig")}
-	succeeded.ResponseBytes = response.Encode()
+	succeeded, attestation := sample.keyAttemptRow(t)
 	self.admissions.attempt = succeeded
 
-	frame := self.announce(t, sample.accountManifestControl(attempt))
+	frame := self.announce(t, sample.accountManifestControl(succeeded.AttemptID))
 
-	answer := requireResponse(t, frame, pairing.ResponseDKGAttestation)
-	require.Equal(t, []byte("stored attestation"), answer.Artifact.Canonical)
-	require.Equal(t, []byte("stored sig"), answer.Artifact.IdentitySignature)
+	answer := requireResponse(t, frame, pairing.ResponseKeyAttestation)
+	require.Equal(t, attestation.Canonical, answer.Artifact.Canonical)
+	require.Equal(t, attestation.IdentitySignature, answer.Artifact.IdentitySignature)
 
 	// No Begin and no RunDKG expectation is armed: an unexpected call fails
 	// the test by name, which is how the mocks spell "a resend ran the
 	// ceremony again".
+}
+
+// A succeeded key generation whose stored answer is a DKG attestation is not
+// resent in the key attestation frame: the Hub would read one artifact as
+// another. The repeat is answered as a stale attempt, so the Hub replaces it,
+// nothing runs and nothing is written, and the worker keeps answering.
+func TestARepeatOfAnAttemptAnEarlierBuildCompletedIsNotAnsweredAsAKeyAttestation(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+
+	succeeded := sample.dkgAttemptRow(t)
+	self.admissions.attempt = succeeded
+
+	for range 2 {
+		frame := self.announce(t, sample.accountManifestControl(succeeded.AttemptID))
+
+		refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+		require.Equal(t, succeeded.AttemptID, refusal.AttemptID)
+		require.Nil(t, frame.Response, "a stored DKG attestation was answered as a response")
+	}
+
+	// No Begin, RunDKG, Succeed, Fail or evidence expectation is armed: an
+	// unexpected call fails the test by name, which is how the mocks spell
+	// "the repeat ran or recorded something".
 }
 
 // An attempt this process is not running any more -- a restart destroyed it

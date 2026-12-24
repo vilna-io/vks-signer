@@ -28,6 +28,7 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -86,10 +87,15 @@ func (p *mpcParty) Metadata(context.Context) (domainsigner.Identity, error) {
 	return domainsigner.Identity{SignerID: p.signerID, IdentityPublicKey: p.public}, nil
 }
 
-func (p *mpcParty) SignDKGAttestation(
-	_ context.Context, value domainsigner.DKGAttestationCanonical,
-) ([]byte, error) {
-	return identity.Sign(p.identity, canonical.DomainDKGAttestation, value)
+func (p *mpcParty) SignKeyAttestation(
+	_ context.Context, value artifacts.KeyAttestation,
+) (artifact.Signed, error) {
+	signed, err := artifacts.NewKeyAttestation(p.identity, value)
+	if err != nil {
+		return artifact.Signed{}, err
+	}
+
+	return artifact.Signed{Canonical: signed.Canonical(), IdentitySignature: signed.IdentitySignature}, nil
 }
 
 func (p *mpcParty) SignActivationAttestation(
@@ -584,6 +590,10 @@ func (b nativeBackend) SignDigests(
 	return b.backend.SignDigests(ctx, req, material, transport)
 }
 
+func (b nativeBackend) OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error) {
+	return b.backend.OwnPublicShare(ctx, material)
+}
+
 // execution builds the adapter under test for one party, over the real cb-mpc
 // backend and this party's real custodian.
 func (v *mpcVault) execution(party *mpcParty) *mpcattempt.Execution {
@@ -746,4 +756,23 @@ func otherKey(t *testing.T) []byte {
 	require.NoError(t, err)
 
 	return elsewhere.PubKey().SerializeUncompressed()
+}
+
+// ownPublicShareOf opens the share party sealed into stored and asks the
+// library for its public part, the value party's key attestation must name.
+func ownPublicShareOf(t *testing.T, party *mpcParty, stored *account.Material) []byte {
+	t.Helper()
+
+	sealed, err := decodeSealed(stored.SealedBytes)
+	require.NoError(t, err)
+
+	opened, err := party.custody.Open(t.Context(), materialBindingOf(stored), sealed)
+	require.NoError(t, err)
+
+	defer opened.Zero()
+
+	share, err := cbmpc.New().OwnPublicShare(t.Context(), opened)
+	require.NoError(t, err)
+
+	return share
 }

@@ -398,7 +398,7 @@ func settle(
 			return nil, false, nil
 		}
 
-		answered, decodeErr := answerAttempt(class, attempt.ResponseBytes)
+		answered, decodeErr := answerAttempt(class, attempt.ResponseBytes, control)
 
 		return answered, false, decodeErr
 

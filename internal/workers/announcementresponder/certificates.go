@@ -121,9 +121,13 @@ func (w *Worker) resolveCertificateLocal(
 
 // localCertificate builds the local half every certificate check needs
 // (domain/artifact.Local): the vault manifest this signer accepted, and the
-// public key and address this signer's OWN DKG produced — read from the DKG
-// attestation this signer stored as its response to the attempt the
+// public key and address this signer's OWN key generation produced — read
+// from the attestation this signer stored as its response to the attempt the
 // certificate names, never from the certificate's own claims about them.
+//
+// The stored attestation is a key attestation, which also gives the seat and
+// the attestation itself, or, for an account whose key generation stored one,
+// a DKG attestation (ownAttestation).
 func (w *Worker) localCertificate(
 	ctx context.Context, existing *account.Account, certificate *artifacts.AccountCertificate,
 ) (artifact.Local, error) {
@@ -136,24 +140,19 @@ func (w *Worker) localCertificate(
 
 	dkgAttempt, hasDKG, err := w.ceremonies.Attempt(ctx, ids.AttemptID(certificate.DKGAttemptID))
 	if err != nil {
-		return none, werr.Wrapf(err, "reading this signer's own DKG attempt")
+		return none, werr.Wrapf(err, "reading this signer's own key generation attempt")
 	}
 
 	if !hasDKG || len(dkgAttempt.ResponseBytes) == 0 {
 		return none, werr.Wrapf(
 			artifact.ErrLocalIncomplete,
-			"this signer holds no DKG result for the attempt this certificate names",
+			"this signer holds no key generation result for the attempt this certificate names",
 		)
 	}
 
 	response, err := artifact.DecodeResponse(dkgAttempt.ResponseBytes)
 	if err != nil {
-		return none, werr.Wrapf(err, "decoding this signer's own DKG attestation")
-	}
-
-	attestation, err := artifacts.DecodeDKGAttestation(response.Canonical)
-	if err != nil {
-		return none, werr.Wrapf(err, "decoding this signer's own DKG attestation")
+		return none, werr.Wrapf(err, "decoding this signer's own key generation answer")
 	}
 
 	var vaultManifest artifacts.VaultManifest
@@ -161,14 +160,46 @@ func (w *Worker) localCertificate(
 		vaultManifest = accepted.Manifest
 	}
 
-	return artifact.Local{
-		Vault:               vaultManifest,
-		AccountID:           existing.AccountID,
-		AccountManifestHash: account.PrefixedHash(existing.AccountManifestHash),
-		KeyEpoch:            uint64(existing.KeyEpoch),
-		PublicKey:           attestation.PublicKey,
-		Address:             attestation.Address,
-	}, nil
+	local, err := ownAttestation(response)
+	if err != nil {
+		return none, err
+	}
+
+	local.Vault = vaultManifest
+	local.AccountID = existing.AccountID
+	local.AccountManifestHash = account.PrefixedHash(existing.AccountManifestHash)
+	local.KeyEpoch = uint64(existing.KeyEpoch)
+
+	return local, nil
+}
+
+// ownAttestation reads the attested half of the local view from this
+// signer's stored key generation answer: a key attestation, or else a DKG
+// attestation. A stored answer that is neither is a storage fault.
+func ownAttestation(response artifact.Response) (artifact.Local, error) {
+	var none artifact.Local
+
+	keyAttestation, keyErr := artifacts.DecodeKeyAttestation(response.Canonical)
+	if keyErr == nil {
+		//nolint:exhaustruct_v5 // the caller sets the stored bindings.
+		return artifact.Local{
+			PublicKey: keyAttestation.PublicKey,
+			Address:   keyAttestation.Address,
+			Seat:      keyAttestation.Seat,
+			KeyAttestation: artifact.Signed{
+				Canonical: response.Canonical, IdentitySignature: response.IdentitySignature,
+			},
+		}, nil
+	}
+
+	dkgAttestation, dkgErr := artifacts.DecodeDKGAttestation(response.Canonical)
+	if dkgErr != nil {
+		return none, werr.Wrapf(errors.Join(errorz.StorageFailure, keyErr, dkgErr),
+			"this signer's own key generation answer is neither a key attestation nor a DKG attestation")
+	}
+
+	//nolint:exhaustruct_v5 // the caller sets the stored bindings; a DKG attestation names no seat.
+	return artifact.Local{PublicKey: dkgAttestation.PublicKey, Address: dkgAttestation.Address}, nil
 }
 
 // verifyCertificate runs the verification the announced round allows, and

@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/gokern/werr/v2"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -41,15 +42,42 @@ func answer(class pairing.ResponseClass, stored []byte) (*pairing.SignerFrame, e
 // it produced, quorum signature included, so a reannouncement reproduces the
 // first answer byte for byte and in the same shape. Nothing here re-signs and
 // nothing here reconstructs.
-func answerAttempt(class pairing.ResponseClass, stored []byte) (*pairing.SignerFrame, error) {
+//
+// The stored artifact decides whether the class can carry it (carries): a
+// key generation answered with a DKG attestation is refused as a stale
+// attempt rather than put into a key attestation frame, so the Hub replaces
+// the attempt instead of reading one artifact as another.
+func answerAttempt(
+	class pairing.ResponseClass, stored []byte, control announcement,
+) (*pairing.SignerFrame, error) {
 	response, err := artifact.DecodeResponse(stored)
 	if err != nil {
 		return nil, werr.Wrapf(err, "the stored %s is not an attempt response container", class)
 	}
 
+	if !carries(class, response) {
+		return refuse(pairing.ErrorStaleAttempt,
+			"this attempt's stored answer is not a key attestation", control), nil
+	}
+
 	return signedAnswer(class, pairing.SignedArtifact{
 		Canonical: response.Canonical, IdentitySignature: response.IdentitySignature,
 	}, response.QuorumSignature), nil
+}
+
+// carries reports whether a stored response is an artifact of class. Only
+// the key attestation class is checked, because a key generation attempt is
+// the one kind whose row may hold either of two artifacts: the key
+// attestation this node signs, or a DKG attestation stored by a node that
+// reported one. The other classes have one shape each.
+func carries(class pairing.ResponseClass, response artifact.Response) bool {
+	if class != pairing.ResponseKeyAttestation {
+		return true
+	}
+
+	_, err := artifacts.DecodeKeyAttestation(response.Canonical)
+
+	return err == nil
 }
 
 // signedAnswer builds a response from an already-decoded pair. quorumSignature

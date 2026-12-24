@@ -161,6 +161,8 @@ func (forgingBackend) CreateShare(
 	return mpc.CreateShareResult{Material: nil, PublicKey: nil}, nil
 }
 
+func (forgingBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte, error) { return nil, nil }
+
 func (b forgingBackend) SignDigests(
 	context.Context, mpc.SignDigestsRequest, mpc.Material, mpcattempt.Transport,
 ) ([]chain.Signature, error) {

@@ -41,6 +41,60 @@ func withAcceptedCertificateFixture(t *testing.T, deliveries int) (*harness, *fi
 	return self, sample
 }
 
+// The local half of a certificate check reads whichever attestation this
+// signer stored for the certificate's key generation. A DKG attestation, which
+// an account certified in the first layout holds, still gives the public key
+// and address and names no seat; a key attestation gives them, the seat it
+// names and the stored attestation itself, byte for byte.
+func TestTheLocalHalfReadsBothAttestations(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a stored DKG attestation", func(t *testing.T) {
+		t.Parallel()
+
+		self := newHarness(t)
+		sample := newFixture(t)
+		withAcceptedVault(self, sample)
+		withDKGAttempt(t, self, sample, 1)
+
+		certificate := sample.certificate(t)
+
+		local, err := self.worker.LocalCertificateForTest(
+			t.Context(), sample.activeAccountRow(certificate.Hash()), certificate)
+		require.NoError(t, err)
+
+		require.Equal(t, sample.publicKey, local.PublicKey)
+		require.Equal(t, sample.address, local.Address)
+		require.Equal(t, sample.vaultManifest.Canonical(), local.Vault.Canonical())
+		require.Equal(t, ids.AccountID(sample.accountID), local.AccountID)
+		require.Empty(t, local.Seat)
+		require.Empty(t, local.KeyAttestation.Canonical)
+		require.Empty(t, local.KeyAttestation.IdentitySignature)
+	})
+
+	t.Run("a stored key attestation", func(t *testing.T) {
+		t.Parallel()
+
+		self := newHarness(t)
+		sample := newFixture(t)
+		withAcceptedVault(self, sample)
+
+		row, attestation := sample.keyAttemptRow(t)
+		self.ceremonies.EXPECT().Attempt(mock.Anything, row.AttemptID).Return(row, true, nil).Once()
+
+		local, err := self.worker.LocalCertificateForTest(
+			t.Context(), sample.accountRow(account.StateProvisioning), sample.certificate(t))
+		require.NoError(t, err)
+
+		seat, _ := sample.vaultManifest.SeatOf(sample.signerID.UUID())
+
+		require.Equal(t, sample.publicKey, local.PublicKey)
+		require.Equal(t, sample.address, local.Address)
+		require.Equal(t, seat, local.Seat)
+		require.Equal(t, attestation, local.KeyAttestation)
+	})
+}
+
 // The draft round: every check a certificate lacking acceptances can run
 // passes, this signer signs its own acceptance exactly once, and the epoch
 // is NOT activated -- that is the complete round's doing.

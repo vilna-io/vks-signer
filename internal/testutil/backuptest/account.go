@@ -16,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 )
 
 // activationNonceLen is the length of an activation challenge's one-time
@@ -173,14 +174,16 @@ func deriveAddress(t *testing.T, chains chain.Set, format protocol.AddressFormat
 }
 
 // dkgAttestation is party's signed statement of what the key generation
-// produced.
+// produced, in the form a certificate of the first layout carries. It is
+// signed with party's custodian through the test seam, since no production
+// path signs one.
 func dkgAttestation(
 	t *testing.T, party Party, certificate *artifacts.AccountCertificate, instant time.Time,
 ) *artifacts.DKGAttestation {
 	t.Helper()
 
-	attestation := &artifacts.DKGAttestation{
-		Version:             artifacts.DKGAttestationVersion,
+	//nolint:exhaustruct_v5 // the custodian sets the version, the identity key and the signature.
+	attestation, err := keyprotector.SignDKGAttestationForTest(t.Context(), party.Custodian, artifacts.DKGAttestation{
 		AccountID:           certificate.AccountID,
 		AccountManifestHash: certificate.AccountManifestHash,
 		KeyEpoch:            certificate.KeyEpoch,
@@ -188,16 +191,9 @@ func dkgAttestation(
 		PublicKey:           certificate.PublicKey,
 		Address:             certificate.Address,
 		SignerID:            party.ID.UUID(),
-		IdentityPublicKey:   party.Identity.IdentityPublicKey,
 		CreatedAtUnixMs:     instant.UnixMilli(),
-		IdentitySignature:   nil,
-	}
-
-	signature, err := party.Custodian.SignDKGAttestation(
-		t.Context(), domainsigner.DKGAttestationCanonical(attestation.Canonical()))
+	})
 	require.NoError(t, err)
-
-	attestation.IdentitySignature = signature
 
 	return attestation
 }

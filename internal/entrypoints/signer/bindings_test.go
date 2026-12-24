@@ -408,6 +408,8 @@ func (b guardBackend) SignDigests(
 	return nil, nil
 }
 
+func (guardBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte, error) { return nil, nil }
+
 // guardCustody opens every share as an empty one: the share is never used.
 type guardCustody struct{}
 
@@ -426,8 +428,8 @@ func (i guardIdentity) Metadata(context.Context) (domainsigner.Identity, error) 
 	return domainsigner.Identity{SignerID: i.self.signerID, IdentityPublicKey: i.self.identity}, nil
 }
 
-func (guardIdentity) SignDKGAttestation(context.Context, domainsigner.DKGAttestationCanonical) ([]byte, error) {
-	return []byte("signature"), nil
+func (guardIdentity) SignKeyAttestation(context.Context, artifacts.KeyAttestation) (artifact.Signed, error) {
+	return artifact.Signed{Canonical: []byte("attestation"), IdentitySignature: []byte("signature")}, nil
 }
 
 func (guardIdentity) SignActivationAttestation(

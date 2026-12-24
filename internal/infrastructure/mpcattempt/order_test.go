@@ -129,6 +129,41 @@ func (b recordingBackend) SignDigests(
 	return nil, nil
 }
 
+// OwnPublicShare answers with the compressed form of the account key: a
+// valid point, which is all the attestation's own checks ask of it. With no
+// key it answers nothing, as the fixtures that never reach the attestation
+// expect.
+func (b recordingBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte, error) {
+	b.into.step("own public share")
+
+	if b.key == nil {
+		return nil, nil
+	}
+
+	key, err := secp256k1.ParsePubKey(b.key)
+	if err != nil {
+		return nil, err
+	}
+
+	return key.SerializeCompressed(), nil
+}
+
+// recordingCustody is passthroughCustody, recording when the share was
+// sealed.
+type recordingCustody struct {
+	passthroughCustody
+
+	into *recorder
+}
+
+func (c recordingCustody) Seal(
+	ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf,
+) (secret.Sealed, error) {
+	c.into.step("seal")
+
+	return c.passthroughCustody.Seal(ctx, binding, plaintext)
+}
+
 // passthroughCustody seals by copying: what is under test is the order, not
 // the encryption.
 type passthroughCustody struct{}
@@ -157,7 +192,7 @@ func doubledExecution(t *testing.T, live *mpcVault, order *recorder) *mpcattempt
 		Backend:  recordingBackend{into: order, key: accountKey.PubKey().SerializeUncompressed()},
 		Attempts: recordingAttempts{into: order, directory: live.directory},
 		Bindings: live.parties[0].bindings,
-		Custody:  passthroughCustody{},
+		Custody:  recordingCustody{passthroughCustody: passthroughCustody{}, into: order},
 		Identity: live.parties[0],
 		Chains:   executionChains,
 		Now:      live.clock(),
@@ -183,6 +218,24 @@ func TestTheAttemptIsRegisteredBeforeTheComputationBegins(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	require.Equal(t, []string{"resolve", "register", "compute"}, order.taken(),
+	require.Equal(t, []string{"resolve", "register", "compute"}, order.taken()[:3],
 		"the computation began before the attempt was live")
+}
+
+// The public part of this signer's share is read from the plaintext share the
+// computation returned and before that share is sealed, so the library call
+// never runs while the custody gate is held.
+func TestTheOwnPublicShareIsReadBeforeTheShareIsSealed(t *testing.T) {
+	t.Parallel()
+
+	order := newRecorder()
+	live := newMPCVault(t)
+	manifest := live.account
+
+	_, _, err := doubledExecution(t, live, order).RunDKG(t.Context(), mpc.DKGRequest{
+		Attempt: live.attempt(account.AttemptKindDKG), Manifest: &manifest,
+	})
+	require.NoError(t, err)
+
+	require.Equal(t, []string{"resolve", "register", "compute", "own public share", "seal"}, order.taken())
 }

@@ -13,8 +13,8 @@ import (
 const (
 	// ResponseVaultAcceptance is a ResponseClass of type vault_acceptance.
 	ResponseVaultAcceptance ResponseClass = "vault_acceptance"
-	// ResponseDKGAttestation is a ResponseClass of type DKGAttestation.
-	ResponseDKGAttestation ResponseClass = "dkg_attestation"
+	// ResponseKeyAttestation is a ResponseClass of type key_attestation.
+	ResponseKeyAttestation ResponseClass = "key_attestation"
 	// ResponseActivationAttestation is a ResponseClass of type activation_attestation.
 	ResponseActivationAttestation ResponseClass = "activation_attestation"
 	// ResponseCertificateAcceptance is a ResponseClass of type certificate_acceptance.
@@ -31,7 +31,7 @@ var ErrInvalidResponseClass = errors.New("not a valid ResponseClass")
 func ResponseClassValues() []ResponseClass {
 	return []ResponseClass{
 		ResponseVaultAcceptance,
-		ResponseDKGAttestation,
+		ResponseKeyAttestation,
 		ResponseActivationAttestation,
 		ResponseCertificateAcceptance,
 		ResponseTransactionApproval,
@@ -53,7 +53,7 @@ func (x ResponseClass) IsValid() bool {
 
 var _ResponseClassValue = map[string]ResponseClass{
 	"vault_acceptance":       ResponseVaultAcceptance,
-	"dkg_attestation":        ResponseDKGAttestation,
+	"key_attestation":        ResponseKeyAttestation,
 	"activation_attestation": ResponseActivationAttestation,
 	"certificate_acceptance": ResponseCertificateAcceptance,
 	"transaction_approval":   ResponseTransactionApproval,

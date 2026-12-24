@@ -1352,7 +1352,7 @@ func TestARunOutlivesTheSessionThatSubmittedItAndAnswersAReconnect(t *testing.T)
 	self.controls.reply = &pairing.SignerFrame{
 		Kind: pairing.SignerFrameResponse,
 		Response: &pairing.ControlResponse{
-			Class: pairing.ResponseDKGAttestation,
+			Class: pairing.ResponseKeyAttestation,
 			Artifact: pairing.SignedArtifact{
 				Canonical: []byte("the attestation"), IdentitySignature: []byte("the signature"),
 			},

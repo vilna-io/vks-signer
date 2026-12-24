@@ -496,6 +496,51 @@ func (f *fixture) dkgAttestation(t *testing.T) *artifacts.DKGAttestation {
 	return attestation
 }
 
+// keyAttestation is this signer's OWN signed key attestation for attempt, as
+// mpcattempt.Execution.RunDKG produces it: the seat this signer holds in the
+// fixture's version, the dkg origin and a well-formed own public share.
+func (f *fixture) keyAttestation(t *testing.T, attempt ids.AttemptID) artifact.Signed {
+	t.Helper()
+
+	seat, seated := f.vaultManifest.SeatOf(f.signerID.UUID())
+	require.True(t, seated)
+
+	share, err := dcrsecp256k1.GeneratePrivateKey()
+	require.NoError(t, err)
+
+	attestation, err := artifacts.NewKeyAttestation(f.identities[f.signerID], artifacts.KeyAttestation{
+		AccountID:           f.accountID,
+		AccountManifestHash: f.accountM.Hash(),
+		KeyEpoch:            0,
+		AttemptID:           attempt.UUID(),
+		PublicKey:           f.publicKey,
+		Address:             f.address,
+		SignerID:            f.signerID.UUID(),
+		Seat:                seat,
+		OwnPublicShare:      share.PubKey().SerializeCompressed(),
+		Origin:              artifacts.KeyOriginDKG,
+		CreatedAtUnixMs:     testNow().UnixMilli(),
+	})
+	require.NoError(t, err)
+
+	return artifact.Signed{Canonical: attestation.Canonical(), IdentitySignature: attestation.IdentitySignature}
+}
+
+// keyAttemptRow is the succeeded key generation attempt of this signer whose
+// stored answer is its key attestation.
+func (f *fixture) keyAttemptRow(t *testing.T) (*account.Attempt, artifact.Signed) {
+	t.Helper()
+
+	attempt := ids.AttemptID(f.dkgAttemptID())
+	attestation := f.keyAttestation(t, attempt)
+
+	row := f.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
+	row.ResponseBytes = artifact.SignedResponse(attestation).Encode()
+	row.ResponseHash = null.From(artifact.Hash(row.ResponseBytes))
+
+	return row, attestation
+}
+
 // dkgAttemptRow is the succeeded DKG attempt this signer holds, its response
 // bytes exactly what the certificate handler decodes to build the local half
 // of a certificate check.

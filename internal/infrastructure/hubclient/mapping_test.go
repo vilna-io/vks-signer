@@ -98,12 +98,12 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 			want: relayv1.SignerFrame_VaultAcceptance_case.String(),
 		},
 		{
-			name: "dkg attestation",
+			name: "key attestation",
 			frame: pairing.SignerFrame{
 				Kind:     pairing.SignerFrameResponse,
-				Response: &pairing.ControlResponse{Class: pairing.ResponseDKGAttestation, Artifact: artifact},
+				Response: &pairing.ControlResponse{Class: pairing.ResponseKeyAttestation, Artifact: artifact},
 			},
-			want: relayv1.SignerFrame_DkgAttestation_case.String(),
+			want: relayv1.SignerFrame_KeyAttestation_case.String(),
 		},
 		{
 			name: "activation attestation",
@@ -233,15 +233,34 @@ func TestAnArtifactTravelsByteForByte(t *testing.T) {
 	wire, err := encodeSignerFrame(pairing.SignerFrame{
 		Kind: pairing.SignerFrameResponse,
 		Response: &pairing.ControlResponse{
-			Class:    pairing.ResponseDKGAttestation,
+			Class:    pairing.ResponseKeyAttestation,
 			Artifact: pairing.SignedArtifact{Canonical: canonical, IdentitySignature: signature},
 		},
 	}, testBackends())
 	require.NoError(t, err)
 
-	attestation := wire.GetDkgAttestation() //nolint:staticcheck // key generation still reports its attestation in this frame
+	attestation := wire.GetKeyAttestation()
 	require.Equal(t, canonical, attestation.GetCanonical())
 	require.Equal(t, signature, attestation.GetIdentitySignature())
+}
+
+// A key generation reports its result in the key attestation frame only: no
+// response class this signer answers with lands in the DKG attestation frame.
+func TestNoResponseClassMapsToTheDKGAttestationFrame(t *testing.T) {
+	t.Parallel()
+
+	for _, class := range pairing.ResponseClassValues() {
+		wire, err := encodeSignerFrame(pairing.SignerFrame{
+			Kind: pairing.SignerFrameResponse,
+			Response: &pairing.ControlResponse{
+				Class:    class,
+				Artifact: pairing.SignedArtifact{Canonical: []byte{0x01}, IdentitySignature: []byte{0x02}},
+			},
+		}, testBackends())
+		require.NoErrorf(t, err, "response class %s is not mapped", class)
+		require.NotEqualf(t, relayv1.SignerFrame_DkgAttestation_case, wire.WhichPayload(),
+			"response class %s lands in the DKG attestation frame", class)
+	}
 }
 
 func TestEveryInboundClassIsMapped(t *testing.T) {
@@ -1094,7 +1113,7 @@ func TestEveryFrameRoundTrips(t *testing.T) {
 		"SignerHello":            roundTripSignerHello,
 		"Heartbeat/outbound":     roundTripHeartbeatOut,
 		"VaultAcceptance":        roundTripResponse(pairing.ResponseVaultAcceptance, vaultAcceptanceBytes),
-		"DKGAttestation":         roundTripResponse(pairing.ResponseDKGAttestation, dkgAttestationBytes),
+		"KeyAttestation":         roundTripResponse(pairing.ResponseKeyAttestation, keyAttestationBytes),
 		"ActivationAttestation":  roundTripActivationAttestation,
 		"CertificateAcceptance":  roundTripResponse(pairing.ResponseCertificateAcceptance, certificateAcceptanceBytes),
 		"TransactionApproval":    roundTripResponse(pairing.ResponseTransactionApproval, transactionApprovalBytes),
@@ -1181,8 +1200,8 @@ func vaultAcceptanceBytes(f *relayv1.SignerFrame) wireArtifact {
 	}
 }
 
-func dkgAttestationBytes(f *relayv1.SignerFrame) wireArtifact {
-	attestation := f.GetDkgAttestation() //nolint:staticcheck // key generation still reports its attestation in this frame
+func keyAttestationBytes(f *relayv1.SignerFrame) wireArtifact {
+	attestation := f.GetKeyAttestation()
 
 	return wireArtifact{
 		Canonical: attestation.GetCanonical(),

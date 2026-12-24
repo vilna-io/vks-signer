@@ -80,10 +80,12 @@ func TestThreeSignersGenerateOneAccountKey(t *testing.T) {
 	live := newMPCVault(t)
 	results := runDKG(t, live)
 
-	attestations := make([]*artifacts.DKGAttestation, len(results))
+	attestations := make([]*artifacts.KeyAttestation, len(results))
 
 	for index, result := range results {
-		decoded, err := artifacts.DecodeDKGAttestation(result.Attestation.Canonical)
+		party := live.parties[index]
+
+		decoded, err := artifacts.DecodeKeyAttestation(result.Attestation.Canonical)
 		require.NoError(t, err)
 
 		// The decoder returns no signature: it stands OVER these bytes and
@@ -93,13 +95,23 @@ func TestThreeSignersGenerateOneAccountKey(t *testing.T) {
 		profile, known := keyprofile.For(live.account.Protocol.Suite)
 		require.True(t, known)
 
-		require.NoErrorf(t, decoded.Verify(live.parties[index].public, profile),
+		require.NoErrorf(t, decoded.Verify(party.public, profile),
 			"party %d's attestation does not verify under its own identity key", index)
+
+		seat, seated := live.vault.SeatOf(party.signerID.UUID())
+		require.True(t, seated)
+		require.Equalf(t, seat, decoded.Seat, "party %d attested another seat than its own", index)
+		require.Equal(t, artifacts.KeyOriginDKG, decoded.Origin)
+		require.Empty(t, decoded.BaseCertificateHash)
+
+		// The own public share is the one the share this party sealed holds.
+		require.Equalf(t, ownPublicShareOf(t, party, result.Material), decoded.OwnPublicShare,
+			"party %d attested another own public share than its stored share holds", index)
 
 		attestations[index] = decoded
 	}
 
-	field, agreed := artifacts.AgreeOn(attestations)
+	field, agreed := artifacts.AgreeOnKeyAttestations(attestations)
 	require.Truef(t, agreed, "the three parties disagree about %s", field)
 
 	// Every party derived the SAME account key, and each derived it from its
@@ -269,7 +281,7 @@ func TestTheAttemptIsBoundToTheAccountAxis(t *testing.T) {
 
 	self := live.parties[0]
 
-	attestation, err := artifacts.DecodeDKGAttestation(results[0].Attestation.Canonical)
+	attestation, err := artifacts.DecodeKeyAttestation(results[0].Attestation.Canonical)
 	require.NoError(t, err)
 
 	require.Equal(t, live.accountID.UUID(), attestation.AccountID)
