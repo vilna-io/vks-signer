@@ -363,22 +363,23 @@ WHERE a.state IN ('accepted', 'joined')
   AND a.membership = 'member'
   AND NOT a.restored_from_backup
   AND NOT EXISTS (SELECT 1 FROM recovery_keys AS k WHERE k.vault_id = a.vault_id)
-  AND NOT (a.vault_id::text = ANY ($1::text[]))
-ORDER BY a.created_at, a.vault_id
+  AND a.vault_id > $1
+ORDER BY a.vault_id
 LIMIT $2::bigint
 `
 
 type RecoveryKeySelectVaultsWithoutParams struct {
-	Tried     []string `db:"tried"`
-	PageLimit int64    `db:"page_limit"`
+	After     uuid.UUID `db:"after"`
+	PageLimit int64     `db:"page_limit"`
 }
 
-// The vaults the node holds a seat in through a final version and has no
-// recovery key for: the first version accepted, or a later one joined, the
-// seat not given up and the vault not restored from a backup. A vault the
-// caller already tried is passed over; the oldest created come first.
+// One page of the vaults the node holds a seat in through a final version and
+// has no recovery key for: the first version accepted, or a later one
+// joined, the seat not given up and the vault not restored from a backup.
+// The page starts after a vault id, ascending by id; the zero id starts from
+// the first vault.
 func (q *Queries) RecoveryKeySelectVaultsWithout(ctx context.Context, db DBTX, arg RecoveryKeySelectVaultsWithoutParams) ([]uuid.UUID, error) {
-	rows, err := db.Query(ctx, recoveryKeySelectVaultsWithout, arg.Tried, arg.PageLimit)
+	rows, err := db.Query(ctx, recoveryKeySelectVaultsWithout, arg.After, arg.PageLimit)
 	if err != nil {
 		return nil, err
 	}

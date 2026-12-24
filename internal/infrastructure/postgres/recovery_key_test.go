@@ -3,6 +3,7 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -232,17 +233,19 @@ func TestVaultsWithKeyListsEveryVaultOnce(t *testing.T) {
 // The vaults due a key are those the node holds a seat in through a final
 // version: an accepted first version or a joined later one. An invitation,
 // a rejected or expired one, an undecided joining vault, a seat given up, a
-// vault restored from a backup, a vault with a key and every vault the
-// caller tried are passed over.
+// vault restored from a backup and a vault with a key are passed over. A page
+// lists the vaults after the given id in the order of their ids, the zero id
+// starting from the first, and the limit bounds it.
 func TestVaultsWithoutKeySkipsRestoredReplacedAndUndecided(t *testing.T) {
 	t.Parallel()
 
 	store := newBackupStore(t)
 
-	accepted := store.acceptedVault(t)
-	joined := store.joinedVault(t)
-	triedOne := store.acceptedVault(t)
-	triedTwo := store.joinedVault(t)
+	due := []ids.VaultID{
+		store.acceptedVault(t).VaultID, store.joinedVault(t).VaultID,
+		store.acceptedVault(t).VaultID, store.joinedVault(t).VaultID,
+	}
+	slices.SortFunc(due, ids.VaultID.Compare)
 
 	store.invitedVault(t)
 	store.decidedVault(t, vault.StateRejected)
@@ -267,13 +270,21 @@ func TestVaultsWithoutKeySkipsRestoredReplacedAndUndecided(t *testing.T) {
 	keyed := store.acceptedVault(t)
 	require.True(t, store.insertKey(t, ownKey(keyed.VaultID, 1, store.now)))
 
-	due, err := store.keys.VaultsWithoutKey(t.Context(), []ids.VaultID{triedOne.VaultID, triedTwo.VaultID}, 10)
+	all, err := store.keys.VaultsWithoutKey(t.Context(), ids.VaultID{}, 10)
 	require.NoError(t, err)
-	require.Equal(t, []ids.VaultID{accepted.VaultID, joined.VaultID}, due, "the oldest created first")
+	require.Equal(t, due, all, "the zero id starts from the first vault, ascending by id")
 
-	first, err := store.keys.VaultsWithoutKey(t.Context(), nil, 1)
+	first, err := store.keys.VaultsWithoutKey(t.Context(), ids.VaultID{}, 1)
 	require.NoError(t, err)
-	require.Equal(t, []ids.VaultID{accepted.VaultID}, first, "the limit bounds the page")
+	require.Equal(t, due[:1], first, "the limit bounds the page")
+
+	after, err := store.keys.VaultsWithoutKey(t.Context(), due[1], 10)
+	require.NoError(t, err)
+	require.Equal(t, due[2:], after, "a page starts after the given vault")
+
+	past, err := store.keys.VaultsWithoutKey(t.Context(), due[3], 10)
+	require.NoError(t, err)
+	require.Empty(t, past)
 }
 
 // Seen holds one row per vault and signer: a newer announcement replaces it

@@ -102,7 +102,7 @@ type KeyStore interface {
 	Insert(ctx context.Context, key backup.OwnKey) (bool, error)
 	Newest(ctx context.Context, vaultID ids.VaultID) (backup.OwnKey, bool, error)
 	HeldOwn(ctx context.Context, vaultID ids.VaultID) ([]uint64, error)
-	VaultsWithoutKey(ctx context.Context, tried []ids.VaultID, limit int32) ([]ids.VaultID, error)
+	VaultsWithoutKey(ctx context.Context, after ids.VaultID, limit int32) ([]ids.VaultID, error)
 	VaultsWithKey(ctx context.Context) ([]ids.VaultID, error)
 	Seen(ctx context.Context, vaultID ids.VaultID) ([]backup.SeenKey, error)
 	PutSeen(ctx context.Context, seen backup.SeenKey, updatedAt time.Time) error

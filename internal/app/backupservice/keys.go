@@ -3,6 +3,7 @@ package backupservice
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/gokern/werr/v2"
@@ -42,6 +43,16 @@ type Keys struct {
 	signer   Signer
 	auditor  Auditor
 	now      func() time.Time
+
+	// resume is the last vault the previous pass handled, so the next one
+	// lists the vaults after it, and the zero id once a pass reached the end
+	// of the list. It is for fairness only: a vault that keeps failing does
+	// not keep the vaults after it from their turn. Nothing about a key's
+	// correctness depends on it -- two passes at once may handle the same
+	// vaults, and the judgement under the vault's lock decides between them
+	// -- and a restarted process begins from the first vault.
+	mu     sync.Mutex
+	resume ids.VaultID
 }
 
 // KeysParams is NewKeys' argument.
@@ -81,19 +92,20 @@ func NewKeys(p KeysParams) (*Keys, error) {
 	return &Keys{
 		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, keys: p.Keys, library: p.Library,
 		custody: p.Custody, signer: p.Signer, auditor: p.Auditor, now: p.Now,
+		mu: sync.Mutex{}, resume: ids.VaultID{},
 	}, nil
 }
 
-// IssueDue issues the recovery keys of up to limit vaults that have none,
-// oldest vault first, and returns the keys it committed. limit is 1 to
-// backup.KeyPassBatch.
+// IssueDue handles at most limit vaults that have no recovery key, issuing
+// each one's key when it is due, and returns the keys it committed. limit is
+// 1 to backup.KeyPassBatch, so a pass makes at most limit library calls.
 //
-// It pages through the vaults the store lists as having no key, passing
-// every vault it has handled as tried, until limit keys were issued or the
-// list ends; a vault judged ineligible, or whose issue failed, does not hold
-// the pass up. Each vault is its own issue: one that fails is left for the
-// next pass and the others go on. The failures are returned joined, beside
-// the keys that were committed. A cancelled context ends the pass.
+// It reads one page of the vaults without a key, ascending by vault id after
+// the vault the previous pass stopped at, and handles each vault of it once:
+// issued, judged not due, or failed alike. A page shorter than limit sends
+// the next pass back to the first vault. A failing vault does not stop the
+// pass: the pass returns what it committed and the failures joined, at most
+// one per vault it handled. A cancelled context ends the pass.
 func (k *Keys) IssueDue(ctx context.Context, limit int) ([]backup.OwnKey, error) {
 	if limit < 1 || limit > backup.KeyPassBatch {
 		return nil, werr.Wrapf(errorz.BackendFailure,
@@ -105,107 +117,86 @@ func (k *Keys) IssueDue(ctx context.Context, limit int) ([]backup.OwnKey, error)
 		return nil, err
 	}
 
-	pass := issuePass{limit: limit, issued: nil, tried: nil, failures: nil}
-
-	for !pass.full() {
-		page, listErr := k.keys.VaultsWithoutKey(ctx, pass.tried, pass.room())
-		if listErr != nil {
-			pass.fail(werr.Wrapf(listErr, "listing the vaults without a recovery key"))
-
-			break
-		}
-
-		if len(page) == 0 {
-			break
-		}
-
-		pageErr := k.issuePage(ctx, self, &pass, page)
-		if pageErr != nil {
-			pass.fail(pageErr)
-
-			break
-		}
+	page, err := k.keys.VaultsWithoutKey(ctx, k.resumeAfter(), int32(limit))
+	if err != nil {
+		return nil, werr.Wrapf(err, "listing the vaults without a recovery key")
 	}
 
-	return pass.issued, pass.err()
-}
+	issued, failures, last := k.handle(ctx, self, page)
 
-// issuePass is what one IssueDue pass has done so far: the keys it
-// committed, the vaults it handled and the issues that failed.
-type issuePass struct {
-	limit    int
-	issued   []backup.OwnKey
-	tried    []ids.VaultID
-	failures []error
-}
-
-func (p *issuePass) full() bool { return len(p.issued) >= p.limit }
-
-// room is how many more keys the pass may issue; IssueDue bounds the limit
-// by backup.KeyPassBatch, so it fits a page limit.
-func (p *issuePass) room() int32 {
-	return int32(p.limit - len(p.issued))
-}
-
-func (p *issuePass) fail(err error) { p.failures = append(p.failures, err) }
-
-func (p *issuePass) err() error {
-	if len(p.failures) == 0 {
-		return nil
+	next := last
+	if len(page) < limit {
+		next = ids.VaultID{}
 	}
 
-	return werr.Wrap(errors.Join(p.failures...))
+	k.resumeAt(next)
+
+	if len(failures) > 0 {
+		return issued, werr.Wrap(errors.Join(failures...))
+	}
+
+	return issued, nil
 }
 
 // Newest returns the newest recovery key of every vault for which the node
 // would still issue one -- its current final version seats the node, it
 // holds the seat and the vault is not marked restored -- read in one
 // consistent view. A key of any other vault stays stored and is not handed
-// out.
+// out. A vault whose memory or key the node cannot read is skipped and
+// reported: Newest returns the keys of the others and the failures joined.
 func (k *Keys) Newest(ctx context.Context) ([]backup.OwnKey, error) {
 	self, err := selfID(ctx, k.signer)
 	if err != nil {
 		return nil, err
 	}
 
-	var newest []backup.OwnKey
+	var (
+		newest   []backup.OwnKey
+		failures []error
+	)
 
 	err = k.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
-		var readErr error
+		vaults, listErr := k.keys.VaultsWithKey(ctx)
+		if listErr != nil {
+			return werr.Wrapf(listErr, "listing the vaults with a recovery key")
+		}
 
-		newest, readErr = k.newestIn(ctx, self)
+		newest, failures = k.newestIn(ctx, self, vaults)
 
-		return readErr
+		return nil
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the newest recovery keys")
 	}
 
+	if len(failures) > 0 {
+		return newest, werr.Wrap(errors.Join(failures...))
+	}
+
 	return newest, nil
 }
 
-// newestIn reads, in the open consistent read, the newest key of every vault
-// the node holds a key for and still holds a seat in.
-func (k *Keys) newestIn(ctx context.Context, self ids.SignerID) ([]backup.OwnKey, error) {
-	vaults, err := k.keys.VaultsWithKey(ctx)
-	if err != nil {
-		return nil, werr.Wrapf(err, "listing the vaults with a recovery key")
-	}
-
-	var newest []backup.OwnKey
+// newestIn reads, in the open consistent read, the newest key of each vault
+// the node still holds a seat in, and the failure of each it cannot read.
+func (k *Keys) newestIn(ctx context.Context, self ids.SignerID, vaults []ids.VaultID) ([]backup.OwnKey, []error) {
+	var (
+		newest   []backup.OwnKey
+		failures []error
+	)
 
 	for _, vaultID := range vaults {
-		key, handed, readErr := k.newestOf(ctx, self, vaultID)
-		if readErr != nil {
-			return nil, readErr
-		}
+		key, handed, err := k.newestOf(ctx, self, vaultID)
 
-		if handed {
+		switch {
+		case err != nil:
+			failures = append(failures, err)
+		case handed:
 			newest = append(newest, key)
+		default:
 		}
 	}
 
-	return newest, nil
+	return newest, failures
 }
 
 // newestOf reads, in the open consistent read, the vault's newest key when
@@ -230,33 +221,56 @@ func (k *Keys) newestOf(ctx context.Context, self ids.SignerID, vaultID ids.Vaul
 	return key, found, nil
 }
 
-// issuePage issues the key of each vault of page in turn, until the pass is
-// full. A failed issue is recorded and the page goes on; a cancelled context
-// ends it with the context's error.
-func (k *Keys) issuePage(ctx context.Context, self ids.SignerID, pass *issuePass, page []ids.VaultID) error {
+// handle handles each vault of page once, in turn, and returns the keys it
+// committed, the failures and the last vault it handled. A cancelled context
+// ends it.
+func (k *Keys) handle(
+	ctx context.Context, self ids.SignerID, page []ids.VaultID,
+) ([]backup.OwnKey, []error, ids.VaultID) {
+	var (
+		issued   []backup.OwnKey
+		failures []error
+		last     ids.VaultID
+	)
+
 	for _, vaultID := range page {
-		if pass.full() {
-			return nil
-		}
-
 		if ctx.Err() != nil {
-			return werr.Wrap(ctx.Err())
+			failures = append(failures, werr.Wrap(ctx.Err()))
+
+			break
 		}
 
-		pass.tried = append(pass.tried, vaultID)
+		last = vaultID
 
 		key, stored, err := k.issue(ctx, self, vaultID)
 
 		switch {
 		case err != nil:
-			pass.fail(werr.Wrapf(err, "issuing the recovery key of vault %s", vaultID))
+			failures = append(failures, werr.Wrapf(err, "issuing the recovery key of vault %s", vaultID))
 		case stored:
-			pass.issued = append(pass.issued, key)
+			issued = append(issued, key)
 		default:
 		}
 	}
 
-	return nil
+	return issued, failures, last
+}
+
+// resumeAfter is the vault the next pass lists after.
+func (k *Keys) resumeAfter() ids.VaultID {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	return k.resume
+}
+
+// resumeAt records the vault the next pass lists after: the zero id sends it
+// to the first vault.
+func (k *Keys) resumeAt(next ids.VaultID) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+
+	k.resume = next
 }
 
 // issue issues the vault's recovery key and reports whether it stored one:

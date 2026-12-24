@@ -55,10 +55,11 @@ FROM recovery_keys
 WHERE vault_id = sqlc.arg('vault_id')
 ORDER BY issue;
 
--- The vaults the node holds a seat in through a final version and has no
--- recovery key for: the first version accepted, or a later one joined, the
--- seat not given up and the vault not restored from a backup. A vault the
--- caller already tried is passed over; the oldest created come first.
+-- One page of the vaults the node holds a seat in through a final version and
+-- has no recovery key for: the first version accepted, or a later one
+-- joined, the seat not given up and the vault not restored from a backup.
+-- The page starts after a vault id, ascending by id; the zero id starts from
+-- the first vault.
 -- name: RecoveryKeySelectVaultsWithout :many
 SELECT a.vault_id
 FROM vaults AS a
@@ -66,8 +67,8 @@ WHERE a.state IN ('accepted', 'joined')
   AND a.membership = 'member'
   AND NOT a.restored_from_backup
   AND NOT EXISTS (SELECT 1 FROM recovery_keys AS k WHERE k.vault_id = a.vault_id)
-  AND NOT (a.vault_id::text = ANY (sqlc.arg('tried')::text[]))
-ORDER BY a.created_at, a.vault_id
+  AND a.vault_id > sqlc.arg('after')
+ORDER BY a.vault_id
 LIMIT sqlc.arg('page_limit')::bigint;
 
 -- One page of the vaults the node holds a key for, after a vault id; the

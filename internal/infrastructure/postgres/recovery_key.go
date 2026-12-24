@@ -112,15 +112,15 @@ func (r *RecoveryKeyRepo) HeldOwn(ctx context.Context, vaultID ids.VaultID) ([]u
 	return held, nil
 }
 
-// VaultsWithoutKey lists, oldest created first and at most limit, the vaults
-// the node holds a seat in through a final version and has no recovery key
-// for: accepted or joined, the seat not given up, not restored from a backup.
-// A vault in tried is passed over, so a caller that judged a vault
-// ineligible pages on past it.
+// VaultsWithoutKey lists one page, ascending by vault id and at most limit,
+// of the vaults after the given one that the node holds a seat in through a
+// final version and has no recovery key for: accepted or joined, the seat not
+// given up, not restored from a backup. The zero id starts from the first
+// vault.
 func (r *RecoveryKeyRepo) VaultsWithoutKey(
-	ctx context.Context, tried []ids.VaultID, limit int32,
+	ctx context.Context, after ids.VaultID, limit int32,
 ) ([]ids.VaultID, error) {
-	rows, err := r.sql.RecoveryKeySelectVaultsWithout(ctx, r.Client(ctx), r.encoder.VaultsWithoutKey(tried, limit))
+	rows, err := r.sql.RecoveryKeySelectVaultsWithout(ctx, r.Client(ctx), r.encoder.VaultsWithoutKey(after, limit))
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing vaults without recovery key")
 	}

@@ -122,11 +122,21 @@ func replacedRule(rule accessrule.Rule, replaced, newcomer ids.SignerID) accessr
 func vaultAcceptance(t *testing.T, party Party, vaultHash string, atUnixMs int64) artifacts.SignedVaultDecision {
 	t.Helper()
 
+	return vaultDecision(t, party, vaultHash, artifacts.DecisionAccepted, atUnixMs)
+}
+
+// vaultDecision is party's managers' decision on the version with
+// vaultHash, signed by the party's API custodian.
+func vaultDecision(
+	t *testing.T, party Party, vaultHash string, decision artifacts.Decision, atUnixMs int64,
+) artifacts.SignedVaultDecision {
+	t.Helper()
+
 	acceptance := &artifacts.VaultAcceptance{
 		Version:           artifacts.VaultAcceptanceVersion,
 		VaultHash:         vaultHash,
 		SignerID:          party.ID.UUID(),
-		Decision:          artifacts.DecisionAccepted,
+		Decision:          decision,
 		DecidedAtUnixMs:   atUnixMs,
 		IdentitySignature: nil,
 	}

@@ -16,7 +16,17 @@
 // ceremony's parties on one backend can end up waiting on each other inside a
 // library call.
 //
-// A stored node has rows only where StoreNode and StoreFinalSuccessor say.
+// Besides a node that holds a vault and its account (StoreNode) and its later
+// final versions (StoreFinalSuccessor), the package stores the other states
+// of a first version and of a newcomer's proposal the product reaches: an
+// undecided
+// invitation (StoreInvited), the managers' acceptance with no account made on
+// it (StoreAccepted), their rejection (StoreRejected), an invitation whose
+// window closed undecided (StoreExpired), and a newcomer's proposal its
+// managers have not decided (StoreJoining). These store the node's identity
+// and the vault's rows alone: no account, no share, no certificate.
+//
+// A stored node has rows only where these builders say.
 // Tables a production node also has rows in stay empty, and a test that
 // counts or reads them seeds them itself: audit_events (no event is
 // appended), ceremony_attempts (no key generation or activation attempt is
@@ -24,7 +34,7 @@
 // of a kept holder (its successors carry no invitation), and
 // vault_known_participants of origin accepted_proposal for a kept holder.
 //
-// Nothing in the package takes a database of its own: StoreNode and
-// StoreFinalSuccessor write into the one a test hands them, so a test holds
-// exactly the databases it asks pgtest for.
+// Nothing in the package takes a database of its own: every builder writes
+// into the one a test hands it, so a test holds exactly the databases it asks
+// pgtest for.
 package backuptest

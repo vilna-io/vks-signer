@@ -351,13 +351,10 @@ func (*Encoder) VaultID(vaultID ids.VaultID) uuid.UUID { return vaultID.UUID() }
 // AccountID carries an account id argument.
 func (*Encoder) AccountID(accountID ids.AccountID) uuid.UUID { return accountID.UUID() }
 
-func (*Encoder) VaultsWithoutKey(tried []ids.VaultID, limit int32) sqlc.RecoveryKeySelectVaultsWithoutParams {
-	names := make([]string, 0, len(tried))
-	for _, vaultID := range tried {
-		names = append(names, vaultID.UUID().String())
-	}
-
-	return sqlc.RecoveryKeySelectVaultsWithoutParams{Tried: names, PageLimit: int64(limit)}
+// VaultsWithoutKey carries one page of the vaults due a key, after the
+// given vault id (the zero id for the first page).
+func (*Encoder) VaultsWithoutKey(after ids.VaultID, limit int32) sqlc.RecoveryKeySelectVaultsWithoutParams {
+	return sqlc.RecoveryKeySelectVaultsWithoutParams{After: after.UUID(), PageLimit: int64(limit)}
 }
 
 // VaultsWithKey carries one page of the vaults with a key, after the given

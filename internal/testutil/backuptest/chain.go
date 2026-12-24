@@ -184,26 +184,7 @@ func join(
 	vaults := postgres.NewVaultRepo(handle)
 	versions := postgres.NewVaultVersionRepo(handle)
 
-	room, err := vaults.MakeRoomForJoining(ctx)
-	require.NoError(t, err)
-	require.True(t, room)
-
-	inserted, err := vaults.InsertJoining(ctx, vault.NewJoining(root, instant))
-	require.NoError(t, err)
-	require.True(t, inserted)
-
-	require.NoError(t, versions.UpsertProvisional(ctx, vaultID, lineage[1:], hash, instant))
-	require.NoError(t, versions.InsertVersion(ctx, versionOf(entry, vault.VersionStatusPending, instant)))
-
-	invitation := vault.Invitation{
-		InvitationID: ids.NewInvitationID(), VaultID: vaultID, VaultHash: hash,
-		Kind: vault.InvitationKindReplacement, State: vault.InvitationStatePending,
-		Manager: nil, NodeRejection: nil, Revocation: nil,
-		ExpiredAt: null.Null[time.Time]{}, ExpiryNotice: nil,
-		ExpiresAt:  time.UnixMilli(entry.Manifest.ExpiresAtUnixMs).UTC(),
-		ReceivedAt: instant, CreatedAt: instant, UpdatedAt: instant,
-	}
-	require.NoError(t, versions.InsertInvitation(ctx, invitation))
+	invitation := propose(ctx, t, handle, lineage, entry, instant)
 
 	acceptManagers(ctx, t, versions, self, invitation, entry, instant)
 
@@ -244,6 +225,50 @@ func join(
 
 	steps = append(steps, step{previous: stored[len(stored)-1].Manifest, entry: entry})
 	recordSteps(ctx, t, versions, vaultID, &root, steps, instant)
+}
+
+// propose stores what a newcomer stores of a proposal on receiving it: the
+// row joining at the lineage's root, the lineage's later entries for the
+// proposal, and the proposal pending with its invitation, undecided. It
+// returns the invitation.
+func propose(
+	ctx context.Context,
+	t *testing.T,
+	handle postgres.Handle,
+	lineage []artifacts.LineageEntry,
+	entry artifacts.LineageEntry,
+	instant time.Time,
+) vault.Invitation {
+	t.Helper()
+
+	root := lineage[0].Manifest
+	hash := entry.Manifest.Hash()
+	vaultID := ids.VaultID(root.VaultID)
+	vaults := postgres.NewVaultRepo(handle)
+	versions := postgres.NewVaultVersionRepo(handle)
+
+	room, err := vaults.MakeRoomForJoining(ctx)
+	require.NoError(t, err)
+	require.True(t, room)
+
+	inserted, err := vaults.InsertJoining(ctx, vault.NewJoining(root, instant))
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	require.NoError(t, versions.UpsertProvisional(ctx, vaultID, lineage[1:], hash, instant))
+	require.NoError(t, versions.InsertVersion(ctx, versionOf(entry, vault.VersionStatusPending, instant)))
+
+	invitation := vault.Invitation{
+		InvitationID: ids.NewInvitationID(), VaultID: vaultID, VaultHash: hash,
+		Kind: vault.InvitationKindReplacement, State: vault.InvitationStatePending,
+		Manager: nil, NodeRejection: nil, Revocation: nil,
+		ExpiredAt: null.Null[time.Time]{}, ExpiryNotice: nil,
+		ExpiresAt:  time.UnixMilli(entry.Manifest.ExpiresAtUnixMs).UTC(),
+		ReceivedAt: instant, CreatedAt: instant, UpdatedAt: instant,
+	}
+	require.NoError(t, versions.InsertInvitation(ctx, invitation))
+
+	return invitation
 }
 
 // acceptManagers records the managers' acceptance of the invitation, which

@@ -2,7 +2,7 @@ package backupservice_test
 
 import (
 	"context"
-	"crypto/rand"
+	"errors"
 	"net/url"
 	"path/filepath"
 	"sync"
@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/chain/evm"
-	coreidentity "github.com/vilna-io/vks-core/identity"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
@@ -25,7 +25,6 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
-	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
@@ -33,11 +32,9 @@ import (
 )
 
 // The service runs against a real database under the signer process's own
-// role, with a real library backend and the node's real custodian. Vaults
-// come from the backup fixture; where a test needs a vault in a state the
-// fixture does not build (undecided, rejected, expired, joining, or decided
-// with no account), it writes the row through the product's repositories as
-// the table owner, as the fixture does.
+// role, with a real library backend and the node's real custodian. Every
+// vault comes from the backup fixture's builders, but for one row the
+// product never writes (unexpectedRow).
 
 func migrations() string {
 	return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
@@ -91,29 +88,8 @@ func newNode(t *testing.T) *node {
 	live := &node{
 		database: database, owner: owner, worker: postgres.NewHandle(pool), self: self, all: all, others: others,
 	}
-	live.storeIdentity(t)
 
 	return live
-}
-
-// storeIdentity stores the node's identity, which the audit chain names. The
-// row carries the party's real public keys; its sealed halves are never
-// opened here, because the node's custodian holds its keys itself.
-func (nd *node) storeIdentity(t *testing.T) {
-	t.Helper()
-
-	placeholder := secret.Sealed{
-		KDFVersion: 1, WrappedDEK: []byte{0x01}, DEKNonce: []byte{0x02}, Nonce: []byte{0x03}, Ciphertext: []byte{0x04},
-	}
-
-	inserted, err := postgres.NewIdentityRepo(nd.owner).Insert(t.Context(), &domainsigner.Bundle{
-		SignerID: nd.self.ID, PartyName: ids.PartyName(nd.self.ID),
-		IdentityPublicKey:   nd.self.Identity.IdentityPublicKey,
-		EncryptionPublicKey: nd.self.Identity.EncryptionPublicKey,
-		SealedIdentityKey:   placeholder, SealedEncryptionKey: placeholder, CreatedAtUnixMs: time.Now().UnixMilli(),
-	})
-	require.NoError(t, err)
-	require.True(t, inserted)
 }
 
 // ── what the node's database holds ───────────────────────────────────────
@@ -193,11 +169,11 @@ func (nd *node) markRestored(t *testing.T, vaultID ids.VaultID) {
 	})
 }
 
-// shortChain stores a vault the node joined, then records its depth one past
-// the final versions it holds, so the node reads no current final version of
-// it. The product never leaves a vault so; the node must still issue it no
-// key, and must not stop at it.
-func (nd *node) shortChain(t *testing.T) ids.VaultID {
+// unexpectedRow stores a vault the node joined, then records its depth one
+// past the final versions it holds, so the node reads no current final
+// version of it. The product never writes such a row; the service must
+// neither panic on it nor issue it a key.
+func (nd *node) unexpectedRow(t *testing.T) ids.VaultID {
 	t.Helper()
 
 	vaultID := ids.VaultID(nd.joined(t).Manifest.VaultID)
@@ -209,120 +185,32 @@ func (nd *node) shortChain(t *testing.T) ids.VaultID {
 	return vaultID
 }
 
-// firstVersion stores the first version of a vault held by the node and two
-// others, in state: invited, accepted (with no account), rejected or
-// expired.
-func (nd *node) firstVersion(t *testing.T, state vault.State) ids.VaultID {
+// firstVersion stores, with store (a backuptest first-version builder), the
+// first version of a vault held by the node and two others.
+func (nd *node) firstVersion(
+	t *testing.T, store func(*testing.T, *pgtest.Database, backuptest.Party, artifacts.VaultManifest),
+) ids.VaultID {
 	t.Helper()
 
 	holders := nd.all[:3]
 	version := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
-	vaultID := ids.VaultID(version.VaultID)
-	received := time.Now().UTC().Truncate(time.Millisecond)
+	store(t, nd.database, nd.self, version)
 
-	row, err := vault.NewVault(vault.Params{
-		VaultID: vaultID, Manifest: version, ExpiresAt: time.UnixMilli(version.ExpiresAtUnixMs).UTC(),
-	}, received)
-	require.NoError(t, err)
-
-	nd.inOwnerUnit(t, func(ctx context.Context) {
-		vaults := postgres.NewVaultRepo(nd.owner)
-
-		inserted, insertErr := vaults.Insert(ctx, row)
-		require.NoError(t, insertErr)
-		require.True(t, inserted)
-
-		switch state {
-		case vault.StateInvited:
-		case vault.StateExpired:
-			_, sweepErr := vaults.ExpireSweep(ctx, row.ExpiresAt.Add(time.Hour), 1)
-			require.NoError(t, sweepErr)
-		case vault.StateAccepted:
-			require.NoError(t, row.Accept(nd.managersAcceptance(t, version.Hash(), received), received))
-			storeDecision(ctx, t, vaults, row)
-		case vault.StateRejected:
-			require.NoError(t, row.Reject(nd.ownRejection(t, version.Hash(), received), received))
-			storeDecision(ctx, t, vaults, row)
-		case vault.StateJoining, vault.StateJoined:
-			require.FailNow(t, "a joining or joined row holds no first version of the node's own", state)
-		default:
-			require.FailNow(t, "no first version is stored in this state", state)
-		}
-	})
-
-	stored, found, err := postgres.NewVaultRepo(nd.owner).GetByVaultID(t.Context(), vaultID)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, state, stored.State)
-
-	return vaultID
+	return ids.VaultID(version.VaultID)
 }
 
-func storeDecision(ctx context.Context, t *testing.T, vaults *postgres.VaultRepo, row *vault.Vault) {
-	t.Helper()
-
-	_, found, err := vaults.GetLockByVaultID(ctx, row.VaultID)
-	require.NoError(t, err)
-	require.True(t, found)
-
-	affected, err := vaults.UpdateDecision(ctx, row)
-	require.NoError(t, err)
-	require.Equal(t, int64(1), affected)
-}
-
-// managersAcceptance is a stored acceptance of the version. The API process
-// signs it in the product; the fixture keeps that custodian to itself, so
-// this one is signed by a key of the test's own. Nothing that issues a
-// recovery key reads the decision artifact.
-func (nd *node) managersAcceptance(
-	t *testing.T, vaultHash string, decidedAt time.Time,
-) *vault.StoredAcceptance {
-	t.Helper()
-
-	_, private, err := coreidentity.Generate(rand.Reader)
-	require.NoError(t, err)
-
-	acceptance, err := artifacts.NewVaultAcceptance(private, vaultHash, nd.self.ID.UUID(), artifacts.DecisionAccepted,
-		decidedAt.UnixMilli())
-	require.NoError(t, err)
-
-	signed := artifact.Signed{Canonical: acceptance.Canonical(), IdentitySignature: acceptance.IdentitySignature}
-
-	return storedDecision(signed.Encode(), decidedAt)
-}
-
-// ownRejection is the node's own signed rejection of the version.
-func (nd *node) ownRejection(t *testing.T, vaultHash string, decidedAt time.Time) *vault.StoredAcceptance {
-	t.Helper()
-
-	signed, err := nd.self.Custodian.SignOwnVaultRejection(t.Context(), vaultHash, decidedAt.UnixMilli())
-	require.NoError(t, err)
-
-	return storedDecision(signed, decidedAt)
-}
-
-func storedDecision(signed []byte, decidedAt time.Time) *vault.StoredAcceptance {
-	return &vault.StoredAcceptance{
-		Source: vault.DecisionSourceManager, ArtifactBytes: signed, ArtifactHash: artifact.Hash(signed),
-		DecidedAt: decidedAt,
-	}
-}
-
-// joining stores a vault the node is still joining: the first version of a
-// vault three others hold, with no decision of the node's managers.
+// joining stores a vault the node is still joining: a proposal giving the
+// node a seat of a vault three others hold, its managers undecided.
 func (nd *node) joining(t *testing.T) ids.VaultID {
 	t.Helper()
 
 	holders := nd.others[:3]
-	root := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	first := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	entry := backuptest.Successor(t, first, holders[:2], nd.self, holders[2].ID)
 
-	nd.inOwnerUnit(t, func(ctx context.Context) {
-		inserted, err := postgres.NewVaultRepo(nd.owner).InsertJoining(ctx, vault.NewJoining(root, time.Now().UTC()))
-		require.NoError(t, err)
-		require.True(t, inserted)
-	})
+	backuptest.StoreJoining(t, nd.database, nd.self, entry)
 
-	return ids.VaultID(root.VaultID)
+	return ids.VaultID(first.VaultID)
 }
 
 func (nd *node) inOwnerUnit(t *testing.T, fn func(ctx context.Context)) {
@@ -538,7 +426,7 @@ type watchedSigner struct {
 	backupservice.Signer
 
 	signed atomic.Int32
-	before func()
+	before func(vaultID ids.VaultID)
 	sign   func() (artifact.Signed, error)
 }
 
@@ -548,7 +436,7 @@ func (s *watchedSigner) SignRecoveryKey(
 	s.signed.Add(1)
 
 	if s.before != nil {
-		s.before()
+		s.before(vaultID)
 	}
 
 	if s.sign != nil {
@@ -556,6 +444,77 @@ func (s *watchedSigner) SignRecoveryKey(
 	}
 
 	return s.Signer.SignRecoveryKey(ctx, vaultID, issue, held, publicKey, createdAtUnixMs)
+}
+
+// listingStore lists every vault row of the node as without a key, so the
+// service's own judgement, not the store's filter, decides each one.
+type listingStore struct {
+	backupservice.KeyStore
+
+	database *pgtest.Database
+}
+
+func (s listingStore) VaultsWithoutKey(ctx context.Context, after ids.VaultID, limit int32) ([]ids.VaultID, error) {
+	rows, err := s.database.Owner.Query(ctx,
+		"SELECT vault_id FROM vaults WHERE vault_id > $1 ORDER BY vault_id LIMIT $2", after.UUID(), limit)
+	if err != nil {
+		return nil, err
+	}
+
+	defer rows.Close()
+
+	var listed []ids.VaultID
+
+	for rows.Next() {
+		var id uuid.UUID
+
+		err = rows.Scan(&id)
+		if err != nil {
+			return nil, err
+		}
+
+		listed = append(listed, ids.VaultID(id))
+	}
+
+	return listed, rows.Err()
+}
+
+// failingCustody refuses to seal the recovery key of the vaults in failing
+// and records the vault of every seal it was asked for.
+type failingCustody struct {
+	backupservice.Custody
+
+	mu      sync.Mutex
+	failing map[ids.VaultID]bool
+	asked   []ids.VaultID
+}
+
+var errSealRefused = errors.New("the custodian refused to seal")
+
+func (c *failingCustody) SealRecoveryKey(
+	ctx context.Context, binding domainsigner.RecoveryKeyBinding, plaintext *secret.Buf,
+) (secret.Sealed, error) {
+	c.mu.Lock()
+	c.asked = append(c.asked, binding.VaultID)
+	failing := c.failing[binding.VaultID]
+	c.mu.Unlock()
+
+	if failing {
+		return secret.Sealed{}, errSealRefused
+	}
+
+	return c.Custody.SealRecoveryKey(ctx, binding, plaintext)
+}
+
+// takeAsked returns the vaults asked for since the last call.
+func (c *failingCustody) takeAsked() []ids.VaultID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	asked := c.asked
+	c.asked = nil
+
+	return asked
 }
 
 // requireAnnounced checks that key is the node's first recovery key of the
