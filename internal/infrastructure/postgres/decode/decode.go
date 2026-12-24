@@ -8,6 +8,7 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
@@ -15,8 +16,10 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -329,4 +332,278 @@ func accountIDNull(value pgtype.UUID) null.Null[ids.AccountID] {
 	}
 
 	return null.From(ids.AccountID(value.Bytes))
+}
+
+// issue reads a stored recovery key issue, which recovery_keys_issue_check
+// keeps at 1 or more.
+func issue(value int64) (uint64, error) {
+	if value < 1 {
+		return 0, werr.Wrapf(errorz.StorageFailure, "stored recovery key issue %d is out of range", value)
+	}
+
+	return uint64(value), nil
+}
+
+func issues(values []int64) ([]uint64, error) {
+	result := make([]uint64, 0, len(values))
+
+	for _, value := range values {
+		converted, err := issue(value)
+		if err != nil {
+			return nil, err
+		}
+
+		result = append(result, converted)
+	}
+
+	return result, nil
+}
+
+func signed(canonical, signature []byte) backup.Signed {
+	return backup.Signed{Canonical: bytes.Clone(canonical), IdentitySignature: bytes.Clone(signature)}
+}
+
+// signedOrNil reads an optional signed pair; the shape checks keep both
+// columns set or both NULL.
+func signedOrNil(canonical, signature []byte) *backup.Signed {
+	if canonical == nil {
+		return nil
+	}
+
+	pair := signed(canonical, signature)
+
+	return &pair
+}
+
+func (*Decoder) RecoveryKey(row sqlc.RecoveryKey) (backup.OwnKey, error) {
+	number, err := issue(row.Issue)
+	if err != nil {
+		return backup.OwnKey{}, err
+	}
+
+	sealed, err := secret.DecodeSealed(row.SealedPrivateKey)
+	if err != nil {
+		return backup.OwnKey{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding sealed recovery key")
+	}
+
+	return backup.OwnKey{
+		VaultID: ids.VaultID(row.VaultID), Issue: number, PublicKey: bytes.Clone(row.PublicKey), Sealed: sealed,
+		Announcement: signed(row.AnnouncementCanonical, row.AnnouncementSignature),
+		CreatedAt:    pgconv.UTC(row.CreatedAt),
+	}, nil
+}
+
+func (*Decoder) Issues(rows []int64) ([]uint64, error) {
+	return issues(rows)
+}
+
+func (*Decoder) VaultIDs(rows []uuid.UUID) []ids.VaultID {
+	result := make([]ids.VaultID, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, ids.VaultID(row))
+	}
+
+	return result
+}
+
+func (*Decoder) SeenKeys(rows []sqlc.RecoveryKeysSeen) ([]backup.SeenKey, error) {
+	result := make([]backup.SeenKey, 0, len(rows))
+
+	for _, row := range rows {
+		number, err := issue(row.Issue)
+		if err != nil {
+			return nil, err
+		}
+
+		held, err := issues(row.HeldIssues)
+		if err != nil {
+			return nil, err
+		}
+
+		result = append(result, backup.SeenKey{
+			VaultID: ids.VaultID(row.VaultID), SignerID: ids.SignerID(row.SignerID), Issue: number,
+			PublicKey: bytes.Clone(row.PublicKey), HeldIssues: held,
+			Announcement:       signed(row.AnnouncementCanonical, row.AnnouncementSignature),
+			RaisedAt:           pgconv.UTC(row.RaisedAt),
+			ConflictRecordedAt: pgconv.UTCNullable(row.ConflictRecordedAt),
+		})
+	}
+
+	return result, nil
+}
+
+// HeldIssues reads the held issues of the announcements seen in a vault and
+// the issues of the node's own keys there, under self.
+func (*Decoder) HeldIssues(
+	seen []sqlc.RecoveryKeySeenSelectHeldRow, self ids.SignerID, own []int64,
+) (backup.HeldIssues, error) {
+	held := make(backup.HeldIssues, len(seen)+1)
+
+	for _, row := range seen {
+		values, err := issues(row.HeldIssues)
+		if err != nil {
+			return nil, err
+		}
+
+		held[ids.SignerID(row.SignerID)] = values
+	}
+
+	if len(own) > 0 {
+		values, err := issues(own)
+		if err != nil {
+			return nil, err
+		}
+
+		held[self] = values
+	}
+
+	return held, nil
+}
+
+func (*Decoder) BackupAccount(row sqlc.BackupAccount) backup.AccountRounds {
+	result := backup.AccountRounds{
+		AccountID: ids.AccountID(row.AccountID), VaultID: ids.VaultID(row.VaultID),
+		GreatestRoundID:  ids.RoundID(row.GreatestRoundID),
+		ConfirmedRoundID: null.Null[ids.RoundID]{},
+		ConfirmedTarget:  null.Null[string]{},
+	}
+	if row.ConfirmedRoundID.Valid {
+		result.ConfirmedRoundID = null.From(ids.RoundID(row.ConfirmedRoundID.Bytes))
+		result.ConfirmedTarget = null.From(row.ConfirmedTarget.String)
+	}
+
+	return result
+}
+
+// keySet rebuilds a round's recovery key set from its entries and refuses it
+// unless its hash is the one stored with the round: an entry rewritten after
+// the round was stored changes the set the round names.
+func keySet(
+	vaultID uuid.UUID, vaultHash, storedHash string, rows []sqlc.BackupRoundKey,
+) (artifacts.RecoveryKeySet, error) {
+	set := artifacts.RecoveryKeySet{
+		VaultID: vaultID, VaultHash: vaultHash,
+		Entries: make([]artifacts.RecoveryKeySetEntry, 0, len(rows)),
+	}
+
+	for _, row := range rows {
+		number, err := issue(row.Issue)
+		if err != nil {
+			return artifacts.RecoveryKeySet{}, err
+		}
+
+		set.Entries = append(set.Entries, artifacts.RecoveryKeySetEntry{
+			Seat: row.Seat, SignerID: row.SignerID, Issue: number, PublicKey: bytes.Clone(row.PublicKey),
+		})
+	}
+
+	if set.Hash() != storedHash {
+		return artifacts.RecoveryKeySet{}, werr.Wrapf(errorz.StorageFailure,
+			"the stored key set of a round does not have the hash stored with it")
+	}
+
+	return set, nil
+}
+
+func (*Decoder) Round(row sqlc.BackupRound, keys []sqlc.BackupRoundKey) (backup.Round, error) {
+	state, err := backup.ParseRoundState(row.State)
+	if err != nil {
+		return backup.Round{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding round state")
+	}
+
+	set, err := keySet(row.VaultID, row.VaultHash, row.KeySetHash, keys)
+	if err != nil {
+		return backup.Round{}, err
+	}
+
+	var result []backup.SignedAttestation
+	if row.ResultCanonical != nil {
+		result, err = backup.DecodeResult(row.ResultCanonical)
+		if err != nil {
+			return backup.Round{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding round result")
+		}
+	}
+
+	return backup.Round{
+		AccountID: ids.AccountID(row.AccountID), RoundID: ids.RoundID(row.RoundID), VaultID: ids.VaultID(row.VaultID),
+		VaultHash: row.VaultHash, KeySet: set, CertificateHash: row.CertificateHash,
+		CertificateFile: bytes.Clone(row.CertificateFile), State: state,
+		OwnCopy:     signedOrNil(row.OwnCopyCanonical, row.OwnCopySignature),
+		Attestation: signedOrNil(row.AttestationCanonical, row.AttestationSignature),
+		Result:      result,
+		StartedAt:   pgconv.UTC(row.StartedAt), AttestedAt: pgconv.UTCNullable(row.AttestedAt),
+		ConfirmedAt: pgconv.UTCNullable(row.ConfirmedAt),
+	}, nil
+}
+
+func (*Decoder) Copies(rows []sqlc.BackupCopy) []backup.Copy {
+	result := make([]backup.Copy, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, backup.Copy{
+			AccountID: ids.AccountID(row.AccountID), RoundID: ids.RoundID(row.RoundID), Seat: row.Seat,
+			SignerID: ids.SignerID(row.SignerID), BackupHash: row.BackupHash,
+			OwnPublicShare: bytes.Clone(row.OwnPublicShare), Artifact: signed(row.Canonical, row.IdentitySignature),
+			StoredAt: pgconv.UTC(row.StoredAt),
+		})
+	}
+
+	return result
+}
+
+func (*Decoder) Pins(rows []sqlc.BackupPin) []backup.Pin {
+	result := make([]backup.Pin, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, backup.Pin{
+			AccountID: ids.AccountID(row.AccountID), Seat: row.Seat, OwnPublicShare: bytes.Clone(row.OwnPublicShare),
+			PinnedAt: pgconv.UTC(row.PinnedAt), MismatchRecordedAt: pgconv.UTCNullable(row.MismatchRecordedAt),
+		})
+	}
+
+	return result
+}
+
+// roundKey names one round of one account.
+type roundKey struct {
+	account uuid.UUID
+	round   uuid.UUID
+}
+
+// ConfirmedRounds joins the confirmed rounds of a vault with their key sets
+// and the seats of the copies the node holds of them, and refuses a round
+// whose key set does not have the hash stored with it.
+func (*Decoder) ConfirmedRounds(
+	vaultID ids.VaultID,
+	rounds []sqlc.BackupRoundSelectConfirmedByVaultRow,
+	keys []sqlc.BackupRoundKey,
+	seats []sqlc.BackupCopySelectConfirmedSeatsByVaultRow,
+) ([]backup.ConfirmedRound, error) {
+	keysOf := make(map[roundKey][]sqlc.BackupRoundKey, len(rounds))
+	for _, row := range keys {
+		key := roundKey{account: row.AccountID, round: row.RoundID}
+		keysOf[key] = append(keysOf[key], row)
+	}
+
+	seatsOf := make(map[roundKey][]string, len(rounds))
+	for _, row := range seats {
+		key := roundKey{account: row.AccountID, round: row.RoundID}
+		seatsOf[key] = append(seatsOf[key], row.Seat)
+	}
+
+	result := make([]backup.ConfirmedRound, 0, len(rounds))
+
+	for _, row := range rounds {
+		key := roundKey{account: row.AccountID, round: row.RoundID}
+
+		set, err := keySet(vaultID.UUID(), row.VaultHash, row.KeySetHash, keysOf[key])
+		if err != nil {
+			return nil, err
+		}
+
+		result = append(result, backup.ConfirmedRound{
+			AccountID: ids.AccountID(row.AccountID), RoundID: ids.RoundID(row.RoundID), VaultHash: row.VaultHash,
+			Keys: set.Entries, Seats: seatsOf[key], CertificateFile: bytes.Clone(row.CertificateFile),
+		})
+	}
+
+	return result, nil
 }

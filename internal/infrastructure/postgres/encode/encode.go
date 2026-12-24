@@ -4,13 +4,16 @@ package encode
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"time"
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
+	"github.com/google/uuid"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
@@ -301,4 +304,228 @@ func (*Encoder) AuditInsert(value *audit.Event) sqlc.AuditEventInsertParams {
 		IdentitySignature: value.IdentitySignature,
 		CreatedAt:         pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
 	}
+}
+
+// issue carries a recovery key issue. An issue starts at 1 and a bigint holds
+// at most math.MaxInt64; recovery_keys_issue_check refuses the zero issue.
+func issue(value uint64) (int64, error) {
+	if value > math.MaxInt64 {
+		return 0, werr.Wrapf(errorz.StorageFailure, "recovery key issue %d does not fit a bigint", value)
+	}
+
+	return int64(value), nil
+}
+
+func issues(values []uint64) ([]int64, error) {
+	result := make([]int64, 0, len(values))
+
+	for _, value := range values {
+		converted, err := issue(value)
+		if err != nil {
+			return nil, err
+		}
+
+		result = append(result, converted)
+	}
+
+	return result, nil
+}
+
+func (*Encoder) RecoveryKeyInsert(key backup.OwnKey) (sqlc.RecoveryKeyInsertParams, error) {
+	number, err := issue(key.Issue)
+	if err != nil {
+		return sqlc.RecoveryKeyInsertParams{}, err
+	}
+
+	return sqlc.RecoveryKeyInsertParams{
+		VaultID: key.VaultID.UUID(), Issue: number, PublicKey: key.PublicKey,
+		SealedPrivateKey:      key.Sealed.Encode(),
+		AnnouncementCanonical: key.Announcement.Canonical, AnnouncementSignature: key.Announcement.IdentitySignature,
+		CreatedAt: pgconv.Timestamptz(key.CreatedAt),
+	}, nil
+}
+
+// VaultID carries a vault id argument.
+func (*Encoder) VaultID(vaultID ids.VaultID) uuid.UUID { return vaultID.UUID() }
+
+// AccountID carries an account id argument.
+func (*Encoder) AccountID(accountID ids.AccountID) uuid.UUID { return accountID.UUID() }
+
+func (*Encoder) VaultsWithoutKey(tried []ids.VaultID, limit int32) sqlc.RecoveryKeySelectVaultsWithoutParams {
+	names := make([]string, 0, len(tried))
+	for _, vaultID := range tried {
+		names = append(names, vaultID.UUID().String())
+	}
+
+	return sqlc.RecoveryKeySelectVaultsWithoutParams{Tried: names, PageLimit: int64(limit)}
+}
+
+// VaultsWithKey carries one page of the vaults with a key, after the given
+// vault id (the zero id for the first page).
+func (*Encoder) VaultsWithKey(after ids.VaultID, limit int64) sqlc.RecoveryKeySelectVaultsWithParams {
+	return sqlc.RecoveryKeySelectVaultsWithParams{After: after.UUID(), PageLimit: limit}
+}
+
+func (*Encoder) SeenUpsert(seen backup.SeenKey) (sqlc.RecoveryKeySeenUpsertParams, error) {
+	number, err := issue(seen.Issue)
+	if err != nil {
+		return sqlc.RecoveryKeySeenUpsertParams{}, err
+	}
+
+	held, err := issues(seen.HeldIssues)
+	if err != nil {
+		return sqlc.RecoveryKeySeenUpsertParams{}, err
+	}
+
+	return sqlc.RecoveryKeySeenUpsertParams{
+		VaultID: seen.VaultID.UUID(), SignerID: seen.SignerID.UUID(), Issue: number,
+		PublicKey: seen.PublicKey, HeldIssues: held,
+		AnnouncementCanonical: seen.Announcement.Canonical, AnnouncementSignature: seen.Announcement.IdentitySignature,
+		RaisedAt:           pgconv.Timestamptz(seen.RaisedAt),
+		ConflictRecordedAt: pgconv.TimestamptzNullable(seen.ConflictRecordedAt),
+	}, nil
+}
+
+func (*Encoder) SeenConflict(
+	vaultID ids.VaultID, signerID ids.SignerID, at time.Time,
+) sqlc.RecoveryKeySeenMarkConflictParams {
+	return sqlc.RecoveryKeySeenMarkConflictParams{
+		RecordedAt: pgconv.Timestamptz(at), VaultID: vaultID.UUID(), SignerID: signerID.UUID(),
+	}
+}
+
+func (*Encoder) BackupAccountUpsert(value backup.AccountRounds) sqlc.BackupAccountUpsertParams {
+	return sqlc.BackupAccountUpsertParams{
+		AccountID: value.AccountID.UUID(), VaultID: value.VaultID.UUID(),
+		GreatestRoundID:  value.GreatestRoundID.UUID(),
+		ConfirmedRoundID: pgconv.UUIDNullable(value.ConfirmedRoundID),
+		ConfirmedTarget:  pgconv.TextNullable(value.ConfirmedTarget),
+	}
+}
+
+func (*Encoder) RoundKey(accountID ids.AccountID, roundID ids.RoundID) sqlc.BackupRoundFindParams {
+	return sqlc.BackupRoundFindParams{AccountID: accountID.UUID(), RoundID: roundID.UUID()}
+}
+
+func (*Encoder) RoundKeysKey(accountID ids.AccountID, roundID ids.RoundID) sqlc.BackupRoundKeySelectParams {
+	return sqlc.BackupRoundKeySelectParams{AccountID: accountID.UUID(), RoundID: roundID.UUID()}
+}
+
+func (*Encoder) CopiesKey(accountID ids.AccountID, roundID ids.RoundID) sqlc.BackupCopySelectParams {
+	return sqlc.BackupCopySelectParams{AccountID: accountID.UUID(), RoundID: roundID.UUID()}
+}
+
+// RoundInsert carries a round the node starts taking part in, with the
+// entries of its key set. Only a started round is inserted: its later states
+// are reached by the statements that move it. The key set must be the
+// round's own: of its vault and version.
+func (*Encoder) RoundInsert(
+	round backup.Round,
+) (sqlc.BackupRoundInsertParams, []sqlc.BackupRoundKeyInsertParams, error) {
+	switch {
+	case round.State != backup.RoundStateStarted || round.Attestation != nil || round.Result != nil:
+		return sqlc.BackupRoundInsertParams{}, nil, werr.Wrapf(errorz.StorageFailure,
+			"a round is stored started, not %q", round.State)
+	case round.KeySet.VaultHash != round.VaultHash || round.KeySet.VaultID != round.VaultID.UUID():
+		return sqlc.BackupRoundInsertParams{}, nil, werr.Wrapf(errorz.StorageFailure,
+			"the key set is not of the round's vault version")
+	}
+
+	params := sqlc.BackupRoundInsertParams{
+		AccountID: round.AccountID.UUID(), RoundID: round.RoundID.UUID(), VaultID: round.VaultID.UUID(),
+		VaultHash: round.VaultHash, KeySetHash: round.KeySet.Hash(), CertificateHash: round.CertificateHash,
+		CertificateFile: round.CertificateFile, OwnCopyCanonical: nil, OwnCopySignature: nil,
+		StartedAt: pgconv.Timestamptz(round.StartedAt),
+	}
+	if round.OwnCopy != nil {
+		params.OwnCopyCanonical = round.OwnCopy.Canonical
+		params.OwnCopySignature = round.OwnCopy.IdentitySignature
+	}
+
+	keys := make([]sqlc.BackupRoundKeyInsertParams, 0, len(round.KeySet.Entries))
+
+	for _, entry := range round.KeySet.Entries {
+		number, err := issue(entry.Issue)
+		if err != nil {
+			return sqlc.BackupRoundInsertParams{}, nil, err
+		}
+
+		keys = append(keys, sqlc.BackupRoundKeyInsertParams{
+			AccountID: round.AccountID.UUID(), RoundID: round.RoundID.UUID(), Seat: entry.Seat,
+			SignerID: entry.SignerID, Issue: number, PublicKey: entry.PublicKey,
+		})
+	}
+
+	return params, keys, nil
+}
+
+func (*Encoder) CountUnconfirmed(
+	accountID ids.AccountID, vaultHash string, after ids.RoundID,
+) sqlc.BackupRoundCountUnconfirmedParams {
+	return sqlc.BackupRoundCountUnconfirmedParams{
+		AccountID: accountID.UUID(), VaultHash: vaultHash, After: after.UUID(),
+	}
+}
+
+func (*Encoder) RoundAttest(
+	accountID ids.AccountID, roundID ids.RoundID, attestation backup.Signed, at time.Time,
+) sqlc.BackupRoundAttestParams {
+	return sqlc.BackupRoundAttestParams{
+		AttestationCanonical: attestation.Canonical, AttestationSignature: attestation.IdentitySignature,
+		AttestedAt: pgconv.Timestamptz(at), AccountID: accountID.UUID(), RoundID: roundID.UUID(),
+	}
+}
+
+// CopyInsert carries a verified copy of a round, stored at the instant given.
+// A copy names the round it is stored for.
+func (*Encoder) CopyInsert(
+	accountID ids.AccountID, roundID ids.RoundID, value backup.Copy, storedAt time.Time,
+) (sqlc.BackupCopyInsertParams, error) {
+	if value.AccountID != accountID || value.RoundID != roundID {
+		return sqlc.BackupCopyInsertParams{}, werr.Wrapf(errorz.StorageFailure,
+			"a copy of another round is not stored with this one")
+	}
+
+	return sqlc.BackupCopyInsertParams{
+		AccountID: accountID.UUID(), RoundID: roundID.UUID(), Seat: value.Seat, SignerID: value.SignerID.UUID(),
+		BackupHash: value.BackupHash, OwnPublicShare: value.OwnPublicShare,
+		Canonical: value.Artifact.Canonical, IdentitySignature: value.Artifact.IdentitySignature,
+		StoredAt: pgconv.Timestamptz(storedAt),
+	}, nil
+}
+
+func (*Encoder) RoundConfirm(
+	accountID ids.AccountID, roundID ids.RoundID, result []backup.SignedAttestation, confirmedAt time.Time,
+) (sqlc.BackupRoundConfirmParams, error) {
+	encoded, err := backup.EncodeResult(result)
+	if err != nil {
+		return sqlc.BackupRoundConfirmParams{}, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
+			"encoding the round's result")
+	}
+
+	return sqlc.BackupRoundConfirmParams{
+		ResultCanonical: encoded, ConfirmedAt: pgconv.Timestamptz(confirmedAt),
+		AccountID: accountID.UUID(), RoundID: roundID.UUID(),
+	}, nil
+}
+
+func (*Encoder) DeleteOlderCopies(
+	accountID ids.AccountID, roundID ids.RoundID, seats []string,
+) sqlc.BackupCopyDeleteOlderParams {
+	return sqlc.BackupCopyDeleteOlderParams{AccountID: accountID.UUID(), Seats: seats, RoundID: roundID.UUID()}
+}
+
+func (*Encoder) DeleteEmptyRounds(accountID ids.AccountID, keep ids.RoundID) sqlc.BackupRoundDeleteEmptyParams {
+	return sqlc.BackupRoundDeleteEmptyParams{AccountID: accountID.UUID(), Keep: keep.UUID()}
+}
+
+func (*Encoder) PinInsert(pin backup.Pin) sqlc.BackupPinInsertParams {
+	return sqlc.BackupPinInsertParams{
+		AccountID: pin.AccountID.UUID(), Seat: pin.Seat, OwnPublicShare: pin.OwnPublicShare,
+		PinnedAt: pgconv.Timestamptz(pin.PinnedAt),
+	}
+}
+
+func (*Encoder) PinMismatch(accountID ids.AccountID, seat string, at time.Time) sqlc.BackupPinMarkMismatchParams {
+	return sqlc.BackupPinMarkMismatchParams{RecordedAt: pgconv.Timestamptz(at), AccountID: accountID.UUID(), Seat: seat}
 }

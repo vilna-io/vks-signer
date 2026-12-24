@@ -1,0 +1,671 @@
+package postgres_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/gokern/null"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/errorz"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+)
+
+// accountRounds is one account of one vault the node backs up, with the
+// helpers that store its rounds the way the signer process does.
+type accountRounds struct {
+	store   *backupStore
+	vault   *vault.Vault
+	account ids.AccountID
+	signers map[string]ids.SignerID
+}
+
+// fixtureSeats are the seats of every round of a fixture, in the order of
+// their bytes ("Z" sorts before "a" as bytes).
+func fixtureSeats() []string { return []string{"Z-seat", "a-seat", "b-seat"} }
+
+func (s *backupStore) backupAccount(t *testing.T, owner *vault.Vault) *accountRounds {
+	t.Helper()
+
+	fixture := &accountRounds{
+		store: s, vault: owner, account: ids.AccountID(uuid.Must(uuid.NewV7())),
+		signers: make(map[string]ids.SignerID, len(fixtureSeats())),
+	}
+	for _, seat := range fixtureSeats() {
+		fixture.signers[seat] = ids.NewSignerID()
+	}
+
+	s.asWorker(t, owner.VaultID, func(ctx context.Context) error {
+		return s.backups.PutAccount(ctx, backup.AccountRounds{
+			AccountID: fixture.account, VaultID: owner.VaultID, GreatestRoundID: roundAt(1),
+		})
+	})
+
+	return fixture
+}
+
+// roundAt is a UUIDv7-shaped round id whose order as bytes is n's.
+func roundAt(n byte) ids.RoundID {
+	return ids.RoundID(uuid.MustParse(fmt.Sprintf("0190a0b1-0000-7000-8000-0000000000%02x", n)))
+}
+
+func (f *accountRounds) keySet(vaultHash string) artifacts.RecoveryKeySet {
+	set := artifacts.RecoveryKeySet{VaultID: f.vault.VaultID.UUID(), VaultHash: vaultHash}
+	for index, seat := range fixtureSeats() {
+		set.Entries = append(set.Entries, artifacts.RecoveryKeySetEntry{
+			Seat: seat, SignerID: f.signers[seat].UUID(), Issue: uint64(index + 1),
+			PublicKey: fixedBytes(byte(0x10+index), 65),
+		})
+	}
+
+	return set
+}
+
+// started is a round the node starts under vaultHash, with its own copy.
+func (f *accountRounds) started(roundID ids.RoundID, vaultHash string) backup.Round {
+	return backup.Round{
+		AccountID: f.account, RoundID: roundID, VaultID: f.vault.VaultID, VaultHash: vaultHash,
+		KeySet: f.keySet(vaultHash), CertificateHash: hashOf("certificate " + f.account.String()),
+		State:     backup.RoundStateStarted,
+		OwnCopy:   &backup.Signed{Canonical: fixedBytes(0xc0, 300), IdentitySignature: fixedBytes(0xc1, 64)},
+		StartedAt: f.store.now,
+	}
+}
+
+func (f *accountRounds) copyOf(roundID ids.RoundID, seat string) backup.Copy {
+	return backup.Copy{
+		AccountID: f.account, RoundID: roundID, Seat: seat, SignerID: f.signers[seat],
+		BackupHash: hashOf("copy " + roundID.String() + " " + seat), OwnPublicShare: fixedBytes(0x02, 33),
+		Artifact: backup.Signed{Canonical: fixedBytes(0xb0, 500), IdentitySignature: fixedBytes(0xb1, 64)},
+	}
+}
+
+func attestationOf(roundID ids.RoundID) backup.Signed {
+	return backup.Signed{Canonical: []byte("attestation " + roundID.String()), IdentitySignature: fixedBytes(0xa1, 64)}
+}
+
+func resultOf(roundID ids.RoundID) []backup.SignedAttestation {
+	return []backup.SignedAttestation{
+		{Canonical: []byte("one " + roundID.String()), IdentitySignature: fixedBytes(0xe1, 64),
+			IdentityPublicKey: fixedBytes(0xe2, 32)},
+		{Canonical: []byte("two " + roundID.String()), IdentitySignature: fixedBytes(0xe3, 64),
+			IdentityPublicKey: fixedBytes(0xe4, 32)},
+	}
+}
+
+func (f *accountRounds) do(t *testing.T, fn func(ctx context.Context) error) {
+	t.Helper()
+
+	f.store.asWorker(t, f.vault.VaultID, fn)
+}
+
+func (f *accountRounds) try(t *testing.T, fn func(ctx context.Context) error) error {
+	t.Helper()
+
+	return f.store.tryWorker(t, f.vault.VaultID, fn)
+}
+
+func (f *accountRounds) start(t *testing.T, roundID ids.RoundID, vaultHash string) backup.Round {
+	t.Helper()
+
+	round := f.started(roundID, vaultHash)
+	f.do(t, func(ctx context.Context) error { return f.store.backups.InsertRound(ctx, round) })
+
+	return round
+}
+
+func (f *accountRounds) attest(t *testing.T, roundID ids.RoundID, seats ...string) {
+	t.Helper()
+
+	copies := make([]backup.Copy, 0, len(seats))
+	for _, seat := range seats {
+		copies = append(copies, f.copyOf(roundID, seat))
+	}
+
+	f.do(t, func(ctx context.Context) error {
+		return f.store.backups.RecordAttestation(ctx, f.account, roundID, attestationOf(roundID), copies,
+			f.store.now.Add(time.Minute))
+	})
+}
+
+func (f *accountRounds) confirm(t *testing.T, roundID ids.RoundID) {
+	t.Helper()
+
+	f.do(t, func(ctx context.Context) error {
+		return f.store.backups.Confirm(ctx, f.account, roundID, resultOf(roundID), f.store.now.Add(time.Hour))
+	})
+}
+
+// attested starts a round and attests the given seats' copies.
+func (f *accountRounds) attested(t *testing.T, roundID ids.RoundID, vaultHash string, seats ...string) {
+	t.Helper()
+
+	f.start(t, roundID, vaultHash)
+	f.attest(t, roundID, seats...)
+}
+
+func (f *accountRounds) pin(t *testing.T, seat string) {
+	t.Helper()
+
+	f.do(t, func(ctx context.Context) error {
+		pinned, err := f.store.backups.InsertPin(ctx, backup.Pin{
+			AccountID: f.account, Seat: seat, OwnPublicShare: fixedBytes(0x03, 33), PinnedAt: f.store.now,
+		})
+		require.True(t, pinned)
+
+		return err
+	})
+}
+
+func (f *accountRounds) round(t *testing.T, roundID ids.RoundID) (backup.Round, bool) {
+	t.Helper()
+
+	var (
+		round backup.Round
+		found bool
+	)
+
+	f.do(t, func(ctx context.Context) error {
+		var err error
+		round, found, err = f.store.backups.Round(ctx, f.account, roundID)
+
+		return err
+	})
+
+	return round, found
+}
+
+func (f *accountRounds) seatsOf(t *testing.T, roundID ids.RoundID) []string {
+	t.Helper()
+
+	copies, err := f.store.backups.Copies(t.Context(), f.account, roundID)
+	require.NoError(t, err)
+
+	seats := make([]string, 0, len(copies))
+	for _, value := range copies {
+		seats = append(seats, value.Seat)
+	}
+
+	return seats
+}
+
+// A round moves started, attested, confirmed and is read back as stored at
+// each step: its key set (in the order of the seats' bytes), certificate,
+// own copy, attestation, copies and result.
+func TestBackupRoundsRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	_, found := fixture.round(t, roundAt(2))
+	require.False(t, found)
+
+	want := fixture.start(t, roundAt(2), hash)
+
+	got, found := fixture.round(t, roundAt(2))
+	require.True(t, found)
+	require.Equal(t, want, got)
+	require.Equal(t, want.KeySet.Hash(), got.Target().KeySetHash)
+
+	fixture.attest(t, roundAt(2), "a-seat", "Z-seat")
+	want.State = backup.RoundStateAttested
+	want.Attestation = new(attestationOf(roundAt(2)))
+	want.AttestedAt = null.From(store.now.Add(time.Minute))
+
+	got, _ = fixture.round(t, roundAt(2))
+	require.Equal(t, want, got)
+
+	copies, err := store.backups.Copies(t.Context(), fixture.account, roundAt(2))
+	require.NoError(t, err)
+
+	first := fixture.copyOf(roundAt(2), "Z-seat")
+	first.StoredAt = store.now.Add(time.Minute)
+	second := fixture.copyOf(roundAt(2), "a-seat")
+	second.StoredAt = store.now.Add(time.Minute)
+	require.Equal(t, []backup.Copy{first, second}, copies, "by seat bytes, stored at the attestation")
+
+	fixture.confirm(t, roundAt(2))
+	want.State = backup.RoundStateConfirmed
+	want.Result = resultOf(roundAt(2))
+	want.ConfirmedAt = null.From(store.now.Add(time.Hour))
+
+	got, _ = fixture.round(t, roundAt(2))
+	require.Equal(t, want, got)
+
+	account := backup.AccountRounds{
+		AccountID: fixture.account, VaultID: fixture.vault.VaultID, GreatestRoundID: roundAt(2),
+		ConfirmedRoundID: null.From(roundAt(2)), ConfirmedTarget: null.From(got.Target().Key()),
+	}
+	fixture.do(t, func(ctx context.Context) error { return store.backups.PutAccount(ctx, account) })
+
+	stored, found, err := store.backups.Account(t.Context(), fixture.account)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, account, stored)
+
+	_, found, err = store.backups.Account(t.Context(), ids.AccountID(uuid.Must(uuid.NewV7())))
+	require.NoError(t, err)
+	require.False(t, found)
+}
+
+// A holder without the account keeps the certificate file with the round; a
+// round that is not started is never inserted.
+func TestARoundIsInsertedStartedWithItsCertificateFile(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	withFile := fixture.started(roundAt(3), hash)
+	withFile.CertificateFile = []byte("certificate file")
+	withFile.OwnCopy = nil
+	fixture.do(t, func(ctx context.Context) error { return store.backups.InsertRound(ctx, withFile) })
+
+	got, found := fixture.round(t, roundAt(3))
+	require.True(t, found)
+	require.Equal(t, withFile, got)
+
+	attested := fixture.started(roundAt(4), hash)
+	attested.State = backup.RoundStateAttested
+	attested.Attestation = new(attestationOf(roundAt(4)))
+	err := fixture.try(t, func(ctx context.Context) error { return store.backups.InsertRound(ctx, attested) })
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.Equal(t, 1, store.countRows(t, `SELECT count(*) FROM backup_rounds`))
+}
+
+// A round only moves forward, one state at a time, and each move happens
+// once: a move from any other state answers ErrRoundNotInState and changes
+// nothing, the copies of a refused attestation included.
+func TestARoundMovesOnlyForward(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+	attest := func(roundID ids.RoundID) error {
+		return fixture.try(t, func(ctx context.Context) error {
+			return store.backups.RecordAttestation(ctx, fixture.account, roundID, attestationOf(roundID),
+				[]backup.Copy{fixture.copyOf(roundID, "b-seat")}, store.now)
+		})
+	}
+	confirm := func(roundID ids.RoundID) error {
+		return fixture.try(t, func(ctx context.Context) error {
+			return store.backups.Confirm(ctx, fixture.account, roundID, resultOf(roundID), store.now)
+		})
+	}
+
+	require.ErrorIs(t, attest(roundAt(9)), postgres.ErrRoundNotInState, "no such round")
+	require.ErrorIs(t, confirm(roundAt(9)), postgres.ErrRoundNotInState, "no such round")
+
+	fixture.start(t, roundAt(2), hash)
+	require.ErrorIs(t, confirm(roundAt(2)), postgres.ErrRoundNotInState, "a started round is not confirmed")
+
+	started, _ := fixture.round(t, roundAt(2))
+	require.Equal(t, backup.RoundStateStarted, started.State)
+
+	fixture.attest(t, roundAt(2), "a-seat")
+	require.ErrorIs(t, attest(roundAt(2)), postgres.ErrRoundNotInState, "an attested round is not attested again")
+	require.Equal(t, []string{"a-seat"}, fixture.seatsOf(t, roundAt(2)), "the refused copies are not stored")
+
+	fixture.confirm(t, roundAt(2))
+	require.ErrorIs(t, attest(roundAt(2)), postgres.ErrRoundNotInState, "a confirmed round is not attested")
+	require.ErrorIs(t, confirm(roundAt(2)), postgres.ErrRoundNotInState, "a confirmed round is not confirmed again")
+
+	confirmed, _ := fixture.round(t, roundAt(2))
+	require.Equal(t, backup.RoundStateConfirmed, confirmed.State)
+	require.Equal(t, resultOf(roundAt(2)), confirmed.Result)
+	require.Equal(t, null.From(store.now.Add(time.Hour)), confirmed.ConfirmedAt, "the first confirmation stays")
+}
+
+// An account has at most one started round; DeleteStarted removes it with
+// its key set and leaves the attested rounds.
+func TestDeleteStartedRemovesOnlyTheStartedRound(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	fixture.attested(t, roundAt(2), hash, "a-seat")
+	fixture.start(t, roundAt(3), hash)
+
+	err := fixture.try(t, func(ctx context.Context) error {
+		return store.backups.InsertRound(ctx, fixture.started(roundAt(4), hash))
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure, "a second started round is refused")
+
+	var deleted int64
+
+	fixture.do(t, func(ctx context.Context) error {
+		var deleteErr error
+		deleted, deleteErr = store.backups.DeleteStarted(ctx, fixture.account)
+
+		return deleteErr
+	})
+	require.Equal(t, int64(1), deleted)
+
+	_, found := fixture.round(t, roundAt(3))
+	require.False(t, found)
+	_, found = fixture.round(t, roundAt(2))
+	require.True(t, found)
+	require.Equal(t, len(fixtureSeats()), store.countRows(t, `SELECT count(*) FROM backup_round_keys`),
+		"only the attested round's key set is left")
+}
+
+// The bound on unconfirmed rounds counts the attested rounds of one version
+// whose id is greater than the bound: neither a started nor a confirmed
+// round, another version's or an older one.
+func TestCountUnconfirmedCountsOnlyAttestedRoundsOfTheVersionAfterTheBound(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	current := hashOf("version one")
+	previous := hashOf("version zero")
+
+	fixture.attested(t, roundAt(2), current, "a-seat")
+	fixture.confirm(t, roundAt(2))
+	fixture.attested(t, roundAt(3), current, "a-seat")
+	fixture.attested(t, roundAt(4), previous, "a-seat")
+	fixture.attested(t, roundAt(5), current, "a-seat")
+	fixture.attested(t, roundAt(6), current, "a-seat")
+	fixture.start(t, roundAt(7), current)
+
+	count := func(after ids.RoundID) int64 {
+		counted, err := store.backups.CountUnconfirmed(t.Context(), fixture.account, current, after)
+		require.NoError(t, err)
+
+		return counted
+	}
+
+	require.Equal(t, int64(3), count(ids.RoundID{}), "every attested round of the version")
+	require.Equal(t, int64(3), count(roundAt(2)))
+	require.Equal(t, int64(2), count(roundAt(3)), "the bound itself is not counted")
+	require.Equal(t, int64(0), count(roundAt(6)))
+}
+
+// A confirmation deletes the copies of the listed seats in older rounds
+// only, older as bytes: a later round, another seat and the confirmed
+// round itself keep theirs.
+func TestDeleteOlderCopiesTouchesOnlyListedSeatsOfOlderRounds(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	// Stored out of their order: the later round first.
+	fixture.attested(t, roundAt(0xf0), hash, fixtureSeats()...)
+	fixture.attested(t, roundAt(0x0f), hash, fixtureSeats()...)
+	fixture.attested(t, roundAt(0x20), hash, fixtureSeats()...)
+
+	var deleted int64
+
+	fixture.do(t, func(ctx context.Context) error {
+		var err error
+		deleted, err = store.backups.DeleteOlderCopies(ctx, fixture.account, roundAt(0x20),
+			[]string{"Z-seat", "a-seat"})
+
+		return err
+	})
+	require.Equal(t, int64(2), deleted)
+
+	require.Equal(t, []string{"b-seat"}, fixture.seatsOf(t, roundAt(0x0f)))
+	require.Equal(t, fixtureSeats(), fixture.seatsOf(t, roundAt(0x20)))
+	require.Equal(t, fixtureSeats(), fixture.seatsOf(t, roundAt(0xf0)))
+
+	other := store.backupAccount(t, fixture.vault)
+	other.attested(t, roundAt(0x01), hash, "a-seat")
+	fixture.do(t, func(ctx context.Context) error {
+		_, err := store.backups.DeleteOlderCopies(ctx, fixture.account, roundAt(0xff), []string{"a-seat"})
+
+		return err
+	})
+	require.Equal(t, []string{"a-seat"}, other.seatsOf(t, roundAt(0x01)), "another account keeps its copies")
+}
+
+// Rounds holding no copy go, except the started round, the round kept and
+// the newest the account's record names as confirmed.
+func TestDeleteEmptyRoundsKeepsTheStartedAndTheNewestConfirmed(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	fixture.attested(t, roundAt(2), hash, "a-seat")
+	fixture.confirm(t, roundAt(2))
+	fixture.attested(t, roundAt(3), hash, "a-seat")
+	fixture.confirm(t, roundAt(3))
+	fixture.attested(t, roundAt(4), hash, "a-seat", "b-seat")
+	fixture.attested(t, roundAt(5), hash, "a-seat")
+	fixture.confirm(t, roundAt(5))
+	fixture.start(t, roundAt(6), hash)
+
+	fixture.do(t, func(ctx context.Context) error {
+		err := store.backups.PutAccount(ctx, backup.AccountRounds{
+			AccountID: fixture.account, VaultID: fixture.vault.VaultID, GreatestRoundID: roundAt(6),
+			ConfirmedRoundID: null.From(roundAt(3)), ConfirmedTarget: null.From("target"),
+		})
+		if err != nil {
+			return err
+		}
+
+		_, err = store.backups.DeleteOlderCopies(ctx, fixture.account, roundAt(5), []string{"a-seat"})
+
+		return err
+	})
+
+	var deleted int64
+
+	fixture.do(t, func(ctx context.Context) error {
+		var err error
+		deleted, err = store.backups.DeleteEmptyRounds(ctx, fixture.account, roundAt(5))
+
+		return err
+	})
+	require.Equal(t, int64(1), deleted, "only the round 2 holds no copy and is not protected")
+
+	_, found := fixture.round(t, roundAt(2))
+	require.False(t, found)
+
+	for _, kept := range []ids.RoundID{roundAt(3), roundAt(4), roundAt(5), roundAt(6)} {
+		_, found = fixture.round(t, kept)
+		require.True(t, found, "round %s is kept", kept)
+	}
+
+	require.Equal(t, []string{"b-seat"}, fixture.seatsOf(t, roundAt(4)))
+}
+
+// A key entry rewritten after its round was stored changes the set the
+// round names: the round no longer loads, for the worker nor the API.
+func TestARoundWhoseKeySetWasAlteredDoesNotLoad(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	fixture.attested(t, roundAt(2), hash, "a-seat")
+	fixture.confirm(t, roundAt(2))
+
+	_, err := store.owner.Exec(t.Context(),
+		`UPDATE backup_round_keys SET public_key = $1 WHERE account_id = $2 AND seat = 'b-seat'`,
+		fixedBytes(0x66, 65), fixture.account.UUID())
+	require.NoError(t, err)
+
+	err = fixture.try(t, func(ctx context.Context) error {
+		_, _, roundErr := store.backups.Round(ctx, fixture.account, roundAt(2))
+
+		return roundErr
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	err = store.apiUnit.DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		_, roundsErr := store.apiBackups.ConfirmedRounds(ctx, fixture.vault.VaultID)
+
+		return roundsErr
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+}
+
+// A pin is written once per account and seat: the first share stays.
+func TestAPinIsKeptAsFirstWritten(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+
+	fixture.pin(t, "a-seat")
+
+	fixture.do(t, func(ctx context.Context) error {
+		pinned, err := store.backups.InsertPin(ctx, backup.Pin{
+			AccountID: fixture.account, Seat: "a-seat", OwnPublicShare: fixedBytes(0x09, 33), PinnedAt: store.now,
+		})
+		require.False(t, pinned)
+
+		return err
+	})
+
+	pins, err := store.backups.Pins(t.Context(), fixture.account)
+	require.NoError(t, err)
+	require.Equal(t, []backup.Pin{{
+		AccountID: fixture.account, Seat: "a-seat", OwnPublicShare: fixedBytes(0x03, 33), PinnedAt: store.now,
+	}}, pins)
+}
+
+// An account stays in its vault, and a row that breaks a byte bound is
+// refused as a storage failure with nothing written.
+func TestBackupRowsKeepTheirBounds(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	other := store.acceptedVault(t)
+
+	err := store.tryWorker(t, other.VaultID, func(ctx context.Context) error {
+		return store.backups.PutAccount(ctx, backup.AccountRounds{
+			AccountID: fixture.account, VaultID: other.VaultID, GreatestRoundID: roundAt(9),
+		})
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	stored, _, err := store.backups.Account(t.Context(), fixture.account)
+	require.NoError(t, err)
+	require.Equal(t, fixture.vault.VaultID, stored.VaultID)
+	require.Equal(t, roundAt(1), stored.GreatestRoundID)
+
+	oversized := fixture.started(roundAt(2), hashOf("version one"))
+	oversized.OwnCopy.Canonical = fixedBytes(0xc0, backup.MaxShareBackupCanonicalBytes+1)
+	err = fixture.try(t, func(ctx context.Context) error { return store.backups.InsertRound(ctx, oversized) })
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	postgresError, ok := errorsAsPg(err)
+	require.True(t, ok)
+	require.Equal(t, "backup_rounds_own_copy_canonical_check", postgresError.ConstraintName)
+	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_rounds`))
+}
+
+// The API reads the restorability facts: the held issues of a vault, its
+// own included, and its confirmed rounds with their key sets, held seats and
+// certificate files. It cannot read a copy.
+func TestTheAPIRoleReadsRestorabilityFacts(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	accepted := store.acceptedVault(t)
+	self := ids.NewSignerID()
+	peer := ids.NewSignerID()
+
+	require.True(t, store.insertKey(t, ownKey(accepted.VaultID, 1, store.now)))
+	require.True(t, store.insertKey(t, ownKey(accepted.VaultID, 2, store.now)))
+
+	seen := seenKey(accepted.VaultID, peer, 3, store.now)
+	seen.HeldIssues = []uint64{2, 3}
+	store.putSeen(t, seen)
+
+	held := store.backupAccount(t, accepted)
+	notHeld := store.backupAccount(t, accepted)
+	hash := hashOf("version one")
+
+	held.attested(t, roundAt(2), hash, "a-seat", "Z-seat")
+	held.confirm(t, roundAt(2))
+	held.attested(t, roundAt(3), hash, "a-seat")
+
+	withFile := notHeld.started(roundAt(4), hash)
+	withFile.CertificateFile = []byte("certificate file")
+	notHeld.do(t, func(ctx context.Context) error { return store.backups.InsertRound(ctx, withFile) })
+	notHeld.attest(t, roundAt(4), "b-seat")
+	notHeld.confirm(t, roundAt(4))
+
+	var (
+		issues    backup.HeldIssues
+		confirmed []backup.ConfirmedRound
+	)
+
+	require.NoError(t, store.apiUnit.DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		var err error
+
+		issues, err = store.apiKeys.HeldIssues(ctx, accepted.VaultID, self)
+		if err != nil {
+			return err
+		}
+
+		confirmed, err = store.apiBackups.ConfirmedRounds(ctx, accepted.VaultID)
+
+		return err
+	}))
+
+	require.Equal(t, backup.HeldIssues{self: {1, 2}, peer: {2, 3}}, issues)
+
+	want := []backup.ConfirmedRound{
+		{
+			AccountID: held.account, RoundID: roundAt(2), VaultHash: hash, Keys: held.keySet(hash).Entries,
+			Seats: []string{"Z-seat", "a-seat"}, CertificateFile: nil,
+		},
+		{
+			AccountID: notHeld.account, RoundID: roundAt(4), VaultHash: hash, Keys: notHeld.keySet(hash).Entries,
+			Seats: []string{"b-seat"}, CertificateFile: []byte("certificate file"),
+		},
+	}
+	if want[0].AccountID.Compare(want[1].AccountID) > 0 {
+		want[0], want[1] = want[1], want[0]
+	}
+
+	require.Equal(t, want, confirmed)
+
+	_, err := store.apiBackups.Copies(t.Context(), held.account, roundAt(2))
+	postgresError, ok := errorsAsPg(err)
+	require.True(t, ok, "a copy is not the API's to read: %v", err)
+	require.Equal(t, insufficientPrivilegeCode, postgresError.Code)
+
+	keyless := store.acceptedVault(t)
+
+	var none backup.HeldIssues
+
+	require.NoError(t, store.apiUnit.DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		var readErr error
+		none, readErr = store.apiKeys.HeldIssues(ctx, keyless.VaultID, self)
+
+		return readErr
+	}))
+	require.Empty(t, none, "a vault without keys holds no issues")
+}
+
+const insufficientPrivilegeCode = "42501"
+
+func errorsAsPg(err error) (*pgconn.PgError, bool) {
+	return errors.AsType[*pgconn.PgError](err)
+}

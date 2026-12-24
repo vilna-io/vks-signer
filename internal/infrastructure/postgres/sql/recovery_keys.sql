@@ -1,0 +1,123 @@
+-- The node's own recovery keys and the newest announcement it verified from
+-- each other holder of a vault.
+
+-- A key is stored once per vault and issue; a second insert of the issue is
+-- the answer that the key exists. A public key used for another issue of the
+-- vault is not swallowed: it fails the statement.
+-- name: RecoveryKeyInsert :execrows
+INSERT INTO recovery_keys (
+    vault_id,
+    issue,
+    public_key,
+    sealed_private_key,
+    announcement_canonical,
+    announcement_signature,
+    created_at
+) VALUES (
+    sqlc.arg('vault_id'),
+    sqlc.arg('issue'),
+    sqlc.arg('public_key'),
+    sqlc.arg('sealed_private_key'),
+    sqlc.arg('announcement_canonical'),
+    sqlc.arg('announcement_signature'),
+    sqlc.arg('created_at')
+)
+ON CONFLICT (vault_id, issue) DO NOTHING;
+
+-- name: RecoveryKeyFindNewest :one
+SELECT *
+FROM recovery_keys
+WHERE vault_id = sqlc.arg('vault_id')
+ORDER BY issue DESC
+LIMIT 1;
+
+-- The issues of the node's own keys of a vault. The API reads it too, so it
+-- names only the columns that role is granted.
+-- name: RecoveryKeySelectIssues :many
+SELECT issue
+FROM recovery_keys
+WHERE vault_id = sqlc.arg('vault_id')
+ORDER BY issue;
+
+-- The vaults the node holds a seat in through a final version and has no
+-- recovery key for: the first version accepted, or a later one joined, the
+-- seat not given up and the vault not restored from a backup. A vault the
+-- caller already tried is passed over; the oldest created come first.
+-- name: RecoveryKeySelectVaultsWithout :many
+SELECT a.vault_id
+FROM vaults AS a
+WHERE a.state IN ('accepted', 'joined')
+  AND a.membership = 'member'
+  AND NOT a.restored_from_backup
+  AND NOT EXISTS (SELECT 1 FROM recovery_keys AS k WHERE k.vault_id = a.vault_id)
+  AND NOT (a.vault_id::text = ANY (sqlc.arg('tried')::text[]))
+ORDER BY a.created_at, a.vault_id
+LIMIT sqlc.arg('page_limit')::bigint;
+
+-- One page of the vaults the node holds a key for, after a vault id; the
+-- caller reads the pages in turn.
+-- name: RecoveryKeySelectVaultsWith :many
+SELECT DISTINCT vault_id
+FROM recovery_keys
+WHERE vault_id > sqlc.arg('after')
+ORDER BY vault_id
+LIMIT sqlc.arg('page_limit')::bigint;
+
+-- name: RecoveryKeySeenSelectByVault :many
+SELECT *
+FROM recovery_keys_seen
+WHERE vault_id = sqlc.arg('vault_id')
+ORDER BY signer_id;
+
+-- The held issues of every announcement seen in a vault. The API reads it,
+-- so it names only the columns that role is granted.
+-- name: RecoveryKeySeenSelectHeld :many
+SELECT signer_id, held_issues
+FROM recovery_keys_seen
+WHERE vault_id = sqlc.arg('vault_id')
+ORDER BY signer_id;
+
+-- One row per vault and signer: a newer announcement replaces the row in
+-- place.
+-- name: RecoveryKeySeenUpsert :exec
+INSERT INTO recovery_keys_seen (
+    vault_id,
+    signer_id,
+    issue,
+    public_key,
+    held_issues,
+    announcement_canonical,
+    announcement_signature,
+    raised_at,
+    conflict_recorded_at,
+    updated_at
+) VALUES (
+    sqlc.arg('vault_id'),
+    sqlc.arg('signer_id'),
+    sqlc.arg('issue'),
+    sqlc.arg('public_key'),
+    sqlc.arg('held_issues'),
+    sqlc.arg('announcement_canonical'),
+    sqlc.arg('announcement_signature'),
+    sqlc.arg('raised_at'),
+    sqlc.narg('conflict_recorded_at'),
+    now()
+)
+ON CONFLICT (vault_id, signer_id) DO UPDATE
+SET issue = EXCLUDED.issue,
+    public_key = EXCLUDED.public_key,
+    held_issues = EXCLUDED.held_issues,
+    announcement_canonical = EXCLUDED.announcement_canonical,
+    announcement_signature = EXCLUDED.announcement_signature,
+    raised_at = EXCLUDED.raised_at,
+    conflict_recorded_at = EXCLUDED.conflict_recorded_at,
+    updated_at = EXCLUDED.updated_at;
+
+-- A conflict is recorded once per vault and signer.
+-- name: RecoveryKeySeenMarkConflict :execrows
+UPDATE recovery_keys_seen
+SET conflict_recorded_at = sqlc.arg('recorded_at'),
+    updated_at = sqlc.arg('recorded_at')
+WHERE vault_id = sqlc.arg('vault_id')
+  AND signer_id = sqlc.arg('signer_id')
+  AND conflict_recorded_at IS NULL;
