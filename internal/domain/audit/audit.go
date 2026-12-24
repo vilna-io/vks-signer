@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bytes"
+	"slices"
 	"time"
 
 	"github.com/gokern/null"
@@ -74,6 +75,21 @@ import (
 //
 //go:generate go tool go-enum --values
 type EventType string
+
+// RecordedOnceTypes are the event types the chain records once per fact,
+// however often the frame that carries the fact is redelivered: an event of
+// one of them is found by its type and payload hash. The storage indexes
+// exactly these types, so a type joins this set together with the index and
+// the statement that find it.
+func RecordedOnceTypes() []EventType {
+	return []EventType{EventTypeAccountRefusedMaxAccounts}
+}
+
+// RecordedOnce reports whether the chain records events of this type once
+// per fact.
+func (t EventType) RecordedOnce() bool {
+	return slices.Contains(RecordedOnceTypes(), t)
+}
 
 // Subject names what one event is about: the vault and the account a decision
 // or ceremony touched. Both identifiers are optional — an event about neither

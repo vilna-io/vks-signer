@@ -780,7 +780,8 @@ func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
 // The tables of transfers are the signer process's alone, and the API holds
 // no grant on them. A history row is never rewritten or deleted. A try is
 // admitted, replaced, aborted and swept, and only its attestation is ever
-// written after it was stored; an answer is stored and goes with its try.
+// written after it was stored; an answer is stored and goes only with its
+// try.
 //
 //nolint:tparallel // Subtests deliberately share one connection.
 func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
@@ -803,7 +804,7 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 		},
 		"transfer_answers": {
 			apiRole:    {},
-			signerRole: {selects: true, insert: allColumns(t, owner, "transfer_answers"), delete: true},
+			signerRole: {selects: true, insert: allColumns(t, owner, "transfer_answers")},
 		},
 	})
 }

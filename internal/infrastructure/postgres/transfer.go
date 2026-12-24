@@ -107,7 +107,10 @@ func (r *TransferRepo) HasTries(ctx context.Context, accountID ids.AccountID) (b
 }
 
 // PutTry stores a try and reports whether it did: false when the account
-// already has a try at the key epoch, which is left as it is. An attempt id
+// already has a try at the key epoch, which is left as it is. Only the
+// account and key epoch arbitrate the conflict, so a repeat of the same try
+// is answered false rather than ErrAttemptReused only because the caller's
+// vault row lock keeps a concurrent insert of it out. An attempt id
 // the node stores for another account or key epoch is transfer.ErrAttemptReused
 // and stores nothing; the unit cannot run further statements and the caller
 // ends it.

@@ -3,6 +3,10 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -140,7 +145,8 @@ func TestATryIsOnePerAccountAndEpoch(t *testing.T) {
 	require.False(t, has)
 }
 
-// A try's answers go with it.
+// A try's answers go with it when the signer process deletes the try: the
+// process holds no DELETE on the answers, and the cascade removes them.
 func TestDeletingATryTakesItsAnswers(t *testing.T) {
 	t.Parallel()
 
@@ -348,10 +354,74 @@ func TestTheAPIRoleReadsNoTransferRow(t *testing.T) {
 	require.True(t, store.putTry(t, value))
 
 	_, _, err := store.apiTries.Try(t.Context(), value.AccountID, value.KeyEpoch)
-	require.ErrorIs(t, err, errorz.StorageFailure, "the API process read a try")
+	requirePermissionDenied(t, err, "the API process read a try")
 
 	_, _, err = store.apiTries.Answer(t.Context(), value.AccountID, value.KeyEpoch, "seat-2")
-	require.ErrorIs(t, err, errorz.StorageFailure, "the API process read an answer")
+	requirePermissionDenied(t, err, "the API process read an answer")
+}
+
+// requirePermissionDenied asserts that the database refused the statement
+// for want of a privilege.
+func requirePermissionDenied(t *testing.T, err error, message string) {
+	t.Helper()
+
+	postgresError, ok := errorsAsPg(err)
+	require.True(t, ok, "%s: %v", message, err)
+	require.Equal(t, "42501", postgresError.Code, message)
+}
+
+// The event types the chain records once per fact are exactly what the
+// storage can find by type and payload: each is covered by the predicate of
+// the index and by the type list of the statement that reads it, and the two
+// lists are the same.
+func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+
+	var predicate string
+	require.NoError(t, testDB.owner.QueryRow(t.Context(), `
+		SELECT pg_get_expr(i.indpred, i.indrelid)
+		FROM pg_index AS i
+		JOIN pg_class AS c ON c.oid = i.indexrelid
+		WHERE c.relname = 'audit_events_transfer_payload_idx'`).Scan(&predicate))
+
+	indexed := quotedNames(predicate)
+
+	source, err := os.ReadFile(filepath.Join("sql", "audit_events.sql"))
+	require.NoError(t, err)
+
+	_, statement, found := strings.Cut(string(source), "-- name: AuditEventFindByTypeAndPayload")
+	require.True(t, found, "the statement is not in sql/audit_events.sql")
+
+	statement, _, _ = strings.Cut(statement, ";")
+	_, list, found := strings.Cut(statement, "event_type IN (")
+	require.True(t, found, "the statement names no type list")
+
+	list, _, _ = strings.Cut(list, ")")
+	searched := quotedNames(list)
+
+	for _, eventType := range audit.RecordedOnceTypes() {
+		require.Contains(t, indexed, string(eventType),
+			"the predicate of audit_events_transfer_payload_idx is behind: it does not cover %s", eventType)
+		require.Contains(t, searched, string(eventType),
+			"the type list of AuditEventFindByTypeAndPayload is behind: it does not name %s", eventType)
+	}
+
+	require.ElementsMatch(t, indexed, searched,
+		"the index predicate and the statement's type list name different types")
+}
+
+// quotedNames lists the single-quoted names in text, in order.
+func quotedNames(text string) []string {
+	matches := regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(text, -1)
+	names := make([]string, 0, len(matches))
+
+	for _, match := range matches {
+		names = append(names, match[1])
+	}
+
+	return names
 }
 
 // An account the node holds no row of counts once against the limit however

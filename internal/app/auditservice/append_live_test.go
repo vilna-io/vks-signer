@@ -93,8 +93,8 @@ func TestAnAppendRolledBackLeavesNoLink(t *testing.T) {
 
 // An event of a once-per-fact type is found by its type and payload hash,
 // and when the pair occurs more than once the earliest link answers. A pair
-// of another payload, or of a type outside the once-per-fact set, is not
-// found.
+// of another payload is not found, and a type outside the once-per-fact set
+// is refused rather than answered as absent.
 func TestAnAuditEventIsFoundByItsTypeAndPayload(t *testing.T) {
 	t.Parallel()
 
@@ -127,12 +127,14 @@ func TestAnAuditEventIsFoundByItsTypeAndPayload(t *testing.T) {
 	require.False(t, ok)
 
 	_, ok, err = repo.FindByTypeAndPayload(t.Context(), audit.EventTypeHubPaired, payload)
-	require.NoError(t, err)
-	require.False(t, ok, "an event outside the once-per-fact types was found")
+	require.ErrorIs(t, err, postgres.ErrEventTypeNotRecordedOnce,
+		"a type outside the once-per-fact set was answered as absent")
+	require.False(t, ok)
 }
 
 // Concurrent appends of one type and payload hash add one link between them,
 // and every call answers with that link; another payload hash adds its own.
+// A type outside the once-per-fact set is refused and appends nothing.
 func TestAppendIfAbsentAppendsOncePerTypeAndPayload(t *testing.T) {
 	t.Parallel()
 
@@ -187,6 +189,15 @@ func TestAppendIfAbsentAppendsOncePerTypeAndPayload(t *testing.T) {
 
 		return err
 	}))
+	require.Equal(t, int64(2), live.count(t, "SELECT count(*) FROM audit_events"))
+
+	err := live.manager.Do(t.Context(), func(ctx context.Context) error {
+		_, appendErr := live.service.AppendIfAbsent(
+			ctx, audit.Subject{}, audit.EventTypeHubPaired, payload, time.Now().UTC())
+
+		return appendErr
+	})
+	require.Error(t, err, "a type outside the once-per-fact set was appended")
 	require.Equal(t, int64(2), live.count(t, "SELECT count(*) FROM audit_events"))
 }
 

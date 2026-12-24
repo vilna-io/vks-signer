@@ -90,10 +90,10 @@ func (c *Chain) AppendIfLatestDiffers(
 // is already on the chain, whatever its subject, and answers with that event
 // when one is. It records a fact once however often the frame that carries
 // it is redelivered. The check runs under the chain lock, so two concurrent
-// calls for one pair append one link. The event type must be one the
-// storage finds by type and payload (restore_part_issued, share_restored,
-// account_refused_max_accounts), and the payload hash must name the fact:
-// an empty one is refused.
+// calls for one pair append one link. The event type must be one of
+// audit.RecordedOnceTypes, the types the storage finds by type and payload,
+// and the payload hash must name the fact: anything else is refused and
+// appends nothing.
 func (c *Chain) AppendIfAbsent(
 	ctx context.Context,
 	subject audit.Subject,
@@ -101,6 +101,10 @@ func (c *Chain) AppendIfAbsent(
 	payloadHash string,
 	occurredAt time.Time,
 ) (*audit.Event, error) {
+	if !eventType.RecordedOnce() {
+		return nil, werr.Wrapf(errorz.BackendFailure, "audit event type %q is not recorded once per fact", eventType)
+	}
+
 	if payloadHash == "" {
 		return nil, werr.Wrapf(errorz.AuditPayloadHashInvalid, "an append once per fact needs a payload hash")
 	}
