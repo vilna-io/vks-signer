@@ -320,6 +320,7 @@ func TestEveryInboundClassIsMapped(t *testing.T) {
 				frame := &relayv1.HubFrame{}
 				frame.SetAccountManifest(relayv1.AccountManifest_builder{
 					AccountId: id[:], AttemptId: id[:], KeyEpoch: new(uint64(0)),
+					ManifestCanonical: []byte("account-manifest"),
 				}.Build())
 
 				return frame

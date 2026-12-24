@@ -127,6 +127,25 @@ type Histories interface {
 	Record(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Recorded, error)
 }
 
+// TransferManifest is an account manifest above key epoch zero as the
+// worker hands it to the transfer admission: the account and attempt the
+// frame names, the manifest's exact bytes and the base key epoch the frame
+// names beside it.
+type TransferManifest struct {
+	AccountID    ids.AccountID
+	AttemptID    ids.AttemptID
+	Manifest     []byte
+	BaseKeyEpoch uint64
+}
+
+// Transfers admits the try a transfer's account manifest asks for, without
+// key generation, and answers what that came to: nothing set for an
+// admitted try or a manifest the signer cannot judge yet, and a refusal
+// otherwise.
+type Transfers interface {
+	AdmitManifest(ctx context.Context, manifest TransferManifest) (transfer.Outcome, error)
+}
+
 // RestoreAnnouncement says whether this build announces share restore. It is
 // a type of its own so that the composition root provides it by name.
 type RestoreAnnouncement bool
@@ -205,13 +224,15 @@ type Worker struct {
 	execution      AttemptExecution
 	closer         Closer
 	histories      Histories
+	transfers      Transfers
 	relay          *Relay
 	chains         chain.Set
 	now            func() time.Time
 
 	// restoreAnnounced says whether this build announces share restore. Until
-	// it does, a certificate of an account this signer never admitted is
-	// refused, as it is by a signer that takes no part in transfers.
+	// it does, a certificate of an account this signer never admitted and an
+	// account manifest above key epoch zero are refused, as they are by a
+	// signer that takes no part in transfers.
 	restoreAnnounced bool
 
 	// vaultFrames counts the vault-version frames not taken as ordinary
@@ -234,6 +255,7 @@ type Dependencies struct {
 	Execution      AttemptExecution
 	Closer         Closer
 	Histories      Histories
+	Transfers      Transfers
 	Relay          *Relay
 	Chains         chain.Set
 	Now            func() time.Time
@@ -254,6 +276,7 @@ func New(deps Dependencies) *Worker {
 		execution:      deps.Execution,
 		closer:         deps.Closer,
 		histories:      deps.Histories,
+		transfers:      deps.Transfers,
 		relay:          deps.Relay,
 		chains:         deps.Chains,
 		now:            deps.Now,

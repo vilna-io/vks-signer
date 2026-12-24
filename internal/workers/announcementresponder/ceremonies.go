@@ -22,6 +22,11 @@ import (
 // account window, then adopts the announced DKG attempt and persists its result.
 // Admission owns suite, capacity and vault-exclusivity checks inside its
 // transaction; native computation remains behind the execution interface.
+//
+// While this build announces share restore, a manifest above key epoch zero
+// is a transfer of an existing account and goes to the transfer admission
+// instead (transferManifest); nothing of it reaches key generation. Without
+// the capability it keeps the key generation path, which refuses it.
 func (w *Worker) accountManifest(
 	ctx context.Context,
 	frame announcement,
@@ -42,6 +47,10 @@ func (w *Worker) accountManifest(
 	// hash the frame has no field for.
 	control := frame.forAccount(manifest.AccountID, manifest.Hash(), manifest.KeyEpoch)
 
+	if manifest.KeyEpoch > 0 && w.restoreAnnounced {
+		return w.transferManifest(ctx, control)
+	}
+
 	accepted, err := w.vaultManifestOf(ctx, manifest.VaultHash)
 	if err != nil {
 		return nil, err
@@ -53,6 +62,27 @@ func (w *Worker) accountManifest(
 	}
 
 	return w.runDKG(ctx, accepted, manifest, control, live)
+}
+
+// transferManifest hands a transfer's account manifest to the transfer
+// admission. An admitted try, and a manifest the signer cannot judge yet,
+// are answered with no frame: the kept holder has nothing to send, the new
+// holder waits for its bundle, and the Hub sends an unjudged manifest again.
+// A refusal is the error frame its reason names.
+func (w *Worker) transferManifest(ctx context.Context, control announcement) (*pairing.SignerFrame, error) {
+	outcome, err := w.transfers.AdmitManifest(ctx, TransferManifest{
+		AccountID: control.AccountID, AttemptID: control.AttemptID,
+		Manifest: control.Canonical, BaseKeyEpoch: control.BaseKeyEpoch,
+	})
+	if err != nil {
+		return nil, werr.Wrapf(err, "admitting the transfer")
+	}
+
+	if outcome.Refusal != nil {
+		return transferRefusal(*outcome.Refusal, control), nil
+	}
+
+	return nil, nil //nolint:nilnil // an admitted or unjudged transfer is not answered.
 }
 
 // checkAnnouncedBinding refuses an announcement whose own correlation fields

@@ -2,6 +2,9 @@
 // account's key to a later version of its vault, in the worker. Histories
 // keeps the final certificates of accounts the node holds no state of, as
 // the base a later transfer of such an account to this node starts from.
+// Transfers admits a try of a transfer: one per account and key epoch, with
+// the node's role in it, counted against the node's account limit when the
+// node holds no row of the account.
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own
@@ -11,10 +14,11 @@
 // transfer.Recorded answer, never an error; an error is the node's own
 // failure, after which the same frame is handled again from the start.
 //
-// A certificate is verified in one consistent read, outside any unit. The
-// unit that stores it locks the vault row first and judges the vault again on
-// what it reads under the lock, so a certificate is never kept for a vault
-// state that moved meanwhile.
+// A certificate or a try is judged in one consistent read, outside any unit.
+// The unit that stores it locks the vault row first and judges again on what
+// it reads under the lock, so nothing is kept for a vault state that moved
+// meanwhile. A unit takes its locks in one order: the vault row, the settings
+// row, the account row, a try row.
 //
 // Kind: noun service.
 package transferservice

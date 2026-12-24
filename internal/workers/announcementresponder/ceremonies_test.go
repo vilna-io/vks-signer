@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
@@ -662,19 +665,20 @@ func TestAnAccountManifestAnnouncedUnderAnotherKeyEpochIsRefusedBeforeAdmission(
 	require.Empty(t, self.evidence.recorded, "a contradictory announcement recorded a security event")
 }
 
-// An account manifest above key epoch zero names a later key of an account,
-// which this signer never generates. Whatever the Hub sends -- epoch 1, or one
-// past what any column could store -- for an account the signer does not hold
-// and for one it holds and activated alike, the answer is the stale-attempt
-// refusal naming the announced attempt, and the signer writes nothing: no
-// account, no epoch, no attempt, no share, no audit event and no security
-// evidence, so a known account is not answered as a reused identifier.
+// Without the restore capability, an account manifest above key epoch zero
+// names a later key of an account this signer takes no part in moving.
+// Whatever the Hub sends -- epoch 1, or one past what any column could store
+// -- for an account the signer does not hold and for one it holds and
+// activated alike, the answer is the stale-attempt refusal naming the
+// announced attempt, and the signer writes nothing: no account, no epoch, no
+// attempt, no share, no audit event and no security evidence, so a known
+// account is not answered as a reused identifier.
 //
 // It runs on the product path over real databases, because "nothing" is a
 // statement about rows.
 //
 //nolint:paralleltest // three throwaway databases per test; see product_live_test.go.
-func TestAnAccountManifestAboveKeyEpochZeroIsRefusedAndLeavesNothing(t *testing.T) {
+func TestWithoutTheRestoreCapabilityAManifestAboveKeyEpochZeroIsRefused(t *testing.T) {
 	live := newLiveVault(t)
 	live.runKeyGeneration(t, ids.AttemptID(uuid.Must(uuid.NewV7())))
 	live.activate(t)
@@ -711,6 +715,129 @@ func TestAnAccountManifestAboveKeyEpochZeroIsRefusedAndLeavesNothing(t *testing.
 				"a refused manifest for %s at key epoch %d wrote a row", name, epoch)
 		}
 	}
+}
+
+// With the restore capability, an account manifest above key epoch zero is
+// a transfer: it goes to the transfer admission with the frame's account and
+// attempt, the manifest's bytes and the base key epoch it names, and nothing
+// of a key generation runs or is written. An admitted try is answered with no
+// frame.
+//
+//nolint:paralleltest // three throwaway databases per test; see product_live_test.go.
+func TestAManifestAboveKeyEpochZeroGoesToTheTransfer(t *testing.T) {
+	live := newLiveVault(t)
+	live.runKeyGeneration(t, ids.AttemptID(uuid.Must(uuid.NewV7())))
+	live.activate(t)
+
+	signer := live.signers[0]
+	transfers := new(fakeTransfers)
+	worker := signer.restoreWorker(transfers)
+	before := ceremonyRows(t, signer)
+
+	manifest := live.accountM
+	manifest.KeyEpoch = 1
+	require.NoError(t, manifest.Validate())
+
+	attempt := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	control := live.keyGenerationStart(attempt)
+	control.Canonical = manifest.Canonical()
+	control.KeyEpoch = 1
+	control.BaseKeyEpoch = 0
+
+	frame, err := worker.Announce(t.Context(), control, nil)
+	require.NoError(t, err)
+	require.Nil(t, frame, "an admitted try is answered with no frame")
+
+	require.Equal(t, []workersannouncementresponder.TransferManifest{{
+		AccountID: ids.AccountID(live.accountID), AttemptID: attempt, Manifest: manifest.Canonical(), BaseKeyEpoch: 0,
+	}}, transfers.calls())
+	require.Equal(t, before, ceremonyRows(t, signer), "a transfer's manifest wrote a key generation row")
+}
+
+// A transfer the admission refuses is answered with the error frame its
+// reason names, an elapsed window as an expired attempt.
+func TestARefusedTransferIsAnsweredWithItsErrorFrame(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		refusal transfer.Refusal
+		code    pairing.ErrorCode
+	}{
+		{transfer.Refusal{Expired: false, Reason: transfer.ReasonOverLimit}, pairing.ErrorStaleAttempt},
+		{transfer.Refusal{Expired: true, Reason: transfer.ReasonExpired}, pairing.ErrorAttemptExpired},
+	} {
+		self := newRestoreHarness(t)
+		sample := newFixture(t)
+		self.transfers.outcome = transfer.Outcome{Refusal: &tc.refusal}
+
+		attempt := attemptID(t)
+		control := sample.accountManifestControl(attempt)
+		manifest := sample.accountM
+		manifest.KeyEpoch = 2
+		control.Canonical = manifest.Canonical()
+		control.KeyEpoch = 2
+
+		refusal := requireRefusal(t, self.announce(t, control), tc.code)
+		require.Equal(t, attempt, refusal.AttemptID)
+		require.Equal(t, manifest.Hash(), string(refusal.AccountManifestHash))
+		require.NotEmpty(t, refusal.Message)
+		require.Empty(t, self.admissions.started, "a transfer reached key generation admission")
+	}
+}
+
+// With the restore capability, an account manifest at key epoch zero is
+// still a key generation: the transfer admission is never asked.
+func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {
+	t.Parallel()
+
+	self := newRestoreHarness(t)
+	sample := newFixture(t)
+	withAcceptedVault(self, sample)
+
+	attempt := attemptID(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.admissions.attempt = sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStatePending)
+
+	attestation := sample.keyAttestation(t, attempt)
+	self.runDKG(t, workersannouncementresponder.DKGResult{Attestation: attestation}, nil)
+	begin := self.begin(t)
+	succeeded := sample.attemptRow(attempt, account.AttemptKindDKG, account.AttemptStateSucceeded)
+	succeeded.ResponseBytes = artifact.SignedResponse(attestation).Encode()
+	self.ceremonies.EXPECT().Succeed(mock.Anything, mock.Anything).Return(succeeded, nil).Once()
+
+	frame := self.announce(t, sample.accountManifestControl(attempt))
+
+	requireResponse(t, frame, pairing.ResponseKeyAttestation)
+	require.Equal(t, attempt, waittest.Within(t, begin, recordWait, "the attempt was never begun"))
+	require.Len(t, self.admissions.started, 1)
+	require.Empty(t, self.transfers.calls(), "a key generation was handed to the transfer admission")
+}
+
+// fakeTransfers records every manifest the worker hands the transfer
+// admission and answers each with outcome.
+type fakeTransfers struct {
+	mu sync.Mutex
+
+	outcome   transfer.Outcome
+	manifests []workersannouncementresponder.TransferManifest
+}
+
+func (f *fakeTransfers) AdmitManifest(
+	_ context.Context, manifest workersannouncementresponder.TransferManifest,
+) (transfer.Outcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.manifests = append(f.manifests, manifest)
+
+	return f.outcome, nil
+}
+
+func (f *fakeTransfers) calls() []workersannouncementresponder.TransferManifest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.manifests)
 }
 
 // ceremonyRows counts every table an account manifest could write to.

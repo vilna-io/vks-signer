@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -260,20 +261,29 @@ func decodeHeartbeatFrame(wire *relayv1.Heartbeat) (pairing.HubFrame, error) {
 // interprets those bytes -- that is domain/artifact's job -- but they are what
 // reaches the worker seam, and the hash the coalescing key needs is derived
 // from them rather than announced beside them.
+//
+// The manifest is held to its bound before anything decodes or hashes it. A
+// manifest past it, or none at all, is refused with the announcement's
+// correlation and without the manifest, so the refusal names the attempt and
+// nothing half-read travels inland. A transfer's manifest names the base key
+// epoch it starts from beside it.
 func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, error) {
 	accountID, accountErr := decodeUUID(wire.GetAccountId(), "account_id")
 	attemptID, attemptErr := decodeUUID(wire.GetAttemptId(), "attempt_id")
+	manifest, manifestErr := boundedArtifact(
+		wire.GetManifestCanonical(), account.MaxManifestCanonicalBytes, "manifest_canonical")
 
 	//nolint:exhaustruct_v5 // an account manifest announcement names no quorum and carries no acceptances.
 	return controlFrame(pairing.Control{
 		Class:          pairing.ControlAccountManifest,
-		Canonical:      wire.GetManifestCanonical(),
+		Canonical:      manifest,
 		AccountID:      ids.AccountID(accountID),
 		AttemptID:      ids.AttemptID(attemptID),
 		KeyEpoch:       wire.GetKeyEpoch(),
+		BaseKeyEpoch:   wire.GetBaseKeyEpoch(),
 		StartsAtUnixMs: wire.GetStartsAtUnixMs(),
 		DeadlineUnixMs: wire.GetAttemptDeadlineUnixMs(),
-	}), foldComplaints(accountErr, attemptErr)
+	}), foldComplaints(accountErr, attemptErr, manifestErr)
 }
 
 // foldComplaints classifies malformed fields inside a known frame class without
@@ -1027,8 +1037,8 @@ func decodeBackupCertificate(wire *relayv1.AccountCertificate) (*pairing.Certifi
 // contract accepts sixteen zero bytes, which name nothing, and so does
 // nothing here.
 func decodeRoundIDs(rawAccount, rawRound []byte) (ids.AccountID, ids.RoundID, error) {
-	account, err := uuid.FromBytes(rawAccount)
-	if err != nil || account == uuid.Nil {
+	accountID, err := uuid.FromBytes(rawAccount)
+	if err != nil || accountID == uuid.Nil {
 		return ids.AccountID{}, ids.RoundID{}, undecodable("account_id names no account")
 	}
 
@@ -1037,7 +1047,7 @@ func decodeRoundIDs(rawAccount, rawRound []byte) (ids.AccountID, ids.RoundID, er
 		return ids.AccountID{}, ids.RoundID{}, undecodable("round_id names no round")
 	}
 
-	return ids.AccountID(account), ids.RoundID(round), nil
+	return ids.AccountID(accountID), ids.RoundID(round), nil
 }
 
 // backupFrame is a decoded backup frame as the tagged union carries it.

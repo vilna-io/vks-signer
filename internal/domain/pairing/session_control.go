@@ -39,8 +39,13 @@ type Control struct {
 	AccountID       ids.AccountID
 	AttemptID       ids.AttemptID
 	KeyEpoch        uint64
-	StartsAtUnixMs  int64
-	DeadlineUnixMs  int64
+	// BaseKeyEpoch is, for an account manifest of a transfer, the key epoch
+	// of the base the Hub starts the transfer from. It is zero for every
+	// other announcement. It never makes the signer act: it can only refuse
+	// a manifest whose base is not the one the signer holds.
+	BaseKeyEpoch   uint64
+	StartsAtUnixMs int64
+	DeadlineUnixMs int64
 	// AccountManifestHash is the closure's own binding: the manifest hash the
 	// Hub closes the account under, as the string the Hub compares. It is a
 	// field rather than an artifact reference because the closure carries no
@@ -107,7 +112,8 @@ type ControlKey string
 
 // IdentityDigest is the digest of WHICH DUE CONTROL this announcement is: the
 // class, the artifact bytes, the acceptances, the quorum, and the correlation
-// axes -- account, attempt and key epoch -- plus, for a closure, the manifest
+// axes -- account, attempt, key epoch and the base key epoch a transfer's
+// manifest names -- plus, for a closure, the manifest
 // hash it binds the statement to, and for a vault revision class the whole of
 // its arm: a notice's manifest, outcome and decisions, a lineage's vault and
 // every version with its decisions, an own-decision list's vault and every
@@ -153,6 +159,7 @@ func (c Control) IdentityDigest() [sha256.Size]byte {
 	account, attempt := c.AccountID.UUID(), c.AttemptID.UUID()
 	sum.fields(account[:], attempt[:])
 	sum.scalar(c.KeyEpoch)
+	sum.scalar(c.BaseKeyEpoch)
 
 	// The closure's manifest binding follows. Without it two closures
 	// of one account would coalesce into one queue slot, and a second closure

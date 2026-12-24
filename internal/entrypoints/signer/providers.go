@@ -360,6 +360,37 @@ func ProvideHistories(histories *transferservice.Histories) workersannouncementr
 	return histories
 }
 
+// ProvideTransfersParams composes the transfer admission's dependencies: the
+// history it starts a transfer of an account without state from, the tries
+// it stores, the settings it counts accounts against and the audit chain a
+// try refused at the account limit is recorded on.
+func ProvideTransfersParams(
+	manager *postgres.Manager,
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	accounts *postgres.AccountRepo,
+	certificates *postgres.CertificateRepo,
+	histories *postgres.HistoryRepo,
+	recorder *transferservice.Histories,
+	tries *postgres.TransferRepo,
+	settings *postgres.SettingsRepo,
+	auditChain *auditservice.Chain,
+	custodian *keyprotector.SignerCustodian,
+	now func() time.Time,
+) transferservice.TransfersParams {
+	return transferservice.TransfersParams{
+		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Certificates: certificates,
+		Histories: histories, Recorder: recorder, Tries: tries, Settings: settings, Auditor: auditChain,
+		Signer: custodian, Now: now,
+	}
+}
+
+// ProvideTransfers binds the transfer admission to the announcement
+// responder's port.
+func ProvideTransfers(transfers *transferservice.Transfers) workersannouncementresponder.Transfers {
+	return transfersAdapter{transfers: transfers}
+}
+
 // ProvideRestoreAnnounced tells the announcement responder whether the hello
 // announces share restore: a certificate of an account the node never
 // admitted is kept as history only then.

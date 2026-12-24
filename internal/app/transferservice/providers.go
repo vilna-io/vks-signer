@@ -1,6 +1,7 @@
 package transferservice
 
 import (
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
@@ -10,6 +11,10 @@ var (
 	_ VaultLocker   = (*postgres.VaultRepo)(nil)
 	_ Versions      = (*postgres.VaultVersionRepo)(nil)
 	_ AccountReader = (*postgres.AccountRepo)(nil)
+	_ Certificates  = (*postgres.CertificateRepo)(nil)
+	_ Settings      = (*postgres.SettingsRepo)(nil)
+	_ TryStore      = (*postgres.TransferRepo)(nil)
 	_ HistoryStore  = (*postgres.HistoryRepo)(nil)
+	_ Auditor       = (*auditservice.Chain)(nil)
 	_ Signer        = (*keyprotector.SignerCustodian)(nil)
 )

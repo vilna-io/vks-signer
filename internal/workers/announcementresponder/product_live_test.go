@@ -92,6 +92,9 @@ type liveSigner struct {
 	accounts     *accountservice.Lifecycle
 	worker       *workersannouncementresponder.Worker
 	relay        *workersannouncementresponder.Relay
+	// dependencies are the worker's, for a test that composes another
+	// worker over the same signer.
+	dependencies workersannouncementresponder.Dependencies
 }
 
 // The identity capabilities, signing with this signer's own key.
@@ -157,6 +160,18 @@ func (s *liveSigner) OpenEnvelope(
 	_ context.Context, value *envelope.Envelope, sender coreidentity.PublicKey,
 ) ([]byte, error) {
 	return envelope.Open(value, sender, s.encPrivate)
+}
+
+// restoreWorker is the signer's worker as a build that announces share
+// restore composes it, admitting transfers through transfers.
+func (s *liveSigner) restoreWorker(
+	transfers workersannouncementresponder.Transfers,
+) *workersannouncementresponder.Worker {
+	dependencies := s.dependencies
+	dependencies.Transfers = transfers
+	dependencies.RestoreAnnounced = true
+
+	return workersannouncementresponder.New(dependencies)
 }
 
 // participant is how the vault manifest pins this signer: by its id and two
@@ -380,7 +395,7 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Now:      productNow,
 	})
 
-	self.worker = workersannouncementresponder.New(workersannouncementresponder.Dependencies{
+	self.dependencies = workersannouncementresponder.Dependencies{
 		Vaults:         vaultservice.NewAnnouncements(manager, vaultRepo, auditor, self, productNow),
 		AcceptedVaults: versionRepo,
 		Accounts:       self.ceremonies,
@@ -394,7 +409,8 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Relay:        self.relay,
 		Chains:       testChains,
 		Now:          productNow,
-	})
+	}
+	self.worker = workersannouncementresponder.New(self.dependencies)
 
 	// The COMPOSED plane, exactly as the runtime reaches it: an inbound
 	// envelope goes to Worker.Deliver, which is what also records the attempt

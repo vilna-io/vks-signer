@@ -97,6 +97,9 @@ func Wire(
 		ProvideHistoriesParams,
 		transferservice.NewHistories,
 		ProvideHistories,
+		ProvideTransfersParams,
+		transferservice.NewTransfers,
+		ProvideTransfers,
 		ProvideRestoreAnnounced,
 	))
 }
