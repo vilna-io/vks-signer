@@ -8,11 +8,11 @@ const (
 	// MaxUnconfirmedRounds is how many attested rounds of an account's
 	// current vault version the node stores, whatever their order against
 	// the newest round it confirmed. Once that many hold copies, a start of
-	// a further round of the version is refused (RefusalRoundLimit) until a
-	// confirmation confirms or empties one of them: a confirmed round is not
-	// counted, and a round left without a copy is deleted. An honest hub spends at
-	// most four rounds per account and version, so it does not reach the
-	// limit.
+	// a further round of the version is refused (RefusalRoundLimit) until
+	// one of them is confirmed or left without a copy: a confirmed round is
+	// not counted, and a round left without a copy is deleted. The limit is
+	// the node's own bound and does not depend on how many rounds a hub
+	// starts.
 	MaxUnconfirmedRounds = 8
 
 	// IssueRaiseInterval is the shortest time, by the node's clock, between

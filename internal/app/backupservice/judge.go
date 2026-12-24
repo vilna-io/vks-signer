@@ -167,9 +167,9 @@ func currentFor(memory vault.Memory, vaultHash string, self ids.SignerID) (vault
 // confirmed one: a confirmed list need not name every seat, and an older
 // attested round keeps the copies of the seats it does not name. Once
 // MaxUnconfirmedRounds attested rounds of the version hold copies, the node
-// takes no further round of that version for the account until a
-// confirmation confirms or empties one of them. An account whose backup record names
-// another vault is refused.
+// takes no further round of that version for the account until one of
+// them is confirmed or left without a copy. An account whose backup record
+// names another vault is refused.
 func (r *Rounds) roundAdmitted(
 	ctx context.Context, frame pairing.BackupFrame, vaultID ids.VaultID, vaultHash string, now time.Time,
 ) error {
