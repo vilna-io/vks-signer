@@ -371,8 +371,12 @@ func (v *mpcVault) laterVersion(t *testing.T, status vault.VersionStatus) vault.
 	manifest.Change = artifacts.ChangeReplacement
 	manifest.Participants = slices.Clone(v.vault.Participants)
 
+	// A first version of the first layout names no seats, so each holder
+	// takes the seat its signer id names; one that names seats keeps them.
 	for i := range manifest.Participants {
-		manifest.Participants[i].Seat = artifacts.NewSeat(manifest.Participants[i].SignerID)
+		if manifest.Participants[i].Seat == "" {
+			manifest.Participants[i].Seat = artifacts.NewSeat(manifest.Participants[i].SignerID)
+		}
 	}
 
 	require.NoError(t, manifest.Validate())

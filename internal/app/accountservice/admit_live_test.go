@@ -192,7 +192,7 @@ func newAdmitLive(t *testing.T, ceiling int) *admitLive {
 		barrier:  barrier,
 	}
 
-	live.vaultHash = seedAcceptedVault(t, handle, manager)
+	live.vaultHash = seedAcceptedVault(t, handle, manager, liveVaultManifest())
 
 	return live
 }
@@ -249,10 +249,11 @@ func liveFingerprint(seed byte) coreidentity.Fingerprint {
 // seedAcceptedVault writes the one foundation every account below stands on.
 // The accepted shape carries the manager's decision bundle, which the schema's
 // lifecycle CHECK requires and which the admission gate reads as consent.
-func seedAcceptedVault(t *testing.T, handle postgres.Handle, manager *postgres.Manager) string {
+func seedAcceptedVault(
+	t *testing.T, handle postgres.Handle, manager *postgres.Manager, manifest artifacts.VaultManifest,
+) string {
 	t.Helper()
 
-	manifest := liveVaultManifest()
 	require.NoError(t, manifest.Validate())
 
 	now := liveNow()
@@ -316,7 +317,23 @@ func (*admitLive) manifestFor(t *testing.T, vaultHash string) artifacts.AccountM
 func (l *admitLive) anotherVault(t *testing.T) string {
 	t.Helper()
 
-	return seedAcceptedVault(t, l.handle, l.manager)
+	return seedAcceptedVault(t, l.handle, l.manager, liveVaultManifest())
+}
+
+// seatedVault seeds an accepted vault whose first version is a created
+// version of the second layout, each participant on a seat of its own.
+func (l *admitLive) seatedVault(t *testing.T) string {
+	t.Helper()
+
+	manifest := liveVaultManifest()
+	manifest.Version = artifacts.VaultManifestVersion2
+	manifest.Change = artifacts.ChangeCreated
+
+	for i := range manifest.Participants {
+		manifest.Participants[i].Seat = artifacts.NewSeat(uuid.Must(uuid.NewV7()))
+	}
+
+	return seedAcceptedVault(t, l.handle, l.manager, manifest)
 }
 
 // The ceiling under a race. Two DIFFERENT manifests arrive at once with one
@@ -551,16 +568,22 @@ func TestKeyGenerationUnderAnEarlierVersionIsRefused(t *testing.T) {
 	require.Equal(t, int64(1), live.count(t), "a refused admission created an account")
 }
 
-// A later version is of the second layout, and a vault whose current final
-// version is one takes no new account: an account naming that version is
-// refused although it is the current final version, in a vault this signer
-// accepted and in one it joined.
-func TestKeyGenerationUnderALayoutTwoVersionIsRefused(t *testing.T) {
+// A key is generated under the node's current final version whatever its
+// layout or depth: a first version that names seats, and a later version over
+// a first version of either layout, in a vault this signer accepted and in one
+// it joined. The other guards hold under the second layout as they do under
+// the first: a version that is no longer current, a vault this signer was
+// replaced in and a roster naming a removed participant are refused.
+func TestKeyGenerationRunsUnderTheCurrentVersionOfAnyLayout(t *testing.T) {
 	t.Parallel()
 
 	live := newAdmitLive(t, 1000)
-	later := live.laterVersion(t, live.vaultHash, vault.VersionStatusFinal, 0)
-	require.Equal(t, artifacts.VaultManifestVersion2, later.Manifest.Version)
+
+	seated := live.seatedVault(t)
+	overFirstLayout := live.laterVersion(t, live.vaultHash, vault.VersionStatusFinal, 0)
+	superseded := live.seatedVault(t)
+	overSeated := live.laterVersion(t, superseded, vault.VersionStatusFinal, 0)
+	require.Equal(t, artifacts.VaultManifestVersion2, overSeated.Manifest.Version)
 
 	joined := live.joinedVault(t)
 	joinedRow, found, err := postgres.NewVaultRepo(live.handle).GetByVaultHash(t.Context(), joined)
@@ -572,16 +595,41 @@ func TestKeyGenerationUnderALayoutTwoVersionIsRefused(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, onChain)
 
-	for name, currentHash := range map[string]string{
-		"an accepted vault": later.VaultHash,
-		"a joined vault":    joinedCurrent.VaultHash,
+	admitted := map[string]string{
+		"a first version that names seats":                seated,
+		"a later version over a first-layout version":     overFirstLayout.VaultHash,
+		"a later version over a version that names seats": overSeated.VaultHash,
+		"the version a joined vault was joined with":      joinedCurrent.VaultHash,
+	}
+
+	for name, currentHash := range admitted {
+		created, err := live.service.Admit(t.Context(), live.manifestFor(t, currentHash))
+		require.NoError(t, err, "the current version took no account: %s", name)
+		require.Equal(t, account.StateProvisioning, created.State, name)
+	}
+
+	require.Equal(t, int64(len(admitted)), live.count(t))
+
+	replaced := live.seatedVault(t)
+	replacedRow, found, err := postgres.NewVaultRepo(live.handle).GetByVaultHash(t.Context(), replaced)
+	require.NoError(t, err)
+	require.True(t, found)
+	live.giveUpSeat(t, replacedRow.VaultID)
+
+	removing := live.seatedVault(t)
+	live.removeParticipant(t, removing, 1)
+
+	for name, named := range map[string]string{
+		"a first version that names seats, no longer current": superseded,
+		"a vault this signer was replaced in":                 replaced,
+		"a roster naming a removed participant":               removing,
 	} {
-		_, err := live.service.Admit(t.Context(), live.manifestFor(t, currentHash))
-		require.ErrorIs(t, err, errorz.VaultStateInvalid, "the current version of %s took an account", name)
+		_, err := live.service.Admit(t.Context(), live.manifestFor(t, named))
+		require.ErrorIs(t, err, errorz.VaultStateInvalid, "%s took an account", name)
 		require.ErrorContains(t, err, "not this signer's current one")
 	}
 
-	require.Zero(t, live.count(t), "a refused admission created an account")
+	require.Equal(t, int64(len(admitted)), live.count(t), "a refused admission created an account")
 }
 
 // A node a final version replaced holds no seat in the vault, and the vault
@@ -617,53 +665,40 @@ func TestKeyGenerationNamingARemovedParticipantIsRefusedAtAdmission(t *testing.T
 	t.Parallel()
 
 	live := newAdmitLive(t, 1000)
+	live.removeParticipant(t, live.vaultHash, 1)
 
-	vaults := postgres.NewVaultRepo(live.handle)
-	versions := postgres.NewVaultVersionRepo(live.handle)
-
-	row, found, err := vaults.GetByVaultHash(t.Context(), live.vaultHash)
-	require.NoError(t, err)
-	require.True(t, found)
-
-	gone := row.Manifest.Participants[1]
-
-	require.NoError(t, live.manager.Do(t.Context(), func(ctx context.Context) error {
-		_, _, lockErr := vaults.GetLockByVaultID(ctx, row.VaultID)
-		if lockErr != nil {
-			return lockErr
-		}
-
-		return versions.AddRemoved(ctx, row.VaultID, []vault.RemovedParticipant{{
-			SignerID: ids.SignerID(gone.SignerID), IdentityFingerprint: gone.IdentityKeyFingerprint,
-			EncryptionFingerprint: gone.EncryptionKeyFingerprint,
-			RemovedByVaultHash:    artifact.Hash([]byte("the version that removed it")),
-		}}, liveNow())
-	}))
-
-	_, err = live.service.Admit(t.Context(), live.manifestFor(t, live.vaultHash))
+	_, err := live.service.Admit(t.Context(), live.manifestFor(t, live.vaultHash))
 	require.ErrorIs(t, err, errorz.VaultStateInvalid)
 	require.ErrorContains(t, err, "not this signer's current one")
 
 	require.Zero(t, live.count(t), "a refused admission created an account")
 }
 
-// A conflict between two final versions of one depth leaves the vault with a
-// later version as its current final one, so the vault takes no new account
-// under any version: the conflict itself refuses nothing here.
-func TestKeyGenerationInAVaultWithAConflictIsRefused(t *testing.T) {
+// A conflict between two final versions of one depth leaves the node's own
+// version the vault's current final one, and the conflict itself refuses
+// nothing: an account naming the node's own version is admitted, one naming
+// the first version is refused as one naming any earlier version is, and one
+// naming the conflicting version is unknown, since that version is not on the
+// node's chain.
+func TestKeyGenerationInAVaultWithAConflictRunsUnderTheCurrentVersion(t *testing.T) {
 	t.Parallel()
 
 	live := newAdmitLive(t, 1000)
 	own := live.laterVersion(t, live.vaultHash, vault.VersionStatusFinal, 0)
-	live.recordConflict(t, own)
+	conflicting := live.recordConflict(t, own)
 
-	for _, named := range []string{live.vaultHash, own.VaultHash} {
-		_, err := live.service.Admit(t.Context(), live.manifestFor(t, named))
-		require.ErrorIs(t, err, errorz.VaultStateInvalid)
-		require.ErrorContains(t, err, "not this signer's current one")
-	}
+	_, err := live.service.Admit(t.Context(), live.manifestFor(t, live.vaultHash))
+	require.ErrorIs(t, err, errorz.VaultStateInvalid)
+	require.ErrorContains(t, err, "not this signer's current one")
+
+	_, err = live.service.Admit(t.Context(), live.manifestFor(t, conflicting))
+	require.ErrorIs(t, err, errorz.VaultNotFound)
 
 	require.Zero(t, live.count(t), "a refused admission created an account")
+
+	created, err := live.service.Admit(t.Context(), live.manifestFor(t, own.VaultHash))
+	require.NoError(t, err)
+	require.Equal(t, account.StateProvisioning, created.State)
 }
 
 // An account naming a vault version off this signer's chain — a later
@@ -724,8 +759,12 @@ func (l *admitLive) laterVersion(t *testing.T, firstHash string, status vault.Ve
 	manifest.CreatedAtUnixMs += time.Duration(nonce * int(time.Minute)).Milliseconds()
 	manifest.Participants = slices.Clone(parent.Manifest.Participants)
 
+	// A first version of the first layout names no seats, so each holder
+	// takes the seat its signer id names; one that names seats keeps them.
 	for i := range manifest.Participants {
-		manifest.Participants[i].Seat = artifacts.NewSeat(manifest.Participants[i].SignerID)
+		if manifest.Participants[i].Seat == "" {
+			manifest.Participants[i].Seat = artifacts.NewSeat(manifest.Participants[i].SignerID)
+		}
 	}
 
 	require.NoError(t, manifest.Validate())
@@ -867,6 +906,34 @@ func (l *admitLive) joinedVault(t *testing.T) string {
 	return first
 }
 
+// removeParticipant records that a version of the vault with firstHash
+// removed its participant at index.
+func (l *admitLive) removeParticipant(t *testing.T, firstHash string, index int) {
+	t.Helper()
+
+	vaults := postgres.NewVaultRepo(l.handle)
+	versions := postgres.NewVaultVersionRepo(l.handle)
+
+	row, found, err := vaults.GetByVaultHash(t.Context(), firstHash)
+	require.NoError(t, err)
+	require.True(t, found)
+
+	gone := row.Manifest.Participants[index]
+
+	require.NoError(t, l.manager.Do(t.Context(), func(ctx context.Context) error {
+		_, _, lockErr := vaults.GetLockByVaultID(ctx, row.VaultID)
+		if lockErr != nil {
+			return lockErr
+		}
+
+		return versions.AddRemoved(ctx, row.VaultID, []vault.RemovedParticipant{{
+			SignerID: ids.SignerID(gone.SignerID), IdentityFingerprint: gone.IdentityKeyFingerprint,
+			EncryptionFingerprint: gone.EncryptionKeyFingerprint,
+			RemovedByVaultHash:    artifact.Hash([]byte("the version that removed it")),
+		}}, liveNow())
+	}))
+}
+
 // giveUpSeat records that a final version of the vault replaced this signer.
 func (l *admitLive) giveUpSeat(t *testing.T, vaultID ids.VaultID) {
 	t.Helper()
@@ -889,8 +956,8 @@ func (l *admitLive) giveUpSeat(t *testing.T, vaultID ids.VaultID) {
 }
 
 // recordConflict records that another version of own's depth claims to be
-// final beside it.
-func (l *admitLive) recordConflict(t *testing.T, own vault.Version) {
+// final beside it, and answers the other version's hash.
+func (l *admitLive) recordConflict(t *testing.T, own vault.Version) string {
 	t.Helper()
 
 	conflicting := own.Manifest
@@ -918,4 +985,6 @@ func (l *admitLive) recordConflict(t *testing.T, own vault.Version) {
 
 		return err
 	}))
+
+	return conflicting.Hash()
 }

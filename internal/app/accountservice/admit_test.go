@@ -491,22 +491,41 @@ func TestAdmitRefusesAMalformedManifest(t *testing.T) {
 	require.ErrorIs(t, err, errorz.AccountManifestInvalid)
 }
 
-// The key epoch is an untrusted uint64 on the wire and a signed int64 in every
-// column that stores it. vks-core's own Validate bounds neither, so the door
-// does: an epoch past MaxInt64 is a permanent input defect, refused with the
-// manifest's own code before anything is read or written -- not left to wrap
-// into a negative epoch the schema's CHECK rejects as a storage fault.
-func TestAdmitRefusesAKeyEpochItCannotStore(t *testing.T) {
+// A key epoch above zero names a later key of an existing account, which this
+// signer never generates. The door refuses it with the manifest's own code
+// before the stored account is read, for an account this signer does not
+// hold and for one it does alike, also past MaxInt64 where the epoch could
+// not be stored either: nothing is created and nothing is recorded, and a
+// manifest that differs from the stored one only in its epoch is not
+// answered as a conflict.
+func TestAdmitRefusesAKeyEpochAboveZero(t *testing.T) {
 	t.Parallel()
 
 	harness := newAdmitHarness(vault.StateAccepted, 1000)
-	manifest := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
-	manifest.KeyEpoch = math.MaxInt64 + 1
-	require.NoError(t, manifest.Validate(), "the bound is this door's own, not vks-core's")
+	held := liveManifest(ids.AccountID(uuid.Must(uuid.NewV7())))
+	harness.vaults.vault = admittedVault(held.VaultHash, vault.StateAccepted)
 
-	_, err := harness.service.Admit(t.Context(), manifest)
-	require.ErrorIs(t, err, errorz.AccountManifestInvalid)
-	require.Empty(t, harness.accounts.stored, "a manifest refused at the door created an account")
+	_, err := harness.service.Admit(t.Context(), held)
+	require.NoError(t, err)
+
+	for _, epoch := range []uint64{1, math.MaxInt64 + 1} {
+		for name, manifest := range map[string]artifacts.AccountManifest{
+			"an unknown account": liveManifest(ids.AccountID(uuid.Must(uuid.NewV7()))),
+			"a held account":     held,
+		} {
+			manifest.VaultHash = held.VaultHash
+			manifest.KeyEpoch = epoch
+			require.NoError(t, manifest.Validate(), "the refusal is this door's own, not vks-core's")
+
+			_, err := harness.service.Admit(t.Context(), manifest)
+			require.ErrorIs(t, err, errorz.AccountManifestInvalid, "%s at key epoch %d", name, epoch)
+			require.NotErrorIs(t, err, errorz.AccountImmutableMismatch, "%s at key epoch %d", name, epoch)
+		}
+	}
+
+	require.Len(t, harness.accounts.stored, 1, "a manifest refused at the door created an account")
+	require.Equal(t, 1, harness.accounts.epochs, "a manifest refused at the door created an epoch")
+	require.Len(t, harness.auditor.events, 1, "a manifest refused at the door was recorded")
 }
 
 // A vault runs one key generation at a time. A second

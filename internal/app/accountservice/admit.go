@@ -88,11 +88,25 @@ func (s *Lifecycle) AdmitInTransaction(
 		)
 	}
 
-	// The one structural rule vks-core does not carry: the key epoch is an
-	// untrusted uint64 on the wire and a signed int64 in every column that
-	// stores it. Refused here, as an input defect, rather than left to wrap
-	// into a negative epoch the database's own CHECK would reject as a storage
-	// fault the Hub redelivers forever.
+	// A key epoch above zero names a later key of an existing account, which
+	// this signer never generates. It is refused before the stored account is
+	// read, so a held account is not answered as a conflict and an unknown one
+	// is not admitted; artifact.CheckAccountManifest refuses it on the ceremony
+	// path before admission is reached, and this line keeps every other door
+	// to admission the same.
+	if manifest.KeyEpoch > 0 {
+		return nil, nil, werr.Wrapf(
+			errorz.AccountManifestInvalid,
+			"the account manifest names key epoch %d; this signer generates keys only at epoch zero",
+			manifest.KeyEpoch,
+		)
+	}
+
+	// The key epoch is an untrusted uint64 on the wire and a signed int64 in
+	// every column that stores it. The refusal above covers every epoch this
+	// bound does; the bound stays so that the cast below never wraps an epoch
+	// into a negative one the database's own CHECK would reject as a storage
+	// fault the Hub redelivers forever, whatever epochs are admitted.
 	if manifest.KeyEpoch > math.MaxInt64 {
 		return nil, nil, werr.Wrapf(
 			errorz.AccountManifestInvalid,
@@ -199,12 +213,11 @@ func (s *Lifecycle) admittedVault(
 }
 
 // currentVersion admits a new account only under the vault's current final
-// version, and only while that version is of the first layout
+// version, of either manifest layout and at any depth
 // (vault.AdmitsKeyGeneration). An account under an earlier version of the
 // vault — the first version of a vault this signer joined later included,
 // one it never took part in — would get its key from holders the vault no
-// longer has. Once a holder of the vault was replaced, its current final
-// version is of the later layout and the vault takes no new account.
+// longer has.
 //
 // Nor does a vault this signer no longer holds a seat in, or a version whose
 // roster names a participant this signer knows was removed from the vault:

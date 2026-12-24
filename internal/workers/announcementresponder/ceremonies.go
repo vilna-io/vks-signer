@@ -119,6 +119,10 @@ func checkAccountManifest(
 			"this account manifest's window has elapsed", control)
 	}
 
+	if errors.Is(err, artifact.ErrKeyEpochUnsupported) {
+		return refuse(pairing.ErrorStaleAttempt, "this account manifest cannot be admitted", control)
+	}
+
 	return refuse(pairing.ErrorStaleAttempt,
 		"this account manifest does not name a vault this signer has accepted", control)
 }

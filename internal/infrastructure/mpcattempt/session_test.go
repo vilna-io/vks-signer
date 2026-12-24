@@ -322,35 +322,88 @@ func TestAReplacedNodeTakesPartInNoSessionOfItsVault(t *testing.T) {
 }
 
 // TestKeyGenerationRunsOnlyUnderTheCurrentVersion checks that a key
-// generation starts only under the vault's current final version of the first
-// layout, also for an account admitted while its version was current: once a
-// later version is final, the account's key generation is refused before any
-// peer is resolved, as is one under the later version itself.
+// generation starts under the vault's current final version whatever its
+// layout or depth -- a first version that names seats, a later version over a
+// first version of either layout -- and under no other: an account admitted
+// while the first version was current is refused once a later version is
+// final, before any peer is resolved.
 func TestKeyGenerationRunsOnlyUnderTheCurrentVersion(t *testing.T) {
 	t.Parallel()
 
-	for _, names := range []string{"the first version", "the later version"} {
-		for _, state := range []vault.State{vault.StateAccepted, vault.StateJoined} {
-			t.Run(string(state)+" vault, account of "+names, func(t *testing.T) {
-				t.Parallel()
-
-				live := newMPCVault(t)
-				live.parties[0].bindings.vault.State = state
-				later := live.laterVersion(t, vault.VersionStatusFinal)
-
-				if names == "the later version" {
-					live.nameVersion(t, later.VaultHash)
+	for _, seated := range []bool{false, true} {
+		for _, names := range []string{"the first version", "the later version", "the current first version"} {
+			for _, state := range []vault.State{vault.StateAccepted, vault.StateJoined} {
+				// A first version is current only in a vault this signer
+				// accepted, and only while no later version is final.
+				if names == "the current first version" && state == vault.StateJoined {
+					continue
 				}
 
-				party := newSessionParty(t, live)
-				err := sessions()[0].run(t, party, nil)
+				root := "a first-layout"
+				if seated {
+					root = "a seated"
+				}
 
-				require.ErrorIs(t, err, mpc.ErrManifestMismatch)
-				require.Zero(t, party.lookups.Load(), "the directory was asked before the key generation was refused")
-				require.Empty(t, party.order.taken(), "a refused key generation resolved peers or started computing")
-			})
+				t.Run(root+" "+string(state)+" vault, account of "+names, func(t *testing.T) {
+					t.Parallel()
+
+					live := newMPCVault(t)
+					if seated {
+						live.seatFirstVersion(t)
+					}
+
+					live.parties[0].bindings.vault.State = state
+
+					if names != "the current first version" {
+						later := live.laterVersion(t, vault.VersionStatusFinal)
+						if names == "the later version" {
+							live.nameVersion(t, later.VaultHash)
+						}
+					}
+
+					party := newSessionParty(t, live)
+					err := sessions()[0].run(t, party, nil)
+
+					if names == "the first version" {
+						require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+						require.Zero(t, party.lookups.Load(),
+							"the directory was asked before the key generation was refused")
+						require.Empty(t, party.order.taken(),
+							"a refused key generation resolved peers or started computing")
+
+						return
+					}
+
+					require.NoError(t, err, "a key generation under the current version was refused")
+					require.NotEmpty(t, party.order.taken(), "the key generation never started computing")
+				})
+			}
 		}
 	}
+}
+
+// seatFirstVersion makes the vault's first version, on every party, a created
+// version of the second layout in which each participant holds a seat of its
+// own, and the account name it.
+func (v *mpcVault) seatFirstVersion(t *testing.T) {
+	t.Helper()
+
+	v.vault.Version = artifacts.VaultManifestVersion2
+	v.vault.Change = artifacts.ChangeCreated
+	v.vault.AccessRule = v.vault.AccessRule.Canonicalize()
+	v.vault.Participants = slices.Clone(v.vault.Participants)
+
+	for i := range v.vault.Participants {
+		v.vault.Participants[i].Seat = artifacts.NewSeat(uuid.New())
+	}
+
+	require.NoError(t, v.vault.Validate())
+
+	for _, party := range v.parties {
+		party.bindings.vault = v.storedVault()
+	}
+
+	v.nameVersion(t, v.vault.Hash())
 }
 
 // replace stores, on every party, a final version 1 of the vault in which the

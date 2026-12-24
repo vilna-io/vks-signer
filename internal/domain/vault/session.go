@@ -1,10 +1,6 @@
 package vault
 
-import (
-	"github.com/vilna-io/vks-core/artifacts"
-
-	"github.com/vilna-io/vks-signer/internal/domain/ids"
-)
+import "github.com/vilna-io/vks-signer/internal/domain/ids"
 
 // Key shares never move between holders. A participant that a final version
 // of a vault removed still holds a working share of every account created
@@ -34,15 +30,14 @@ func FirstRemoved(signers []ids.SignerID, removed []RemovedParticipant) (ids.Sig
 // generated under the vault version with the hash, given the node's current
 // final version of the vault (isCurrent false when the vault has none).
 //
-// A key is generated only under the node's current final version: under an
-// earlier version it would give a share of a new account to the holders that
-// version had, including any a later version removed. And only under a
-// version of the first layout: once a holder of the vault was replaced, its
-// current final version is of the later layout, and the vault takes no new
-// account until accounts can move to the holders of a later version.
+// A key is generated only under the node's current final version, of either
+// manifest layout and at any depth: under an earlier version it would give a
+// share of a new account to the holders that version had, including any a
+// later version removed. The node's own seat and the participants it knows
+// were removed are judged beside this rule, by the caller and again by the
+// session.
 func AdmitsKeyGeneration(current Version, isCurrent bool, vaultHash string) bool {
-	return isCurrent && current.VaultHash == vaultHash &&
-		current.Manifest.Version == artifacts.VaultManifestVersion1
+	return isCurrent && current.VaultHash == vaultHash
 }
 
 func isRemoved(removed []RemovedParticipant, id ids.SignerID) bool {
