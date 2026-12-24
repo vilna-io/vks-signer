@@ -37,12 +37,20 @@ func (*Encoder) HubPairingInsert(value *pairing.HubPairing) sqlc.HubPairingInser
 }
 
 // VaultInsert stores a vault row with its first version and, when the row
-// holds one, the root entry of that version.
+// holds one, the root entry of that version: a first version of the row's
+// vault, the one the row stores.
 func (*Encoder) VaultInsert(value *vault.Vault) (sqlc.VaultInsertParams, error) {
 	var none sqlc.VaultInsertParams
 
-	if value.RootEntry != nil && value.RootEntry.Manifest.Hash() != value.VaultHash {
-		return none, werr.Wrapf(errorz.StorageFailure, "the root entry is not the first version it is stored with")
+	if value.RootEntry != nil {
+		err := firstVersionOf(value.RootEntry.Manifest, value.VaultID)
+		if err != nil {
+			return none, err
+		}
+
+		if value.RootEntry.Manifest.Hash() != value.VaultHash {
+			return none, werr.Wrapf(errorz.StorageFailure, "the root entry is not the first version it is stored with")
+		}
 	}
 
 	rootEntry, err := rootEntryFor(value.RootEntry)

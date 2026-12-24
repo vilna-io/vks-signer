@@ -2160,6 +2160,30 @@ func TestSetRootEntryRefusesAnotherRoot(t *testing.T) {
 	require.Nil(t, store.storedRootEntry(t, firstLayout.VaultID))
 }
 
+// A row whose root entry is the first version of another vault is refused
+// before anything is written, though the row's hash is the entry's.
+func TestARowWithTheRootEntryOfAnotherVaultIsRefused(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	entry := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour)).entry(t, store.now)
+
+	row := vault.NewJoining(entry, store.now)
+	row.VaultID = ids.VaultID(uuid.Must(uuid.NewV7()))
+
+	err := store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, insertErr := store.vaults.InsertJoining(ctx, row)
+
+		return insertErr
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	var rows int
+
+	require.NoError(t, store.owner.QueryRow(t.Context(), "SELECT count(*) FROM vaults").Scan(&rows))
+	require.Zero(t, rows, "a vault row was stored")
+}
+
 // A joining row holds the acceptances of the root it is created with, and
 // takes those of the root it replaces it with; a root of the first layout
 // leaves the column empty.
