@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,8 +62,8 @@ func copyTree(t *testing.T, from, to string) {
 	require.NoError(t, err)
 }
 
-// findings runs the check on the fixture and returns its exit code and the
-// module-relative file of every finding.
+// findings runs the check on the fixture and returns its exit code and every
+// finding with its file made module-relative.
 func findings(t *testing.T, name string) (int, []string) {
 	t.Helper()
 
@@ -73,7 +74,7 @@ func findings(t *testing.T, name string) (int, []string) {
 	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod", "GOPROXY=off", "CGO_ENABLED=0")
 	code := run([]string{"-dir", root, "./..."}, &out, &errs, env)
 
-	var files []string
+	var found []string
 
 	for line := range strings.SplitSeq(errs.String(), "\n") {
 		finding, isFinding := strings.CutPrefix(line, "  ")
@@ -81,63 +82,93 @@ func findings(t *testing.T, name string) (int, []string) {
 			continue
 		}
 
-		file, _, _ := strings.Cut(finding, ":")
+		file, rest, _ := strings.Cut(finding, ":")
 		rel, err := filepath.Rel(root, file)
 		require.NoError(t, err)
 
-		files = append(files, filepath.ToSlash(rel))
+		found = append(found, filepath.ToSlash(rel)+":"+rest)
 	}
 
-	return code, files
+	return code, found
+}
+
+// files are the distinct files of findings, sorted.
+func files(found []string) []string {
+	var out []string
+
+	for _, finding := range found {
+		file, _, _ := strings.Cut(finding, ":")
+		if !slices.Contains(out, file) {
+			out = append(out, file)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out
+}
+
+// requireFindingsIn checks that the fixture fails and that its findings are
+// in exactly the files named.
+func requireFindingsIn(t *testing.T, name string, want ...string) []string {
+	t.Helper()
+
+	code, found := findings(t, name)
+	require.Equal(t, exitFindings, code, found)
+
+	slices.Sort(want)
+	require.Equal(t, want, files(found), found)
+
+	return found
+}
+
+func requireNoFinding(t *testing.T, name string) {
+	t.Helper()
+
+	code, found := findings(t, name)
+	require.Equal(t, exitOK, code, found)
 }
 
 func TestTheProductShapeHasNoFinding(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "")
-	require.Equal(t, exitOK, code, files)
+	requireNoFinding(t, "")
 }
 
 func TestADecryptingCallOutsideItsFileIsAFinding(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "outside_call")
-	require.Equal(t, exitFindings, code)
-	require.ElementsMatch(t, []string{
+	requireFindingsIn(
+		t,
+		"outside_call",
 		"internal/app/transferservice/other.go",
 		"internal/infrastructure/cbmpc/other.go",
-	}, files)
+	)
 }
 
 func TestASecondCallerInTheAllowedFileIsAFinding(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "second_caller")
-	require.Equal(t, exitFindings, code)
-	require.Equal(t, []string{"internal/app/transferservice/restore.go"}, files)
+	found := requireFindingsIn(t, "second_caller", "internal/app/transferservice/restore.go")
+	require.Len(t, found, 1, "the first reference in its file is allowed")
 }
 
 func TestAMethodValueIsAReference(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "method_value")
-	require.Equal(t, exitFindings, code)
-	require.Equal(t, []string{"internal/app/transferservice/other.go"}, files)
+	requireFindingsIn(t, "method_value", "internal/app/transferservice/other.go")
 }
 
 func TestAnAliasedImportIsStillFound(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "aliased_import")
-	require.Equal(t, exitFindings, code)
-	require.Equal(t, []string{"internal/infrastructure/cbmpc/other.go"}, files)
+	requireFindingsIn(t, "aliased_import", "internal/infrastructure/cbmpc/other.go")
 }
 
 func TestTestFilesAreNotRead(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "test_file")
-	require.Equal(t, exitOK, code, files)
+	requireNoFinding(t, "test_file")
 }
 
 // The table names three binding functions; any other whose name marks a
@@ -145,65 +176,124 @@ func TestTestFilesAreNotRead(t *testing.T) {
 func TestAnyDecryptingFunctionOfTheBindingIsGuarded(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "binding_variants")
-	require.Equal(t, exitFindings, code)
-	require.Equal(t, []string{
-		"internal/infrastructure/cbmpc/hsm.go",
-		"internal/infrastructure/cbmpc/hsm.go",
-	}, files)
+	found := requireFindingsIn(t, "binding_variants", "internal/infrastructure/cbmpc/hsm.go")
+	require.Len(t, found, 2)
 }
 
 func TestAPortOfAnotherPackageIsAFinding(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "foreign_port")
-	require.Equal(t, exitFindings, code)
-	require.Equal(t, []string{"internal/app/other/port.go", "internal/app/other/port.go"}, files,
-		"the implicit and the explicit conversion")
+	found := requireFindingsIn(t, "foreign_port", "internal/app/other/port.go")
+	require.Len(t, found, 3, "the declaration, the implicit and the explicit conversion")
+}
 
-	code, files = findings(t, "foreign_port_in_provider")
-	require.Equal(t, exitOK, code, files)
+func TestAProviderMayConvertToItsPort(t *testing.T) {
+	t.Parallel()
+
+	requireNoFinding(t, "foreign_port_in_provider")
 }
 
 func TestAnEmbeddingWrapperIsAFinding(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "embedding_wrapper")
-	require.Equal(t, exitFindings, code)
-	require.Equal(t, []string{"internal/app/other/wrap.go"}, files)
+	requireFindingsIn(t, "embedding_wrapper", "internal/app/other/wrap.go")
 }
 
 func TestAPortConvertedToAnotherInterfaceIsAFinding(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "port_converted")
-	require.Equal(t, exitFindings, code)
-	require.Equal(t, []string{
-		"internal/app/transferservice/leak.go",
-		"internal/app/transferservice/leak.go",
-	}, files, "the port itself and a struct embedding it")
+	found := requireFindingsIn(t, "port_converted", "internal/app/transferservice/leak.go")
+	require.Len(t, found, 3, "the declaration, the port itself and a struct embedding it")
 }
 
 func TestATypeArgumentIsAConversion(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "type_argument")
-	require.Equal(t, exitFindings, code)
-	require.Equal(t, []string{"internal/app/other/generic.go"}, files)
+	requireFindingsIn(t, "type_argument", "internal/app/other/generic.go")
 }
 
-// The test-world package may convert; a package whose path merely starts
-// like it, and its parent, may not; and the reference rule holds in it too.
+// The test-world package may convert to the ports; a package whose path
+// merely starts like it, and its parent, may not; and the reference rule
+// holds in it too.
 func TestOnlyTheTestWorldPackageIsExempt(t *testing.T) {
 	t.Parallel()
 
-	code, files := findings(t, "test_world")
-	require.Equal(t, exitFindings, code)
-	require.ElementsMatch(t, []string{
+	requireFindingsIn(t, "test_world",
 		"internal/testutil/leak.go",
 		"internal/testutil/transfertestx/leak.go",
 		"internal/testutil/transfertest/call.go",
-	}, files)
+	)
+}
+
+// A value kept behind a port that names no guarded method, or kept as any,
+// cannot be asserted to a method set that holds one, by an assertion or a
+// type switch case; the transfer service's own ports cannot be asserted to
+// either; and no interface that holds one can be declared, embedded or
+// defined outside the ports.
+func TestNoMethodSetThatStandsForAGuardedMethodIsNamed(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{
+		"assert_from_port",
+		"assert_from_any",
+		"assert_to_port",
+		"type_switch",
+		"local_interface",
+		"embedded_interface",
+		"defined_interface",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			requireFindingsIn(t, name, "internal/app/backupservice/"+fixtureFile(t, name))
+		})
+	}
+}
+
+// fixtureFile is the one file a case adds under internal/app/backupservice.
+func fixtureFile(t *testing.T, name string) string {
+	t.Helper()
+
+	entries, err := os.ReadDir(filepath.Join("testdata", "cases", name, "internal", "app", "backupservice"))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+
+	return entries[0].Name()
+}
+
+// A call through an assertion is a finding of its own, beside the assertion.
+func TestACallThroughAnAssertedInterfaceIsAFinding(t *testing.T) {
+	t.Parallel()
+
+	found := requireFindingsIn(t, "assert_from_port", "internal/app/backupservice/escape.go")
+	require.True(t, slices.ContainsFunc(found, func(finding string) bool {
+		return strings.Contains(finding, "is called through an interface")
+	}), found)
+}
+
+func TestTheSameNameWithAnotherSignatureIsNoFinding(t *testing.T) {
+	t.Parallel()
+
+	requireNoFinding(t, "other_signature")
+}
+
+func TestAFileBehindABuildTagIsRead(t *testing.T) {
+	t.Parallel()
+
+	requireFindingsIn(t, "tagged", "internal/app/backupservice/tagged.go")
+}
+
+// The repository's own production files name the tags the second passes
+// load; the implicit platform tags are left out.
+func TestTheTreeBuildTagsAreFound(t *testing.T) {
+	t.Parallel()
+
+	tags, err := buildTags(filepath.Join("..", "..", ".."))
+	require.NoError(t, err)
+	require.Contains(t, tags, "qualification")
+	require.Contains(t, tags, "wireinject")
+	require.NotContains(t, tags, "linux")
+	require.NotContains(t, tags, "cgo")
 }
 
 func TestABrokenPackageIsAnError(t *testing.T) {

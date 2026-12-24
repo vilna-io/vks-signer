@@ -357,8 +357,11 @@ depends = ["cbmpc"]
 # A Go program for the reason lint:errwrap is one: it reads types. It reports a reference
 # to a decrypting or assembling call of the MPC binding, the adapter, the custodian or the
 # transfer service's ports outside the one file allowed to make it, a second reference in
-# that file, and a conversion that hands such a method to an interface with a method of its
-# name outside the two providers and the test-world package. Test files are not read.
+# that file, any other interface that holds such a method (by object, or by name and
+# signature) and any call or assertion through one, and a conversion that hands such a method
+# to an interface outside the two providers and the test-world package. It loads the module
+# once with the default build tags and once per other tag its production files name. Test
+# files are not read; the program's doc comment lists what it cannot see.
 run = "go run ./mise-tasks/lint/decrypt"
 
 [tasks."lint:entityliteral"]

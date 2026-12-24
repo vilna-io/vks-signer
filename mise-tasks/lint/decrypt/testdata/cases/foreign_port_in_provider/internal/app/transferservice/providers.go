@@ -5,15 +5,12 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 )
 
-type restorer interface{ RestoreShare() []byte }
-
 func ProvideTransferLibrary(b *cbmpc.Backend) Library {
-	var r restorer = b
+	var library Library = b
 
-	_ = restorer(b)
-	_ = r
+	_ = Library(b)
 
-	return b
+	return library
 }
 
 func ProvideTransferCustody(c *keyprotector.SignerCustodian) Custody { return c.Restore() }

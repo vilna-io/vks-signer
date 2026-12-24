@@ -18,6 +18,10 @@ import (
 // back: one secp256k1 scalar in fixed width.
 const restoredScalarLen = 32
 
+// uncompressedKeyLen is the length of an account key as account certificates
+// carry it: an uncompressed SEC1 secp256k1 point.
+const uncompressedKeyLen = 65
+
 // The restore calls below are the only calls in this signer that decrypt a
 // share backup or assemble key material out of one. They keep the rules of
 // the share backup calls (backup.go): the gate is taken for one library call
@@ -35,10 +39,13 @@ const restoredScalarLen = 32
 //     decryption alike: the caller verifies the copy with VerifyShare under
 //     the same label and own public share first, and both refusals are
 //     mpc.ErrPartsRefused;
-//   - the attachment checks only that the scalar belongs to the own public
-//     share it is given, so a public blob carrying another account key
-//     passes it: the account key and the public share of the attached blob
-//     are compared with the caller's own afterwards.
+//   - the attachment checks that the scalar belongs to the own public share
+//     it is given and that this share is the one the public blob carries,
+//     and nothing about the account key: a public blob carrying another
+//     account key with the right own share passes it. The attached blob's
+//     account key is therefore compared with the caller's afterwards, and
+//     its public share too, which restates the library's own check so that
+//     a change in the library's behaviour cannot pass unnoticed.
 
 // DecryptRestorePart decrypts this issuer's part of a share backup: the leaf
 // req.Leaf of the first row of req.Ciphertext, with recoveryKey, under
@@ -86,6 +93,10 @@ func (b *Backend) DecryptRestorePart(
 	// the copy.
 	defer cbmpc.Zeroize(part)
 
+	if b.observe.part != nil {
+		b.observe.part(part)
+	}
+
 	if err != nil {
 		return nil, werr.Wrapf(err, "decrypt restore part")
 	}
@@ -105,8 +116,9 @@ func (b *Backend) DecryptRestorePart(
 // Before any library call: the two versions must have the same seat rule and
 // req.Leaves must be distinct seats of it, one per part (ErrInvalidAccess
 // otherwise); each part must be within the contract's bounds
-// (mpc.ErrPartsRefused otherwise) and the copy's own public share, public
-// blob and ciphertext too (mpc.ErrShareRefused otherwise).
+// (mpc.ErrPartsRefused otherwise), and so must the copy's own public share,
+// public blob and ciphertext and the account key (mpc.ErrShareRefused
+// otherwise).
 //
 // Then, one library call at a time: the parts are aggregated into the
 // scalar, the scalar is attached to the copy's public blob, and the attached
@@ -214,6 +226,11 @@ func restoreAccess(
 	err = checkCopyBounds(req.OwnPublicShare, req.PublicShare, req.Ciphertext)
 	if err != nil {
 		return nil, none, err
+	}
+
+	if len(req.AccountPublicKey) != uncompressedKeyLen {
+		return nil, none, werr.Wrapf(mpc.ErrShareRefused, "the account key has %d bytes, want %d",
+			len(req.AccountPublicKey), uncompressedKeyLen)
 	}
 
 	tree, err := accessTree(copied)

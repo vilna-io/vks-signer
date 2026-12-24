@@ -1,5 +1,8 @@
 package transfertest
 
-import "github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
+import (
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
+)
 
-func Leak(b *cbmpc.Backend) interface{ RestoreShare() []byte } { return b }
+func Leak(b *cbmpc.Backend) transferservice.Library { return b }

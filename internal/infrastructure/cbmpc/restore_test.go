@@ -401,3 +401,50 @@ func TestDecryptRestorePartLeavesTheKeyAndReturnsItsOwnCopy(t *testing.T) {
 	first.Zero()
 	require.False(t, isZero(second.Bytes()), "two parts share one buffer")
 }
+
+func TestDecryptRestorePartZeroesTheLibrarysPartOnEveryExit(t *testing.T) {
+	t.Parallel()
+
+	world := newRestoreWorld(t, 3, 2)
+	issuer := world.issuers()[0]
+
+	for name, tc := range map[string]struct {
+		label   string
+		refused bool
+	}{
+		"success": {label: world.label, refused: false},
+		// The library refuses a label the copy was not made under, and hands
+		// back no buffer of its own; whatever it did hand back is zeroed.
+		"a label with one byte appended": {label: world.label + "x", refused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var seen []byte
+
+			backend := cbmpc.NewObserved(cbmpc.Observer{
+				Waiting: nil, Held: nil, Released: nil, Scalar: nil, Blob: nil,
+				Part: func(part []byte) { seen = part },
+			})
+
+			req := world.decryptRequest(t, issuer)
+			req.Label = tc.label
+
+			part, err := backend.DecryptRestorePart(t.Context(), req, world.recovery[issuer])
+			if tc.refused {
+				require.ErrorIs(t, err, mpc.ErrShareRefused)
+				require.Nil(t, part)
+			} else {
+				require.NoError(t, err)
+
+				defer part.Zero()
+
+				// NotEmpty prints the value only when it is empty.
+				require.NotEmpty(t, seen, "the library's part was never shown to the observer")
+				require.False(t, isZero(part.Bytes()), "the part returned is not a copy of its own")
+			}
+
+			require.True(t, isZero(seen), "the library's part outlived DecryptRestorePart")
+		})
+	}
+}

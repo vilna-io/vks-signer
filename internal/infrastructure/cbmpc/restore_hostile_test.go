@@ -186,6 +186,152 @@ func TestDecryptRestorePartRefusesALeafOfNoSeat(t *testing.T) {
 	require.Zero(t, calls.Load(), "the library was called for a leaf the version does not seat")
 }
 
+// Every refusal RestoreShare can make without the library is made before
+// the gate is taken, and a nil part is refused like an empty one.
+func TestRestoreShareRefusesBeforeTheLibrary(t *testing.T) {
+	t.Parallel()
+
+	world := newRestoreWorld(t, 3, 2)
+
+	cases := map[string]struct {
+		change func(req *mpc.RestoreShareRequest, parts []*secret.Buf) []*secret.Buf
+		want   error
+	}{
+		"fewer parts than leaves": {
+			change: func(_ *mpc.RestoreShareRequest, parts []*secret.Buf) []*secret.Buf { return parts[:1] },
+			want:   cbmpc.ErrInvalidAccess,
+		},
+		"one leaf twice": {
+			change: func(req *mpc.RestoreShareRequest, parts []*secret.Buf) []*secret.Buf {
+				req.Leaves[1] = req.Leaves[0]
+
+				return parts
+			},
+			want: cbmpc.ErrInvalidAccess,
+		},
+		"a leaf of no seat": {
+			change: func(req *mpc.RestoreShareRequest, parts []*secret.Buf) []*secret.Buf {
+				req.Leaves[0] = artifacts.NewSeat(uuid.Must(uuid.NewV7()))
+
+				return parts
+			},
+			want: cbmpc.ErrInvalidAccess,
+		},
+		"no parts": {
+			change: func(req *mpc.RestoreShareRequest, _ []*secret.Buf) []*secret.Buf {
+				req.Leaves = nil
+
+				return nil
+			},
+			want: mpc.ErrPartsRefused,
+		},
+		"an oversized part": {
+			change: func(_ *mpc.RestoreShareRequest, parts []*secret.Buf) []*secret.Buf {
+				parts[0] = secret.NewBuf(artifacts.MaxRestorePartBytes + 1)
+
+				return parts
+			},
+			want: mpc.ErrPartsRefused,
+		},
+		"a nil part": {
+			change: func(_ *mpc.RestoreShareRequest, parts []*secret.Buf) []*secret.Buf {
+				parts[1] = nil
+
+				return parts
+			},
+			want: mpc.ErrPartsRefused,
+		},
+		"a short own public share": {
+			change: func(req *mpc.RestoreShareRequest, parts []*secret.Buf) []*secret.Buf {
+				req.OwnPublicShare = req.OwnPublicShare[:len(req.OwnPublicShare)-1]
+
+				return parts
+			},
+			want: mpc.ErrShareRefused,
+		},
+		"a malformed account key": {
+			change: func(req *mpc.RestoreShareRequest, parts []*secret.Buf) []*secret.Buf {
+				req.AccountPublicKey = req.AccountPublicKey[:len(req.AccountPublicKey)-1]
+
+				return parts
+			},
+			want: mpc.ErrShareRefused,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			leaves, parts := world.parts(t, world.issuers())
+			req := world.restoreRequest(leaves)
+			parts = tc.change(&req, parts)
+
+			backend, calls := countingBackend()
+
+			material, err := backend.RestoreShare(t.Context(), req, parts)
+			require.ErrorIs(t, err, tc.want)
+			require.Nil(t, material)
+			require.Zero(t, calls.Load(), "the library was called for a restore refused on its own")
+		})
+	}
+}
+
+// Every refusal DecryptRestorePart can make without the library is made
+// before the gate is taken, and a nil key is refused like an empty one.
+func TestDecryptRestorePartRefusesBeforeTheLibrary(t *testing.T) {
+	t.Parallel()
+
+	world := newRestoreWorld(t, 3, 2)
+	issuer := world.issuers()[0]
+
+	cases := map[string]struct {
+		change func(req *mpc.DecryptPartRequest) *secret.Buf
+		want   error
+	}{
+		"an empty recovery key": {
+			change: func(_ *mpc.DecryptPartRequest) *secret.Buf { return secret.NewBuf(0) },
+			want:   cbmpc.ErrInvalidBlob,
+		},
+		"a nil recovery key": {
+			change: func(_ *mpc.DecryptPartRequest) *secret.Buf { return nil },
+			want:   cbmpc.ErrInvalidBlob,
+		},
+		"an empty ciphertext": {
+			change: func(req *mpc.DecryptPartRequest) *secret.Buf {
+				req.Ciphertext = nil
+
+				return world.recovery[issuer]
+			},
+			want: mpc.ErrShareRefused,
+		},
+		"an oversized ciphertext": {
+			change: func(req *mpc.DecryptPartRequest) *secret.Buf {
+				req.Ciphertext = make([]byte, artifacts.MaxBackupCiphertextBytes+1)
+
+				return world.recovery[issuer]
+			},
+			want: mpc.ErrShareRefused,
+		},
+	}
+
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			req := world.decryptRequest(t, issuer)
+			key := tc.change(&req)
+
+			backend, calls := countingBackend()
+
+			part, err := backend.DecryptRestorePart(t.Context(), req, key)
+			require.ErrorIs(t, err, tc.want)
+			require.Nil(t, part)
+			require.Zero(t, calls.Load(), "the library was called for a decryption refused on its own")
+		})
+	}
+}
+
 // TestRestoreCallsRefuseMalformedInputWithinContractBounds hands the restore
 // calls values a hostile hub or issuer can send, each within the lengths the
 // contract allows, and expects a verdict from a process that still restores a
@@ -197,10 +343,10 @@ func TestRestoreCallsRefuseMalformedInputWithinContractBounds(t *testing.T) {
 	issuer := world.issuers()[0]
 
 	decrypts := map[string]func(req *mpc.DecryptPartRequest){
-		"a 1-byte ciphertext":       func(r *mpc.DecryptPartRequest) { r.Ciphertext = randomBytes(t, 1) },
-		"a random ciphertext":       func(r *mpc.DecryptPartRequest) { r.Ciphertext = randomBytes(t, len(r.Ciphertext)) },
-		"the ciphertext one short":  func(r *mpc.DecryptPartRequest) { r.Ciphertext = shortened(r.Ciphertext) },
-		"the label of another seat": func(r *mpc.DecryptPartRequest) { r.Label += "x" },
+		"a 1-byte ciphertext":            func(r *mpc.DecryptPartRequest) { r.Ciphertext = randomBytes(t, 1) },
+		"a random ciphertext":            func(r *mpc.DecryptPartRequest) { r.Ciphertext = randomBytes(t, len(r.Ciphertext)) },
+		"the ciphertext one short":       func(r *mpc.DecryptPartRequest) { r.Ciphertext = shortened(r.Ciphertext) },
+		"a label with one byte appended": func(r *mpc.DecryptPartRequest) { r.Label += "x" },
 	}
 
 	for name, change := range decrypts {
