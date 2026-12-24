@@ -41,3 +41,9 @@ var ErrVaultJoining = errors.New("the vault id names a vault this node is joinin
 // names a previous version, the memory does not hold exactly once. Nothing
 // is answered with less than the node holds.
 var ErrIncompleteMemory = errors.New("the vault's memory does not hold a version it names")
+
+// ErrUndecodableMemory reports a row of the node's memory of a vault that was
+// read and does not decode. The read itself succeeded, so the failure is the
+// row's and not the database's: a caller that reads many vaults may set that
+// one vault aside and go on with the others.
+var ErrUndecodableMemory = errors.New("a stored row of the vault's memory does not decode")

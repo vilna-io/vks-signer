@@ -10,6 +10,7 @@ import (
 	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -453,4 +454,52 @@ func TestNothingIsRecordedForAJoiningVault(t *testing.T) {
 
 	require.True(t, store.roomForJoining(t))
 	require.False(t, store.vaultPresent(t, target.VaultID), "the oldest undecided joining vault is evicted")
+}
+
+// A row that was read and does not decode is told apart from a read that
+// failed: Newest answers ErrUndecodableKey for a recovery key row and
+// LoadMemory ErrUndecodableMemory for a row of the vault's memory, while a
+// read whose context was cancelled is neither.
+func TestAnUndecodableRowIsToldApartFromAFailedRead(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	accepted := store.acceptedVault(t)
+	require.True(t, store.insertKey(t, ownKey(accepted.VaultID, 1, store.now)))
+
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	_, _, err := store.keys.Newest(cancelled, accepted.VaultID)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, postgres.ErrUndecodableKey)
+
+	_, err = store.owner.Exec(t.Context(),
+		"UPDATE recovery_keys SET sealed_private_key = '\\x01'::bytea WHERE vault_id = $1", accepted.VaultID.UUID())
+	require.NoError(t, err)
+
+	_, _, err = store.keys.Newest(t.Context(), accepted.VaultID)
+	require.ErrorIs(t, err, postgres.ErrUndecodableKey)
+
+	store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
+		return store.versions.AddKnown(ctx, accepted.VaultID, []vault.KnownParticipant{{
+			SignerID:              ids.SignerID(accepted.Manifest.Participants[0].SignerID),
+			IdentityFingerprint:   identity.Fingerprint(hashOf("an identity key")),
+			EncryptionFingerprint: identity.Fingerprint(hashOf("an encryption key")),
+			Seat:                  "", Origin: vault.KnownOriginChain, SourceVaultHash: accepted.VaultHash,
+			PreviousVaultHash: "",
+		}}, store.now)
+	})
+
+	_, err = store.owner.Exec(t.Context(),
+		"UPDATE vault_known_participants SET identity_fingerprint = 'sha256:' || repeat('z', 64) WHERE vault_id = $1",
+		accepted.VaultID.UUID())
+	require.NoError(t, err)
+
+	err = store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		_, loadErr := store.versions.LoadMemory(ctx, accepted.VaultID)
+
+		return loadErr
+	})
+	require.ErrorIs(t, err, postgres.ErrUndecodableMemory)
 }

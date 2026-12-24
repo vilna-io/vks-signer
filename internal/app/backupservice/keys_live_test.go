@@ -1,6 +1,7 @@
 package backupservice_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
@@ -77,7 +79,8 @@ func TestAKeyIsIssuedOnceForAVaultWithAFinalVersionAndASeat(t *testing.T) {
 // Every vault the store lists is judged by the service itself: with a store
 // that lists every vault row of the node, none gets a key unless its current
 // final version seats the node while it holds the seat and the vault is not
-// restored from a backup, and none gets a second one; the library is called
+// restored from a backup, and none gets a second one -- a vault whose chain
+// still seats the node after it gave its seat up included; the library is called
 // for the one vault that is due a key alone, an accepted first version with
 // no account. A row the product never writes neither panics nor gets a key.
 func TestTheServiceRefusesEveryVaultWithoutTheConditions(t *testing.T) {
@@ -96,6 +99,7 @@ func TestTheServiceRefusesEveryVaultWithoutTheConditions(t *testing.T) {
 		"rejected":       live.firstVersion(t, backuptest.StoreRejected),
 		"joining":        live.joining(t),
 		"replaced":       live.replaced(t),
+		"seat given up":  live.seatGivenUp(t),
 		"restored":       live.restored(t),
 		"unexpected row": live.unexpectedRow(t),
 	}
@@ -120,8 +124,9 @@ func TestTheServiceRefusesEveryVaultWithoutTheConditions(t *testing.T) {
 }
 
 // A vault that stops being due a key between the first judgement and the
-// unit -- marked restored, or its seat given up, while the announcement is
-// signed -- is refused under the vault's lock: its key is made, zeroed and
+// unit -- marked restored, its seat given to another in a final version, or
+// its seat given up while its chain still seats the node, while the
+// announcement is signed -- is refused under the vault's lock: its key is made, zeroed and
 // discarded, and nothing is stored.
 func TestAVaultThatChangesBeforeTheUnitIsRefusedUnderTheLock(t *testing.T) {
 	t.Parallel()
@@ -129,10 +134,12 @@ func TestAVaultThatChangesBeforeTheUnitIsRefusedUnderTheLock(t *testing.T) {
 	live := newNode(t)
 	restored := live.joined(t)
 	leaving := live.joined(t)
+	givingUp := ids.VaultID(live.joined(t).Manifest.VaultID)
 
 	changes := map[ids.VaultID]func(){
 		ids.VaultID(restored.Manifest.VaultID): func() { live.markRestored(t, ids.VaultID(restored.Manifest.VaultID)) },
-		ids.VaultID(leaving.Manifest.VaultID):  func() { live.giveUpSeat(t, leaving) },
+		ids.VaultID(leaving.Manifest.VaultID):  func() { live.replaceSeat(t, leaving) },
+		givingUp:                               func() { backuptest.GiveUpSeat(t, live.database, live.self, givingUp) },
 	}
 
 	library := &watchedLibrary{Library: live.self.Backend}
@@ -143,8 +150,8 @@ func TestAVaultThatChangesBeforeTheUnitIsRefusedUnderTheLock(t *testing.T) {
 	}).IssueDue(t.Context(), backup.KeyPassBatch)
 	require.NoError(t, err)
 	require.Empty(t, issued, "a vault that changed before the unit got its key")
-	require.Equal(t, 2, library.calls(), "the first judgement did not let both vaults through")
-	require.Equal(t, int32(2), signer.signed.Load())
+	require.Equal(t, 3, library.calls(), "the first judgement did not let every vault through")
+	require.Equal(t, int32(3), signer.signed.Load())
 	require.Empty(t, live.storedKeys(t))
 	requireZeroed(t, library.keys())
 }
@@ -188,7 +195,7 @@ func TestNewestSkipsRestoredAndReplacedVaults(t *testing.T) {
 
 	live.markRestored(t, ids.VaultID(restored.Manifest.VaultID))
 
-	live.giveUpSeat(t, leaving)
+	live.replaceSeat(t, leaving)
 
 	newest, err := keys.Newest(t.Context())
 	require.NoError(t, err)
@@ -377,45 +384,101 @@ func TestAPassHandlesAtMostItsLimitOfVaults(t *testing.T) {
 	require.Equal(t, all[:backup.KeyPassBatch], askedByPass[passes-1])
 }
 
-// Newest skips a vault whose key row the node cannot decode and reports it:
-// the keys of the other vaults are still handed out.
+// Newest skips a vault whose rows were read and do not decode -- a key row
+// or a row of the vault's memory -- and reports it: the keys of the other
+// vaults are still handed out.
 func TestNewestSkipsAVaultItCannotRead(t *testing.T) {
 	t.Parallel()
 
 	live := newNode(t)
+	vaultIDs := live.keyedVaults(t, 4)
+	keyRow, memoryRow := vaultIDs[0], vaultIDs[2]
 
-	for range 3 {
-		live.joined(t)
+	_, err := live.database.Owner.Exec(t.Context(),
+		"UPDATE recovery_keys SET sealed_private_key = '\\x01'::bytea WHERE vault_id = $1", keyRow.UUID())
+	require.NoError(t, err)
+
+	_, err = live.database.Owner.Exec(t.Context(),
+		"UPDATE vault_known_participants SET identity_fingerprint = 'sha256:' || repeat('z', 64) WHERE vault_id = $1",
+		memoryRow.UUID())
+	require.NoError(t, err)
+
+	newest, err := live.keys(t).Newest(t.Context())
+	require.ErrorIs(t, err, backup.ErrUndecodableKey)
+	require.ErrorIs(t, err, vault.ErrUndecodableMemory)
+	require.Contains(t, err.Error(), keyRow.String())
+	require.Contains(t, err.Error(), memoryRow.String())
+	require.Equal(t, []ids.VaultID{vaultIDs[1], vaultIDs[3]}, vaultsOf(newest))
+}
+
+// A failure that is not about one vault's rows ends Newest: a context
+// cancelled while it reads, or a statement that fails, returns that error and
+// no key, and no later vault is read.
+func TestNewestStopsOnAFailureThatIsNotOneVaults(t *testing.T) {
+	t.Parallel()
+
+	live := newNode(t)
+	vaultIDs := live.keyedVaults(t, 3)
+
+	errStatement := errors.New("the statement failed")
+
+	cases := map[string]func(cancel context.CancelFunc) error{
+		"cancelled": func(cancel context.CancelFunc) error {
+			cancel()
+
+			return nil
+		},
+		"statement failed": func(context.CancelFunc) error { return errStatement },
 	}
 
-	keys := live.keys(t)
+	for name, fail := range cases {
+		ctx, cancel := context.WithCancel(t.Context())
+		memory := &failingVersions{failAt: vaultIDs[0], fail: func() error { return fail(cancel) }}
 
-	issued, err := keys.IssueDue(t.Context(), backup.KeyPassBatch)
+		newest, err := live.keys(t, func(p *backupservice.KeysParams) {
+			memory.Versions = p.Versions
+			p.Versions = memory
+		}).Newest(ctx)
+
+		cancel()
+		require.Error(t, err, name)
+		require.Empty(t, newest, name)
+		require.Equal(t, 1, memory.reads, "%s: a vault was read after the failure", name)
+
+		if name == "cancelled" {
+			require.ErrorIs(t, err, context.Canceled)
+		} else {
+			require.ErrorIs(t, err, errStatement)
+		}
+	}
+}
+
+// keyedVaults stores count vaults the node joined, issues their keys and returns
+// their ids in the order Newest reads them.
+func (nd *node) keyedVaults(t *testing.T, count int) []ids.VaultID {
+	t.Helper()
+
+	for range count {
+		nd.joined(t)
+	}
+
+	issued, err := nd.keys(t).IssueDue(t.Context(), backup.KeyPassBatch)
 	require.NoError(t, err)
-	require.Len(t, issued, 3)
+	require.Len(t, issued, count)
 
-	vaultIDs := make([]ids.VaultID, 0, len(issued))
-	for _, key := range issued {
+	vaultIDs := vaultsOf(issued)
+	slices.SortFunc(vaultIDs, ids.VaultID.Compare)
+
+	return vaultIDs
+}
+
+func vaultsOf(keys []backup.OwnKey) []ids.VaultID {
+	vaultIDs := make([]ids.VaultID, 0, len(keys))
+	for _, key := range keys {
 		vaultIDs = append(vaultIDs, key.VaultID)
 	}
 
-	slices.SortFunc(vaultIDs, ids.VaultID.Compare)
-	unreadable := vaultIDs[0]
-
-	_, err = live.database.Owner.Exec(t.Context(),
-		"UPDATE recovery_keys SET sealed_private_key = '\\x01'::bytea WHERE vault_id = $1", unreadable.UUID())
-	require.NoError(t, err)
-
-	newest, err := keys.Newest(t.Context())
-	require.Error(t, err)
-	require.Contains(t, err.Error(), unreadable.String())
-
-	handed := make([]ids.VaultID, 0, len(newest))
-	for _, key := range newest {
-		handed = append(handed, key.VaultID)
-	}
-
-	require.Equal(t, vaultIDs[1:], handed)
+	return vaultIDs
 }
 
 // The recovery private key is zeroed however an issue ends: stored, refused

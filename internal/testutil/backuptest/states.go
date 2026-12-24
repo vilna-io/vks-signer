@@ -15,15 +15,15 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 )
 
-// expirySweepBatch is how many invitations StoreExpired's sweep retires at
-// most, as one pass of the product's expiry sweep does.
+// expirySweepBatch is the batch StoreExpired's sweep runs with, as one pass
+// of the product's expiry sweep does; the sweep must retire one vault of it.
 const expirySweepBatch = 1024
 
 // The builders below store a vault's first version as an invitation, decided
-// or not, or expired, and a proposal a newcomer was invited to, undecided. Each writes
-// the units the product writes, in the product's order, through its
-// repositories as the database's owner; like StoreNode they append no audit
-// event, and they store no account.
+// or not, or expired, and a proposal a newcomer was invited to, undecided.
+// Each writes the units the product writes, in the product's order, through
+// its repositories as the database's owner; like StoreNode they append no
+// audit event, and they store no account.
 
 // StoreInvited writes into database self's identity and version -- the first
 // version of a vault self is a participant of -- as the node stores an
@@ -55,9 +55,10 @@ func StoreRejected(t *testing.T, database *pgtest.Database, self Party, version 
 }
 
 // StoreExpired is StoreInvited followed by the product's expiry sweep run at
-// the instant version's window closes: state expired, with no decision. As
-// the product's sweep does, it also retires every other undecided invitation
-// in database whose window closed by then.
+// the instant version's window closes: state expired, with no decision. The
+// sweep must retire this vault alone: database holding another undecided
+// invitation whose window closed by then fails the test, and nothing is
+// expired.
 func StoreExpired(t *testing.T, database *pgtest.Database, self Party, version artifacts.VaultManifest) {
 	t.Helper()
 
@@ -69,17 +70,19 @@ func StoreExpired(t *testing.T, database *pgtest.Database, self Party, version a
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
 		retired, err := postgres.NewVaultRepo(handle).ExpireSweep(ctx, closes, expirySweepBatch)
 		require.NoError(t, err)
-		require.Positive(t, retired, "the sweep retired no invitation")
+		require.Equal(t, int64(1), retired,
+			"the sweep retired %d invitations, not the vault's alone", retired)
 
 		return nil
 	}))
 }
 
-// StoreJoining writes into database what self, a newcomer of entry (a Successor it
-// was invited to), stores of the proposal before its managers decide: its
-// identity, the vault joining at the root of the lineage it was invited on,
-// the lineage's later entries for the proposal, and the proposal pending with
-// its invitation, undecided. The vault has no final version for the node.
+// StoreJoining writes into database what self, a newcomer of entry (a
+// Successor it was invited to), stores of the proposal before its managers
+// decide: its identity, the vault joining at the root of the lineage it was
+// invited on, the lineage's later entries for the proposal, and the proposal
+// pending with its invitation, undecided. The vault has no final version for
+// the node.
 func StoreJoining(t *testing.T, database *pgtest.Database, self Party, entry artifacts.LineageEntry) {
 	t.Helper()
 

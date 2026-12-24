@@ -19,7 +19,8 @@
 // consumer classifies with errors.Is; class 3 is an internal contract violation,
 // never public. Class 2 here: ErrRoundNotInState (a stored round was not
 // moved forward), ErrVaultJoining, ErrLowerIssue and ErrAccountInAnotherVault
-// (nothing was recorded). Class 3 here: ErrInvalidResult (a stored result is not this
+// (nothing was recorded), and ErrUndecodableKey (a stored recovery key was read
+// and did not decode). Class 3 here: ErrInvalidResult (a stored result is not this
 // package's encoding) and the ErrInvalid<Type> parse refusals of the generated
 // enums. A refusal of a hub message is not an error: it is a Refusal value.
 package backup

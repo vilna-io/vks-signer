@@ -354,27 +354,36 @@ func (r *VaultVersionRepo) loadRemembered(
 	memory *vault.Memory,
 ) error {
 	known, err := r.sql.VaultKnownParticipantSelectByVault(ctx, client, vaultID.UUID())
-	if err == nil {
-		memory.Known, err = r.decoder.KnownParticipants(known)
-	}
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading known participants")
 	}
 
-	removed, err := r.sql.VaultRemovedParticipantSelectByVault(ctx, client, vaultID.UUID())
-	if err == nil {
-		memory.Removed, err = r.decoder.RemovedParticipants(removed)
+	memory.Known, err = r.decoder.KnownParticipants(known)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
+			"decoding known participants")
 	}
+
+	removed, err := r.sql.VaultRemovedParticipantSelectByVault(ctx, client, vaultID.UUID())
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading removed participants")
 	}
 
-	conflicts, err := r.sql.VaultConflictSelectByVault(ctx, client, vaultID.UUID())
-	if err == nil {
-		memory.Conflicts, err = r.decoder.VaultConflicts(conflicts)
+	memory.Removed, err = r.decoder.RemovedParticipants(removed)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
+			"decoding removed participants")
 	}
+
+	conflicts, err := r.sql.VaultConflictSelectByVault(ctx, client, vaultID.UUID())
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading vault conflicts")
+	}
+
+	memory.Conflicts, err = r.decoder.VaultConflicts(conflicts)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
+			"decoding vault conflicts")
 	}
 
 	return r.loadDecisions(ctx, client, vaultID, memory)
@@ -389,19 +398,25 @@ func (r *VaultVersionRepo) loadDecisions(
 	memory *vault.Memory,
 ) error {
 	removals, err := r.sql.VaultRemovalRecordSelectByVault(ctx, client, vaultID.UUID())
-	if err == nil {
-		memory.Removals, err = r.decoder.RemovalRecords(removals)
-	}
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading removal records")
 	}
 
-	hashOnly, err := r.sql.VaultHashOnlySelectByVault(ctx, client, vaultID.UUID())
-	if err == nil {
-		memory.HashOnly, err = r.decoder.HashOnly(hashOnly)
+	memory.Removals, err = r.decoder.RemovalRecords(removals)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
+			"decoding removal records")
 	}
+
+	hashOnly, err := r.sql.VaultHashOnlySelectByVault(ctx, client, vaultID.UUID())
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading acceptances known only by hash")
+	}
+
+	memory.HashOnly, err = r.decoder.HashOnly(hashOnly)
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableMemory, err),
+			"decoding acceptances known only by hash")
 	}
 
 	return nil

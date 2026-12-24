@@ -142,8 +142,13 @@ func (k *Keys) IssueDue(ctx context.Context, limit int) ([]backup.OwnKey, error)
 // would still issue one -- its current final version seats the node, it
 // holds the seat and the vault is not marked restored -- read in one
 // consistent view. A key of any other vault stays stored and is not handed
-// out. A vault whose memory or key the node cannot read is skipped and
-// reported: Newest returns the keys of the others and the failures joined.
+// out.
+//
+// A vault whose memory or key row was read and does not decode is skipped
+// and reported: Newest returns the keys of the others and those failures
+// joined, at most one per vault. Any other failure -- a cancelled context, a
+// statement the database refused -- is not about one vault and ends the
+// read: Newest returns no key and that error.
 func (k *Keys) Newest(ctx context.Context) ([]backup.OwnKey, error) {
 	self, err := selfID(ctx, k.signer)
 	if err != nil {
@@ -161,9 +166,11 @@ func (k *Keys) Newest(ctx context.Context) ([]backup.OwnKey, error) {
 			return werr.Wrapf(listErr, "listing the vaults with a recovery key")
 		}
 
-		newest, failures = k.newestIn(ctx, self, vaults)
+		var readErr error
 
-		return nil
+		newest, failures, readErr = k.newestIn(ctx, self, vaults)
+
+		return readErr
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the newest recovery keys")
@@ -177,26 +184,41 @@ func (k *Keys) Newest(ctx context.Context) ([]backup.OwnKey, error) {
 }
 
 // newestIn reads, in the open consistent read, the newest key of each vault
-// the node still holds a seat in, and the failure of each it cannot read.
-func (k *Keys) newestIn(ctx context.Context, self ids.SignerID, vaults []ids.VaultID) ([]backup.OwnKey, []error) {
+// the node still holds a seat in, and the failure of each vault whose rows
+// do not decode. Any other failure ends it and is returned as its error.
+func (k *Keys) newestIn(
+	ctx context.Context, self ids.SignerID, vaults []ids.VaultID,
+) ([]backup.OwnKey, []error, error) {
 	var (
 		newest   []backup.OwnKey
 		failures []error
 	)
 
 	for _, vaultID := range vaults {
+		if ctx.Err() != nil {
+			return nil, nil, werr.Wrap(ctx.Err())
+		}
+
 		key, handed, err := k.newestOf(ctx, self, vaultID)
 
 		switch {
-		case err != nil:
+		case err != nil && undecodable(err) && ctx.Err() == nil:
 			failures = append(failures, err)
+		case err != nil:
+			return nil, nil, err
 		case handed:
 			newest = append(newest, key)
 		default:
 		}
 	}
 
-	return newest, failures
+	return newest, failures, nil
+}
+
+// undecodable reports whether err is about one vault's stored rows: a row
+// that was read and does not decode.
+func undecodable(err error) bool {
+	return errors.Is(err, vault.ErrUndecodableMemory) || errors.Is(err, backup.ErrUndecodableKey)
 }
 
 // newestOf reads, in the open consistent read, the vault's newest key when

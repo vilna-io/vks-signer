@@ -21,6 +21,11 @@ import (
 // is never blocked. It is the domain's sentinel.
 var ErrVaultJoining = backup.ErrVaultJoining
 
+// ErrUndecodableKey is returned, wrapped, by Newest for a key row it read
+// and could not decode: the statement succeeded, so the row is at fault, not
+// the database. It is the domain's sentinel.
+var ErrUndecodableKey = backup.ErrUndecodableKey
+
 // ErrLowerIssue is returned, wrapped, by PutSeen for an announcement of a
 // lower issue than the one recorded from its signer; nothing is written. It
 // is the domain's sentinel.
@@ -75,7 +80,8 @@ func (r *RecoveryKeyRepo) Insert(ctx context.Context, key backup.OwnKey) (bool, 
 }
 
 // Newest reads the node's own recovery key of a vault with the highest
-// issue; false when it holds none.
+// issue; false when it holds none. A row it read and cannot decode is
+// ErrUndecodableKey.
 func (r *RecoveryKeyRepo) Newest(ctx context.Context, vaultID ids.VaultID) (backup.OwnKey, bool, error) {
 	var none backup.OwnKey
 
@@ -90,7 +96,8 @@ func (r *RecoveryKeyRepo) Newest(ctx context.Context, vaultID ids.VaultID) (back
 
 	key, err := r.decoder.RecoveryKey(row)
 	if err != nil {
-		return none, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding recovery key")
+		return none, false, werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableKey, err),
+			"decoding recovery key")
 	}
 
 	return key, true, nil

@@ -25,6 +25,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
@@ -128,19 +129,31 @@ func (nd *node) replaced(t *testing.T) ids.VaultID {
 	t.Helper()
 
 	entry := nd.joined(t)
-	nd.giveUpSeat(t, entry)
+	nd.replaceSeat(t, entry)
 
 	return ids.VaultID(entry.Manifest.VaultID)
 }
 
-// giveUpSeat has the vault the node joined through entry give the node's
+// replaceSeat has the vault the node joined through entry give the node's
 // seat to another party, in a version that becomes final for the node.
-func (nd *node) giveUpSeat(t *testing.T, entry artifacts.LineageEntry) {
+func (nd *node) replaceSeat(t *testing.T, entry artifacts.LineageEntry) {
 	t.Helper()
 
 	last := backuptest.Successor(t, entry.Manifest, nd.others[:2], nd.others[3], nd.self.ID)
 
 	backuptest.StoreFinalSuccessor(t, nd.database, nd.self, last)
+}
+
+// seatGivenUp stores a vault the node joined and then gave its seat up in
+// while its current final version still seats it, as the node does on a
+// conflicting final version that removes it: only its membership says so.
+func (nd *node) seatGivenUp(t *testing.T) ids.VaultID {
+	t.Helper()
+
+	vaultID := ids.VaultID(nd.joined(t).Manifest.VaultID)
+	backuptest.GiveUpSeat(t, nd.database, nd.self, vaultID)
+
+	return vaultID
 }
 
 // restored stores a vault the node joined, marked as restored from a backup.
@@ -515,6 +528,29 @@ func (c *failingCustody) takeAsked() []ids.VaultID {
 	c.asked = nil
 
 	return asked
+}
+
+// failingVersions counts the memory reads through it and, for the vault
+// failAt, runs fail first and answers its error when it has one.
+type failingVersions struct {
+	backupservice.Versions
+
+	failAt ids.VaultID
+	fail   func() error
+	reads  int
+}
+
+func (v *failingVersions) LoadMemory(ctx context.Context, vaultID ids.VaultID) (vault.Memory, error) {
+	v.reads++
+
+	if vaultID == v.failAt {
+		err := v.fail()
+		if err != nil {
+			return vault.Memory{}, err
+		}
+	}
+
+	return v.Versions.LoadMemory(ctx, vaultID)
 }
 
 // requireAnnounced checks that key is the node's first recovery key of the

@@ -27,3 +27,8 @@ var ErrAccountInAnotherVault = errors.New("the account's backup record is not un
 // from (a started round is attested, an attested round is confirmed, and a
 // round never moves back or skips a state).
 var ErrRoundNotInState = errors.New("the backup round is not in the state the move starts from")
+
+// ErrUndecodableKey reports a stored recovery key row that was read and does
+// not decode. The read itself succeeded, so the failure is the row's and not
+// the database's.
+var ErrUndecodableKey = errors.New("a stored recovery key does not decode")
