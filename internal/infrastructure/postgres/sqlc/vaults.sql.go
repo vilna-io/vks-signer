@@ -186,7 +186,7 @@ func (q *Queries) VaultExpireSweep(ctx context.Context, db DBTX, arg VaultExpire
 }
 
 const vaultFindByVaultHash = `-- name: VaultFindByVaultHash :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
 FROM vaults
 WHERE vault_hash = $1
 `
@@ -211,12 +211,13 @@ func (q *Queries) VaultFindByVaultHash(ctx context.Context, db DBTX, vaultHash s
 		&i.FinalSequence,
 		&i.Membership,
 		&i.RestoredFromBackup,
+		&i.RootEntryCanonical,
 	)
 	return i, err
 }
 
 const vaultFindByVaultID = `-- name: VaultFindByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
 FROM vaults
 WHERE vault_id = $1
 `
@@ -241,12 +242,13 @@ func (q *Queries) VaultFindByVaultID(ctx context.Context, db DBTX, vaultID uuid.
 		&i.FinalSequence,
 		&i.Membership,
 		&i.RestoredFromBackup,
+		&i.RootEntryCanonical,
 	)
 	return i, err
 }
 
 const vaultGetLockByVaultID = `-- name: VaultGetLockByVaultID :one
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
 FROM vaults
 WHERE vault_id = $1
 FOR UPDATE
@@ -272,6 +274,7 @@ func (q *Queries) VaultGetLockByVaultID(ctx context.Context, db DBTX, vaultID uu
 		&i.FinalSequence,
 		&i.Membership,
 		&i.RestoredFromBackup,
+		&i.RootEntryCanonical,
 	)
 	return i, err
 }
@@ -282,6 +285,7 @@ INSERT INTO vaults (
     vault_hash,
     state,
     manifest_canonical,
+    root_entry_canonical,
     received_at,
     expires_at,
     created_at,
@@ -294,29 +298,35 @@ INSERT INTO vaults (
     $5,
     $6,
     $7,
-    $8
+    $8,
+    $9
 )
 ON CONFLICT DO NOTHING
-RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
+RETURNING vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
 `
 
 type VaultInsertParams struct {
-	VaultID           uuid.UUID          `db:"vault_id"`
-	VaultHash         string             `db:"vault_hash"`
-	State             string             `db:"state"`
-	ManifestCanonical []byte             `db:"manifest_canonical"`
-	ReceivedAt        pgtype.Timestamptz `db:"received_at"`
-	ExpiresAt         pgtype.Timestamptz `db:"expires_at"`
-	CreatedAt         pgtype.Timestamptz `db:"created_at"`
-	UpdatedAt         pgtype.Timestamptz `db:"updated_at"`
+	VaultID            uuid.UUID          `db:"vault_id"`
+	VaultHash          string             `db:"vault_hash"`
+	State              string             `db:"state"`
+	ManifestCanonical  []byte             `db:"manifest_canonical"`
+	RootEntryCanonical []byte             `db:"root_entry_canonical"`
+	ReceivedAt         pgtype.Timestamptz `db:"received_at"`
+	ExpiresAt          pgtype.Timestamptz `db:"expires_at"`
+	CreatedAt          pgtype.Timestamptz `db:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `db:"updated_at"`
 }
 
+// The root entry is set only on the joining row of a vault whose first
+// version names seats, from the lineage the node verified; an invitation is
+// inserted without it.
 func (q *Queries) VaultInsert(ctx context.Context, db DBTX, arg VaultInsertParams) (Vault, error) {
 	row := db.QueryRow(ctx, vaultInsert,
 		arg.VaultID,
 		arg.VaultHash,
 		arg.State,
 		arg.ManifestCanonical,
+		arg.RootEntryCanonical,
 		arg.ReceivedAt,
 		arg.ExpiresAt,
 		arg.CreatedAt,
@@ -340,6 +350,7 @@ func (q *Queries) VaultInsert(ctx context.Context, db DBTX, arg VaultInsertParam
 		&i.FinalSequence,
 		&i.Membership,
 		&i.RestoredFromBackup,
+		&i.RootEntryCanonical,
 	)
 	return i, err
 }
@@ -388,23 +399,24 @@ WITH replaced AS (
     UPDATE vaults
     SET vault_hash = $1,
         manifest_canonical = $2,
-        received_at = $3,
-        expires_at = $4,
-        updated_at = $3
-    WHERE vaults.vault_id = $5
+        root_entry_canonical = $3,
+        received_at = $4,
+        expires_at = $5,
+        updated_at = $4
+    WHERE vaults.vault_id = $6
       AND vaults.state = 'joining'
       AND vaults.vault_hash <> $1
       AND NOT EXISTS (
           SELECT 1 FROM vault_versions AS v
           JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
-          WHERE v.vault_id = $5
+          WHERE v.vault_id = $6
             AND i.manager_decision IS NOT NULL)
       AND NOT EXISTS (
           SELECT 1 FROM vault_versions AS v
           JOIN vault_invitations AS i ON i.vault_hash = v.vault_hash
-          WHERE v.vault_id = $5
+          WHERE v.vault_id = $6
             AND i.node_rejected_at IS NOT NULL
-            AND NOT (v.expires_at <= $6 AND i.node_rejected_at <= $6))
+            AND NOT (v.expires_at <= $7 AND i.node_rejected_at <= $7))
     RETURNING vaults.vault_id
 ), forgotten AS (
     DELETE FROM vault_invitations
@@ -423,16 +435,19 @@ SELECT count(*) FROM replaced
 `
 
 type VaultReplaceJoiningRootParams struct {
-	VaultHash         string             `db:"vault_hash"`
-	ManifestCanonical []byte             `db:"manifest_canonical"`
-	UpdatedAt         pgtype.Timestamptz `db:"updated_at"`
-	ExpiresAt         pgtype.Timestamptz `db:"expires_at"`
-	VaultID           uuid.UUID          `db:"vault_id"`
-	Cutoff            pgtype.Timestamptz `db:"cutoff"`
+	VaultHash          string             `db:"vault_hash"`
+	ManifestCanonical  []byte             `db:"manifest_canonical"`
+	RootEntryCanonical []byte             `db:"root_entry_canonical"`
+	UpdatedAt          pgtype.Timestamptz `db:"updated_at"`
+	ExpiresAt          pgtype.Timestamptz `db:"expires_at"`
+	VaultID            uuid.UUID          `db:"vault_id"`
+	Cutoff             pgtype.Timestamptz `db:"cutoff"`
 }
 
 // A joining vault whose managers decided nothing takes a different first
-// version, and loses every lineage entry it stored on the previous one.
+// version, with the root entry of that version (empty for a first version of
+// the first layout), and loses every lineage entry it stored on the previous
+// one.
 // "Decided" means a manager decision on one of its invitations: that is when
 // the managers anchored the first version. The eviction statements spare more
 // (removal records, acceptances known only by hash), because they delete the
@@ -451,6 +466,7 @@ func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg Vaul
 	row := db.QueryRow(ctx, vaultReplaceJoiningRoot,
 		arg.VaultHash,
 		arg.ManifestCanonical,
+		arg.RootEntryCanonical,
 		arg.UpdatedAt,
 		arg.ExpiresAt,
 		arg.VaultID,
@@ -462,7 +478,7 @@ func (q *Queries) VaultReplaceJoiningRoot(ctx context.Context, db DBTX, arg Vaul
 }
 
 const vaultSelectAll = `-- name: VaultSelectAll :many
-SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup
+SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
 FROM vaults
 WHERE state <> 'joining'
   AND (coalesce(cardinality($1::text[]), 0) = 0 OR state = ANY($1::text[]))
@@ -527,6 +543,7 @@ func (q *Queries) VaultSelectAll(ctx context.Context, db DBTX, arg VaultSelectAl
 			&i.FinalSequence,
 			&i.Membership,
 			&i.RestoredFromBackup,
+			&i.RootEntryCanonical,
 		); err != nil {
 			return nil, err
 		}
@@ -612,6 +629,48 @@ func (q *Queries) VaultSetRestoredFromBackup(ctx context.Context, db DBTX, arg V
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const vaultSetRootEntry = `-- name: VaultSetRootEntry :one
+WITH target AS (
+    SELECT vaults.vault_hash
+    FROM vaults
+    WHERE vaults.vault_id = $1
+), written AS (
+    UPDATE vaults
+    SET root_entry_canonical = $2,
+        updated_at = $3
+    WHERE vaults.vault_id = $1
+      AND vaults.vault_hash = $4
+      AND vaults.root_entry_canonical IS NULL
+    RETURNING vaults.vault_id
+)
+SELECT target.vault_hash FROM target
+`
+
+type VaultSetRootEntryParams struct {
+	VaultID            uuid.UUID          `db:"vault_id"`
+	RootEntryCanonical []byte             `db:"root_entry_canonical"`
+	UpdatedAt          pgtype.Timestamptz `db:"updated_at"`
+	VaultHash          string             `db:"vault_hash"`
+}
+
+// The acceptances of the vault's first version, written once: only while
+// the row holds none, and only for the first version the row holds. A later
+// entry of the same first version with other bytes changes nothing. The
+// row's first version is returned whether or not it was written, so that the
+// caller tells an entry of another first version (or no row) from one that
+// came second.
+func (q *Queries) VaultSetRootEntry(ctx context.Context, db DBTX, arg VaultSetRootEntryParams) (string, error) {
+	row := db.QueryRow(ctx, vaultSetRootEntry,
+		arg.VaultID,
+		arg.RootEntryCanonical,
+		arg.UpdatedAt,
+		arg.VaultHash,
+	)
+	var vault_hash string
+	err := row.Scan(&vault_hash)
+	return vault_hash, err
 }
 
 const vaultUndecidedJoiningVictim = `-- name: VaultUndecidedJoiningVictim :one

@@ -55,6 +55,52 @@ func FirstVersion(t *testing.T, parties []Party, rule accessrule.Rule) artifacts
 	return manifest
 }
 
+// FirstVersionV2 is a first version of a new vault in the second manifest
+// layout: created, each party on a seat of its own, the rule's lists in the
+// order the layout requires, and an acceptance by every party. Like
+// FirstVersion it is held by parties under their real fingerprints, with
+// the accepted version as the root entry of each party's lineages, so a
+// Successor built on it carries a lineage that verifies.
+//
+// The parties must be sorted by signer id, as NewParties returns them.
+func FirstVersionV2(t *testing.T, parties []Party, rule accessrule.Rule) artifacts.VaultManifest {
+	t.Helper()
+
+	instant := now()
+	participants := make([]artifacts.Participant, 0, len(parties))
+
+	for _, party := range parties {
+		participants = append(participants, party.participant(artifacts.NewSeat(uuid.Must(uuid.NewV7()))))
+	}
+
+	manifest := artifacts.VaultManifest{
+		Version:           artifacts.VaultManifestVersion2,
+		VaultID:           uuid.Must(uuid.NewV7()),
+		Sequence:          0,
+		PreviousVaultHash: "",
+		Change:            artifacts.ChangeCreated,
+		Participants:      participants,
+		AccessRule:        rule.Canonicalize(),
+		CreatedAtUnixMs:   instant.Add(-time.Minute).UnixMilli(),
+		ExpiresAtUnixMs:   instant.Add(versionWindow).UnixMilli(),
+	}
+	require.NoError(t, manifest.Validate())
+
+	root := artifacts.LineageEntry{Manifest: manifest, Acceptances: nil}
+
+	for _, party := range parties {
+		root.Acceptances = append(root.Acceptances, vaultAcceptance(t, party, manifest.Hash(), instant.UnixMilli()))
+	}
+
+	require.NoError(t, artifacts.VerifyLineage([]artifacts.LineageEntry{root}))
+
+	for _, party := range parties {
+		party.lineages.hold([]artifacts.LineageEntry{root})
+	}
+
+	return manifest
+}
+
 // AnyTwo is the rule under which any two of parties sign, for example two
 // of three.
 func AnyTwo(parties []Party) accessrule.Rule {

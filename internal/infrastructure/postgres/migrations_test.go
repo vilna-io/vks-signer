@@ -3530,6 +3530,15 @@ func TestBackupMigrationsRoundTripTheSchema(t *testing.T) {
 	requireMigrationsRoundTrip(t, 28, 31)
 }
 
+// The migration that keeps the acceptances of a first version goes down on
+// an empty database to exactly the schema before it, the earlier vaults
+// guard included, and comes back up to exactly the schema it makes.
+func TestTheRootEntryMigrationRoundTripsTheSchema(t *testing.T) {
+	t.Parallel()
+
+	requireMigrationsRoundTrip(t, 31, 32)
+}
+
 // requireMigrationsRoundTrip builds the schema at first from the ups alone,
 // then takes the same database up to last, steps down one migration at a
 // time to first, and back up: each down changes the schema, the downs leave

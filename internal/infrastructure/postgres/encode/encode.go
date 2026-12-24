@@ -36,13 +36,22 @@ func (*Encoder) HubPairingInsert(value *pairing.HubPairing) sqlc.HubPairingInser
 	}
 }
 
-func (*Encoder) VaultInsert(value *vault.Vault) sqlc.VaultInsertParams {
+// VaultInsert stores a vault row with its first version and, when the row
+// holds one, the root entry of that version.
+func (*Encoder) VaultInsert(value *vault.Vault) (sqlc.VaultInsertParams, error) {
+	rootEntry, err := rootEntryFor(value.RootEntry, value.VaultID, value.VaultHash)
+	if err != nil {
+		var none sqlc.VaultInsertParams
+
+		return none, err
+	}
+
 	return sqlc.VaultInsertParams{
 		VaultID: value.VaultID.UUID(), VaultHash: value.VaultHash, State: string(value.State),
-		ManifestCanonical: value.Manifest.Canonical(), ReceivedAt: pgconv.Timestamptz(value.ReceivedAt),
-		ExpiresAt: pgconv.Timestamptz(value.ExpiresAt), CreatedAt: pgconv.Timestamptz(value.CreatedAt),
-		UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
-	}
+		ManifestCanonical: value.Manifest.Canonical(), RootEntryCanonical: rootEntry,
+		ReceivedAt: pgconv.Timestamptz(value.ReceivedAt), ExpiresAt: pgconv.Timestamptz(value.ExpiresAt),
+		CreatedAt: pgconv.Timestamptz(value.CreatedAt), UpdatedAt: pgconv.Timestamptz(value.UpdatedAt),
+	}, nil
 }
 
 func (*Encoder) VaultDecision(value *vault.Vault) sqlc.VaultUpdateDecisionParams {

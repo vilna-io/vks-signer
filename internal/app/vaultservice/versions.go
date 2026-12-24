@@ -137,7 +137,7 @@ type ChainVaults interface {
 	InsertJoining(ctx context.Context, v *vault.Vault) (bool, error)
 	MakeRoomForJoining(ctx context.Context) (bool, error)
 	ReplaceJoiningRoot(
-		ctx context.Context, vaultID ids.VaultID, root artifacts.VaultManifest, changedAt time.Time,
+		ctx context.Context, vaultID ids.VaultID, root artifacts.LineageEntry, changedAt time.Time,
 	) (int64, error)
 }
 

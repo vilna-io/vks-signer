@@ -79,6 +79,7 @@ Table "vaults" {
   "final_sequence" int8 [not null, check: `(final_sequence >= 0) AND (final_sequence <= 63)`, default: 0]
   "membership" text [not null, check: `membership = ANY (ARRAY['member'::text, 'replaced'::text])`, default: 'member']
   "restored_from_backup" bool [not null, default: false]
+  "root_entry_canonical" bytea [check: `(root_entry_canonical IS NULL) OR (octet_length(root_entry_canonical) > 0)`]
 
   Checks {
     `(final_sequence = 0) OR (state = ANY (ARRAY['accepted'::text, 'joined'::text]))` [name: 'vaults_final_sequence_shape_check']

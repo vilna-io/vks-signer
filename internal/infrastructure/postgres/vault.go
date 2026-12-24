@@ -43,7 +43,12 @@ func NewVaultRepo(handle Handle) *VaultRepo {
 // hash; a Hub re-announcing the very same manifest is an ordinary event, and
 // the caller reads the row back to tell it from a reuse.
 func (r *VaultRepo) Insert(ctx context.Context, value *vault.Vault) (bool, error) {
-	_, err := r.sql.VaultInsert(ctx, r.Client(ctx), r.encoder.VaultInsert(value))
+	params, err := r.encoder.VaultInsert(value)
+	if err != nil {
+		return false, werr.Wrapf(err, "encoding vault")
+	}
+
+	_, err = r.sql.VaultInsert(ctx, r.Client(ctx), params)
 
 	created, err := inserted(err)
 	if err != nil {
@@ -240,8 +245,9 @@ func (r *VaultRepo) JoinChain(
 }
 
 // InsertJoining creates the row of a vault this node joins through a later
-// version, holding the first version of the lineage that leads to it. False:
-// a row holds the vault id or hash already; the caller locks and reloads it.
+// version, holding the first version of the lineage that leads to it and,
+// when that version names seats, its root entry. False: a row holds the
+// vault id or hash already; the caller locks and reloads it.
 func (r *VaultRepo) InsertJoining(ctx context.Context, v *vault.Vault) (bool, error) {
 	client := r.TxClient(ctx)
 
@@ -249,7 +255,12 @@ func (r *VaultRepo) InsertJoining(ctx context.Context, v *vault.Vault) (bool, er
 		return false, werr.Wrapf(errorz.StorageFailure, "a vault is joined as a joining row")
 	}
 
-	_, err := r.sql.VaultInsert(ctx, client, r.encoder.VaultInsert(v))
+	params, err := r.encoder.VaultInsert(v)
+	if err != nil {
+		return false, werr.Wrapf(err, "encoding joining vault")
+	}
+
+	_, err = r.sql.VaultInsert(ctx, client, params)
 
 	created, err := inserted(err)
 	if err != nil {
@@ -277,7 +288,9 @@ func (r *VaultRepo) MakeRoomForJoining(ctx context.Context) (bool, error) {
 }
 
 // ReplaceJoiningRoot gives a joining vault whose managers decided nothing a
-// different first version, in one statement, and deletes what rested on the
+// different first version, the manifest of root, in one statement; the row's
+// root entry becomes root when that version names seats and none otherwise.
+// It deletes what rested on the
 // one it held: every lineage entry, and every proposal the node rejected on
 // its own with its invitation. It does so only once every such rejection may
 // be forgotten at changedAt (vault.OwnRejectionForgettable, the cutoff the
@@ -288,7 +301,7 @@ func (r *VaultRepo) MakeRoomForJoining(ctx context.Context) (bool, error) {
 func (r *VaultRepo) ReplaceJoiningRoot(
 	ctx context.Context,
 	vaultID ids.VaultID,
-	root artifacts.VaultManifest,
+	root artifacts.LineageEntry,
 	changedAt time.Time,
 ) (int64, error) {
 	client := r.TxClient(ctx)
@@ -304,6 +317,46 @@ func (r *VaultRepo) ReplaceJoiningRoot(
 	}
 
 	return affected, nil
+}
+
+// SetRootEntry stores entry, the vault's first version with the
+// acceptances of every participant, when the row holds none yet. The caller
+// passes an entry of a lineage it verified. A later entry of the same first
+// version is ignored, whatever its bytes; a first version of the first layout
+// carries no acceptances, and its row keeps none. An entry of another first
+// version than the row's, or of a vault with no row, is a storage failure and
+// writes nothing.
+func (r *VaultRepo) SetRootEntry(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	entry artifacts.LineageEntry,
+	changedAt time.Time,
+) error {
+	client := r.TxClient(ctx)
+
+	if entry.Manifest.Version != artifacts.VaultManifestVersion2 {
+		return nil
+	}
+
+	params, err := r.encoder.RootEntry(vaultID, entry, changedAt)
+	if err != nil {
+		return werr.Wrapf(err, "encoding vault root entry")
+	}
+
+	rowHash, found, err := lookup(r.sql.VaultSetRootEntry(ctx, client, params))
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing vault root entry")
+	}
+
+	if !found {
+		return werr.Wrapf(errorz.StorageFailure, "storing the root entry of a vault with no row")
+	}
+
+	if rowHash != params.VaultHash {
+		return werr.Wrapf(errorz.StorageFailure, "the root entry is not the vault's first version")
+	}
+
+	return nil
 }
 
 // SetMembership records whether the node still holds a seat in the vault. A

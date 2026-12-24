@@ -251,7 +251,7 @@ func propose(
 	require.NoError(t, err)
 	require.True(t, room)
 
-	inserted, err := vaults.InsertJoining(ctx, vault.NewJoining(root, instant))
+	inserted, err := vaults.InsertJoining(ctx, vault.NewJoining(lineage[0], instant))
 	require.NoError(t, err)
 	require.True(t, inserted)
 

@@ -152,3 +152,92 @@ func TestOnlyAVersionOnTheChainAuthorisesACeremony(t *testing.T) {
 	require.False(t, undeclared.OnChain(), "a state the package does not declare authorises nothing")
 	require.True(t, undeclared.HeldAsVault(), "a first version in an undeclared state is still the node's vault")
 }
+
+// firstWithSeats is a first version that names the seats of A, B and C, as
+// the cast builds it, and the entry that carries an acceptance by each of
+// them.
+func (c *cast) firstWithSeats(t *testing.T) (artifacts.VaultManifest, artifacts.LineageEntry) {
+	t.Helper()
+
+	ver0 := c.first(t, twoOfThree(), holderA, holderB, holderC)
+	created := artifacts.VaultManifest{
+		Version: artifacts.VaultManifestVersion2, VaultID: ver0.VaultID, Sequence: 0, PreviousVaultHash: "",
+		Change: artifacts.ChangeCreated,
+		Participants: []artifacts.Participant{
+			seated(c.member(holderA), artifacts.NewSeat(signer(holderA))),
+			seated(c.member(holderB), artifacts.NewSeat(signer(holderB))),
+			seated(c.member(holderC), artifacts.NewSeat(signer(holderC))),
+		},
+		AccessRule:      twoOfThree(),
+		CreatedAtUnixMs: ver0.CreatedAtUnixMs, ExpiresAtUnixMs: ver0.ExpiresAtUnixMs,
+	}
+	require.NoError(t, created.Validate(), "the fixture must stay well-formed for the core")
+
+	return created, c.entry(t, created)
+}
+
+// rowOf is the vault row that holds root as its first version, with the
+// root's acceptances when entry is not nil.
+func rowOf(state vault.State, root artifacts.VaultManifest, entry *artifacts.LineageEntry) *vault.Vault {
+	row := firstVersionRow(state)
+	row.VaultID = ids.VaultID(root.VaultID)
+	row.VaultHash = root.Hash()
+	row.Manifest = root
+	row.RootEntry = entry
+
+	return row
+}
+
+// A first version that names seats is read back from its row with the
+// acceptances stored for it; one whose acceptances were not stored yet, and
+// a first version of the first layout, which carries none, read back without.
+func TestVersionZeroCarriesTheStoredRootAcceptances(t *testing.T) {
+	t.Parallel()
+
+	created, entry := newCast(t).firstWithSeats(t)
+	require.Len(t, entry.Acceptances, 3)
+
+	for _, state := range []vault.State{vault.StateAccepted, vault.StateJoining, vault.StateJoined} {
+		t.Run(string(state)+" with the root entry", func(t *testing.T) {
+			t.Parallel()
+
+			version, _ := vault.VersionZero(rowOf(state, created, &entry))
+
+			require.NotNil(t, version.Entry)
+			require.Equal(t, created, version.Entry.Manifest)
+			require.Equal(t, entry.Canonical(), version.Entry.Canonical())
+		})
+
+		t.Run(string(state)+" before the root entry is stored", func(t *testing.T) {
+			t.Parallel()
+
+			version, _ := vault.VersionZero(rowOf(state, created, nil))
+
+			require.NotNil(t, version.Entry)
+			require.Equal(t, created, version.Entry.Manifest)
+			require.Empty(t, version.Entry.Acceptances)
+		})
+	}
+
+	t.Run("a first version of the first layout", func(t *testing.T) {
+		t.Parallel()
+
+		row := firstVersionRow(vault.StateAccepted)
+		require.Nil(t, row.RootEntry)
+
+		version, onChain := vault.VersionZero(row)
+
+		require.True(t, onChain)
+		require.Equal(t, vault.VersionStatusFinal, version.Status)
+		require.Equal(t, &artifacts.LineageEntry{Manifest: row.Manifest, Acceptances: nil}, version.Entry)
+	})
+
+	t.Run("the status follows the state, not the root entry", func(t *testing.T) {
+		t.Parallel()
+
+		version, onChain := vault.VersionZero(rowOf(vault.StateAccepted, created, nil))
+
+		require.True(t, onChain)
+		require.Equal(t, vault.VersionStatusFinal, version.Status)
+	})
+}

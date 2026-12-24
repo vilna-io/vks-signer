@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
@@ -51,7 +52,7 @@ func TestAReplacedNodeTakesNoLaterVersion(t *testing.T) {
 	first := FirstVersion(t, holders, AnyTwo(holders))
 	entry := Successor(t, first, holders[:2], newcomer, holders[2].ID)
 
-	row := vault.NewJoining(first, now())
+	row := vault.NewJoining(artifacts.LineageEntry{Manifest: first, Acceptances: nil}, now())
 	current, _ := vault.VersionZero(row)
 
 	require.NoError(t, checkHolder(holders[0].ID, row, current, entry))

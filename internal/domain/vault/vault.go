@@ -72,6 +72,13 @@ type StoredAcceptance struct {
 // chain of final versions reaches (0 while the first version is the current
 // final one), Membership whether the node still holds a seat, and
 // RestoredFromBackup whether the vault was marked as restored from a backup.
+//
+// RootEntry is the first version with the acceptances of every participant,
+// as a verified lineage brought them. Only a first version that names seats
+// (the second manifest layout) carries acceptances; for one of the first
+// layout RootEntry is always nil, and for one of the second it is nil until a
+// verified lineage brought them. Whoever rebuilds a lineage from the row
+// takes its root from here.
 type Vault struct {
 	VaultID    ids.VaultID
 	State      State
@@ -87,6 +94,7 @@ type Vault struct {
 	FinalSequence      uint64
 	Membership         Membership
 	RestoredFromBackup bool
+	RootEntry          *artifacts.LineageEntry
 }
 
 // Params is what an announced vault is adopted from: the identifier the
@@ -124,22 +132,27 @@ func NewVault(params Params, now time.Time) (*Vault, error) {
 		FinalSequence:      0,
 		Membership:         MembershipMember,
 		RestoredFromBackup: false,
+		RootEntry:          nil,
 	}, nil
 }
 
 // NewJoining is the row of a vault this node takes part in only from a later
-// version on: state joining, holding root -- the first version of the lineage
-// that leads it to a proposal -- received now, with no decision, a member
-// whose chain reaches nothing yet. The first version's own window may have
-// closed long ago; the row keeps it as it is.
-func NewJoining(root artifacts.VaultManifest, now time.Time) *Vault {
+// version on: state joining, holding root -- the first entry of the verified
+// lineage that leads it to a proposal -- received now, with no decision, a
+// member whose chain reaches nothing yet. The row keeps the entry's
+// acceptances as its RootEntry when its first version names seats, and only
+// the manifest otherwise. The first version's own window may have closed long
+// ago; the row keeps it as it is.
+func NewJoining(root artifacts.LineageEntry, now time.Time) *Vault {
+	manifest := root.Manifest
+
 	return &Vault{
-		VaultID:    ids.VaultID(root.VaultID),
+		VaultID:    ids.VaultID(manifest.VaultID),
 		State:      StateJoining,
-		VaultHash:  root.Hash(),
-		Manifest:   root,
+		VaultHash:  manifest.Hash(),
+		Manifest:   manifest,
 		ReceivedAt: now,
-		ExpiresAt:  time.UnixMilli(root.ExpiresAtUnixMs).UTC(),
+		ExpiresAt:  time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(),
 		DecidedAt:  null.Null[time.Time]{},
 		Acceptance: nil,
 		CreatedAt:  now,
@@ -148,7 +161,34 @@ func NewJoining(root artifacts.VaultManifest, now time.Time) *Vault {
 		FinalSequence:      0,
 		Membership:         MembershipMember,
 		RestoredFromBackup: false,
+		RootEntry:          RootEntryOf(root),
 	}
+}
+
+// RootEntryOf is what a row keeps of a first version's lineage entry: a copy
+// of the entry when its manifest names seats, which is when it carries
+// acceptances, and nil for a first version of the first layout.
+func RootEntryOf(root artifacts.LineageEntry) *artifacts.LineageEntry {
+	if root.Manifest.Version != artifacts.VaultManifestVersion2 {
+		return nil
+	}
+
+	return cloneEntry(&root)
+}
+
+// cloneEntry copies an entry with its own participant and acceptance
+// slices. The acceptances themselves are pointers to artifacts nothing
+// mutates once signed, and are shared.
+func cloneEntry(entry *artifacts.LineageEntry) *artifacts.LineageEntry {
+	if entry == nil {
+		return nil
+	}
+
+	result := *entry
+	result.Manifest.Participants = append([]artifacts.Participant(nil), entry.Manifest.Participants...)
+	result.Acceptances = append([]artifacts.SignedVaultDecision(nil), entry.Acceptances...)
+
+	return &result
 }
 
 // Clone returns a deep copy, safe to hand to a path that mutates decision
@@ -167,6 +207,7 @@ func (v *Vault) Clone() *Vault {
 		acceptance.ArtifactBytes = bytes.Clone(v.Acceptance.ArtifactBytes)
 		result.Acceptance = &acceptance
 	}
+	result.RootEntry = cloneEntry(v.RootEntry)
 
 	return &result
 }

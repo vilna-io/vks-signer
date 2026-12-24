@@ -75,7 +75,13 @@ func (*Decoder) Vault(row sqlc.Vault) (*vault.Vault, error) {
 		DecidedAt: pgconv.UTCNullable(row.DecidedAt), Acceptance: nil,
 		CreatedAt: pgconv.UTC(row.CreatedAt), UpdatedAt: pgconv.UTC(row.UpdatedAt),
 		FinalSequence: uint64(row.FinalSequence), Membership: vault.Membership(row.Membership),
-		RestoredFromBackup: row.RestoredFromBackup,
+		RestoredFromBackup: row.RestoredFromBackup, RootEntry: nil,
+	}
+	if row.RootEntryCanonical != nil {
+		result.RootEntry, err = storedEntry(row.RootEntryCanonical, row.VaultHash)
+		if err != nil {
+			return nil, werr.Wrapf(err, "decoding stored root entry")
+		}
 	}
 	if row.Decision.Valid {
 		result.Acceptance = &vault.StoredAcceptance{
