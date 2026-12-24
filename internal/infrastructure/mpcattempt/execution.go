@@ -349,11 +349,16 @@ func (e *Execution) keep(
 }
 
 // keyGenerationUnder reads what one key generation runs under and refuses it
-// unless the Hub announced it under the manifest this signer admitted
-// (announcedUnder) and that manifest names the vault's current version
-// (currentVersion).
+// unless the account is at key epoch 0 (firstKeyEpoch), the Hub announced it
+// under the manifest this signer admitted (announcedUnder) and that manifest
+// names the vault's current version (currentVersion).
 func (e *Execution) keyGenerationUnder(ctx context.Context, request mpc.DKGRequest) (commitment, error) {
 	committed, err := e.committed(ctx, request.Attempt)
+	if err != nil {
+		return commitment{}, err
+	}
+
+	err = firstKeyEpoch(committed)
 	if err != nil {
 		return commitment{}, err
 	}
@@ -369,6 +374,24 @@ func (e *Execution) keyGenerationUnder(ctx context.Context, request mpc.DKGReque
 	}
 
 	return committed, nil
+}
+
+// firstKeyEpoch refuses a key generation for an account above key epoch 0.
+// A key is generated only for a new account, and a new account is at key
+// epoch 0. Admission already refuses a manifest above it, and this is the
+// same rule where the native work starts: an account row above key epoch 0
+// is refused before any peer is resolved or anything is computed.
+func firstKeyEpoch(committed commitment) error {
+	if committed.account.KeyEpoch != 0 {
+		return werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"account %s is at key epoch %d, and a key is generated only at key epoch 0",
+			committed.account.AccountID,
+			committed.account.KeyEpoch,
+		)
+	}
+
+	return nil
 }
 
 // currentVersion refuses a key generation under any vault version but this

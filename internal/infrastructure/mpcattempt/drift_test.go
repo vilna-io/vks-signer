@@ -143,6 +143,42 @@ func TestAKeyGenerationRefusesAManifestThatDriftedFromItsAttempt(t *testing.T) {
 	require.Empty(t, order.taken(), "a drifted manifest resolved peers or started computing")
 }
 
+// A key generation runs only for an account at key epoch 0. Admission refuses
+// a manifest above it; an account row above it that reached the native half
+// all the same is refused there too, before any peer is resolved or anything
+// is computed, though attempt, row and announcement agree on the epoch.
+func TestAKeyGenerationRefusesAnAccountAboveKeyEpochZero(t *testing.T) {
+	t.Parallel()
+
+	live := newMPCVault(t)
+	self := live.parties[0]
+
+	live.account.KeyEpoch = 1
+	self.bindings.account = live.storedAccount(t)
+
+	order := newRecorder()
+
+	execution := mpcattempt.NewExecution(mpcattempt.ExecutionDependencies{
+		Backend:  recordingBackend{into: order, key: nil},
+		Attempts: recordingAttempts{into: order, directory: live.directory},
+		Bindings: self.bindings,
+		Custody:  passthroughCustody{},
+		Identity: self,
+		Chains:   executionChains,
+		Now:      live.clock(),
+	})
+
+	adopted := live.attempt(account.AttemptKindDKG)
+	adopted.KeyEpoch = 1
+	announced := live.account
+
+	_, _, err := execution.RunDKG(t.Context(), mpc.DKGRequest{Attempt: adopted, Manifest: &announced})
+	require.Error(t, err)
+	require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+	require.ErrorContains(t, err, "key epoch 1")
+	require.Empty(t, order.taken(), "a key generation above key epoch 0 resolved peers or started computing")
+}
+
 // bareDriftedHash is the storage spelling of a digest nothing here derives:
 // the accounts table stores the bare hex half.
 const bareDriftedHash = "1111111111111111111111111111111111111111111111111111111111111111"
