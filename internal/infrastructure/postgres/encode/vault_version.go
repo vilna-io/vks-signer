@@ -361,28 +361,31 @@ func (*Encoder) HeldLineage(
 	}, nil
 }
 
+// firstVersionOf refuses a manifest that is not a first version of the
+// vault.
+func firstVersionOf(manifest artifacts.VaultManifest, vaultID ids.VaultID) error {
+	if manifest.Sequence != 0 || manifest.VaultID != vaultID.UUID() {
+		return werr.Wrapf(errorz.StorageFailure, "the manifest is not a first version of this vault")
+	}
+
+	return nil
+}
+
 // rootEntryFor encodes the root entry a vault row keeps, refusing one that
-// is not the first version of the vault with the given hash, or that carries
-// no acceptances: only a first version that names seats has a root entry. A
-// nil entry is stored as none.
-func rootEntryFor(entry *artifacts.LineageEntry, vaultID ids.VaultID, vaultHash string) ([]byte, error) {
+// carries no acceptances: only a first version that names seats has a root
+// entry. A nil entry is stored as none. Which first version the entry must
+// be is the caller's check.
+func rootEntryFor(entry *artifacts.LineageEntry) ([]byte, error) {
 	if entry == nil {
 		return nil, nil
 	}
 
-	manifest := entry.Manifest
-
-	switch {
-	case manifest.Version != artifacts.VaultManifestVersion2 || len(entry.Acceptances) == 0:
+	if entry.Manifest.Version != artifacts.VaultManifestVersion2 || len(entry.Acceptances) == 0 {
 		return nil, werr.Wrapf(errorz.StorageFailure,
 			"a root entry is a first version that names seats, with its acceptances")
-	case manifest.Sequence != 0 || manifest.VaultID != vaultID.UUID():
-		return nil, werr.Wrapf(errorz.StorageFailure, "the root entry is not a first version of this vault")
-	case manifest.Hash() != vaultHash:
-		return nil, werr.Wrapf(errorz.StorageFailure, "the root entry is not the first version it is stored with")
-	default:
-		return entry.Canonical(), nil
 	}
+
+	return entry.Canonical(), nil
 }
 
 // JoiningRoot replaces the first version of a joining vault with the
@@ -397,11 +400,12 @@ func (*Encoder) JoiningRoot(
 
 	manifest := root.Manifest
 
-	if manifest.Sequence != 0 || manifest.VaultID != vaultID.UUID() {
-		return none, werr.Wrapf(errorz.StorageFailure, "the manifest is not a first version of this vault")
+	err := firstVersionOf(manifest, vaultID)
+	if err != nil {
+		return none, err
 	}
 
-	rootEntry, err := rootEntryFor(vault.RootEntryOf(root), vaultID, manifest.Hash())
+	rootEntry, err := rootEntryFor(vault.RootEntryOf(root))
 	if err != nil {
 		return none, err
 	}
@@ -423,15 +427,18 @@ func (*Encoder) RootEntry(
 ) (sqlc.VaultSetRootEntryParams, error) {
 	var none sqlc.VaultSetRootEntryParams
 
-	hash := entry.Manifest.Hash()
+	err := firstVersionOf(entry.Manifest, vaultID)
+	if err != nil {
+		return none, err
+	}
 
-	encoded, err := rootEntryFor(&entry, vaultID, hash)
+	encoded, err := rootEntryFor(&entry)
 	if err != nil {
 		return none, err
 	}
 
 	return sqlc.VaultSetRootEntryParams{
 		VaultID: vaultID.UUID(), RootEntryCanonical: encoded, UpdatedAt: pgconv.Timestamptz(changedAt),
-		VaultHash: hash,
+		VaultHash: entry.Manifest.Hash(),
 	}, nil
 }

@@ -320,12 +320,17 @@ func (r *VaultRepo) ReplaceJoiningRoot(
 }
 
 // SetRootEntry stores entry, the vault's first version with the
-// acceptances of every participant, when the row holds none yet. The caller
-// passes an entry of a lineage it verified. A later entry of the same first
-// version is ignored, whatever its bytes; a first version of the first layout
-// carries no acceptances, and its row keeps none. An entry of another first
-// version than the row's, or of a vault with no row, is a storage failure and
-// writes nothing.
+// acceptances of every participant, when the row holds none yet and the
+// vault is one the node takes part in: accepted by its managers, or joined
+// through a later version. The caller passes an entry of a lineage it
+// verified. In any other state (an invitation still open, rejected or
+// expired, a joining row, which takes its entry with its first version) the
+// call stores nothing and is no error, and so is a later entry of the same
+// first version, whatever its bytes. A first version of the first layout
+// carries no acceptances: such an entry is never stored, and the call is a
+// no-op for it without reading the row. Otherwise an entry of another first
+// version than the row's, or of a vault with no row, is a storage failure
+// and writes nothing.
 func (r *VaultRepo) SetRootEntry(
 	ctx context.Context,
 	vaultID ids.VaultID,

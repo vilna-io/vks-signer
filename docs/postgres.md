@@ -177,7 +177,10 @@ entry a verified lineage carries it in (later versions keep theirs in
 acceptances: the column stays empty for every vault whose first version uses
 the first manifest layout, and for one of the second layout until a lineage
 the node verified brings them. The node stores the entry only for the first
-version the row holds, and keeps the first entry it stored. The signer
+version the row holds, and keeps the first entry it stored. It stores one
+from a lineage only in a vault it takes part in (accepted, or joined through a
+later version), never for an invitation still open, rejected or expired; a
+joining row takes the entry with its first version. The signer
 capability may insert and update the column; the API capability may not
 write it. `vaults_guard` admits two changes of it: from empty to a value, and
 any change made together with the first version of a joining vault whose

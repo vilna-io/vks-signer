@@ -642,6 +642,7 @@ WITH target AS (
         updated_at = $3
     WHERE vaults.vault_id = $1
       AND vaults.vault_hash = $4
+      AND vaults.state IN ('accepted', 'joined')
       AND vaults.root_entry_canonical IS NULL
     RETURNING vaults.vault_id
 )
@@ -656,7 +657,10 @@ type VaultSetRootEntryParams struct {
 }
 
 // The acceptances of the vault's first version, written once: only while
-// the row holds none, and only for the first version the row holds. A later
+// the row holds none, only for the first version the row holds, and only in
+// a vault the node takes part in (accepted, or joined through a later
+// version). An invitation still open, rejected or expired keeps none, and a
+// joining row takes its entry with its first version, never here. A later
 // entry of the same first version with other bytes changes nothing. The
 // row's first version is returned whether or not it was written, so that the
 // caller tells an entry of another first version (or no row) from one that

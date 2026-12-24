@@ -168,6 +168,12 @@ func NewJoining(root artifacts.LineageEntry, now time.Time) *Vault {
 // RootEntryOf is what a row keeps of a first version's lineage entry: a copy
 // of the entry when its manifest names seats, which is when it carries
 // acceptances, and nil for a first version of the first layout.
+//
+// An entry that names seats is kept even without acceptances. A verified
+// lineage never carries such a root (the core requires every participant's
+// acceptance of it), so it reaches here only from a caller that skipped
+// verification; the storage refuses it then, rather than store a joining
+// root that no lineage rebuilt from the row could verify.
 func RootEntryOf(root artifacts.LineageEntry) *artifacts.LineageEntry {
 	if root.Manifest.Version != artifacts.VaultManifestVersion2 {
 		return nil

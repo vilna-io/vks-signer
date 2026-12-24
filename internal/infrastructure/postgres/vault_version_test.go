@@ -1973,6 +1973,15 @@ func (r seatedRoot) entry(t *testing.T, decidedAt time.Time) artifacts.LineageEn
 func (s *versionStore) acceptedVaultOf(t *testing.T, root artifacts.VaultManifest) *vault.Vault {
 	t.Helper()
 
+	return s.vaultOf(t, root, vault.StateAccepted)
+}
+
+// vaultOf is a vault whose first version is root, invited and then left
+// open, decided by its managers through the API (accepted or rejected), or
+// expired.
+func (s *versionStore) vaultOf(t *testing.T, root artifacts.VaultManifest, state vault.State) *vault.Vault {
+	t.Helper()
+
 	value, err := vault.NewVault(vault.Params{
 		VaultID: ids.VaultID(root.VaultID), Manifest: root, ExpiresAt: s.now.Add(time.Hour),
 	}, s.now.Add(-time.Minute))
@@ -1982,7 +1991,19 @@ func (s *versionStore) acceptedVaultOf(t *testing.T, root artifacts.VaultManifes
 	require.NoError(t, err)
 	require.True(t, inserted)
 
-	value.State = vault.StateAccepted
+	if state == vault.StateInvited {
+		return s.reload(t, value.VaultID)
+	}
+
+	if state == vault.StateExpired {
+		_, err = s.owner.Exec(t.Context(), `UPDATE vaults SET state = 'expired' WHERE vault_id = $1`,
+			value.VaultID.UUID())
+		require.NoError(t, err)
+
+		return s.reload(t, value.VaultID)
+	}
+
+	value.State = state
 	value.DecidedAt = null.From(s.now)
 	value.Acceptance = &vault.StoredAcceptance{
 		Source: vault.DecisionSourceManager, ArtifactBytes: []byte("manager acceptance"),
@@ -2047,6 +2068,31 @@ func TestSetRootEntryStoresAVerifiedRoot(t *testing.T) {
 	require.Equal(t, entry.Canonical(), reloaded.RootEntry.Canonical())
 	require.Equal(t, root.manifest.Hash(), reloaded.RootEntry.Manifest.Hash())
 	require.NoError(t, reloaded.RootEntry.VerifyAcceptances())
+}
+
+// A lineage brings the acceptances of a first version only into a vault the
+// node takes part in: for an invitation still open, rejected or expired the
+// call stores nothing and is no error.
+func TestSetRootEntryWritesOnlyInAVaultTheNodeTakesPartIn(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+
+	for _, state := range []vault.State{vault.StateInvited, vault.StateRejected, vault.StateExpired} {
+		root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+		row := store.vaultOf(t, root.manifest, state)
+		require.Equal(t, state, row.State)
+
+		require.NoError(t, store.setRootEntry(t, row.VaultID, root.entry(t, store.now)), state)
+		require.Nil(t, store.storedRootEntry(t, row.VaultID), "a root entry was stored for a vault %s", state)
+	}
+
+	root := newSeatedRoot(t, uuid.Must(uuid.NewV7()), store.now.Add(-time.Hour))
+	row := store.vaultOf(t, root.manifest, vault.StateAccepted)
+	entry := root.entry(t, store.now)
+
+	require.NoError(t, store.setRootEntry(t, row.VaultID, entry))
+	require.Equal(t, entry.Canonical(), store.storedRootEntry(t, row.VaultID))
 }
 
 // A later valid entry of the same root with other bytes leaves the first one
