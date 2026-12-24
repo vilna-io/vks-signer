@@ -42,7 +42,7 @@ type Backend struct {
 func New() *Backend {
 	return &Backend{
 		gate:    newGate(),
-		observe: observer{waiting: nil, held: nil, released: nil, scalar: nil},
+		observe: observer{waiting: nil, held: nil, released: nil, scalar: nil, blob: nil},
 	}
 }
 
