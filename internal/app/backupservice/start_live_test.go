@@ -178,6 +178,28 @@ func TestAStartIsRefusedWithoutASeatMembershipOrWhenRestored(t *testing.T) {
 	require.Equal(t, before, live.backupRows(t), "a copy made for a seat given up was stored")
 }
 
+// An active certificate of the node's own account that changes between the
+// first look and the unit is judged again under the vault's lock: the copy
+// made under the old one is discarded and nothing is stored.
+func TestACertificateThatMovesBeforeTheUnitDiscardsTheCopy(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+
+	var moved atomic.Bool
+
+	library := &shareLibrary{Library: live.self.Backend}
+	signer := &copySigner{Signer: live.self.Custodian, before: func() { moved.Store(true) }}
+
+	outcome := live.start(t, live.frame(t), live.movingCertificate(t, &moved), func(p *backupservice.RoundsParams) {
+		p.Library, p.Signer = library, signer
+	})
+	requireRefused(t, outcome, backup.RefusalCertificateMoved)
+	require.Equal(t, 1, library.calls(), "the copy was not made before the unit")
+	require.Equal(t, int32(1), signer.signed.Load())
+	require.Equal(t, [4]int{}, live.backupRows(t), "a copy made under a moved certificate was stored")
+}
+
 // A version conflict the node recorded in the vault does not keep it from
 // taking part in a round under its current final version.
 func TestARecordedConflictDoesNotStopARound(t *testing.T) {

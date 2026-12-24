@@ -63,6 +63,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 
 		require.Equal(t, audited+1, live.count(t, "SELECT count(*) FROM audit_events"),
 			"a start, a copy or an attestation wrote an audit row")
+		// One account record; the one round left holds a key set entry per
+		// seat.
+		require.Equal(t, [2]int{1, seats}, live.accountsAndKeys(t))
 		t.Logf("most round rows %d, most copies before a result %d, after the last result: copies %d, rounds %d",
 			mostRounds, mostCopies, live.count(t, "SELECT count(*) FROM backup_copies"),
 			live.count(t, "SELECT count(*) FROM backup_rounds"))
@@ -115,6 +118,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 		require.Equal(t, backup.MaxUnconfirmedRounds*len(live.members),
 			live.count(t, "SELECT count(*) FROM backup_copies"))
 		require.Zero(t, live.eventsOf(t, "backup_round_confirmed"))
+		// One account record; each of the eight attested rounds holds a key
+		// set entry per seat, and a refused start stores none: 8 × 3.
+		require.Equal(t, [2]int{1, backup.MaxUnconfirmedRounds * len(live.members)}, live.accountsAndKeys(t))
 		t.Logf("attested rounds %d, copies %d",
 			live.count(t, "SELECT count(*) FROM backup_rounds"), live.count(t, "SELECT count(*) FROM backup_copies"))
 	})
@@ -197,6 +203,9 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 		}
 
 		require.Equal(t, 1, live.eventsOf(t, "backup_round_confirmed"))
+		// One account record; each of the nine round rows holds a key set
+		// entry per seat: 9 × 3.
+		require.Equal(t, [2]int{1, 9 * len(live.members)}, live.accountsAndKeys(t))
 		t.Logf("attested rounds %d, copies %d, round rows %d", attestedOf(),
 			live.count(t, "SELECT count(*) FROM backup_copies"), live.count(t, "SELECT count(*) FROM backup_rounds"))
 	})
@@ -223,6 +232,10 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 			require.Equal(t, held, live.count(t, "SELECT count(*) FROM backup_copies"))
 			require.Equal(t, 1, live.copiesPerSeat(t), "a seat holds more than one copy")
 		}
+
+		// One account record; each of the three confirmed rounds left holds
+		// a key set entry per seat: 3 × 3.
+		require.Equal(t, [2]int{1, len(parties) * len(live.members)}, live.accountsAndKeys(t))
 	})
 
 	// One holder announces issue after issue, each thirteen hours after the
@@ -268,6 +281,10 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 		require.Equal(t, int64(issues), live.seenIssueOf(t, alice.ID))
 		require.Equal(t, 1, live.count(t, `SELECT count(*) FROM audit_events
 			WHERE event_type = $1 AND vault_id = $2`, conflictEvent, live.vaultID.UUID()))
+		// One account record; each published start replaces the started
+		// round before it and a refused one stores nothing, so one round
+		// holds a key set entry per seat.
+		require.Equal(t, [2]int{1, len(live.members)}, live.accountsAndKeys(t))
 		t.Logf("announcement rows %d, conflict events %d",
 			live.count(t, "SELECT count(*) FROM recovery_keys_seen"), live.eventsOf(t, conflictEvent))
 	})
@@ -331,6 +348,10 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 
 		record, _ = live.backupRecord(t, live.account.ID)
 		require.Equal(t, later.RoundID, record.GreatestRoundID)
+
+		// One account record; the later start replaced the honest one, so
+		// one round holds a key set entry per seat.
+		require.Equal(t, [2]int{1, len(live.members)}, live.accountsAndKeys(t))
 	})
 
 	// On a holder without the account: a thousand starts for random
@@ -431,6 +452,12 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 			"a round wrote an audit row beyond its confirmation and the mismatch")
 		require.Zero(t, live.count(t, "SELECT count(*) FROM accounts"))
 		require.Zero(t, live.count(t, "SELECT count(*) FROM account_certificates"))
+		// One account record. The last round, whose copy of B is forged, is
+		// confirmed with A's copy alone and deletes A's older copy only, so
+		// the round before it stays with B's copy: two rounds, each with a
+		// key set entry per seat of the version, 2 × 3.
+		require.Equal(t, 2, live.count(t, "SELECT count(*) FROM backup_rounds"))
+		require.Equal(t, [2]int{1, 2 * len(live.members)}, live.accountsAndKeys(t))
 		t.Logf("pins %d, mismatch events %d, round rows %d",
 			live.count(t, "SELECT count(*) FROM backup_pins"), live.eventsOf(t, "backup_share_mismatch_recorded"),
 			live.count(t, "SELECT count(*) FROM backup_rounds"))
@@ -453,7 +480,22 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 			require.Equal(t, 1, live.count(t, `SELECT count(*) FROM backup_rounds
 				WHERE round_id = $1 AND own_copy_canonical IS NOT NULL`, frame.RoundID.UUID()))
 		}
+
+		// One account record; the one started round holds a key set entry
+		// per seat.
+		require.Equal(t, [2]int{1, len(live.members)}, live.accountsAndKeys(t))
 	})
+}
+
+// accountsAndKeys is how many account records and key set entries of
+// rounds the node holds.
+func (nd *node) accountsAndKeys(t *testing.T) [2]int {
+	t.Helper()
+
+	return [2]int{
+		nd.count(t, "SELECT count(*) FROM backup_accounts"),
+		nd.count(t, "SELECT count(*) FROM backup_round_keys"),
+	}
 }
 
 // copiesPerSeat is the most copies the node holds of one seat of one

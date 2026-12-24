@@ -670,6 +670,32 @@ func TestACertificateThatIsNoLongerTheRoundsIsRefused(t *testing.T) {
 	require.Equal(t, [2]int{}, live.copyRows(t))
 }
 
+// An active certificate of the node's own account that changes between the
+// first look and the unit is judged again under the vault's lock: the
+// signed attestation is discarded, and no copy and no pin is stored.
+func TestACertificateThatMovesBeforeTheUnitDiscardsTheAttestation(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice := live.all[0]
+	round := live.started(t)
+	frame := copiesFrame(round, live.copyOf(t, alice, round), ownCopy(t, round))
+
+	var moved atomic.Bool
+
+	signer := &attestationSigner{Signer: live.self.Custodian, before: func() { moved.Store(true) }}
+
+	requireRefused(t, live.verify(t, frame, live.movingCertificate(t, &moved),
+		func(p *backupservice.RoundsParams) { p.Signer = signer }), backup.RefusalCertificateMoved)
+	require.Equal(t, int32(1), signer.signed.Load())
+	require.Equal(t, [2]int{}, live.copyRows(t))
+
+	stored, found := live.storedRound(t, round.AccountID, round.RoundID)
+	require.True(t, found)
+	require.Equal(t, backup.RoundStateStarted, stored.State)
+	require.Nil(t, stored.Attestation)
+}
+
 // A seat given up between the first look and the unit is refused under the
 // vault's lock: the signed attestation is discarded, and no copy and no pin
 // is stored.

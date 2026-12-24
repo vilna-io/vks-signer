@@ -115,7 +115,23 @@ func (l *chainLive) decisionsOver(
 ) *apiDecisions {
 	t.Helper()
 
+	return l.decisionsManaged(t, accounts, facts, nil)
+}
+
+// decisionsManaged is decisionsOver with the service's manager wrapped by
+// wrap, when set.
+func (l *chainLive) decisionsManaged(
+	t *testing.T, accounts vaultservice.VaultAccounts, facts vaultservice.BackupFacts,
+	wrap func(vaultservice.Manager) vaultservice.Manager,
+) *apiDecisions {
+	t.Helper()
+
 	api := l.apiHandle(t, 6)
+
+	var manager vaultservice.Manager = postgres.NewManager(api)
+	if wrap != nil {
+		manager = wrap(manager)
+	}
 	if accounts == nil {
 		accounts = postgres.NewAccountRepo(api)
 	}
@@ -130,7 +146,7 @@ func (l *chainLive) decisionsOver(
 
 	service, err := vaultservice.New(vaultservice.Params{
 		Authorizer: authorizer, Auditor: auditservice.NewChain(postgres.NewAuditEventRepo(api), identity),
-		DomainMapper: vaultservice.NewDomainMapper(), Identity: identity, Manager: postgres.NewManager(api),
+		DomainMapper: vaultservice.NewDomainMapper(), Identity: identity, Manager: manager,
 		Repo: postgres.NewVaultRepo(api), Invitations: postgres.NewVaultVersionRepo(api), Accounts: accounts,
 		BackupFacts: facts, RespMapper: vaultservice.NewRespMapper(), Now: clock.Now,
 	})
@@ -648,6 +664,128 @@ func TestAnInvitationWithThirtyThousandAccountsAtRiskIsAccepted(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "accepted", answer.State)
 	require.Len(t, answer.AccountsLosingRestorability, accounts)
+}
+
+// The first look of an acceptance reads the accounts at risk in one
+// consistent read, as a read of the invitation does: the confirmed rounds a
+// worker's retention removes meanwhile are never seen half gone. The
+// judgement under the lock reads them in its own unit.
+func TestTheFirstLookOfAnAcceptanceReadsTheAccountsAtRiskInOneSnapshot(t *testing.T) {
+	t.Parallel()
+
+	live := newChainLive(t)
+	member := live.memberVault(t)
+	live.accountsOn(t, member.vaultID, member.first.Hash(), 1)
+	invitation := live.invited(t,
+		successor(t, member.first, live.now, map[uuid.UUID]chainHolder{member.c.id: live.holder(t)}))
+	body := live.decisions(t, nil).marks(t, invitation.InvitationID)
+
+	facts := &snapshotFacts{BackupFacts: backuptest.StoredFacts(live.apiHandle(t, 2))}
+	decisions := live.decisionsManaged(t, nil, facts, func(manager vaultservice.Manager) vaultservice.Manager {
+		return markingManager{Manager: manager}
+	})
+
+	_, err := decisions.accept(t.Context(), invitation.InvitationID, body)
+	require.NoError(t, err)
+	require.Equal(t, []bool{true, false}, facts.reads(),
+		"the first look did not read the confirmed rounds in a consistent read")
+}
+
+// markingManager marks the context of every consistent read it opens.
+type markingManager struct {
+	vaultservice.Manager
+}
+
+type consistentReadKey struct{}
+
+func (m markingManager) DoConsistentRead(ctx context.Context, fn func(context.Context) error) error {
+	return m.Manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		return fn(context.WithValue(ctx, consistentReadKey{}, true))
+	})
+}
+
+// snapshotFacts records, for each read of the confirmed rounds, whether it
+// ran inside a consistent read.
+type snapshotFacts struct {
+	vaultservice.BackupFacts
+
+	mu      sync.Mutex
+	insides []bool
+}
+
+func (f *snapshotFacts) ConfirmedRounds(ctx context.Context, vaultID ids.VaultID) ([]backup.ConfirmedRound, error) {
+	inside, marked := ctx.Value(consistentReadKey{}).(bool)
+
+	f.mu.Lock()
+	f.insides = append(f.insides, marked && inside)
+	f.mu.Unlock()
+
+	return f.BackupFacts.ConfirmedRounds(ctx, vaultID)
+}
+
+func (f *snapshotFacts) reads() []bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]bool(nil), f.insides...)
+}
+
+// A page of the invitation list that shows five later versions of one vault
+// with thirty thousand accounts, each with a confirmed round, is read, and
+// so is one of the invitations; the test logs how long each read takes and
+// asserts no time, since a timing bound would depend on the machine.
+func TestAPageOfFiveInvitationsOfALargeVaultIsRead(t *testing.T) {
+	t.Parallel()
+
+	const (
+		accounts    = 30_000
+		invitations = 5
+	)
+
+	live := newChainLive(t)
+	decisions := live.decisions(t, nil)
+
+	kept, leaving, staying := live.holder(t), live.holder(t), live.holder(t)
+	first := live.firstVersion(t, live.self, kept, leaving, staying)
+	vaultID := live.acceptedVault(t, first)
+	stored := live.accountsOn(t, vaultID, first.Hash(), accounts)
+
+	for _, holder := range []chainHolder{kept, staying} {
+		holdsIssues(t, live.owner, vaultID, holder.signerID(), live.now, 1)
+	}
+
+	confirmRound(t, live.owner, roundOf{
+		account: stored[0], version: first, seats: []string{seatOf(t, first, leaving.id)},
+	}, live.now)
+	copyRounds(t, live.owner, stored[0], stored[1:])
+
+	invited := make([]vault.Invitation, 0, invitations)
+	for range invitations {
+		invited = append(invited, live.invited(t,
+			successor(t, first, live.now, map[uuid.UUID]chainHolder{leaving.id: live.holder(t)})))
+	}
+
+	started := time.Now()
+	page, err := decisions.service.ListInvitations(t.Context(), decisions.principal, vaultservice.ListDTO{
+		Filter:     vaultservice.Filter{States: nil},
+		Pagination: vaultservice.Pagination{SortBy: "", Limit: invitations, Page: 1},
+	})
+	listed := time.Since(started)
+
+	require.NoError(t, err)
+	require.Len(t, page.Items, invitations)
+
+	for _, item := range page.Items {
+		require.Empty(t, item.AccountsLosingRestorability)
+	}
+
+	started = time.Now()
+	shown := decisions.invitation(t, invited[0].InvitationID)
+	read := time.Since(started)
+
+	require.Empty(t, shown.AccountsLosingRestorability)
+	t.Logf("%d accounts with a confirmed round each: a page of %d invitations %s, one read %s",
+		accounts, invitations, listed, read)
 }
 
 // requestBound is the most bytes the management API reads of a request body.

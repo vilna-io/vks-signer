@@ -688,9 +688,10 @@ func (c *SignerCustodian) SignBackupAttestation(
 	})
 }
 
-// signArtifact runs one artifact constructor under the identity gate. A
-// constructor refusal is the caller's mistake, never a hub's, so each build
-// reports it as a backend failure.
+// signArtifact runs one artifact constructor under the identity gate. The
+// caller judges every value a hub sent before it asks for a signature, so a
+// constructor refusal is the caller's own mistake, and each build reports
+// it as a backend failure.
 func signArtifact(
 	ctx context.Context,
 	keys *identityKeys,

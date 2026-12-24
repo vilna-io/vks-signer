@@ -97,9 +97,10 @@ func refusalOf(err error) (backup.Refusal, error) {
 //  2. outside any unit, when it publishes: open its share (the custody
 //     gate), encrypt it to the set (the library gate), zero it and sign the
 //     copy (the identity gate);
-//  3. in one unit that locks the vault row first, judge again and store the
-//     round with the announcements it admitted. A changed judgement discards
-//     the copy and refuses with the new reason.
+//  3. in one unit that locks the vault row first, judge again, the account
+//     certificate included, and store the round with the announcements it
+//     admitted. A changed judgement discards the copy and refuses with the
+//     new reason.
 func (r *Rounds) Start(ctx context.Context, frame pairing.BackupFrame) (backup.Outcome, error) {
 	var none backup.Outcome
 
@@ -264,6 +265,11 @@ func (r *Rounds) store(
 		return err
 	}
 
+	err = r.startCertificateStill(ctx, frame.AccountID, look)
+	if err != nil {
+		return err
+	}
+
 	err = r.ownEntryIsNewest(ctx, look.vaultID, look.set, self.SignerID)
 	if err != nil {
 		return err
@@ -289,6 +295,23 @@ func (r *Rounds) store(
 	record.GreatestRoundID = frame.RoundID
 
 	return r.write(ctx, frame, look, admission{record: record, rows: rows, own: look.own}, now)
+}
+
+// startCertificateStill judges again, under the vault's lock, the account
+// certificate the first look judged. The first look kept no certificate
+// file exactly when it found the account held; an account it held and the
+// unit no longer finds moved as well.
+func (r *Rounds) startCertificateStill(ctx context.Context, accountID ids.AccountID, look started) error {
+	held, err := r.certificateStill(ctx, accountID, look.vaultID, look.certificateHash)
+	if err != nil {
+		return err
+	}
+
+	if !held && look.certificateFile == nil {
+		return refuse(backup.RefusalCertificateMoved)
+	}
+
+	return nil
 }
 
 // write stores what store admitted, in its unit: the account's started round

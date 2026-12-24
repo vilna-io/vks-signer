@@ -17,6 +17,11 @@ import (
 // contradicts its seat's pin under the vault's lock: the first one of a
 // seat marks the pin and appends one backup_share_mismatch_recorded event
 // over the copy; a later one records nothing.
+//
+// Under the lock only the verdict is judged again, not whether the node
+// still takes part in the round: the evidence is a contradiction its holder
+// signed, which stays true whatever the vault does next, and it is recorded
+// once per seat.
 func (r *Rounds) recordMismatches(ctx context.Context, look verifying, contradicting []copied, now time.Time) error {
 	subject := audit.VaultSubject(look.round.VaultID)
 	if look.held {

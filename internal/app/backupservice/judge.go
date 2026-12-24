@@ -305,6 +305,40 @@ func (r *Rounds) ownCertificate(
 	return certificate, nil
 }
 
+// certificateStill judges again, under the vault's lock, the account
+// certificate a first look judged under hash, and reports whether the node
+// holds the account. When it does, it must hold it in the vault with an
+// active certificate (else account_unknown or certificate_missing, as the
+// first look refuses), and that certificate must be the one of hash (else
+// certificate_moved).
+func (r *Rounds) certificateStill(
+	ctx context.Context, accountID ids.AccountID, vaultID ids.VaultID, hash string,
+) (bool, error) {
+	held, found, err := r.accounts.GetByAccountID(ctx, accountID)
+	if err != nil {
+		return false, werr.Wrapf(err, "reading the account")
+	}
+
+	if !found {
+		return false, nil
+	}
+
+	if held.VaultID != vaultID {
+		return true, refuse(backup.RefusalAccountUnknown)
+	}
+
+	activeHash, active := held.ActiveCertificateHash.Get()
+
+	switch {
+	case !active:
+		return true, refuse(backup.RefusalCertificateMissing)
+	case account.PrefixedHash(activeHash) != hash:
+		return true, refuse(backup.RefusalCertificateMoved)
+	default:
+		return true, nil
+	}
+}
+
 // keySetOf builds the round's recovery key set from the frame's
 // announcements, each attributed to the identity key the node itself holds
 // for its signer, and returns it with the announcements it admitted. The
@@ -502,6 +536,11 @@ func (r *Rounds) publishingOf(
 
 // recordConflicts records, in one unit on the vault, each conflicting
 // announcement the node still finds conflicting under the vault's lock.
+//
+// Under the lock only the verdict is judged again, not whether the node
+// still takes part in the vault: the evidence is a contradiction its holder
+// signed, which stays true whatever the vault does next, and it is recorded
+// once per holder.
 func (r *Rounds) recordConflicts(
 	ctx context.Context, vaultID ids.VaultID, conflicts []announced, now time.Time,
 ) error {

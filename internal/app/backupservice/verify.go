@@ -75,9 +75,9 @@ var errPinMoved = errors.New("a seat was pinned to another share while its copy 
 //     set names for it, and signs the attestation of the copies that
 //     passed;
 //  4. in one unit that locks the vault row first, judge the round, the
-//     node's part in it, the own issue and the pins again and store the
-//     attestation, the copies and the pins of the seats not pinned yet. A
-//     changed judgement discards the attestation.
+//     node's part in it, the account certificate, the own issue and the
+//     pins again and store the attestation, the copies and the pins of the
+//     seats not pinned yet. A changed judgement discards the attestation.
 func (r *Rounds) Verify(ctx context.Context, frame pairing.BackupFrame) (backup.Outcome, error) {
 	var none backup.Outcome
 
@@ -455,7 +455,7 @@ func (r *Rounds) storeJudged(
 		return stored, "", errDiscard
 	}
 
-	reason, err := refusalOf(r.rejudge(ctx, memory, round, look.self.SignerID, passed))
+	reason, err := refusalOf(r.rejudge(ctx, memory, round, look, passed))
 	if reason != "" {
 		return nil, reason, errDiscard
 	}
@@ -468,14 +468,27 @@ func (r *Rounds) storeJudged(
 }
 
 // rejudge judges a started round again on what the unit reads under the
-// vault's lock: the node's part in it, its own issue and the pins of the
-// seats it attests.
+// vault's lock: the node's part in it, the account certificate the round
+// runs under, its own issue and the pins of the seats it attests.
 func (r *Rounds) rejudge(
-	ctx context.Context, memory vault.Memory, round backup.Round, self ids.SignerID, passed []copied,
+	ctx context.Context, memory vault.Memory, round backup.Round, look verifying, passed []copied,
 ) error {
+	self := look.self.SignerID
+
 	_, err := roundVersion(memory, round, self)
 	if err != nil {
 		return err
+	}
+
+	held, err := r.certificateStill(ctx, round.AccountID, round.VaultID, round.CertificateHash)
+	if err != nil {
+		return err
+	}
+
+	// An account the first look held and the unit no longer finds moved as
+	// well.
+	if !held && look.held {
+		return refuse(backup.RefusalCertificateMoved)
 	}
 
 	err = r.ownIssueHeld(ctx, round, self)

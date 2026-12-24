@@ -139,10 +139,10 @@ type laterJudgement struct {
 // decideLater decides an invitation to a later version in the order every
 // decision of this signer follows:
 //
-//  1. one short transaction authorizes the caller, reads the node's memory
-//     of the vault and judges the decision on it (judgeLater), so a decision
-//     the node would refuse is answered before an identity signature is
-//     spent;
+//  1. one short transaction authorizes the caller, then one consistent
+//     read reads the node's memory of the vault and judges the decision on
+//     it (judgeLater), so a decision the node would refuse is answered
+//     before an identity signature is spent;
 //  2. the decision is signed outside any transaction;
 //  3. one transaction authorizes again, locks the vault row first, reads the
 //     memory again under the lock and judges again with a fresh instant from
@@ -233,18 +233,27 @@ func (s *Service) answerCommitted(
 	return resp, nil
 }
 
-// judgeUnlocked is step 1 of decideLater.
+// judgeUnlocked is step 1 of decideLater: the caller is authorized in a
+// unit of its own, whose locks a read-only unit cannot take, and the facts
+// are then read in one consistent read, as a read of the invitation reads
+// them. The at-risk list joins several statements over the backup tables,
+// and a worker's confirmation may remove an older confirmed round with its
+// keys between two of them; one snapshot never sees that round half gone.
 func (s *Service) judgeUnlocked(
 	ctx context.Context, principal auth.Principal, request laterRequest, now time.Time,
 ) (laterJudgement, error) {
 	var judged laterJudgement
 
-	err := s.manager.Do(ctx, func(ctx context.Context) error {
+	authErr := s.manager.Do(ctx, func(ctx context.Context) error {
 		_, err := s.authorize(ctx, principal)
-		if err != nil {
-			return err
-		}
 
+		return err
+	})
+	if authErr != nil {
+		return laterJudgement{}, werr.Wrapf(authErr, "judging the decision on the later version")
+	}
+
+	err := s.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
 		invitation, found, err := s.invitations.GetInvitation(ctx, request.invitationID)
 		if err != nil {
 			return werr.Wrapf(err, "reading the invitation to decide")

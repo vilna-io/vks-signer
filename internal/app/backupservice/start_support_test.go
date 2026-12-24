@@ -691,3 +691,39 @@ func (r changedAccounts) Material(
 
 	return material, found, err
 }
+
+// movingCertificate reads the node's accounts and certificates as stored
+// until moved is set, and from then on answers the node's own account with
+// another active certificate of the vault. An account's certificate is
+// written once in this build, so the move between the first look and the
+// unit is made in the reader the service is composed with.
+func (w *world) movingCertificate(t *testing.T, moved *atomic.Bool) roundsOption {
+	t.Helper()
+
+	other := w.otherAccount(t).Certificate
+
+	return func(p *backupservice.RoundsParams) {
+		stored, found, err := p.Accounts.Certificate(t.Context(), w.account.ID, 0)
+		require.NoError(t, err)
+		require.True(t, found)
+
+		otherRow := *stored
+		otherRow.CertificateBytes, otherRow.CertificateHash = other.Canonical(), other.Hash()
+
+		p.Accounts = changedAccounts{
+			AccountReader: p.Accounts,
+			account: func(held *account.Account) {
+				if moved.Load() {
+					held.ActiveCertificateHash = null.From(other.Hash())
+				}
+			},
+			certificate: func() (*account.Certificate, bool) {
+				if moved.Load() {
+					return &otherRow, true
+				}
+
+				return stored, true
+			},
+		}
+	}
+}
