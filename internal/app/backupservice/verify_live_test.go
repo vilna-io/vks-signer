@@ -10,11 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/app/backupservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -495,6 +497,113 @@ func TestAVersionThatMovesBeforeTheUnitDiscardsTheAttestation(t *testing.T) {
 	stored, found := live.storedRound(t, round.AccountID, round.RoundID)
 	require.True(t, found)
 	require.Equal(t, backup.RoundStateStarted, stored.State)
+}
+
+// Verifying a round repeats the judgement of taking part a start makes,
+// from the node's own stored state: a node that gave up its seat, was
+// marked restored or lost its seat in a final successor after the round
+// started checks nothing, attests nothing and stores nothing for it. Each
+// state has a test of its own, so each test holds one database.
+func TestAVerifyAfterTheSeatWasGivenUpIsRefused(t *testing.T) {
+	t.Parallel()
+
+	requireNoPartTaken(t, backup.RefusalNotMember, func(live *world) {
+		backuptest.GiveUpSeat(t, live.database, live.self, live.leaving(t))
+	})
+}
+
+func TestAVerifyAfterTheVaultWasMarkedRestoredIsRefused(t *testing.T) {
+	t.Parallel()
+
+	requireNoPartTaken(t, backup.RefusalRestored, func(live *world) { live.markRestored(t, live.vaultID) })
+}
+
+func TestAVerifyAfterTheSeatWasLostInAFinalSuccessorIsRefused(t *testing.T) {
+	t.Parallel()
+
+	requireNoPartTaken(t, backup.RefusalVersionMoved, func(live *world) {
+		backuptest.StoreFinalSuccessor(t, live.database, live.self, live.leaving(t))
+	})
+}
+
+// requireNoPartTaken starts a round, applies change to the node's stored
+// state, and checks that the round's copies are refused with reason before
+// any library call or signature, with nothing stored.
+func requireNoPartTaken(t *testing.T, reason backup.Refusal, change func(live *world)) {
+	t.Helper()
+
+	live := newWorld(t)
+	alice := live.all[0]
+	round := live.started(t)
+	frame := copiesFrame(round, live.copyOf(t, alice, round), ownCopy(t, round))
+
+	change(live)
+
+	library := &verifyLibrary{Library: live.self.Backend}
+	signer := &attestationSigner{Signer: live.self.Custodian}
+
+	requireRefused(t, live.verify(t, frame, func(p *backupservice.RoundsParams) {
+		p.Library, p.Signer = library, signer
+	}), reason)
+	require.Zero(t, library.calls())
+	require.Zero(t, signer.signed.Load())
+	require.Equal(t, [2]int{}, live.copyRows(t))
+}
+
+// When the active certificate of the node's own account is no longer the
+// one the round started under, the round's copies are not checked: the
+// certificate moved.
+func TestACertificateThatIsNoLongerTheRoundsIsRefused(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice := live.all[0]
+	round := live.started(t)
+	frame := copiesFrame(round, live.copyOf(t, alice, round), ownCopy(t, round))
+	moved := live.otherAccount(t).Certificate
+
+	library := &verifyLibrary{Library: live.self.Backend}
+
+	requireRefused(t, live.verify(t, frame, func(p *backupservice.RoundsParams) {
+		p.Library = library
+		p.Accounts = changedAccounts{
+			AccountReader: p.Accounts,
+			account:       func(held *account.Account) { held.ActiveCertificateHash = null.From(moved.Hash()) },
+			certificate: func() (*account.Certificate, bool) {
+				return &account.Certificate{
+					AccountID: live.account.ID, KeyEpoch: 0, CertificateBytes: moved.Canonical(),
+				}, true
+			},
+		}
+	}), backup.RefusalCertificateMoved)
+	require.Zero(t, library.calls())
+	require.Equal(t, [2]int{}, live.copyRows(t))
+}
+
+// A seat given up between the first look and the unit is refused under the
+// vault's lock: the signed attestation is discarded, and no copy and no pin
+// is stored.
+func TestASeatGivenUpBeforeTheUnitDiscardsTheAttestation(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice := live.all[0]
+	round := live.started(t)
+	frame := copiesFrame(round, live.copyOf(t, alice, round), ownCopy(t, round))
+
+	signer := &attestationSigner{Signer: live.self.Custodian, before: func() {
+		backuptest.GiveUpSeat(t, live.database, live.self, live.leaving(t))
+	}}
+
+	requireRefused(t, live.verify(t, frame, func(p *backupservice.RoundsParams) { p.Signer = signer }),
+		backup.RefusalNotMember)
+	require.Equal(t, int32(1), signer.signed.Load())
+	require.Equal(t, [2]int{}, live.copyRows(t))
+
+	stored, found := live.storedRound(t, round.AccountID, round.RoundID)
+	require.True(t, found)
+	require.Equal(t, backup.RoundStateStarted, stored.State)
+	require.Nil(t, stored.Attestation)
 }
 
 // Frames of any shape a hub can send are refused without a panic, a row or

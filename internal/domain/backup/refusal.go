@@ -22,6 +22,8 @@ package backup
 //     certificate, or the frame carries none for a holder without the
 //     account;
 //   - certificate_invalid: the frame's account certificate did not verify;
+//   - certificate_moved: the active certificate of the node's own account is
+//     no longer the one the round started under;
 //   - key_set_refused: the recovery keys do not build a key set of the
 //     version;
 //   - replayed_key: a recovery key is older than, or conflicts with, the
@@ -40,7 +42,8 @@ package backup
 // ENUM(unknown_vault, not_current_version, no_seat, not_member, restored,
 // RoundIDInvalid=round_id_invalid, RoundIDAhead=round_id_ahead,
 // RoundIDLower=round_id_lower, round_limit, account_unknown,
-// certificate_missing, certificate_invalid, key_set_refused, replayed_key,
+// certificate_missing, certificate_invalid, certificate_moved,
+// key_set_refused, replayed_key,
 // own_key_mismatch, no_start, version_moved, nothing_verified,
 // attestation_mismatch, copies_missing)
 //

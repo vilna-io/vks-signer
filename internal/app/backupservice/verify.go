@@ -3,7 +3,6 @@ package backupservice
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"slices"
 	"strings"
@@ -12,18 +11,13 @@ import (
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
-	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
-	"github.com/vilna-io/vks-signer/internal/domain/artifact"
-	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
-	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
-	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -47,21 +41,6 @@ type verifying struct {
 	own         publishing
 }
 
-// copied is one copy of the frame, decoded with the signature the frame
-// carried beside it, and the signed pair as it came.
-type copied struct {
-	backup *artifacts.ShareBackup
-	signed backup.Signed
-}
-
-// screened is what the checks without the library left of a frame's
-// copies: the candidates for the library's checks, and the copies that
-// contradict their seat's pin.
-type screened struct {
-	candidates    []copied
-	contradicting []copied
-}
-
 // errPinMoved ends the unit that would store an attestation when a seat it
 // lists was pinned, while its copy was verified, to another own public
 // share. It is the node's own failure: nothing is stored, and the repeated
@@ -79,10 +58,12 @@ var errPinMoved = errors.New("a seat was pinned to another share while its copy 
 // A round the node attested already is answered with its stored
 // attestation and nothing is recomputed. Otherwise:
 //
-//  1. in one consistent read, the stored round, the node's current final
-//     version (the round's own, else the round's version moved), the
-//     account certificate the round runs under, the holders' identity keys
-//     and the seats' pins;
+//  1. in one consistent read, the stored round and the judgement of taking
+//     part a start makes, from the node's own stored state: the round's
+//     version is still its current final version (else the round's version
+//     moved), it holds a seat there, it is a member and the vault is not
+//     marked restored; then the account certificate the round runs under,
+//     the holders' identity keys and the seats' pins;
 //  2. outside any unit, each copy on its own: its bounds, its decoding, the
 //     round's checks under its holder's key, its holder not removed, the
 //     seat's pin; the evidence of a pin a copy contradicts commits in a unit
@@ -93,8 +74,9 @@ var errPinMoved = errors.New("a seat was pinned to another share while its copy 
 //  3. outside any unit, the node still holds the recovery key issue the key
 //     set names for it, and signs the attestation of the copies that
 //     passed;
-//  4. in one unit that locks the vault row first, judge the round, its
-//     version, the own issue and the pins again and store the attestation,
+//  4. in one unit that locks the vault row first, judge the round, the
+//     node's part in it, the own issue and the pins again and store the
+//     attestation,
 //     the copies and the pins of the seats not pinned yet. A changed
 //     judgement discards the attestation.
 func (r *Rounds) Verify(ctx context.Context, frame pairing.BackupFrame) (backup.Outcome, error) {
@@ -229,7 +211,7 @@ func attestationOf(round backup.Round) (*backup.Signed, error) {
 }
 
 // judgeCopies judges a started round in the open consistent read: the
-// node's current final version must still be the round's, and the
+// node must still take part in it under its current final version, and the
 // certificate, the holders' keys, the pins and the node's own share are
 // read for the checks of the copies.
 func (r *Rounds) judgeCopies(
@@ -242,7 +224,7 @@ func (r *Rounds) judgeCopies(
 		return none, werr.Wrapf(err, "reading the vault")
 	}
 
-	current, err := roundVersion(memory, round)
+	current, err := roundVersion(memory, round, self.SignerID)
 	if err != nil {
 		return none, err
 	}
@@ -273,15 +255,26 @@ func (r *Rounds) judgeCopies(
 	}, nil
 }
 
-// roundVersion is the node's current final version on memory when it is
-// still the version the round runs under, or version_moved.
-func roundVersion(memory vault.Memory, round backup.Round) (vault.Version, error) {
-	current, onChain := memory.CurrentFinal()
-	if !onChain || current.VaultID != round.VaultID || current.VaultHash != round.VaultHash {
-		return vault.Version{}, refuse(backup.RefusalVersionMoved)
+// roundVersion judges again, on memory, whether the node takes part in the
+// round, as a round start judges it: the round's version must still be the
+// node's current final version (else version_moved), and the node must hold
+// a seat there, be a member and the vault not be marked restored.
+func roundVersion(memory vault.Memory, round backup.Round, self ids.SignerID) (vault.Version, error) {
+	current, err := currentFor(memory, round.VaultHash, self)
+
+	reason, ownErr := refusalOf(err)
+	if ownErr != nil {
+		return vault.Version{}, ownErr
 	}
 
-	return current, nil
+	switch {
+	case reason == backup.RefusalNotCurrentVersion || (reason == "" && current.VaultID != round.VaultID):
+		return vault.Version{}, refuse(backup.RefusalVersionMoved)
+	case reason != "":
+		return vault.Version{}, err
+	default:
+		return current, nil
+	}
 }
 
 // roundCertificate is the account certificate the round runs under, and the
@@ -305,7 +298,7 @@ func (r *Rounds) roundCertificate(
 		}
 
 		if certificate.Hash() != round.CertificateHash {
-			return nil, nil, refuse(backup.RefusalCertificateMissing)
+			return nil, nil, refuse(backup.RefusalCertificateMoved)
 		}
 
 		return certificate, held, nil
@@ -326,264 +319,6 @@ func (r *Rounds) roundCertificate(
 	}
 
 	return certificate, nil, nil
-}
-
-// screen runs every check of the frame's copies that needs no library and
-// returns the copies left for the library, and those that contradict a
-// seat's pin. A list outside the contract's bounds leaves nothing. A copy
-// outside its bounds, that does not decode, whose signer the node holds no
-// identity key of, that fails the round's checks or whose signer a version
-// removed is left out. Of the validly signed copies, every one whose seat
-// is pinned to another own public share contradicts the pin, and a seat
-// named by two of them keeps neither.
-func screen(signed []pairing.SignedArtifact, look verifying) screened {
-	var result screened
-
-	if len(signed) == 0 || len(signed) > accessrule.MaxParticipants {
-		return result
-	}
-
-	setHash := look.round.KeySet.Hash()
-	valid := make([]copied, 0, len(signed))
-	named := make(map[string]int, len(signed))
-
-	for _, pair := range signed {
-		candidate, ok := validCopy(pair, look, setHash)
-		if ok {
-			valid = append(valid, candidate)
-			named[candidate.backup.Seat]++
-		}
-	}
-
-	for _, candidate := range valid {
-		pin := pinOf(look.pins, candidate.backup.Seat)
-
-		switch {
-		case pin != nil && !bytes.Equal(pin.OwnPublicShare, candidate.backup.OwnPublicShare):
-			result.contradicting = append(result.contradicting, candidate)
-		case named[candidate.backup.Seat] > 1:
-		default:
-			result.candidates = append(result.candidates, candidate)
-		}
-	}
-
-	return result
-}
-
-// validCopy decodes one copy within its bounds and checks it against the
-// round under its signer's identity key, as the node holds it: the round's
-// version, the account certificate, the round id and the key set's hash.
-// Its signer must not be one a version of the vault removed.
-func validCopy(pair pairing.SignedArtifact, look verifying, setHash string) (copied, bool) {
-	var none copied
-
-	if len(pair.Canonical) == 0 || len(pair.Canonical) > backup.MaxShareBackupCanonicalBytes ||
-		len(pair.IdentitySignature) != ed25519.SignatureSize {
-		return none, false
-	}
-
-	decoded, err := artifacts.DecodeShareBackup(pair.Canonical)
-	if err != nil {
-		return none, false
-	}
-
-	decoded.IdentitySignature = bytes.Clone(pair.IdentitySignature)
-
-	holder, known := look.holders[decoded.SignerID]
-	if !known {
-		return none, false
-	}
-
-	err = artifacts.CheckBackupForRound(decoded, holder, look.current.Manifest, look.certificate,
-		look.round.RoundID.UUID(), setHash)
-	if err != nil || look.memory.IsRemoved(ids.SignerID(decoded.SignerID)) {
-		return none, false
-	}
-
-	return copied{backup: decoded, signed: backup.Signed{
-		Canonical: bytes.Clone(pair.Canonical), IdentitySignature: bytes.Clone(pair.IdentitySignature),
-	}}, true
-}
-
-func pinOf(pins []backup.Pin, seat string) *backup.Pin {
-	index := slices.IndexFunc(pins, func(pin backup.Pin) bool { return pin.Seat == seat })
-	if index < 0 {
-		return nil
-	}
-
-	return &pins[index]
-}
-
-// recordMismatches records, in one unit on the vault, each copy that still
-// contradicts its seat's pin under the vault's lock: the first one of a
-// seat marks the pin and appends one backup_share_mismatch_recorded event
-// over the copy; a later one records nothing.
-func (r *Rounds) recordMismatches(ctx context.Context, look verifying, contradicting []copied, now time.Time) error {
-	subject := audit.VaultSubject(look.round.VaultID)
-	if look.held {
-		subject = audit.AccountInVault(look.round.VaultID, look.round.AccountID)
-	}
-
-	err := inVaultUnit(ctx, r.manager, r.vaults, r.versions, look.round.VaultID,
-		func(ctx context.Context, _ vault.Memory) error {
-			pins, err := r.copies.Pins(ctx, look.round.AccountID)
-			if err != nil {
-				return werr.Wrapf(err, "reading the seats' pins")
-			}
-
-			for _, contradiction := range contradicting {
-				err = r.recordMismatch(ctx, look.round.AccountID, subject, pins, contradiction, now)
-				if err != nil {
-					return err
-				}
-			}
-
-			return nil
-		})
-	if err != nil {
-		return werr.Wrapf(err, "recording copies that contradict their seats' pins")
-	}
-
-	return nil
-}
-
-// recordMismatch records one copy that contradicts its seat's pin, read
-// under the vault's lock: the first one of a seat marks the pin and appends
-// one backup_share_mismatch_recorded event over the copy; a later one, or a
-// copy that no longer contradicts the pin, records nothing.
-func (r *Rounds) recordMismatch(
-	ctx context.Context, accountID ids.AccountID, subject audit.Subject, pins []backup.Pin, contradiction copied,
-	now time.Time,
-) error {
-	pin := pinOf(pins, contradiction.backup.Seat)
-	if pin == nil || bytes.Equal(pin.OwnPublicShare, contradiction.backup.OwnPublicShare) {
-		return nil
-	}
-
-	marked, err := r.copies.MarkPinMismatch(ctx, accountID, contradiction.backup.Seat, now)
-	if err != nil {
-		return werr.Wrapf(err, "recording the copy that contradicts its seat's pin")
-	}
-
-	if !marked {
-		return nil
-	}
-
-	payload := artifact.Hash(artifact.Signed{
-		Canonical:         contradiction.signed.Canonical,
-		IdentitySignature: contradiction.signed.IdentitySignature,
-	}.Encode())
-
-	_, err = r.auditor.Append(ctx, subject, audit.EventTypeBackupShareMismatchRecorded, payload, now)
-	if err != nil {
-		return werr.Wrapf(err, "recording the mismatch's evidence")
-	}
-
-	return nil
-}
-
-// verifyCopies runs the checks that need the library over the candidates,
-// one copy at a time, and returns those that pass. A copy of the node's own
-// seat must carry the own public share of the share the node holds. Each
-// ciphertext is checked against the node's own current version and the
-// round's stored key set, under the label the node derives itself. A copy
-// the library refuses is left out; any other failure is the node's own and
-// ends the verification.
-func (r *Rounds) verifyCopies(ctx context.Context, look verifying, candidates []copied) ([]copied, error) {
-	ownShare, err := r.ownPublicShare(ctx, look, candidates)
-	if err != nil {
-		return nil, err
-	}
-
-	setHash := look.round.KeySet.Hash()
-	passed := make([]copied, 0, len(candidates))
-
-	for _, candidate := range candidates {
-		passes, checkErr := r.checkCopy(ctx, look, ownShare, setHash, candidate.backup)
-		if checkErr != nil {
-			return nil, checkErr
-		}
-
-		if passes {
-			passed = append(passed, candidate)
-		}
-	}
-
-	return passed, nil
-}
-
-// checkCopy runs the library's checks over one copy and reports whether it
-// passed. Only a refusal of the copy's values is a verdict; any other
-// failure is the node's own.
-func (r *Rounds) checkCopy(
-	ctx context.Context, look verifying, ownShare []byte, setHash string, value *artifacts.ShareBackup,
-) (bool, error) {
-	if ownShare != nil && value.Seat == look.own.seat && !bytes.Equal(ownShare, value.OwnPublicShare) {
-		return false, nil
-	}
-
-	label, err := artifacts.BackupLabel(look.round.VaultID.UUID(), look.round.AccountID.UUID(), value.Seat,
-		look.current.VaultHash, setHash)
-	if err != nil {
-		return false, nil //nolint:nilerr // a label the copy's seat cannot make refuses that copy alone.
-	}
-
-	err = r.library.VerifyShare(ctx, mpc.VerifyShareRequest{
-		Leaves:           mpc.BackupLeaves{Version: look.current.Manifest, KeySet: look.round.KeySet},
-		Label:            label,
-		OwnPublicShare:   value.OwnPublicShare,
-		PublicShare:      value.PublicShare,
-		AccountPublicKey: look.certificate.PublicKey,
-		Ciphertext:       value.Ciphertext,
-	})
-	if errors.Is(err, mpc.ErrShareRefused) {
-		return false, nil
-	}
-
-	if err != nil {
-		return false, werr.Wrapf(err, "checking a holder's copy")
-	}
-
-	return true, nil
-}
-
-// ownPublicShare is the own public share of the share the node holds for
-// its own seat, read when a candidate names that seat; nil otherwise. The
-// opened share is zeroed as it returns, however it returns.
-func (r *Rounds) ownPublicShare(ctx context.Context, look verifying, candidates []copied) ([]byte, error) {
-	material := look.own.material
-	ownSeat := func(c copied) bool { return c.backup.Seat == look.own.seat }
-
-	if material == nil || !slices.ContainsFunc(candidates, ownSeat) {
-		return nil, nil
-	}
-
-	sealed, err := secret.DecodeSealed(material.SealedBytes)
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding the sealed share")
-	}
-
-	share, err := r.custody.OpenMaterial(ctx, domainsigner.MaterialBinding{
-		AccountID:      material.AccountID,
-		KeyEpoch:       uint64(material.KeyEpoch),
-		Suite:          material.Suite,
-		BackendVersion: material.BackendVersion,
-	}, sealed)
-	defer share.Zero()
-
-	if err != nil {
-		return nil, werr.Wrapf(err, "opening the node's share")
-	}
-
-	public, err := r.library.OwnPublicShare(ctx, share)
-
-	share.Zero()
-
-	if err != nil {
-		return nil, werr.Wrapf(err, "reading the node's own public share")
-	}
-
-	return public, nil
 }
 
 // attestation signs the node's attestation of the copies that passed, once
@@ -729,12 +464,12 @@ func (r *Rounds) storeJudged(
 }
 
 // rejudge judges a started round again on what the unit reads under the
-// vault's lock: its version, the node's own issue and the pins of the
+// vault's lock: the node's part in it, its own issue and the pins of the
 // seats it attests.
 func (r *Rounds) rejudge(
 	ctx context.Context, memory vault.Memory, round backup.Round, self ids.SignerID, passed []copied,
 ) error {
-	_, err := roundVersion(memory, round)
+	_, err := roundVersion(memory, round, self)
 	if err != nil {
 		return err
 	}

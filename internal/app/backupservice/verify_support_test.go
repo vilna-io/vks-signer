@@ -236,6 +236,16 @@ func (w *world) seatOf(t *testing.T, party backuptest.Party) string {
 	return seat
 }
 
+// leaving is the version after the world's first one that gives the node's
+// seat to D, accepted by A and C.
+func (w *world) leaving(t *testing.T) artifacts.LineageEntry {
+	t.Helper()
+
+	alice, carol, dave := w.all[0], w.all[2], w.all[3]
+
+	return backuptest.Successor(t, w.first, []backuptest.Party{alice, carol}, dave, w.self.ID)
+}
+
 // ── what the node's database holds ───────────────────────────────────────
 
 func (nd *node) copiesOf(t *testing.T, round backup.Round) []backup.Copy {

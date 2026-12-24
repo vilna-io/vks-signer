@@ -35,6 +35,8 @@ const (
 	RefusalCertificateMissing Refusal = "certificate_missing"
 	// RefusalCertificateInvalid is a Refusal of type certificate_invalid.
 	RefusalCertificateInvalid Refusal = "certificate_invalid"
+	// RefusalCertificateMoved is a Refusal of type certificate_moved.
+	RefusalCertificateMoved Refusal = "certificate_moved"
 	// RefusalKeySetRefused is a Refusal of type key_set_refused.
 	RefusalKeySetRefused Refusal = "key_set_refused"
 	// RefusalReplayedKey is a Refusal of type replayed_key.
@@ -70,6 +72,7 @@ func RefusalValues() []Refusal {
 		RefusalAccountUnknown,
 		RefusalCertificateMissing,
 		RefusalCertificateInvalid,
+		RefusalCertificateMoved,
 		RefusalKeySetRefused,
 		RefusalReplayedKey,
 		RefusalOwnKeyMismatch,
@@ -106,6 +109,7 @@ var _RefusalValue = map[string]Refusal{
 	"account_unknown":      RefusalAccountUnknown,
 	"certificate_missing":  RefusalCertificateMissing,
 	"certificate_invalid":  RefusalCertificateInvalid,
+	"certificate_moved":    RefusalCertificateMoved,
 	"key_set_refused":      RefusalKeySetRefused,
 	"replayed_key":         RefusalReplayedKey,
 	"own_key_mismatch":     RefusalOwnKeyMismatch,
