@@ -36,7 +36,9 @@ func migrations() string {
 	return filepath.Join("..", "..", "..", "database", "postgres", "migrations")
 }
 
-// world is three holders of a two-of-three vault and one account of it.
+// world is three holders of a two-of-three vault and one account of it, in
+// the shape the product makes them: a first version that names seats and a
+// certificate of the second layout.
 type world struct {
 	parties []backuptest.Party
 	version artifacts.VaultManifest
@@ -46,7 +48,7 @@ type world struct {
 func newWorld(t *testing.T, parties []backuptest.Party) world {
 	t.Helper()
 
-	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
+	version := backuptest.FirstVersionV2(t, parties, backuptest.AnyTwo(parties))
 
 	return world{
 		parties: parties,
@@ -55,14 +57,20 @@ func newWorld(t *testing.T, parties []backuptest.Party) world {
 	}
 }
 
-// The certificate is one every holder accepts as its own: the full core
-// verification passes under each holder's local view, built from the key its
-// own share answers to, and under the binding a holder without the account
-// uses.
-func TestTheFixtureCertificatePassesFullVerification(t *testing.T) {
+// The first-layout certificate, as an earlier build's hub certified an
+// account of a first-layout vault, is one every holder accepts as its own:
+// the full core verification passes under each holder's local view, built
+// from the key its own share answers to, and under the binding a holder
+// without the account uses.
+func TestTheLayoutOneFixtureCertificatePassesFullVerification(t *testing.T) {
 	t.Parallel()
 
-	live := newWorld(t, backuptest.NewParties(t, 3))
+	parties := backuptest.NewParties(t, 3)
+	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
+	live := world{
+		parties: parties, version: version,
+		account: backuptest.CertifiedAccountV1(t, parties, version, chains()),
+	}
 	certificate := live.account.Certificate
 
 	require.Len(t, certificate.Acceptances, 3)
@@ -97,8 +105,9 @@ func chainOf(first artifacts.VaultManifest) []string { return []string{first.Has
 
 // The second-layout certificate is one every holder accepts as its own,
 // under a first version of either layout: the full core verification passes
-// under each holder's local view, its seat, its own attestation and its
-// chain included, and under the binding a holder without the account uses.
+// under each holder's local view, its seat in the version and the
+// attestation it signed itself included, and under the binding a holder
+// without the account uses.
 func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 	t.Parallel()
 
@@ -119,7 +128,7 @@ func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 
 			parties := backuptest.NewParties(t, 3)
 			version := first(t, parties)
-			certified := backuptest.CertifiedAccountV2(t, parties, version, chains())
+			certified := backuptest.CertifiedAccount(t, parties, version, chains())
 			certificate := certified.Certificate
 
 			require.Equal(t, artifacts.AccountCertificateVersion2, certificate.Version)
@@ -127,9 +136,14 @@ func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 			require.Empty(t, certificate.DKGAttestations)
 			require.Len(t, certificate.Acceptances, 3)
 
-			for index, party := range parties {
-				own := certificate.KeyAttestations[index]
-				require.Equal(t, party.ID.UUID(), own.SignerID)
+			require.Len(t, certified.Attested, 3)
+
+			for _, party := range parties {
+				seat, seated := version.SeatOf(party.ID.UUID())
+				require.True(t, seated)
+
+				signed, attested := certified.Attested[party.ID]
+				require.True(t, attested, "party %s signed no key attestation", party.ID)
 
 				local := artifact.Local{
 					Vault:               version,
@@ -138,11 +152,9 @@ func TestTheLayoutTwoFixtureCertificatePassesFullVerification(t *testing.T) {
 					KeyEpoch:            certified.Manifest.KeyEpoch,
 					PublicKey:           certificate.PublicKey,
 					Address:             certificate.Address,
-					Seat:                own.Seat,
-					KeyAttestation: artifact.Signed{
-						Canonical: own.Canonical(), IdentitySignature: own.IdentitySignature,
-					},
-					Chain: chainOf(version),
+					Seat:                seat,
+					KeyAttestation:      signed,
+					Chain:               chainOf(version),
 				}
 
 				require.NoError(t, artifact.VerifyCertificate(certificate, local, chains()), "party %s", party.ID)
@@ -173,9 +185,6 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 	entry := backuptest.Successor(t, live.version, kept, newcomer, leaving.ID)
 
 	require.NoError(t, entry.VerifyAcceptances())
-	require.NoError(t, artifacts.VerifyLineage([]artifacts.LineageEntry{
-		{Manifest: live.version, Acceptances: nil}, entry,
-	}))
 
 	_, leaves := entry.Manifest.SeatOf(leaving.ID.UUID())
 	require.False(t, leaves, "the replaced holder keeps no seat")
@@ -215,6 +224,7 @@ func TestTheFixtureSuccessorIsFinalForEveryParty(t *testing.T) {
 		node.requireStep(t, live.version, entry)
 		node.requireKnownAs(t, entry.Manifest, vault.KnownOriginAcceptedProposal)
 		node.requireIdentity(t, newcomer.ID)
+		node.requireLineage(t, live.version, entry)
 	})
 }
 
@@ -377,7 +387,13 @@ func (n node) requireLineage(t *testing.T, root artifacts.VaultManifest, entries
 	require.Equal(t, root.Hash(), n.memory.Vault.VaultHash)
 
 	stored := make([]artifacts.LineageEntry, 0, 1+len(entries))
-	stored = append(stored, artifacts.LineageEntry{Manifest: n.memory.Vault.Manifest, Acceptances: nil})
+
+	first := artifacts.LineageEntry{Manifest: n.memory.Vault.Manifest, Acceptances: nil}
+	if n.memory.Vault.RootEntry != nil {
+		first = *n.memory.Vault.RootEntry
+	}
+
+	stored = append(stored, first)
 
 	for _, want := range entries {
 		index := slices.IndexFunc(n.memory.Versions, func(version vault.Version) bool {

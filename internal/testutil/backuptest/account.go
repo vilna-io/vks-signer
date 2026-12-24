@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-core/protocol"
 
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
@@ -39,20 +40,26 @@ type Account struct {
 	// Certificate is final: the key generation attestations, an activation
 	// test for every minimal quorum and every participant's acceptance.
 	Certificate *artifacts.AccountCertificate
+	// Attested is each party's key attestation as its custodian signed it,
+	// the pair a node stores as its answer to the key generation. It is nil
+	// for an account certified in the first layout.
+	Attested map[ids.SignerID]artifact.Signed
 }
 
-// CertifiedAccount makes an EVM account of version and certifies it the way
-// the product does. The key generation runs with each party's own backend
-// over a mesh of its own; every minimal quorum of the version's rule then
-// signs its activation challenge through SignDigests, again each member on
-// its own backend; every party signs its key generation and activation
+// CertifiedAccountV1 makes an EVM account of version and certifies it in
+// the first certificate layout, the way an earlier build's hub certified
+// one: key generation attestations, no seats, no own public shares and no
+// lineage. The key generation runs with each party's own backend over a
+// mesh of its own; every minimal quorum of the version's rule then signs
+// its activation challenge through SignDigests, again each member on its
+// own backend; every party signs its key generation and activation
 // attestations and its acceptance with its custodian. chains must serve the
 // EVM family, through which the address is derived.
 //
 // The certificate passes artifact.VerifyCertificate for every party under
 // its own local view, and artifact.VerifyFinalCertificate for any node that
 // verified version.
-func CertifiedAccount(
+func CertifiedAccountV1(
 	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 ) Account {
 	t.Helper()
@@ -120,24 +127,27 @@ func CertifiedAccount(
 			certificateAcceptance(t, party, certificate, instant))
 	}
 
-	return Account{ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate}
+	return Account{
+		ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate,
+		Attested: nil,
+	}
 }
 
-// CertifiedAccountV2 makes an EVM account of version and certifies it in the
-// second certificate layout, the way a hub certifies an account whose
-// holders report key attestations. The key generation, the activation tests
-// and the acceptances run as CertifiedAccount runs them; each party then
-// attests the key with its custodian, naming its seat in version and the
-// own public share its backend reads from its share, and the certificate
-// carries the lineage of version every party holds. version must be a
-// version the parties hold: FirstVersion, FirstVersionV2 or a Successor
-// they are seated in. chains must serve the EVM family.
+// CertifiedAccount makes an EVM account of version and certifies it in the
+// second certificate layout, the way the product certifies a new account.
+// The key generation, the activation tests and the acceptances run as
+// CertifiedAccountV1 runs them; each party then attests the key with its
+// custodian, naming its seat in version and the own public share its
+// backend reads from its share, and the certificate carries the lineage of
+// version every party holds. version must be a version the parties hold:
+// FirstVersion, FirstVersionV2, AcceptFirstVersion or a Successor they are
+// seated in. chains must serve the EVM family.
 //
 // The certificate passes artifact.VerifyCertificate for every party under
-// its own local view, its seat and attestation included, and
-// artifact.VerifyFinalCertificate for a node whose chain is the lineage or
-// continues it.
-func CertifiedAccountV2(
+// its own local view, its seat and the attestation it signed (Attested)
+// included, and artifact.VerifyFinalCertificate for a node whose chain is
+// the lineage or continues it.
+func CertifiedAccount(
 	t *testing.T, parties []Party, version artifacts.VaultManifest, chains chain.Set,
 ) Account {
 	t.Helper()
@@ -188,9 +198,12 @@ func CertifiedAccountV2(
 		Lineage:                 lineage,
 	}
 
+	attested := make(map[ids.SignerID]artifact.Signed, len(parties))
+
 	for _, party := range parties {
-		certificate.KeyAttestations = append(certificate.KeyAttestations,
-			keyAttestation(t, party, version, shares[party.ID], certificate, instant))
+		signed, attestation := keyAttestation(t, party, version, shares[party.ID], certificate, instant)
+		attested[party.ID] = signed
+		certificate.KeyAttestations = append(certificate.KeyAttestations, attestation)
 	}
 
 	quorums, err := version.AccessRule.MinimalQuorums()
@@ -206,14 +219,18 @@ func CertifiedAccountV2(
 			certificateAcceptance(t, party, certificate, instant))
 	}
 
-	return Account{ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate}
+	return Account{
+		ID: ids.AccountID(manifest.AccountID), Manifest: manifest, Shares: shares, Certificate: certificate,
+		Attested: attested,
+	}
 }
 
 // keyAttestation is party's signed statement of the key it holds a share
 // of, in the form a certificate of the second layout carries: its seat in
 // version, the own public share its backend reads from share, the key
 // generation as origin. It is signed with party's custodian, as the node
-// signs the attestation it reports.
+// signs the attestation it reports, and returned both as the signed pair
+// and decoded as the certificate carries it.
 func keyAttestation(
 	t *testing.T,
 	party Party,
@@ -221,7 +238,7 @@ func keyAttestation(
 	share mpc.Material,
 	certificate *artifacts.AccountCertificate,
 	instant time.Time,
-) *artifacts.KeyAttestation {
+) (artifact.Signed, *artifacts.KeyAttestation) {
 	t.Helper()
 
 	seat, seated := version.SeatOf(party.ID.UUID())
@@ -252,7 +269,7 @@ func keyAttestation(
 
 	attestation.IdentitySignature = signed.IdentitySignature
 
-	return attestation
+	return signed, attestation
 }
 
 // generateKey runs one key generation over version, every party on its own

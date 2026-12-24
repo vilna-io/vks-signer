@@ -538,7 +538,7 @@ func TestTheLineageCheckAcceptsWhatCompareLineageCallsEqualOrPrefix(t *testing.T
 		"an empty lineage":              {links, emptied, vault.LineageRelationUnanchored},
 	}
 
-	seen := map[vault.LineageRelation]bool{}
+	seen := make(map[vault.LineageRelation]bool, len(cases))
 
 	for name, tc := range cases {
 		complete := world.draft(t)

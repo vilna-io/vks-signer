@@ -87,8 +87,8 @@ func badSignature(signed pairing.SignedArtifact) pairing.SignedArtifact {
 	return pairing.SignedArtifact{Canonical: signed.Canonical, IdentitySignature: signature}
 }
 
-// otherAccount is a second account certified on the vault's first version,
-// whose shares are other shares of the same holders.
+// otherAccount is a second account certified on the vault's first version
+// in the world's shape, whose shares are other shares of the same holders.
 func (w *world) otherAccount(t *testing.T) backuptest.Account {
 	t.Helper()
 
@@ -101,7 +101,7 @@ func (w *world) otherAccount(t *testing.T) backuptest.Account {
 		holders = append(holders, w.all[index])
 	}
 
-	return backuptest.CertifiedAccount(t, holders, w.first, chains())
+	return w.shape.certify(t, holders, w.first, chains())
 }
 
 // copiesFrame is the frame that relays copies of round.

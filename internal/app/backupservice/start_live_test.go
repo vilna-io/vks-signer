@@ -3,6 +3,7 @@ package backupservice_test
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -80,6 +81,45 @@ func TestAStartUnderTheCurrentFinalVersionPublishesASignedCopy(t *testing.T) {
 	require.Equal(t, 1, live.count(t, "SELECT count(*) FROM audit_events"), "a start appended an audit event")
 }
 
+// Under a vault's first version the holders' identity keys come from the
+// account's certificate: from its key attestations in the second layout,
+// from its key generation attestations in the first. A round runs in full
+// for each pairing a node holds: a second-layout certificate in a vault
+// whose first version names seats, the same certificate in a first-layout
+// vault an earlier build made, and a first-layout certificate an earlier
+// build made there. The node publishes its own copy, the others' copies
+// verify, and the round is attested.
+func TestARoundUnderAFirstVersionReadsHolderKeysFromTheCertificate(t *testing.T) {
+	t.Parallel()
+
+	for name, made := range map[string]shape{
+		"a second-layout certificate in a vault that names seats": currentShape(),
+		"a second-layout certificate in a first-layout vault":     mixedShape(),
+		"a first-layout certificate in a first-layout vault":      earlierShape(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newWorldIn(t, made)
+			alice, carol := live.all[0], live.all[2]
+			require.Equal(t, live.first.Hash(), live.current.Hash(), "the round is not under the first version")
+
+			frame := live.frame(t)
+			requirePublished(t, live.start(t, frame))
+
+			round, found := live.storedRound(t, live.account.ID, frame.RoundID)
+			require.True(t, found)
+
+			listed := map[string]pairing.SignedArtifact{
+				live.seatOf(t, alice): live.copyOf(t, alice, round), live.seatOf(t, live.self): ownCopy(t, round),
+				live.seatOf(t, carol): live.copyOf(t, carol, round),
+			}
+			live.requireAttested(t, live.verify(t, copiesFrame(round, slices.Collect(maps.Values(listed))...)),
+				round, listed)
+		})
+	}
+}
+
 // A start naming any version but the node's current final one is refused
 // before anything is computed or stored: an earlier final version, a
 // pending proposal, the first version of a vault the node is still joining,
@@ -92,7 +132,7 @@ func TestAStartForAnotherVersionIsRefused(t *testing.T) {
 	live.succeed(t)
 
 	holders := live.others[:3]
-	joiningFirst := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	joiningFirst := live.shape.first(t, holders, backuptest.AnyTwo(holders))
 	proposal := backuptest.Successor(t, joiningFirst, holders[:2], live.self, holders[2].ID)
 	backuptest.StoreJoining(t, live.database, live.self, proposal)
 
@@ -132,17 +172,17 @@ func TestAStartIsRefusedWithoutASeatMembershipOrWhenRestored(t *testing.T) {
 	alice, carol, dave := live.all[0], live.all[2], live.all[3]
 	holders := live.all[:3]
 
-	unseated := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	unseated := live.shape.first(t, holders, backuptest.AnyTwo(holders))
 	backuptest.StoreAccepted(t, live.database, live.self, unseated)
 	removing := backuptest.Successor(t, unseated, []backuptest.Party{alice, carol}, dave, live.self.ID)
 	backuptest.StoreFinalSuccessor(t, live.database, live.self, removing)
 
-	givenUp := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	givenUp := live.shape.first(t, holders, backuptest.AnyTwo(holders))
 	backuptest.StoreAccepted(t, live.database, live.self, givenUp)
 	backuptest.GiveUpSeat(t, live.database, live.self,
 		backuptest.Successor(t, givenUp, []backuptest.Party{alice, carol}, dave, live.self.ID))
 
-	restored := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	restored := live.shape.first(t, holders, backuptest.AnyTwo(holders))
 	backuptest.StoreAccepted(t, live.database, live.self, restored)
 	live.markRestored(t, ids.VaultID(restored.VaultID))
 
@@ -355,8 +395,8 @@ func TestTheOwnEntryMustBeTheNodesNewestKey(t *testing.T) {
 	// A second vault of the node, with its account, for which the node has
 	// issued no key yet.
 	holders := live.all[:3]
-	second := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
-	certified := backuptest.CertifiedAccount(t, holders, second, chains())
+	second := live.shape.first(t, holders, backuptest.AnyTwo(holders))
+	certified := live.shape.certify(t, holders, second, chains())
 	backuptest.StoreNode(t, live.database, live.self, second, &certified)
 
 	unkeyed := &world{
@@ -540,31 +580,38 @@ func TestANewerStartReplacesTheUnattestedOne(t *testing.T) {
 }
 
 // A holder without the account takes part under the frame's certificate
-// only once it verified it: a frame without one, a first-layout one
-// relabelled as the second layout, one without acceptances and one made
-// under a vault version the node never verified are refused; a valid one is
-// stored with its file and the node publishes no copy of a share it does not
-// hold.
+// only once it verified it: a frame without one, one relabelled as the first
+// layout, one that names a previous certificate, one above key epoch zero,
+// one without acceptances and one made under a vault version the node never
+// verified are refused; a valid one, of the second layout and made under the
+// vault's first version, which the newcomer's chain starts with, is stored
+// with its file and the node publishes no copy of a share it does not hold.
 func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 	t.Parallel()
 
 	live := newNewcomerWorld(t)
+	require.Equal(t, artifacts.AccountCertificateVersion2, live.account.Certificate.Version)
 
-	// A first-layout certificate relabelled as the second layout assembles:
-	// what refuses it is verification, not its decoding.
-	later := *live.account.Certificate
-	later.Version = artifacts.AccountCertificateVersion2
-	laterFrame := certificateFrame(&later)
-	assembled, err := artifact.AssembleCertificate(laterFrame.Canonical, signedOf(laterFrame.Acceptances))
-	require.NoError(t, err)
-	require.Equal(t, artifacts.AccountCertificateVersion2, assembled.Version)
+	// Relabelled as the first layout, the certificate's bytes carry fields
+	// that layout does not have, and they do not assemble.
+	relabelled := *live.account.Certificate
+	relabelled.Version = artifacts.AccountCertificateVersion1
+	relabelledFrame := certificateFrame(&relabelled)
+	_, err := artifact.AssembleCertificate(relabelledFrame.Canonical, signedOf(relabelledFrame.Acceptances))
+	require.ErrorIs(t, err, artifact.ErrCertificateInvalid)
+
+	continuing := *live.account.Certificate
+	continuing.PreviousCertificateHash = "sha256:" + strings.Repeat("1", 64)
+
+	nextEpoch := *live.account.Certificate
+	nextEpoch.KeyEpoch = 1
 
 	bare := *certificateFrame(live.account.Certificate)
 	bare.Acceptances = nil
 
 	elsewhere := live.all[2:5]
-	otherVault := backuptest.FirstVersion(t, elsewhere, backuptest.AnyTwo(elsewhere))
-	foreign := backuptest.CertifiedAccount(t, elsewhere, otherVault, chains())
+	otherVault := live.shape.first(t, elsewhere, backuptest.AnyTwo(elsewhere))
+	foreign := live.shape.certify(t, elsewhere, otherVault, chains())
 
 	library := &shareLibrary{Library: live.self.Backend}
 	withLibrary := func(p *backupservice.RoundsParams) { p.Library = library }
@@ -574,10 +621,12 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 		account     ids.AccountID
 		reason      backup.Refusal
 	}{
-		"no certificate":       {nil, live.account.ID, backup.RefusalCertificateMissing},
-		"a relabelled layout":  {laterFrame, live.account.ID, backup.RefusalCertificateInvalid},
-		"no acceptances":       {&bare, live.account.ID, backup.RefusalCertificateInvalid},
-		"off the node's chain": {certificateFrame(foreign.Certificate), foreign.ID, backup.RefusalCertificateInvalid},
+		"no certificate":         {nil, live.account.ID, backup.RefusalCertificateMissing},
+		"a relabelled layout":    {relabelledFrame, live.account.ID, backup.RefusalCertificateInvalid},
+		"a previous certificate": {certificateFrame(&continuing), live.account.ID, backup.RefusalCertificateInvalid},
+		"above key epoch zero":   {certificateFrame(&nextEpoch), live.account.ID, backup.RefusalCertificateInvalid},
+		"no acceptances":         {&bare, live.account.ID, backup.RefusalCertificateInvalid},
+		"off the node's chain":   {certificateFrame(foreign.Certificate), foreign.ID, backup.RefusalCertificateInvalid},
 	} {
 		frame := live.frame(t)
 		frame.Certificate, frame.AccountID = refused.certificate, refused.account
@@ -598,8 +647,8 @@ func TestAHolderWithoutTheAccountVerifiesTheFramesCertificate(t *testing.T) {
 }
 
 // A certificate that passes every core check under a manifest of the
-// vault's id with keys the hub chose is refused: it is not made under a
-// version of the node's own chain.
+// vault's id with keys the hub chose, every holder of it accepting it, is
+// refused: it is not made under a version of the node's own chain.
 func TestACertificateUnderAVaultVersionTheNodeDidNotVerifyIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -611,13 +660,15 @@ func TestACertificateUnderAVaultVersionTheNodeDidNotVerifyIsRefused(t *testing.T
 
 	for _, party := range chosen {
 		forged.Participants = append(forged.Participants, artifacts.Participant{
-			SignerID: party.ID.UUID(), Seat: "", IdentityKeyFingerprint: party.Identity.IdentityFingerprint,
+			SignerID:                 party.ID.UUID(),
+			Seat:                     artifacts.NewSeat(uuid.Must(uuid.NewV7())),
+			IdentityKeyFingerprint:   party.Identity.IdentityFingerprint,
 			EncryptionKeyFingerprint: party.Identity.EncryptionFingerprint,
 		})
 	}
 
-	forged.AccessRule = backuptest.AnyTwo(chosen)
-	require.NoError(t, forged.Validate())
+	forged.AccessRule = backuptest.AnyTwo(chosen).Canonicalize()
+	forged = backuptest.AcceptFirstVersion(t, chosen, forged)
 
 	certified := backuptest.CertifiedAccount(t, chosen, forged, chains())
 

@@ -30,11 +30,27 @@ const raceWait = 30 * time.Second
 // A vault whose current final version seats the node gets one recovery key:
 // issue 1, announced under the node's identity as the only issue it holds,
 // sealed so that it opens under that vault and issue alone, stored with one
-// audit event over the announcement. A second pass issues nothing.
+// audit event over the announcement. A second pass issues nothing. The seat
+// is read from a first version that names it and from a first-layout one an
+// earlier build made alike.
 func TestAKeyIsIssuedOnceForAVaultWithAFinalVersionAndASeat(t *testing.T) {
 	t.Parallel()
 
-	live := newNode(t)
+	for name, made := range map[string]shape{
+		"a first version that names seats": currentShape(),
+		"a first-layout first version":     earlierShape(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			issuesOnce(t, newNodeIn(t, made))
+		})
+	}
+}
+
+func issuesOnce(t *testing.T, live *node) {
+	t.Helper()
+
 	version := live.certified(t)
 	vaultID := ids.VaultID(version.VaultID)
 	keys := live.keys(t)

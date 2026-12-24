@@ -16,6 +16,14 @@
 // ceremony's parties on one backend can end up waiting on each other inside a
 // library call.
 //
+// The default shape is the one the product makes a new vault and a new
+// account in: a first version that names seats (FirstVersionV2) and a
+// certificate of the second layout, which carries each holder's key
+// attestation and the vault's lineage (CertifiedAccount). FirstVersion and
+// CertifiedAccountV1 make the shape an earlier build made, for tests whose
+// subject is data such a build left; the two combine as a node meets them,
+// a second-layout certificate under a first-layout first version included.
+//
 // Besides a node that holds a vault and its account (StoreNode) and its later
 // final versions (StoreFinalSuccessor), the package stores the other states
 // of a first version and of a newcomer's proposal the product reaches: an

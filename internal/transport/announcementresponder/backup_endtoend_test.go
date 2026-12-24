@@ -49,12 +49,39 @@ import (
 // not announce, is answered as unsupported and the session goes on; and the
 // result leaves the round confirmed.
 //
+// The vault and the account are the shape the product makes them in: a
+// first version that names seats, a certificate of the second layout.
+//
 //nolint:paralleltest // shares the process environment with the other database tests here.
 func TestABackupRoundRunsThroughASession(t *testing.T) {
 	parties := backuptest.NewParties(t, 3)
-	self := parties[1]
+	version := backuptest.FirstVersionV2(t, parties, backuptest.AnyTwo(parties))
+
+	backupRoundThroughASession(t, parties, version,
+		backuptest.CertifiedAccount(t, parties, version, certifiedChains()))
+}
+
+// The same round for an account an earlier build made: a first-layout
+// first version and a first-layout certificate, as such a node stored them.
+//
+//nolint:paralleltest // shares the process environment with the other database tests here.
+func TestABackupRoundOfAnEarlierBuildsAccountRunsThroughASession(t *testing.T) {
+	parties := backuptest.NewParties(t, 3)
 	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
-	certified := backuptest.CertifiedAccount(t, parties, version, certifiedChains())
+
+	backupRoundThroughASession(t, parties, version,
+		backuptest.CertifiedAccountV1(t, parties, version, certifiedChains()))
+}
+
+// backupRoundThroughASession runs one round of certified, an account of
+// version, through a session of parties[1], the other parties holding the
+// vault with it.
+func backupRoundThroughASession(
+	t *testing.T, parties []backuptest.Party, version artifacts.VaultManifest, certified backuptest.Account,
+) {
+	t.Helper()
+
+	self := parties[1]
 	vaultID := ids.VaultID(version.VaultID)
 
 	database := pgtest.New(t, migrationsFromHere)

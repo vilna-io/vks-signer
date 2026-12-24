@@ -408,12 +408,15 @@ func TestAHostileHubCannotGrowBackupState(t *testing.T) {
 	// certificate while the hub alternates honest and forged copies of one
 	// seat: the node pins each seat once, records the forged seat's
 	// mismatch once, keeps the certificate on its round rows alone and holds
-	// no account or certificate row of the account.
+	// no account or certificate row of the account. The forged copy reaches
+	// the pin under a first-layout certificate only: a second-layout one
+	// records every seat's own public share and the round's checks refuse
+	// the copy before any pin is read.
 	//nolint:paralleltest // the subtests run in turn; see above.
 	t.Run("pins and certificates", func(t *testing.T) {
 		const rounds = 12
 
-		live := newNewcomerWorld(t)
+		live := newNewcomerWorldIn(t, earlierShape())
 		alice, bob := live.members[0], live.members[1]
 		other := live.otherAccount(t)
 		seats := len(live.members) - 1
