@@ -15,6 +15,11 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
+// ErrAccountInAnotherVault is returned, wrapped, by PutAccount and
+// InsertRound when the account's backup record names another vault (or, for
+// a round, there is none); nothing is written. It is the domain's sentinel.
+var ErrAccountInAnotherVault = backup.ErrAccountInAnotherVault
+
 // ErrRoundNotInState is returned, wrapped, by RecordAttestation and Confirm
 // when the round was not moved: no such round is stored, or it is not in the
 // state the move starts from. Nothing is written then. It is the domain's
@@ -65,22 +70,29 @@ func (r *BackupRepo) Account(ctx context.Context, accountID ids.AccountID) (back
 	return r.decoder.BackupAccount(row), true, nil
 }
 
-// PutAccount stores the backup record of an account, replacing the one
-// stored. An account stays in its vault: a record naming another vault than
-// the stored one is refused and nothing changes.
-func (r *BackupRepo) PutAccount(ctx context.Context, a backup.AccountRounds) error {
+// PutAccount stores the backup record of an account at updatedAt, over the
+// one stored. The greatest round id never moves back, and the newest
+// confirmed round with its target moves only to a greater round id: a lower
+// or absent one leaves them as stored. An account stays in its vault: a
+// record naming another vault than the stored one is ErrAccountInAnotherVault,
+// and a vault the node is still joining, or holds no row of, ErrVaultJoining;
+// nothing is written then.
+func (r *BackupRepo) PutAccount(ctx context.Context, a backup.AccountRounds, updatedAt time.Time) error {
 	client := r.TxClient(ctx)
 
-	affected, err := r.sql.BackupAccountUpsert(ctx, client, r.encoder.BackupAccountUpsert(a))
+	row, err := r.sql.BackupAccountUpsert(ctx, client, r.encoder.BackupAccountUpsert(a, updatedAt))
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing backup account")
 	}
 
-	if affected != 1 {
-		return werr.Wrapf(errorz.StorageFailure, "the backup account is stored under another vault")
+	switch {
+	case !row.Admitted:
+		return werr.Wrapf(ErrVaultJoining, "storing backup account")
+	case !row.Written:
+		return werr.Wrapf(ErrAccountInAnotherVault, "storing backup account")
+	default:
+		return nil
 	}
-
-	return nil
 }
 
 // Round reads one round of an account with its key set; false when there is
@@ -116,7 +128,9 @@ func (r *BackupRepo) Round(
 }
 
 // InsertRound stores a round the node starts taking part in, in state
-// started, with the entries of its key set.
+// started, with the entries of its key set. A round is stored only under the
+// vault the account's backup record names: otherwise, or with no record, it
+// is ErrAccountInAnotherVault and nothing is written.
 func (r *BackupRepo) InsertRound(ctx context.Context, round backup.Round) error {
 	client := r.TxClient(ctx)
 
@@ -125,9 +139,13 @@ func (r *BackupRepo) InsertRound(ctx context.Context, round backup.Round) error 
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding backup round")
 	}
 
-	err = r.sql.BackupRoundInsert(ctx, client, params)
+	affected, err := r.sql.BackupRoundInsert(ctx, client, params)
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing backup round")
+	}
+
+	if affected != 1 {
+		return werr.Wrapf(ErrAccountInAnotherVault, "storing backup round")
 	}
 
 	for _, key := range keys {
@@ -178,8 +196,8 @@ func (r *BackupRepo) Copies(ctx context.Context, accountID ids.AccountID, roundI
 }
 
 // RecordAttestation moves a started round to attested with the node's
-// signed attestation and stores the copies it verified, at attestedAt. A round that is not started is ErrRoundNotInState and no copy is
-// stored.
+// signed attestation and stores the copies it verified, at attestedAt. A
+// round that is not started is ErrRoundNotInState and no copy is stored.
 func (r *BackupRepo) RecordAttestation(
 	ctx context.Context,
 	accountID ids.AccountID,
@@ -291,8 +309,11 @@ func (r *BackupRepo) Confirm(
 }
 
 // DeleteOlderCopies deletes the account's copies of the listed seats in
-// rounds older than roundID, and reports how many it deleted. A newer round
-// and another seat keep theirs.
+// rounds older than roundID, and reports how many it deleted. It deletes
+// only once roundID is confirmed, and only the seats roundID holds a copy
+// of: a newer round, another seat, a seat the confirmed round holds no copy
+// of, and every copy while roundID is not confirmed or not stored keep
+// theirs.
 func (r *BackupRepo) DeleteOlderCopies(
 	ctx context.Context, accountID ids.AccountID, roundID ids.RoundID, seats []string,
 ) (int64, error) {

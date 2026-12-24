@@ -47,7 +47,7 @@ func (s *backupStore) backupAccount(t *testing.T, owner *vault.Vault) *accountRo
 	s.asWorker(t, owner.VaultID, func(ctx context.Context) error {
 		return s.backups.PutAccount(ctx, backup.AccountRounds{
 			AccountID: fixture.account, VaultID: owner.VaultID, GreatestRoundID: roundAt(1),
-		})
+		}, s.now)
 	})
 
 	return fixture
@@ -247,7 +247,7 @@ func TestBackupRoundsRoundTrip(t *testing.T) {
 		AccountID: fixture.account, VaultID: fixture.vault.VaultID, GreatestRoundID: roundAt(2),
 		ConfirmedRoundID: null.From(roundAt(2)), ConfirmedTarget: null.From(got.Target().Key()),
 	}
-	fixture.do(t, func(ctx context.Context) error { return store.backups.PutAccount(ctx, account) })
+	fixture.do(t, func(ctx context.Context) error { return store.backups.PutAccount(ctx, account, store.now) })
 
 	stored, found, err := store.backups.Account(t.Context(), fixture.account)
 	require.NoError(t, err)
@@ -317,6 +317,16 @@ func TestARoundMovesOnlyForward(t *testing.T) {
 
 	fixture.attest(t, roundAt(2), "a-seat")
 	require.ErrorIs(t, attest(roundAt(2)), postgres.ErrRoundNotInState, "an attested round is not attested again")
+
+	// The refusal is swallowed and the unit commits, so a copy written before
+	// the move was refused would stay.
+	fixture.do(t, func(ctx context.Context) error {
+		err := store.backups.RecordAttestation(ctx, fixture.account, roundAt(2), attestationOf(roundAt(2)),
+			[]backup.Copy{fixture.copyOf(roundAt(2), "b-seat")}, store.now)
+		require.ErrorIs(t, err, postgres.ErrRoundNotInState)
+
+		return nil
+	})
 	require.Equal(t, []string{"a-seat"}, fixture.seatsOf(t, roundAt(2)), "the refused copies are not stored")
 
 	fixture.confirm(t, roundAt(2))
@@ -396,6 +406,21 @@ func TestCountUnconfirmedCountsOnlyAttestedRoundsOfTheVersionAfterTheBound(t *te
 	require.Equal(t, int64(0), count(roundAt(6)))
 }
 
+func (f *accountRounds) deleteOlder(t *testing.T, roundID ids.RoundID, seats ...string) int64 {
+	t.Helper()
+
+	var deleted int64
+
+	f.do(t, func(ctx context.Context) error {
+		var err error
+		deleted, err = f.store.backups.DeleteOlderCopies(ctx, f.account, roundID, seats)
+
+		return err
+	})
+
+	return deleted
+}
+
 // A confirmation deletes the copies of the listed seats in older rounds
 // only, older as bytes: a later round, another seat and the confirmed
 // round itself keep theirs.
@@ -410,17 +435,9 @@ func TestDeleteOlderCopiesTouchesOnlyListedSeatsOfOlderRounds(t *testing.T) {
 	fixture.attested(t, roundAt(0xf0), hash, fixtureSeats()...)
 	fixture.attested(t, roundAt(0x0f), hash, fixtureSeats()...)
 	fixture.attested(t, roundAt(0x20), hash, fixtureSeats()...)
+	fixture.confirm(t, roundAt(0x20))
 
-	var deleted int64
-
-	fixture.do(t, func(ctx context.Context) error {
-		var err error
-		deleted, err = store.backups.DeleteOlderCopies(ctx, fixture.account, roundAt(0x20),
-			[]string{"Z-seat", "a-seat"})
-
-		return err
-	})
-	require.Equal(t, int64(2), deleted)
+	require.Equal(t, int64(2), fixture.deleteOlder(t, roundAt(0x20), "Z-seat", "a-seat"))
 
 	require.Equal(t, []string{"b-seat"}, fixture.seatsOf(t, roundAt(0x0f)))
 	require.Equal(t, fixtureSeats(), fixture.seatsOf(t, roundAt(0x20)))
@@ -428,12 +445,34 @@ func TestDeleteOlderCopiesTouchesOnlyListedSeatsOfOlderRounds(t *testing.T) {
 
 	other := store.backupAccount(t, fixture.vault)
 	other.attested(t, roundAt(0x01), hash, "a-seat")
-	fixture.do(t, func(ctx context.Context) error {
-		_, err := store.backups.DeleteOlderCopies(ctx, fixture.account, roundAt(0xff), []string{"a-seat"})
-
-		return err
-	})
+	fixture.deleteOlder(t, roundAt(0xf0), "a-seat")
 	require.Equal(t, []string{"a-seat"}, other.seatsOf(t, roundAt(0x01)), "another account keeps its copies")
+}
+
+// An older copy goes only on the node's own confirmation of a newer round
+// that holds a copy of the same seat: a round that is only attested, a round
+// not stored, and a listed seat the confirmed round holds no copy of delete
+// nothing.
+func TestDeleteOlderCopiesNeedsAConfirmedRoundHoldingTheSeat(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	fixture.attested(t, roundAt(2), hash, fixtureSeats()...)
+	fixture.attested(t, roundAt(3), hash, fixtureSeats()...)
+	fixture.attested(t, roundAt(4), hash, "a-seat")
+
+	require.Equal(t, int64(0), fixture.deleteOlder(t, roundAt(3), fixtureSeats()...), "an attested round")
+	require.Equal(t, int64(0), fixture.deleteOlder(t, roundAt(9), fixtureSeats()...), "a round not stored")
+	require.Equal(t, fixtureSeats(), fixture.seatsOf(t, roundAt(2)))
+
+	fixture.confirm(t, roundAt(4))
+	require.Equal(t, int64(2), fixture.deleteOlder(t, roundAt(4), "a-seat", "b-seat"))
+	require.Equal(t, []string{"Z-seat", "b-seat"}, fixture.seatsOf(t, roundAt(2)),
+		"the seat the confirmed round holds no copy of keeps its older copy")
+	require.Equal(t, []string{"Z-seat", "b-seat"}, fixture.seatsOf(t, roundAt(3)))
 }
 
 // Rounds holding no copy go, except the started round, the round kept and
@@ -458,7 +497,7 @@ func TestDeleteEmptyRoundsKeepsTheStartedAndTheNewestConfirmed(t *testing.T) {
 		err := store.backups.PutAccount(ctx, backup.AccountRounds{
 			AccountID: fixture.account, VaultID: fixture.vault.VaultID, GreatestRoundID: roundAt(6),
 			ConfirmedRoundID: null.From(roundAt(3)), ConfirmedTarget: null.From("target"),
-		})
+		}, store.now)
 		if err != nil {
 			return err
 		}
@@ -468,13 +507,19 @@ func TestDeleteEmptyRoundsKeepsTheStartedAndTheNewestConfirmed(t *testing.T) {
 		return err
 	})
 
+	// The round kept holds no copy either, so only keep spares it.
+	_, err := store.owner.Exec(t.Context(),
+		`DELETE FROM backup_copies WHERE account_id = $1 AND round_id = $2`,
+		fixture.account.UUID(), roundAt(5).UUID())
+	require.NoError(t, err)
+
 	var deleted int64
 
 	fixture.do(t, func(ctx context.Context) error {
-		var err error
-		deleted, err = store.backups.DeleteEmptyRounds(ctx, fixture.account, roundAt(5))
+		var deleteErr error
+		deleted, deleteErr = store.backups.DeleteEmptyRounds(ctx, fixture.account, roundAt(5))
 
-		return err
+		return deleteErr
 	})
 	require.Equal(t, int64(1), deleted, "only the round 2 holds no copy and is not protected")
 
@@ -558,9 +603,9 @@ func TestBackupRowsKeepTheirBounds(t *testing.T) {
 	err := store.tryWorker(t, other.VaultID, func(ctx context.Context) error {
 		return store.backups.PutAccount(ctx, backup.AccountRounds{
 			AccountID: fixture.account, VaultID: other.VaultID, GreatestRoundID: roundAt(9),
-		})
+		}, store.now)
 	})
-	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.ErrorIs(t, err, postgres.ErrAccountInAnotherVault)
 
 	stored, _, err := store.backups.Account(t.Context(), fixture.account)
 	require.NoError(t, err)
@@ -668,4 +713,73 @@ const insufficientPrivilegeCode = "42501"
 
 func errorsAsPg(err error) (*pgconn.PgError, bool) {
 	return errors.AsType[*pgconn.PgError](err)
+}
+
+// The account record never moves back: a lower greatest round id leaves the
+// stored one, and the newest confirmed round with its target moves only to a
+// greater round id.
+func TestAnAccountRecordNeverMovesBack(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	put := func(greatest ids.RoundID, confirmed null.Null[ids.RoundID], target null.Null[string]) backup.AccountRounds {
+		fixture.do(t, func(ctx context.Context) error {
+			return store.backups.PutAccount(ctx, backup.AccountRounds{
+				AccountID: fixture.account, VaultID: fixture.vault.VaultID, GreatestRoundID: greatest,
+				ConfirmedRoundID: confirmed, ConfirmedTarget: target,
+			}, store.now)
+		})
+
+		stored, found, err := store.backups.Account(t.Context(), fixture.account)
+		require.NoError(t, err)
+		require.True(t, found)
+
+		return stored
+	}
+	none, noTarget := null.Null[ids.RoundID]{}, null.Null[string]{}
+
+	stored := put(roundAt(5), null.From(roundAt(4)), null.From("target four"))
+	require.Equal(t, roundAt(5), stored.GreatestRoundID)
+	require.Equal(t, null.From(roundAt(4)), stored.ConfirmedRoundID)
+
+	stored = put(roundAt(3), null.From(roundAt(2)), null.From("target two"))
+	require.Equal(t, roundAt(5), stored.GreatestRoundID, "a lower greatest round id leaves the stored one")
+	require.Equal(t, null.From(roundAt(4)), stored.ConfirmedRoundID, "a lower confirmed round leaves the stored one")
+	require.Equal(t, null.From("target four"), stored.ConfirmedTarget, "and its target")
+
+	stored = put(roundAt(6), none, noTarget)
+	require.Equal(t, roundAt(6), stored.GreatestRoundID)
+	require.Equal(t, null.From(roundAt(4)), stored.ConfirmedRoundID, "no confirmed round clears nothing")
+	require.Equal(t, null.From("target four"), stored.ConfirmedTarget)
+
+	stored = put(roundAt(6), null.From(roundAt(6)), null.From("target six"))
+	require.Equal(t, null.From(roundAt(6)), stored.ConfirmedRoundID)
+	require.Equal(t, null.From("target six"), stored.ConfirmedTarget)
+}
+
+// A round is stored only under the vault the account's backup record names:
+// a round of another vault, or of an account with no record, writes nothing.
+func TestARoundIsStoredOnlyUnderTheAccountsVault(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	other := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	foreign := other.started(roundAt(2), hash)
+	foreign.AccountID = fixture.account
+	err := store.tryWorker(t, other.vault.VaultID, func(ctx context.Context) error {
+		return store.backups.InsertRound(ctx, foreign)
+	})
+	require.ErrorIs(t, err, postgres.ErrAccountInAnotherVault)
+
+	unknown := fixture.started(roundAt(3), hash)
+	unknown.AccountID = ids.AccountID(uuid.Must(uuid.NewV7()))
+	err = fixture.try(t, func(ctx context.Context) error { return store.backups.InsertRound(ctx, unknown) })
+	require.ErrorIs(t, err, postgres.ErrAccountInAnotherVault)
+
+	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_rounds`))
+	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_round_keys`))
 }

@@ -15,6 +15,17 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/sqlc"
 )
 
+// ErrVaultJoining is returned, wrapped, by RecoveryKeyRepo.Insert, PutSeen
+// and BackupRepo.PutAccount for a vault the node is still joining or holds
+// no row of: nothing is written, so the eviction of undecided joining vaults
+// is never blocked. It is the domain's sentinel.
+var ErrVaultJoining = backup.ErrVaultJoining
+
+// ErrLowerIssue is returned, wrapped, by PutSeen for an announcement of a
+// lower issue than the one recorded from its signer; nothing is written. It
+// is the domain's sentinel.
+var ErrLowerIssue = backup.ErrLowerIssue
+
 // vaultsWithKeyPage is how many vaults one statement of VaultsWithKey reads.
 const vaultsWithKeyPage = 256
 
@@ -41,7 +52,8 @@ func NewRecoveryKeyRepo(handle Handle) *RecoveryKeyRepo {
 
 // Insert stores one of the node's own recovery keys and reports whether it
 // did: false when the vault holds a key of that issue already, which is left
-// as it is.
+// as it is. For a vault the node is still joining, or one it holds no row
+// of, nothing is stored and the answer is ErrVaultJoining.
 func (r *RecoveryKeyRepo) Insert(ctx context.Context, key backup.OwnKey) (bool, error) {
 	client := r.TxClient(ctx)
 
@@ -50,12 +62,16 @@ func (r *RecoveryKeyRepo) Insert(ctx context.Context, key backup.OwnKey) (bool, 
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding recovery key")
 	}
 
-	affected, err := r.sql.RecoveryKeyInsert(ctx, client, params)
+	row, err := r.sql.RecoveryKeyInsert(ctx, client, params)
 	if err != nil {
 		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing recovery key")
 	}
 
-	return affected == 1, nil
+	if !row.Admitted {
+		return false, werr.Wrapf(ErrVaultJoining, "storing recovery key")
+	}
+
+	return row.Written, nil
 }
 
 // Newest reads the node's own recovery key of a vault with the highest
@@ -155,22 +171,32 @@ func (r *RecoveryKeyRepo) Seen(ctx context.Context, vaultID ids.VaultID) ([]back
 	return seen, nil
 }
 
-// PutSeen records the newest announcement the node verified from a holder:
-// one row per vault and signer, replaced in place.
-func (r *RecoveryKeyRepo) PutSeen(ctx context.Context, seen backup.SeenKey) error {
+// PutSeen records the newest announcement the node verified from a holder,
+// at updatedAt: one row per vault and signer, replaced in place by one of
+// the same or a higher issue. A recorded conflict stays recorded. A lower
+// issue than the stored one is ErrLowerIssue, and a vault the node is still
+// joining, or holds no row of, ErrVaultJoining; nothing is written then.
+func (r *RecoveryKeyRepo) PutSeen(ctx context.Context, seen backup.SeenKey, updatedAt time.Time) error {
 	client := r.TxClient(ctx)
 
-	params, err := r.encoder.SeenUpsert(seen)
+	params, err := r.encoder.SeenUpsert(seen, updatedAt)
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding seen recovery key")
 	}
 
-	err = r.sql.RecoveryKeySeenUpsert(ctx, client, params)
+	row, err := r.sql.RecoveryKeySeenUpsert(ctx, client, params)
 	if err != nil {
 		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "recording seen recovery key")
 	}
 
-	return nil
+	switch {
+	case !row.Admitted:
+		return werr.Wrapf(ErrVaultJoining, "recording seen recovery key")
+	case !row.Written:
+		return werr.Wrapf(ErrLowerIssue, "recording seen recovery key")
+	default:
+		return nil
+	}
 }
 
 // MarkConflict records, once, that the node saw a second announcement of the

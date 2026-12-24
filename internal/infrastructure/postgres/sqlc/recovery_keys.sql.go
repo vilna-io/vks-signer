@@ -35,26 +35,36 @@ func (q *Queries) RecoveryKeyFindNewest(ctx context.Context, db DBTX, vaultID uu
 	return i, err
 }
 
-const recoveryKeyInsert = `-- name: RecoveryKeyInsert :execrows
+const recoveryKeyInsert = `-- name: RecoveryKeyInsert :one
 
-INSERT INTO recovery_keys (
-    vault_id,
-    issue,
-    public_key,
-    sealed_private_key,
-    announcement_canonical,
-    announcement_signature,
-    created_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7
+WITH target AS (
+    SELECT v.vault_id
+    FROM vaults AS v
+    WHERE v.vault_id = $1
+      AND v.state <> 'joining'
+), stored AS (
+    INSERT INTO recovery_keys (
+        vault_id,
+        issue,
+        public_key,
+        sealed_private_key,
+        announcement_canonical,
+        announcement_signature,
+        created_at
+    )
+    SELECT target.vault_id,
+           $2,
+           $3,
+           $4,
+           $5,
+           $6,
+           $7
+    FROM target
+    ON CONFLICT (vault_id, issue) DO NOTHING
+    RETURNING recovery_keys.vault_id
 )
-ON CONFLICT (vault_id, issue) DO NOTHING
+SELECT EXISTS (SELECT 1 FROM target) AS admitted,
+       EXISTS (SELECT 1 FROM stored) AS written
 `
 
 type RecoveryKeyInsertParams struct {
@@ -67,13 +77,24 @@ type RecoveryKeyInsertParams struct {
 	CreatedAt             pgtype.Timestamptz `db:"created_at"`
 }
 
+type RecoveryKeyInsertRow struct {
+	Admitted bool `db:"admitted"`
+	Written  bool `db:"written"`
+}
+
 // The node's own recovery keys and the newest announcement it verified from
 // each other holder of a vault.
 // A key is stored once per vault and issue; a second insert of the issue is
 // the answer that the key exists. A public key used for another issue of the
 // vault is not swallowed: it fails the statement.
-func (q *Queries) RecoveryKeyInsert(ctx context.Context, db DBTX, arg RecoveryKeyInsertParams) (int64, error) {
-	result, err := db.Exec(ctx, recoveryKeyInsert,
+//
+// A vault the node is still joining has no final version for it, and the
+// eviction of undecided joining vaults (VaultDeleteUndecidedJoining in
+// vaults.sql) must not be blocked by a key: no key is stored for a joining
+// vault, or for a vault with no row. admitted says whether the vault was
+// one a key may be stored for.
+func (q *Queries) RecoveryKeyInsert(ctx context.Context, db DBTX, arg RecoveryKeyInsertParams) (RecoveryKeyInsertRow, error) {
+	row := db.QueryRow(ctx, recoveryKeyInsert,
 		arg.VaultID,
 		arg.Issue,
 		arg.PublicKey,
@@ -82,10 +103,9 @@ func (q *Queries) RecoveryKeyInsert(ctx context.Context, db DBTX, arg RecoveryKe
 		arg.AnnouncementSignature,
 		arg.CreatedAt,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i RecoveryKeyInsertRow
+	err := row.Scan(&i.Admitted, &i.Written)
+	return i, err
 }
 
 const recoveryKeySeenMarkConflict = `-- name: RecoveryKeySeenMarkConflict :execrows
@@ -184,39 +204,50 @@ func (q *Queries) RecoveryKeySeenSelectHeld(ctx context.Context, db DBTX, vaultI
 	return items, nil
 }
 
-const recoveryKeySeenUpsert = `-- name: RecoveryKeySeenUpsert :exec
-INSERT INTO recovery_keys_seen (
-    vault_id,
-    signer_id,
-    issue,
-    public_key,
-    held_issues,
-    announcement_canonical,
-    announcement_signature,
-    raised_at,
-    conflict_recorded_at,
-    updated_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    now()
+const recoveryKeySeenUpsert = `-- name: RecoveryKeySeenUpsert :one
+WITH target AS (
+    SELECT v.vault_id
+    FROM vaults AS v
+    WHERE v.vault_id = $1
+      AND v.state <> 'joining'
+), stored AS (
+    INSERT INTO recovery_keys_seen (
+        vault_id,
+        signer_id,
+        issue,
+        public_key,
+        held_issues,
+        announcement_canonical,
+        announcement_signature,
+        raised_at,
+        conflict_recorded_at,
+        updated_at
+    )
+    SELECT target.vault_id,
+           $2,
+           $3,
+           $4,
+           $5,
+           $6,
+           $7,
+           $8,
+           $9,
+           $10
+    FROM target
+    ON CONFLICT (vault_id, signer_id) DO UPDATE
+    SET issue = EXCLUDED.issue,
+        public_key = EXCLUDED.public_key,
+        held_issues = EXCLUDED.held_issues,
+        announcement_canonical = EXCLUDED.announcement_canonical,
+        announcement_signature = EXCLUDED.announcement_signature,
+        raised_at = EXCLUDED.raised_at,
+        conflict_recorded_at = COALESCE(recovery_keys_seen.conflict_recorded_at, EXCLUDED.conflict_recorded_at),
+        updated_at = EXCLUDED.updated_at
+    WHERE recovery_keys_seen.issue <= EXCLUDED.issue
+    RETURNING recovery_keys_seen.vault_id
 )
-ON CONFLICT (vault_id, signer_id) DO UPDATE
-SET issue = EXCLUDED.issue,
-    public_key = EXCLUDED.public_key,
-    held_issues = EXCLUDED.held_issues,
-    announcement_canonical = EXCLUDED.announcement_canonical,
-    announcement_signature = EXCLUDED.announcement_signature,
-    raised_at = EXCLUDED.raised_at,
-    conflict_recorded_at = EXCLUDED.conflict_recorded_at,
-    updated_at = EXCLUDED.updated_at
+SELECT EXISTS (SELECT 1 FROM target) AS admitted,
+       EXISTS (SELECT 1 FROM stored) AS written
 `
 
 type RecoveryKeySeenUpsertParams struct {
@@ -229,12 +260,22 @@ type RecoveryKeySeenUpsertParams struct {
 	AnnouncementSignature []byte             `db:"announcement_signature"`
 	RaisedAt              pgtype.Timestamptz `db:"raised_at"`
 	ConflictRecordedAt    pgtype.Timestamptz `db:"conflict_recorded_at"`
+	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
 }
 
-// One row per vault and signer: a newer announcement replaces the row in
-// place.
-func (q *Queries) RecoveryKeySeenUpsert(ctx context.Context, db DBTX, arg RecoveryKeySeenUpsertParams) error {
-	_, err := db.Exec(ctx, recoveryKeySeenUpsert,
+type RecoveryKeySeenUpsertRow struct {
+	Admitted bool `db:"admitted"`
+	Written  bool `db:"written"`
+}
+
+// One row per vault and signer: an announcement of the same or a higher
+// issue replaces the row in place; a lower issue writes nothing, so the
+// replay bound never moves back. A recorded conflict is never cleared.
+//
+// As for RecoveryKeyInsert, nothing is recorded for a joining vault or a
+// vault with no row (VaultDeleteUndecidedJoining in vaults.sql).
+func (q *Queries) RecoveryKeySeenUpsert(ctx context.Context, db DBTX, arg RecoveryKeySeenUpsertParams) (RecoveryKeySeenUpsertRow, error) {
+	row := db.QueryRow(ctx, recoveryKeySeenUpsert,
 		arg.VaultID,
 		arg.SignerID,
 		arg.Issue,
@@ -244,8 +285,11 @@ func (q *Queries) RecoveryKeySeenUpsert(ctx context.Context, db DBTX, arg Recove
 		arg.AnnouncementSignature,
 		arg.RaisedAt,
 		arg.ConflictRecordedAt,
+		arg.UpdatedAt,
 	)
-	return err
+	var i RecoveryKeySeenUpsertRow
+	err := row.Scan(&i.Admitted, &i.Written)
+	return i, err
 }
 
 const recoveryKeySelectIssues = `-- name: RecoveryKeySelectIssues :many

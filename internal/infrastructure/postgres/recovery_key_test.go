@@ -147,7 +147,7 @@ func (s *backupStore) insertKey(t *testing.T, key backup.OwnKey) bool {
 func (s *backupStore) putSeen(t *testing.T, seen backup.SeenKey) {
 	t.Helper()
 
-	s.asWorker(t, seen.VaultID, func(ctx context.Context) error { return s.keys.PutSeen(ctx, seen) })
+	s.asWorker(t, seen.VaultID, func(ctx context.Context) error { return s.keys.PutSeen(ctx, seen, s.now) })
 }
 
 // The node's own keys round-trip, the sealed key included; a second key of
@@ -269,11 +269,11 @@ func TestVaultsWithoutKeySkipsRestoredReplacedAndUndecided(t *testing.T) {
 
 	due, err := store.keys.VaultsWithoutKey(t.Context(), []ids.VaultID{triedOne.VaultID, triedTwo.VaultID}, 10)
 	require.NoError(t, err)
-	require.ElementsMatch(t, []ids.VaultID{accepted.VaultID, joined.VaultID}, due)
+	require.Equal(t, []ids.VaultID{accepted.VaultID, joined.VaultID}, due, "the oldest created first")
 
 	first, err := store.keys.VaultsWithoutKey(t.Context(), nil, 1)
 	require.NoError(t, err)
-	require.Len(t, first, 1, "the limit bounds the page")
+	require.Equal(t, []ids.VaultID{accepted.VaultID}, first, "the limit bounds the page")
 }
 
 // Seen holds one row per vault and signer: a newer announcement replaces it
@@ -363,4 +363,83 @@ func TestMarkConflictAndPinMismatchAnswerOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	require.Equal(t, null.From(store.now.Add(time.Minute)), pins[0].MismatchRecordedAt)
+}
+
+// A recorded conflict is never cleared by a later announcement, and an
+// announcement of a lower issue than the one recorded writes nothing.
+func TestPutSeenKeepsTheConflictAndRefusesALowerIssue(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	accepted := store.acceptedVault(t)
+	signer := ids.NewSignerID()
+
+	store.putSeen(t, seenKey(accepted.VaultID, signer, 2, store.now))
+	store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
+		_, err := store.keys.MarkConflict(ctx, accepted.VaultID, signer, store.now.Add(time.Minute))
+
+		return err
+	})
+
+	raised := seenKey(accepted.VaultID, signer, 3, store.now.Add(13*time.Hour))
+	store.putSeen(t, raised)
+
+	err := store.tryWorker(t, accepted.VaultID, func(ctx context.Context) error {
+		return store.keys.PutSeen(ctx, seenKey(accepted.VaultID, signer, 1, store.now), store.now)
+	})
+	require.ErrorIs(t, err, postgres.ErrLowerIssue)
+
+	seen, err := store.keys.Seen(t.Context(), accepted.VaultID)
+	require.NoError(t, err)
+	require.Len(t, seen, 1)
+	require.Equal(t, uint64(3), seen[0].Issue, "the lower issue wrote nothing")
+	require.Equal(t, raised.PublicKey, seen[0].PublicKey)
+	require.Equal(t, null.From(store.now.Add(time.Minute)), seen[0].ConflictRecordedAt, "the conflict stays")
+}
+
+// Nothing is recorded for a vault the node is still joining: no key, no
+// announcement and no backup account, so the eviction of an undecided
+// joining vault still deletes it.
+func TestNothingIsRecordedForAJoiningVault(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	minute := func(minutes int) time.Time { return store.now.Add(time.Duration(minutes) * time.Minute) }
+
+	target := store.joiningVault(t, minute(-1))
+	for index := 1; index < vault.MaxUndecidedJoining; index++ {
+		store.joiningVault(t, minute(index))
+	}
+
+	writes := map[string]func(ctx context.Context) error{
+		"recovery key": func(ctx context.Context) error {
+			_, err := store.keys.Insert(ctx, ownKey(target.VaultID, 1, store.now))
+
+			return err
+		},
+		"seen announcement": func(ctx context.Context) error {
+			return store.keys.PutSeen(ctx, seenKey(target.VaultID, ids.NewSignerID(), 1, store.now), store.now)
+		},
+		"backup account": func(ctx context.Context) error {
+			return store.backups.PutAccount(ctx, backup.AccountRounds{
+				AccountID: ids.AccountID(uuid.Must(uuid.NewV7())), VaultID: target.VaultID,
+				GreatestRoundID: roundAt(1),
+			}, store.now)
+		},
+	}
+	for name, write := range writes {
+		// The refusal is swallowed and the unit commits: nothing was written.
+		store.asWorker(t, target.VaultID, func(ctx context.Context) error {
+			require.ErrorIs(t, write(ctx), postgres.ErrVaultJoining, name)
+
+			return nil
+		})
+	}
+
+	for _, table := range []string{"recovery_keys", "recovery_keys_seen", "backup_accounts"} {
+		require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM `+table), table)
+	}
+
+	require.True(t, store.roomForJoining(t))
+	require.False(t, store.vaultPresent(t, target.VaultID), "the oldest undecided joining vault is evicted")
 }

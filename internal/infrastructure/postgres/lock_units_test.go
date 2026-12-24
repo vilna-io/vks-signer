@@ -270,12 +270,14 @@ func backupUnitBound(handle postgres.Handle, vaultID ids.VaultID, now time.Time)
 
 	return []unitBound{
 		{"RecoveryKeyRepo.Insert", func(ctx context.Context) { _, _ = keys.Insert(ctx, backup.OwnKey{}) }},
-		{"RecoveryKeyRepo.PutSeen", func(ctx context.Context) { _ = keys.PutSeen(ctx, backup.SeenKey{}) }},
+		{"RecoveryKeyRepo.PutSeen", func(ctx context.Context) { _ = keys.PutSeen(ctx, backup.SeenKey{}, now) }},
 		{"RecoveryKeyRepo.MarkConflict", func(ctx context.Context) {
 			_, _ = keys.MarkConflict(ctx, vaultID, signerID, now)
 		}},
 		{"RecoveryKeyRepo.HeldIssues", func(ctx context.Context) { _, _ = keys.HeldIssues(ctx, vaultID, signerID) }},
-		{"BackupRepo.PutAccount", func(ctx context.Context) { _ = backups.PutAccount(ctx, backup.AccountRounds{}) }},
+		{"BackupRepo.PutAccount", func(ctx context.Context) {
+			_ = backups.PutAccount(ctx, backup.AccountRounds{}, now)
+		}},
 		{"BackupRepo.Round", func(ctx context.Context) { _, _, _ = backups.Round(ctx, accountID, roundID) }},
 		{"BackupRepo.InsertRound", func(ctx context.Context) { _ = backups.InsertRound(ctx, backup.Round{}) }},
 		{"BackupRepo.DeleteStarted", func(ctx context.Context) { _, _ = backups.DeleteStarted(ctx, accountID) }},

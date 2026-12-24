@@ -366,7 +366,7 @@ func (*Encoder) VaultsWithKey(after ids.VaultID, limit int64) sqlc.RecoveryKeySe
 	return sqlc.RecoveryKeySelectVaultsWithParams{After: after.UUID(), PageLimit: limit}
 }
 
-func (*Encoder) SeenUpsert(seen backup.SeenKey) (sqlc.RecoveryKeySeenUpsertParams, error) {
+func (*Encoder) SeenUpsert(seen backup.SeenKey, updatedAt time.Time) (sqlc.RecoveryKeySeenUpsertParams, error) {
 	number, err := issue(seen.Issue)
 	if err != nil {
 		return sqlc.RecoveryKeySeenUpsertParams{}, err
@@ -383,6 +383,7 @@ func (*Encoder) SeenUpsert(seen backup.SeenKey) (sqlc.RecoveryKeySeenUpsertParam
 		AnnouncementCanonical: seen.Announcement.Canonical, AnnouncementSignature: seen.Announcement.IdentitySignature,
 		RaisedAt:           pgconv.Timestamptz(seen.RaisedAt),
 		ConflictRecordedAt: pgconv.TimestamptzNullable(seen.ConflictRecordedAt),
+		UpdatedAt:          pgconv.Timestamptz(updatedAt),
 	}, nil
 }
 
@@ -394,8 +395,9 @@ func (*Encoder) SeenConflict(
 	}
 }
 
-func (*Encoder) BackupAccountUpsert(value backup.AccountRounds) sqlc.BackupAccountUpsertParams {
+func (*Encoder) BackupAccountUpsert(value backup.AccountRounds, updatedAt time.Time) sqlc.BackupAccountUpsertParams {
 	return sqlc.BackupAccountUpsertParams{
+		UpdatedAt: pgconv.Timestamptz(updatedAt),
 		AccountID: value.AccountID.UUID(), VaultID: value.VaultID.UUID(),
 		GreatestRoundID:  value.GreatestRoundID.UUID(),
 		ConfirmedRoundID: pgconv.UUIDNullable(value.ConfirmedRoundID),

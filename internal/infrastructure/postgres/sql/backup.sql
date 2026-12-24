@@ -8,29 +8,54 @@ FROM backup_accounts
 WHERE account_id = sqlc.arg('account_id');
 
 -- One row per account. The vault an account belongs to never changes: a row
--- of another vault is left as it is and the statement reports no row.
--- name: BackupAccountUpsert :execrows
-INSERT INTO backup_accounts (
-    account_id,
-    vault_id,
-    greatest_round_id,
-    confirmed_round_id,
-    confirmed_target,
-    updated_at
-) VALUES (
-    sqlc.arg('account_id'),
-    sqlc.arg('vault_id'),
-    sqlc.arg('greatest_round_id'),
-    sqlc.narg('confirmed_round_id'),
-    sqlc.narg('confirmed_target'),
-    now()
+-- of another vault is left as it is and nothing is written. The greatest
+-- round id never moves back, and the newest confirmed round moves only to a
+-- greater id: a lower or absent one leaves the round and its target as
+-- stored.
+--
+-- As for RecoveryKeyInsert in recovery_keys.sql, nothing is recorded for a
+-- joining vault or a vault with no row (VaultDeleteUndecidedJoining in
+-- vaults.sql).
+-- name: BackupAccountUpsert :one
+WITH target AS (
+    SELECT v.vault_id
+    FROM vaults AS v
+    WHERE v.vault_id = sqlc.arg('vault_id')
+      AND v.state <> 'joining'
+), stored AS (
+    INSERT INTO backup_accounts (
+        account_id,
+        vault_id,
+        greatest_round_id,
+        confirmed_round_id,
+        confirmed_target,
+        updated_at
+    )
+    SELECT sqlc.arg('account_id'),
+           target.vault_id,
+           sqlc.arg('greatest_round_id'),
+           sqlc.narg('confirmed_round_id'),
+           sqlc.narg('confirmed_target'),
+           sqlc.arg('updated_at')
+    FROM target
+    ON CONFLICT (account_id) DO UPDATE
+    SET greatest_round_id = GREATEST(backup_accounts.greatest_round_id, EXCLUDED.greatest_round_id),
+        confirmed_round_id = CASE
+            WHEN backup_accounts.confirmed_round_id IS NULL
+              OR EXCLUDED.confirmed_round_id > backup_accounts.confirmed_round_id
+            THEN EXCLUDED.confirmed_round_id
+            ELSE backup_accounts.confirmed_round_id END,
+        confirmed_target = CASE
+            WHEN backup_accounts.confirmed_round_id IS NULL
+              OR EXCLUDED.confirmed_round_id > backup_accounts.confirmed_round_id
+            THEN EXCLUDED.confirmed_target
+            ELSE backup_accounts.confirmed_target END,
+        updated_at = EXCLUDED.updated_at
+    WHERE backup_accounts.vault_id = EXCLUDED.vault_id
+    RETURNING backup_accounts.account_id
 )
-ON CONFLICT (account_id) DO UPDATE
-SET greatest_round_id = EXCLUDED.greatest_round_id,
-    confirmed_round_id = EXCLUDED.confirmed_round_id,
-    confirmed_target = EXCLUDED.confirmed_target,
-    updated_at = EXCLUDED.updated_at
-WHERE backup_accounts.vault_id = EXCLUDED.vault_id;
+SELECT EXISTS (SELECT 1 FROM target) AS admitted,
+       EXISTS (SELECT 1 FROM stored) AS written;
 
 -- name: BackupRoundFind :one
 SELECT *
@@ -39,8 +64,9 @@ WHERE account_id = sqlc.arg('account_id')
   AND round_id = sqlc.arg('round_id');
 
 -- A round is stored when the node starts taking part in it; its later states
--- are reached only by the statements that move it.
--- name: BackupRoundInsert :exec
+-- are reached only by the statements that move it. It is stored only under
+-- the vault the account's backup record names: no row is written otherwise.
+-- name: BackupRoundInsert :execrows
 INSERT INTO backup_rounds (
     account_id,
     round_id,
@@ -53,19 +79,21 @@ INSERT INTO backup_rounds (
     own_copy_canonical,
     own_copy_signature,
     started_at
-) VALUES (
-    sqlc.arg('account_id'),
-    sqlc.arg('round_id'),
-    sqlc.arg('vault_id'),
-    sqlc.arg('vault_hash'),
-    sqlc.arg('key_set_hash'),
-    sqlc.arg('certificate_hash'),
-    sqlc.arg('certificate_file'),
-    'started',
-    sqlc.arg('own_copy_canonical'),
-    sqlc.arg('own_copy_signature'),
-    sqlc.arg('started_at')
-);
+)
+SELECT a.account_id,
+       sqlc.arg('round_id'),
+       a.vault_id,
+       sqlc.arg('vault_hash'),
+       sqlc.arg('key_set_hash'),
+       sqlc.arg('certificate_hash'),
+       sqlc.arg('certificate_file'),
+       'started',
+       sqlc.arg('own_copy_canonical'),
+       sqlc.arg('own_copy_signature'),
+       sqlc.arg('started_at')
+FROM backup_accounts AS a
+WHERE a.account_id = sqlc.arg('account_id')
+  AND a.vault_id = sqlc.arg('vault_id');
 
 -- name: BackupRoundKeyInsert :exec
 INSERT INTO backup_round_keys (
@@ -200,13 +228,26 @@ INSERT INTO backup_copies (
     sqlc.arg('stored_at')
 );
 
--- The copies of the listed seats in the account's rounds older than the one
--- named; a newer round and another seat keep theirs.
+-- The copies of the listed seats in the account's rounds older than the
+-- given round, and only once the node confirmed that round: a copy goes only
+-- where the confirmed round holds a copy of the same seat. A newer round,
+-- another seat and a seat the confirmed round holds no copy of keep theirs;
+-- a round that is not confirmed, or not stored, deletes nothing.
 -- name: BackupCopyDeleteOlder :execrows
-DELETE FROM backup_copies
-WHERE account_id = sqlc.arg('account_id')
-  AND seat = ANY (sqlc.arg('seats')::text[])
-  AND round_id < sqlc.arg('round_id');
+DELETE FROM backup_copies AS c
+WHERE c.account_id = sqlc.arg('account_id')
+  AND c.seat = ANY (sqlc.arg('seats')::text[])
+  AND c.round_id < sqlc.arg('round_id')
+  AND EXISTS (
+      SELECT 1 FROM backup_rounds AS r
+      WHERE r.account_id = c.account_id
+        AND r.round_id = sqlc.arg('round_id')
+        AND r.state = 'confirmed')
+  AND EXISTS (
+      SELECT 1 FROM backup_copies AS newer
+      WHERE newer.account_id = c.account_id
+        AND newer.round_id = sqlc.arg('round_id')
+        AND newer.seat = c.seat);
 
 -- name: BackupPinSelect :many
 SELECT *

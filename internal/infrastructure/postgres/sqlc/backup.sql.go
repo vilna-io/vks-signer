@@ -36,59 +36,100 @@ func (q *Queries) BackupAccountFind(ctx context.Context, db DBTX, accountID uuid
 	return i, err
 }
 
-const backupAccountUpsert = `-- name: BackupAccountUpsert :execrows
-INSERT INTO backup_accounts (
-    account_id,
-    vault_id,
-    greatest_round_id,
-    confirmed_round_id,
-    confirmed_target,
-    updated_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    now()
+const backupAccountUpsert = `-- name: BackupAccountUpsert :one
+WITH target AS (
+    SELECT v.vault_id
+    FROM vaults AS v
+    WHERE v.vault_id = $1
+      AND v.state <> 'joining'
+), stored AS (
+    INSERT INTO backup_accounts (
+        account_id,
+        vault_id,
+        greatest_round_id,
+        confirmed_round_id,
+        confirmed_target,
+        updated_at
+    )
+    SELECT $2,
+           target.vault_id,
+           $3,
+           $4,
+           $5,
+           $6
+    FROM target
+    ON CONFLICT (account_id) DO UPDATE
+    SET greatest_round_id = GREATEST(backup_accounts.greatest_round_id, EXCLUDED.greatest_round_id),
+        confirmed_round_id = CASE
+            WHEN backup_accounts.confirmed_round_id IS NULL
+              OR EXCLUDED.confirmed_round_id > backup_accounts.confirmed_round_id
+            THEN EXCLUDED.confirmed_round_id
+            ELSE backup_accounts.confirmed_round_id END,
+        confirmed_target = CASE
+            WHEN backup_accounts.confirmed_round_id IS NULL
+              OR EXCLUDED.confirmed_round_id > backup_accounts.confirmed_round_id
+            THEN EXCLUDED.confirmed_target
+            ELSE backup_accounts.confirmed_target END,
+        updated_at = EXCLUDED.updated_at
+    WHERE backup_accounts.vault_id = EXCLUDED.vault_id
+    RETURNING backup_accounts.account_id
 )
-ON CONFLICT (account_id) DO UPDATE
-SET greatest_round_id = EXCLUDED.greatest_round_id,
-    confirmed_round_id = EXCLUDED.confirmed_round_id,
-    confirmed_target = EXCLUDED.confirmed_target,
-    updated_at = EXCLUDED.updated_at
-WHERE backup_accounts.vault_id = EXCLUDED.vault_id
+SELECT EXISTS (SELECT 1 FROM target) AS admitted,
+       EXISTS (SELECT 1 FROM stored) AS written
 `
 
 type BackupAccountUpsertParams struct {
-	AccountID        uuid.UUID   `db:"account_id"`
-	VaultID          uuid.UUID   `db:"vault_id"`
-	GreatestRoundID  uuid.UUID   `db:"greatest_round_id"`
-	ConfirmedRoundID pgtype.UUID `db:"confirmed_round_id"`
-	ConfirmedTarget  pgtype.Text `db:"confirmed_target"`
+	VaultID          uuid.UUID          `db:"vault_id"`
+	AccountID        uuid.UUID          `db:"account_id"`
+	GreatestRoundID  uuid.UUID          `db:"greatest_round_id"`
+	ConfirmedRoundID pgtype.UUID        `db:"confirmed_round_id"`
+	ConfirmedTarget  pgtype.Text        `db:"confirmed_target"`
+	UpdatedAt        pgtype.Timestamptz `db:"updated_at"`
+}
+
+type BackupAccountUpsertRow struct {
+	Admitted bool `db:"admitted"`
+	Written  bool `db:"written"`
 }
 
 // One row per account. The vault an account belongs to never changes: a row
-// of another vault is left as it is and the statement reports no row.
-func (q *Queries) BackupAccountUpsert(ctx context.Context, db DBTX, arg BackupAccountUpsertParams) (int64, error) {
-	result, err := db.Exec(ctx, backupAccountUpsert,
-		arg.AccountID,
+// of another vault is left as it is and nothing is written. The greatest
+// round id never moves back, and the newest confirmed round moves only to a
+// greater id: a lower or absent one leaves the round and its target as
+// stored.
+//
+// As for RecoveryKeyInsert in recovery_keys.sql, nothing is recorded for a
+// joining vault or a vault with no row (VaultDeleteUndecidedJoining in
+// vaults.sql).
+func (q *Queries) BackupAccountUpsert(ctx context.Context, db DBTX, arg BackupAccountUpsertParams) (BackupAccountUpsertRow, error) {
+	row := db.QueryRow(ctx, backupAccountUpsert,
 		arg.VaultID,
+		arg.AccountID,
 		arg.GreatestRoundID,
 		arg.ConfirmedRoundID,
 		arg.ConfirmedTarget,
+		arg.UpdatedAt,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i BackupAccountUpsertRow
+	err := row.Scan(&i.Admitted, &i.Written)
+	return i, err
 }
 
 const backupCopyDeleteOlder = `-- name: BackupCopyDeleteOlder :execrows
-DELETE FROM backup_copies
-WHERE account_id = $1
-  AND seat = ANY ($2::text[])
-  AND round_id < $3
+DELETE FROM backup_copies AS c
+WHERE c.account_id = $1
+  AND c.seat = ANY ($2::text[])
+  AND c.round_id < $3
+  AND EXISTS (
+      SELECT 1 FROM backup_rounds AS r
+      WHERE r.account_id = c.account_id
+        AND r.round_id = $3
+        AND r.state = 'confirmed')
+  AND EXISTS (
+      SELECT 1 FROM backup_copies AS newer
+      WHERE newer.account_id = c.account_id
+        AND newer.round_id = $3
+        AND newer.seat = c.seat)
 `
 
 type BackupCopyDeleteOlderParams struct {
@@ -97,8 +138,11 @@ type BackupCopyDeleteOlderParams struct {
 	RoundID   uuid.UUID `db:"round_id"`
 }
 
-// The copies of the listed seats in the account's rounds older than the one
-// named; a newer round and another seat keep theirs.
+// The copies of the listed seats in the account's rounds older than the
+// given round, and only once the node confirmed that round: a copy goes only
+// where the confirmed round holds a copy of the same seat. A newer round,
+// another seat and a seat the confirmed round holds no copy of keep theirs;
+// a round that is not confirmed, or not stored, deletes nothing.
 func (q *Queries) BackupCopyDeleteOlder(ctx context.Context, db DBTX, arg BackupCopyDeleteOlderParams) (int64, error) {
 	result, err := db.Exec(ctx, backupCopyDeleteOlder, arg.AccountID, arg.Seats, arg.RoundID)
 	if err != nil {
@@ -497,7 +541,7 @@ func (q *Queries) BackupRoundFind(ctx context.Context, db DBTX, arg BackupRoundF
 	return i, err
 }
 
-const backupRoundInsert = `-- name: BackupRoundInsert :exec
+const backupRoundInsert = `-- name: BackupRoundInsert :execrows
 INSERT INTO backup_rounds (
     account_id,
     round_id,
@@ -510,25 +554,25 @@ INSERT INTO backup_rounds (
     own_copy_canonical,
     own_copy_signature,
     started_at
-) VALUES (
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    'started',
-    $8,
-    $9,
-    $10
 )
+SELECT a.account_id,
+       $1,
+       a.vault_id,
+       $2,
+       $3,
+       $4,
+       $5,
+       'started',
+       $6,
+       $7,
+       $8
+FROM backup_accounts AS a
+WHERE a.account_id = $9
+  AND a.vault_id = $10
 `
 
 type BackupRoundInsertParams struct {
-	AccountID        uuid.UUID          `db:"account_id"`
 	RoundID          uuid.UUID          `db:"round_id"`
-	VaultID          uuid.UUID          `db:"vault_id"`
 	VaultHash        string             `db:"vault_hash"`
 	KeySetHash       string             `db:"key_set_hash"`
 	CertificateHash  string             `db:"certificate_hash"`
@@ -536,15 +580,16 @@ type BackupRoundInsertParams struct {
 	OwnCopyCanonical []byte             `db:"own_copy_canonical"`
 	OwnCopySignature []byte             `db:"own_copy_signature"`
 	StartedAt        pgtype.Timestamptz `db:"started_at"`
+	AccountID        uuid.UUID          `db:"account_id"`
+	VaultID          uuid.UUID          `db:"vault_id"`
 }
 
 // A round is stored when the node starts taking part in it; its later states
-// are reached only by the statements that move it.
-func (q *Queries) BackupRoundInsert(ctx context.Context, db DBTX, arg BackupRoundInsertParams) error {
-	_, err := db.Exec(ctx, backupRoundInsert,
-		arg.AccountID,
+// are reached only by the statements that move it. It is stored only under
+// the vault the account's backup record names: no row is written otherwise.
+func (q *Queries) BackupRoundInsert(ctx context.Context, db DBTX, arg BackupRoundInsertParams) (int64, error) {
+	result, err := db.Exec(ctx, backupRoundInsert,
 		arg.RoundID,
-		arg.VaultID,
 		arg.VaultHash,
 		arg.KeySetHash,
 		arg.CertificateHash,
@@ -552,8 +597,13 @@ func (q *Queries) BackupRoundInsert(ctx context.Context, db DBTX, arg BackupRoun
 		arg.OwnCopyCanonical,
 		arg.OwnCopySignature,
 		arg.StartedAt,
+		arg.AccountID,
+		arg.VaultID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const backupRoundKeyInsert = `-- name: BackupRoundKeyInsert :exec
