@@ -696,6 +696,32 @@ func TestACertificateThatMovesBeforeTheUnitDiscardsTheAttestation(t *testing.T) 
 	require.Nil(t, stored.Attestation)
 }
 
+// An account the first look held and the unit no longer finds is judged a
+// moved certificate under the vault's lock: the signed attestation is
+// discarded, and no copy and no pin is stored.
+func TestAnAccountThatGoesBeforeTheUnitDiscardsTheAttestation(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+	alice := live.all[0]
+	round := live.started(t)
+	frame := copiesFrame(round, live.copyOf(t, alice, round), ownCopy(t, round))
+
+	var gone atomic.Bool
+
+	signer := &attestationSigner{Signer: live.self.Custodian, before: func() { gone.Store(true) }}
+
+	requireRefused(t, live.verify(t, frame, vanishingAccount(&gone),
+		func(p *backupservice.RoundsParams) { p.Signer = signer }), backup.RefusalCertificateMoved)
+	require.Equal(t, int32(1), signer.signed.Load())
+	require.Equal(t, [2]int{}, live.copyRows(t))
+
+	stored, found := live.storedRound(t, round.AccountID, round.RoundID)
+	require.True(t, found)
+	require.Equal(t, backup.RoundStateStarted, stored.State)
+	require.Nil(t, stored.Attestation)
+}
+
 // A seat given up between the first look and the unit is refused under the
 // vault's lock: the signed attestation is discarded, and no copy and no pin
 // is stored.

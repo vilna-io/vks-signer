@@ -46,6 +46,16 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+    # The worker and the API write their log to standard error, and the
+    # native library writes there too, unbounded by the node; Docker's
+    # default json-file driver keeps every line unless max-size is set.
+    # 10m x 5 keeps at most 50 MiB per service, several rotated files to read
+    # after an incident, with a fixed ceiling on the host's disk.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '5'
 
   api:
     image: ${SIGNER_IMAGE:-ghcr.io/vilna-io/vks-signer:latest}
@@ -70,6 +80,12 @@ services:
     depends_on:
       signer:
         condition: service_healthy
+    # Bounded as the worker's log is; see the signer service.
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '5'
 
   proxy:
     image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b

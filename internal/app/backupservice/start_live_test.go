@@ -200,6 +200,26 @@ func TestACertificateThatMovesBeforeTheUnitDiscardsTheCopy(t *testing.T) {
 	require.Equal(t, [4]int{}, live.backupRows(t), "a copy made under a moved certificate was stored")
 }
 
+// An account the first look held and the unit no longer finds is judged a
+// moved certificate under the vault's lock: the copy is discarded and
+// nothing is stored.
+func TestAnAccountThatGoesBeforeTheUnitDiscardsTheCopy(t *testing.T) {
+	t.Parallel()
+
+	live := newWorld(t)
+
+	var gone atomic.Bool
+
+	signer := &copySigner{Signer: live.self.Custodian, before: func() { gone.Store(true) }}
+
+	outcome := live.start(t, live.frame(t), vanishingAccount(&gone), func(p *backupservice.RoundsParams) {
+		p.Signer = signer
+	})
+	requireRefused(t, outcome, backup.RefusalCertificateMoved)
+	require.Equal(t, int32(1), signer.signed.Load(), "the copy was not made before the unit")
+	require.Equal(t, [4]int{}, live.backupRows(t))
+}
+
 // A version conflict the node recorded in the vault does not keep it from
 // taking part in a round under its current final version.
 func TestARecordedConflictDoesNotStopARound(t *testing.T) {

@@ -597,10 +597,12 @@ func (c *shareCustody) OpenMaterial(
 
 // changedAccounts reads the node's accounts, shares and certificates, with
 // change applied to each it reads; certificate, when set, answers in place
-// of the stored certificate.
+// of the stored certificate, and gone, when set and true, answers that the
+// node holds no account.
 type changedAccounts struct {
 	backupservice.AccountReader
 
+	gone        func() bool
 	account     func(*account.Account)
 	material    func(*account.Material)
 	certificate func() (*account.Certificate, bool)
@@ -673,6 +675,10 @@ func (nd *node) seenSnapshot(t *testing.T) string {
 }
 
 func (r changedAccounts) GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error) {
+	if r.gone != nil && r.gone() {
+		return nil, false, nil
+	}
+
 	held, found, err := r.AccountReader.GetByAccountID(ctx, accountID)
 	if found && r.account != nil {
 		r.account(held)
@@ -725,5 +731,15 @@ func (w *world) movingCertificate(t *testing.T, moved *atomic.Bool) roundsOption
 				return stored, true
 			},
 		}
+	}
+}
+
+// vanishingAccount reads the node's accounts as stored until gone is set,
+// and from then on answers that the node holds no account. Accounts are not
+// deleted in this build, so the account goes between the first look and the
+// unit in the reader the service is composed with.
+func vanishingAccount(gone *atomic.Bool) roundsOption {
+	return func(p *backupservice.RoundsParams) {
+		p.Accounts = changedAccounts{AccountReader: p.Accounts, gone: gone.Load}
 	}
 }
