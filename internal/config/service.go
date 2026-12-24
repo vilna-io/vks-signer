@@ -222,8 +222,11 @@ type HubSessionConfig struct {
 	MPCQueueCapacity int `env:"SIGNER_MPC_QUEUE_CAPACITY" envDefault:"64" validate:"gt=0"`
 	// BackupQueueCapacity bounds the backup frames a session holds for its
 	// backup strand, the one being handled included. A frame the queue cannot
-	// take is dropped and the Hub repeats it. The memory the queue may hold is
-	// this many frames of at most 4 MiB each, so it is capped at 256.
+	// take is dropped: the Hub repeats a backup frame that is still due, and
+	// a dropped abort of a transfer try is not repeated and costs nothing,
+	// since the try still ends when it is replaced or its window ends. The
+	// memory the queue may hold is this many frames of at most 4 MiB each, so
+	// it is capped at 256.
 	BackupQueueCapacity int `env:"SIGNER_BACKUP_QUEUE_CAPACITY" envDefault:"16" validate:"gt=0,lte=256"`
 	// BackupKeyPassInterval is how often the backup strand issues the
 	// recovery keys that are due and announces the ones the session has not
@@ -235,7 +238,8 @@ type HubSessionConfig struct {
 
 // ExpirySweepConfig configures the signer process's expiry sweep: the periodic
 // pass that moves every transaction intent and vault invitation whose window
-// closed without a decision to expired. The sweep is idempotent and safe to run
+// closed without a decision to expired, and deletes every transfer try whose
+// manifest window ended. The sweep is idempotent and safe to run
 // from several processes, so none of these bounds is a correctness setting.
 type ExpirySweepConfig struct {
 	// Interval is the pause between two sweeps. It is also how late a lapsed

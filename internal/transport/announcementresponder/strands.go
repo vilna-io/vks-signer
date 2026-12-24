@@ -359,9 +359,18 @@ func (s *session) handleBackup(
 // logBackupRefusal and logBackupFailure log a backup frame that came to
 // nothing at its stage, within the stage's own budget (backupRefusals), apart
 // from the lane's drops: the class, the round and the refusal, or the class
-// of the node's own failure, and no byte the hub sent.
+// of the node's own failure, and no byte the hub sent. A try abort names no
+// round, and nothing is owed for it: no hub repeats it, and the try still
+// ends when it is replaced or its window ends.
 func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason backup.Refusal) {
 	s.budgeted(&s.backupRefusals, func() {
+		if frame.Class == pairing.BackupClassTryAbort {
+			log.Warn().Str("class", frame.Class.String()).Str("reason", reason.String()).
+				Msg("refusing a try abort")
+
+			return
+		}
+
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
 			Str("reason", reason.String()).Msg("refusing a backup frame")
 	})
@@ -374,6 +383,13 @@ func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
 	}
 
 	s.budgeted(&s.backupRefusals, func() {
+		if frame.Class == pairing.BackupClassTryAbort {
+			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
+				Msg("handling a try abort failed, the try ends when it is replaced or its window ends")
+
+			return
+		}
+
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
 			Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
 	})

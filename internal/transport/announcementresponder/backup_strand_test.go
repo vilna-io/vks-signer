@@ -668,7 +668,7 @@ func TestAFloodOfAbortsCostsAtMostTheQueue(t *testing.T) {
 			drops++
 		}
 
-		for _, abort := range sent[:50] {
+		for _, abort := range sent {
 			require.NotContains(t, line, abort.AttemptID.String(), "a log line names the attempt the hub sent")
 			require.NotContains(t, line, abort.AccountID.String(), "a log line names the account the hub sent")
 		}
@@ -677,4 +677,45 @@ func TestAFloodOfAbortsCostsAtMostTheQueue(t *testing.T) {
 	}
 
 	require.Equal(t, 8, drops, "the dropped aborts were not logged within the lane's budget")
+}
+
+// A try abort the node failed to handle is logged as what it is: no round,
+// and nothing said to be due, since no hub repeats an abort and the try
+// ends on its own when it is replaced or its window ends.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAFailedTryAbortIsNotLoggedAsDue(t *testing.T) {
+	logs := captureLogs(t)
+
+	session := newFakeBackupSession(
+		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, backup.Outcome, error) {
+			return nil, backup.Outcome{}, errors.New("the database is away")
+		})
+
+	self, _, stream := connectedAnnouncing(t, session, nil, restoreAnnouncement())
+	self.mpc.EXPECT().Abort(mock.Anything, mock.Anything).Return(nil).Maybe()
+
+	abort := abortOf()
+	stream.push(t, abortHubFrame(abort))
+	session.awaitHandled(t)
+
+	var line string
+
+	require.Eventually(t, func() bool {
+		for candidate := range strings.SplitSeq(logs.String(), "\n") {
+			if strings.Contains(candidate, "try abort failed") {
+				line = candidate
+
+				return true
+			}
+		}
+
+		return false
+	}, patience, tick/2, "the failed try abort was not logged")
+
+	require.NotContains(t, line, "stays due", "a failed try abort was logged as due")
+	require.NotContains(t, line, "round_id", "a failed try abort was logged with a round")
+	require.NotContains(t, line, abort.AttemptID.String())
+	require.NotContains(t, line, abort.AccountID.String())
+	require.Contains(t, line, string(pairing.BackupClassTryAbort))
 }

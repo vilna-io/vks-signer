@@ -1,6 +1,7 @@
 package pairing_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -121,4 +122,44 @@ func TestATryAbortIsKeyedByItsAttemptAndTakesItsTurnByItsAccount(t *testing.T) {
 
 	bare.Class = pairing.BackupClassTryAbort
 	require.NotPanics(t, func() { _ = bare.Key() })
+}
+
+// Every declared class has a key and a turn of its own: a class this build
+// declares and Key or Turn does not handle falls to the shape of an
+// undeclared class, which this test refuses. An undeclared class is keyed
+// and served apart, without a panic.
+func TestEveryBackupClassHasAKeyAndATurnOfItsOwn(t *testing.T) {
+	t.Parallel()
+
+	account := ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000001"))
+	round := ids.RoundID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000011"))
+	abort := &pairing.CeremonyAbort{
+		AttemptID: ids.AttemptID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000031")), AccountID: account,
+	}
+
+	keys := map[pairing.BackupKey]pairing.BackupClass{}
+
+	for _, class := range pairing.BackupClassValues() {
+		frame := pairing.BackupFrame{
+			Class: class, AccountID: account, RoundID: round, VaultHash: "sha256:version", Abort: abort,
+		}
+
+		key := frame.Key()
+		require.NotEmptyf(t, key, "%s has no key", class)
+		require.Falsef(t, strings.HasPrefix(string(key), pairing.InvalidBackupKeyClass+":"),
+			"%s is keyed as a class this build does not declare", class)
+
+		other, taken := keys[key]
+		require.Falsef(t, taken, "%s shares its key with %s", class, other)
+		keys[key] = class
+
+		require.NotEmptyf(t, frame.Turn(), "%s has no turn", class)
+		require.NotEqualf(t, pairing.InvalidBackupKeyClass, frame.Turn(),
+			"%s takes the turn of a class this build does not declare", class)
+	}
+
+	undeclared := pairing.BackupFrame{Class: pairing.BackupClass("later_class"), AccountID: account, RoundID: round}
+	require.NotPanics(t, func() { _, _ = undeclared.Key(), undeclared.Turn() })
+	require.True(t, strings.HasPrefix(string(undeclared.Key()), pairing.InvalidBackupKeyClass+":"))
+	require.Equal(t, pairing.InvalidBackupKeyClass, undeclared.Turn())
 }

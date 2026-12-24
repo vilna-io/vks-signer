@@ -64,29 +64,42 @@ type BackupFrame struct {
 type BackupKey string
 
 // Key returns the frame's class, account id and round id, separated by
-// colons; a try abort's names its attempt id in the round's place.
+// colons; a try abort's names its attempt id in the round's place. A class
+// this build does not declare is keyed under InvalidBackupKeyClass, so it
+// shares no key with a declared class.
 func (f BackupFrame) Key() BackupKey {
-	if f.Class == BackupClassTryAbort {
+	switch f.Class {
+	case BackupClassRoundStart, BackupClassShareBackups, BackupClassRoundResult:
+		return BackupKey(string(f.Class) + ":" + f.AccountID.String() + ":" + f.RoundID.String())
+	case BackupClassTryAbort:
 		var attemptID ids.AttemptID
 		if f.Abort != nil {
 			attemptID = f.Abort.AttemptID
 		}
 
 		return BackupKey(string(f.Class) + ":" + f.AccountID.String() + ":" + attemptID.String())
+	default:
+		return BackupKey(InvalidBackupKeyClass + ":" + f.AccountID.String() + ":" + f.RoundID.String())
 	}
-
-	return BackupKey(string(f.Class) + ":" + f.AccountID.String() + ":" + f.RoundID.String())
 }
 
-// Turn names the set of frames a queue serves in turn with the others: a
-// round frame's vault version, and a try abort's account, since it names no
-// version.
-func (f BackupFrame) Turn() string {
-	if f.Class == BackupClassTryAbort {
-		return f.AccountID.String()
-	}
+// InvalidBackupKeyClass names, in its key and as its turn, a frame whose
+// class this build does not declare.
+const InvalidBackupKeyClass = "invalid"
 
-	return f.VaultHash
+// Turn names the set of frames a queue serves in turn with the others: a
+// round frame's vault version, a try abort's account, since it names no
+// version, and InvalidBackupKeyClass for a class this build does not
+// declare.
+func (f BackupFrame) Turn() string {
+	switch f.Class {
+	case BackupClassRoundStart, BackupClassShareBackups, BackupClassRoundResult:
+		return f.VaultHash
+	case BackupClassTryAbort:
+		return f.AccountID.String()
+	default:
+		return InvalidBackupKeyClass
+	}
 }
 
 // String renders the frame for a log line: its class, its ids and how many of
