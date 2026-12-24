@@ -2477,8 +2477,8 @@ const (
 	// the backup plane.
 	planeBackup framePlane = "backup"
 	// planeUnsupported payloads belong to work this build does not do: they
-	// decode as unknown, the session answers them as unsupported, and their
-	// capabilities are not announced.
+	// decode as unknown, the session answers them as unsupported, and the
+	// hello promises none of them.
 	planeUnsupported framePlane = "unsupported"
 )
 
@@ -2621,11 +2621,11 @@ func TestEveryRevisionFrameHasAHandler(t *testing.T) {
 // The contract already declares the backup inventory request and the
 // payloads of share restore. This build does not handle them: each one read
 // off the wire, empty or breaking the contract's own rules, is a frame it does
-// not know, which the session answers as unsupported, and the hello does not
-// announce share restore (pinned beside the announcement). Read through Stream.Recv over the
-// contract's own server, so the validation in front of the decoder is part of
-// what is checked.
-func TestShareBackupAndRestoreFramesStayUnsupported(t *testing.T) {
+// not know, which the session answers as unsupported. The hello announces
+// share backups and not share restore (pinned beside the announcement). Read
+// through Stream.Recv over the contract's own server, so the validation in
+// front of the decoder is part of what is checked.
+func TestBackupInventoryAndRestoreFramesStayUnsupported(t *testing.T) {
 	t.Parallel()
 
 	unsupported := payloadsOf(t, planeUnsupported)

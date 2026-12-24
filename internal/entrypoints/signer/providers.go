@@ -317,8 +317,9 @@ func ProvideRoundsParams(
 }
 
 // ProvideBackupPlaneParams composes the backup plane over the recovery keys
-// and the backup rounds. It takes part in share backups only when this
-// build's hello announces them.
+// and the backup rounds. The plane takes part in share backups because the
+// hello announces them (announcedCapabilities); an announcement without the
+// capability leaves it silent.
 func ProvideBackupPlaneParams(
 	rounds *backupservice.Rounds, keys *backupservice.Keys, announcement pairing.Announcement,
 ) workersannouncementresponder.BackupPlaneParams {
