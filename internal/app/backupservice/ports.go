@@ -144,6 +144,29 @@ type BackupStore interface {
 	CountUnconfirmed(ctx context.Context, accountID ids.AccountID, vaultHash string, after ids.RoundID) (int64, error)
 }
 
+// CopyStore keeps the copies of a round the node verified and the pin of
+// each seat's own public share: the second role of the backup repository,
+// what the verification of a round's copies calls. Every method that writes
+// runs inside the caller's unit, after the vault lock, and carries its rule
+// in its statement: a round moves to attested only from started
+// (backup.ErrRoundNotInState otherwise, with no copy stored), a pin once
+// written is never replaced, and a pin's mismatch is recorded once.
+//
+// Implemented by internal/infrastructure/postgres.BackupRepo.
+type CopyStore interface {
+	Pins(ctx context.Context, accountID ids.AccountID) ([]backup.Pin, error)
+	InsertPin(ctx context.Context, pin backup.Pin) (bool, error)
+	MarkPinMismatch(ctx context.Context, accountID ids.AccountID, seat string, at time.Time) (bool, error)
+	RecordAttestation(
+		ctx context.Context,
+		accountID ids.AccountID,
+		roundID ids.RoundID,
+		attestation backup.Signed,
+		copies []backup.Copy,
+		attestedAt time.Time,
+	) error
+}
+
 // AccountReader reads the accounts the node holds: the account row, the
 // sealed share of one key epoch and the certificate of one key epoch, each
 // false when there is none.

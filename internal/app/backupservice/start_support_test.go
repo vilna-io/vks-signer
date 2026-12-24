@@ -101,6 +101,7 @@ func (nd *node) rounds(t *testing.T, now func() time.Time, options ...roundsOpti
 		Versions: postgres.NewVaultVersionRepo(nd.worker),
 		Keys:     postgres.NewRecoveryKeyRepo(nd.worker),
 		Backups:  postgres.NewBackupRepo(nd.worker),
+		Copies:   postgres.NewBackupRepo(nd.worker),
 		Accounts: newAccountReader(nd.worker),
 		Library:  nd.self.Backend,
 		Custody:  custody{custodian: nd.self.Custodian},
