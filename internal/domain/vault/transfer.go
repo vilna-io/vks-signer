@@ -32,13 +32,20 @@ func (m Memory) ChainIndex(vaultHash string) (int, bool) {
 
 // EligibleNewHolder reports whether the holder of seat in target may take
 // the seat's share of an account made under an earlier version. It may only
-// when it holds that seat and no other: target, a version at a depth of the
-// chain, has the seat, no version removed its holder, the holder holds no
-// other seat at any depth of the chain, and the depths at which it holds the
-// seat are one run without a gap that ends at target's depth. A holder that
-// left a seat and came back, or moved from another seat, would carry two
-// shares of one account or one it already gave up.
+// when it holds that seat and no other: target is the version on the node's
+// chain at its own depth, it has the seat, no version removed its holder,
+// the holder holds no other seat at any depth of the chain, and the depths at
+// which it holds the seat are one run without a gap that ends at target's
+// depth. A holder that left a seat and came back, or moved from another
+// seat, would carry two shares of one account or one it already gave up. A
+// version off the chain, one deeper than it, and every version of a chain
+// the memory does not understand are refused.
 func (m Memory) EligibleNewHolder(target Version, seat string) bool {
+	depth, onChain := m.ChainIndex(target.VaultHash)
+	if !onChain || uint64(depth) != target.Sequence {
+		return false
+	}
+
 	holder, ok := target.Manifest.HolderOf(seat)
 	if !ok || m.IsRemoved(ids.SignerID(holder.SignerID)) {
 		return false
@@ -46,7 +53,7 @@ func (m Memory) EligibleNewHolder(target Version, seat string) bool {
 
 	held, onlySeat := m.depthsHolding(holder.SignerID, seat)
 
-	return onlySeat && oneRunEndingAt(held, target.Sequence)
+	return onlySeat && oneRunEndingAt(held, depth)
 }
 
 // depthsHolding marks the depths of the chain at which the signer holds the
@@ -71,14 +78,12 @@ func (m Memory) depthsHolding(signerID accessrule.SignerID, seat string) ([]bool
 }
 
 // oneRunEndingAt reports whether the marked depths are one run without a
-// gap whose last depth is end. An end deeper than the chain has depths the
-// memory cannot judge, and is refused.
-func oneRunEndingAt(held []bool, end uint64) bool {
-	if end >= uint64(len(held)) {
+// gap whose last depth is last.
+func oneRunEndingAt(held []bool, last int) bool {
+	if last < 0 || last >= len(held) {
 		return false
 	}
 
-	last := int(end)
 	if !held[last] || slices.Contains(held[last+1:], true) {
 		return false
 	}

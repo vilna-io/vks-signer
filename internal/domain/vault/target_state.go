@@ -24,7 +24,10 @@ import "github.com/vilna-io/vks-signer/internal/domain/ids"
 type TargetState string
 
 // TargetState judges the version stored under vaultHash as the target of a
-// transfer. A memory the package does not understand has no current final
+// transfer. Removed participants are judged on the current final version
+// only: a version off the chain, deeper than the current final one and not
+// withdrawn is not_yet even when the current final version names a removed
+// participant, because it is judged again once it is final. A memory the package does not understand has no current final
 // version, so it answers not_yet, which grants nothing: the node takes no
 // part and the hub asks again.
 func (m Memory) TargetState(vaultHash string) TargetState {

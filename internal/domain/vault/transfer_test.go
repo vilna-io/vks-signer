@@ -124,6 +124,42 @@ func TestEligibleNewHolder(t *testing.T) {
 		require.False(t, memory.EligibleNewHolder(currentOf(t, memory), "no-such-seat"))
 		require.False(t, memory.EligibleNewHolder(currentOf(t, memory), ""))
 	})
+
+	t.Run("a holder still on the seat after the target's depth", func(t *testing.T) {
+		t.Parallel()
+
+		memory := chainMemory(chain.v0, chain.v1, chain.v2)
+		require.False(t, memory.EligibleNewHolder(memory.Chain[1], chain.seatC))
+	})
+
+	t.Run("a target deeper than the chain", func(t *testing.T) {
+		t.Parallel()
+
+		memory := chainMemory(chain.v0, chain.v1)
+		require.False(t, memory.EligibleNewHolder(finalVersion(chain.v2), chain.seatB))
+	})
+
+	t.Run("a sibling of the chain's version at its depth", func(t *testing.T) {
+		t.Parallel()
+
+		memory := chainMemory(chain.v0, chain.v1)
+		other := storedVersion(sibling(chain.v1), vault.VersionStatusPending)
+		memory.Versions = append(memory.Versions, other)
+		require.True(t, memory.EligibleNewHolder(currentOf(t, memory), chain.seatC),
+			"the chain's own version seats the same holder")
+		require.False(t, memory.EligibleNewHolder(other, chain.seatC))
+	})
+
+	t.Run("a chain the memory does not understand", func(t *testing.T) {
+		t.Parallel()
+
+		memory := chainMemory(chain.v0, chain.v1)
+		target := currentOf(t, memory)
+		row := *memory.Vault
+		row.FinalSequence = 2
+		memory.Vault = &row
+		require.False(t, memory.EligibleNewHolder(target, chain.seatC))
+	})
 }
 
 // Every version of the chain has its depth as its index; a version stored
