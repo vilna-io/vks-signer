@@ -50,8 +50,8 @@ type AuditEventFindByTypeAndPayloadParams struct {
 
 // The first event of one of the once-per-fact types with the payload hash.
 // The type list is the predicate of audit_events_transfer_payload_idx,
-// spelled out so that every plan of the statement can use the index; an
-// event of another type is never found.
+// spelled out so that every plan of the statement can use the index. The
+// repository refuses a type outside it before the statement runs.
 func (q *Queries) AuditEventFindByTypeAndPayload(ctx context.Context, db DBTX, arg AuditEventFindByTypeAndPayloadParams) (AuditEvent, error) {
 	row := db.QueryRow(ctx, auditEventFindByTypeAndPayload, arg.EventType, arg.EventPayloadHash)
 	var i AuditEvent
