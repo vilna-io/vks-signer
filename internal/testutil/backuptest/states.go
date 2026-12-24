@@ -162,3 +162,30 @@ func storeManagersDecision(
 		return nil
 	}))
 }
+
+// GiveUpSeat records in database that self gave up its seat in the vault,
+// as the node does when a conflicting final version it records removes it:
+// in one unit, the vault row locked first, membership replaced at the
+// instant it runs. The node's chain does not move, so its current final
+// version still seats it. The vault must be one self holds in database
+// (StoreNode or StoreFinalSuccessor) and still be a member of.
+func GiveUpSeat(t *testing.T, database *pgtest.Database, self Party, vaultID ids.VaultID) {
+	t.Helper()
+
+	instant := now()
+	handle := postgres.NewHandle(database.Pool(t))
+	vaults := postgres.NewVaultRepo(handle)
+
+	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {
+		row, found, err := vaults.GetLockByVaultID(ctx, vaultID)
+		require.NoError(t, err)
+		require.True(t, found, "party %s holds no row of the vault", self.ID)
+		require.Equal(t, vault.MembershipMember, row.Membership, "party %s gave up its seat already", self.ID)
+
+		affected, err := vaults.SetMembership(ctx, vaultID, vault.MembershipReplaced, instant)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), affected)
+
+		return nil
+	}))
+}

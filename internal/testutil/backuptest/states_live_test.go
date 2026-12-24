@@ -107,6 +107,77 @@ func TestTheJoiningBuilderStoresAnUndecidedProposal(t *testing.T) {
 	readNodeIdentity(t, database, newcomer.ID)
 }
 
+// A node that gave up its seat keeps its chain: the vault stays accepted at
+// the same current final version, which still seats the node, and only the
+// membership says replaced.
+func TestGiveUpSeatKeepsTheChainAndRecordsTheSeatGivenUp(t *testing.T) {
+	t.Parallel()
+
+	parties := backuptest.NewParties(t, 3)
+	self := parties[0]
+	version := backuptest.FirstVersion(t, parties, backuptest.AnyTwo(parties))
+	database := pgtest.New(t, migrations())
+	vaultID := ids.VaultID(version.VaultID)
+
+	backuptest.StoreAccepted(t, database, self, version)
+	backuptest.GiveUpSeat(t, database, self, vaultID)
+
+	row := readVault(t, database, vaultID)
+	require.Equal(t, vault.MembershipReplaced, row.Membership)
+	require.Equal(t, vault.StateAccepted, row.State)
+
+	current, onChain, err := postgres.NewVaultVersionRepo(postgres.NewHandle(database.Pool(t))).
+		CurrentFinal(t.Context(), vaultID)
+	require.NoError(t, err)
+	require.True(t, onChain)
+	require.Equal(t, version.Hash(), current.VaultHash)
+
+	_, seated := current.Manifest.SeatOf(self.ID.UUID())
+	require.True(t, seated)
+}
+
+// A recorded conflict leaves the chain where it is: the node's current
+// final version is its own successor, it keeps its seat, the conflict pairs
+// its own version with the conflicting one, and the holder both versions
+// removed is recorded as removed.
+func TestStoreConflictRecordsTheConflictAndKeepsTheChain(t *testing.T) {
+	t.Parallel()
+
+	parties := backuptest.NewParties(t, 5)
+	holders, self := parties[:3], parties[1]
+	first := backuptest.FirstVersion(t, holders, backuptest.AnyTwo(holders))
+	kept := []backuptest.Party{holders[0], holders[1]}
+	own := backuptest.Successor(t, first, kept, parties[3], holders[2].ID)
+	conflicting := backuptest.Successor(t, first, kept, parties[4], holders[2].ID)
+	database := pgtest.New(t, migrations())
+	vaultID := ids.VaultID(first.VaultID)
+
+	backuptest.StoreAccepted(t, database, self, first)
+	backuptest.StoreFinalSuccessor(t, database, self, own)
+	backuptest.StoreConflict(t, database, self, conflicting)
+
+	handle := postgres.NewHandle(database.Pool(t))
+
+	var memory vault.Memory
+
+	require.NoError(t, postgres.NewManager(handle).DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		var err error
+
+		memory, err = postgres.NewVaultVersionRepo(handle).LoadMemory(ctx, vaultID)
+
+		return err
+	}))
+
+	current, onChain := memory.CurrentFinal()
+	require.True(t, onChain)
+	require.Equal(t, own.Manifest.Hash(), current.VaultHash)
+	require.Equal(t, vault.MembershipMember, memory.Vault.Membership)
+	require.Len(t, memory.Conflicts, 1)
+	require.Equal(t, own.Manifest.Hash(), memory.Conflicts[0].OwnVaultHash)
+	require.Equal(t, conflicting.Manifest.Hash(), memory.Conflicts[0].ConflictingVaultHash)
+	require.True(t, memory.IsRemoved(holders[2].ID))
+}
+
 func readVault(t *testing.T, database *pgtest.Database, vaultID ids.VaultID) *vault.Vault {
 	t.Helper()
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
@@ -122,4 +123,35 @@ type Auditor interface {
 		payloadHash string,
 		occurredAt time.Time,
 	) (*audit.Event, error)
+}
+
+// BackupStore keeps the backup rounds of the accounts the node takes part in
+// backing up, their key sets, the copies it verified and the pins of each
+// seat's own public share. Every method that writes runs inside the
+// caller's unit, after the vault lock, and carries its rule in its statement:
+// the greatest round id never moves back, a round is stored only under its
+// account's vault (backup.ErrAccountInAnotherVault), nothing is recorded for
+// a vault the node is still joining (backup.ErrVaultJoining). It lists the
+// methods a round start uses.
+//
+// Implemented by internal/infrastructure/postgres.BackupRepo.
+type BackupStore interface {
+	Account(ctx context.Context, accountID ids.AccountID) (backup.AccountRounds, bool, error)
+	PutAccount(ctx context.Context, a backup.AccountRounds, updatedAt time.Time) error
+	Round(ctx context.Context, accountID ids.AccountID, roundID ids.RoundID) (backup.Round, bool, error)
+	InsertRound(ctx context.Context, round backup.Round) error
+	DeleteStarted(ctx context.Context, accountID ids.AccountID) (int64, error)
+	CountUnconfirmed(ctx context.Context, accountID ids.AccountID, vaultHash string, after ids.RoundID) (int64, error)
+}
+
+// AccountReader reads the accounts the node holds: the account row, the
+// sealed share of one key epoch and the certificate of one key epoch, each
+// false when there is none.
+//
+// Implemented over internal/infrastructure/postgres.AccountRepo,
+// MaterialRepo and CertificateRepo.
+type AccountReader interface {
+	GetByAccountID(ctx context.Context, accountID ids.AccountID) (*account.Account, bool, error)
+	Material(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Material, bool, error)
+	Certificate(ctx context.Context, accountID ids.AccountID, keyEpoch int64) (*account.Certificate, bool, error)
 }

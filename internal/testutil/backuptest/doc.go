@@ -25,6 +25,9 @@
 // window closed undecided (StoreExpired), and a newcomer's proposal its
 // managers have not decided (StoreJoining). These store the node's identity
 // and the vault's rows alone: no account, no share, no certificate.
+// GiveUpSeat records that a stored node gave its seat up while its chain
+// still seats it, as a conflicting final version that removes it does;
+// StoreConflict records a conflicting final version as the node records it.
 //
 // A stored node has rows only where these builders say.
 // Tables a production node also has rows in stay empty, and a test that

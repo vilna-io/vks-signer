@@ -35,6 +35,11 @@ import (
 // A unit that holds a row another unit's bound-locked statement wants is
 // therefore never waited for, and it may itself wait for the bound lock.
 //
+// A backup unit (recovery keys, rounds, copies, pins) takes the vault row
+// lock, then writes the backup rows of that vault, then the audit-chain
+// lock, and takes no bound lock and no account row lock, so it adds no edge
+// to this order.
+//
 // The authorization locks of an API request (its session and user rows)
 // come before the vault row lock on every API path, and the signer process
 // never takes them, so they add no cycle to this order.
