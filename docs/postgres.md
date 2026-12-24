@@ -157,6 +157,10 @@ updates only their mismatch time; the API capability reads which
 copies are held and their hashes, never a copy's bytes, and nothing of the
 pins.
 
+Every byte string these tables store is bounded by a named check: public
+keys, announcements, signatures, copies, attestations, results and
+certificates are refused when empty or longer than the artifact can be.
+
 The downs of 000029 to 000031 refuse while their tables hold rows.
 
 Two restores are supported: a full restore of a dump into a new database, as

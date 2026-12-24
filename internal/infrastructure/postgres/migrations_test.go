@@ -3489,6 +3489,39 @@ func TestVersionMigrationsRoundTripTheSchema(t *testing.T) {
 	requireMigrationsRoundTrip(t, 24, 28)
 }
 
+// Rows written the way the previous release writes them do not stop the
+// version downs, and the downs keep them as they were.
+func TestPreviousReleaseVaultRowsGoDownAndKeepTheirData(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+	fixture := versionSchema{owner: owner, now: time.Date(2026, time.December, 23, 12, 0, 0, 0, time.UTC)}
+	invited := fixture.vault(t, "invited")
+	accepted := fixture.vault(t, "accepted")
+
+	rows := func() string {
+		t.Helper()
+
+		var rendered string
+		require.NoError(t, owner.QueryRow(t.Context(), `
+			SELECT string_agg(format('%s %s %s %s %s', vault_id, vault_hash, state, decision, expires_at),
+				E'\n' ORDER BY vault_id)
+			FROM vaults`).Scan(&rendered))
+
+		return rendered
+	}
+	before := rows()
+
+	runTestMigration(t, testDB.databaseDSN, "goto", "24")
+	require.Equal(t, before, rows())
+
+	runTestMigration(t, testDB.databaseDSN, "up")
+	require.Equal(t, before, rows())
+	require.Contains(t, before, invited.String())
+	require.Contains(t, before, accepted.String())
+}
+
 // The three backup migrations go down on an empty database to exactly the
 // schema before them, and come back up to exactly the schema they make.
 func TestBackupMigrationsRoundTripTheSchema(t *testing.T) {
@@ -3540,7 +3573,8 @@ func downSQL(t *testing.T, name string) string {
 
 // Each down refuses while its tables hold what the node would otherwise lose,
 // and the vaults down refuses on every row the earlier schema cannot hold.
-// Rows written the way the previous release writes them do not stop it.
+// TestPreviousReleaseVaultRowsGoDownAndKeepTheirData covers the rows that do
+// not stop it.
 //
 //nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection per role.
 func TestVersionMigrationDownsRefuseWhileTheyHoldData(t *testing.T) {
@@ -3626,35 +3660,6 @@ func TestVersionMigrationDownsRefuseWhileTheyHoldData(t *testing.T) {
 			refuses(t, "000025_alter_vaults_version_state", seed...)
 		})
 	}
-
-	t.Run("previous-release rows go down and keep their data", func(t *testing.T) {
-		testDB := newTestDatabase(t)
-		owner := testDB.owner
-		fixture := versionSchema{owner: owner, now: schema.now}
-		invited := fixture.vault(t, "invited")
-		accepted := fixture.vault(t, "accepted")
-
-		rows := func() string {
-			t.Helper()
-
-			var rendered string
-			require.NoError(t, owner.QueryRow(t.Context(), `
-				SELECT string_agg(format('%s %s %s %s %s', vault_id, vault_hash, state, decision, expires_at),
-					E'\n' ORDER BY vault_id)
-				FROM vaults`).Scan(&rendered))
-
-			return rendered
-		}
-		before := rows()
-
-		runTestMigration(t, testDB.databaseDSN, "goto", "24")
-		require.Equal(t, before, rows())
-
-		runTestMigration(t, testDB.databaseDSN, "up")
-		require.Equal(t, before, rows())
-		require.Contains(t, before, invited.String())
-		require.Contains(t, before, accepted.String())
-	})
 }
 
 // backupFixture is a migrated database with the statements that store one
@@ -3955,26 +3960,30 @@ func TestBackupDownsRefuseWhileRowsExist(t *testing.T) {
 	account := insert(fixture.accountInsert(vaultID, accountID))
 	round := insert(fixture.roundInsert(t, vaultID, accountID, roundID, "attested"))
 
+	// A round cannot be stored without its account row, nor a round key
+	// without its round, so the backup_rounds and backup_round_keys cases
+	// hold an account row as well: they prove that the down refuses while a
+	// round or a key set is stored, not which of its checks refuses.
 	for _, tc := range []struct {
 		migration string
-		table     string
+		rows      string
 		seeds     []seed
 	}{
-		{"000029_create_recovery_keys", "recovery_keys", []seed{insert(fixture.recoveryKeyInsert(t, vaultID, 1))}},
-		{"000029_create_recovery_keys", "recovery_keys_seen", []seed{insert(fixture.seenInsert(t, vaultID))}},
-		{"000030_create_backup_rounds", "backup_accounts", []seed{account}},
-		{"000030_create_backup_rounds", "backup_rounds", []seed{account, round}},
-		{"000030_create_backup_rounds", "backup_round_keys", []seed{
+		{"000029_create_recovery_keys", "a recovery key", []seed{insert(fixture.recoveryKeyInsert(t, vaultID, 1))}},
+		{"000029_create_recovery_keys", "a verified announcement", []seed{insert(fixture.seenInsert(t, vaultID))}},
+		{"000030_create_backup_rounds", "a backup account alone", []seed{account}},
+		{"000030_create_backup_rounds", "a round and its account", []seed{account, round}},
+		{"000030_create_backup_rounds", "a round key, its round and its account", []seed{
 			account, round, insert(fixture.roundKeyInsert(t, accountID, roundID, "seat-1")),
 		}},
-		{"000031_create_backup_copies", "backup_copies", []seed{
+		{"000031_create_backup_copies", "a copy", []seed{
 			account, round, insert(fixture.copyInsert(t, accountID, roundID, "seat-1")),
 		}},
-		{"000031_create_backup_copies", "backup_pins", []seed{
+		{"000031_create_backup_copies", "a pin", []seed{
 			account, insert(fixture.pinInsert(t, accountID, "seat-1")),
 		}},
 	} {
-		t.Run(tc.migration+" with a row in "+tc.table, func(t *testing.T) {
+		t.Run(tc.migration+" with "+tc.rows, func(t *testing.T) {
 			err := inRollback(t, fixture.owner, func(tx pgx.Tx) error {
 				for _, apply := range tc.seeds {
 					apply(t, tx)
@@ -3986,5 +3995,108 @@ func TestBackupDownsRefuseWhileRowsExist(t *testing.T) {
 			})
 			require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
 		})
+	}
+}
+
+// byteBound is one bounded bytea column of a backup table: the shortest and
+// the longest value it stores, by the name of the CHECK that bounds it. A
+// longest of zero means no upper bound.
+type byteBound struct {
+	table, column string
+	shortest      int
+	longest       int
+	constraint    string
+}
+
+// The schema bounds every byte string a backup table stores, so that no
+// writer can store more than the artifacts it holds can be.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one rollback-only connection.
+func TestStoredBackupBytesAreBounded(t *testing.T) {
+	t.Parallel()
+
+	fixture := newBackupFixture(t)
+	vaultID := fixture.vault(t, "accepted")
+	accountID := fixture.account(t, vaultID)
+
+	// seed stores one row of the table in the transaction, in the round state
+	// whose shape lets the column hold a value.
+	seed := func(t *testing.T, tx pgx.Tx, table string) {
+		t.Helper()
+
+		var (
+			statement string
+			arguments []any
+		)
+
+		switch table {
+		case "recovery_keys":
+			statement, arguments = fixture.recoveryKeyInsert(t, vaultID, 1)
+		case "recovery_keys_seen":
+			statement, arguments = fixture.seenInsert(t, vaultID)
+		default:
+			statement, arguments = fixture.roundInsert(t, vaultID, accountID, uuid.Must(uuid.NewV7()), "confirmed")
+		}
+
+		_, err := tx.Exec(t.Context(), statement, arguments...)
+		require.NoError(t, err)
+	}
+
+	// The own copy and its signature are stored together; each probe of one
+	// sets the other to a valid value.
+	partner := map[string]string{
+		"own_copy_canonical": "own_copy_signature = '\\x" + strings.Repeat("ab", 64) + "'::bytea",
+		"own_copy_signature": "own_copy_canonical = 'copy'::bytea",
+	}
+
+	for _, bound := range []byteBound{
+		{"recovery_keys", "announcement_canonical", 1, 2048, "recovery_keys_announcement_canonical_check"},
+		{"recovery_keys_seen", "announcement_canonical", 1, 2048, "recovery_keys_seen_announcement_canonical_check"},
+		{"backup_rounds", "own_copy_canonical", 1, 270336, "backup_rounds_own_copy_canonical_check"},
+		{"backup_rounds", "own_copy_signature", 64, 64, "backup_rounds_own_copy_signature_check"},
+		{"backup_rounds", "attestation_canonical", 1, 2048, "backup_rounds_attestation_canonical_check"},
+		{"backup_rounds", "attestation_signature", 64, 64, "backup_rounds_attestation_signature_check"},
+		{"backup_rounds", "result_canonical", 1, 16384, "backup_rounds_result_canonical_check"},
+		{"backup_rounds", "certificate_file", 1, 0, "backup_rounds_certificate_file_check"},
+	} {
+		store := func(t *testing.T, size int) error {
+			t.Helper()
+
+			set := bound.column + ` = $1`
+			if other, found := partner[bound.column]; found {
+				set += `, ` + other
+			}
+
+			return inRollback(t, fixture.owner, func(tx pgx.Tx) error {
+				seed(t, tx, bound.table)
+
+				_, err := tx.Exec(t.Context(), `UPDATE `+bound.table+` SET `+set, make([]byte, size))
+
+				return err
+			})
+		}
+
+		name := bound.table + "." + bound.column
+		t.Run(name+" stores its shortest value", func(t *testing.T) {
+			require.NoError(t, store(t, bound.shortest))
+		})
+		t.Run(name+" refuses an empty value", func(t *testing.T) {
+			requireRefusedBy(t, store(t, 0), bound.constraint)
+		})
+
+		if bound.shortest > 1 {
+			t.Run(name+" refuses a byte short", func(t *testing.T) {
+				requireRefusedBy(t, store(t, bound.shortest-1), bound.constraint)
+			})
+		}
+
+		if bound.longest > 0 {
+			t.Run(name+" stores its longest value", func(t *testing.T) {
+				require.NoError(t, store(t, bound.longest))
+			})
+			t.Run(name+" refuses a byte over", func(t *testing.T) {
+				requireRefusedBy(t, store(t, bound.longest+1), bound.constraint)
+			})
+		}
 	}
 }

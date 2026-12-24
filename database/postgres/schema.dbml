@@ -532,7 +532,7 @@ Table "recovery_keys" {
   "issue" int8 [not null, check: `issue >= 1`]
   "public_key" bytea [not null, check: `(octet_length(public_key) >= 1) AND (octet_length(public_key) <= 1024)`]
   "sealed_private_key" bytea [not null]
-  "announcement_canonical" bytea [not null]
+  "announcement_canonical" bytea [not null, check: `(octet_length(announcement_canonical) >= 1) AND (octet_length(announcement_canonical) <= 2048)`]
   "announcement_signature" bytea [not null, check: `octet_length(announcement_signature) = 64`]
   "created_at" timestamptz [not null]
 
@@ -548,7 +548,7 @@ Table "recovery_keys_seen" {
   "issue" int8 [not null, check: `issue >= 1`]
   "public_key" bytea [not null, check: `(octet_length(public_key) >= 1) AND (octet_length(public_key) <= 1024)`]
   "held_issues" "int8[]" [not null, check: `(cardinality(held_issues) >= 1) AND (cardinality(held_issues) <= 64)`]
-  "announcement_canonical" bytea [not null]
+  "announcement_canonical" bytea [not null, check: `(octet_length(announcement_canonical) >= 1) AND (octet_length(announcement_canonical) <= 2048)`]
   "announcement_signature" bytea [not null, check: `octet_length(announcement_signature) = 64`]
   "raised_at" timestamptz [not null]
   "conflict_recorded_at" timestamptz
@@ -579,13 +579,13 @@ Table "backup_rounds" {
   "vault_hash" text [not null, check: `(char_length(vault_hash) = 71) AND ("left"(vault_hash, 7) = 'sha256:'::text)`]
   "key_set_hash" text [not null, check: `(char_length(key_set_hash) = 71) AND ("left"(key_set_hash, 7) = 'sha256:'::text)`]
   "certificate_hash" text [not null, check: `(char_length(certificate_hash) = 71) AND ("left"(certificate_hash, 7) = 'sha256:'::text)`]
-  "certificate_file" bytea
+  "certificate_file" bytea [check: `(certificate_file IS NULL) OR (octet_length(certificate_file) >= 1)`]
   "state" text [not null, check: `state = ANY (ARRAY['started'::text, 'attested'::text, 'confirmed'::text])`]
-  "own_copy_canonical" bytea
-  "own_copy_signature" bytea
-  "attestation_canonical" bytea
-  "attestation_signature" bytea
-  "result_canonical" bytea
+  "own_copy_canonical" bytea [check: `(own_copy_canonical IS NULL) OR ((octet_length(own_copy_canonical) >= 1) AND (octet_length(own_copy_canonical) <= 270336))`]
+  "own_copy_signature" bytea [check: `(own_copy_signature IS NULL) OR (octet_length(own_copy_signature) = 64)`]
+  "attestation_canonical" bytea [check: `(attestation_canonical IS NULL) OR ((octet_length(attestation_canonical) >= 1) AND (octet_length(attestation_canonical) <= 2048))`]
+  "attestation_signature" bytea [check: `(attestation_signature IS NULL) OR (octet_length(attestation_signature) = 64)`]
+  "result_canonical" bytea [check: `(result_canonical IS NULL) OR ((octet_length(result_canonical) >= 1) AND (octet_length(result_canonical) <= 16384))`]
   "started_at" timestamptz [not null]
   "attested_at" timestamptz
   "confirmed_at" timestamptz

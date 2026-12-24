@@ -17,6 +17,7 @@ CREATE TABLE public.recovery_keys (
     created_at timestamp with time zone NOT NULL,
     CONSTRAINT recovery_keys_issue_check CHECK ((issue >= 1)),
     CONSTRAINT recovery_keys_public_key_check CHECK (((octet_length(public_key) >= 1) AND (octet_length(public_key) <= 1024))),
+    CONSTRAINT recovery_keys_announcement_canonical_check CHECK (((octet_length(announcement_canonical) >= 1) AND (octet_length(announcement_canonical) <= 2048))),
     CONSTRAINT recovery_keys_announcement_signature_check CHECK ((octet_length(announcement_signature) = 64))
 );
 
@@ -48,6 +49,7 @@ CREATE TABLE public.recovery_keys_seen (
     CONSTRAINT recovery_keys_seen_issue_check CHECK ((issue >= 1)),
     CONSTRAINT recovery_keys_seen_public_key_check CHECK (((octet_length(public_key) >= 1) AND (octet_length(public_key) <= 1024))),
     CONSTRAINT recovery_keys_seen_held_issues_check CHECK (((cardinality(held_issues) >= 1) AND (cardinality(held_issues) <= 64))),
+    CONSTRAINT recovery_keys_seen_announcement_canonical_check CHECK (((octet_length(announcement_canonical) >= 1) AND (octet_length(announcement_canonical) <= 2048))),
     CONSTRAINT recovery_keys_seen_announcement_signature_check CHECK ((octet_length(announcement_signature) = 64))
 );
 
