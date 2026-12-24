@@ -171,9 +171,9 @@ were stored, subject to the constraints and foreign keys. The guards do not
 check restored rows against the rules they apply to later changes: restore
 only a dump of this installation.
 
-Where the bundled update script is not used, upgrade to these migrations in
-this order: stop the API and the signer, apply the migrations, start the
-signer, then the API.
+Where the bundled update script is not used, upgrade to migrations 000025 to
+000031 in this order: stop the API and the signer, apply the migrations, start
+the signer, then the API.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion
 at `/v1/settings/rpc-sources/{chain_gid}`. Any valid CAIP-2 identifier is accepted,

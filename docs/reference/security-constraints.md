@@ -3,7 +3,8 @@
 - Required participants are enforced cryptographically, not merely by approval policy.
 - No generic signing endpoint accepts arbitrary bytes or caller-provided digests.
 - Secrets, decrypted MPC payloads, enrollment tokens and full ciphertext blobs must not reach logs, traces, errors or test artifacts. Secret-bearing types explicitly redact formatting and reject serialization.
-- Losing required key storage permanently loses that participant. Database backups are useful only with the matching existing master key, identity and configuration; they do not recover missing key shares.
+- Losing required key storage permanently loses that participant. Database backups are useful only with the matching existing master key, identity and configuration; they do not recover missing key shares. This holds for the share backup tables too: the recovery keys in them are sealed under the master key.
+- Share backups are encrypted to the holders' recovery keys, and a set of recovery private keys that satisfies a vault's access rule decrypts a copy of a seat's share. A recovery key therefore has the strength of a share: it is sealed under the master key, never leaves the worker and never reaches the API, and this build never revokes or replaces it. No production code path decrypts a copy.
 - PostgreSQL is the API/worker coordination boundary. Keep independent identities and privileges. Do not introduce an in-process or broker bypass.
 - Generated OpenAPI/protobuf types stay at transport boundaries. Domain and application services own their ports.
 - Persist signed artifacts and terminal results byte-for-byte. Retrying reads recorded results rather than signing again. A local participation completion is not a collected signature.
