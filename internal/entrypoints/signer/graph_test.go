@@ -344,6 +344,32 @@ func TestTheWorkerGraphHoldsOneBackend(t *testing.T) {
 	require.Len(t, calls["ProvideAttemptExecution"], 1)
 	require.Equal(t, assigned[mpcBackend], argument(t, calls["ProvideAttemptExecution"][0], 0),
 		"the attempt executor runs on another backend than the graph's one")
+
+	// The share backups run on the same backend: the recovery keys and the
+	// backup rounds both reach the library through the one port built from it.
+	require.Len(t, calls["ProvideBackupLibrary"], 1)
+	library := calls["ProvideBackupLibrary"][0]
+	require.Equal(t, backend, argument(t, library, 0),
+		"the backup library is not built from the graph's one backend")
+
+	for _, params := range []string{"ProvideKeysParams", "ProvideRoundsParams"} {
+		require.Len(t, calls[params], 1, "%s is not called once", params)
+		require.Contains(t, arguments(calls[params][0]), assigned[library],
+			"%s does not take the graph's one backup library", params)
+	}
+}
+
+// arguments is the name of every variable a call passes.
+func arguments(call *ast.CallExpr) []string {
+	names := make([]string, 0, len(call.Args))
+
+	for _, arg := range call.Args {
+		if ident, ok := arg.(*ast.Ident); ok {
+			names = append(names, ident.Name)
+		}
+	}
+
+	return names
 }
 
 // argument is the name of the variable a call passes at position i.

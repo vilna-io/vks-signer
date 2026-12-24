@@ -2,6 +2,7 @@ package signer
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gokern/werr/v2"
@@ -66,8 +67,10 @@ var pastATag = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+$`)
 // Announcing later vault versions makes a hub send this node proposals of
 // later versions, notices of where they stand, lineages and the node's own
 // decisions, and include it in replacements; every one of those frames has a
-// handler. Share backup and restore are not announced: their frames are
-// answered as unsupported.
+// handler. Share backup and restore are not announced: until share backups
+// are, the three backup round frames are dropped without a word and no
+// recovery key is issued or announced (announcesShareBackups), and the backup
+// inventory request and the restore frames are answered as unsupported.
 //
 // "Serves" is read from the family itself rather than from a second list of
 // names: a family with no actions accepts no intent, so it can sign nothing
@@ -94,4 +97,11 @@ func announcedCapabilities(chains chain.Set) ([]support.Capability, error) {
 	}
 
 	return capabilities, nil
+}
+
+// announcesShareBackups reports whether the announcement names share
+// backups: the backup plane takes part in backup rounds and issues and
+// announces recovery keys only then.
+func announcesShareBackups(announcement pairing.Announcement) bool {
+	return slices.Contains(announcement.Capabilities, support.AccountBackupV1)
 }

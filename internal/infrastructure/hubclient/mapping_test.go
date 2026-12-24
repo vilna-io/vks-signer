@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	signed "github.com/vilna-io/vks-signer/internal/domain/artifact"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -54,6 +55,11 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 
 	signerID := ids.SignerID(uuid.New())
 	artifact := pairing.SignedArtifact{Canonical: []byte("canonical"), IdentitySignature: []byte("signature")}
+	// The backup artifacts are held to the contract before they are sent.
+	backupArtifact := pairing.SignedArtifact{
+		Canonical:         []byte("canonical"),
+		IdentitySignature: bytes.Repeat([]byte{1}, 64),
+	}
 
 	cases := []struct {
 		name  string
@@ -186,6 +192,21 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 			},
 			want: relayv1.SignerFrame_VaultConflictReport_case.String(),
 		},
+		{
+			name:  "recovery key announcement",
+			frame: pairing.SignerFrame{Kind: pairing.SignerFrameRecoveryKeyAnnouncement, Artifact: &backupArtifact},
+			want:  relayv1.SignerFrame_RecoveryKeyAnnouncement_case.String(),
+		},
+		{
+			name:  "share backup",
+			frame: pairing.SignerFrame{Kind: pairing.SignerFrameShareBackup, Artifact: &backupArtifact},
+			want:  relayv1.SignerFrame_ShareBackup_case.String(),
+		},
+		{
+			name:  "backup attestation",
+			frame: pairing.SignerFrame{Kind: pairing.SignerFrameBackupAttestation, Artifact: &backupArtifact},
+			want:  relayv1.SignerFrame_BackupAttestation_case.String(),
+		},
 	}
 
 	for _, tc := range cases {
@@ -198,7 +219,7 @@ func TestEveryOutboundClassIsMapped(t *testing.T) {
 		})
 	}
 
-	require.Len(t, cases, 13, "a class was added to the contract without a case here")
+	require.Len(t, cases, 16, "a class was added to the contract without a case here")
 }
 
 // The exact bytes travel: nothing in this repository re-encodes or re-signs a
@@ -2452,6 +2473,9 @@ const (
 	// planeRevision payloads are the ones announcing later vault versions
 	// makes a hub send: each must reach the later-version path.
 	planeRevision framePlane = "revision"
+	// planeBackup payloads are the rounds of share backups: each must reach
+	// the backup plane.
+	planeBackup framePlane = "backup"
 	// planeUnsupported payloads belong to work this build does not do: they
 	// decode as unknown, the session answers them as unsupported, and their
 	// capabilities are not announced.
@@ -2483,11 +2507,11 @@ func hubFramePlanes() map[protoreflect.Name]framePlane {
 		"vault_lineage":                planeRevision,
 		"own_decisions":                planeRevision,
 		"backup_inventory_request":     planeUnsupported,
-		"backup_round_start":           planeUnsupported,
-		"share_backups":                planeUnsupported,
+		"backup_round_start":           planeBackup,
+		"share_backups":                planeBackup,
 		"share_restore_request":        planeUnsupported,
 		"share_restore_bundle":         planeUnsupported,
-		"backup_round_result":          planeUnsupported,
+		"backup_round_result":          planeBackup,
 	}
 }
 
@@ -2594,11 +2618,11 @@ func TestEveryRevisionFrameHasAHandler(t *testing.T) {
 	}
 }
 
-// The contract already declares the payloads of share backup and restore.
-// This build does not handle them: each one read off the wire, empty or
-// breaking the contract's own rules, is a frame it does not know, which the
-// session answers as unsupported, and the hello announces neither capability
-// (pinned beside the announcement). Read through Stream.Recv over the
+// The contract already declares the backup inventory request and the
+// payloads of share restore. This build does not handle them: each one read
+// off the wire, empty or breaking the contract's own rules, is a frame it does
+// not know, which the session answers as unsupported, and the hello does not
+// announce share restore (pinned beside the announcement). Read through Stream.Recv over the
 // contract's own server, so the validation in front of the decoder is part of
 // what is checked.
 func TestShareBackupAndRestoreFramesStayUnsupported(t *testing.T) {
@@ -2623,6 +2647,88 @@ func TestShareBackupAndRestoreFramesStayUnsupported(t *testing.T) {
 			require.Equal(t, pairing.HubFrameUnknown, decoded.Kind, "%s %s", shape, field.Name())
 		}
 	}
+}
+
+// The three backup round payloads a hub sends are decoded and each reaches
+// its own stage of the backup rounds through the backup plane: read through
+// Stream.Recv over the contract's own server, so the validation in front of
+// the decoder is part of what is checked.
+func TestEveryBackupFrameHasAHandler(t *testing.T) {
+	t.Parallel()
+
+	id := newBackupIDs()
+
+	frames := map[protoreflect.Name]struct {
+		wire *relayv1.HubFrame
+		want string
+	}{
+		"backup_round_start": {
+			wire: roundStartFrame(id, []*relayv1.RecoveryKeyAnnouncement{
+				wireRecoveryKey([]byte("key one"), 1), wireRecoveryKey([]byte("key two"), 2),
+			}, wireCertificate()),
+			want: "Start",
+		},
+		"share_backups": {
+			wire: shareBackupsFrame(id, []*relayv1.ShareBackup{wireShareBackup([]byte("copy"), 3)}),
+			want: "Verify",
+		},
+		"backup_round_result": {
+			wire: roundResultFrame(id, []*relayv1.SignedBackupAttestation{
+				wireAttestation([]byte("one"), 4), wireAttestation([]byte("two"), 5),
+			}),
+			want: "Confirm",
+		},
+	}
+
+	planed := payloadsOf(t, planeBackup)
+	require.Len(t, frames, len(planed), "a backup payload has no case here")
+
+	stream, relay := connectedStream(t)
+
+	for _, field := range planed {
+		tc, ok := frames[field.Name()]
+		require.True(t, ok, "the backup payload %s has no case here", field.Name())
+		require.Equal(t, field.Number(), tc.wire.ProtoReflect().WhichOneof(field.ContainingOneof()).Number())
+
+		relay.Send(t, tc.wire)
+
+		decoded, err := stream.Recv()
+		require.NoError(t, err, "%s", field.Name())
+		require.Equal(t, pairing.HubFrameBackup, decoded.Kind, "%s was not decoded as a backup frame", field.Name())
+
+		rounds := &recordingRounds{}
+		plane := workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
+			Announced: true, Rounds: rounds, Keys: nil,
+		})
+
+		_, _, err = plane.Attach(workersannouncementresponder.Link{}).Handle(t.Context(), *decoded.Backup)
+		require.NoError(t, err)
+		require.Equal(t, []string{tc.want}, rounds.calls, "%s did not reach its stage", field.Name())
+	}
+}
+
+// recordingRounds is the backup rounds as the plane sees them, keeping the
+// name of every stage a frame reached.
+type recordingRounds struct {
+	calls []string
+}
+
+func (r *recordingRounds) Start(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
+	r.calls = append(r.calls, "Start")
+
+	return backup.Outcome{}, nil
+}
+
+func (r *recordingRounds) Verify(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
+	r.calls = append(r.calls, "Verify")
+
+	return backup.Outcome{}, nil
+}
+
+func (r *recordingRounds) Confirm(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
+	r.calls = append(r.calls, "Confirm")
+
+	return backup.Outcome{}, nil
 }
 
 // Whatever payload the Hub sends after the handshake, breaking the contract's
@@ -2661,7 +2767,7 @@ func TestNoFrameTheHubSendsReadsAsOutsideTheContract(t *testing.T) {
 
 		switch decoded.Kind { //nolint:exhaustive // only the session frames carry nothing inland once refused.
 		case pairing.HubFrameHeartbeat, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort,
-			pairing.HubFrameDirectoryActivity:
+			pairing.HubFrameDirectoryActivity, pairing.HubFrameBackup:
 			require.Equal(t, pairing.HubFrame{Kind: decoded.Kind}, decoded,
 				"a refused %s carried its payload inland", field.Name())
 		default:
@@ -2671,6 +2777,7 @@ func TestNoFrameTheHubSendsReadsAsOutsideTheContract(t *testing.T) {
 	for _, kind := range []pairing.HubFrameKind{
 		pairing.HubFrameHeartbeat, pairing.HubFrameRelayStored, pairing.HubFrameCeremonyAbort,
 		pairing.HubFrameDirectoryActivity, pairing.HubFrameError, pairing.HubFrameEnvelope, pairing.HubFrameControl,
+		pairing.HubFrameBackup,
 	} {
 		require.True(t, refused[kind], "no rule-breaking frame of kind %s was sent", kind)
 	}

@@ -126,9 +126,10 @@ func (s *Stream) Recv() (pairing.HubFrame, error) {
 // session refuses that one frame and carries on. A control or an envelope also
 // keeps the correlation the decoder could read, so the session can answer it
 // scoped to that class; a protocol error keeps its fields, which the session
-// only drops. A vault revision frame and a session frame (a heartbeat, a
-// relay receipt, a ceremony abort) carry nothing inland but their kind: the
-// session acts on none of their content once the contract refuses it.
+// only drops. A vault revision frame, a backup round frame and a session frame
+// (a heartbeat, a relay receipt, a ceremony abort) carry nothing inland but
+// their kind: the session acts on none of their content once the contract
+// refuses it.
 //
 // A hello or a refusal outside the contract is still a handshake frame this
 // signer cannot trust: one failed connection attempt (inside a session, the

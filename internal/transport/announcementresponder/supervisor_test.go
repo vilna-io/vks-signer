@@ -84,6 +84,10 @@ func testConfig() announcementresponder.Config {
 	// run on a synctest clock.
 	config.HubRefusedRetry = time.Hour
 	config.MPCQueueCapacity = 8
+	config.BackupQueueCapacity = 16
+	// An hour, so a test about something else sees exactly one key pass, at
+	// attach; the tests about the pass set their own interval.
+	config.BackupKeyPassInterval = time.Hour
 	config.DrainTimeout = drainStep
 
 	return config

@@ -53,6 +53,7 @@ func (s *Stream) ResolveSigners(
 		},
 		LineageRequest: nil,
 		ConflictReport: nil,
+		Artifact:       nil,
 	}
 	if !s.queueLookup(ctx, frame) {
 		return nil, directoryUnavailable()

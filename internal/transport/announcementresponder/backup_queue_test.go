@@ -1,0 +1,181 @@
+//nolint:testpackage // exercises the unexported backupQueue (offer, take, done, held).
+package announcementresponder
+
+import (
+	"bytes"
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+)
+
+// backupFrameOf is a round start of a fresh round of vault.
+func backupFrameOf(vault string) pairing.BackupFrame {
+	return pairing.BackupFrame{
+		Class:     pairing.BackupClassRoundStart,
+		AccountID: ids.AccountID(uuid.New()),
+		RoundID:   ids.RoundID(uuid.Must(uuid.NewV7())),
+		VaultHash: vault,
+	}
+}
+
+func vaultHash(tag byte) string {
+	return "sha256:" + string(bytes.Repeat([]byte{'a' + tag%6}, 64))
+}
+
+// takeNow takes one frame from a queue that is expected to hold one.
+func takeNow(t *testing.T, queue *backupQueue) pairing.BackupFrame {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	frame, ok := queue.take(ctx)
+	require.True(t, ok, "the queue held no frame")
+
+	return frame
+}
+
+func TestTheBackupQueueDropsWhenFull(t *testing.T) {
+	t.Parallel()
+
+	queue := newBackupQueue(16)
+
+	for range 16 {
+		require.True(t, queue.offer(backupFrameOf(vaultHash(0))))
+	}
+
+	offered := make(chan bool, 1)
+
+	go func() { offered <- queue.offer(backupFrameOf(vaultHash(1))) }()
+
+	select {
+	case taken := <-offered:
+		require.False(t, taken, "a full queue took a 17th frame")
+	case <-time.After(time.Second):
+		t.Fatal("offering to a full queue blocked the reader")
+	}
+
+	require.Equal(t, 16, queue.held())
+
+	// A frame taken and not yet done still holds its place.
+	frame := takeNow(t, queue)
+	require.False(t, queue.offer(backupFrameOf(vaultHash(1))), "the frame being handled gave up its place")
+
+	queue.done(frame.Key())
+	require.True(t, queue.offer(backupFrameOf(vaultHash(1))), "a handled frame did not give its place back")
+}
+
+func TestTheBackupQueueCoalescesARepeatedRound(t *testing.T) {
+	t.Parallel()
+
+	queue := newBackupQueue(4)
+	frame := backupFrameOf(vaultHash(0))
+
+	require.True(t, queue.offer(frame))
+
+	later := frame
+	later.RecoveryKeys = []pairing.SignedArtifact{{Canonical: []byte("later"), IdentitySignature: nil}}
+	require.True(t, queue.offer(later), "a repeat of a queued round was refused")
+	require.Equal(t, 1, queue.held(), "a repeated round took a second place")
+
+	taken := takeNow(t, queue)
+	require.Equal(t, later, taken, "the queue kept the earlier frame of the round")
+
+	require.False(t, queue.offer(frame), "a repeat of the round being handled was queued beside it")
+	require.Equal(t, 1, queue.held())
+
+	queue.done(taken.Key())
+	require.Zero(t, queue.held())
+
+	// The same round under another class is other work.
+	verify := frame
+	verify.Class = pairing.BackupClassShareBackups
+	require.True(t, queue.offer(frame))
+	require.True(t, queue.offer(verify))
+	require.Equal(t, 2, queue.held())
+}
+
+func TestTheBackupQueueServesVaultsInTurn(t *testing.T) {
+	t.Parallel()
+
+	queue := newBackupQueue(128)
+	busy, quiet := vaultHash(0), vaultHash(1)
+
+	for range 100 {
+		require.True(t, queue.offer(backupFrameOf(busy)))
+	}
+
+	other := backupFrameOf(quiet)
+	require.True(t, queue.offer(other))
+
+	first := takeNow(t, queue)
+	require.Equal(t, busy, first.VaultHash)
+	queue.done(first.Key())
+
+	second := takeNow(t, queue)
+	require.Equal(t, other.Key(), second.Key(), "one vault's frames kept another vault waiting")
+	queue.done(second.Key())
+
+	for range 99 {
+		frame := takeNow(t, queue)
+		require.Equal(t, busy, frame.VaultHash)
+		queue.done(frame.Key())
+	}
+
+	require.Zero(t, queue.held())
+}
+
+// A hub sending the largest copies the contract allows as fast as it can
+// makes the queue hold at most its capacity of them at any moment, whatever
+// it sends and however slowly the strand takes them.
+func TestTheBackupQueueHoldsAtMostItsCapacity(t *testing.T) {
+	t.Parallel()
+
+	const capacity = 16
+
+	copies := make([]pairing.SignedArtifact, 5)
+	for index := range copies {
+		copies[index] = pairing.SignedArtifact{
+			Canonical:         bytes.Repeat([]byte{byte(index)}, backup.MaxShareBackupCanonicalBytes),
+			IdentitySignature: bytes.Repeat([]byte{0x51}, 64),
+		}
+	}
+
+	frameSize := 0
+	for _, copied := range copies {
+		frameSize += len(copied.Canonical)
+	}
+
+	// Five copies at their bound: the largest share_backups frame the
+	// contract allows, about 1.3 MiB.
+	require.Greater(t, frameSize, 5<<18, "the frame is not near 1.3 MiB")
+
+	queue := newBackupQueue(capacity)
+	accepted := 0
+
+	for index := range 1000 {
+		frame := backupFrameOf(vaultHash(byte(index)))
+		frame.Class = pairing.BackupClassShareBackups
+		frame.Backups = copies
+
+		if queue.offer(frame) {
+			accepted++
+		}
+
+		require.LessOrEqual(t, queue.held(), capacity, "the queue grew past its capacity")
+
+		if index%100 == 99 {
+			taken := takeNow(t, queue)
+			queue.done(taken.Key())
+		}
+	}
+
+	require.Equal(t, capacity+9, accepted, "the queue took more frames than it had room for")
+}

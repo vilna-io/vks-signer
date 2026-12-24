@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-core/chain"
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -215,6 +216,24 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
 	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
+	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
+	backupRepo := postgres.NewBackupRepo(handle)
+	accountReader := ProvideBackupAccounts(accountRepo, materialRepo, certificateRepo)
+	library := ProvideBackupLibrary(backend)
+	custody := ProvideBackupCustody(custodian)
+	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, library, custody, custodian, auditserviceChain, chains, v)
+	rounds, err := backupservice.NewRounds(roundsParams)
+	if err != nil {
+		return nil, err
+	}
+	keysParams := ProvideKeysParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, library, custody, custodian, auditserviceChain, v)
+	keys, err := backupservice.NewKeys(keysParams)
+	if err != nil {
+		return nil, err
+	}
+	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcement)
+	backupPlane := announcementresponder2.NewBackupPlane(backupPlaneParams)
+	backupSessions := announcementresponder.ProvideBackupSessions(backupPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
 	announcementresponderDependencies := announcementresponder.Dependencies{
 		Dialer:       dialer,
@@ -228,6 +247,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Support:      supportRepository,
 		Policy:       policySource,
 		Vault:        vaultSessions,
+		Backup:       backupSessions,
 		Config:       announcementresponderConfig,
 		Announcement: announcement,
 	}

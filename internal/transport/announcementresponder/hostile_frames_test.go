@@ -22,12 +22,9 @@ import (
 )
 
 // unsupportedPayloads are the payloads the contract declares and this build
-// does not handle: share backup and share restore.
+// does not handle: the backup inventory request and share restore.
 func unsupportedPayloads() []protoreflect.Name {
-	return []protoreflect.Name{
-		"backup_inventory_request", "backup_round_start", "share_backups",
-		"share_restore_request", "share_restore_bundle", "backup_round_result",
-	}
+	return []protoreflect.Name{"backup_inventory_request", "share_restore_request", "share_restore_bundle"}
 }
 
 // Whatever the Hub sends once the handshake is done, the process stays up and
@@ -93,6 +90,7 @@ func TestAFloodOfRefusedFramesStaysInsideTheLogBudget(t *testing.T) {
 		relaytest.RuleBreakingPayload(t, relaytest.HubFramePayload(t, "relay_stored")),
 		relaytest.RuleBreakingPayload(t, relaytest.HubFramePayload(t, "ceremony_abort")),
 		unmatchedDirectoryAnswer(),
+		relaytest.EmptyPayload(t, relaytest.HubFramePayload(t, "backup_inventory_request")),
 		relaytest.EmptyPayload(t, relaytest.HubFramePayload(t, "backup_round_start")),
 	}
 

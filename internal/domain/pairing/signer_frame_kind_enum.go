@@ -31,6 +31,12 @@ const (
 	SignerFrameVaultLineageRequest SignerFrameKind = "vault_lineage_request"
 	// SignerFrameVaultConflictReport is a SignerFrameKind of type vault_conflict_report.
 	SignerFrameVaultConflictReport SignerFrameKind = "vault_conflict_report"
+	// SignerFrameRecoveryKeyAnnouncement is a SignerFrameKind of type recovery_key_announcement.
+	SignerFrameRecoveryKeyAnnouncement SignerFrameKind = "recovery_key_announcement"
+	// SignerFrameShareBackup is a SignerFrameKind of type share_backup.
+	SignerFrameShareBackup SignerFrameKind = "share_backup"
+	// SignerFrameBackupAttestation is a SignerFrameKind of type backup_attestation.
+	SignerFrameBackupAttestation SignerFrameKind = "backup_attestation"
 )
 
 var ErrInvalidSignerFrameKind = errors.New("not a valid SignerFrameKind")
@@ -48,6 +54,9 @@ func SignerFrameKindValues() []SignerFrameKind {
 		SignerFrameDirectoryRequest,
 		SignerFrameVaultLineageRequest,
 		SignerFrameVaultConflictReport,
+		SignerFrameRecoveryKeyAnnouncement,
+		SignerFrameShareBackup,
+		SignerFrameBackupAttestation,
 	}
 }
 
@@ -64,16 +73,19 @@ func (x SignerFrameKind) IsValid() bool {
 }
 
 var _SignerFrameKindValue = map[string]SignerFrameKind{
-	"unknown":               SignerFrameUnknown,
-	"hello":                 SignerFrameHello,
-	"heartbeat":             SignerFrameHeartbeat,
-	"response":              SignerFrameResponse,
-	"envelope":              SignerFrameEnvelope,
-	"relay_accepted":        SignerFrameRelayAccepted,
-	"error":                 SignerFrameError,
-	"directory_request":     SignerFrameDirectoryRequest,
-	"vault_lineage_request": SignerFrameVaultLineageRequest,
-	"vault_conflict_report": SignerFrameVaultConflictReport,
+	"unknown":                   SignerFrameUnknown,
+	"hello":                     SignerFrameHello,
+	"heartbeat":                 SignerFrameHeartbeat,
+	"response":                  SignerFrameResponse,
+	"envelope":                  SignerFrameEnvelope,
+	"relay_accepted":            SignerFrameRelayAccepted,
+	"error":                     SignerFrameError,
+	"directory_request":         SignerFrameDirectoryRequest,
+	"vault_lineage_request":     SignerFrameVaultLineageRequest,
+	"vault_conflict_report":     SignerFrameVaultConflictReport,
+	"recovery_key_announcement": SignerFrameRecoveryKeyAnnouncement,
+	"share_backup":              SignerFrameShareBackup,
+	"backup_attestation":        SignerFrameBackupAttestation,
 }
 
 // ParseSignerFrameKind attempts to convert a string to a SignerFrameKind.

@@ -20,6 +20,7 @@ var (
 	_ MPCReactions       = (*workersannouncementresponder.Worker)(nil)
 	_ SessionDrain       = (*workersannouncementresponder.Worker)(nil)
 	_ VaultSessions      = (*workersannouncementresponder.VaultPlane)(nil)
+	_ BackupSessions     = (*workersannouncementresponder.BackupPlane)(nil)
 )
 
 func ProvidePairingRepository(repo *postgres.HubPairingRepo) PairingRepository { return repo }
@@ -67,3 +68,10 @@ func ProvideSessionDrain(worker *workersannouncementresponder.Worker) SessionDra
 // to: one for the whole process, so the workers asking through it reach
 // whichever session is attached.
 func ProvideVaultSessions(plane *workersannouncementresponder.VaultPlane) VaultSessions { return plane }
+
+// ProvideBackupSessions binds the backup plane each session attaches its
+// backup strand to: one for the whole process, which keeps nothing across
+// sessions.
+func ProvideBackupSessions(plane *workersannouncementresponder.BackupPlane) BackupSessions {
+	return plane
+}

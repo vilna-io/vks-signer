@@ -38,7 +38,8 @@ func encodeSignerFrame(
 	case pairing.SignerFrameRelayAccepted:
 		return encodeRelayAccepted(frame.RelayAccepted)
 	case pairing.SignerFrameDirectoryRequest, pairing.SignerFrameVaultLineageRequest,
-		pairing.SignerFrameVaultConflictReport:
+		pairing.SignerFrameVaultConflictReport, pairing.SignerFrameRecoveryKeyAnnouncement,
+		pairing.SignerFrameShareBackup, pairing.SignerFrameBackupAttestation:
 		return encodeBeyondSession(frame)
 	case pairing.SignerFrameError:
 		return encodeErrorFrame(frame.Error)
@@ -335,18 +336,58 @@ func encodeDirectoryRequest(request *pairing.SignerDirectoryRequest) (*relayv1.S
 
 // encodeBeyondSession renders the frames this signer sends about something
 // other than the session and its controls: a directory lookup, a request for
-// a vault's lineage and a conflict report.
+// a vault's lineage, a conflict report and the three artifacts of its share
+// backups.
 //
-//nolint:exhaustive // encodeSignerFrame hands this the three kinds above and nothing else.
+//nolint:exhaustive // encodeSignerFrame hands this the six kinds above and nothing else.
 func encodeBeyondSession(frame pairing.SignerFrame) (*relayv1.SignerFrame, error) {
 	switch frame.Kind {
 	case pairing.SignerFrameDirectoryRequest:
 		return encodeDirectoryRequest(frame.DirectoryRequest)
 	case pairing.SignerFrameVaultLineageRequest:
 		return encodeLineageRequest(frame.LineageRequest)
-	default:
+	case pairing.SignerFrameVaultConflictReport:
 		return encodeConflictReport(frame.ConflictReport)
+	default:
+		return encodeBackupArtifact(frame)
 	}
+}
+
+// encodeBackupArtifact renders the three signed artifacts of the node's
+// share backups: the announcement of a recovery key, its own copy of a round
+// and its attestation of a round's copies. The bytes travel exactly as
+// stored: nothing here re-encodes or re-signs them. A frame the contract
+// would refuse is refused here instead.
+//
+//nolint:exhaustive // encodeSignerFrame hands this the three backup kinds and nothing else.
+func encodeBackupArtifact(frame pairing.SignerFrame) (*relayv1.SignerFrame, error) {
+	if frame.Artifact == nil {
+		return nil, unmappable("%s frame carries no artifact", frame.Kind)
+	}
+
+	canonicalBytes, signature := frame.Artifact.Canonical, frame.Artifact.IdentitySignature
+	wire := &relayv1.SignerFrame{}
+
+	switch frame.Kind {
+	case pairing.SignerFrameRecoveryKeyAnnouncement:
+		wire.SetRecoveryKeyAnnouncement(relayv1.RecoveryKeyAnnouncement_builder{
+			Canonical: canonicalBytes, IdentitySignature: signature,
+		}.Build())
+	case pairing.SignerFrameShareBackup:
+		wire.SetShareBackup(relayv1.ShareBackup_builder{
+			Canonical: canonicalBytes, IdentitySignature: signature,
+		}.Build())
+	default:
+		wire.SetBackupAttestation(relayv1.BackupAttestation_builder{
+			Canonical: canonicalBytes, IdentitySignature: signature,
+		}.Build())
+	}
+
+	if protovalidate.Validate(wire) != nil {
+		return nil, unmappable("%s frame carries an artifact outside the relay contract", frame.Kind)
+	}
+
+	return wire, nil
 }
 
 // encodeLineageRequest asks the Hub for one vault's lineage. A request naming

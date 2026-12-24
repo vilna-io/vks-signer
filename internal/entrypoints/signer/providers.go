@@ -14,10 +14,13 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
+	"github.com/vilna-io/vks-signer/internal/app/auditservice"
+	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubsupport"
@@ -122,6 +125,8 @@ func ProvideSupervisorConfig(cfg config.HubSessionConfig) announcementresponder.
 	runtime.HubRefusedRetry = cfg.RefusedRetry
 	runtime.HubPolicyMinInterval = cfg.PolicyMinInterval
 	runtime.MPCQueueCapacity = cfg.MPCQueueCapacity
+	runtime.BackupQueueCapacity = cfg.BackupQueueCapacity
+	runtime.BackupKeyPassInterval = cfg.BackupKeyPassInterval
 	runtime.DrainTimeout = cfg.DrainTimeout
 
 	return runtime
@@ -244,4 +249,80 @@ func ProvideExpirySweepLoop(
 	sweeper *workersexpirysweep.Sweeper, cfg config.ExpirySweepConfig,
 ) *transportexpirysweep.Loop {
 	return transportexpirysweep.NewLoop(sweeper, cfg.Interval)
+}
+
+// The share backups. Everything that touches a share or a recovery private
+// key runs in this process, on the graph's one backend: the recovery keys
+// and the backup rounds reach the library through ProvideBackupLibrary
+// alone, so their calls take the same process-wide gate as the ceremonies'.
+
+// ProvideBackupLibrary hands the share backups the graph's one cb-mpc
+// backend.
+func ProvideBackupLibrary(backend *cbmpc.Backend) backupservice.Library { return backend }
+
+// ProvideBackupCustody splits the signer custodian into the two capabilities
+// share backups need: sealing recovery private keys and opening shares.
+func ProvideBackupCustody(custodian *keyprotector.SignerCustodian) backupservice.Custody {
+	return backupCustody{recovery: custodian.Recovery(), material: custodian.Material()}
+}
+
+// ProvideBackupAccounts presents the account, share and certificate
+// repositories as the backup rounds' account reader.
+func ProvideBackupAccounts(
+	accounts *postgres.AccountRepo, materials *postgres.MaterialRepo, certificates *postgres.CertificateRepo,
+) backupservice.AccountReader {
+	return backupAccounts{accounts: accounts, materials: materials, certificates: certificates}
+}
+
+// ProvideKeysParams composes the recovery keys' dependencies.
+func ProvideKeysParams(
+	manager *postgres.Manager,
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	keys *postgres.RecoveryKeyRepo,
+	library backupservice.Library,
+	custody backupservice.Custody,
+	custodian *keyprotector.SignerCustodian,
+	auditChain *auditservice.Chain,
+	now func() time.Time,
+) backupservice.KeysParams {
+	return backupservice.KeysParams{
+		Manager: manager, Vaults: vaults, Versions: versions, Keys: keys, Library: library,
+		Custody: custody, Signer: custodian, Auditor: auditChain, Now: now,
+	}
+}
+
+// ProvideRoundsParams composes the backup rounds' dependencies: the backup
+// repository in its three roles, and the chain set this process serves, which
+// a holder without the account verifies the frame's certificate under.
+func ProvideRoundsParams(
+	manager *postgres.Manager,
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	keys *postgres.RecoveryKeyRepo,
+	backups *postgres.BackupRepo,
+	accounts backupservice.AccountReader,
+	library backupservice.Library,
+	custody backupservice.Custody,
+	custodian *keyprotector.SignerCustodian,
+	auditChain *auditservice.Chain,
+	chains chain.Set,
+	now func() time.Time,
+) backupservice.RoundsParams {
+	return backupservice.RoundsParams{
+		Manager: manager, Vaults: vaults, Versions: versions, Keys: keys,
+		Backups: backups, Copies: backups, Results: backups, Accounts: accounts,
+		Library: library, Custody: custody, Signer: custodian, Auditor: auditChain, Chains: chains, Now: now,
+	}
+}
+
+// ProvideBackupPlaneParams composes the backup plane over the recovery keys
+// and the backup rounds. It takes part in share backups only when this
+// build's hello announces them.
+func ProvideBackupPlaneParams(
+	rounds *backupservice.Rounds, keys *backupservice.Keys, announcement pairing.Announcement,
+) workersannouncementresponder.BackupPlaneParams {
+	return workersannouncementresponder.BackupPlaneParams{
+		Announced: announcesShareBackups(announcement), Rounds: rounds, Keys: keys,
+	}
 }

@@ -3,12 +3,15 @@ package announcementresponder
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/gokern/panics"
 	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/report"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
@@ -247,5 +250,150 @@ func (s *session) offerPaced(ctx, waitCtx context.Context, frame pairing.SignerF
 		return false
 	case <-waitCtx.Done():
 		return false
+	}
+}
+
+// errBackupStrandPanicked ends a session whose backup strand panicked. It
+// carries the panic's description, not the panic: everything that reaches
+// the backup strand is a hub's frame or the node's own key pass, and a
+// defect there must cost the session, never the process and the ceremonies
+// running in it.
+var errBackupStrandPanicked = errors.New("the backup strand panicked")
+
+// backupStrand is the session's one backup strand. It attaches the session
+// to the backup plane, runs a recovery key pass at once and then every
+// BackupKeyPassInterval, and between passes hands the backup frames of the
+// lane to the plane one at a time: the next frame is taken only once the
+// last one is handled, and its place in the lane is given back then.
+//
+// Nothing a frame does ends the session but a panic: a refusal is a verdict
+// on that frame and a failure is the node's own, and both are logged within
+// the session's budget while the strand goes on. A panic, in a frame's
+// handling or in a key pass, is contained and ends the session alone; the
+// supervisor connects again.
+func (s *session) backupStrand(ctx context.Context) error {
+	caught := panics.CatchError(func() error {
+		s.runBackups(ctx)
+
+		return nil
+	})
+	if caught == nil {
+		return nil
+	}
+
+	failure, ok := panics.As(caught)
+	if !ok {
+		return werr.Wrapf(caught, "running the backup strand")
+	}
+
+	described := panics.Describe(failure)
+	log.Error().Err(described).Msg("the backup strand panicked, ending the session")
+
+	return werr.Wrapf(errBackupStrandPanicked, "%s", described.Error())
+}
+
+// runBackups is the strand's loop, until the session ends.
+func (s *session) runBackups(ctx context.Context) {
+	backups := s.backupSessions.Attach(workersannouncementresponder.Link{
+		Send: func(frame pairing.SignerFrame) bool { return s.offerAtOnce(ctx, frame) },
+		Await: func(waitCtx context.Context, frame pairing.SignerFrame) bool {
+			return s.offerPaced(ctx, waitCtx, frame)
+		},
+		Directory: s.stream,
+	})
+
+	s.keyPass(ctx, backups)
+
+	passes := time.NewTicker(s.config.BackupKeyPassInterval)
+	defer passes.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-passes.C:
+			s.keyPass(ctx, backups)
+		case <-s.backup.ready:
+			frame, ok := s.backup.pop()
+			if ok {
+				s.handleBackup(ctx, backups, frame)
+			}
+		}
+	}
+}
+
+// keyPass runs one recovery key pass. Its failure is the node's own and
+// names no byte a hub sent; the next pass tries again.
+func (*session) keyPass(ctx context.Context, backups workersannouncementresponder.BackupSession) {
+	err := backups.KeyPass(ctx)
+	if err != nil && ctx.Err() == nil {
+		log.Warn().Ctx(ctx).Err(err).Msg("a recovery key pass failed, trying again at the next one")
+	}
+}
+
+// handleBackup hands one frame to the plane and sends its answer, if any,
+// through the paced hand-over. The frame's place in the lane is given back
+// when it returns, panic or not, and nothing of the frame is kept.
+func (s *session) handleBackup(
+	ctx context.Context, backups workersannouncementresponder.BackupSession, frame pairing.BackupFrame,
+) {
+	defer s.backup.done(frame.Key())
+
+	answer, outcome, err := backups.Handle(ctx, frame)
+
+	switch {
+	case err != nil:
+		if ctx.Err() == nil {
+			s.logBackupFailure(frame, err)
+		}
+	case outcome.Refused:
+		s.logBackupRefusal(frame, outcome.Reason)
+	case answer != nil:
+		s.offerPaced(ctx, ctx, *answer)
+	default:
+		// A success with nothing to send: a confirmed result, or a repeat of
+		// a round already confirmed.
+	}
+}
+
+// logBackupRefusal and logBackupFailure log a backup frame that came to
+// nothing, within the session's budget: the class, the round and the
+// refusal, or the class of the node's own failure, and no byte the hub sent.
+func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason backup.Refusal) {
+	count, speak := s.countBackupRefusal()
+
+	switch {
+	case speak:
+		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
+			Str("reason", reason.String()).Msg("refusing a backup frame")
+	case count%refusalLogInterval == 0:
+		log.Warn().
+			Int64("refused_so_far", count).
+			Msg("the Hub keeps sending backup frames this signer drops or refuses")
+	default:
+		// Past the budget and not on a reporting tick: counted, not spoken
+		// about.
+	}
+}
+
+func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
+	count, speak := s.countBackupRefusal()
+
+	failure := "backend.failure"
+	if resolved := errorz.Resolve(err); resolved != nil {
+		failure = resolved.Code
+	}
+
+	switch {
+	case speak:
+		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
+			Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
+	case count%refusalLogInterval == 0:
+		log.Warn().
+			Int64("refused_so_far", count).
+			Msg("the Hub keeps sending backup frames this signer drops or refuses")
+	default:
+		// Past the budget and not on a reporting tick: counted, not spoken
+		// about.
 	}
 }

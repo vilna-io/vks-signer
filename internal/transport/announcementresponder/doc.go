@@ -10,9 +10,12 @@
 // entrypoint; G, a broker consumer.) The supervisor is the one process-lifetime
 // task; each connected session runs a task group of its own because its lifetime
 // is a reconnect, not the process: the reader, the writer, the control strands,
-// the MPC strand and the relay retry strand. A strand that returns ends its
-// session; a panic in any of them travels in that group's result, and the
-// supervisor ends the process on it through its shutdown sequence. The retry
+// the MPC strand, the relay retry strand and the backup strand. A strand that
+// returns ends its session; a panic in any of them but the backup strand
+// travels in that group's result, and the supervisor ends the process on it
+// through its shutdown sequence. The backup strand contains its own panic and
+// ends the session alone: everything it handles is a hub's backup frame or the
+// node's own recovery key pass, and none of it may end the process. The retry
 // strand is kind D and a local loop: the worker says when the next pass is due
 // (its cadence survives a reconnect) and this package owns the timer.
 //
@@ -24,8 +27,9 @@
 // and each number is a decision: one reader, one writer, ControlConcurrency
 // control strands (reactions are independent, bounded by the control queue),
 // exactly one MPC strand (envelopes and stored receipts share it so a receipt
-// cannot overtake the envelope it acknowledges) and one retry strand. The fleet
-// ceiling is the database pool: the entrypoint compares it with the strands that
-// may each hold a connection for a whole unit of work and warns at boot when it is
-// smaller.
+// cannot overtake the envelope it acknowledges), one retry strand and one
+// backup strand (backup frames one at a time, from a bounded queue that serves
+// vaults in turn). The fleet ceiling is the database pool: the entrypoint
+// compares it with the strands that may each hold a connection for a whole unit
+// of work and warns at boot when it is smaller.
 package announcementresponder

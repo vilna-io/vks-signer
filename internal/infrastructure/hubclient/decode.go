@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -31,6 +32,11 @@ import (
 // become one Control differing only in which axes the contract gives them.
 func decodeHubFrame(frame *relayv1.HubFrame) (pairing.HubFrame, error) {
 	decoded, handled, err := decodeSessionFrame(frame)
+	if handled {
+		return decoded, err
+	}
+
+	decoded, handled, err = decodeBackupFrame(frame)
 	if handled {
 		return decoded, err
 	}
@@ -801,4 +807,247 @@ func exactBytes(raw []byte, size int, field string) ([]byte, error) {
 func refusedControl(class pairing.ControlClass) pairing.HubFrame {
 	//nolint:exhaustruct_v5 // a refused frame keeps its class and carries no content at all.
 	return controlFrame(pairing.Control{Class: class})
+}
+
+// The three backup round frames are read whole or not at all, like the vault
+// revision frames: every count and every length is held to its bound before
+// anything is kept, and a frame that breaks one carries nothing inland but its
+// kind (refusedBackup). The artifacts inside are not decoded here: the backup
+// rounds decode and verify them, each within the bound checked here first.
+
+// decodeBackupFrame handles the three backup round classes, reporting
+// whether it recognized the payload at all. The backup inventory request and
+// the share restore frames are not among them: they read as frames this build
+// does not know.
+//
+//nolint:exhaustive // every other class is handled elsewhere; the default arm hands them on.
+func decodeBackupFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error) {
+	switch frame.WhichPayload() {
+	case relayv1.HubFrame_BackupRoundStart_case:
+		decoded, err := decodeBackupRoundStart(frame.GetBackupRoundStart())
+
+		return decoded, true, err
+	case relayv1.HubFrame_ShareBackups_case:
+		decoded, err := decodeShareBackups(frame.GetShareBackups())
+
+		return decoded, true, err
+	case relayv1.HubFrame_BackupRoundResult_case:
+		decoded, err := decodeBackupRoundResult(frame.GetBackupRoundResult())
+
+		return decoded, true, err
+	default:
+		var none pairing.HubFrame
+
+		return none, false, nil
+	}
+}
+
+// decodeBackupRoundStart reads the start of a round: the account and round it
+// names, the vault version's hash, two to five recovery key announcements and
+// the account certificate, when the frame carries one.
+func decodeBackupRoundStart(wire *relayv1.BackupRoundStart) (pairing.HubFrame, error) {
+	accountID, roundID, err := decodeRoundIDs(wire.GetAccountId(), wire.GetRoundId())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	keys, err := decodeBackupArtifacts(wire.GetRecoveryKeys(), accessrule.MinParticipants, accessrule.MaxParticipants,
+		backup.MaxRecoveryKeyCanonicalBytes, "recovery_keys")
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	var certificate *pairing.CertificateFrame
+
+	if wire.HasAccountCertificate() {
+		certificate, err = decodeBackupCertificate(wire.GetAccountCertificate())
+		if err != nil {
+			return refusedBackup(), err
+		}
+	}
+
+	//nolint:exhaustruct_v5 // a round start carries its keys and certificate and none of the other classes' lists.
+	return backupFrame(pairing.BackupFrame{
+		Class:        pairing.BackupClassRoundStart,
+		AccountID:    accountID,
+		RoundID:      roundID,
+		VaultHash:    string(wire.GetVaultHash()),
+		RecoveryKeys: keys,
+		Certificate:  certificate,
+	}), nil
+}
+
+// decodeShareBackups reads the copies of a round: one to five, each a signed
+// share backup.
+func decodeShareBackups(wire *relayv1.ShareBackups) (pairing.HubFrame, error) {
+	accountID, roundID, err := decodeRoundIDs(wire.GetAccountId(), wire.GetRoundId())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	copies, err := decodeBackupArtifacts(wire.GetBackups(), 1, accessrule.MaxParticipants,
+		backup.MaxShareBackupCanonicalBytes, "backups")
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	//nolint:exhaustruct_v5 // a copy list carries its copies and none of the other classes' fields.
+	return backupFrame(pairing.BackupFrame{
+		Class:     pairing.BackupClassShareBackups,
+		AccountID: accountID,
+		RoundID:   roundID,
+		VaultHash: string(wire.GetVaultHash()),
+		Backups:   copies,
+	}), nil
+}
+
+// decodeBackupRoundResult reads the result of a round: the vault, account and
+// round it names, the two hashes it routes by, and two to five holders'
+// attestations, each with the identity key the hub says signed it.
+func decodeBackupRoundResult(wire *relayv1.BackupRoundResult) (pairing.HubFrame, error) {
+	accountID, roundID, err := decodeRoundIDs(wire.GetAccountId(), wire.GetRoundId())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	vaultID, err := decodeVaultID(wire.GetVaultId())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	attestations, err := decodeBackupAttestations(wire.GetAttestations())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	//nolint:exhaustruct_v5 // a result carries its routing hashes and attestations and none of the other lists.
+	return backupFrame(pairing.BackupFrame{
+		Class:        pairing.BackupClassRoundResult,
+		AccountID:    accountID,
+		RoundID:      roundID,
+		VaultHash:    string(wire.GetVaultHash()),
+		VaultID:      vaultID,
+		KeySetHash:   string(wire.GetKeySetHash()),
+		Attestations: attestations,
+	}), nil
+}
+
+// decodeBackupAttestations reads the two to five holders' attestations of a
+// result, each an attestation, a signature and the identity key the hub says
+// signed it.
+func decodeBackupAttestations(listed []*relayv1.SignedBackupAttestation) ([]pairing.SignedBackupAttestation, error) {
+	if len(listed) < accessrule.MinParticipants || len(listed) > accessrule.MaxParticipants {
+		return nil, undecodable("attestations must number between %d and %d",
+			accessrule.MinParticipants, accessrule.MaxParticipants)
+	}
+
+	attestations := make([]pairing.SignedBackupAttestation, 0, len(listed))
+
+	for _, attestation := range listed {
+		canonicalBytes, err := boundedArtifact(attestation.GetCanonical(), backup.MaxAttestationCanonicalBytes,
+			"an attestation's canonical")
+		if err != nil {
+			return nil, err
+		}
+
+		signature, err := exactBytes(attestation.GetIdentitySignature(), ed25519.SignatureSize,
+			"an attestation's identity_signature")
+		if err != nil {
+			return nil, err
+		}
+
+		key, err := exactBytes(attestation.GetIdentityPublicKey(), ed25519.PublicKeySize,
+			"an attestation's identity_public_key")
+		if err != nil {
+			return nil, err
+		}
+
+		attestations = append(attestations, pairing.SignedBackupAttestation{
+			Canonical: canonicalBytes, IdentitySignature: signature, IdentityPublicKey: key,
+		})
+	}
+
+	return attestations, nil
+}
+
+// signedBackupArtifact is the shape the contract gives every signed backup
+// artifact a frame lists: the canonical bytes and the identity signature.
+type signedBackupArtifact interface {
+	GetCanonical() []byte
+	GetIdentitySignature() []byte
+}
+
+// decodeBackupArtifacts reads a list of signed artifacts whose count the
+// contract bounds between least and most and whose canonical bytes the node
+// bounds by most bytes.
+func decodeBackupArtifacts[T signedBackupArtifact](
+	listed []T, least, most, maxBytes int, field string,
+) ([]pairing.SignedArtifact, error) {
+	if len(listed) < least || len(listed) > most {
+		return nil, undecodable("%s must number between %d and %d", field, least, most)
+	}
+
+	decoded := make([]pairing.SignedArtifact, 0, len(listed))
+
+	for _, listedArtifact := range listed {
+		canonicalBytes, err := boundedArtifact(listedArtifact.GetCanonical(), maxBytes, field+": canonical")
+		if err != nil {
+			return nil, err
+		}
+
+		signature, err := exactBytes(listedArtifact.GetIdentitySignature(), ed25519.SignatureSize,
+			field+": identity_signature")
+		if err != nil {
+			return nil, err
+		}
+
+		decoded = append(decoded, pairing.SignedArtifact{Canonical: canonicalBytes, IdentitySignature: signature})
+	}
+
+	return decoded, nil
+}
+
+// decodeBackupCertificate reads the account certificate a round start
+// carries: its canonical bytes and at most one acceptance per participant.
+func decodeBackupCertificate(wire *relayv1.AccountCertificate) (*pairing.CertificateFrame, error) {
+	if len(wire.GetCertificateCanonical()) == 0 {
+		return nil, undecodable("account_certificate carries no certificate")
+	}
+
+	acceptances, err := decodeBackupArtifacts(wire.GetAcceptances(), 0, accessrule.MaxParticipants,
+		maxFrameBytes, "account_certificate.acceptances")
+	if err != nil {
+		return nil, err
+	}
+
+	return &pairing.CertificateFrame{Canonical: wire.GetCertificateCanonical(), Acceptances: acceptances}, nil
+}
+
+// decodeRoundIDs reads the account and round a backup frame names. The
+// contract accepts sixteen zero bytes, which name nothing, and so does
+// nothing here.
+func decodeRoundIDs(rawAccount, rawRound []byte) (ids.AccountID, ids.RoundID, error) {
+	account, err := uuid.FromBytes(rawAccount)
+	if err != nil || account == uuid.Nil {
+		return ids.AccountID{}, ids.RoundID{}, undecodable("account_id names no account")
+	}
+
+	round, err := uuid.FromBytes(rawRound)
+	if err != nil || round == uuid.Nil {
+		return ids.AccountID{}, ids.RoundID{}, undecodable("round_id names no round")
+	}
+
+	return ids.AccountID(account), ids.RoundID(round), nil
+}
+
+// backupFrame is a decoded backup frame as the tagged union carries it.
+func backupFrame(frame pairing.BackupFrame) pairing.HubFrame {
+	return frameOf(pairing.HubFrameBackup, func(f *pairing.HubFrame) { f.Backup = &frame })
+}
+
+// refusedBackup is what a refused backup frame decodes to: its kind and
+// nothing else, so nothing half-read travels inland.
+func refusedBackup() pairing.HubFrame {
+	//nolint:exhaustruct_v5 // a refused frame keeps its kind and carries no content at all.
+	return pairing.HubFrame{Kind: pairing.HubFrameBackup}
 }
