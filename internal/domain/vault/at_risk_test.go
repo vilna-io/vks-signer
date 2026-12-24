@@ -559,3 +559,23 @@ func TestAccountsAtRisk(t *testing.T) {
 		})
 	}
 }
+
+// Every hash AtRiskHash gives has the shape an acceptance must carry; a
+// value of another shape -- another prefix, length or case, or no prefix --
+// names no list.
+func TestTheShapeOfAnAtRiskHash(t *testing.T) {
+	t.Parallel()
+
+	empty := vault.AtRiskHash(vault.AccountsAtRisk(nil, nil))
+	require.True(t, vault.WellFormedAtRiskHash(empty))
+	require.True(t, vault.WellFormedAtRiskHash(vault.AtRiskHash(vault.AccountsAtRisk(
+		[]ids.AccountID{ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000002"))}, nil))))
+
+	for _, refused := range []string{
+		"", strings.TrimPrefix(empty, "sha256:"), "sha512:" + strings.TrimPrefix(empty, "sha256:"),
+		strings.ToUpper(empty[:7]) + empty[7:], "sha256:" + strings.ToUpper(strings.TrimPrefix(empty, "sha256:")),
+		empty[:len(empty)-1], empty + "0", "sha256:" + strings.Repeat("g", 64),
+	} {
+		require.False(t, vault.WellFormedAtRiskHash(refused), "%q", refused)
+	}
+}

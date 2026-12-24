@@ -199,6 +199,20 @@ func AtRiskHash(list []AtRisk) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+// WellFormedAtRiskHash reports whether hash has the shape AtRiskHash gives
+// every list: "sha256:" and 64 lowercase hex digits. It says nothing of which
+// list the hash names.
+func WellFormedAtRiskHash(hash string) bool {
+	digest, prefixed := strings.CutPrefix(hash, "sha256:")
+	if !prefixed || len(digest) != hex.EncodedLen(sha256.Size) {
+		return false
+	}
+
+	return strings.IndexFunc(digest, func(r rune) bool {
+		return (r < '0' || r > '9') && (r < 'a' || r > 'f')
+	}) < 0
+}
+
 // reasonRank is reason's place in the at-risk list, the order the enum
 // declares: signing first, then restorability. A value outside the enum goes
 // after every reason.

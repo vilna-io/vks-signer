@@ -32,11 +32,13 @@ func parityInvitation(invitationID uuid.UUID, state string) view.InvitationView 
 	return view.InvitationView{
 		InvitationID: invitationID, Kind: string(vault.InvitationKindReplacement), VaultID: vaultID, Sequence: 1,
 		VaultHash: "sha256:" + hex32(0x72), PreviousVaultHash: "sha256:" + hex32(0x71), State: state,
-		Seats:                 []view.InvitationSeatView{{Seat: member.Seat, Required: true, Holder: member}},
-		RemovedParticipants:   []uuid.UUID{},
-		Warnings:              []view.InvitationWarningView{},
-		AccountsLosingSigning: []uuid.UUID{},
-		AccessRule:            parityVault(vaultID).AccessRule,
+		Seats:                       []view.InvitationSeatView{{Seat: member.Seat, Required: true, Holder: member}},
+		RemovedParticipants:         []uuid.UUID{},
+		Warnings:                    []view.InvitationWarningView{},
+		AccountsLosingSigning:       []uuid.UUID{},
+		AccountsLosingRestorability: []uuid.UUID{uuid.MustParse("01993c3c-0000-7000-8000-000000000732")},
+		AccountsAtRiskHash:          "sha256:" + hex32(0x73),
+		AccessRule:                  parityVault(vaultID).AccessRule,
 	}
 }
 
@@ -60,6 +62,10 @@ func TestHandler_GetInvitation(t *testing.T) {
 	require.Equal(t, invitationID, got.Item.InvitationID)
 	require.Equal(t, oas.InvitationState("final"), got.Item.State)
 	require.Equal(t, "replacement", got.Item.Kind)
+	require.Equal(t, []uuid.UUID{uuid.MustParse("01993c3c-0000-7000-8000-000000000732")},
+		got.Item.AccountsLosingRestorability)
+	require.Equal(t, int64(1), got.Item.AccountsLosingRestorabilityCount)
+	require.Equal(t, oas.Hash("sha256:"+hex32(0x73)), got.Item.AccountsAtRiskHash)
 
 	missing := &stubVaults{findErr: werr.Wrapf(errorz.InvitationNotFound, "no such invitation")}
 	answer, err = handlers.New(handlers.Dependencies{Vaults: missing}).GetInvitation(t.Context(),
@@ -92,6 +98,9 @@ func TestHandler_ListInvitations(t *testing.T) {
 	got, ok := answer.(*oas.ListInvitationsResponse)
 	require.True(t, ok, "unexpected response %T", answer)
 	require.Len(t, got.Items, 1)
+	require.Nil(t, got.Items[0].AccountsLosingRestorability, "a line of the list carries no ids")
+	require.Equal(t, int64(1), got.Items[0].AccountsLosingRestorabilityCount)
+	require.Equal(t, oas.Hash("sha256:"+hex32(0x73)), got.Items[0].AccountsAtRiskHash)
 	require.Equal(t, int64(parityTotal), got.Pager.Total)
 	require.Equal(t, []string{"pending", "withdrawn"}, service.filtered)
 	require.Equal(t, "-expires_at", string(service.sorted))
@@ -100,7 +109,7 @@ func TestHandler_ListInvitations(t *testing.T) {
 // TestHandler_AcceptInvitation and TestHandler_RejectInvitation pin the two
 // decision routes' primary paths: the path's id reaches the service of the
 // route's own verdict, an acceptance's confirmations reach it as the
-// managers sent them -- a list left out is not a list sent empty -- and the
+// managers sent them -- a list or a hash left out is not one sent -- and the
 // decided invitation comes back as the response's item.
 func TestHandler_AcceptInvitation(t *testing.T) {
 	t.Parallel()
@@ -112,10 +121,10 @@ func TestHandler_AcceptInvitation(t *testing.T) {
 
 	answer, err := handler.AcceptInvitation(t.Context(),
 		oas.NewOptAcceptInvitationRequest(oas.AcceptInvitationRequest{
-			VersionHashConfirmed:           oas.NewOptHash(oas.Hash("sha256:" + hex32(0x72))),
-			NewHoldersConfirmed:            oas.NewOptBool(true),
-			RemovedParticipantsConfirmed:   []uuid.UUID{removed},
-			AccountsLosingSigningConfirmed: []uuid.UUID{},
+			VersionHashConfirmed:         oas.NewOptHash(oas.Hash("sha256:" + hex32(0x72))),
+			NewHoldersConfirmed:          oas.NewOptBool(true),
+			RemovedParticipantsConfirmed: []uuid.UUID{removed},
+			AccountsAtRiskHash:           oas.NewOptHash(oas.Hash("sha256:" + hex32(0x73))),
 		}),
 		oas.AcceptInvitationParams{InvitationID: invitationID})
 	require.NoError(t, err)
@@ -127,7 +136,7 @@ func TestHandler_AcceptInvitation(t *testing.T) {
 		InvitationID: invitationID,
 		Body: &vaultservice.AcceptBody{
 			VersionHashConfirmed: "sha256:" + hex32(0x72), NewHoldersConfirmed: true,
-			RemovedConfirmed: null.From([]uuid.UUID{removed}), AccountsConfirmed: null.From([]uuid.UUID{}),
+			RemovedConfirmed: null.From([]uuid.UUID{removed}), AtRiskHash: null.From("sha256:" + hex32(0x73)),
 		},
 	}}, service.accepted)
 
@@ -137,8 +146,8 @@ func TestHandler_AcceptInvitation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, &vaultservice.AcceptBody{
 		VersionHashConfirmed: "", NewHoldersConfirmed: true,
-		RemovedConfirmed: null.Null[[]uuid.UUID]{}, AccountsConfirmed: null.Null[[]uuid.UUID]{},
-	}, service.accepted[1].Body, "a list left out reached the service as one sent")
+		RemovedConfirmed: null.Null[[]uuid.UUID]{}, AtRiskHash: null.Null[string]{},
+	}, service.accepted[1].Body, "a list or a hash left out reached the service as one sent")
 
 	_, err = handler.AcceptInvitation(t.Context(), oas.OptAcceptInvitationRequest{},
 		oas.AcceptInvitationParams{InvitationID: invitationID})

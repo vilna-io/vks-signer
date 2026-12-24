@@ -163,6 +163,11 @@ func (s *Service) decideLater(
 		return InvitationResp{}, err
 	}
 
+	err = judgeHashShape(request)
+	if err != nil {
+		return InvitationResp{}, err
+	}
+
 	request.self, err = s.self(ctx)
 	if err != nil {
 		return InvitationResp{}, err
@@ -298,7 +303,8 @@ func (s *Service) commitLaterIn(
 		}
 	}
 
-	item, err := s.lookupInvitation(ctx, request.invitationID, null.From(vault.InvitationKindReplacement))
+	item, err := s.lookupInvitation(ctx, request.invitationID, null.From(vault.InvitationKindReplacement),
+		null.From(request.self.SignerID))
 	if err != nil {
 		return InvitationResp{}, err
 	}
@@ -397,9 +403,10 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 //   - the marks, each equal to what the node computes now: the version's
 //     hash, the new holders confirmed, exactly the participants the version
 //     removes from the version it follows (invitation.marks_missing), and
-//     exactly the accounts that would lose signing
-//     (invitation.accounts_unconfirmed). A mark not given at all is
-//     invitation.marks_missing.
+//     the hash of the at-risk list the node computes in this judgement, from
+//     the facts this unit reads (invitation.accounts_unconfirmed): a list
+//     that changed since the managers read it is refused, and they read it
+//     again. A mark not given at all is invitation.marks_missing.
 //
 // A repeated request follows one rule for both paths of a decision. A
 // requirement of the request itself is checked on every request, a repeat
@@ -407,8 +414,8 @@ func (s *Service) decidedLater(ctx context.Context, invitationID ids.InvitationI
 // the node computes is made only when the request decides something: once
 // the decision is stored, a repeated acceptance is answered with it whatever
 // marks it carries, because after the decision the computed sets -- the
-// removed participants, the accounts that would lose signing -- no longer
-// mean what the managers confirmed.
+// removed participants, the at-risk list -- no longer mean what the managers
+// confirmed.
 func (s *Service) judgeLater(
 	ctx context.Context, memory vault.Memory, request laterRequest, now time.Time,
 ) (laterJudgement, error) {
@@ -424,7 +431,8 @@ func (s *Service) judgeLater(
 		return none, err
 	}
 
-	judged.marks, err = s.judgeMarks(ctx, memory, judged.invitation, judged.version, request.body)
+	judged.marks, err = s.judgeMarks(ctx, memory, judged.invitation, judged.version, request.body,
+		request.self.SignerID)
 	if err != nil {
 		return none, err
 	}
@@ -603,9 +611,11 @@ func judgeConsidered(memory vault.Memory, version vault.Version, self vault.Self
 }
 
 // judgeMarks compares each mark the managers gave with what the node
-// computes itself now, and returns the marks as the node computed them.
+// computes itself now, and returns the marks as the node computed them. self
+// is this node, whose own recovery key issues count as held.
 func (s *Service) judgeMarks(
 	ctx context.Context, memory vault.Memory, invitation vault.Invitation, version vault.Version, body *AcceptBody,
+	self ids.SignerID,
 ) (vault.AcceptanceMarks, error) {
 	var none vault.AcceptanceMarks
 
@@ -625,24 +635,42 @@ func (s *Service) judgeMarks(
 			"the confirmed participants are not the ones the version removes")
 	}
 
-	accountsConfirmed, given := body.AccountsConfirmed.Get()
+	confirmed, given := body.AtRiskHash.Get()
 	if !given {
-		return none, werr.Wrapf(errorz.InvitationMarksMissing, "the accounts that would lose signing are not confirmed")
+		return none, werr.Wrapf(errorz.InvitationMarksMissing, "the at-risk list is not confirmed")
 	}
 
-	losing, err := newInvitationReader(s).accountsLosingSigning(ctx, memory, version.Manifest)
+	list, err := newInvitationReader(s, null.From(self)).accountsAtRisk(ctx, memory, version.Manifest)
 	if err != nil {
 		return none, err
 	}
 
-	if !vault.SameMembers(accountsConfirmed, accountUUIDs(losing)) {
+	computed := vault.AtRiskHash(list)
+	if confirmed != computed {
 		return none, werr.Wrapf(errorz.InvitationAccountsUnconfirmed,
-			"the confirmed accounts are not the accounts that would lose signing")
+			"the confirmed at-risk hash is not the hash of the accounts at risk")
 	}
 
 	return vault.AcceptanceMarks{
-		VersionHash: invitation.VaultHash, NewHolders: true, Removed: removed, Accounts: losing,
+		VersionHash: invitation.VaultHash, NewHolders: true, Removed: removed, AtRiskHash: computed,
 	}, nil
+}
+
+// judgeHashShape refuses, before anything is read, an acceptance whose
+// at-risk hash is not of the shape every at-risk hash has: no list hashes to
+// it, so it confirms none (invitation.marks_missing). A hash of the right
+// shape is compared with the node's as a plain string.
+func judgeHashShape(request laterRequest) error {
+	if request.decision != vault.DecisionAccepted || request.body == nil {
+		return nil
+	}
+
+	hash, given := request.body.AtRiskHash.Get()
+	if given && !vault.WellFormedAtRiskHash(hash) {
+		return werr.Wrapf(errorz.InvitationMarksMissing, "the confirmed at-risk hash is not an at-risk hash")
+	}
+
+	return nil
 }
 
 // removedByVersion names the participants the version removes from the
@@ -730,15 +758,6 @@ func (s *Service) self(ctx context.Context) (vault.Self, error) {
 }
 
 func signerUUIDs(values []ids.SignerID) []uuid.UUID {
-	out := make([]uuid.UUID, 0, len(values))
-	for _, value := range values {
-		out = append(out, value.UUID())
-	}
-
-	return out
-}
-
-func accountUUIDs(values []ids.AccountID) []uuid.UUID {
 	out := make([]uuid.UUID, 0, len(values))
 	for _, value := range values {
 		out = append(out, value.UUID())

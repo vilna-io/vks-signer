@@ -74,10 +74,13 @@ type AcceptInvitationRequest struct {
 	// when that administrator is unreachable, confirmed that the node is lost or leaves with this version.
 	// A list that differs from the removed set is refused with `invitation.marks_missing`.
 	RemovedParticipantsConfirmed []uuid.UUID `json:"removed_participants_confirmed"`
-	// Exactly the invitation's `accounts_losing_signing`: the managers confirm that these accounts lose
-	// signing once this version is in force. A list that differs is refused with
-	// `invitation.accounts_unconfirmed`.
-	AccountsLosingSigningConfirmed []uuid.UUID `json:"accounts_losing_signing_confirmed"`
+	// The invitation's `accounts_at_risk_hash`: the managers confirm that the accounts of
+	// `accounts_losing_signing` lose signing and those of `accounts_losing_restorability` lose
+	// restorability once this version is in force. When nothing is at risk it is the hash of the empty
+	// list. It must equal the hash this signer computes when the acceptance is committed; a different hash
+	// is refused with `invitation.accounts_unconfirmed`, and the managers read the invitation again and
+	// repeat the acceptance with its new hash.
+	AccountsAtRiskHash OptHash `json:"accounts_at_risk_hash"`
 }
 
 // GetVersionHashConfirmed returns the value of VersionHashConfirmed.
@@ -95,9 +98,9 @@ func (s *AcceptInvitationRequest) GetRemovedParticipantsConfirmed() []uuid.UUID 
 	return s.RemovedParticipantsConfirmed
 }
 
-// GetAccountsLosingSigningConfirmed returns the value of AccountsLosingSigningConfirmed.
-func (s *AcceptInvitationRequest) GetAccountsLosingSigningConfirmed() []uuid.UUID {
-	return s.AccountsLosingSigningConfirmed
+// GetAccountsAtRiskHash returns the value of AccountsAtRiskHash.
+func (s *AcceptInvitationRequest) GetAccountsAtRiskHash() OptHash {
+	return s.AccountsAtRiskHash
 }
 
 // SetVersionHashConfirmed sets the value of VersionHashConfirmed.
@@ -115,9 +118,9 @@ func (s *AcceptInvitationRequest) SetRemovedParticipantsConfirmed(val []uuid.UUI
 	s.RemovedParticipantsConfirmed = val
 }
 
-// SetAccountsLosingSigningConfirmed sets the value of AccountsLosingSigningConfirmed.
-func (s *AcceptInvitationRequest) SetAccountsLosingSigningConfirmed(val []uuid.UUID) {
-	s.AccountsLosingSigningConfirmed = val
+// SetAccountsAtRiskHash sets the value of AccountsAtRiskHash.
+func (s *AcceptInvitationRequest) SetAccountsAtRiskHash(val OptHash) {
+	s.AccountsAtRiskHash = val
 }
 
 // The vault access structure carried by the manifest, exposed for display. The signer does not
@@ -5036,11 +5039,37 @@ type Invitation struct {
 	AccountsLosingSigningCount int64 `json:"accounts_losing_signing_count"`
 	// Ids of the accounts counted by `accounts_losing_signing_count`. Present when one invitation is
 	// returned: by `GET /invitations/{invitation_id}` and by the accept, reject and revoke actions. Absent
-	// from the items of `GET /invitations`, which carry only the count. Accepting requires confirming
-	// exactly this list, so read the invitation itself before accepting it. Empty for kind `vault`.
+	// from the items of `GET /invitations`, which carry only the count. Empty for kind `vault`.
 	AccountsLosingSigning []uuid.UUID `json:"accounts_losing_signing"`
-	AccessRule            AccessRule  `json:"access_rule"`
-	ReceivedAt            time.Time   `json:"received_at"`
+	// How many of this vault's accounts keep signing once this version is in force but would lose
+	// restorability: the version changes a seat of the account, and no backup copy this signer holds can
+	// restore the account without that seat's holder. An account counted by
+	// `accounts_losing_signing_count` is not counted here. 0 for kind `vault`.
+	AccountsLosingRestorabilityCount int64 `json:"accounts_losing_restorability_count"`
+	// Ids of the accounts counted by `accounts_losing_restorability_count`. Present exactly where
+	// `accounts_losing_signing` is: when one invitation is returned, and absent from the items of
+	// `GET /invitations`. Empty for kind `vault`.
+	AccountsLosingRestorability []uuid.UUID `json:"accounts_losing_restorability"`
+	// The hash of the whole at-risk list, the accounts of `accounts_losing_signing` and
+	// `accounts_losing_restorability` together; an account appears in one list only, `signing` first. It
+	// is `sha256:` and the lowercase hexadecimal SHA-256 of the line `vks-accounts-at-risk-v1` followed by
+	// one line `<account id> <reason>` per account, where the id is lowercase with hyphens and the reason
+	// is `signing` or `restorability`; `signing` entries come first, ascending by id within a reason, and
+	// every line ends with `\n`. Vectors: the empty list gives
+	// `sha256:600e751dd64f1f3fb86ae9bd0d54e3a6a1762af31d15567898830b4adbe60b4b`; the entries
+	// `0190a0b1-0000-7000-8000-000000000002 signing`, `0190a0b1-0000-7000-8000-000000000001 restorability`
+	// and `0190a0b1-0000-7000-8000-000000000003 restorability`, in that order, give
+	// `sha256:6df6547398d9021a48dda6c3cb08e40e16cf25cc23530fbaf1f917fd031cb370`; the same three ordered by
+	// id alone, which is wrong, would give
+	// `sha256:c25cf0029112f4b273162a8885896e0b12aea4b93175945bf35ee4a5611b5988`. This signer computes the
+	// list from the vault versions, accounts and backup copies it holds. It is never shorter than the
+	// truth for the accounts this signer knows and can be longer than another participant's list; a signer
+	// that joined the vault with a later version knows only the accounts it confirmed backup rounds for.
+	// Accepting a later version confirms this hash, so read the invitation itself before accepting it;
+	// when the list changed, the acceptance is refused and repeats with the new hash.
+	AccountsAtRiskHash Hash       `json:"accounts_at_risk_hash"`
+	AccessRule         AccessRule `json:"access_rule"`
+	ReceivedAt         time.Time  `json:"received_at"`
 	// The deadline for decisions on this version, by this signer's clock.
 	ExpiresAt time.Time `json:"expires_at"`
 	// This signer's decision on the version. Known values: `accepted` and `rejected`. Absent until one is
@@ -5115,6 +5144,21 @@ func (s *Invitation) GetAccountsLosingSigningCount() int64 {
 // GetAccountsLosingSigning returns the value of AccountsLosingSigning.
 func (s *Invitation) GetAccountsLosingSigning() []uuid.UUID {
 	return s.AccountsLosingSigning
+}
+
+// GetAccountsLosingRestorabilityCount returns the value of AccountsLosingRestorabilityCount.
+func (s *Invitation) GetAccountsLosingRestorabilityCount() int64 {
+	return s.AccountsLosingRestorabilityCount
+}
+
+// GetAccountsLosingRestorability returns the value of AccountsLosingRestorability.
+func (s *Invitation) GetAccountsLosingRestorability() []uuid.UUID {
+	return s.AccountsLosingRestorability
+}
+
+// GetAccountsAtRiskHash returns the value of AccountsAtRiskHash.
+func (s *Invitation) GetAccountsAtRiskHash() Hash {
+	return s.AccountsAtRiskHash
 }
 
 // GetAccessRule returns the value of AccessRule.
@@ -5215,6 +5259,21 @@ func (s *Invitation) SetAccountsLosingSigningCount(val int64) {
 // SetAccountsLosingSigning sets the value of AccountsLosingSigning.
 func (s *Invitation) SetAccountsLosingSigning(val []uuid.UUID) {
 	s.AccountsLosingSigning = val
+}
+
+// SetAccountsLosingRestorabilityCount sets the value of AccountsLosingRestorabilityCount.
+func (s *Invitation) SetAccountsLosingRestorabilityCount(val int64) {
+	s.AccountsLosingRestorabilityCount = val
+}
+
+// SetAccountsLosingRestorability sets the value of AccountsLosingRestorability.
+func (s *Invitation) SetAccountsLosingRestorability(val []uuid.UUID) {
+	s.AccountsLosingRestorability = val
+}
+
+// SetAccountsAtRiskHash sets the value of AccountsAtRiskHash.
+func (s *Invitation) SetAccountsAtRiskHash(val Hash) {
+	s.AccountsAtRiskHash = val
 }
 
 // SetAccessRule sets the value of AccessRule.
@@ -5583,7 +5642,8 @@ func (s *ListAuditEventsResponse) SetPager(val Pager) {
 func (*ListAuditEventsResponse) listAuditEventsRes() {}
 
 // One page of invitations of both kinds, in every state the filter admits. Items carry
-// `accounts_losing_signing_count` without the `accounts_losing_signing` ids.
+// `accounts_losing_signing_count`, `accounts_losing_restorability_count` and `accounts_at_risk_hash`
+// without the `accounts_losing_signing` and `accounts_losing_restorability` ids.
 // Ref: #/components/schemas/ListInvitationsResponse
 type ListInvitationsResponse struct {
 	Items []Invitation `json:"items"`

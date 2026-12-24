@@ -11,6 +11,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/settingsservice"
 	"github.com/vilna-io/vks-signer/internal/app/statusservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactioncontextservice"
+	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -87,4 +88,12 @@ func ProvidePairingReader(service *pairingservice.Service) statusservice.Pairing
 
 func ProvideSettingsReader(service *settingsservice.Service) statusservice.SettingsReader {
 	return settingsReader{service: service}
+}
+
+// ProvideBackupFacts joins the two reads an invitation's restorability needs:
+// the vault's confirmed backup rounds and the recovery key issues its
+// holders still hold, each from the repository that keeps it, under this
+// process's role.
+func ProvideBackupFacts(rounds *postgres.BackupRepo, keys *postgres.RecoveryKeyRepo) vaultservice.BackupFacts {
+	return backupFactReads{rounds: rounds, keys: keys}
 }

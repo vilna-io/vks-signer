@@ -24,6 +24,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
@@ -184,9 +185,18 @@ type seamStore struct {
 // ── the invitation reads ─────────────────────────────────────────────────
 
 // seamInvitations reads the one vault row as the managers' list and the
-// node's memory see it: the invitation to its first version, and no account.
+// node's memory see it: the invitation to its first version, and no account
+// or backup round.
 type seamInvitations struct {
 	store *seamStore
+}
+
+func (seamInvitations) ConfirmedRounds(context.Context, ids.VaultID) ([]backup.ConfirmedRound, error) {
+	return nil, nil
+}
+
+func (seamInvitations) HeldIssues(context.Context, ids.VaultID, ids.SignerID) (backup.HeldIssues, error) {
+	return backup.HeldIssues{}, nil
 }
 
 func (s seamInvitations) LoadMemory(context.Context, ids.VaultID) (vault.Memory, error) {
@@ -621,6 +631,7 @@ func newSeam(t *testing.T) *seam {
 		Repo:         store,
 		Invitations:  seamInvitations{store: store},
 		Accounts:     seamInvitations{store: store},
+		BackupFacts:  seamInvitations{store: store},
 		RespMapper:   vaultservice.NewRespMapper(),
 		Now:          seamNow,
 	})

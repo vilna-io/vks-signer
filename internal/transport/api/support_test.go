@@ -850,7 +850,7 @@ func invitationViewOf(value *vault.Vault) view.InvitationView {
 	}
 
 	return view.ToInvitationView(detail, view.InvitationFactsInput{
-		AccountsLosingSigning: nil, RemovedByAcceptances: nil,
+		AccountsAtRisk: nil, RemovedByAcceptances: nil,
 	})
 }
 

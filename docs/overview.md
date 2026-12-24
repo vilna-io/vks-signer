@@ -66,14 +66,19 @@ A node not yet in the vault judges a proposal that would bring it in on the vaul
 
 ### Accepting and rejecting
 
-The invitation shows the version hash, the previous version's hash, every seat with its holder and previous holder, the participants the version removes, the accounts that would lose signing (their holders that keep their seats no longer satisfy the access rule of the account's own version) and warnings, such as a version that keeps a participant a version accepted by these managers removed. An acceptance carries four confirmations, each compared with what the node computes at that moment:
+The invitation shows the version hash, the previous version's hash, every seat with its holder and previous holder, the participants the version removes, the accounts at risk and warnings, such as a version that keeps a participant a version accepted by these managers removed. The accounts at risk are listed in two parts, an account in one part only:
+
+- `accounts_losing_signing`: the holders that keep their seats no longer satisfy the access rule of the account's own version;
+- `accounts_losing_restorability`: the account keeps signing, but the version changes a seat of it and no backup copy this node holds can restore that seat without its holder.
+
+`accounts_at_risk_hash` is the hash of the whole list. The node computes it from the vault versions, accounts and backup copies it holds, so it is never shorter than the truth for the accounts it knows; a node that joined the vault with a later version knows only the accounts it confirmed backup rounds for. The list view carries the counts and the hash, not the ids. An acceptance carries four confirmations, each compared with what the node computes at that moment:
 
 - `version_hash_confirmed`: the version hash. Compare it with the administrators of every other participant: nodes that show the same hash decide on the same version, and the hash covers the whole chain of versions before it;
 - `new_holders_confirmed`: the fingerprints of every new holder are the ones those nodes show to their own administrators. The Hub chooses which keys a proposal names; only the new holders' administrators can say whether those keys are theirs;
 - `removed_participants_confirmed`: exactly the removed participants. For each, its administrator, or the vault owner when the administrator cannot be reached, confirmed that the node is lost or leaves with this version. A Hub could otherwise remove a working participant;
-- `accounts_losing_signing_confirmed`: exactly the accounts that would lose signing. Read the invitation itself before accepting: the list view carries only the count.
+- `accounts_at_risk_hash`: the invitation's `accounts_at_risk_hash`, the hash of the empty list when nothing is at risk. Read the invitation itself before accepting, so that the accounts you confirm are the ones you saw.
 
-A missing or different confirmation is refused with `invitation.marks_missing`, a different account list with `invitation.accounts_unconfirmed`. A later version cannot be accepted while another acceptance of this node is live on the same previous version (`invitation.sibling_live`), or after its deadline (`invitation.expired`). A rejection needs no body; it is refused for a version this node already accepted.
+A missing or different confirmation is refused with `invitation.marks_missing`. A hash that is not the one the node computes when it commits the acceptance is refused with `invitation.accounts_unconfirmed`: the list changed, for example because a backup round was confirmed meanwhile, so read the invitation again and accept with its new hash. A later version cannot be accepted while another acceptance of this node is live on the same previous version (`invitation.sibling_live`), or after its deadline (`invitation.expired`). A rejection needs no body; it is refused for a version this node already accepted.
 
 An acceptance cannot be taken back. It is signed and sent to the Hub as the answer to its next invitation of that version, and if every other participant accepts, the version becomes final. A [revocation](#revoking-an-acceptance) adds a rejection beside it and does not remove it.
 

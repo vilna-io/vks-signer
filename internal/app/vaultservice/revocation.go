@@ -211,7 +211,8 @@ func (s *Service) commitRevocationIn(
 		}
 	}
 
-	item, err := s.lookupInvitation(ctx, request.invitationID, null.From(vault.InvitationKindReplacement))
+	item, err := s.lookupInvitation(ctx, request.invitationID, null.From(vault.InvitationKindReplacement),
+		null.Null[ids.SignerID]{})
 	if err != nil {
 		return InvitationResp{}, err
 	}

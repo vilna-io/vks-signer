@@ -86,13 +86,9 @@ func (s *AcceptInvitationRequest) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
-		if s.AccountsLosingSigningConfirmed != nil {
-			e.FieldStart("accounts_losing_signing_confirmed")
-			e.ArrStart()
-			for _, elem := range s.AccountsLosingSigningConfirmed {
-				json.EncodeUUID(e, elem)
-			}
-			e.ArrEnd()
+		if s.AccountsAtRiskHash.Set {
+			e.FieldStart("accounts_at_risk_hash")
+			s.AccountsAtRiskHash.Encode(e)
 		}
 	}
 }
@@ -101,7 +97,7 @@ var jsonFieldsNameOfAcceptInvitationRequest = [4]string{
 	0: "version_hash_confirmed",
 	1: "new_holders_confirmed",
 	2: "removed_participants_confirmed",
-	3: "accounts_losing_signing_confirmed",
+	3: "accounts_at_risk_hash",
 }
 
 // Decode decodes AcceptInvitationRequest from json.
@@ -151,24 +147,15 @@ func (s *AcceptInvitationRequest) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"removed_participants_confirmed\"")
 			}
-		case "accounts_losing_signing_confirmed":
+		case "accounts_at_risk_hash":
 			if err := func() error {
-				s.AccountsLosingSigningConfirmed = make([]uuid.UUID, 0)
-				if err := d.Arr(func(d *jx.Decoder) error {
-					var elem uuid.UUID
-					v, err := json.DecodeUUID(d)
-					elem = v
-					if err != nil {
-						return err
-					}
-					s.AccountsLosingSigningConfirmed = append(s.AccountsLosingSigningConfirmed, elem)
-					return nil
-				}); err != nil {
+				s.AccountsAtRiskHash.Reset()
+				if err := s.AccountsAtRiskHash.Decode(d); err != nil {
 					return err
 				}
 				return nil
 			}(); err != nil {
-				return errors.Wrap(err, "decode field \"accounts_losing_signing_confirmed\"")
+				return errors.Wrap(err, "decode field \"accounts_at_risk_hash\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -10689,6 +10676,24 @@ func (s *Invitation) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		e.FieldStart("accounts_losing_restorability_count")
+		e.Int64(s.AccountsLosingRestorabilityCount)
+	}
+	{
+		if s.AccountsLosingRestorability != nil {
+			e.FieldStart("accounts_losing_restorability")
+			e.ArrStart()
+			for _, elem := range s.AccountsLosingRestorability {
+				json.EncodeUUID(e, elem)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
+		e.FieldStart("accounts_at_risk_hash")
+		s.AccountsAtRiskHash.Encode(e)
+	}
+	{
 		e.FieldStart("access_rule")
 		s.AccessRule.Encode(e)
 	}
@@ -10732,7 +10737,7 @@ func (s *Invitation) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfInvitation = [20]string{
+var jsonFieldsNameOfInvitation = [23]string{
 	0:  "invitation_id",
 	1:  "kind",
 	2:  "vault_id",
@@ -10745,14 +10750,17 @@ var jsonFieldsNameOfInvitation = [20]string{
 	9:  "warnings",
 	10: "accounts_losing_signing_count",
 	11: "accounts_losing_signing",
-	12: "access_rule",
-	13: "received_at",
-	14: "expires_at",
-	15: "decision",
-	16: "decided_at",
-	17: "revoked_at",
-	18: "expiry_notice",
-	19: "revocable_from",
+	12: "accounts_losing_restorability_count",
+	13: "accounts_losing_restorability",
+	14: "accounts_at_risk_hash",
+	15: "access_rule",
+	16: "received_at",
+	17: "expires_at",
+	18: "decision",
+	19: "decided_at",
+	20: "revoked_at",
+	21: "expiry_notice",
+	22: "revocable_from",
 }
 
 // Decode decodes Invitation from json.
@@ -10929,8 +10937,49 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"accounts_losing_signing\"")
 			}
-		case "access_rule":
+		case "accounts_losing_restorability_count":
 			requiredBitSet[1] |= 1 << 4
+			if err := func() error {
+				v, err := d.Int64()
+				s.AccountsLosingRestorabilityCount = int64(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"accounts_losing_restorability_count\"")
+			}
+		case "accounts_losing_restorability":
+			if err := func() error {
+				s.AccountsLosingRestorability = make([]uuid.UUID, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem uuid.UUID
+					v, err := json.DecodeUUID(d)
+					elem = v
+					if err != nil {
+						return err
+					}
+					s.AccountsLosingRestorability = append(s.AccountsLosingRestorability, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"accounts_losing_restorability\"")
+			}
+		case "accounts_at_risk_hash":
+			requiredBitSet[1] |= 1 << 6
+			if err := func() error {
+				if err := s.AccountsAtRiskHash.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"accounts_at_risk_hash\"")
+			}
+		case "access_rule":
+			requiredBitSet[1] |= 1 << 7
 			if err := func() error {
 				if err := s.AccessRule.Decode(d); err != nil {
 					return err
@@ -10940,7 +10989,7 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"access_rule\"")
 			}
 		case "received_at":
-			requiredBitSet[1] |= 1 << 5
+			requiredBitSet[2] |= 1 << 0
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.ReceivedAt = v
@@ -10952,7 +11001,7 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"received_at\"")
 			}
 		case "expires_at":
-			requiredBitSet[1] |= 1 << 6
+			requiredBitSet[2] |= 1 << 1
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.ExpiresAt = v
@@ -11024,8 +11073,8 @@ func (s *Invitation) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
 		0b11011111,
-		0b01110111,
-		0b00000000,
+		0b11010111,
+		0b00000011,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

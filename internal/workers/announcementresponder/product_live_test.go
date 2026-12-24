@@ -29,6 +29,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -308,8 +309,11 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 		Repo:         vaultRepo,
 		Invitations:  versionRepo,
 		Accounts:     accounts,
-		RespMapper:   vaultservice.NewRespMapper(),
-		Now:          productNow,
+		BackupFacts: productBackupFacts{
+			rounds: postgres.NewBackupRepo(handle), keys: postgres.NewRecoveryKeyRepo(handle),
+		},
+		RespMapper: vaultservice.NewRespMapper(),
+		Now:        productNow,
 	})
 	require.NoError(t, err)
 
@@ -1173,4 +1177,21 @@ func (l *liveVault) intent(t *testing.T) *artifacts.TransactionIntent {
 	require.NoError(t, intent.Validate())
 
 	return intent
+}
+
+// productBackupFacts reads the restorability facts from the node's backup
+// tables, as the API process composes them.
+type productBackupFacts struct {
+	rounds *postgres.BackupRepo
+	keys   *postgres.RecoveryKeyRepo
+}
+
+func (f productBackupFacts) ConfirmedRounds(ctx context.Context, vaultID ids.VaultID) ([]backup.ConfirmedRound, error) {
+	return f.rounds.ConfirmedRounds(ctx, vaultID)
+}
+
+func (f productBackupFacts) HeldIssues(
+	ctx context.Context, vaultID ids.VaultID, self ids.SignerID,
+) (backup.HeldIssues, error) {
+	return f.keys.HeldIssues(ctx, vaultID, self)
 }

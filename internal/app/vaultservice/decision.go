@@ -126,7 +126,8 @@ func (s *Service) commitAndRead(
 			return err
 		}
 
-		decided, err = s.lookupInvitation(ctx, ids.InvitationID(updated.VaultID), null.From(vault.InvitationKindVault))
+		decided, err = s.lookupInvitation(ctx, ids.InvitationID(updated.VaultID), null.From(vault.InvitationKindVault),
+			null.Null[ids.SignerID]{})
 
 		return err
 	})
