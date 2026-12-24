@@ -150,6 +150,43 @@ func restNext(
 	return manifest
 }
 
+// restDrop builds the next version of previous without leaving's seat:
+// every other seat keeps its holder, under rule.
+func restDrop(
+	t *testing.T, previous artifacts.VaultManifest, leaving string, rule accessrule.Rule,
+) artifacts.VaultManifest {
+	t.Helper()
+
+	participants := make([]artifacts.Participant, 0, len(previous.Participants))
+
+	for _, held := range previous.Participants {
+		if held.SignerID == restSigner(leaving) {
+			continue
+		}
+
+		seat, ok := previous.SeatOf(held.SignerID)
+		require.True(t, ok)
+
+		held.Seat = seat
+		participants = append(participants, held)
+	}
+
+	manifest := artifacts.VaultManifest{
+		Version:           artifacts.VaultManifestVersion2,
+		VaultID:           previous.VaultID,
+		Sequence:          previous.Sequence + 1,
+		PreviousVaultHash: previous.Hash(),
+		Change:            artifacts.ChangeReplacement,
+		Participants:      participants,
+		AccessRule:        rule,
+		CreatedAtUnixMs:   previous.CreatedAtUnixMs + 10,
+		ExpiresAtUnixMs:   previous.CreatedAtUnixMs + 20,
+	}
+	require.NoError(t, manifest.Validate(), "the fixture must stay well-formed for the core")
+
+	return manifest
+}
+
 // restSeat is the seat holder holds in the first version: its layout-1 seat,
 // which every later version keeps.
 func restSeat(holder string) string { return artifacts.PartyName(restSigner(holder)) }
@@ -287,6 +324,27 @@ func TestASeatWhoseHoldersChangedSinceTheRoundIsNotRestorable(t *testing.T) {
 		chain, proposed, held)
 }
 
+// The leaving seat is required, beside two optional seats of which one is
+// enough: no set without the seat itself satisfies the rule.
+func TestARequiredSeatInALargerVaultIsNeverRestorable(t *testing.T) {
+	t.Parallel()
+
+	rule := accessrule.Rule{
+		Required:  []uuid.UUID{restSigner(restHolderC)},
+		Optional:  []uuid.UUID{restSigner(restHolderA), restSigner(restHolderB)},
+		Threshold: 1,
+	}
+	first := restFirst(t, rule, restHolderA, restHolderB, restHolderC)
+	proposed := restNext(t, first, map[string]artifacts.Participant{
+		restSeat(restHolderC): restParticipant(restHolderD),
+	})
+	account := restAccount(restAccountOne, first,
+		restRound(restRoundOne, first, restSeat(restHolderA), restSeat(restHolderB), restSeat(restHolderC)))
+
+	requireLosing(t, restAccountIDs(restAccountOne), []backup.RestorabilityAccount{account},
+		[]artifacts.VaultManifest{first}, proposed, restHeld(restHolderA, restHolderB, restHolderC))
+}
+
 func TestASeatInAVaultWhereEverySeatIsRequiredIsNeverRestorable(t *testing.T) {
 	t.Parallel()
 
@@ -418,12 +476,28 @@ func TestAccountsLosingRestorabilityListsWhatItCannotShowRestorable(t *testing.T
 	// The node knows B's announcement only under another signer's id.
 	heldByOther := restHeld(restHolderA, restHolderE)
 
+	// The next version drops C: nobody holds C's seat any more.
+	droppedC := restDrop(t, vaults.first, restHolderC, restAnyOf(1, restHolderA, restHolderB))
+
+	// A round under the version without C's seat that still lists the seat.
+	afterDrop := restNext(t, droppedC, nil)
+	seatlessRound := restRound(restRoundOne, droppedC, all...)
+
 	cases := []struct {
 		name     string
 		round    backup.RestorableRound
+		chain    []artifacts.VaultManifest
 		proposed artifacts.VaultManifest
 		held     backup.HeldIssues
 	}{
+		{
+			name:  "a proposal that leaves the seat with no holder",
+			round: restRound(restRoundOne, vaults.first, all...), proposed: droppedC, held: restHeld(restHolderA),
+		},
+		{
+			name: "a round whose version does not hold the seat its copies list", round: seatlessRound,
+			chain: []artifacts.VaultManifest{vaults.first, droppedC}, proposed: afterDrop, held: held,
+		},
 		{
 			name: "the round holds no copy of the changing seat", round: withoutC,
 			proposed: vaults.replaceC, held: held,
@@ -455,9 +529,14 @@ func TestAccountsLosingRestorabilityListsWhatItCannotShowRestorable(t *testing.T
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			judged := chain
+			if tc.chain != nil {
+				judged = tc.chain
+			}
+
 			requireLosing(t, restAccountIDs(restAccountOne),
 				[]backup.RestorabilityAccount{restAccount(restAccountOne, vaults.first, tc.round)},
-				chain, tc.proposed, tc.held)
+				judged, tc.proposed, tc.held)
 		})
 	}
 }

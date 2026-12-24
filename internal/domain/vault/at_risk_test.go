@@ -1,6 +1,8 @@
 package vault_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 	"testing"
@@ -486,6 +488,10 @@ func TestAtRiskHashVectors(t *testing.T) {
 	byID := []vault.AtRisk{listed[1], listed[0], listed[2]}
 	before := slices.Clone(byID)
 	require.Equal(t, vault.AtRiskHash(listed), vault.AtRiskHash(byID))
+	idOrdered := sha256.Sum256([]byte("vks-accounts-at-risk-v1\n" +
+		vectorOne + " restorability\n" + vectorTwo + " signing\n" + vectorThree + " restorability\n"))
+	require.Equal(t, "sha256:c25cf0029112f4b273162a8885896e0b12aea4b93175945bf35ee4a5611b5988",
+		"sha256:"+hex.EncodeToString(idOrdered[:]), "the text ordered by id alone")
 	require.NotEqual(t, "sha256:c25cf0029112f4b273162a8885896e0b12aea4b93175945bf35ee4a5611b5988",
 		vault.AtRiskHash(byID), "the order by id alone")
 	require.Equal(t, before, byID, "the input is not modified")
