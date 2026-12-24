@@ -785,6 +785,33 @@ func TestARefusedTransferIsAnsweredWithItsErrorFrame(t *testing.T) {
 	}
 }
 
+// A fault the admission reports beside a refusal -- the refusal could not
+// be recorded -- leaves the refusal as the answer, and the control is not
+// left due for it.
+func TestAFaultBesideATransferRefusalLeavesTheRefusal(t *testing.T) {
+	t.Parallel()
+
+	self := newRestoreHarness(t)
+	sample := newFixture(t)
+	self.transfers.outcome = transfer.Outcome{
+		Refusal: &transfer.Refusal{Expired: false, Reason: transfer.ReasonOverLimit},
+	}
+	self.transfers.err = errors.New("the audit chain is unavailable")
+
+	attempt := attemptID(t)
+	control := sample.accountManifestControl(attempt)
+	manifest := sample.accountM
+	manifest.KeyEpoch = 2
+	control.Canonical = manifest.Canonical()
+	control.KeyEpoch = 2
+
+	frame, err := self.worker.Announce(t.Context(), control, nil)
+	require.NoError(t, err)
+
+	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	require.Equal(t, attempt, refusal.AttemptID)
+}
+
 // With the restore capability, an account manifest at key epoch zero is
 // still a key generation: the transfer admission is never asked.
 func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {
@@ -819,6 +846,7 @@ type fakeTransfers struct {
 	mu sync.Mutex
 
 	outcome   transfer.Outcome
+	err       error
 	manifests []workersannouncementresponder.TransferManifest
 }
 
@@ -830,7 +858,7 @@ func (f *fakeTransfers) AdmitManifest(
 
 	f.manifests = append(f.manifests, manifest)
 
-	return f.outcome, nil
+	return f.outcome, f.err
 }
 
 func (f *fakeTransfers) calls() []workersannouncementresponder.TransferManifest {

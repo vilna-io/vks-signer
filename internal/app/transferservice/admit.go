@@ -7,7 +7,6 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
-	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -38,6 +37,7 @@ type Transfers struct {
 	tries        TryStore
 	settings     Settings
 	auditor      Auditor
+	audits       AuditLookup
 	signer       Signer
 	now          func() time.Time
 }
@@ -56,6 +56,7 @@ type TransfersParams struct {
 	Tries    TryStore
 	Settings Settings
 	Auditor  Auditor
+	Audits   AuditLookup
 	Signer   Signer
 	Now      func() time.Time
 }
@@ -76,6 +77,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Tries == nil, "the try store"},
 		{p.Settings == nil, "the settings"},
 		{p.Auditor == nil, "the audit chain"},
+		{p.Audits == nil, "the audit lookup"},
 		{p.Signer == nil, "the identity signer"},
 		{p.Now == nil, "the clock"},
 	} {
@@ -87,7 +89,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 	return &Transfers{
 		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, accounts: p.Accounts,
 		certificates: p.Certificates, histories: p.Histories, recorder: p.Recorder, tries: p.Tries,
-		settings: p.Settings, auditor: p.Auditor, signer: p.Signer, now: p.Now,
+		settings: p.Settings, auditor: p.Auditor, audits: p.Audits, signer: p.Signer, now: p.Now,
 	}, nil
 }
 
@@ -108,6 +110,7 @@ type Admission struct {
 // target version or of the node's seat in it that the request door answers
 // signed, a reason the frame gets no answer, or the refusal answered with an
 // error frame. target, base, held and memory are what the judgement read.
+// atLimit is set beside a refusal at the account limit.
 type admitted struct {
 	try     *transfer.Try
 	signed  artifacts.RestoreRefusal
@@ -117,6 +120,27 @@ type admitted struct {
 	base    *artifacts.AccountCertificate
 	held    *account.Account
 	memory  vault.Memory
+	atLimit *limitRefusal
+}
+
+// limitRefusal is the fact a refusal at the account limit is recorded under
+// on the audit chain: the vault it is filed under and its key, and whether
+// the chain holds it already.
+type limitRefusal struct {
+	vaultID  ids.VaultID
+	key      string
+	recorded bool
+}
+
+// overLimit is the refusal of try at the account limit; recorded says
+// whether the audit chain holds it already.
+func overLimit(try transfer.Try, recorded bool) admitted {
+	result := refused(transfer.ReasonOverLimit)
+	result.atLimit = &limitRefusal{
+		vaultID: try.VaultID, key: LimitKey(try.AccountID, try.TargetHash, try.KeyEpoch), recorded: recorded,
+	}
+
+	return result
 }
 
 func refused(reason transfer.Reason) admitted {
@@ -145,9 +169,14 @@ func signedRefusal(refusal artifacts.RestoreRefusal, target vault.Version) admit
 // answers with no frame, and Silent set when the node cannot judge the
 // manifest yet; every other case is a Refusal. The manifest door answers the
 // refusals the request door signs with the error frame.
+//
+// An error beside a Refusal is a refusal at the account limit the node
+// failed to record on the audit chain: the refusal stands and is answered,
+// and the error is the caller's to report. An error with no Refusal is the
+// node's own failure, and the frame is handled again from the start.
 func (t *Transfers) AdmitManifest(ctx context.Context, a Admission) (transfer.Outcome, error) {
 	result, err := t.admit(ctx, a)
-	if err != nil {
+	if err != nil && result.refusal == nil {
 		return transfer.Outcome{}, err
 	}
 
@@ -164,7 +193,7 @@ func (t *Transfers) AdmitManifest(ctx context.Context, a Admission) (transfer.Ou
 		outcome.Silent = result.silent
 	}
 
-	return outcome, nil
+	return outcome, err
 }
 
 // admit judges a and stores the try it asks for, for both doors, in this
@@ -173,12 +202,15 @@ func (t *Transfers) AdmitManifest(ctx context.Context, a Admission) (transfer.Ou
 // the target is later than the base; the key epoch; on the manifest door the
 // base key epoch the manifest names; the account limit; and the node's role.
 //
-// Everything is judged first in one consistent read. Only a try that passed
-// opens the storing unit, which takes the vault row, the settings row when
-// the node holds no account row, and the try row, in that order, and judges
-// again on what it reads under them. A try refused at the account limit is
+// Everything is judged first in one consistent read, the account limit
+// included. Only a try that passed opens the storing unit, which takes the
+// vault row, the settings row when the node holds no account row, and the
+// try row, in that order, and judges again on what it reads under them: it
+// is the authority for admitting. A try refused at the account limit is
 // recorded on the audit chain once per account, target version and key
-// epoch, after the refused unit ended.
+// epoch, in a unit of its own after any storing unit ended; a refusal the
+// chain holds already is answered from the read alone. A failure to record
+// it is returned beside the refusal, which stands.
 func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 	manifest, err := artifacts.DecodeAccountManifest(a.Manifest)
 	if err != nil {
@@ -192,8 +224,12 @@ func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 	}
 
 	first, err := t.firstLook(ctx, a, *manifest, self.SignerID)
-	if err != nil || first.try == nil {
-		return first, err
+	if err != nil {
+		return admitted{}, err
+	}
+
+	if first.try == nil {
+		return first, t.recordLimitRefusal(ctx, first.atLimit)
 	}
 
 	result, err := t.store(ctx, a, *manifest, self.SignerID, first)
@@ -201,11 +237,7 @@ func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 		return admitted{}, err
 	}
 
-	if result.refusal != nil && result.refusal.Reason == transfer.ReasonOverLimit {
-		t.recordLimitRefusal(ctx, *first.try)
-	}
-
-	return result, nil
+	return result, t.recordLimitRefusal(ctx, result.atLimit)
 }
 
 // firstLook is the first judgement. On the request door, a request for an
@@ -250,6 +282,11 @@ func (t *Transfers) look(
 		}
 
 		result, err = t.judge(ctx, a, manifest, self, held, t.versions.LoadMemory)
+		if err != nil || result.try == nil || held != nil {
+			return err
+		}
+
+		result, err = t.limitOnRead(ctx, result)
 
 		return err
 	})
@@ -258,6 +295,46 @@ func (t *Transfers) look(
 	}
 
 	return result, nil
+}
+
+// limitOnRead judges the account limit in the first look, for an account
+// the node holds no row of, on the settings as they stand: a refusal there
+// opens no storing unit, and one the audit chain holds already opens no unit
+// at all. A try it passes is judged again under the settings lock.
+func (t *Transfers) limitOnRead(ctx context.Context, result admitted) (admitted, error) {
+	settings, found, err := t.settings.Get(ctx)
+	if err != nil {
+		return admitted{}, werr.Wrapf(err, "reading the settings")
+	}
+
+	if !found {
+		settings = nil
+	}
+
+	reason, err := t.limitReason(ctx, result.try.AccountID, settings)
+	if err != nil {
+		return admitted{}, err
+	}
+
+	if reason == "" {
+		return result, nil
+	}
+
+	if reason != transfer.ReasonOverLimit {
+		return refused(reason), nil
+	}
+
+	refusal := overLimit(*result.try, false)
+
+	_, recorded, err := t.audits.FindByTypeAndPayload(ctx,
+		audit.EventTypeAccountRefusedMaxAccounts, refusal.atLimit.key)
+	if err != nil {
+		return admitted{}, werr.Wrapf(err, "reading the audit chain for the refusal")
+	}
+
+	refusal.atLimit.recorded = recorded
+
+	return refusal, nil
 }
 
 // heldAccount is the node's account row of accountID; nil when it holds none.
@@ -725,16 +802,38 @@ func (t *Transfers) storeLocked(
 		return *moved, nil
 	}
 
-	reason, err := t.underLimit(ctx, a.AccountID, rows)
+	limited, err := t.limitLocked(ctx, *first.try, rows)
+	if err != nil || limited.refusal != nil {
+		return limited, err
+	}
+
+	return again, t.put(ctx, *again.try, rows.stored)
+}
+
+// limitLocked judges the account limit under the settings row lock for an
+// account the node holds no row of. The answer has a refusal set when it
+// refuses, and nothing set when the try may be stored.
+func (t *Transfers) limitLocked(ctx context.Context, try transfer.Try, rows underLocks) (admitted, error) {
+	var passed admitted
+
+	if rows.held != nil {
+		return passed, nil
+	}
+
+	reason, err := t.limitReason(ctx, try.AccountID, rows.settings)
 	if err != nil {
 		return admitted{}, err
+	}
+
+	if reason == transfer.ReasonOverLimit {
+		return overLimit(try, false), nil
 	}
 
 	if reason != "" {
 		return refused(reason), nil
 	}
 
-	return again, t.put(ctx, *again.try, rows.stored)
+	return passed, nil
 }
 
 // lockRows takes, in the lock order, the settings row when the first look
@@ -799,19 +898,14 @@ func movedSince(first, again admitted) *admitted {
 	return nil
 }
 
-// underLimit judges the account limit for an account the node holds no row
-// of, under the settings row lock: an account with a try at any key epoch is
-// counted already, and any other is refused while the node holds as many
-// accounts as its settings allow. An account the node holds a row of is
-// counted by that row.
-func (t *Transfers) underLimit(
-	ctx context.Context, accountID ids.AccountID, rows underLocks,
+// limitReason judges the account limit for an account the node holds no
+// row of, against settings, nil when the node has none: an account with a
+// try at any key epoch is counted already, and any other is refused while
+// the node holds as many accounts as its settings allow.
+func (t *Transfers) limitReason(
+	ctx context.Context, accountID ids.AccountID, settings *domainsettings.Settings,
 ) (transfer.Reason, error) {
-	if rows.held != nil {
-		return "", nil
-	}
-
-	if rows.settings == nil {
+	if settings == nil {
 		return transfer.ReasonNoSettings, nil
 	}
 
@@ -829,7 +923,7 @@ func (t *Transfers) underLimit(
 		return "", werr.Wrapf(err, "counting the accounts")
 	}
 
-	if count >= int64(rows.settings.MaxAccounts) {
+	if count >= int64(settings.MaxAccounts) {
 		return transfer.ReasonOverLimit, nil
 	}
 
@@ -863,22 +957,26 @@ func (t *Transfers) put(ctx context.Context, try transfer.Try, stored *transfer.
 	return nil
 }
 
-// recordLimitRefusal records a try refused at the account limit on the
-// audit chain, once per account, target version and key epoch, in a unit of
-// its own after the refused unit ended. A failure to record it does not
-// change the answer: the refusal stands, and the failure is logged.
-func (t *Transfers) recordLimitRefusal(ctx context.Context, try transfer.Try) {
+// recordLimitRefusal records a refusal at the account limit on the audit
+// chain, once per account, target version and key epoch, in a unit of its
+// own. Nothing is done for no refusal, or for one the chain holds already.
+func (t *Transfers) recordLimitRefusal(ctx context.Context, refusal *limitRefusal) error {
+	if refusal == nil || refusal.recorded {
+		return nil
+	}
+
 	err := t.manager.DoOutermost(ctx, func(ctx context.Context) error {
-		_, err := t.auditor.AppendIfAbsent(ctx, audit.VaultSubject(try.VaultID),
-			audit.EventTypeAccountRefusedMaxAccounts, LimitKey(try.AccountID, try.TargetHash, try.KeyEpoch), t.now())
+		_, err := t.auditor.AppendIfAbsent(ctx, audit.VaultSubject(refusal.vaultID),
+			audit.EventTypeAccountRefusedMaxAccounts, refusal.key, t.now())
 		if err != nil {
-			return werr.Wrapf(err, "recording the refusal at the account limit")
+			return werr.Wrapf(err, "appending the refusal")
 		}
 
 		return nil
 	})
 	if err != nil {
-		log.Error().Ctx(ctx).Err(err).
-			Msg("a transfer try refused at the account limit was not recorded on the audit chain")
+		return werr.Wrapf(err, "recording a transfer try refused at the account limit")
 	}
+
+	return nil
 }

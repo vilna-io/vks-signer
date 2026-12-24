@@ -238,6 +238,10 @@ type Worker struct {
 	// vaultFrames counts the vault-version frames not taken as ordinary
 	// work, for the budget of their log lines.
 	vaultFrames atomic.Int64
+
+	// transferFaults counts the faults reported beside a transfer refusal,
+	// for the budget of their log lines.
+	transferFaults atomic.Int64
 }
 
 // Dependencies is Worker's constructor argument. It is a struct because ten
@@ -283,6 +287,7 @@ func New(deps Dependencies) *Worker {
 
 		restoreAnnounced: bool(deps.RestoreAnnounced),
 		vaultFrames:      atomic.Int64{},
+		transferFaults:   atomic.Int64{},
 	}
 }
 

@@ -66,11 +66,13 @@ type Certificates interface {
 	AcceptedKeyEpochs(ctx context.Context, accountID ids.AccountID) ([]int64, error)
 }
 
-// Settings reads the node's settings under their row lock inside the open
-// unit; false when the node has none. The account limit is judged under it.
+// Settings reads the node's settings, as they stand or under their row lock
+// inside the open unit; false when the node has none. The account limit is
+// judged on them, and admitted only under the lock.
 //
 // Implemented by internal/infrastructure/postgres.SettingsRepo.
 type Settings interface {
+	Get(ctx context.Context) (*domainsettings.Settings, bool, error)
 	GetLockBySingleton(ctx context.Context) (*domainsettings.Settings, bool, error)
 }
 
@@ -116,4 +118,12 @@ type HistoryStore interface {
 // Implemented by internal/infrastructure/keyprotector.SignerCustodian.
 type Signer interface {
 	Metadata(ctx context.Context) (domainsigner.Identity, error)
+}
+
+// AuditLookup finds the earliest event of a type the audit chain records
+// once per fact, by its payload hash; false when the chain holds none.
+//
+// Implemented by internal/infrastructure/postgres.AuditEventRepo.
+type AuditLookup interface {
+	FindByTypeAndPayload(ctx context.Context, eventType audit.EventType, payloadHash string) (*audit.Event, bool, error)
 }

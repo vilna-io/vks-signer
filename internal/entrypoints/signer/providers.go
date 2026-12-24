@@ -375,13 +375,14 @@ func ProvideTransfersParams(
 	tries *postgres.TransferRepo,
 	settings *postgres.SettingsRepo,
 	auditChain *auditservice.Chain,
+	audits *postgres.AuditEventRepo,
 	custodian *keyprotector.SignerCustodian,
 	now func() time.Time,
 ) transferservice.TransfersParams {
 	return transferservice.TransfersParams{
 		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Certificates: certificates,
 		Histories: histories, Recorder: recorder, Tries: tries, Settings: settings, Auditor: auditChain,
-		Signer: custodian, Now: now,
+		Audits: audits, Signer: custodian, Now: now,
 	}
 }
 

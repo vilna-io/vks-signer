@@ -266,12 +266,19 @@ func decodeHeartbeatFrame(wire *relayv1.Heartbeat) (pairing.HubFrame, error) {
 // manifest past it, or none at all, is refused with the announcement's
 // correlation and without the manifest, so the refusal names the attempt and
 // nothing half-read travels inland. A transfer's manifest names the base key
-// epoch it starts from beside it.
+// epoch it starts from beside it; a key generation starts from no base, so a
+// manifest at key epoch zero naming one is refused, and an absent base key
+// epoch reads as zero.
 func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, error) {
 	accountID, accountErr := decodeUUID(wire.GetAccountId(), "account_id")
 	attemptID, attemptErr := decodeUUID(wire.GetAttemptId(), "attempt_id")
 	manifest, manifestErr := boundedArtifact(
 		wire.GetManifestCanonical(), account.MaxManifestCanonicalBytes, "manifest_canonical")
+
+	var baseErr error
+	if wire.GetKeyEpoch() == 0 && wire.GetBaseKeyEpoch() != 0 {
+		baseErr = undecodable("base_key_epoch names a base for a key generation")
+	}
 
 	//nolint:exhaustruct_v5 // an account manifest announcement names no quorum and carries no acceptances.
 	return controlFrame(pairing.Control{
@@ -283,7 +290,7 @@ func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, err
 		BaseKeyEpoch:   wire.GetBaseKeyEpoch(),
 		StartsAtUnixMs: wire.GetStartsAtUnixMs(),
 		DeadlineUnixMs: wire.GetAttemptDeadlineUnixMs(),
-	}), foldComplaints(accountErr, attemptErr, manifestErr)
+	}), foldComplaints(accountErr, attemptErr, manifestErr, baseErr)
 }
 
 // foldComplaints classifies malformed fields inside a known frame class without

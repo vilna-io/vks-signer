@@ -44,6 +44,37 @@ func TestTheAccountManifestCarriesTheBaseKeyEpoch(t *testing.T) {
 	require.Equal(t, uint64(3), control.BaseKeyEpoch)
 }
 
+// A key generation starts from no base: a manifest at key epoch zero that
+// names a base key epoch is malformed, while one naming none, or an absent
+// field, reads as a key generation.
+func TestAKeyGenerationNamingABaseIsUndecodable(t *testing.T) {
+	t.Parallel()
+
+	generation := func(baseKeyEpoch *uint64) *relayv1.HubFrame {
+		accountID, attemptID := uuid.New(), uuid.New()
+
+		frame := &relayv1.HubFrame{}
+		frame.SetAccountManifest(relayv1.AccountManifest_builder{
+			AccountId: accountID[:], AttemptId: attemptID[:], ManifestCanonical: []byte("account-manifest"),
+			KeyEpoch: new(uint64(0)), BaseKeyEpoch: baseKeyEpoch,
+		}.Build())
+
+		return frame
+	}
+
+	frame, err := decodeHubFrame(generation(new(uint64(1))))
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame)
+	require.Equal(t, pairing.ControlAccountManifest, frame.Control.Class)
+	require.False(t, frame.Control.AttemptID.IsZero(), "the refusal lost the attempt it names")
+
+	for name, base := range map[string]*uint64{"a base of zero": new(uint64(0)), "no base": nil} {
+		control := decodedControl(t, generation(base), pairing.ControlAccountManifest)
+		require.Zero(t, control.BaseKeyEpoch, name)
+		require.Zero(t, control.KeyEpoch, name)
+	}
+}
+
 // The manifest an account manifest announcement carries is bounded before
 // anything decodes or hashes it: one byte past the bound is refused with its
 // class and its correlation and carries no manifest inland, and the largest

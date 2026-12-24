@@ -3,6 +3,7 @@ package transferservice_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -41,7 +42,7 @@ const generousLimit = 100
 func (nd *node) transfers(t *testing.T) *transferservice.Transfers {
 	t.Helper()
 
-	return nd.transfersLocking(t, postgres.NewVaultRepo(nd.worker))
+	return nd.transfersOf(t, nd.seams())
 }
 
 // transfersLocking is transfers with vaults as the vault locker of the
@@ -49,27 +50,48 @@ func (nd *node) transfers(t *testing.T) *transferservice.Transfers {
 func (nd *node) transfersLocking(t *testing.T, vaults transferservice.VaultLocker) *transferservice.Transfers {
 	t.Helper()
 
-	return nd.transfersOf(t, vaults, postgres.NewSettingsRepo(nd.worker))
+	seams := nd.seams()
+	seams.vaults = vaults
+
+	return nd.transfersOf(t, seams)
 }
 
-// transfersOf composes the service with vaults as its vault locker and
-// settings as its settings.
-func (nd *node) transfersOf(
-	t *testing.T, vaults transferservice.VaultLocker, settings transferservice.Settings,
-) *transferservice.Transfers {
+// seams are the ports a test may watch: the units, the vault locker, the
+// settings and the audit chain.
+type seams struct {
+	manager  transferservice.Manager
+	vaults   transferservice.VaultLocker
+	settings transferservice.Settings
+	auditor  transferservice.Auditor
+}
+
+// seams are the node's own ports.
+func (nd *node) seams() seams {
+	return seams{
+		manager:  postgres.NewManager(nd.worker),
+		vaults:   postgres.NewVaultRepo(nd.worker),
+		settings: postgres.NewSettingsRepo(nd.worker),
+		auditor:  auditservice.NewChain(postgres.NewAuditEventRepo(nd.worker), nd.self.Custodian),
+	}
+}
+
+// transfersOf composes the service over the node's database with the given
+// seams.
+func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers {
 	t.Helper()
 
 	transfers, err := transferservice.NewTransfers(transferservice.TransfersParams{
-		Manager:      postgres.NewManager(nd.worker),
-		Vaults:       vaults,
+		Manager:      with.manager,
+		Vaults:       with.vaults,
 		Versions:     postgres.NewVaultVersionRepo(nd.worker),
 		Accounts:     postgres.NewAccountRepo(nd.worker),
 		Certificates: postgres.NewCertificateRepo(nd.worker),
 		Histories:    postgres.NewHistoryRepo(nd.worker),
 		Recorder:     nd.histories(t),
 		Tries:        postgres.NewTransferRepo(nd.worker),
-		Settings:     settings,
-		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(nd.worker), nd.self.Custodian),
+		Settings:     with.settings,
+		Auditor:      with.auditor,
+		Audits:       postgres.NewAuditEventRepo(nd.worker),
 		Signer:       nd.self.Custodian,
 		Now:          func() time.Time { return time.Now().UTC() },
 	})
@@ -265,8 +287,18 @@ func (nd *node) holdAccount(
 ) ids.AccountID {
 	t.Helper()
 
+	return nd.holdAccountAs(t, ids.AccountID(uuid.Must(uuid.NewV7())), like, version, state)
+}
+
+// holdAccountAs is holdAccount under accountID.
+func (nd *node) holdAccountAs(
+	t *testing.T, accountID ids.AccountID, like artifacts.AccountManifest, version artifacts.VaultManifest,
+	state account.State,
+) ids.AccountID {
+	t.Helper()
+
 	manifest := transferManifest(like, version, 0)
-	manifest.AccountID = uuid.Must(uuid.NewV7())
+	manifest.AccountID = accountID.UUID()
 
 	value, err := account.NewAccount(ids.VaultID(version.VaultID), manifest, time.Now().UTC())
 	require.NoError(t, err)
@@ -390,6 +422,20 @@ func TestAManifestBeforeItsBaseOrItsVersionCostsNothing(t *testing.T) {
 
 		_, found := made.live.try(t, made.account.ID, 1)
 		require.True(t, found)
+	})
+
+	t.Run("while the target version is stored and not final", func(t *testing.T) {
+		t.Parallel()
+
+		made := newHolderWorld(t)
+		next := backuptest.Successor(t, made.target.Manifest,
+			[]backuptest.Party{made.holders[0], made.live.self}, made.live.others[3], made.holders[1].ID)
+		made.live.storeOffChain(t, next, vault.VersionStatusPending)
+		admission := manifestDoor(transferManifest(made.account.Manifest, next.Manifest, 1), 0)
+		before := made.live.tableCounts(t)
+
+		requireAnswersNothing(t, admitManifest(t, made.live.transfers(t), admission), transfer.ReasonVersionNotYet)
+		require.Equal(t, before, made.live.tableCounts(t))
 	})
 
 	t.Run("while the node is still joining", func(t *testing.T) {
@@ -918,6 +964,136 @@ func TestAVersionFinalBetweenJudgementAndStoreRefuses(t *testing.T) {
 	locker := &watchedLocker{
 		VaultLocker: postgres.NewVaultRepo(made.live.worker), once: sync.Once{},
 		before: func() { backuptest.StoreFinalSuccessor(t, made.live.database, made.live.self, next) },
+	}
+
+	requireRefused(t, admitManifest(t, made.live.transfersLocking(t, locker), manifestDoor(made.manifest(1), 0)),
+		transfer.ReasonVersionMoved)
+
+	_, found := made.live.try(t, made.account.ID, 1)
+	require.False(t, found)
+}
+
+// countingManager counts the read-write units opened through it.
+type countingManager struct {
+	transferservice.Manager
+
+	units atomic.Int32
+}
+
+func (m *countingManager) DoOutermost(ctx context.Context, fn func(ctx context.Context) error) error {
+	m.units.Add(1)
+
+	return m.Manager.DoOutermost(ctx, fn)
+}
+
+// countingLocker counts the vault row locks taken through it.
+type countingLocker struct {
+	transferservice.VaultLocker
+
+	locks atomic.Int32
+}
+
+func (l *countingLocker) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	l.locks.Add(1)
+
+	return l.VaultLocker.GetLockByVaultID(ctx, vaultID)
+}
+
+// countingSettings counts the settings row locks taken through it.
+type countingSettings struct {
+	transferservice.Settings
+
+	locks atomic.Int32
+}
+
+func (s *countingSettings) GetLockBySingleton(ctx context.Context) (*domainsettings.Settings, bool, error) {
+	s.locks.Add(1)
+
+	return s.Settings.GetLockBySingleton(ctx)
+}
+
+// atTheLimit is a new holder world whose account limit another account of
+// the vault fills.
+func atTheLimit(t *testing.T) world {
+	t.Helper()
+
+	made := newHolderWorld(t)
+	made.live.holdAccount(t, made.account.Manifest, made.target.Manifest, account.StateProvisioning)
+	made.live.settle(t, 1)
+
+	return made
+}
+
+// A manifest refused at the account limit is judged so on the read: the
+// first delivery opens only the unit that records the refusal, and every
+// redelivery of it answers from the read alone, with no unit and no row
+// lock, and adds no event.
+func TestARedeliveredRefusalAtTheLimitAnswersFromTheReadAlone(t *testing.T) {
+	t.Parallel()
+
+	made := atTheLimit(t)
+	seams := made.live.seams()
+	manager := &countingManager{Manager: seams.manager, units: atomic.Int32{}}
+	vaults := &countingLocker{VaultLocker: seams.vaults, locks: atomic.Int32{}}
+	settings := &countingSettings{Settings: seams.settings, locks: atomic.Int32{}}
+	seams.manager, seams.vaults, seams.settings = manager, vaults, settings
+	transfers := made.live.transfersOf(t, seams)
+	admission := manifestDoor(made.manifest(1), 0)
+
+	requireRefused(t, admitManifest(t, transfers, admission), transfer.ReasonOverLimit)
+	require.Equal(t, int32(1), manager.units.Load(), "the first refusal opens only the unit that records it")
+	require.Equal(t, int64(1), made.live.limitEvents(t, made.vaultID()))
+
+	for range 5 {
+		requireRefused(t, admitManifest(t, transfers, admission), transfer.ReasonOverLimit)
+	}
+
+	require.Equal(t, int32(1), manager.units.Load(), "a redelivered refusal opened a unit")
+	require.Zero(t, vaults.locks.Load(), "a refusal at the limit took the vault row lock")
+	require.Zero(t, settings.locks.Load(), "a refusal at the limit took the settings row lock")
+	require.Equal(t, int64(1), made.live.limitEvents(t, made.vaultID()))
+}
+
+// failingAuditor fails every append.
+type failingAuditor struct{}
+
+var errAuditDown = errors.New("the audit chain is unavailable")
+
+func (failingAuditor) AppendIfAbsent(
+	context.Context, audit.Subject, audit.EventType, string, time.Time,
+) (*audit.Event, error) {
+	return nil, errAuditDown
+}
+
+// A refusal at the account limit the node cannot record still stands: the
+// refusal is answered, and the audit fault travels beside it for the caller
+// to report.
+func TestARefusalAtTheLimitStandsWhenItCannotBeRecorded(t *testing.T) {
+	t.Parallel()
+
+	made := atTheLimit(t)
+	seams := made.live.seams()
+	seams.auditor = failingAuditor{}
+
+	outcome, err := made.live.transfersOf(t, seams).AdmitManifest(t.Context(), manifestDoor(made.manifest(1), 0))
+	require.ErrorIs(t, err, errAuditDown)
+	requireRefused(t, outcome, transfer.ReasonOverLimit)
+	require.Zero(t, made.live.limitEvents(t, made.vaultID()))
+}
+
+// An account row of the account that appears between the first look and the
+// storing unit -- a key generation of it, admitted meanwhile -- makes the
+// unit refuse: the try was judged for an account the node holds no row of.
+func TestAnAccountRowBeforeTheUnitMovesTheVersion(t *testing.T) {
+	t.Parallel()
+
+	made := newHolderWorld(t)
+	locker := &watchedLocker{
+		VaultLocker: postgres.NewVaultRepo(made.live.worker), once: sync.Once{},
+		before: func() {
+			made.live.holdAccountAs(t, made.account.ID, made.account.Manifest, made.target.Manifest,
+				account.StateProvisioning)
+		},
 	}
 
 	requireRefused(t, admitManifest(t, made.live.transfersLocking(t, locker), manifestDoor(made.manifest(1), 0)),

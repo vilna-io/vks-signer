@@ -16,5 +16,6 @@ var (
 	_ TryStore      = (*postgres.TransferRepo)(nil)
 	_ HistoryStore  = (*postgres.HistoryRepo)(nil)
 	_ Auditor       = (*auditservice.Chain)(nil)
+	_ AuditLookup   = (*postgres.AuditEventRepo)(nil)
 	_ Signer        = (*keyprotector.SignerCustodian)(nil)
 )
