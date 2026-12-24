@@ -20,7 +20,9 @@ This build answers a key generation with a key attestation and accepts new accou
 - verifies a certificate of the first layout as before and, once it accepts the complete one, makes the account active;
 - refuses a certificate of the second layout.
 
-Such an account completes only if the Hub certifies it in the first layout. Otherwise it stays unfinished, and nothing on the node ends it: only the Hub's closure of the account does. While it stays unfinished, the vault takes no new account (`vault.account_in_progress`), since a vault has one unfinished account at a time. Create the account again once the Hub has closed the first one.
+Such an account completes only if the Hub certifies it in the first layout. Otherwise it stays unfinished, and nothing on the node ends it: only the Hub's closure of the account does. While it stays unfinished, the vault takes no new account, since a vault has one unfinished account at a time: the earlier account shows as `provisioning` in `GET /v1/accounts`, and a new account's manifest stays unanswered. Each time the Hub announces that manifest, the worker logs "control reaction failed, leaving it due" and writes an `account_refused_in_progress` audit event for the vault. Create the account again once the Hub has closed the first one.
+
+**Going back.** Once this build has answered a key generation, returning to the previous image needs the database dump taken before the upgrade, restored together with the master-key directory and configuration backed up with it: the stored answer of such an attempt is a key attestation, which the previous build does not know.
 
 ## Manual image release
 
