@@ -749,7 +749,7 @@ func (t *Transfers) tryOf(
 		AttemptID: a.AttemptID, Manifest: manifest.Canonical(), ManifestHash: manifest.Hash(),
 		TargetHash: manifest.VaultHash, BaseCertificateHash: base.Hash(), BaseKeyEpoch: base.KeyEpoch,
 		Role: role, OwnSeat: seat, ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), AdmittedAt: t.now(),
-		Attestation: nil,
+		Attestation: nil, KeyAttestation: nil,
 	}
 }
 

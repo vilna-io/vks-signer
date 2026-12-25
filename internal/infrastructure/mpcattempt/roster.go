@@ -138,6 +138,7 @@ func (e *Execution) attempt(
 		Suite:               committed.account.Protocol.Suite,
 		Kind:                kind,
 		ExpiresAtUnixMs:     adopted.ExpiresAt.UnixMilli(),
+		OfTry:               false,
 	}, roster, self.SignerID)
 	if err != nil {
 		return none, werr.Wrapf(err, "registering the live native attempt")

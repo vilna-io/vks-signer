@@ -41,7 +41,23 @@ package transfer
 //   - own_seat_requested: the request asks the node for its own seat;
 //   - try_gone: the try was deleted before the unit that stores;
 //   - account_changed: the manifest changes the base's account id, address
-//     format or protocol.
+//     format or protocol;
+//   - attempt_mismatch: the challenge names another attempt than the frame;
+//   - deadline_missing: the request carries no deadline;
+//   - holder_mismatch: the node holds the seat's signer id under other key
+//     fingerprints, or another seat, in the try's base version;
+//   - no_restored_share: the new holder's restore was refused, or the share
+//     it stored is not this try's;
+//   - base_moved: the account the self-test would run on is no longer the
+//     try's base;
+//   - challenge_invalid: the challenge does not validate or names another
+//     public key than the base's;
+//   - quorum_invalid: the quorum is not a minimal quorum of the target
+//     version that contains the node;
+//   - quorum_used: the try already holds a self-test for the quorum under
+//     another attempt;
+//   - self_test_limit: the node ran as many self-tests of the account and key
+//     epoch as it may.
 //
 // ENUM(expired, account_mismatch, manifest_invalid, base_not_yet,
 // base_invalid, base_state_invalid, restored_vault, version_not_yet,
@@ -49,7 +65,10 @@ package transfer
 // base_epoch_mismatch, over_limit, no_settings, attempt_reused,
 // version_moved, copy_changed, own_seat_requested, not_matched, try_gone,
 // not_member, inventory_too_soon, inventory_too_large, account_changed,
-// request_too_soon, bundle_too_soon)
+// request_too_soon, bundle_too_soon, try_not_yet, share_not_yet,
+// self_test_busy, self_test_too_soon, attempt_mismatch, deadline_missing,
+// holder_mismatch, no_restored_share, base_moved, challenge_invalid,
+// quorum_invalid, quorum_used, self_test_limit)
 //
 //go:generate go tool go-enum --values
 type Reason string

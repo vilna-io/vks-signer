@@ -1212,3 +1212,28 @@ func TestConsiderNeverPanicsOnDegenerateInput(t *testing.T) {
 		})
 	}
 }
+
+// Two participants are one holder only when the signer id and both key
+// fingerprints agree; the seat is not compared.
+func TestSameHolderComparesSignerAndBothFingerprints(t *testing.T) {
+	t.Parallel()
+
+	held := atRiskParticipant(holderA)
+	require.True(t, vault.SameHolder(held, held))
+
+	seated := held
+	seated.Seat = "seat-1"
+	require.True(t, vault.SameHolder(held, seated), "the seat is not part of a holder")
+
+	otherIdentity := held
+	otherIdentity.IdentityKeyFingerprint = fingerprintOf(signer(holderB), "identity")
+	require.False(t, vault.SameHolder(held, otherIdentity))
+
+	otherEncryption := held
+	otherEncryption.EncryptionKeyFingerprint = fingerprintOf(signer(holderB), "encryption")
+	require.False(t, vault.SameHolder(held, otherEncryption))
+
+	otherSigner := held
+	otherSigner.SignerID = signer(holderB)
+	require.False(t, vault.SameHolder(held, otherSigner))
+}

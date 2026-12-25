@@ -128,6 +128,9 @@ type AttemptBinding struct {
 	Suite               protocol.Suite
 	Kind                account.AttemptKind
 	ExpiresAtUnixMs     int64
+	// OfTry marks the attempt as the self-test of a transfer try: its
+	// lifecycle rows are the try's, not the account's.
+	OfTry bool
 }
 
 // DKGRequest is one adopted key-generation attempt and the account manifest

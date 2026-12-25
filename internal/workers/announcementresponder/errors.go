@@ -182,6 +182,19 @@ func transferRefusals() map[transfer.Reason]string {
 		transfer.ReasonAccountChanged:    "this transfer changes the account it starts from",
 		transfer.ReasonRequestTooSoon:    "this signer was sent more restore requests than it answers",
 		transfer.ReasonBundleTooSoon:     "this signer was sent more restore bundles than it answers",
+		transfer.ReasonTryNotYet:         "this signer holds no try this self-test belongs to yet",
+		transfer.ReasonShareNotYet:       "this signer has not restored the share this self-test needs yet",
+		transfer.ReasonSelfTestBusy:      "this signer is running a self-test of this try or as many as it may",
+		transfer.ReasonSelfTestTooSoon:   "this signer was sent more self-test requests than it admits",
+		transfer.ReasonAttemptMismatch:   "this self-test's challenge names another attempt than its request",
+		transfer.ReasonDeadlineMissing:   "this self-test request carries no deadline",
+		transfer.ReasonHolderMismatch:    "this signer is not the holder this transfer's base version names for its seat",
+		transfer.ReasonNoRestoredShare:   "this signer holds no restored share of this try",
+		transfer.ReasonBaseMoved:         "this signer's account is no longer the base of this try",
+		transfer.ReasonChallengeInvalid:  "this self-test's challenge cannot be admitted",
+		transfer.ReasonQuorumInvalid:     "this self-test's quorum is not one this signer may run",
+		transfer.ReasonQuorumUsed:        "this try already holds a self-test for this quorum",
+		transfer.ReasonSelfTestLimit:     "this signer ran as many self-tests of this account as it may",
 	}
 }
 

@@ -159,3 +159,11 @@ func TestNewEventRefusesATypeOutsideTheVocabulary(t *testing.T) {
 	require.ErrorIs(t, err, audit.ErrInvalidEvent)
 	require.Nil(t, got)
 }
+
+// A key attestation of a transfer try is recorded once per fact, however many
+// tries of the same facts the hub opens.
+func TestTheKeyAttestedEventIsRecordedOnce(t *testing.T) {
+	t.Parallel()
+
+	require.True(t, audit.EventTypeTransferKeyAttested.RecordedOnce())
+}

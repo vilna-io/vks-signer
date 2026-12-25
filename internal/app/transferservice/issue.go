@@ -97,7 +97,9 @@ func (t *Transfers) Issue(
 	case result.signed != "":
 		return t.signUnstored(ctx, req, manifest, result)
 	case result.try == nil:
-		return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, Refusal: nil, Silent: result.silent}, nil
+		return transfer.Outcome{
+			Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: nil, Silent: result.silent,
+		}, nil
 	}
 
 	return t.answer(ctx, request{
@@ -112,13 +114,15 @@ func refusedWith(reason transfer.Reason) transfer.Outcome {
 }
 
 func refusedAs(refusal *transfer.Refusal) transfer.Outcome {
-	return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, Refusal: refusal, Silent: ""}
+	return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: refusal, Silent: ""}
 }
 
 // answeredWith is the signed answer part, with the copy it was made from
 // when copied is set.
 func answeredWith(part transfer.Signed, copied *transfer.Signed) transfer.Outcome {
-	return transfer.Outcome{Part: &part, Backup: copied, Attestation: nil, Refusal: nil, Silent: ""}
+	return transfer.Outcome{
+		Part: &part, Backup: copied, Attestation: nil, KeyAttestation: nil, Refusal: nil, Silent: "",
+	}
 }
 
 // checkRequest decodes the request's manifest and judges the request before

@@ -23,6 +23,9 @@ func TestTheTransferVocabularyIsFixed(t *testing.T) {
 		"version_not_later", "epoch_refused", "base_epoch_mismatch", "over_limit", "no_settings",
 		"attempt_reused", "version_moved", "copy_changed", "own_seat_requested", "not_matched",
 		"try_gone", "not_member", "inventory_too_soon", "inventory_too_large", "account_changed",
-		"request_too_soon", "bundle_too_soon",
+		"request_too_soon", "bundle_too_soon", "try_not_yet", "share_not_yet", "self_test_busy",
+		"self_test_too_soon", "attempt_mismatch", "deadline_missing", "holder_mismatch",
+		"no_restored_share", "base_moved", "challenge_invalid", "quorum_invalid", "quorum_used",
+		"self_test_limit",
 	}, transfer.ReasonValues())
 }

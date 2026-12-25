@@ -50,9 +50,12 @@ import (
 // seat's new holder) and share_restored (the node stored a seat's share it
 // restored as the seat's new holder); each is written once per account,
 // target version, key epoch, seat and copy, however often the hub opens a try
-// of the same facts. A try refused at the account limit is recorded with
-// account_refused_max_accounts once per account, target version and key
-// epoch; no event records a restore refusal, an admitted try or an abort.
+// of the same facts. transfer_key_attested records a key attestation the node
+// signed for a try, once per account, target version, key epoch, seat, origin,
+// own public share and base certificate. A try refused at the account limit
+// is recorded with account_refused_max_accounts once per account, target
+// version and key epoch; no event records a restore refusal, an admitted try,
+// a self-test or an abort.
 //
 // ENUM(SignerInitialized=signer_initialized, HubPaired=hub_paired, HubUnpaired=hub_unpaired,
 // RPCSourceReplaced=rpc_source_replaced, RPCSourceDeleted=rpc_source_deleted,
@@ -79,7 +82,8 @@ import (
 // RecoveryKeyConflictRecorded=recovery_key_conflict_recorded,
 // BackupShareMismatchRecorded=backup_share_mismatch_recorded,
 // BackupRoundConfirmed=backup_round_confirmed,
-// RestorePartIssued=restore_part_issued, ShareRestored=share_restored)
+// RestorePartIssued=restore_part_issued, ShareRestored=share_restored,
+// TransferKeyAttested=transfer_key_attested)
 //
 //go:generate go tool go-enum --values
 type EventType string
@@ -90,7 +94,8 @@ type EventType string
 // exactly these types, so a type joins this set together with the index and
 // the statement that find it.
 func RecordedOnceTypes() []EventType {
-	return []EventType{EventTypeRestorePartIssued, EventTypeShareRestored, EventTypeAccountRefusedMaxAccounts}
+	return []EventType{EventTypeRestorePartIssued, EventTypeShareRestored,
+		EventTypeAccountRefusedMaxAccounts, EventTypeTransferKeyAttested}
 }
 
 // RecordedOnce reports whether the chain records events of this type once

@@ -12,8 +12,10 @@
 // is current), places versions on the chain (ChainIndex), and decides whether
 // the holder of a seat may take the seat's share as its new holder
 // (EligibleNewHolder: it holds that seat and no other, without a gap, up to
-// the version). HolderKeys reads the holders' identity keys of a version from
-// sources the node verified itself.
+// the version). SameHolder tells whether two participants are one holder, the
+// test of whether the node keeps its seat from one version to the next.
+// HolderKeys reads the holders' identity keys of a version from sources the
+// node verified itself.
 //
 // The package reads no clock: whatever depends on time takes the instant as a
 // parameter.

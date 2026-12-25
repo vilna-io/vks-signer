@@ -39,6 +39,7 @@ func (*Decoder) TransferTry(row sqlc.TransferTry) (*transfer.Try, error) {
 		ManifestHash: row.ManifestHash, TargetHash: row.TargetVaultHash, BaseCertificateHash: row.BaseCertificateHash,
 		BaseKeyEpoch: uint64(row.BaseKeyEpoch), Role: role, OwnSeat: row.OwnSeat,
 		ExpiresAt: pgconv.UTC(row.ExpiresAt), AdmittedAt: pgconv.UTC(row.AdmittedAt), Attestation: attestation,
+		KeyAttestation: nil,
 	}, nil
 }
 
