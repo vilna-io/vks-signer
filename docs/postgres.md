@@ -204,11 +204,14 @@ the signer, then the API.
 
 Migrations 000033 to 000035 keep the node's side of transfers of accounts
 to a later version of their vault ([transfers and share
-restore](overview.md#transfers-and-share-restore)). They add tables, grants
-and one index only; nothing a previous release reads or writes changes. None
+restore](overview.md#transfers-and-share-restore)). They add four tables
+with their grants, indexes and foreign keys to `vaults` and to
+`transfer_tries`; on an existing table they add one index on `audit_events`
+and nothing else, so nothing a previous release reads or writes changes. None
 of the tables references `accounts`, since a seat's new holder has no account
-row, and the API capability has no privilege on any of them, so the
-management API shows nothing of a transfer.
+row. The API capability has no privilege on any of them: the management API
+shows a transfer only through the `restore_part_issued`, `share_restored` and
+`account_refused_max_accounts` events it lists from `audit_events`.
 
 Migration 000033 adds `account_history`, the final certificates of accounts
 the node holds no state of, one row per account and key epoch with the
