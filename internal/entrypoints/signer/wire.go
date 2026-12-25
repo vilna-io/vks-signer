@@ -78,6 +78,7 @@ func Wire(
 
 		ProvideAttemptExecution,
 		ProvideAttemptBindings,
+		ProvideTryBindings,
 		ProvideMaterialCustody,
 		ProvideAttestor,
 		ProvideMPCBackend,

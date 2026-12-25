@@ -352,6 +352,10 @@ func (b guardBackend) SignDigests(
 
 func (guardBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte, error) { return nil, nil }
 
+func (guardBackend) PublicKey(context.Context, protocol.Suite, mpc.Material) ([]byte, error) {
+	return nil, nil
+}
+
 // guardCustody opens every share as an empty one: the share is never used.
 type guardCustody struct{}
 

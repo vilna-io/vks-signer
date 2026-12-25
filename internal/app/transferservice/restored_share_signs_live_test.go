@@ -5,7 +5,6 @@ import (
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -16,10 +15,8 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
-	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
-	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
@@ -40,66 +37,17 @@ type restoredWorld struct {
 }
 
 // restoredSeat makes a vault of parties holders under the rule made by rule,
-// in layout, and runs an honest restore of L's seat for N: N admits the try
-// through the manifest door, every kept holder issues its part from its own
-// store, and N restores the share from the copy the first kept holder holds.
+// in layout, and runs an honest restore of L's seat for N
+// (transfertest.World.RestoreSeat), then opens N's restored share from its
+// sealed row.
 func restoredSeat(
 	t *testing.T, parties int, rule func([]backuptest.Party) accessrule.Rule, layout transfertest.Layout,
 ) restoredWorld {
 	t.Helper()
 
 	world := transfertest.NewWorldOf(t, parties, rule, layout)
-	holders := slices.Clone(world.Parties)
-	lost := holders[len(holders)-1]
-	kept := holders[:len(holders)-1]
-	seat := world.SeatOf(t, lost)
-	newcomer := world.Replace(t, lost)
-	keepHistory(t, world, newcomer)
-
-	manifest := world.Manifest(1)
-	admission := manifestDoor(manifest, world.Account.Certificate.KeyEpoch)
-	requireAnswersNothing(t, admitManifest(t, world.Transfers(t, newcomer), admission), "")
-
-	request := pairing.RestoreRequest{
-		AccountID: world.Account.ID, AttemptID: admission.AttemptID, Manifest: manifest.Canonical(), Seat: seat,
-		BackupHash: copyHash(t, world, kept[0], seat), DeadlineUnixMs: time.Now().Add(10 * time.Minute).UnixMilli(),
-		IncludeBackup: false, Certificate: nil,
-	}
-
-	parts := make([]pairing.SignedArtifact, 0, len(kept))
-
-	for _, issuer := range kept {
-		outcome := issue(t, world.Transfers(t, issuer), request, world.Directory())
-		require.NotNil(t, outcome.Part, "party %s answered no part", issuer.ID)
-		parts = append(parts, pairing.SignedArtifact{
-			Canonical: outcome.Part.Canonical, IdentitySignature: outcome.Part.IdentitySignature,
-		})
-	}
-
-	keys := make([]pairing.SignedArtifact, 0, len(holders))
-
-	for _, holder := range holders {
-		key, found, err := postgres.NewRecoveryKeyRepo(holder.Owner).Newest(t.Context(), world.VaultID())
-		require.NoError(t, err)
-		require.True(t, found)
-
-		keys = append(keys, pairing.SignedArtifact{
-			Canonical: key.Announcement.Canonical, IdentitySignature: key.Announcement.IdentitySignature,
-		})
-	}
-
-	copied := storedCopy(t, kept[0], request.BackupHash)
-	outcome := restoreWith(t, world.Transfers(t, newcomer), pairing.RestoreBundle{
-		AccountID: world.Account.ID, AttemptID: admission.AttemptID, Manifest: request.Manifest,
-		Certificate: *transfertest.CertificateFrame(world.Account.Certificate),
-		Backup:      pairing.SignedArtifact{Canonical: copied.Canonical, IdentitySignature: copied.IdentitySignature},
-		Parts:       parts, RecoveryKeys: keys, DeadlineUnixMs: request.DeadlineUnixMs,
-	})
-	require.NotNil(t, outcome.Attestation, "N answered no restore attestation")
-
-	attestation, err := artifacts.DecodeShareRestoreAttestation(outcome.Attestation.Canonical)
-	require.NoError(t, err)
-	require.Empty(t, attestation.Refusal, "N refused the restore")
+	restoration := world.RestoreSeat(t, world.Parties[len(world.Parties)-1])
+	newcomer := restoration.New
 
 	share, found := restoredShareOf(t, newcomer, world.Account.ID)
 	require.True(t, found)
@@ -111,7 +59,7 @@ func restoredSeat(
 	require.NoError(t, err, "N's custodian does not open the share it sealed")
 	t.Cleanup(material.Zero)
 
-	return restoredWorld{world: world, n: newcomer, manifest: manifest, restored: material}
+	return restoredWorld{world: world, n: newcomer, manifest: restoration.Manifest, restored: material}
 }
 
 // quorumFailure is a minimal quorum whose signature did not come out right:

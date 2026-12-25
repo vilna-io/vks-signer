@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -108,6 +109,19 @@ func (e *Execution) attempt(
 	session admittedSession,
 	kind account.AttemptKind,
 ) (OpenedAttempt, error) {
+	return e.openAttempt(ctx, adopted, committed, session, kind, false)
+}
+
+// openAttempt is attempt with the binding's OfTry: true for the self-test of
+// a transfer try, whose lifecycle rows are the try's.
+func (e *Execution) openAttempt(
+	ctx context.Context,
+	adopted *account.Attempt,
+	committed commitment,
+	session admittedSession,
+	kind account.AttemptKind,
+	ofTry bool,
+) (OpenedAttempt, error) {
 	var none OpenedAttempt
 
 	if !session.admitted {
@@ -138,7 +152,7 @@ func (e *Execution) attempt(
 		Suite:               committed.account.Protocol.Suite,
 		Kind:                kind,
 		ExpiresAtUnixMs:     adopted.ExpiresAt.UnixMilli(),
-		OfTry:               false,
+		OfTry:               ofTry,
 	}, roster, self.SignerID)
 	if err != nil {
 		return none, werr.Wrapf(err, "registering the live native attempt")
@@ -490,4 +504,134 @@ func (e *Execution) share(
 	}
 
 	return material, plaintext, nil
+}
+
+// tryCommitted reads what the self-test of a transfer try runs under, from
+// this signer's own rows alone: the try the adopted self-test belongs to, the
+// manifest the try was admitted with, and the version the try moves the
+// account to. The commitment it returns pairs that target version with that
+// manifest, so the session runs under the try's holders, manifest hash and
+// key epoch and never under the account row's.
+//
+// Every hash is recomputed from the stored bytes, for committed's reason. The
+// manifest must hash to the try's manifest hash and name the try's account,
+// key epoch and target version, and the target must still be this signer's
+// current final version (targetVersion). Every refusal is MANIFEST_MISMATCH,
+// for committed's reason too.
+func (e *Execution) tryCommitted(
+	ctx context.Context, adopted *account.Attempt,
+) (commitment, *transfer.Try, error) {
+	var none commitment
+
+	try, held, err := e.tries.TryOf(ctx, adopted.AttemptID)
+	if err != nil {
+		return none, nil, werr.Wrapf(err, "reading the transfer try this self-test belongs to")
+	}
+
+	if !held || try.AccountID != adopted.AccountID || adopted.KeyEpoch < 0 ||
+		try.KeyEpoch != uint64(adopted.KeyEpoch) {
+		return none, nil, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"this signer holds no transfer try of account %s at key epoch %d for this self-test",
+			adopted.AccountID,
+			adopted.KeyEpoch,
+		)
+	}
+
+	manifest, err := tryManifest(try)
+	if err != nil {
+		return none, nil, err
+	}
+
+	target, err := e.targetVersion(ctx, try)
+	if err != nil {
+		return none, nil, err
+	}
+
+	return commitment{
+		vaultID:             try.VaultID,
+		vault:               target,
+		account:             manifest,
+		accountManifestHash: try.ManifestHash,
+	}, try, nil
+}
+
+// tryManifest decodes the manifest a transfer try was admitted with and
+// refuses it unless it still hashes to the try's manifest hash and names
+// the try's account, key epoch and target version.
+func tryManifest(try *transfer.Try) (artifacts.AccountManifest, error) {
+	var none artifacts.AccountManifest
+
+	manifest, err := artifacts.DecodeAccountManifest(try.Manifest)
+	if err != nil {
+		return none, werr.Wrapf(
+			errors.Join(mpc.ErrManifestMismatch, err),
+			"the stored manifest of the transfer try of account %s does not decode",
+			try.AccountID,
+		)
+	}
+
+	if manifest.Hash() != try.ManifestHash {
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the stored manifest of the transfer try of account %s no longer hashes to the value stored beside it",
+			try.AccountID,
+		)
+	}
+
+	if manifest.VaultHash != try.TargetHash || manifest.KeyEpoch != try.KeyEpoch ||
+		manifest.AccountID != try.AccountID.UUID() {
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the stored manifest of the transfer try of account %s does not name the try",
+			try.AccountID,
+		)
+	}
+
+	return *manifest, nil
+}
+
+// targetVersion reads the version a transfer try moves its account to and
+// refuses it unless it is a version of the try's vault on this signer's
+// chain, its stored manifest still hashes to it, and it is the vault's
+// current final version. A try whose target a later version superseded runs
+// no self-test: its share would sign for holders the vault no longer has.
+func (e *Execution) targetVersion(ctx context.Context, try *transfer.Try) (artifacts.VaultManifest, error) {
+	var none artifacts.VaultManifest
+
+	version, held, err := e.bindings.VersionByHash(ctx, try.TargetHash)
+	if err != nil {
+		return none, werr.Wrapf(err, "reading the target version of a transfer try")
+	}
+
+	if !held || version.VaultHash != try.TargetHash || version.VaultID != try.VaultID || !version.OnChain() {
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the transfer try of account %s names no vault version on this signer's chain",
+			try.AccountID,
+		)
+	}
+
+	if version.Manifest.Hash() != version.VaultHash {
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the stored manifest of vault %s no longer hashes to the value stored beside it",
+			try.VaultID,
+		)
+	}
+
+	current, isCurrent, err := e.bindings.CurrentFinal(ctx, try.VaultID)
+	if err != nil {
+		return none, werr.Wrapf(err, "reading the current version of the vault a transfer try runs in")
+	}
+
+	if !isCurrent || current.VaultHash != try.TargetHash {
+		return none, werr.Wrapf(
+			mpc.ErrManifestMismatch,
+			"the transfer try of account %s names a vault version that is not this signer's current one",
+			try.AccountID,
+		)
+	}
+
+	return version.Manifest, nil
 }

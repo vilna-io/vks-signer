@@ -149,6 +149,14 @@ func ProvideAttemptBindings(
 	return attemptBindings{accounts: accounts, versions: versions, materials: materials}
 }
 
+// ProvideTryBindings hands the native executor the reads the self-test of a
+// transfer try runs under: the try a self-test belongs to and the share the
+// node restored for it. The adapter carrying them is tryBindings in
+// bindings.go.
+func ProvideTryBindings(selfTests *postgres.SelfTestRepo, tries *postgres.TransferRepo) mpcattempt.TryBindings {
+	return tryBindings{selfTests: selfTests, tries: tries}
+}
+
 // ProvideMaterialCustody and ProvideAttestor split the signer custodian into
 // the two capabilities an attempt needs: the account-share surface, and the
 // two attestation signatures. Neither can reach the other's keys.
@@ -179,6 +187,7 @@ func ProvideAttemptExecution(
 	backend mpcattempt.MPC,
 	attempts mpcattempt.Attempts,
 	bindings mpcattempt.Bindings,
+	tries mpcattempt.TryBindings,
 	custody mpcattempt.MaterialCustody,
 	attestor mpcattempt.Attestor,
 	chains chain.Set,
@@ -188,6 +197,7 @@ func ProvideAttemptExecution(
 		Backend:  backend,
 		Attempts: attempts,
 		Bindings: bindings,
+		Tries:    tries,
 		Custody:  custody,
 		Identity: attestor,
 		Chains:   chains,

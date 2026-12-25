@@ -271,6 +271,80 @@ func (_c *MockAttemptExecution_RunSigning_Call) RunAndReturn(run func(ctx contex
 	return _c
 }
 
+// RunTrySelfTest provides a mock function for the type MockAttemptExecution
+func (_mock *MockAttemptExecution) RunTrySelfTest(ctx context.Context, request ActivationRequest) (ActivationResult, func(), error) {
+	ret := _mock.Called(ctx, request)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RunTrySelfTest")
+	}
+
+	var r0 ActivationResult
+	var r1 func()
+	var r2 error
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ActivationRequest) (ActivationResult, func(), error)); ok {
+		return returnFunc(ctx, request)
+	}
+	if returnFunc, ok := ret.Get(0).(func(context.Context, ActivationRequest) ActivationResult); ok {
+		r0 = returnFunc(ctx, request)
+	} else {
+		r0 = ret.Get(0).(ActivationResult)
+	}
+	if returnFunc, ok := ret.Get(1).(func(context.Context, ActivationRequest) func()); ok {
+		r1 = returnFunc(ctx, request)
+	} else {
+		if ret.Get(1) != nil {
+			r1 = ret.Get(1).(func())
+		}
+	}
+	if returnFunc, ok := ret.Get(2).(func(context.Context, ActivationRequest) error); ok {
+		r2 = returnFunc(ctx, request)
+	} else {
+		r2 = ret.Error(2)
+	}
+	return r0, r1, r2
+}
+
+// MockAttemptExecution_RunTrySelfTest_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RunTrySelfTest'
+type MockAttemptExecution_RunTrySelfTest_Call struct {
+	*mock.Call
+}
+
+// RunTrySelfTest is a helper method to define mock.On call
+//   - ctx context.Context
+//   - request ActivationRequest
+func (_e *MockAttemptExecution_Expecter) RunTrySelfTest(ctx any, request any) *MockAttemptExecution_RunTrySelfTest_Call {
+	return &MockAttemptExecution_RunTrySelfTest_Call{Call: _e.mock.On("RunTrySelfTest", ctx, request)}
+}
+
+func (_c *MockAttemptExecution_RunTrySelfTest_Call) Run(run func(ctx context.Context, request ActivationRequest)) *MockAttemptExecution_RunTrySelfTest_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		var arg0 context.Context
+		if args[0] != nil {
+			arg0 = args[0].(context.Context)
+		}
+		var arg1 ActivationRequest
+		if args[1] != nil {
+			arg1 = args[1].(ActivationRequest)
+		}
+		run(
+			arg0,
+			arg1,
+		)
+	})
+	return _c
+}
+
+func (_c *MockAttemptExecution_RunTrySelfTest_Call) Return(activationResult ActivationResult, fn func(), err error) *MockAttemptExecution_RunTrySelfTest_Call {
+	_c.Call.Return(activationResult, fn, err)
+	return _c
+}
+
+func (_c *MockAttemptExecution_RunTrySelfTest_Call) RunAndReturn(run func(ctx context.Context, request ActivationRequest) (ActivationResult, func(), error)) *MockAttemptExecution_RunTrySelfTest_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // NewMockCeremonies creates a new instance of MockCeremonies. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewMockCeremonies(t interface {

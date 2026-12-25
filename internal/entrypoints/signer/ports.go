@@ -5,6 +5,7 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
@@ -68,6 +69,10 @@ func (b mpcBackend) SignDigests(
 
 func (b mpcBackend) OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error) {
 	return b.backend.OwnPublicShare(ctx, material) //nolint:wrapcheck // the adapter's own wrapped error.
+}
+
+func (b mpcBackend) PublicKey(ctx context.Context, suite protocol.Suite, material mpc.Material) ([]byte, error) {
+	return b.backend.PublicKey(ctx, suite, material) //nolint:wrapcheck // the adapter's own wrapped error.
 }
 
 // nativeAttempts is the runtime's registry of live attempts as the executor's

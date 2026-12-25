@@ -31,6 +31,7 @@ type Execution struct {
 	backend  MPC
 	attempts Attempts
 	bindings Bindings
+	tries    TryBindings
 	custody  MaterialCustody
 	identity Attestor
 	chains   chain.Set
@@ -117,6 +118,9 @@ type MPC interface {
 	// OwnPublicShare reports the public part of this signer's own share, the
 	// compressed point its key attestation names. The material is borrowed.
 	OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error)
+	// PublicKey reports the account's public key held in the material, in
+	// the encoding of suite's key profile. The material is borrowed.
+	PublicKey(ctx context.Context, suite protocol.Suite, material mpc.Material) ([]byte, error)
 }
 
 // Bindings is what an adopted attempt runs under, as this signer committed it:
@@ -195,6 +199,7 @@ type ExecutionDependencies struct {
 	Backend  MPC
 	Attempts Attempts
 	Bindings Bindings
+	Tries    TryBindings
 	Custody  MaterialCustody
 	Identity Attestor
 	Chains   chain.Set
@@ -207,6 +212,7 @@ func NewExecution(deps ExecutionDependencies) *Execution {
 		backend:  deps.Backend,
 		attempts: deps.Attempts,
 		bindings: deps.Bindings,
+		tries:    deps.Tries,
 		custody:  deps.Custody,
 		identity: deps.Identity,
 		chains:   deps.Chains,
@@ -634,16 +640,16 @@ func materialBinding(material *account.Material) domainsigner.MaterialBinding {
 //
 // The two suites are a pair for a different reason. The framing carries no
 // suite at all, so there is no header claim to compare against; the second
-// statement is the material ROW's suite, which the AAD authenticates because
-// the share was sealed under it. material comes from the row this attempt
-// opened its share from, and passing it anywhere else -- the manifest read
+// statement is the suite of the ROW this attempt opened its share from, which
+// the AAD authenticates because the share was sealed under it. materialSuite
+// comes from that row, and passing it from anywhere else -- the manifest read
 // twice, say -- would make the comparison agree with itself and answer
 // nothing.
 func signRequest(
 	self ids.SignerID,
 	quorum []ids.SignerID,
 	committed commitment,
-	material *account.Material,
+	materialSuite protocol.Suite,
 	requests []chain.SigningRequest,
 ) mpc.SignDigestsRequest {
 	return mpc.SignDigestsRequest{
@@ -651,7 +657,7 @@ func signRequest(
 		Quorum:        quorum,
 		Version:       committed.vault,
 		Suite:         committed.account.Protocol.Suite,
-		MaterialSuite: material.Suite,
+		MaterialSuite: materialSuite,
 		Requests:      requests,
 	}
 }

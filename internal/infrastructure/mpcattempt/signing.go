@@ -71,7 +71,7 @@ func (e *Execution) RunSigning(ctx context.Context, request mpc.SigningRequest) 
 	// opened.Context, not ctx: the native call must outlive the
 	// announcement's own context (Open's doc).
 	signatures, err := e.backend.SignDigests(opened.Context,
-		signRequest(self.SignerID, request.Quorum, committed, material, signing.plan.Requests),
+		signRequest(self.SignerID, request.Quorum, committed, material.Suite, signing.plan.Requests),
 		share, opened.Transport)
 	if err != nil {
 		return none, release, werr.Wrapf(err, "running the transaction signature")

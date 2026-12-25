@@ -189,9 +189,12 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
 	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, materialRepo)
+	selfTestRepo := postgres.NewSelfTestRepo(handle)
+	transferRepo := postgres.NewTransferRepo(handle)
+	mpcattemptTryBindings := ProvideTryBindings(selfTestRepo, transferRepo)
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
-	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
+	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, mpcattemptTryBindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
 	historyRepo := postgres.NewHistoryRepo(handle)
 	historiesParams := ProvideHistoriesParams(manager, vaultRepo, vaultVersionRepo, accountRepo, historyRepo, custodian, chains, v)
@@ -200,7 +203,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		return nil, err
 	}
 	announcementresponderHistories := ProvideHistories(histories)
-	transferRepo := postgres.NewTransferRepo(handle)
 	ownShareRepo := postgres.NewOwnShareRepo(handle)
 	backupRepo := postgres.NewBackupRepo(handle)
 	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)

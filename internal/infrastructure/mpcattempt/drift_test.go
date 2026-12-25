@@ -9,6 +9,7 @@ import (
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
@@ -198,6 +199,10 @@ func (forgingBackend) CreateShare(
 }
 
 func (forgingBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte, error) { return nil, nil }
+
+func (forgingBackend) PublicKey(context.Context, protocol.Suite, mpc.Material) ([]byte, error) {
+	return nil, nil
+}
 
 func (b forgingBackend) SignDigests(
 	context.Context, mpc.SignDigestsRequest, mpc.Material, mpcattempt.Transport,
