@@ -200,11 +200,6 @@ func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 // announced share restore.
 func (s *session) takesRestores() bool { return s.restoreAnnounced && s.takesBackups() }
 
-// restoreClass reports whether class is a frame of a restore of a seat.
-func restoreClass(class pairing.BackupClass) bool {
-	return class == pairing.BackupClassRestoreRequest || class == pairing.BackupClassRestoreBundle
-}
-
 // offerTryAbort offers the hub's abort of an attempt to the backup lane as
 // the abort of a transfer try it may name. The MPC strand ends only the live
 // ceremonies it holds and does no database work for any other attempt, so a
@@ -215,8 +210,8 @@ func restoreClass(class pairing.BackupClass) bool {
 // read per abort frame the session delivers to the strand, for as long as
 // the hub sends them -- reads only, nothing stored or signed, since only an
 // abort that names a stored try exactly opens a unit, the one that drops
-// that try. No rule of the node waits for an
-// abort, so a dropped one costs nothing but the shortcut. The line a drop logs is throttled with the
+// that try. No rule of the node waits for an abort, so a dropped one costs
+// nothing but the shortcut. The line a drop logs is throttled with the
 // lane's budget (backupDrops) and names nothing the hub sent.
 func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
 	if abort == nil || !s.takesRestores() || !s.admits() {
@@ -255,7 +250,7 @@ func (s *session) admitBackup(frame *pairing.BackupFrame) {
 		return
 	}
 
-	if restoreClass(frame.Class) && !s.takesRestores() {
+	if frame.Class.Group() == pairing.BackupGroupRestore && !s.takesRestores() {
 		return
 	}
 

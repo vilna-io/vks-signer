@@ -337,3 +337,27 @@ func TestAnInventoryRequestHasItsOwnKeyAndTurn(t *testing.T) {
 	require.NotEqual(t, frame.Turn(), round.Turn())
 	require.NotEqual(t, frame.Turn(), restore.Turn())
 }
+
+// Every declared class belongs to one group, the one the session's gates and
+// log budgets read; a class this build does not declare belongs to none.
+func TestEveryBackupClassBelongsToOneGroup(t *testing.T) {
+	t.Parallel()
+
+	want := map[pairing.BackupClass]pairing.BackupGroup{
+		pairing.BackupClassRoundStart:       pairing.BackupGroupRound,
+		pairing.BackupClassShareBackups:     pairing.BackupGroupRound,
+		pairing.BackupClassRoundResult:      pairing.BackupGroupRound,
+		pairing.BackupClassTryAbort:         pairing.BackupGroupTryAbort,
+		pairing.BackupClassRestoreRequest:   pairing.BackupGroupRestore,
+		pairing.BackupClassRestoreBundle:    pairing.BackupGroupRestore,
+		pairing.BackupClassInventoryRequest: pairing.BackupGroupInventory,
+	}
+	require.Len(t, want, len(pairing.BackupClassValues()))
+
+	for _, class := range pairing.BackupClassValues() {
+		require.Equal(t, want[class], class.Group(), class.String())
+		require.True(t, class.Group().IsValid(), class.String())
+	}
+
+	require.False(t, pairing.BackupClass("undeclared").Group().IsValid())
+}

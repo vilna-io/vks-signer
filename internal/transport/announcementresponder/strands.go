@@ -370,7 +370,7 @@ func (s *session) handleBackup(
 // its window ends.
 func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason string) {
 	s.budgeted(s.refusalCounter(frame.Class), func() {
-		if !namesRound(frame.Class) {
+		if frame.Class.Group() != pairing.BackupGroupRound {
 			log.Warn().Str("class", frame.Class.String()).Str("reason", reason).
 				Msg("refusing a backup frame")
 
@@ -383,22 +383,19 @@ func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason string) {
 }
 
 // refusalCounter is the budget the refusals and failures of class are
-// logged within.
+// logged within, by the class's group. A class this build does not declare
+// has no group and is counted with the restore frames.
 func (s *session) refusalCounter(class pairing.BackupClass) *atomic.Int64 {
-	switch {
-	case namesRound(class):
+	switch class.Group() {
+	case pairing.BackupGroupRound:
 		return &s.backupRefusals
-	case class == pairing.BackupClassInventoryRequest:
+	case pairing.BackupGroupInventory:
 		return &s.inventoryRefusals
-	default:
+	case pairing.BackupGroupRestore, pairing.BackupGroupTryAbort:
 		return &s.restoreRefusals
 	}
-}
 
-// namesRound reports whether frames of class name a backup round.
-func namesRound(class pairing.BackupClass) bool {
-	return class == pairing.BackupClassRoundStart || class == pairing.BackupClassShareBackups ||
-		class == pairing.BackupClassRoundResult
+	return &s.restoreRefusals
 }
 
 func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
@@ -408,19 +405,20 @@ func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
 	}
 
 	s.budgeted(s.refusalCounter(frame.Class), func() {
-		switch {
-		case frame.Class == pairing.BackupClassTryAbort:
+		//nolint:exhaustive // a restore frame and a class this build does not declare share the default.
+		switch frame.Class.Group() {
+		case pairing.BackupGroupTryAbort:
 			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
 				Msg("handling a try abort failed, the try ends when it is replaced or its window ends")
-		case frame.Class == pairing.BackupClassInventoryRequest:
+		case pairing.BackupGroupInventory:
 			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
 				Msg("listing the copies of an account failed, the request is handled again when the hub sends it again")
-		case !namesRound(frame.Class):
-			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
-				Msg("handling a restore frame failed, it is handled again when the hub sends it again")
-		default:
+		case pairing.BackupGroupRound:
 			log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
 				Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
+		default:
+			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
+				Msg("handling a restore frame failed, it is handled again when the hub sends it again")
 		}
 	})
 }
