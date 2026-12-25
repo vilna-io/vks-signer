@@ -168,6 +168,8 @@ type steppedVaults struct {
 	call  int
 	held  bool
 	at    func(ctx context.Context) bool
+	// waited is set by at when it saw another unit wait on a lock.
+	waited bool
 }
 
 func (s *steppedVaults) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
@@ -190,8 +192,8 @@ func (s *steppedVaults) GetLockByVaultID(ctx context.Context, vaultID ids.VaultI
 }
 
 // The key attestation's unit takes the vault row and then the try row, as
-// the abort of the same try does. Held after its vault lock while the abort
-// asks for it, both finish and the abort deletes the attested try; held
+// the abort of the same try does. Held after its vault lock until the abort
+// is seen waiting on it, both finish and the abort deletes the attested try; held
 // before its vault lock until the abort finished, the unit finds the try
 // gone and answers try_gone. Neither order deadlocks.
 func TestAKeyAttestationAndATryAbortBothFinish(t *testing.T) {
@@ -251,13 +253,11 @@ func steppedAbort(t *testing.T, step unitStep) {
 		go abort()
 
 		if held {
-			// The abort now waits on the vault row this unit holds.
-			select {
-			case <-time.After(200 * time.Millisecond):
-				return true
-			case <-ctx.Done():
-				return false
-			}
+			// Go on only once the abort waits on the vault row this unit
+			// holds.
+			stepped.waited = awaitLockWait(ctx, made.a)
+
+			return stepped.waited
 		}
 
 		select {
@@ -278,9 +278,33 @@ func steppedAbort(t *testing.T, step unitStep) {
 
 	if held {
 		require.NotNil(t, outcome.KeyAttestation, "the unit that held the vault row did not attest")
+		require.True(t, stepped.waited, "the abort never waited on the vault row")
 	} else {
 		requireRefused(t, outcome, transfer.ReasonTryGone)
 	}
 
 	require.Zero(t, tryRows(t, made.a), "the abort left the try")
+}
+
+// awaitLockWait waits until a backend of party's database waits on a lock,
+// and reports whether one did before ctx ended. pg_locks shows every
+// backend's waits to every role, which pg_stat_activity's wait columns do
+// not; its database name does.
+func awaitLockWait(ctx context.Context, party *transfertest.Party) bool {
+	for {
+		var waiting bool
+
+		err := party.Database.Owner.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_locks AS l JOIN pg_stat_activity AS a ON a.pid = l.pid
+			WHERE NOT l.granted AND a.datname = current_database())`).Scan(&waiting)
+		if err == nil && waiting {
+			return true
+		}
+
+		select {
+		case <-time.After(10 * time.Millisecond):
+		case <-ctx.Done():
+			return false
+		}
+	}
 }

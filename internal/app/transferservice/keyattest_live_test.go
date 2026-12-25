@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -17,6 +18,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
@@ -319,6 +321,51 @@ func TestALayoutOneKeptHolderReadsItsShareOnce(t *testing.T) {
 	require.Equal(t, first.OwnPublicShare, second.OwnPublicShare)
 }
 
+// The own public share is cached as soon as it is read, before the try's
+// storing unit: a first-layout try aborted between the opening of the share
+// and that unit leaves the value cached, and the next try of the account
+// and epoch opens nothing.
+func TestAnAbortedTryLeavesTheShareItOpenedCached(t *testing.T) {
+	t.Parallel()
+
+	made := newIssuing(t, transfertest.LayoutOne)
+	params := made.world.TransfersParams(t, made.a)
+	custody := &keyCustody{Custody: params.Custody}
+	params.Custody = custody
+	plain := transfertest.Compose(t, params)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	first := manifestDoor(made.world.Manifest(1), 0)
+	manifest, err := artifacts.DecodeAccountManifest(first.Manifest)
+	require.NoError(t, err)
+
+	// The second vault lock is the key attestation's storing unit: the
+	// abort runs to its end before the unit asks for it.
+	stepped := &steppedVaults{VaultLocker: params.Vaults, call: 2, held: false}
+	stepped.at = func(context.Context) bool {
+		// The test's own context: the abort is a unit of its own, and the
+		// hook runs inside the storing unit's.
+		return plain.Abort(ctx, pairing.CeremonyAbort{
+			AttemptID: first.AttemptID, AccountID: made.world.Account.ID, AccountManifestHash: manifest.Hash(),
+		}) == nil
+	}
+
+	steppedParams := params
+	steppedParams.Vaults = stepped
+	outcome, err := transfertest.Compose(t, steppedParams).AdmitManifest(ctx, first)
+	require.NoError(t, err)
+	requireRefused(t, outcome, transfer.ReasonTryGone)
+
+	require.Equal(t, 1, custody.counts().opened)
+	require.Zero(t, keyAttestedEvents(t, made.a), "a try aborted before its unit was recorded")
+	require.Equal(t, 1, cachedShares(t, made.a), "the share read for the aborted try was not cached")
+
+	keyAttestationOf(t, made.world, made.a, admitManifest(t, plain, manifestDoor(made.world.Manifest(1), 0)))
+	require.Equal(t, 1, custody.counts().opened, "the next try opened the share again")
+}
+
 // A second-layout base whose record of the node's seat is the node's own
 // gives the own public share: nothing is opened, and the cache holds the
 // recorded value.
@@ -395,6 +442,40 @@ func TestASeatOfTheNodesIdWithOtherKeysIsRefused(t *testing.T) {
 			}
 		}
 	})
+
+	requireHolderMismatch(t, made)
+}
+
+// A base version that seats the node on another seat than its seat in the
+// target is no seat the node keeps, nor one it restores: holder_mismatch on
+// both doors, with nothing stored, signed or opened.
+func TestANodeOnAnotherSeatOfTheBaseIsRefused(t *testing.T) {
+	t.Parallel()
+
+	made := newIssuing(t, transfertest.LayoutTwo)
+
+	rebase(t, made.world, made.a, func(base *artifacts.AccountCertificate) {
+		var own, other int
+
+		for index, participant := range base.VaultManifest.Participants {
+			if participant.SignerID == made.a.ID.UUID() {
+				own = index
+			} else if participant.SignerID == made.b.ID.UUID() {
+				other = index
+			}
+		}
+
+		seats := base.VaultManifest.Participants
+		seats[own].Seat, seats[other].Seat = seats[other].Seat, seats[own].Seat
+	})
+
+	requireHolderMismatch(t, made)
+}
+
+// requireHolderMismatch checks that A refuses its manifest and a request
+// for N's seat with holder_mismatch, and stores, signs and opens nothing.
+func requireHolderMismatch(t *testing.T, made issuing) {
+	t.Helper()
 
 	transfers, custody := keyWatched(t, made.world, made.a)
 
@@ -476,8 +557,8 @@ func TestANewHolderAnswersNothingBeforeItsRestore(t *testing.T) {
 }
 
 // A new holder's try that holds its restore attestation and its restored
-// share but no key attestation, as an earlier build left it, is not
-// repaired: its manifest is answered with nothing and nothing is signed.
+// share while its key attestation columns are empty is not repaired: its
+// manifest is answered with nothing and nothing is signed.
 func TestANewHolderTryWithoutAKeyAttestationAnswersNothing(t *testing.T) {
 	t.Parallel()
 

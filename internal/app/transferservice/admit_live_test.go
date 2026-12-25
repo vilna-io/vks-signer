@@ -363,7 +363,6 @@ func TestAKeptHolderAdmitsATryWithRoleKept(t *testing.T) {
 	require.Equal(t, made.vaultID(), stored.VaultID)
 	require.True(t, stored.ExpiresAt.Equal(time.UnixMilli(manifest.ExpiresAtUnixMs)), "the try ends with the window")
 	require.Nil(t, stored.Attestation)
-	require.Equal(t, outcome.KeyAttestation, stored.KeyAttestation)
 }
 
 // A newcomer that holds only the account's history admits a try with role

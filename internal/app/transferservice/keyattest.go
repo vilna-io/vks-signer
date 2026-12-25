@@ -36,10 +36,11 @@ type keptBase struct {
 //
 // For role kept it reads the try back by its attempt, judges the node's
 // standing in it and the base in one consistent read, reads the own public
-// share, signs the attestation outside any unit and stores it in a unit of
+// share and caches it in a unit of its own when it did not come from the
+// cache, signs the attestation outside any unit and stores it in a unit of
 // its own: the vault row, then the try row, judged again on what the unit
-// reads, then the cache of the own public share and the audit chain. No
-// share is opened before the checks against the node's own rows passed.
+// reads, then the audit chain. No share is opened before the checks against
+// the node's own rows passed.
 func (t *Transfers) keyAttestation(ctx context.Context, try transfer.Try) (*transfer.Signed, transfer.Reason, error) {
 	stored, found, err := t.tries.TryByAttempt(ctx, try.AttemptID)
 	if err != nil {
@@ -71,9 +72,16 @@ func (t *Transfers) attestCarried(ctx context.Context, stored transfer.Try) (*tr
 		return nil, reason, err
 	}
 
-	share, err := t.ownPublicShare(ctx, ground.material, ground.base, stored.OwnSeat, self)
+	share, read, err := t.ownPublicShare(ctx, ground.material, ground.base, stored.OwnSeat, self)
 	if err != nil {
 		return nil, "", err
+	}
+
+	if read {
+		reason, err = t.cacheOwnShare(ctx, ground.material, share)
+		if err != nil || reason != "" {
+			return nil, reason, err
+		}
 	}
 
 	now := t.now()
@@ -191,29 +199,80 @@ func heldOnBase(held *account.Account, try transfer.Try) bool {
 // of the seat when it is the node's own statement -- its signer id, its
 // seat and its identity key the node's -- which the node signed from this
 // share at key generation; else read from the share itself, opened once
-// under the row's own binding and zeroed however the read ends. The caller
-// caches what it is given in the unit that stores the attestation, so a
-// later try of the account and epoch opens nothing.
+// under the row's own binding and zeroed however the read ends. read is set
+// when the value did not come from the cache: the caller caches it before
+// anything else can end the try, so a later try of the account and epoch
+// opens nothing.
 func (t *Transfers) ownPublicShare(
 	ctx context.Context,
 	material *account.Material,
 	base *artifacts.AccountCertificate,
 	seat string,
 	self domainsigner.Identity,
-) ([]byte, error) {
+) ([]byte, bool, error) {
 	cached, found, err := t.shares.Get(ctx, material.AccountID, material.KeyEpoch)
 	if err != nil {
-		return nil, werr.Wrapf(err, "reading the cached own public share")
+		return nil, false, werr.Wrapf(err, "reading the cached own public share")
 	}
 
 	if found {
-		return cached, nil
+		return cached, false, nil
 	}
 
 	if recorded, own := ownRecord(base, seat, self); own {
-		return recorded, nil
+		return recorded, true, nil
 	}
 
+	public, err := t.readOwnShare(ctx, material)
+
+	return public, err == nil, err
+}
+
+// cacheOwnShare caches share as the own public share of material's account
+// and key epoch, in a unit of its own, as soon as it is read and before the
+// attestation is signed or stored: a try ended meanwhile, by its abort or
+// its replacement, leaves the value cached, so no later try of the account
+// and epoch opens the share again. own_public_shares is a leaf that refers
+// only to key_material, so the unit takes no lock of the vault, the try or
+// the audit chain and no lock order changes. A share row no longer stored
+// is base_moved, and nothing is cached or signed; the signer process
+// deletes no key_material row, so this is defence only. A value cached
+// already stays as it is.
+func (t *Transfers) cacheOwnShare(
+	ctx context.Context, material *account.Material, share []byte,
+) (transfer.Reason, error) {
+	var reason transfer.Reason
+
+	err := t.manager.DoOutermost(ctx, func(ctx context.Context) error {
+		_, found, err := t.materials.GetByAccountIDAndKeyEpoch(ctx, material.AccountID, material.KeyEpoch)
+		if err != nil {
+			return werr.Wrapf(err, "reading the share the own public share belongs to")
+		}
+
+		if !found {
+			reason = transfer.ReasonBaseMoved
+
+			return nil
+		}
+
+		err = t.shares.Put(ctx, material.AccountID, material.KeyEpoch, share, t.now())
+		if err != nil {
+			return werr.Wrapf(err, "caching the own public share")
+		}
+
+		return nil
+	})
+	if err != nil {
+		return "", werr.Wrapf(err, "caching the own public share")
+	}
+
+	return reason, nil
+}
+
+// readOwnShare reads the public part of the share of material from the
+// share itself, opened under the row's own binding and zeroed however the
+// read ends.
+func (t *Transfers) readOwnShare(ctx context.Context, material *account.Material) ([]byte, error) {
 	sealed, err := secret.DecodeSealed(material.SealedBytes)
 	if err != nil {
 		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding the sealed share")
@@ -318,12 +377,12 @@ func (t *Transfers) keyAttestationLocked(
 		return locked.KeyAttestation, "", nil
 	}
 
-	ground, reason, err := t.judgeKept(ctx, *locked, self, memory)
+	_, reason, err := t.judgeKept(ctx, *locked, self, memory)
 	if err != nil || reason != "" {
 		return nil, reason, err
 	}
 
-	err = t.putKeyAttestation(ctx, try, ground.material.KeyEpoch, signed, share)
+	err = t.putKeyAttestation(ctx, try, signed, share)
 	if err != nil {
 		return nil, "", err
 	}
@@ -347,12 +406,12 @@ func (t *Transfers) keyAttestationBack(ctx context.Context, try transfer.Try) (*
 	return back.KeyAttestation, nil
 }
 
-// putKeyAttestation stores try's key attestation, caches share as the own
-// public share of the base's key epoch, and records the attestation on the
+// putKeyAttestation stores try's key attestation and records it on the
 // audit chain once per fact, filed under the account in the vault: a kept
-// holder holds the account row.
+// holder holds the account row. share is the own public share it attests,
+// cached already.
 func (t *Transfers) putKeyAttestation(
-	ctx context.Context, try transfer.Try, baseEpoch int64, signed transfer.Signed, share []byte,
+	ctx context.Context, try transfer.Try, signed transfer.Signed, share []byte,
 ) error {
 	now := t.now()
 
@@ -363,11 +422,6 @@ func (t *Transfers) putKeyAttestation(
 
 	if !attested {
 		return werr.Wrapf(errorz.StorageFailure, "a key attestation the try row lock showed absent was not stored")
-	}
-
-	err = t.shares.Put(ctx, try.AccountID, baseEpoch, share, now)
-	if err != nil {
-		return werr.Wrapf(err, "caching the own public share")
 	}
 
 	_, err = t.auditor.AppendIfAbsent(ctx, audit.AccountInVault(try.VaultID, try.AccountID),

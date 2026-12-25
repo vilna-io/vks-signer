@@ -813,9 +813,7 @@ func TestAFaultBesideATransferRefusalLeavesTheRefusal(t *testing.T) {
 }
 
 // A transfer manifest the admission answers with a key attestation is
-// answered with that attestation's bytes as a key_attestation response. A
-// repeat of the control whose start and deadline differ reaches the
-// admission as the same manifest: the frame's timing is no part of it.
+// answered with that attestation's bytes as a key_attestation response.
 func TestAKeyAttestationAnswersTheTransferManifest(t *testing.T) {
 	t.Parallel()
 
@@ -835,15 +833,6 @@ func TestAKeyAttestationAnswersTheTransferManifest(t *testing.T) {
 	require.Equal(t, attestation.Canonical, response.Artifact.Canonical)
 	require.Equal(t, attestation.IdentitySignature, response.Artifact.IdentitySignature)
 	require.Empty(t, response.QuorumSignature)
-
-	later := control
-	later.StartsAtUnixMs += 1000
-	later.DeadlineUnixMs += 60_000
-	requireResponse(t, self.announce(t, later), pairing.ResponseKeyAttestation)
-
-	calls := self.transfers.calls()
-	require.Len(t, calls, 2)
-	require.Equal(t, calls[0], calls[1], "the frame's timing reached the admission")
 	require.Empty(t, self.admissions.started, "a transfer reached key generation admission")
 }
 

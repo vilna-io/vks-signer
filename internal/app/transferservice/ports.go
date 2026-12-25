@@ -163,9 +163,10 @@ type RestoreStore interface {
 }
 
 // OwnShares caches the node's own public share of an account at the key
-// epoch of its material, read once. Put runs inside the caller's unit, after
-// the try row lock, and stores nothing when a value is cached already, which
-// stays as it is; Get reads the cached value, false when there is none.
+// epoch of its material, read once. Put runs inside the caller's unit, which
+// takes no other lock, and stores nothing when a value is cached already,
+// which stays as it is; Get reads the cached value, false when there is
+// none.
 //
 // Implemented by internal/infrastructure/postgres.OwnShareRepo.
 type OwnShares interface {
