@@ -913,6 +913,7 @@ func TestASecondSuccessfulRestoreReplacesTheShare(t *testing.T) {
 	require.Equal(t, uint64(1), share.KeyEpoch)
 	require.Nil(t, storedTry(t, r.n, accountID, 2).Attestation, "the replaced share's try kept its attestation")
 	require.Equal(t, 2, shareEvents(t, r.n), "a restore of the same facts was recorded again")
+	require.Equal(t, 2, keyAttestedEvents(t, r.n), "a key attestation of the same facts was recorded again")
 }
 
 // ── the new holder's key attestation ─────────────────────────────────────
@@ -1314,6 +1315,29 @@ func TestARestoreFromALayoutOneCertificateComparesTheCopysShare(t *testing.T) {
 
 	refused := r.attestationOf(t, restoreWith(t, transfers, bundle))
 	require.Equal(t, artifacts.RestoreAttestationBackupInvalid, refused.Refusal)
+}
+
+// For an account certified in the first layout, which records no own public
+// share for the seat, the restored key attestation names the copy's own
+// public share, the one the restore attestation carries.
+func TestALayoutOneRestoreAttestsTheCopysShareAsTheKeys(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutOne)
+
+	stored := storedCopy(t, r.a, r.backupHash)
+	copied, err := artifacts.DecodeShareBackup(stored.Canonical)
+	require.NoError(t, err)
+
+	try := r.open(t, 1)
+	attestation := r.attestationOf(t, restoreWith(t, r.world.Transfers(t, r.n), r.honest(t, try)))
+	require.Empty(t, attestation.Refusal)
+
+	key := r.storedKeyAttestation(t, 1)
+	require.Equal(t, artifacts.KeyOriginRestored, key.Origin)
+	require.Equal(t, copied.OwnPublicShare, key.OwnPublicShare)
+	require.Equal(t, attestation.OwnPublicShare, key.OwnPublicShare)
+	require.Equal(t, r.seat, key.Seat)
 }
 
 // markRestored sets or clears N's mark of the vault as restored from a

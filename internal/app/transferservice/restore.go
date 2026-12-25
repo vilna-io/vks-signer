@@ -874,12 +874,12 @@ func (t *Transfers) refuseRestore(
 // it and this try's row, both rows of the account in key epoch order, and
 // stores only while the try is the one the bundle matched, the target is
 // still the node's current final version on the try's seat, and the try has
-// no attestation yet. An attestation stored meanwhile is answered instead. A restored share
-// replaces the account's previous one, whose try loses both its
-// attestations with it, and is recorded on the audit chain once per
-// account, target version, key epoch, seat and copy; its key attestation
-// once per fact of KeyAttestedKey. The answer is read back from the try's
-// row.
+// no attestation yet. An attestation stored meanwhile is answered instead.
+// A restored share replaces the account's previous one, whose try loses
+// both its attestations with it, and is recorded on the audit chain once
+// per account, target version, key epoch, seat and copy; its key
+// attestation once per fact of KeyAttestedKey. The answer is read back from
+// the try's row.
 func (t *Transfers) storeRestore(
 	ctx context.Context, r restoring, attestation transfer.Signed, restored *restoredSeat, now time.Time,
 ) (transfer.Outcome, error) {
