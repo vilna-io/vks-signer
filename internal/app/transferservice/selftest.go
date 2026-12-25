@@ -294,8 +294,8 @@ type testLook struct {
 
 // decodeChallenge decodes the request's challenge within its bound and
 // refuses one that names a key epoch no try can be stored under, or another
-// attempt than the frame. A request without
-// a deadline is refused before anything is read.
+// attempt than the frame. A request without a deadline is refused before
+// anything is read.
 func decodeChallenge(req SelfTestRequest) (*artifacts.ActivationChallenge, transfer.Reason) {
 	if req.DeadlineUnixMs <= 0 {
 		return nil, transfer.ReasonDeadlineMissing

@@ -1050,3 +1050,30 @@ func TestARowGoneBeforeItsRepeatIsJudgedAgain(t *testing.T) {
 	require.True(t, vanishing.vanished, "the try was not deleted before the read back")
 	requireTestSilent(t, admitted, transfer.ReasonTryNotYet)
 }
+
+// A request whose row another unit stored meanwhile, and which went with a
+// try replaced under the same manifest by the time it is read back, would be
+// adopted again under the replacement: it is left unanswered instead, and
+// nothing is stored, for the hub's repeat to adopt.
+func TestARowGoneWithAReplacedTryIsLeftForTheRepeat(t *testing.T) {
+	t.Parallel()
+
+	trial := newSelfTesting(t)
+	vanishing := &vanishingSelfTests{
+		SelfTestStore: postgres.NewSelfTestRepo(trial.a.Worker), mu: sync.Mutex{}, put: false, vanished: false,
+		vanish: func() {
+			replacement := manifestDoor(trial.try.manifest, trial.world.Account.Certificate.KeyEpoch)
+			outcome := admitManifest(t, trial.world.Transfers(t, trial.a), replacement)
+			require.Nil(t, outcome.Refusal, "the replacement try was refused")
+		},
+	}
+
+	selfTests := selfTestsOf(t, trial.a, selfTestSeams{
+		live: nil, vaults: nil, tries: nil, selfTests: vanishing, now: nil,
+	})
+	admitted := admitTest(t, selfTests, trial.requestFor(t, trial.quorums(t, trial.a)[0], nil))
+
+	require.True(t, vanishing.vanished, "the try was not replaced before the read back")
+	requireTestSilent(t, admitted, transfer.ReasonTryNotYet)
+	require.Zero(t, selfTestRows(t, trial.a), "a request left for the repeat stored a self-test")
+}
