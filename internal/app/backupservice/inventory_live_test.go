@@ -20,6 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 )
 
 // An inventory names the copies the node holds of the asked account in the
@@ -116,6 +117,27 @@ func TestANonMemberGetsNoInventory(t *testing.T) {
 		"a vault the node holds no row of": {ids.VaultID(uuid.Must(uuid.NewV7())), replacedAccount},
 	} {
 		list, reason, err := live.rounds(t, time.Now).Inventory(t.Context(), asked.vaultID, asked.accountID)
+		require.NoError(t, err, name)
+		require.Nil(t, list, "%s: a list was answered", name)
+		require.Equal(t, transfer.ReasonNotMember, reason, name)
+	}
+}
+
+// A node that holds only a pending version of a vault, and no final one,
+// holds no seat there: it answers no list, not even an empty one, for a
+// first version its managers have not decided and for a later version that
+// would seat the node while it is still joining. (It cannot hold a copy
+// there either: copies are stored only under a vault's final version.)
+func TestANodeWithOnlyAPendingVersionGetsNoInventory(t *testing.T) {
+	t.Parallel()
+
+	live := newNode(t)
+
+	for name, vaultID := range map[string]ids.VaultID{
+		"an undecided first version":  live.firstVersion(t, backuptest.StoreInvited),
+		"a vault the node is joining": live.joining(t),
+	} {
+		list, reason, err := live.rounds(t, time.Now).Inventory(t.Context(), vaultID, newAccountID())
 		require.NoError(t, err, name)
 		require.Nil(t, list, "%s: a list was answered", name)
 		require.Equal(t, transfer.ReasonNotMember, reason, name)

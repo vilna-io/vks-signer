@@ -71,10 +71,12 @@ func (r *Rounds) Inventory(
 	}
 }
 
-// listsCopies reports whether the node lists the copies it holds of a vault,
-// on its own memory of it: it did not give its seat up, and its current
-// final version seats it. Unlike taking part in a round, a vault marked as
-// restored from a backup is listed.
+// listsCopies reports whether the node holds a seat in the vault on its own
+// memory of it, which is when it lists the copies it holds of the vault: it
+// did not give its seat up, and its current final version seats it. A
+// memory the domain does not understand has no current final version and
+// answers false. Unlike taking part in a round (seatedMember), a vault
+// marked as restored from a backup is listed.
 func listsCopies(memory vault.Memory, self ids.SignerID) bool {
 	if memory.Vault == nil || memory.Vault.Membership != vault.MembershipMember {
 		return false

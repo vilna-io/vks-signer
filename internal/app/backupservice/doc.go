@@ -5,7 +5,8 @@
 // publishes the node's encrypted, signed copy of its own share, Verify checks
 // the holders' copies and attests those that pass, and Confirm confirms a
 // round from every holder's attestation and only then deletes the older
-// copies it replaces. Nothing here decrypts a copy.
+// copies it replaces. Nothing here decrypts a copy: restoring a seat's share
+// from the copies is the transfer service's (transferservice).
 //
 // The hub is not trusted, and nothing it says makes the node issue a key or
 // take part: the node acts only under its own current final version of the

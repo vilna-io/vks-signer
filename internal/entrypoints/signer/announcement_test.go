@@ -55,9 +55,9 @@ func TestTheBuildVersionMapsToTheAnnouncedRelease(t *testing.T) {
 	}
 }
 
-// The capability list is the five actions and share backups, plus one family
-// capability for each family this build serves. The Solana stub is in the
-// chain set and serves nothing, so it announces nothing.
+// The capability list is the five actions, share backups and share restore,
+// plus one family capability for each family this build serves. The Solana
+// stub is in the chain set and serves nothing, so it announces nothing.
 func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
 	t.Parallel()
 
@@ -68,6 +68,7 @@ func TestTheAnnouncedCapabilitiesFollowTheServedFamilies(t *testing.T) {
 		"account.activate.v1",
 		"account.backup.v1",
 		"account.dkg.v1",
+		"account.restore.v1",
 		"family.bitcoin.v1",
 		"family.evm.v1",
 		"family.tron.v1",
@@ -115,6 +116,7 @@ func TestTheAnnouncementFollowsTheChainSetItIsGiven(t *testing.T) {
 		"account.activate.v1",
 		"account.backup.v1",
 		"account.dkg.v1",
+		"account.restore.v1",
 		"family.evm.v1",
 		"transaction.sign.v1",
 		"vault.accept.v1",
@@ -147,6 +149,7 @@ func TestTheHelloAnnouncesVaultRevision(t *testing.T) {
 		support.AccountActivateV1,
 		support.AccountBackupV1,
 		support.AccountDKGV1,
+		support.AccountRestoreV1,
 		"family.bitcoin.v1",
 		"family.evm.v1",
 		"family.tron.v1",
@@ -155,9 +158,9 @@ func TestTheHelloAnnouncesVaultRevision(t *testing.T) {
 	}, others)
 }
 
-// The hello announces share backups once, in its sorted place, and promises
-// no share restore: the node answers the restore frames as unsupported.
-func TestTheAnnouncementCarriesAccountBackup(t *testing.T) {
+// The hello announces share backups and share restore, each once and in its
+// sorted place: the node takes the backup rounds and the restore frames.
+func TestTheAnnouncementCarriesShareBackupsAndRestore(t *testing.T) {
 	t.Parallel()
 
 	announcement, err := ProvideAnnouncement("v1.2.3", ProvideChainSet())
@@ -166,8 +169,10 @@ func TestTheAnnouncementCarriesAccountBackup(t *testing.T) {
 	require.True(t, slices.IsSorted(announcement.Capabilities), "the capabilities are not in ascending order")
 	require.Equal(t, 1, countOf(announcement.Capabilities, support.AccountBackupV1),
 		"the hello must announce share backups exactly once")
-	require.NotContains(t, announcement.Capabilities, support.AccountRestoreV1)
+	require.Equal(t, 1, countOf(announcement.Capabilities, support.AccountRestoreV1),
+		"the hello must announce share restore exactly once")
 	require.True(t, announcement.AnnouncesShareBackups())
+	require.True(t, announcement.AnnouncesShareRestore())
 }
 
 // The backup plane takes part in share backups because the build's hello

@@ -460,14 +460,20 @@ func TestBackupRefusalsAreLoggedWithinABudget(t *testing.T) {
 	close(release)
 	session.awaitHandled(t)
 
+	// A refusal is logged after its handler returned, so a line may still
+	// be on its way when awaitHandled does: each count is waited for before
+	// it is held exact.
 	send(98)
-	require.Equal(t, 8, lines("refusing a backup frame"),
-		"a flood of drops silenced the refusals, or they were not logged within their budget")
+	require.Eventually(t, func() bool { return lines("refusing a backup frame") >= 8 }, patience, tick/2,
+		"a flood of drops silenced the refusals")
+	require.Equal(t, 8, lines("refusing a backup frame"), "the refusals were not logged within their budget")
 	require.Zero(t, lines("keeps sending backup frames"))
 
 	send(1024 - 100)
+	require.Eventually(t, func() bool { return lines("keeps sending backup frames") >= 1 }, patience, tick/2,
+		"the 1024th refusal was not reported")
 	require.Equal(t, 8, lines("refusing a backup frame"))
-	require.Equal(t, 1, lines("keeps sending backup frames"), "the 1024th refusal was not reported")
+	require.Equal(t, 1, lines("keeps sending backup frames"), "the 1024th refusal was reported more than once")
 
 	for line := range strings.SplitSeq(logs.String(), "\n") {
 		require.NotContains(t, line, hostileBytes, "a log line echoes the bytes the hub sent")

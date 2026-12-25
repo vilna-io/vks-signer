@@ -122,7 +122,7 @@ func backupRoundThroughASession(
 	hello := relay.ReceiveHello(t)
 	require.NoError(t, relaytest.VerifySignerHello(hello, self.Identity.IdentityPublicKey))
 	require.Contains(t, hello.GetCapabilities(), string(support.AccountBackupV1))
-	require.NotContains(t, hello.GetCapabilities(), string(support.AccountRestoreV1))
+	require.Contains(t, hello.GetCapabilities(), string(support.AccountRestoreV1))
 
 	relay.Send(t, relaytest.HubHelloFrame(session.hub.hello(self.ID, hello.GetHubNonce()).sign(t)))
 	session.awaitStatus(t, announcementresponder.StatusConnected)
@@ -259,32 +259,53 @@ func certifiedChains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Fami
 
 // composedBackupPlane is the backup plane as the signer process composes it,
 // through the entrypoint's own providers, over database under the signer
-// process's role, with self's backend and custodian. It takes no part in
-// transfers: it is composed without them, and without share restore.
+// process's role, with self's backend and custodian, under announcement.
 func composedBackupPlane(
 	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
 ) *workersannouncementresponder.BackupPlane {
 	t.Helper()
 
-	parts := composedBackups(t, database, self)
-
-	return workersannouncementresponder.NewBackupPlane(
-		entrypoint.ProvideBackupPlaneParams(parts.rounds, parts.keys, nil, nil, announcement, false, parts.now))
+	return composedNodeOf(t, database, self, announcement).plane
 }
 
-// composedRestorePlane is composedBackupPlane taking part in transfers, as
-// the signer process composes them, under a build that announces share
-// restore.
-func composedRestorePlane(
+// composedNode is what a session of one node reaches in the worker, as the
+// signer process composes it: the backup plane, and the control reactions
+// as far as a transfer's account manifest takes them.
+type composedNode struct {
+	plane   *workersannouncementresponder.BackupPlane
+	control announcementresponder.ControlReactions
+}
+
+// composedNodeOf composes the node's backup rounds, recovery keys and
+// transfers over database under the signer process's role, with self's
+// backend and custodian, and hands one transfer service to the backup plane
+// and to the worker, as the signer process does. The worker is the
+// product's, composed with what an account manifest of a transfer reaches:
+// the transfers, an empty registry of live attempts and whether
+// announcement names share restore. A control of another class is not
+// this composition's to answer.
+func composedNodeOf(
 	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
-) *workersannouncementresponder.BackupPlane {
+) composedNode {
 	t.Helper()
 
 	parts := composedBackups(t, database, self)
 	transfers := composedTransfers(t, parts.handle, self, parts.auditChain, parts.now)
+	restore := entrypoint.ProvideRestoreAnnounced(announcement)
 
-	return workersannouncementresponder.NewBackupPlane(entrypoint.ProvideBackupPlaneParams(parts.rounds, parts.keys,
-		entrypoint.ProvideTransfers(transfers), entrypoint.ProvideRestores(transfers), announcement, true, parts.now))
+	plane := workersannouncementresponder.NewBackupPlane(entrypoint.ProvideBackupPlaneParams(parts.rounds, parts.keys,
+		entrypoint.ProvideTransfers(transfers), entrypoint.ProvideRestores(transfers), announcement, restore,
+		parts.now))
+
+	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
+		Transfers:        entrypoint.ProvideTransfers(transfers),
+		Relay:            workersannouncementresponder.NewRelay(nil, nil, parts.now),
+		Chains:           entrypoint.ProvideChainSet(),
+		Now:              parts.now,
+		RestoreAnnounced: restore,
+	})
+
+	return composedNode{plane: plane, control: announcementresponder.ProvideControlReactions(worker)}
 }
 
 // backupParts are the pieces of a composed backup plane.

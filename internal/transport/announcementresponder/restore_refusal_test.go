@@ -70,7 +70,7 @@ func connectedWithRestores(t *testing.T) (*relaytest.Relay, *harness) {
 	database := pgtest.New(t, migrationsFromHere)
 	announcement := restoreAnnouncement()
 
-	relay, session := connectedWithPlane(t, self, composedRestorePlane(t, database, self, announcement), announcement)
+	relay, session := connectedWithPlane(t, self, composedBackupPlane(t, database, self, announcement), announcement)
 
 	return relay, session
 }
@@ -84,9 +84,24 @@ func connectedWithPlane(
 ) (*relaytest.Relay, *harness) {
 	t.Helper()
 
+	return connectedWith(t, self, plane, nil, announcement)
+}
+
+// connectedWith is connectedWithPlane with control as the session's control
+// reactions; nil leaves the harness's own.
+func connectedWith(
+	t *testing.T, self backuptest.Party, plane *workersannouncementresponder.BackupPlane,
+	control announcementresponder.ControlReactions, announcement pairing.Announcement,
+) (*relaytest.Relay, *harness) {
+	t.Helper()
+
 	relay := relaytest.Start(t)
 
 	session := newHarness(t, nil, nil)
+	if control == nil {
+		control = session.controls
+	}
+
 	session.pairings.endpoint = relay.Address()
 	session.pairings.appear()
 	session.expectSession(t)
@@ -96,7 +111,7 @@ func connectedWithPlane(
 		Pairings:     session.pairings,
 		Transactions: &passthroughTransactions{inside: atomic.Int64{}},
 		Identity:     announcementresponder.ProvideSessionIdentity(self.Custodian),
-		Control:      session.controls,
+		Control:      control,
 		MPC:          session.mpc,
 		Drain:        session.drain,
 		Settings:     session.settings,
