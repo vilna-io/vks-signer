@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
@@ -25,6 +26,7 @@ import (
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
@@ -213,6 +215,19 @@ func (r *restoring) resignedCopy(
 		Account: r.world.Account, RoundID: ids.RoundID(decoded.RoundID), Seat: seat, Share: nil, LabelSeat: "",
 		Change: change, CreatedAt: time.Now().UTC(),
 	})
+}
+
+// resigned is signed, a part that keeps naming its issuer and every value it
+// names, under the signature sign makes over it in place of the issuer's.
+func resigned(
+	t *testing.T, signed pairing.SignedArtifact, sign func(*artifacts.ShareRestorePart) []byte,
+) pairing.SignedArtifact {
+	t.Helper()
+
+	part, err := artifacts.DecodeShareRestorePart(signed.Canonical)
+	require.NoError(t, err)
+
+	return pairing.SignedArtifact{Canonical: bytes.Clone(signed.Canonical), IdentitySignature: sign(part)}
 }
 
 // seatOf is party's seat in the first version.
@@ -696,9 +711,29 @@ func bundleRefusals(t *testing.T, r *restoring) []bundleRefusal {
 			change: func(_ *testing.T, _ *restoring, _ opened, b *pairing.RestoreBundle) {
 				b.Parts = []pairing.SignedArtifact{b.Parts[0], b.Parts[0]}
 			}},
-		{name: "a part under another key than the issuer's", code: artifacts.RestoreAttestationPartsInconsistent,
-			change: func(_ *testing.T, _ *restoring, _ opened, b *pairing.RestoreBundle) {
-				b.Parts[1].IdentitySignature = b.Parts[0].IdentitySignature
+		{name: "B's part signed by another holder", code: artifacts.RestoreAttestationPartsInconsistent,
+			change: func(t *testing.T, r *restoring, _ opened, b *pairing.RestoreBundle) {
+				t.Helper()
+				b.Parts[1] = resigned(t, b.Parts[1], func(part *artifacts.ShareRestorePart) []byte {
+					signature, err := keyprotector.SignRestorePartAsForTest(t.Context(), r.a.Custodian, *part)
+					require.NoError(t, err)
+
+					return signature
+				})
+			}},
+		{name: "B's part signed by a key in no lineage", code: artifacts.RestoreAttestationPartsInconsistent,
+			change: func(t *testing.T, _ *restoring, _ opened, b *pairing.RestoreBundle) {
+				t.Helper()
+
+				_, private, err := identity.Generate(rand.Reader)
+				require.NoError(t, err)
+
+				b.Parts[1] = resigned(t, b.Parts[1], func(part *artifacts.ShareRestorePart) []byte {
+					signature, signErr := identity.Sign(private, canonical.DomainShareRestorePart, part.Canonical())
+					require.NoError(t, signErr)
+
+					return signature
+				})
 			}},
 		{name: "a corrupted part", code: artifacts.RestoreAttestationPartsInconsistent, opens: true,
 			change: func(t *testing.T, r *restoring, try opened, b *pairing.RestoreBundle) {
@@ -1287,4 +1322,61 @@ func TestACopyOfAnotherSeatRuleIsRefused(t *testing.T) {
 
 	require.False(t, transferservice.TakesCopyVersion(memory, target, base, fmt.Sprintf("sha256:%064x", 7)),
 		"a copy of a version off the chain was taken")
+}
+
+// A delivery of a bundle N answered gets the stored attestation back byte
+// for byte, whatever N's standing became since: after the try's window, and
+// after the vault is marked restored. One that was past the match when
+// another delivery stored the attestation, and reaches the unit after the
+// window ended, gets the same bytes; nothing new is stored or signed.
+func TestAnAnsweredBundleIsAnsweredAgainWhateverTheStanding(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+	try := r.open(t, 1)
+	bundle := r.honest(t, try)
+
+	first := restoreWith(t, r.world.Transfers(t, r.n), bundle)
+	require.Empty(t, r.attestationOf(t, first).Refusal)
+
+	late := r.world.TransfersParams(t, r.n)
+	late.Now = func() time.Time { return time.Now().Add(2 * time.Hour).UTC() }
+	require.Equal(t, first.Attestation, restoreWith(t, transfertest.Compose(t, late), bundle).Attestation,
+		"a bundle after the window was not answered from storage")
+
+	r.markRestored(t, true)
+	require.Equal(t, first.Attestation, restoreWith(t, r.world.Transfers(t, r.n), bundle).Attestation,
+		"a bundle after the mark was not answered from storage")
+	r.markRestored(t, false)
+
+	try = r.open(t, 1)
+	bundle = r.honest(t, try)
+
+	var stored transfer.Outcome
+
+	nested := false
+	watched := r.watchN(t, func(_ *restoreLibrary, custody *restoreCustody) {
+		custody.opened = func() {
+			if nested {
+				return
+			}
+
+			nested = true
+
+			// Another delivery stores the attestation while this one is
+			// past the match, and then the try's window ends.
+			stored = restoreWith(t, r.world.Transfers(t, r.n), bundle)
+
+			_, err := r.n.Database.Owner.Exec(context.WithoutCancel(t.Context()),
+				"UPDATE transfer_tries SET expires_at = $1 WHERE attempt_id = $2",
+				time.Now().Add(-time.Second), try.attemptID.UUID())
+			require.NoError(t, err)
+		}
+	})
+
+	outcome := restoreWith(t, watched.transfers, bundle)
+	require.Empty(t, r.attestationOf(t, stored).Refusal)
+	require.Equal(t, stored.Attestation, outcome.Attestation, "the unit did not answer the stored attestation")
+	require.Equal(t, 1, count(t, r.n, "SELECT count(*) FROM restored_shares"))
+	requireAllZero(t, watched.secrets())
 }

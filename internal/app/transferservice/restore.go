@@ -870,14 +870,17 @@ func (t *Transfers) restoreLocked(
 		return refusedWith(reason), err
 	}
 
+	// An attestation stored meanwhile is answered as the lock-free path
+	// answers it, whatever the node's standing became: it repeats what the
+	// node said, and nothing new is stored or signed.
+	if stored.Attestation != nil {
+		return attestedWith(*stored.Attestation), nil
+	}
+
 	// Judged again on what the unit reads under its locks, the try's window
 	// as the stored row has it.
 	if _, judged := restoreStanding(memory, *stored, r.self.SignerID, t.now()); judged != "" {
 		return refusedWith(judged), nil
-	}
-
-	if stored.Attestation != nil {
-		return attestedWith(*stored.Attestation), nil
 	}
 
 	attested, err := t.restores.Attest(ctx, r.try.AccountID, r.try.KeyEpoch, r.try.AttemptID, attestation, now)
