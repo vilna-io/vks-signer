@@ -603,8 +603,13 @@ func TestHostileSelfTestFramesNeverEndTheProcess(t *testing.T) {
 
 	// A request without a deadline is refused before the budget: once one
 	// is answered, the control lane has reached it. The lane may be full
-	// when it is offered, so it is sent again until it is refused.
-	for marker := fresh(); ; marker = fresh() {
+	// when it is offered, so it is sent again until it is refused, a tick
+	// apart and at most resends times: a lane that never drains fails here.
+	const resends = int(wireWait / tick)
+
+	for sent, marker := 1, fresh(); ; sent, marker = sent+1, fresh() {
+		require.LessOrEqual(t, sent, resends, "the control lane never took a request without a deadline")
+
 		relay.Send(t, activationRequestFrame(honest(marker), marker, quorum, 0))
 
 		refusal, answered := wire.awaitErrorFrame(marker, patience)
@@ -613,6 +618,8 @@ func TestHostileSelfTestFramesNeverEndTheProcess(t *testing.T) {
 		if refusal.GetCode() == relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT {
 			break
 		}
+
+		time.Sleep(tick)
 	}
 
 	relay.Send(t, laterContractFrame(t))

@@ -20,6 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -613,6 +614,10 @@ func TestAKeyAttestationAndASelfTestThroughASession(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Minute).UnixMilli()
 	baseEpoch := world.Account.Certificate.KeyEpoch
 
+	before := map[ids.SignerID]*account.Account{
+		a.ID: storedAccount(t, a, accountID), b.ID: storedAccount(t, b, accountID),
+	}
+
 	// The holders that keep their seats answer the manifest with the key
 	// attestation of the share each carries into the target.
 	for _, kept := range []*transfertest.Party{a, b} {
@@ -694,6 +699,8 @@ func TestAKeyAttestationAndASelfTestThroughASession(t *testing.T) {
 			require.Equal(t, challenge.Hash(), attestation.ChallengeHash)
 			require.Equal(t, manifest.Hash(), attestation.AccountManifestHash)
 			require.Equal(t, manifest.KeyEpoch, attestation.KeyEpoch)
+			require.Equal(t, sortedQuorum(quorum), attestation.QuorumSignerIDs,
+				"member %s attests another quorum than the request's", member)
 
 			if member != quorum[0] {
 				require.Empty(t, answer.GetQuorumSignature(), "a member other than the first signed for the quorum")
@@ -719,6 +726,40 @@ func TestAKeyAttestationAndASelfTestThroughASession(t *testing.T) {
 		world.Account.Manifest.Protocol.Suite, shares, digest)
 	require.NoError(t, coresecp256k1.Verify(world.Account.Certificate.PublicKey, digest, signature),
 		"the kept holders' signature does not verify under the account key")
+
+	// Nothing switched the account: each kept holder's row has the state,
+	// key epoch and active certificate it had before the transfer began.
+	for _, kept := range []*transfertest.Party{a, b} {
+		was, is := before[kept.ID], storedAccount(t, kept, accountID)
+		require.Equal(t, was.State, is.State, "party %s's account changed its state", kept.ID)
+		require.Equal(t, was.KeyEpoch, is.KeyEpoch, "party %s's account changed its key epoch", kept.ID)
+		require.Equal(t, was.ActiveCertificateHash, is.ActiveCertificateHash,
+			"party %s's account changed its active certificate", kept.ID)
+	}
+}
+
+// storedAccount is party's row of the account.
+func storedAccount(t *testing.T, party *transfertest.Party, accountID ids.AccountID) *account.Account {
+	t.Helper()
+
+	stored, found, err := postgres.NewAccountRepo(party.Owner).GetByAccountID(t.Context(), accountID)
+	require.NoError(t, err)
+	require.True(t, found, "party %s holds no row of the account", party.ID)
+
+	return stored
+}
+
+// sortedQuorum is quorum's ids sorted by their bytes, as an attestation
+// names them.
+func sortedQuorum(quorum []ids.SignerID) []uuid.UUID {
+	sorted := make([]uuid.UUID, len(quorum))
+	for i, member := range quorum {
+		sorted[i] = member.UUID()
+	}
+
+	slices.SortFunc(sorted, func(x, y uuid.UUID) int { return bytes.Compare(x[:], y[:]) })
+
+	return sorted
 }
 
 // wireHub is the hub of several full nodes, each with a session over a
