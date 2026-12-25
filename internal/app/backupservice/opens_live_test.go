@@ -20,7 +20,8 @@ import (
 )
 
 // The copy a round makes of the node's share is restored here with
-// cb-mpc's own decrypting calls, which no production code makes: the two
+// cb-mpc's own decrypting calls, which production code makes only through
+// the adapter's restore calls, when a transfer restores a seat: the two
 // other holders open their sealed recovery keys, each decrypts its leaf of
 // the copy's first row, and the two decryptions together give back the
 // private scalar of the share the node holds, which re-attaches to the

@@ -5,7 +5,9 @@ import (
 
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 // Admitted is what admitting a frame came to, as a test compares it across
@@ -22,4 +24,12 @@ func Admit(ctx context.Context, t *Transfers, a Admission) (Admitted, error) {
 	result, err := t.admit(ctx, a)
 
 	return Admitted{Try: result.try, Signed: result.signed, Silent: result.silent, Refusal: result.refusal}, err
+}
+
+// JudgeStanding judges a target version on the node's memory of its vault,
+// as both doors do.
+func JudgeStanding(
+	memory vault.Memory, targetHash string, self ids.SignerID,
+) (vault.Version, transfer.Reason, artifacts.RestoreRefusal) {
+	return standing(memory, targetHash, self)
 }

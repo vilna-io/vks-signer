@@ -97,6 +97,8 @@ func Wire(
 		ProvideHistoriesParams,
 		transferservice.NewHistories,
 		ProvideHistories,
+		ProvideTransferLibrary,
+		ProvideTransferCustody,
 		ProvideTransfersParams,
 		transferservice.NewTransfers,
 		ProvideTransfers,

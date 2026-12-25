@@ -24,6 +24,25 @@ type CertificateFrame struct {
 	Acceptances []SignedArtifact
 }
 
+// RestoreRequest is the hub's request that the node, as an issuer, send its
+// part of a restore of one seat of an account to the seat's new holder: the
+// account and attempt it names, the account manifest of the transfer, the
+// seat, the hash of the copy to decrypt, the request's deadline, whether the
+// copy is to ride along with the part, and the account certificate a node
+// that holds no state of the account starts from. Nothing here chooses the
+// copy, the recipient or the version a part is made under: the node judges
+// every value against what it stored itself.
+type RestoreRequest struct {
+	AccountID      ids.AccountID
+	AttemptID      ids.AttemptID
+	Manifest       []byte
+	Seat           string
+	BackupHash     string
+	DeadlineUnixMs int64
+	IncludeBackup  bool
+	Certificate    *CertificateFrame
+}
+
 // SignedBackupAttestation is one holder's signed backup attestation as a
 // round's result carries it, with the identity public key the hub says
 // signed it. The key is checked against the fingerprint the node's own vault

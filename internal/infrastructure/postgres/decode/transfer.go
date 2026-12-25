@@ -63,3 +63,31 @@ func (*Decoder) TransferAnswer(row sqlc.TransferAnswer) (*transfer.Answer, error
 		StoredAt: pgconv.UTC(row.StoredAt),
 	}, nil
 }
+
+// StoredCopy decodes a copy the node holds with its round's vault, version
+// and key set. The key set must have the hash stored with the round: an entry
+// rewritten after the round was stored is a storage failure.
+func (*Decoder) StoredCopy(
+	row sqlc.BackupCopyFindForRestoreRow,
+	keys []sqlc.BackupRoundKey,
+) (*transfer.StoredCopy, error) {
+	set, err := keySet(row.VaultID, row.VaultHash, row.KeySetHash, keys)
+	if err != nil {
+		return nil, err
+	}
+
+	entries := make([]transfer.KeyEntry, 0, len(set.Entries))
+	for _, entry := range set.Entries {
+		entries = append(entries, transfer.KeyEntry{
+			Seat: entry.Seat, SignerID: ids.SignerID(entry.SignerID), Issue: entry.Issue,
+		})
+	}
+
+	return &transfer.StoredCopy{
+		Copy: transfer.Signed{
+			Canonical: bytes.Clone(row.Canonical), IdentitySignature: bytes.Clone(row.IdentitySignature),
+		},
+		RoundID: ids.RoundID(row.RoundID), VaultID: ids.VaultID(row.VaultID), VaultHash: row.VaultHash,
+		KeySetHash: row.KeySetHash, Keys: entries,
+	}, nil
+}

@@ -30,10 +30,10 @@
 //     holds a method of that name; and every type argument of that kind for
 //     a type parameter whose constraint holds one.
 //
-// Two places may convert: the bodies of the providers that hand the adapter
-// and the custodian to the transfer service as its ports, and the test-support
-// package that composes the live service for tests. The other rules apply to
-// both.
+// Two places may convert: the bodies of the providers of the signer
+// process's composition root that hand the adapter and the custodian to the
+// transfer service as its ports, and the test-support package that composes
+// the live service for tests. The other rules apply to both.
 //
 // Objects are matched by package path, receiver type and name as go/types
 // resolves them, so an import alias, a method value or a method expression is
@@ -78,6 +78,7 @@ const (
 	cbmpcPackage    = module + "/internal/infrastructure/cbmpc"
 	custodyPackage  = module + "/internal/infrastructure/keyprotector"
 	transferPackage = module + "/internal/app/transferservice"
+	signerEntry     = module + "/internal/entrypoints/signer"
 	testWorld       = module + "/internal/testutil/transfertest"
 
 	libraryPort = "Library"
@@ -131,12 +132,13 @@ var guarded = map[object]string{
 
 // providers are the functions whose bodies may convert a guarded value to
 // an interface: they hand the adapter and the custodian to the transfer
-// service as its ports.
+// service as its ports, in the signer process's composition root, where the
+// application layer's ports meet the infrastructure.
 //
 //nolint:gochecknoglobals // a fixed lookup table, not mutable state
 var providers = []object{
-	{pkg: transferPackage, recv: "", name: "ProvideTransferLibrary"},
-	{pkg: transferPackage, recv: "", name: "ProvideTransferCustody"},
+	{pkg: signerEntry, recv: "", name: "ProvideTransferLibrary"},
+	{pkg: signerEntry, recv: "", name: "ProvideTransferCustody"},
 }
 
 // ports are the transfer service's interfaces whose declarations hold

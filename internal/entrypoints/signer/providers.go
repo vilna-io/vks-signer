@@ -369,10 +369,26 @@ func ProvideHistories(histories *transferservice.Histories) workersannouncementr
 	return histories
 }
 
-// ProvideTransfersParams composes the transfer admission's dependencies: the
-// history it starts a transfer of an account without state from, the tries
-// it stores, the settings it counts accounts against and the audit chain a
-// try refused at the account limit is recorded on.
+// ProvideTransferLibrary hands the transfers the graph's one cb-mpc backend,
+// so a restore's library calls take the same process-wide gate as every
+// other. It is one of the two places that may hand the decrypting calls to
+// the transfer service (mise run lint:decrypt).
+func ProvideTransferLibrary(backend *cbmpc.Backend) transferservice.Library { return backend }
+
+// ProvideTransferCustody hands the transfers the signer custodian's restore
+// capability itself: it carries every method the port names, so nothing is
+// wrapped or forwarded. It is the other place that may hand a decrypting call
+// to the transfer service (mise run lint:decrypt).
+func ProvideTransferCustody(custodian *keyprotector.SignerCustodian) transferservice.Custody {
+	return custodian.Restore()
+}
+
+// ProvideTransfersParams composes the transfer admission's and the issuer's
+// dependencies: the history it starts a transfer of an account without state
+// from, the tries and answers it stores, the backup copies and recovery keys
+// an issuer's part is made from, the library and the custodian that decrypt
+// and seal it, the settings it counts accounts against and the audit chain a
+// try refused at the account limit and a part issued are recorded on.
 func ProvideTransfersParams(
 	manager *postgres.Manager,
 	vaults *postgres.VaultRepo,
@@ -382,6 +398,10 @@ func ProvideTransfersParams(
 	histories *postgres.HistoryRepo,
 	recorder *transferservice.Histories,
 	tries *postgres.TransferRepo,
+	backups *postgres.BackupRepo,
+	keys *postgres.RecoveryKeyRepo,
+	library transferservice.Library,
+	custody transferservice.Custody,
 	settings *postgres.SettingsRepo,
 	auditChain *auditservice.Chain,
 	audits *postgres.AuditEventRepo,
@@ -390,8 +410,8 @@ func ProvideTransfersParams(
 ) transferservice.TransfersParams {
 	return transferservice.TransfersParams{
 		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Certificates: certificates,
-		Histories: histories, Recorder: recorder, Tries: tries, Settings: settings, Auditor: auditChain,
-		Audits: audits, Signer: custodian, Now: now,
+		Histories: histories, Recorder: recorder, Tries: tries, Copies: backups, Keys: keys, Library: library,
+		Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits, Signer: custodian, Now: now,
 	}
 }
 

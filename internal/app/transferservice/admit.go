@@ -23,7 +23,8 @@ import (
 // Transfers admits the tries of transfers of existing accounts to a later
 // version of their vault: a try of the node's own for one account and key
 // epoch, without key generation, for an account it holds and for one it
-// holds only the history of.
+// holds only the history of. As an issuer it answers a request for its part
+// of a restore of a seat of such a try.
 //
 // Kind: worker-facing surface.
 type Transfers struct {
@@ -35,6 +36,10 @@ type Transfers struct {
 	histories    HistoryStore
 	recorder     *Histories
 	tries        TryStore
+	copies       CopyStore
+	keys         KeyStore
+	library      Library
+	custody      Custody
 	settings     Settings
 	auditor      Auditor
 	audits       AuditLookup
@@ -54,6 +59,12 @@ type TransfersParams struct {
 	// account the node holds no state of, when that is the try's base.
 	Recorder *Histories
 	Tries    TryStore
+	// Copies and Keys are the backup copies and the recovery keys the node
+	// holds; Library and Custody decrypt and seal an issuer's part with them.
+	Copies   CopyStore
+	Keys     KeyStore
+	Library  Library
+	Custody  Custody
 	Settings Settings
 	Auditor  Auditor
 	Audits   AuditLookup
@@ -75,6 +86,10 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Histories == nil, "the history store"},
 		{p.Recorder == nil, "the history recorder"},
 		{p.Tries == nil, "the try store"},
+		{p.Copies == nil, "the copy store"},
+		{p.Keys == nil, "the recovery key store"},
+		{p.Library == nil, "the MPC library"},
+		{p.Custody == nil, "the restore custodian"},
 		{p.Settings == nil, "the settings"},
 		{p.Auditor == nil, "the audit chain"},
 		{p.Audits == nil, "the audit lookup"},
@@ -89,6 +104,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 	return &Transfers{
 		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, accounts: p.Accounts,
 		certificates: p.Certificates, histories: p.Histories, recorder: p.Recorder, tries: p.Tries,
+		copies: p.Copies, keys: p.Keys, library: p.Library, custody: p.Custody,
 		settings: p.Settings, auditor: p.Auditor, audits: p.Audits, signer: p.Signer, now: p.Now,
 	}, nil
 }
@@ -157,9 +173,13 @@ func silenced(reason transfer.Reason) admitted {
 	return result
 }
 
-func signedRefusal(refusal artifacts.RestoreRefusal, target vault.Version) admitted {
+func signedRefusal(
+	refusal artifacts.RestoreRefusal,
+	target vault.Version,
+	base *artifacts.AccountCertificate,
+) admitted {
 	var result admitted
-	result.signed, result.target = refusal, target
+	result.signed, result.target, result.base = refusal, target, base
 
 	return result
 }
@@ -471,7 +491,7 @@ func (t *Transfers) judgeTarget(
 			target = *found.target
 		}
 
-		return signedRefusal(signed, target), nil
+		return signedRefusal(signed, target, found.base), nil
 	}
 
 	reason, err := t.checkEpochs(ctx, a, manifest, found.base, held, found.memory)

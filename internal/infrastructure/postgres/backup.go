@@ -9,6 +9,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/decode"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/encode"
@@ -192,6 +193,51 @@ func (r *BackupRepo) Copies(ctx context.Context, accountID ids.AccountID, roundI
 	}
 
 	return r.decoder.Copies(rows), nil
+}
+
+// CopyForRestore reads the copy of the seat of the account whose backup
+// hash is backupHash, with the vault, the version and the key set of the
+// round it was stored under; false when the node holds no such copy. The
+// stored key set must have the hash stored with its round, else the read is
+// refused. It reads two statements, so it runs inside the caller's unit or
+// consistent read.
+func (r *BackupRepo) CopyForRestore(
+	ctx context.Context, accountID ids.AccountID, seat, backupHash string,
+) (*transfer.StoredCopy, bool, error) {
+	client := r.TxClient(ctx)
+
+	row, found, err := lookup(r.sql.BackupCopyFindForRestore(ctx, client,
+		r.encoder.CopyForRestore(accountID, seat, backupHash)))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading a backup copy")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	keys, err := r.sql.BackupRoundKeySelect(ctx, client, r.encoder.RoundKeysKey(accountID, ids.RoundID(row.RoundID)))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading a backup copy's key set")
+	}
+
+	stored, err := r.decoder.StoredCopy(row, keys)
+	if err != nil {
+		return nil, false, werr.Wrapf(err, "decoding a backup copy")
+	}
+
+	return stored, true, nil
+}
+
+// HasCopyOfSeat reports whether the node holds a copy of the seat of the
+// account, in any round.
+func (r *BackupRepo) HasCopyOfSeat(ctx context.Context, accountID ids.AccountID, seat string) (bool, error) {
+	found, err := r.sql.BackupCopyExistsForSeat(ctx, r.Client(ctx), r.encoder.CopyOfSeat(accountID, seat))
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the copies of a seat")
+	}
+
+	return found, nil
 }
 
 // RecordAttestation moves a started round to attested with the node's

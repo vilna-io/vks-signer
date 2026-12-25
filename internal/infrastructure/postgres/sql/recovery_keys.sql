@@ -47,6 +47,13 @@ WHERE vault_id = sqlc.arg('vault_id')
 ORDER BY issue DESC
 LIMIT 1;
 
+-- The node's own recovery key of a vault with one issue.
+-- name: RecoveryKeyFindByIssue :one
+SELECT *
+FROM recovery_keys
+WHERE vault_id = sqlc.arg('vault_id')
+  AND issue = sqlc.arg('issue');
+
 -- The issues of the node's own keys of a vault. The API reads it too, so it
 -- names only the columns that role is granted.
 -- name: RecoveryKeySelectIssues :many

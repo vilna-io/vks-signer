@@ -431,6 +431,28 @@ func (*Encoder) RoundKeysKey(accountID ids.AccountID, roundID ids.RoundID) sqlc.
 	return sqlc.BackupRoundKeySelectParams{AccountID: accountID.UUID(), RoundID: roundID.UUID()}
 }
 
+// CopyForRestore names the copy of a seat of an account by its backup hash.
+func (*Encoder) CopyForRestore(accountID ids.AccountID, seat, backupHash string) sqlc.BackupCopyFindForRestoreParams {
+	return sqlc.BackupCopyFindForRestoreParams{AccountID: accountID.UUID(), Seat: seat, BackupHash: backupHash}
+}
+
+// CopyOfSeat names the copies of a seat of an account.
+func (*Encoder) CopyOfSeat(accountID ids.AccountID, seat string) sqlc.BackupCopyExistsForSeatParams {
+	return sqlc.BackupCopyExistsForSeatParams{AccountID: accountID.UUID(), Seat: seat}
+}
+
+// RecoveryKeyByIssue names one of the node's own recovery keys of a vault.
+// An issue past the range of a bigint is a storage failure: no key is
+// stored under one.
+func (*Encoder) RecoveryKeyByIssue(vaultID ids.VaultID, number uint64) (sqlc.RecoveryKeyFindByIssueParams, error) {
+	value, err := issue(number)
+	if err != nil {
+		return sqlc.RecoveryKeyFindByIssueParams{}, err
+	}
+
+	return sqlc.RecoveryKeyFindByIssueParams{VaultID: vaultID.UUID(), Issue: value}, nil
+}
+
 func (*Encoder) CopiesKey(accountID ids.AccountID, roundID ids.RoundID) sqlc.BackupCopySelectParams {
 	return sqlc.BackupCopySelectParams{AccountID: accountID.UUID(), RoundID: roundID.UUID()}
 }

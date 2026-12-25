@@ -778,3 +778,86 @@ func TestARoundIsStoredOnlyUnderTheAccountsVault(t *testing.T) {
 	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_rounds`))
 	require.Equal(t, 0, store.countRows(t, `SELECT count(*) FROM backup_round_keys`))
 }
+
+// A copy is found for a restore by its account, seat and backup hash, with
+// the vault, version and key set of the round it was stored under, and only
+// so: another seat, another hash or another account finds nothing. Whether
+// the node holds a copy of a seat at all is answered for any round.
+func TestACopyIsFoundForARestoreByItsSeatAndHash(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	other := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	fixture.attested(t, roundAt(2), hash, "a-seat", "b-seat")
+	other.attested(t, roundAt(3), hash, "a-seat")
+
+	stored := fixture.copyOf(roundAt(2), "a-seat")
+	set := fixture.keySet(hash)
+
+	fixture.do(t, func(ctx context.Context) error {
+		found, ok, err := store.backups.CopyForRestore(ctx, fixture.account, "a-seat", stored.BackupHash)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, stored.Artifact.Canonical, found.Copy.Canonical)
+		require.Equal(t, stored.Artifact.IdentitySignature, found.Copy.IdentitySignature)
+		require.Equal(t, roundAt(2), found.RoundID)
+		require.Equal(t, fixture.vault.VaultID, found.VaultID)
+		require.Equal(t, hash, found.VaultHash)
+		require.Equal(t, set.Hash(), found.KeySetHash)
+		require.Len(t, found.Keys, len(fixtureSeats()))
+
+		for index, entry := range found.Keys {
+			require.Equal(t, set.Entries[index].Seat, entry.Seat)
+			require.Equal(t, ids.SignerID(set.Entries[index].SignerID), entry.SignerID)
+			require.Equal(t, set.Entries[index].Issue, entry.Issue)
+		}
+
+		for _, missing := range []struct {
+			account    ids.AccountID
+			seat, hash string
+		}{
+			{fixture.account, "b-seat", stored.BackupHash},
+			{fixture.account, "a-seat", hashOf("no such copy")},
+			{other.account, "a-seat", stored.BackupHash},
+		} {
+			_, ok, err = store.backups.CopyForRestore(ctx, missing.account, missing.seat, missing.hash)
+			require.NoError(t, err)
+			require.False(t, ok)
+		}
+
+		held, err := store.backups.HasCopyOfSeat(ctx, fixture.account, "b-seat")
+		require.NoError(t, err)
+		require.True(t, held)
+
+		held, err = store.backups.HasCopyOfSeat(ctx, fixture.account, "Z-seat")
+		require.NoError(t, err)
+		require.False(t, held)
+
+		return nil
+	})
+}
+
+// A copy whose round's stored key set no longer has the round's hash is not
+// read for a restore.
+func TestACopyWhoseKeySetWasAlteredIsNotReadForARestore(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+	fixture.attested(t, roundAt(2), hashOf("version one"), "a-seat")
+
+	_, err := store.owner.Exec(t.Context(),
+		`UPDATE backup_round_keys SET issue = 9 WHERE account_id = $1 AND seat = 'b-seat'`, fixture.account.UUID())
+	require.NoError(t, err)
+
+	err = fixture.try(t, func(ctx context.Context) error {
+		_, _, readErr := store.backups.CopyForRestore(ctx, fixture.account, "a-seat",
+			fixture.copyOf(roundAt(2), "a-seat").BackupHash)
+
+		return readErr
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+}

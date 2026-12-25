@@ -151,6 +151,78 @@ func (q *Queries) BackupCopyDeleteOlder(ctx context.Context, db DBTX, arg Backup
 	return result.RowsAffected(), nil
 }
 
+const backupCopyExistsForSeat = `-- name: BackupCopyExistsForSeat :one
+SELECT EXISTS (
+    SELECT 1
+    FROM backup_copies
+    WHERE account_id = $1
+      AND seat = $2
+) AS found
+`
+
+type BackupCopyExistsForSeatParams struct {
+	AccountID uuid.UUID `db:"account_id"`
+	Seat      string    `db:"seat"`
+}
+
+// Whether the node holds any copy of a seat of an account, in any round.
+func (q *Queries) BackupCopyExistsForSeat(ctx context.Context, db DBTX, arg BackupCopyExistsForSeatParams) (bool, error) {
+	row := db.QueryRow(ctx, backupCopyExistsForSeat, arg.AccountID, arg.Seat)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}
+
+const backupCopyFindForRestore = `-- name: BackupCopyFindForRestore :one
+SELECT c.round_id,
+       c.canonical,
+       c.identity_signature,
+       r.vault_id,
+       r.vault_hash,
+       r.key_set_hash
+FROM backup_copies AS c
+JOIN backup_rounds AS r ON r.account_id = c.account_id AND r.round_id = c.round_id
+WHERE c.account_id = $1
+  AND c.seat = $2
+  AND c.backup_hash = $3
+ORDER BY c.round_id DESC
+LIMIT 1
+`
+
+type BackupCopyFindForRestoreParams struct {
+	AccountID  uuid.UUID `db:"account_id"`
+	Seat       string    `db:"seat"`
+	BackupHash string    `db:"backup_hash"`
+}
+
+type BackupCopyFindForRestoreRow struct {
+	RoundID           uuid.UUID `db:"round_id"`
+	Canonical         []byte    `db:"canonical"`
+	IdentitySignature []byte    `db:"identity_signature"`
+	VaultID           uuid.UUID `db:"vault_id"`
+	VaultHash         string    `db:"vault_hash"`
+	KeySetHash        string    `db:"key_set_hash"`
+}
+
+// The copy of a seat of an account with a backup hash, with the vault, the
+// version and the key set hash of the round it was stored under. A copy is
+// bound to its round, so the hash names at most one row; the newest round
+// is read should two rounds ever hold one. backup_copies_seat_idx serves the
+// account and seat.
+func (q *Queries) BackupCopyFindForRestore(ctx context.Context, db DBTX, arg BackupCopyFindForRestoreParams) (BackupCopyFindForRestoreRow, error) {
+	row := db.QueryRow(ctx, backupCopyFindForRestore, arg.AccountID, arg.Seat, arg.BackupHash)
+	var i BackupCopyFindForRestoreRow
+	err := row.Scan(
+		&i.RoundID,
+		&i.Canonical,
+		&i.IdentitySignature,
+		&i.VaultID,
+		&i.VaultHash,
+		&i.KeySetHash,
+	)
+	return i, err
+}
+
 const backupCopyInsert = `-- name: BackupCopyInsert :exec
 INSERT INTO backup_copies (
     account_id,

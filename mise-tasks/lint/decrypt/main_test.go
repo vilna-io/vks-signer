@@ -193,6 +193,15 @@ func TestAProviderMayConvertToItsPort(t *testing.T) {
 	requireNoFinding(t, "foreign_port_in_provider")
 }
 
+// The exemption names the composition root's providers: a function of the
+// same name in the transfer service converts like any other.
+func TestAProviderNameOutsideTheCompositionRootIsAFinding(t *testing.T) {
+	t.Parallel()
+
+	found := requireFindingsIn(t, "provider_in_service", "internal/app/transferservice/providers.go")
+	require.Len(t, conversions(found), 2, "one per guarded method the port reaches: %v", found)
+}
+
 // conversions are the findings of the conversion rule.
 func conversions(found []string) []string {
 	var out []string

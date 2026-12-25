@@ -180,14 +180,36 @@ const (
 	maxTestConnections  = 3
 )
 
-// slots bounds how many throwaway databases one package holds at a time.
+// slots bounds how many tests of one package hold throwaway databases at a
+// time.
 //
 //nolint:gochecknoglobals // a package-wide resource bound has no other home.
 var slots = make(chan struct{}, concurrentDatabases)
 
-// acquire takes a slot and releases it when the test ends.
+// holders are the tests that hold a slot now. A test of several nodes, each
+// with a database of its own, holds all of them under its one slot: were each
+// database a slot, a test needing more databases than there are slots would
+// wait for itself.
+//
+//nolint:gochecknoglobals // the slots' owners live as long as the slots.
+var holders = struct {
+	sync.Mutex
+
+	tests map[*testing.T]struct{}
+}{Mutex: sync.Mutex{}, tests: map[*testing.T]struct{}{}}
+
+// acquire takes a slot for t, unless t holds one already, and releases it
+// when the test ends.
 func acquire(t *testing.T) {
 	t.Helper()
+
+	holders.Lock()
+	_, holding := holders.tests[t]
+	holders.Unlock()
+
+	if holding {
+		return
+	}
 
 	select {
 	case slots <- struct{}{}:
@@ -195,7 +217,17 @@ func acquire(t *testing.T) {
 		t.Fatal("waiting for a throwaway database slot")
 	}
 
-	t.Cleanup(func() { <-slots })
+	holders.Lock()
+	holders.tests[t] = struct{}{}
+	holders.Unlock()
+
+	t.Cleanup(func() {
+		holders.Lock()
+		delete(holders.tests, t)
+		holders.Unlock()
+
+		<-slots
+	})
 }
 
 // Pool opens a connection pool over the throwaway database and closes it at

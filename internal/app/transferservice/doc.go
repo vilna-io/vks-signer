@@ -5,7 +5,10 @@
 // Transfers admits a try of a transfer: one per account and key epoch, with
 // the node's role in it, counted against the node's account limit when the
 // node holds no row of the account, and drops a try at the hub's abort that
-// names it exactly.
+// names it exactly. As one of a seat's issuers it answers a request for its
+// part of a restore of the seat: a signed refusal, or its part of its own
+// stored copy of the seat, decrypted with its own recovery key and sealed to
+// the seat's holder in its own current final version.
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own

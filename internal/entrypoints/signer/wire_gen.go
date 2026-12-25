@@ -201,7 +201,11 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	}
 	announcementresponderHistories := ProvideHistories(histories)
 	transferRepo := postgres.NewTransferRepo(handle)
-	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, certificateRepo, historyRepo, histories, transferRepo, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
+	backupRepo := postgres.NewBackupRepo(handle)
+	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
+	library := ProvideTransferLibrary(backend)
+	custody := ProvideTransferCustody(custodian)
+	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, certificateRepo, historyRepo, histories, transferRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
 	transfers, err := transferservice.NewTransfers(transfersParams)
 	if err != nil {
 		return nil, err
@@ -235,17 +239,15 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
 	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
-	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
-	backupRepo := postgres.NewBackupRepo(handle)
 	accountReader := ProvideBackupAccounts(accountRepo, materialRepo, certificateRepo)
-	library := ProvideBackupLibrary(backend)
-	custody := ProvideBackupCustody(custodian)
-	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, library, custody, custodian, auditserviceChain, chains, v)
+	backupserviceLibrary := ProvideBackupLibrary(backend)
+	backupserviceCustody := ProvideBackupCustody(custodian)
+	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, chains, v)
 	rounds, err := backupservice.NewRounds(roundsParams)
 	if err != nil {
 		return nil, err
 	}
-	keysParams := ProvideKeysParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, library, custody, custodian, auditserviceChain, v)
+	keysParams := ProvideKeysParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, v)
 	keys, err := backupservice.NewKeys(keysParams)
 	if err != nil {
 		return nil, err
