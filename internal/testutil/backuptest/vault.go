@@ -15,8 +15,11 @@ import (
 // inside the longest window a replacement version may declare.
 const versionWindow = 24 * time.Hour
 
-// anyTwo is the threshold of AnyTwo.
-const anyTwo = 2
+// anyTwo and anyThree are the thresholds of AnyTwo and AnyThree.
+const (
+	anyTwo   = 2
+	anyThree = 3
+)
 
 // FirstVersion is a first-layout version of a vault, as an earlier build
 // created every vault, held by parties under their real fingerprints and
@@ -118,11 +121,19 @@ func AcceptFirstVersion(t *testing.T, parties []Party, manifest artifacts.VaultM
 
 // AnyTwo is the rule under which any two of parties sign, for example two
 // of three.
-func AnyTwo(parties []Party) accessrule.Rule {
+func AnyTwo(parties []Party) accessrule.Rule { return anyOf(parties, anyTwo) }
+
+// AnyThree is the rule under which any three of parties sign, for example
+// three of five.
+func AnyThree(parties []Party) accessrule.Rule { return anyOf(parties, anyThree) }
+
+// anyOf is the rule under which any threshold of parties sign, every party
+// on an optional seat.
+func anyOf(parties []Party, threshold int) accessrule.Rule {
 	members := make([]accessrule.SignerID, 0, len(parties))
 	for _, party := range parties {
 		members = append(members, party.ID.UUID())
 	}
 
-	return accessrule.Rule{Required: nil, Optional: members, Threshold: anyTwo}
+	return accessrule.Rule{Required: nil, Optional: members, Threshold: threshold}
 }

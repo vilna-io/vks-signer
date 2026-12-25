@@ -140,6 +140,31 @@ func SignTogether(
 ) []byte {
 	t.Helper()
 
+	signature, errs := SignEach(t, quorum, version, suite, shares, digest)
+
+	for _, party := range quorum {
+		require.NoErrorf(t, errs[party.ID], "the signature of party %s", party.ID)
+	}
+
+	require.NotNil(t, signature, "the quorum's first member receives the one signature")
+
+	return signature
+}
+
+// SignEach is SignTogether for a test that judges every member's outcome
+// itself: it returns the signature the quorum's first member received, nil
+// unless it received exactly one, and the error of every member that failed,
+// keyed by its signer id.
+func SignEach(
+	t *testing.T,
+	quorum []Party,
+	version artifacts.VaultManifest,
+	suite protocol.Suite,
+	shares map[ids.SignerID]mpc.Material,
+	digest [32]byte,
+) ([]byte, map[ids.SignerID]error) {
+	t.Helper()
+
 	members := make([]ids.SignerID, len(quorum))
 	for i, party := range quorum {
 		members[i] = party.ID
@@ -157,11 +182,17 @@ func SignTogether(
 		}, shares[party.ID], transports[party.ID])
 	})
 
+	failed := make(map[ids.SignerID]error)
+
 	for i, member := range members {
-		require.NoErrorf(t, errs[i], "the signature of party %s", member)
+		if errs[i] != nil {
+			failed[member] = errs[i]
+		}
 	}
 
-	require.Len(t, signatures[0], 1, "the quorum's first member receives the one signature")
+	if len(signatures[0]) != 1 {
+		return nil, failed
+	}
 
-	return signatures[0][0].Value
+	return signatures[0][0].Value, failed
 }

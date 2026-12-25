@@ -322,6 +322,25 @@ func TestTheRestoredShareKeepsItsSeatName(t *testing.T) {
 	require.Equal(t, seats, headerNames(t, restored), "the restored material does not name the target's seats")
 }
 
+// The restored share is read only under the seat rule it was restored for:
+// a valid version of the same seats under another threshold is refused by
+// the header check that passes under the target.
+func TestARestoredShareIsRefusedUnderAnotherSeatRule(t *testing.T) {
+	t.Parallel()
+
+	world := newRestoreWorld(t, 3, 2)
+	restored := world.restore(t, cbmpc.New())
+
+	other := world.target
+	other.AccessRule = accessrule.Rule{
+		Required: nil, Optional: slices.Clone(world.target.AccessRule.Optional), Threshold: 3,
+	}.Canonicalize()
+	require.NoError(t, other.Validate())
+
+	require.NoError(t, cbmpc.CeremonyOfForTest(restored, world.target))
+	require.ErrorIs(t, cbmpc.CeremonyOfForTest(restored, other), mpc.ErrManifestMismatch)
+}
+
 func TestRestoreZeroesEverySecretOnEveryExit(t *testing.T) {
 	t.Parallel()
 
