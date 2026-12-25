@@ -226,6 +226,10 @@ func (b0 VaultAcceptance_builder) Build() *VaultAcceptance {
 // hash covers it, and the core AccountManifest does not contain it. The signer checks it
 // against the certificate it itself holds for that key epoch and treats it as evidence of
 // nothing. The attempt deadline is capped by the account manifest's own expiry.
+//
+// A transfer manifest keeps the account id, the address format and the protocol block of
+// the account's certificate at the base key epoch. A signer that holds that certificate
+// refuses a manifest that changes any of them, before it stores or decrypts anything.
 type AccountManifest struct {
 	state                            protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_AccountId             []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
@@ -1275,9 +1279,10 @@ func (b0 AccountClosed_builder) Build() *AccountClosed {
 
 // CeremonyAbort is the hub's own statement that one ceremony attempt is over -- expired,
 // replaced by a re-mint, or closed by a reported failure. A transfer attempt is closed the
-// same way. Idempotent, derived from
-// committed state, re-announced while the closed attempt's own deadline has not passed
-// and silent afterwards, because a signer closes the run on that same deadline itself.
+// same way, and its abort carries the hash of that attempt's own account manifest, not of
+// the manifest the account was created with. Idempotent, derived from committed state,
+// re-announced while the closed attempt's own deadline has not passed and silent
+// afterwards, because a signer closes the run on that same deadline itself.
 // It carries no reason: the hub states the fact, and the signer records its own terminal
 // reason for the run it stops.
 type CeremonyAbort struct {

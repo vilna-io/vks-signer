@@ -905,8 +905,8 @@ func (b0 VaultRevisionProposed_builder) Build() *VaultRevisionProposed {
 
 // VaultConflictReport is a signer's unsigned report of two versions of one vault at the
 // same depth. The proof is the signed decisions inside: own_version is the reporter's
-// final version at that depth, and conflicting_version is a version withdrawn for the
-// reporter, with all its acceptances.
+// final version at that depth, and conflicting_version is another version at that
+// depth, with all its acceptances.
 type VaultConflictReport struct {
 	state                         protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_OwnVersion         *VaultVersion          `protobuf:"bytes,1,opt,name=own_version,json=ownVersion"`
@@ -1297,11 +1297,12 @@ func (b0 RecoveryKeyAnnouncement_builder) Build() *RecoveryKeyAnnouncement {
 	return m0
 }
 
-// BackupInventoryRequest asks a signer for the share backup copies it holds for one vault.
-// The signer answers with BackupInventory pages.
+// BackupInventoryRequest asks a signer which share backup copies of one account it holds.
+// The signer answers with one BackupInventory.
 type BackupInventoryRequest struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_VaultId     []byte                 `protobuf:"bytes,1,opt,name=vault_id,json=vaultId"`
+	xxx_hidden_AccountId   []byte                 `protobuf:"bytes,2,opt,name=account_id,json=accountId"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -1340,12 +1341,27 @@ func (x *BackupInventoryRequest) GetVaultId() []byte {
 	return nil
 }
 
+func (x *BackupInventoryRequest) GetAccountId() []byte {
+	if x != nil {
+		return x.xxx_hidden_AccountId
+	}
+	return nil
+}
+
 func (x *BackupInventoryRequest) SetVaultId(v []byte) {
 	if v == nil {
 		v = []byte{}
 	}
 	x.xxx_hidden_VaultId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
+}
+
+func (x *BackupInventoryRequest) SetAccountId(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_AccountId = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 2)
 }
 
 func (x *BackupInventoryRequest) HasVaultId() bool {
@@ -1355,15 +1371,28 @@ func (x *BackupInventoryRequest) HasVaultId() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
+func (x *BackupInventoryRequest) HasAccountId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
 func (x *BackupInventoryRequest) ClearVaultId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_VaultId = nil
 }
 
+func (x *BackupInventoryRequest) ClearAccountId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_AccountId = nil
+}
+
 type BackupInventoryRequest_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	VaultId []byte
+	VaultId   []byte
+	AccountId []byte
 }
 
 func (b0 BackupInventoryRequest_builder) Build() *BackupInventoryRequest {
@@ -1371,24 +1400,27 @@ func (b0 BackupInventoryRequest_builder) Build() *BackupInventoryRequest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.VaultId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
 		x.xxx_hidden_VaultId = b.VaultId
+	}
+	if b.AccountId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 2)
+		x.xxx_hidden_AccountId = b.AccountId
 	}
 	return m0
 }
 
-// BackupInventory is one page of the share backup copies a signer holds for one vault. It
-// is unsigned and states only what the signer reports to hold; it is never evidence that a
-// copy exists or is valid. Pages are numbered from 0 to page_count - 1. A signer that holds
-// no copies sends one empty page: page 0 of 1. A receiver discards the whole listing if a
-// page's page_count differs from the first page's, and stops waiting for missing pages at
-// its own deadline.
+// BackupInventory lists the share backup copies a signer holds for one account of one
+// vault, read at one moment. It is unsigned and states only what the signer reports to
+// hold; it is never evidence that a copy exists or is valid. A signer that holds no copy
+// of the account in that vault sends an empty list. A signer that holds no seat in the
+// vault, or more copies of the account than one list carries, sends nothing, so a list is
+// never cut short.
 type BackupInventory struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_VaultId     []byte                 `protobuf:"bytes,1,opt,name=vault_id,json=vaultId"`
-	xxx_hidden_Page        uint32                 `protobuf:"varint,2,opt,name=page"`
-	xxx_hidden_PageCount   uint32                 `protobuf:"varint,3,opt,name=page_count,json=pageCount"`
-	xxx_hidden_Backups     *[]*HeldBackup         `protobuf:"bytes,4,rep,name=backups"`
+	xxx_hidden_AccountId   []byte                 `protobuf:"bytes,2,opt,name=account_id,json=accountId"`
+	xxx_hidden_Backups     *[]*HeldBackup         `protobuf:"bytes,3,rep,name=backups"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -1427,18 +1459,11 @@ func (x *BackupInventory) GetVaultId() []byte {
 	return nil
 }
 
-func (x *BackupInventory) GetPage() uint32 {
+func (x *BackupInventory) GetAccountId() []byte {
 	if x != nil {
-		return x.xxx_hidden_Page
+		return x.xxx_hidden_AccountId
 	}
-	return 0
-}
-
-func (x *BackupInventory) GetPageCount() uint32 {
-	if x != nil {
-		return x.xxx_hidden_PageCount
-	}
-	return 0
+	return nil
 }
 
 func (x *BackupInventory) GetBackups() []*HeldBackup {
@@ -1455,17 +1480,15 @@ func (x *BackupInventory) SetVaultId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_VaultId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 4)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
 }
 
-func (x *BackupInventory) SetPage(v uint32) {
-	x.xxx_hidden_Page = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 4)
-}
-
-func (x *BackupInventory) SetPageCount(v uint32) {
-	x.xxx_hidden_PageCount = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 4)
+func (x *BackupInventory) SetAccountId(v []byte) {
+	if v == nil {
+		v = []byte{}
+	}
+	x.xxx_hidden_AccountId = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
 }
 
 func (x *BackupInventory) SetBackups(v []*HeldBackup) {
@@ -1479,18 +1502,11 @@ func (x *BackupInventory) HasVaultId() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
-func (x *BackupInventory) HasPage() bool {
+func (x *BackupInventory) HasAccountId() bool {
 	if x == nil {
 		return false
 	}
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
-}
-
-func (x *BackupInventory) HasPageCount() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
 }
 
 func (x *BackupInventory) ClearVaultId() {
@@ -1498,23 +1514,16 @@ func (x *BackupInventory) ClearVaultId() {
 	x.xxx_hidden_VaultId = nil
 }
 
-func (x *BackupInventory) ClearPage() {
+func (x *BackupInventory) ClearAccountId() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
-	x.xxx_hidden_Page = 0
-}
-
-func (x *BackupInventory) ClearPageCount() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
-	x.xxx_hidden_PageCount = 0
+	x.xxx_hidden_AccountId = nil
 }
 
 type BackupInventory_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	VaultId []byte
-	// Zero-based.
-	Page      *uint32
-	PageCount *uint32
+	VaultId   []byte
+	AccountId []byte
 	Backups   []*HeldBackup
 }
 
@@ -1523,27 +1532,22 @@ func (b0 BackupInventory_builder) Build() *BackupInventory {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.VaultId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 4)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
 		x.xxx_hidden_VaultId = b.VaultId
 	}
-	if b.Page != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 4)
-		x.xxx_hidden_Page = *b.Page
-	}
-	if b.PageCount != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 4)
-		x.xxx_hidden_PageCount = *b.PageCount
+	if b.AccountId != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
+		x.xxx_hidden_AccountId = b.AccountId
 	}
 	x.xxx_hidden_Backups = &b.Backups
 	return m0
 }
 
-// HeldBackup names one share backup copy by account, seat and the copy's hash.
+// HeldBackup names one share backup copy of the listed account by seat and the copy's hash.
 type HeldBackup struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_AccountId   []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	xxx_hidden_Seat        *string                `protobuf:"bytes,2,opt,name=seat"`
-	xxx_hidden_BackupHash  []byte                 `protobuf:"bytes,3,opt,name=backup_hash,json=backupHash"`
+	xxx_hidden_Seat        *string                `protobuf:"bytes,1,opt,name=seat"`
+	xxx_hidden_BackupHash  []byte                 `protobuf:"bytes,2,opt,name=backup_hash,json=backupHash"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
 	unknownFields          protoimpl.UnknownFields
@@ -1575,13 +1579,6 @@ func (x *HeldBackup) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (x *HeldBackup) GetAccountId() []byte {
-	if x != nil {
-		return x.xxx_hidden_AccountId
-	}
-	return nil
-}
-
 func (x *HeldBackup) GetSeat() string {
 	if x != nil {
 		if x.xxx_hidden_Seat != nil {
@@ -1599,17 +1596,9 @@ func (x *HeldBackup) GetBackupHash() []byte {
 	return nil
 }
 
-func (x *HeldBackup) SetAccountId(v []byte) {
-	if v == nil {
-		v = []byte{}
-	}
-	x.xxx_hidden_AccountId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
-}
-
 func (x *HeldBackup) SetSeat(v string) {
 	x.xxx_hidden_Seat = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
 }
 
 func (x *HeldBackup) SetBackupHash(v []byte) {
@@ -1617,49 +1606,36 @@ func (x *HeldBackup) SetBackupHash(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_BackupHash = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
-}
-
-func (x *HeldBackup) HasAccountId() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 2)
 }
 
 func (x *HeldBackup) HasSeat() bool {
 	if x == nil {
 		return false
 	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
 func (x *HeldBackup) HasBackupHash() bool {
 	if x == nil {
 		return false
 	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
-}
-
-func (x *HeldBackup) ClearAccountId() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
-	x.xxx_hidden_AccountId = nil
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
 }
 
 func (x *HeldBackup) ClearSeat() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_Seat = nil
 }
 
 func (x *HeldBackup) ClearBackupHash() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
 	x.xxx_hidden_BackupHash = nil
 }
 
 type HeldBackup_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	AccountId  []byte
 	Seat       *string
 	BackupHash []byte
 }
@@ -1668,16 +1644,12 @@ func (b0 HeldBackup_builder) Build() *HeldBackup {
 	m0 := &HeldBackup{}
 	b, x := &b0, m0
 	_, _ = b, x
-	if b.AccountId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
-		x.xxx_hidden_AccountId = b.AccountId
-	}
 	if b.Seat != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
 		x.xxx_hidden_Seat = b.Seat
 	}
 	if b.BackupHash != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 2)
 		x.xxx_hidden_BackupHash = b.BackupHash
 	}
 	return m0
@@ -1879,11 +1851,18 @@ type BackupRoundStart_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	AccountId []byte
-	RoundId   []byte
+	// A UUID version 7 identifier. The rounds of one account are ordered by round_id
+	// compared as bytes. A receiver drops a start for a round it has not stored if the id is
+	// not version 7, if the time in the id is more than 24 hours ahead of the receiver's
+	// clock, or if the id is not greater than the greatest round id it has stored for the
+	// account. It answers a repeated start of a round it has stored with the copy it stored.
+	RoundId []byte
 	// The hash of the vault version the round is for.
-	VaultHash           []byte
-	RecoveryKeys        []*RecoveryKeyAnnouncement
-	AccountCertificate  *AccountCertificate
+	VaultHash          []byte
+	RecoveryKeys       []*RecoveryKeyAnnouncement
+	AccountCertificate *AccountCertificate
+	// The time until which the Hub expects an answer to this transmission of the start. A
+	// receiver does not act on it.
 	RoundDeadlineUnixMs *int64
 }
 
@@ -2458,10 +2437,12 @@ func (b0 SignedBackupAttestation_builder) Build() *SignedBackupAttestation {
 }
 
 // BackupRoundResult delivers every holder's attestation of one backup round. The Hub sends
-// it once it holds an attestation from every holder of the round's vault version. The
-// message is unsigned and its fields only route it: the receiver treats the round as
-// confirmed only if the core round confirmation check passes over the attestations, and
-// never trusts key_set_hash or vault_hash here without that check.
+// it for the newest round of an account that it confirmed, while the round's vault version
+// is the vault's current final one, and may repeat it; it sends no result for a round
+// whose holders attested different lists. The message is unsigned and its fields only
+// route it: the receiver treats the round as confirmed only if the core round confirmation
+// check passes over the attestations, and never trusts key_set_hash or vault_hash here
+// without that check.
 type BackupRoundResult struct {
 	state                   protoimpl.MessageState      `protogen:"opaque.v1"`
 	xxx_hidden_VaultId      []byte                      `protobuf:"bytes,1,opt,name=vault_id,json=vaultId"`
@@ -2787,8 +2768,9 @@ func (x *OwnDecisions) ClearVaultId() {
 type OwnDecisions_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	VaultId      []byte
-	Decisions    []*VaultAcceptance
+	VaultId   []byte
+	Decisions []*VaultAcceptance
+	// The receiver's own recovery key announcements for the vault, as the Hub stored them.
 	RecoveryKeys []*RecoveryKeyAnnouncement
 }
 
@@ -3387,24 +3369,34 @@ func (b0 ShareRestorePart_builder) Build() *ShareRestorePart {
 // part is a refusal, the receiver uses none of the bundle's parts. The receiver uses only
 // the bundle's backup: no part inside a bundle carries one.
 //
+// recovery_keys are the announcements of the recovery keys the backup was encrypted to:
+// one for every seat of the vault version the backup names. The receiver verifies each
+// announcement itself, under the identity key its own verified lineage records for the
+// signer in that version, builds the recovery key set of that version from them and
+// requires the set's hash to equal the key set hash the backup names, before it verifies
+// the backup's ciphertext. The signed backup fixes the set, so an announcement older than
+// the newest one the receiver has seen from a signer is not a reason to refuse it here.
+//
 // For a bundle of a restore the receiver itself expects, one whose account_id, attempt_id
 // and account manifest match a transfer it received in an AccountManifest and whose seat
 // its own final version gives to it, it answers with a ShareRestoreAttestation that names
 // that restore as the receiver recorded it, never with values taken from the bundle's
 // unsigned fields: the restored share, or a refusal, with parts_inconsistent when the parts
 // fail these checks, include a refusal or do not decrypt the backup, backup_invalid when
-// the backup does not verify or is not the one the restore names, and certificate_invalid
-// when the certificate does not verify or the restored share is not the one it records for
-// the seat. It signs no attestation for a bundle it cannot match to such a restore.
+// the backup or its recovery key set does not verify or the backup is not the one the
+// restore names, and certificate_invalid when the certificate does not verify or the
+// restored share is not the one it records for the seat. It signs no attestation for a
+// bundle it cannot match to such a restore, and answers nothing to it.
 type ShareRestoreBundle struct {
-	state                            protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_AccountId             []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	xxx_hidden_AttemptId             []byte                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId"`
-	xxx_hidden_ManifestCanonical     []byte                 `protobuf:"bytes,3,opt,name=manifest_canonical,json=manifestCanonical"`
-	xxx_hidden_AccountCertificate    *AccountCertificate    `protobuf:"bytes,4,opt,name=account_certificate,json=accountCertificate"`
-	xxx_hidden_Backup                *ShareBackup           `protobuf:"bytes,5,opt,name=backup"`
-	xxx_hidden_Parts                 *[]*ShareRestorePart   `protobuf:"bytes,6,rep,name=parts"`
-	xxx_hidden_AttemptDeadlineUnixMs int64                  `protobuf:"varint,7,opt,name=attempt_deadline_unix_ms,json=attemptDeadlineUnixMs"`
+	state                            protoimpl.MessageState      `protogen:"opaque.v1"`
+	xxx_hidden_AccountId             []byte                      `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	xxx_hidden_AttemptId             []byte                      `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId"`
+	xxx_hidden_ManifestCanonical     []byte                      `protobuf:"bytes,3,opt,name=manifest_canonical,json=manifestCanonical"`
+	xxx_hidden_AccountCertificate    *AccountCertificate         `protobuf:"bytes,4,opt,name=account_certificate,json=accountCertificate"`
+	xxx_hidden_Backup                *ShareBackup                `protobuf:"bytes,5,opt,name=backup"`
+	xxx_hidden_Parts                 *[]*ShareRestorePart        `protobuf:"bytes,6,rep,name=parts"`
+	xxx_hidden_AttemptDeadlineUnixMs int64                       `protobuf:"varint,7,opt,name=attempt_deadline_unix_ms,json=attemptDeadlineUnixMs"`
+	xxx_hidden_RecoveryKeys          *[]*RecoveryKeyAnnouncement `protobuf:"bytes,8,rep,name=recovery_keys,json=recoveryKeys"`
 	XXX_raceDetectHookData           protoimpl.RaceDetectHookData
 	XXX_presence                     [1]uint32
 	unknownFields                    protoimpl.UnknownFields
@@ -3487,12 +3479,21 @@ func (x *ShareRestoreBundle) GetAttemptDeadlineUnixMs() int64 {
 	return 0
 }
 
+func (x *ShareRestoreBundle) GetRecoveryKeys() []*RecoveryKeyAnnouncement {
+	if x != nil {
+		if x.xxx_hidden_RecoveryKeys != nil {
+			return *x.xxx_hidden_RecoveryKeys
+		}
+	}
+	return nil
+}
+
 func (x *ShareRestoreBundle) SetAccountId(v []byte) {
 	if v == nil {
 		v = []byte{}
 	}
 	x.xxx_hidden_AccountId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
 }
 
 func (x *ShareRestoreBundle) SetAttemptId(v []byte) {
@@ -3500,7 +3501,7 @@ func (x *ShareRestoreBundle) SetAttemptId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_AttemptId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *ShareRestoreBundle) SetManifestCanonical(v []byte) {
@@ -3508,7 +3509,7 @@ func (x *ShareRestoreBundle) SetManifestCanonical(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_ManifestCanonical = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
 }
 
 func (x *ShareRestoreBundle) SetAccountCertificate(v *AccountCertificate) {
@@ -3525,7 +3526,11 @@ func (x *ShareRestoreBundle) SetParts(v []*ShareRestorePart) {
 
 func (x *ShareRestoreBundle) SetAttemptDeadlineUnixMs(v int64) {
 	x.xxx_hidden_AttemptDeadlineUnixMs = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *ShareRestoreBundle) SetRecoveryKeys(v []*RecoveryKeyAnnouncement) {
+	x.xxx_hidden_RecoveryKeys = &v
 }
 
 func (x *ShareRestoreBundle) HasAccountId() bool {
@@ -3609,6 +3614,9 @@ type ShareRestoreBundle_builder struct {
 	// At most one part from each other seat: a vault has at most five seats.
 	Parts                 []*ShareRestorePart
 	AttemptDeadlineUnixMs *int64
+	// One announcement per seat of the vault version the backup names: a vault has two to
+	// five seats.
+	RecoveryKeys []*RecoveryKeyAnnouncement
 }
 
 func (b0 ShareRestoreBundle_builder) Build() *ShareRestoreBundle {
@@ -3616,24 +3624,25 @@ func (b0 ShareRestoreBundle_builder) Build() *ShareRestoreBundle {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.AccountId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
 		x.xxx_hidden_AccountId = b.AccountId
 	}
 	if b.AttemptId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_AttemptId = b.AttemptId
 	}
 	if b.ManifestCanonical != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
 		x.xxx_hidden_ManifestCanonical = b.ManifestCanonical
 	}
 	x.xxx_hidden_AccountCertificate = b.AccountCertificate
 	x.xxx_hidden_Backup = b.Backup
 	x.xxx_hidden_Parts = &b.Parts
 	if b.AttemptDeadlineUnixMs != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
 		x.xxx_hidden_AttemptDeadlineUnixMs = *b.AttemptDeadlineUnixMs
 	}
+	x.xxx_hidden_RecoveryKeys = &b.RecoveryKeys
 	return m0
 }
 
@@ -3804,26 +3813,24 @@ const file_vks_relay_v1_signer_replacement_proto_rawDesc = "" +
 	"\tcanonical\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02\x10\x01R\tcanonical\x129\n" +
 	"\x12identity_signature\x18\x02 \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignatureX\x02\"A\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignatureX\x02\"l\n" +
 	"\x16BackupInventoryRequest\x12%\n" +
 	"\bvault_id\x18\x01 \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h\x10R\avaultIdX\x02\"\x8e\x02\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h\x10R\avaultId\x12)\n" +
+	"\n" +
+	"account_id\x18\x02 \x01(\fB\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h\x10R\taccountIdX\x02\"\xa4\x01\n" +
 	"\x0fBackupInventory\x12%\n" +
 	"\bvault_id\x18\x01 \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h\x10R\avaultId\x12\x12\n" +
-	"\x04page\x18\x02 \x01(\rR\x04page\x12)\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h\x10R\avaultId\x12)\n" +
 	"\n" +
-	"page_count\x18\x03 \x01(\rB\n" +
-	"\xbaH\a*\x05\x18\x80\x02 \x00R\tpageCount\x12=\n" +
-	"\abackups\x18\x04 \x03(\v2\x18.vks.relay.v1.HeldBackupB\t\xbaH\x06\x92\x01\x03\x10\x80\bR\abackups:T\xbaHQ\x1aO\n" +
-	"\rpage_in_range\x12!page must be less than page_count\x1a\x1bthis.page < this.page_countX\x02\"\xef\x01\n" +
+	"account_id\x18\x02 \x01(\fB\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h\x10R\taccountId\x12=\n" +
+	"\abackups\x18\x03 \x03(\v2\x18.vks.relay.v1.HeldBackupB\t\xbaH\x06\x92\x01\x03\x10\x80\bR\abackupsX\x02\"\xc4\x01\n" +
 	"\n" +
-	"HeldBackup\x12)\n" +
-	"\n" +
-	"account_id\x18\x01 \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h\x10R\taccountId\x12r\n" +
-	"\x04seat\x18\x02 \x01(\tB^\xbaH[\xc8\x01\x01rV2T^urn:vks:(seat|signer):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$R\x04seat\x12B\n" +
-	"\vbackup_hash\x18\x03 \x01(\fB!\xbaH\x1e\xc8\x01\x01z\x19\"\x15^sha256:[0-9a-f]{64}$hGR\n" +
+	"HeldBackup\x12r\n" +
+	"\x04seat\x18\x01 \x01(\tB^\xbaH[\xc8\x01\x01rV2T^urn:vks:(seat|signer):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$R\x04seat\x12B\n" +
+	"\vbackup_hash\x18\x02 \x01(\fB!\xbaH\x1e\xc8\x01\x01z\x19\"\x15^sha256:[0-9a-f]{64}$hGR\n" +
 	"backupHash\"\x94\x03\n" +
 	"\x10BackupRoundStart\x12)\n" +
 	"\n" +
@@ -3909,7 +3916,7 @@ const file_vks_relay_v1_signer_replacement_proto_rawDesc = "" +
 	"\xbaH\a\xc8\x01\x01z\x02\x10\x01R\tcanonical\x129\n" +
 	"\x12identity_signature\x18\x02 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignature\x121\n" +
-	"\x06backup\x18\x03 \x01(\v2\x19.vks.relay.v1.ShareBackupR\x06backupX\x02\"\xb5\x04\n" +
+	"\x06backup\x18\x03 \x01(\v2\x19.vks.relay.v1.ShareBackupR\x06backupX\x02\"\x8d\x05\n" +
 	"\x12ShareRestoreBundle\x12)\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\fB\n" +
@@ -3924,7 +3931,9 @@ const file_vks_relay_v1_signer_replacement_proto_rawDesc = "" +
 	"\x05parts\x18\x06 \x03(\v2\x1e.vks.relay.v1.ShareRestorePartB\n" +
 	"\xbaH\a\x92\x01\x04\b\x01\x10\x04R\x05parts\x12C\n" +
 	"\x18attempt_deadline_unix_ms\x18\a \x01(\x03B\n" +
-	"\xbaH\a\xc8\x01\x01\"\x02 \x00R\x15attemptDeadlineUnixMs:o\xbaHl\x1aj\n" +
+	"\xbaH\a\xc8\x01\x01\"\x02 \x00R\x15attemptDeadlineUnixMs\x12V\n" +
+	"\rrecovery_keys\x18\b \x03(\v2%.vks.relay.v1.RecoveryKeyAnnouncementB\n" +
+	"\xbaH\a\x92\x01\x04\b\x02\x10\x05R\frecoveryKeys:o\xbaHl\x1aj\n" +
 	"\x15parts_carry_no_backup\x12.a part inside a bundle must not carry a backup\x1a!this.parts.all(p, !has(p.backup))X\x02\"\x80\x01\n" +
 	"\x17ShareRestoreAttestation\x12(\n" +
 	"\tcanonical\x18\x01 \x01(\fB\n" +
@@ -3990,11 +3999,12 @@ var file_vks_relay_v1_signer_replacement_proto_depIdxs = []int32{
 	27, // 21: vks.relay.v1.ShareRestoreBundle.account_certificate:type_name -> vks.relay.v1.AccountCertificate
 	16, // 22: vks.relay.v1.ShareRestoreBundle.backup:type_name -> vks.relay.v1.ShareBackup
 	24, // 23: vks.relay.v1.ShareRestoreBundle.parts:type_name -> vks.relay.v1.ShareRestorePart
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	11, // 24: vks.relay.v1.ShareRestoreBundle.recovery_keys:type_name -> vks.relay.v1.RecoveryKeyAnnouncement
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_vks_relay_v1_signer_replacement_proto_init() }
