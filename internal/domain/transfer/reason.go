@@ -3,13 +3,19 @@ package transfer
 // Reason is the node's own word for why it refused a transfer frame or left
 // it unanswered. It is the vocabulary of log lines and error-frame texts.
 //
-// Three reasons are silent, answered with no frame because the node cannot
+// Five reasons are silent, answered with no frame because the node cannot
 // judge the frame yet and the hub sends it again: base_not_yet (the node holds
 // no base the transfer starts from), version_not_yet (the target version is
-// not final for the node yet) and not_matched (a bundle matches no try of the
-// node). Two more are silent because the hub spent a budget of the node's:
-// request_too_soon and bundle_too_soon (the hub sent more restore requests,
-// or more restore bundles, than the node answers within an interval). Three
+// not final for the node yet), not_matched (a bundle matches no try of the
+// node), try_not_yet (a self-test names a try the node has not stored yet)
+// and share_not_yet (a self-test reaches a new holder that has not stored
+// its restore attestation yet). One more is silent because the node is busy:
+// self_test_busy (a self-test of the try is live, or the node already runs
+// as many self-tests as it may at once). Three more are silent because the
+// hub spent a budget of the node's: request_too_soon and bundle_too_soon
+// (the hub sent more restore requests, or more restore bundles, than the
+// node answers within an interval) and self_test_too_soon (the hub sent
+// more self-test requests than the node admits within an interval). Three
 // are inventory drops, answered with no list: not_member (the node holds no
 // seat in the vault, or gave it up), inventory_too_soon (the hub asked for
 // more lists than the node answers within an interval) and
