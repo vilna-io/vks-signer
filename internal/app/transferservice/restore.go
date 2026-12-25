@@ -217,7 +217,7 @@ func (t *Transfers) lookRestore(
 
 	now := t.now()
 
-	target, reason := restoreStanding(r.memory, try, self.SignerID, now)
+	target, reason := tryStanding(r.memory, try, self.SignerID, now)
 	if reason != "" {
 		return r, reason, nil
 	}
@@ -231,15 +231,17 @@ func (t *Transfers) lookRestore(
 	return r, "", nil
 }
 
-// restoreStanding judges, on the node's memory of the try's vault at now,
-// whether the node may still restore its seat in the try, and is the try's
-// target when it may: restored_vault for a vault the node marked as
-// restored from a backup, as the request door refuses it; version_moved for
-// a target that is no longer the node's current final version or a seat of
-// the node's that is no longer the try's; expired once the try's own window
-// has ended, whatever expiry the parts carry. Each is the error frame: the
-// node does not act, and the bundle is not to blame.
-func restoreStanding(
+// tryStanding judges, on the node's memory of the try's vault at now,
+// whether the node may still act in the try, and is the try's target when
+// it may: restored_vault for a vault the node marked as restored from a
+// backup, as the admission refuses it; version_moved for a target that is
+// no longer the node's current final version or a seat of the node's that
+// is no longer the try's; expired once the try's own window has ended,
+// whatever expiry the parts carry. Each is the error frame: the node does
+// not act, and the frame is not to blame. The restorer judges it before its
+// checks, and both storing units, the issuer's and the restorer's, judge it
+// again on what they read under their locks.
+func tryStanding(
 	memory vault.Memory, try transfer.Try, self ids.SignerID, now time.Time,
 ) (vault.Version, transfer.Reason) {
 	var none vault.Version
@@ -879,7 +881,7 @@ func (t *Transfers) restoreLocked(
 
 	// Judged again on what the unit reads under its locks, the try's window
 	// as the stored row has it.
-	if _, judged := restoreStanding(memory, *stored, r.self.SignerID, t.now()); judged != "" {
+	if _, judged := tryStanding(memory, *stored, r.self.SignerID, t.now()); judged != "" {
 		return refusedWith(judged), nil
 	}
 

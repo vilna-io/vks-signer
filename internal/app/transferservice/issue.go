@@ -59,7 +59,8 @@ import (
 //     opened, its part of the copy decrypted, the key zeroed, the part
 //     sealed and signed, and the part zeroed;
 //  8. the storing unit, which locks the vault row and then the try row,
-//     judges the try and the version again, stores the part once with its
+//     judges the try and the node's standing in it again (the mark, the
+//     version, the try's window), stores the part once with its
 //     restore_part_issued event, and reads the answer back.
 //
 // No key is opened before every refusal and the check of the recipient's
@@ -412,8 +413,8 @@ func (t *Transfers) seal(
 // storeAnswer is the unit that stores an answer for the seat of the try,
 // a part when it names no refusal: it locks the vault row and then the try
 // row, and stores the answer only while the try is the one the request was
-// admitted under and the target is still the node's current final version,
-// and, for a part, while the copy it was made from is still stored. An
+// admitted under and the node's standing in it holds, and, for a part,
+// while the copy it was made from is still stored. An
 // answer stored meanwhile is answered instead. A part is recorded on the
 // audit chain once per account, target version, key epoch, seat and copy.
 // The answer is read back from its row.
@@ -441,9 +442,9 @@ func (t *Transfers) storeAnswer(ctx context.Context, r request, answer transfer.
 
 // answerLocked is the body of the storing unit, after the vault row lock.
 // It takes the try row lock and stores answer only while the try is the one
-// the request was admitted under, the target is still the node's current
-// final version, no answer for the seat was stored meanwhile, and the copy a
-// part was made from is still stored.
+// the request was admitted under, the node's standing in it holds, no
+// answer for the seat was stored meanwhile, and the copy a part was made
+// from is still stored.
 func (t *Transfers) answerLocked(
 	ctx context.Context, r request, answer transfer.Answer, memory vault.Memory,
 ) (transfer.Outcome, error) {
@@ -476,10 +477,10 @@ func (t *Transfers) answerLocked(
 	return t.readBack(ctx, r.req, r.try.KeyEpoch)
 }
 
-// judgeLocked takes the try row lock and judges the try and the target
-// again under it: try_gone for a try deleted or replaced since the request
-// was admitted, version_moved for a target that is no longer the node's
-// current final version or one it no longer holds a seat in.
+// judgeLocked takes the try row lock and judges the try and the node's
+// standing in it again under it: try_gone for a try deleted or replaced
+// since the request was admitted, then the standing the restorer's storing
+// unit judges (tryStanding) on the try as the row has it.
 func (t *Transfers) judgeLocked(ctx context.Context, r request, memory vault.Memory) (transfer.Reason, error) {
 	stored, found, err := t.tries.LockTry(ctx, r.req.AccountID, r.try.KeyEpoch)
 	if err != nil {
@@ -490,12 +491,9 @@ func (t *Transfers) judgeLocked(ctx context.Context, r request, memory vault.Mem
 		return transfer.ReasonTryGone, nil
 	}
 
-	current, silent, signed := standing(memory, r.try.TargetHash, r.self)
-	if silent != "" || signed != "" || current.VaultHash != r.target.VaultHash {
-		return transfer.ReasonVersionMoved, nil
-	}
+	_, reason := tryStanding(memory, *stored, r.self, t.now())
 
-	return "", nil
+	return reason, nil
 }
 
 // copyKept is copy_changed when the copy with the request's hash is no

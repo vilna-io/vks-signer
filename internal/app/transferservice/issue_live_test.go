@@ -715,6 +715,30 @@ func TestAPartDecryptedBeforeTheVersionMovedIsNotStored(t *testing.T) {
 	require.Zero(t, partEvents(t, made.world, made.a).all)
 }
 
+// A vault marked as restored from a backup between the seal and the unit
+// that would store the part makes the unit refuse as the admission does:
+// restored_vault, no answer and no event.
+func TestAPartDecryptedBeforeTheVaultWasMarkedIsNotStored(t *testing.T) {
+	t.Parallel()
+
+	made := newIssuing(t, transfertest.LayoutTwo)
+	watching := watch(t, made.world, made.a, func(c *watchedCustody) {
+		c.sealed = func() {
+			_, err := made.a.Database.Owner.Exec(context.WithoutCancel(t.Context()),
+				"UPDATE vaults SET restored_from_backup = true WHERE vault_id = $1", made.world.VaultID().UUID())
+			require.NoError(t, err)
+		}
+	})
+
+	outcome := issue(t, watching.transfers, requestFor(t, made.world, made.a, made.seat), made.world.Directory())
+
+	requireErrorFrame(t, outcome, transfer.ReasonRestoredVault)
+	require.Equal(t, 1, watching.library.decrypted())
+	require.Zero(t, answerRows(t, made.a))
+
+	require.Zero(t, partEvents(t, made.world, made.a).all)
+}
+
 // A try deleted between the seal and the unit -- aborted, swept or replaced
 // -- makes the unit refuse: try_gone, and nothing is stored.
 func TestAPartForAnAbortedTryIsNotStored(t *testing.T) {
