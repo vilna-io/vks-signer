@@ -528,6 +528,41 @@ func TestARunOfADeletedTryIsDropped(t *testing.T) {
 	require.Equal(t, 2, asked.count(), "the dropped run kept the gate")
 }
 
+// A self-test whose try went before it began answers nothing: the run never
+// starts, one line says so, and the gate is free again.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestARunOfATryGoneBeforeItBeganIsDropped(t *testing.T) {
+	logs := captureLog(t)
+
+	h := newRestoreHarness(t)
+	sample := newFixture(t)
+
+	attempt := attemptID(t)
+	row := sample.tryRow(attempt, sample.tryChallenge(attempt), account.AttemptStatePending)
+
+	h.noneStored()
+	asked := h.admitAs(
+		func(req workersannouncementresponder.TrySelfTestRequest) workersannouncementresponder.TrySelfTestAdmission {
+			if req.AttemptID == attempt {
+				return adopted(row, []ids.SignerID{sample.roster[0], sample.roster[1]})
+			}
+
+			return silentWith(transfer.ReasonTryNotYet)
+		},
+	)
+	h.trySelfTests.EXPECT().Begin(mock.Anything, attempt).Return(transfer.ErrTryGone).Once()
+
+	require.Nil(t, h.announce(t, sample.tryControl(attempt)), "a self-test of a deleted try was answered")
+
+	lines := logs.dropLines()
+	require.Len(t, lines, 1)
+	require.Contains(t, lines[0], string(transfer.ReasonTryGone))
+
+	require.Nil(t, h.announce(t, sample.tryControl(attemptID(t))))
+	require.Equal(t, 2, asked.count(), "the dropped self-test kept the gate")
+}
+
 // ── the bounds ──────────────────────────────────────────────────────────
 
 // One self-test of a try runs at a time: while one runs, a request of
@@ -639,16 +674,19 @@ func TestTheSelfTestBudgetBoundsTheProcess(t *testing.T) {
 
 	requireResponse(t, h.announce(t, sample.tryControl(adoptedID)), pairing.ResponseActivationAttestation)
 
+	// A repeat answered from its stored row, while the window still has
+	// room: if it took a unit, the window would fill one request early.
+	requireRefusal(t, h.announce(t, sample.tryControl(stored)), pairing.ErrorAttemptExpired)
+	require.Equal(t, 1, asked.count(), "a repeat answered from its row reached the admission")
+
 	for range trySelfTestBudget - 1 {
 		h.announce(t, sample.tryControl(attemptID(t)))
 	}
 
-	require.Equal(t, trySelfTestBudget, asked.count())
+	require.Equal(t, trySelfTestBudget, asked.count(), "a repeat answered from its row took a unit of the budget")
 
 	require.Nil(t, h.announce(t, sample.tryControl(attemptID(t))), "a request past the budget was answered")
 	require.Equal(t, trySelfTestBudget, asked.count(), "a request past the budget reached the admission")
-
-	requireRefusal(t, h.announce(t, sample.tryControl(stored)), pairing.ErrorAttemptExpired)
 
 	moving.move(trySelfTestInterval)
 

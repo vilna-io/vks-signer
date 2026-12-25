@@ -661,7 +661,10 @@ func (w *Worker) trySelfTest(
 // storedTrySelfTest answers a request whose self-test is stored under its
 // attempt for the same challenge, and reports whether it did: from the row
 // when the self-test ended, and with nothing while this process runs it.
-// Any other request is left to the admission, which answers one with other
+// The row is found by the challenge alone: a frame with the same attempt
+// and challenge but another quorum is answered from an ended row as well,
+// since the stored answer is the one the attempt already produced. Any
+// other request is left to the admission, which answers one with other
 // bytes as a reused attempt.
 func (w *Worker) storedTrySelfTest(
 	ctx context.Context, challenge *artifacts.ActivationChallenge, control announcement,
