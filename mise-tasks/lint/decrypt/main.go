@@ -53,7 +53,14 @@
 // build tags (each tag is loaded on its own), and a function declared in an
 // allowed file that hands the guarded call's result, or a closure over the
 // call, to another package: the one direct call stays in its file while what
-// it returns leaves it. Test files are not read.
+// it returns leaves it. Nor does it guard the master key's own unsealing:
+// keyprotector.Open and (*keyprotector.Protector).Unseal under a
+// secret.RecoveryKeyAAD a caller builds itself open a recovery private key
+// without naming any object of the table. Unseal is the one primitive
+// behind every sealed secret of the node and is called for each of them, so
+// it does not fit the one-file, one-call rule; keeping it inside
+// internal/infrastructure/keyprotector is left to code review. Test files are
+// not read.
 package main
 
 import (
