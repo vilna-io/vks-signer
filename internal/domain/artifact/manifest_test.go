@@ -186,3 +186,53 @@ func TestCheckTransferManifest(t *testing.T) {
 	require.ErrorIs(t, artifact.CheckTransferManifestShape(transfer, expiry),
 		artifact.ErrManifestExpired)
 }
+
+// A transfer manifest's window, from its creation to its deadline, is at most
+// artifact.TransferMaxWindowMs, and it is created at most
+// artifact.TransferMaxFutureSkewMs ahead of the node's clock: the try, its
+// answers and a restored share live until that deadline. Past either bound
+// the manifest is invalid, never expired, and so is a deadline beyond what a
+// stored timestamp can hold, whatever its creation.
+func TestATransferManifestsWindowIsBounded(t *testing.T) {
+	t.Parallel()
+
+	fixture := newCertFixture(t)
+	now := fixture.now
+
+	windowed := func(created, expires int64) artifacts.AccountManifest {
+		manifest := fixture.account
+		manifest.KeyEpoch = 1
+		manifest.CreatedAtUnixMs, manifest.ExpiresAtUnixMs = created, expires
+
+		return manifest
+	}
+
+	created := now.UnixMilli()
+	ahead := created + artifact.TransferMaxFutureSkewMs
+
+	require.Equal(t, artifact.TransferMaxWindowMs, (30 * 24 * time.Hour).Milliseconds(), "30 days")
+	require.Equal(t, artifact.TransferMaxFutureSkewMs, (5 * time.Minute).Milliseconds(), "5 minutes")
+
+	for name, manifest := range map[string]artifacts.AccountManifest{
+		"a window of exactly the bound":       windowed(created, created+artifact.TransferMaxWindowMs),
+		"created exactly the allowance ahead": windowed(ahead, ahead+time.Hour.Milliseconds()),
+	} {
+		require.NoError(t, artifact.CheckTransferManifest(manifest, fixture.vault, now), name)
+		require.NoError(t, artifact.CheckTransferManifestShape(manifest, now), name)
+	}
+
+	for name, manifest := range map[string]artifacts.AccountManifest{
+		"a window one millisecond longer":       windowed(created, created+artifact.TransferMaxWindowMs+1),
+		"created one millisecond further ahead": windowed(ahead+1, ahead+1+time.Hour.Milliseconds()),
+		"a deadline no timestamp holds":         windowed(created, math.MaxInt64),
+		"a window too long for an int64":        windowed(math.MinInt64+1, math.MaxInt64),
+		"both far ahead":                        windowed(math.MaxInt64-time.Hour.Milliseconds(), math.MaxInt64),
+	} {
+		require.ErrorIs(t, artifact.CheckTransferManifest(manifest, fixture.vault, now),
+			artifact.ErrManifestMismatch, name)
+		require.ErrorIs(t, artifact.CheckTransferManifestShape(manifest, now),
+			artifact.ErrManifestMismatch, name)
+		require.NotErrorIs(t, artifact.CheckTransferManifestShape(manifest, now),
+			artifact.ErrManifestExpired, name)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
@@ -676,6 +677,45 @@ func refusalCases() []refusalCase {
 				made := newHolderWorld(t)
 
 				return sending(made, made.manifest(math.MaxInt64+1))
+			},
+		},
+		{
+			name: "a window longer than the bound", reason: transfer.ReasonManifestInvalid,
+			prepare: func(t *testing.T) scenario {
+				t.Helper()
+
+				made := newHolderWorld(t)
+				manifest := made.manifest(1)
+				manifest.ExpiresAtUnixMs = manifest.CreatedAtUnixMs + artifact.TransferMaxWindowMs + time.Hour.Milliseconds()
+
+				return sending(made, manifest)
+			},
+		},
+		{
+			name: "a manifest created ahead of the node's clock", reason: transfer.ReasonManifestInvalid,
+			prepare: func(t *testing.T) scenario {
+				t.Helper()
+
+				made := newHolderWorld(t)
+				manifest := made.manifest(1)
+				manifest.CreatedAtUnixMs = time.Now().Add(time.Hour).UnixMilli()
+				manifest.ExpiresAtUnixMs = manifest.CreatedAtUnixMs + time.Hour.Milliseconds()
+
+				return sending(made, manifest)
+			},
+		},
+		{
+			// A deadline no stored timestamp holds is refused before the
+			// storing unit, never as a failure of storage.
+			name: "a deadline no timestamp holds", reason: transfer.ReasonManifestInvalid,
+			prepare: func(t *testing.T) scenario {
+				t.Helper()
+
+				made := newHolderWorld(t)
+				manifest := made.manifest(1)
+				manifest.ExpiresAtUnixMs = math.MaxInt64
+
+				return sending(made, manifest)
 			},
 		},
 		{
