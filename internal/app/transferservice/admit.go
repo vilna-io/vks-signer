@@ -84,23 +84,39 @@ type TransfersParams struct {
 	Now      func() time.Time
 }
 
+// The dependencies the services of this package share, as a constructor
+// names one it misses.
+const (
+	needsManager           = "the transaction manager"
+	needsVaultLocker       = "the vault locker"
+	needsVaultMemory       = "the vault memory"
+	needsAccountReader     = "the account reader"
+	needsShareReader       = "the share reader"
+	needsCertificateReader = "the certificate reader"
+	needsHistoryStore      = "the history store"
+	needsTryStore          = "the try store"
+	needsRestoreStore      = "the restore store"
+	needsIdentitySigner    = "the identity signer"
+	needsClock             = "the clock"
+)
+
 // NewTransfers composes Transfers. Every dependency is required.
 func NewTransfers(p TransfersParams) (*Transfers, error) {
 	for _, dependency := range []struct {
 		missing bool
 		what    string
 	}{
-		{p.Manager == nil, "the transaction manager"},
-		{p.Vaults == nil, "the vault locker"},
-		{p.Versions == nil, "the vault memory"},
-		{p.Accounts == nil, "the account reader"},
-		{p.Materials == nil, "the share reader"},
-		{p.Certificates == nil, "the certificate reader"},
-		{p.Histories == nil, "the history store"},
+		{p.Manager == nil, needsManager},
+		{p.Vaults == nil, needsVaultLocker},
+		{p.Versions == nil, needsVaultMemory},
+		{p.Accounts == nil, needsAccountReader},
+		{p.Materials == nil, needsShareReader},
+		{p.Certificates == nil, needsCertificateReader},
+		{p.Histories == nil, needsHistoryStore},
 		{p.Recorder == nil, "the history recorder"},
-		{p.Tries == nil, "the try store"},
+		{p.Tries == nil, needsTryStore},
 		{p.OwnShares == nil, "the own public share cache"},
-		{p.Restores == nil, "the restore store"},
+		{p.Restores == nil, needsRestoreStore},
 		{p.Copies == nil, "the copy store"},
 		{p.Keys == nil, "the recovery key store"},
 		{p.Library == nil, "the MPC library"},
@@ -108,8 +124,8 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Settings == nil, "the settings"},
 		{p.Auditor == nil, "the audit chain"},
 		{p.Audits == nil, "the audit lookup"},
-		{p.Signer == nil, "the identity signer"},
-		{p.Now == nil, "the clock"},
+		{p.Signer == nil, needsIdentitySigner},
+		{p.Now == nil, needsClock},
 	} {
 		if dependency.missing {
 			return nil, werr.Wrapf(errorz.BackendFailure, "%s is required", dependency.what)
@@ -623,12 +639,20 @@ func (t *Transfers) base(
 func (t *Transfers) activeCertificate(
 	ctx context.Context, held *account.Account,
 ) (*artifacts.AccountCertificate, error) {
+	return activeCertificateOf(ctx, t.certificates, held)
+}
+
+// activeCertificateOf is the active certificate of an account the node
+// holds, read from certificates.
+func activeCertificateOf(
+	ctx context.Context, certificates Certificates, held *account.Account,
+) (*artifacts.AccountCertificate, error) {
 	activeHash, active := held.ActiveCertificateHash.Get()
 	if !active {
 		return nil, werr.Wrapf(errorz.StorageFailure, "an active account has no active certificate")
 	}
 
-	stored, found, err := t.certificates.GetByAccountIDAndKeyEpoch(ctx, held.AccountID, held.KeyEpoch)
+	stored, found, err := certificates.GetByAccountIDAndKeyEpoch(ctx, held.AccountID, held.KeyEpoch)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account certificate")
 	}

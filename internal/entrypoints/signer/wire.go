@@ -130,7 +130,8 @@ func WireReconciler(
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations, and transfer tries, whose window closed. It needs the
+// invitations, transfer tries and the counts of their self-tests, whose
+// window closed. It needs the
 // repositories, the clock and, for the node's own rejection of a later
 // version at its deadline, the custodian and the audit chain it signs, so it
 // is its own injector and shares nothing with the supervisor's graph. The
@@ -156,6 +157,7 @@ func WireExpirySweep(
 		ProvideExpiryVaults,
 		ProvideExpiryVersions,
 		ProvideExpiryTries,
+		ProvideExpiryCounts,
 		ProvideExpirySweeper,
 		ProvideExpirySweepLoop,
 	))

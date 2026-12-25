@@ -64,6 +64,31 @@ func (q *Queries) TransferSelfTestCountDeleteExpired(ctx context.Context, db DBT
 	return result.RowsAffected(), nil
 }
 
+const transferSelfTestCountStarted = `-- name: TransferSelfTestCountStarted :one
+SELECT COALESCE((
+    SELECT started
+    FROM transfer_self_test_counts
+    WHERE account_id = $1
+      AND key_epoch = $2
+      AND expires_at > $3
+), 0)::integer AS started
+`
+
+type TransferSelfTestCountStartedParams struct {
+	AccountID uuid.UUID          `db:"account_id"`
+	KeyEpoch  int64              `db:"key_epoch"`
+	Now       pgtype.Timestamptz `db:"now"`
+}
+
+// The self-tests counted for the account and key epoch; a count whose
+// window ended counts none, as a take treats it.
+func (q *Queries) TransferSelfTestCountStarted(ctx context.Context, db DBTX, arg TransferSelfTestCountStartedParams) (int32, error) {
+	row := db.QueryRow(ctx, transferSelfTestCountStarted, arg.AccountID, arg.KeyEpoch, arg.Now)
+	var started int32
+	err := row.Scan(&started)
+	return started, err
+}
+
 const transferSelfTestCountTake = `-- name: TransferSelfTestCountTake :one
 INSERT INTO transfer_self_test_counts (account_id, key_epoch, started, expires_at, updated_at)
 VALUES ($1, $2, 1, $3, $4)
@@ -216,6 +241,47 @@ type TransferSelfTestFindByQuorumParams struct {
 // The self-test of the try for the sorted quorum.
 func (q *Queries) TransferSelfTestFindByQuorum(ctx context.Context, db DBTX, arg TransferSelfTestFindByQuorumParams) (TransferSelfTest, error) {
 	row := db.QueryRow(ctx, transferSelfTestFindByQuorum, arg.AccountID, arg.KeyEpoch, arg.QuorumSignerIds)
+	var i TransferSelfTest
+	err := row.Scan(
+		&i.AttemptID,
+		&i.AccountID,
+		&i.KeyEpoch,
+		&i.TryAttemptID,
+		&i.QuorumSignerIds,
+		&i.State,
+		&i.RequestBytes,
+		&i.RequestHash,
+		&i.ResponseBytes,
+		&i.ResponseHash,
+		&i.ErrorCode,
+		&i.ErrorDetail,
+		&i.ExpiresAt,
+		&i.ParentExpiresAt,
+		&i.StartedAt,
+		&i.EndedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const transferSelfTestFindLive = `-- name: TransferSelfTestFindLive :one
+SELECT attempt_id, account_id, key_epoch, try_attempt_id, quorum_signer_ids, state, request_bytes, request_hash, response_bytes, response_hash, error_code, error_detail, expires_at, parent_expires_at, started_at, ended_at, created_at, updated_at
+FROM transfer_self_tests
+WHERE account_id = $1
+  AND key_epoch = $2
+  AND state IN ('pending', 'running')
+`
+
+type TransferSelfTestFindLiveParams struct {
+	AccountID uuid.UUID `db:"account_id"`
+	KeyEpoch  int64     `db:"key_epoch"`
+}
+
+// The pending or running self-test of the try, at most one by
+// transfer_self_tests_one_live_per_try.
+func (q *Queries) TransferSelfTestFindLive(ctx context.Context, db DBTX, arg TransferSelfTestFindLiveParams) (TransferSelfTest, error) {
+	row := db.QueryRow(ctx, transferSelfTestFindLive, arg.AccountID, arg.KeyEpoch)
 	var i TransferSelfTest
 	err := row.Scan(
 		&i.AttemptID,

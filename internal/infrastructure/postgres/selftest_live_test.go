@@ -244,6 +244,10 @@ func TestATryHoldsOneSelfTestPerQuorumAndOneLive(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, live)
 
+	_, found, err := store.selfTests.Live(t.Context(), try.AccountID, try.KeyEpoch)
+	require.NoError(t, err)
+	require.False(t, found, "a self-test that ended was read as live")
+
 	stored, err = store.put(t, other)
 	require.NoError(t, err)
 	require.True(t, stored)
@@ -251,6 +255,11 @@ func TestATryHoldsOneSelfTestPerQuorumAndOneLive(t *testing.T) {
 	live, err = store.selfTests.HasLive(t.Context(), try.AccountID, try.KeyEpoch)
 	require.NoError(t, err)
 	require.True(t, live)
+
+	running, found, err := store.selfTests.Live(t.Context(), try.AccountID, try.KeyEpoch)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, other.AttemptID, running.AttemptID, "the live self-test read is not the live one")
 }
 
 // A self-test that names the attempt of a try since replaced is
@@ -331,6 +340,30 @@ func TestAnExpiredCountStartsAgain(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, 1, started)
 	require.Equal(t, nextWindow, expiresAt)
+}
+
+// The count read is what a take judges: none before the first take, the
+// takes counted within the window, and none once the window ended.
+func TestTheCountReadsAsATakeJudgesIt(t *testing.T) {
+	t.Parallel()
+
+	store := newSelfTestStore(t)
+	accountID := newAccountID()
+	window := store.now.Add(time.Hour)
+
+	readCount := func(now time.Time) int32 {
+		started, err := store.selfTests.Started(t.Context(), accountID, 1, now)
+		require.NoError(t, err)
+
+		return started
+	}
+
+	require.Zero(t, readCount(store.now))
+
+	require.True(t, store.takeCount(t, accountID, 1, 3, window, store.now))
+	require.True(t, store.takeCount(t, accountID, 1, 3, window, store.now))
+	require.Equal(t, int32(2), readCount(store.now))
+	require.Zero(t, readCount(window), "a count whose window ended still counted")
 }
 
 // Begin moves a pending self-test to running; on a running one it changes

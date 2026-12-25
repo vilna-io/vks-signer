@@ -66,6 +66,15 @@ SELECT EXISTS (
       AND state IN ('pending', 'running')
 ) AS found;
 
+-- The pending or running self-test of the try, at most one by
+-- transfer_self_tests_one_live_per_try.
+-- name: TransferSelfTestFindLive :one
+SELECT *
+FROM transfer_self_tests
+WHERE account_id = sqlc.arg('account_id')
+  AND key_epoch = sqlc.arg('key_epoch')
+  AND state IN ('pending', 'running');
+
 -- A pending self-test moves to running. A running one is left as it is and
 -- counts as begun, so a repeat of a run that ended unclassified runs again.
 -- name: TransferSelfTestBegin :execrows
@@ -149,6 +158,17 @@ SET started = CASE WHEN transfer_self_test_counts.expires_at <= sqlc.arg('now') 
 WHERE transfer_self_test_counts.expires_at <= sqlc.arg('now')
    OR transfer_self_test_counts.started < sqlc.arg('cap')::integer
 RETURNING started;
+
+-- The self-tests counted for the account and key epoch; a count whose
+-- window ended counts none, as a take treats it.
+-- name: TransferSelfTestCountStarted :one
+SELECT COALESCE((
+    SELECT started
+    FROM transfer_self_test_counts
+    WHERE account_id = sqlc.arg('account_id')
+      AND key_epoch = sqlc.arg('key_epoch')
+      AND expires_at > sqlc.arg('now')
+), 0)::integer AS started;
 
 -- One call deletes at most batch_limit counts whose window ended, the
 -- longest overdue first. Rows another transaction holds are left for the

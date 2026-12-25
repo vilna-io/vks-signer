@@ -125,6 +125,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	certificates := accountservice.ProvideCertificates(certificateRepo)
 	accountserviceAuditAppender := accountservice.ProvideAuditAppender(auditserviceChain)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
+	selfTestRepo := postgres.NewSelfTestRepo(handle)
+	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
 		Accounts:     accounts,
@@ -134,6 +136,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Certificates: certificates,
 		Auditor:      accountserviceAuditAppender,
 		Identity:     certificateIdentity,
+		SelfTests:    selfTestLoss,
 		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)
@@ -189,7 +192,6 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
 	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, materialRepo)
-	selfTestRepo := postgres.NewSelfTestRepo(handle)
 	transferRepo := postgres.NewTransferRepo(handle)
 	mpcattemptTryBindings := ProvideTryBindings(selfTestRepo, transferRepo)
 	materialCustody := ProvideMaterialCustody(custodian)
@@ -307,6 +309,8 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	auditserviceChain := auditservice.NewChain(chainRepository, identity)
 	auditAppender := accountservice.ProvideAuditAppender(auditserviceChain)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
+	selfTestRepo := postgres.NewSelfTestRepo(handle)
+	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
 	v := ProvideClock()
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
@@ -317,6 +321,7 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 		Certificates: certificates,
 		Auditor:      auditAppender,
 		Identity:     certificateIdentity,
+		SelfTests:    selfTestLoss,
 		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)
@@ -324,7 +329,8 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations, and transfer tries, whose window closed. It needs the
+// invitations, transfer tries and the counts of their self-tests, whose
+// window closed. It needs the
 // repositories, the clock and, for the node's own rejection of a later
 // version at its deadline, the custodian and the audit chain it signs, so it
 // is its own injector and shares nothing with the supervisor's graph. The
@@ -366,7 +372,9 @@ func WireExpirySweep(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian
 	versionStore := ProvideExpiryVersions(ownRejections)
 	transferRepo := postgres.NewTransferRepo(handle)
 	tryStore := ProvideExpiryTries(transferRepo)
-	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, tryStore, cfg, v, track)
+	selfTestRepo := postgres.NewSelfTestRepo(handle)
+	countStore := ProvideExpiryCounts(selfTestRepo)
+	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, tryStore, countStore, cfg, v, track)
 	loop := ProvideExpirySweepLoop(sweeper, cfg)
 	return loop, nil
 }

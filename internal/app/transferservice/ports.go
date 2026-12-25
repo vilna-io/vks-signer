@@ -98,11 +98,12 @@ type Settings interface {
 }
 
 // TryStore keeps the tries the node admitted, one per account and key
-// epoch, and its answers to requests for one seat of a try. LockTry and the
-// writes run inside the caller's unit, after the vault lock. PutTry reports
-// false when the account already has a try at the key epoch, and
-// transfer.ErrAttemptReused for an attempt id stored for another account or
-// epoch; after that error the unit runs no further statement. TryByAttempt
+// epoch, and its answers to requests for one seat of a try. Try reads the
+// try of an account and key epoch without a lock; false when there is none.
+// LockTry and the writes run inside the caller's unit, after the vault lock.
+// PutTry reports false when the account already has a try at the key epoch,
+// and transfer.ErrAttemptReused for an attempt id stored for another account
+// or epoch; after that error the unit runs no further statement. TryByAttempt
 // reads the try stored under an attempt without a lock; false when there is
 // none. DeleteAborted deletes the try stored under the attempt only when the
 // account and the manifest hash are its own too, and reports whether it did.
@@ -117,6 +118,7 @@ type Settings interface {
 //
 // Implemented by internal/infrastructure/postgres.TransferRepo.
 type TryStore interface {
+	Try(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) (*transfer.Try, bool, error)
 	LockTry(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) (*transfer.Try, bool, error)
 	TryByAttempt(ctx context.Context, attemptID ids.AttemptID) (*transfer.Try, bool, error)
 	HasTries(ctx context.Context, accountID ids.AccountID) (bool, error)
@@ -270,12 +272,14 @@ type Auditor interface {
 // state of, one per account and key epoch. Put runs inside the caller's
 // unit, after the vault lock, and reports false when the account already has
 // a row for the epoch, which stays as it was stored. Greatest reads the row
-// with the greatest key epoch; false when the account has none.
+// with the greatest key epoch, and ByHash the row of a certificate hash;
+// false when the account has none.
 //
 // Implemented by internal/infrastructure/postgres.HistoryRepo.
 type HistoryStore interface {
 	Put(ctx context.Context, h transfer.History) (bool, error)
 	Greatest(ctx context.Context, accountID ids.AccountID) (*transfer.History, bool, error)
+	ByHash(ctx context.Context, accountID ids.AccountID, certificateHash string) (*transfer.History, bool, error)
 }
 
 // Signer reads the node's own public identity.
@@ -291,4 +295,83 @@ type Signer interface {
 // Implemented by internal/infrastructure/postgres.AuditEventRepo.
 type AuditLookup interface {
 	FindByTypeAndPayload(ctx context.Context, eventType audit.EventType, payloadHash string) (*audit.Event, bool, error)
+}
+
+// SelfTestStore keeps the self-tests of transfer tries the node adopted, one
+// per try and quorum and at most one live per try, and the count of
+// self-tests per account and key epoch, which outlives the tries it counted.
+//
+// SelfTest reads a self-test as it was adopted, Attempt its lifecycle as an
+// attempt of kind activation, ByQuorum the try's self-test for a sorted
+// quorum, and Live the try's pending or running one; each is false when
+// there is none. Started is how many self-tests the count of the account
+// and key epoch holds at now, none once its window ended.
+//
+// Put, TakeCount and ExpireOverdue run inside the caller's unit, after the
+// vault row and the try row locks, the count first. Put reports false for
+// an attempt id stored already, which stays as it is; transfer.ErrTryGone,
+// transfer.ErrQuorumUsed and transfer.ErrSelfTestBusy each store nothing,
+// and the unit runs no further statement after them. TakeCount counts one
+// self-test and reports false when the count is at limit; a count whose
+// window ended starts again with expiresAt. ExpireOverdue ends a live
+// self-test whose stored deadline is not after at, and reports whether it
+// did.
+//
+// Implemented by internal/infrastructure/postgres.SelfTestRepo.
+type SelfTestStore interface {
+	SelfTest(ctx context.Context, attemptID ids.AttemptID) (*transfer.SelfTest, bool, error)
+	Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
+	ByQuorum(
+		ctx context.Context, accountID ids.AccountID, keyEpoch uint64, quorum []ids.SignerID,
+	) (*transfer.SelfTest, bool, error)
+	Live(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) (*transfer.SelfTest, bool, error)
+	Started(ctx context.Context, accountID ids.AccountID, keyEpoch uint64, now time.Time) (int32, error)
+	Put(ctx context.Context, s transfer.SelfTest) (bool, error)
+	TakeCount(
+		ctx context.Context, accountID ids.AccountID, keyEpoch uint64, limit int32, expiresAt, now time.Time,
+	) (bool, error)
+	ExpireOverdue(ctx context.Context, attemptID ids.AttemptID, at time.Time) (bool, error)
+}
+
+// SelfTestLifecycle moves a self-test of a try through its life. LockAttempt
+// locks the self-test's row alone for the rest of the caller's unit; false
+// when there is none. Begin, Succeed and Fail are one statement each on that
+// row, each reporting whether it moved the row: Begin from pending to
+// running, a running one left as it is and reported begun; Succeed from
+// running; Fail from pending or running, into failed, expired or
+// native_state_lost, with no detail when detail is empty.
+//
+// Implemented by internal/infrastructure/postgres.SelfTestRepo.
+type SelfTestLifecycle interface {
+	LockAttempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
+	Begin(ctx context.Context, attemptID ids.AttemptID, at time.Time) (bool, error)
+	Succeed(
+		ctx context.Context,
+		attemptID ids.AttemptID,
+		response []byte,
+		responseHash string,
+		at time.Time,
+	) (bool, error)
+	Fail(
+		ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code, detail string, at time.Time,
+	) (bool, error)
+}
+
+// CeremonyLookup reads the node's ceremony attempt under an attempt id;
+// false when there is none. A self-test never takes an id a ceremony holds.
+//
+// Implemented by internal/infrastructure/postgres.CeremonyAttemptRepo.
+type CeremonyLookup interface {
+	GetByAttemptID(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error)
+}
+
+// LiveAttempts is what this process runs right now: whether an attempt is
+// registered with a live run, and the deadline its run's lease is held to;
+// false when it holds none. A row the process runs is never expired from
+// its stored deadline alone.
+//
+// Implemented by the worker's registry of live attempts.
+type LiveAttempts interface {
+	Registered(attemptID ids.AttemptID) bool
+	LiveDeadline(attemptID ids.AttemptID) (time.Time, bool)
 }

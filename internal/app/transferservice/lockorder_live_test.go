@@ -308,3 +308,173 @@ func awaitLockWait(ctx context.Context, party *transfertest.Party) bool {
 		}
 	}
 }
+
+// steppedTries runs at once the try row lock taken through it is held. at
+// answers false when its context ended first, and the unit then ends.
+type steppedTries struct {
+	transferservice.TryStore
+
+	at func(ctx context.Context) bool
+}
+
+func (s steppedTries) LockTry(
+	ctx context.Context,
+	accountID ids.AccountID,
+	keyEpoch uint64,
+) (*transfer.Try, bool, error) {
+	locked, found, err := s.TryStore.LockTry(ctx, accountID, keyEpoch)
+	if err == nil && !s.at(ctx) {
+		return nil, false, werr.Wrapf(ctx.Err(), "waiting for the other unit")
+	}
+
+	return locked, found, err
+}
+
+// The adoption of a self-test takes the vault row and then the try row, as
+// a manifest that replaces the try does. Held after its try lock until the
+// replacement is seen waiting on it, both finish and the replacement
+// deletes the adopted self-test with the try; held before its vault lock
+// until the replacement finished, the adoption finds the try gone and
+// answers try_gone. Neither order deadlocks.
+func TestASelfTestAdoptionAndATryReplacementBothFinish(t *testing.T) {
+	t.Parallel()
+
+	for name, order := range map[string]replacementOrder{
+		"held after the try lock": adoptionFirst, "held before the vault lock": replacementFirst,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			steppedReplacement(t, order)
+		})
+	}
+}
+
+// replacementOrder is which of a self-test's adoption and the replacement of
+// its try takes the vault row first.
+type replacementOrder int
+
+const (
+	adoptionFirst replacementOrder = iota
+	replacementFirst
+)
+
+// steppedReplacement is one order of a self-test's adoption and the
+// replacement of its try.
+func steppedReplacement(t *testing.T, order replacementOrder) {
+	t.Helper()
+
+	held := order == adoptionFirst
+
+	trial := newSelfTesting(t)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	replacing := make(chan error, 1)
+	replace := func() {
+		_, err := trial.world.Transfers(t, trial.n).AdmitManifest(ctx,
+			manifestDoor(trial.world.Manifest(1), trial.world.Account.Certificate.KeyEpoch))
+		replacing <- err
+	}
+
+	finished := func(ctx context.Context) bool {
+		select {
+		case err := <-replacing:
+			replacing <- err
+
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+
+	var (
+		seams  selfTestSeams
+		waited bool
+	)
+
+	if held {
+		seams.tries = steppedTries{
+			TryStore: postgres.NewTransferRepo(trial.n.Worker),
+			at: func(ctx context.Context) bool {
+				go replace()
+
+				waited = awaitLockWait(ctx, trial.n)
+
+				return waited
+			},
+		}
+	} else {
+		// The first look reads the try before the replacement; the unit
+		// that adopts finds it gone.
+		stepped := &steppedVaults{VaultLocker: postgres.NewVaultRepo(trial.n.Worker), call: 1, held: false}
+		stepped.at = func(ctx context.Context) bool {
+			go replace()
+
+			return finished(ctx)
+		}
+		seams.vaults = stepped
+	}
+
+	req := trial.requestFor(t, trial.quorums(t, trial.n)[0], nil)
+	admitted, err := selfTestsOf(t, trial.n, seams).Admit(ctx, req)
+	require.NoError(t, err)
+	require.NoError(t, <-replacing)
+
+	if held {
+		requireAdopted(t, admitted)
+		require.True(t, waited, "the replacement never waited on the adoption's locks")
+	} else {
+		requireTestRefused(t, admitted, transfer.ReasonTryGone)
+	}
+
+	require.Zero(t, selfTestRows(t, trial.n), "the replaced try's self-test stayed")
+	require.Equal(t, 1, count(t, trial.n, "SELECT count(*) FROM transfer_tries"))
+}
+
+// Two quorums' requests of one try at once: the second adoption waits on
+// the first one's locks and, judging again under them, finds the first
+// self-test live. One is adopted, the other unanswered.
+func TestTwoAdoptionsOfOneTrySerialise(t *testing.T) {
+	t.Parallel()
+
+	trial := newSelfTesting(t)
+	quorums := trial.quorums(t, trial.n)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	second := trial.requestFor(t, quorums[1], nil)
+	secondTests := selfTestsOf(t, trial.n, selfTestSeams{})
+	other := make(chan transferservice.SelfTestAdmitted, 1)
+	waited := false
+
+	selfTests := selfTestsOf(t, trial.n, selfTestSeams{
+		live: nil, vaults: nil, now: nil,
+		tries: steppedTries{TryStore: postgres.NewTransferRepo(trial.n.Worker), at: func(unit context.Context) bool {
+			// The second request runs outside the first one's unit.
+			go func() {
+				admitted, err := secondTests.Admit(ctx, second)
+				if err != nil {
+					admitted = transferservice.SelfTestAdmitted{Silent: "the second adoption failed"}
+				}
+
+				other <- admitted
+			}()
+
+			waited = awaitLockWait(unit, trial.n)
+
+			return waited
+		}},
+	})
+
+	first, err := selfTests.Admit(ctx, trial.requestFor(t, quorums[0], nil))
+	require.NoError(t, err)
+	requireAdopted(t, first)
+	require.True(t, waited, "the second adoption never waited on the first one's locks")
+
+	requireTestSilent(t, <-other, transfer.ReasonSelfTestBusy)
+	require.Equal(t, 1, selfTestRows(t, trial.n))
+	require.Equal(t, 1, trial.started(t, trial.n))
+}

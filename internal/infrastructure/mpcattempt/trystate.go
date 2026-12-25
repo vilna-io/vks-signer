@@ -85,7 +85,8 @@ func (e *Execution) knownKey(ctx context.Context, try *transfer.Try) ([]byte, er
 
 // attestedKey is the key a new holder's stored key attestation of the try's
 // restored share names: the node signed it from its own rows in the unit
-// that stored the share.
+// that stored the share. An attestation of another try, another origin or
+// another seat names no key of this try's share.
 func attestedKey(try *transfer.Try) ([]byte, error) {
 	if try.KeyAttestation == nil {
 		return nil, werr.Wrapf(
@@ -103,7 +104,8 @@ func attestedKey(try *transfer.Try) ([]byte, error) {
 		)
 	}
 
-	if attested.KeyEpoch != try.KeyEpoch || attested.AccountID != try.AccountID.UUID() ||
+	if attested.KeyEpoch != try.KeyEpoch || attested.Seat != try.OwnSeat ||
+		attested.Origin != artifacts.KeyOriginRestored || attested.AccountID != try.AccountID.UUID() ||
 		attested.AttemptID != try.AttemptID.UUID() {
 		return nil, werr.Wrapf(
 			mpc.ErrMaterialUnusable,

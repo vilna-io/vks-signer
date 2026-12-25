@@ -248,18 +248,25 @@ func ProvideExpiryVersions(rejections *vaultservice.OwnRejections) workersexpiry
 // tries whose manifest window ended.
 func ProvideExpiryTries(repo *postgres.TransferRepo) workersexpirysweep.TryStore { return repo }
 
-// ProvideExpirySweeper hands the worker its four stores and the bounds an
+// ProvideExpiryCounts binds the self-test counts to the sweep's port for the
+// counts whose window ended.
+func ProvideExpiryCounts(repo *postgres.SelfTestRepo) workersexpirysweep.CountStore { return repo }
+
+// ProvideExpirySweeper hands the worker its five stores and the bounds an
 // operator set.
 func ProvideExpirySweeper(
 	transactions workersexpirysweep.TransactionStore,
 	vaults workersexpirysweep.VaultStore,
 	versions workersexpirysweep.VersionStore,
 	tries workersexpirysweep.TryStore,
+	counts workersexpirysweep.CountStore,
 	cfg config.ExpirySweepConfig,
 	now func() time.Time,
 	track *watchdog.Track,
 ) *workersexpirysweep.Sweeper {
-	return workersexpirysweep.New(transactions, vaults, versions, tries, now, cfg.BatchSize, cfg.Timeout, track)
+	return workersexpirysweep.New(
+		transactions, vaults, versions, tries, counts, now, cfg.BatchSize, cfg.Timeout, track,
+	)
 }
 
 // ProvideExpirySweepLoop drives the sweeper at the configured cadence.

@@ -127,6 +127,22 @@ func (v *tryVault) restoredKeyAttestation(t *testing.T, accountKey *secp256k1.Pr
 	return &transfer.Signed{Canonical: signed.Canonical, IdentitySignature: signed.IdentitySignature}
 }
 
+// keyAttestationWith is N's key attestation of its restored share with
+// change applied, signed by N again.
+func (v *tryVault) keyAttestationWith(t *testing.T, change func(*artifacts.KeyAttestation)) *transfer.Signed {
+	t.Helper()
+
+	key, err := artifacts.DecodeKeyAttestation(v.keyAttestation.Canonical)
+	require.NoError(t, err)
+
+	change(key)
+
+	signed, err := v.newcomer.SignKeyAttestation(t.Context(), *key)
+	require.NoError(t, err)
+
+	return &transfer.Signed{Canonical: signed.Canonical, IdentitySignature: signed.IdentitySignature}
+}
+
 // material is party 0's row of the account at keyEpoch in state.
 func (v *tryVault) material(keyEpoch int64, state account.MaterialState) *account.Material {
 	return &account.Material{
@@ -409,6 +425,48 @@ func TestASelfTestOfATryOpensOnlyTheTrysMaterial(t *testing.T) {
 			_, err := run.selfTest(t, fixture.selfTest(fixture.newQuorum()))
 			require.ErrorIs(t, err, mpc.ErrMaterialUnusable)
 			require.Empty(t, run.custody.taken(), "a share of another try was opened")
+		})
+	}
+
+	for name, bend := range map[string]func(t *testing.T, fixture *tryVault, try *transfer.Try){
+		"a try without the key attestation of its restored share": func(t *testing.T, _ *tryVault, try *transfer.Try) {
+			t.Helper()
+
+			try.KeyAttestation = nil
+		},
+		"a key attestation of another try": func(t *testing.T, fixture *tryVault, try *transfer.Try) {
+			t.Helper()
+
+			try.KeyAttestation = fixture.keyAttestationWith(t, func(key *artifacts.KeyAttestation) {
+				key.AttemptID = uuid.New()
+			})
+		},
+		"a key attestation of a carried share": func(t *testing.T, fixture *tryVault, try *transfer.Try) {
+			t.Helper()
+
+			try.KeyAttestation = fixture.keyAttestationWith(t, func(key *artifacts.KeyAttestation) {
+				key.Origin = artifacts.KeyOriginCarried
+			})
+		},
+		"a key attestation of another seat": func(t *testing.T, fixture *tryVault, try *transfer.Try) {
+			t.Helper()
+
+			try.KeyAttestation = fixture.keyAttestationWith(t, func(key *artifacts.KeyAttestation) {
+				key.Seat = fixture.seatOf(fixture.live.parties[0])
+			})
+		},
+	} {
+		t.Run(name+" opens nothing", func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newTryVault(t)
+			run := fixture.run(fixture.newcomer, transfer.RoleNew, tryDoubles{
+				bend: func(try *transfer.Try) { bend(t, fixture, try) },
+			})
+
+			_, err := run.selfTest(t, fixture.selfTest(fixture.newQuorum()))
+			require.ErrorIs(t, err, mpc.ErrMaterialUnusable)
+			require.Empty(t, run.custody.taken(), "a share was opened under a key attestation that is not the try's")
 		})
 	}
 

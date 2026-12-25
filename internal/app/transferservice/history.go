@@ -53,14 +53,14 @@ func NewHistories(p HistoriesParams) (*Histories, error) {
 		missing bool
 		what    string
 	}{
-		{p.Manager == nil, "the transaction manager"},
-		{p.Vaults == nil, "the vault locker"},
-		{p.Versions == nil, "the vault memory"},
-		{p.Accounts == nil, "the account reader"},
-		{p.Histories == nil, "the history store"},
-		{p.Signer == nil, "the identity signer"},
+		{p.Manager == nil, needsManager},
+		{p.Vaults == nil, needsVaultLocker},
+		{p.Versions == nil, needsVaultMemory},
+		{p.Accounts == nil, needsAccountReader},
+		{p.Histories == nil, needsHistoryStore},
+		{p.Signer == nil, needsIdentitySigner},
 		{len(p.Chains) == 0, "the chain set"},
-		{p.Now == nil, "the clock"},
+		{p.Now == nil, needsClock},
 	} {
 		if dependency.missing {
 			return nil, werr.Wrapf(errorz.BackendFailure, "%s is required", dependency.what)

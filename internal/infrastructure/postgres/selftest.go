@@ -157,6 +157,30 @@ func (r *SelfTestRepo) HasLive(ctx context.Context, accountID ids.AccountID, key
 	return live, nil
 }
 
+// Live reads the pending or running self-test of the try of the account at
+// the key epoch; false when there is none.
+func (r *SelfTestRepo) Live(
+	ctx context.Context, accountID ids.AccountID, keyEpoch uint64,
+) (*transfer.SelfTest, bool, error) {
+	epoch, err := r.encoder.TransferKeyEpoch(keyEpoch)
+	if err != nil {
+		return nil, false, werr.Wrapf(err, "reading the live transfer self-test")
+	}
+
+	row, found, err := lookup(r.sql.TransferSelfTestFindLive(ctx, r.Client(ctx), sqlc.TransferSelfTestFindLiveParams{
+		AccountID: accountID.UUID(), KeyEpoch: epoch,
+	}))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the live transfer self-test")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	return r.decodeSelfTest(row)
+}
+
 // Begin moves the self-test under the attempt from pending to running and
 // reports whether it is running: a running one is left as it is and
 // reported begun, so a repeat of a run that ended unclassified runs again.
@@ -277,6 +301,27 @@ func (r *SelfTestRepo) TakeCount(
 	}
 
 	return true, nil
+}
+
+// Started reads how many self-tests of the account at the key epoch the
+// count holds at now: none when there is no count or its window ended by
+// now, as TakeCount treats it.
+func (r *SelfTestRepo) Started(
+	ctx context.Context, accountID ids.AccountID, keyEpoch uint64, now time.Time,
+) (int32, error) {
+	epoch, err := r.encoder.TransferKeyEpoch(keyEpoch)
+	if err != nil {
+		return 0, werr.Wrapf(err, "reading a transfer self-test count")
+	}
+
+	started, err := r.sql.TransferSelfTestCountStarted(ctx, r.Client(ctx), sqlc.TransferSelfTestCountStartedParams{
+		AccountID: accountID.UUID(), KeyEpoch: epoch, Now: pgconv.Timestamptz(now),
+	})
+	if err != nil {
+		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading a transfer self-test count")
+	}
+
+	return started, nil
 }
 
 // ExpireSweep deletes at most limit counts whose window ended by now, the

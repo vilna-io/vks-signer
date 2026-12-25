@@ -49,7 +49,7 @@ func sweeper(transactions, vaults *backlog, versions ...expirysweep.VersionStore
 		later = versions[0]
 	}
 
-	return expirysweep.New(transactions, vaults, later, &backlog{}, time.Now, batchSize, time.Second, nil)
+	return expirysweep.New(transactions, vaults, later, &backlog{}, &backlog{}, time.Now, batchSize, time.Second, nil)
 }
 
 // A backlog larger than one batch is drained by bounded statements: no
@@ -143,26 +143,50 @@ func TestTheSweepDropsTriesPastTheirWindow(t *testing.T) {
 	tries := &backlog{due: 23}
 
 	result, err := expirysweep.New(&backlog{due: 1}, &backlog{err: failure}, &backlog{due: 2}, tries,
-		time.Now, batchSize, time.Second, nil).Sweep(t.Context())
+		&backlog{}, time.Now, batchSize, time.Second, nil).Sweep(t.Context())
 
 	require.ErrorIs(t, err, failure)
-	require.Equal(t, expirysweep.Result{Transactions: 1, Vaults: 0, Versions: 2, Tries: 23}, result)
+	require.Equal(t, expirysweep.Result{Transactions: 1, Vaults: 0, Versions: 2, Tries: 23, Counts: 0}, result)
 	require.Equal(t, int64(26), result.Total())
 	require.Equal(t, []int32{10, 10, 10}, tries.limits)
 
 	result, err = expirysweep.New(&backlog{}, &backlog{}, &backlog{}, &backlog{err: failure},
-		time.Now, batchSize, time.Second, nil).Sweep(t.Context())
+		&backlog{}, time.Now, batchSize, time.Second, nil).Sweep(t.Context())
 	require.ErrorIs(t, err, failure)
 	require.ErrorContains(t, err, "transfer tries")
 	require.Zero(t, result.Total())
 }
 
-// The liveness window leaves room for one statement of each of the four
-// kinds.
-func TestTheLivenessWindowCoversFourStatements(t *testing.T) {
+// The self-test counts whose window ended are the sweep's fifth kind:
+// drained in bounded batches like the others, independent of them, and
+// counted in the total.
+func TestTheSweepDropsExpiredCounts(t *testing.T) {
 	t.Parallel()
 
-	require.Equal(t, time.Minute+4*time.Second+expirysweep.LivenessMargin,
+	failure := errors.New("the database is away")
+	counts := &backlog{due: 12}
+
+	result, err := expirysweep.New(&backlog{due: 1}, &backlog{}, &backlog{}, &backlog{err: failure}, counts,
+		time.Now, batchSize, time.Second, nil).Sweep(t.Context())
+
+	require.ErrorIs(t, err, failure)
+	require.Equal(t, expirysweep.Result{Transactions: 1, Vaults: 0, Versions: 0, Tries: 0, Counts: 12}, result)
+	require.Equal(t, int64(13), result.Total())
+	require.Equal(t, []int32{10, 10}, counts.limits)
+
+	result, err = expirysweep.New(&backlog{}, &backlog{}, &backlog{}, &backlog{}, &backlog{err: failure},
+		time.Now, batchSize, time.Second, nil).Sweep(t.Context())
+	require.ErrorIs(t, err, failure)
+	require.ErrorContains(t, err, "self-test counts")
+	require.Zero(t, result.Total())
+}
+
+// The liveness window leaves room for one statement of each of the five
+// kinds.
+func TestTheLivenessWindowCoversFiveStatements(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, time.Minute+5*time.Second+expirysweep.LivenessMargin,
 		expirysweep.LivenessWindow(time.Minute, time.Second))
 }
 

@@ -32,8 +32,10 @@
 // The unit that stores it locks the vault row first and judges again on what
 // it reads under the lock, so nothing is kept for a vault state that moved
 // meanwhile. A unit takes its locks in one order: the vault row, the
-// settings row, the try rows by ascending key epoch, then the cache of the
-// node's own public shares and the audit chain. A kept holder's own public
+// settings row, the try rows by ascending key epoch, then the leaf rows of
+// a try -- the self-test count, the cache of the node's own public shares
+// and the self-tests -- and the audit chain. A unit that moves a self-test
+// through its life locks that self-test's row alone. A kept holder's own public
 // share is cached in a unit of its own as soon as it is read, so a try that
 // ends meanwhile leaves it cached; the key attestation is signed outside any
 // unit, and its unit locks the vault row and then the try row and judges the

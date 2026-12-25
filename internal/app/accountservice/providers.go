@@ -21,6 +21,7 @@ var (
 	_ CloseEpochs       = (*postgres.EpochRepo)(nil)
 	_ Epochs            = (*postgres.EpochRepo)(nil)
 	_ Attempts          = (*postgres.CeremonyAttemptRepo)(nil)
+	_ SelfTestLoss      = (*postgres.SelfTestRepo)(nil)
 	_ Certificates      = (*postgres.CertificateRepo)(nil)
 	_ VersionReader     = (*postgres.VaultVersionRepo)(nil)
 	_ SettingsReader    = (*postgres.SettingsRepo)(nil)
@@ -53,6 +54,8 @@ func ProvideAccounts(repo *postgres.AccountRepo) Accounts { return repo }
 func ProvideEpochs(repo *postgres.EpochRepo) Epochs { return repo }
 
 func ProvideAttempts(repo *postgres.CeremonyAttemptRepo) Attempts { return repo }
+
+func ProvideSelfTestLoss(repo *postgres.SelfTestRepo) SelfTestLoss { return repo }
 
 func ProvideMaterials(repo *postgres.MaterialRepo) Materials { return repo }
 
