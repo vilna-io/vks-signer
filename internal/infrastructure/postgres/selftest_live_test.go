@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 )
 
@@ -207,7 +208,8 @@ func TestASelfTestGoesWithItsTry(t *testing.T) {
 
 // A try holds one self-test per quorum and one live at a time: a second
 // live one is ErrSelfTestBusy, another attempt for a quorum the try ran is
-// ErrQuorumUsed, and once the first has ended another quorum's row stores.
+// ErrQuorumUsed, in whatever order its signers are named, and once the first
+// has ended another quorum's row stores.
 // A repeat of the stored self-test stores nothing.
 func TestATryHoldsOneSelfTestPerQuorumAndOneLive(t *testing.T) {
 	t.Parallel()
@@ -232,6 +234,11 @@ func TestATryHoldsOneSelfTestPerQuorumAndOneLive(t *testing.T) {
 
 	_, err = store.put(t, store.selfTest(try, first.Quorum))
 	require.ErrorIs(t, err, transfer.ErrQuorumUsed)
+
+	reversed := slices.Clone(first.Quorum)
+	slices.Reverse(reversed)
+	_, err = store.put(t, store.selfTest(try, reversed))
+	require.ErrorIs(t, err, transfer.ErrQuorumUsed, "the same signers in another order were another quorum")
 
 	live, err := store.selfTests.HasLive(t.Context(), try.AccountID, try.KeyEpoch)
 	require.NoError(t, err)
@@ -516,9 +523,34 @@ func TestTheAPIRoleReadsNoSelfTestRow(t *testing.T) {
 	_, _, err := store.apiSelfTests.SelfTest(t.Context(), value.AttemptID)
 	requirePermissionDenied(t, err, "the API process read a self-test")
 
-	_, err = store.apiSelfTests.ExpireSweep(t.Context(), store.now.Add(24*time.Hour), 10)
+	api := connectAsRole(t, store.testDB.adminDSN, store.testDB.name, apiRole)
+
+	var counts int
+	err = api.QueryRow(t.Context(), "SELECT count(*) FROM transfer_self_test_counts").Scan(&counts)
 	requirePermissionDenied(t, err, "the API process read the counts")
 
 	_, _, err = postgres.NewOwnShareRepo(store.api).Get(t.Context(), try.AccountID, 0)
 	requirePermissionDenied(t, err, "the API process read a cached share")
+}
+
+// A share is cached only for key material the node holds: one for an
+// account and key epoch with no material is refused by the foreign key and
+// caches nothing.
+func TestAnOwnPublicShareWithoutMaterialIsRefused(t *testing.T) {
+	t.Parallel()
+
+	store := newSelfTestStore(t)
+	shares := postgres.NewOwnShareRepo(store.worker)
+	accountID := newAccountID()
+
+	err := shares.Put(t.Context(), accountID, 0, fixedBytes(0x04, 33), store.now)
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	postgresError, ok := errorsAsPg(err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, "own_public_shares_material_fkey", postgresError.ConstraintName)
+
+	_, found, err := shares.Get(t.Context(), accountID, 0)
+	require.NoError(t, err)
+	require.False(t, found)
 }

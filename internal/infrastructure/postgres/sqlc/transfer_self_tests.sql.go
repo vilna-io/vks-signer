@@ -344,8 +344,9 @@ type TransferSelfTestInsertParams struct {
 // and the count of self-tests per account and key epoch.
 // A self-test is adopted pending, its quorum sorted and carried as text,
 // which the exec query mode sends without a type description. A repeat of a
-// stored attempt id stores nothing. A self-test of a try that was replaced or deleted fails on
-// transfer_self_tests_try_fkey, a second one of the try for its quorum on
+// stored attempt id stores nothing. A self-test of a try that was replaced
+// or deleted fails on transfer_self_tests_try_fkey, a second one of the try
+// for its quorum on
 // transfer_self_tests_quorum_key, and a second live one of the try on
 // transfer_self_tests_one_live_per_try.
 func (q *Queries) TransferSelfTestInsert(ctx context.Context, db DBTX, arg TransferSelfTestInsertParams) (int64, error) {
