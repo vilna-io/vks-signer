@@ -1,14 +1,20 @@
 package transferservice_test
 
 import (
+	"crypto/rand"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
@@ -245,4 +251,201 @@ func requireTheLimitHolds(t *testing.T) {
 	require.Equal(t, int64(limit), stored["transfer_tries"])
 	require.Equal(t, int64(accounts), stored["account_history"])
 	require.Zero(t, stored["accounts"], "a refused try left an account row")
+}
+
+// A hostile hub that sends a kept holder the manifest of one try again and
+// again under fresh attempts makes it sign a key attestation for each, and
+// grows nothing: every manifest replaces the try, so one try row stays; the
+// chain holds one key attestation event, whose fact names no attempt; and
+// the cache holds the holder's one share of the account and epoch.
+func TestHostileKeyAttestationTriggersStayBounded(t *testing.T) {
+	t.Parallel()
+
+	const manifests = 500
+
+	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
+	kept, lost := world.Parties[0], world.Parties[2]
+	world.Replace(t, lost)
+
+	transfers := world.Transfers(t, kept)
+	manifest := world.Manifest(1)
+
+	for range manifests {
+		outcome := admitManifest(t, transfers, manifestDoor(manifest, world.Account.Certificate.KeyEpoch))
+		require.Nil(t, outcome.Refusal, "the kept holder refused its try's manifest")
+		require.NotNil(t, outcome.KeyAttestation, "the kept holder answered no key attestation")
+	}
+
+	require.Equal(t, 1, tryRows(t, kept), "a replaced try left a row behind")
+	require.Equal(t, 1, keyAttestedEvents(t, kept), "a key attestation of the same fact was recorded again")
+	require.Equal(t, 1, cachedShares(t, kept), "the own public share was cached again")
+}
+
+// A hostile hub cannot grow the self-test state of a node, nor push its
+// count of self-tests past the cap. It sends a kept holder requests for
+// every quorum under fresh attempts, twice each, and ends every self-test
+// it got adopted at once, across a hundred replaced tries of one key epoch
+// and a few tries of every other epoch the node admits; and requests for
+// fifty accounts the node holds no state of. A try holds at most one
+// self-test per minimal quorum that contains the node; the node holds one
+// count per account and key epoch, which never passes its cap and holds it
+// once reached; and the accounts without state leave nothing.
+func TestAHostileHubCannotGrowSelfTestState(t *testing.T) {
+	t.Parallel()
+
+	const (
+		replacedTries = 100
+		otherTries    = 2
+		strangers     = 50
+	)
+
+	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
+	kept, lost := world.Parties[0], world.Parties[2]
+	world.Replace(t, lost)
+
+	transfers := world.Transfers(t, kept)
+	selfTests := selfTestsOf(t, kept, selfTestSeams{})
+	quorums := quorumsOf(t, world, kept)
+
+	limit, err := transfer.SelfTestCap(world.Current.AccessRule, kept.ID)
+	require.NoError(t, err)
+	require.Equal(t, len(quorums)*transfer.SelfTestTryBudget*transfer.SelfTestOperations, limit)
+
+	for epoch := uint64(1); epoch <= transferEpochWindow; epoch++ {
+		tries := otherTries
+		if epoch == 1 {
+			tries = replacedTries
+		}
+
+		for range tries {
+			manifest := world.Manifest(epoch)
+			outcome := admitManifest(t, transfers, manifestDoor(manifest, world.Account.Certificate.KeyEpoch))
+			require.Nil(t, outcome.Refusal, "the kept holder refused the try at key epoch %d", epoch)
+
+			requestEveryQuorum(t, selfTests, world, manifest, quorums)
+
+			require.LessOrEqual(t, selfTestRowsOf(t, kept, epoch), len(quorums),
+				"a try holds more self-tests than it has quorums")
+			require.LessOrEqual(t, startedOf(t, world, kept, epoch), limit, "the count passed its cap")
+		}
+	}
+
+	require.Equal(t, limit, startedOf(t, world, kept, 1),
+		"a hundred tries of one key epoch did not reach the cap, or passed it")
+	require.Equal(t, int(transferEpochWindow), count(t, kept, "SELECT count(*) FROM transfer_self_test_counts"),
+		"the node holds another count than one per account and key epoch")
+	require.LessOrEqual(t, selfTestRows(t, kept), int(transferEpochWindow)*len(quorums))
+
+	before := everyRow(t, kept)
+
+	for range strangers {
+		stranger := world.Manifest(1)
+		stranger.AccountID = uuid.Must(uuid.NewV7())
+
+		for _, quorum := range quorums {
+			requireTestSilent(t, admitTest(t, selfTests, selfTestRequest(t, world, stranger, quorum)),
+				transfer.ReasonTryNotYet)
+		}
+	}
+
+	require.Equal(t, before, everyRow(t, kept), "a request for an account without state changed a row")
+}
+
+// requestEveryQuorum sends a request for every quorum under a fresh
+// attempt, twice, and ends each self-test adopted as the hub's abort does.
+// Every answer is one a hostile hub may earn: an adoption, a used quorum,
+// a busy try or a spent count.
+func requestEveryQuorum(
+	t *testing.T, selfTests *transferservice.SelfTests, world *transfertest.World,
+	manifest artifacts.AccountManifest, quorums [][]ids.SignerID,
+) {
+	t.Helper()
+
+	for _, quorum := range quorums {
+		for range 2 {
+			req := selfTestRequest(t, world, manifest, quorum)
+			admitted := admitTest(t, selfTests, req)
+
+			switch {
+			case admitted.Attempt != nil:
+				ended, err := selfTests.Fail(t.Context(), req.AttemptID, account.AttemptStateFailed,
+					string(account.ReasonHubAborted))
+				require.NoError(t, err)
+				require.True(t, ended, "an adopted self-test could not be ended")
+			case admitted.Refusal != nil:
+				require.Contains(t, []transfer.Reason{transfer.ReasonQuorumUsed, transfer.ReasonSelfTestLimit},
+					admitted.Refusal.Reason, "a request was refused for another reason")
+			default:
+				require.Equal(t, transfer.ReasonSelfTestBusy, admitted.Silent, "a request was left for another reason")
+			}
+		}
+	}
+}
+
+// selfTestRequest is a fresh request of the self-test of the try of
+// manifest for quorum, as an honest hub names its challenge.
+func selfTestRequest(
+	t *testing.T, world *transfertest.World, manifest artifacts.AccountManifest, quorum []ids.SignerID,
+) transferservice.SelfTestRequest {
+	t.Helper()
+
+	nonce := make([]byte, activationNonceBytes)
+	_, err := rand.Read(nonce)
+	require.NoError(t, err)
+
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	challenge := artifacts.ActivationChallenge{
+		Version: artifacts.ActivationChallengeVersion, AccountID: manifest.AccountID,
+		AccountManifestHash: manifest.Hash(), KeyEpoch: manifest.KeyEpoch, AttemptID: attemptID.UUID(),
+		PublicKey: world.Account.Certificate.PublicKey, Nonce: nonce,
+	}
+
+	return transferservice.SelfTestRequest{
+		AttemptID: attemptID, Challenge: challenge.Canonical(), Quorum: quorum,
+		DeadlineUnixMs: time.Now().Add(selfTestDeadline).UnixMilli(),
+	}
+}
+
+// quorumsOf are the minimal quorums of the world's current version that
+// contain party, each in id order.
+func quorumsOf(t *testing.T, world *transfertest.World, party *transfertest.Party) [][]ids.SignerID {
+	t.Helper()
+
+	minimal, err := world.Current.AccessRule.MinimalQuorums()
+	require.NoError(t, err)
+
+	var quorums [][]ids.SignerID
+
+	for _, quorum := range minimal {
+		if !slices.Contains(quorum, party.ID.UUID()) {
+			continue
+		}
+
+		members := make([]ids.SignerID, len(quorum))
+		for i, member := range quorum {
+			members[i] = ids.SignerID(member)
+		}
+
+		quorums = append(quorums, members)
+	}
+
+	require.NotEmpty(t, quorums, "no minimal quorum contains party %s", party.ID)
+
+	return quorums
+}
+
+func selfTestRowsOf(t *testing.T, party *transfertest.Party, keyEpoch uint64) int {
+	t.Helper()
+
+	return count(t, party, "SELECT count(*) FROM transfer_self_tests WHERE key_epoch = $1", int64(keyEpoch))
+}
+
+// startedOf is party's count of the self-tests of the world's account at
+// keyEpoch; zero when it holds none.
+func startedOf(t *testing.T, world *transfertest.World, party *transfertest.Party, keyEpoch uint64) int {
+	t.Helper()
+
+	return count(t, party,
+		"SELECT COALESCE(sum(started), 0) FROM transfer_self_test_counts WHERE account_id = $1 AND key_epoch = $2",
+		world.Account.ID.UUID(), int64(keyEpoch))
 }

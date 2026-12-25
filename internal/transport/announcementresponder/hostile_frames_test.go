@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
+	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
@@ -517,4 +519,263 @@ func connectedWithInventories(t *testing.T) (*relaytest.Relay, *harness, ids.Vau
 	relay, session := connectedWithPlane(t, self, composedBackupPlane(t, database, self, announcement), announcement)
 
 	return relay, session, ids.VaultID(first.VaultID)
+}
+
+// Whatever self-test requests a hub sends a node that holds a try, the
+// process and the session stay up: a challenge above key epoch zero that
+// does not decode, a challenge past its bound, a challenge of an account
+// the node does not hold, a quorum of six, a quorum with the holder the
+// transfer removes, the attempt of the live try itself, a thousand
+// requests of the try under fresh attempts, and a thousand aborts naming
+// the self-tests. Every answer is an error frame or nothing, the log stays
+// within its budgets, and no payload is answered as unsupported.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestHostileSelfTestFramesNeverEndTheProcess(t *testing.T) {
+	logs := captureLogs(t)
+	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
+	a, b, lost := world.Parties[0], world.Parties[1], world.Parties[2]
+	world.Replace(t, lost)
+
+	relay, self := connectedAsFullNode(t, a)
+
+	manifest := world.Manifest(1)
+	tryAttempt := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	relay.Send(t, transferManifestFrame(manifest, tryAttempt, world.Account.Certificate.KeyEpoch,
+		time.Now().Add(10*time.Minute).UnixMilli()))
+	awaitOnlySignerFrame(t, relay, (*relayv1.SignerFrame).HasKeyAttestation)
+
+	before := len(strings.Split(logs.String(), "\n"))
+	wire := collectWire(relay)
+	deadline := time.Now().Add(2 * time.Minute).UnixMilli()
+	quorum := sortedSigners(a.ID, b.ID)
+	request := func(challenge []byte, attemptID ids.AttemptID, members ...ids.SignerID) *relayv1.HubFrame {
+		return activationRequestFrame(challenge, attemptID, members, deadline)
+	}
+	honest := func(attemptID ids.AttemptID) []byte { return tryChallenge(t, world, manifest, attemptID).Canonical() }
+	fresh := func() ids.AttemptID { return ids.AttemptID(uuid.Must(uuid.NewV7())) }
+
+	const (
+		floods     = 1000
+		undecoding = 100
+	)
+
+	// Frames the node judges one by one: each refusal is awaited before the
+	// next frame, so the floods below cannot crowd it out of the lane.
+	removed := fresh()
+	relay.Send(t, request(honest(removed), removed, sortedSigners(a.ID, lost.ID)...))
+	requireRefusedOnTheWire(t, wire, removed, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT)
+
+	relay.Send(t, request(honest(tryAttempt), tryAttempt, quorum...))
+	requireRefusedOnTheWire(t, wire, tryAttempt, relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT)
+
+	relay.Send(t, request(bytes.Repeat([]byte{0x41}, account.MaxActivationChallengeCanonicalBytes+1),
+		fresh(), quorum...))
+
+	strangerAttempt := fresh()
+	stranger := tryChallenge(t, world, manifest, strangerAttempt)
+	stranger.AccountID = uuid.Must(uuid.NewV7())
+	relay.Send(t, request(stranger.Canonical(), strangerAttempt, quorum...))
+
+	six := make([]ids.SignerID, 0, 6)
+	for range 6 {
+		six = append(six, ids.SignerID(uuid.Must(uuid.NewV7())))
+	}
+
+	sixAttempt := fresh()
+	relay.Send(t, request(honest(sixAttempt), sixAttempt, sortedSigners(six...)...))
+
+	for range undecoding {
+		relay.Send(t, request([]byte(hostileBytes), fresh(), quorum...))
+	}
+
+	flooded := make([]ids.AttemptID, 0, floods)
+
+	for range floods {
+		attemptID := fresh()
+		flooded = append(flooded, attemptID)
+		relay.Send(t, request(honest(attemptID), attemptID, quorum...))
+	}
+
+	for _, attemptID := range flooded {
+		relay.Send(t, ceremonyAbortFrame(attemptID, world.Account.ID, manifest.Hash()))
+	}
+
+	// A request without a deadline is refused before the budget: once one
+	// is answered, the control lane has reached it. The lane may be full
+	// when it is offered, so it is sent again until it is refused.
+	for marker := fresh(); ; marker = fresh() {
+		relay.Send(t, activationRequestFrame(honest(marker), marker, quorum, 0))
+
+		refusal, answered := wire.awaitErrorFrame(marker, patience)
+		require.True(t, answered, "a request without a deadline was not answered")
+
+		if refusal.GetCode() == relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_STALE_ATTEMPT {
+			break
+		}
+	}
+
+	relay.Send(t, laterContractFrame(t))
+	require.True(t, wire.awaitUnsupported(patience), "the frame of a later contract was never answered")
+	requireSameSession(t, relay, self)
+	require.Empty(t, unsupportedPayloads())
+	require.NoError(t, self.stop(t))
+
+	for _, frame := range wire.stop() {
+		if !frame.HasProtocolError() {
+			requireQuietFrame(t, frame)
+		}
+	}
+
+	require.NotContains(t, logs.String(), hostileBytes, "a log line names a byte the hub sent")
+
+	lines := len(strings.Split(logs.String(), "\n")) - before
+	require.Less(t, lines, hostileSelfTestLogLines,
+		"%d hostile self-test frames earned %d log lines", 2*floods+undecoding+6, lines)
+}
+
+// requireRefusedOnTheWire waits for the error frame naming attemptID and
+// checks its code.
+func requireRefusedOnTheWire(
+	t *testing.T, wire *wireCollector, attemptID ids.AttemptID, code relayv1.ProtocolErrorCode,
+) {
+	t.Helper()
+
+	refusal, answered := wire.awaitErrorFrame(attemptID, patience)
+	require.True(t, answered, "the request was not answered")
+	require.Equal(t, code, refusal.GetCode(),
+		"the request was answered %v: %s", refusal.GetCode(), refusal.GetMessage())
+}
+
+// hostileSelfTestLogLines bounds the log lines of the hostile self-test
+// frames above, two thousand and more: the budgets of the control lane's
+// refusals and overloads, the self-test drop log, the relay lane's and the
+// backup lane's, eight lines each and a tally, spent once, and a few lines
+// of the session's own.
+const hostileSelfTestLogLines = 64
+
+// sortedSigners is signers in id order, as the hub sends a quorum.
+func sortedSigners(signers ...ids.SignerID) []ids.SignerID {
+	return slices.SortedFunc(slices.Values(signers), ids.SignerID.Compare)
+}
+
+// ceremonyAbortFrame is the hub's abort of attemptID of the account under
+// manifestHash.
+func ceremonyAbortFrame(attemptID ids.AttemptID, accountID ids.AccountID, manifestHash string) *relayv1.HubFrame {
+	attempt, named := attemptID.UUID(), accountID.UUID()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetCeremonyAbort(relayv1.CeremonyAbort_builder{
+		AttemptId: attempt[:], AccountId: named[:], AccountManifestHash: []byte(manifestHash),
+	}.Build())
+
+	return frame
+}
+
+// wireCollector keeps everything a signer sends while a test floods it,
+// so the relay's lane never fills behind a test that is still sending.
+type wireCollector struct {
+	mu     sync.Mutex
+	frames []*relayv1.SignerFrame
+	added  chan struct{}
+	done   chan struct{}
+	ended  sync.WaitGroup
+}
+
+// collectWire starts keeping what the signer on relay sends.
+func collectWire(relay *relaytest.Relay) *wireCollector {
+	collector := &wireCollector{
+		mu: sync.Mutex{}, frames: nil, added: make(chan struct{}, 1), done: make(chan struct{}),
+		ended: sync.WaitGroup{},
+	}
+	inbound := relay.Inbound()
+
+	collector.ended.Go(func() {
+		for {
+			select {
+			case frame := <-inbound:
+				collector.mu.Lock()
+				collector.frames = append(collector.frames, frame)
+				collector.mu.Unlock()
+
+				select {
+				case collector.added <- struct{}{}:
+				default:
+				}
+			case <-collector.done:
+				return
+			}
+		}
+	})
+
+	return collector
+}
+
+// await waits up to within for a kept frame that found accepts.
+func (c *wireCollector) await(within time.Duration, found func(*relayv1.SignerFrame) bool) bool {
+	until := time.After(within)
+
+	for {
+		c.mu.Lock()
+		hit := slices.ContainsFunc(c.frames, found)
+		c.mu.Unlock()
+
+		if hit {
+			return true
+		}
+
+		select {
+		case <-c.added:
+		case <-until:
+			return false
+		}
+	}
+}
+
+// awaitErrorFrame waits up to within for an error frame naming attemptID,
+// and returns its error.
+func (c *wireCollector) awaitErrorFrame(attemptID ids.AttemptID, within time.Duration) (*relayv1.ProtocolError, bool) {
+	if !c.await(within, func(frame *relayv1.SignerFrame) bool { return namesAttempt(frame, attemptID) }) {
+		return nil, false
+	}
+
+	return c.errorFor(attemptID)
+}
+
+// awaitUnsupported waits up to within for an UNSUPPORTED_MESSAGE answer.
+func (c *wireCollector) awaitUnsupported(within time.Duration) bool {
+	return c.await(within, func(frame *relayv1.SignerFrame) bool {
+		return frame.GetProtocolError().GetCode() == relayv1.ProtocolErrorCode_PROTOCOL_ERROR_CODE_UNSUPPORTED_MESSAGE
+	})
+}
+
+// errorFor is the first kept error frame naming attemptID.
+func (c *wireCollector) errorFor(attemptID ids.AttemptID) (*relayv1.ProtocolError, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for _, frame := range c.frames {
+		if namesAttempt(frame, attemptID) {
+			return frame.GetProtocolError(), true
+		}
+	}
+
+	return nil, false
+}
+
+// stop ends the keeping and returns every frame kept.
+func (c *wireCollector) stop() []*relayv1.SignerFrame {
+	close(c.done)
+	c.ended.Wait()
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return slices.Clone(c.frames)
+}
+
+func namesAttempt(frame *relayv1.SignerFrame, attemptID ids.AttemptID) bool {
+	wanted := attemptID.UUID()
+
+	return frame.HasProtocolError() && bytes.Equal(frame.GetProtocolError().GetAttemptId(), wanted[:])
 }

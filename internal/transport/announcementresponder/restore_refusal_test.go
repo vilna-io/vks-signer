@@ -95,16 +95,52 @@ func connectedWith(
 ) (*relaytest.Relay, *harness) {
 	t.Helper()
 
+	return connectedWithReactions(t, self, sessionReactions{plane: plane, control: control, mpc: nil, drain: nil},
+		announcement)
+}
+
+// sessionReactions are what a session of connectedWithReactions reaches:
+// a nil control, relay plane or drain leaves the harness's own.
+type sessionReactions struct {
+	plane   *workersannouncementresponder.BackupPlane
+	control announcementresponder.ControlReactions
+	mpc     announcementresponder.MPCReactions
+	drain   announcementresponder.SessionDrain
+}
+
+// connectedWithReactions is connectedWith with every reaction reactions
+// names.
+func connectedWithReactions(
+	t *testing.T, self backuptest.Party, reactions sessionReactions, announcement pairing.Announcement,
+) (*relaytest.Relay, *harness) {
+	t.Helper()
+
 	relay := relaytest.Start(t)
 
 	session := newHarness(t, nil, nil)
+
+	control := reactions.control
 	if control == nil {
 		control = session.controls
 	}
 
+	var mpcReactions announcementresponder.MPCReactions = session.mpc
+	if reactions.mpc != nil {
+		mpcReactions = reactions.mpc
+	}
+
+	var drain announcementresponder.SessionDrain = session.drain
+	if reactions.drain != nil {
+		drain = reactions.drain
+	}
+
 	session.pairings.endpoint = relay.Address()
 	session.pairings.appear()
-	session.expectSession(t)
+
+	if reactions.mpc == nil {
+		session.expectSession(t)
+	}
+
 	session.supervisor = announcementresponder.NewSupervisor(announcementresponder.Dependencies{
 		Dialer: entrypoint.NewHubDialer(
 			hubclient.NewWithTransport(10*time.Second, endToEndBackends(), relay.Credentials())),
@@ -112,11 +148,11 @@ func connectedWith(
 		Transactions: &passthroughTransactions{inside: atomic.Int64{}},
 		Identity:     announcementresponder.ProvideSessionIdentity(self.Custodian),
 		Control:      control,
-		MPC:          session.mpc,
-		Drain:        session.drain,
+		MPC:          mpcReactions,
+		Drain:        drain,
 		Settings:     session.settings,
 		Support:      session.support,
-		Backup:       announcementresponder.ProvideBackupSessions(plane),
+		Backup:       announcementresponder.ProvideBackupSessions(reactions.plane),
 		Config:       session.config,
 		Announcement: announcement,
 	}, nil)
