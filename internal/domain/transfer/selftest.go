@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -22,6 +23,15 @@ const SelfTestTryBudget = 8
 // SelfTestOperations is how many operations on one account and key epoch may
 // fail at the self-test within the count's life.
 const SelfTestOperations = 4
+
+// ErrQuorumUsed reports that the try already holds a self-test for the
+// quorum under another attempt: a try runs each quorum once. Nothing was
+// stored.
+var ErrQuorumUsed = errors.New("the transfer try already holds a self-test for the quorum")
+
+// ErrSelfTestBusy reports that another self-test of the try is pending or
+// running: a try runs one at a time. Nothing was stored.
+var ErrSelfTestBusy = errors.New("another self-test of the transfer try is live")
 
 // SelfTest is the self-test of a transfer try for one quorum, as the node
 // adopted it: the attempt, the try it belongs to, the sorted quorum and the

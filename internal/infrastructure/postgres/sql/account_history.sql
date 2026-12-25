@@ -30,3 +30,11 @@ FROM account_history
 WHERE account_id = sqlc.arg('account_id')
 ORDER BY key_epoch DESC
 LIMIT 1;
+
+-- The history row of an account with the certificate hash, served by the
+-- unique certificate hash.
+-- name: AccountHistoryFindByCertificateHash :one
+SELECT *
+FROM account_history
+WHERE certificate_hash = sqlc.arg('certificate_hash')
+  AND account_id = sqlc.arg('account_id');

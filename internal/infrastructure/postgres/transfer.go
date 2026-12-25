@@ -155,8 +155,9 @@ func (r *TransferRepo) DeleteTry(ctx context.Context, accountID ids.AccountID, k
 	return nil
 }
 
-// ClearAttestation removes the restore attestation of the try of the account
-// at the key epoch; nothing when the try has none.
+// ClearAttestation removes the restore attestation and the key attestation
+// of the try of the account at the key epoch; nothing when the try has
+// neither.
 func (r *TransferRepo) ClearAttestation(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) error {
 	epoch, err := r.encoder.TransferKeyEpoch(keyEpoch)
 	if err != nil {
@@ -228,6 +229,33 @@ func (r *TransferRepo) Attest(
 	return affected == 1, nil
 }
 
+// AttestKey stores the key attestation of the try of the account at the
+// key epoch and reports whether it did: only on the try admitted under the
+// attempt, and only while it has none. One on a try of role new that holds
+// no restore attestation, or out of the table's bounds, is a storage
+// failure the table's checks raise; the unit cannot run further statements
+// and the caller ends it.
+func (r *TransferRepo) AttestKey(
+	ctx context.Context,
+	accountID ids.AccountID,
+	keyEpoch uint64,
+	attemptID ids.AttemptID,
+	attestation transfer.Signed,
+	at time.Time,
+) (bool, error) {
+	params, err := r.encoder.TransferTryAttestKey(accountID, keyEpoch, attemptID, attestation, at)
+	if err != nil {
+		return false, werr.Wrapf(err, "encoding a transfer key attestation")
+	}
+
+	affected, err := r.sql.TransferTryAttestKey(ctx, r.TxClient(ctx), params)
+	if err != nil {
+		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing a transfer key attestation")
+	}
+
+	return affected == 1, nil
+}
+
 // PutAnswer stores an answer and reports whether it did: false when the try
 // already has an answer for the seat, which is left as it is. An answer that
 // names an attempt no stored try of the account and key epoch holds is
@@ -281,9 +309,9 @@ func (r *TransferRepo) Answer(
 }
 
 // PutRestored stores the account's restored share in place of the one it
-// holds, if any: the previous share is deleted and the attestation of the
-// try it belonged to is cleared with it, so an attestation never outlives
-// its share. A share that names an attempt no stored try of the account and
+// holds, if any: the previous share is deleted and the attestations of the
+// try it belonged to are cleared with it, so no attestation outlives its
+// share. A share that names an attempt no stored try of the account and
 // key epoch holds is transfer.ErrTryGone and stores nothing; the unit cannot
 // run further statements and the caller ends it. It runs inside the caller's
 // unit, after the caller locked the try rows of both shares.
@@ -337,7 +365,7 @@ func (r *TransferRepo) Restored(ctx context.Context, accountID ids.AccountID) (*
 }
 
 // replaceRestored deletes the account's previous share and clears the
-// attestation of the try it belonged to, unless that try is the one the
+// attestations of the try it belonged to, unless that try is the one the
 // next share belongs to.
 func (r *TransferRepo) replaceRestored(ctx context.Context, previous, next transfer.RestoredShare) error {
 	_, err := r.sql.RestoredShareDelete(ctx, r.TxClient(ctx), previous.AccountID.UUID())

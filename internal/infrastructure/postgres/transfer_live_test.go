@@ -386,7 +386,7 @@ func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
 		SELECT pg_get_expr(i.indpred, i.indrelid)
 		FROM pg_index AS i
 		JOIN pg_class AS c ON c.oid = i.indexrelid
-		WHERE c.relname = 'audit_events_transfer_payload_idx'`).Scan(&predicate))
+		WHERE c.relname = 'audit_events_once_payload_idx'`).Scan(&predicate))
 
 	indexed := quotedNames(predicate)
 
@@ -405,7 +405,7 @@ func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
 
 	for _, eventType := range audit.RecordedOnceTypes() {
 		require.Contains(t, indexed, string(eventType),
-			"the predicate of audit_events_transfer_payload_idx is behind: it does not cover %s", eventType)
+			"the predicate of audit_events_once_payload_idx is behind: it does not cover %s", eventType)
 		require.Contains(t, searched, string(eventType),
 			"the type list of AuditEventFindByTypeAndPayload is behind: it does not name %s", eventType)
 	}
@@ -797,4 +797,147 @@ func TestTheRestoredSharesDownRefusesWhileAShareExists(t *testing.T) {
 
 		return err
 	}), "the down of an empty table must run")
+}
+
+// keyAttest stores the key attestation of the try under the attempt in one
+// signer-process unit and reports whether it did.
+func (s *transferStore) keyAttest(
+	t *testing.T, try transfer.Try, attemptID ids.AttemptID, signed transfer.Signed,
+) (bool, error) {
+	t.Helper()
+
+	var written bool
+
+	err := s.do(t, func(ctx context.Context) error {
+		var attestErr error
+		written, attestErr = s.tries.AttestKey(ctx, try.AccountID, try.KeyEpoch, attemptID, signed, s.now)
+
+		return attestErr
+	})
+
+	return written, err
+}
+
+// A try holds one key attestation, written only under the attempt it was
+// admitted with: a second one stores nothing and the first stays. A try of
+// role new takes one only beside its restore attestation, and an oversized
+// one is refused, each by its own check.
+func TestAKeyAttestationIsStoredOncePerTry(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	kept := store.try(newAccountID(), 1, "kept", transfer.RoleKept)
+	fresh := store.try(newAccountID(), 1, "new", transfer.RoleNew)
+	require.True(t, store.putTry(t, kept))
+	require.True(t, store.putTry(t, fresh))
+
+	first := transfer.Signed{Canonical: []byte("key attestation"), IdentitySignature: fixedBytes(0x61, 64)}
+	second := transfer.Signed{Canonical: []byte("another key attestation"), IdentitySignature: fixedBytes(0x62, 64)}
+
+	written, err := store.keyAttest(t, kept, ids.AttemptID(uuid.Must(uuid.NewV7())), first)
+	require.NoError(t, err)
+	require.False(t, written, "another attempt's key attestation was written")
+
+	written, err = store.keyAttest(t, kept, kept.AttemptID, first)
+	require.NoError(t, err)
+	require.True(t, written)
+
+	written, err = store.keyAttest(t, kept, kept.AttemptID, second)
+	require.NoError(t, err)
+	require.False(t, written, "a key attestation was rewritten")
+
+	stored, found := store.storedTry(t, kept.AccountID, 1)
+	require.True(t, found)
+	require.Equal(t, &first, stored.KeyAttestation)
+
+	refusedBy := func(constraint string, value transfer.Try, signed transfer.Signed) {
+		t.Helper()
+
+		_, attestErr := store.keyAttest(t, value, value.AttemptID, signed)
+		require.ErrorIs(t, attestErr, errorz.StorageFailure)
+
+		postgresError, ok := errorsAsPg(attestErr)
+		require.True(t, ok, "%v", attestErr)
+		require.Equal(t, constraint, postgresError.ConstraintName)
+	}
+
+	refusedBy("transfer_tries_key_attestation_shape_check", fresh, first)
+
+	oversizedTry := store.try(newAccountID(), 1, "oversized", transfer.RoleKept)
+	require.True(t, store.putTry(t, oversizedTry))
+	refusedBy("transfer_tries_key_attestation_canonical_check", oversizedTry,
+		transfer.Signed{Canonical: bytes.Repeat([]byte{0x6b}, 2049), IdentitySignature: fixedBytes(0x63, 64)})
+
+	store.attest(t, fresh)
+
+	written, err = store.keyAttest(t, fresh, fresh.AttemptID, first)
+	require.NoError(t, err)
+	require.True(t, written, "a new try with its restore attestation took no key attestation")
+}
+
+// Clearing a try's restore attestation clears its key attestation in the
+// same statement, so a key attestation never outlives the share it names.
+func TestClearingTheAttestationTakesTheKeyAttestationToo(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	value := store.try(newAccountID(), 1, "cleared", transfer.RoleNew)
+	require.True(t, store.putTry(t, value))
+	store.attest(t, value)
+
+	written, err := store.keyAttest(t, value, value.AttemptID,
+		transfer.Signed{Canonical: []byte("key attestation"), IdentitySignature: fixedBytes(0x64, 64)})
+	require.NoError(t, err)
+	require.True(t, written)
+
+	require.NoError(t, store.do(t, func(ctx context.Context) error {
+		return store.tries.ClearAttestation(ctx, value.AccountID, value.KeyEpoch)
+	}))
+
+	stored, found := store.storedTry(t, value.AccountID, value.KeyEpoch)
+	require.True(t, found)
+	require.Nil(t, stored.Attestation)
+	require.Nil(t, stored.KeyAttestation, "the key attestation outlived the restore attestation")
+}
+
+// The down of the key attestation columns refuses while a try holds one:
+// the hub holds the stored bytes, and a signature made again would differ.
+func TestTheKeyAttestationDownRefusesWhileOneIsStored(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	value := store.try(newAccountID(), 1, "held", transfer.RoleKept)
+	require.True(t, store.putTry(t, value))
+
+	written, err := store.keyAttest(t, value, value.AttemptID,
+		transfer.Signed{Canonical: []byte("key attestation"), IdentitySignature: fixedBytes(0x65, 64)})
+	require.NoError(t, err)
+	require.True(t, written)
+
+	// The later migrations go down first, as a downgrade runs them.
+	downTo := func(tx pgx.Tx) error {
+		for _, name := range []string{
+			"000039_alter_audit_events_once_payload_index",
+			"000038_create_transfer_self_tests",
+			"000037_create_own_public_shares",
+			"000036_alter_transfer_tries_key_attestation",
+		} {
+			_, execErr := tx.Exec(t.Context(), downSQL(t, name))
+			if execErr != nil {
+				return execErr
+			}
+		}
+
+		return nil
+	}
+
+	err = inRollback(t, store.owner, downTo)
+	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+
+	require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
+		_, execErr := tx.Exec(t.Context(), "DELETE FROM transfer_tries")
+		require.NoError(t, execErr)
+
+		return downTo(tx)
+	}), "the down without a key attestation must run")
 }

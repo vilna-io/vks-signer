@@ -266,8 +266,8 @@ Table "audit_events" {
 
   Indexes {
     (signer_id, sequence) [type: btree, unique, name: "audit_events_signer_sequence_key"]
+    (event_type, event_payload_hash) [type: btree, name: "audit_events_once_payload_idx"]
     (created_at, event_id) [type: btree, name: "audit_events_page_idx"]
-    (event_type, event_payload_hash) [type: btree, name: "audit_events_transfer_payload_idx"]
   }
 }
 
@@ -677,10 +677,14 @@ Table "transfer_tries" {
   "attestation_canonical" bytea [check: `octet_length(attestation_canonical) <= 2048`]
   "attestation_signature" bytea [check: `octet_length(attestation_signature) = 64`]
   "attested_at" timestamptz
+  "key_attestation_canonical" bytea [check: `octet_length(key_attestation_canonical) <= 2048`]
+  "key_attestation_signature" bytea [check: `octet_length(key_attestation_signature) = 64`]
+  "key_attested_at" timestamptz
 
   Checks {
     `(base_key_epoch >= 0) AND (base_key_epoch < key_epoch)` [name: 'transfer_tries_base_key_epoch_check']
     `((attestation_canonical IS NULL) AND (attestation_signature IS NULL) AND (attested_at IS NULL)) OR ((attestation_canonical IS NOT NULL) AND (attestation_signature IS NOT NULL) AND (attested_at IS NOT NULL) AND (role = 'new'::text))` [name: 'transfer_tries_attestation_shape_check']
+    `((key_attestation_canonical IS NULL) AND (key_attestation_signature IS NULL) AND (key_attested_at IS NULL)) OR ((key_attestation_canonical IS NOT NULL) AND (key_attestation_signature IS NOT NULL) AND (key_attested_at IS NOT NULL) AND ((role = 'kept'::text) OR (attestation_canonical IS NOT NULL)))` [name: 'transfer_tries_key_attestation_shape_check']
   }
 
   Indexes {
@@ -717,6 +721,60 @@ Table "restored_shares" {
   "sealed_hash" text [not null, check: `(char_length(sealed_hash) = 71) AND ("left"(sealed_hash, 7) = 'sha256:'::text)`]
   "own_public_share" bytea [not null, check: `octet_length(own_public_share) = 33`]
   "stored_at" timestamptz [not null]
+}
+
+Table "own_public_shares" {
+  "account_id" uuid [not null]
+  "key_epoch" int8 [not null, check: `key_epoch >= 0`]
+  "own_public_share" bytea [not null, check: `octet_length(own_public_share) = 33`]
+  "read_at" timestamptz [not null]
+
+  Indexes {
+    (account_id, key_epoch) [pk, type: btree, name: "own_public_shares_pkey"]
+  }
+}
+
+Table "transfer_self_tests" {
+  "attempt_id" uuid [pk, not null]
+  "account_id" uuid [not null]
+  "key_epoch" int8 [not null, check: `key_epoch >= 1`]
+  "try_attempt_id" uuid [not null]
+  "quorum_signer_ids" "uuid[]" [not null, check: `(cardinality(quorum_signer_ids) >= 1) AND (cardinality(quorum_signer_ids) <= 5)`]
+  "state" text [not null, check: `state = ANY (ARRAY['pending'::text, 'running'::text, 'succeeded'::text, 'failed'::text, 'expired'::text, 'native_state_lost'::text])`]
+  "request_bytes" bytea [not null, check: `(octet_length(request_bytes) >= 1) AND (octet_length(request_bytes) <= 1024)`]
+  "request_hash" text [not null, check: `(char_length(request_hash) = 71) AND ("left"(request_hash, 7) = 'sha256:'::text)`]
+  "response_bytes" bytea [check: `octet_length(response_bytes) <= 4096`]
+  "response_hash" text [check: `(response_hash IS NULL) OR ((char_length(response_hash) = 71) AND ("left"(response_hash, 7) = 'sha256:'::text))`]
+  "error_code" text
+  "error_detail" text [check: `char_length(error_detail) <= 256`]
+  "expires_at" timestamptz [not null]
+  "parent_expires_at" timestamptz [not null]
+  "started_at" timestamptz
+  "ended_at" timestamptz
+  "created_at" timestamptz [not null]
+  "updated_at" timestamptz [not null]
+
+  Checks {
+    `expires_at <= parent_expires_at` [name: 'transfer_self_tests_expires_at_check']
+  }
+
+  Indexes {
+    (account_id, key_epoch) [type: btree, unique, name: "transfer_self_tests_one_live_per_try"]
+    (account_id, key_epoch, quorum_signer_ids) [type: btree, unique, name: "transfer_self_tests_quorum_key"]
+  }
+}
+
+Table "transfer_self_test_counts" {
+  "account_id" uuid [not null]
+  "key_epoch" int8 [not null, check: `key_epoch >= 1`]
+  "started" int4 [not null, check: `(started >= 1) AND (started <= 320)`]
+  "expires_at" timestamptz [not null]
+  "updated_at" timestamptz [not null]
+
+  Indexes {
+    (account_id, key_epoch) [pk, type: btree, name: "transfer_self_test_counts_pkey"]
+    expires_at [type: btree, name: "transfer_self_test_counts_expiry_idx"]
+  }
 }
 
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]
@@ -763,6 +821,8 @@ Ref "hub_support_hub_id_fkey":"hub_pairing"."hub_id" <? "hub_support"."hub_id" [
 
 Ref "key_material_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "key_material".("account_id", "key_epoch") [delete: restrict]
 
+Ref "own_public_shares_material_fkey":"key_material".("account_id", "key_epoch") <? "own_public_shares".("account_id", "key_epoch") [delete: restrict]
+
 Ref "recovery_keys_vault_fkey":"vaults"."vault_id" <? "recovery_keys"."vault_id" [delete: restrict]
 
 Ref "recovery_keys_seen_vault_fkey":"vaults"."vault_id" <? "recovery_keys_seen"."vault_id" [delete: restrict]
@@ -774,6 +834,8 @@ Ref "transactions_epoch_identity_fkey":"account_epochs".("account_id", "key_epoc
 Ref "transactions_signing_attempt_identity_fkey":"ceremony_attempts".("attempt_id", "account_id", "key_epoch", "kind") ?<? "transactions".("signing_attempt_id", "account_id", "key_epoch", "signing_attempt_kind") [delete: restrict]
 
 Ref "transfer_answers_try_fkey":"transfer_tries".("account_id", "key_epoch", "attempt_id") <? "transfer_answers".("account_id", "key_epoch", "attempt_id") [delete: cascade]
+
+Ref "transfer_self_tests_try_fkey":"transfer_tries".("account_id", "key_epoch", "attempt_id") <? "transfer_self_tests".("account_id", "key_epoch", "try_attempt_id") [delete: cascade]
 
 Ref "transfer_tries_vault_fkey":"vaults"."vault_id" <? "transfer_tries"."vault_id" [delete: restrict]
 

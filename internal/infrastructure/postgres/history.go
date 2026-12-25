@@ -68,3 +68,28 @@ func (r *HistoryRepo) Greatest(ctx context.Context, accountID ids.AccountID) (*t
 
 	return history, true, nil
 }
+
+// ByHash reads the history row of the account with the certificate hash;
+// false when the account has none.
+func (r *HistoryRepo) ByHash(
+	ctx context.Context, accountID ids.AccountID, certificateHash string,
+) (*transfer.History, bool, error) {
+	row, found, err := lookup(r.sql.AccountHistoryFindByCertificateHash(ctx, r.Client(ctx),
+		sqlc.AccountHistoryFindByCertificateHashParams{
+			CertificateHash: certificateHash, AccountID: r.encoder.AccountID(accountID),
+		}))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading account history by hash")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	history, err := r.decoder.AccountHistory(row)
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding account history")
+	}
+
+	return history, true, nil
+}

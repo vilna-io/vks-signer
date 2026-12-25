@@ -140,11 +140,52 @@ func (q *Queries) TransferTryAttest(ctx context.Context, db DBTX, arg TransferTr
 	return result.RowsAffected(), nil
 }
 
+const transferTryAttestKey = `-- name: TransferTryAttestKey :execrows
+UPDATE transfer_tries
+SET key_attestation_canonical = $1,
+    key_attestation_signature = $2,
+    key_attested_at = $3
+WHERE account_id = $4
+  AND key_epoch = $5
+  AND attempt_id = $6
+  AND key_attestation_canonical IS NULL
+`
+
+type TransferTryAttestKeyParams struct {
+	KeyAttestationCanonical []byte             `db:"key_attestation_canonical"`
+	KeyAttestationSignature []byte             `db:"key_attestation_signature"`
+	KeyAttestedAt           pgtype.Timestamptz `db:"key_attested_at"`
+	AccountID               uuid.UUID          `db:"account_id"`
+	KeyEpoch                int64              `db:"key_epoch"`
+	AttemptID               uuid.UUID          `db:"attempt_id"`
+}
+
+// A try's key attestation is written once, only under the attempt the try
+// was admitted with, and only while it has none. The table's shape check
+// refuses one on a try of role new that holds no restore attestation.
+func (q *Queries) TransferTryAttestKey(ctx context.Context, db DBTX, arg TransferTryAttestKeyParams) (int64, error) {
+	result, err := db.Exec(ctx, transferTryAttestKey,
+		arg.KeyAttestationCanonical,
+		arg.KeyAttestationSignature,
+		arg.KeyAttestedAt,
+		arg.AccountID,
+		arg.KeyEpoch,
+		arg.AttemptID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const transferTryClearAttestation = `-- name: TransferTryClearAttestation :exec
 UPDATE transfer_tries
 SET attestation_canonical = NULL,
     attestation_signature = NULL,
-    attested_at = NULL
+    attested_at = NULL,
+    key_attestation_canonical = NULL,
+    key_attestation_signature = NULL,
+    key_attested_at = NULL
 WHERE account_id = $1
   AND key_epoch = $2
 `
@@ -154,6 +195,8 @@ type TransferTryClearAttestationParams struct {
 	KeyEpoch  int64     `db:"key_epoch"`
 }
 
+// Clearing a try's restore attestation clears its key attestation with it,
+// so neither outlives the share they were signed for.
 func (q *Queries) TransferTryClearAttestation(ctx context.Context, db DBTX, arg TransferTryClearAttestationParams) error {
 	_, err := db.Exec(ctx, transferTryClearAttestation, arg.AccountID, arg.KeyEpoch)
 	return err
@@ -247,7 +290,7 @@ func (q *Queries) TransferTryExistsForAccount(ctx context.Context, db DBTX, acco
 
 const transferTryFind = `-- name: TransferTryFind :one
 
-SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at
+SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at
 FROM transfer_tries
 WHERE account_id = $1
   AND key_epoch = $2
@@ -258,8 +301,8 @@ type TransferTryFindParams struct {
 	KeyEpoch  int64     `db:"key_epoch"`
 }
 
-// The transfer tries the node admitted, one per account and key epoch, and
-// its answers to requests for one seat of a try.
+// The transfer tries the node admitted, one per account and key epoch, with
+// their attestations, and its answers to requests for one seat of a try.
 func (q *Queries) TransferTryFind(ctx context.Context, db DBTX, arg TransferTryFindParams) (TransferTry, error) {
 	row := db.QueryRow(ctx, transferTryFind, arg.AccountID, arg.KeyEpoch)
 	var i TransferTry
@@ -280,12 +323,15 @@ func (q *Queries) TransferTryFind(ctx context.Context, db DBTX, arg TransferTryF
 		&i.AttestationCanonical,
 		&i.AttestationSignature,
 		&i.AttestedAt,
+		&i.KeyAttestationCanonical,
+		&i.KeyAttestationSignature,
+		&i.KeyAttestedAt,
 	)
 	return i, err
 }
 
 const transferTryFindByAttempt = `-- name: TransferTryFindByAttempt :one
-SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at
+SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at
 FROM transfer_tries
 WHERE attempt_id = $1
 `
@@ -310,12 +356,15 @@ func (q *Queries) TransferTryFindByAttempt(ctx context.Context, db DBTX, attempt
 		&i.AttestationCanonical,
 		&i.AttestationSignature,
 		&i.AttestedAt,
+		&i.KeyAttestationCanonical,
+		&i.KeyAttestationSignature,
+		&i.KeyAttestedAt,
 	)
 	return i, err
 }
 
 const transferTryGetLock = `-- name: TransferTryGetLock :one
-SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at
+SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at
 FROM transfer_tries
 WHERE account_id = $1
   AND key_epoch = $2
@@ -347,6 +396,9 @@ func (q *Queries) TransferTryGetLock(ctx context.Context, db DBTX, arg TransferT
 		&i.AttestationCanonical,
 		&i.AttestationSignature,
 		&i.AttestedAt,
+		&i.KeyAttestationCanonical,
+		&i.KeyAttestationSignature,
+		&i.KeyAttestedAt,
 	)
 	return i, err
 }

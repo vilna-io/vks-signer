@@ -74,3 +74,43 @@ func TestTheHistoryKeepsOneCertificatePerAccountAndEpoch(t *testing.T) {
 	_, _, err = postgres.NewHistoryRepo(store.api).Greatest(t.Context(), accountID)
 	require.Error(t, err, "the API process reads no history")
 }
+
+// A history row is found by its account and certificate hash, and by
+// nothing else: another account's lookup of the hash, and a hash no row
+// holds, find none.
+func TestTheHistoryIsFoundByItsCertificateHash(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	accepted := store.acceptedVault(t)
+	repo := postgres.NewHistoryRepo(store.worker)
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+
+	stored := []transfer.History{
+		history(accepted.VaultID, accountID, 0, "first", store.now),
+		history(accepted.VaultID, accountID, 1, "second", store.now),
+	}
+	for _, h := range stored {
+		store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
+			put, err := repo.Put(ctx, h)
+			require.True(t, put)
+
+			return err
+		})
+	}
+
+	for _, h := range stored {
+		found, ok, err := repo.ByHash(t.Context(), accountID, h.CertificateHash)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, h, *found)
+	}
+
+	_, ok, err := repo.ByHash(t.Context(), ids.AccountID(uuid.Must(uuid.NewV7())), stored[0].CertificateHash)
+	require.NoError(t, err)
+	require.False(t, ok, "another account found the history row")
+
+	_, ok, err = repo.ByHash(t.Context(), accountID, hashOf("certificate unknown"))
+	require.NoError(t, err)
+	require.False(t, ok)
+}
