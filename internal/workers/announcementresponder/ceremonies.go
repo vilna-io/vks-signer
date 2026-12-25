@@ -67,12 +67,13 @@ func (w *Worker) accountManifest(
 }
 
 // transferManifest hands a transfer's account manifest to the transfer
-// admission. An admitted try, and a manifest the signer cannot judge yet,
-// are answered with no frame: the kept holder has nothing to send, the new
-// holder waits for its bundle, and the Hub sends an unjudged manifest again.
-// A refusal is the error frame its reason names; a fault the admission
-// reports beside a refusal (the refusal could not be recorded) does not
-// change it, and is logged within the worker's budget.
+// admission. An admitted try with a key attestation is answered with it, as
+// stored. An admitted try without one, and a manifest the signer cannot
+// judge yet, are answered with no frame: the new holder waits for its
+// bundle, and the Hub sends the manifest again. A refusal is the error frame
+// its reason names; a fault the admission reports beside a refusal (the
+// refusal could not be recorded) does not change it, and is logged within
+// the worker's budget.
 func (w *Worker) transferManifest(ctx context.Context, control announcement) (*pairing.SignerFrame, error) {
 	outcome, err := w.transfers.AdmitManifest(ctx, TransferManifest{
 		AccountID: control.AccountID, AttemptID: control.AttemptID,
@@ -91,7 +92,13 @@ func (w *Worker) transferManifest(ctx context.Context, control announcement) (*p
 		return nil, werr.Wrapf(err, "admitting the transfer")
 	}
 
-	return nil, nil //nolint:nilnil // an admitted or unjudged transfer is not answered.
+	if attestation := outcome.KeyAttestation; attestation != nil {
+		return signedAnswer(pairing.ResponseKeyAttestation, pairing.SignedArtifact{
+			Canonical: attestation.Canonical, IdentitySignature: attestation.IdentitySignature,
+		}, nil), nil
+	}
+
+	return nil, nil //nolint:nilnil // a try without a key attestation, or an unjudged one, is not answered.
 }
 
 // transferFaultLogBudget is how many faults beside a transfer refusal one

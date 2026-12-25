@@ -535,7 +535,7 @@ func TestAnUnmatchedBundleIsUnanswered(t *testing.T) {
 
 	kept := r.world.Manifest(1)
 	keptAdmission := manifestDoor(kept, r.world.Account.Certificate.KeyEpoch)
-	requireAnswersNothing(t, admitManifest(t, r.world.Transfers(t, r.a), keptAdmission), "")
+	require.NotNil(t, admitManifest(t, r.world.Transfers(t, r.a), keptAdmission).KeyAttestation)
 
 	for name, change := range map[string]func(*pairing.RestoreBundle){
 		"an unknown attempt": func(b *pairing.RestoreBundle) { b.AttemptID = ids.AttemptID(uuid.Must(uuid.NewV7())) },

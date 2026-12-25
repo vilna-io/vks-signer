@@ -6,15 +6,18 @@ import (
 	"encoding/hex"
 	"hash"
 
+	"github.com/vilna-io/vks-core/artifacts"
+
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
 
 // The domain strings of the keys the audit chain records a transfer fact
 // under, one per event, so that keys of two events never agree.
 const (
-	partKeyDomain  = "vks-signer:restore-part-issued:v1"
-	shareKeyDomain = "vks-signer:share-restored:v1"
-	limitKeyDomain = "vks-signer:transfer-refused-at-limit:v1"
+	partKeyDomain     = "vks-signer:restore-part-issued:v1"
+	shareKeyDomain    = "vks-signer:share-restored:v1"
+	limitKeyDomain    = "vks-signer:transfer-refused-at-limit:v1"
+	keyAttestedDomain = "vks-signer:transfer-key-attested:v1"
 )
 
 // PartKey is the key the audit chain records a restore part the node issued
@@ -38,6 +41,34 @@ func ShareKey(accountID ids.AccountID, targetHash string, keyEpoch uint64, seat,
 func LimitKey(accountID ids.AccountID, targetHash string, keyEpoch uint64) string {
 	sum := keyWriter{Hash: sha256.New()}
 	sum.facts(limitKeyDomain, accountID, targetHash, keyEpoch)
+
+	return sum.key()
+}
+
+// KeyAttested is the fact a try's key attestation is recorded under on the
+// audit chain: the account, the target version, the key epoch, the seat, the
+// origin, the own public share it attests and the base certificate. The
+// attempt, the manifest and the signing time are no part of it: the hub
+// mints the first two freely and the node picks the third, so a key over
+// them would add an event per try of the same facts.
+type KeyAttested struct {
+	AccountID           ids.AccountID
+	TargetHash          string
+	KeyEpoch            uint64
+	Seat                string
+	Origin              artifacts.KeyOrigin
+	OwnPublicShare      []byte
+	BaseCertificateHash string
+}
+
+// KeyAttestedKey is the key the audit chain records fact under.
+func KeyAttestedKey(fact KeyAttested) string {
+	sum := keyWriter{Hash: sha256.New()}
+	sum.facts(keyAttestedDomain, fact.AccountID, fact.TargetHash, fact.KeyEpoch)
+	sum.field([]byte(fact.Seat))
+	sum.field([]byte(fact.Origin))
+	sum.field(fact.OwnPublicShare)
+	sum.field([]byte(fact.BaseCertificateHash))
 
 	return sum.key()
 }

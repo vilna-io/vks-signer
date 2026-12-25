@@ -201,11 +201,12 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	}
 	announcementresponderHistories := ProvideHistories(histories)
 	transferRepo := postgres.NewTransferRepo(handle)
+	ownShareRepo := postgres.NewOwnShareRepo(handle)
 	backupRepo := postgres.NewBackupRepo(handle)
 	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
 	library := ProvideTransferLibrary(backend)
 	custody := ProvideTransferCustody(custodian)
-	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, certificateRepo, historyRepo, histories, transferRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
+	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, historyRepo, histories, transferRepo, ownShareRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
 	transfers, err := transferservice.NewTransfers(transfersParams)
 	if err != nil {
 		return nil, err

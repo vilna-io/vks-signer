@@ -3,19 +3,25 @@ package transferservice_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/app/accountservice"
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	domainsettings "github.com/vilna-io/vks-signer/internal/domain/settings"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
 // steppedSettings runs before ahead of every settings row lock taken
@@ -148,4 +154,133 @@ func (nd *node) keyGeneration(settings accountservice.SettingsReader) *accountse
 		Descriptors: nd.self.Backend,
 		Now:         func() time.Time { return time.Now().UTC() },
 	})
+}
+
+// steppedVaults runs at on the call-th vault row lock taken through it,
+// after the lock is held when held is set and before it is asked for
+// otherwise. at answers false when its context ended first, and the unit
+// then ends.
+type steppedVaults struct {
+	transferservice.VaultLocker
+
+	mu    sync.Mutex
+	calls int
+	call  int
+	held  bool
+	at    func(ctx context.Context) bool
+}
+
+func (s *steppedVaults) GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error) {
+	s.mu.Lock()
+	s.calls++
+	step := s.calls == s.call
+	s.mu.Unlock()
+
+	if step && !s.held && !s.at(ctx) {
+		return nil, false, werr.Wrapf(ctx.Err(), "waiting for the abort")
+	}
+
+	locked, found, err := s.VaultLocker.GetLockByVaultID(ctx, vaultID)
+
+	if step && s.held && err == nil && !s.at(ctx) {
+		return nil, false, werr.Wrapf(ctx.Err(), "waiting for the abort")
+	}
+
+	return locked, found, err
+}
+
+// The key attestation's unit takes the vault row and then the try row, as
+// the abort of the same try does. Held after its vault lock while the abort
+// asks for it, both finish and the abort deletes the attested try; held
+// before its vault lock until the abort finished, the unit finds the try
+// gone and answers try_gone. Neither order deadlocks.
+func TestAKeyAttestationAndATryAbortBothFinish(t *testing.T) {
+	t.Parallel()
+
+	for name, step := range map[string]unitStep{
+		"held after the vault lock": stepAfterVaultLock, "held before it": stepBeforeVaultLock,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			steppedAbort(t, step)
+		})
+	}
+}
+
+// unitStep is where the key attestation's unit is held while the abort of
+// its try runs.
+type unitStep int
+
+const (
+	stepAfterVaultLock unitStep = iota
+	stepBeforeVaultLock
+)
+
+// steppedAbort is one order of the key attestation's unit and the abort of
+// its try, the unit held at step.
+func steppedAbort(t *testing.T, step unitStep) {
+	t.Helper()
+
+	held := step == stepAfterVaultLock
+
+	made := newIssuing(t, transfertest.LayoutTwo)
+	admission := manifestDoor(made.world.Manifest(1), 0)
+
+	// Admitted first, so that the manifest's own storing unit is a repeat
+	// and the key attestation's unit takes the second vault lock.
+	_, err := transferservice.Admit(t.Context(), made.world.Transfers(t, made.a), requestDoor(admission))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+
+	manifest, err := artifacts.DecodeAccountManifest(admission.Manifest)
+	require.NoError(t, err)
+
+	aborts := made.world.Transfers(t, made.a)
+	aborting := make(chan error, 1)
+	abort := func() {
+		aborting <- aborts.Abort(ctx, pairing.CeremonyAbort{
+			AttemptID: admission.AttemptID, AccountID: made.world.Account.ID, AccountManifestHash: manifest.Hash(),
+		})
+	}
+
+	stepped := &steppedVaults{VaultLocker: postgres.NewVaultRepo(made.a.Worker), call: 2, held: held}
+	stepped.at = func(ctx context.Context) bool {
+		go abort()
+
+		if held {
+			// The abort now waits on the vault row this unit holds.
+			select {
+			case <-time.After(200 * time.Millisecond):
+				return true
+			case <-ctx.Done():
+				return false
+			}
+		}
+
+		select {
+		case err := <-aborting:
+			aborting <- err
+
+			return true
+		case <-ctx.Done():
+			return false
+		}
+	}
+
+	params := made.world.TransfersParams(t, made.a)
+	params.Vaults = stepped
+	outcome, err := transfertest.Compose(t, params).AdmitManifest(ctx, admission)
+	require.NoError(t, err)
+	require.NoError(t, <-aborting)
+
+	if held {
+		require.NotNil(t, outcome.KeyAttestation, "the unit that held the vault row did not attest")
+	} else {
+		requireRefused(t, outcome, transfer.ReasonTryGone)
+	}
+
+	require.Zero(t, tryRows(t, made.a), "the abort left the try")
 }

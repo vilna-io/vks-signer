@@ -812,6 +812,41 @@ func TestAFaultBesideATransferRefusalLeavesTheRefusal(t *testing.T) {
 	require.Equal(t, attempt, refusal.AttemptID)
 }
 
+// A transfer manifest the admission answers with a key attestation is
+// answered with that attestation's bytes as a key_attestation response. A
+// repeat of the control whose start and deadline differ reaches the
+// admission as the same manifest: the frame's timing is no part of it.
+func TestAKeyAttestationAnswersTheTransferManifest(t *testing.T) {
+	t.Parallel()
+
+	self := newRestoreHarness(t)
+	sample := newFixture(t)
+	attestation := transfer.Signed{Canonical: []byte("a key attestation"), IdentitySignature: []byte("signed")}
+	self.transfers.outcome = transfer.Outcome{KeyAttestation: &attestation}
+
+	attempt := attemptID(t)
+	control := sample.accountManifestControl(attempt)
+	manifest := sample.accountM
+	manifest.KeyEpoch = 2
+	control.Canonical = manifest.Canonical()
+	control.KeyEpoch = 2
+
+	response := requireResponse(t, self.announce(t, control), pairing.ResponseKeyAttestation)
+	require.Equal(t, attestation.Canonical, response.Artifact.Canonical)
+	require.Equal(t, attestation.IdentitySignature, response.Artifact.IdentitySignature)
+	require.Empty(t, response.QuorumSignature)
+
+	later := control
+	later.StartsAtUnixMs += 1000
+	later.DeadlineUnixMs += 60_000
+	requireResponse(t, self.announce(t, later), pairing.ResponseKeyAttestation)
+
+	calls := self.transfers.calls()
+	require.Len(t, calls, 2)
+	require.Equal(t, calls[0], calls[1], "the frame's timing reached the admission")
+	require.Empty(t, self.admissions.started, "a transfer reached key generation admission")
+}
+
 // With the restore capability, an account manifest at key epoch zero is
 // still a key generation: the transfer admission is never asked.
 func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {

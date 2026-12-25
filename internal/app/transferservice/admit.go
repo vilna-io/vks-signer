@@ -32,10 +32,12 @@ type Transfers struct {
 	vaults       VaultLocker
 	versions     Versions
 	accounts     AccountReader
+	materials    Materials
 	certificates Certificates
 	histories    HistoryStore
 	recorder     *Histories
 	tries        TryStore
+	shares       OwnShares
 	restores     RestoreStore
 	copies       CopyStore
 	keys         KeyStore
@@ -50,16 +52,22 @@ type Transfers struct {
 
 // TransfersParams is NewTransfers' argument.
 type TransfersParams struct {
-	Manager      Manager
-	Vaults       VaultLocker
-	Versions     Versions
-	Accounts     AccountReader
+	Manager  Manager
+	Vaults   VaultLocker
+	Versions Versions
+	Accounts AccountReader
+	// Materials are the node's sealed shares: a kept holder reads its own
+	// public share from one when its base records none the node can trust.
+	Materials    Materials
 	Certificates Certificates
 	Histories    HistoryStore
 	// Recorder keeps the certificate a request carries as the history of an
 	// account the node holds no state of, when that is the try's base.
 	Recorder *Histories
 	Tries    TryStore
+	// OwnShares caches the own public share a kept holder's key
+	// attestation names.
+	OwnShares OwnShares
 	// Restores keeps the attestations and the shares the node restored as a
 	// seat's new holder.
 	Restores RestoreStore
@@ -86,10 +94,12 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Vaults == nil, "the vault locker"},
 		{p.Versions == nil, "the vault memory"},
 		{p.Accounts == nil, "the account reader"},
+		{p.Materials == nil, "the share reader"},
 		{p.Certificates == nil, "the certificate reader"},
 		{p.Histories == nil, "the history store"},
 		{p.Recorder == nil, "the history recorder"},
 		{p.Tries == nil, "the try store"},
+		{p.OwnShares == nil, "the own public share cache"},
 		{p.Restores == nil, "the restore store"},
 		{p.Copies == nil, "the copy store"},
 		{p.Keys == nil, "the recovery key store"},
@@ -107,10 +117,26 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 	}
 
 	return &Transfers{
-		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, accounts: p.Accounts,
-		certificates: p.Certificates, histories: p.Histories, recorder: p.Recorder, tries: p.Tries,
-		restores: p.Restores, copies: p.Copies, keys: p.Keys, library: p.Library, custody: p.Custody,
-		settings: p.Settings, auditor: p.Auditor, audits: p.Audits, signer: p.Signer, now: p.Now,
+		manager:      p.Manager,
+		vaults:       p.Vaults,
+		versions:     p.Versions,
+		accounts:     p.Accounts,
+		materials:    p.Materials,
+		certificates: p.Certificates,
+		histories:    p.Histories,
+		recorder:     p.Recorder,
+		tries:        p.Tries,
+		shares:       p.OwnShares,
+		restores:     p.Restores,
+		copies:       p.Copies,
+		keys:         p.Keys,
+		library:      p.Library,
+		custody:      p.Custody,
+		settings:     p.Settings,
+		auditor:      p.Auditor,
+		audits:       p.Audits,
+		signer:       p.Signer,
+		now:          p.Now,
 	}, nil
 }
 
@@ -192,10 +218,14 @@ func signedRefusal(
 }
 
 // AdmitManifest admits the try an account manifest above key epoch zero
-// asks for. The outcome has nothing set for an admitted try, which the node
-// answers with no frame, and Silent set when the node cannot judge the
-// manifest yet; every other case is a Refusal. The manifest door answers the
-// refusals the request door signs with the error frame.
+// asks for. An admitted try is answered with its key attestation: for a
+// holder that keeps its seat, the one signed when the try was first
+// admitted on this door; for a seat's new holder, the one stored with its
+// restored share. A new holder's try without one has nothing set, and the
+// node answers it with no frame. Silent is set when the node cannot judge
+// the manifest yet; every other case is a Refusal, a refusal of the key
+// attestation included, which leaves the try stored. The manifest door
+// answers the refusals the request door signs with the error frame.
 //
 // An error beside a Refusal is a refusal at the account limit the node
 // failed to record on the audit chain: the refusal stands and is answered,
@@ -216,8 +246,19 @@ func (t *Transfers) AdmitManifest(ctx context.Context, a Admission) (transfer.Ou
 		outcome.Refusal = &transfer.Refusal{Expired: false, Reason: transfer.ReasonNoSeat}
 	case result.signed != "":
 		outcome.Refusal = &transfer.Refusal{Expired: false, Reason: transfer.ReasonVersionNotCurrent}
-	default:
+	case result.try == nil:
 		outcome.Silent = result.silent
+	default:
+		attestation, reason, attestErr := t.keyAttestation(ctx, *result.try)
+		if attestErr != nil {
+			return transfer.Outcome{}, attestErr
+		}
+
+		if reason != "" {
+			outcome.Refusal = refused(reason).refusal
+		}
+
+		outcome.KeyAttestation = attestation
 	}
 
 	return outcome, err
@@ -512,7 +553,10 @@ func (t *Transfers) judgeTarget(
 		return refused(reason), nil
 	}
 
-	try := t.tryOf(a, manifest, found.base, current, self)
+	try, mismatch := t.tryOf(a, manifest, found.base, current, self)
+	if mismatch != "" {
+		return refused(mismatch), nil
+	}
 
 	var result admitted
 	result.try, result.target, result.base, result.held, result.memory = &try, current, found.base, held, found.memory
@@ -728,20 +772,35 @@ func (t *Transfers) mark(ctx context.Context, held *account.Account) (null.Null[
 }
 
 // tryOf is the try the judgement admits. The node keeps its seat's share
-// when it holds that seat in the base's version too, and restores it as the
-// seat's new holder otherwise.
+// when the base's version holds that seat by the node itself, the same
+// holder by signer id and both key fingerprints as the target records, and
+// restores it as the seat's new holder when the base's version seats the
+// node nowhere. holder_mismatch refuses the two states between: the seat's
+// holder in the base has the node's signer id under other fingerprints, or
+// the node holds another seat in the base. A final version never leads to
+// either, so the refusal only keeps a key attestation from being signed for
+// one.
 func (t *Transfers) tryOf(
 	a Admission,
 	manifest artifacts.AccountManifest,
 	base *artifacts.AccountCertificate,
 	current vault.Version,
 	self ids.SignerID,
-) transfer.Try {
+) (transfer.Try, transfer.Reason) {
 	seat, _ := current.Manifest.SeatOf(self.UUID())
+	own, _ := current.Manifest.HolderOf(seat)
+
+	var none transfer.Try
 
 	role := transfer.RoleNew
 	if holder, held := base.VaultManifest.HolderOf(seat); held && ids.SignerID(holder.SignerID) == self {
+		if !vault.SameHolder(holder, own) {
+			return none, transfer.ReasonHolderMismatch
+		}
+
 		role = transfer.RoleKept
+	} else if _, seated := base.VaultManifest.SeatOf(self.UUID()); seated {
+		return none, transfer.ReasonHolderMismatch
 	}
 
 	return transfer.Try{
@@ -750,7 +809,7 @@ func (t *Transfers) tryOf(
 		TargetHash: manifest.VaultHash, BaseCertificateHash: base.Hash(), BaseKeyEpoch: base.KeyEpoch,
 		Role: role, OwnSeat: seat, ExpiresAt: time.UnixMilli(manifest.ExpiresAtUnixMs).UTC(), AdmittedAt: t.now(),
 		Attestation: nil, KeyAttestation: nil,
-	}
+	}, ""
 }
 
 // errRefusedInUnit ends a storing unit that refused the try, so that it

@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -73,6 +74,44 @@ func TestTheEventKeysNameOnlyFactsTheHubCannotMint(t *testing.T) {
 		require.NotEqual(t, base[0], changed[0], "%s gives a part key of its own", name)
 		require.NotEqual(t, base[1], changed[1], "%s gives a share key of its own", name)
 		require.Equal(t, base[2], changed[2], "%s is no fact of the limit key", name)
+	}
+}
+
+// The key a try's key attestation is recorded under names the account, the
+// target, the key epoch, the seat, the origin, the own public share and the
+// base, and nothing else: the attempt, the manifest and the signing time are
+// no field of it, so a fresh try of the same facts adds no event, and each
+// of the facts gives a key of its own.
+func TestTheKeyAttestedKeyNamesOnlyFactsTheHubCannotMint(t *testing.T) {
+	t.Parallel()
+
+	first := transferservice.KeyAttested{
+		AccountID: ids.AccountID(uuid.Must(uuid.NewV7())), TargetHash: "sha256:" + hexOf("a"), KeyEpoch: 2,
+		Seat: "seat-1", Origin: artifacts.KeyOriginCarried, OwnPublicShare: []byte{2, 1, 1},
+		BaseCertificateHash: "sha256:" + hexOf("b"),
+	}
+	key := transferservice.KeyAttestedKey
+
+	base := key(first)
+	require.Regexp(t, `^sha256:[0-9a-f]{64}$`, base, "a key is a payload hash the audit chain stores")
+
+	require.NotEqual(t,
+		transferservice.ShareKey(first.AccountID, first.TargetHash, first.KeyEpoch, first.Seat,
+			first.BaseCertificateHash),
+		base, "a key attestation is recorded under a key of its own")
+
+	for name, change := range map[string]func(*transferservice.KeyAttested){
+		"another account": func(f *transferservice.KeyAttested) { f.AccountID = ids.AccountID(uuid.Must(uuid.NewV7())) },
+		"another target":  func(f *transferservice.KeyAttested) { f.TargetHash = "sha256:" + hexOf("c") },
+		"another epoch":   func(f *transferservice.KeyAttested) { f.KeyEpoch = 3 },
+		"another seat":    func(f *transferservice.KeyAttested) { f.Seat = "seat-2" },
+		"another origin":  func(f *transferservice.KeyAttested) { f.Origin = artifacts.KeyOriginRestored },
+		"another share":   func(f *transferservice.KeyAttested) { f.OwnPublicShare = []byte{2, 1, 2} },
+		"another base":    func(f *transferservice.KeyAttested) { f.BaseCertificateHash = "sha256:" + hexOf("d") },
+	} {
+		changed := first
+		change(&changed)
+		require.NotEqual(t, base, key(changed), "%s gives a key of its own", name)
 	}
 }
 

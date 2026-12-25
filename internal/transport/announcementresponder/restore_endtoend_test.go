@@ -137,12 +137,12 @@ func TestASeatIsRestoredThroughASession(t *testing.T) {
 	require.NoError(t, session.stop(t))
 }
 
-// A holder the transfer keeps in its seat has nothing to send when the
-// manifest of the transfer arrives through its session: it admits the try
-// and answers no frame.
+// A holder the transfer keeps in its seat answers the manifest of the
+// transfer, arriving through its session, with the key attestation it
+// stored with the try, and a repeat of the manifest with the same bytes.
 //
 //nolint:paralleltest // shares the process environment with the other database tests here.
-func TestAKeptHolderSaysNothingToATransferManifest(t *testing.T) {
+func TestAKeptHolderAnswersATransferManifestWithItsKeyAttestation(t *testing.T) {
 	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
 	kept, lost := world.Parties[0], world.Parties[2]
 	world.Replace(t, lost)
@@ -154,9 +154,47 @@ func TestAKeptHolderSaysNothingToATransferManifest(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Minute).UnixMilli()
 
 	relay.Send(t, transferManifestFrame(manifest, attemptID, world.Account.Certificate.KeyEpoch, deadline))
+	first := awaitOnlySignerFrame(t, relay, (*relayv1.SignerFrame).HasKeyAttestation).GetKeyAttestation()
+
 	try := awaitStoredTry(t, kept, world.Account.ID, manifest)
 	require.Equal(t, attemptID, try.AttemptID)
 	require.Equal(t, transfer.RoleKept, try.Role)
+	require.NotNil(t, try.KeyAttestation)
+	require.Equal(t, try.KeyAttestation.Canonical, first.GetCanonical(), "the answer is not the stored attestation")
+	require.Equal(t, try.KeyAttestation.IdentitySignature, first.GetIdentitySignature())
+
+	relay.Send(t, transferManifestFrame(manifest, attemptID, world.Account.Certificate.KeyEpoch, deadline+1000))
+	again := awaitOnlySignerFrame(t, relay, (*relayv1.SignerFrame).HasKeyAttestation).GetKeyAttestation()
+	require.Equal(t, first.GetCanonical(), again.GetCanonical(), "a repeat was not answered byte for byte")
+	require.Equal(t, first.GetIdentitySignature(), again.GetIdentitySignature())
+
+	requireSameSession(t, relay, session)
+	require.NoError(t, session.stop(t))
+}
+
+// A seat's new holder that has not restored its share yet has nothing to
+// send when the manifest of the transfer arrives through its session: it
+// admits the try and answers no frame.
+//
+//nolint:paralleltest // shares the process environment with the other database tests here.
+func TestANewHolderSaysNothingToATransferManifestBeforeItsRestore(t *testing.T) {
+	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
+	newcomer := world.Replace(t, world.Parties[2])
+
+	recorded, err := world.Histories(t, newcomer).Record(t.Context(), world.Account.ID,
+		*transfertest.CertificateFrame(world.Account.Certificate))
+	require.NoError(t, err)
+	require.Equal(t, transfer.RecordedStored, recorded)
+
+	relay, session := connectedAsTransferNode(t, newcomer)
+
+	manifest := world.Manifest(1)
+	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
+	deadline := time.Now().Add(10 * time.Minute).UnixMilli()
+
+	relay.Send(t, transferManifestFrame(manifest, attemptID, world.Account.Certificate.KeyEpoch, deadline))
+	try := awaitStoredTry(t, newcomer, world.Account.ID, manifest)
+	require.Equal(t, transfer.RoleNew, try.Role)
 
 	// An answer would follow the try's commit at once; the wait covers it
 	// many times over.

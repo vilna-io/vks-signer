@@ -365,10 +365,26 @@ func composedTransfers(
 	tries := postgres.NewTransferRepo(handle)
 
 	transfers, err := transferservice.NewTransfers(entrypoint.ProvideTransfersParams(
-		manager, vaults, versions, accounts, postgres.NewCertificateRepo(handle), historyRepo, histories, tries,
-		postgres.NewBackupRepo(handle), postgres.NewRecoveryKeyRepo(handle),
-		entrypoint.ProvideTransferLibrary(self.Backend), entrypoint.ProvideTransferCustody(self.Custodian),
-		postgres.NewSettingsRepo(handle), auditChain, postgres.NewAuditEventRepo(handle), self.Custodian, now))
+		manager,
+		vaults,
+		versions,
+		accounts,
+		postgres.NewMaterialRepo(handle),
+		postgres.NewCertificateRepo(handle),
+		historyRepo,
+		histories,
+		tries,
+		postgres.NewOwnShareRepo(handle),
+		postgres.NewBackupRepo(handle),
+		postgres.NewRecoveryKeyRepo(handle),
+		entrypoint.ProvideTransferLibrary(self.Backend),
+		entrypoint.ProvideTransferCustody(self.Custodian),
+		postgres.NewSettingsRepo(handle),
+		auditChain,
+		postgres.NewAuditEventRepo(handle),
+		self.Custodian,
+		now,
+	))
 	require.NoError(t, err)
 
 	return transfers

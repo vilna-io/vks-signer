@@ -61,6 +61,18 @@ type AccountReader interface {
 	CountNonterminal(ctx context.Context) (int64, error)
 }
 
+// Materials reads the node's sealed share of an account at a key epoch;
+// false when it holds none.
+//
+// Implemented by internal/infrastructure/postgres.MaterialRepo.
+type Materials interface {
+	GetByAccountIDAndKeyEpoch(
+		ctx context.Context,
+		accountID ids.AccountID,
+		keyEpoch int64,
+	) (*account.Material, bool, error)
+}
+
 // Certificates reads the node's own certificates of an account it holds:
 // the one of a key epoch, false when there is none, and the key epochs of
 // all of them, every one carrying the node's acceptance.
@@ -94,6 +106,9 @@ type Settings interface {
 // reads the try stored under an attempt without a lock; false when there is
 // none. DeleteAborted deletes the try stored under the attempt only when the
 // account and the manifest hash are its own too, and reports whether it did.
+// AttestKey stores the key attestation of the try admitted under the attempt,
+// after the try row lock, and reports false when the try has one already or
+// was admitted under another attempt.
 // PutAnswer stores an answer after the try row lock and reports false when
 // the try has an answer for the seat already, which stays as it was stored;
 // transfer.ErrTryGone when no stored try holds the answer's attempt, after
@@ -106,6 +121,14 @@ type TryStore interface {
 	TryByAttempt(ctx context.Context, attemptID ids.AttemptID) (*transfer.Try, bool, error)
 	HasTries(ctx context.Context, accountID ids.AccountID) (bool, error)
 	PutTry(ctx context.Context, t transfer.Try) (bool, error)
+	AttestKey(
+		ctx context.Context,
+		accountID ids.AccountID,
+		keyEpoch uint64,
+		attemptID ids.AttemptID,
+		attestation transfer.Signed,
+		at time.Time,
+	) (bool, error)
 	DeleteTry(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) error
 	DeleteAborted(
 		ctx context.Context, attemptID ids.AttemptID, accountID ids.AccountID, manifestHash string,
@@ -139,6 +162,17 @@ type RestoreStore interface {
 	Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error)
 }
 
+// OwnShares caches the node's own public share of an account at the key
+// epoch of its material, read once. Put runs inside the caller's unit, after
+// the try row lock, and stores nothing when a value is cached already, which
+// stays as it is; Get reads the cached value, false when there is none.
+//
+// Implemented by internal/infrastructure/postgres.OwnShareRepo.
+type OwnShares interface {
+	Get(ctx context.Context, accountID ids.AccountID, keyEpoch int64) ([]byte, bool, error)
+	Put(ctx context.Context, accountID ids.AccountID, keyEpoch int64, share []byte, at time.Time) error
+}
+
 // CopyStore reads the backup copies the node holds, each of which it
 // verified before it stored it. CopyForRestore reads the copy of a seat of an
 // account by its backup hash, with the round it was stored under; false when
@@ -162,28 +196,32 @@ type KeyStore interface {
 }
 
 // Library is the MPC library's restore calls: the check of a share backup's
-// ciphertext, the decryption of this issuer's part of one, and the rebuild
-// of a seat's share from the issuers' parts. Every buffer it is given is
-// borrowed and stays the caller's to zero; the buffers it returns belong to
-// the caller, who zeroes them. DecryptRestorePart checks nothing about the
-// ciphertext: the caller passes only a copy it verified with VerifyShare
-// before it stored it, under the same label.
+// ciphertext, the decryption of this issuer's part of one, the rebuild of a
+// seat's share from the issuers' parts, and the public part of a share the
+// node holds. Every buffer it is given is borrowed and stays the caller's to
+// zero; the buffers it returns belong to the caller, who zeroes them.
+// DecryptRestorePart checks nothing about the ciphertext: the caller passes
+// only a copy it verified with VerifyShare before it stored it, under the
+// same label.
 //
 // Implemented by internal/infrastructure/cbmpc.Backend.
 type Library interface {
 	VerifyShare(ctx context.Context, req mpc.VerifyShareRequest) error
 	DecryptRestorePart(ctx context.Context, req mpc.DecryptPartRequest, recoveryKey *secret.Buf) (*secret.Buf, error)
 	RestoreShare(ctx context.Context, req mpc.RestoreShareRequest, partials []*secret.Buf) (mpc.Material, error)
+	OwnPublicShare(ctx context.Context, material mpc.Material) ([]byte, error)
 }
 
 // Custody is the signer custodian's restore capability: it opens the node's
 // recovery private key of a vault, seals its decryption part to a seat's new
 // holder and signs it, signs a refusal, opens the parts sealed to the node,
-// signs the node's restore attestation and seals a restored share. The
-// buffers it returns belong to the caller, who zeroes them; it retains and
-// zeroes nothing it is given. A refusal of a value the caller should have
-// judged first is errorz.BackendFailure, whose text the caller never logs;
-// a part that does not open is transfer.ErrPartUnopened, with no detail.
+// signs the node's restore attestation, seals a restored share, opens a
+// share the node holds under its own binding and signs the node's key
+// attestation of a try. The buffers it returns belong to the caller, who
+// zeroes them; it retains and zeroes nothing it is given. A refusal of a
+// value the caller should have judged first is errorz.BackendFailure, whose
+// text the caller never logs; a part that does not open is
+// transfer.ErrPartUnopened, with no detail.
 //
 // Implemented by internal/infrastructure/keyprotector.RestoreCustodian.
 type Custody interface {
@@ -203,6 +241,8 @@ type Custody interface {
 		binding domainsigner.MaterialBinding,
 		plaintext *secret.Buf,
 	) (secret.Sealed, error)
+	OpenMaterial(ctx context.Context, binding domainsigner.MaterialBinding, sealed secret.Sealed) (*secret.Buf, error)
+	SignKeyAttestation(ctx context.Context, value artifacts.KeyAttestation) (artifact.Signed, error)
 }
 
 // Directory resolves signers' public keys through the hub the frame came

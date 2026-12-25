@@ -4,6 +4,7 @@ package keyprotector
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/hex"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/identity"
+	"github.com/vilna-io/vks-core/keyprofile"
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -380,4 +382,92 @@ func TestAClosedCustodianRestoresNothing(t *testing.T) {
 		BackendVersion: "a backend version",
 	}, secret.NewBuf(partialBytes))
 	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian sealed material")
+
+	_, err = restore.OpenMaterial(t.Context(), domainsigner.MaterialBinding{
+		AccountID:      ids.AccountID(sealing.AccountID),
+		KeyEpoch:       sealing.KeyEpoch,
+		Suite:          protocol.SuiteCBMPCEcdsaMPACv1,
+		BackendVersion: "a backend version",
+	}, sealedKey)
+	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian opened material")
+
+	_, err = restore.SignKeyAttestation(t.Context(), carriedAttestation(t, uuid.Nil))
+	require.ErrorIs(t, err, errorz.StorageFailure, "a closed custodian signed a key attestation")
+}
+
+// carriedAttestation is a key attestation of a carried share, with every
+// field its caller fills and signerID as the signer it names.
+func carriedAttestation(t *testing.T, signerID uuid.UUID) artifacts.KeyAttestation {
+	t.Helper()
+
+	// The secp256k1 generator, uncompressed and compressed: valid points and
+	// no key.
+	publicKey, err := hex.DecodeString("0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798" +
+		"483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8")
+	require.NoError(t, err)
+	ownPublicShare, err := hex.DecodeString("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+	require.NoError(t, err)
+
+	return artifacts.KeyAttestation{
+		Version:             0,
+		AccountID:           uuid.New(),
+		AccountManifestHash: artifact.Hash([]byte("an account manifest")),
+		KeyEpoch:            1,
+		AttemptID:           uuid.New(),
+		PublicKey:           publicKey,
+		Address:             "an address",
+		SignerID:            signerID,
+		Seat:                artifacts.SeatPrefix + uuid.NewString(),
+		OwnPublicShare:      ownPublicShare,
+		Origin:              artifacts.KeyOriginCarried,
+		BaseCertificateHash: artifact.Hash([]byte("a base certificate")),
+		IdentityPublicKey:   nil,
+		CreatedAtUnixMs:     1,
+		IdentitySignature:   nil,
+	}
+}
+
+// The restore capability signs a key attestation of a transfer as this
+// signer, whatever signer the value names, and opens a share the material
+// custody sealed under the same binding and no other.
+func TestTheRestoreCapabilityAttestsAndOpensAsThisSigner(t *testing.T) {
+	t.Parallel()
+
+	world := newRestoreWorld(t)
+	restore := world.holder.custodian.Restore()
+
+	signed, err := restore.SignKeyAttestation(t.Context(), carriedAttestation(t, world.other.bundle.SignerID.UUID()))
+	require.NoError(t, err)
+
+	attestation, err := artifacts.DecodeKeyAttestation(signed.Canonical)
+	require.NoError(t, err)
+	attestation.IdentitySignature = signed.IdentitySignature
+
+	profile, known := keyprofile.For(protocol.SuiteCBMPCEcdsaMPACv1)
+	require.True(t, known)
+	require.NoError(t, attestation.Verify(world.holder.bundle.IdentityPublicKey, profile))
+	require.Equal(t, world.holder.bundle.SignerID.UUID(), attestation.SignerID)
+	require.Equal(t, artifacts.KeyOriginCarried, attestation.Origin)
+
+	binding := domainsigner.MaterialBinding{
+		AccountID: ids.AccountID(uuid.Must(uuid.NewV7())), KeyEpoch: 0,
+		Suite: protocol.SuiteCBMPCEcdsaMPACv1, BackendVersion: "a backend version",
+	}
+	share := secret.NewBuf(partialBytes)
+	_, err = rand.Read(share.Bytes())
+	require.NoError(t, err)
+
+	sealed, err := world.holder.custodian.Material().Seal(t.Context(), binding, share)
+	require.NoError(t, err)
+
+	opened, err := restore.OpenMaterial(t.Context(), binding, sealed)
+	require.NoError(t, err)
+	t.Cleanup(opened.Zero)
+	require.True(t, bytes.Equal(share.Bytes(), opened.Bytes()), "the share opened is not the one sealed")
+
+	other := binding
+	other.KeyEpoch = 1
+	_, err = restore.OpenMaterial(t.Context(), other, sealed)
+	require.Error(t, err, "a share opened under another binding")
+	share.Zero()
 }

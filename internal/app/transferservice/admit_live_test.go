@@ -86,10 +86,12 @@ func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers
 		Vaults:       with.vaults,
 		Versions:     postgres.NewVaultVersionRepo(nd.worker),
 		Accounts:     postgres.NewAccountRepo(nd.worker),
+		Materials:    postgres.NewMaterialRepo(nd.worker),
 		Certificates: postgres.NewCertificateRepo(nd.worker),
 		Histories:    postgres.NewHistoryRepo(nd.worker),
 		Recorder:     nd.histories(t),
 		Tries:        postgres.NewTransferRepo(nd.worker),
+		OwnShares:    postgres.NewOwnShareRepo(nd.worker),
 		Restores:     postgres.NewTransferRepo(nd.worker),
 		Copies:       postgres.NewBackupRepo(nd.worker),
 		Keys:         postgres.NewRecoveryKeyRepo(nd.worker),
@@ -333,15 +335,17 @@ func (nd *node) holdAccountAs(
 
 // A holder that keeps its seat from the base's version to the target admits
 // a try with role kept, starting from its active certificate, and answers
-// nothing.
-func TestAKeptHolderAdmitsATryAndAnswersNothing(t *testing.T) {
+// with the key attestation it stored with the try.
+func TestAKeptHolderAdmitsATryWithRoleKept(t *testing.T) {
 	t.Parallel()
 
 	made := keptHolderWorld(t)
 	manifest := made.manifest(1)
 	admission := manifestDoor(manifest, 0)
 
-	requireAnswersNothing(t, admitManifest(t, made.live.transfers(t), admission), "")
+	outcome := admitManifest(t, made.live.transfers(t), admission)
+	require.Nil(t, outcome.Refusal)
+	require.NotNil(t, outcome.KeyAttestation, "a kept holder answered its manifest with no key attestation")
 
 	stored, found := made.live.try(t, made.account.ID, 1)
 	require.True(t, found)
@@ -359,6 +363,7 @@ func TestAKeptHolderAdmitsATryAndAnswersNothing(t *testing.T) {
 	require.Equal(t, made.vaultID(), stored.VaultID)
 	require.True(t, stored.ExpiresAt.Equal(time.UnixMilli(manifest.ExpiresAtUnixMs)), "the try ends with the window")
 	require.Nil(t, stored.Attestation)
+	require.Equal(t, outcome.KeyAttestation, stored.KeyAttestation)
 }
 
 // A newcomer that holds only the account's history admits a try with role

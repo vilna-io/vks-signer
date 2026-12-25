@@ -390,7 +390,9 @@ func ProvideTransferCustody(custodian *keyprotector.SignerCustodian) transferser
 
 // ProvideTransfersParams composes the transfer admission's and the issuer's
 // dependencies: the history it starts a transfer of an account without state
-// from, the tries and answers it stores, the backup copies and recovery keys
+// from, the tries and answers it stores, the shares a kept holder reads its
+// own public share from and the cache it keeps it in, the backup copies and
+// recovery keys
 // an issuer's part is made from, the library and the custodian that decrypt
 // and seal it, the settings it counts accounts against and the audit chain a
 // try refused at the account limit and a part issued are recorded on.
@@ -399,10 +401,12 @@ func ProvideTransfersParams(
 	vaults *postgres.VaultRepo,
 	versions *postgres.VaultVersionRepo,
 	accounts *postgres.AccountRepo,
+	materials *postgres.MaterialRepo,
 	certificates *postgres.CertificateRepo,
 	histories *postgres.HistoryRepo,
 	recorder *transferservice.Histories,
 	tries *postgres.TransferRepo,
+	shares *postgres.OwnShareRepo,
 	backups *postgres.BackupRepo,
 	keys *postgres.RecoveryKeyRepo,
 	library transferservice.Library,
@@ -414,8 +418,9 @@ func ProvideTransfersParams(
 	now func() time.Time,
 ) transferservice.TransfersParams {
 	return transferservice.TransfersParams{
-		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Certificates: certificates,
-		Histories: histories, Recorder: recorder, Tries: tries, Restores: tries, Copies: backups, Keys: keys,
+		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Materials: materials,
+		Certificates: certificates, Histories: histories, Recorder: recorder, Tries: tries, OwnShares: shares,
+		Restores: tries, Copies: backups, Keys: keys,
 		Library: library, Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits,
 		Signer: custodian, Now: now,
 	}
