@@ -122,12 +122,19 @@ func (e *Execution) RunActivationSelfTest(
 // (tryCommitted): the target version's holders, the try's manifest hash and
 // key epoch, and the try's share (tryShare) -- the active share of a holder
 // that keeps its seat, or the share a new holder restored in this try.
-// Nothing of the account row's own activation is read or written. Every
-// check that needs no share opened runs before the share is opened
-// (trySession), the challenge among them, against the key this signer knows
-// without opening; the challenge is judged again with the opened share's
-// key before the session starts. Release is returned as
-// RunActivationSelfTest returns it.
+// Nothing of the account row's own activation is read or written.
+//
+// Everything that needs no share opened comes before the share is opened:
+// the checks against stored rows (trySession), the challenge among them,
+// against the key this signer knows without opening; then the peer lookup,
+// the roster check and the attempt's registration, which refuses a row that
+// has already ended. Only a registered attempt is held to its lease, its
+// deadline and an abort, so the share is never in memory outside them. The
+// lookup is held to the attempt's own deadline, which the admission caps at
+// the try's window: a hub that never answers it ends the run there, with
+// nothing opened. The challenge is judged again with the opened share's key
+// before the session starts. Release is returned as RunActivationSelfTest
+// returns it.
 func (e *Execution) RunTrySelfTest(
 	ctx context.Context, request mpc.ActivationRequest,
 ) (mpc.ActivationResult, func(), error) {
@@ -148,9 +155,24 @@ func (e *Execution) RunTrySelfTest(
 		return none, nil, err
 	}
 
-	held, share, err := e.tryShare(ctx, try, committed)
+	// The run's own context is the registry's from here (Open's doc), so
+	// this bound reaches no further than the registration.
+	registering, cancel := context.WithTimeout(ctx, request.Attempt.ExpiresAt.Sub(e.now()))
+	defer cancel()
+
+	opened, err := e.openAttempt(registering, request.Attempt, committed, session, account.AttemptKindActivation, true)
 	if err != nil {
 		return none, nil, err
+	}
+
+	// Quiesce runs the instant this method returns (RunDKG's own doc).
+	defer opened.Quiesce()
+
+	release := opened.Release
+
+	held, share, err := e.tryShare(opened.Context, try, committed)
+	if err != nil {
+		return none, release, err
 	}
 
 	// The share's lifetime is this call's, whichever way it returns.
@@ -162,18 +184,8 @@ func (e *Execution) RunTrySelfTest(
 
 	err = challengeAnswerable(request.Challenge, committed.account.Protocol.Suite, subject)
 	if err != nil {
-		return none, nil, err
+		return none, release, err
 	}
-
-	opened, err := e.openAttempt(ctx, request.Attempt, committed, session, account.AttemptKindActivation, true)
-	if err != nil {
-		return none, nil, err
-	}
-
-	// Quiesce runs the instant this method returns (RunDKG's own doc).
-	defer opened.Quiesce()
-
-	release := opened.Release
 
 	digest := request.Challenge.Digest()
 

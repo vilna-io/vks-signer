@@ -488,6 +488,7 @@ var (
 	errPublicKey = errors.New("the library read no key")
 	errAttest    = errors.New("the custodian refused to sign the attestation")
 	errDirectory = errors.New("no hub session is attached")
+	errSettled   = errors.New("the attempt's row has already ended")
 )
 
 // scriptedBackend is the recording backend with a session and a key read
@@ -543,6 +544,30 @@ type failingDirectoryAttempts struct{ recordingAttempts }
 
 func (failingDirectoryAttempts) Directory() (mpcattempt.Directory, error) { return nil, errDirectory }
 
+// silentDirectoryAttempts is a registry whose directory never answers a
+// lookup: the hub keeps the session but withholds the answer.
+type silentDirectoryAttempts struct{ recordingAttempts }
+
+func (silentDirectoryAttempts) Directory() (mpcattempt.Directory, error) { return silentDirectory{}, nil }
+
+type silentDirectory struct{}
+
+func (silentDirectory) ResolveSigners(ctx context.Context, _ []ids.SignerID) ([]pairing.SignerBundle, error) {
+	<-ctx.Done()
+
+	return nil, errDirectory
+}
+
+// settledAttempts is a registry that refuses to register the attempt, as it
+// refuses one whose row has already ended.
+type settledAttempts struct{ recordingAttempts }
+
+func (settledAttempts) Open(
+	ctx context.Context, _ mpc.AttemptBinding, _ pairing.Roster, _ ids.SignerID,
+) (mpcattempt.OpenedAttempt, error) {
+	return mpcattempt.OpenedAttempt{Transport: nil, Context: ctx, Quiesce: nil, Release: nil}, errSettled
+}
+
 // cancelledAttempts is a registry whose run context is already cancelled:
 // the attempt's lease ended as the session started.
 type cancelledAttempts struct{ recordingAttempts }
@@ -562,10 +587,14 @@ func (a cancelledAttempts) Open(
 
 // The share a self-test of a try opens is zeroed whichever way the run ends
 // after the open: a session that succeeds, an opened share whose key is not
-// the challenge's, a roster that cannot be resolved, a session that fails or
-// whose lease ended, a key the library cannot read, and an attestation the
-// custodian refuses to sign. A challenge naming a key other than the one the
-// node knows without opening is refused before anything is opened.
+// the challenge's, a session that fails or whose lease ended, a key the
+// library cannot read, and an attestation the custodian refuses to sign.
+// Nothing is opened before the attempt is registered: a challenge naming a
+// key other than the one the node knows without opening, a roster that
+// cannot be resolved, a lookup the hub never answers -- which ends at the
+// attempt's own deadline -- and an attempt the registry refuses all end
+// with nothing opened. A run that registered its attempt hands back its
+// release whichever way it ends.
 func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 	t.Parallel()
 
@@ -578,6 +607,12 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 		err           error
 		// opens is how many shares the run opens.
 		opens int
+		// registers is whether the run registers its attempt, and so hands
+		// back a release.
+		registers bool
+		// within, when set, is how long the attempt has left by the node's
+		// clock.
+		within time.Duration
 	}
 
 	both := []transfer.Role{transfer.RoleKept, transfer.RoleNew}
@@ -592,11 +627,11 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 	}
 
 	exits := []exit{
-		{name: "a session that succeeds", roles: both, err: nil, opens: 1},
+		{name: "a session that succeeds", roles: both, err: nil, opens: 1, registers: true},
 		{name: "a challenge naming another key", roles: both, otherKey: true, err: errorz.CeremonyPublicKeyMismatch},
 		{
 			name: "an opened share holding another key", roles: []transfer.Role{transfer.RoleNew},
-			err: errorz.CeremonyPublicKeyMismatch, opens: 1,
+			err: errorz.CeremonyPublicKeyMismatch, opens: 1, registers: true,
 			doubles: func(t *testing.T, fixture *tryVault) tryDoubles {
 				t.Helper()
 
@@ -605,20 +640,28 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 				}}
 			},
 		},
-		{name: "a roster that cannot be resolved", roles: both, err: errDirectory, opens: 1,
+		{name: "a roster that cannot be resolved", roles: both, err: errDirectory,
 			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
 				return tryDoubles{attempts: failingDirectoryAttempts{registry(fixture)}}
+			}},
+		{name: "a lookup the hub never answers", roles: both, err: errDirectory, within: 50 * time.Millisecond,
+			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
+				return tryDoubles{attempts: silentDirectoryAttempts{registry(fixture)}}
+			}},
+		{name: "an attempt whose row has already ended", roles: both, err: errSettled,
+			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
+				return tryDoubles{attempts: settledAttempts{registry(fixture)}}
 			}},
 		{
 			name:  "a failed session",
 			roles: both,
 			err:   errSession,
-			opens: 1,
+			opens: 1, registers: true,
 			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
 				return tryDoubles{backend: backend(fixture, errSession, nil)}
 			},
 		},
-		{name: "a session whose lease ended", roles: both, err: context.Canceled, opens: 1,
+		{name: "a session whose lease ended", roles: both, err: context.Canceled, opens: 1, registers: true,
 			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
 				return tryDoubles{backend: backend(fixture, nil, nil), attempts: cancelledAttempts{registry(fixture)}}
 			}},
@@ -626,7 +669,7 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 			name:  "a key the library cannot read",
 			roles: []transfer.Role{transfer.RoleNew},
 			err:   errPublicKey,
-			opens: 1,
+			opens: 1, registers: true,
 			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
 				return tryDoubles{backend: backend(fixture, nil, errPublicKey)}
 			},
@@ -637,6 +680,7 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 			refuseAttests: true,
 			err:           errAttest,
 			opens:         1,
+			registers:     true,
 		},
 	}
 
@@ -666,8 +710,32 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 					request.Challenge.PublicKey = otherKey(t)
 				}
 
+				if exit.within > 0 {
+					request.Attempt.ExpiresAt = fixture.live.now.Add(exit.within)
+				}
+
 				run := fixture.run(party, role, doubles)
-				_, err := run.selfTest(t, request)
+
+				ended := make(chan struct{})
+
+				var (
+					release func()
+					err     error
+				)
+
+				go func() {
+					defer close(ended)
+
+					_, release, err = run.execution.RunTrySelfTest(t.Context(), request)
+				}()
+
+				select {
+				case <-ended:
+				case <-time.After(10 * time.Second):
+					require.FailNow(t, "the run did not end within its attempt's deadline")
+				}
+
+				require.Equal(t, exit.registers, release != nil, "the run handed back a release it does not hold")
 
 				if exit.err == nil {
 					require.NoError(t, err)
