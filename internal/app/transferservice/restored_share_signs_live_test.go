@@ -24,15 +24,15 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
-// gateNonceLen is the length of an activation challenge's nonce.
-const gateNonceLen = 32
+// challengeNonceLen is the length of an activation challenge's nonce.
+const challengeNonceLen = 32
 
-// gateWorld is a vault whose last holder L lost its share and whose current
+// restoredWorld is a vault whose last holder L lost its share and whose current
 // version gives L's seat to N, after N restored the seat's share at key
 // epoch 1 from the kept holders' parts: the world, N, the try's manifest and
 // N's restored share, opened from its sealed row and zeroed when the test
 // ends.
-type gateWorld struct {
+type restoredWorld struct {
 	world    *transfertest.World
 	n        *transfertest.Party
 	manifest artifacts.AccountManifest
@@ -45,7 +45,7 @@ type gateWorld struct {
 // store, and N restores the share from the copy the first kept holder holds.
 func restoredSeat(
 	t *testing.T, parties int, rule func([]backuptest.Party) accessrule.Rule, layout transfertest.Layout,
-) gateWorld {
+) restoredWorld {
 	t.Helper()
 
 	world := transfertest.NewWorldOf(t, parties, rule, layout)
@@ -111,7 +111,7 @@ func restoredSeat(
 	require.NoError(t, err, "N's custodian does not open the share it sealed")
 	t.Cleanup(material.Zero)
 
-	return gateWorld{world: world, n: newcomer, manifest: manifest, restored: material}
+	return restoredWorld{world: world, n: newcomer, manifest: manifest, restored: material}
 }
 
 // quorumFailure is a minimal quorum whose signature did not come out right:
@@ -133,6 +133,7 @@ var errorClasses = []struct {
 }{
 	{"manifest_mismatch", mpc.ErrManifestMismatch},
 	{"material_unusable", mpc.ErrMaterialUnusable},
+	{"invalid_access", cbmpc.ErrInvalidAccess},
 	{"invalid_blob", cbmpc.ErrInvalidBlob},
 	{"invalid_roster", cbmpc.ErrInvalidRoster},
 	{"transport", cbmpc.ErrTransport},
@@ -169,8 +170,8 @@ func TestARestoredShareSignsTheTrysChallengeWithEveryMinimalQuorum(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			gate := restoredSeat(t, shape.parties, shape.rule, shape.layout)
-			world := gate.world
+			restoration := restoredSeat(t, shape.parties, shape.rule, shape.layout)
+			world := restoration.world
 			base := world.Account.Certificate
 			suite := world.Account.Manifest.Protocol.Suite
 
@@ -186,12 +187,12 @@ func TestARestoredShareSignsTheTrysChallengeWithEveryMinimalQuorum(t *testing.T)
 			)
 
 			for position, quorum := range quorums {
-				challenge := gateChallenge(t, gate, profile)
-				if slices.Contains(quorum, gate.n.ID.UUID()) {
+				challenge := tryChallenge(t, restoration, profile)
+				if slices.Contains(quorum, restoration.n.ID.UUID()) {
 					quorumsWithN++
 				}
 
-				failure, failed := signQuorum(t, gate, quorum, challenge, profile, base.PublicKey)
+				failure, failed := signQuorum(t, restoration, quorum, challenge, profile, base.PublicKey)
 				if failed {
 					failure.Quorum = position
 					failures = append(failures, failure)
@@ -204,20 +205,20 @@ func TestARestoredShareSignsTheTrysChallengeWithEveryMinimalQuorum(t *testing.T)
 	}
 }
 
-// gateChallenge is a fresh challenge of the try, as a self-test attempt of
+// tryChallenge is a fresh challenge of the try, as a self-test attempt of
 // it names the try: its account, manifest and key epoch, and the base
 // certificate's key.
-func gateChallenge(t *testing.T, gate gateWorld, profile keyprofile.Profile) *artifacts.ActivationChallenge {
+func tryChallenge(t *testing.T, restoration restoredWorld, profile keyprofile.Profile) *artifacts.ActivationChallenge {
 	t.Helper()
 
-	nonce := make([]byte, gateNonceLen)
+	nonce := make([]byte, challengeNonceLen)
 	_, err := rand.Read(nonce)
 	require.NoError(t, err)
 
 	challenge := &artifacts.ActivationChallenge{
-		Version: artifacts.ActivationChallengeVersion, AccountID: gate.world.Account.ID.UUID(),
-		AccountManifestHash: gate.manifest.Hash(), KeyEpoch: gate.manifest.KeyEpoch,
-		AttemptID: uuid.Must(uuid.NewV7()), PublicKey: gate.world.Account.Certificate.PublicKey, Nonce: nonce,
+		Version: artifacts.ActivationChallengeVersion, AccountID: restoration.world.Account.ID.UUID(),
+		AccountManifestHash: restoration.manifest.Hash(), KeyEpoch: restoration.manifest.KeyEpoch,
+		AttemptID: uuid.Must(uuid.NewV7()), PublicKey: restoration.world.Account.Certificate.PublicKey, Nonce: nonce,
 	}
 	require.NoError(t, challenge.Validate(profile))
 
@@ -230,7 +231,7 @@ func gateChallenge(t *testing.T, gate gateWorld, profile keyprofile.Profile) *ar
 // signature that does not verify under publicKey.
 func signQuorum(
 	t *testing.T,
-	gate gateWorld,
+	restoration restoredWorld,
 	quorum accessrule.Quorum,
 	challenge *artifacts.ActivationChallenge,
 	profile keyprofile.Profile,
@@ -245,10 +246,10 @@ func signQuorum(
 
 	for _, member := range quorum {
 		id := ids.SignerID(member)
-		party := partyOfWorld(t, gate.world, id)
+		party := partyOfWorld(t, restoration.world, id)
 		members = append(members, party.Party)
 
-		position := slices.IndexFunc(gate.world.Current.Participants, func(p artifacts.Participant) bool {
+		position := slices.IndexFunc(restoration.world.Current.Participants, func(p artifacts.Participant) bool {
 			return p.SignerID == member
 		})
 		require.GreaterOrEqual(t, position, 0, "a quorum member holds no seat in the current version")
@@ -256,15 +257,16 @@ func signQuorum(
 		positions[id] = position
 		failure.Members = append(failure.Members, position)
 
-		if id == gate.n.ID {
-			shares[id] = gate.restored
+		if id == restoration.n.ID {
+			shares[id] = restoration.restored
 		} else {
-			shares[id] = gate.world.Account.Shares[id]
+			shares[id] = restoration.world.Account.Shares[id]
 		}
 	}
 
 	digest := challenge.Digest()
-	signature, errs := backuptest.SignEach(t, members, gate.world.Current, gate.world.Account.Manifest.Protocol.Suite,
+	version := restoration.world.Current
+	signature, errs := backuptest.SignEach(t, members, version, restoration.world.Account.Manifest.Protocol.Suite,
 		shares, digest)
 
 	for id, err := range errs {
