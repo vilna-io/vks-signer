@@ -330,19 +330,20 @@ func ProvideRoundsParams(
 // restore request budget runs on. The plane takes part in share backups
 // because the hello announces them (announcedCapabilities); an announcement
 // without the capability leaves it silent, and one without share restore
-// leaves the try aborts and the restore frames unhandled.
+// leaves the try aborts and the restore frames unhandled. Both switches are
+// read from the announcement itself, the one source the hello is signed
+// from.
 func ProvideBackupPlaneParams(
 	rounds *backupservice.Rounds,
 	keys *backupservice.Keys,
 	transfers workersannouncementresponder.Transfers,
 	restores workersannouncementresponder.Restores,
 	announcement pairing.Announcement,
-	restore workersannouncementresponder.RestoreAnnouncement,
 	now func() time.Time,
 ) workersannouncementresponder.BackupPlaneParams {
 	return workersannouncementresponder.BackupPlaneParams{
-		Announced: announcement.AnnouncesShareBackups(), Restore: restore, Rounds: rounds, Keys: keys,
-		Transfers: transfers, Restores: restores, Now: now,
+		Announced: announcement.AnnouncesShareBackups(), Restore: ProvideRestoreAnnounced(announcement),
+		Rounds: rounds, Keys: keys, Transfers: transfers, Restores: restores, Now: now,
 	}
 }
 

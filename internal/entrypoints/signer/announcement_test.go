@@ -10,6 +10,8 @@ import (
 	"github.com/vilna-io/vks-core/chain/evm"
 	"github.com/vilna-io/vks-core/protocol"
 	"github.com/vilna-io/vks-core/support"
+
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 )
 
 // The build version is whatever the build stamped: a release tag, a
@@ -175,27 +177,35 @@ func TestTheAnnouncementCarriesShareBackupsAndRestore(t *testing.T) {
 	require.True(t, announcement.AnnouncesShareRestore())
 }
 
-// The backup plane takes part in share backups because the build's hello
-// announces them, and only then: an announcement without the capability
-// leaves the plane silent. This pins the wiring of the one switch, the
-// parameter the plane is composed with; what the switch turns on is pinned
-// end to end by the session test of a backup round
-// (TestABackupRoundRunsThroughASession).
+// The backup plane takes part in share backups, and takes restore frames,
+// because the build's hello announces them, and only then: an announcement
+// without a capability leaves its switch off. This pins the wiring of the
+// two switches, read from the announcement the plane is composed with; what
+// they turn on is pinned end to end by the session tests of a backup round
+// and of a restore (TestABackupRoundRunsThroughASession,
+// TestASeatIsRestoredThroughASession).
 func TestTheBackupPlaneIsEnabledByTheAnnouncement(t *testing.T) {
 	t.Parallel()
 
 	announcement, err := ProvideAnnouncement("v1.2.3", ProvideChainSet())
 	require.NoError(t, err)
 
-	require.True(t, ProvideBackupPlaneParams(nil, nil, nil, nil, announcement, false, nil).Announced,
-		"the build announces share backups and its backup plane stays silent")
+	params := ProvideBackupPlaneParams(nil, nil, nil, nil, announcement, nil)
+	require.True(t, params.Announced, "the build announces share backups and its backup plane stays silent")
+	require.True(t, bool(params.Restore), "the build announces share restore and its backup plane drops restores")
 
-	silent := announcement
-	silent.Capabilities = slices.DeleteFunc(slices.Clone(announcement.Capabilities),
-		func(capability support.Capability) bool { return capability == support.AccountBackupV1 })
+	without := func(dropped support.Capability) pairing.Announcement {
+		changed := announcement
+		changed.Capabilities = slices.DeleteFunc(slices.Clone(announcement.Capabilities),
+			func(capability support.Capability) bool { return capability == dropped })
 
-	require.False(t, ProvideBackupPlaneParams(nil, nil, nil, nil, silent, false, nil).Announced,
+		return changed
+	}
+
+	require.False(t, ProvideBackupPlaneParams(nil, nil, nil, nil, without(support.AccountBackupV1), nil).Announced,
 		"an announcement without share backups enabled the backup plane")
+	require.False(t, bool(ProvideBackupPlaneParams(nil, nil, nil, nil, without(support.AccountRestoreV1), nil).Restore),
+		"an announcement without share restore enabled the restore frames")
 }
 
 func countOf(capabilities []support.Capability, want support.Capability) int {

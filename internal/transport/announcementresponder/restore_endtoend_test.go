@@ -30,13 +30,15 @@ import (
 // database under the signer process's role, the node's own library backend
 // and custodian, and the real gRPC adapter against the contract's own relay
 // server. The node is N, the newcomer a later version gives L's seat to; A
-// and B keep their seats and are in-process nodes of their own, each with a
-// database, that issue their parts through their own transfers. Every key,
+// and B keep their seats and are nodes of their own, each with a database
+// and a session over its own relay, composed the same way. Every key,
 // share, copy and part is made at run time by the parties' own services.
 //
 // The hub's side is driven frame by frame: the account manifest of the
 // transfer is answered with nothing and leaves N's try; A's and B's
-// requests are answered with their parts; and the bundle of the copy A
+// requests are answered on their sessions with their parts, sealed to the
+// recipient key each looked up over its own session; and the bundle of the
+// wire parts, the copy A
 // holds, the base certificate, the two parts and the round's recovery keys
 // is answered with N's restore attestation of the share the base records
 // for the seat.
@@ -72,7 +74,9 @@ func TestASeatIsRestoredThroughASession(t *testing.T) {
 	require.Equal(t, transfer.RoleNew, try.Role)
 
 	// The issuers' parts, each from its own copy store, version and
-	// recovery key, sealed to N.
+	// recovery key, sealed to N: each request travels its issuer's session,
+	// the issuer looks N up in the hub's directory over the same session,
+	// and its part comes back on the wire.
 	backupHash := heldCopyHash(t, a, accountID, seat)
 	request := pairing.RestoreRequest{
 		AccountID: accountID, AttemptID: attemptID, Manifest: manifest.Canonical(), Seat: seat,
@@ -80,15 +84,8 @@ func TestASeatIsRestoredThroughASession(t *testing.T) {
 	}
 
 	parts := make([]pairing.SignedArtifact, 0, 2)
-
 	for _, issuer := range []*transfertest.Party{a, b} {
-		outcome, issueErr := world.Transfers(t, issuer).Issue(t.Context(), request, world.Directory())
-		require.NoError(t, issueErr)
-		require.NotNil(t, outcome.Part, "party %s issued no part", issuer.ID)
-
-		parts = append(parts, pairing.SignedArtifact{
-			Canonical: outcome.Part.Canonical, IdentitySignature: outcome.Part.IdentitySignature,
-		})
+		parts = append(parts, partOverASession(t, issuer, newcomer, request))
 	}
 
 	copied := heldCopy(t, a, backupHash)
@@ -206,6 +203,53 @@ func transferManifestFrame(
 	return wire
 }
 
+// partOverASession is issuer's part of the restore request names, taken
+// from the wire of a session of its own: the hub's directory answers
+// recipient's keys, the request is sent, and the part the issuer answers is
+// checked to be its signed part for recipient, issued after it asked the
+// directory for recipient.
+func partOverASession(
+	t *testing.T, issuer, recipient *transfertest.Party, request pairing.RestoreRequest,
+) pairing.SignedArtifact {
+	t.Helper()
+
+	relay, session := connectedAsTransferNode(t, issuer)
+
+	recipientID := recipient.ID.UUID()
+	relay.Answer([]*relayv1.SignerBundle{relayv1.SignerBundle_builder{
+		SignerId:            recipientID[:],
+		IdentityPublicKey:   bytes.Clone(recipient.Identity.IdentityPublicKey),
+		EncryptionPublicKey: bytes.Clone(recipient.Identity.EncryptionPublicKey),
+	}.Build()})
+
+	relay.Send(t, relaytest.ShareRestoreRequestFrame(request))
+
+	wire := awaitOnlySignerFrame(t, relay, (*relayv1.SignerFrame).HasShareRestorePart).GetShareRestorePart()
+	signed := pairing.SignedArtifact{Canonical: wire.GetCanonical(), IdentitySignature: wire.GetIdentitySignature()}
+
+	part, err := artifacts.DecodeShareRestorePart(signed.Canonical)
+	require.NoError(t, err)
+
+	part.IdentitySignature = bytes.Clone(signed.IdentitySignature)
+	require.NoError(t, part.Verify(issuer.Identity.IdentityPublicKey), "the part is not signed by party %s", issuer.ID)
+	require.Empty(t, part.Refusal, "party %s refused the request", issuer.ID)
+	require.Equal(t, issuer.ID.UUID(), part.IssuerSignerID)
+	require.Equal(t, recipientID, part.RecipientSignerID)
+	require.Equal(t, request.AttemptID.UUID(), part.AttemptID)
+	require.Equal(t, request.Seat, part.Seat)
+	require.Equal(t, request.BackupHash, part.BackupHash)
+	require.NotEmpty(t, part.Part, "party %s answered a part without its sealed share", issuer.ID)
+
+	asked := relay.Resolved()
+	require.Len(t, asked, 1, "party %s did not ask the directory once", issuer.ID)
+	require.Equal(t, [][]byte{recipientID[:]}, asked[0], "party %s asked the directory for another signer", issuer.ID)
+
+	requireSameSession(t, relay, session)
+	require.NoError(t, session.stop(t))
+
+	return signed
+}
+
 // awaitStoredTry waits until party holds a try of the account under
 // manifest, and returns it.
 func awaitStoredTry(
@@ -255,7 +299,8 @@ func awaitOnlySignerFrame(
 }
 
 // requireOnlyQuiet reads the wire for wait and fails on any frame other
-// than what a quiet session sends.
+// than what a quiet session sends. Each read waits within the relay's
+// patience, which the session's heartbeats (every tick) keep it inside.
 func requireOnlyQuiet(t *testing.T, relay *relaytest.Relay, wait time.Duration) {
 	t.Helper()
 

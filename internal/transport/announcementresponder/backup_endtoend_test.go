@@ -291,18 +291,15 @@ func composedNodeOf(
 
 	parts := composedBackups(t, database, self)
 	transfers := composedTransfers(t, parts.handle, self, parts.auditChain, parts.now)
-	restore := entrypoint.ProvideRestoreAnnounced(announcement)
-
 	plane := workersannouncementresponder.NewBackupPlane(entrypoint.ProvideBackupPlaneParams(parts.rounds, parts.keys,
-		entrypoint.ProvideTransfers(transfers), entrypoint.ProvideRestores(transfers), announcement, restore,
-		parts.now))
+		entrypoint.ProvideTransfers(transfers), entrypoint.ProvideRestores(transfers), announcement, parts.now))
 
 	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
 		Transfers:        entrypoint.ProvideTransfers(transfers),
 		Relay:            workersannouncementresponder.NewRelay(nil, nil, parts.now),
 		Chains:           entrypoint.ProvideChainSet(),
 		Now:              parts.now,
-		RestoreAnnounced: restore,
+		RestoreAnnounced: entrypoint.ProvideRestoreAnnounced(announcement),
 	})
 
 	return composedNode{plane: plane, control: announcementresponder.ProvideControlReactions(worker)}
