@@ -163,31 +163,71 @@ func New(t *testing.T, migrationsFromHere string) *Database {
 	return &Database{AdminDSN: adminDSN, DSN: databaseDSN, Name: name, Owner: owner}
 }
 
-// The two bounds that keep a fully parallel suite inside one PostgreSQL
+// The bounds that keep a fully parallel package inside its PostgreSQL
 // server's client limit.
 //
-// This is a shared resource with a hard ceiling (max_connections, 100 on the
-// developer server this repository targets) and `go test ./...` runs every
-// package at once, each package's tests at once inside it. Without a bound the
-// suite does not fail on any test's own logic — it fails on "sorry, too many
-// clients already", which looks like a flake and is not one.
+// Each test binary runs its own server (startShared), so the ceiling is that
+// server's max_connections, which pgservertest.MaxConnections sets, and the
+// tests of one package run at once inside it. Without a bound the suite does
+// not fail on any test's own logic — it fails on "sorry, too many clients
+// already", which looks like a flake and is not one.
 //
-// databases is per test BINARY, so the real ceiling is this times however many
-// packages Go runs in parallel; three leaves room for the six packages here
-// with the pool below.
+// A slot is held by a test, not by a database: a test of several nodes, each
+// with a database of its own, holds all of them under its one slot, since a
+// test needing more databases than there are slots would otherwise wait for
+// itself. The ceiling is therefore concurrentTests × maxTestDatabases ×
+// databaseConnections, where databaseConnections is what one database's
+// fixtures hold at once: the owner connection, one Pool of
+// maxTestConnections and one pool of a login role of at most four
+// connections. A test that opens more pools over one database spends the
+// headroom pgservertest.MaxConnections leaves above that product.
 const (
-	concurrentDatabases = 3
+	concurrentTests     = 3
+	maxTestDatabases    = 8
 	maxTestConnections  = 3
+	databaseConnections = 1 + maxTestConnections + 4
 )
 
-// slots bounds how many throwaway databases one package holds at a time.
+// The server's limit must hold the product above.
+var _ = [pgservertest.MaxConnections - concurrentTests*maxTestDatabases*databaseConnections]struct{}{}
+
+// slots bounds how many tests of one package hold throwaway databases at a
+// time.
 //
 //nolint:gochecknoglobals // a package-wide resource bound has no other home.
-var slots = make(chan struct{}, concurrentDatabases)
+var slots = make(chan struct{}, concurrentTests)
 
-// acquire takes a slot and releases it when the test ends.
+// holders are the tests that hold a slot now, with how many databases each
+// holds under it.
+//
+//nolint:gochecknoglobals // the slots' owners live as long as the slots.
+var holders = struct {
+	sync.Mutex
+
+	tests map[*testing.T]int
+}{Mutex: sync.Mutex{}, tests: map[*testing.T]int{}}
+
+// acquire takes a slot for t, unless t holds one already, and releases it
+// when the test ends. A test that asks for more than maxTestDatabases
+// databases fails rather than take the server's clients from the others.
 func acquire(t *testing.T) {
 	t.Helper()
+
+	holders.Lock()
+	held, holding := holders.tests[t]
+
+	if holding {
+		holders.tests[t] = held + 1
+	}
+	holders.Unlock()
+
+	if holding {
+		if held+1 > maxTestDatabases {
+			t.Fatalf("a test holds at most %d throwaway databases; this one asked for more", maxTestDatabases)
+		}
+
+		return
+	}
 
 	select {
 	case slots <- struct{}{}:
@@ -195,7 +235,17 @@ func acquire(t *testing.T) {
 		t.Fatal("waiting for a throwaway database slot")
 	}
 
-	t.Cleanup(func() { <-slots })
+	holders.Lock()
+	holders.tests[t] = 1
+	holders.Unlock()
+
+	t.Cleanup(func() {
+		holders.Lock()
+		delete(holders.tests, t)
+		holders.Unlock()
+
+		<-slots
+	})
 }
 
 // Pool opens a connection pool over the throwaway database and closes it at

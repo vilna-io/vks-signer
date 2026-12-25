@@ -503,3 +503,31 @@ func TestAnUndecodableRowIsToldApartFromAFailedRead(t *testing.T) {
 	})
 	require.ErrorIs(t, err, postgres.ErrUndecodableMemory)
 }
+
+// The node's own key of a vault is read by its issue, the sealed key
+// included; another issue or another vault finds nothing.
+func TestAnOwnKeyIsReadByItsIssue(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	first := store.acceptedVault(t)
+	second := store.acceptedVault(t)
+	key := ownKey(first.VaultID, 1, store.now)
+	require.True(t, store.insertKey(t, key))
+	require.True(t, store.insertKey(t, ownKey(first.VaultID, 2, store.now)))
+
+	found, ok, err := store.keys.OwnByIssue(t.Context(), first.VaultID, 1)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, key.Issue, found.Issue)
+	require.Equal(t, key.PublicKey, found.PublicKey)
+	require.Equal(t, key.Sealed, found.Sealed)
+
+	_, ok, err = store.keys.OwnByIssue(t.Context(), first.VaultID, 3)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	_, ok, err = store.keys.OwnByIssue(t.Context(), second.VaultID, 1)
+	require.NoError(t, err)
+	require.False(t, ok)
+}

@@ -65,11 +65,38 @@ SELECT count(*)
 FROM accounts;
 
 -- name: AccountCountNonterminal :one
--- Counts only accounts which still consume one of the manager's admission
--- slots. Failed accounts remain retained and visible in listing totals.
-SELECT count(*)
-FROM accounts
-WHERE state IN ('provisioning', 'active');
+-- Counts the accounts which consume one of the manager's admission slots:
+-- those in provisioning or active, and every account the node holds no row
+-- of but a transfer try, once however many epochs its tries name. Failed
+-- accounts remain retained and visible in listing totals, and a try of one
+-- does not count it again.
+SELECT ((
+    SELECT count(*)
+    FROM accounts
+    WHERE state IN ('provisioning', 'active')
+) + (
+    SELECT count(DISTINCT t.account_id)
+    FROM transfer_tries AS t
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM accounts AS a
+        WHERE a.account_id = t.account_id
+    )
+))::bigint AS count;
+
+-- name: AccountHasTransferState :one
+-- Reports whether the node holds a history row or a transfer try of the
+-- account: the account exists elsewhere, so a manifest of it at epoch 0 is
+-- not a key generation.
+SELECT (EXISTS (
+    SELECT 1
+    FROM account_history AS h
+    WHERE h.account_id = sqlc.arg('account_id')
+) OR EXISTS (
+    SELECT 1
+    FROM transfer_tries AS t
+    WHERE t.account_id = sqlc.arg('account_id')
+))::boolean AS found;
 
 -- name: AccountCountUnfinishedByVault :one
 -- Counts the accounts of one vault whose key generation has not finished. The

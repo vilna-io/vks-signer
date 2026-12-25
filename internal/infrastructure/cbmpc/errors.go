@@ -202,6 +202,14 @@ const (
 	opBackupDetach      mpcOperation = "backup detach scalar"
 	opBackupEncrypt     mpcOperation = "backup encrypt"
 	opBackupVerify      mpcOperation = "backup verify"
+
+	// The restore calls. Their refusals are verdicts about a copy's values or
+	// about the restore parts, not about a signing quorum.
+	opRestoreDecrypt     mpcOperation = "restore decrypt"
+	opRestoreAggregate   mpcOperation = "restore aggregate"
+	opRestoreAttach      mpcOperation = "restore attach scalar"
+	opRestorePublicKey   mpcOperation = "restore public key"
+	opRestorePublicShare mpcOperation = "restore public share"
 )
 
 // passesKeyMaterial reports whether this call hands cb-mpc a key blob, which is

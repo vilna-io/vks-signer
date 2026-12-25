@@ -90,6 +90,36 @@ func (r *AuditEventRepo) GetLatestByAccountID(
 	return r.decoder.AuditEvent(row), true, nil
 }
 
+// ErrEventTypeNotRecordedOnce reports a lookup by type and payload of an
+// event type outside audit.RecordedOnceTypes. The index and the statement
+// cover only those types, so the lookup could not tell an absent event from
+// one it does not search.
+var ErrEventTypeNotRecordedOnce = errors.New("the event type is not recorded once per fact")
+
+// FindByTypeAndPayload reads the earliest event of the type with the payload
+// hash; false when there is none. It serves only audit.RecordedOnceTypes,
+// over the index that covers them, and refuses any other type with
+// ErrEventTypeNotRecordedOnce rather than answer that nothing was found.
+func (r *AuditEventRepo) FindByTypeAndPayload(
+	ctx context.Context, eventType audit.EventType, payloadHash string,
+) (*audit.Event, bool, error) {
+	if !eventType.RecordedOnce() {
+		return nil, false, werr.Wrapf(ErrEventTypeNotRecordedOnce, "finding an audit event of type %q", eventType)
+	}
+
+	row, found, err := lookup(r.sql.AuditEventFindByTypeAndPayload(ctx, r.Client(ctx),
+		sqlc.AuditEventFindByTypeAndPayloadParams{EventType: string(eventType), EventPayloadHash: payloadHash}))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "finding an audit event")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	return r.decoder.AuditEvent(row), true, nil
+}
+
 // SelectAll lists the node's audit chain. Authentication and role checks
 // happen above storage; events are not partitioned by requesting user.
 

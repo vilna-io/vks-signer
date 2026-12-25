@@ -17,6 +17,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/bootstrap"
 	"github.com/vilna-io/vks-signer/internal/config"
@@ -233,17 +234,22 @@ func ProvideExpiryVersions(rejections *vaultservice.OwnRejections) workersexpiry
 	return rejections
 }
 
-// ProvideExpirySweeper hands the worker its three stores and the bounds an
+// ProvideExpiryTries binds the transfer tries to the sweep's port for the
+// tries whose manifest window ended.
+func ProvideExpiryTries(repo *postgres.TransferRepo) workersexpirysweep.TryStore { return repo }
+
+// ProvideExpirySweeper hands the worker its four stores and the bounds an
 // operator set.
 func ProvideExpirySweeper(
 	transactions workersexpirysweep.TransactionStore,
 	vaults workersexpirysweep.VaultStore,
 	versions workersexpirysweep.VersionStore,
+	tries workersexpirysweep.TryStore,
 	cfg config.ExpirySweepConfig,
 	now func() time.Time,
 	track *watchdog.Track,
 ) *workersexpirysweep.Sweeper {
-	return workersexpirysweep.New(transactions, vaults, versions, now, cfg.BatchSize, cfg.Timeout, track)
+	return workersexpirysweep.New(transactions, vaults, versions, tries, now, cfg.BatchSize, cfg.Timeout, track)
 }
 
 // ProvideExpirySweepLoop drives the sweeper at the configured cadence.
@@ -295,7 +301,7 @@ func ProvideKeysParams(
 }
 
 // ProvideRoundsParams composes the backup rounds' dependencies: the backup
-// repository in its three roles, and the chain set this process serves, which
+// repository in its four roles, and the chain set this process serves, which
 // a holder without the account verifies the frame's certificate under.
 func ProvideRoundsParams(
 	manager *postgres.Manager,
@@ -313,19 +319,123 @@ func ProvideRoundsParams(
 ) backupservice.RoundsParams {
 	return backupservice.RoundsParams{
 		Manager: manager, Vaults: vaults, Versions: versions, Keys: keys,
-		Backups: backups, Copies: backups, Results: backups, Accounts: accounts,
+		Backups: backups, Copies: backups, Results: backups, Inventory: backups, Accounts: accounts,
 		Library: library, Custody: custody, Signer: custodian, Auditor: auditChain, Chains: chains, Now: now,
 	}
 }
 
-// ProvideBackupPlaneParams composes the backup plane over the recovery keys
-// and the backup rounds. The plane takes part in share backups because the
-// hello announces them (announcedCapabilities); an announcement without the
-// capability leaves it silent.
+// ProvideBackupPlaneParams composes the backup plane over the recovery keys,
+// the backup rounds, the transfers the hub's aborts of tries reach and the
+// restores the frames of restores of seats reach, with the process clock the
+// budgets of restore requests, restore bundles and inventory requests run
+// on. The plane takes part in share backups because the hello announces
+// them (announcedCapabilities); an announcement without the capability
+// leaves it silent, and one without share restore leaves the try aborts and
+// the restore frames unhandled. Both switches are read from the
+// announcement itself, the one source the hello is signed from.
 func ProvideBackupPlaneParams(
-	rounds *backupservice.Rounds, keys *backupservice.Keys, announcement pairing.Announcement,
+	rounds *backupservice.Rounds,
+	keys *backupservice.Keys,
+	transfers workersannouncementresponder.Transfers,
+	restores workersannouncementresponder.Restores,
+	announcement pairing.Announcement,
+	now func() time.Time,
 ) workersannouncementresponder.BackupPlaneParams {
 	return workersannouncementresponder.BackupPlaneParams{
-		Announced: announcement.AnnouncesShareBackups(), Rounds: rounds, Keys: keys,
+		Announced: announcement.AnnouncesShareBackups(), Restore: ProvideRestoreAnnounced(announcement),
+		Rounds: rounds, Keys: keys, Transfers: transfers, Restores: restores, Now: now,
 	}
+}
+
+// Transfers of accounts to this node. The history of an account the node
+// holds no state of is kept from the control plane's certificates, under the
+// chain set this process serves, and only while the build announces share
+// restore.
+
+// ProvideHistoriesParams composes the history's dependencies.
+func ProvideHistoriesParams(
+	manager *postgres.Manager,
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	accounts *postgres.AccountRepo,
+	histories *postgres.HistoryRepo,
+	custodian *keyprotector.SignerCustodian,
+	chains chain.Set,
+	now func() time.Time,
+) transferservice.HistoriesParams {
+	return transferservice.HistoriesParams{
+		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Histories: histories,
+		Signer: custodian, Chains: chains, Now: now,
+	}
+}
+
+// ProvideHistories binds the history to the announcement responder's port.
+func ProvideHistories(histories *transferservice.Histories) workersannouncementresponder.Histories {
+	return histories
+}
+
+// ProvideTransferLibrary hands the transfers the graph's one cb-mpc backend,
+// so a restore's library calls take the same process-wide gate as every
+// other. It is one of the two places that may hand the decrypting calls to
+// the transfer service (mise run lint:decrypt).
+func ProvideTransferLibrary(backend *cbmpc.Backend) transferservice.Library { return backend }
+
+// ProvideTransferCustody hands the transfers the signer custodian's restore
+// capability itself: it carries every method the port names, so nothing is
+// wrapped or forwarded. It is the other place that may hand a decrypting call
+// to the transfer service (mise run lint:decrypt).
+func ProvideTransferCustody(custodian *keyprotector.SignerCustodian) transferservice.Custody {
+	return custodian.Restore()
+}
+
+// ProvideTransfersParams composes the transfer admission's and the issuer's
+// dependencies: the history it starts a transfer of an account without state
+// from, the tries and answers it stores, the backup copies and recovery keys
+// an issuer's part is made from, the library and the custodian that decrypt
+// and seal it, the settings it counts accounts against and the audit chain a
+// try refused at the account limit and a part issued are recorded on.
+func ProvideTransfersParams(
+	manager *postgres.Manager,
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	accounts *postgres.AccountRepo,
+	certificates *postgres.CertificateRepo,
+	histories *postgres.HistoryRepo,
+	recorder *transferservice.Histories,
+	tries *postgres.TransferRepo,
+	backups *postgres.BackupRepo,
+	keys *postgres.RecoveryKeyRepo,
+	library transferservice.Library,
+	custody transferservice.Custody,
+	settings *postgres.SettingsRepo,
+	auditChain *auditservice.Chain,
+	audits *postgres.AuditEventRepo,
+	custodian *keyprotector.SignerCustodian,
+	now func() time.Time,
+) transferservice.TransfersParams {
+	return transferservice.TransfersParams{
+		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Certificates: certificates,
+		Histories: histories, Recorder: recorder, Tries: tries, Restores: tries, Copies: backups, Keys: keys,
+		Library: library, Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits,
+		Signer: custodian, Now: now,
+	}
+}
+
+// ProvideTransfers binds the transfer admission to the announcement
+// responder's port.
+func ProvideTransfers(transfers *transferservice.Transfers) workersannouncementresponder.Transfers {
+	return transfersAdapter{transfers: transfers}
+}
+
+// ProvideRestores binds the issuer and the restorer to the backup plane's
+// port, through the same adapter as the admission.
+func ProvideRestores(transfers *transferservice.Transfers) workersannouncementresponder.Restores {
+	return transfersAdapter{transfers: transfers}
+}
+
+// ProvideRestoreAnnounced tells the announcement responder whether the hello
+// announces share restore: a certificate of an account the node never
+// admitted is kept as history only then.
+func ProvideRestoreAnnounced(announcement pairing.Announcement) workersannouncementresponder.RestoreAnnouncement {
+	return workersannouncementresponder.RestoreAnnouncement(announcement.AnnouncesShareRestore())
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -119,6 +120,39 @@ type Certification interface {
 	Activate(ctx context.Context, activation Activation) error
 }
 
+// Histories keeps the final certificate of an account this signer holds no
+// state of as the account's history, the base a later transfer of the
+// account to this signer starts from, and answers what that came to.
+type Histories interface {
+	Record(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Recorded, error)
+}
+
+// TransferManifest is an account manifest above key epoch zero as the
+// worker hands it to the transfer admission: the account and attempt the
+// frame names, the manifest's exact bytes and the base key epoch the frame
+// names beside it.
+type TransferManifest struct {
+	AccountID    ids.AccountID
+	AttemptID    ids.AttemptID
+	Manifest     []byte
+	BaseKeyEpoch uint64
+}
+
+// Transfers is the signer's side of transfers of accounts to it.
+// AdmitManifest admits the try a transfer's account manifest asks for,
+// without key generation, and answers what that came to: nothing set for an
+// admitted try or a manifest the signer cannot judge yet, and a refusal
+// otherwise. Abort drops the try the hub's abort names exactly, and does
+// nothing for any other abort; an error is the signer's own failure.
+type Transfers interface {
+	AdmitManifest(ctx context.Context, manifest TransferManifest) (transfer.Outcome, error)
+	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
+}
+
+// RestoreAnnouncement says whether this build announces share restore. It is
+// a type of its own so that the composition root provides it by name.
+type RestoreAnnouncement bool
+
 // Closer applies the Hub's own terminal statement about one account.
 //
 // It is a port beside Ceremonies rather than a method of it because a closure
@@ -192,13 +226,25 @@ type Worker struct {
 	evidence       Evidence
 	execution      AttemptExecution
 	closer         Closer
+	histories      Histories
+	transfers      Transfers
 	relay          *Relay
 	chains         chain.Set
 	now            func() time.Time
 
+	// restoreAnnounced says whether this build announces share restore. Until
+	// it does, a certificate of an account this signer never admitted and an
+	// account manifest above key epoch zero are refused, as they are by a
+	// signer that takes no part in transfers.
+	restoreAnnounced bool
+
 	// vaultFrames counts the vault-version frames not taken as ordinary
 	// work, for the budget of their log lines.
 	vaultFrames atomic.Int64
+
+	// transferFaults counts the faults reported beside a transfer refusal,
+	// for the budget of their log lines.
+	transferFaults atomic.Int64
 }
 
 // Dependencies is Worker's constructor argument. It is a struct because ten
@@ -215,9 +261,13 @@ type Dependencies struct {
 	Evidence       Evidence
 	Execution      AttemptExecution
 	Closer         Closer
+	Histories      Histories
+	Transfers      Transfers
 	Relay          *Relay
 	Chains         chain.Set
 	Now            func() time.Time
+
+	RestoreAnnounced RestoreAnnouncement
 }
 
 func New(deps Dependencies) *Worker {
@@ -232,10 +282,15 @@ func New(deps Dependencies) *Worker {
 		evidence:       deps.Evidence,
 		execution:      deps.Execution,
 		closer:         deps.Closer,
+		histories:      deps.Histories,
+		transfers:      deps.Transfers,
 		relay:          deps.Relay,
 		chains:         deps.Chains,
 		now:            deps.Now,
-		vaultFrames:    atomic.Int64{},
+
+		restoreAnnounced: bool(deps.RestoreAnnounced),
+		vaultFrames:      atomic.Int64{},
+		transferFaults:   atomic.Int64{},
 	}
 }
 

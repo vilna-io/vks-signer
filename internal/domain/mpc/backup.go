@@ -61,3 +61,63 @@ type VerifyShareRequest struct {
 // given. A cancelled context, the wait for the library and every failure of
 // this signer's own storage or custody are not.
 var ErrShareRefused = errors.New("mpc: the library refused a share backup's values")
+
+// DecryptPartRequest asks a backend to decrypt one issuer's part of a share
+// backup: the leaf of Leaf in the first row of Ciphertext, with the issuer's
+// own recovery key.
+//
+// Every value is the issuer's own: Version is the version the stored copy
+// names, whose seats make the copy's access tree; Leaf is the issuer's own
+// seat in it; Ciphertext is the copy's ciphertext, which the issuer verified
+// before it stored the copy; Label is the backup label the issuer derived
+// itself (artifacts.BackupLabel).
+type DecryptPartRequest struct {
+	Version    artifacts.VaultManifest
+	Leaf       string
+	Ciphertext []byte
+	Label      string
+}
+
+// RestoreShareRequest asks a backend to rebuild a lost share from the
+// issuers' decryption parts of one share backup and to frame it for
+// TargetVersion.
+//
+// The caller must have verified the copy (VerifyShareRequest) with the same
+// Ciphertext, Label and OwnPublicShare first: the aggregation does not check
+// the ciphertext.
+type RestoreShareRequest struct {
+	// CopyVersion is the version the copy was encrypted under: its seats make
+	// the copy's access tree.
+	CopyVersion artifacts.VaultManifest
+	// TargetVersion is the version the restored material is framed for. Its
+	// seat rule must be CopyVersion's.
+	TargetVersion artifacts.VaultManifest
+	// Leaves are the issuers' seats, one per part and in the order of the
+	// parts.
+	Leaves     []string
+	Ciphertext []byte
+	Label      string
+	// PublicShare is the copy's opaque public key blob.
+	PublicShare []byte
+	// OwnPublicShare is the public share the restored share must have: the
+	// account certificate's record for the seat, or the copy's own where the
+	// certificate records none.
+	OwnPublicShare []byte
+	// AccountPublicKey is the account's key as an uncompressed SEC1 point,
+	// from the account certificate the restore starts from.
+	AccountPublicKey []byte
+}
+
+var (
+	// ErrPartsRefused marks decryption parts that do not restore the share:
+	// a set of issuers the copy's access tree does not accept, a part that is
+	// not the decryption of its leaf, or a restored scalar that does not
+	// belong to the expected public share. It is a verdict about the parts
+	// and the copy a call was given.
+	ErrPartsRefused = errors.New("mpc: the restore parts do not restore the share")
+
+	// ErrRestoredShareMismatch marks a restored share that is not the
+	// account's: its account key or its public share differs from the one
+	// the caller expects.
+	ErrRestoredShareMismatch = errors.New("mpc: the restored share is not the account's")
+)

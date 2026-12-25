@@ -112,6 +112,10 @@ func (*accountListTestRepository) CountNonterminal(context.Context) (int64, erro
 	panic("listing admits nothing")
 }
 
+func (*accountListTestRepository) HasTransferState(context.Context, ids.AccountID) (bool, error) {
+	panic("listing admits nothing")
+}
+
 func (*accountListTestRepository) CountUnfinishedByVault(
 	context.Context, ids.VaultID,
 ) (int64, error) {

@@ -131,8 +131,11 @@ sooner than this after the last one.
    - `SIGNER_MPC_QUEUE_CAPACITY` (default: `64`) - MPCQueueCapacity bounds the ordered relay ingress.
    - `SIGNER_BACKUP_QUEUE_CAPACITY` (default: `16`) - BackupQueueCapacity bounds the backup frames a session holds for its
 backup strand, the one being handled included. A frame the queue cannot
-take is dropped and the Hub repeats it. The memory the queue may hold is
-this many frames of at most 4 MiB each, so it is capped at 256.
+take is dropped: the Hub repeats a backup frame that is still due, and
+a dropped abort of a transfer try is not repeated and costs nothing,
+since the try still ends when it is replaced or its window ends. The
+memory the queue may hold is this many frames of at most 4 MiB each, so
+it is capped at 256.
    - `SIGNER_BACKUP_KEY_PASS_INTERVAL` (default: `60s`) - BackupKeyPassInterval is how often the backup strand issues the
 recovery keys that are due and announces the ones the session has not
 announced yet, after the pass it runs when a session starts.

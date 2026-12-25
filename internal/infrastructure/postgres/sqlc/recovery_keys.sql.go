@@ -12,6 +12,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const recoveryKeyFindByIssue = `-- name: RecoveryKeyFindByIssue :one
+SELECT vault_id, issue, public_key, sealed_private_key, announcement_canonical, announcement_signature, created_at
+FROM recovery_keys
+WHERE vault_id = $1
+  AND issue = $2
+`
+
+type RecoveryKeyFindByIssueParams struct {
+	VaultID uuid.UUID `db:"vault_id"`
+	Issue   int64     `db:"issue"`
+}
+
+// The node's own recovery key of a vault with one issue.
+func (q *Queries) RecoveryKeyFindByIssue(ctx context.Context, db DBTX, arg RecoveryKeyFindByIssueParams) (RecoveryKey, error) {
+	row := db.QueryRow(ctx, recoveryKeyFindByIssue, arg.VaultID, arg.Issue)
+	var i RecoveryKey
+	err := row.Scan(
+		&i.VaultID,
+		&i.Issue,
+		&i.PublicKey,
+		&i.SealedPrivateKey,
+		&i.AnnouncementCanonical,
+		&i.AnnouncementSignature,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const recoveryKeyFindNewest = `-- name: RecoveryKeyFindNewest :one
 SELECT vault_id, issue, public_key, sealed_private_key, announcement_canonical, announcement_signature, created_at
 FROM recovery_keys

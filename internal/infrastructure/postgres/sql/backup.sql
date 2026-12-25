@@ -202,6 +202,47 @@ WHERE r.vault_id = sqlc.arg('vault_id')
   AND r.state = 'confirmed'
 ORDER BY c.account_id, c.round_id, c.seat COLLATE "C";
 
+-- The copy of a seat of an account with a backup hash, with the vault, the
+-- version and the key set hash of the round it was stored under. A copy is
+-- bound to its round, so the hash names at most one row; the newest round
+-- is read should two rounds ever hold one. backup_copies_seat_idx serves the
+-- account and seat.
+-- name: BackupCopyFindForRestore :one
+SELECT c.round_id,
+       c.canonical,
+       c.identity_signature,
+       r.vault_id,
+       r.vault_hash,
+       r.key_set_hash
+FROM backup_copies AS c
+JOIN backup_rounds AS r ON r.account_id = c.account_id AND r.round_id = c.round_id
+WHERE c.account_id = sqlc.arg('account_id')
+  AND c.seat = sqlc.arg('seat')
+  AND c.backup_hash = sqlc.arg('backup_hash')
+ORDER BY c.round_id DESC
+LIMIT 1;
+
+-- The copies this node holds of one account in one vault, at most one past
+-- what one list carries; served by backup_accounts_pkey and
+-- backup_copies_seat_idx.
+-- name: BackupCopySelectForInventory :many
+SELECT c.seat, c.backup_hash
+FROM backup_copies AS c
+JOIN backup_accounts AS a ON a.account_id = c.account_id
+WHERE c.account_id = sqlc.arg('account_id')
+  AND a.vault_id = sqlc.arg('vault_id')
+ORDER BY c.seat, c.round_id
+LIMIT 1025;
+
+-- Whether the node holds any copy of a seat of an account, in any round.
+-- name: BackupCopyExistsForSeat :one
+SELECT EXISTS (
+    SELECT 1
+    FROM backup_copies
+    WHERE account_id = sqlc.arg('account_id')
+      AND seat = sqlc.arg('seat')
+) AS found;
+
 -- name: BackupCopySelect :many
 SELECT *
 FROM backup_copies

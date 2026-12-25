@@ -151,6 +151,78 @@ func (q *Queries) BackupCopyDeleteOlder(ctx context.Context, db DBTX, arg Backup
 	return result.RowsAffected(), nil
 }
 
+const backupCopyExistsForSeat = `-- name: BackupCopyExistsForSeat :one
+SELECT EXISTS (
+    SELECT 1
+    FROM backup_copies
+    WHERE account_id = $1
+      AND seat = $2
+) AS found
+`
+
+type BackupCopyExistsForSeatParams struct {
+	AccountID uuid.UUID `db:"account_id"`
+	Seat      string    `db:"seat"`
+}
+
+// Whether the node holds any copy of a seat of an account, in any round.
+func (q *Queries) BackupCopyExistsForSeat(ctx context.Context, db DBTX, arg BackupCopyExistsForSeatParams) (bool, error) {
+	row := db.QueryRow(ctx, backupCopyExistsForSeat, arg.AccountID, arg.Seat)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}
+
+const backupCopyFindForRestore = `-- name: BackupCopyFindForRestore :one
+SELECT c.round_id,
+       c.canonical,
+       c.identity_signature,
+       r.vault_id,
+       r.vault_hash,
+       r.key_set_hash
+FROM backup_copies AS c
+JOIN backup_rounds AS r ON r.account_id = c.account_id AND r.round_id = c.round_id
+WHERE c.account_id = $1
+  AND c.seat = $2
+  AND c.backup_hash = $3
+ORDER BY c.round_id DESC
+LIMIT 1
+`
+
+type BackupCopyFindForRestoreParams struct {
+	AccountID  uuid.UUID `db:"account_id"`
+	Seat       string    `db:"seat"`
+	BackupHash string    `db:"backup_hash"`
+}
+
+type BackupCopyFindForRestoreRow struct {
+	RoundID           uuid.UUID `db:"round_id"`
+	Canonical         []byte    `db:"canonical"`
+	IdentitySignature []byte    `db:"identity_signature"`
+	VaultID           uuid.UUID `db:"vault_id"`
+	VaultHash         string    `db:"vault_hash"`
+	KeySetHash        string    `db:"key_set_hash"`
+}
+
+// The copy of a seat of an account with a backup hash, with the vault, the
+// version and the key set hash of the round it was stored under. A copy is
+// bound to its round, so the hash names at most one row; the newest round
+// is read should two rounds ever hold one. backup_copies_seat_idx serves the
+// account and seat.
+func (q *Queries) BackupCopyFindForRestore(ctx context.Context, db DBTX, arg BackupCopyFindForRestoreParams) (BackupCopyFindForRestoreRow, error) {
+	row := db.QueryRow(ctx, backupCopyFindForRestore, arg.AccountID, arg.Seat, arg.BackupHash)
+	var i BackupCopyFindForRestoreRow
+	err := row.Scan(
+		&i.RoundID,
+		&i.Canonical,
+		&i.IdentitySignature,
+		&i.VaultID,
+		&i.VaultHash,
+		&i.KeySetHash,
+	)
+	return i, err
+}
+
 const backupCopyInsert = `-- name: BackupCopyInsert :exec
 INSERT INTO backup_copies (
     account_id,
@@ -271,6 +343,49 @@ func (q *Queries) BackupCopySelectConfirmedSeatsByVault(ctx context.Context, db 
 	for rows.Next() {
 		var i BackupCopySelectConfirmedSeatsByVaultRow
 		if err := rows.Scan(&i.AccountID, &i.RoundID, &i.Seat); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const backupCopySelectForInventory = `-- name: BackupCopySelectForInventory :many
+SELECT c.seat, c.backup_hash
+FROM backup_copies AS c
+JOIN backup_accounts AS a ON a.account_id = c.account_id
+WHERE c.account_id = $1
+  AND a.vault_id = $2
+ORDER BY c.seat, c.round_id
+LIMIT 1025
+`
+
+type BackupCopySelectForInventoryParams struct {
+	AccountID uuid.UUID `db:"account_id"`
+	VaultID   uuid.UUID `db:"vault_id"`
+}
+
+type BackupCopySelectForInventoryRow struct {
+	Seat       string `db:"seat"`
+	BackupHash string `db:"backup_hash"`
+}
+
+// The copies this node holds of one account in one vault, at most one past
+// what one list carries; served by backup_accounts_pkey and
+// backup_copies_seat_idx.
+func (q *Queries) BackupCopySelectForInventory(ctx context.Context, db DBTX, arg BackupCopySelectForInventoryParams) ([]BackupCopySelectForInventoryRow, error) {
+	rows, err := db.Query(ctx, backupCopySelectForInventory, arg.AccountID, arg.VaultID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BackupCopySelectForInventoryRow
+	for rows.Next() {
+		var i BackupCopySelectForInventoryRow
+		if err := rows.Scan(&i.Seat, &i.BackupHash); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

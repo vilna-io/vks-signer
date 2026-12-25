@@ -13,6 +13,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -49,7 +50,16 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 		forAccount(certificate.AccountID, certificate.AccountManifestHash, certificate.KeyEpoch).
 		forAttempt(ids.AttemptID(certificate.DKGAttemptID))
 
-	local, refusal, err := w.resolveCertificateLocal(ctx, accountID, certificate, control)
+	existing, admitted, err := w.accounts.Account(ctx, accountID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "reading the account this certificate names")
+	}
+
+	if !admitted {
+		return w.certificateWithoutState(ctx, accountID, control)
+	}
+
+	local, refusal, err := w.resolveCertificateLocal(ctx, existing, certificate, control)
 	if err != nil || refusal != nil {
 		return refusal, err
 	}
@@ -82,30 +92,56 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 	return answer(pairing.ResponseCertificateAcceptance, stored.AcceptanceBytes)
 }
 
-// resolveCertificateLocal reads the account this certificate names and builds
-// the local half every certificate check needs, turning the two ways that can
+// unknownAccountRefusal is the answer to a certificate of an account this
+// signer never admitted and keeps no history of.
+const unknownAccountRefusal = "this signer never admitted the account this certificate names"
+
+// certificateWithoutState answers the certificate of an account this signer
+// never admitted.
+//
+// While this build announces share restore, the complete certificate of
+// such an account is kept as its history (Histories.Record) and answered
+// with no frame: there is nothing to accept for an account this signer
+// holds no share of, and a certificate it cannot judge yet stays due and is
+// sent again. One the history refuses, a draft, and every such certificate
+// while share restore is not announced, are refused as an account this
+// signer never admitted. An account row that appeared meanwhile leaves the
+// control due, so the next announcement takes the path of an account this
+// signer holds.
+func (w *Worker) certificateWithoutState(
+	ctx context.Context, accountID ids.AccountID, control announcement,
+) (*pairing.SignerFrame, error) {
+	if !w.restoreAnnounced || len(control.Acceptances) == 0 {
+		return refuse(pairing.ErrorStaleAttempt, unknownAccountRefusal, control), nil
+	}
+
+	recorded, err := w.histories.Record(ctx, accountID, pairing.CertificateFrame{
+		Canonical: control.Canonical, Acceptances: control.Acceptances,
+	})
+	if err != nil {
+		return nil, werr.Wrapf(err, "keeping the certificate of an account without state")
+	}
+
+	if recorded == transfer.RecordedRefused {
+		return refuse(pairing.ErrorStaleAttempt, unknownAccountRefusal, control), nil
+	}
+
+	return nil, nil //nolint:nilnil // a certificate kept as history is not answered; one not judged yet stays due.
+}
+
+// resolveCertificateLocal builds the local half every certificate check
+// needs for an account this signer admitted, turning the two ways that can
 // fail into a wire refusal or a plain propagated error rather than mixing
-// them: an account this signer never admitted, or a certificate this signer
-// genuinely holds no DKG result for, are facts about the announcement and are
-// refused; a storage fault reading either is left due for the runtime's own
-// retry.
+// them: a certificate this signer genuinely holds no DKG result for is a
+// fact about the announcement and is refused; a storage fault reading it is
+// left due for the runtime's own retry.
 func (w *Worker) resolveCertificateLocal(
 	ctx context.Context,
-	accountID ids.AccountID,
+	existing *account.Account,
 	certificate *artifacts.AccountCertificate,
 	control announcement,
 ) (artifact.Local, *pairing.SignerFrame, error) {
 	var none artifact.Local
-
-	existing, admitted, err := w.accounts.Account(ctx, accountID)
-	if err != nil {
-		return none, nil, werr.Wrapf(err, "reading the account this certificate names")
-	}
-
-	if !admitted {
-		return none, refuse(pairing.ErrorStaleAttempt,
-			"this signer never admitted the account this certificate names", control), nil
-	}
 
 	local, err := w.localCertificate(ctx, existing, certificate)
 	if err != nil {

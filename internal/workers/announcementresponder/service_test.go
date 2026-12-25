@@ -1177,6 +1177,8 @@ type harness struct {
 	evidence       *fakeEvidence
 	execution      *workersannouncementresponder.MockAttemptExecution
 	closer         *fakeCloser
+	histories      *fakeHistories
+	transfers      *fakeTransfers
 	relay          *workersannouncementresponder.Relay
 	worker         *workersannouncementresponder.Worker
 }
@@ -1197,29 +1199,49 @@ func newHarness(t *testing.T) *harness {
 		evidence:       new(fakeEvidence),
 		execution:      workersannouncementresponder.NewMockAttemptExecution(t),
 		closer:         new(fakeCloser),
+		histories:      new(fakeHistories),
+		transfers:      new(fakeTransfers),
 		relay:          nil,
 		worker:         nil,
 	}
 	h.acceptedVaults.byHash = map[string]*vault.Vault{}
 
 	h.relay = workersannouncementresponder.NewRelay(fakeEnvelopes{}, h.ceremonies, testNow)
-	h.worker = newWorker(workersannouncementresponder.Dependencies{
-		Vaults:         h.vaults,
-		Versions:       h.versions,
-		AcceptedVaults: h.acceptedVaults,
-		Accounts:       h.accounts,
-		Admissions:     h.admissions,
-		Ceremonies:     h.ceremonies,
-		Transactions:   h.transactions,
-		Evidence:       h.evidence,
-		Execution:      h.execution,
-		Closer:         h.closer,
-		Relay:          h.relay,
-		Chains:         testChains,
-		Now:            testNow,
-	})
+	h.worker = newWorker(h.dependencies(false))
 
 	return h
+}
+
+// newRestoreHarness is newHarness for a build that announces share restore.
+func newRestoreHarness(t *testing.T) *harness {
+	t.Helper()
+
+	h := newHarness(t)
+	h.worker = newWorker(h.dependencies(true))
+
+	return h
+}
+
+// dependencies are the harness's doubles as the worker's dependencies.
+func (h *harness) dependencies(restoreAnnounced bool) workersannouncementresponder.Dependencies {
+	return workersannouncementresponder.Dependencies{
+		Vaults:           h.vaults,
+		Versions:         h.versions,
+		AcceptedVaults:   h.acceptedVaults,
+		Accounts:         h.accounts,
+		Admissions:       h.admissions,
+		Ceremonies:       h.ceremonies,
+		Transactions:     h.transactions,
+		Evidence:         h.evidence,
+		Execution:        h.execution,
+		Closer:           h.closer,
+		Histories:        h.histories,
+		Transfers:        h.transfers,
+		Relay:            h.relay,
+		Chains:           testChains,
+		Now:              testNow,
+		RestoreAnnounced: workersannouncementresponder.RestoreAnnouncement(restoreAnnounced),
+	}
 }
 
 // Mock helpers expect one call and return captured arguments through channels

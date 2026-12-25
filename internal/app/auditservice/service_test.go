@@ -51,6 +51,12 @@ func (*auditListTestRepository) GetLatestByAccountID(
 ) (*audit.Event, bool, error) {
 	return nil, false, nil
 }
+
+func (*auditListTestRepository) FindByTypeAndPayload(
+	context.Context, audit.EventType, string,
+) (*audit.Event, bool, error) {
+	return nil, false, nil
+}
 func (r *auditListTestRepository) SelectAll(context.Context, paging.PagerSQL) ([]*audit.Event, error) {
 	r.calls++
 

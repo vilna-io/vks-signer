@@ -212,7 +212,7 @@ func (b *Backend) VerifyShare(ctx context.Context, req mpc.VerifyShareRequest) e
 		return werr.Wrapf(err, "verify share")
 	}
 
-	err = checkCopyBounds(req)
+	err = checkCopyBounds(req.OwnPublicShare, req.PublicShare, req.Ciphertext)
 	if err != nil {
 		return werr.Wrapf(err, "verify share")
 	}
@@ -256,20 +256,28 @@ func (b *Backend) VerifyShare(ctx context.Context, req mpc.VerifyShareRequest) e
 
 // checkCopyBounds refuses a copy whose parts are outside the lengths the
 // share backup contract allows, before the library sees them.
-func checkCopyBounds(req mpc.VerifyShareRequest) error {
+func checkCopyBounds(ownPublicShare, publicShare, ciphertext []byte) error {
 	switch {
-	case len(req.OwnPublicShare) != ownPublicShareLen:
+	case len(ownPublicShare) != ownPublicShareLen:
 		return werr.Wrapf(mpc.ErrShareRefused, "the own public share has %d bytes, want %d",
-			len(req.OwnPublicShare), ownPublicShareLen)
-	case len(req.PublicShare) == 0 || len(req.PublicShare) > artifacts.MaxBackupPublicShareBytes:
+			len(ownPublicShare), ownPublicShareLen)
+	case len(publicShare) == 0 || len(publicShare) > artifacts.MaxBackupPublicShareBytes:
 		return werr.Wrapf(mpc.ErrShareRefused, "the public blob has %d bytes, want 1 to %d",
-			len(req.PublicShare), artifacts.MaxBackupPublicShareBytes)
-	case len(req.Ciphertext) == 0 || len(req.Ciphertext) > artifacts.MaxBackupCiphertextBytes:
-		return werr.Wrapf(mpc.ErrShareRefused, "the ciphertext has %d bytes, want 1 to %d",
-			len(req.Ciphertext), artifacts.MaxBackupCiphertextBytes)
+			len(publicShare), artifacts.MaxBackupPublicShareBytes)
 	default:
-		return nil
+		return checkCiphertextBounds(ciphertext)
 	}
+}
+
+// checkCiphertextBounds refuses a copy's ciphertext outside the lengths the
+// share backup contract allows, before the library sees it.
+func checkCiphertextBounds(ciphertext []byte) error {
+	if len(ciphertext) == 0 || len(ciphertext) > artifacts.MaxBackupCiphertextBytes {
+		return werr.Wrapf(mpc.ErrShareRefused, "the ciphertext has %d bytes, want 1 to %d",
+			len(ciphertext), artifacts.MaxBackupCiphertextBytes)
+	}
+
+	return nil
 }
 
 // verifyCiphertext is one PVEACVerify under the gate.

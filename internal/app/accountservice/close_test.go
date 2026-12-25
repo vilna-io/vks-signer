@@ -90,6 +90,10 @@ func (*closeAccounts) CountNonterminal(context.Context) (int64, error) {
 	panic("close counts nothing")
 }
 
+func (*closeAccounts) HasTransferState(context.Context, ids.AccountID) (bool, error) {
+	panic("close admits nothing")
+}
+
 func (*closeAccounts) CountUnfinishedByVault(context.Context, ids.VaultID) (int64, error) {
 	panic("close counts nothing")
 }

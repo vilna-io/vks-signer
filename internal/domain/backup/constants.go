@@ -48,4 +48,9 @@ const (
 	// KeyPassBatch is the most recovery keys one pass over the vaults
 	// issues.
 	KeyPassBatch = 16
+
+	// InventoryInterval is the window, by the node's clock, within which the
+	// node answers a bounded number of inventory requests, whatever session
+	// they arrive on.
+	InventoryInterval = 30 * time.Second
 )

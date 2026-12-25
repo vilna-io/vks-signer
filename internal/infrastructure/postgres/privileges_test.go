@@ -777,6 +777,43 @@ func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
 	})
 }
 
+// The tables of transfers are the signer process's alone, and the API holds
+// no grant on them. A history row is never rewritten or deleted. A try is
+// admitted, replaced, aborted and swept, and only its attestation is ever
+// written after it was stored; an answer is stored and goes only with its
+// try. A restored share is stored, deleted when a later one replaces it and
+// never rewritten.
+//
+//nolint:tparallel // Subtests deliberately share one connection.
+func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+
+	requireExactGrants(t, owner, map[string]map[string]grantsOf{
+		"account_history": {
+			apiRole:    {},
+			signerRole: {selects: true, insert: allColumns(t, owner, "account_history")},
+		},
+		"transfer_tries": {
+			apiRole: {},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "transfer_tries"), delete: true,
+				update: []string{"attestation_canonical", "attestation_signature", "attested_at"},
+			},
+		},
+		"transfer_answers": {
+			apiRole:    {},
+			signerRole: {selects: true, insert: allColumns(t, owner, "transfer_answers")},
+		},
+		"restored_shares": {
+			apiRole:    {},
+			signerRole: {selects: true, insert: allColumns(t, owner, "restored_shares"), delete: true},
+		},
+	})
+}
+
 // A recovery key is the node's own and is kept as it was issued: neither
 // runtime role may rewrite or delete one, and only the signer process stores
 // one.

@@ -1,0 +1,165 @@
+package transfer
+
+import (
+	"errors"
+	"time"
+
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/canonical"
+	"github.com/vilna-io/vks-core/envelope"
+	"github.com/vilna-io/vks-core/protocol"
+
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
+)
+
+// The bounds on what a hub sends in a transfer, checked before anything is
+// decoded: the canonical bytes of one restore part, and the parts one bundle
+// carries (one per issuing seat).
+const (
+	MaxRestorePartCanonicalBytes = 8192
+	MaxBundleParts               = 4
+)
+
+// ErrTryGone reports that the try a unit came to store under was deleted
+// meanwhile: it was replaced, aborted or swept at the end of its window.
+// Nothing was stored.
+var ErrTryGone = errors.New("the transfer try is no longer stored")
+
+// ErrAttemptReused reports an attempt id the node already stores for another
+// account or key epoch. An attempt id names one try, so this is never a
+// repeat. Nothing was stored.
+var ErrAttemptReused = errors.New("the attempt id names another transfer try")
+
+// ErrPartUnopened reports that a restore part sealed to the node did not
+// open: it is not sealed to the node, not sealed by the issuer it names, or
+// not a restore part at all. It carries no detail, so nothing another party
+// put into a part reaches an error.
+var ErrPartUnopened = errors.New("a restore part did not open for this signer")
+
+// CopyHash is the hash that names a share backup by its canonical bytes, as
+// artifacts.ShareBackup.Hash names a decoded one. The node computes it over
+// the bytes it was handed, so it names a copy whether or not the copy
+// decodes.
+func CopyHash(canonicalBytes []byte) string {
+	return canonical.HashString(canonical.DomainShareBackupHash, canonicalBytes)
+}
+
+// Signed is one signed canonical artifact: the canonical bytes and the
+// identity signature standing over them.
+type Signed struct {
+	Canonical         []byte
+	IdentitySignature []byte
+}
+
+// Refusal is a refusal answered with an error frame naming the attempt:
+// ATTEMPT_EXPIRED when Expired, STALE_ATTEMPT otherwise. Reason is the node's
+// own word for it.
+type Refusal struct {
+	Expired bool
+	Reason  Reason
+}
+
+// Outcome is what the node answers a transfer frame with. At most one of
+// Part, Attestation and Refusal is set; Backup is set only beside a Part.
+// With all of them nil the frame gets no answer, and Silent names why for
+// the log (empty for an answer that needs none, such as an admitted try).
+type Outcome struct {
+	Part        *Signed
+	Backup      *Signed
+	Attestation *Signed
+	Refusal     *Refusal
+	Silent      Reason
+}
+
+// Try is a transfer of one account's key at one key epoch that the node
+// admitted: the attempt and manifest it was admitted with, the target
+// version, the base certificate it starts from, the node's role and own seat,
+// and the end of the manifest's window, at which it is deleted. Attestation
+// is the restore attestation the node signed for it, when it signed one.
+type Try struct {
+	AccountID           ids.AccountID
+	KeyEpoch            uint64
+	VaultID             ids.VaultID
+	AttemptID           ids.AttemptID
+	Manifest            []byte
+	ManifestHash        string
+	TargetHash          string
+	BaseCertificateHash string
+	BaseKeyEpoch        uint64
+	Role                Role
+	OwnSeat             string
+	ExpiresAt           time.Time
+	AdmittedAt          time.Time
+	Attestation         *Signed
+}
+
+// Answer is the node's stored answer to a request for one seat of a try: the
+// signed restore part made from the copy with BackupHash, or the signed
+// refusal, with Refusal naming why.
+type Answer struct {
+	AccountID  ids.AccountID
+	KeyEpoch   uint64
+	Seat       string
+	AttemptID  ids.AttemptID
+	BackupHash string
+	Refusal    string
+	Part       Signed
+	StoredAt   time.Time
+}
+
+// History is a final certificate of an account the node holds no state of,
+// kept as the base a later transfer of the account starts from.
+type History struct {
+	AccountID       ids.AccountID
+	KeyEpoch        uint64
+	VaultID         ids.VaultID
+	VaultHash       string
+	CertificateHash string
+	File            []byte
+	StoredAt        time.Time
+}
+
+// RestoredShare is a seat's share the node restored as its new holder,
+// sealed, with the suite and backend version it is sealed under and its own
+// public share. It belongs to the try with AttemptID and goes with it.
+type RestoredShare struct {
+	AccountID      ids.AccountID
+	KeyEpoch       uint64
+	AttemptID      ids.AttemptID
+	Seat           string
+	Suite          string
+	BackendVersion string
+	Sealed         secret.Sealed
+	OwnPublicShare []byte
+	StoredAt       time.Time
+}
+
+// StoredCopy is a backup copy the node holds, with the round and version it
+// was made under and the key set it was encrypted to.
+type StoredCopy struct {
+	Copy       Signed
+	RoundID    ids.RoundID
+	VaultID    ids.VaultID
+	VaultHash  string
+	KeySetHash string
+	Keys       []KeyEntry
+}
+
+// KeyEntry is one seat's entry of a stored copy's key set: the signer whose
+// recovery key the copy was encrypted to, and that key's issue.
+type KeyEntry struct {
+	Seat     string
+	SignerID ids.SignerID
+	Issue    uint64
+}
+
+// RestoreSeal is what a restore part is sealed to: the version naming its
+// recipient, the recipient's encryption key, the suite, and the end of the
+// part's validity.
+type RestoreSeal struct {
+	Version         artifacts.VaultManifest
+	Recipient       envelope.EncryptionPublicKey
+	Suite           protocol.Suite
+	ExpiresAtUnixMs int64
+}

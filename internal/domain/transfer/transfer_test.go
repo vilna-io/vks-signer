@@ -1,0 +1,28 @@
+package transfer_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+)
+
+// The reasons are the texts of log lines and error frames, and the roles and
+// recording outcomes are stored and compared by their text: each value is
+// fixed, so a renamed constant cannot change what a peer or a stored row
+// reads.
+func TestTheTransferVocabularyIsFixed(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, []transfer.Role{"kept", "new"}, transfer.RoleValues())
+	require.Equal(t, []transfer.Recorded{"stored", "repeated", "held", "refused", "not_yet"}, transfer.RecordedValues())
+	require.Equal(t, []transfer.Reason{
+		"expired", "account_mismatch", "manifest_invalid", "base_not_yet", "base_invalid",
+		"base_state_invalid", "restored_vault", "version_not_yet", "version_not_current", "no_seat",
+		"version_not_later", "epoch_refused", "base_epoch_mismatch", "over_limit", "no_settings",
+		"attempt_reused", "version_moved", "copy_changed", "own_seat_requested", "not_matched",
+		"try_gone", "not_member", "inventory_too_soon", "inventory_too_large", "account_changed",
+		"request_too_soon", "bundle_too_soon",
+	}, transfer.ReasonValues())
+}

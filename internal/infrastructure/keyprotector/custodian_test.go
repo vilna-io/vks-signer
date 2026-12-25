@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -868,4 +869,37 @@ func TestTheAPICustodianHasNoRecoveryCapability(t *testing.T) {
 	require.False(t, ok, "the API custodian signs share backups")
 	_, ok = api.(backupAttestationSigner)
 	require.False(t, ok, "the API custodian signs backup attestations")
+}
+
+// The API process never opens a recovery key or a restore part and never
+// signs a restore artifact: its custodian has none of the restore methods.
+func TestTheAPICustodianHasNoRestoreCapability(t *testing.T) {
+	t.Parallel()
+
+	restoreMethods := []string{
+		"Restore",
+		"OpenRecoveryKey",
+		"SealRestorePart",
+		"SignRestoreRefusal",
+		"OpenRestoreParts",
+		"SignShareRestoreAttestation",
+		"SealMaterial",
+	}
+
+	signer := reflect.TypeFor[*SignerCustodian]()
+	_, found := signer.MethodByName("Restore")
+	require.True(t, found, "the signer custodian has no restore capability")
+
+	restore := reflect.TypeFor[*RestoreCustodian]()
+	api := reflect.TypeFor[*APICustodian]()
+
+	for _, name := range restoreMethods {
+		if name != "Restore" {
+			_, found = restore.MethodByName(name)
+			require.True(t, found, "the restore custodian lacks %s", name)
+		}
+
+		_, found = api.MethodByName(name)
+		require.False(t, found, "the API custodian has %s", name)
+	}
 }

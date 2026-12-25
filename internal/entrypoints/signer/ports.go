@@ -3,14 +3,17 @@ package signer
 import (
 	"context"
 
+	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/chain"
 
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
@@ -126,6 +129,42 @@ func (a backupAccounts) Certificate(
 ) (*account.Certificate, bool, error) {
 	//nolint:wrapcheck // the repository's own wrapped error.
 	return a.certificates.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
+}
+
+// transfersAdapter is the transfers as the announcement responder's ports: a
+// transfer's account manifest reaches the admission through the manifest
+// door, naming the base key epoch the frame carried; the hub's abort of an
+// attempt reaches the tries as it arrived; a restore request reaches the
+// issuer with the session's directory, which the responder names in its own
+// vocabulary; and a restore bundle reaches the restorer. Each outcome comes
+// back as the service answered it.
+type transfersAdapter struct {
+	transfers *transferservice.Transfers
+}
+
+func (a transfersAdapter) AdmitManifest(
+	ctx context.Context, manifest workersannouncementresponder.TransferManifest,
+) (transfer.Outcome, error) {
+	//nolint:wrapcheck // the service's own wrapped error.
+	return a.transfers.AdmitManifest(ctx, transferservice.Admission{
+		AccountID: manifest.AccountID, AttemptID: manifest.AttemptID, Manifest: manifest.Manifest,
+		BaseKeyEpoch: null.From(manifest.BaseKeyEpoch), Certificate: nil,
+	})
+}
+
+func (a transfersAdapter) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
+	return a.transfers.Abort(ctx, abort) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+func (a transfersAdapter) Issue(
+	ctx context.Context, req pairing.RestoreRequest, directory workersannouncementresponder.Directory,
+) (transfer.Outcome, error) {
+	//nolint:wrapcheck // the service's own wrapped error.
+	return a.transfers.Issue(ctx, req, transferservice.Directory(directory))
+}
+
+func (a transfersAdapter) Restore(ctx context.Context, bundle pairing.RestoreBundle) (transfer.Outcome, error) {
+	return a.transfers.Restore(ctx, bundle) //nolint:wrapcheck // the service's own wrapped error.
 }
 
 // backupCustody is the custodian's recovery and material halves as the share

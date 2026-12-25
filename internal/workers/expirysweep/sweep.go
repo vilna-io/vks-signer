@@ -12,35 +12,37 @@ import (
 const LivenessMargin = 30 * time.Second
 
 // LivenessWindow is the longest legitimate silence of a sweep loop: the pause
-// between two passes plus the three statements one pass runs at the least,
+// between two passes plus the four statements one pass runs at the least,
 // one per kind, each bounded by timeout, plus the margin. Every statement
 // proves progress when it returns, so a pass that drains a large backlog never
 // goes silent.
 func LivenessWindow(interval, timeout time.Duration) time.Duration {
-	return interval + 3*timeout + LivenessMargin
+	return interval + 4*timeout + LivenessMargin
 }
 
 // Store is one kind of row the sweep retires. ExpireSweep retires up to limit
 // of the rows whose window ended at or before now, the longest overdue first,
 // and reports how many it retired.
 //
-//nolint:iface // Store and the three kinds below share one shape on purpose, see below.
+//nolint:iface // Store and the four kinds below share one shape on purpose, see below.
 type Store interface {
 	ExpireSweep(ctx context.Context, now time.Time, limit int32) (int64, error)
 }
 
-// TransactionStore, VaultStore and VersionStore are the three kinds the sweep
-// retires: transaction intents, invitations to a vault's first version, and
-// invitations to its later versions, which the node rejects on its own at
-// their deadline within its budget and otherwise marks expired. They are
-// ports of one shape so the composition root binds each to the port of its
-// own kind.
+// TransactionStore, VaultStore, VersionStore and TryStore are the four kinds
+// the sweep retires: transaction intents, invitations to a vault's first
+// version, invitations to its later versions, which the node rejects on its
+// own at their deadline within its budget and otherwise marks expired, and
+// the transfer tries whose manifest window ended, which it deletes with what
+// hangs off them. They are ports of one shape so the composition root binds
+// each to the port of its own kind.
 //
 //nolint:iface // wire keys providers by type, so the kinds need names of their own.
 type (
 	TransactionStore interface{ Store }
 	VaultStore       interface{ Store }
 	VersionStore     interface{ Store }
+	TryStore         interface{ Store }
 )
 
 // Result is what one sweep retired.
@@ -48,16 +50,18 @@ type Result struct {
 	Transactions int64
 	Vaults       int64
 	Versions     int64
+	Tries        int64
 }
 
 // Total is every row the sweep retired.
-func (r Result) Total() int64 { return r.Transactions + r.Vaults + r.Versions }
+func (r Result) Total() int64 { return r.Transactions + r.Vaults + r.Versions + r.Tries }
 
-// Sweeper retires due transactions and vault invitations.
+// Sweeper retires due transactions, vault invitations and transfer tries.
 type Sweeper struct {
 	transactions TransactionStore
 	vaults       VaultStore
 	versions     VersionStore
+	tries        TryStore
 	now          func() time.Time
 	batchSize    int32
 	timeout      time.Duration
@@ -73,6 +77,7 @@ func New(
 	transactions TransactionStore,
 	vaults VaultStore,
 	versions VersionStore,
+	tries TryStore,
 	now func() time.Time,
 	batchSize int32,
 	timeout time.Duration,
@@ -82,6 +87,7 @@ func New(
 		transactions: transactions,
 		vaults:       vaults,
 		versions:     versions,
+		tries:        tries,
 		now:          now,
 		batchSize:    batchSize,
 		timeout:      timeout,
@@ -107,6 +113,9 @@ func (s *Sweeper) Sweep(ctx context.Context) (Result, error) {
 	versions, versionErr := s.drain(ctx, s.versions)
 	result.Versions = versions
 
+	tries, tryErr := s.drain(ctx, s.tries)
+	result.Tries = tries
+
 	if txErr != nil {
 		return result, werr.Wrapf(txErr, "expiring transaction intents")
 	}
@@ -117,6 +126,10 @@ func (s *Sweeper) Sweep(ctx context.Context) (Result, error) {
 
 	if versionErr != nil {
 		return result, werr.Wrapf(versionErr, "rejecting or expiring the invitations to later vault versions")
+	}
+
+	if tryErr != nil {
+		return result, werr.Wrapf(tryErr, "dropping the transfer tries whose window ended")
 	}
 
 	return result, nil

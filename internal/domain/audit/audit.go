@@ -2,6 +2,7 @@ package audit
 
 import (
 	"bytes"
+	"slices"
 	"time"
 
 	"github.com/gokern/null"
@@ -44,7 +45,14 @@ import (
 // another own public share than the one pinned for it) and
 // backup_round_confirmed (the node confirmed a backup round of an account
 // under a target it had not recorded for it). No event records the start of a
-// round, a copy or an attestation.
+// round, a copy or an attestation. The transfer events are restore_part_issued
+// (the node stored a restore part it made from its copy of a seat for the
+// seat's new holder) and share_restored (the node stored a seat's share it
+// restored as the seat's new holder); each is written once per account,
+// target version, key epoch, seat and copy, however often the hub opens a try
+// of the same facts. A try refused at the account limit is recorded with
+// account_refused_max_accounts once per account, target version and key
+// epoch; no event records a restore refusal, an admitted try or an abort.
 //
 // ENUM(SignerInitialized=signer_initialized, HubPaired=hub_paired, HubUnpaired=hub_unpaired,
 // RPCSourceReplaced=rpc_source_replaced, RPCSourceDeleted=rpc_source_deleted,
@@ -70,10 +78,26 @@ import (
 // RecoveryKeyIssued=recovery_key_issued,
 // RecoveryKeyConflictRecorded=recovery_key_conflict_recorded,
 // BackupShareMismatchRecorded=backup_share_mismatch_recorded,
-// BackupRoundConfirmed=backup_round_confirmed)
+// BackupRoundConfirmed=backup_round_confirmed,
+// RestorePartIssued=restore_part_issued, ShareRestored=share_restored)
 //
 //go:generate go tool go-enum --values
 type EventType string
+
+// RecordedOnceTypes are the event types the chain records once per fact,
+// however often the frame that carries the fact is redelivered: an event of
+// one of them is found by its type and payload hash. The storage indexes
+// exactly these types, so a type joins this set together with the index and
+// the statement that find it.
+func RecordedOnceTypes() []EventType {
+	return []EventType{EventTypeRestorePartIssued, EventTypeShareRestored, EventTypeAccountRefusedMaxAccounts}
+}
+
+// RecordedOnce reports whether the chain records events of this type once
+// per fact.
+func (t EventType) RecordedOnce() bool {
+	return slices.Contains(RecordedOnceTypes(), t)
+}
 
 // Subject names what one event is about: the vault and the account a decision
 // or ceremony touched. Both identifiers are optional — an event about neither

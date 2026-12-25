@@ -32,6 +32,10 @@ func TestTheRunningSignerExpiresUndecidedWorkWhoseWindowClosed(t *testing.T) {
 	dueApproved := seedTransaction(t, database, account, "approved", now.Add(-2*time.Hour), now.Add(-time.Hour))
 	openPending := seedTransaction(t, database, account, "pending_decision", now, now.Add(time.Hour))
 
+	triesVault := seedVault(t, database, now, now.Add(24*time.Hour))
+	dueTry := seedTry(t, database, triesVault, now.Add(-time.Minute))
+	openTry := seedTry(t, database, triesVault, now.Add(time.Hour))
+
 	t.Setenv("SIGNER_EXPIRY_SWEEP_INTERVAL", "100ms")
 
 	running := startSigner(t, freshDataDir(t), roleDSN(t, database.DSN))
@@ -48,6 +52,12 @@ func TestTheRunningSignerExpiresUndecidedWorkWhoseWindowClosed(t *testing.T) {
 		"the sweep retired an invitation still inside its window")
 	require.Equal(t, "pending_decision", stateOf(t, database, "transactions", "intent_id", openPending),
 		"the sweep retired an intent still inside its window")
+
+	require.Eventually(t, func() bool { return !holdsTry(t, database, dueTry) },
+		processPatience, 50*time.Millisecond, "a transfer try outlived its manifest's window")
+	require.Zero(t, answersOf(t, database, dueTry), "the answers of a swept try outlived it")
+	require.True(t, holdsTry(t, database, openTry), "the sweep dropped a try still inside its window")
+	require.Equal(t, 1, answersOf(t, database, openTry))
 
 	// A window that closes while the process runs is retired by a later pass,
 	// not only by the one at boot.
@@ -92,6 +102,58 @@ func seedVault(t *testing.T, database *pgtest.Database, received, expires time.T
 	require.NoError(t, err)
 
 	return id.String()
+}
+
+// seedTry stores a transfer try of a fresh account in the vault, its
+// manifest window ending at expires, with one answer, and returns the
+// account.
+func seedTry(t *testing.T, database *pgtest.Database, vaultID string, expires time.Time) string {
+	t.Helper()
+
+	accountID, attemptID := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	hash := "sha256:" + strings.Repeat("5", 64)
+
+	_, err := database.Owner.Exec(t.Context(), `
+		INSERT INTO transfer_tries (
+			account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash,
+			target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat,
+			expires_at, admitted_at
+		) VALUES ($1, 1, $2, $3, $4, $5, $5, $5, 0, 'new', 'seat-1', $6, $6)`,
+		accountID, vaultID, attemptID, []byte("manifest canonical"), hash, expires)
+	require.NoError(t, err)
+
+	_, err = database.Owner.Exec(t.Context(), `
+		INSERT INTO transfer_answers (
+			account_id, key_epoch, attempt_id, seat, backup_hash, part_canonical, part_signature, stored_at
+		) VALUES ($1, 1, $2, 'seat-2', $3, $4, $5, $6)`,
+		accountID, attemptID, hash, []byte("part"), make([]byte, 64), expires)
+	require.NoError(t, err)
+
+	return accountID.String()
+}
+
+// holdsTry reports whether the node holds a try of the account.
+func holdsTry(t *testing.T, database *pgtest.Database, accountID string) bool {
+	t.Helper()
+
+	var held bool
+
+	require.NoError(t, database.Owner.QueryRow(context.WithoutCancel(t.Context()),
+		"SELECT EXISTS (SELECT 1 FROM transfer_tries WHERE account_id = $1)", accountID).Scan(&held))
+
+	return held
+}
+
+// answersOf counts the answers the node holds for tries of the account.
+func answersOf(t *testing.T, database *pgtest.Database, accountID string) int {
+	t.Helper()
+
+	var count int
+
+	require.NoError(t, database.Owner.QueryRow(context.WithoutCancel(t.Context()),
+		"SELECT count(*) FROM transfer_answers WHERE account_id = $1", accountID).Scan(&count))
+
+	return count
 }
 
 func seedAccount(t *testing.T, database *pgtest.Database, now time.Time) string {

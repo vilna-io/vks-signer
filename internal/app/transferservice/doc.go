@@ -1,0 +1,34 @@
+// Package transferservice runs the node's side of transfers of an existing
+// account's key to a later version of its vault, in the worker. Histories
+// keeps the final certificates of accounts the node holds no state of, as
+// the base a later transfer of such an account to this node starts from.
+// Transfers admits a try of a transfer: one per account and key epoch, with
+// the node's role in it, counted against the node's account limit when the
+// node holds no row of the account, and drops a try at the hub's abort that
+// names it exactly. As one of a seat's issuers it answers a request for its
+// part of a restore of the seat: a signed refusal, or its part of its own
+// stored copy of the seat, decrypted with its own recovery key and sealed to
+// the seat's holder in its own current final version. As a seat's new
+// holder it answers the bundle of its try with a signed attestation: the
+// share it rebuilt from a copy and parts it verified against its own facts,
+// held sealed with the try, or why it could not.
+//
+// The hub is not trusted, and nothing it says makes the node keep a
+// certificate: the node keeps one only after it verified it against its own
+// chain of the certificate's vault, while it is a member of that vault,
+// holds a seat in its own current final version and the vault is not marked
+// as restored from a backup. A judgement against a frame is a
+// transfer.Recorded answer, never an error; an error is the node's own
+// failure, after which the same frame is handled again from the start.
+//
+// A certificate or a try is judged in one consistent read, outside any unit.
+// The unit that stores it locks the vault row first and judges again on what
+// it reads under the lock, so nothing is kept for a vault state that moved
+// meanwhile. A unit takes its locks in one order: the vault row, the settings
+// row, a try row. No unit locks the account row; the admission's unit reads
+// it under the settings row lock, which a key generation holds while it
+// inserts an account row, and an account row the first look did not see is
+// version_moved.
+//
+// Kind: noun service.
+package transferservice

@@ -52,6 +52,16 @@ type AccountEpoch struct {
 	UpdatedAt     pgtype.Timestamptz `db:"updated_at"`
 }
 
+type AccountHistory struct {
+	AccountID       uuid.UUID          `db:"account_id"`
+	KeyEpoch        int64              `db:"key_epoch"`
+	VaultID         uuid.UUID          `db:"vault_id"`
+	VaultHash       string             `db:"vault_hash"`
+	CertificateHash string             `db:"certificate_hash"`
+	CertificateFile []byte             `db:"certificate_file"`
+	StoredAt        pgtype.Timestamptz `db:"stored_at"`
+}
+
 type AuditEvent struct {
 	EventID            uuid.UUID          `db:"event_id"`
 	SignerID           uuid.UUID          `db:"signer_id"`
@@ -257,6 +267,19 @@ type RecoveryKeysSeen struct {
 	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
 }
 
+type RestoredShare struct {
+	AccountID      uuid.UUID          `db:"account_id"`
+	KeyEpoch       int64              `db:"key_epoch"`
+	AttemptID      uuid.UUID          `db:"attempt_id"`
+	Seat           string             `db:"seat"`
+	Suite          string             `db:"suite"`
+	BackendVersion string             `db:"backend_version"`
+	SealedBytes    []byte             `db:"sealed_bytes"`
+	SealedHash     string             `db:"sealed_hash"`
+	OwnPublicShare []byte             `db:"own_public_share"`
+	StoredAt       pgtype.Timestamptz `db:"stored_at"`
+}
+
 // API-only owner-selected RPC configuration; versioned ciphertext bound to signer, chain and source UUID
 type RpcSource struct {
 	ChainGid         string    `db:"chain_gid"`
@@ -317,6 +340,37 @@ type Transaction struct {
 	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
 	View                  json.RawMessage    `db:"view"`
 	ResultForm            pgtype.Text        `db:"result_form"`
+}
+
+type TransferAnswer struct {
+	AccountID     uuid.UUID          `db:"account_id"`
+	KeyEpoch      int64              `db:"key_epoch"`
+	AttemptID     uuid.UUID          `db:"attempt_id"`
+	Seat          string             `db:"seat"`
+	BackupHash    string             `db:"backup_hash"`
+	Refusal       pgtype.Text        `db:"refusal"`
+	PartCanonical []byte             `db:"part_canonical"`
+	PartSignature []byte             `db:"part_signature"`
+	StoredAt      pgtype.Timestamptz `db:"stored_at"`
+}
+
+type TransferTry struct {
+	AccountID            uuid.UUID          `db:"account_id"`
+	KeyEpoch             int64              `db:"key_epoch"`
+	VaultID              uuid.UUID          `db:"vault_id"`
+	AttemptID            uuid.UUID          `db:"attempt_id"`
+	ManifestCanonical    []byte             `db:"manifest_canonical"`
+	ManifestHash         string             `db:"manifest_hash"`
+	TargetVaultHash      string             `db:"target_vault_hash"`
+	BaseCertificateHash  string             `db:"base_certificate_hash"`
+	BaseKeyEpoch         int64              `db:"base_key_epoch"`
+	Role                 string             `db:"role"`
+	OwnSeat              string             `db:"own_seat"`
+	ExpiresAt            pgtype.Timestamptz `db:"expires_at"`
+	AdmittedAt           pgtype.Timestamptz `db:"admitted_at"`
+	AttestationCanonical []byte             `db:"attestation_canonical"`
+	AttestationSignature []byte             `db:"attestation_signature"`
+	AttestedAt           pgtype.Timestamptz `db:"attested_at"`
 }
 
 type Vault struct {

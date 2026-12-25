@@ -3,13 +3,13 @@ package announcementresponder
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/gokern/panics"
 	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/report"
@@ -332,39 +332,70 @@ func (*session) keyPass(ctx context.Context, backups workersannouncementresponde
 }
 
 // handleBackup hands one frame to the plane and sends its answer, if any,
-// through the paced hand-over. The frame's place in the lane is given back
-// when it returns, panic or not, and nothing of the frame is kept.
+// through the paced hand-over: every answer the plane gives is sent, a
+// refused frame's error frame and an answer beside the node's own failure
+// included, and a refusal or a failure is logged within the budget. The
+// frame's place in the lane is given back when it returns, panic or not,
+// and nothing of the frame is kept.
 func (s *session) handleBackup(
 	ctx context.Context, backups workersannouncementresponder.BackupSession, frame pairing.BackupFrame,
 ) {
 	defer s.backup.done(frame.Key())
 
-	answer, outcome, err := backups.Handle(ctx, frame)
+	answer, verdict, err := backups.Handle(ctx, frame)
 
-	switch {
-	case err != nil:
-		if ctx.Err() == nil {
-			s.logBackupFailure(frame, err)
-		}
-	case outcome.Refused:
-		s.logBackupRefusal(frame, outcome.Reason)
-	case answer != nil:
+	if err != nil && ctx.Err() == nil {
+		s.logBackupFailure(frame, err)
+	}
+
+	if verdict.Refused {
+		s.logBackupRefusal(frame, verdict.Reason)
+	}
+
+	if answer != nil {
 		s.offerPaced(ctx, ctx, *answer)
-	default:
-		// A success with nothing to send: a confirmed result, or a repeat of
-		// a round already confirmed.
 	}
 }
 
 // logBackupRefusal and logBackupFailure log a backup frame that came to
-// nothing at its stage, within the stage's own budget (backupRefusals), apart
-// from the lane's drops: the class, the round and the refusal, or the class
-// of the node's own failure, and no byte the hub sent.
-func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason backup.Refusal) {
-	s.budgeted(&s.backupRefusals, func() {
+// nothing at its stage, apart from the lane's drops, within the stage's own
+// budget: backupRefusals for a round frame, inventoryRefusals for an
+// inventory request, restoreRefusals for a try abort and a restore frame
+// (refusalCounter). They name the class, the round of a round frame and the
+// refusal's reason -- the node's own closed set of words for a round's or a
+// transfer's refusal, or for an inventory left unlisted -- or the class of
+// the node's own failure, and no byte the hub sent. A try abort, a restore
+// frame and an inventory request name no round. Nothing is owed for a try
+// abort: no hub repeats it, and the try still ends when it is replaced or
+// its window ends.
+func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason string) {
+	s.budgeted(s.refusalCounter(frame.Class), func() {
+		if frame.Class.Group() != pairing.BackupGroupRound {
+			log.Warn().Str("class", frame.Class.String()).Str("reason", reason).
+				Msg("refusing a backup frame")
+
+			return
+		}
+
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
-			Str("reason", reason.String()).Msg("refusing a backup frame")
+			Str("reason", reason).Msg("refusing a backup frame")
 	})
+}
+
+// refusalCounter is the budget the refusals and failures of class are
+// logged within, by the class's group. A class this build does not declare
+// has no group and is counted with the restore frames.
+func (s *session) refusalCounter(class pairing.BackupClass) *atomic.Int64 {
+	switch class.Group() {
+	case pairing.BackupGroupRound:
+		return &s.backupRefusals
+	case pairing.BackupGroupInventory:
+		return &s.inventoryRefusals
+	case pairing.BackupGroupRestore, pairing.BackupGroupTryAbort:
+		return &s.restoreRefusals
+	}
+
+	return &s.restoreRefusals
 }
 
 func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
@@ -373,8 +404,21 @@ func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
 		failure = resolved.Code
 	}
 
-	s.budgeted(&s.backupRefusals, func() {
-		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
-			Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
+	s.budgeted(s.refusalCounter(frame.Class), func() {
+		//nolint:exhaustive // a restore frame and a class this build does not declare share the default.
+		switch frame.Class.Group() {
+		case pairing.BackupGroupTryAbort:
+			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
+				Msg("handling a try abort failed, the try ends when it is replaced or its window ends")
+		case pairing.BackupGroupInventory:
+			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
+				Msg("listing the copies of an account failed, the request is handled again when the hub sends it again")
+		case pairing.BackupGroupRound:
+			log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
+				Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
+		default:
+			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
+				Msg("handling a restore frame failed, it is handled again when the hub sends it again")
+		}
 	})
 }

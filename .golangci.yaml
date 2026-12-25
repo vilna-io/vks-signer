@@ -316,6 +316,21 @@ linters:
             - pkg: github.com/vilna-io/vks-openapi
               desc: generated contract types stay in transport adapters
 
+        # Test support composes services for tests, and one package of it may hand the
+        # decrypting adapter and custodian to a service's ports (lint:decrypt): no
+        # production file can import it. Test support itself and test files are
+        # outside the rule.
+        testutil-confinement:
+          list-mode: lax
+          files:
+            - "**/internal/**"
+            - "**/cmd/**"
+            - "!**/internal/testutil/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/vilna-io/vks-signer/internal/testutil
+              desc: test support is for tests; production code composes its own dependencies
+
         # A raw UUID in a domain struct is an id nobody typed:
         # only the typed-id package reaches the library, and a package that needs an
         # identifier takes the typed one.

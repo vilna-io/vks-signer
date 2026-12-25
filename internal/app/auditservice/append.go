@@ -86,6 +86,36 @@ func (c *Chain) AppendIfLatestDiffers(
 	)
 }
 
+// AppendIfAbsent appends unless an event of this type with this payload hash
+// is already on the chain, whatever its subject, and answers with that event
+// when one is. It records a fact once however often the frame that carries
+// it is redelivered. The check runs under the chain lock, so two concurrent
+// calls for one pair append one link. The event type must be one of
+// audit.RecordedOnceTypes, the types the storage finds by type and payload,
+// and the payload hash must name the fact: anything else is refused and
+// appends nothing.
+func (c *Chain) AppendIfAbsent(
+	ctx context.Context,
+	subject audit.Subject,
+	eventType audit.EventType,
+	payloadHash string,
+	occurredAt time.Time,
+) (*audit.Event, error) {
+	if !eventType.RecordedOnce() {
+		return nil, werr.Wrapf(errorz.BackendFailure, "audit event type %q is not recorded once per fact", eventType)
+	}
+
+	if payloadHash == "" {
+		return nil, werr.Wrapf(errorz.AuditPayloadHashInvalid, "an append once per fact needs a payload hash")
+	}
+
+	return c.appendEvent(
+		ctx,
+		appendEntry{subject, eventType, payloadHash, occurredAt, nil},
+		c.presentEvent,
+	)
+}
+
 // duplicateCheck is one deduplication policy of an append. It runs under the
 // chain lock, before the new link is built, and names the event whose presence
 // already answers the call — or reports false, meaning the append must proceed.
@@ -221,6 +251,23 @@ func (c *Chain) latestDuplicateAccountEvent(
 	}
 
 	return nil, false, nil
+}
+
+// presentEvent is the chain-wide deduplication policy: it names the earliest
+// event of the type with the payload hash, and reports false when there is
+// none and the append must proceed.
+func (c *Chain) presentEvent(
+	ctx context.Context,
+	_ audit.Subject,
+	eventType audit.EventType,
+	payloadHash string,
+) (*audit.Event, bool, error) {
+	present, found, err := c.repo.FindByTypeAndPayload(ctx, eventType, payloadHash)
+	if err != nil {
+		return nil, false, werr.Wrapf(err, "reading the audit chain for the fact")
+	}
+
+	return present, found, nil
 }
 
 // validPayloadHash accepts an empty hash — an event with no payload — or the

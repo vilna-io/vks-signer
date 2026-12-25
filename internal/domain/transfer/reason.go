@@ -1,0 +1,55 @@
+package transfer
+
+// Reason is the node's own word for why it refused a transfer frame or left
+// it unanswered. It is the vocabulary of log lines and error-frame texts.
+//
+// Three reasons are silent, answered with no frame because the node cannot
+// judge the frame yet and the hub sends it again: base_not_yet (the node holds
+// no base the transfer starts from), version_not_yet (the target version is
+// not final for the node yet) and not_matched (a bundle matches no try of the
+// node). Two more are silent because the hub spent a budget of the node's:
+// request_too_soon and bundle_too_soon (the hub sent more restore requests,
+// or more restore bundles, than the node answers within an interval). Three
+// are inventory drops, answered with no list: not_member (the node holds no
+// seat in the vault, or gave it up), inventory_too_soon (the hub asked for
+// more lists than the node answers within an interval) and
+// inventory_too_large (the list would exceed its bound). Every other reason
+// is an error frame naming the attempt.
+//
+//   - expired: the manifest's window or the request's deadline has passed;
+//   - account_mismatch: the frame names another account than the try;
+//   - manifest_invalid: the manifest does not validate, or names a version
+//     of another vault;
+//   - base_invalid: the certificate the frame carries does not verify;
+//   - base_state_invalid: the node's account row is neither active nor
+//     absent;
+//   - restored_vault: the vault is marked restored from a backup;
+//   - version_not_current: the target version is not the node's current
+//     final version;
+//   - no_seat: the node holds no seat in the target version;
+//   - version_not_later: the target version is not later on the node's chain
+//     than the base certificate's;
+//   - epoch_refused: the key epoch is outside the epochs the node admits;
+//   - base_epoch_mismatch: the manifest's base key epoch is not the base's;
+//   - over_limit: the node holds as many accounts as it may;
+//   - no_settings: the node has no settings row to count accounts against;
+//   - attempt_reused: the attempt id is stored for another account or epoch;
+//   - version_moved: the target version moved between the judgement and the
+//     unit that stores;
+//   - copy_changed: the request names another copy than the one the node
+//     answered the try and seat with;
+//   - own_seat_requested: the request asks the node for its own seat;
+//   - try_gone: the try was deleted before the unit that stores;
+//   - account_changed: the manifest changes the base's account id, address
+//     format or protocol.
+//
+// ENUM(expired, account_mismatch, manifest_invalid, base_not_yet,
+// base_invalid, base_state_invalid, restored_vault, version_not_yet,
+// version_not_current, no_seat, version_not_later, epoch_refused,
+// base_epoch_mismatch, over_limit, no_settings, attempt_reused,
+// version_moved, copy_changed, own_seat_requested, not_matched, try_gone,
+// not_member, inventory_too_soon, inventory_too_large, account_changed,
+// request_too_soon, bundle_too_soon)
+//
+//go:generate go tool go-enum --values
+type Reason string

@@ -25,6 +25,9 @@ import (
 // attested exactly the copies it attested itself, and only then deletes the
 // older copies of the seats the confirmed round holds.
 //
+// Apart from the rounds, it lists for the hub the copies it holds of one
+// account of a vault it holds a seat in (Inventory).
+//
 // Kind: worker-facing surface.
 type Rounds struct {
 	manager  Manager
@@ -34,6 +37,7 @@ type Rounds struct {
 	backups  BackupStore
 	copies   CopyStore
 	results  ResultStore
+	listing  InventoryStore
 	accounts AccountReader
 	library  Library
 	custody  Custody
@@ -45,18 +49,19 @@ type Rounds struct {
 
 // RoundsParams is NewRounds' argument.
 type RoundsParams struct {
-	Manager  Manager
-	Vaults   VaultLocker
-	Versions Versions
-	Keys     KeyStore
-	Backups  BackupStore
-	Copies   CopyStore
-	Results  ResultStore
-	Accounts AccountReader
-	Library  Library
-	Custody  Custody
-	Signer   Signer
-	Auditor  Auditor
+	Manager   Manager
+	Vaults    VaultLocker
+	Versions  Versions
+	Keys      KeyStore
+	Backups   BackupStore
+	Copies    CopyStore
+	Results   ResultStore
+	Inventory InventoryStore
+	Accounts  AccountReader
+	Library   Library
+	Custody   Custody
+	Signer    Signer
+	Auditor   Auditor
 	// Chains is the set of chain families this process serves: a holder
 	// without the account verifies the frame's certificate under it.
 	Chains chain.Set
@@ -76,6 +81,7 @@ func NewRounds(p RoundsParams) (*Rounds, error) {
 		{p.Backups == nil, "the backup store"},
 		{p.Copies == nil, "the copy store"},
 		{p.Results == nil, "the result store"},
+		{p.Inventory == nil, "the inventory store"},
 		{p.Accounts == nil, "the account reader"},
 		{p.Library == nil, "the library"},
 		{p.Custody == nil, "the custody"},
@@ -91,7 +97,7 @@ func NewRounds(p RoundsParams) (*Rounds, error) {
 
 	return &Rounds{
 		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, keys: p.Keys, backups: p.Backups,
-		copies: p.Copies, results: p.Results, accounts: p.Accounts, library: p.Library, custody: p.Custody,
-		signer: p.Signer, auditor: p.Auditor, chains: p.Chains, now: p.Now,
+		copies: p.Copies, results: p.Results, listing: p.Inventory, accounts: p.Accounts, library: p.Library,
+		custody: p.Custody, signer: p.Signer, auditor: p.Auditor, chains: p.Chains, now: p.Now,
 	}, nil
 }

@@ -317,3 +317,22 @@ func TestNoticeOutcomeNamesAreTheirPublishedText(t *testing.T) {
 		"accepted_by_all", "rejected", "expired_incomplete", "client_stopped", "proposed", "unknown",
 	}, names)
 }
+
+// Two account manifests that differ only in the base key epoch they name are
+// two controls: the signer refuses a manifest whose base it does not hold,
+// so one with another base must never pass for a repeat of it.
+func TestTheBaseKeyEpochIsPartOfTheIdentityDigest(t *testing.T) {
+	t.Parallel()
+
+	manifest := pairing.Control{
+		Class:     pairing.ControlAccountManifest,
+		Canonical: []byte("account manifest"),
+		AccountID: ids.AccountID(uuid.Must(uuid.NewV7())),
+		AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
+		KeyEpoch:  2,
+	}
+	other := manifest
+	other.BaseKeyEpoch = 1
+
+	require.NotEqual(t, manifest.IdentityDigest(), other.IdentityDigest())
+}

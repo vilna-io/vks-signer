@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/backupservice"
 	"github.com/vilna-io/vks-signer/internal/app/transactionservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/app/vaultservice"
 	"github.com/vilna-io/vks-signer/internal/config"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -192,20 +193,42 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	attestor := ProvideAttestor(custodian)
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
+	historyRepo := postgres.NewHistoryRepo(handle)
+	historiesParams := ProvideHistoriesParams(manager, vaultRepo, vaultVersionRepo, accountRepo, historyRepo, custodian, chains, v)
+	histories, err := transferservice.NewHistories(historiesParams)
+	if err != nil {
+		return nil, err
+	}
+	announcementresponderHistories := ProvideHistories(histories)
+	transferRepo := postgres.NewTransferRepo(handle)
+	backupRepo := postgres.NewBackupRepo(handle)
+	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
+	library := ProvideTransferLibrary(backend)
+	custody := ProvideTransferCustody(custodian)
+	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, certificateRepo, historyRepo, histories, transferRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
+	transfers, err := transferservice.NewTransfers(transfersParams)
+	if err != nil {
+		return nil, err
+	}
+	announcementresponderTransfers := ProvideTransfers(transfers)
+	restoreAnnouncement := ProvideRestoreAnnounced(announcement)
 	dependencies := announcementresponder2.Dependencies{
-		Vaults:         vaults,
-		Versions:       vaultVersions,
-		AcceptedVaults: versionReader,
-		Accounts:       announcementresponderAccounts,
-		Admissions:     announcementresponderAdmissions,
-		Ceremonies:     announcementresponderCeremonies,
-		Transactions:   transactions,
-		Evidence:       evidence,
-		Execution:      attemptExecution,
-		Closer:         closer,
-		Relay:          relay,
-		Chains:         chains,
-		Now:            v,
+		Vaults:           vaults,
+		Versions:         vaultVersions,
+		AcceptedVaults:   versionReader,
+		Accounts:         announcementresponderAccounts,
+		Admissions:       announcementresponderAdmissions,
+		Ceremonies:       announcementresponderCeremonies,
+		Transactions:     transactions,
+		Evidence:         evidence,
+		Execution:        attemptExecution,
+		Closer:           closer,
+		Histories:        announcementresponderHistories,
+		Transfers:        announcementresponderTransfers,
+		Relay:            relay,
+		Chains:           chains,
+		Now:              v,
+		RestoreAnnounced: restoreAnnouncement,
 	}
 	worker := announcementresponder2.New(dependencies)
 	controlReactions := announcementresponder.ProvideControlReactions(worker)
@@ -216,22 +239,21 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	supportRepository := announcementresponder.ProvideSupportRepository(hubSupportRepo)
 	policySource := ProvidePolicySource(hubTransport)
 	vaultSessions := announcementresponder.ProvideVaultSessions(vaultPlane)
-	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
-	backupRepo := postgres.NewBackupRepo(handle)
 	accountReader := ProvideBackupAccounts(accountRepo, materialRepo, certificateRepo)
-	library := ProvideBackupLibrary(backend)
-	custody := ProvideBackupCustody(custodian)
-	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, library, custody, custodian, auditserviceChain, chains, v)
+	backupserviceLibrary := ProvideBackupLibrary(backend)
+	backupserviceCustody := ProvideBackupCustody(custodian)
+	roundsParams := ProvideRoundsParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupRepo, accountReader, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, chains, v)
 	rounds, err := backupservice.NewRounds(roundsParams)
 	if err != nil {
 		return nil, err
 	}
-	keysParams := ProvideKeysParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, library, custody, custodian, auditserviceChain, v)
+	keysParams := ProvideKeysParams(manager, vaultRepo, vaultVersionRepo, recoveryKeyRepo, backupserviceLibrary, backupserviceCustody, custodian, auditserviceChain, v)
 	keys, err := backupservice.NewKeys(keysParams)
 	if err != nil {
 		return nil, err
 	}
-	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcement)
+	restores := ProvideRestores(transfers)
+	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcementresponderTransfers, restores, announcement, v)
 	backupPlane := announcementresponder2.NewBackupPlane(backupPlaneParams)
 	backupSessions := announcementresponder.ProvideBackupSessions(backupPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)
@@ -299,13 +321,13 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations whose window closed. It needs the repositories, the clock and,
-// for the node's own rejection of a later version at its deadline, the
-// custodian and the audit chain it signs, so it is its own injector and
-// shares nothing with the supervisor's graph. The watchdog track arrives from
-// the caller for the reason the supervisor's does: it is registered and armed
-// around this call. A service that refuses to be composed is an error of the
-// boot.
+// invitations, and transfer tries, whose window closed. It needs the
+// repositories, the clock and, for the node's own rejection of a later
+// version at its deadline, the custodian and the audit chain it signs, so it
+// is its own injector and shares nothing with the supervisor's graph. The
+// watchdog track arrives from the caller for the reason the supervisor's
+// does: it is registered and armed around this call. A service that refuses
+// to be composed is an error of the boot.
 func WireExpirySweep(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, cfg config.ExpirySweepConfig, track *watchdog.Track) (*expirysweep.Loop, error) {
 	handle := ProvideHandle(pool)
 	transactionRepo := postgres.NewTransactionRepo(handle)
@@ -339,7 +361,9 @@ func WireExpirySweep(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian
 		return nil, err
 	}
 	versionStore := ProvideExpiryVersions(ownRejections)
-	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, cfg, v, track)
+	transferRepo := postgres.NewTransferRepo(handle)
+	tryStore := ProvideExpiryTries(transferRepo)
+	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, tryStore, cfg, v, track)
 	loop := ProvideExpirySweepLoop(sweeper, cfg)
 	return loop, nil
 }

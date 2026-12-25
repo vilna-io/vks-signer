@@ -49,11 +49,13 @@ func (r *SettingsRepo) Get(ctx context.Context) (*domainsettings.Settings, bool,
 // GetLockBySingleton reports the settings singleton under its row lock, or false
 // while this signer has never been named.
 //
-// It exists for account admission and for nothing else: the ceiling and the
-// one-unfinished-account-per-vault rule are both read-then-insert decisions,
-// and this lock is what makes the pair a serialization rather than two
-// snapshots that both said yes. It must be called inside a transaction; calling it
-// outside one panics.
+// It exists for account admission and for nothing else, by key generation
+// and by a transfer try of an account the node holds no row of: the ceiling
+// and the one-unfinished-account-per-vault rule are both read-then-insert
+// decisions, and this lock is what makes them a serialization rather than
+// snapshots that each said yes. A unit that takes the vault row lock takes it
+// before this one. It must be called inside a transaction; calling it outside
+// one panics.
 func (r *SettingsRepo) GetLockBySingleton(ctx context.Context) (*domainsettings.Settings, bool, error) {
 	client := r.TxClient(ctx)
 

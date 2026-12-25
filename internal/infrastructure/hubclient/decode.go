@@ -2,7 +2,10 @@ package hubclient
 
 import (
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
@@ -13,9 +16,11 @@ import (
 	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
@@ -260,20 +265,36 @@ func decodeHeartbeatFrame(wire *relayv1.Heartbeat) (pairing.HubFrame, error) {
 // interprets those bytes -- that is domain/artifact's job -- but they are what
 // reaches the worker seam, and the hash the coalescing key needs is derived
 // from them rather than announced beside them.
+//
+// The manifest is held to its bound before anything decodes or hashes it. A
+// manifest past it, or none at all, is refused with the announcement's
+// correlation and without the manifest, so the refusal names the attempt and
+// nothing half-read travels inland. A transfer's manifest names the base key
+// epoch it starts from beside it; a key generation starts from no base, so a
+// manifest at key epoch zero naming one is refused, and an absent base key
+// epoch reads as zero.
 func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, error) {
 	accountID, accountErr := decodeUUID(wire.GetAccountId(), "account_id")
 	attemptID, attemptErr := decodeUUID(wire.GetAttemptId(), "attempt_id")
+	manifest, manifestErr := boundedArtifact(
+		wire.GetManifestCanonical(), account.MaxManifestCanonicalBytes, "manifest_canonical")
+
+	var baseErr error
+	if wire.GetKeyEpoch() == 0 && wire.GetBaseKeyEpoch() != 0 {
+		baseErr = undecodable("base_key_epoch names a base for a key generation")
+	}
 
 	//nolint:exhaustruct_v5 // an account manifest announcement names no quorum and carries no acceptances.
 	return controlFrame(pairing.Control{
 		Class:          pairing.ControlAccountManifest,
-		Canonical:      wire.GetManifestCanonical(),
+		Canonical:      manifest,
 		AccountID:      ids.AccountID(accountID),
 		AttemptID:      ids.AttemptID(attemptID),
 		KeyEpoch:       wire.GetKeyEpoch(),
+		BaseKeyEpoch:   wire.GetBaseKeyEpoch(),
 		StartsAtUnixMs: wire.GetStartsAtUnixMs(),
 		DeadlineUnixMs: wire.GetAttemptDeadlineUnixMs(),
-	}), foldComplaints(accountErr, attemptErr)
+	}), foldComplaints(accountErr, attemptErr, manifestErr, baseErr)
 }
 
 // foldComplaints classifies malformed fields inside a known frame class without
@@ -815,10 +836,11 @@ func refusedControl(class pairing.ControlClass) pairing.HubFrame {
 // kind (refusedBackup). The artifacts inside are not decoded here: the backup
 // rounds decode and verify them, each within the bound checked here first.
 
-// decodeBackupFrame handles the three backup round classes, reporting
-// whether it recognized the payload at all. The backup inventory request and
-// the share restore frames are not among them: they read as frames this build
-// does not know.
+// decodeBackupFrame handles the three backup round classes, the two share
+// restore frames -- the request for the node's part and the bundle a seat's
+// new holder restores from -- and the inventory request for the copies the
+// node holds of one account, reporting whether it recognized the payload at
+// all.
 //
 //nolint:exhaustive // every other class is handled elsewhere; the default arm hands them on.
 func decodeBackupFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error) {
@@ -835,11 +857,43 @@ func decodeBackupFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error) 
 		decoded, err := decodeBackupRoundResult(frame.GetBackupRoundResult())
 
 		return decoded, true, err
+	case relayv1.HubFrame_ShareRestoreRequest_case:
+		decoded, err := decodeShareRestoreRequest(frame.GetShareRestoreRequest())
+
+		return decoded, true, err
+	case relayv1.HubFrame_ShareRestoreBundle_case:
+		decoded, err := decodeShareRestoreBundle(frame.GetShareRestoreBundle())
+
+		return decoded, true, err
+	case relayv1.HubFrame_BackupInventoryRequest_case:
+		decoded, err := decodeBackupInventoryRequest(frame.GetBackupInventoryRequest())
+
+		return decoded, true, err
 	default:
 		var none pairing.HubFrame
 
 		return none, false, nil
 	}
+}
+
+// decodeBackupInventoryRequest reads the hub's request for the copies the
+// node holds of one account: the vault and the account it names, neither of
+// them the sixteen zero bytes.
+func decodeBackupInventoryRequest(wire *relayv1.BackupInventoryRequest) (pairing.HubFrame, error) {
+	vaultID, err := decodeVaultID(wire.GetVaultId())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	accountID, err := uuid.FromBytes(wire.GetAccountId())
+	if err != nil || accountID == uuid.Nil {
+		return refusedBackup(), undecodable("account_id names no account")
+	}
+
+	//nolint:exhaustruct_v5 // an inventory request names its vault and account and nothing else.
+	return backupFrame(pairing.BackupFrame{
+		Class: pairing.BackupClassInventoryRequest, VaultID: vaultID, AccountID: ids.AccountID(accountID),
+	}), nil
 }
 
 // decodeBackupRoundStart reads the start of a round: the account and round it
@@ -970,6 +1024,179 @@ func decodeBackupAttestations(listed []*relayv1.SignedBackupAttestation) ([]pair
 	return attestations, nil
 }
 
+// The share restore frames are read whole or not at all, like the round
+// frames, and nothing in them is decoded here beyond its bounds: the
+// transfers decode and verify every artifact. Nothing past these bounds
+// reaches them, and they bound nothing again, so these are the only bounds a
+// restore frame meets before the node hashes, decodes or verifies it.
+
+// decodeShareRestoreRequest reads a request for the node's part of a restore
+// of one seat: the account and attempt it names, the account manifest, the
+// seat, the hash of the copy it names, its deadline, whether the copy is to
+// ride along, and the account certificate when it carries one.
+func decodeShareRestoreRequest(wire *relayv1.ShareRestoreRequest) (pairing.HubFrame, error) {
+	accountID, attemptID, err := decodeRestoreIDs(wire.GetAccountId(), wire.GetAttemptId())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	manifest, err := boundedArtifact(wire.GetManifestCanonical(), account.MaxManifestCanonicalBytes,
+		"manifest_canonical")
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	seat := wire.GetSeat()
+	if artifacts.ValidateSeat(seat) != nil {
+		return refusedBackup(), undecodable("seat names no seat")
+	}
+
+	backupHash := string(wire.GetBackupHash())
+	if !wellFormedHash(backupHash) {
+		return refusedBackup(), undecodable("backup_hash is not a hash")
+	}
+
+	if wire.GetAttemptDeadlineUnixMs() <= 0 {
+		return refusedBackup(), undecodable("attempt_deadline_unix_ms names no deadline")
+	}
+
+	var certificate *pairing.CertificateFrame
+
+	if wire.HasAccountCertificate() {
+		certificate, err = decodeBackupCertificate(wire.GetAccountCertificate())
+		if err != nil {
+			return refusedBackup(), err
+		}
+	}
+
+	//nolint:exhaustruct_v5 // a restore request carries its request and none of the other classes' fields.
+	return backupFrame(pairing.BackupFrame{
+		Class:     pairing.BackupClassRestoreRequest,
+		AccountID: accountID,
+		Request: &pairing.RestoreRequest{
+			AccountID:      accountID,
+			AttemptID:      attemptID,
+			Manifest:       manifest,
+			Seat:           seat,
+			BackupHash:     backupHash,
+			DeadlineUnixMs: wire.GetAttemptDeadlineUnixMs(),
+			IncludeBackup:  wire.GetIncludeBackup(),
+			Certificate:    certificate,
+		},
+	}), nil
+}
+
+// decodeShareRestoreBundle reads the bundle a seat's new holder restores the
+// seat's share from: the account and attempt it names, the account manifest,
+// the account certificate, one copy of the seat, one to
+// transfer.MaxBundleParts issuers' parts, none carrying a copy of its own,
+// the recovery key announcements of the copy's round, one per seat, and its
+// deadline.
+func decodeShareRestoreBundle(wire *relayv1.ShareRestoreBundle) (pairing.HubFrame, error) {
+	accountID, attemptID, err := decodeRestoreIDs(wire.GetAccountId(), wire.GetAttemptId())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	manifest, err := boundedArtifact(wire.GetManifestCanonical(), account.MaxManifestCanonicalBytes,
+		"manifest_canonical")
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	if !wire.HasAccountCertificate() {
+		return refusedBackup(), undecodable("a restore bundle carries no account_certificate")
+	}
+
+	certificate, err := decodeBackupCertificate(wire.GetAccountCertificate())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	if !wire.HasBackup() {
+		return refusedBackup(), undecodable("a restore bundle carries no backup")
+	}
+
+	copies, err := decodeBackupArtifacts([]*relayv1.ShareBackup{wire.GetBackup()}, 1, 1,
+		backup.MaxShareBackupCanonicalBytes, "backup")
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	parts, err := decodeBundleParts(wire.GetParts())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	keys, err := decodeBackupArtifacts(wire.GetRecoveryKeys(), accessrule.MinParticipants, accessrule.MaxParticipants,
+		backup.MaxRecoveryKeyCanonicalBytes, "recovery_keys")
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	if wire.GetAttemptDeadlineUnixMs() <= 0 {
+		return refusedBackup(), undecodable("attempt_deadline_unix_ms names no deadline")
+	}
+
+	//nolint:exhaustruct_v5 // a restore bundle carries its bundle and none of the other classes' fields.
+	return backupFrame(pairing.BackupFrame{
+		Class:     pairing.BackupClassRestoreBundle,
+		AccountID: accountID,
+		Bundle: &pairing.RestoreBundle{
+			AccountID:      accountID,
+			AttemptID:      attemptID,
+			Manifest:       manifest,
+			Certificate:    *certificate,
+			Backup:         copies[0],
+			Parts:          parts,
+			RecoveryKeys:   keys,
+			DeadlineUnixMs: wire.GetAttemptDeadlineUnixMs(),
+		},
+	}), nil
+}
+
+// decodeBundleParts reads the parts of a bundle: one to
+// transfer.MaxBundleParts signed parts, none carrying a copy, since the
+// bundle carries the one copy the parts are used with.
+func decodeBundleParts(listed []*relayv1.ShareRestorePart) ([]pairing.SignedArtifact, error) {
+	for _, part := range listed {
+		if part.HasBackup() {
+			return nil, undecodable("a part inside a restore bundle carries a backup")
+		}
+	}
+
+	return decodeBackupArtifacts(listed, 1, transfer.MaxBundleParts, transfer.MaxRestorePartCanonicalBytes, "parts")
+}
+
+// decodeRestoreIDs reads the account and attempt a restore frame names,
+// refusing the sixteen zero bytes that name neither.
+func decodeRestoreIDs(rawAccount, rawAttempt []byte) (ids.AccountID, ids.AttemptID, error) {
+	accountID, err := uuid.FromBytes(rawAccount)
+	if err != nil || accountID == uuid.Nil {
+		return ids.AccountID{}, ids.AttemptID{}, undecodable("account_id names no account")
+	}
+
+	attemptID, err := uuid.FromBytes(rawAttempt)
+	if err != nil || attemptID == uuid.Nil {
+		return ids.AccountID{}, ids.AttemptID{}, undecodable("attempt_id names no attempt")
+	}
+
+	return ids.AccountID(accountID), ids.AttemptID(attemptID), nil
+}
+
+// wellFormedHash reports whether value is a hash as the artifacts write one:
+// sha256: and 64 lowercase hex digits.
+func wellFormedHash(value string) bool {
+	digest, prefixed := strings.CutPrefix(value, "sha256:")
+	if !prefixed || len(digest) != hex.EncodedLen(sha256.Size) || strings.ToLower(digest) != digest {
+		return false
+	}
+
+	_, err := hex.DecodeString(digest)
+
+	return err == nil
+}
+
 // signedBackupArtifact is the shape the contract gives every signed backup
 // artifact a frame lists: the canonical bytes and the identity signature.
 type signedBackupArtifact interface {
@@ -1027,8 +1254,8 @@ func decodeBackupCertificate(wire *relayv1.AccountCertificate) (*pairing.Certifi
 // contract accepts sixteen zero bytes, which name nothing, and so does
 // nothing here.
 func decodeRoundIDs(rawAccount, rawRound []byte) (ids.AccountID, ids.RoundID, error) {
-	account, err := uuid.FromBytes(rawAccount)
-	if err != nil || account == uuid.Nil {
+	accountID, err := uuid.FromBytes(rawAccount)
+	if err != nil || accountID == uuid.Nil {
 		return ids.AccountID{}, ids.RoundID{}, undecodable("account_id names no account")
 	}
 
@@ -1037,7 +1264,7 @@ func decodeRoundIDs(rawAccount, rawRound []byte) (ids.AccountID, ids.RoundID, er
 		return ids.AccountID{}, ids.RoundID{}, undecodable("round_id names no round")
 	}
 
-	return ids.AccountID(account), ids.RoundID(round), nil
+	return ids.AccountID(accountID), ids.RoundID(round), nil
 }
 
 // backupFrame is a decoded backup frame as the tagged union carries it.

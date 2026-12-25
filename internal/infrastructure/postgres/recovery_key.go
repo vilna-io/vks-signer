@@ -103,6 +103,37 @@ func (r *RecoveryKeyRepo) Newest(ctx context.Context, vaultID ids.VaultID) (back
 	return key, true, nil
 }
 
+// OwnByIssue reads the node's own recovery key of a vault with the issue;
+// false when it holds none. A row it read and cannot decode is
+// ErrUndecodableKey.
+func (r *RecoveryKeyRepo) OwnByIssue(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	issue uint64,
+) (*backup.OwnKey, bool, error) {
+	params, err := r.encoder.RecoveryKeyByIssue(vaultID, issue)
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "encoding a recovery key issue")
+	}
+
+	row, found, err := lookup(r.sql.RecoveryKeyFindByIssue(ctx, r.Client(ctx), params))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading a recovery key by issue")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	key, err := r.decoder.RecoveryKey(row)
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, ErrUndecodableKey, err),
+			"decoding recovery key")
+	}
+
+	return &key, true, nil
+}
+
 // HeldOwn reads the issues of the node's own recovery keys of a vault,
 // ascending.
 func (r *RecoveryKeyRepo) HeldOwn(ctx context.Context, vaultID ids.VaultID) ([]uint64, error) {

@@ -10,6 +10,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -146,6 +147,67 @@ func refuse(code pairing.ErrorCode, message string, about announcement) *pairing
 		Kind:  pairing.SignerFrameError,
 		Error: pairing.NewControlRefusal(code, message, about.about),
 	}
+}
+
+// transferRefusals are the signer's own words for each reason it refuses a
+// transfer for, or leaves a transfer frame or an inventory request
+// unanswered for; a reason that is never answered keeps its words here too,
+// so every reason has them. They name no value the frame carried.
+func transferRefusals() map[transfer.Reason]string {
+	return map[transfer.Reason]string{
+		transfer.ReasonBaseNotYet:        "this signer holds no base of this transfer yet",
+		transfer.ReasonVersionNotYet:     "this signer does not hold the version this transfer names as final yet",
+		transfer.ReasonNotMatched:        "this signer holds no try this frame belongs to",
+		transfer.ReasonNotMember:         "this signer holds no seat in the vault",
+		transfer.ReasonInventoryTooSoon:  "this signer was asked for more inventories than it answers",
+		transfer.ReasonInventoryTooLarge: "this signer holds more copies than one inventory lists",
+		transfer.ReasonExpired:           "this transfer's window has elapsed",
+		transfer.ReasonAccountMismatch:   "this transfer names another account than its try",
+		transfer.ReasonManifestInvalid:   "this transfer's account manifest cannot be admitted",
+		transfer.ReasonBaseInvalid:       "this transfer's base certificate does not verify",
+		transfer.ReasonBaseStateInvalid:  "this signer's account is in no state a transfer starts from",
+		transfer.ReasonRestoredVault:     "this signer holds the vault as restored from a backup",
+		transfer.ReasonVersionNotCurrent: "this transfer names a vault version that is not this signer's current one",
+		transfer.ReasonNoSeat:            "this signer holds no seat in the version this transfer names",
+		transfer.ReasonVersionNotLater:   "this transfer names a vault version that is not later than its base",
+		transfer.ReasonEpochRefused:      "this transfer names a key epoch this signer does not admit",
+		transfer.ReasonBaseEpochMismatch: "this transfer starts from another base than the one this signer holds",
+		transfer.ReasonOverLimit:         "this signer holds as many accounts as it may",
+		transfer.ReasonNoSettings:        "this signer has no settings to count accounts against",
+		transfer.ReasonAttemptReused:     "this attempt names another transfer on this signer",
+		transfer.ReasonVersionMoved:      "the vault version moved while this transfer was admitted",
+		transfer.ReasonCopyChanged:       "this request names another copy than the one this signer answered with",
+		transfer.ReasonOwnSeatRequested:  "this request asks this signer for its own seat",
+		transfer.ReasonTryGone:           "this signer no longer holds this transfer's try",
+		transfer.ReasonAccountChanged:    "this transfer changes the account it starts from",
+		transfer.ReasonRequestTooSoon:    "this signer was sent more restore requests than it answers",
+		transfer.ReasonBundleTooSoon:     "this signer was sent more restore bundles than it answers",
+	}
+}
+
+// transferRefusal is the error frame of a refused transfer manifest, scoped
+// to everything the announcement names (transferRefusalAbout).
+func transferRefusal(r transfer.Refusal, control announcement) *pairing.SignerFrame {
+	return transferRefusalAbout(r, control.about)
+}
+
+// transferRefusalAbout is the error frame of a refused transfer frame, the
+// one both doors of a transfer answer with: an expired attempt for an
+// elapsed window or deadline, a stale one otherwise, in the signer's own
+// words for the reason, naming what about says and nothing else.
+func transferRefusalAbout(r transfer.Refusal, about pairing.ControlCorrelation) *pairing.SignerFrame {
+	code := pairing.ErrorStaleAttempt
+	if r.Expired {
+		code = pairing.ErrorAttemptExpired
+	}
+
+	message, named := transferRefusals()[r.Reason]
+	if !named {
+		message = "this transfer cannot be admitted"
+	}
+
+	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
+	return &pairing.SignerFrame{Kind: pairing.SignerFrameError, Error: pairing.NewControlRefusal(code, message, about)}
 }
 
 // protocolCode maps a proven failure classification to a relay code.

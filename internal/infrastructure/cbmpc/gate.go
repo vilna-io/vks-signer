@@ -33,8 +33,8 @@ type gate chan struct{}
 
 func newGate() gate { return make(gate, 1) }
 
-// observer lets this package's tests watch the gate and the detached scalar.
-// Every field is nil in a production backend.
+// observer lets this package's tests watch the gate, the private scalar, the
+// attached key blob and the decryption part. Every field is nil in a production backend.
 type observer struct {
 	// waiting runs before the gate is asked for.
 	waiting func(ctx context.Context)
@@ -42,8 +42,14 @@ type observer struct {
 	held func(ctx context.Context)
 	// released runs just before the gate is given back.
 	released func(ctx context.Context)
-	// scalar sees the detached private scalar while it is live.
+	// scalar sees a private scalar while it is live: the one EncryptShare
+	// detaches and the one RestoreShare restores.
 	scalar func(scalar []byte)
+	// blob sees the key blob RestoreShare attaches while it is live.
+	blob func(blob []byte)
+	// part sees the library's buffer of the decryption part
+	// DecryptRestorePart makes while it is live.
+	part func(part []byte)
 }
 
 // hold takes the gate, or returns ctx's error if ctx ends first. A context

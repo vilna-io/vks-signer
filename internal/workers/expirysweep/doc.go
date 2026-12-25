@@ -3,8 +3,11 @@
 // A transaction intent that nobody decided or finished signing, and a vault
 // invitation nobody accepted, stay in their open state in the database after
 // their window ends; only the decision endpoints know the window closed and
-// refuse. This package is the unit that writes the outcome: one Sweep moves
-// every due row to expired, in bounded batches.
+// refuse. A transfer try stays stored until the next try of its account and
+// key epoch replaces it or the hub aborts it, and neither has to happen. This
+// package is the unit that writes the outcome: one Sweep moves every due
+// intent and invitation to expired and deletes every try whose manifest
+// window ended, in bounded batches.
 //
 // The unit holds no state and no goroutine. The loop that calls it on a
 // cadence lives in transport/expirysweep, as the relay's does in

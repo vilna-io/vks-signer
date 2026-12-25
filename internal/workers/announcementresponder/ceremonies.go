@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gokern/werr/v2"
+	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/keyprofile"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
@@ -22,6 +24,11 @@ import (
 // account window, then adopts the announced DKG attempt and persists its result.
 // Admission owns suite, capacity and vault-exclusivity checks inside its
 // transaction; native computation remains behind the execution interface.
+//
+// While this build announces share restore, a manifest above key epoch zero
+// is a transfer of an existing account and goes to the transfer admission
+// instead (transferManifest); nothing of it reaches key generation. Without
+// the capability it keeps the key generation path, which refuses it.
 func (w *Worker) accountManifest(
 	ctx context.Context,
 	frame announcement,
@@ -42,6 +49,10 @@ func (w *Worker) accountManifest(
 	// hash the frame has no field for.
 	control := frame.forAccount(manifest.AccountID, manifest.Hash(), manifest.KeyEpoch)
 
+	if manifest.KeyEpoch > 0 && w.restoreAnnounced {
+		return w.transferManifest(ctx, control)
+	}
+
 	accepted, err := w.vaultManifestOf(ctx, manifest.VaultHash)
 	if err != nil {
 		return nil, err
@@ -53,6 +64,55 @@ func (w *Worker) accountManifest(
 	}
 
 	return w.runDKG(ctx, accepted, manifest, control, live)
+}
+
+// transferManifest hands a transfer's account manifest to the transfer
+// admission. An admitted try, and a manifest the signer cannot judge yet,
+// are answered with no frame: the kept holder has nothing to send, the new
+// holder waits for its bundle, and the Hub sends an unjudged manifest again.
+// A refusal is the error frame its reason names; a fault the admission
+// reports beside a refusal (the refusal could not be recorded) does not
+// change it, and is logged within the worker's budget.
+func (w *Worker) transferManifest(ctx context.Context, control announcement) (*pairing.SignerFrame, error) {
+	outcome, err := w.transfers.AdmitManifest(ctx, TransferManifest{
+		AccountID: control.AccountID, AttemptID: control.AttemptID,
+		Manifest: control.Canonical, BaseKeyEpoch: control.BaseKeyEpoch,
+	})
+
+	if outcome.Refusal != nil {
+		if err != nil {
+			w.logTransferFault(err, outcome.Refusal.Reason)
+		}
+
+		return transferRefusal(*outcome.Refusal, control), nil
+	}
+
+	if err != nil {
+		return nil, werr.Wrapf(err, "admitting the transfer")
+	}
+
+	return nil, nil //nolint:nilnil // an admitted or unjudged transfer is not answered.
+}
+
+// transferFaultLogBudget is how many faults beside a transfer refusal one
+// process describes in full; past it they are counted, and reported every
+// transferFaultLogInterval. A hub can send the refused frame as often as it
+// likes, so the line is bounded however often the fault repeats.
+const (
+	transferFaultLogBudget   = 8
+	transferFaultLogInterval = 1024
+)
+
+// logTransferFault logs a fault reported beside a transfer refusal, with
+// the refusal's reason code and nothing the frame carried.
+func (w *Worker) logTransferFault(cause error, reason transfer.Reason) {
+	count := w.transferFaults.Add(1)
+	if count > transferFaultLogBudget && count%transferFaultLogInterval != 0 {
+		return
+	}
+
+	log.Error().Err(cause).Str("reason", string(reason)).Int64("seen_so_far", count).
+		Msg("a transfer refusal was answered but not recorded")
 }
 
 // checkAnnouncedBinding refuses an announcement whose own correlation fields

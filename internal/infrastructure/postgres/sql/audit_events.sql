@@ -72,3 +72,16 @@ LIMIT sqlc.arg('page_limit')::bigint OFFSET sqlc.arg('page_offset')::bigint;
 -- name: AuditEventCount :one
 SELECT count(*)
 FROM audit_events;
+
+-- The first event of one of the once-per-fact types with the payload hash.
+-- The type list is the predicate of audit_events_transfer_payload_idx,
+-- spelled out so that every plan of the statement can use the index. The
+-- repository refuses a type outside it before the statement runs.
+-- name: AuditEventFindByTypeAndPayload :one
+SELECT *
+FROM audit_events
+WHERE event_type = sqlc.arg('event_type')
+  AND event_payload_hash = sqlc.arg('event_payload_hash')
+  AND event_type IN ('restore_part_issued', 'share_restored', 'account_refused_max_accounts')
+ORDER BY sequence
+LIMIT 1;

@@ -1,6 +1,9 @@
 package announcementresponder_test
 
 import (
+	"context"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/mock"
@@ -12,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
@@ -430,4 +434,117 @@ func TestALayoutOneCertificateAboveKeyEpochZeroIsRefusedBeforeAnythingIsSigned(t
 			// signed".
 		})
 	}
+}
+
+// fakeHistories answers every certificate with answer and records the
+// account and frame of each call.
+type fakeHistories struct {
+	mu sync.Mutex
+
+	answer   transfer.Recorded
+	accounts []ids.AccountID
+	frames   []pairing.CertificateFrame
+}
+
+func (f *fakeHistories) Record(
+	_ context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
+) (transfer.Recorded, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.accounts = append(f.accounts, accountID)
+	f.frames = append(f.frames, frame)
+
+	return f.answer, nil
+}
+
+func (f *fakeHistories) calls() ([]ids.AccountID, []pairing.CertificateFrame) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.accounts), slices.Clone(f.frames)
+}
+
+// While the build announces share restore, the complete certificate of an
+// account this signer never admitted is kept as the account's history, with
+// the frame's certificate and acceptances, and answered with no frame. A
+// certificate the history cannot judge yet gets no frame either, and one it
+// refuses is refused in the words an unknown account always was.
+func TestACertificateForAnAccountWithoutStateIsStoredAndUnanswered(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		answer  transfer.Recorded
+		refused bool
+	}{
+		{answer: transfer.RecordedStored},
+		{answer: transfer.RecordedRepeated},
+		{answer: transfer.RecordedNotYet},
+		{answer: transfer.RecordedRefused, refused: true},
+	} {
+		t.Run(string(tc.answer), func(t *testing.T) {
+			t.Parallel()
+
+			self := newRestoreHarness(t)
+			sample := newFixture(t)
+			self.accounts.value = nil
+			self.histories.answer = tc.answer
+
+			certificate := sample.certificate(t)
+			acceptances := sample.acceptancesFor(t, certificate, sample.roster)
+			frame := self.announce(t, sample.certificateControl(certificate, acceptances))
+
+			accounts, frames := self.histories.calls()
+			require.Equal(t, []ids.AccountID{ids.AccountID(certificate.AccountID)}, accounts)
+			require.Len(t, frames, 1)
+			require.Equal(t, certificate.Canonical(), frames[0].Canonical)
+			require.Equal(t, acceptances, frames[0].Acceptances)
+
+			if !tc.refused {
+				require.Nil(t, frame, "a certificate kept as history is not answered")
+
+				return
+			}
+
+			refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+			require.Equal(t, "this signer never admitted the account this certificate names", refusal.Message)
+		})
+	}
+
+	t.Run("a draft", func(t *testing.T) {
+		t.Parallel()
+
+		self := newRestoreHarness(t)
+		sample := newFixture(t)
+		self.accounts.value = nil
+		self.histories.answer = transfer.RecordedStored
+
+		frame := self.announce(t, sample.certificateControl(sample.certificate(t), nil))
+
+		requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+
+		accounts, _ := self.histories.calls()
+		require.Empty(t, accounts, "a draft is not history")
+	})
+}
+
+// A build that does not announce share restore refuses the certificate of
+// an account it never admitted, complete or not, and keeps nothing.
+func TestWithoutTheRestoreCapabilityACertificateForAnUnknownAccountIsRefusedAsBefore(t *testing.T) {
+	t.Parallel()
+
+	self := newHarness(t)
+	sample := newFixture(t)
+	self.accounts.value = nil
+	self.histories.answer = transfer.RecordedStored
+
+	certificate := sample.certificate(t)
+	acceptances := sample.acceptancesFor(t, certificate, sample.roster)
+	frame := self.announce(t, sample.certificateControl(certificate, acceptances))
+
+	refusal := requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	require.Equal(t, "this signer never admitted the account this certificate names", refusal.Message)
+
+	accounts, _ := self.histories.calls()
+	require.Empty(t, accounts, "nothing is kept as history")
 }

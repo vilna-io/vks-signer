@@ -228,7 +228,11 @@ func (s *Lifecycle) admittedVault(
 // participants -- take no lock on the vault row. The vault row must be the
 // first lock of any unit that takes it, and admission's unit takes the
 // settings row lock first (admitLocked); locking the vault here would put it
-// second. A
+// second. Nor does the account insert wait on the vault row: the vault row
+// lock holds back a delete of the row or a change of its key, not the key
+// share lock the insert's foreign key takes, so a unit that holds the vault
+// row and then waits on the settings row never waits on this admission in
+// turn. A
 // version that becomes final between these reads and the commit therefore
 // leaves an account admitted under a version that is no longer current; its
 // key generation is then refused when the session that runs it is admitted,
@@ -416,6 +420,11 @@ func (s *Lifecycle) admitLocked(
 		return converge(existing, manifest)
 	}
 
+	err = s.noTransferState(ctx, admitted.AccountID)
+	if err != nil {
+		return nil, err
+	}
+
 	if !hasSettings {
 		// The manager has never named this signer, so no ceiling exists to
 		// admit against. Refused rather than defaulted: a ceiling nobody set
@@ -501,6 +510,25 @@ func (s *Lifecycle) write(
 	}
 
 	return persisted, nil
+}
+
+// noTransferState refuses a key generation for an account of which the node
+// holds a history row or a transfer try. Such an account exists elsewhere, so
+// a manifest of it at epoch 0 is not a key generation, and the failed row a
+// generation would leave behind would block every later transfer of the
+// account to this node. It is refused as a manifest that cannot be admitted,
+// with no evidence: it is not a decision about the ceiling or the vault.
+func (s *Lifecycle) noTransferState(ctx context.Context, accountID ids.AccountID) error {
+	held, err := s.accounts.HasTransferState(ctx, accountID)
+	if err != nil {
+		return werr.Wrapf(err, "reading the account's transfer state")
+	}
+
+	if !held {
+		return nil
+	}
+
+	return werr.Wrapf(errorz.AccountManifestInvalid, "the account has a transfer history or try on this signer")
 }
 
 // underCeiling enforces the manager's account ceiling against the settings

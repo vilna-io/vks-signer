@@ -271,7 +271,8 @@ func (p *recoverySessionPeer) Send(frame pairing.SignerFrame) error {
 		pairing.SignerFrameError, pairing.SignerFrameDirectoryRequest,
 		pairing.SignerFrameVaultLineageRequest, pairing.SignerFrameVaultConflictReport,
 		pairing.SignerFrameRecoveryKeyAnnouncement, pairing.SignerFrameShareBackup,
-		pairing.SignerFrameBackupAttestation:
+		pairing.SignerFrameBackupAttestation, pairing.SignerFrameShareRestorePart,
+		pairing.SignerFrameShareRestoreAttestation, pairing.SignerFrameBackupInventory:
 		panic("unexpected signer control frame in recovery session")
 	default:
 		panic("unknown signer frame in recovery session")

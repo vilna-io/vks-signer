@@ -182,3 +182,132 @@ func TestTheBackupQueueHoldsAtMostItsCapacity(t *testing.T) {
 
 	require.Equal(t, capacity+9, accepted, "the queue took more frames than it had room for")
 }
+
+// tryAbortOf is the try abort of a fresh attempt of account.
+func tryAbortOf(accountID ids.AccountID) pairing.BackupFrame {
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassTryAbort, AccountID: accountID,
+		Abort: &pairing.CeremonyAbort{
+			AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), AccountID: accountID,
+			AccountManifestHash: vaultHash(0),
+		},
+	}
+}
+
+// A try abort names no vault version, so it takes its turn by its account:
+// the aborts of one account wait behind each other and not behind another
+// account's, and a repeat of a waiting abort replaces it in its place.
+func TestTheBackupQueueServesTryAbortsByTheirAccount(t *testing.T) {
+	t.Parallel()
+
+	queue := newBackupQueue(16)
+	one, other := ids.AccountID(uuid.New()), ids.AccountID(uuid.New())
+
+	first, second, theOther := tryAbortOf(one), tryAbortOf(one), tryAbortOf(other)
+	for _, frame := range []pairing.BackupFrame{first, second, theOther} {
+		require.True(t, queue.offer(frame))
+	}
+
+	repeated := first
+	repeated.Abort = &pairing.CeremonyAbort{
+		AttemptID: first.Abort.AttemptID, AccountID: one, AccountManifestHash: vaultHash(1),
+	}
+	require.True(t, queue.offer(repeated))
+	require.Equal(t, 3, queue.held(), "a repeated abort took a second place")
+
+	served := make([]pairing.BackupFrame, 0, 3)
+	for range 3 {
+		frame := takeNow(t, queue)
+		queue.done(frame.Key())
+
+		served = append(served, frame)
+	}
+
+	require.Equal(t, []pairing.BackupKey{first.Key(), theOther.Key(), second.Key()},
+		[]pairing.BackupKey{served[0].Key(), served[1].Key(), served[2].Key()},
+		"one account's aborts held another account's back")
+	require.Equal(t, vaultHash(1), served[0].Abort.AccountManifestHash,
+		"the later abort did not replace the waiting one")
+}
+
+// restoreRequestFrameOf is a restore request of account for seat under a fresh
+// attempt.
+func restoreRequestFrameOf(accountID ids.AccountID, seat string) pairing.BackupFrame {
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassRestoreRequest, AccountID: accountID,
+		Request: &pairing.RestoreRequest{
+			AccountID: accountID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), Seat: seat,
+		},
+	}
+}
+
+// Restore frames name no vault version, so they take their turn by their
+// account: a hub flooding one account with requests and bundles keeps a
+// round of another vault waiting behind one frame at most, never behind the
+// whole flood.
+func TestRestoreFramesTakeTurnsByAccount(t *testing.T) {
+	t.Parallel()
+
+	queue := newBackupQueue(16)
+	flooded := ids.AccountID(uuid.New())
+
+	for index := range 10 {
+		frame := restoreRequestFrameOf(flooded, "urn:vks:seat:"+uuid.NewString())
+		if index%2 == 1 {
+			frame = pairing.BackupFrame{
+				Class: pairing.BackupClassRestoreBundle, AccountID: flooded,
+				Bundle: &pairing.RestoreBundle{AccountID: flooded, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7()))},
+			}
+		}
+
+		require.True(t, queue.offer(frame))
+	}
+
+	round := backupFrameOf(vaultHash(2))
+	require.True(t, queue.offer(round))
+
+	first := takeNow(t, queue)
+	queue.done(first.Key())
+	require.Equal(t, flooded, first.AccountID)
+
+	second := takeNow(t, queue)
+	queue.done(second.Key())
+	require.Equal(t, round.Key(), second.Key(), "a flood of one account's restore frames held a round back")
+}
+
+// inventoryRequestOf is the hub's request for the copies of account in
+// vault.
+func inventoryRequestOf(vaultID ids.VaultID, accountID ids.AccountID) pairing.BackupFrame {
+	return pairing.BackupFrame{Class: pairing.BackupClassInventoryRequest, VaultID: vaultID, AccountID: accountID}
+}
+
+// A repeated inventory request for the account being listed is dropped by
+// the queue's same-key rule, so a hub repeating one request costs one read at
+// a time; a repeat while the first still waits replaces it in its place, and
+// the request for another account of the vault is work of its own, served
+// in the vault's turn.
+func TestARepeatedInventoryRequestWhileOneIsHandledIsDropped(t *testing.T) {
+	t.Parallel()
+
+	queue := newBackupQueue(4)
+	vaultID, accountID := ids.VaultID(uuid.New()), ids.AccountID(uuid.New())
+	request := inventoryRequestOf(vaultID, accountID)
+
+	require.True(t, queue.offer(request))
+	require.True(t, queue.offer(request), "a repeat of a waiting request was refused")
+	require.Equal(t, 1, queue.held(), "a repeated request took a second place")
+
+	handled := takeNow(t, queue)
+	require.Equal(t, request.Key(), handled.Key())
+
+	require.False(t, queue.offer(request), "a repeat of the request being handled was queued beside it")
+	require.Equal(t, 1, queue.held())
+
+	other := inventoryRequestOf(vaultID, ids.AccountID(uuid.New()))
+	require.True(t, queue.offer(other), "the request for another account of the vault was dropped")
+
+	queue.done(handled.Key())
+	require.Equal(t, other.Key(), takeNow(t, queue).Key())
+	queue.done(other.Key())
+	require.True(t, queue.offer(request), "a handled request did not give its key back")
+}

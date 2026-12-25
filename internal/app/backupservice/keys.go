@@ -469,23 +469,9 @@ func (k *Keys) store(
 	return nil
 }
 
-// seatedMember reports whether the node holds a seat in the vault on its own
-// memory of it: the current final version seats the node, the node did not
-// give its seat up, and the vault is not marked as restored from a backup. A
-// memory the domain does not understand has no current final version and
-// answers false.
+// seatedMember reports whether the node takes part in the vault's backups
+// on its own memory of it: it holds a seat there (listsCopies) and the vault
+// is not marked as restored from a backup.
 func seatedMember(memory vault.Memory, self ids.SignerID) bool {
-	row := memory.Vault
-	if row == nil || row.Membership != vault.MembershipMember || row.RestoredFromBackup {
-		return false
-	}
-
-	current, onChain := memory.CurrentFinal()
-	if !onChain {
-		return false
-	}
-
-	_, seated := current.Manifest.SeatOf(self.UUID())
-
-	return seated
+	return memory.Vault != nil && !memory.Vault.RestoredFromBackup && listsCopies(memory, self)
 }

@@ -22,6 +22,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/backupservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
@@ -45,9 +46,10 @@ import (
 //
 // The hub's side is driven frame by frame: the node announces its recovery
 // key at attach; a round start is answered with the node's copy, the copies
-// with its attestation; a backup inventory request, which this build does
-// not announce, is answered as unsupported and the session goes on; and the
-// result leaves the round confirmed.
+// with its attestation; a backup inventory request of the account is
+// answered with the copies the node attested, and one of an account the node
+// holds no copy of with an empty list; and the result leaves the round
+// confirmed.
 //
 // The vault and the account are the shape the product makes them in: a
 // first version that names seats, a certificate of the second layout.
@@ -120,7 +122,7 @@ func backupRoundThroughASession(
 	hello := relay.ReceiveHello(t)
 	require.NoError(t, relaytest.VerifySignerHello(hello, self.Identity.IdentityPublicKey))
 	require.Contains(t, hello.GetCapabilities(), string(support.AccountBackupV1))
-	require.NotContains(t, hello.GetCapabilities(), string(support.AccountRestoreV1))
+	require.Contains(t, hello.GetCapabilities(), string(support.AccountRestoreV1))
 
 	relay.Send(t, relaytest.HubHelloFrame(session.hub.hello(self.ID, hello.GetHubNonce()).sign(t)))
 	session.awaitStatus(t, announcementresponder.StatusConnected)
@@ -187,10 +189,27 @@ func backupRoundThroughASession(
 	attested := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupAttestation).GetBackupAttestation()
 	refs := requireOwnAttestation(t, attested, self, start, keySet, copies)
 
-	// This build does not announce backup inventories: the request is
-	// answered as unsupported, and the same session takes the result next.
-	relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID))
-	awaitUnsupportedOnTheWire(t, relay, 1)
+	// The inventory of the account lists the copies the node attested, each
+	// seat and hash once; another account of the vault is an empty list.
+	relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID, certified.ID))
+
+	listed := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupInventory).GetBackupInventory()
+	require.Equal(t, vaultID.UUID().String(), uuidOf(t, listed.GetVaultId()))
+	require.Equal(t, certified.ID.UUID().String(), uuidOf(t, listed.GetAccountId()))
+
+	held := make([]artifacts.BackupRef, 0, len(listed.GetBackups()))
+	for _, entry := range listed.GetBackups() {
+		held = append(held, artifacts.BackupRef{Seat: entry.GetSeat(), BackupHash: string(entry.GetBackupHash())})
+	}
+
+	require.ElementsMatch(t, refs, held, "the inventory names other copies than the node attested")
+
+	stranger := ids.AccountID(uuid.Must(uuid.NewV7()))
+	relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID, stranger))
+
+	empty := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupInventory).GetBackupInventory()
+	require.Equal(t, stranger.UUID().String(), uuidOf(t, empty.GetAccountId()))
+	require.Empty(t, empty.GetBackups(), "an account the node holds no copy of was listed with copies")
 	requireSameSession(t, relay, session)
 
 	attestations := make([]pairing.SignedBackupAttestation, 0, len(parties))
@@ -240,10 +259,65 @@ func certifiedChains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Fami
 
 // composedBackupPlane is the backup plane as the signer process composes it,
 // through the entrypoint's own providers, over database under the signer
-// process's role, with self's backend and custodian.
+// process's role, with self's backend and custodian, under announcement.
 func composedBackupPlane(
 	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
 ) *workersannouncementresponder.BackupPlane {
+	t.Helper()
+
+	return composedNodeOf(t, database, self, announcement).plane
+}
+
+// composedNode is what a session of one node reaches in the worker, as the
+// signer process composes it: the backup plane, and the control reactions
+// as far as a transfer's account manifest takes them.
+type composedNode struct {
+	plane   *workersannouncementresponder.BackupPlane
+	control announcementresponder.ControlReactions
+}
+
+// composedNodeOf composes the node's backup rounds, recovery keys and
+// transfers over database under the signer process's role, with self's
+// backend and custodian, and hands one transfer service to the backup plane
+// and to the worker, as the signer process does. The worker is the
+// product's, composed with what an account manifest of a transfer reaches:
+// the transfers, an empty registry of live attempts and whether
+// announcement names share restore. A control of another class is not
+// this composition's to answer.
+func composedNodeOf(
+	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
+) composedNode {
+	t.Helper()
+
+	parts := composedBackups(t, database, self)
+	transfers := composedTransfers(t, parts.handle, self, parts.auditChain, parts.now)
+	plane := workersannouncementresponder.NewBackupPlane(entrypoint.ProvideBackupPlaneParams(parts.rounds, parts.keys,
+		entrypoint.ProvideTransfers(transfers), entrypoint.ProvideRestores(transfers), announcement, parts.now))
+
+	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
+		Transfers:        entrypoint.ProvideTransfers(transfers),
+		Relay:            workersannouncementresponder.NewRelay(nil, nil, parts.now),
+		Chains:           entrypoint.ProvideChainSet(),
+		Now:              parts.now,
+		RestoreAnnounced: entrypoint.ProvideRestoreAnnounced(announcement),
+	})
+
+	return composedNode{plane: plane, control: announcementresponder.ProvideControlReactions(worker)}
+}
+
+// backupParts are the pieces of a composed backup plane.
+type backupParts struct {
+	handle     postgres.Handle
+	rounds     *backupservice.Rounds
+	keys       *backupservice.Keys
+	auditChain *auditservice.Chain
+	now        func() time.Time
+}
+
+// composedBackups composes the backup rounds and the recovery keys over
+// database under the signer process's role, with self's backend and
+// custodian.
+func composedBackups(t *testing.T, database *pgtest.Database, self backuptest.Party) backupParts {
 	t.Helper()
 
 	handle := workerHandle(t, database)
@@ -268,7 +342,36 @@ func composedBackupPlane(
 		self.Custodian, auditChain, entrypoint.ProvideChainSet(), now))
 	require.NoError(t, err)
 
-	return workersannouncementresponder.NewBackupPlane(entrypoint.ProvideBackupPlaneParams(rounds, keys, announcement))
+	return backupParts{handle: handle, rounds: rounds, keys: keys, auditChain: auditChain, now: now}
+}
+
+// composedTransfers is the transfers as the signer process composes them,
+// over handle, with self's backend and custodian.
+func composedTransfers(
+	t *testing.T, handle postgres.Handle, self backuptest.Party, auditChain *auditservice.Chain, now func() time.Time,
+) *transferservice.Transfers {
+	t.Helper()
+
+	manager := postgres.NewManager(handle)
+	vaults := postgres.NewVaultRepo(handle)
+	versions := postgres.NewVaultVersionRepo(handle)
+	accounts := postgres.NewAccountRepo(handle)
+	historyRepo := postgres.NewHistoryRepo(handle)
+
+	histories, err := transferservice.NewHistories(entrypoint.ProvideHistoriesParams(
+		manager, vaults, versions, accounts, historyRepo, self.Custodian, entrypoint.ProvideChainSet(), now))
+	require.NoError(t, err)
+
+	tries := postgres.NewTransferRepo(handle)
+
+	transfers, err := transferservice.NewTransfers(entrypoint.ProvideTransfersParams(
+		manager, vaults, versions, accounts, postgres.NewCertificateRepo(handle), historyRepo, histories, tries,
+		postgres.NewBackupRepo(handle), postgres.NewRecoveryKeyRepo(handle),
+		entrypoint.ProvideTransferLibrary(self.Backend), entrypoint.ProvideTransferCustody(self.Custodian),
+		postgres.NewSettingsRepo(handle), auditChain, postgres.NewAuditEventRepo(handle), self.Custodian, now))
+	require.NoError(t, err)
+
+	return transfers
 }
 
 // workerHandle is database under the signer process's own role.

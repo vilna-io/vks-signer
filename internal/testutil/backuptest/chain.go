@@ -45,7 +45,10 @@ func StoreFinalSuccessor(t *testing.T, db *pgtest.Database, self Party, entry ar
 	t.Helper()
 
 	instant := now()
-	handle := postgres.NewHandle(db.Pool(t))
+	pool := db.Pool(t)
+	defer pool.Close()
+
+	handle := postgres.NewHandle(pool)
 	vaultID := ids.VaultID(entry.Manifest.VaultID)
 
 	require.NoError(t, postgres.NewManager(handle).Do(t.Context(), func(ctx context.Context) error {

@@ -173,7 +173,9 @@ func (s *session) route(ctx context.Context, frame pairing.HubFrame) error {
 	return nil
 }
 
-// admitRelayFrame hands one relay-plane frame to the MPC lane.
+// admitRelayFrame hands one relay-plane frame to the MPC lane. An abort also
+// goes to the backup lane, beside the MPC lane and never instead of it
+// (offerTryAbort).
 //
 //nolint:exhaustive // route hands this the three relay-plane kinds and nothing else.
 func (s *session) admitRelayFrame(frame pairing.HubFrame) {
@@ -187,8 +189,47 @@ func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 		s.admitMPC(
 			mpcItem{envelope: nil, receipt: nil, terminal: nil, extend: nil, abort: frame.CeremonyAbort},
 			"ceremony_abort")
+		s.offerTryAbort(frame.CeremonyAbort)
 	default:
 	}
+}
+
+// takesRestores reports whether this session takes the frames of transfers
+// on the backup lane -- the hub's aborts of attempts, offered as try aborts,
+// and the frames of restores of seats: it takes backup frames, and its hello
+// announced share restore.
+func (s *session) takesRestores() bool { return s.restoreAnnounced && s.takesBackups() }
+
+// offerTryAbort offers the hub's abort of an attempt to the backup lane as
+// the abort of a transfer try it may name. The MPC strand ends only the live
+// ceremonies it holds and does no database work for any other attempt, so a
+// try's abort is judged on the backup strand. The offer never blocks: a
+// full lane drops it, and an abort of an attempt already waiting replaces
+// the waiting one, so what waits at once is bounded by the lane's capacity.
+// Aborts have no budget of their own: a sustained flood costs one indexed
+// read per abort frame the session delivers to the strand, for as long as
+// the hub sends them -- reads only, nothing stored or signed, since only an
+// abort that names a stored try exactly opens a unit, the one that drops
+// that try. No rule of the node waits for an abort, so a dropped one costs
+// nothing but the shortcut. The line a drop logs is throttled with the
+// lane's budget (backupDrops) and names nothing the hub sent.
+func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
+	if abort == nil || !s.takesRestores() || !s.admits() {
+		return
+	}
+
+	held := *abort
+
+	//nolint:exhaustruct_v5 // a try abort carries its abort and its turn; the round fields stay empty.
+	frame := pairing.BackupFrame{Class: pairing.BackupClassTryAbort, AccountID: held.AccountID, Abort: &held}
+	if s.backup.offer(frame) {
+		return
+	}
+
+	s.budgeted(&s.backupDrops, func() {
+		log.Warn().Str("class", pairing.BackupClassTryAbort.String()).
+			Msg("the backup lane is full or already handling the attempt, dropping the abort")
+	})
 }
 
 // takesBackups reports whether this session takes backup frames at all: a
@@ -196,13 +237,20 @@ func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 // A session that does not drops each one without a word.
 func (s *session) takesBackups() bool { return s.backupSessions != nil && s.backupAnnounced }
 
-// admitBackup hands one backup frame to the backup lane. A frame the lane
-// cannot take -- it is full, or the frame's round is being handled -- is
-// dropped, and the hub repeats what is still due. The log line is throttled
-// with the lane's own budget (backupDrops) and names the class and the round
-// and nothing else the hub sent.
+// admitBackup hands one backup frame to the backup lane. A restore frame is
+// taken only while this session takes restores, and dropped without a word
+// otherwise, like every backup frame before share backups are announced; an
+// inventory request belongs to share backups and is taken with them. A
+// frame the lane cannot take -- it is full, or the work it names is being
+// handled -- is dropped, and the hub repeats what is still due. The log
+// line is throttled with the lane's own budget (backupDrops) and names the
+// class and the round and nothing else the hub sent.
 func (s *session) admitBackup(frame *pairing.BackupFrame) {
 	if frame == nil || !s.takesBackups() || !s.admits() {
+		return
+	}
+
+	if frame.Class.Group() == pairing.BackupGroupRestore && !s.takesRestores() {
 		return
 	}
 
@@ -212,7 +260,7 @@ func (s *session) admitBackup(frame *pairing.BackupFrame) {
 
 	s.budgeted(&s.backupDrops, func() {
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
-			Msg("the backup lane is full or already handling the round, dropping the backup frame")
+			Msg("the backup lane is full or already handling the frame's work, dropping the backup frame")
 	})
 }
 

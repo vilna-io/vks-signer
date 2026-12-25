@@ -23,7 +23,9 @@ import (
 // on each other in a cycle:
 //
 //   - at most one vault row lock first (VaultRepo.GetLockByVaultID), before
-//     any bound lock;
+//     any bound lock. It serialises the units of one vault and holds back a
+//     delete of the vault row, but not an insert of a row that references
+//     the vault, which takes only the key share lock;
 //   - then the bound locks in one fixed order: joining vaults, newcomer
 //     rejections, held lineages; no path in this package takes two of them;
 //   - the audit-chain lock (AuditEventRepo.LockChain) after them;

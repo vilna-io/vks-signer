@@ -251,9 +251,15 @@ const vaultGetLockByVaultID = `-- name: VaultGetLockByVaultID :one
 SELECT vault_id, vault_hash, state, manifest_canonical, decision, decision_source, decision_artifact_bytes, decision_artifact_hash, received_at, expires_at, decided_at, created_at, updated_at, final_sequence, membership, restored_from_backup, root_entry_canonical
 FROM vaults
 WHERE vault_id = $1
-FOR UPDATE
+FOR NO KEY UPDATE
 `
 
+// The vault row lock serialises every unit of work on one vault, and holds
+// back a delete of the row or a change of its key. It does not hold back an
+// insert of a row that references the vault: such an insert takes the key
+// share lock, which this one leaves free, so an account admitted under the
+// settings row lock never waits on a unit that holds the vault row and then
+// waits on the settings row.
 func (q *Queries) VaultGetLockByVaultID(ctx context.Context, db DBTX, vaultID uuid.UUID) (Vault, error) {
 	row := db.QueryRow(ctx, vaultGetLockByVaultID, vaultID)
 	var i Vault

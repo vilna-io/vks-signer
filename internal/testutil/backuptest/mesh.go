@@ -7,8 +7,14 @@ import (
 	"time"
 
 	"github.com/gokern/werr/v2"
+	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 )
 
 const (
@@ -118,4 +124,44 @@ func runAll(t *testing.T, count int, fn func(index int)) {
 	case <-time.After(ceremonyTimeout):
 		t.Fatal("the multi-party computation never finished")
 	}
+}
+
+// SignTogether has quorum sign digest under version, each member with its
+// share in shares on its own backend over a mesh of its own, the way a
+// signing ceremony runs, and returns the one signature the library hands the
+// quorum's first member.
+func SignTogether(
+	t *testing.T,
+	quorum []Party,
+	version artifacts.VaultManifest,
+	suite protocol.Suite,
+	shares map[ids.SignerID]mpc.Material,
+	digest [32]byte,
+) []byte {
+	t.Helper()
+
+	members := make([]ids.SignerID, len(quorum))
+	for i, party := range quorum {
+		members[i] = party.ID
+	}
+
+	transports := newMesh(members)
+	signatures := make([][]chain.Signature, len(members))
+	errs := make([]error, len(members))
+
+	runAll(t, len(members), func(i int) {
+		party := quorum[i]
+		signatures[i], errs[i] = party.signDigests(t.Context(), cbmpc.SignDigestsRequest{
+			Self: party.ID, Quorum: members, Version: version, Suite: suite, MaterialSuite: suite,
+			Requests: []chain.SigningRequest{{Index: 0, Message: digest[:], Label: "transaction"}},
+		}, shares[party.ID], transports[party.ID])
+	})
+
+	for i, member := range members {
+		require.NoErrorf(t, errs[i], "the signature of party %s", member)
+	}
+
+	require.Len(t, signatures[0], 1, "the quorum's first member receives the one signature")
+
+	return signatures[0][0].Value
 }

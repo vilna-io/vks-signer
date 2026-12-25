@@ -556,6 +556,17 @@ func (*Decoder) Copies(rows []sqlc.BackupCopy) []backup.Copy {
 	return result
 }
 
+// InventoryEntries is the copies an inventory lists, each by its seat and
+// backup hash, in the order they were read.
+func (*Decoder) InventoryEntries(rows []sqlc.BackupCopySelectForInventoryRow) []pairing.InventoryEntry {
+	result := make([]pairing.InventoryEntry, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, pairing.InventoryEntry{Seat: row.Seat, BackupHash: row.BackupHash})
+	}
+
+	return result
+}
+
 func (*Decoder) Pins(rows []sqlc.BackupPin) []backup.Pin {
 	result := make([]backup.Pin, 0, len(rows))
 	for _, row := range rows {

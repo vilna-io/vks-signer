@@ -49,12 +49,14 @@ type APICustodian struct {
 }
 
 // SignerCustodian owns the signer process's identity/envelope capabilities
-// and its separately exposed account-material and recovery-key capabilities.
+// and its separately exposed account-material, recovery-key and restore
+// capabilities.
 type SignerCustodian struct {
 	metadata domainsigner.Identity
 	keys     *identityKeys
 	material *MaterialCustodian
 	recovery *RecoveryCustodian
+	restore  *RestoreCustodian
 }
 
 type identityKeys struct {
@@ -247,11 +249,15 @@ func openSignerWithProtector(protector *Protector, bundle *domainsigner.Bundle) 
 		return nil, err
 	}
 
+	material := newMaterialCustodian(protector, bundle.SignerID)
+	recovery := newRecoveryCustodian(protector, bundle.SignerID)
+
 	return &SignerCustodian{
 		metadata: metadata,
 		keys:     keys,
-		material: newMaterialCustodian(protector, bundle.SignerID),
-		recovery: newRecoveryCustodian(protector, bundle.SignerID),
+		material: material,
+		recovery: recovery,
+		restore:  newRestoreCustodian(bundle.SignerID, keys, material, recovery),
 	}, nil
 }
 

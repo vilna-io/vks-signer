@@ -25,13 +25,26 @@ func (q *Queries) AccountCount(ctx context.Context, db DBTX) (int64, error) {
 }
 
 const accountCountNonterminal = `-- name: AccountCountNonterminal :one
-SELECT count(*)
-FROM accounts
-WHERE state IN ('provisioning', 'active')
+SELECT ((
+    SELECT count(*)
+    FROM accounts
+    WHERE state IN ('provisioning', 'active')
+) + (
+    SELECT count(DISTINCT t.account_id)
+    FROM transfer_tries AS t
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM accounts AS a
+        WHERE a.account_id = t.account_id
+    )
+))::bigint AS count
 `
 
-// Counts only accounts which still consume one of the manager's admission
-// slots. Failed accounts remain retained and visible in listing totals.
+// Counts the accounts which consume one of the manager's admission slots:
+// those in provisioning or active, and every account the node holds no row
+// of but a transfer try, once however many epochs its tries name. Failed
+// accounts remain retained and visible in listing totals, and a try of one
+// does not count it again.
 func (q *Queries) AccountCountNonterminal(ctx context.Context, db DBTX) (int64, error) {
 	row := db.QueryRow(ctx, accountCountNonterminal)
 	var count int64
@@ -112,6 +125,28 @@ func (q *Queries) AccountGetLockByAccountID(ctx context.Context, db DBTX, accoun
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const accountHasTransferState = `-- name: AccountHasTransferState :one
+SELECT (EXISTS (
+    SELECT 1
+    FROM account_history AS h
+    WHERE h.account_id = $1
+) OR EXISTS (
+    SELECT 1
+    FROM transfer_tries AS t
+    WHERE t.account_id = $1
+))::boolean AS found
+`
+
+// Reports whether the node holds a history row or a transfer try of the
+// account: the account exists elsewhere, so a manifest of it at epoch 0 is
+// not a key generation.
+func (q *Queries) AccountHasTransferState(ctx context.Context, db DBTX, accountID uuid.UUID) (bool, error) {
+	row := db.QueryRow(ctx, accountHasTransferState, accountID)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
 }
 
 const accountInsert = `-- name: AccountInsert :one

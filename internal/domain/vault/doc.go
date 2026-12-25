@@ -6,6 +6,15 @@
 // ones it removed). A later version never rewrites the vault row: the row stays
 // the first version, and every later version is a Version beside it.
 //
+// A transfer moves an existing account's key to the node's current final
+// version of its vault. Memory judges the version a transfer names
+// (TargetState: only the current final version naming no removed participant
+// is current), places versions on the chain (ChainIndex), and decides whether
+// the holder of a seat may take the seat's share as its new holder
+// (EligibleNewHolder: it holds that seat and no other, without a gap, up to
+// the version). HolderKeys reads the holders' identity keys of a version from
+// sources the node verified itself.
+//
 // The package reads no clock: whatever depends on time takes the instant as a
 // parameter.
 //
