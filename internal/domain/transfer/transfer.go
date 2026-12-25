@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/envelope"
 	"github.com/vilna-io/vks-core/protocol"
 
@@ -30,6 +31,20 @@ var ErrTryGone = errors.New("the transfer try is no longer stored")
 // account or key epoch. An attempt id names one try, so this is never a
 // repeat. Nothing was stored.
 var ErrAttemptReused = errors.New("the attempt id names another transfer try")
+
+// ErrPartUnopened reports that a restore part sealed to the node did not
+// open: it is not sealed to the node, not sealed by the issuer it names, or
+// not a restore part at all. It carries no detail, so nothing another party
+// put into a part reaches an error.
+var ErrPartUnopened = errors.New("a restore part did not open for this signer")
+
+// CopyHash is the hash that names a share backup by its canonical bytes, as
+// artifacts.ShareBackup.Hash names a decoded one. The node computes it over
+// the bytes it was handed, so it names a copy whether or not the copy
+// decodes.
+func CopyHash(canonicalBytes []byte) string {
+	return canonical.HashString(canonical.DomainShareBackupHash, canonicalBytes)
+}
 
 // Signed is one signed canonical artifact: the canonical bytes and the
 // identity signature standing over them.

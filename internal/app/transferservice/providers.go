@@ -14,6 +14,7 @@ var (
 	_ Certificates  = (*postgres.CertificateRepo)(nil)
 	_ Settings      = (*postgres.SettingsRepo)(nil)
 	_ TryStore      = (*postgres.TransferRepo)(nil)
+	_ RestoreStore  = (*postgres.TransferRepo)(nil)
 	_ HistoryStore  = (*postgres.HistoryRepo)(nil)
 	_ CopyStore     = (*postgres.BackupRepo)(nil)
 	_ KeyStore      = (*postgres.RecoveryKeyRepo)(nil)

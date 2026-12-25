@@ -21,9 +21,10 @@ import (
 
 // ErrPartUnopened is the one answer of OpenRestoreParts when a part does not
 // open for this signer: not sealed to it, not sealed by the issuer named, or
-// not a restore part at all. It carries no detail, so nothing another party
-// put into a part reaches an error.
-var ErrPartUnopened = errors.New("keyprotector: a restore part did not open for this signer")
+// not a restore part at all. It is the domain's transfer.ErrPartUnopened, so
+// the restorer tells it apart without naming this package, and it carries
+// no detail, so nothing another party put into a part reaches an error.
+var ErrPartUnopened = transfer.ErrPartUnopened
 
 // RestoreCustodian is the signer custodian's restore capability: it opens
 // this signer's recovery keys and the restore parts sealed to it, seals its

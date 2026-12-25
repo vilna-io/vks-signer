@@ -8,7 +8,10 @@
 // names it exactly. As one of a seat's issuers it answers a request for its
 // part of a restore of the seat: a signed refusal, or its part of its own
 // stored copy of the seat, decrypted with its own recovery key and sealed to
-// the seat's holder in its own current final version.
+// the seat's holder in its own current final version. As a seat's new
+// holder it answers the bundle of its try with a signed attestation: the
+// share it rebuilt from a copy and parts it verified against its own facts,
+// held sealed with the try, or why it could not.
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own

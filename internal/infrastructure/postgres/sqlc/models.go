@@ -267,6 +267,19 @@ type RecoveryKeysSeen struct {
 	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
 }
 
+type RestoredShare struct {
+	AccountID      uuid.UUID          `db:"account_id"`
+	KeyEpoch       int64              `db:"key_epoch"`
+	AttemptID      uuid.UUID          `db:"attempt_id"`
+	Seat           string             `db:"seat"`
+	Suite          string             `db:"suite"`
+	BackendVersion string             `db:"backend_version"`
+	SealedBytes    []byte             `db:"sealed_bytes"`
+	SealedHash     string             `db:"sealed_hash"`
+	OwnPublicShare []byte             `db:"own_public_share"`
+	StoredAt       pgtype.Timestamptz `db:"stored_at"`
+}
+
 // API-only owner-selected RPC configuration; versioned ciphertext bound to signer, chain and source UUID
 type RpcSource struct {
 	ChainGid         string    `db:"chain_gid"`

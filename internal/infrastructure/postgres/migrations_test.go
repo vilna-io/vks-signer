@@ -106,6 +106,7 @@ func backupTables() []string {
 func transferTables() []string {
 	return []string{
 		"account_history",
+		"restored_shares",
 		"transfer_answers",
 		"transfer_tries",
 	}

@@ -204,6 +204,22 @@ func (s source) standsFor(obj types.Object) bool {
 // guardedSignatures returns the signatures of the guarded methods the
 // packages and their imports declare, by name.
 func guardedSignatures(pkgs []*packages.Package) map[string][]*types.Signature {
+	byPath := typesByPath(pkgs)
+
+	signatures := map[string][]*types.Signature{}
+
+	for key := range guarded {
+		if signature := methodSignature(byPath[key.pkg], key); signature != nil {
+			signatures[key.name] = append(signatures[key.name], signature)
+		}
+	}
+
+	return signatures
+}
+
+// typesByPath returns the packages and every package they import, by import
+// path.
+func typesByPath(pkgs []*packages.Package) map[string]*types.Package {
 	byPath := map[string]*types.Package{}
 
 	var visit func(pkg *types.Package)
@@ -223,15 +239,7 @@ func guardedSignatures(pkgs []*packages.Package) map[string][]*types.Signature {
 		visit(pkg.Types)
 	}
 
-	signatures := map[string][]*types.Signature{}
-
-	for key := range guarded {
-		if signature := methodSignature(byPath[key.pkg], key); signature != nil {
-			signatures[key.name] = append(signatures[key.name], signature)
-		}
-	}
-
-	return signatures
+	return byPath
 }
 
 // methodSignature is the signature of the method key names in pkg; nil when

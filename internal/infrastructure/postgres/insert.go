@@ -18,7 +18,10 @@ const (
 )
 
 // The foreign keys this package classifies by name.
-const constraintTransferAnswerTry = "transfer_answers_try_fkey"
+const (
+	constraintTransferAnswerTry = "transfer_answers_try_fkey"
+	constraintRestoredShareTry  = "restored_shares_try_fkey"
+)
 
 const (
 	uniqueViolationCode     = "23505"

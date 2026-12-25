@@ -1,0 +1,41 @@
+-- The seat shares the node restored as a seat's new holder, one per account.
+
+-- The share the node holds of an account; one at most.
+-- name: RestoredShareFind :one
+SELECT *
+FROM restored_shares
+WHERE account_id = sqlc.arg('account_id');
+
+-- A later restore of the account replaces its share: the unit deletes the
+-- one it holds before it stores the next.
+-- name: RestoredShareDelete :execrows
+DELETE FROM restored_shares
+WHERE account_id = sqlc.arg('account_id');
+
+-- A share names its try's attempt, so one for a try that was replaced or
+-- deleted fails on restored_shares_try_fkey. The unit deleted the account's
+-- previous share first, so a conflict on the account is a failure.
+-- name: RestoredShareInsert :execrows
+INSERT INTO restored_shares (
+    account_id,
+    key_epoch,
+    attempt_id,
+    seat,
+    suite,
+    backend_version,
+    sealed_bytes,
+    sealed_hash,
+    own_public_share,
+    stored_at
+) VALUES (
+    sqlc.arg('account_id'),
+    sqlc.arg('key_epoch'),
+    sqlc.arg('attempt_id'),
+    sqlc.arg('seat'),
+    sqlc.arg('suite'),
+    sqlc.arg('backend_version'),
+    sqlc.arg('sealed_bytes'),
+    sqlc.arg('sealed_hash'),
+    sqlc.arg('own_public_share'),
+    sqlc.arg('stored_at')
+);

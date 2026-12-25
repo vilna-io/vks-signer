@@ -202,20 +202,38 @@ func (h *Histories) verified(
 		return decided(answer), nil
 	}
 
-	err = artifact.VerifyFinalCertificate(certificate,
-		artifact.FinalBinding{AccountID: accountID, Chain: chainHashes(memory)}, h.chains)
-	if errors.Is(err, artifact.ErrCertificateInvalid) {
-		return decided(transfer.RecordedRefused), nil
+	final, err := h.verifyFinal(certificate, accountID, memory)
+	if err != nil {
+		return judged{}, err
 	}
 
-	if err != nil {
-		return judged{}, werr.Wrapf(err, "verifying the certificate")
+	if !final {
+		return decided(transfer.RecordedRefused), nil
 	}
 
 	return judged{answer: "", history: &transfer.History{
 		AccountID: accountID, KeyEpoch: certificate.KeyEpoch, VaultID: vaultID, VaultHash: certificate.VaultHash,
 		CertificateHash: certificate.Hash(), File: certificate.EncodeFile(), StoredAt: h.now(),
 	}}, nil
+}
+
+// verifyFinal verifies certificate as a final certificate of accountID
+// against the node's own chain of its vault, memory, under the chain
+// families this process serves; false when it does not verify.
+func (h *Histories) verifyFinal(
+	certificate *artifacts.AccountCertificate, accountID ids.AccountID, memory vault.Memory,
+) (bool, error) {
+	err := artifact.VerifyFinalCertificate(certificate,
+		artifact.FinalBinding{AccountID: accountID, Chain: chainHashes(memory)}, h.chains)
+	if errors.Is(err, artifact.ErrCertificateInvalid) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, werr.Wrapf(err, "verifying the certificate")
+	}
+
+	return true, nil
 }
 
 // repeats reports whether the account's stored history row of the

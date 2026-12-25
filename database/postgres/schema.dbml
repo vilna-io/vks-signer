@@ -706,6 +706,19 @@ Table "transfer_answers" {
   }
 }
 
+Table "restored_shares" {
+  "account_id" uuid [pk, not null]
+  "key_epoch" int8 [not null, check: `key_epoch >= 1`]
+  "attempt_id" uuid [not null]
+  "seat" text [not null, check: `(char_length(seat) >= 1) AND (char_length(seat) <= 256)`]
+  "suite" text [not null, check: `char_length(suite) > 0`]
+  "backend_version" text [not null, check: `char_length(backend_version) > 0`]
+  "sealed_bytes" bytea [not null, check: `octet_length(sealed_bytes) > 0`]
+  "sealed_hash" text [not null, check: `(char_length(sealed_hash) = 71) AND ("left"(sealed_hash, 7) = 'sha256:'::text)`]
+  "own_public_share" bytea [not null, check: `octet_length(own_public_share) = 33`]
+  "stored_at" timestamptz [not null]
+}
+
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]
 
 Ref "account_epochs_account_fkey":"accounts"."account_id" <? "account_epochs"."account_id" [delete: restrict]
@@ -753,6 +766,8 @@ Ref "key_material_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "k
 Ref "recovery_keys_vault_fkey":"vaults"."vault_id" <? "recovery_keys"."vault_id" [delete: restrict]
 
 Ref "recovery_keys_seen_vault_fkey":"vaults"."vault_id" <? "recovery_keys_seen"."vault_id" [delete: restrict]
+
+Ref "restored_shares_try_fkey":"transfer_tries".("account_id", "key_epoch", "attempt_id") <? "restored_shares".("account_id", "key_epoch", "attempt_id") [delete: cascade]
 
 Ref "transactions_epoch_identity_fkey":"account_epochs".("account_id", "key_epoch") <? "transactions".("account_id", "key_epoch") [delete: restrict]
 

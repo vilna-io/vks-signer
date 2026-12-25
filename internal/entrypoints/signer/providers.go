@@ -410,8 +410,9 @@ func ProvideTransfersParams(
 ) transferservice.TransfersParams {
 	return transferservice.TransfersParams{
 		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Certificates: certificates,
-		Histories: histories, Recorder: recorder, Tries: tries, Copies: backups, Keys: keys, Library: library,
-		Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits, Signer: custodian, Now: now,
+		Histories: histories, Recorder: recorder, Tries: tries, Restores: tries, Copies: backups, Keys: keys,
+		Library: library, Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits,
+		Signer: custodian, Now: now,
 	}
 }
 

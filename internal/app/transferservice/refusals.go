@@ -64,8 +64,9 @@ func refusing(code artifacts.RestoreRefusal) verdict {
 //
 //   - holder_unchanged: the seat's holder in the target is its holder in the
 //     base certificate's version, read from the node's chain by the
-//     certificate's vault hash. A seat absent from either version is judged
-//     by the next refusal;
+//     certificate's vault hash. A seat absent from the base's version is
+//     judged by the next refusal; one absent from the target is answered
+//     with the error frame before the refusals are judged (seatRefusal);
 //   - holder_not_eligible: the seat's holder in the target holds
 //     it on the node's chain other than as one run up to the target, holds
 //     another seat on it, or was removed;

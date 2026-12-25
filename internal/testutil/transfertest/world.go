@@ -370,6 +370,7 @@ func (w *World) TransfersParams(t *testing.T, party *Party) transferservice.Tran
 		Histories:    postgres.NewHistoryRepo(party.Worker),
 		Recorder:     w.Histories(t, party),
 		Tries:        postgres.NewTransferRepo(party.Worker),
+		Restores:     postgres.NewTransferRepo(party.Worker),
 		Copies:       postgres.NewBackupRepo(party.Worker),
 		Keys:         postgres.NewRecoveryKeyRepo(party.Worker),
 		Library:      party.Backend,

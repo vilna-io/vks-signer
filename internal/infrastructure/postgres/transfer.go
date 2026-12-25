@@ -17,8 +17,10 @@ import (
 )
 
 // TransferRepo keeps the transfer tries the node admitted, one per account
-// and key epoch, and its answers to requests for one seat of a try, one per
-// try and seat. An answer belongs to its try and is deleted with it.
+// and key epoch, its answers to requests for one seat of a try, one per try
+// and seat, and the seat shares it restored as a seat's new holder, one per
+// account. An answer and a restored share belong to their try and are
+// deleted with it.
 //
 // The try lock and every write but the expiry sweep run inside the caller's
 // unit, after the caller locked the try's vault row
@@ -273,6 +275,78 @@ func (r *TransferRepo) Answer(
 	}
 
 	return value, true, nil
+}
+
+// PutRestored stores the account's restored share in place of the one it
+// holds, if any: the previous share is deleted and the attestation of the
+// try it belonged to is cleared with it, so an attestation never outlives
+// its share. A share that names an attempt no stored try of the account and
+// key epoch holds is transfer.ErrTryGone and stores nothing; the unit cannot
+// run further statements and the caller ends it. It runs inside the caller's
+// unit, after the caller locked the try rows of both shares.
+func (r *TransferRepo) PutRestored(ctx context.Context, share transfer.RestoredShare) error {
+	params, err := r.encoder.RestoredShareInsert(share)
+	if err != nil {
+		return werr.Wrapf(err, "encoding a restored share")
+	}
+
+	previous, found, err := r.Restored(ctx, share.AccountID)
+	if err != nil {
+		return err
+	}
+
+	if found {
+		err = r.replaceRestored(ctx, *previous, share)
+		if err != nil {
+			return err
+		}
+	}
+
+	_, err = r.sql.RestoredShareInsert(ctx, r.TxClient(ctx), params)
+	if foreignKeyViolation(err, constraintRestoredShareTry) {
+		return werr.Wrapf(transfer.ErrTryGone, "storing a restored share")
+	}
+
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "storing a restored share")
+	}
+
+	return nil
+}
+
+// Restored reads the account's restored share; false when there is none.
+func (r *TransferRepo) Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error) {
+	row, found, err := lookup(r.sql.RestoredShareFind(ctx, r.Client(ctx), accountID.UUID()))
+	if err != nil {
+		return nil, false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading a restored share")
+	}
+
+	if !found {
+		return nil, false, nil
+	}
+
+	value, err := r.decoder.RestoredShare(row)
+	if err != nil {
+		return nil, false, werr.Wrapf(err, "decoding a restored share")
+	}
+
+	return value, true, nil
+}
+
+// replaceRestored deletes the account's previous share and clears the
+// attestation of the try it belonged to, unless that try is the one the
+// next share belongs to.
+func (r *TransferRepo) replaceRestored(ctx context.Context, previous, next transfer.RestoredShare) error {
+	_, err := r.sql.RestoredShareDelete(ctx, r.TxClient(ctx), previous.AccountID.UUID())
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting a replaced restored share")
+	}
+
+	if previous.KeyEpoch == next.KeyEpoch && previous.AttemptID == next.AttemptID {
+		return nil
+	}
+
+	return r.ClearAttestation(ctx, previous.AccountID, previous.KeyEpoch)
 }
 
 // decodeTry decodes a try that was found.

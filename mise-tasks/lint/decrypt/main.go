@@ -107,6 +107,25 @@ func (o object) String() string {
 	return "(" + o.pkg + "." + o.recv + ")." + o.name
 }
 
+// The guarded objects that are reached through others: the core's opening
+// of a restore part reaches the envelope's, and every port method reaches
+// the adapter's or the custodian's method behind it.
+//
+//nolint:gochecknoglobals // fixed names of the lookup tables below, not mutable state
+var (
+	envelopeOpenPart = object{pkg: coreEnvelope, recv: "", name: "OpenRestorePart"}
+	corePartOpen     = object{pkg: coreArtifacts, recv: "ShareRestorePart", name: "Open"}
+
+	backendDecryptPart = object{pkg: cbmpcPackage, recv: "Backend", name: "DecryptRestorePart"}
+	portDecryptPart    = object{pkg: transferPackage, recv: libraryPort, name: backendDecryptPart.name}
+	custodianOpenKey   = object{pkg: custodyPackage, recv: "RestoreCustodian", name: "OpenRecoveryKey"}
+	portOpenKey        = object{pkg: transferPackage, recv: custodyPort, name: custodianOpenKey.name}
+	backendRestore     = object{pkg: cbmpcPackage, recv: backendDecryptPart.recv, name: "RestoreShare"}
+	portRestore        = object{pkg: transferPackage, recv: libraryPort, name: backendRestore.name}
+	custodianOpenParts = object{pkg: custodyPackage, recv: custodianOpenKey.recv, name: "OpenRestoreParts"}
+	portOpenParts      = object{pkg: transferPackage, recv: custodyPort, name: custodianOpenParts.name}
+)
+
 // guarded maps every guarded object to the one module-relative file that may
 // reference it, once.
 //
@@ -116,18 +135,35 @@ var guarded = map[object]string{
 	{pkg: bindingPackage, recv: "", name: "PVEACAggregateToRestoreRow"}: adapterRestoreFile,
 	{pkg: bindingPackage, recv: "", name: "ECDSAMPAttachPrivateScalar"}: adapterRestoreFile,
 
-	{pkg: coreEnvelope, recv: "", name: "OpenRestorePart"}:         custodyRestoreFile,
-	{pkg: coreArtifacts, recv: "ShareRestorePart", name: "Open"}:   custodyRestoreFile,
+	envelopeOpenPart: custodyRestoreFile,
+	corePartOpen:     custodyRestoreFile,
 	{pkg: custodyPackage, recv: "RecoveryCustodian", name: "Open"}: custodyRestoreFile,
 
-	{pkg: cbmpcPackage, recv: "Backend", name: "DecryptRestorePart"}:          issuerFile,
-	{pkg: transferPackage, recv: libraryPort, name: "DecryptRestorePart"}:     issuerFile,
-	{pkg: custodyPackage, recv: "RestoreCustodian", name: "OpenRecoveryKey"}:  issuerFile,
-	{pkg: transferPackage, recv: custodyPort, name: "OpenRecoveryKey"}:        issuerFile,
-	{pkg: cbmpcPackage, recv: "Backend", name: "RestoreShare"}:                restorerFile,
-	{pkg: transferPackage, recv: libraryPort, name: "RestoreShare"}:           restorerFile,
-	{pkg: custodyPackage, recv: "RestoreCustodian", name: "OpenRestoreParts"}: restorerFile,
-	{pkg: transferPackage, recv: custodyPort, name: "OpenRestoreParts"}:       restorerFile,
+	backendDecryptPart: issuerFile,
+	portDecryptPart:    issuerFile,
+	custodianOpenKey:   issuerFile,
+	portOpenKey:        issuerFile,
+	backendRestore:     restorerFile,
+	portRestore:        restorerFile,
+	custodianOpenParts: restorerFile,
+	portOpenParts:      restorerFile,
+}
+
+// reachedThrough maps every guarded object the product never names itself to
+// the guarded object it is reached through: a method behind one of the
+// transfer service's ports is called through the port's method, and the
+// envelope's opening of a restore part by the core's
+// ShareRestorePart.Open. Every other guarded object must be referenced in
+// its file, so that one renamed or removed fails the check instead of
+// dropping out of it.
+//
+//nolint:gochecknoglobals // a fixed lookup table, not mutable state
+var reachedThrough = map[object]object{
+	envelopeOpenPart:   corePartOpen,
+	backendDecryptPart: portDecryptPart,
+	custodianOpenKey:   portOpenKey,
+	backendRestore:     portRestore,
+	custodianOpenParts: portOpenParts,
 }
 
 // providers are the functions whose bodies may convert a guarded value to
@@ -214,10 +250,18 @@ func run(args []string, stdout, stderr io.Writer, env []string) int {
 type checker struct {
 	findings map[string]bool
 	refs     map[object]map[string]reference
+	// declared holds the guarded objects some pass found declared.
+	declared map[object]bool
+	// moduleDir is the directory of the module the passes loaded, which
+	// the findings about the table name their files under.
+	moduleDir string
 }
 
 func newChecker() *checker {
-	return &checker{findings: map[string]bool{}, refs: map[object]map[string]reference{}}
+	return &checker{
+		findings: map[string]bool{}, refs: map[object]map[string]reference{}, declared: map[object]bool{},
+		moduleDir: "",
+	}
 }
 
 func (c *checker) add(findings []string) {
@@ -229,8 +273,13 @@ func (c *checker) add(findings []string) {
 // scan reads the production files of one pass's packages.
 func (c *checker) scan(pkgs []*packages.Package) {
 	signatures := guardedSignatures(pkgs)
+	c.markDeclared(pkgs)
 
 	for _, pkg := range pkgs {
+		if c.moduleDir == "" && pkg.Module != nil {
+			c.moduleDir = pkg.Module.Dir
+		}
+
 		for index, file := range pkg.Syntax {
 			name := pkg.CompiledGoFiles[index]
 			if strings.HasSuffix(name, "_test.go") {
@@ -248,6 +297,7 @@ func (c *checker) scan(pkgs []*packages.Package) {
 // result is every finding, the misplaced references included.
 func (c *checker) result() []string {
 	c.add(misplaced(c.refs))
+	c.add(stale(c.declared, c.refs, c.moduleDir))
 
 	findings := make([]string, 0, len(c.findings))
 	for finding := range c.findings {

@@ -372,3 +372,34 @@ func TestABrokenPackageIsAnError(t *testing.T) {
 	code, _ := findings(t, "broken")
 	require.Equal(t, exitError, code)
 }
+
+// A guarded object renamed in the tree leaves the table naming nothing: the
+// check fails instead of guarding nothing in silence.
+func TestARenamedGuardedObjectIsAFinding(t *testing.T) {
+	t.Parallel()
+
+	found := requireFindingsIn(t, "renamed_object", "internal/infrastructure/keyprotector/restore.go")
+	require.Len(t, found, 1, found)
+	require.Contains(t, found[0], "RecoveryCustodian).Open is guarded but declared nowhere")
+}
+
+// A guarded object its file no longer references is a finding: the table
+// and the tree have parted.
+func TestAGuardedObjectItsFileNoLongerNamesIsAFinding(t *testing.T) {
+	t.Parallel()
+
+	found := requireFindingsIn(t, "unreferenced_object", "internal/app/transferservice/issue.go")
+	require.Len(t, found, 1, found)
+	require.Contains(t, found[0], "Custody).OpenRecoveryKey is guarded but not referenced in")
+}
+
+// Every object the table says is reached through another is guarded, and so
+// is the object it is reached through.
+func TestEveryIndirectObjectIsReachedThroughAGuardedOne(t *testing.T) {
+	t.Parallel()
+
+	for key, through := range reachedThrough {
+		require.Contains(t, guarded, key, "%s is not guarded", key)
+		require.Contains(t, guarded, through, "%s is reached through %s, which is not guarded", key, through)
+	}
+}

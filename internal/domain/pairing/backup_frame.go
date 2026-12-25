@@ -43,6 +43,26 @@ type RestoreRequest struct {
 	Certificate    *CertificateFrame
 }
 
+// RestoreBundle is what the hub hands a seat's new holder to restore the
+// seat's share from: the account and attempt it names, the account manifest
+// of the transfer, the account certificate the transfer starts from, a
+// backup copy of the seat, the issuers' parts sealed to the node, the
+// recovery key announcements of the copy's round, and the bundle's
+// deadline. Nothing here is trusted: the node matches the bundle to a try
+// it admitted, verifies every piece against its own facts, and names in its
+// answer only values of the try, of its own identity and of the copy it
+// verified.
+type RestoreBundle struct {
+	AccountID      ids.AccountID
+	AttemptID      ids.AttemptID
+	Manifest       []byte
+	Certificate    CertificateFrame
+	Backup         SignedArtifact
+	Parts          []SignedArtifact
+	RecoveryKeys   []SignedArtifact
+	DeadlineUnixMs int64
+}
+
 // SignedBackupAttestation is one holder's signed backup attestation as a
 // round's result carries it, with the identity public key the hub says
 // signed it. The key is checked against the fingerprint the node's own vault

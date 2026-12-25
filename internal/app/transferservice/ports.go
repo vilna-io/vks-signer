@@ -114,6 +114,31 @@ type TryStore interface {
 	Answer(ctx context.Context, accountID ids.AccountID, keyEpoch uint64, seat string) (*transfer.Answer, bool, error)
 }
 
+// RestoreStore keeps what the node restored as a seat's new holder: the
+// restore attestation of a try, and the seat share it restored, one per
+// account. The writes run inside the caller's unit, after the vault lock
+// and the try row locks. Attest stores the attestation of a try of role new
+// admitted under the attempt and reports false when the try has one
+// already. PutRestored stores the account's restored share in place of the
+// one it holds and clears the attestation of the try the replaced share
+// belonged to; transfer.ErrTryGone when no stored try holds the share's
+// attempt, after which the unit runs no further statement. Restored reads
+// the account's restored share; false when there is none.
+//
+// Implemented by internal/infrastructure/postgres.TransferRepo.
+type RestoreStore interface {
+	Attest(
+		ctx context.Context,
+		accountID ids.AccountID,
+		keyEpoch uint64,
+		attemptID ids.AttemptID,
+		attestation transfer.Signed,
+		at time.Time,
+	) (bool, error)
+	PutRestored(ctx context.Context, share transfer.RestoredShare) error
+	Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error)
+}
+
 // CopyStore reads the backup copies the node holds, each of which it
 // verified before it stored it. CopyForRestore reads the copy of a seat of an
 // account by its backup hash, with the round it was stored under; false when
@@ -158,7 +183,7 @@ type Library interface {
 // buffers it returns belong to the caller, who zeroes them; it retains and
 // zeroes nothing it is given. A refusal of a value the caller should have
 // judged first is errorz.BackendFailure, whose text the caller never logs;
-// a part that does not open is keyprotector.ErrPartUnopened, with no detail.
+// a part that does not open is transfer.ErrPartUnopened, with no detail.
 //
 // Implemented by internal/infrastructure/keyprotector.RestoreCustodian.
 type Custody interface {

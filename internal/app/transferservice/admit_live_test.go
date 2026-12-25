@@ -89,6 +89,7 @@ func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers
 		Histories:    postgres.NewHistoryRepo(nd.worker),
 		Recorder:     nd.histories(t),
 		Tries:        postgres.NewTransferRepo(nd.worker),
+		Restores:     postgres.NewTransferRepo(nd.worker),
 		Copies:       postgres.NewBackupRepo(nd.worker),
 		Keys:         postgres.NewRecoveryKeyRepo(nd.worker),
 		Library:      nd.self.Backend,

@@ -12,11 +12,13 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
@@ -622,4 +624,177 @@ func TestAPutTryWithAReusedAttemptIdIsRefused(t *testing.T) {
 		_, found := store.storedTry(t, reused.AccountID, reused.KeyEpoch)
 		require.False(t, found, name)
 	}
+}
+
+// restoredShare is a sealed share of the try, its sealed bytes and own
+// public share standing in as bytes the repository does not read.
+func (s *transferStore) restoredShare(try transfer.Try, marker byte) transfer.RestoredShare {
+	return transfer.RestoredShare{
+		AccountID: try.AccountID, KeyEpoch: try.KeyEpoch, AttemptID: try.AttemptID, Seat: try.OwnSeat,
+		Suite: "suite", BackendVersion: "backend",
+		Sealed: secret.Sealed{
+			KDFVersion: 1, WrappedDEK: fixedBytes(marker, 40), DEKNonce: fixedBytes(marker, 12),
+			Nonce: fixedBytes(marker, 12), Ciphertext: fixedBytes(marker, 64),
+		},
+		OwnPublicShare: fixedBytes(marker, 33), StoredAt: s.now,
+	}
+}
+
+func (s *transferStore) putRestored(t *testing.T, share transfer.RestoredShare) error {
+	t.Helper()
+
+	return s.do(t, func(ctx context.Context) error { return s.tries.PutRestored(ctx, share) })
+}
+
+func (s *transferStore) attest(t *testing.T, try transfer.Try) {
+	t.Helper()
+
+	require.NoError(t, s.do(t, func(ctx context.Context) error {
+		written, err := s.tries.Attest(ctx, try.AccountID, try.KeyEpoch, try.AttemptID,
+			transfer.Signed{Canonical: []byte("attestation"), IdentitySignature: fixedBytes(0x5b, 64)}, s.now)
+		require.True(t, written)
+
+		return err
+	}))
+}
+
+func (s *transferStore) restored(t *testing.T, accountID ids.AccountID) (*transfer.RestoredShare, bool) {
+	t.Helper()
+
+	share, found, err := s.tries.Restored(t.Context(), accountID)
+	require.NoError(t, err)
+
+	return share, found
+}
+
+// An account holds one restored share. A later one replaces it, and the try
+// the replaced share belonged to loses its attestation with it, so no
+// attestation outlives its share; the share reads back as it was stored.
+func TestARestoredShareReplacesTheAccountsPreviousOne(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	accountID := newAccountID()
+	first := store.try(accountID, 1, "first", transfer.RoleNew)
+	second := store.try(accountID, 2, "second", transfer.RoleNew)
+	require.True(t, store.putTry(t, first))
+	require.True(t, store.putTry(t, second))
+
+	store.attest(t, first)
+	require.NoError(t, store.putRestored(t, store.restoredShare(first, 0x11)))
+
+	stored, found := store.restored(t, accountID)
+	require.True(t, found)
+	require.Equal(t, store.restoredShare(first, 0x11), *stored)
+
+	store.attest(t, second)
+	require.NoError(t, store.putRestored(t, store.restoredShare(second, 0x22)))
+
+	stored, found = store.restored(t, accountID)
+	require.True(t, found)
+	require.Equal(t, second.KeyEpoch, stored.KeyEpoch)
+	var rows int
+	require.NoError(t, store.owner.QueryRow(t.Context(), "SELECT count(*) FROM restored_shares").Scan(&rows))
+	require.Equal(t, 1, rows)
+
+	replaced, found := store.storedTry(t, accountID, 1)
+	require.True(t, found, "the try of the replaced share was deleted")
+	require.Nil(t, replaced.Attestation, "the try of the replaced share kept its attestation")
+
+	kept, found := store.storedTry(t, accountID, 2)
+	require.True(t, found)
+	require.NotNil(t, kept.Attestation, "the try of the stored share lost its attestation")
+}
+
+// A share names its try's attempt: one for an attempt no try of the account
+// and epoch holds stores nothing.
+func TestARestoredShareOfNoStoredTryIsRefused(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	value := store.try(newAccountID(), 1, "stored", transfer.RoleNew)
+	require.True(t, store.putTry(t, value))
+
+	other := value
+	other.AttemptID = ids.AttemptID(newAccountID().UUID())
+
+	require.ErrorIs(t, store.putRestored(t, store.restoredShare(other, 0x33)), transfer.ErrTryGone)
+
+	_, found := store.restored(t, value.AccountID)
+	require.False(t, found)
+}
+
+// A restored share belongs to its try: an abort, the end of the window and
+// a replacement of the try each take it with the try.
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one store, each with an account of its own.
+func TestARestoredShareGoesWithItsTry(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+
+	for name, drop := range map[string]func(t *testing.T, value transfer.Try){
+		"an abort": func(t *testing.T, value transfer.Try) {
+			t.Helper()
+
+			require.NoError(t, store.do(t, func(ctx context.Context) error {
+				deleted, err := store.tries.DeleteAborted(ctx, value.AttemptID, value.AccountID, value.ManifestHash)
+				require.True(t, deleted)
+
+				return err
+			}))
+		},
+		"the sweep": func(t *testing.T, value transfer.Try) {
+			t.Helper()
+
+			swept, err := store.tries.ExpireSweep(t.Context(), value.ExpiresAt, 10)
+			require.NoError(t, err)
+			require.Positive(t, swept)
+		},
+		"a replacement": func(t *testing.T, value transfer.Try) {
+			t.Helper()
+
+			require.NoError(t, store.do(t, func(ctx context.Context) error {
+				return store.tries.DeleteTry(ctx, value.AccountID, value.KeyEpoch)
+			}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			value := store.try(newAccountID(), 1, name, transfer.RoleNew)
+			require.True(t, store.putTry(t, value))
+			require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x44)))
+
+			drop(t, value)
+
+			_, found := store.restored(t, value.AccountID)
+			require.False(t, found, "the share outlived its try")
+		})
+	}
+}
+
+// The down refuses while a share is stored: the share exists nowhere else
+// on the node.
+func TestTheRestoredSharesDownRefusesWhileAShareExists(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	value := store.try(newAccountID(), 1, "held", transfer.RoleNew)
+	require.True(t, store.putTry(t, value))
+	require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x55)))
+
+	err := inRollback(t, store.owner, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), downSQL(t, "000035_create_restored_shares"))
+
+		return err
+	})
+	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+
+	require.NoError(t, inRollback(t, store.owner, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), "DELETE FROM restored_shares")
+		require.NoError(t, err)
+
+		_, err = tx.Exec(t.Context(), downSQL(t, "000035_create_restored_shares"))
+
+		return err
+	}), "the down of an empty table must run")
 }

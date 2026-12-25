@@ -36,6 +36,7 @@ type Transfers struct {
 	histories    HistoryStore
 	recorder     *Histories
 	tries        TryStore
+	restores     RestoreStore
 	copies       CopyStore
 	keys         KeyStore
 	library      Library
@@ -59,6 +60,9 @@ type TransfersParams struct {
 	// account the node holds no state of, when that is the try's base.
 	Recorder *Histories
 	Tries    TryStore
+	// Restores keeps the attestations and the shares the node restored as a
+	// seat's new holder.
+	Restores RestoreStore
 	// Copies and Keys are the backup copies and the recovery keys the node
 	// holds; Library and Custody decrypt and seal an issuer's part with them.
 	Copies   CopyStore
@@ -86,6 +90,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Histories == nil, "the history store"},
 		{p.Recorder == nil, "the history recorder"},
 		{p.Tries == nil, "the try store"},
+		{p.Restores == nil, "the restore store"},
 		{p.Copies == nil, "the copy store"},
 		{p.Keys == nil, "the recovery key store"},
 		{p.Library == nil, "the MPC library"},
@@ -104,7 +109,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 	return &Transfers{
 		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, accounts: p.Accounts,
 		certificates: p.Certificates, histories: p.Histories, recorder: p.Recorder, tries: p.Tries,
-		copies: p.Copies, keys: p.Keys, library: p.Library, custody: p.Custody,
+		restores: p.Restores, copies: p.Copies, keys: p.Keys, library: p.Library, custody: p.Custody,
 		settings: p.Settings, auditor: p.Auditor, audits: p.Audits, signer: p.Signer, now: p.Now,
 	}, nil
 }
