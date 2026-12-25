@@ -213,6 +213,13 @@ func isUnsupportedPayload(name protoreflect.Name) bool {
 // A vault revision frame whose reaction answers nothing and fails nothing --
 // a frame handled as ignored -- releases its key and sends nothing: the same
 // frame later is worked again, and the session never answers either.
+//
+// The fake counts the notice as worked inside its reaction, before the
+// strand returns and the queue releases the key, and the same notice offered
+// while its key is held merges into the one being worked, by design. So the
+// second notice is pushed again, as a hub repeats what is still due, until it
+// is worked: a key that was never released would leave the count at one
+// however often it is pushed.
 func TestAVaultFrameHandledWithNoAnswerSendsNothingAndReleasesItsKey(t *testing.T) {
 	t.Parallel()
 
@@ -232,10 +239,20 @@ func TestAVaultFrameHandledWithNoAnswerSendsNothingAndReleasesItsKey(t *testing.
 		Notice: &pairing.VaultNotice{ManifestCanonical: []byte("a version"), Outcome: pairing.NoticeOutcomeProposed},
 	}}
 
-	for round := 1; round <= 2; round++ {
+	stream.push(t, notice)
+	require.Eventually(t, func() bool { return self.controls.finishedCount() == 1 },
+		patience, tick/2, "the notice was not worked")
+
+	deadline := time.After(patience)
+
+	for self.controls.finishedCount() < 2 {
 		stream.push(t, notice)
-		require.Eventually(t, func() bool { return self.controls.finishedCount() == round },
-			patience, tick/2, "the notice was not worked %d times", round)
+
+		select {
+		case <-time.After(5 * tick):
+		case <-deadline:
+			t.Fatal("the same notice was never worked again: its key was not released")
+		}
 	}
 
 	require.Never(t, func() bool { return countFrames(stream, pairing.SignerFrameError) > 0 },
