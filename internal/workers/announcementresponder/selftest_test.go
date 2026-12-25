@@ -765,8 +765,39 @@ func TestAnUndecodableChallengeStaysInsideTheDropLogBudget(t *testing.T) {
 
 	for _, line := range lines {
 		require.Contains(t, line, string(transfer.ReasonChallengeInvalid))
+		require.Contains(t, line, `"level":"warn"`, "an undecodable challenge is not a warning to the operator")
 		require.NotContains(t, line, "not a challenge", "a line names the frame's bytes")
 	}
+}
+
+// Undecodable challenges are counted apart from the requests of transfer
+// tries left unanswered: after a flood of them, the next try's request left
+// unanswered still gets its line.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAFloodOfUndecodableChallengesLeavesTheTryDropLog(t *testing.T) {
+	logs := captureLog(t)
+
+	h := newRestoreHarness(t)
+	sample := newFixture(t)
+
+	for range 2000 {
+		control := sample.tryControl(attemptID(t))
+		control.Canonical = []byte("not a challenge")
+
+		require.Nil(t, h.announce(t, control), "an undecodable challenge was answered")
+	}
+
+	h.noneStored()
+	h.admitAs(func(workersannouncementresponder.TrySelfTestRequest) workersannouncementresponder.TrySelfTestAdmission {
+		return silentWith(transfer.ReasonTryNotYet)
+	})
+
+	require.Nil(t, h.announce(t, sample.tryControl(attemptID(t))))
+
+	lines := logs.dropLines()
+	require.Len(t, lines, 1, "a try's request left unanswered got no line after the flood")
+	require.Contains(t, lines[0], string(transfer.ReasonTryNotYet))
 }
 
 // ── routing by the binding ──────────────────────────────────────────────

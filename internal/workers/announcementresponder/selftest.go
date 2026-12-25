@@ -69,7 +69,8 @@ type TrySelfTestAdmission struct {
 // of the admission as well as the sessions a hub can start.
 //
 // selfTestDropLogBudget is how many requests left unanswered one process
-// describes in full; past it, every selfTestDropLogInterval-th is.
+// describes in full, for each kind selfTestDrops counts; past it, every
+// selfTestDropLogInterval-th is.
 const (
 	trySelfTestConcurrency  = 1
 	trySelfTestBudget       = 64
@@ -98,15 +99,21 @@ func (g selfTestGate) enter() bool {
 // leave gives back the place enter took.
 func (g selfTestGate) leave() { <-g }
 
-// selfTestDrops counts the self-test requests of transfer tries left
-// unanswered, for the budget of their log lines.
-type selfTestDrops struct{ seen atomic.Int64 }
+// selfTestDrops counts, for the budget of their log lines, two kinds of
+// requests left unanswered, each under a count of its own: the self-test
+// requests of transfer tries, and the activation requests whose challenge
+// does not decode. A flood of the second kind cannot spend the lines of the
+// first.
+type selfTestDrops struct {
+	seen        atomic.Int64
+	undecodable atomic.Int64
+}
 
 // drop logs a request left unanswered within the budget, naming the reason
 // and nothing the frame carried: a hub can send such requests as often as it
 // likes.
 func (d *selfTestDrops) drop(reason transfer.Reason) {
-	count, speak := d.count()
+	count, speak := within(&d.seen)
 	if !speak {
 		return
 	}
@@ -115,24 +122,27 @@ func (d *selfTestDrops) drop(reason transfer.Reason) {
 		Msg("a self-test request of a transfer try was left unanswered")
 }
 
-// undecodable logs, within the same budget, an activation request whose
-// challenge does not decode. Such a request names neither its account nor
-// its key epoch, so it is one of the account's own self-test or of a try's
-// alike, and a hub can send it as often as it likes.
-func (d *selfTestDrops) undecodable() {
-	count, speak := d.count()
+// undecodableChallenge logs, within a budget of the same shape, an
+// activation request whose challenge does not decode. Such a request names
+// neither its account nor its key epoch, so it is one of the account's own
+// self-test or of a try's alike, and a hub can send it as often as it likes.
+// It is a warning: an honest hub never sends one, so an operator should see
+// that the hub does.
+func (d *selfTestDrops) undecodableChallenge() {
+	count, speak := within(&d.undecodable)
 	if !speak {
 		return
 	}
 
-	log.Info().Str("reason", string(transfer.ReasonChallengeInvalid)).Int64("seen_so_far", count).
+	log.Warn().Str("reason", string(transfer.ReasonChallengeInvalid)).Int64("seen_so_far", count).
 		Msg("an activation request whose challenge does not decode was left unanswered")
 }
 
-// count counts one request left unanswered, reporting whether the budget
-// lets its line be written.
-func (d *selfTestDrops) count() (int64, bool) {
-	count := d.seen.Add(1)
+// within counts one request on seen, reporting the running total and
+// whether the budget lets its line be written: the first
+// selfTestDropLogBudget, then every selfTestDropLogInterval-th.
+func within(seen *atomic.Int64) (int64, bool) {
+	count := seen.Add(1)
 
 	return count, count <= selfTestDropLogBudget || count%selfTestDropLogInterval == 0
 }

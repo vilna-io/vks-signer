@@ -304,7 +304,7 @@ func New(deps Dependencies) *Worker {
 		transferFaults:   atomic.Int64{},
 		selfTestGate:     newSelfTestGate(),
 		selfTestWindow:   newFrameWindow(trySelfTestBudget, trySelfTestInterval),
-		selfTestDrops:    selfTestDrops{seen: atomic.Int64{}},
+		selfTestDrops:    selfTestDrops{seen: atomic.Int64{}, undecodable: atomic.Int64{}},
 	}
 }
 

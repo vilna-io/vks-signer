@@ -418,8 +418,8 @@ func (w *Worker) runDKGAttempt(
 //
 // A challenge that does not decode names no account and no epoch to judge
 // or answer it under, on either path: it is left unanswered, like every
-// request the node cannot judge, and logged within the drop log's budget,
-// since a hub can send it as often as it likes.
+// request the node cannot judge, and logged as a warning within a budget of
+// its own, since a hub can send it as often as it likes.
 func (w *Worker) activationRequest(
 	ctx context.Context,
 	frame announcement,
@@ -427,7 +427,7 @@ func (w *Worker) activationRequest(
 ) (*pairing.SignerFrame, error) {
 	challenge, err := artifacts.DecodeActivationChallenge(frame.Canonical)
 	if err != nil {
-		w.selfTestDrops.undecodable()
+		w.selfTestDrops.undecodableChallenge()
 
 		//nolint:nilerr,nilnil // bytes the hub sent that name nothing to answer under are no failure of the node.
 		return nil, nil
