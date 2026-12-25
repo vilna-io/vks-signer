@@ -219,8 +219,12 @@ func (a trySelfTests) Fail(
 
 // adoptedAttempts is the attempts the relay answers for when this process
 // is not running them: the ceremony attempts first, then the self-tests of
-// transfer tries. A self-test never takes an id a ceremony attempt holds, so
-// an id both name was a ceremony's first, and its row is the one answered.
+// transfer tries. The rule holds one way only: a self-test never takes an id
+// a ceremony attempt holds, but a ceremony attempt is adopted without reading
+// the self-tests, so it can later take an id a self-test holds. From then on
+// the ceremony's row is the one read for that id, and a later run of the
+// self-test is answered, or refused once that row has ended, by it. Both
+// attempts are the hub's own, and neither reaches the other's key material.
 type adoptedAttempts struct {
 	ceremonies workersannouncementresponder.AdoptedAttempts
 	selfTests  workersannouncementresponder.AdoptedAttempts
