@@ -143,9 +143,10 @@ JOIN transfer_self_tests
 WHERE transfer_self_tests.attempt_id = sqlc.arg('attempt_id');
 
 -- A take counts one self-test of the account and key epoch and returns the
--- count; no row means the count is at its cap. A count whose window ended
--- and the sweep has not deleted yet counts as absent: it starts again at
--- one with the window of the try that took it.
+-- count; no row means the count is at its cap. A count whose end has
+-- passed and the sweep has not deleted yet counts as absent: it starts again
+-- at one with expires_at, the count's own end, thirty days from this take,
+-- whatever the window of the try that took it.
 -- name: TransferSelfTestCountTake :one
 INSERT INTO transfer_self_test_counts (account_id, key_epoch, started, expires_at, updated_at)
 VALUES (sqlc.arg('account_id'), sqlc.arg('key_epoch'), 1, sqlc.arg('expires_at'), sqlc.arg('now'))
@@ -160,7 +161,7 @@ WHERE transfer_self_test_counts.expires_at <= sqlc.arg('now')
 RETURNING started;
 
 -- The self-tests counted for the account and key epoch; a count whose
--- window ended counts none, as a take treats it.
+-- end has passed counts none, as a take treats it.
 -- name: TransferSelfTestCountStarted :one
 SELECT COALESCE((
     SELECT started
@@ -170,7 +171,7 @@ SELECT COALESCE((
       AND expires_at > sqlc.arg('now')
 ), 0)::integer AS started;
 
--- One call deletes at most batch_limit counts whose window ended, the
+-- One call deletes at most batch_limit counts whose end has passed, the
 -- longest overdue first. Rows another transaction holds are left for the
 -- next call, so a unit that takes a count never waits on the sweep.
 -- name: TransferSelfTestCountDeleteExpired :execrows

@@ -239,7 +239,8 @@ type HubSessionConfig struct {
 // ExpirySweepConfig configures the signer process's expiry sweep: the periodic
 // pass that moves every transaction intent and vault invitation whose window
 // closed without a decision to expired, and deletes every transfer try whose
-// manifest window ended. The sweep is idempotent and safe to run
+// manifest window ended and every count of transfer self-tests whose end has
+// passed. The sweep is idempotent and safe to run
 // from several processes, so none of these bounds is a correctness setting.
 type ExpirySweepConfig struct {
 	// Interval is the pause between two sweeps. It is also how late a lapsed

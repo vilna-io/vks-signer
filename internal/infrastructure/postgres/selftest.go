@@ -22,7 +22,7 @@ import (
 // per try and quorum and at most one live per try, and the count of
 // self-tests per account and key epoch. A self-test belongs to its try and
 // is deleted with it; a count outlives its tries until the sweep deletes it
-// after its window.
+// after its end.
 //
 // Put, the lock and TakeCount run inside the caller's unit, after the
 // caller locked the try's vault row and the try; the lifecycle writes, the
@@ -278,7 +278,7 @@ func (r *SelfTestRepo) TryOf(ctx context.Context, attemptID ids.AttemptID) (*tra
 
 // TakeCount counts one self-test of the account at the key epoch and
 // reports whether it did: false when the count is at limit. A count whose
-// window ended by now counts as absent and starts again at one with
+// end has passed by now counts as absent and starts again at one with
 // expiresAt; a count that does not exist starts at one with expiresAt.
 func (r *SelfTestRepo) TakeCount(
 	ctx context.Context, accountID ids.AccountID, keyEpoch uint64, limit int32, expiresAt, now time.Time,
@@ -304,7 +304,7 @@ func (r *SelfTestRepo) TakeCount(
 }
 
 // Started reads how many self-tests of the account at the key epoch the
-// count holds at now: none when there is no count or its window ended by
+// count holds at now: none when there is no count or its end has passed by
 // now, as TakeCount treats it.
 func (r *SelfTestRepo) Started(
 	ctx context.Context, accountID ids.AccountID, keyEpoch uint64, now time.Time,
@@ -324,7 +324,7 @@ func (r *SelfTestRepo) Started(
 	return started, nil
 }
 
-// ExpireSweep deletes at most limit counts whose window ended by now, the
+// ExpireSweep deletes at most limit counts whose end has passed by now, the
 // longest overdue first, and reports how many it deleted. A count another
 // unit holds is left for the next call; the caller repeats while a batch
 // comes back full.

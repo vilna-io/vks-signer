@@ -53,7 +53,7 @@ type TransferSelfTestCountDeleteExpiredParams struct {
 	BatchLimit int64              `db:"batch_limit"`
 }
 
-// One call deletes at most batch_limit counts whose window ended, the
+// One call deletes at most batch_limit counts whose end has passed, the
 // longest overdue first. Rows another transaction holds are left for the
 // next call, so a unit that takes a count never waits on the sweep.
 func (q *Queries) TransferSelfTestCountDeleteExpired(ctx context.Context, db DBTX, arg TransferSelfTestCountDeleteExpiredParams) (int64, error) {
@@ -81,7 +81,7 @@ type TransferSelfTestCountStartedParams struct {
 }
 
 // The self-tests counted for the account and key epoch; a count whose
-// window ended counts none, as a take treats it.
+// end has passed counts none, as a take treats it.
 func (q *Queries) TransferSelfTestCountStarted(ctx context.Context, db DBTX, arg TransferSelfTestCountStartedParams) (int32, error) {
 	row := db.QueryRow(ctx, transferSelfTestCountStarted, arg.AccountID, arg.KeyEpoch, arg.Now)
 	var started int32
@@ -112,9 +112,10 @@ type TransferSelfTestCountTakeParams struct {
 }
 
 // A take counts one self-test of the account and key epoch and returns the
-// count; no row means the count is at its cap. A count whose window ended
-// and the sweep has not deleted yet counts as absent: it starts again at
-// one with the window of the try that took it.
+// count; no row means the count is at its cap. A count whose end has
+// passed and the sweep has not deleted yet counts as absent: it starts again
+// at one with expires_at, the count's own end, thirty days from this take,
+// whatever the window of the try that took it.
 func (q *Queries) TransferSelfTestCountTake(ctx context.Context, db DBTX, arg TransferSelfTestCountTakeParams) (int32, error) {
 	row := db.QueryRow(ctx, transferSelfTestCountTake,
 		arg.AccountID,
