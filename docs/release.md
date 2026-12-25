@@ -45,6 +45,8 @@ SELECT count(*) FROM restored_shares;
 
 A key attestation and a restored share go with their try: the try is deleted at an abort that names it, when another try of the same account and key epoch replaces it, and by the expiry sweep once its manifest's window has ended; a later restore of the account replaces the share, and clears the attestations of the try it belonged to. Once no try holds either, every down runs. The downs of 000034 and 000033 drop the tries, their answers and the history, which the Hub can open and send again.
 
+If a down step refuses anyway, its transaction is rolled back and the schema still holds that migration, but the migration ledger already reads the version below it as dirty: `35 (dirty)` after a refusal of 000036, `34 (dirty)` after a refusal of 000035. The downs that ran before it, from 000039, stay done. Every later `up` or `down` refuses while the ledger is dirty. End the cause of the refusal first: the try goes as described above. Then record the version the schema really holds, `mise run migrate -- force 36` (or `force 35`), or `/app/migrate` with the same `force` from the image, and step down again. Do not force the number the dirty ledger shows: the schema would keep the refused migration under a ledger that says it is gone, and a later `up` would fail on it.
+
 ## Manual image release
 
 Run the **Release image** workflow manually with a candidate version such as

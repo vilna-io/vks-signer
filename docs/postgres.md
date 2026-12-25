@@ -247,7 +247,9 @@ account (the primary key), referencing its try and deleted with it (`ON
 DELETE CASCADE`). A restored share is never stored in `key_material`. The
 signer capability has SELECT, INSERT and DELETE; a share is never rewritten.
 Its down refuses while any restored share is stored, since such a share
-exists nowhere else on the node.
+exists nowhere else on the node. A refused down leaves the ledger dirty one
+version below the schema; [the release
+notes](release.md#upgrading-to-share-restore) give the recovery.
 
 Named checks bound what these tables store: a manifest to 1 to 2048 bytes,
 a part or a refusal to 1 to 8192 bytes, an attestation to at most 2048
@@ -266,7 +268,9 @@ bytes) and the time it was stored. The check
 none, and that a try of role `new` holds one only beside its restore
 attestation. The signer capability has UPDATE on the three columns. Its down
 refuses while any try holds a key attestation, since the Hub holds its bytes
-and a signature made again would differ from them.
+and a signature made again would differ from them. A refused down leaves the
+ledger dirty one version below the schema; [the release
+notes](release.md#upgrading-to-share-restore) give the recovery.
 
 Migration 000037 adds `own_public_shares`, the public part of the node's own
 share of an account at a key epoch (33 bytes), one row per account and key
@@ -504,7 +508,10 @@ and original data directory, preserve owner UID 65532 and directory mode 0700,
 and check the retained migration ledger before starting the worker and then API.
 Do not create a replacement master key or initialize a new identity over restored
 encrypted material. Reapply migrations only through the supported upgrade path;
-a dirty ledger requires investigation rather than forcing a version.
+a dirty ledger requires investigation rather than forcing a version. The one
+exception is a down step that refused: its ledger is forced to the version the
+schema still holds, as [the release notes](release.md#upgrading-to-share-restore)
+describe.
 
 Keep the original installation fenced during recovery so two copies cannot run
 with the same identity. Validate readiness and authenticated management access
