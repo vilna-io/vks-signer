@@ -441,6 +441,14 @@ func (*Encoder) CopyOfSeat(accountID ids.AccountID, seat string) sqlc.BackupCopy
 	return sqlc.BackupCopyExistsForSeatParams{AccountID: accountID.UUID(), Seat: seat}
 }
 
+// CopiesForInventory names the copies of an account the node holds under a
+// vault.
+func (*Encoder) CopiesForInventory(
+	vaultID ids.VaultID, accountID ids.AccountID,
+) sqlc.BackupCopySelectForInventoryParams {
+	return sqlc.BackupCopySelectForInventoryParams{AccountID: accountID.UUID(), VaultID: vaultID.UUID()}
+}
+
 // RecoveryKeyByIssue names one of the node's own recovery keys of a vault.
 // An issue past the range of a bigint is a storage failure: no key is
 // stored under one.

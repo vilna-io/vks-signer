@@ -123,8 +123,11 @@ type session struct {
 	// restoreRefusals counts the transfer frames -- try aborts and restore
 	// frames -- refused, failed or over a budget at their stage, on a plane
 	// of their own: a flood of them must not silence the first refusal of a
-	// round, nor the reverse.
-	restoreRefusals atomic.Int64
+	// round, nor the reverse. inventoryRefusals counts the inventory
+	// requests left unlisted or failed at their stage the same way: a hub
+	// asks for lists in bulk, so a flood of them must silence neither.
+	restoreRefusals   atomic.Int64
+	inventoryRefusals atomic.Int64
 
 	// refusals is the session-scope refusalMemory: a reconnect forgets it,
 	// which costs one re-run per control per session and no more.
@@ -938,38 +941,39 @@ func (s *Supervisor) newSession(
 	announced string,
 ) *session {
 	sess := &session{
-		stream:           stream,
-		config:           s.deps.Config,
-		control:          newControlQueue(s.deps.Config.ControlQueueCapacity),
-		mpc:              newMPCQueue(s.deps.Config.MPCQueueCapacity),
-		outbound:         make(chan outbound, s.deps.Config.ControlQueueCapacity),
-		signerID:         metadata.SignerID,
-		controlReactions: s.deps.Control,
-		mpcReactions:     s.deps.MPC,
-		vaultSessions:    s.deps.Vault,
-		backupSessions:   s.deps.Backup,
-		backup:           newBackupQueue(s.deps.Config.BackupQueueCapacity),
-		backupAnnounced:  s.deps.Announcement.AnnouncesShareBackups(),
-		restoreAnnounced: s.deps.Announcement.AnnouncesShareRestore(),
-		generation:       generationOf(pinned),
-		settings:         s.deps.Settings,
-		announcedName:    announced,
-		lastInbound:      atomic.Int64{},
-		admission:        atomic.Uint64{},
-		envelopeRefusals: atomic.Int64{},
-		controlRefusals:  atomic.Int64{},
-		unknownFrames:    atomic.Int64{},
-		ignoredErrors:    atomic.Int64{},
-		backupDrops:      atomic.Int64{},
-		backupRefusals:   atomic.Int64{},
-		restoreRefusals:  atomic.Int64{},
-		refusals:         refusalMemory{mu: sync.Mutex{}, answers: nil},
-		sendLease:        make(chan struct{}, 1),
-		cancel:           cancel,
-		clock:            s.clock,
-		runner:           s.runner,
-		attached:         make(chan workersannouncementresponder.Attachment, 1),
-		paced:            make(chan outbound),
+		stream:            stream,
+		config:            s.deps.Config,
+		control:           newControlQueue(s.deps.Config.ControlQueueCapacity),
+		mpc:               newMPCQueue(s.deps.Config.MPCQueueCapacity),
+		outbound:          make(chan outbound, s.deps.Config.ControlQueueCapacity),
+		signerID:          metadata.SignerID,
+		controlReactions:  s.deps.Control,
+		mpcReactions:      s.deps.MPC,
+		vaultSessions:     s.deps.Vault,
+		backupSessions:    s.deps.Backup,
+		backup:            newBackupQueue(s.deps.Config.BackupQueueCapacity),
+		backupAnnounced:   s.deps.Announcement.AnnouncesShareBackups(),
+		restoreAnnounced:  s.deps.Announcement.AnnouncesShareRestore(),
+		generation:        generationOf(pinned),
+		settings:          s.deps.Settings,
+		announcedName:     announced,
+		lastInbound:       atomic.Int64{},
+		admission:         atomic.Uint64{},
+		envelopeRefusals:  atomic.Int64{},
+		controlRefusals:   atomic.Int64{},
+		unknownFrames:     atomic.Int64{},
+		ignoredErrors:     atomic.Int64{},
+		backupDrops:       atomic.Int64{},
+		backupRefusals:    atomic.Int64{},
+		restoreRefusals:   atomic.Int64{},
+		inventoryRefusals: atomic.Int64{},
+		refusals:          refusalMemory{mu: sync.Mutex{}, answers: nil},
+		sendLease:         make(chan struct{}, 1),
+		cancel:            cancel,
+		clock:             s.clock,
+		runner:            s.runner,
+		attached:          make(chan workersannouncementresponder.Attachment, 1),
+		paced:             make(chan outbound),
 	}
 
 	sess.admission.Store(sessionOpen)

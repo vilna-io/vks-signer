@@ -70,12 +70,24 @@ func (k *fakeKeys) newestCalls() int {
 }
 
 // fakeRounds is the backup rounds as the plane sees them: the classes that
-// reached each stage and the outcome each stage answers.
+// reached each stage and the outcome each stage answers, and the inventory
+// requests that reached the rounds with what they answer.
 type fakeRounds struct {
 	mu      sync.Mutex
 	reached []string
 	answer  backup.Outcome
 	err     error
+
+	asked  []inventoryAsk
+	list   *pairing.InventoryList
+	reason transfer.Reason
+}
+
+// inventoryAsk is the vault and account an inventory request reached the
+// rounds with.
+type inventoryAsk struct {
+	vaultID   ids.VaultID
+	accountID ids.AccountID
 }
 
 func (r *fakeRounds) Start(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
@@ -88,6 +100,24 @@ func (r *fakeRounds) Verify(context.Context, pairing.BackupFrame) (backup.Outcom
 
 func (r *fakeRounds) Confirm(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
 	return r.record("Confirm")
+}
+
+func (r *fakeRounds) Inventory(
+	_ context.Context, vaultID ids.VaultID, accountID ids.AccountID,
+) (*pairing.InventoryList, transfer.Reason, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.asked = append(r.asked, inventoryAsk{vaultID: vaultID, accountID: accountID})
+
+	return r.list, r.reason, r.err
+}
+
+func (r *fakeRounds) inventories() []inventoryAsk {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	return append([]inventoryAsk(nil), r.asked...)
 }
 
 func (r *fakeRounds) record(stage string) (backup.Outcome, error) {
@@ -801,4 +831,145 @@ func (c *stepClock) advance(by time.Duration) {
 	defer c.mu.Unlock()
 
 	c.instant = c.instant.Add(by)
+}
+
+// inventoryRequest is the hub's request for the copies of a fresh account
+// of a fresh vault.
+func inventoryRequest() pairing.BackupFrame {
+	return pairing.BackupFrame{
+		Class:     pairing.BackupClassInventoryRequest,
+		VaultID:   ids.VaultID(uuid.New()),
+		AccountID: ids.AccountID(uuid.New()),
+	}
+}
+
+// inventoryPlane is a plane under a build that announces share backups and
+// not share restore, listing copies through rounds on the clock now.
+func inventoryPlane(rounds *fakeRounds, now func() time.Time) *workersannouncementresponder.BackupPlane {
+	return workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
+		Announced: true, Restore: false, Rounds: rounds, Keys: &fakeKeys{}, Transfers: new(fakeTransfers),
+		Restores: &fakeRestores{}, Now: now,
+	})
+}
+
+// An inventory request reaches the rounds with the vault and account it
+// names, whether or not the build announces share restore, and is answered
+// as its outcome says: a list as the backup inventory, sent as the rounds
+// read it; no list for an account the node lists nothing of, with the
+// reason as the verdict; and nothing beside the node's own failure, which
+// is not a refusal.
+func TestAnInventoryIsAnsweredAsItsOutcomeSays(t *testing.T) {
+	t.Parallel()
+
+	frame := inventoryRequest()
+	list := &pairing.InventoryList{
+		VaultID:   frame.VaultID,
+		AccountID: frame.AccountID,
+		Backups: []pairing.InventoryEntry{
+			{Seat: "urn:vks:seat:" + uuid.NewString(), BackupHash: "sha256:" + hostileHex},
+		},
+	}
+
+	rounds := &fakeRounds{list: list}
+	answer, verdict, err := inventoryPlane(rounds, time.Now).Attach((&backupLink{}).link()).Handle(t.Context(), frame)
+	require.NoError(t, err)
+	require.Equal(t, pairing.FrameVerdict{}, verdict)
+	require.NotNil(t, answer)
+	require.Equal(t, pairing.SignerFrameBackupInventory, answer.Kind)
+	require.Same(t, list, answer.Inventory)
+	require.Equal(t, []inventoryAsk{{vaultID: frame.VaultID, accountID: frame.AccountID}}, rounds.inventories())
+
+	for _, reason := range []transfer.Reason{transfer.ReasonNotMember, transfer.ReasonInventoryTooLarge} {
+		silent := &fakeRounds{reason: reason}
+		answer, verdict, err = inventoryPlane(
+			silent,
+			time.Now,
+		).Attach((&backupLink{}).link()).
+			Handle(t.Context(), frame)
+		require.NoError(t, err)
+		require.Nil(t, answer, "an inventory left unlisted for %s was answered", reason)
+		require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: reason.String()}, verdict)
+	}
+
+	failing := &fakeRounds{err: errors.New("the node's own failure")}
+	answer, verdict, err = inventoryPlane(failing, time.Now).Attach((&backupLink{}).link()).Handle(t.Context(), frame)
+	require.Error(t, err)
+	require.Nil(t, answer, "an inventory was answered beside the node's own failure")
+	require.Equal(t, pairing.FrameVerdict{}, verdict)
+}
+
+// The node hands the rounds at most 128 inventory requests within
+// backup.InventoryInterval, whatever session they arrive on: the rest are
+// dropped unanswered as inventory_too_soon and never read anything, and a
+// later session starts from what the earlier ones spent. Restore frames are
+// counted apart, and the budget comes back once the interval has passed.
+func TestTheInventoryBudgetBoundsASession(t *testing.T) {
+	t.Parallel()
+
+	clock := newStepClock()
+	rounds := &fakeRounds{list: &pairing.InventoryList{}}
+	restores := &fakeRestores{outcome: transfer.Outcome{Part: &transfer.Signed{Canonical: []byte("stored")}}}
+	plane := workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
+		Announced: true, Restore: true, Rounds: rounds, Keys: &fakeKeys{}, Transfers: new(fakeTransfers),
+		Restores: restores, Now: clock.now,
+	})
+	session := plane.Attach((&backupLink{}).link())
+
+	const budget = 128
+
+	for range budget {
+		answer, _, err := session.Handle(t.Context(), inventoryRequest())
+		require.NoError(t, err)
+		require.NotNil(t, answer)
+		clock.advance(time.Millisecond)
+	}
+
+	answer, verdict, err := session.Handle(t.Context(), inventoryRequest())
+	require.NoError(t, err)
+	require.Nil(t, answer, "a request past the budget was answered")
+	require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: transfer.ReasonInventoryTooSoon.String()}, verdict)
+	require.Len(t, rounds.inventories(), budget, "a request past the budget reached the rounds")
+
+	answer, _, err = session.Handle(t.Context(), restoreRequest())
+	require.NoError(t, err)
+	require.NotNil(t, answer, "a restore request was counted against the inventory budget")
+
+	later := plane.Attach((&backupLink{}).link())
+	answer, verdict, err = later.Handle(t.Context(), inventoryRequest())
+	require.NoError(t, err)
+	require.Nil(t, answer, "a later session started with a fresh budget")
+	require.Equal(t, transfer.ReasonInventoryTooSoon.String(), verdict.Reason)
+
+	clock.advance(backup.InventoryInterval)
+
+	answer, _, err = later.Handle(t.Context(), inventoryRequest())
+	require.NoError(t, err)
+	require.NotNil(t, answer, "the budget did not come back once the interval passed")
+}
+
+// A request naming no vault or no account is the plane's own failure, as
+// no decoder hands one on, and costs the budget nothing.
+func TestAnInventoryRequestWithoutItsIDsSpendsNoBudget(t *testing.T) {
+	t.Parallel()
+
+	rounds := &fakeRounds{list: &pairing.InventoryList{}}
+	session := inventoryPlane(rounds, newStepClock().now).Attach((&backupLink{}).link())
+
+	for range 200 {
+		for _, frame := range []pairing.BackupFrame{
+			{Class: pairing.BackupClassInventoryRequest, AccountID: ids.AccountID(uuid.New())},
+			{Class: pairing.BackupClassInventoryRequest, VaultID: ids.VaultID(uuid.New())},
+		} {
+			answer, verdict, err := session.Handle(t.Context(), frame)
+			require.Error(t, err)
+			require.Nil(t, answer)
+			require.Equal(t, pairing.FrameVerdict{}, verdict)
+		}
+	}
+
+	require.Empty(t, rounds.inventories(), "a request without its ids reached the rounds")
+
+	answer, _, err := session.Handle(t.Context(), inventoryRequest())
+	require.NoError(t, err)
+	require.NotNil(t, answer, "requests without their ids spent the budget")
 }

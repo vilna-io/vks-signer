@@ -9,6 +9,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres/decode"
@@ -238,6 +239,26 @@ func (r *BackupRepo) HasCopyOfSeat(ctx context.Context, accountID ids.AccountID,
 	}
 
 	return found, nil
+}
+
+// CopiesForInventory reads the copies the node holds of the account under
+// vaultID, by seat and then round, at most one past what one inventory
+// lists: pairing.MaxInventoryEntries+1 entries mean the list would be cut
+// short. An account whose backup record names another vault, or that has no
+// record, has none.
+func (r *BackupRepo) CopiesForInventory(
+	ctx context.Context, vaultID ids.VaultID, accountID ids.AccountID,
+) ([]pairing.InventoryEntry, error) {
+	rows, err := r.sql.BackupCopySelectForInventory(
+		ctx,
+		r.Client(ctx),
+		r.encoder.CopiesForInventory(vaultID, accountID),
+	)
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the copies of an account")
+	}
+
+	return r.decoder.InventoryEntries(rows), nil
 }
 
 // RecordAttestation moves a started round to attested with the node's

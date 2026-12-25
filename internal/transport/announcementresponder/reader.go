@@ -240,7 +240,8 @@ func (s *session) takesBackups() bool { return s.backupSessions != nil && s.back
 
 // admitBackup hands one backup frame to the backup lane. A restore frame is
 // taken only while this session takes restores, and dropped without a word
-// otherwise, like every backup frame before share backups are announced. A
+// otherwise, like every backup frame before share backups are announced; an
+// inventory request belongs to share backups and is taken with them. A
 // frame the lane cannot take -- it is full, or the work it names is being
 // handled -- is dropped, and the hub repeats what is still due. The log
 // line is throttled with the lane's own budget (backupDrops) and names the

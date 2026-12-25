@@ -96,20 +96,21 @@ func (nd *node) rounds(t *testing.T, now func() time.Time, options ...roundsOpti
 	t.Helper()
 
 	params := backupservice.RoundsParams{
-		Manager:  postgres.NewManager(nd.worker),
-		Vaults:   postgres.NewVaultRepo(nd.worker),
-		Versions: postgres.NewVaultVersionRepo(nd.worker),
-		Keys:     postgres.NewRecoveryKeyRepo(nd.worker),
-		Backups:  postgres.NewBackupRepo(nd.worker),
-		Copies:   postgres.NewBackupRepo(nd.worker),
-		Results:  postgres.NewBackupRepo(nd.worker),
-		Accounts: newAccountReader(nd.worker),
-		Library:  nd.self.Backend,
-		Custody:  custody{custodian: nd.self.Custodian},
-		Signer:   nd.self.Custodian,
-		Auditor:  auditservice.NewChain(postgres.NewAuditEventRepo(nd.worker), nd.self.Custodian),
-		Chains:   chains(),
-		Now:      now,
+		Manager:   postgres.NewManager(nd.worker),
+		Vaults:    postgres.NewVaultRepo(nd.worker),
+		Versions:  postgres.NewVaultVersionRepo(nd.worker),
+		Keys:      postgres.NewRecoveryKeyRepo(nd.worker),
+		Backups:   postgres.NewBackupRepo(nd.worker),
+		Copies:    postgres.NewBackupRepo(nd.worker),
+		Results:   postgres.NewBackupRepo(nd.worker),
+		Inventory: postgres.NewBackupRepo(nd.worker),
+		Accounts:  newAccountReader(nd.worker),
+		Library:   nd.self.Backend,
+		Custody:   custody{custodian: nd.self.Custodian},
+		Signer:    nd.self.Custodian,
+		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(nd.worker), nd.self.Custodian),
+		Chains:    chains(),
+		Now:       now,
 	}
 
 	for _, option := range options {

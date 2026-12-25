@@ -20,6 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -738,6 +739,12 @@ func (refusingRounds) Confirm(context.Context, pairing.BackupFrame) (backup.Outc
 	return refusedRound(), nil
 }
 
+func (refusingRounds) Inventory(
+	context.Context, ids.VaultID, ids.AccountID,
+) (*pairing.InventoryList, transfer.Reason, error) {
+	return nil, transfer.ReasonNotMember, nil
+}
+
 func refusedRound() backup.Outcome {
 	return backup.Outcome{
 		Answer:  &backup.Signed{Canonical: []byte(hostileBytes), IdentitySignature: bytes.Repeat([]byte{4}, 64)},
@@ -814,13 +821,27 @@ func restoreRequestFrame() pairing.BackupFrame {
 	}
 }
 
-// Refusals of transfer frames and of round frames are logged within budgets
-// of their own: a flood of either never silences the first refusals of the
-// other on the same session.
+// inventoryRequestFrame is an inventory request of a fresh vault and
+// account.
+func inventoryRequestFrame() pairing.BackupFrame {
+	return pairing.BackupFrame{
+		Class:     pairing.BackupClassInventoryRequest,
+		VaultID:   ids.VaultID(uuid.New()),
+		AccountID: ids.AccountID(uuid.New()),
+	}
+}
+
+// Refusals of transfer frames, of round frames and of inventory requests are
+// logged within budgets of their own: a flood of any one kind never silences
+// the first refusals of the others on the same session.
 //
 //nolint:paralleltest // swaps the global zerolog writer.
-func TestRestoreAndRoundRefusalsHaveBudgetsOfTheirOwn(t *testing.T) {
-	for _, flood := range []string{"restore", "round"} {
+func TestRestoreRoundAndInventoryRefusalsHaveBudgetsOfTheirOwn(t *testing.T) {
+	kinds := map[string]func() pairing.BackupFrame{
+		"restore": restoreRequestFrame, "round": roundStart, "inventory": inventoryRequestFrame,
+	}
+
+	for flood, floodFrame := range kinds {
 		t.Run(flood, func(t *testing.T) {
 			logs := captureLogs(t)
 
@@ -831,23 +852,25 @@ func TestRestoreAndRoundRefusalsHaveBudgetsOfTheirOwn(t *testing.T) {
 			)
 			_, _, stream := connectedAnnouncing(t, session, nil, restoreAnnouncement())
 
-			floodFrame, other := restoreRequestFrame, roundStart
-			if flood == "round" {
-				floodFrame, other = roundStart, restoreRequestFrame
-			}
-
 			for range 40 {
 				stream.push(t, backupHubFrame(floodFrame()))
 				session.awaitHandled(t)
 			}
 
-			stream.push(t, backupHubFrame(other()))
-			session.awaitHandled(t)
+			for kind, other := range kinds {
+				if kind == flood {
+					continue
+				}
 
-			otherClass := string(other().Class)
-			require.Eventually(t, func() bool {
-				return strings.Contains(logs.String(), `"reason":"`+otherClass+`"`)
-			}, patience, tick/2, "a flood of %s refusals silenced the first refusal of the other kind", flood)
+				stream.push(t, backupHubFrame(other()))
+				session.awaitHandled(t)
+
+				otherClass := string(other().Class)
+				require.Eventually(t, func() bool {
+					return strings.Contains(logs.String(), `"reason":"`+otherClass+`"`)
+				}, patience, tick/2, "a flood of %s refusals silenced the first refusal of %s", flood, kind)
+			}
+
 			require.Equal(t, 8, strings.Count(logs.String(), `"reason":"`+string(floodFrame().Class)+`"`),
 				"the flood was not logged within its own budget")
 		})

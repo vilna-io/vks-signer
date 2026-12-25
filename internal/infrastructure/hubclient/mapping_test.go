@@ -2494,16 +2494,13 @@ const (
 	// planeRevision payloads are the ones announcing later vault versions
 	// makes a hub send: each must reach the later-version path.
 	planeRevision framePlane = "revision"
-	// planeBackup payloads are the rounds of share backups: each must reach
-	// the backup plane.
+	// planeBackup payloads are the rounds of share backups and the
+	// inventory request: each must reach the backup rounds through the
+	// backup plane.
 	planeBackup framePlane = "backup"
 	// planeRestore payloads are the frames of restores of seats: each must
 	// reach the transfers through the backup plane.
 	planeRestore framePlane = "restore"
-	// planeUnsupported payloads belong to work this build does not do: they
-	// decode as unknown, the session answers them as unsupported, and the
-	// hello promises none of them.
-	planeUnsupported framePlane = "unsupported"
 )
 
 // hubFramePlanes sorts every payload the contract declares. A payload the
@@ -2530,7 +2527,7 @@ func hubFramePlanes() map[protoreflect.Name]framePlane {
 		"vault_revision_notice":        planeRevision,
 		"vault_lineage":                planeRevision,
 		"own_decisions":                planeRevision,
-		"backup_inventory_request":     planeUnsupported,
+		"backup_inventory_request":     planeBackup,
 		"backup_round_start":           planeBackup,
 		"share_backups":                planeBackup,
 		"share_restore_request":        planeRestore,
@@ -2642,37 +2639,9 @@ func TestEveryRevisionFrameHasAHandler(t *testing.T) {
 	}
 }
 
-// The contract already declares the backup inventory request. This build
-// does not handle it: read off the wire, empty or breaking the contract's own
-// rules, it is a frame it does not know, which the session answers as
-// unsupported. Read through Stream.Recv over the contract's own server, so
-// the validation in front of the decoder is part of what is checked.
-func TestTheBackupInventoryRequestStaysUnsupported(t *testing.T) {
-	t.Parallel()
-
-	unsupported := payloadsOf(t, planeUnsupported)
-	require.NotEmpty(t, unsupported)
-
-	stream, relay := connectedStream(t)
-
-	for _, field := range unsupported {
-		for shape, wire := range map[string]*relayv1.HubFrame{
-			"empty":         relaytest.EmptyPayload(t, field),
-			"rule-breaking": relaytest.RuleBreakingPayload(t, field),
-		} {
-			require.Error(t, protovalidate.Validate(wire), "%s %s keeps the contract's rules", shape, field.Name())
-
-			relay.Send(t, wire)
-
-			decoded, err := stream.Recv()
-			require.NoError(t, err, "%s %s", shape, field.Name())
-			require.Equal(t, pairing.HubFrameUnknown, decoded.Kind, "%s %s", shape, field.Name())
-		}
-	}
-}
-
-// The three backup round payloads a hub sends are decoded and each reaches
-// its own stage of the backup rounds through the backup plane: read through
+// The three backup round payloads and the inventory request a hub sends are
+// decoded and each reaches its own stage of the backup rounds through the
+// backup plane of a build that announces share backups: read through
 // Stream.Recv over the contract's own server, so the validation in front of
 // the decoder is part of what is checked.
 func TestEveryBackupFrameHasAHandler(t *testing.T) {
@@ -2699,6 +2668,10 @@ func TestEveryBackupFrameHasAHandler(t *testing.T) {
 				wireAttestation([]byte("one"), 4), wireAttestation([]byte("two"), 5),
 			}),
 			want: "Confirm",
+		},
+		"backup_inventory_request": {
+			wire: inventoryRequestFrame(id.vault[:], id.account[:]),
+			want: "Inventory",
 		},
 	}
 
@@ -2825,6 +2798,14 @@ func (r *recordingRounds) Confirm(context.Context, pairing.BackupFrame) (backup.
 	r.calls = append(r.calls, "Confirm")
 
 	return backup.Outcome{}, nil
+}
+
+func (r *recordingRounds) Inventory(
+	context.Context, ids.VaultID, ids.AccountID,
+) (*pairing.InventoryList, transfer.Reason, error) {
+	r.calls = append(r.calls, "Inventory")
+
+	return nil, transfer.ReasonNotMember, nil
 }
 
 // Whatever payload the Hub sends after the handshake, breaking the contract's

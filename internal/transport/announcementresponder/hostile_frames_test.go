@@ -20,14 +20,17 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	entrypoint "github.com/vilna-io/vks-signer/internal/entrypoints/signer"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/hubclient"
+	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
+	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
 )
 
 // unsupportedPayloads are the payloads the contract declares and this build
-// does not handle: the backup inventory request.
+// does not handle: none, since the backup inventory request has its handler.
+// A payload placed here is answered as unsupported by the tests below.
 func unsupportedPayloads() []protoreflect.Name {
-	return []protoreflect.Name{"backup_inventory_request"}
+	return nil
 }
 
 // Whatever the Hub sends once the handshake is done, the process stays up and
@@ -95,6 +98,7 @@ func TestAFloodOfRefusedFramesStaysInsideTheLogBudget(t *testing.T) {
 		unmatchedDirectoryAnswer(),
 		relaytest.EmptyPayload(t, relaytest.HubFramePayload(t, "backup_inventory_request")),
 		relaytest.EmptyPayload(t, relaytest.HubFramePayload(t, "backup_round_start")),
+		laterContractFrame(t),
 	}
 
 	for range each {
@@ -375,4 +379,125 @@ func receiveUntilAnswered(
 	}
 
 	return nil, false
+}
+
+// Whatever inventory requests a hub sends to a node that announced share
+// backups, the process and the session stay up: empty and rule-breaking
+// requests decode to nothing and cost the budget nothing; requests for
+// vaults the node holds no seat in are answered with nothing; and a flood of
+// requests for accounts of the node's own vault is answered with one list
+// each until the process's budget of inventory requests is spent, after
+// which a request is dropped unanswered and logged within the budget. No log
+// line names an id the hub sent.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestHostileInventoryRequestsNeverEndTheProcess(t *testing.T) {
+	logs := captureLogs(t)
+	relay, self, vaultID := connectedWithInventories(t)
+	before := len(strings.Split(logs.String(), "\n"))
+
+	field := relaytest.HubFramePayload(t, "backup_inventory_request")
+	for range 20 {
+		relay.Send(t, relaytest.EmptyPayload(t, field))
+		relay.Send(t, relaytest.RuleBreakingPayload(t, field))
+	}
+
+	const strangers = 4
+
+	named := make([]string, 0, strangers)
+
+	for range strangers {
+		stranger := ids.VaultID(uuid.Must(uuid.NewV7()))
+		named = append(named, stranger.String())
+		relay.Send(t, relaytest.BackupInventoryRequestFrame(stranger, ids.AccountID(uuid.Must(uuid.NewV7()))))
+	}
+
+	// The node's own vault, one account at a time: every request is answered
+	// with an empty list until the budget is spent, and the requests for the
+	// strangers' vaults, sent first, were served first.
+	const budget = 128
+
+	lists := 0
+
+	for {
+		require.LessOrEqual(t, lists, budget, "more lists were sent than the budget allows")
+
+		accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+		named = append(named, accountID.String())
+		relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID, accountID))
+
+		if !awaitInventoryOf(t, relay, logs, accountID) {
+			break
+		}
+
+		lists++
+	}
+
+	require.Equal(t, budget-strangers, lists, "the strangers' requests and the lists did not share one budget")
+
+	requireSameSession(t, relay, self)
+
+	for _, id := range named {
+		require.NotContains(t, logs.String(), id, "a log line names an id the hub sent")
+	}
+
+	lines := len(strings.Split(logs.String(), "\n")) - before
+	require.Less(t, lines, 40, "%d hostile inventory requests earned %d log lines", 40+strangers+budget, lines)
+	require.NoError(t, self.stop(t))
+}
+
+// awaitInventoryOf reads what the signer sends until the inventory of
+// accountID arrives, reporting true, or the drop of an inventory request
+// past the budget is logged, reporting false. Any other list fails.
+func awaitInventoryOf(
+	t *testing.T, relay *relaytest.Relay, logs *syncBuffer, accountID ids.AccountID,
+) bool {
+	t.Helper()
+
+	deadline := time.Now().Add(wireWait)
+	wanted := accountID.UUID()
+
+	for time.Now().Before(deadline) {
+		if strings.Contains(logs.String(), `"reason":"inventory_too_soon"`) {
+			return false
+		}
+
+		frame := relay.Receive(t)
+		if !frame.HasBackupInventory() {
+			continue
+		}
+
+		listed := frame.GetBackupInventory()
+		require.True(t, bytes.Equal(wanted[:], listed.GetAccountId()), "a list of another account was sent")
+		require.Empty(t, listed.GetBackups(), "a list of an account the node holds no copy of names copies")
+
+		return true
+	}
+
+	t.Fatal("neither a list nor the drop of the request arrived")
+
+	return false
+}
+
+// connectedWithInventories is a session over the real adapter of a node
+// seated in a vault it joined, its hello announcing what this build
+// announces, with the product's backup plane over a database of its own;
+// it returns the vault.
+func connectedWithInventories(t *testing.T) (*relaytest.Relay, *harness, ids.VaultID) {
+	t.Helper()
+
+	parties := backuptest.NewParties(t, 4)
+	self := parties[3]
+	first := backuptest.FirstVersionV2(t, parties[:3], backuptest.AnyTwo(parties[:3]))
+	entry := backuptest.Successor(t, first, parties[:2], self, parties[2].ID)
+
+	database := pgtest.New(t, migrationsFromHere)
+	backuptest.StoreFinalSuccessor(t, database, self, entry)
+
+	announcement, err := entrypoint.ProvideAnnouncement("v1.2.3", entrypoint.ProvideChainSet())
+	require.NoError(t, err)
+
+	relay, session := connectedWithPlane(t, self, composedBackupPlane(t, database, self, announcement), announcement)
+
+	return relay, session, ids.VaultID(first.VaultID)
 }

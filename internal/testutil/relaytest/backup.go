@@ -85,12 +85,14 @@ func BackupRoundResultFrame(frame pairing.BackupFrame) *relayv1.HubFrame {
 }
 
 // BackupInventoryRequestFrame renders a Hub's request for the copies the node
-// holds of one vault, inside the contract's rules.
-func BackupInventoryRequestFrame(vaultID ids.VaultID) *relayv1.HubFrame {
-	raw := vaultID.UUID()
+// holds of one account of one vault, inside the contract's rules.
+func BackupInventoryRequestFrame(vaultID ids.VaultID, accountID ids.AccountID) *relayv1.HubFrame {
+	rawVault, rawAccount := vaultID.UUID(), accountID.UUID()
 
 	wire := &relayv1.HubFrame{}
-	wire.SetBackupInventoryRequest(relayv1.BackupInventoryRequest_builder{VaultId: raw[:]}.Build())
+	wire.SetBackupInventoryRequest(relayv1.BackupInventoryRequest_builder{
+		VaultId: rawVault[:], AccountId: rawAccount[:],
+	}.Build())
 
 	return wire
 }

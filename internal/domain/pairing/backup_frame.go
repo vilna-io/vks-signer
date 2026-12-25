@@ -13,9 +13,11 @@ import (
 // their shares, and the round's result -- the hub's abort of an attempt,
 // offered to the strand as the abort of a transfer try it may name, or a
 // frame of a restore of one seat: the request for the node's part as an
-// issuer, and the bundle the seat's new holder restores the share from.
+// issuer, and the bundle the seat's new holder restores the share from -- or
+// the hub's request for the list of the copies the node holds of one account
+// of one vault.
 //
-// ENUM(round_start, share_backups, round_result, try_abort, restore_request, restore_bundle)
+// ENUM(round_start, share_backups, round_result, try_abort, restore_request, restore_bundle, inventory_request)
 //
 //go:generate go tool go-enum --values
 type BackupClass string
@@ -86,9 +88,12 @@ type SignedBackupAttestation struct {
 //   - try_abort: Abort, the hub's abort of the attempt, which names no
 //     round and no vault version;
 //   - restore_request: Request;
-//   - restore_bundle: Bundle.
+//   - restore_bundle: Bundle;
+//   - inventory_request: VaultID and AccountID, the vault and account whose
+//     copies the hub asks the node to list.
 //
-// A restore frame and a try abort name no round and no vault version.
+// A restore frame, a try abort and an inventory request name no round and no
+// vault version.
 type BackupFrame struct {
 	Class      BackupClass
 	AccountID  ids.AccountID
@@ -108,14 +113,16 @@ type BackupFrame struct {
 
 // BackupKey identifies the work one backup frame asks for: its class,
 // account and round; for a try abort and a restore bundle its account and
-// attempt; for a restore request its account, attempt and seat. A queue
-// holding a frame replaces it with a later one under the same key.
+// attempt; for a restore request its account, attempt and seat; for an
+// inventory request its vault and account. A queue holding a frame replaces
+// it with a later one under the same key.
 type BackupKey string
 
 // Key returns the frame's class and the ids that name its work, separated
 // by colons: the account and round of a round frame, the account and attempt
 // of a try abort and of a restore bundle, and the account, attempt and seat
-// of a restore request, since each seat of one try is a request of its own.
+// of a restore request, since each seat of one try is a request of its own,
+// and the vault and account of an inventory request.
 // A class this build does not declare is keyed under InvalidBackupKeyClass,
 // so it shares no key with a declared class.
 func (f BackupFrame) Key() BackupKey {
@@ -147,6 +154,8 @@ func (f BackupFrame) Key() BackupKey {
 		}
 
 		return f.keyOf(attemptID.String())
+	case BackupClassInventoryRequest:
+		return BackupKey(strings.Join([]string{string(f.Class), f.VaultID.String(), f.AccountID.String()}, ":"))
 	default:
 		return BackupKey(InvalidBackupKeyClass + ":" + f.AccountID.String() + ":" + f.RoundID.String())
 	}
@@ -160,9 +169,16 @@ const InvalidBackupKeyClass = "invalid"
 // account, so it never shares one with a round frame's vault version.
 const accountTurnPrefix = "account:"
 
+// vaultTurnPrefix starts the turn of a frame that takes its turn by its
+// vault, so it never shares one with a round frame's vault version or with
+// an account's turn.
+const vaultTurnPrefix = "vault:"
+
 // Turn names the set of frames a queue serves in turn with the others: a
 // round frame's vault version; the account of a try abort and of a restore
-// frame, since they name no version; and InvalidBackupKeyClass for a class
+// frame, since they name no version; the vault of an inventory request, so
+// the requests for the accounts of one vault wait behind each other and not
+// in front of another vault's work; and InvalidBackupKeyClass for a class
 // this build does not declare.
 func (f BackupFrame) Turn() string {
 	switch f.Class {
@@ -170,6 +186,8 @@ func (f BackupFrame) Turn() string {
 		return f.VaultHash
 	case BackupClassTryAbort, BackupClassRestoreRequest, BackupClassRestoreBundle:
 		return accountTurnPrefix + f.AccountID.String()
+	case BackupClassInventoryRequest:
+		return vaultTurnPrefix + f.VaultID.String()
 	default:
 		return InvalidBackupKeyClass
 	}
@@ -225,6 +243,27 @@ func (f BackupFrame) classText() string {
 	}
 
 	return "invalid"
+}
+
+// MaxInventoryEntries is the most copies one inventory lists, the
+// contract's bound. A node that holds more copies of the account sends no
+// list rather than one cut short.
+const MaxInventoryEntries = 1024
+
+// InventoryList is the node's list of the backup copies it holds of one
+// account in one vault, read at one moment: each copy by its seat and its
+// backup hash, and nothing else. It is unsigned and states only what the node
+// holds.
+type InventoryList struct {
+	VaultID   ids.VaultID
+	AccountID ids.AccountID
+	Backups   []InventoryEntry
+}
+
+// InventoryEntry names one copy an inventory lists.
+type InventoryEntry struct {
+	Seat       string
+	BackupHash string
 }
 
 // FrameVerdict is what the backup strand logs about a frame it handled:

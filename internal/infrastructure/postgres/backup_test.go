@@ -15,6 +15,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -860,4 +861,66 @@ func TestACopyWhoseKeySetWasAlteredIsNotReadForARestore(t *testing.T) {
 		return readErr
 	})
 	require.ErrorIs(t, err, errorz.StorageFailure)
+}
+
+// The inventory read lists the copies the node holds of one account, each by
+// seat and backup hash, ordered by seat and then round, and only when the
+// account's backup record names the vault asked for: another account of the
+// vault, the account under another vault, and an account the node does not
+// know are each an empty list.
+func TestTheInventoryReadListsOneAccountOfOneVault(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	owner := store.acceptedVault(t)
+	fixture := store.backupAccount(t, owner)
+	sibling := store.backupAccount(t, owner)
+	foreign := store.backupAccount(t, store.acceptedVault(t))
+	hash := hashOf("version one")
+
+	fixture.attested(t, roundAt(2), hash, "b-seat", "a-seat")
+	fixture.attested(t, roundAt(3), hash, "a-seat")
+	sibling.attested(t, roundAt(2), hash, "a-seat")
+	foreign.attested(t, roundAt(2), hash, "Z-seat")
+
+	listed := func(vaultID ids.VaultID, accountID ids.AccountID) []pairing.InventoryEntry {
+		t.Helper()
+
+		entries, err := store.backups.CopiesForInventory(t.Context(), vaultID, accountID)
+		require.NoError(t, err)
+
+		return entries
+	}
+
+	require.Equal(t, []pairing.InventoryEntry{
+		{Seat: "a-seat", BackupHash: fixture.copyOf(roundAt(2), "a-seat").BackupHash},
+		{Seat: "a-seat", BackupHash: fixture.copyOf(roundAt(3), "a-seat").BackupHash},
+		{Seat: "b-seat", BackupHash: fixture.copyOf(roundAt(2), "b-seat").BackupHash},
+	}, listed(owner.VaultID, fixture.account))
+
+	require.Empty(t, listed(foreign.vault.VaultID, fixture.account), "an account was listed under another vault")
+	require.Empty(t, listed(owner.VaultID, foreign.account), "another vault's account was listed under this one")
+	require.Empty(t, listed(owner.VaultID, ids.AccountID(uuid.Must(uuid.NewV7()))), "an unknown account was listed")
+	require.Len(t, listed(owner.VaultID, sibling.account), 1)
+}
+
+// The inventory read stops one row past what one list carries, so the
+// caller can tell a full list from one that would be cut short without
+// reading every copy.
+func TestTheInventoryReadStopsOnePastTheList(t *testing.T) {
+	t.Parallel()
+
+	store := newBackupStore(t)
+	fixture := store.backupAccount(t, store.acceptedVault(t))
+
+	seats := make([]string, 0, pairing.MaxInventoryEntries+10)
+	for index := range cap(seats) {
+		seats = append(seats, fmt.Sprintf("seat-%04d", index))
+	}
+
+	fixture.attested(t, roundAt(2), hashOf("version one"), seats...)
+
+	entries, err := store.backups.CopiesForInventory(t.Context(), fixture.vault.VaultID, fixture.account)
+	require.NoError(t, err)
+	require.Len(t, entries, pairing.MaxInventoryEntries+1)
 }

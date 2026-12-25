@@ -150,15 +150,16 @@ func refuse(code pairing.ErrorCode, message string, about announcement) *pairing
 }
 
 // transferRefusals are the signer's own words for each reason it refuses a
-// transfer for, or leaves a transfer frame unanswered for. They name no
-// value the frame carried.
+// transfer for, or leaves a transfer frame or an inventory request
+// unanswered for; a reason that is never answered keeps its words here too,
+// so every reason has them. They name no value the frame carried.
 func transferRefusals() map[transfer.Reason]string {
 	return map[transfer.Reason]string{
 		transfer.ReasonBaseNotYet:        "this signer holds no base of this transfer yet",
 		transfer.ReasonVersionNotYet:     "this signer does not hold the version this transfer names as final yet",
 		transfer.ReasonNotMatched:        "this signer holds no try this frame belongs to",
 		transfer.ReasonNotMember:         "this signer holds no seat in the vault",
-		transfer.ReasonInventoryTooSoon:  "this session asked for more inventories than this signer answers",
+		transfer.ReasonInventoryTooSoon:  "this signer was asked for more inventories than it answers",
 		transfer.ReasonInventoryTooLarge: "this signer holds more copies than one inventory lists",
 		transfer.ReasonExpired:           "this transfer's window has elapsed",
 		transfer.ReasonAccountMismatch:   "this transfer names another account than its try",

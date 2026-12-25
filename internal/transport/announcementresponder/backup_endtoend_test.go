@@ -46,9 +46,10 @@ import (
 //
 // The hub's side is driven frame by frame: the node announces its recovery
 // key at attach; a round start is answered with the node's copy, the copies
-// with its attestation; a backup inventory request, which this build does
-// not announce, is answered as unsupported and the session goes on; and the
-// result leaves the round confirmed.
+// with its attestation; a backup inventory request of the account is
+// answered with the copies the node attested, and one of an account the node
+// holds no copy of with an empty list; and the result leaves the round
+// confirmed.
 //
 // The vault and the account are the shape the product makes them in: a
 // first version that names seats, a certificate of the second layout.
@@ -188,10 +189,27 @@ func backupRoundThroughASession(
 	attested := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupAttestation).GetBackupAttestation()
 	refs := requireOwnAttestation(t, attested, self, start, keySet, copies)
 
-	// This build does not announce backup inventories: the request is
-	// answered as unsupported, and the same session takes the result next.
-	relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID))
-	awaitUnsupportedOnTheWire(t, relay, 1)
+	// The inventory of the account lists the copies the node attested, each
+	// seat and hash once; another account of the vault is an empty list.
+	relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID, certified.ID))
+
+	listed := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupInventory).GetBackupInventory()
+	require.Equal(t, vaultID.UUID().String(), uuidOf(t, listed.GetVaultId()))
+	require.Equal(t, certified.ID.UUID().String(), uuidOf(t, listed.GetAccountId()))
+
+	held := make([]artifacts.BackupRef, 0, len(listed.GetBackups()))
+	for _, entry := range listed.GetBackups() {
+		held = append(held, artifacts.BackupRef{Seat: entry.GetSeat(), BackupHash: string(entry.GetBackupHash())})
+	}
+
+	require.ElementsMatch(t, refs, held, "the inventory names other copies than the node attested")
+
+	stranger := ids.AccountID(uuid.Must(uuid.NewV7()))
+	relay.Send(t, relaytest.BackupInventoryRequestFrame(vaultID, stranger))
+
+	empty := awaitSignerFrame(t, relay, (*relayv1.SignerFrame).HasBackupInventory).GetBackupInventory()
+	require.Equal(t, stranger.UUID().String(), uuidOf(t, empty.GetAccountId()))
+	require.Empty(t, empty.GetBackups(), "an account the node holds no copy of was listed with copies")
 	requireSameSession(t, relay, session)
 
 	attestations := make([]pairing.SignedBackupAttestation, 0, len(parties))

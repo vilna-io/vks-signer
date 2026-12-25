@@ -67,10 +67,10 @@ var pastATag = regexp.MustCompile(`-[0-9]+-g[0-9a-f]+$`)
 // later versions, notices of where they stand, lineages and the node's own
 // decisions, and include it in replacements; every one of those frames has a
 // handler. Announcing share backups makes a hub send backup round starts,
-// copies and results, and makes the node announce its recovery keys and
-// publish its copies and attestations (Announcement.AnnouncesShareBackups).
-// Backup inventories and share restore are not announced: the backup
-// inventory request and the restore frames are answered as unsupported.
+// copies, results and inventory requests, and makes the node announce its
+// recovery keys, publish its copies and attestations and list the copies it
+// holds (Announcement.AnnouncesShareBackups). Share restore is not
+// announced: the restore frames are dropped without an answer.
 //
 // "Serves" is read from the family itself rather than from a second list of
 // names: a family with no actions accepts no intent, so it can sign nothing

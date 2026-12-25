@@ -571,20 +571,21 @@ func (*World) rounds(t *testing.T, party *Party) *backupservice.Rounds {
 	t.Helper()
 
 	rounds, err := backupservice.NewRounds(backupservice.RoundsParams{
-		Manager:  postgres.NewManager(party.Worker),
-		Vaults:   postgres.NewVaultRepo(party.Worker),
-		Versions: postgres.NewVaultVersionRepo(party.Worker),
-		Keys:     postgres.NewRecoveryKeyRepo(party.Worker),
-		Backups:  postgres.NewBackupRepo(party.Worker),
-		Copies:   postgres.NewBackupRepo(party.Worker),
-		Results:  postgres.NewBackupRepo(party.Worker),
-		Accounts: accountReader{handle: party.Worker},
-		Library:  party.Backend,
-		Custody:  backupCustody{custodian: party.Custodian},
-		Signer:   party.Custodian,
-		Auditor:  auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
-		Chains:   Chains(),
-		Now:      func() time.Time { return time.Now().UTC() },
+		Manager:   postgres.NewManager(party.Worker),
+		Vaults:    postgres.NewVaultRepo(party.Worker),
+		Versions:  postgres.NewVaultVersionRepo(party.Worker),
+		Keys:      postgres.NewRecoveryKeyRepo(party.Worker),
+		Backups:   postgres.NewBackupRepo(party.Worker),
+		Copies:    postgres.NewBackupRepo(party.Worker),
+		Results:   postgres.NewBackupRepo(party.Worker),
+		Inventory: postgres.NewBackupRepo(party.Worker),
+		Accounts:  accountReader{handle: party.Worker},
+		Library:   party.Backend,
+		Custody:   backupCustody{custodian: party.Custodian},
+		Signer:    party.Custodian,
+		Auditor:   auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
+		Chains:    Chains(),
+		Now:       func() time.Time { return time.Now().UTC() },
 	})
 	require.NoError(t, err)
 

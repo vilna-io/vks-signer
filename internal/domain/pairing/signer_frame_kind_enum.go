@@ -41,6 +41,8 @@ const (
 	SignerFrameShareRestorePart SignerFrameKind = "share_restore_part"
 	// SignerFrameShareRestoreAttestation is a SignerFrameKind of type share_restore_attestation.
 	SignerFrameShareRestoreAttestation SignerFrameKind = "share_restore_attestation"
+	// SignerFrameBackupInventory is a SignerFrameKind of type backup_inventory.
+	SignerFrameBackupInventory SignerFrameKind = "backup_inventory"
 )
 
 var ErrInvalidSignerFrameKind = errors.New("not a valid SignerFrameKind")
@@ -63,6 +65,7 @@ func SignerFrameKindValues() []SignerFrameKind {
 		SignerFrameBackupAttestation,
 		SignerFrameShareRestorePart,
 		SignerFrameShareRestoreAttestation,
+		SignerFrameBackupInventory,
 	}
 }
 
@@ -94,6 +97,7 @@ var _SignerFrameKindValue = map[string]SignerFrameKind{
 	"backup_attestation":        SignerFrameBackupAttestation,
 	"share_restore_part":        SignerFrameShareRestorePart,
 	"share_restore_attestation": SignerFrameShareRestoreAttestation,
+	"backup_inventory":          SignerFrameBackupInventory,
 }
 
 // ParseSignerFrameKind attempts to convert a string to a SignerFrameKind.

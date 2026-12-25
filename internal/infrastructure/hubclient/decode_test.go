@@ -4,6 +4,7 @@ package hubclient
 import (
 	"bytes"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -403,5 +404,109 @@ func TestThePartAnswerCarriesTheCopyOnlyWhenAttached(t *testing.T) {
 	} {
 		_, err = encodeSignerFrame(pairing.SignerFrame{Kind: kind}, testBackends())
 		require.ErrorIs(t, err, pairing.ErrUnmappableFrame, "%s with no artifact was encoded", kind)
+	}
+}
+
+// inventoryRequestFrame is the hub's request for the copies of the account
+// rawAccount names in the vault rawVault names.
+func inventoryRequestFrame(rawVault, rawAccount []byte) *relayv1.HubFrame {
+	frame := &relayv1.HubFrame{}
+	frame.SetBackupInventoryRequest(relayv1.BackupInventoryRequest_builder{
+		VaultId: rawVault, AccountId: rawAccount,
+	}.Build())
+
+	return frame
+}
+
+// An inventory request decodes to its vault and account and nothing else. A
+// zero id, an id of another length or a missing one is refused at decode,
+// and the refused frame carries nothing but its kind.
+func TestAnInventoryRequestDecodes(t *testing.T) {
+	t.Parallel()
+
+	vaultID, accountID := uuid.New(), uuid.New()
+
+	decoded, err := decodeHubFrame(inventoryRequestFrame(vaultID[:], accountID[:]))
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrame{Kind: pairing.HubFrameBackup, Backup: &pairing.BackupFrame{
+		Class: pairing.BackupClassInventoryRequest, VaultID: ids.VaultID(vaultID), AccountID: ids.AccountID(accountID),
+	}}, decoded)
+
+	for name, wire := range map[string]*relayv1.HubFrame{
+		"a zero vault":      inventoryRequestFrame(uuid.Nil[:], accountID[:]),
+		"a zero account":    inventoryRequestFrame(vaultID[:], uuid.Nil[:]),
+		"a short vault":     inventoryRequestFrame(vaultID[:15], accountID[:]),
+		"a long account":    inventoryRequestFrame(vaultID[:], append(accountID[:], 0)),
+		"no vault":          inventoryRequestFrame(nil, accountID[:]),
+		"no account":        inventoryRequestFrame(vaultID[:], nil),
+		"neither id at all": inventoryRequestFrame(nil, nil),
+	} {
+		decoded, err := decodeHubFrame(wire)
+		requireRefusedBackup(t, decoded, err, name)
+	}
+}
+
+// An inventory list travels as the contract's backup inventory: its vault,
+// its account and every copy by seat and hash in the order listed, up to
+// pairing.MaxInventoryEntries of them, an empty list included. A list the
+// contract would refuse -- more copies than one list carries, a seat or a
+// hash the contract does not admit, no vault or account, or none at all --
+// is refused here rather than sent.
+func TestAnInventoryListMapsToTheContract(t *testing.T) {
+	t.Parallel()
+
+	vaultID, accountID := ids.VaultID(uuid.New()), ids.AccountID(uuid.New())
+
+	entries := make([]pairing.InventoryEntry, 0, pairing.MaxInventoryEntries+1)
+	for index := range pairing.MaxInventoryEntries + 1 {
+		entries = append(entries, pairing.InventoryEntry{
+			Seat:       "urn:vks:seat:" + uuid.NewString(),
+			BackupHash: "sha256:" + strings.Repeat(string("0123456789abcdef"[index%16]), 64),
+		})
+	}
+
+	inventory := func(listed []pairing.InventoryEntry) pairing.SignerFrame {
+		return pairing.SignerFrame{
+			Kind:      pairing.SignerFrameBackupInventory,
+			Inventory: &pairing.InventoryList{VaultID: vaultID, AccountID: accountID, Backups: listed},
+		}
+	}
+
+	for _, listed := range [][]pairing.InventoryEntry{entries[:pairing.MaxInventoryEntries], nil} {
+		wire, err := encodeSignerFrame(inventory(listed), testBackends())
+		require.NoError(t, err)
+		require.NoError(t, protovalidate.Validate(wire))
+
+		got := wire.GetBackupInventory()
+		require.Equal(t, vaultID.UUID().String(), uuid.UUID(got.GetVaultId()).String())
+		require.Equal(t, accountID.UUID().String(), uuid.UUID(got.GetAccountId()).String())
+		require.Len(t, got.GetBackups(), len(listed))
+
+		for index, held := range got.GetBackups() {
+			require.Equal(t, listed[index].Seat, held.GetSeat())
+			require.Equal(t, listed[index].BackupHash, string(held.GetBackupHash()))
+		}
+	}
+
+	badSeat := slices.Clone(entries[:1])
+	badSeat[0].Seat = "urn:vks:seat:not-a-seat"
+	badHash := slices.Clone(entries[:1])
+	badHash[0].BackupHash = "sha256:short"
+
+	noVault := inventory(nil)
+	noVault.Inventory.VaultID = ids.VaultID{}
+	noAccount := inventory(nil)
+	noAccount.Inventory.AccountID = ids.AccountID{}
+
+	for name, frame := range map[string]pairing.SignerFrame{
+		"one copy more than a list carries": inventory(entries),
+		"a malformed seat":                  inventory(badSeat),
+		"a malformed hash":                  inventory(badHash),
+		"no vault":                          noVault,
+		"no account":                        noAccount,
+		"no list":                           {Kind: pairing.SignerFrameBackupInventory},
+	} {
+		_, err := encodeSignerFrame(frame, testBackends())
+		require.ErrorIs(t, err, pairing.ErrUnmappableFrame, "%s was encoded", name)
 	}
 }

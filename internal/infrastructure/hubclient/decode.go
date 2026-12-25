@@ -836,10 +836,11 @@ func refusedControl(class pairing.ControlClass) pairing.HubFrame {
 // kind (refusedBackup). The artifacts inside are not decoded here: the backup
 // rounds decode and verify them, each within the bound checked here first.
 
-// decodeBackupFrame handles the three backup round classes and the two
-// share restore frames, the request for the node's part and the bundle a
-// seat's new holder restores from, reporting whether it recognized the
-// payload at all.
+// decodeBackupFrame handles the three backup round classes, the two share
+// restore frames -- the request for the node's part and the bundle a seat's
+// new holder restores from -- and the inventory request for the copies the
+// node holds of one account, reporting whether it recognized the payload at
+// all.
 //
 //nolint:exhaustive // every other class is handled elsewhere; the default arm hands them on.
 func decodeBackupFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error) {
@@ -864,11 +865,35 @@ func decodeBackupFrame(frame *relayv1.HubFrame) (pairing.HubFrame, bool, error) 
 		decoded, err := decodeShareRestoreBundle(frame.GetShareRestoreBundle())
 
 		return decoded, true, err
+	case relayv1.HubFrame_BackupInventoryRequest_case:
+		decoded, err := decodeBackupInventoryRequest(frame.GetBackupInventoryRequest())
+
+		return decoded, true, err
 	default:
 		var none pairing.HubFrame
 
 		return none, false, nil
 	}
+}
+
+// decodeBackupInventoryRequest reads the hub's request for the copies the
+// node holds of one account: the vault and the account it names, neither of
+// them the sixteen zero bytes.
+func decodeBackupInventoryRequest(wire *relayv1.BackupInventoryRequest) (pairing.HubFrame, error) {
+	vaultID, err := decodeVaultID(wire.GetVaultId())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
+	accountID, err := uuid.FromBytes(wire.GetAccountId())
+	if err != nil || accountID == uuid.Nil {
+		return refusedBackup(), undecodable("account_id names no account")
+	}
+
+	//nolint:exhaustruct_v5 // an inventory request names its vault and account and nothing else.
+	return backupFrame(pairing.BackupFrame{
+		Class: pairing.BackupClassInventoryRequest, VaultID: vaultID, AccountID: ids.AccountID(accountID),
+	}), nil
 }
 
 // decodeBackupRoundStart reads the start of a round: the account and round it

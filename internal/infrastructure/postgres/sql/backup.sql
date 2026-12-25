@@ -222,6 +222,18 @@ WHERE c.account_id = sqlc.arg('account_id')
 ORDER BY c.round_id DESC
 LIMIT 1;
 
+-- The copies this node holds of one account in one vault, at most one past
+-- what one list carries; served by backup_accounts_pkey and
+-- backup_copies_seat_idx.
+-- name: BackupCopySelectForInventory :many
+SELECT c.seat, c.backup_hash
+FROM backup_copies AS c
+JOIN backup_accounts AS a ON a.account_id = c.account_id
+WHERE c.account_id = sqlc.arg('account_id')
+  AND a.vault_id = sqlc.arg('vault_id')
+ORDER BY c.seat, c.round_id
+LIMIT 1025;
+
 -- Whether the node holds any copy of a seat of an account, in any round.
 -- name: BackupCopyExistsForSeat :one
 SELECT EXISTS (

@@ -40,7 +40,8 @@ func encodeSignerFrame(
 	case pairing.SignerFrameDirectoryRequest, pairing.SignerFrameVaultLineageRequest,
 		pairing.SignerFrameVaultConflictReport, pairing.SignerFrameRecoveryKeyAnnouncement,
 		pairing.SignerFrameShareBackup, pairing.SignerFrameBackupAttestation,
-		pairing.SignerFrameShareRestorePart, pairing.SignerFrameShareRestoreAttestation:
+		pairing.SignerFrameShareRestorePart, pairing.SignerFrameShareRestoreAttestation,
+		pairing.SignerFrameBackupInventory:
 		return encodeBeyondSession(frame)
 	case pairing.SignerFrameError:
 		return encodeErrorFrame(frame.Error)
@@ -337,11 +338,14 @@ func encodeDirectoryRequest(request *pairing.SignerDirectoryRequest) (*relayv1.S
 // encodeBeyondSession renders the frames this signer sends about something
 // other than the session and its controls: a directory lookup, a request for
 // a vault's lineage, a conflict report, the three artifacts of its share
-// backups and the two of a restore of a seat.
+// backups, the two of a restore of a seat and the list of the copies it
+// holds of an account.
 //
-//nolint:exhaustive // encodeSignerFrame hands this the eight kinds above and nothing else.
+//nolint:exhaustive // encodeSignerFrame hands this the nine kinds above and nothing else.
 func encodeBeyondSession(frame pairing.SignerFrame) (*relayv1.SignerFrame, error) {
 	switch frame.Kind {
+	case pairing.SignerFrameBackupInventory:
+		return encodeBackupInventory(frame.Inventory)
 	case pairing.SignerFrameDirectoryRequest:
 		return encodeDirectoryRequest(frame.DirectoryRequest)
 	case pairing.SignerFrameVaultLineageRequest:
@@ -403,6 +407,40 @@ func encodeBackupArtifact(frame pairing.SignerFrame) (*relayv1.SignerFrame, erro
 	if protovalidate.Validate(wire) != nil {
 		return nil, unmappable("%s frame carries an artifact outside the relay contract", frame.Kind)
 	}
+
+	return wire, nil
+}
+
+// encodeBackupInventory renders the node's list of the copies it holds of
+// one account: the vault and the account, and each copy by seat and hash in
+// the order listed. A list the contract would refuse -- one naming no vault
+// or account, more copies than one list carries, or a seat or hash outside
+// the contract's rules -- is refused here rather than sent.
+func encodeBackupInventory(list *pairing.InventoryList) (*relayv1.SignerFrame, error) {
+	if list == nil || list.VaultID.IsZero() || list.AccountID.IsZero() {
+		return nil, unmappable("backup inventory names no vault or account")
+	}
+
+	if len(list.Backups) > pairing.MaxInventoryEntries {
+		return nil, unmappable("backup inventory lists more than %d copies", pairing.MaxInventoryEntries)
+	}
+
+	held := make([]*relayv1.HeldBackup, 0, len(list.Backups))
+	for _, entry := range list.Backups {
+		held = append(held, relayv1.HeldBackup_builder{
+			Seat: new(entry.Seat), BackupHash: []byte(entry.BackupHash),
+		}.Build())
+	}
+
+	vaultID, accountID := list.VaultID.UUID(), list.AccountID.UUID()
+	inventory := relayv1.BackupInventory_builder{VaultId: vaultID[:], AccountId: accountID[:], Backups: held}.Build()
+
+	if protovalidate.Validate(inventory) != nil {
+		return nil, unmappable("backup inventory lists a copy outside the relay contract")
+	}
+
+	wire := &relayv1.SignerFrame{}
+	wire.SetBackupInventory(inventory)
 
 	return wire, nil
 }

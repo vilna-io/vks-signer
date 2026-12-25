@@ -33,16 +33,26 @@ const (
 	restoreFrameInterval = 30 * time.Second
 )
 
-// frameWindow counts the frames of one kind taken within the last
-// restoreFrameInterval, at most restoreFrameBudget of them. Sessions of the
-// process take from it concurrently.
+// inventoryRequestBudget is how many inventory requests the node hands the
+// backup rounds within backup.InventoryInterval, whatever session they
+// arrive on; the rest are dropped unanswered (inventory_too_soon) until an
+// earlier one's interval has passed, and the hub repeats a request it still
+// needs. Each request reads the node's memory of a vault and up to one list
+// of copies, so without the bound a hub could make the node read as fast as
+// it sends. A hub asks for a list when it plans a restore, far less often.
+const inventoryRequestBudget = 128
+
+// frameWindow counts the frames of one kind taken within the last interval,
+// at most budget of them. Sessions of the process take from it concurrently.
 type frameWindow struct {
-	mu    sync.Mutex
-	taken []time.Time
+	mu       sync.Mutex
+	budget   int
+	interval time.Duration
+	taken    []time.Time
 }
 
-func newFrameWindow() *frameWindow {
-	return &frameWindow{mu: sync.Mutex{}, taken: make([]time.Time, 0, restoreFrameBudget)}
+func newFrameWindow(budget int, interval time.Duration) *frameWindow {
+	return &frameWindow{mu: sync.Mutex{}, budget: budget, interval: interval, taken: make([]time.Time, 0, budget)}
 }
 
 // take counts one frame at now, reporting false when the window is full. An
@@ -54,13 +64,13 @@ func (w *frameWindow) take(now time.Time) bool {
 
 	kept := w.taken[:0]
 	for _, at := range w.taken {
-		if !at.After(now) && now.Sub(at) < restoreFrameInterval {
+		if !at.After(now) && now.Sub(at) < w.interval {
 			kept = append(kept, at)
 		}
 	}
 
 	w.taken = kept
-	if len(w.taken) >= restoreFrameBudget {
+	if len(w.taken) >= w.budget {
 		return false
 	}
 
@@ -91,11 +101,19 @@ type Restores interface {
 // to send -- and an error for the node's own failure, after which the same
 // frame repeated is handled again.
 //
+// Inventory answers the hub's inventory request for the copies the node
+// holds of one account of one vault: the list, or no list and the reason it
+// lists nothing (not_member, inventory_too_large), or an error for the
+// node's own failure.
+//
 // Implemented by internal/app/backupservice.Rounds.
 type BackupRounds interface {
 	Start(ctx context.Context, frame pairing.BackupFrame) (backup.Outcome, error)
 	Verify(ctx context.Context, frame pairing.BackupFrame) (backup.Outcome, error)
 	Confirm(ctx context.Context, frame pairing.BackupFrame) (backup.Outcome, error)
+	Inventory(
+		ctx context.Context, vaultID ids.VaultID, accountID ids.AccountID,
+	) (*pairing.InventoryList, transfer.Reason, error)
 }
 
 // RecoveryKeys is the node's recovery keys: IssueDue issues the keys that are
@@ -111,8 +129,8 @@ type RecoveryKeys interface {
 
 // BackupSession is the backup plane of one session, as the session's backup
 // strand drives it, one call at a time. Besides the frames of backup rounds
-// the strand hands it the hub's aborts of attempts, as try aborts, and the
-// frames of restores of seats.
+// the strand hands it the hub's aborts of attempts, as try aborts, the
+// frames of restores of seats and the hub's inventory requests.
 //
 // Handle hands one backup frame to its stage and returns the frame to send,
 // if any, with the verdict the strand logs: a refused frame may still be
@@ -127,8 +145,8 @@ type BackupSession interface {
 
 // BackupPlaneParams is NewBackupPlane's argument. Announced reports whether
 // this build's hello announces share backups, and Restore whether it
-// announces share restore; Now is the clock the restore request budget runs
-// on.
+// announces share restore; Now is the clock the budgets of restore frames
+// and inventory requests run on.
 type BackupPlaneParams struct {
 	Announced bool
 	Restore   RestoreAnnouncement
@@ -148,7 +166,8 @@ type BackupPlaneParams struct {
 // A hub that sends backup frames to a node that did not announce them is
 // told nothing, as it is told nothing about any other frame it should not
 // have sent. Until it also announces share restore, a try abort and a
-// restore frame are dropped the same way.
+// restore frame are dropped the same way. An inventory request belongs to
+// share backups and is taken whether or not share restore is announced.
 type BackupPlane struct {
 	announced bool
 	restore   bool
@@ -158,9 +177,11 @@ type BackupPlane struct {
 	restores  Restores
 	now       func() time.Time
 	// requests and bundles are the process's windows of restore requests
-	// and restore bundles handed to the transfers.
-	requests *frameWindow
-	bundles  *frameWindow
+	// and restore bundles handed to the transfers, and inventories its
+	// window of inventory requests handed to the rounds.
+	requests    *frameWindow
+	bundles     *frameWindow
+	inventories *frameWindow
 }
 
 // NewBackupPlane composes the backup plane.
@@ -172,7 +193,10 @@ func NewBackupPlane(p BackupPlaneParams) *BackupPlane {
 
 	return &BackupPlane{
 		announced: p.Announced, restore: bool(p.Restore), rounds: p.Rounds, keys: p.Keys, transfers: p.Transfers,
-		restores: p.Restores, now: now, requests: newFrameWindow(), bundles: newFrameWindow(),
+		restores: p.Restores, now: now,
+		requests:    newFrameWindow(restoreFrameBudget, restoreFrameInterval),
+		bundles:     newFrameWindow(restoreFrameBudget, restoreFrameInterval),
+		inventories: newFrameWindow(inventoryRequestBudget, backup.InventoryInterval),
 	}
 }
 
@@ -197,8 +221,9 @@ type backupSession struct {
 // Handle hands frame to the stage of its class. An answer of a round start
 // is the node's copy, sent as a share backup; an answer of a round's copies
 // is its attestation. A result and a try abort are never answered, and a
-// refused round frame gets no answer either. A restore frame is answered as
-// its outcome says (restoreAnswer), refused or not.
+// refused round frame gets no answer either (roundFrame). A restore frame is
+// answered as its outcome says (restoreAnswer), refused or not, and an
+// inventory request with its list or with nothing (inventory).
 func (s *backupSession) Handle(
 	ctx context.Context, frame pairing.BackupFrame,
 ) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
@@ -211,39 +236,14 @@ func (s *backupSession) Handle(
 	switch frame.Class {
 	case pairing.BackupClassRestoreRequest, pairing.BackupClassRestoreBundle:
 		return s.restoreFrame(ctx, frame)
+	case pairing.BackupClassInventoryRequest:
+		return s.inventory(ctx, frame)
 	case pairing.BackupClassRoundStart, pairing.BackupClassShareBackups, pairing.BackupClassRoundResult,
 		pairing.BackupClassTryAbort:
+		return s.roundFrame(ctx, frame)
 	default:
 		return nil, none, werr.Wrapf(errorz.BackendFailure, "the backup plane was handed a frame of no class")
 	}
-
-	outcome, kind, err := s.stage(ctx, frame)
-	if err != nil {
-		return nil, none, err
-	}
-
-	verdict := pairing.FrameVerdict{Refused: outcome.Refused, Reason: ""}
-	if outcome.Refused {
-		verdict.Reason = outcome.Reason.String()
-	}
-
-	if outcome.Refused || outcome.Answer == nil {
-		return nil, verdict, nil
-	}
-
-	if kind == pairing.SignerFrameUnknown {
-		return nil, none, werr.Wrapf(errorz.BackendFailure, "a round result has no answer to send")
-	}
-
-	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
-	answer := &pairing.SignerFrame{
-		Kind: kind,
-		Artifact: &pairing.SignedArtifact{
-			Canonical: outcome.Answer.Canonical, IdentitySignature: outcome.Answer.IdentitySignature,
-		},
-	}
-
-	return answer, verdict, nil
 }
 
 // KeyPass issues the keys that are due, at most backup.KeyPassBatch vaults
@@ -280,6 +280,42 @@ func (s *backupSession) KeyPass(ctx context.Context) error {
 	return nil
 }
 
+// roundFrame runs a round frame or a try abort at its stage and answers the
+// stage's artifact, if any, as the frame its class answers with.
+func (s *backupSession) roundFrame(
+	ctx context.Context, frame pairing.BackupFrame,
+) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+	var none pairing.FrameVerdict
+
+	outcome, kind, err := s.stage(ctx, frame)
+	if err != nil {
+		return nil, none, err
+	}
+
+	verdict := pairing.FrameVerdict{Refused: outcome.Refused, Reason: ""}
+	if outcome.Refused {
+		verdict.Reason = outcome.Reason.String()
+	}
+
+	if outcome.Refused || outcome.Answer == nil {
+		return nil, verdict, nil
+	}
+
+	if kind == pairing.SignerFrameUnknown {
+		return nil, none, werr.Wrapf(errorz.BackendFailure, "a round result has no answer to send")
+	}
+
+	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
+	answer := &pairing.SignerFrame{
+		Kind: kind,
+		Artifact: &pairing.SignedArtifact{
+			Canonical: outcome.Answer.Canonical, IdentitySignature: outcome.Answer.IdentitySignature,
+		},
+	}
+
+	return answer, verdict, nil
+}
+
 // stage runs the stage of frame's class and names the frame its answer
 // travels as: unknown for a result and a try abort, which answer nothing.
 func (s *backupSession) stage(
@@ -304,8 +340,8 @@ func (s *backupSession) stage(
 	case pairing.BackupClassTryAbort:
 		err = s.abortTry(ctx, frame)
 		kind = pairing.SignerFrameUnknown
-	case pairing.BackupClassRestoreRequest, pairing.BackupClassRestoreBundle:
-		return outcome, kind, werr.Wrapf(errorz.BackendFailure, "a restore frame was handed to a round stage")
+	case pairing.BackupClassRestoreRequest, pairing.BackupClassRestoreBundle, pairing.BackupClassInventoryRequest:
+		return outcome, kind, werr.Wrapf(errorz.BackendFailure, "a %s was handed to a round stage", frame.Class)
 	default:
 		return outcome, kind, werr.Wrapf(errorz.BackendFailure, "the backup plane was handed a frame of no class")
 	}
@@ -392,10 +428,11 @@ func (s *backupSession) restoreFrame(
 	return answer, verdict, nil
 }
 
-// spent counts a restore frame of class against the process's budget of its
-// kind, and names why it is dropped when the budget is spent.
+// spent counts a restore frame or an inventory request of class against the
+// process's budget of its kind, and names why it is dropped when the budget
+// is spent.
 //
-//nolint:exhaustive // only the two restore classes reach this.
+//nolint:exhaustive // only the two restore classes and the inventory request reach this.
 func (p *BackupPlane) spent(class pairing.BackupClass) transfer.Reason {
 	switch class {
 	case pairing.BackupClassRestoreRequest:
@@ -406,10 +443,56 @@ func (p *BackupPlane) spent(class pairing.BackupClass) transfer.Reason {
 		if !p.bundles.take(p.now()) {
 			return transfer.ReasonBundleTooSoon
 		}
+	case pairing.BackupClassInventoryRequest:
+		if !p.inventories.take(p.now()) {
+			return transfer.ReasonInventoryTooSoon
+		}
 	default:
 	}
 
 	return ""
+}
+
+// inventory hands an inventory request to the rounds within the process's
+// budget of inventory requests, and answers the list as the backup
+// inventory, sent as the rounds read it. A request past the budget, and one
+// the rounds list nothing for, is answered with nothing and its reason is
+// the verdict the strand logs: the hub repeats a request it still needs. The
+// node's own failure answers nothing either; the request is handled again
+// when the hub sends it again. A request is checked to name its vault and
+// account before it spends the budget.
+func (s *backupSession) inventory(
+	ctx context.Context, frame pairing.BackupFrame,
+) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+	var none pairing.FrameVerdict
+
+	if frame.VaultID.IsZero() || frame.AccountID.IsZero() {
+		return nil, none, werr.Wrapf(errorz.BackendFailure,
+			"the backup plane was handed an inventory request naming no vault or account")
+	}
+
+	if spent := s.plane.spent(frame.Class); spent != "" {
+		return nil, pairing.FrameVerdict{Refused: true, Reason: spent.String()}, nil
+	}
+
+	list, reason, err := s.plane.rounds.Inventory(ctx, frame.VaultID, frame.AccountID)
+	if err != nil {
+		return nil, none, werr.Wrapf(err, "handling a backup %s", frame.Class)
+	}
+
+	if list == nil {
+		if !reason.IsValid() {
+			return nil, none, werr.Wrapf(
+				errorz.BackendFailure,
+				"the rounds answered an inventory with neither a list nor a reason",
+			)
+		}
+
+		return nil, pairing.FrameVerdict{Refused: true, Reason: reason.String()}, nil
+	}
+
+	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
+	return &pairing.SignerFrame{Kind: pairing.SignerFrameBackupInventory, Inventory: list}, none, nil
 }
 
 // attemptCorrelation names the account and the attempt a restore frame's

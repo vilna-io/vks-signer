@@ -353,6 +353,49 @@ func (q *Queries) BackupCopySelectConfirmedSeatsByVault(ctx context.Context, db 
 	return items, nil
 }
 
+const backupCopySelectForInventory = `-- name: BackupCopySelectForInventory :many
+SELECT c.seat, c.backup_hash
+FROM backup_copies AS c
+JOIN backup_accounts AS a ON a.account_id = c.account_id
+WHERE c.account_id = $1
+  AND a.vault_id = $2
+ORDER BY c.seat, c.round_id
+LIMIT 1025
+`
+
+type BackupCopySelectForInventoryParams struct {
+	AccountID uuid.UUID `db:"account_id"`
+	VaultID   uuid.UUID `db:"vault_id"`
+}
+
+type BackupCopySelectForInventoryRow struct {
+	Seat       string `db:"seat"`
+	BackupHash string `db:"backup_hash"`
+}
+
+// The copies this node holds of one account in one vault, at most one past
+// what one list carries; served by backup_accounts_pkey and
+// backup_copies_seat_idx.
+func (q *Queries) BackupCopySelectForInventory(ctx context.Context, db DBTX, arg BackupCopySelectForInventoryParams) ([]BackupCopySelectForInventoryRow, error) {
+	rows, err := db.Query(ctx, backupCopySelectForInventory, arg.AccountID, arg.VaultID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BackupCopySelectForInventoryRow
+	for rows.Next() {
+		var i BackupCopySelectForInventoryRow
+		if err := rows.Scan(&i.Seat, &i.BackupHash); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const backupPinInsert = `-- name: BackupPinInsert :execrows
 INSERT INTO backup_pins (
     account_id,

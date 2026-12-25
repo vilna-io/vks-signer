@@ -301,7 +301,7 @@ func ProvideKeysParams(
 }
 
 // ProvideRoundsParams composes the backup rounds' dependencies: the backup
-// repository in its three roles, and the chain set this process serves, which
+// repository in its four roles, and the chain set this process serves, which
 // a holder without the account verifies the frame's certificate under.
 func ProvideRoundsParams(
 	manager *postgres.Manager,
@@ -319,7 +319,7 @@ func ProvideRoundsParams(
 ) backupservice.RoundsParams {
 	return backupservice.RoundsParams{
 		Manager: manager, Vaults: vaults, Versions: versions, Keys: keys,
-		Backups: backups, Copies: backups, Results: backups, Accounts: accounts,
+		Backups: backups, Copies: backups, Results: backups, Inventory: backups, Accounts: accounts,
 		Library: library, Custody: custody, Signer: custodian, Auditor: auditChain, Chains: chains, Now: now,
 	}
 }

@@ -295,3 +295,45 @@ func TestARestoreFrameNamesNoByteInItsLogLine(t *testing.T) {
 		require.Contains(t, bundle.String(), part)
 	}
 }
+
+// An inventory request is keyed by its vault and account, whatever else the
+// frame carries, so a repeated request for one account waits once; it takes
+// its turn by its vault, under a prefix no round frame's vault version and no
+// restore frame's account turn can take.
+func TestAnInventoryRequestHasItsOwnKeyAndTurn(t *testing.T) {
+	t.Parallel()
+
+	vaultID := ids.VaultID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000041"))
+	account := ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000001"))
+
+	frame := pairing.BackupFrame{Class: pairing.BackupClassInventoryRequest, VaultID: vaultID, AccountID: account}
+	require.Equal(t, pairing.BackupKey(
+		"inventory_request:0190a0b1-0000-7000-8000-000000000041:0190a0b1-0000-7000-8000-000000000001"), frame.Key())
+	require.Equal(t, "vault:0190a0b1-0000-7000-8000-000000000041", frame.Turn())
+
+	repeated := frame
+	repeated.RoundID = ids.RoundID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000011"))
+	repeated.VaultHash = "sha256:version"
+	require.Equal(t, frame.Key(), repeated.Key(), "a field outside the vault and account changed the key")
+	require.Equal(t, frame.Turn(), repeated.Turn())
+
+	otherAccount := frame
+	otherAccount.AccountID = ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000002"))
+	require.NotEqual(t, frame.Key(), otherAccount.Key())
+	require.Equal(t, frame.Turn(), otherAccount.Turn(), "two accounts of one vault took two turns")
+
+	otherVault := frame
+	otherVault.VaultID = ids.VaultID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000042"))
+	require.NotEqual(t, frame.Key(), otherVault.Key())
+	require.NotEqual(t, frame.Turn(), otherVault.Turn())
+
+	// A round frame whose vault hash, or a restore frame whose account, spells
+	// the inventory's turn still takes another one.
+	round := pairing.BackupFrame{Class: pairing.BackupClassRoundStart, VaultHash: vaultID.String()}
+	restore := pairing.BackupFrame{
+		Class: pairing.BackupClassRestoreBundle, AccountID: ids.AccountID(vaultID.UUID()),
+		Bundle: &pairing.RestoreBundle{AccountID: ids.AccountID(vaultID.UUID())},
+	}
+	require.NotEqual(t, frame.Turn(), round.Turn())
+	require.NotEqual(t, frame.Turn(), restore.Turn())
+}

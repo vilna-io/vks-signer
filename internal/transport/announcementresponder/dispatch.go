@@ -319,9 +319,11 @@ func (q *mpcQueue) take(ctx context.Context) (mpcItem, bool) {
 // for its one backup strand, a first-in-first-out list per turn and the turns
 // served one after the other, so a hub flooding one vault's rounds cannot
 // keep another vault's waiting behind them. A round frame takes its turn by
-// its vault version, and a try abort and a restore frame, which name none, by
-// their account (pairing.BackupFrame.Turn), so a hub flooding one account's
-// restore frames cannot keep a round of another vault waiting either.
+// its vault version, a try abort and a restore frame, which name none, by
+// their account, and an inventory request by its vault
+// (pairing.BackupFrame.Turn), so a hub flooding one account's restore frames
+// or one vault's inventory requests cannot keep a round of another vault
+// waiting either.
 //
 // It holds at most capacity frames, the one the strand is handling included:
 // the memory a hub can make it hold is capacity times the largest frame the
@@ -331,7 +333,8 @@ func (q *mpcQueue) take(ctx context.Context) (mpcItem, bool) {
 //
 // A frame is held under its key (pairing.BackupKey: class, account, round;
 // for a try abort and a restore bundle class, account, attempt; for a
-// restore request class, account, attempt, seat).
+// restore request class, account, attempt, seat; for an inventory request
+// class, vault, account).
 // A frame offered under a key already waiting replaces the waiting one in its
 // place, so a repeated round takes no second place and the later frame is
 // the one handled. A frame offered under the key the strand is handling is

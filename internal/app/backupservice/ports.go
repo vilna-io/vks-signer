@@ -12,6 +12,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
+	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
@@ -187,6 +188,21 @@ type ResultStore interface {
 	) error
 	DeleteOlderCopies(ctx context.Context, accountID ids.AccountID, roundID ids.RoundID, seats []string) (int64, error)
 	DeleteEmptyRounds(ctx context.Context, accountID ids.AccountID, keep ids.RoundID) (int64, error)
+}
+
+// InventoryStore reads what an inventory lists: the fourth role of the
+// backup repository. CopiesForInventory reads, in one statement, the copies
+// the node holds of an account under a vault, by seat and then round, at
+// most pairing.MaxInventoryEntries+1 of them; an account whose backup record
+// names another vault, or that has none, has none.
+//
+// Implemented by internal/infrastructure/postgres.BackupRepo.
+type InventoryStore interface {
+	CopiesForInventory(
+		ctx context.Context,
+		vaultID ids.VaultID,
+		accountID ids.AccountID,
+	) ([]pairing.InventoryEntry, error)
 }
 
 // AccountReader reads the accounts the node holds: the account row, the

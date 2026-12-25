@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
-	"github.com/vilna-io/vks-core/support"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -21,6 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/pgtest"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // A restore frame the node refuses reaches the wire as the error frame
@@ -70,7 +70,20 @@ func connectedWithRestores(t *testing.T) (*relaytest.Relay, *harness) {
 	database := pgtest.New(t, migrationsFromHere)
 	announcement := restoreAnnouncement()
 
-	plane := composedRestorePlane(t, database, self, announcement)
+	relay, session := connectedWithPlane(t, self, composedRestorePlane(t, database, self, announcement), announcement)
+
+	return relay, session
+}
+
+// connectedWithPlane is a session of self over the real adapter with plane
+// as its backup plane, its hello announcing announcement, and its handshake
+// against the contract's own server done.
+func connectedWithPlane(
+	t *testing.T, self backuptest.Party, plane *workersannouncementresponder.BackupPlane,
+	announcement pairing.Announcement,
+) (*relaytest.Relay, *harness) {
+	t.Helper()
+
 	relay := relaytest.Start(t)
 
 	session := newHarness(t, nil, nil)
@@ -97,7 +110,9 @@ func connectedWithRestores(t *testing.T) (*relaytest.Relay, *harness) {
 	relay.AwaitConnection(t)
 
 	hello := relay.ReceiveHello(t)
-	require.Contains(t, hello.GetCapabilities(), string(support.AccountRestoreV1))
+	for _, capability := range announcement.Capabilities {
+		require.Contains(t, hello.GetCapabilities(), string(capability))
+	}
 
 	relay.Send(t, relaytest.HubHelloFrame(session.hub.hello(self.ID, hello.GetHubNonce()).sign(t)))
 	session.awaitStatus(t, announcementresponder.StatusConnected)
