@@ -38,10 +38,9 @@ import (
 // transfer is answered with nothing and leaves N's try; A's and B's
 // requests are answered on their sessions with their parts, sealed to the
 // recipient key each looked up over its own session; and the bundle of the
-// wire parts, the copy A
-// holds, the base certificate, the two parts and the round's recovery keys
-// is answered with N's restore attestation of the share the base records
-// for the seat.
+// copy A holds, the base certificate, the two wire parts and the round's
+// recovery keys is answered with N's restore attestation of the share the
+// base records for the seat.
 //
 // The restore changes nothing the account signs with: N holds the share
 // sealed beside its try and has no key material of the account, and A and B

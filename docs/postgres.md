@@ -9,8 +9,8 @@ one-shot migrator before starting the worker and API.
 
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
-| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Reads the public columns of recovery keys and verified announcements, backup accounts, rounds and their key sets, and which copies are held by hash. Cannot read `key_material`, a sealed recovery key, an announcement's bytes, a copy's bytes or the backup pins. |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, stores once the acceptances of a vault's first version, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. Cannot insert or update manager verdicts or revocations, or update or delete a recovery key. |
+| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Reads the public columns of recovery keys and verified announcements, backup accounts, rounds and their key sets, and which copies are held by hash. Cannot read `key_material`, a sealed recovery key, an announcement's bytes, a copy's bytes or the backup pins, and has no privilege on the transfer tables (`account_history`, `transfer_tries`, `transfer_answers`, `restored_shares`). |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, stores once the acceptances of a vault's first version, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. For transfers it stores the history of accounts it holds no state of, stores, replaces and deletes transfer tries and writes and clears their restore attestation, stores the issuer's answers, and stores and deletes restored shares. Cannot insert or update manager verdicts or revocations, update or delete a recovery key, delete a history row or an answer on its own, or update an answer or a restored share. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -201,6 +201,64 @@ only a dump of this installation.
 Where the bundled update script is not used, upgrade to migrations 000025 to
 000032 in this order: stop the API and the signer, apply the migrations, start
 the signer, then the API.
+
+Migrations 000033 to 000035 keep the node's side of transfers of accounts
+to a later version of their vault ([transfers and share
+restore](overview.md#transfers-and-share-restore)). They add tables, grants
+and one index only; nothing a previous release reads or writes changes. None
+of the tables references `accounts`, since a seat's new holder has no account
+row, and the API capability has no privilege on any of them, so the
+management API shows nothing of a transfer.
+
+Migration 000033 adds `account_history`, the final certificates of accounts
+the node holds no state of, one row per account and key epoch with the
+vault, the version hash and the certificate with every holder's acceptance.
+Its primary key `(account_id, key_epoch)` serves the read of an account's
+row of the greatest key epoch, and a certificate hash is stored once. The
+signer capability has SELECT and INSERT: a row is never rewritten or deleted.
+Its down drops the table: every row is a certificate the Hub sent, which
+it can send again.
+
+Migration 000034 adds `transfer_tries`, one try per account and key epoch
+with its attempt, manifest, target version, base certificate, the node's
+role and seat, the end of the manifest's window and, for a try of role
+`new`, the restore attestation the node signed; and `transfer_answers`, the
+node's answer as an issuer for one seat of a try, a signed part or a signed
+refusal, deleted with its try (`ON DELETE CASCADE`). An attempt id names one
+try. The signer capability has SELECT, INSERT and DELETE on
+`transfer_tries` and UPDATE on its three attestation columns only, and
+SELECT and INSERT on `transfer_answers`, with no DELETE: an answer goes only
+with its try. The index `transfer_tries_expiry_idx` serves the expiry sweep,
+the unique attempt id the lookup of a try by attempt, and the primary keys
+the lookups by account and key epoch and by try and seat. The migration
+also adds `audit_events_transfer_payload_idx`, a partial index over the
+type and payload hash of the `restore_part_issued`, `share_restored` and
+`account_refused_max_accounts` events, which serves the check that appends
+each of these facts once. Its down drops the index and both tables: a try
+is disposable, the Hub opens another, and no share is stored in them.
+
+Migration 000035 adds `restored_shares`, the share the node rebuilt as a
+seat's new holder, sealed under the master key, with the suite and backend
+version it is sealed under and its own public share: at most one per
+account (the primary key), referencing its try and deleted with it (`ON
+DELETE CASCADE`). A restored share is never stored in `key_material`. The
+signer capability has SELECT, INSERT and DELETE; a share is never rewritten.
+Its down refuses while any restored share is stored, since such a share
+exists nowhere else on the node.
+
+Named checks bound what these tables store: a manifest to 1 to 2048 bytes,
+a part or a refusal to 1 to 8192 bytes, an attestation to at most 2048
+bytes, signatures to exactly 64 bytes, an own public share to exactly 33
+bytes, a seat to 1 to 256 characters and a try's key epoch to 1 or more,
+above its base key epoch. The certificate of a history row and the sealed
+bytes of a restored share are checked only to be non-empty: the node writes
+the first only for a certificate it verified, and produces the second when
+it seals its own rebuilt share. A refusal names one of the issuer's seven
+refusal codes.
+
+Where the bundled update script is not used, upgrade to migrations 000033 to
+000035 the same way: stop the API and the signer, apply the migrations,
+start the signer, then the API.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion
 at `/v1/settings/rpc-sources/{chain_gid}`. Any valid CAIP-2 identifier is accepted,

@@ -24,6 +24,20 @@ Such an account completes only if the Hub certifies it in the first layout. Othe
 
 **Going back.** Once this build has answered a key generation, returning to the previous image needs the database dump taken before the upgrade, restored together with the master-key directory and configuration backed up with it: the stored answer of such an attempt is a key attestation, which the previous build does not know.
 
+## Upgrading to share restore
+
+This build announces `account.restore.v1` and takes part in [transfers of accounts](overview.md#transfers-and-share-restore) to a later version of their vault: it keeps the history of accounts it holds no state of, issues restore parts from the copies it holds, and rebuilds a seat's share as the seat's new holder.
+
+**The schema.** Migrations 000033 to 000035 add tables, grants and one index only ([PostgreSQL](postgres.md)); nothing an earlier build reads or writes changes. Apply them before starting this build, as for every release.
+
+**A signer of the previous build.** It does not announce `account.restore.v1`. It answers an account manifest above key epoch 0 with the stale-attempt error, answers `share_restore_request`, `share_restore_bundle` and `backup_inventory_request` as unsupported (`UNSUPPORTED_MESSAGE`), and refuses the certificate of an account it holds no state of as one of an account it never admitted. Such a signer therefore takes no part in a transfer: as an issuer it gives no part, and as a seat's new holder it admits no try and rebuilds no share. The Hub reads from each signer's hello whether it announces the capability.
+
+**The order.** Upgrade every signer of a vault before the Hub transfers the vault's accounts to a later version. Vaults and accounts made before keep signing and backing up as they do, whichever build each signer runs, and an account certified in the first layout can be transferred like any other.
+
+**After the upgrade.** An account the node holds no row of counts against `max_accounts` from the admission of its first transfer try ([the account limit](overview.md#the-account-limit)). Nothing a transfer stores is shown by the management API; the audit trail records `restore_part_issued`, `share_restored` and, for a try refused at the limit, `account_refused_max_accounts`.
+
+**Going back.** The previous build reads and writes none of the transfer tables. The down migration of 000035 refuses while a restored share is stored, since such a share exists nowhere else on the node; the downs of 000034 and 000033 drop the tries, their answers and the history, which the Hub can open and send again.
+
 ## Manual image release
 
 Run the **Release image** workflow manually with a candidate version such as
