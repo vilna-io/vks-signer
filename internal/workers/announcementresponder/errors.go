@@ -179,14 +179,22 @@ func transferRefusals() map[transfer.Reason]string {
 		transfer.ReasonOwnSeatRequested:  "this request asks this signer for its own seat",
 		transfer.ReasonTryGone:           "this signer no longer holds this transfer's try",
 		transfer.ReasonAccountChanged:    "this transfer changes the account it starts from",
-		transfer.ReasonRequestTooSoon:    "this session sent more restore requests than this signer answers",
+		transfer.ReasonRequestTooSoon:    "this signer was sent more restore requests than it answers",
+		transfer.ReasonBundleTooSoon:     "this signer was sent more restore bundles than it answers",
 	}
 }
 
-// transferRefusal is the error frame of a refused transfer: an expired
-// attempt for an elapsed window, a stale one otherwise, in the signer's own
-// words for the reason.
+// transferRefusal is the error frame of a refused transfer manifest, scoped
+// to everything the announcement names (transferRefusalAbout).
 func transferRefusal(r transfer.Refusal, control announcement) *pairing.SignerFrame {
+	return transferRefusalAbout(r, control.about)
+}
+
+// transferRefusalAbout is the error frame of a refused transfer frame, the
+// one both doors of a transfer answer with: an expired attempt for an
+// elapsed window or deadline, a stale one otherwise, in the signer's own
+// words for the reason, naming what about says and nothing else.
+func transferRefusalAbout(r transfer.Refusal, about pairing.ControlCorrelation) *pairing.SignerFrame {
 	code := pairing.ErrorStaleAttempt
 	if r.Expired {
 		code = pairing.ErrorAttemptExpired
@@ -197,7 +205,8 @@ func transferRefusal(r transfer.Refusal, control announcement) *pairing.SignerFr
 		message = "this transfer cannot be admitted"
 	}
 
-	return refuse(code, message, control)
+	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
+	return &pairing.SignerFrame{Kind: pairing.SignerFrameError, Error: pairing.NewControlRefusal(code, message, about)}
 }
 
 // protocolCode maps a proven failure classification to a relay code.

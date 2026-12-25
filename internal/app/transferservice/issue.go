@@ -299,7 +299,7 @@ func (t *Transfers) issuePart(
 ) (transfer.Outcome, error) {
 	deadline := time.UnixMilli(r.req.DeadlineUnixMs)
 
-	recipient, err := resolveRecipient(ctx, directory, made.holder, deadline)
+	recipient, err := resolveRecipient(ctx, directory, made.holder, deadline, t.now())
 	if err != nil {
 		return transfer.Outcome{}, err
 	}
@@ -320,14 +320,28 @@ func (t *Transfers) issuePart(
 	})
 }
 
+// recipientLookupBound is the longest the node waits for the hub's
+// directory to answer the key of a seat's holder, whatever deadline the
+// request names: the lookup holds the session's backup strand, and the hub
+// chooses the deadline.
+const recipientLookupBound = 30 * time.Second
+
 // resolveRecipient is the encryption key of holder, the holder of the seat in the
-// node's own version, as the hub's directory answers it within the
-// request's deadline. The key is used only when its fingerprint is the one
-// that version records: the directory chooses nothing.
+// node's own version, as the hub's directory answers it by the earlier of
+// the request's deadline and recipientLookupBound from now. A lookup that
+// reaches either is the node's own failure, like any failed lookup: nothing
+// is sent, and the request is handled again when the hub sends it again.
+// The key is used only when its fingerprint is the one that version
+// records: the directory chooses nothing.
 func resolveRecipient(
-	ctx context.Context, directory Directory, holder artifacts.Participant, deadline time.Time,
+	ctx context.Context, directory Directory, holder artifacts.Participant, deadline, now time.Time,
 ) (envelope.EncryptionPublicKey, error) {
-	bounded, cancel := context.WithDeadline(ctx, deadline)
+	until := deadline
+	if bound := now.Add(recipientLookupBound); bound.Before(until) {
+		until = bound
+	}
+
+	bounded, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
 
 	holderID := ids.SignerID(holder.SignerID)

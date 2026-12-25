@@ -800,3 +800,83 @@ func TestARoundRefusalStillSendsNothing(t *testing.T) {
 
 	requireStillRunning(t, self)
 }
+
+// restoreRequestFrame is a restore request of a fresh account and attempt.
+func restoreRequestFrame() pairing.BackupFrame {
+	accountID := ids.AccountID(uuid.New())
+
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassRestoreRequest, AccountID: accountID,
+		Request: &pairing.RestoreRequest{
+			AccountID: accountID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())),
+			Seat: "urn:vks:seat:" + uuid.NewString(),
+		},
+	}
+}
+
+// Refusals of transfer frames and of round frames are logged within budgets
+// of their own: a flood of either never silences the first refusals of the
+// other on the same session.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestRestoreAndRoundRefusalsHaveBudgetsOfTheirOwn(t *testing.T) {
+	for _, flood := range []string{"restore", "round"} {
+		t.Run(flood, func(t *testing.T) {
+			logs := captureLogs(t)
+
+			session := newFakeBackupSession(
+				func(_ context.Context, frame pairing.BackupFrame, _ int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+					return nil, pairing.FrameVerdict{Refused: true, Reason: string(frame.Class)}, nil
+				},
+			)
+			_, _, stream := connectedAnnouncing(t, session, nil, restoreAnnouncement())
+
+			floodFrame, other := restoreRequestFrame, roundStart
+			if flood == "round" {
+				floodFrame, other = roundStart, restoreRequestFrame
+			}
+
+			for range 40 {
+				stream.push(t, backupHubFrame(floodFrame()))
+				session.awaitHandled(t)
+			}
+
+			stream.push(t, backupHubFrame(other()))
+			session.awaitHandled(t)
+
+			otherClass := string(other().Class)
+			require.Eventually(t, func() bool {
+				return strings.Contains(logs.String(), `"reason":"`+otherClass+`"`)
+			}, patience, tick/2, "a flood of %s refusals silenced the first refusal of the other kind", flood)
+			require.Equal(t, 8, strings.Count(logs.String(), `"reason":"`+string(floodFrame().Class)+`"`),
+				"the flood was not logged within its own budget")
+		})
+	}
+}
+
+// Until the hello announces share restore, a restore frame takes no place in
+// the backup lane and never reaches the plane: the frames sent after it are
+// handled as if it had never come.
+func TestWithoutTheRestoreAnnouncementARestoreFrameTakesNoPlace(t *testing.T) {
+	t.Parallel()
+
+	session := newFakeBackupSession(
+		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+			return nil, pairing.FrameVerdict{}, nil
+		})
+	_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
+		config.BackupQueueCapacity = 1
+	})
+
+	for range 4 {
+		stream.push(t, backupHubFrame(restoreRequestFrame()))
+	}
+
+	round := roundStart()
+	stream.push(t, backupHubFrame(round))
+
+	require.Equal(t, round.RoundID, session.awaitHandled(t).RoundID,
+		"a restore frame reached the plane, or took the place the round needed")
+	marker(t, stream)
+	require.Equal(t, []ids.RoundID{round.RoundID}, session.rounds(), "a restore frame reached the plane")
+}

@@ -968,3 +968,43 @@ func TestAnIssuerOfAnEarlierBuildsAccountIssuesAPart(t *testing.T) {
 	part := requirePartFor(t, issue(t, made.world.Transfers(t, made.a), req, made.world.Directory()), made.a, made.n)
 	require.Equal(t, made.seat, part.Seat)
 }
+
+// silentDirectory is a hub's directory that never answers: every lookup
+// waits until its context ends.
+type silentDirectory struct{}
+
+func (silentDirectory) ResolveSigners(ctx context.Context, _ []ids.SignerID) ([]pairing.SignerBundle, error) {
+	<-ctx.Done()
+
+	return nil, errors.New("the lookup was given up")
+}
+
+// A directory that never answers holds the issuer no longer than the node's
+// own bound, however far ahead the request's deadline lies: the lookup is
+// the node's own failure, nothing is sent or stored, and the request is
+// answered when the hub sends it again with a directory that answers.
+func TestADirectoryThatNeverAnswersHoldsTheIssuerOnlyItsBound(t *testing.T) {
+	t.Parallel()
+
+	made := newIssuing(t, transfertest.LayoutTwo)
+
+	// The service's clock runs the bound short of the wall clock, so the
+	// bound falls a moment from now while the request's deadline lies ten
+	// minutes ahead.
+	params := made.world.TransfersParams(t, made.a)
+	params.Now = func() time.Time {
+		return time.Now().UTC().Add(-transferservice.RecipientLookupBound + 300*time.Millisecond)
+	}
+	transfers := transfertest.Compose(t, params)
+	req := requestFor(t, made.world, made.a, made.seat)
+
+	started := time.Now()
+	outcome, err := transfers.Issue(t.Context(), req, silentDirectory{})
+	require.Error(t, err)
+	require.Less(t, time.Since(started), 10*time.Second, "the lookup outlived the node's bound")
+	require.Equal(t, transfer.Outcome{}, outcome, "a lookup that never ended was answered")
+	require.Zero(t, answerRows(t, made.a))
+	require.Zero(t, partEvents(t, made.world, made.a).all)
+
+	requirePartFor(t, issue(t, made.world.Transfers(t, made.a), req, made.world.Directory()), made.a, made.n)
+}

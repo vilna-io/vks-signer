@@ -3,6 +3,7 @@ package announcementresponder
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/gokern/werr/v2"
@@ -14,18 +15,59 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// restoreRequestBudget is how many restore requests one session hands the
-// transfers within restoreRequestInterval; the rest are dropped unanswered
-// until an earlier one's interval has passed. A request whose target version
-// the node holds no seat in, or no longer holds as its current final one, is
-// answered with a refusal the node signs afresh each time, since there is no
-// try to store it under: without this bound a hub could make the node sign
-// as fast as it sends. An honest hub asks an issuer once per seat being
-// restored and per try, far fewer than this.
+// restoreFrameBudget is how many restore requests, and apart from them how
+// many restore bundles, the node hands the transfers within
+// restoreFrameInterval, whatever session they arrive on; the rest are
+// dropped unanswered until an earlier one's interval has passed. The window
+// belongs to the process, so a hub that reconnects starts from what it
+// spent. A request whose target version the node holds no seat in, or no
+// longer holds as its current final one, is answered with a refusal the node
+// signs afresh each time, since there is no try to store it under; a bundle
+// of a new try costs a ciphertext verification even when its parts are
+// refused, and a full restore when they are not. Without these bounds a hub
+// could make the node sign or verify as fast as it sends. An honest hub asks
+// an issuer once per seat being restored and per try, and hands a new holder
+// one bundle per try, far fewer than this.
 const (
-	restoreRequestBudget   = 128
-	restoreRequestInterval = 30 * time.Second
+	restoreFrameBudget   = 128
+	restoreFrameInterval = 30 * time.Second
 )
+
+// frameWindow counts the frames of one kind taken within the last
+// restoreFrameInterval, at most restoreFrameBudget of them. Sessions of the
+// process take from it concurrently.
+type frameWindow struct {
+	mu    sync.Mutex
+	taken []time.Time
+}
+
+func newFrameWindow() *frameWindow {
+	return &frameWindow{mu: sync.Mutex{}, taken: make([]time.Time, 0, restoreFrameBudget)}
+}
+
+// take counts one frame at now, reporting false when the window is full. An
+// entry stamped after now -- the clock stepped back -- counts as expired, so
+// a step of the clock cannot keep the window full.
+func (w *frameWindow) take(now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	kept := w.taken[:0]
+	for _, at := range w.taken {
+		if !at.After(now) && now.Sub(at) < restoreFrameInterval {
+			kept = append(kept, at)
+		}
+	}
+
+	w.taken = kept
+	if len(w.taken) >= restoreFrameBudget {
+		return false
+	}
+
+	w.taken = append(w.taken, now)
+
+	return true
+}
 
 // Restores is the node's part in restores of seats: Issue answers the hub's
 // request for the node's part as an issuer, resolving the new holder's key
@@ -115,6 +157,10 @@ type BackupPlane struct {
 	transfers Transfers
 	restores  Restores
 	now       func() time.Time
+	// requests and bundles are the process's windows of restore requests
+	// and restore bundles handed to the transfers.
+	requests *frameWindow
+	bundles  *frameWindow
 }
 
 // NewBackupPlane composes the backup plane.
@@ -126,7 +172,7 @@ func NewBackupPlane(p BackupPlaneParams) *BackupPlane {
 
 	return &BackupPlane{
 		announced: p.Announced, restore: bool(p.Restore), rounds: p.Rounds, keys: p.Keys, transfers: p.Transfers,
-		restores: p.Restores, now: now,
+		restores: p.Restores, now: now, requests: newFrameWindow(), bundles: newFrameWindow(),
 	}
 }
 
@@ -135,10 +181,7 @@ func NewBackupPlane(p BackupPlaneParams) *BackupPlane {
 // every key the node holds. The link's waiting path carries the
 // announcements; it is the session's backup strand that waits on it.
 func (p *BackupPlane) Attach(link Link) BackupSession {
-	return &backupSession{
-		plane: p, link: link, announced: make(map[ids.VaultID]uint64),
-		requests: make([]time.Time, 0, restoreRequestBudget),
-	}
+	return &backupSession{plane: p, link: link, announced: make(map[ids.VaultID]uint64)}
 }
 
 // backupSession is one session's backup plane. Only the session's backup
@@ -149,10 +192,6 @@ type backupSession struct {
 	// announced is the issue of the key announced in this session, by vault.
 	// It holds one entry per vault the node holds a key for, no more.
 	announced map[ids.VaultID]uint64
-	// requests holds when each restore request handed to the transfers
-	// within the last restoreRequestInterval was taken, oldest first: at
-	// most restoreRequestBudget entries.
-	requests []time.Time
 }
 
 // Handle hands frame to the stage of its class. An answer of a round start
@@ -300,9 +339,9 @@ func (s *backupSession) abortTry(ctx context.Context, frame pairing.BackupFrame)
 
 // restoreFrame hands a restore frame to the transfers while the build
 // announces share restore, and drops it without a word otherwise: a request
-// to Issue within the session's budget, with the session's directory, and a
-// bundle to Restore. A request past the budget is dropped unanswered, with a
-// verdict the strand logs.
+// to Issue, with the session's directory, and a bundle to Restore, each
+// within the process's budget of its kind. A frame past its budget is
+// dropped unanswered, with a verdict the strand logs.
 func (s *backupSession) restoreFrame(
 	ctx context.Context, frame pairing.BackupFrame,
 ) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
@@ -318,12 +357,12 @@ func (s *backupSession) restoreFrame(
 		err     error
 	)
 
+	if spent := s.plane.spent(frame.Class); spent != "" {
+		return nil, pairing.FrameVerdict{Refused: true, Reason: spent.String()}, nil
+	}
+
 	switch {
 	case frame.Class == pairing.BackupClassRestoreRequest && frame.Request != nil:
-		if !s.takeRequest() {
-			return nil, pairing.FrameVerdict{Refused: true, Reason: transfer.ReasonRequestTooSoon.String()}, nil
-		}
-
 		about = attemptCorrelation(frame.Request.AccountID, frame.Request.AttemptID)
 		outcome, err = s.plane.restores.Issue(ctx, *frame.Request, s.link.Directory)
 	case frame.Class == pairing.BackupClassRestoreBundle && frame.Bundle != nil:
@@ -334,34 +373,43 @@ func (s *backupSession) restoreFrame(
 			frame.Class)
 	}
 
-	answer, verdict := restoreAnswer(outcome, about)
 	if err != nil {
+		// Only a refusal stands beside the node's own failure: a part or an
+		// attestation beside one is not sent, and the frame is handled again
+		// when the hub sends it again.
+		var answer *pairing.SignerFrame
+
+		verdict := none
+		if outcome.Refusal != nil {
+			answer, verdict = restoreAnswer(outcome, about)
+		}
+
 		return answer, verdict, werr.Wrapf(err, "handling a backup %s", frame.Class)
 	}
+
+	answer, verdict := restoreAnswer(outcome, about)
 
 	return answer, verdict, nil
 }
 
-// takeRequest counts one restore request against the session's budget,
-// reporting false when the session spent it within the last interval.
-func (s *backupSession) takeRequest() bool {
-	now := s.plane.now()
-
-	kept := s.requests[:0]
-	for _, taken := range s.requests {
-		if now.Sub(taken) < restoreRequestInterval {
-			kept = append(kept, taken)
+// spent counts a restore frame of class against the process's budget of its
+// kind, and names why it is dropped when the budget is spent.
+//
+//nolint:exhaustive // only the two restore classes reach this.
+func (p *BackupPlane) spent(class pairing.BackupClass) transfer.Reason {
+	switch class {
+	case pairing.BackupClassRestoreRequest:
+		if !p.requests.take(p.now()) {
+			return transfer.ReasonRequestTooSoon
 		}
+	case pairing.BackupClassRestoreBundle:
+		if !p.bundles.take(p.now()) {
+			return transfer.ReasonBundleTooSoon
+		}
+	default:
 	}
 
-	s.requests = kept
-	if len(s.requests) >= restoreRequestBudget {
-		return false
-	}
-
-	s.requests = append(s.requests, now)
-
-	return true
+	return ""
 }
 
 // attemptCorrelation names the account and the attempt a restore frame's
@@ -386,20 +434,8 @@ func restoreAnswer(
 
 	switch {
 	case outcome.Refusal != nil:
-		code := pairing.ErrorStaleAttempt
-		if outcome.Refusal.Expired {
-			code = pairing.ErrorAttemptExpired
-		}
-
-		message, named := transferRefusals()[outcome.Refusal.Reason]
-		if !named {
-			message = "this transfer cannot be admitted"
-		}
-
-		//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
-		return &pairing.SignerFrame{
-			Kind: pairing.SignerFrameError, Error: pairing.NewControlRefusal(code, message, about),
-		}, pairing.FrameVerdict{Refused: true, Reason: outcome.Refusal.Reason.String()}
+		return transferRefusalAbout(*outcome.Refusal, about),
+			pairing.FrameVerdict{Refused: true, Reason: outcome.Refusal.Reason.String()}
 	case outcome.Part != nil:
 		//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
 		answer := &pairing.SignerFrame{

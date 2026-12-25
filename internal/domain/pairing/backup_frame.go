@@ -176,34 +176,39 @@ func (f BackupFrame) Turn() string {
 }
 
 // String renders the frame for a log line: its class, its ids and how many of
-// each thing it carries, never a byte, a hash or a seat the hub sent.
+// each thing it carries -- a restore frame's own certificate, recovery keys,
+// copy and parts -- never a byte, a hash or a seat the hub sent.
 func (f BackupFrame) String() string {
-	certificate, acceptances := "no", 0
-	if f.Certificate != nil {
-		certificate, acceptances = "yes", len(f.Certificate.Acceptances)
-	}
-
 	var (
-		attemptID ids.AttemptID
-		parts     int
+		attemptID   ids.AttemptID
+		certificate = f.Certificate
+		keys        = len(f.RecoveryKeys)
+		backups     = len(f.Backups)
+		parts       int
 	)
 
 	switch {
 	case f.Request != nil:
-		attemptID = f.Request.AttemptID
+		attemptID, certificate = f.Request.AttemptID, f.Request.Certificate
 	case f.Bundle != nil:
-		attemptID, parts = f.Bundle.AttemptID, len(f.Bundle.Parts)
+		attemptID, certificate = f.Bundle.AttemptID, &f.Bundle.Certificate
+		keys, backups, parts = len(f.Bundle.RecoveryKeys), 1, len(f.Bundle.Parts)
 	case f.Abort != nil:
 		attemptID = f.Abort.AttemptID
 	default:
 		// A round frame names no attempt.
 	}
 
+	carried, acceptances := "no", 0
+	if certificate != nil {
+		carried, acceptances = "yes", len(certificate.Acceptances)
+	}
+
 	return fmt.Sprintf(
 		"backup %s account=%s round=%s vault=%s attempt=%s "+
 			"recovery_keys=%d certificate=%s acceptances=%d backups=%d attestations=%d parts=%d",
 		f.classText(), f.AccountID, f.RoundID, f.VaultID, attemptID,
-		len(f.RecoveryKeys), certificate, acceptances, len(f.Backups), len(f.Attestations), parts,
+		keys, carried, acceptances, backups, len(f.Attestations), parts,
 	)
 }
 

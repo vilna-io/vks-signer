@@ -103,7 +103,17 @@ type World struct {
 func NewWorld(t *testing.T, rule func([]backuptest.Party) accessrule.Rule, layout Layout) *World {
 	t.Helper()
 
-	signers := backuptest.NewParties(t, worldParties)
+	return NewWorldOf(t, worldParties, rule, layout)
+}
+
+// NewWorldOf is NewWorld with parties holders, each with a database of its
+// own: up to accessrule.MaxParticipants, the largest vault a node holds.
+func NewWorldOf(
+	t *testing.T, parties int, rule func([]backuptest.Party) accessrule.Rule, layout Layout,
+) *World {
+	t.Helper()
+
+	signers := backuptest.NewParties(t, parties)
 
 	var (
 		first     artifacts.VaultManifest

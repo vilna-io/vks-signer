@@ -63,6 +63,8 @@ const (
 	ReasonAccountChanged Reason = "account_changed"
 	// ReasonRequestTooSoon is a Reason of type request_too_soon.
 	ReasonRequestTooSoon Reason = "request_too_soon"
+	// ReasonBundleTooSoon is a Reason of type bundle_too_soon.
+	ReasonBundleTooSoon Reason = "bundle_too_soon"
 )
 
 var ErrInvalidReason = errors.New("not a valid Reason")
@@ -96,6 +98,7 @@ func ReasonValues() []Reason {
 		ReasonInventoryTooLarge,
 		ReasonAccountChanged,
 		ReasonRequestTooSoon,
+		ReasonBundleTooSoon,
 	}
 }
 
@@ -138,6 +141,7 @@ var _ReasonValue = map[string]Reason{
 	"inventory_too_large": ReasonInventoryTooLarge,
 	"account_changed":     ReasonAccountChanged,
 	"request_too_soon":    ReasonRequestTooSoon,
+	"bundle_too_soon":     ReasonBundleTooSoon,
 }
 
 // ParseReason attempts to convert a string to a Reason.

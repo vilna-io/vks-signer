@@ -628,8 +628,9 @@ func TestARestoreOutcomeIsAnsweredAsItSays(t *testing.T) {
 }
 
 // The node's own failure answers nothing, so the frame is handled again when
-// the hub sends it again; a failure beside a refusal leaves the refusal
-// standing, and its error frame is still answered.
+// the hub sends it again, a part or an attestation beside it included; a
+// failure beside a refusal leaves the refusal standing, and its error frame
+// is still answered.
 func TestARestoreFailureAnswersNothingButARefusalBesideIt(t *testing.T) {
 	t.Parallel()
 
@@ -643,6 +644,19 @@ func TestARestoreFailureAnswersNothingButARefusalBesideIt(t *testing.T) {
 	require.Nil(t, answer)
 	require.Equal(t, pairing.FrameVerdict{}, verdict)
 
+	for name, beside := range map[string]transfer.Outcome{
+		"a part":         {Part: &transfer.Signed{Canonical: []byte("part")}},
+		"an attestation": {Attestation: &transfer.Signed{Canonical: []byte("attestation")}},
+	} {
+		failing := &fakeRestores{outcome: beside, err: failure}
+		session = restoresPlane(true, failing, nil).Attach((&backupLink{}).link())
+
+		answer, verdict, err = session.Handle(t.Context(), restoreRequest())
+		require.ErrorIs(t, err, failure)
+		require.Nil(t, answer, "%s beside the node's own failure was sent", name)
+		require.Equal(t, pairing.FrameVerdict{}, verdict)
+	}
+
 	refused := &fakeRestores{
 		outcome: transfer.Outcome{Refusal: &transfer.Refusal{Reason: transfer.ReasonOverLimit}}, err: failure,
 	}
@@ -655,62 +669,136 @@ func TestARestoreFailureAnswersNothingButARefusalBesideIt(t *testing.T) {
 	require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: "over_limit"}, verdict)
 }
 
-// One session hands at most the budget of restore requests to the issuer
-// within an interval, whatever the hub sends: the rest are dropped
-// unanswered, with a verdict naming why, until the interval of an earlier one
-// has passed. Bundles are not counted, and a session attached later starts
-// with a budget of its own.
-func TestASessionsRestoreRequestsAreBudgeted(t *testing.T) {
+// The node hands at most the budget of restore requests to the issuer, and
+// apart from them at most the budget of bundles to the restorer, within an
+// interval, whatever the hub sends and on whichever session: the rest are
+// dropped unanswered, with a verdict naming why, until the interval of an
+// earlier one has passed. A frame counts whatever it is answered with, a
+// repeat answered from storage included, and a session attached later
+// inherits what was spent.
+func TestTheNodesRestoreFramesAreBudgeted(t *testing.T) {
 	t.Parallel()
 
-	instant := time.Unix(1_800_000_000, 0)
+	for _, tc := range []struct {
+		frame  func() pairing.BackupFrame
+		other  func() pairing.BackupFrame
+		reason string
+	}{
+		{frame: restoreRequest, other: restoreBundle, reason: "request_too_soon"},
+		{frame: restoreBundle, other: restoreRequest, reason: "bundle_too_soon"},
+	} {
+		clock := newStepClock()
 
-	var clock sync.Mutex
+		// The same stored answer every time, as a repeat is answered.
+		restores := &fakeRestores{outcome: transfer.Outcome{Part: &transfer.Signed{Canonical: []byte("stored")}}}
+		plane := restoresPlane(true, restores, clock.now)
+		session := plane.Attach((&backupLink{}).link())
 
-	now := func() time.Time {
-		clock.Lock()
-		defer clock.Unlock()
+		const budget = 128
 
-		return instant
-	}
-	advance := func(by time.Duration) {
-		clock.Lock()
-		defer clock.Unlock()
+		for range budget {
+			answer, _, err := session.Handle(t.Context(), tc.frame())
+			require.NoError(t, err)
+			require.NotNil(t, answer)
+			clock.advance(time.Millisecond)
+		}
 
-		instant = instant.Add(by)
-	}
-
-	restores := &fakeRestores{outcome: transfer.Outcome{Part: &transfer.Signed{Canonical: []byte("refusal")}}}
-	plane := restoresPlane(true, restores, now)
-	session := plane.Attach((&backupLink{}).link())
-
-	const budget = 128
-
-	for range budget {
-		answer, _, err := session.Handle(t.Context(), restoreRequest())
+		answer, verdict, err := session.Handle(t.Context(), tc.frame())
 		require.NoError(t, err)
-		require.NotNil(t, answer)
-		advance(time.Millisecond)
+		require.Nil(t, answer, "a frame past the budget was answered")
+		require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: tc.reason}, verdict)
+		require.Equal(t, budget, restores.reached(), "a frame past the budget reached the transfers")
+
+		answer, _, err = session.Handle(t.Context(), tc.other())
+		require.NoError(t, err)
+		require.NotNil(t, answer, "the other kind was counted against this budget")
+
+		later := plane.Attach((&backupLink{}).link())
+		answer, verdict, err = later.Handle(t.Context(), tc.frame())
+		require.NoError(t, err)
+		require.Nil(t, answer, "a later session started with a fresh budget")
+		require.Equal(t, tc.reason, verdict.Reason)
+
+		// A clock stepped back does not keep the window full.
+		clock.advance(-time.Hour)
+
+		answer, _, err = later.Handle(t.Context(), tc.frame())
+		require.NoError(t, err)
+		require.NotNil(t, answer, "a clock stepped back kept the window full")
+	}
+}
+
+// The window passes: once an interval has gone by since the frames were
+// taken, the budget is there again.
+func TestTheRestoreBudgetComesBackOnceItsIntervalPassed(t *testing.T) {
+	t.Parallel()
+
+	clock := newStepClock()
+	restores := &fakeRestores{outcome: transfer.Outcome{Part: &transfer.Signed{Canonical: []byte("part")}}}
+	session := restoresPlane(true, restores, clock.now).Attach((&backupLink{}).link())
+
+	for range 128 {
+		_, _, err := session.Handle(t.Context(), restoreRequest())
+		require.NoError(t, err)
 	}
 
-	answer, verdict, err := session.Handle(t.Context(), restoreRequest())
+	answer, _, err := session.Handle(t.Context(), restoreRequest())
 	require.NoError(t, err)
-	require.Nil(t, answer, "a request past the budget was answered")
-	require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: "request_too_soon"}, verdict)
-	require.Len(t, restores.requests, budget, "a request past the budget reached the issuer")
+	require.Nil(t, answer)
 
-	answer, _, err = session.Handle(t.Context(), restoreBundle())
-	require.NoError(t, err)
-	require.NotNil(t, answer, "a bundle was counted against the request budget")
-
-	fresh := plane.Attach((&backupLink{}).link())
-	answer, _, err = fresh.Handle(t.Context(), restoreRequest())
-	require.NoError(t, err)
-	require.NotNil(t, answer, "a later session started with a spent budget")
-
-	advance(30 * time.Second)
+	clock.advance(30 * time.Second)
 
 	answer, _, err = session.Handle(t.Context(), restoreRequest())
 	require.NoError(t, err)
 	require.NotNil(t, answer, "the budget did not come back once the interval passed")
+}
+
+// Sessions take from the process's budget at once and together never pass
+// it.
+func TestConcurrentSessionsShareTheRestoreBudget(t *testing.T) {
+	t.Parallel()
+
+	clock := newStepClock()
+	restores := &fakeRestores{outcome: transfer.Outcome{Part: &transfer.Signed{Canonical: []byte("part")}}}
+	plane := restoresPlane(true, restores, clock.now)
+
+	var wait sync.WaitGroup
+
+	for range 4 {
+		session := plane.Attach((&backupLink{}).link())
+
+		wait.Go(func() {
+			for range 64 {
+				_, _, err := session.Handle(t.Context(), restoreRequest())
+				require.NoError(t, err)
+			}
+		})
+	}
+
+	wait.Wait()
+	require.Equal(t, 128, restores.reached())
+}
+
+// stepClock is a clock a test moves by hand, forward or back.
+type stepClock struct {
+	mu      sync.Mutex
+	instant time.Time
+}
+
+func newStepClock() *stepClock {
+	return &stepClock{mu: sync.Mutex{}, instant: time.Unix(1_800_000_000, 0)}
+}
+
+func (c *stepClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.instant
+}
+
+func (c *stepClock) advance(by time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.instant = c.instant.Add(by)
 }

@@ -3,6 +3,7 @@ package announcementresponder
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/gokern/panics"
@@ -357,15 +358,16 @@ func (s *session) handleBackup(
 }
 
 // logBackupRefusal and logBackupFailure log a backup frame that came to
-// nothing at its stage, within the stage's own budget (backupRefusals), apart
-// from the lane's drops: the class, the round of a round frame and the
-// refusal's reason -- the node's own closed set of words for a round's or a
-// transfer's refusal -- or the class of the node's own failure, and no byte
-// the hub sent. A try abort and a restore frame name no round. Nothing is
-// owed for a try abort: no hub repeats it, and the try still ends when it is
-// replaced or its window ends.
+// nothing at its stage, apart from the lane's drops, within the stage's own
+// budget: backupRefusals for a round frame, restoreRefusals for a try abort
+// and a restore frame (refusalCounter). They name the class, the round of a
+// round frame and the refusal's reason -- the node's own closed set of words
+// for a round's or a transfer's refusal -- or the class of the node's own
+// failure, and no byte the hub sent. A try abort and a restore frame name no
+// round. Nothing is owed for a try abort: no hub repeats it, and the try
+// still ends when it is replaced or its window ends.
 func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason string) {
-	s.budgeted(&s.backupRefusals, func() {
+	s.budgeted(s.refusalCounter(frame.Class), func() {
 		if !namesRound(frame.Class) {
 			log.Warn().Str("class", frame.Class.String()).Str("reason", reason).
 				Msg("refusing a backup frame")
@@ -376,6 +378,16 @@ func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason string) {
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
 			Str("reason", reason).Msg("refusing a backup frame")
 	})
+}
+
+// refusalCounter is the budget the refusals and failures of class are
+// logged within.
+func (s *session) refusalCounter(class pairing.BackupClass) *atomic.Int64 {
+	if namesRound(class) {
+		return &s.backupRefusals
+	}
+
+	return &s.restoreRefusals
 }
 
 // namesRound reports whether frames of class name a backup round.
@@ -390,7 +402,7 @@ func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
 		failure = resolved.Code
 	}
 
-	s.budgeted(&s.backupRefusals, func() {
+	s.budgeted(s.refusalCounter(frame.Class), func() {
 		switch {
 		case frame.Class == pairing.BackupClassTryAbort:
 			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).

@@ -120,6 +120,11 @@ type session struct {
 	// refusal of a round.
 	backupDrops    atomic.Int64
 	backupRefusals atomic.Int64
+	// restoreRefusals counts the transfer frames -- try aborts and restore
+	// frames -- refused, failed or over a budget at their stage, on a plane
+	// of their own: a flood of them must not silence the first refusal of a
+	// round, nor the reverse.
+	restoreRefusals atomic.Int64
 
 	// refusals is the session-scope refusalMemory: a reconnect forgets it,
 	// which costs one re-run per control per session and no more.
@@ -957,6 +962,7 @@ func (s *Supervisor) newSession(
 		ignoredErrors:    atomic.Int64{},
 		backupDrops:      atomic.Int64{},
 		backupRefusals:   atomic.Int64{},
+		restoreRefusals:  atomic.Int64{},
 		refusals:         refusalMemory{mu: sync.Mutex{}, answers: nil},
 		sendLease:        make(chan struct{}, 1),
 		cancel:           cancel,

@@ -7,9 +7,9 @@ package transfer
 // judge the frame yet and the hub sends it again: base_not_yet (the node holds
 // no base the transfer starts from), version_not_yet (the target version is
 // not final for the node yet) and not_matched (a bundle matches no try of the
-// node). A fourth is silent because the session spent its budget:
-// request_too_soon (the session sent more restore requests than the node
-// answers within an interval). Three are inventory drops, answered with no list: not_member (the
+// node). Two more are silent because the hub spent a budget of the node's:
+// request_too_soon and bundle_too_soon (the hub sent more restore requests,
+// or more restore bundles, than the node answers within an interval). Three are inventory drops, answered with no list: not_member (the
 // node holds no seat in the vault, or gave it up), inventory_too_soon (the
 // session asked for more lists than its budget allows) and
 // inventory_too_large (the list would exceed its bound). Every other reason
@@ -48,7 +48,7 @@ package transfer
 // base_epoch_mismatch, over_limit, no_settings, attempt_reused,
 // version_moved, copy_changed, own_seat_requested, not_matched, try_gone,
 // not_member, inventory_too_soon, inventory_too_large, account_changed,
-// request_too_soon)
+// request_too_soon, bundle_too_soon)
 //
 //go:generate go tool go-enum --values
 type Reason string

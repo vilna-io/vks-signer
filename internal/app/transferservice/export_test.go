@@ -45,3 +45,7 @@ func TakesCopyVersion(
 
 	return ok
 }
+
+// RecipientLookupBound is the longest the issuer waits for the hub's
+// directory.
+const RecipientLookupBound = recipientLookupBound

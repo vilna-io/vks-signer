@@ -273,9 +273,25 @@ func TestARestoreFrameNamesNoByteInItsLogLine(t *testing.T) {
 		require.Contains(t, rendered, "attempt=0190a0b1-0000-7000-8000-000000000031")
 	}
 
-	bundle := pairing.BackupFrame{
-		Class:  pairing.BackupClassRestoreBundle,
-		Bundle: &pairing.RestoreBundle{Parts: []pairing.SignedArtifact{signed, signed}},
+	request := pairing.BackupFrame{
+		Class:   pairing.BackupClassRestoreRequest,
+		Request: &pairing.RestoreRequest{Certificate: certificate},
 	}
-	require.Contains(t, bundle.String(), "parts=2")
+	for _, part := range []string{"certificate=yes", "acceptances=1", "recovery_keys=0", "backups=0", "parts=0"} {
+		require.Contains(t, request.String(), part)
+	}
+
+	bare := pairing.BackupFrame{Class: pairing.BackupClassRestoreRequest, Request: &pairing.RestoreRequest{}}
+	require.Contains(t, bare.String(), "certificate=no")
+
+	bundle := pairing.BackupFrame{
+		Class: pairing.BackupClassRestoreBundle,
+		Bundle: &pairing.RestoreBundle{
+			Certificate: *certificate, Backup: signed, Parts: []pairing.SignedArtifact{signed, signed},
+			RecoveryKeys: []pairing.SignedArtifact{signed, signed, signed},
+		},
+	}
+	for _, part := range []string{"certificate=yes", "acceptances=1", "recovery_keys=3", "backups=1", "parts=2"} {
+		require.Contains(t, bundle.String(), part)
+	}
 }
