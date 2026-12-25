@@ -451,7 +451,7 @@ func TestTwoAdoptionsOfOneTrySerialise(t *testing.T) {
 	waited := false
 
 	selfTests := selfTestsOf(t, trial.n, selfTestSeams{
-		live: nil, vaults: nil, now: nil,
+		live: nil, vaults: nil, selfTests: nil, now: nil,
 		tries: steppedTries{TryStore: postgres.NewTransferRepo(trial.n.Worker), at: func(unit context.Context) bool {
 			// The second request runs outside the first one's unit.
 			go func() {

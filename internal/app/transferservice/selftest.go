@@ -292,47 +292,9 @@ type testLook struct {
 	overdue *ids.AttemptID
 }
 
-func decidedLook(admitted SelfTestAdmitted) testLook {
-	var result testLook
-	result.decided = &admitted
-
-	return result
-}
-
-func orNone(decided *SelfTestAdmitted) SelfTestAdmitted {
-	var none SelfTestAdmitted
-	if decided == nil {
-		return none
-	}
-
-	return *decided
-}
-
-func orDecided(decided *SelfTestAdmitted) testLook {
-	var none testLook
-	if decided == nil {
-		return none
-	}
-
-	return decidedLook(*decided)
-}
-
-func refusedTest(reason transfer.Reason) SelfTestAdmitted {
-	var result SelfTestAdmitted
-	result.Refusal = &transfer.Refusal{Expired: reason == transfer.ReasonExpired, Reason: reason}
-
-	return result
-}
-
-func silentTest(reason transfer.Reason) SelfTestAdmitted {
-	var result SelfTestAdmitted
-	result.Silent = reason
-
-	return result
-}
-
 // decodeChallenge decodes the request's challenge within its bound and
-// refuses one that names another attempt than the frame. A request without
+// refuses one that names a key epoch no try can be stored under, or another
+// attempt than the frame. A request without
 // a deadline is refused before anything is read.
 func decodeChallenge(req SelfTestRequest) (*artifacts.ActivationChallenge, transfer.Reason) {
 	if req.DeadlineUnixMs <= 0 {
@@ -344,7 +306,7 @@ func decodeChallenge(req SelfTestRequest) (*artifacts.ActivationChallenge, trans
 	}
 
 	challenge, err := artifacts.DecodeActivationChallenge(req.Challenge)
-	if err != nil {
+	if err != nil || !account.StorableEpoch(challenge.KeyEpoch) {
 		return nil, transfer.ReasonChallengeInvalid
 	}
 
@@ -503,7 +465,11 @@ func (s *SelfTests) judge(ctx context.Context, r testRequest, try transfer.Try, 
 		return orDecided(decided), err
 	}
 
-	reason = checkChallenge(r.challenge, try, base)
+	reason, err = checkChallenge(r.challenge, try, base)
+	if err != nil {
+		return testLook{}, err
+	}
+
 	if reason != "" {
 		return decidedLook(refusedTest(reason)), nil
 	}
@@ -717,21 +683,27 @@ func keyAttestsRestore(try transfer.Try) bool {
 // checkChallenge judges the challenge's content: it validates under the key
 // profile of the try manifest's suite and names the base's public key. Its
 // account, manifest hash and key epoch are the try's, which was read by
-// them.
+// them. A stored manifest that does not decode is the node's own failure.
 func checkChallenge(
 	challenge *artifacts.ActivationChallenge, try transfer.Try, base *artifacts.AccountCertificate,
-) transfer.Reason {
+) (transfer.Reason, error) {
 	manifest, err := artifacts.DecodeAccountManifest(try.Manifest)
 	if err != nil {
-		return transfer.ReasonChallengeInvalid
+		return "", werr.Wrapf(errors.Join(errorz.StorageFailure, err), "decoding the stored try manifest")
 	}
 
 	profile, known := keyprofile.For(manifest.Protocol.Suite)
-	if !known || challenge.Validate(profile) != nil || !bytes.Equal(challenge.PublicKey, base.PublicKey) {
-		return transfer.ReasonChallengeInvalid
+	if !known || !validates(challenge, profile) || !bytes.Equal(challenge.PublicKey, base.PublicKey) {
+		return transfer.ReasonChallengeInvalid, nil
 	}
 
-	return ""
+	return "", nil
+}
+
+// validates reports whether the challenge holds to its rules under profile.
+// Validate reads nothing of the node's, so a refusal is the frame's fault.
+func validates(challenge *artifacts.ActivationChallenge, profile keyprofile.Profile) bool {
+	return challenge.Validate(profile) == nil
 }
 
 // liveOf judges the try's live self-test. A live one this process runs, or
@@ -920,7 +892,11 @@ func (s *SelfTests) put(ctx context.Context, r testRequest, judged testLook, now
 }
 
 // repeat answers a request whose attempt was stored while it was judged,
-// from the stored row, as a repeat is.
+// from the stored row, as a repeat is. A row gone again before it is read
+// went with its try, so the request is judged afresh, as one after that
+// row's end is: a judgement that adopts nothing is the answer, and one that
+// would adopt again is left unanswered as try_not_yet -- the try it was
+// judged against is gone -- for the hub's repeat to adopt.
 func (s *SelfTests) repeat(ctx context.Context, r testRequest) (SelfTestAdmitted, error) {
 	var (
 		answered SelfTestAdmitted
@@ -937,11 +913,20 @@ func (s *SelfTests) repeat(ctx context.Context, r testRequest) (SelfTestAdmitted
 		return SelfTestAdmitted{}, werr.Wrapf(err, "reading the self-test stored meanwhile")
 	}
 
-	if !found {
-		return SelfTestAdmitted{}, werr.Wrapf(errorz.StorageFailure, "the self-test stored meanwhile is not read back")
+	if found {
+		return answered, nil
 	}
 
-	return answered, nil
+	again, err := s.firstLook(ctx, r)
+	if err != nil {
+		return SelfTestAdmitted{}, err
+	}
+
+	if again.decided != nil {
+		return *again.decided, nil
+	}
+
+	return silentTest(transfer.ReasonTryNotYet), nil
 }
 
 // lockStored locks the self-test under the attempt; transfer.ErrTryGone when

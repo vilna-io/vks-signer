@@ -44,6 +44,13 @@ func MarkOf(acceptedEpochs []int64) (null.Null[uint64], error) {
 	return mark, nil
 }
 
+// StorableEpoch reports whether a key epoch fits the int64 columns every key
+// epoch is stored in. An epoch past them names nothing the node can hold, so
+// a frame that names one is judged on that before any read.
+func StorableEpoch(keyEpoch uint64) bool {
+	return keyEpoch <= math.MaxInt64
+}
+
 // CheckTransferEpoch judges the key epoch a transfer names against the base it
 // starts from and the node's mark: it lies above both, at most
 // TransferEpochWindow above the greater of them, and can be stored as an
@@ -56,7 +63,7 @@ func CheckTransferEpoch(keyEpoch, baseEpoch uint64, mark null.Null[uint64]) erro
 		floor = mark.Val
 	}
 
-	if keyEpoch > math.MaxInt64 {
+	if !StorableEpoch(keyEpoch) {
 		return werr.Wrapf(ErrTransferEpochRefused, "key epoch %d cannot be stored", keyEpoch)
 	}
 

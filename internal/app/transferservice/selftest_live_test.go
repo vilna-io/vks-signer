@@ -3,6 +3,7 @@ package transferservice_test
 import (
 	"context"
 	"crypto/rand"
+	"math"
 	"slices"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
@@ -130,10 +132,11 @@ func (c *clock) move(by time.Duration) {
 
 // selfTestSeams are what a test may put in place of party's own stores.
 type selfTestSeams struct {
-	live   transferservice.LiveAttempts
-	vaults transferservice.VaultLocker
-	tries  transferservice.TryStore
-	now    func() time.Time
+	live      transferservice.LiveAttempts
+	vaults    transferservice.VaultLocker
+	tries     transferservice.TryStore
+	selfTests transferservice.SelfTestStore
+	now       func() time.Time
 }
 
 // selfTestsOf composes party's self-tests as the signer process does, over
@@ -143,6 +146,10 @@ func selfTestsOf(t *testing.T, party *transfertest.Party, seams selfTestSeams) *
 
 	if seams.live == nil {
 		seams.live = newLiveAttempts()
+	}
+
+	if seams.selfTests == nil {
+		seams.selfTests = postgres.NewSelfTestRepo(party.Worker)
 	}
 
 	if seams.vaults == nil {
@@ -167,7 +174,7 @@ func selfTestsOf(t *testing.T, party *transfertest.Party, seams selfTestSeams) *
 		Histories:    postgres.NewHistoryRepo(party.Worker),
 		Tries:        seams.tries,
 		Restores:     postgres.NewTransferRepo(party.Worker),
-		SelfTests:    postgres.NewSelfTestRepo(party.Worker),
+		SelfTests:    seams.selfTests,
 		Lifecycle:    postgres.NewSelfTestRepo(party.Worker),
 		Ceremonies:   postgres.NewCeremonyAttemptRepo(party.Worker),
 		Live:         seams.live,
@@ -554,6 +561,29 @@ func selfTestCases() []selfTestCase {
 			reason: transfer.ReasonAttemptReused,
 		},
 		{
+			name: "the id of a self-test with its challenge and another quorum", party: onN,
+			request: func(t *testing.T, st *selfTesting) transferservice.SelfTestRequest {
+				t.Helper()
+
+				quorums := st.quorums(t, st.n)
+				first := st.requestFor(t, quorums[0], nil)
+				requireAdopted(t, admitTest(t, selfTestsOf(t, st.n, selfTestSeams{}), first))
+
+				again := first
+				again.Quorum = quorums[1]
+
+				return again
+			},
+			reason: transfer.ReasonAttemptReused,
+		},
+		{
+			name: "a key epoch no column holds", party: onN,
+			request: nQuorum(func(challenge *artifacts.ActivationChallenge) {
+				challenge.KeyEpoch = math.MaxInt64 + 1
+			}),
+			reason: transfer.ReasonChallengeInvalid,
+		},
+		{
 			name: "a vault marked restored", party: onN,
 			prepare: func(t *testing.T, trial *selfTesting) { t.Helper(); trial.markRestored(t, true) },
 			request: nQuorum(nil), reason: transfer.ReasonRestoredVault,
@@ -875,7 +905,9 @@ func TestAnOverdueUnregisteredRowDoesNotBlockItsTry(t *testing.T) {
 	trial := newSelfTesting(t)
 	live := newLiveAttempts()
 	moved := &clock{mu: sync.Mutex{}, ahead: 0}
-	selfTests := selfTestsOf(t, trial.n, selfTestSeams{live: live, vaults: nil, tries: nil, now: moved.now})
+	selfTests := selfTestsOf(t, trial.n, selfTestSeams{
+		live: live, vaults: nil, tries: nil, selfTests: nil, now: moved.now,
+	})
 	quorums := trial.quorums(t, trial.n)
 
 	stuck := trial.requestFor(t, quorums[0], nil)
@@ -946,4 +978,75 @@ func TestRestartMarksLiveSelfTestsLostAndLeavesTheRestAlone(t *testing.T) {
 	kept, _, _, err := selfTests.Attempt(t.Context(), done.AttemptID)
 	require.NoError(t, err)
 	require.Equal(t, account.AttemptStateSucceeded, kept.State, "a restart rewrote a self-test that ended")
+}
+
+// A try manifest the node stored and can no longer decode is the node's own
+// failure, not a judgement of the frame: the request is handled again from
+// the start, and nothing is stored.
+func TestAStoredManifestThatDoesNotDecodeIsTheNodesFailure(t *testing.T) {
+	t.Parallel()
+
+	trial := newSelfTesting(t)
+	exec(t, trial.n, "UPDATE transfer_tries SET manifest_canonical = '\\x00'::bytea WHERE account_id = $1",
+		trial.world.Account.ID.UUID())
+
+	_, err := selfTestsOf(t, trial.n, selfTestSeams{}).Admit(t.Context(),
+		trial.requestFor(t, trial.quorums(t, trial.n)[0], nil))
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.Zero(t, selfTestRows(t, trial.n))
+}
+
+// vanishingSelfTests answers the adoption's insert as a row another unit
+// stored under the attempt meanwhile, and deletes the try before the
+// request is read back, as an abort between the two would.
+type vanishingSelfTests struct {
+	transferservice.SelfTestStore
+
+	mu       sync.Mutex
+	put      bool
+	vanish   func()
+	vanished bool
+}
+
+func (v *vanishingSelfTests) Put(context.Context, transfer.SelfTest) (bool, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+
+	v.put = true
+
+	return false, nil
+}
+
+func (v *vanishingSelfTests) SelfTest(ctx context.Context, attemptID ids.AttemptID) (*transfer.SelfTest, bool, error) {
+	v.mu.Lock()
+	if v.put && !v.vanished {
+		v.vanished = true
+		v.vanish()
+	}
+	v.mu.Unlock()
+
+	return v.SelfTestStore.SelfTest(ctx, attemptID)
+}
+
+// A request whose row another unit stored meanwhile, and which is gone with
+// its try by the time it is read back, is judged as a request after that
+// row's end is: its try is not stored, and it is left unanswered.
+func TestARowGoneBeforeItsRepeatIsJudgedAgain(t *testing.T) {
+	t.Parallel()
+
+	trial := newSelfTesting(t)
+	vanishing := &vanishingSelfTests{
+		SelfTestStore: postgres.NewSelfTestRepo(trial.n.Worker), mu: sync.Mutex{}, put: false, vanished: false,
+		vanish: func() {
+			exec(t, trial.n, "DELETE FROM transfer_tries WHERE account_id = $1", trial.world.Account.ID.UUID())
+		},
+	}
+
+	selfTests := selfTestsOf(t, trial.n, selfTestSeams{
+		live: nil, vaults: nil, tries: nil, selfTests: vanishing, now: nil,
+	})
+	admitted := admitTest(t, selfTests, trial.requestFor(t, trial.quorums(t, trial.n)[0], nil))
+
+	require.True(t, vanishing.vanished, "the try was not deleted before the read back")
+	requireTestSilent(t, admitted, transfer.ReasonTryNotYet)
 }
