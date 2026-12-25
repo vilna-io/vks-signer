@@ -33,6 +33,6 @@ ALTER TABLE ONLY public.account_history
     ADD CONSTRAINT account_history_vault_fkey FOREIGN KEY (vault_id) REFERENCES public.vaults(vault_id) ON DELETE RESTRICT;
 
 -- The signer process stores and reads the history; a row is never rewritten
--- or deleted. The API has no grant: the management API shows nothing of an
--- account the node holds no state of.
+-- or deleted. The API role has no grant on the table; the management API
+-- shows a transfer only through the audit events it lists.
 GRANT SELECT, INSERT ON TABLE public.account_history TO vks_signer_signer;

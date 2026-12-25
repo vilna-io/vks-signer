@@ -93,8 +93,8 @@ COMMENT ON INDEX public.audit_events_transfer_payload_idx IS 'Serves the once-pe
 -- The signer process admits, replaces, aborts and sweeps tries, signs a
 -- try's attestation once and clears it, and stores and reads the answers.
 -- An answer is never deleted on its own: it goes with its try, by the
--- cascade. The API has no grant: the management API shows nothing of a
--- transfer.
+-- cascade. The API role has no grant on the tables; the management API
+-- shows a transfer only through the audit events it lists.
 GRANT SELECT, INSERT, DELETE ON TABLE public.transfer_tries TO vks_signer_signer;
 GRANT UPDATE (attestation_canonical, attestation_signature, attested_at) ON TABLE public.transfer_tries TO vks_signer_signer;
 GRANT SELECT, INSERT ON TABLE public.transfer_answers TO vks_signer_signer;
