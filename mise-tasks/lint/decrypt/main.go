@@ -57,10 +57,10 @@
 // keyprotector.Open and (*keyprotector.Protector).Unseal under a
 // secret.RecoveryKeyAAD a caller builds itself open a recovery private key
 // without naming any object of the table. Unseal is the one primitive
-// behind every sealed secret of the node and is called for each of them, so
-// it does not fit the one-file, one-call rule; keeping it inside
-// internal/infrastructure/keyprotector is left to code review. Test files are
-// not read.
+// behind every key the node seals under its master key and is called for
+// each of them, so it does not fit the one-file, one-call rule; keeping it
+// inside internal/infrastructure/keyprotector is left to code review. Test
+// files are not read.
 package main
 
 import (
