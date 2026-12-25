@@ -42,11 +42,12 @@ import (
 //     the hash of the bundle's manifest. A bundle that matches no such try
 //     gets no answer and nothing is stored;
 //  2. an attestation stored for the try is answered again;
-//  3. the target is still the node's current final version, with the node
-//     on the try's seat (version_moved otherwise), and neither the bundle's
-//     deadline nor the expiry a part's header carries has passed (the
-//     error frame, never a signed refusal: a late part is no fault of the
-//     part's issuer the node could judge);
+//  3. the vault is not marked as restored from a backup (restored_vault),
+//     the target is still the node's current final version, with the node
+//     on the try's seat (version_moved otherwise), and neither the try's
+//     window, the bundle's deadline nor the expiry a part's header carries
+//     has passed (the error frame, never a signed refusal: a late part is no
+//     fault of the part's issuer the node could judge);
 //  4. the certificate: it assembles, it is the try's base and it verifies
 //     as a final certificate of the account against the node's own chain
 //     (certificate_invalid);
@@ -66,7 +67,7 @@ import (
 //     share is compared with the base (certificate_invalid);
 //  7. the restored share is sealed and zeroed, and the attestation signed;
 //  8. the storing unit, which locks the vault row and then the try rows,
-//     judges the try and the version again, stores the sealed share and the
+//     judges the try, the mark, the version and the window again, stores the sealed share and the
 //     attestation together with one share_restored event, and reads the
 //     answer back.
 //
@@ -214,18 +215,49 @@ func (t *Transfers) lookRestore(
 		return r, "", werr.Wrapf(err, "judging the restore bundle")
 	}
 
-	target, current := currentTarget(r.memory, try, self.SignerID)
-	if !current {
-		return r, transfer.ReasonVersionMoved, nil
+	now := t.now()
+
+	target, reason := restoreStanding(r.memory, try, self.SignerID, now)
+	if reason != "" {
+		return r, reason, nil
 	}
 
 	r.target = target
 
-	if expired(bundle.DeadlineUnixMs, r.parts, t.now()) {
+	if expired(bundle.DeadlineUnixMs, r.parts, now) {
 		return r, transfer.ReasonExpired, nil
 	}
 
 	return r, "", nil
+}
+
+// restoreStanding judges, on the node's memory of the try's vault at now,
+// whether the node may still restore its seat in the try, and is the try's
+// target when it may: restored_vault for a vault the node marked as
+// restored from a backup, as the request door refuses it; version_moved for
+// a target that is no longer the node's current final version or a seat of
+// the node's that is no longer the try's; expired once the try's own window
+// has ended, whatever expiry the parts carry. Each is the error frame: the
+// node does not act, and the bundle is not to blame.
+func restoreStanding(
+	memory vault.Memory, try transfer.Try, self ids.SignerID, now time.Time,
+) (vault.Version, transfer.Reason) {
+	var none vault.Version
+
+	if restoredMarked(memory) {
+		return none, transfer.ReasonRestoredVault
+	}
+
+	target, current := currentTarget(memory, try, self)
+	if !current {
+		return none, transfer.ReasonVersionMoved
+	}
+
+	if !now.Before(try.ExpiresAt) {
+		return none, transfer.ReasonExpired
+	}
+
+	return target, ""
 }
 
 // currentTarget is the try's target when it is still the node's current
@@ -356,14 +388,18 @@ func (t *Transfers) checkCopy(
 ) (restorable, artifacts.RestoreAttestationRefusal, error) {
 	var made restorable
 
+	expected, recorded := recordedShare(base, r.try.OwnSeat)
+	if !recorded {
+		return made, artifacts.RestoreAttestationCertificateInvalid, nil
+	}
+
 	held, refusal, err := heldCopy(r, base, bundle)
 	if err != nil || refusal != "" {
 		return made, refusal, err
 	}
 
-	expected, recorded := expectedShare(base, held.copied, r.try.OwnSeat)
-	if !recorded {
-		return made, artifacts.RestoreAttestationCertificateInvalid, nil
+	if expected == nil {
+		expected = bytes.Clone(held.copied.OwnPublicShare)
 	}
 
 	label, err := artifacts.BackupLabel(r.try.VaultID.UUID(), r.try.AccountID.UUID(), r.try.OwnSeat,
@@ -564,13 +600,14 @@ func sameSeatRule(copyVersion, target vault.Version) bool {
 	return err == nil && copied.Equal(targeted)
 }
 
-// expectedShare is the own public share the restored share must have: the
-// one a second-layout base records for the seat, or, for a first-layout
-// base, which records none, the copy's own. False when a second-layout base
-// records none for the seat.
-func expectedShare(base *artifacts.AccountCertificate, copied *artifacts.ShareBackup, seat string) ([]byte, bool) {
+// recordedShare is the own public share a second-layout base records for
+// the seat, which the restored share must have; nil for a first-layout base,
+// which records none, and whose restore must give the copy's own. False when
+// a second-layout base records none for the seat: a defect of the base,
+// judged before the copy so that the copy is never blamed for it.
+func recordedShare(base *artifacts.AccountCertificate, seat string) ([]byte, bool) {
 	if base.Version != artifacts.AccountCertificateVersion2 {
-		return bytes.Clone(copied.OwnPublicShare), true
+		return nil, true
 	}
 
 	index := slices.IndexFunc(base.KeyAttestations, func(attestation *artifacts.KeyAttestation) bool {
@@ -833,8 +870,10 @@ func (t *Transfers) restoreLocked(
 		return refusedWith(reason), err
 	}
 
-	if _, current := currentTarget(memory, r.try, r.self.SignerID); !current {
-		return refusedWith(transfer.ReasonVersionMoved), nil
+	// Judged again on what the unit reads under its locks, the try's window
+	// as the stored row has it.
+	if _, judged := restoreStanding(memory, *stored, r.self.SignerID, t.now()); judged != "" {
+		return refusedWith(judged), nil
 	}
 
 	if stored.Attestation != nil {

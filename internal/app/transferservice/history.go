@@ -309,7 +309,7 @@ func assemble(frame pairing.CertificateFrame) (*artifacts.AccountCertificate, bo
 // refused, and so is a current final version that does not seat the node.
 func anchor(memory vault.Memory, vaultHash string, self ids.SignerID) (transfer.Recorded, bool) {
 	row := memory.Vault
-	if row == nil || row.Membership != vault.MembershipMember || row.RestoredFromBackup {
+	if row == nil || row.Membership != vault.MembershipMember || restoredMarked(memory) {
 		return transfer.RecordedRefused, false
 	}
 

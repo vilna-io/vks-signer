@@ -24,6 +24,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
@@ -372,6 +373,7 @@ type restoreCustody struct {
 	mu     sync.Mutex
 	parts  []*secret.Buf
 	copies [][]byte
+	calls  int
 	opened func()
 	seal   func(ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf) (secret.Sealed, error)
 }
@@ -382,6 +384,8 @@ func (c *restoreCustody) OpenRestoreParts(
 	opened, err := c.Custody.OpenRestoreParts(ctx, parts, issuers)
 
 	c.mu.Lock()
+	c.calls++
+
 	for _, part := range opened {
 		c.parts = append(c.parts, part)
 		c.copies = append(c.copies, bytes.Clone(part.Bytes()))
@@ -403,6 +407,14 @@ func (c *restoreCustody) SealMaterial(
 	}
 
 	return c.Custody.SealMaterial(ctx, binding, plaintext)
+}
+
+// asked is how many times the custodian was asked to open parts.
+func (c *restoreCustody) asked() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.calls
 }
 
 // watchedRestore is N's transfers with its library and custodian watched.
@@ -486,10 +498,12 @@ func TestTheAttestationNamesTheRestoreAsTheNodeRecordedIt(t *testing.T) {
 	}
 	bundle := r.bundle(t, try, laterPart(r.a), laterPart(r.b))
 
-	attestation := r.attestationOf(t, restoreWith(t, transfers, bundle))
+	watched := r.watchN(t, nil)
+	attestation := r.attestationOf(t, restoreWith(t, watched.transfers, bundle))
 	require.Equal(t, artifacts.RestoreAttestationPartsInconsistent, attestation.Refusal)
 	r.requireNamesTheTry(t, attestation, try)
 	require.Equal(t, r.backupHash, attestation.BackupHash)
+	require.Zero(t, watched.custody.asked(), "parts of another epoch were handed to the custodian")
 }
 
 // A bundle that matches no try N admitted as the seat's new holder gets no
@@ -547,8 +561,11 @@ func TestAnUnmatchedBundleIsUnanswered(t *testing.T) {
 // honest bundle of the try, and library, when set, stands in for N's
 // library restore.
 type bundleRefusal struct {
-	name    string
-	code    artifacts.RestoreAttestationRefusal
+	name string
+	code artifacts.RestoreAttestationRefusal
+	// opens is whether the refusal comes after the parts were handed to the
+	// custodian: every other one is made before any part is opened.
+	opens   bool
 	change  func(t *testing.T, r *restoring, try opened, b *pairing.RestoreBundle)
 	library func(ctx context.Context, req mpc.RestoreShareRequest, partials []*secret.Buf) (mpc.Material, error)
 }
@@ -603,6 +620,13 @@ func bundleRefusals(t *testing.T, r *restoring) []bundleRefusal {
 					Canonical: aSeatCopy.Canonical, IdentitySignature: aSeatCopy.IdentitySignature,
 				}
 			}},
+		{name: "a copy of a version off the node's chain", code: artifacts.RestoreAttestationBackupInvalid,
+			change: func(t *testing.T, r *restoring, _ opened, b *pairing.RestoreBundle) {
+				t.Helper()
+				b.Backup = r.resignedCopy(t, r.l, "", func(value *artifacts.ShareBackup) {
+					value.VaultHash = fmt.Sprintf("sha256:%064x", 7)
+				})
+			}},
 		{name: "a copy signed by a non-holder", code: artifacts.RestoreAttestationBackupInvalid,
 			change: func(t *testing.T, r *restoring, _ opened, b *pairing.RestoreBundle) {
 				t.Helper()
@@ -656,16 +680,36 @@ func bundleRefusals(t *testing.T, r *restoring) []bundleRefusal {
 					part.BackupHash = aSeat.Hash()
 				}, r.sealToN(try), bytes.Clone(partial))
 			}},
-		{name: "a corrupted part", code: artifacts.RestoreAttestationPartsInconsistent,
+		{name: "honest parts of another try of the copy", code: artifacts.RestoreAttestationPartsInconsistent,
+			change: func(t *testing.T, r *restoring, try opened, b *pairing.RestoreBundle) {
+				t.Helper()
+
+				// The issuers answer the same manifest and copy under another
+				// attempt: the parts decrypt the copy, and only the check of
+				// the parts against N's try refuses them.
+				other := opened{
+					manifest: try.manifest, attemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), deadline: try.deadline,
+				}
+				b.Parts = []pairing.SignedArtifact{r.part(t, r.a, other), r.part(t, r.b, other)}
+			}},
+		{name: "one issuer's part twice", code: artifacts.RestoreAttestationPartsInconsistent,
+			change: func(_ *testing.T, _ *restoring, _ opened, b *pairing.RestoreBundle) {
+				b.Parts = []pairing.SignedArtifact{b.Parts[0], b.Parts[0]}
+			}},
+		{name: "a part under another key than the issuer's", code: artifacts.RestoreAttestationPartsInconsistent,
+			change: func(_ *testing.T, _ *restoring, _ opened, b *pairing.RestoreBundle) {
+				b.Parts[1].IdentitySignature = b.Parts[0].IdentitySignature
+			}},
+		{name: "a corrupted part", code: artifacts.RestoreAttestationPartsInconsistent, opens: true,
 			change: func(t *testing.T, r *restoring, try opened, b *pairing.RestoreBundle) {
 				t.Helper()
 				b.Parts[1] = r.sealedBy(t, r.b, try, nil, r.sealToN(try), bytes.Clone(partial))
 			}},
-		{name: "parts of one issuer only", code: artifacts.RestoreAttestationPartsInconsistent,
+		{name: "parts of one issuer only", code: artifacts.RestoreAttestationPartsInconsistent, opens: true,
 			change: func(_ *testing.T, _ *restoring, _ opened, b *pairing.RestoreBundle) {
 				b.Parts = b.Parts[:1]
 			}},
-		{name: "a restored share of another key", code: artifacts.RestoreAttestationCertificateInvalid,
+		{name: "a restored share of another key", code: artifacts.RestoreAttestationCertificateInvalid, opens: true,
 			change: nil,
 			library: func(context.Context, mpc.RestoreShareRequest, []*secret.Buf) (mpc.Material, error) {
 				return nil, werr.Wrap(mpc.ErrRestoredShareMismatch)
@@ -707,6 +751,8 @@ func TestABundleRefusalIsSignedAndStored(t *testing.T) {
 			require.False(t, found, "a refused restore stored a share")
 			require.Zero(t, shareEvents(t, r.n))
 
+			require.Equal(t, tc.opens, watched.custody.asked() > 0,
+				"whether a part was handed to the custodian before the refusal")
 			requireAllZero(t, watched.secrets())
 		})
 	}
@@ -1064,4 +1110,181 @@ func TestARestoreFromALayoutOneCertificateComparesTheCopysShare(t *testing.T) {
 
 	refused := r.attestationOf(t, restoreWith(t, transfers, bundle))
 	require.Equal(t, artifacts.RestoreAttestationBackupInvalid, refused.Refusal)
+}
+
+// markRestored sets or clears N's mark of the vault as restored from a
+// backup, as a restore of N's own state would set it.
+func (r *restoring) markRestored(t *testing.T, marked bool) {
+	t.Helper()
+
+	_, err := r.n.Database.Owner.Exec(context.WithoutCancel(t.Context()),
+		"UPDATE vaults SET restored_from_backup = $1 WHERE vault_id = $2", marked, r.world.VaultID().UUID())
+	require.NoError(t, err)
+}
+
+// A node that marked the vault as restored from a backup after it admitted
+// the try takes no part in it: an honest bundle is the error frame, before
+// any part is opened, and so is one whose vault is marked between the
+// lock-free look and the unit; nothing is stored or signed.
+func TestARestoredVaultTakesNoBundle(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+
+	try := r.open(t, 1)
+	bundle := r.honest(t, try)
+	r.markRestored(t, true)
+
+	watched := r.watchN(t, nil)
+	outcome := restoreWith(t, watched.transfers, bundle)
+	requireErrorFrame(t, outcome, transfer.ReasonRestoredVault)
+	require.Nil(t, outcome.Attestation)
+	require.Zero(t, watched.custody.asked(), "a part was opened for a marked vault")
+	r.requireNothingStored(t)
+
+	r.markRestored(t, false)
+
+	try = r.open(t, 1)
+	bundle = r.honest(t, try)
+	watched = r.watchN(t, func(_ *restoreLibrary, custody *restoreCustody) {
+		custody.opened = func() { r.markRestored(t, true) }
+	})
+
+	outcome = restoreWith(t, watched.transfers, bundle)
+	requireErrorFrame(t, outcome, transfer.ReasonRestoredVault)
+	r.requireNothingStored(t)
+	requireAllZero(t, watched.secrets())
+}
+
+// The try's own window ends the restore, whatever expiry the parts carry:
+// at the window's end the bundle is the error frame and a millisecond before
+// it restores, and a window that ends between the lock-free look and the
+// unit is judged again under the locks.
+func TestTheTrysWindowEndsItsRestore(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+	shorten := func(try opened, end time.Time) {
+		_, err := r.n.Database.Owner.Exec(context.WithoutCancel(t.Context()),
+			"UPDATE transfer_tries SET expires_at = $1 WHERE attempt_id = $2", end, try.attemptID.UUID())
+		require.NoError(t, err)
+	}
+
+	try := r.open(t, 1)
+	bundle := r.honest(t, try)
+	watched := r.watchN(t, func(_ *restoreLibrary, custody *restoreCustody) {
+		custody.opened = func() { shorten(try, time.Now().Add(-time.Second)) }
+	})
+
+	requireErrorFrame(t, restoreWith(t, watched.transfers, bundle), transfer.ReasonExpired)
+	r.requireNothingStored(t)
+
+	try = r.open(t, 1)
+	bundle = r.honest(t, try)
+
+	// The parts and the bundle stay valid for ten minutes; the window now
+	// ends in five.
+	end := time.Now().Add(5 * time.Minute).UTC().Truncate(time.Millisecond)
+	shorten(try, end)
+
+	clockedAt := func(instant time.Time) *transferservice.Transfers {
+		params := r.world.TransfersParams(t, r.n)
+		params.Now = func() time.Time { return instant }
+
+		return transfertest.Compose(t, params)
+	}
+
+	requireErrorFrame(t, restoreWith(t, clockedAt(end), bundle), transfer.ReasonExpired)
+	r.requireNothingStored(t)
+
+	restored := r.attestationOf(t, restoreWith(t, clockedAt(end.Add(-time.Millisecond)), bundle))
+	require.Empty(t, restored.Refusal)
+}
+
+// Two deliveries of one bundle at once both reach the unit: the vault lock
+// serializes them, one stores the share and the attestation, and the other
+// answers what the first stored.
+func TestTwoBundlesOfOneTryStoreOneShare(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+	try := r.open(t, 1)
+	bundle := r.honest(t, try)
+
+	var (
+		mu      sync.Mutex
+		arrived int
+		both    = make(chan struct{})
+	)
+
+	watched := r.watchN(t, func(_ *restoreLibrary, custody *restoreCustody) {
+		custody.opened = func() {
+			mu.Lock()
+			arrived++
+			if arrived == 2 {
+				close(both)
+			}
+			mu.Unlock()
+
+			select {
+			case <-both:
+			case <-time.After(time.Minute):
+			}
+		}
+	})
+
+	outcomes := make([]transfer.Outcome, 2)
+	errs := make([]error, 2)
+
+	var workers sync.WaitGroup
+	for i := range outcomes {
+		workers.Go(func() { outcomes[i], errs[i] = watched.transfers.Restore(t.Context(), bundle) })
+	}
+
+	workers.Wait()
+
+	for i := range outcomes {
+		require.NoError(t, errs[i])
+		require.Empty(t, r.attestationOf(t, outcomes[i]).Refusal)
+	}
+
+	require.Equal(t, 2, watched.custody.asked(), "both deliveries did not reach the restore")
+	require.Equal(t, outcomes[0].Attestation, outcomes[1].Attestation, "the two callers got different answers")
+	require.Equal(t, 1, count(t, r.n, "SELECT count(*) FROM restored_shares"))
+	require.Equal(t, 1, count(t, r.n, "SELECT count(*) FROM transfer_tries WHERE attestation_canonical IS NOT NULL"))
+	require.Equal(t, 1, shareEvents(t, r.n))
+	requireAllZero(t, watched.secrets())
+}
+
+// A copy restores only into a target that keeps the seat rule of the
+// version the copy was made under: the restored share is framed for the
+// target's seats, so a copy of a version under another rule is refused.
+func TestACopyOfAnotherSeatRuleIsRefused(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+
+	var memory vault.Memory
+
+	require.NoError(t, postgres.NewManager(r.n.Worker).DoConsistentRead(t.Context(), func(ctx context.Context) error {
+		var err error
+		memory, err = postgres.NewVaultVersionRepo(r.n.Worker).LoadMemory(ctx, r.world.VaultID())
+
+		return err
+	}))
+
+	target, final := memory.CurrentFinal()
+	require.True(t, final)
+
+	base := r.world.Account.Certificate
+	require.True(t, transferservice.TakesCopyVersion(memory, target, base, r.world.First.Hash()),
+		"a copy of the first version does not restore into a target of its rule")
+
+	otherRule := target
+	otherRule.Manifest.AccessRule.Threshold++
+	require.False(t, transferservice.TakesCopyVersion(memory, otherRule, base, r.world.First.Hash()),
+		"a copy restores into a target of another seat rule")
+
+	require.False(t, transferservice.TakesCopyVersion(memory, target, base, fmt.Sprintf("sha256:%064x", 7)),
+		"a copy of a version off the chain was taken")
 }

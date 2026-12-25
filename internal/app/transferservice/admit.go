@@ -611,7 +611,7 @@ func checkAccount(
 	base *artifacts.AccountCertificate,
 	target *vault.Version,
 ) transfer.Reason {
-	if memory.Vault.RestoredFromBackup {
+	if restoredMarked(memory) {
 		return transfer.ReasonRestoredVault
 	}
 
@@ -626,6 +626,13 @@ func checkAccount(
 	}
 
 	return ""
+}
+
+// restoredMarked reports whether the node marked the vault as restored from
+// a backup: it then takes part in no transfer of the vault's accounts,
+// whichever frame asks.
+func restoredMarked(memory vault.Memory) bool {
+	return memory.Vault != nil && memory.Vault.RestoredFromBackup
 }
 
 // standing judges the target version on the node's memory of the vault, and

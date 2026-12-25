@@ -33,3 +33,15 @@ func JudgeStanding(
 ) (vault.Version, transfer.Reason, artifacts.RestoreRefusal) {
 	return standing(memory, targetHash, self)
 }
+
+// TakesCopyVersion reports whether a copy naming copyVaultHash is made under a
+// version of memory's chain the node reads the holders' keys of and that
+// keeps target's seat rule, as the new holder's check of a copy judges it.
+func TakesCopyVersion(
+	memory vault.Memory, target vault.Version, base *artifacts.AccountCertificate, copyVaultHash string,
+) bool {
+	_, ok := copyVersionOf(restoring{memory: memory, target: target}, base,
+		&artifacts.ShareBackup{VaultHash: copyVaultHash})
+
+	return ok
+}

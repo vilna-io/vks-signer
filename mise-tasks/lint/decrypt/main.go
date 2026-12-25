@@ -37,9 +37,12 @@
 //
 // Objects are matched by package path, receiver type and name as go/types
 // resolves them, so an import alias, a method value or a method expression is
-// a reference like a call. An object of the table that the module does not
-// declare is simply never referenced, and a signature is matched only once
-// the guarded method it comes from exists.
+// a reference like a call. The table must name what the tree holds: an
+// object of the table that neither the module nor its imports declare is a
+// finding, and so is one the product names itself (every object but those
+// reached through another guarded one) that its file does not reference, so
+// a renamed or removed object fails the check instead of dropping out of it.
+// A signature is matched only once the guarded method it comes from exists.
 //
 // What it does not see, so that nobody reads a clean run as a proof: calls
 // made through reflection (reflect.Value.MethodByName and the like), symbols
@@ -47,7 +50,10 @@
 // another operating system or architecture than the one it runs on, files
 // that build only without cgo or only under another compiler than gc, build
 // tags that no production file of the module names, and combinations of
-// build tags (each tag is loaded on its own). Test files are not read.
+// build tags (each tag is loaded on its own), and a function declared in an
+// allowed file that hands the guarded call's result, or a closure over the
+// call, to another package: the one direct call stays in its file while what
+// it returns leaves it. Test files are not read.
 package main
 
 import (
