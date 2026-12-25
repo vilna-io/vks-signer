@@ -45,9 +45,10 @@ import (
 //     state of. A version the node holds no seat in, or no longer holds as
 //     its current final one, is a signed refusal that is not stored; a base
 //     or a version the node cannot judge yet gets no answer;
-//  3. a stored answer for the seat of the try is answered again, the copy
+//  3. the node's own seat is not one it restores for another, and the seat
+//     is one of the node's version: either is the error frame, unsigned;
+//  4. a stored answer for the seat of the try is answered again, the copy
 //     beside a part when asked, if it names the request's backup hash;
-//  4. the node's own seat is not one it restores for another;
 //  5. the issuer's refusals, in their order (refusalOf); a refusal is signed,
 //     stored as the answer for the seat of the try and read back;
 //  6. the seat's holder's encryption key from directory, within the
@@ -61,9 +62,12 @@ import (
 //     judges the try and the version again, stores the part once with its
 //     restore_part_issued event, and reads the answer back.
 //
-// No key is opened on any path that does not end in a sealed part, and a
-// part is answered only once it is stored: a failure before the unit
-// commits leaves nothing but zeroed memory, and the repeat decrypts again.
+// No key is opened before every refusal and the check of the recipient's
+// key have passed, and whatever was opened -- the recovery key and the
+// decrypted part -- is zeroed however the issue ends, a failed decryption or
+// seal and a panic included. A part is answered only once it is stored: a
+// failure before the unit commits leaves nothing but zeroed memory, and the
+// repeat decrypts again.
 //
 // An outcome with nothing set is no answer. An error beside a Refusal is a
 // refusal at the account limit the node failed to record on the audit
@@ -95,14 +99,9 @@ func (t *Transfers) Issue(
 		return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, Refusal: nil, Silent: result.silent}, nil
 	}
 
-	self, err := t.signer.Metadata(ctx)
-	if err != nil {
-		return transfer.Outcome{}, werr.Wrapf(err, "reading the node's identity")
-	}
-
 	return t.answer(ctx, request{
 		req: req, manifest: manifest, try: *result.try, target: result.target, base: result.base,
-		memory: result.memory, self: self.SignerID,
+		memory: result.memory, self: result.self,
 	}, directory)
 }
 
@@ -176,9 +175,15 @@ func (t *Transfers) signUnstored(
 	return answeredWith(signedOf(signed), nil), nil
 }
 
-// answer answers an admitted request: a stored answer again, the refusal of
-// the node's own seat, a signed and stored refusal, or the part.
+// answer answers an admitted request: the error frame for the node's own
+// seat or for a seat its version does not have, a stored answer again, a
+// signed and stored refusal, or the part. Neither seat ever has an answer
+// stored, so judging them before the stored answers changes no answer.
 func (t *Transfers) answer(ctx context.Context, r request, directory Directory) (transfer.Outcome, error) {
+	if reason := seatRefusal(r); reason != "" {
+		return refusedWith(reason), nil
+	}
+
 	var (
 		outcome  transfer.Outcome
 		answered bool
@@ -198,12 +203,6 @@ func (t *Transfers) answer(ctx context.Context, r request, directory Directory) 
 			return err
 		}
 
-		if holder, seated := r.target.Manifest.HolderOf(r.req.Seat); seated && ids.SignerID(holder.SignerID) == r.self {
-			answered, outcome = true, refusedWith(transfer.ReasonOwnSeatRequested)
-
-			return nil
-		}
-
 		decided, err = t.refusalOf(ctx, r)
 
 		return err
@@ -215,10 +214,31 @@ func (t *Transfers) answer(ctx context.Context, r request, directory Directory) 
 	switch {
 	case answered:
 		return outcome, nil
+	case decided.frame != "":
+		return refusedWith(decided.frame), nil
 	case decided.refusal != "":
 		return t.refuse(ctx, r, decided.refusal)
 	default:
 		return t.issuePart(ctx, r, *decided.source, directory)
+	}
+}
+
+// seatRefusal is the error frame for a request for the node's own seat, and
+// for a seat the node's version does not have. An answer is stored only for
+// a seat of the node's own version, so the answers of one try are bounded by
+// that version's seats: a seat the version does not have is judged on the
+// version alone, and an honest hub never asks for one, so it gets the error
+// frame, nothing is signed and nothing is stored.
+func seatRefusal(r request) transfer.Reason {
+	holder, seated := r.target.Manifest.HolderOf(r.req.Seat)
+
+	switch {
+	case !seated:
+		return transfer.ReasonManifestInvalid
+	case ids.SignerID(holder.SignerID) == r.self:
+		return transfer.ReasonOwnSeatRequested
+	default:
+		return ""
 	}
 }
 

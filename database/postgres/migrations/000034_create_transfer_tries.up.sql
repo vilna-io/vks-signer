@@ -57,7 +57,9 @@ COMMENT ON INDEX public.transfer_tries_expiry_idx IS 'Serves the sweep that dele
 -- The node's answers to requests for one seat of a try, as the seat's
 -- issuer: the signed restore part made from the copy with backup_hash, or a
 -- signed refusal, with refusal naming why. One answer per try and seat; the
--- answers go with their try.
+-- answers go with their try. An answer is stored only for a seat of the
+-- node's own target version, so a try holds at most one row per seat of
+-- that version: a request for any other seat is refused unstored.
 CREATE TABLE public.transfer_answers (
     account_id uuid NOT NULL,
     key_epoch bigint NOT NULL,

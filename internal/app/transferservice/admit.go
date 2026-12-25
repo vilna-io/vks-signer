@@ -125,7 +125,8 @@ type Admission struct {
 // silent and refusal is set: the try the node stores, a refusal of the
 // target version or of the node's seat in it that the request door answers
 // signed, a reason the frame gets no answer, or the refusal answered with an
-// error frame. target, base, held and memory are what the judgement read.
+// error frame. target, base, held and memory are what the judgement read,
+// and self is the node, set beside an admitted try.
 // atLimit is set beside a refusal at the account limit.
 type admitted struct {
 	try     *transfer.Try
@@ -137,6 +138,7 @@ type admitted struct {
 	held    *account.Account
 	memory  vault.Memory
 	atLimit *limitRefusal
+	self    ids.SignerID
 }
 
 // limitRefusal is the fact a refusal at the account limit is recorded under
@@ -256,6 +258,8 @@ func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 	if err != nil {
 		return admitted{}, err
 	}
+
+	result.self = self.SignerID
 
 	return result, t.recordLimitRefusal(ctx, result.atLimit)
 }

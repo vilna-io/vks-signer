@@ -46,14 +46,17 @@ type source struct {
 	key     backup.OwnKey
 }
 
-// verdict is the issuer's judgement of an admitted request: the refusal it
-// signs, or the source of its part.
+// verdict is the issuer's judgement of an admitted request: the error frame
+// it answers, the refusal it signs, or the source of its part.
 type verdict struct {
+	frame   transfer.Reason
 	refusal artifacts.RestoreRefusal
 	source  *source
 }
 
-func refusing(code artifacts.RestoreRefusal) verdict { return verdict{refusal: code, source: nil} }
+func refusing(code artifacts.RestoreRefusal) verdict {
+	return verdict{frame: "", refusal: code, source: nil}
+}
 
 // refusalOf judges the request against the issuer's refusals that follow the
 // version and the node's seat in it, in the order they are declared, on the
@@ -63,7 +66,7 @@ func refusing(code artifacts.RestoreRefusal) verdict { return verdict{refusal: c
 //     base certificate's version, read from the node's chain by the
 //     certificate's vault hash. A seat absent from either version is judged
 //     by the next refusal;
-//   - holder_not_eligible: the target has no such seat, or its holder holds
+//   - holder_not_eligible: the seat's holder in the target holds
 //     it on the node's chain other than as one run up to the target, holds
 //     another seat on it, or was removed;
 //   - copy_unknown: the node holds no copy of the seat of the account;
@@ -88,6 +91,10 @@ func (t *Transfers) refusalOf(ctx context.Context, r request) (verdict, error) {
 		return refusing(artifacts.RestoreRefusalHolderUnchanged), nil
 	}
 
+	// The caller answered a seat the target does not have; the target's
+	// holder of a seat it has passes the admission's check of removed
+	// participants and the lineage the node verified, so this refusal is a
+	// second line behind them.
 	if !seated || !r.memory.EligibleNewHolder(r.target, seat) {
 		return refusing(artifacts.RestoreRefusalHolderNotEligible), nil
 	}
@@ -207,13 +214,15 @@ func (t *Transfers) ownLeaf(ctx context.Context, r request, made source) (verdic
 	depth, onChain := r.memory.ChainIndex(made.stored.VaultHash)
 	if !onChain {
 		// A round runs only under the node's current final version, and
-		// the chain only grows.
-		return verdict{}, werr.Wrapf(errorz.StorageFailure, "a stored copy's version is not on the node's chain")
+		// the chain only grows: a copy under a version the admission's
+		// memory does not hold was made under one that became final
+		// since, and the version has moved.
+		return verdict{frame: transfer.ReasonVersionMoved, refusal: "", source: nil}, nil
 	}
 
 	made.version, made.leaf, made.key = r.memory.Chain[depth], entry.Seat, *key
 
-	return verdict{refusal: "", source: &made}, nil
+	return verdict{frame: "", refusal: "", source: &made}, nil
 }
 
 // refusalPart is the node's refusal of the request with code, as the

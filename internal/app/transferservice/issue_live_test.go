@@ -293,12 +293,13 @@ func (l *watchedLibrary) decrypted() int {
 type watchedCustody struct {
 	transferservice.Custody
 
-	mu     sync.Mutex
-	keys   []*secret.Buf
-	opens  int
-	opened func()
-	seal   func() (artifact.Signed, error)
-	sealed func()
+	mu       sync.Mutex
+	keys     []*secret.Buf
+	opens    int
+	refusals int
+	opened   func()
+	seal     func() (artifact.Signed, error)
+	sealed   func()
 }
 
 func (c *watchedCustody) OpenRecoveryKey(
@@ -334,6 +335,23 @@ func (c *watchedCustody) SealRestorePart(
 	}
 
 	return signed, err
+}
+
+func (c *watchedCustody) SignRestoreRefusal(
+	ctx context.Context, part artifacts.ShareRestorePart,
+) (artifact.Signed, error) {
+	c.mu.Lock()
+	c.refusals++
+	c.mu.Unlock()
+
+	return c.Custody.SignRestoreRefusal(ctx, part)
+}
+
+func (c *watchedCustody) refusalsSigned() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	return c.refusals
 }
 
 func (c *watchedCustody) keysOpened() int {
@@ -483,18 +501,31 @@ func TestTheIssuerZeroesWhatItOpenedOnEveryExit(t *testing.T) {
 		dir      func(made issuing) transferservice.Directory
 		panics   bool
 		opensKey bool
+		// exit checks that the issue ended where the case means it to.
+		exit func(t *testing.T, outcome transfer.Outcome, err error)
 	}{
-		{name: "success", opensKey: true},
+		{name: "success", opensKey: true, exit: func(t *testing.T, outcome transfer.Outcome, err error) {
+			t.Helper()
+			require.NoError(t, err)
+			require.NotNil(t, outcome.Part)
+		}},
 		{
 			name:     "a seal that fails",
 			opensKey: true,
+			exit: func(t *testing.T, _ transfer.Outcome, err error) {
+				t.Helper()
+				require.ErrorIs(t, err, errSealRefused)
+			},
 			change: func(*testing.T, issuing, context.CancelFunc) func(*watchedCustody) {
 				return func(c *watchedCustody) {
 					c.seal = func() (artifact.Signed, error) { return artifact.Signed{}, errSealRefused }
 				}
 			},
 		},
-		{name: "a recipient the directory lies about", dir: func(made issuing) transferservice.Directory {
+		{name: "a recipient the directory lies about", exit: func(t *testing.T, _ transfer.Outcome, err error) {
+			t.Helper()
+			require.ErrorIs(t, err, errorz.BackendFailure)
+		}, dir: func(made issuing) transferservice.Directory {
 			directory := made.world.Directory()
 			directory.Answer(pairing.SignerBundle{
 				SignerID: made.n.ID, IdentityPublicKey: made.n.Identity.IdentityPublicKey,
@@ -506,6 +537,11 @@ func TestTheIssuerZeroesWhatItOpenedOnEveryExit(t *testing.T) {
 		{
 			name:     "a version that moved",
 			opensKey: true,
+			exit: func(t *testing.T, outcome transfer.Outcome, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				requireErrorFrame(t, outcome, transfer.ReasonVersionMoved)
+			},
 			change: func(t *testing.T, made issuing, _ context.CancelFunc) func(*watchedCustody) {
 				t.Helper()
 
@@ -515,6 +551,11 @@ func TestTheIssuerZeroesWhatItOpenedOnEveryExit(t *testing.T) {
 		{
 			name:     "a try that went",
 			opensKey: true,
+			exit: func(t *testing.T, outcome transfer.Outcome, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				requireErrorFrame(t, outcome, transfer.ReasonTryGone)
+			},
 			change: func(t *testing.T, made issuing, _ context.CancelFunc) func(*watchedCustody) {
 				t.Helper()
 
@@ -529,11 +570,19 @@ func TestTheIssuerZeroesWhatItOpenedOnEveryExit(t *testing.T) {
 		{
 			name:     "a cancelled context",
 			opensKey: true,
+			exit: func(t *testing.T, _ transfer.Outcome, err error) {
+				t.Helper()
+				require.ErrorIs(t, err, context.Canceled)
+			},
 			change: func(_ *testing.T, _ issuing, cancel context.CancelFunc) func(*watchedCustody) {
 				return func(c *watchedCustody) { c.opened = cancel }
 			},
 		},
 		{name: "a panic inside the seal", opensKey: true, panics: true,
+			exit: func(t *testing.T, _ transfer.Outcome, _ error) {
+				t.Helper()
+				t.Error("the issue returned instead of panicking in the seal")
+			},
 			change: func(*testing.T, issuing, context.CancelFunc) func(*watchedCustody) {
 				return func(c *watchedCustody) {
 					c.seal = func() (artifact.Signed, error) { panic("the custodian panicked") }
@@ -570,7 +619,8 @@ func TestTheIssuerZeroesWhatItOpenedOnEveryExit(t *testing.T) {
 					require.Equal(t, tc.panics, recovered != nil, "panicked: %v", recovered)
 				}()
 
-				_, _ = watching.transfers.Issue(ctx, req, directory)
+				outcome, err := watching.transfers.Issue(ctx, req, directory)
+				tc.exit(t, outcome, err)
 			}()
 
 			secrets := watching.secrets()

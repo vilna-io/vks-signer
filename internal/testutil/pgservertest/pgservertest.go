@@ -2,6 +2,7 @@ package pgservertest
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/gokern/werr/v2"
 	"github.com/testcontainers/testcontainers-go"
@@ -27,6 +28,12 @@ type Server struct {
 	adminURL  string
 }
 
+// MaxConnections is the client limit of the server: room for what pgtest
+// lets the tests of one binary hold at once (3 tests × 8 databases × 8
+// connections = 192, as pgtest states it), the connections that create and
+// drop the databases, and headroom for a test that opens one pool more.
+const MaxConnections = 256
+
 // Start runs a PostgreSQL container and waits until it accepts connections.
 //
 // Durability is switched off: the database dies with the process, so an fsync
@@ -40,6 +47,7 @@ func Start(ctx context.Context) (*Server, error) {
 			"-c", "fsync=off",
 			"-c", "synchronous_commit=off",
 			"-c", "full_page_writes=off",
+			"-c", "max_connections="+strconv.Itoa(MaxConnections),
 		),
 		postgres.BasicWaitStrategies(),
 	)

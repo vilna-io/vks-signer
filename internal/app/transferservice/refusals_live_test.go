@@ -15,6 +15,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
@@ -184,22 +185,6 @@ func issuerRefusals() []issuerRefusal {
 			},
 		},
 		{
-			// A holder that held another seat, or this one with a gap, on
-			// the node's chain would be one the vault seats again after a
-			// version removed it: the lineage the node verifies before a
-			// version becomes final refuses such a version, and a holder
-			// the node saw removed is refused above. Of the new holder's
-			// eligibility, the seat itself is what a request can break.
-			name: "a seat the version does not have", code: artifacts.RestoreRefusalHolderNotEligible, stored: true,
-			setup: func(t *testing.T, made issuing) pairing.RestoreRequest {
-				t.Helper()
-
-				dropOwnKey(t, made.world, made.a)
-
-				return requestWith(made.world.Manifest(1), artifacts.NewSeat(uuid.Must(uuid.NewV7())), unknownHash(t))
-			},
-		},
-		{
 			name: "no copy of the seat", code: artifacts.RestoreRefusalCopyUnknown, stored: true,
 			setup: func(t *testing.T, made issuing) pairing.RestoreRequest {
 				t.Helper()
@@ -227,14 +212,12 @@ func issuerRefusals() []issuerRefusal {
 			},
 		},
 		{
-			name: "the hash of a copy of another account in another vault", code: artifacts.RestoreRefusalCopyMismatch,
+			name: "the hash of a copy of another account of the vault", code: artifacts.RestoreRefusalCopyMismatch,
 			stored: true,
 			setup: func(t *testing.T, made issuing) pairing.RestoreRequest {
 				t.Helper()
 
-				other := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
-				holder := other.Parties[0]
-				hash := copyHash(t, other, holder, other.SeatOf(t, other.Parties[2]))
+				hash := holdCopyOfAnotherAccount(t, made)
 				dropOwnKey(t, made.world, made.a)
 
 				return requestWith(made.world.Manifest(1), made.seat, hash)
@@ -295,7 +278,14 @@ func issuerRefusals() []issuerRefusal {
 
 // The issuer refuses in the order the refusals are declared, before it opens
 // any key: each case breaks one condition, and the later ones where it can,
-// and is answered with the first. A refusal is signed under A's identity
+// and is answered with the first. holder_not_eligible has no case: a seat the
+// version does not have is the unsigned error frame (see
+// TestASeatTheVersionDoesNotHaveIsNeverStored), and a holder of a seat the
+// version has that EligibleNewHolder refuses -- one that held another seat,
+// or this one with a gap, or was removed -- is a holder the lineage the node
+// verifies, or the admission's check of removed participants, refuses
+// first. The rule itself is pinned by EligibleNewHolder's own tests in the
+// vault domain. A refusal is signed under A's identity
 // key; one of the version or the node's seat in it is not stored, every
 // other is, as the answer for the seat of the try.
 func TestTheSevenRefusalsInTheirOrder(t *testing.T) {
@@ -391,4 +381,65 @@ func TestStandingJudgesTheTargetOnTheNodesMemory(t *testing.T) {
 	_, silent, signed = transferservice.JudgeStanding(memory, unknownHash(t), made.a.ID)
 	require.Equal(t, "version_not_yet", string(silent))
 	require.Empty(t, signed)
+}
+
+// holdCopyOfAnotherAccount stores on A a copy of L's seat of a second
+// account of the vault, under a round of its own, and returns its hash: a
+// copy the node holds, but not of the account a request names.
+func holdCopyOfAnotherAccount(t *testing.T, made issuing) string {
+	t.Helper()
+
+	first := firstRound(t, made.world, made.a)
+	other := ids.AccountID(uuid.Must(uuid.NewV7()))
+	roundID := backuptest.RoundID(t, time.Now().UTC().Truncate(time.Millisecond))
+	hash := unknownHash(t)
+	stored := storedCopy(t, made.a, copyHash(t, made.world, made.a, made.seat))
+	now := time.Now().UTC()
+
+	round := first
+	round.AccountID, round.RoundID, round.State = other, roundID, backup.RoundStateStarted
+	round.Attestation, round.Result = nil, nil
+
+	inVault(t, made.world, made.a, func(ctx context.Context) {
+		backups := postgres.NewBackupRepo(made.a.Owner)
+		require.NoError(t, backups.PutAccount(ctx, backup.AccountRounds{
+			AccountID: other, VaultID: made.world.VaultID(), GreatestRoundID: roundID,
+		}, now))
+		require.NoError(t, backups.InsertRound(ctx, round))
+		require.NoError(t, backups.RecordAttestation(ctx, other, roundID, *first.Attestation, []backup.Copy{{
+			AccountID: other, RoundID: roundID, Seat: made.seat, SignerID: made.l.ID, BackupHash: hash,
+			OwnPublicShare: make([]byte, 33), Artifact: backup.Signed{
+				Canonical: stored.Canonical, IdentitySignature: stored.IdentitySignature,
+			},
+		}}, now))
+	})
+
+	require.Equal(t, 1, count(t, made.a, "SELECT count(*) FROM backup_copies WHERE backup_hash = $1", hash),
+		"the node holds the copy, under the other account")
+
+	return hash
+}
+
+// A request for a seat the node's version does not have is the error frame,
+// unsigned and unstored: however many such seats a hub names for one
+// admitted try, no answer row is added, nothing is signed and no key is
+// opened.
+func TestASeatTheVersionDoesNotHaveIsNeverStored(t *testing.T) {
+	t.Parallel()
+
+	made := newIssuing(t, transfertest.LayoutTwo)
+	watching := watch(t, made.world, made.a, nil)
+	req := requestFor(t, made.world, made.a, made.seat)
+
+	for range 32 {
+		req.Seat = artifacts.NewSeat(uuid.Must(uuid.NewV7()))
+
+		requireErrorFrame(t, issue(t, watching.transfers, req, made.world.Directory()), transfer.ReasonManifestInvalid)
+	}
+
+	require.Equal(t, 1, tryRows(t, made.a), "the requests name one admitted try")
+	require.Zero(t, answerRows(t, made.a))
+	require.Zero(t, watching.custody.refusalsSigned())
+	require.Zero(t, watching.custody.keysOpened())
+	require.Zero(t, watching.library.decrypted())
 }
