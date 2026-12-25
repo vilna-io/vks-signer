@@ -312,8 +312,9 @@ type AuditLookup interface {
 // an attempt id stored already, which stays as it is; transfer.ErrTryGone,
 // transfer.ErrQuorumUsed and transfer.ErrSelfTestBusy each store nothing,
 // and the unit runs no further statement after them. TakeCount counts one
-// self-test and reports false when the count is at limit; a count whose
-// window ended starts again with expiresAt. ExpireOverdue ends a live
+// self-test and reports false when the count is at limit; a count that
+// does not exist, or whose end has passed, starts with expiresAt as its end,
+// and a count that exists keeps its end. ExpireOverdue ends a live
 // self-test whose stored deadline is not after at, and reports whether it
 // did.
 //

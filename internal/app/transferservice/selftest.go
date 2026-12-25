@@ -782,7 +782,8 @@ func (s *SelfTests) adopt(ctx context.Context, r testRequest, first testLook) (S
 
 // adoptLocked is the body of the adoption unit, after the vault row lock:
 // the try row, which must still be the try the first look judged, else
-// try_gone; every check against the node's rows again; then the count, the
+// try_gone; every check against the node's rows again; then the count, which
+// a first self-test starts for transfer.SelfTestCountLifetime, the
 // expiry of the overdue live self-test of the try and the self-test stored
 // pending. A result without an attempt is a refusal, and the caller rolls
 // back.
@@ -796,8 +797,10 @@ func (s *SelfTests) adoptLocked(
 
 	now := s.now()
 
+	// The count's end is the node's own, never the try's window: a count
+	// first taken now ends then, and a count that exists keeps its end.
 	taken, err := s.selfTests.TakeCount(ctx, again.try.AccountID, again.try.KeyEpoch, again.limit,
-		again.try.ExpiresAt, now)
+		transfer.SelfTestCountEnd(now), now)
 	if err != nil {
 		return SelfTestAdmitted{}, werr.Wrapf(err, "taking the self-test count")
 	}

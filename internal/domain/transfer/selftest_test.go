@@ -3,10 +3,12 @@ package transfer_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
 
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 )
@@ -107,4 +109,16 @@ func TestSelfTestCapCountsTheQuorumsThatContainTheNode(t *testing.T) {
 
 	_, err := transfer.SelfTestCap(accessrule.Rule{Threshold: 9}, signers[0])
 	require.ErrorIs(t, err, accessrule.ErrRuleInvalid)
+}
+
+// A count of self-tests lives exactly as long as the longest window a
+// transfer manifest may have, so no try's window outlasts the count it
+// starts.
+func TestASelfTestCountLivesForTheLongestTransferWindow(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, time.Duration(artifact.TransferMaxWindowMs)*time.Millisecond, transfer.SelfTestCountLifetime)
+
+	taken := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	require.Equal(t, taken.Add(transfer.SelfTestCountLifetime), transfer.SelfTestCountEnd(taken))
 }

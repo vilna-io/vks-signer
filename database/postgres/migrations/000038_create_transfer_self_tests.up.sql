@@ -63,11 +63,13 @@ CREATE UNIQUE INDEX transfer_self_tests_one_live_per_try ON public.transfer_self
 COMMENT ON INDEX public.transfer_self_tests_one_live_per_try IS 'Enforces at most one pending or running self-test per transfer try.';
 
 -- How many self-tests the node adopted for an account and key epoch within
--- the manifest window of the try that started the count. A count outlives
--- the tries it counted, so a hub that replaces tries does not start it
--- again; the expiry sweep deletes it after its window ends, and the window
--- is never extended. Rows are bounded by the accounts the node holds a try
--- of times their key epochs. There is no reference to tries or accounts.
+-- the count's own life: the longest window a transfer manifest may have,
+-- from the count's first self-test, whatever window the try that took it
+-- has. A count outlives the tries it counted, so a hub that replaces tries
+-- or gives them short windows does not start it again; the expiry sweep
+-- deletes it after its end, and the end is never extended. Rows are
+-- bounded by the accounts the node took a self-test for times their key
+-- epochs. There is no reference to tries or accounts.
 CREATE TABLE public.transfer_self_test_counts (
     account_id uuid NOT NULL,
     key_epoch bigint NOT NULL,

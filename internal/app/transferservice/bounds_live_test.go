@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -448,4 +449,100 @@ func startedOf(t *testing.T, world *transfertest.World, party *transfertest.Part
 	return count(t, party,
 		"SELECT COALESCE(sum(started), 0) FROM transfer_self_test_counts WHERE account_id = $1 AND key_epoch = $2",
 		world.Account.ID.UUID(), int64(keyEpoch))
+}
+
+// The count of an account and key epoch lives for the node's own lifetime
+// from its first self-test, whatever window the hub gave the try that took
+// it: a try with a short window starts a count that outlives the window, a
+// cap reached under it stays reached for the next try of the same key
+// epoch, and only a count past its own end counts as none and starts again.
+func TestASelfTestCountOutlivesTheWindowOfItsTry(t *testing.T) {
+	t.Parallel()
+
+	world := transfertest.NewWorld(t, backuptest.AnyTwo, transfertest.LayoutTwo)
+	kept, lost := world.Parties[0], world.Parties[2]
+	world.Replace(t, lost)
+
+	transfers := world.Transfers(t, kept)
+	quorums := quorumsOf(t, world, kept)
+
+	var (
+		mu         sync.Mutex
+		instantNow = time.Now().UTC()
+	)
+
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+
+		return instantNow
+	}
+	moveTo := func(instant time.Time) {
+		mu.Lock()
+		defer mu.Unlock()
+
+		instantNow = instant
+	}
+	selfTests := selfTestsOf(t, kept, selfTestSeams{now: clock})
+
+	request := func(manifest artifacts.AccountManifest, quorum []ids.SignerID) transferservice.SelfTestRequest {
+		req := selfTestRequest(t, world, manifest, quorum)
+		req.DeadlineUnixMs = clock().Add(selfTestDeadline).UnixMilli()
+
+		return req
+	}
+
+	// A try whose window closes in a minute takes the first self-test.
+	short := world.Manifest(1)
+	short.ExpiresAtUnixMs = time.Now().Add(time.Minute).UnixMilli()
+	admitManifest(t, transfers, manifestDoor(short, world.Account.Certificate.KeyEpoch))
+
+	first := clock()
+	req := request(short, quorums[0])
+	requireAdopted(t, admitTest(t, selfTests, req))
+
+	ended, err := selfTests.Fail(t.Context(), req.AttemptID, account.AttemptStateFailed,
+		string(account.ReasonHubAborted))
+	require.NoError(t, err)
+	require.True(t, ended)
+
+	require.WithinDuration(t, transfer.SelfTestCountEnd(first), countEndOf(t, world, kept), time.Millisecond,
+		"the count ends with the try's window, not at the node's own end")
+
+	limit, err := transfer.SelfTestCap(world.Current.AccessRule, kept.ID)
+	require.NoError(t, err)
+	exec(t, kept, "UPDATE transfer_self_test_counts SET started = $1 WHERE account_id = $2 AND key_epoch = 1",
+		limit, world.Account.ID.UUID())
+
+	// Past the short window, the next try of the key epoch meets the cap
+	// reached under it.
+	long := world.Manifest(1)
+	long.ExpiresAtUnixMs = time.Now().Add(3 * time.Hour).UnixMilli()
+	admitManifest(t, transfers, manifestDoor(long, world.Account.Certificate.KeyEpoch))
+
+	moveTo(time.UnixMilli(short.ExpiresAtUnixMs).Add(time.Hour).UTC())
+	requireTestRefused(t, admitTest(t, selfTests, request(long, quorums[0])), transfer.ReasonSelfTestLimit)
+	require.Equal(t, limit, startedOf(t, world, kept, 1), "a refused self-test moved the count")
+
+	// A count past its own end counts as none: the next self-test starts a
+	// count of its own, with the node's end again.
+	exec(t, kept, "UPDATE transfer_self_test_counts SET expires_at = $1 WHERE account_id = $2 AND key_epoch = 1",
+		clock().Add(-time.Second), world.Account.ID.UUID())
+
+	requireAdopted(t, admitTest(t, selfTests, request(long, quorums[0])))
+	require.Equal(t, 1, startedOf(t, world, kept, 1), "a count past its end did not start again")
+	require.WithinDuration(t, transfer.SelfTestCountEnd(clock()), countEndOf(t, world, kept), time.Millisecond)
+}
+
+// countEndOf is the end of party's count of the self-tests of the world's
+// account at key epoch 1.
+func countEndOf(t *testing.T, world *transfertest.World, party *transfertest.Party) time.Time {
+	t.Helper()
+
+	var end time.Time
+	require.NoError(t, party.Database.Owner.QueryRow(t.Context(),
+		"SELECT expires_at FROM transfer_self_test_counts WHERE account_id = $1 AND key_epoch = 1",
+		world.Account.ID.UUID()).Scan(&end))
+
+	return end
 }

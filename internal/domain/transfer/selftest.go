@@ -24,6 +24,22 @@ const SelfTestTryBudget = 8
 // fail at the self-test within the count's life.
 const SelfTestOperations = 4
 
+// SelfTestCountLifetime is how long the count of the self-tests of one
+// account and key epoch lasts from its first self-test: the longest window a
+// transfer manifest may have (artifact.TransferMaxWindowMs, which a test
+// holds it equal to). The count's life is the node's own, whatever
+// window the hub gave the try that took it, so a hub that opens tries with
+// short windows cannot end a count early and start a fresh one: SelfTestCap
+// holds per account and key epoch for this long. A count is never extended;
+// past its end it counts as none, and the expiry sweep deletes it.
+const SelfTestCountLifetime = 30 * 24 * time.Hour
+
+// SelfTestCountEnd is the end of a count of self-tests first taken at
+// taken.
+func SelfTestCountEnd(taken time.Time) time.Time {
+	return taken.Add(SelfTestCountLifetime)
+}
+
 // ErrQuorumUsed reports that the try already holds a self-test for the
 // quorum under another attempt: a try runs each quorum once. Nothing was
 // stored.
