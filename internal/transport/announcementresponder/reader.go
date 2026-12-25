@@ -210,9 +210,13 @@ func restoreClass(class pairing.BackupClass) bool {
 // ceremonies it holds and does no database work for any other attempt, so a
 // try's abort is judged on the backup strand. The offer never blocks: a
 // full lane drops it, and an abort of an attempt already waiting replaces
-// the waiting one, so a flood costs the strand at most the lane's capacity
-// in lookups. No rule of the node waits for an abort, so a dropped one costs
-// nothing but the shortcut. The line a drop logs is throttled with the
+// the waiting one, so what waits at once is bounded by the lane's capacity.
+// Aborts have no budget of their own: a sustained flood costs one indexed
+// read per abort frame the session delivers to the strand, for as long as
+// the hub sends them -- reads only, nothing stored or signed, since only an
+// abort that names a stored try exactly opens a unit, the one that drops
+// that try. No rule of the node waits for an
+// abort, so a dropped one costs nothing but the shortcut. The line a drop logs is throttled with the
 // lane's budget (backupDrops) and names nothing the hub sent.
 func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
 	if abort == nil || !s.takesRestores() || !s.admits() {
@@ -261,7 +265,7 @@ func (s *session) admitBackup(frame *pairing.BackupFrame) {
 
 	s.budgeted(&s.backupDrops, func() {
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
-			Msg("the backup lane is full or already handling the round, dropping the backup frame")
+			Msg("the backup lane is full or already handling the frame's work, dropping the backup frame")
 	})
 }
 

@@ -25,7 +25,10 @@
 // The unit that stores it locks the vault row first and judges again on what
 // it reads under the lock, so nothing is kept for a vault state that moved
 // meanwhile. A unit takes its locks in one order: the vault row, the settings
-// row, the account row, a try row.
+// row, a try row. No unit locks the account row; the admission's unit reads
+// it under the settings row lock, which a key generation holds while it
+// inserts an account row, and an account row the first look did not see is
+// version_moved.
 //
 // Kind: noun service.
 package transferservice

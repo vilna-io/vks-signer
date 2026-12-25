@@ -14,12 +14,11 @@ import (
 )
 
 // The bounds on what a hub sends in a transfer, checked before anything is
-// decoded: the canonical bytes of one restore part, those of a stored restore
-// attestation, and the parts one bundle carries (one per issuing seat).
+// decoded: the canonical bytes of one restore part, and the parts one bundle
+// carries (one per issuing seat).
 const (
-	MaxRestorePartCanonicalBytes        = 8192
-	MaxRestoreAttestationCanonicalBytes = 2048
-	MaxBundleParts                      = 4
+	MaxRestorePartCanonicalBytes = 8192
+	MaxBundleParts               = 4
 )
 
 // ErrTryGone reports that the try a unit came to store under was deleted

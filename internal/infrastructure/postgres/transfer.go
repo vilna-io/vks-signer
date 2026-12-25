@@ -39,6 +39,9 @@ func NewTransferRepo(handle Handle) *TransferRepo {
 }
 
 // Try reads the try of the account at the key epoch; false when there is none.
+// It is a read for tests: the product reads a try only under its row lock
+// (LockTry) or by its attempt (TryByAttempt). It stays on the repository,
+// not in a test file, because tests of other packages read through it.
 func (r *TransferRepo) Try(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) (*transfer.Try, bool, error) {
 	epoch, err := r.encoder.TransferKeyEpoch(keyEpoch)
 	if err != nil {

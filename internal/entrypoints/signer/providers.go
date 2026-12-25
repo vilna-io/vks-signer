@@ -327,12 +327,12 @@ func ProvideRoundsParams(
 // ProvideBackupPlaneParams composes the backup plane over the recovery keys,
 // the backup rounds, the transfers the hub's aborts of tries reach and the
 // restores the frames of restores of seats reach, with the process clock the
-// restore request budget runs on. The plane takes part in share backups
-// because the hello announces them (announcedCapabilities); an announcement
-// without the capability leaves it silent, and one without share restore
-// leaves the try aborts and the restore frames unhandled. Both switches are
-// read from the announcement itself, the one source the hello is signed
-// from.
+// budgets of restore requests, restore bundles and inventory requests run
+// on. The plane takes part in share backups because the hello announces
+// them (announcedCapabilities); an announcement without the capability
+// leaves it silent, and one without share restore leaves the try aborts and
+// the restore frames unhandled. Both switches are read from the
+// announcement itself, the one source the hello is signed from.
 func ProvideBackupPlaneParams(
 	rounds *backupservice.Rounds,
 	keys *backupservice.Keys,
