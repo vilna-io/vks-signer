@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -15,6 +16,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
@@ -305,10 +307,10 @@ func TestTheBackupPlaneSendsNothingUntilTheCapabilityIsAnnounced(t *testing.T) {
 	require.NoError(t, session.KeyPass(t.Context()))
 
 	for _, class := range pairing.BackupClassValues() {
-		answer, outcome, err := session.Handle(t.Context(), pairing.BackupFrame{Class: class})
+		answer, verdict, err := session.Handle(t.Context(), pairing.BackupFrame{Class: class})
 		require.NoError(t, err)
 		require.Nil(t, answer, "a %s frame was answered before the capability was announced", class)
-		require.Equal(t, backup.Outcome{}, outcome)
+		require.Equal(t, pairing.FrameVerdict{}, verdict)
 	}
 
 	require.Zero(t, keys.issueCalls(), "a key was issued before the capability was announced")
@@ -337,10 +339,10 @@ func TestEachBackupClassReachesItsStage(t *testing.T) {
 		rounds := &fakeRounds{answer: backup.Outcome{Answer: answer}}
 		session := backupPlane(true, &fakeKeys{}, rounds).Attach((&backupLink{}).link())
 
-		frame, outcome, err := session.Handle(t.Context(), pairing.BackupFrame{Class: class})
+		frame, verdict, err := session.Handle(t.Context(), pairing.BackupFrame{Class: class})
 		require.NoError(t, err)
 		require.Equal(t, []string{want.stage}, rounds.stages())
-		require.Equal(t, answer, outcome.Answer)
+		require.Equal(t, pairing.FrameVerdict{}, verdict)
 		require.NotNil(t, frame)
 		require.Equal(t, want.kind, frame.Kind)
 		require.Equal(t, answer.Canonical, frame.Artifact.Canonical)
@@ -358,11 +360,10 @@ func TestEachBackupClassReachesItsStage(t *testing.T) {
 	refused := &fakeRounds{answer: backup.Outcome{Refused: true, Reason: backup.RefusalNoStart}}
 	session = backupPlane(true, &fakeKeys{}, refused).Attach((&backupLink{}).link())
 
-	frame, outcome, err := session.Handle(t.Context(), pairing.BackupFrame{Class: pairing.BackupClassShareBackups})
+	frame, verdict, err := session.Handle(t.Context(), pairing.BackupFrame{Class: pairing.BackupClassShareBackups})
 	require.NoError(t, err)
 	require.Nil(t, frame, "a refused frame was answered")
-	require.True(t, outcome.Refused)
-	require.Equal(t, backup.RefusalNoStart, outcome.Reason)
+	require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: backup.RefusalNoStart.String()}, verdict)
 }
 
 // A try abort reaches the transfers as the hub sent it, and is never
@@ -376,10 +377,10 @@ func TestATryAbortReachesTheTransfersAndIsNotAnswered(t *testing.T) {
 	session := restorePlane(true, true, &fakeKeys{}, rounds, transfers).Attach((&backupLink{}).link())
 	frame := tryAbort()
 
-	answer, outcome, err := session.Handle(t.Context(), frame)
+	answer, verdict, err := session.Handle(t.Context(), frame)
 	require.NoError(t, err)
 	require.Nil(t, answer, "a try abort was answered")
-	require.Equal(t, backup.Outcome{}, outcome)
+	require.Equal(t, pairing.FrameVerdict{}, verdict)
 	require.Equal(t, []pairing.CeremonyAbort{*frame.Abort}, transfers.abortCalls())
 	require.Empty(t, rounds.stages(), "a try abort reached a backup round")
 
@@ -399,9 +400,317 @@ func TestATryAbortIsDroppedUntilShareRestoreIsAnnounced(t *testing.T) {
 	transfers := new(fakeTransfers)
 	session := restorePlane(true, false, &fakeKeys{}, &fakeRounds{}, transfers).Attach((&backupLink{}).link())
 
-	answer, outcome, err := session.Handle(t.Context(), tryAbort())
+	answer, verdict, err := session.Handle(t.Context(), tryAbort())
 	require.NoError(t, err)
 	require.Nil(t, answer)
-	require.Equal(t, backup.Outcome{}, outcome)
+	require.Equal(t, pairing.FrameVerdict{}, verdict)
 	require.Empty(t, transfers.abortCalls(), "a try abort reached the transfers before share restore was announced")
+}
+
+// fakeRestores is the transfers' restores as the plane sees them: every
+// request and bundle that reached them, the directory each request came
+// with, and the outcome they answer.
+type fakeRestores struct {
+	mu          sync.Mutex
+	requests    []pairing.RestoreRequest
+	bundles     []pairing.RestoreBundle
+	directories []workersannouncementresponder.Directory
+	outcome     transfer.Outcome
+	err         error
+}
+
+func (f *fakeRestores) Issue(
+	_ context.Context, req pairing.RestoreRequest, directory workersannouncementresponder.Directory,
+) (transfer.Outcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.requests = append(f.requests, req)
+	f.directories = append(f.directories, directory)
+
+	return f.outcome, f.err
+}
+
+func (f *fakeRestores) Restore(_ context.Context, bundle pairing.RestoreBundle) (transfer.Outcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.bundles = append(f.bundles, bundle)
+
+	return f.outcome, f.err
+}
+
+func (f *fakeRestores) reached() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return len(f.requests) + len(f.bundles)
+}
+
+// restoresPlane is a plane under a build that announces share backups, and
+// share restore as restore says, handing restore frames to restores on the
+// clock now.
+func restoresPlane(
+	restore bool, restores *fakeRestores, now func() time.Time,
+) *workersannouncementresponder.BackupPlane {
+	return workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
+		Announced: true, Restore: workersannouncementresponder.RestoreAnnouncement(restore),
+		Rounds: &fakeRounds{}, Keys: &fakeKeys{}, Transfers: new(fakeTransfers), Restores: restores, Now: now,
+	})
+}
+
+// stubDirectory is a session's directory the plane hands on, never asks.
+type stubDirectory struct{}
+
+func (stubDirectory) ResolveSigners(context.Context, []ids.SignerID) ([]pairing.SignerBundle, error) {
+	return nil, errors.New("the plane itself asked the directory")
+}
+
+func restoreRequest() pairing.BackupFrame {
+	accountID := ids.AccountID(uuid.New())
+
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassRestoreRequest, AccountID: accountID,
+		Request: &pairing.RestoreRequest{
+			AccountID: accountID, AttemptID: ids.AttemptID(uuid.New()), Manifest: []byte("manifest"),
+			Seat: "urn:vks:seat:" + uuid.NewString(), BackupHash: "sha256:" + hostileHex, DeadlineUnixMs: 1,
+		},
+	}
+}
+
+func restoreBundle() pairing.BackupFrame {
+	accountID := ids.AccountID(uuid.New())
+
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassRestoreBundle, AccountID: accountID,
+		Bundle: &pairing.RestoreBundle{AccountID: accountID, AttemptID: ids.AttemptID(uuid.New())},
+	}
+}
+
+// attemptOf is the account and attempt a restore frame names.
+func attemptOf(frame pairing.BackupFrame) (ids.AccountID, ids.AttemptID) {
+	if frame.Request != nil {
+		return frame.Request.AccountID, frame.Request.AttemptID
+	}
+
+	return frame.Bundle.AccountID, frame.Bundle.AttemptID
+}
+
+// Until the build announces share restore, no restore frame reaches the
+// transfers, none is answered and nothing is logged: a hub that sends them to
+// a node that did not announce them is told nothing.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestWithoutTheRestoreCapabilityRestoreFramesAreDropped(t *testing.T) {
+	var logs bytes.Buffer
+
+	previous := log.Logger
+	log.Logger = zerolog.New(&logs)
+
+	t.Cleanup(func() { log.Logger = previous })
+
+	restores := &fakeRestores{outcome: transfer.Outcome{Part: &transfer.Signed{Canonical: []byte("part")}}}
+	session := restoresPlane(false, restores, nil).Attach((&backupLink{}).link())
+
+	for _, frame := range []pairing.BackupFrame{restoreRequest(), restoreBundle()} {
+		answer, verdict, err := session.Handle(t.Context(), frame)
+		require.NoError(t, err)
+		require.Nil(t, answer, "a %s was answered before share restore was announced", frame.Class)
+		require.Equal(t, pairing.FrameVerdict{}, verdict)
+	}
+
+	require.Zero(t, restores.reached(), "a restore frame reached the transfers before share restore was announced")
+	require.Empty(t, logs.String())
+}
+
+// A restore frame is answered as its outcome says, refused or not: a part
+// travels as a part, the copy beside it only when the outcome carries one;
+// an attestation as an attestation; a refusal as the error frame naming the
+// frame's account and attempt, in the node's own words, with the verdict
+// naming its reason; an outcome with nothing set is no frame. A request
+// reaches the issuer with the session's directory.
+func TestARestoreOutcomeIsAnsweredAsItSays(t *testing.T) {
+	t.Parallel()
+
+	part := &transfer.Signed{Canonical: []byte("part"), IdentitySignature: bytes.Repeat([]byte{0x01}, 64)}
+	copied := &transfer.Signed{Canonical: []byte("copy"), IdentitySignature: bytes.Repeat([]byte{0x02}, 64)}
+	attestation := &transfer.Signed{Canonical: []byte("attestation"), IdentitySignature: bytes.Repeat([]byte{3}, 64)}
+
+	for _, frame := range []pairing.BackupFrame{restoreRequest(), restoreBundle()} {
+		accountID, attemptID := attemptOf(frame)
+
+		for name, tc := range map[string]struct {
+			outcome transfer.Outcome
+			check   func(t *testing.T, answer *pairing.SignerFrame, verdict pairing.FrameVerdict)
+		}{
+			"a part alone": {
+				outcome: transfer.Outcome{Part: part},
+				check: func(t *testing.T, answer *pairing.SignerFrame, verdict pairing.FrameVerdict) {
+					t.Helper()
+					require.Equal(t, &pairing.SignerFrame{
+						Kind:     pairing.SignerFrameShareRestorePart,
+						Artifact: &pairing.SignedArtifact{Canonical: part.Canonical, IdentitySignature: part.IdentitySignature},
+					}, answer)
+					require.Equal(t, pairing.FrameVerdict{}, verdict)
+				},
+			},
+			"a part with its copy": {
+				outcome: transfer.Outcome{Part: part, Backup: copied},
+				check: func(t *testing.T, answer *pairing.SignerFrame, _ pairing.FrameVerdict) {
+					t.Helper()
+					require.Equal(t, pairing.SignerFrameShareRestorePart, answer.Kind)
+					require.Equal(t, &pairing.SignedArtifact{
+						Canonical: copied.Canonical, IdentitySignature: copied.IdentitySignature,
+					}, answer.Attached)
+				},
+			},
+			"an attestation": {
+				outcome: transfer.Outcome{Attestation: attestation},
+				check: func(t *testing.T, answer *pairing.SignerFrame, verdict pairing.FrameVerdict) {
+					t.Helper()
+					require.Equal(t, &pairing.SignerFrame{
+						Kind: pairing.SignerFrameShareRestoreAttestation,
+						Artifact: &pairing.SignedArtifact{
+							Canonical: attestation.Canonical, IdentitySignature: attestation.IdentitySignature,
+						},
+					}, answer)
+					require.Equal(t, pairing.FrameVerdict{}, verdict)
+				},
+			},
+			"an expired attempt": {
+				outcome: transfer.Outcome{Refusal: &transfer.Refusal{Expired: true, Reason: transfer.ReasonExpired}},
+				check: func(t *testing.T, answer *pairing.SignerFrame, verdict pairing.FrameVerdict) {
+					t.Helper()
+					require.Equal(t, pairing.SignerFrameError, answer.Kind)
+					require.Equal(t, pairing.ErrorAttemptExpired, answer.Error.Code)
+					require.Equal(t, accountID, answer.Error.AccountID)
+					require.Equal(t, attemptID, answer.Error.AttemptID)
+					require.Equal(t, "this transfer's window has elapsed", answer.Error.Message)
+					require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: "expired"}, verdict)
+				},
+			},
+			"a refusal": {
+				outcome: transfer.Outcome{Refusal: &transfer.Refusal{Reason: transfer.ReasonRestoredVault}},
+				check: func(t *testing.T, answer *pairing.SignerFrame, verdict pairing.FrameVerdict) {
+					t.Helper()
+					require.Equal(t, pairing.ErrorStaleAttempt, answer.Error.Code)
+					require.Equal(t, attemptID, answer.Error.AttemptID)
+					require.Equal(t, "this signer holds the vault as restored from a backup", answer.Error.Message)
+					require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: "restored_vault"}, verdict)
+				},
+			},
+			"nothing to say": {
+				outcome: transfer.Outcome{Silent: transfer.ReasonBaseNotYet},
+				check: func(t *testing.T, answer *pairing.SignerFrame, verdict pairing.FrameVerdict) {
+					t.Helper()
+					require.Nil(t, answer)
+					require.Equal(t, pairing.FrameVerdict{}, verdict)
+				},
+			},
+		} {
+			restores := &fakeRestores{outcome: tc.outcome}
+			session := restoresPlane(true, restores, nil).Attach(workersannouncementresponder.Link{
+				Directory: stubDirectory{},
+			})
+
+			answer, verdict, err := session.Handle(t.Context(), frame)
+			require.NoError(t, err, "%s %s", frame.Class, name)
+			tc.check(t, answer, verdict)
+
+			if frame.Request != nil {
+				require.Equal(t, []pairing.RestoreRequest{*frame.Request}, restores.requests)
+				require.Equal(t, []workersannouncementresponder.Directory{stubDirectory{}}, restores.directories)
+			} else {
+				require.Equal(t, []pairing.RestoreBundle{*frame.Bundle}, restores.bundles)
+			}
+		}
+	}
+}
+
+// The node's own failure answers nothing, so the frame is handled again when
+// the hub sends it again; a failure beside a refusal leaves the refusal
+// standing, and its error frame is still answered.
+func TestARestoreFailureAnswersNothingButARefusalBesideIt(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("the database is away")
+
+	restores := &fakeRestores{outcome: transfer.Outcome{}, err: failure}
+	session := restoresPlane(true, restores, nil).Attach((&backupLink{}).link())
+
+	answer, verdict, err := session.Handle(t.Context(), restoreBundle())
+	require.ErrorIs(t, err, failure)
+	require.Nil(t, answer)
+	require.Equal(t, pairing.FrameVerdict{}, verdict)
+
+	refused := &fakeRestores{
+		outcome: transfer.Outcome{Refusal: &transfer.Refusal{Reason: transfer.ReasonOverLimit}}, err: failure,
+	}
+	session = restoresPlane(true, refused, nil).Attach((&backupLink{}).link())
+
+	answer, verdict, err = session.Handle(t.Context(), restoreRequest())
+	require.ErrorIs(t, err, failure)
+	require.NotNil(t, answer, "the refusal beside the failure was not answered")
+	require.Equal(t, pairing.SignerFrameError, answer.Kind)
+	require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: "over_limit"}, verdict)
+}
+
+// One session hands at most the budget of restore requests to the issuer
+// within an interval, whatever the hub sends: the rest are dropped
+// unanswered, with a verdict naming why, until the interval of an earlier one
+// has passed. Bundles are not counted, and a session attached later starts
+// with a budget of its own.
+func TestASessionsRestoreRequestsAreBudgeted(t *testing.T) {
+	t.Parallel()
+
+	instant := time.Unix(1_800_000_000, 0)
+
+	var clock sync.Mutex
+
+	now := func() time.Time {
+		clock.Lock()
+		defer clock.Unlock()
+
+		return instant
+	}
+	advance := func(by time.Duration) {
+		clock.Lock()
+		defer clock.Unlock()
+
+		instant = instant.Add(by)
+	}
+
+	restores := &fakeRestores{outcome: transfer.Outcome{Part: &transfer.Signed{Canonical: []byte("refusal")}}}
+	plane := restoresPlane(true, restores, now)
+	session := plane.Attach((&backupLink{}).link())
+
+	const budget = 128
+
+	for range budget {
+		answer, _, err := session.Handle(t.Context(), restoreRequest())
+		require.NoError(t, err)
+		require.NotNil(t, answer)
+		advance(time.Millisecond)
+	}
+
+	answer, verdict, err := session.Handle(t.Context(), restoreRequest())
+	require.NoError(t, err)
+	require.Nil(t, answer, "a request past the budget was answered")
+	require.Equal(t, pairing.FrameVerdict{Refused: true, Reason: "request_too_soon"}, verdict)
+	require.Len(t, restores.requests, budget, "a request past the budget reached the issuer")
+
+	answer, _, err = session.Handle(t.Context(), restoreBundle())
+	require.NoError(t, err)
+	require.NotNil(t, answer, "a bundle was counted against the request budget")
+
+	fresh := plane.Attach((&backupLink{}).link())
+	answer, _, err = fresh.Handle(t.Context(), restoreRequest())
+	require.NoError(t, err)
+	require.NotNil(t, answer, "a later session started with a spent budget")
+
+	advance(30 * time.Second)
+
+	answer, _, err = session.Handle(t.Context(), restoreRequest())
+	require.NoError(t, err)
+	require.NotNil(t, answer, "the budget did not come back once the interval passed")
 }

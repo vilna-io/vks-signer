@@ -9,7 +9,6 @@ import (
 	"github.com/gokern/werr/v2"
 	"github.com/rs/zerolog/log"
 
-	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/report"
@@ -332,48 +331,57 @@ func (*session) keyPass(ctx context.Context, backups workersannouncementresponde
 }
 
 // handleBackup hands one frame to the plane and sends its answer, if any,
-// through the paced hand-over. The frame's place in the lane is given back
-// when it returns, panic or not, and nothing of the frame is kept.
+// through the paced hand-over: every answer the plane gives is sent, a
+// refused frame's error frame and an answer beside the node's own failure
+// included, and a refusal or a failure is logged within the budget. The
+// frame's place in the lane is given back when it returns, panic or not,
+// and nothing of the frame is kept.
 func (s *session) handleBackup(
 	ctx context.Context, backups workersannouncementresponder.BackupSession, frame pairing.BackupFrame,
 ) {
 	defer s.backup.done(frame.Key())
 
-	answer, outcome, err := backups.Handle(ctx, frame)
+	answer, verdict, err := backups.Handle(ctx, frame)
 
-	switch {
-	case err != nil:
-		if ctx.Err() == nil {
-			s.logBackupFailure(frame, err)
-		}
-	case outcome.Refused:
-		s.logBackupRefusal(frame, outcome.Reason)
-	case answer != nil:
+	if err != nil && ctx.Err() == nil {
+		s.logBackupFailure(frame, err)
+	}
+
+	if verdict.Refused {
+		s.logBackupRefusal(frame, verdict.Reason)
+	}
+
+	if answer != nil {
 		s.offerPaced(ctx, ctx, *answer)
-	default:
-		// A success with nothing to send: a confirmed result, or a repeat of
-		// a round already confirmed.
 	}
 }
 
 // logBackupRefusal and logBackupFailure log a backup frame that came to
 // nothing at its stage, within the stage's own budget (backupRefusals), apart
-// from the lane's drops: the class, the round and the refusal, or the class
-// of the node's own failure, and no byte the hub sent. A try abort names no
-// round, and nothing is owed for it: no hub repeats it, and the try still
-// ends when it is replaced or its window ends.
-func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason backup.Refusal) {
+// from the lane's drops: the class, the round of a round frame and the
+// refusal's reason -- the node's own closed set of words for a round's or a
+// transfer's refusal -- or the class of the node's own failure, and no byte
+// the hub sent. A try abort and a restore frame name no round. Nothing is
+// owed for a try abort: no hub repeats it, and the try still ends when it is
+// replaced or its window ends.
+func (s *session) logBackupRefusal(frame pairing.BackupFrame, reason string) {
 	s.budgeted(&s.backupRefusals, func() {
-		if frame.Class == pairing.BackupClassTryAbort {
-			log.Warn().Str("class", frame.Class.String()).Str("reason", reason.String()).
-				Msg("refusing a try abort")
+		if !namesRound(frame.Class) {
+			log.Warn().Str("class", frame.Class.String()).Str("reason", reason).
+				Msg("refusing a backup frame")
 
 			return
 		}
 
 		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
-			Str("reason", reason.String()).Msg("refusing a backup frame")
+			Str("reason", reason).Msg("refusing a backup frame")
 	})
+}
+
+// namesRound reports whether frames of class name a backup round.
+func namesRound(class pairing.BackupClass) bool {
+	return class == pairing.BackupClassRoundStart || class == pairing.BackupClassShareBackups ||
+		class == pairing.BackupClassRoundResult
 }
 
 func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
@@ -383,14 +391,16 @@ func (s *session) logBackupFailure(frame pairing.BackupFrame, err error) {
 	}
 
 	s.budgeted(&s.backupRefusals, func() {
-		if frame.Class == pairing.BackupClassTryAbort {
+		switch {
+		case frame.Class == pairing.BackupClassTryAbort:
 			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
 				Msg("handling a try abort failed, the try ends when it is replaced or its window ends")
-
-			return
+		case !namesRound(frame.Class):
+			log.Warn().Str("class", frame.Class.String()).Str("failure", failure).
+				Msg("handling a restore frame failed, it is handled again when the hub sends it again")
+		default:
+			log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
+				Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
 		}
-
-		log.Warn().Str("class", frame.Class.String()).Str("round_id", frame.RoundID.String()).
-			Str("failure", failure).Msg("handling a backup frame failed, the frame stays due")
 	})
 }

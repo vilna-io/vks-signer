@@ -252,7 +252,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	if err != nil {
 		return nil, err
 	}
-	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcementresponderTransfers, announcement, restoreAnnouncement)
+	restores := ProvideRestores(transfers)
+	backupPlaneParams := ProvideBackupPlaneParams(rounds, keys, announcementresponderTransfers, restores, announcement, restoreAnnouncement, v)
 	backupPlane := announcementresponder2.NewBackupPlane(backupPlaneParams)
 	backupSessions := announcementresponder.ProvideBackupSessions(backupPlane)
 	announcementresponderConfig := ProvideSupervisorConfig(session)

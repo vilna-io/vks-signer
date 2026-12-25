@@ -325,20 +325,24 @@ func ProvideRoundsParams(
 }
 
 // ProvideBackupPlaneParams composes the backup plane over the recovery keys,
-// the backup rounds and the transfers the hub's aborts of tries reach. The
-// plane takes part in share backups because the hello announces them
-// (announcedCapabilities); an announcement without the capability leaves it
-// silent, and one without share restore leaves the try aborts unhandled.
+// the backup rounds, the transfers the hub's aborts of tries reach and the
+// restores the frames of restores of seats reach, with the process clock the
+// restore request budget runs on. The plane takes part in share backups
+// because the hello announces them (announcedCapabilities); an announcement
+// without the capability leaves it silent, and one without share restore
+// leaves the try aborts and the restore frames unhandled.
 func ProvideBackupPlaneParams(
 	rounds *backupservice.Rounds,
 	keys *backupservice.Keys,
 	transfers workersannouncementresponder.Transfers,
+	restores workersannouncementresponder.Restores,
 	announcement pairing.Announcement,
 	restore workersannouncementresponder.RestoreAnnouncement,
+	now func() time.Time,
 ) workersannouncementresponder.BackupPlaneParams {
 	return workersannouncementresponder.BackupPlaneParams{
 		Announced: announcement.AnnouncesShareBackups(), Restore: restore, Rounds: rounds, Keys: keys,
-		Transfers: transfers,
+		Transfers: transfers, Restores: restores, Now: now,
 	}
 }
 
@@ -419,6 +423,12 @@ func ProvideTransfersParams(
 // ProvideTransfers binds the transfer admission to the announcement
 // responder's port.
 func ProvideTransfers(transfers *transferservice.Transfers) workersannouncementresponder.Transfers {
+	return transfersAdapter{transfers: transfers}
+}
+
+// ProvideRestores binds the issuer and the restorer to the backup plane's
+// port, through the same adapter as the admission.
+func ProvideRestores(transfers *transferservice.Transfers) workersannouncementresponder.Restores {
 	return transfersAdapter{transfers: transfers}
 }
 

@@ -272,6 +272,7 @@ func (w *World) Round(t *testing.T) {
 		Class: pairing.BackupClassRoundStart, AccountID: w.Account.ID, RoundID: roundID,
 		VaultHash: w.Current.Hash(), VaultID: ids.VaultID{}, KeySetHash: "", RecoveryKeys: keys,
 		Certificate: CertificateFrame(w.Account.Certificate), Backups: nil, Attestations: nil, Abort: nil,
+		Request: nil, Bundle: nil,
 	}
 
 	var copies []pairing.SignedArtifact
@@ -291,7 +292,7 @@ func (w *World) Round(t *testing.T) {
 	relayed := pairing.BackupFrame{
 		Class: pairing.BackupClassShareBackups, AccountID: w.Account.ID, RoundID: roundID,
 		VaultHash: w.Current.Hash(), VaultID: ids.VaultID{}, KeySetHash: "", RecoveryKeys: nil, Certificate: nil,
-		Backups: copies, Attestations: nil, Abort: nil,
+		Backups: copies, Attestations: nil, Abort: nil, Request: nil, Bundle: nil,
 	}
 
 	attestations := make([]pairing.SignedBackupAttestation, 0, len(holders))
@@ -310,9 +311,19 @@ func (w *World) Round(t *testing.T) {
 
 	round := w.storedRound(t, holders[0], roundID)
 	result := pairing.BackupFrame{
-		Class: pairing.BackupClassRoundResult, AccountID: w.Account.ID, RoundID: roundID,
-		VaultHash: round.VaultHash, VaultID: round.VaultID, KeySetHash: round.KeySet.Hash(),
-		RecoveryKeys: nil, Certificate: nil, Backups: nil, Attestations: attestations, Abort: nil,
+		Class:        pairing.BackupClassRoundResult,
+		AccountID:    w.Account.ID,
+		RoundID:      roundID,
+		VaultHash:    round.VaultHash,
+		VaultID:      round.VaultID,
+		KeySetHash:   round.KeySet.Hash(),
+		RecoveryKeys: nil,
+		Certificate:  nil,
+		Backups:      nil,
+		Attestations: attestations,
+		Abort:        nil,
+		Request:      nil,
+		Bundle:       nil,
 	}
 
 	for _, holder := range holders {

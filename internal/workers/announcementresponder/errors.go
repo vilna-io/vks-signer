@@ -179,6 +179,7 @@ func transferRefusals() map[transfer.Reason]string {
 		transfer.ReasonOwnSeatRequested:  "this request asks this signer for its own seat",
 		transfer.ReasonTryGone:           "this signer no longer holds this transfer's try",
 		transfer.ReasonAccountChanged:    "this transfer changes the account it starts from",
+		transfer.ReasonRequestTooSoon:    "this session sent more restore requests than this signer answers",
 	}
 }
 

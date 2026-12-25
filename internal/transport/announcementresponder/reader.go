@@ -194,9 +194,16 @@ func (s *session) admitRelayFrame(frame pairing.HubFrame) {
 	}
 }
 
-// takesTryAborts reports whether this session offers the hub's aborts to the
-// backup lane: it takes backup frames, and its hello announced share restore.
-func (s *session) takesTryAborts() bool { return s.restoreAnnounced && s.takesBackups() }
+// takesRestores reports whether this session takes the frames of transfers
+// on the backup lane -- the hub's aborts of attempts, offered as try aborts,
+// and the frames of restores of seats: it takes backup frames, and its hello
+// announced share restore.
+func (s *session) takesRestores() bool { return s.restoreAnnounced && s.takesBackups() }
+
+// restoreClass reports whether class is a frame of a restore of a seat.
+func restoreClass(class pairing.BackupClass) bool {
+	return class == pairing.BackupClassRestoreRequest || class == pairing.BackupClassRestoreBundle
+}
 
 // offerTryAbort offers the hub's abort of an attempt to the backup lane as
 // the abort of a transfer try it may name. The MPC strand ends only the live
@@ -208,7 +215,7 @@ func (s *session) takesTryAborts() bool { return s.restoreAnnounced && s.takesBa
 // nothing but the shortcut. The line a drop logs is throttled with the
 // lane's budget (backupDrops) and names nothing the hub sent.
 func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
-	if abort == nil || !s.takesTryAborts() || !s.admits() {
+	if abort == nil || !s.takesRestores() || !s.admits() {
 		return
 	}
 
@@ -231,13 +238,19 @@ func (s *session) offerTryAbort(abort *pairing.CeremonyAbort) {
 // A session that does not drops each one without a word.
 func (s *session) takesBackups() bool { return s.backupSessions != nil && s.backupAnnounced }
 
-// admitBackup hands one backup frame to the backup lane. A frame the lane
-// cannot take -- it is full, or the frame's round is being handled -- is
-// dropped, and the hub repeats what is still due. The log line is throttled
-// with the lane's own budget (backupDrops) and names the class and the round
-// and nothing else the hub sent.
+// admitBackup hands one backup frame to the backup lane. A restore frame is
+// taken only while this session takes restores, and dropped without a word
+// otherwise, like every backup frame before share backups are announced. A
+// frame the lane cannot take -- it is full, or the work it names is being
+// handled -- is dropped, and the hub repeats what is still due. The log
+// line is throttled with the lane's own budget (backupDrops) and names the
+// class and the round and nothing else the hub sent.
 func (s *session) admitBackup(frame *pairing.BackupFrame) {
 	if frame == nil || !s.takesBackups() || !s.admits() {
+		return
+	}
+
+	if restoreClass(frame.Class) && !s.takesRestores() {
 		return
 	}
 

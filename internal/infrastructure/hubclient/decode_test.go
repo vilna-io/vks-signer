@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"buf.build/go/protovalidate"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -14,7 +15,10 @@ import (
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/backup"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 )
 
 // accountManifestFrame is an account manifest announcement carrying
@@ -135,4 +139,269 @@ func largestAccountManifest(t *testing.T) artifacts.AccountManifest {
 	require.NoError(t, manifest.Validate())
 
 	return manifest
+}
+
+// restoreIDs are the identifiers one test's restore frames name.
+type restoreIDs struct {
+	account, attempt uuid.UUID
+	seat, backupHash string
+}
+
+func newRestoreIDs() restoreIDs {
+	return restoreIDs{
+		account: uuid.New(), attempt: uuid.Must(uuid.NewV7()),
+		seat:       "urn:vks:seat:" + uuid.NewString(),
+		backupHash: "sha256:" + strings.Repeat("e1", 32),
+	}
+}
+
+// restoreRequestFrame is a request for the node's part of a restore of
+// id's seat, carrying manifest and certificate when it is set.
+func restoreRequestFrame(
+	id restoreIDs, manifest []byte, certificate *relayv1.AccountCertificate,
+) *relayv1.HubFrame {
+	frame := &relayv1.HubFrame{}
+	frame.SetShareRestoreRequest(relayv1.ShareRestoreRequest_builder{
+		AccountId: id.account[:], AttemptId: id.attempt[:], ManifestCanonical: manifest,
+		Seat: new(id.seat), BackupHash: []byte(id.backupHash), AttemptDeadlineUnixMs: new(int64(1_800_000_000_000)),
+		IncludeBackup: new(true), AccountCertificate: certificate,
+	}.Build())
+
+	return frame
+}
+
+func wireRestorePart(canonical []byte, tag byte) *relayv1.ShareRestorePart {
+	return relayv1.ShareRestorePart_builder{Canonical: canonical, IdentitySignature: signature(tag)}.Build()
+}
+
+// restoreBundleFrame is a bundle for id's try with the given pieces.
+func restoreBundleFrame(
+	id restoreIDs, manifest []byte, copied *relayv1.ShareBackup, parts []*relayv1.ShareRestorePart,
+	keys []*relayv1.RecoveryKeyAnnouncement,
+) *relayv1.HubFrame {
+	frame := &relayv1.HubFrame{}
+	frame.SetShareRestoreBundle(relayv1.ShareRestoreBundle_builder{
+		AccountId: id.account[:], AttemptId: id.attempt[:], ManifestCanonical: manifest,
+		AccountCertificate: wireCertificate(), Backup: copied, Parts: parts,
+		AttemptDeadlineUnixMs: new(int64(1_800_000_000_000)), RecoveryKeys: keys,
+	}.Build())
+
+	return frame
+}
+
+// filled is size bytes of fill.
+func filled(size int, fill byte) []byte { return bytes.Repeat([]byte{fill}, size) }
+
+// A restore request decodes whole: its ids, its manifest, its seat, the hash
+// of the copy it names, its deadline, whether the copy rides along, and the
+// certificate when it carries one, the largest value of each the bounds
+// admit included. Any value past its bound, a zero id or a malformed seat
+// or hash is refused at decode, and the refused frame carries nothing but
+// its kind.
+func TestARestoreRequestDecodesWithinItsBounds(t *testing.T) {
+	t.Parallel()
+
+	id := newRestoreIDs()
+	manifest := filled(account.MaxManifestCanonicalBytes, 0x4d)
+
+	decoded, err := decodeHubFrame(restoreRequestFrame(id, manifest, wireCertificate()))
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrame{Kind: pairing.HubFrameBackup, Backup: &pairing.BackupFrame{
+		Class: pairing.BackupClassRestoreRequest, AccountID: ids.AccountID(id.account),
+		Request: &pairing.RestoreRequest{
+			AccountID: ids.AccountID(id.account), AttemptID: ids.AttemptID(id.attempt), Manifest: manifest,
+			Seat: id.seat, BackupHash: id.backupHash, DeadlineUnixMs: 1_800_000_000_000, IncludeBackup: true,
+			Certificate: &pairing.CertificateFrame{
+				Canonical: []byte("certificate"),
+				Acceptances: []pairing.SignedArtifact{
+					{Canonical: []byte("acceptance"), IdentitySignature: signature(9)},
+				},
+			},
+		},
+	}}, decoded)
+
+	bare, err := decodeHubFrame(restoreRequestFrame(id, manifest, nil))
+	require.NoError(t, err)
+	require.Nil(t, bare.Backup.Request.Certificate, "a request without a certificate decoded one")
+
+	nilAccount, nilAttempt := newRestoreIDs(), newRestoreIDs()
+	nilAccount.account, nilAttempt.attempt = uuid.Nil, uuid.Nil
+
+	badSeat, upperHash, shortHash := id, id, id
+	badSeat.seat = "urn:vks:seat:" + strings.Repeat("z", 36)
+	upperHash.backupHash = "sha256:" + strings.Repeat("E1", 32)
+	shortHash.backupHash = "sha256:" + strings.Repeat("e1", 31)
+
+	badAcceptance := wireCertificate()
+	badAcceptance.GetAcceptances()[0].SetIdentitySignature(signature(1)[:63])
+
+	emptyCertificate := wireCertificate()
+	emptyCertificate.SetCertificateCanonical(nil)
+
+	noDeadline := restoreRequestFrame(id, manifest, nil)
+	noDeadline.GetShareRestoreRequest().SetAttemptDeadlineUnixMs(0)
+
+	for name, wire := range map[string]*relayv1.HubFrame{
+		"a manifest past its bound":           restoreRequestFrame(id, overLong(account.MaxManifestCanonicalBytes, 0x4d), nil),
+		"no manifest":                         restoreRequestFrame(id, nil, nil),
+		"a zero account":                      restoreRequestFrame(nilAccount, manifest, nil),
+		"a zero attempt":                      restoreRequestFrame(nilAttempt, manifest, nil),
+		"a malformed seat":                    restoreRequestFrame(badSeat, manifest, nil),
+		"an uppercase backup hash":            restoreRequestFrame(upperHash, manifest, nil),
+		"a short backup hash":                 restoreRequestFrame(shortHash, manifest, nil),
+		"no deadline":                         noDeadline,
+		"a certificate with no bytes":         restoreRequestFrame(id, manifest, emptyCertificate),
+		"an acceptance signature of 63 bytes": restoreRequestFrame(id, manifest, badAcceptance),
+	} {
+		decoded, err := decodeHubFrame(wire)
+		requireRefusedBackup(t, decoded, err, name)
+	}
+}
+
+// A restore bundle decodes whole: its ids, its manifest, its certificate,
+// the copy, the parts and the recovery key announcements, the largest value
+// of each the bounds admit included. A value past its bound, a count outside
+// one to four parts or two to five keys, a part that carries a copy of its
+// own, a zero id or a missing piece is refused at decode, and the refused
+// frame carries nothing but its kind.
+func TestARestoreBundleDecodesWithinItsBounds(t *testing.T) {
+	t.Parallel()
+
+	id := newRestoreIDs()
+	manifest := filled(account.MaxManifestCanonicalBytes, 0x4d)
+	copied := wireShareBackup(filled(backup.MaxShareBackupCanonicalBytes, 0x43), 3)
+
+	parts := func(count int) []*relayv1.ShareRestorePart {
+		listed := make([]*relayv1.ShareRestorePart, 0, count)
+		for index := range count {
+			listed = append(listed, wireRestorePart(filled(transfer.MaxRestorePartCanonicalBytes, 0x50), byte(index+1)))
+		}
+
+		return listed
+	}
+
+	keys := func(count int) []*relayv1.RecoveryKeyAnnouncement {
+		listed := make([]*relayv1.RecoveryKeyAnnouncement, 0, count)
+		for index := range count {
+			listed = append(listed, wireRecoveryKey(filled(backup.MaxRecoveryKeyCanonicalBytes, 0x4b), byte(index+1)))
+		}
+
+		return listed
+	}
+
+	decoded, err := decodeHubFrame(restoreBundleFrame(id, manifest, copied,
+		parts(transfer.MaxBundleParts), keys(5)))
+	require.NoError(t, err)
+	require.Equal(t, pairing.HubFrameBackup, decoded.Kind)
+	require.Equal(t, pairing.BackupClassRestoreBundle, decoded.Backup.Class)
+	require.Equal(t, ids.AccountID(id.account), decoded.Backup.AccountID)
+
+	bundle := decoded.Backup.Bundle
+	require.NotNil(t, bundle)
+	require.Equal(t, ids.AccountID(id.account), bundle.AccountID)
+	require.Equal(t, ids.AttemptID(id.attempt), bundle.AttemptID)
+	require.Equal(t, manifest, bundle.Manifest)
+	require.Equal(t, []byte("certificate"), bundle.Certificate.Canonical)
+	require.Len(t, bundle.Certificate.Acceptances, 1)
+	require.Equal(t, copied.GetCanonical(), bundle.Backup.Canonical)
+	require.Equal(t, signature(3), bundle.Backup.IdentitySignature)
+	require.Len(t, bundle.Parts, transfer.MaxBundleParts)
+	require.Equal(t, signature(1), bundle.Parts[0].IdentitySignature)
+	require.Len(t, bundle.RecoveryKeys, 5)
+	require.Equal(t, int64(1_800_000_000_000), bundle.DeadlineUnixMs)
+
+	nilAccount, nilAttempt := newRestoreIDs(), newRestoreIDs()
+	nilAccount.account, nilAttempt.attempt = uuid.Nil, uuid.Nil
+
+	carrying := wireRestorePart([]byte("part"), 1)
+	carrying.SetBackup(wireShareBackup([]byte("copy"), 2))
+
+	shortPart := wireRestorePart([]byte("part"), 1)
+	shortPart.SetIdentitySignature(signature(1)[:63])
+
+	shortCopy := wireShareBackup([]byte("copy"), 3)
+	shortCopy.SetIdentitySignature(signature(3)[:63])
+
+	noCertificate := restoreBundleFrame(id, manifest, copied, parts(2), keys(2))
+	noCertificate.GetShareRestoreBundle().ClearAccountCertificate()
+
+	emptyCertificate := restoreBundleFrame(id, manifest, copied, parts(2), keys(2))
+	emptyCertificate.GetShareRestoreBundle().GetAccountCertificate().SetCertificateCanonical(nil)
+
+	noDeadline := restoreBundleFrame(id, manifest, copied, parts(2), keys(2))
+	noDeadline.GetShareRestoreBundle().SetAttemptDeadlineUnixMs(0)
+
+	for name, wire := range map[string]*relayv1.HubFrame{
+		"a manifest past its bound": restoreBundleFrame(id, overLong(account.MaxManifestCanonicalBytes, 0x4d),
+			copied, parts(2), keys(2)),
+		"a copy past its bound": restoreBundleFrame(id, manifest,
+			wireShareBackup(overLong(backup.MaxShareBackupCanonicalBytes, 0x43), 3), parts(2), keys(2)),
+		"a part past its bound": restoreBundleFrame(id, manifest, copied,
+			[]*relayv1.ShareRestorePart{wireRestorePart(overLong(transfer.MaxRestorePartCanonicalBytes, 0x50), 1)},
+			keys(2)),
+		"a recovery key past its bound": restoreBundleFrame(id, manifest, copied, parts(2),
+			[]*relayv1.RecoveryKeyAnnouncement{
+				wireRecoveryKey(overLong(backup.MaxRecoveryKeyCanonicalBytes, 0x4b), 1), wireRecoveryKey([]byte("k"), 2),
+			}),
+		"no parts":                     restoreBundleFrame(id, manifest, copied, nil, keys(2)),
+		"five parts":                   restoreBundleFrame(id, manifest, copied, parts(transfer.MaxBundleParts+1), keys(2)),
+		"one recovery key":             restoreBundleFrame(id, manifest, copied, parts(2), keys(1)),
+		"six recovery keys":            restoreBundleFrame(id, manifest, copied, parts(2), keys(6)),
+		"a part carrying a copy":       restoreBundleFrame(id, manifest, copied, []*relayv1.ShareRestorePart{carrying}, keys(2)),
+		"a part signature of 63 bytes": restoreBundleFrame(id, manifest, copied, []*relayv1.ShareRestorePart{shortPart}, keys(2)),
+		"a copy signature of 63 bytes": restoreBundleFrame(id, manifest, shortCopy, parts(2), keys(2)),
+		"no copy":                      restoreBundleFrame(id, manifest, nil, parts(2), keys(2)),
+		"no certificate":               noCertificate,
+		"a certificate with no bytes":  emptyCertificate,
+		"no deadline":                  noDeadline,
+		"a zero account":               restoreBundleFrame(nilAccount, manifest, copied, parts(2), keys(2)),
+		"a zero attempt":               restoreBundleFrame(nilAttempt, manifest, copied, parts(2), keys(2)),
+		"no manifest":                  restoreBundleFrame(id, nil, copied, parts(2), keys(2)),
+	} {
+		decoded, err := decodeHubFrame(wire)
+		requireRefusedBackup(t, decoded, err, name)
+	}
+}
+
+// A part answers a request alone, the copy it was made from beside it only
+// when the plane attached one; an attestation carries its own artifact. The
+// bytes travel exactly as given, and an answer with no artifact is refused
+// rather than sent.
+func TestThePartAnswerCarriesTheCopyOnlyWhenAttached(t *testing.T) {
+	t.Parallel()
+
+	part := &pairing.SignedArtifact{Canonical: []byte("a signed part"), IdentitySignature: signature(7)}
+	copied := &pairing.SignedArtifact{Canonical: []byte("the copy"), IdentitySignature: signature(8)}
+
+	alone, err := encodeSignerFrame(pairing.SignerFrame{Kind: pairing.SignerFrameShareRestorePart, Artifact: part},
+		testBackends())
+	require.NoError(t, err)
+	require.NoError(t, protovalidate.Validate(alone))
+	require.Equal(t, part.Canonical, alone.GetShareRestorePart().GetCanonical())
+	require.Equal(t, part.IdentitySignature, alone.GetShareRestorePart().GetIdentitySignature())
+	require.False(t, alone.GetShareRestorePart().HasBackup(), "a part sent alone carried a copy")
+
+	attached, err := encodeSignerFrame(pairing.SignerFrame{
+		Kind: pairing.SignerFrameShareRestorePart, Artifact: part, Attached: copied,
+	}, testBackends())
+	require.NoError(t, err)
+	require.NoError(t, protovalidate.Validate(attached))
+	require.True(t, attached.GetShareRestorePart().HasBackup())
+	require.Equal(t, copied.Canonical, attached.GetShareRestorePart().GetBackup().GetCanonical())
+	require.Equal(t, copied.IdentitySignature, attached.GetShareRestorePart().GetBackup().GetIdentitySignature())
+
+	attestation, err := encodeSignerFrame(pairing.SignerFrame{
+		Kind: pairing.SignerFrameShareRestoreAttestation, Artifact: part,
+	}, testBackends())
+	require.NoError(t, err)
+	require.NoError(t, protovalidate.Validate(attestation))
+	require.Equal(t, part.Canonical, attestation.GetShareRestoreAttestation().GetCanonical())
+	require.Equal(t, part.IdentitySignature, attestation.GetShareRestoreAttestation().GetIdentitySignature())
+
+	for _, kind := range []pairing.SignerFrameKind{
+		pairing.SignerFrameShareRestorePart, pairing.SignerFrameShareRestoreAttestation,
+	} {
+		_, err = encodeSignerFrame(pairing.SignerFrame{Kind: kind}, testBackends())
+		require.ErrorIs(t, err, pairing.ErrUnmappableFrame, "%s with no artifact was encoded", kind)
+	}
 }

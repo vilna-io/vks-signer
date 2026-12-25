@@ -3,14 +3,45 @@ package announcementresponder
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/gokern/werr/v2"
 
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
+
+// restoreRequestBudget is how many restore requests one session hands the
+// transfers within restoreRequestInterval; the rest are dropped unanswered
+// until an earlier one's interval has passed. A request whose target version
+// the node holds no seat in, or no longer holds as its current final one, is
+// answered with a refusal the node signs afresh each time, since there is no
+// try to store it under: without this bound a hub could make the node sign
+// as fast as it sends. An honest hub asks an issuer once per seat being
+// restored and per try, far fewer than this.
+const (
+	restoreRequestBudget   = 128
+	restoreRequestInterval = 30 * time.Second
+)
+
+// Restores is the node's part in restores of seats: Issue answers the hub's
+// request for the node's part as an issuer, resolving the new holder's key
+// through directory, and Restore answers the bundle a seat's new holder
+// restores the seat's share from. Each answers the outcome of the frame --
+// a signed part (with the copy it was made from when asked), a signed
+// attestation, a refusal answered with an error frame, or nothing -- and an
+// error for the node's own failure, after which the frame repeated is
+// handled again. An error beside a Refusal leaves the refusal standing.
+//
+// Implemented by internal/app/transferservice.Transfers, through the
+// composition root.
+type Restores interface {
+	Issue(ctx context.Context, req pairing.RestoreRequest, directory Directory) (transfer.Outcome, error)
+	Restore(ctx context.Context, bundle pairing.RestoreBundle) (transfer.Outcome, error)
+}
 
 // BackupRounds is the node's part in the backup rounds a hub runs: one stage
 // per frame class. Each answers the outcome of the frame -- the signed
@@ -38,26 +69,32 @@ type RecoveryKeys interface {
 
 // BackupSession is the backup plane of one session, as the session's backup
 // strand drives it, one call at a time. Besides the frames of backup rounds
-// the strand hands it the hub's aborts of attempts, as try aborts.
+// the strand hands it the hub's aborts of attempts, as try aborts, and the
+// frames of restores of seats.
 //
 // Handle hands one backup frame to its stage and returns the frame to send,
-// if any, with the stage's outcome; an error is the node's own failure.
-// KeyPass issues the recovery keys that are due and announces on the session
-// each key the session has not announced yet.
+// if any, with the verdict the strand logs: a refused frame may still be
+// answered, with the error frame naming its attempt. An error is the node's
+// own failure, and may come beside an answer that stands. KeyPass issues the
+// recovery keys that are due and announces on the session each key the
+// session has not announced yet.
 type BackupSession interface {
-	Handle(ctx context.Context, frame pairing.BackupFrame) (*pairing.SignerFrame, backup.Outcome, error)
+	Handle(ctx context.Context, frame pairing.BackupFrame) (*pairing.SignerFrame, pairing.FrameVerdict, error)
 	KeyPass(ctx context.Context) error
 }
 
 // BackupPlaneParams is NewBackupPlane's argument. Announced reports whether
 // this build's hello announces share backups, and Restore whether it
-// announces share restore.
+// announces share restore; Now is the clock the restore request budget runs
+// on.
 type BackupPlaneParams struct {
 	Announced bool
 	Restore   RestoreAnnouncement
 	Rounds    BackupRounds
 	Keys      RecoveryKeys
 	Transfers Transfers
+	Restores  Restores
+	Now       func() time.Time
 }
 
 // BackupPlane is how the node takes part in share backups through whichever
@@ -68,20 +105,28 @@ type BackupPlaneParams struct {
 // drops every backup frame without a word, issues no key and announces none.
 // A hub that sends backup frames to a node that did not announce them is
 // told nothing, as it is told nothing about any other frame it should not
-// have sent. Until it also announces share restore, a try abort is dropped
-// the same way.
+// have sent. Until it also announces share restore, a try abort and a
+// restore frame are dropped the same way.
 type BackupPlane struct {
 	announced bool
 	restore   bool
 	rounds    BackupRounds
 	keys      RecoveryKeys
 	transfers Transfers
+	restores  Restores
+	now       func() time.Time
 }
 
 // NewBackupPlane composes the backup plane.
 func NewBackupPlane(p BackupPlaneParams) *BackupPlane {
+	now := p.Now
+	if now == nil {
+		now = time.Now
+	}
+
 	return &BackupPlane{
 		announced: p.Announced, restore: bool(p.Restore), rounds: p.Rounds, keys: p.Keys, transfers: p.Transfers,
+		restores: p.Restores, now: now,
 	}
 }
 
@@ -90,7 +135,10 @@ func NewBackupPlane(p BackupPlaneParams) *BackupPlane {
 // every key the node holds. The link's waiting path carries the
 // announcements; it is the session's backup strand that waits on it.
 func (p *BackupPlane) Attach(link Link) BackupSession {
-	return &backupSession{plane: p, link: link, announced: make(map[ids.VaultID]uint64)}
+	return &backupSession{
+		plane: p, link: link, announced: make(map[ids.VaultID]uint64),
+		requests: make([]time.Time, 0, restoreRequestBudget),
+	}
 }
 
 // backupSession is one session's backup plane. Only the session's backup
@@ -101,19 +149,33 @@ type backupSession struct {
 	// announced is the issue of the key announced in this session, by vault.
 	// It holds one entry per vault the node holds a key for, no more.
 	announced map[ids.VaultID]uint64
+	// requests holds when each restore request handed to the transfers
+	// within the last restoreRequestInterval was taken, oldest first: at
+	// most restoreRequestBudget entries.
+	requests []time.Time
 }
 
 // Handle hands frame to the stage of its class. An answer of a round start
 // is the node's copy, sent as a share backup; an answer of a round's copies
-// is its attestation. A result and a try abort are never answered. A refusal
-// and a success with nothing to send come back with no frame.
+// is its attestation. A result and a try abort are never answered, and a
+// refused round frame gets no answer either. A restore frame is answered as
+// its outcome says (restoreAnswer), refused or not.
 func (s *backupSession) Handle(
 	ctx context.Context, frame pairing.BackupFrame,
-) (*pairing.SignerFrame, backup.Outcome, error) {
-	var none backup.Outcome
+) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+	var none pairing.FrameVerdict
 
 	if !s.plane.announced {
 		return nil, none, nil
+	}
+
+	switch frame.Class {
+	case pairing.BackupClassRestoreRequest, pairing.BackupClassRestoreBundle:
+		return s.restoreFrame(ctx, frame)
+	case pairing.BackupClassRoundStart, pairing.BackupClassShareBackups, pairing.BackupClassRoundResult,
+		pairing.BackupClassTryAbort:
+	default:
+		return nil, none, werr.Wrapf(errorz.BackendFailure, "the backup plane was handed a frame of no class")
 	}
 
 	outcome, kind, err := s.stage(ctx, frame)
@@ -121,8 +183,13 @@ func (s *backupSession) Handle(
 		return nil, none, err
 	}
 
-	if outcome.Answer == nil {
-		return nil, outcome, nil
+	verdict := pairing.FrameVerdict{Refused: outcome.Refused, Reason: ""}
+	if outcome.Refused {
+		verdict.Reason = outcome.Reason.String()
+	}
+
+	if outcome.Refused || outcome.Answer == nil {
+		return nil, verdict, nil
 	}
 
 	if kind == pairing.SignerFrameUnknown {
@@ -137,7 +204,7 @@ func (s *backupSession) Handle(
 		},
 	}
 
-	return answer, outcome, nil
+	return answer, verdict, nil
 }
 
 // KeyPass issues the keys that are due, at most backup.KeyPassBatch vaults
@@ -198,6 +265,8 @@ func (s *backupSession) stage(
 	case pairing.BackupClassTryAbort:
 		err = s.abortTry(ctx, frame)
 		kind = pairing.SignerFrameUnknown
+	case pairing.BackupClassRestoreRequest, pairing.BackupClassRestoreBundle:
+		return outcome, kind, werr.Wrapf(errorz.BackendFailure, "a restore frame was handed to a round stage")
 	default:
 		return outcome, kind, werr.Wrapf(errorz.BackendFailure, "the backup plane was handed a frame of no class")
 	}
@@ -227,6 +296,132 @@ func (s *backupSession) abortTry(ctx context.Context, frame pairing.BackupFrame)
 	}
 
 	return nil
+}
+
+// restoreFrame hands a restore frame to the transfers while the build
+// announces share restore, and drops it without a word otherwise: a request
+// to Issue within the session's budget, with the session's directory, and a
+// bundle to Restore. A request past the budget is dropped unanswered, with a
+// verdict the strand logs.
+func (s *backupSession) restoreFrame(
+	ctx context.Context, frame pairing.BackupFrame,
+) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+	var none pairing.FrameVerdict
+
+	if !s.plane.restore {
+		return nil, none, nil
+	}
+
+	var (
+		outcome transfer.Outcome
+		about   pairing.ControlCorrelation
+		err     error
+	)
+
+	switch {
+	case frame.Class == pairing.BackupClassRestoreRequest && frame.Request != nil:
+		if !s.takeRequest() {
+			return nil, pairing.FrameVerdict{Refused: true, Reason: transfer.ReasonRequestTooSoon.String()}, nil
+		}
+
+		about = attemptCorrelation(frame.Request.AccountID, frame.Request.AttemptID)
+		outcome, err = s.plane.restores.Issue(ctx, *frame.Request, s.link.Directory)
+	case frame.Class == pairing.BackupClassRestoreBundle && frame.Bundle != nil:
+		about = attemptCorrelation(frame.Bundle.AccountID, frame.Bundle.AttemptID)
+		outcome, err = s.plane.restores.Restore(ctx, *frame.Bundle)
+	default:
+		return nil, none, werr.Wrapf(errorz.BackendFailure, "the backup plane was handed a %s without its frame",
+			frame.Class)
+	}
+
+	answer, verdict := restoreAnswer(outcome, about)
+	if err != nil {
+		return answer, verdict, werr.Wrapf(err, "handling a backup %s", frame.Class)
+	}
+
+	return answer, verdict, nil
+}
+
+// takeRequest counts one restore request against the session's budget,
+// reporting false when the session spent it within the last interval.
+func (s *backupSession) takeRequest() bool {
+	now := s.plane.now()
+
+	kept := s.requests[:0]
+	for _, taken := range s.requests {
+		if now.Sub(taken) < restoreRequestInterval {
+			kept = append(kept, taken)
+		}
+	}
+
+	s.requests = kept
+	if len(s.requests) >= restoreRequestBudget {
+		return false
+	}
+
+	s.requests = append(s.requests, now)
+
+	return true
+}
+
+// attemptCorrelation names the account and the attempt a restore frame's
+// error frame is about, and nothing else.
+func attemptCorrelation(accountID ids.AccountID, attemptID ids.AttemptID) pairing.ControlCorrelation {
+	return pairing.ControlCorrelation{
+		ResourceID: nil, AccountID: accountID, AccountManifestHash: nil, KeyEpoch: nil, AttemptID: attemptID,
+	}
+}
+
+// restoreAnswer is the frame a restore outcome is answered with and the
+// verdict the strand logs: the error frame naming the account and the
+// attempt (about) for a refusal -- ATTEMPT_EXPIRED for an elapsed window or
+// deadline, STALE_ATTEMPT otherwise -- in the node's own words for its
+// reason; the part, with the copy it was made from beside it when the
+// outcome carries it; the attestation; or no frame for an outcome with
+// nothing set.
+func restoreAnswer(
+	outcome transfer.Outcome, about pairing.ControlCorrelation,
+) (*pairing.SignerFrame, pairing.FrameVerdict) {
+	var none pairing.FrameVerdict
+
+	switch {
+	case outcome.Refusal != nil:
+		code := pairing.ErrorStaleAttempt
+		if outcome.Refusal.Expired {
+			code = pairing.ErrorAttemptExpired
+		}
+
+		message, named := transferRefusals()[outcome.Refusal.Reason]
+		if !named {
+			message = "this transfer cannot be admitted"
+		}
+
+		//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
+		return &pairing.SignerFrame{
+			Kind: pairing.SignerFrameError, Error: pairing.NewControlRefusal(code, message, about),
+		}, pairing.FrameVerdict{Refused: true, Reason: outcome.Refusal.Reason.String()}
+	case outcome.Part != nil:
+		//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
+		answer := &pairing.SignerFrame{
+			Kind: pairing.SignerFrameShareRestorePart, Artifact: signedArtifact(*outcome.Part),
+		}
+		if outcome.Backup != nil {
+			answer.Attached = signedArtifact(*outcome.Backup)
+		}
+
+		return answer, none
+	case outcome.Attestation != nil:
+		//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
+		return &pairing.SignerFrame{
+			Kind: pairing.SignerFrameShareRestoreAttestation, Artifact: signedArtifact(*outcome.Attestation),
+		}, none
+	default:
+		return nil, none
+	}
+}
+
+func signedArtifact(signed transfer.Signed) *pairing.SignedArtifact {
+	return &pairing.SignedArtifact{Canonical: signed.Canonical, IdentitySignature: signed.IdentitySignature}
 }
 
 // announce sends one key's announcement through the link's waiting path and

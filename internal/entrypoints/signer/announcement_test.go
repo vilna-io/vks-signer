@@ -182,14 +182,14 @@ func TestTheBackupPlaneIsEnabledByTheAnnouncement(t *testing.T) {
 	announcement, err := ProvideAnnouncement("v1.2.3", ProvideChainSet())
 	require.NoError(t, err)
 
-	require.True(t, ProvideBackupPlaneParams(nil, nil, nil, announcement, false).Announced,
+	require.True(t, ProvideBackupPlaneParams(nil, nil, nil, nil, announcement, false, nil).Announced,
 		"the build announces share backups and its backup plane stays silent")
 
 	silent := announcement
 	silent.Capabilities = slices.DeleteFunc(slices.Clone(announcement.Capabilities),
 		func(capability support.Capability) bool { return capability == support.AccountBackupV1 })
 
-	require.False(t, ProvideBackupPlaneParams(nil, nil, nil, silent, false).Announced,
+	require.False(t, ProvideBackupPlaneParams(nil, nil, nil, nil, silent, false, nil).Announced,
 		"an announcement without share backups enabled the backup plane")
 }
 

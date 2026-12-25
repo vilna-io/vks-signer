@@ -229,3 +229,48 @@ func TestTheBackupQueueServesTryAbortsByTheirAccount(t *testing.T) {
 	require.Equal(t, vaultHash(1), served[0].Abort.AccountManifestHash,
 		"the later abort did not replace the waiting one")
 }
+
+// restoreRequestFrameOf is a restore request of account for seat under a fresh
+// attempt.
+func restoreRequestFrameOf(accountID ids.AccountID, seat string) pairing.BackupFrame {
+	return pairing.BackupFrame{
+		Class: pairing.BackupClassRestoreRequest, AccountID: accountID,
+		Request: &pairing.RestoreRequest{
+			AccountID: accountID, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7())), Seat: seat,
+		},
+	}
+}
+
+// Restore frames name no vault version, so they take their turn by their
+// account: a hub flooding one account with requests and bundles keeps a
+// round of another vault waiting behind one frame at most, never behind the
+// whole flood.
+func TestRestoreFramesTakeTurnsByAccount(t *testing.T) {
+	t.Parallel()
+
+	queue := newBackupQueue(16)
+	flooded := ids.AccountID(uuid.New())
+
+	for index := range 10 {
+		frame := restoreRequestFrameOf(flooded, "urn:vks:seat:"+uuid.NewString())
+		if index%2 == 1 {
+			frame = pairing.BackupFrame{
+				Class: pairing.BackupClassRestoreBundle, AccountID: flooded,
+				Bundle: &pairing.RestoreBundle{AccountID: flooded, AttemptID: ids.AttemptID(uuid.Must(uuid.NewV7()))},
+			}
+		}
+
+		require.True(t, queue.offer(frame))
+	}
+
+	round := backupFrameOf(vaultHash(2))
+	require.True(t, queue.offer(round))
+
+	first := takeNow(t, queue)
+	queue.done(first.Key())
+	require.Equal(t, flooded, first.AccountID)
+
+	second := takeNow(t, queue)
+	queue.done(second.Key())
+	require.Equal(t, round.Key(), second.Key(), "a flood of one account's restore frames held a round back")
+}

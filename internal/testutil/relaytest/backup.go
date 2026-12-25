@@ -28,28 +28,13 @@ func BackupRoundStartFrame(frame pairing.BackupFrame, deadline time.Time) *relay
 		}.Build())
 	}
 
-	var certificate *relayv1.AccountCertificate
-
-	if frame.Certificate != nil {
-		acceptances := make([]*relayv1.CertificateAcceptance, 0, len(frame.Certificate.Acceptances))
-		for _, acceptance := range frame.Certificate.Acceptances {
-			acceptances = append(acceptances, relayv1.CertificateAcceptance_builder{
-				Canonical: acceptance.Canonical, IdentitySignature: acceptance.IdentitySignature,
-			}.Build())
-		}
-
-		certificate = relayv1.AccountCertificate_builder{
-			CertificateCanonical: frame.Certificate.Canonical, Acceptances: acceptances,
-		}.Build()
-	}
-
 	wire := &relayv1.HubFrame{}
 	wire.SetBackupRoundStart(relayv1.BackupRoundStart_builder{
 		AccountId:           accountID[:],
 		RoundId:             roundID[:],
 		VaultHash:           []byte(frame.VaultHash),
 		RecoveryKeys:        keys,
-		AccountCertificate:  certificate,
+		AccountCertificate:  certificateOf(frame.Certificate),
 		RoundDeadlineUnixMs: new(deadline.UnixMilli()),
 	}.Build())
 
@@ -108,4 +93,78 @@ func BackupInventoryRequestFrame(vaultID ids.VaultID) *relayv1.HubFrame {
 	wire.SetBackupInventoryRequest(relayv1.BackupInventoryRequest_builder{VaultId: raw[:]}.Build())
 
 	return wire
+}
+
+// ShareRestoreRequestFrame renders a Hub's request for the node's part of a
+// restore of one seat, with the account certificate when req carries one.
+func ShareRestoreRequestFrame(req pairing.RestoreRequest) *relayv1.HubFrame {
+	accountID, attemptID := req.AccountID.UUID(), req.AttemptID.UUID()
+
+	wire := &relayv1.HubFrame{}
+	wire.SetShareRestoreRequest(relayv1.ShareRestoreRequest_builder{
+		AccountId:             accountID[:],
+		AttemptId:             attemptID[:],
+		ManifestCanonical:     req.Manifest,
+		Seat:                  new(req.Seat),
+		BackupHash:            []byte(req.BackupHash),
+		AttemptDeadlineUnixMs: new(req.DeadlineUnixMs),
+		IncludeBackup:         new(req.IncludeBackup),
+		AccountCertificate:    certificateOf(req.Certificate),
+	}.Build())
+
+	return wire
+}
+
+// ShareRestoreBundleFrame renders the bundle a Hub hands a seat's new holder.
+func ShareRestoreBundleFrame(bundle pairing.RestoreBundle) *relayv1.HubFrame {
+	accountID, attemptID := bundle.AccountID.UUID(), bundle.AttemptID.UUID()
+
+	parts := make([]*relayv1.ShareRestorePart, 0, len(bundle.Parts))
+	for _, part := range bundle.Parts {
+		parts = append(parts, relayv1.ShareRestorePart_builder{
+			Canonical: part.Canonical, IdentitySignature: part.IdentitySignature,
+		}.Build())
+	}
+
+	keys := make([]*relayv1.RecoveryKeyAnnouncement, 0, len(bundle.RecoveryKeys))
+	for _, key := range bundle.RecoveryKeys {
+		keys = append(keys, relayv1.RecoveryKeyAnnouncement_builder{
+			Canonical: key.Canonical, IdentitySignature: key.IdentitySignature,
+		}.Build())
+	}
+
+	wire := &relayv1.HubFrame{}
+	wire.SetShareRestoreBundle(relayv1.ShareRestoreBundle_builder{
+		AccountId:          accountID[:],
+		AttemptId:          attemptID[:],
+		ManifestCanonical:  bundle.Manifest,
+		AccountCertificate: certificateOf(&bundle.Certificate),
+		Backup: relayv1.ShareBackup_builder{
+			Canonical: bundle.Backup.Canonical, IdentitySignature: bundle.Backup.IdentitySignature,
+		}.Build(),
+		Parts:                 parts,
+		AttemptDeadlineUnixMs: new(bundle.DeadlineUnixMs),
+		RecoveryKeys:          keys,
+	}.Build())
+
+	return wire
+}
+
+// certificateOf renders an account certificate with its acceptances, or
+// nothing when certificate is nil.
+func certificateOf(certificate *pairing.CertificateFrame) *relayv1.AccountCertificate {
+	if certificate == nil {
+		return nil
+	}
+
+	acceptances := make([]*relayv1.CertificateAcceptance, 0, len(certificate.Acceptances))
+	for _, acceptance := range certificate.Acceptances {
+		acceptances = append(acceptances, relayv1.CertificateAcceptance_builder{
+			Canonical: acceptance.Canonical, IdentitySignature: acceptance.IdentitySignature,
+		}.Build())
+	}
+
+	return relayv1.AccountCertificate_builder{
+		CertificateCanonical: certificate.Canonical, Acceptances: acceptances,
+	}.Build()
 }

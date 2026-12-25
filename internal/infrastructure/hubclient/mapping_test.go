@@ -30,6 +30,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/testutil/relaytest"
 	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
@@ -2496,6 +2497,9 @@ const (
 	// planeBackup payloads are the rounds of share backups: each must reach
 	// the backup plane.
 	planeBackup framePlane = "backup"
+	// planeRestore payloads are the frames of restores of seats: each must
+	// reach the transfers through the backup plane.
+	planeRestore framePlane = "restore"
 	// planeUnsupported payloads belong to work this build does not do: they
 	// decode as unknown, the session answers them as unsupported, and the
 	// hello promises none of them.
@@ -2529,8 +2533,8 @@ func hubFramePlanes() map[protoreflect.Name]framePlane {
 		"backup_inventory_request":     planeUnsupported,
 		"backup_round_start":           planeBackup,
 		"share_backups":                planeBackup,
-		"share_restore_request":        planeUnsupported,
-		"share_restore_bundle":         planeUnsupported,
+		"share_restore_request":        planeRestore,
+		"share_restore_bundle":         planeRestore,
 		"backup_round_result":          planeBackup,
 	}
 }
@@ -2638,14 +2642,12 @@ func TestEveryRevisionFrameHasAHandler(t *testing.T) {
 	}
 }
 
-// The contract already declares the backup inventory request and the
-// payloads of share restore. This build does not handle them: each one read
-// off the wire, empty or breaking the contract's own rules, is a frame it does
-// not know, which the session answers as unsupported. The hello announces
-// share backups and not share restore (pinned beside the announcement). Read
-// through Stream.Recv over the contract's own server, so the validation in
-// front of the decoder is part of what is checked.
-func TestBackupInventoryAndRestoreFramesStayUnsupported(t *testing.T) {
+// The contract already declares the backup inventory request. This build
+// does not handle it: read off the wire, empty or breaking the contract's own
+// rules, it is a frame it does not know, which the session answers as
+// unsupported. Read through Stream.Recv over the contract's own server, so
+// the validation in front of the decoder is part of what is checked.
+func TestTheBackupInventoryRequestStaysUnsupported(t *testing.T) {
 	t.Parallel()
 
 	unsupported := payloadsOf(t, planeUnsupported)
@@ -2725,6 +2727,80 @@ func TestEveryBackupFrameHasAHandler(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, []string{tc.want}, rounds.calls, "%s did not reach its stage", field.Name())
 	}
+}
+
+// The two restore payloads a hub sends are decoded and each reaches the
+// transfers through the backup plane of a build that announces share
+// restore: the request the issuer, the bundle the restorer. Read through
+// Stream.Recv over the contract's own server, so the validation in front of
+// the decoder is part of what is checked.
+func TestEveryRestoreFrameReachesTheTransfers(t *testing.T) {
+	t.Parallel()
+
+	id := newRestoreIDs()
+	manifest := []byte("manifest")
+
+	frames := map[protoreflect.Name]struct {
+		wire *relayv1.HubFrame
+		want string
+	}{
+		"share_restore_request": {wire: restoreRequestFrame(id, manifest, nil), want: "Issue"},
+		"share_restore_bundle": {
+			wire: restoreBundleFrame(id, manifest, wireShareBackup([]byte("copy"), 3),
+				[]*relayv1.ShareRestorePart{wireRestorePart([]byte("part"), 4)},
+				[]*relayv1.RecoveryKeyAnnouncement{
+					wireRecoveryKey([]byte("key one"), 1), wireRecoveryKey([]byte("key two"), 2),
+				}),
+			want: "Restore",
+		},
+	}
+
+	planed := payloadsOf(t, planeRestore)
+	require.Len(t, frames, len(planed), "a restore payload has no case here")
+
+	stream, relay := connectedStream(t)
+
+	for _, field := range planed {
+		tc, ok := frames[field.Name()]
+		require.True(t, ok, "the restore payload %s has no case here", field.Name())
+		require.Equal(t, field.Number(), tc.wire.ProtoReflect().WhichOneof(field.ContainingOneof()).Number())
+		require.NoError(t, protovalidate.Validate(tc.wire), "%s breaks the contract", field.Name())
+
+		relay.Send(t, tc.wire)
+
+		decoded, err := stream.Recv()
+		require.NoError(t, err, "%s", field.Name())
+		require.Equal(t, pairing.HubFrameBackup, decoded.Kind, "%s was not decoded as a backup frame", field.Name())
+
+		restores := &recordingRestores{}
+		plane := workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
+			Announced: true, Restore: true, Rounds: &recordingRounds{}, Keys: nil, Restores: restores,
+		})
+
+		_, _, err = plane.Attach(workersannouncementresponder.Link{}).Handle(t.Context(), *decoded.Backup)
+		require.NoError(t, err)
+		require.Equal(t, []string{tc.want}, restores.calls, "%s did not reach the transfers", field.Name())
+	}
+}
+
+// recordingRestores is the transfers' restores as the plane sees them,
+// keeping the name of every call a frame reached.
+type recordingRestores struct {
+	calls []string
+}
+
+func (r *recordingRestores) Issue(
+	context.Context, pairing.RestoreRequest, workersannouncementresponder.Directory,
+) (transfer.Outcome, error) {
+	r.calls = append(r.calls, "Issue")
+
+	return transfer.Outcome{}, nil
+}
+
+func (r *recordingRestores) Restore(context.Context, pairing.RestoreBundle) (transfer.Outcome, error) {
+	r.calls = append(r.calls, "Restore")
+
+	return transfer.Outcome{}, nil
 }
 
 // recordingRounds is the backup rounds as the plane sees them, keeping the

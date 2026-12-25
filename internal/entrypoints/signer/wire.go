@@ -102,6 +102,7 @@ func Wire(
 		ProvideTransfersParams,
 		transferservice.NewTransfers,
 		ProvideTransfers,
+		ProvideRestores,
 		ProvideRestoreAnnounced,
 	))
 }

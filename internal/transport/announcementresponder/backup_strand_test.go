@@ -91,21 +91,21 @@ func (h *harness) useBackupSessionsBeside(
 type fakeBackupSession struct {
 	mu       sync.Mutex
 	handled  []pairing.BackupFrame
-	handle   func(ctx context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, backup.Outcome, error)
+	handle   func(ctx context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error)
 	reached  chan pairing.BackupFrame
 	passes   atomic.Int64
 	attaches atomic.Int64
 }
 
 func newFakeBackupSession(
-	handle func(ctx context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, backup.Outcome, error),
+	handle func(ctx context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error),
 ) *fakeBackupSession {
 	return &fakeBackupSession{reached: make(chan pairing.BackupFrame, 2048), handle: handle}
 }
 
 func (f *fakeBackupSession) Handle(
 	ctx context.Context, frame pairing.BackupFrame,
-) (*pairing.SignerFrame, backup.Outcome, error) {
+) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
 	f.mu.Lock()
 	f.handled = append(f.handled, frame)
 	call := len(f.handled)
@@ -249,13 +249,14 @@ func TestAFullBackupQueueStillCompletesARound(t *testing.T) {
 
 	release := make(chan struct{})
 	session := newFakeBackupSession(
-		func(_ context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, backup.Outcome, error) {
+		func(_ context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
 			if call == 1 {
 				<-release
 			}
 
-			return copyFor(frame), backup.Outcome{}, nil
-		})
+			return copyFor(frame), pairing.FrameVerdict{}, nil
+		},
+	)
 
 	_, _, stream := connectedWithBackups(t, session, func(config *announcementresponder.Config) {
 		config.BackupQueueCapacity = 1
@@ -302,8 +303,8 @@ func TestNothingOfABackupFrameRunsBeforeShareBackupsAreAnnounced(t *testing.T) {
 	logs := captureLogs(t)
 
 	session := newFakeBackupSession(
-		func(_ context.Context, frame pairing.BackupFrame, _ int) (*pairing.SignerFrame, backup.Outcome, error) {
-			return copyFor(frame), backup.Outcome{}, nil
+		func(_ context.Context, frame pairing.BackupFrame, _ int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+			return copyFor(frame), pairing.FrameVerdict{}, nil
 		})
 
 	_, _, stream := connectedAnnouncing(t, session, nil, testAnnouncement())
@@ -339,16 +340,17 @@ func TestABackupFrameNeverEndsTheProcess(t *testing.T) {
 	t.Parallel()
 
 	session := newFakeBackupSession(
-		func(_ context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, backup.Outcome, error) {
+		func(_ context.Context, frame pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
 			switch call {
 			case 1:
-				return nil, backup.Outcome{}, errors.New("the node's own failure")
+				return nil, pairing.FrameVerdict{}, errors.New("the node's own failure")
 			case 3:
 				panic("a backup handler panicked")
 			default:
-				return copyFor(frame), backup.Outcome{}, nil
+				return copyFor(frame), pairing.FrameVerdict{}, nil
 			}
-		})
+		},
+	)
 
 	self, dialer, stream := connectedWithBackups(t, session, nil)
 
@@ -395,12 +397,12 @@ func TestBackupRefusalsAreLoggedWithinABudget(t *testing.T) {
 
 	release := make(chan struct{})
 	session := newFakeBackupSession(
-		func(_ context.Context, _ pairing.BackupFrame, call int) (*pairing.SignerFrame, backup.Outcome, error) {
+		func(_ context.Context, _ pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
 			if call == 1 {
 				<-release
 			}
 
-			return nil, backup.Outcome{Refused: true, Reason: backup.RefusalNoStart}, nil
+			return nil, pairing.FrameVerdict{Refused: true, Reason: backup.RefusalNoStart.String()}, nil
 		})
 
 	// Room for the frame being handled and the next one: a frame sent once
@@ -535,8 +537,8 @@ func TestAnAbortOfALiveCeremonyKeepsItsPath(t *testing.T) {
 
 	plane := newComposed(t, self)
 	session := newFakeBackupSession(
-		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, backup.Outcome, error) {
-			return nil, backup.Outcome{}, nil
+		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+			return nil, pairing.FrameVerdict{}, nil
 		})
 	self.useBackupSessionsBeside(t, plane.worker, session, restoreAnnouncement())
 	self.pairings.appear()
@@ -572,8 +574,8 @@ func TestNoAbortReachesTheBackupStrandUntilShareRestoreIsAnnounced(t *testing.T)
 	t.Parallel()
 
 	session := newFakeBackupSession(
-		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, backup.Outcome, error) {
-			return nil, backup.Outcome{}, nil
+		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+			return nil, pairing.FrameVerdict{}, nil
 		})
 
 	dialer := alwaysOpens()
@@ -611,12 +613,12 @@ func TestAFloodOfAbortsCostsAtMostTheQueue(t *testing.T) {
 
 	release := make(chan struct{})
 	session := newFakeBackupSession(
-		func(_ context.Context, _ pairing.BackupFrame, call int) (*pairing.SignerFrame, backup.Outcome, error) {
+		func(_ context.Context, _ pairing.BackupFrame, call int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
 			if call == 1 {
 				<-release
 			}
 
-			return nil, backup.Outcome{}, nil
+			return nil, pairing.FrameVerdict{}, nil
 		})
 
 	dialer := alwaysOpens()
@@ -688,8 +690,8 @@ func TestAFailedTryAbortIsNotLoggedAsDue(t *testing.T) {
 	logs := captureLogs(t)
 
 	session := newFakeBackupSession(
-		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, backup.Outcome, error) {
-			return nil, backup.Outcome{}, errors.New("the database is away")
+		func(context.Context, pairing.BackupFrame, int) (*pairing.SignerFrame, pairing.FrameVerdict, error) {
+			return nil, pairing.FrameVerdict{}, errors.New("the database is away")
 		})
 
 	self, _, stream := connectedAnnouncing(t, session, nil, restoreAnnouncement())
@@ -718,4 +720,83 @@ func TestAFailedTryAbortIsNotLoggedAsDue(t *testing.T) {
 	require.NotContains(t, line, abort.AttemptID.String())
 	require.NotContains(t, line, abort.AccountID.String())
 	require.Contains(t, line, string(pairing.BackupClassTryAbort))
+}
+
+// refusingRounds is backup rounds whose every stage refuses, an answer
+// beside the refusal included, which no stage of the product gives.
+type refusingRounds struct{}
+
+func (refusingRounds) Start(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
+	return refusedRound(), nil
+}
+
+func (refusingRounds) Verify(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
+	return refusedRound(), nil
+}
+
+func (refusingRounds) Confirm(context.Context, pairing.BackupFrame) (backup.Outcome, error) {
+	return refusedRound(), nil
+}
+
+func refusedRound() backup.Outcome {
+	return backup.Outcome{
+		Answer:  &backup.Signed{Canonical: []byte(hostileBytes), IdentitySignature: bytes.Repeat([]byte{4}, 64)},
+		Refused: true, Reason: backup.RefusalNoStart,
+	}
+}
+
+// quietKeys is recovery keys with nothing due and nothing held.
+type quietKeys struct{}
+
+func (quietKeys) IssueDue(context.Context, int) ([]backup.OwnKey, error) { return nil, nil }
+
+func (quietKeys) Newest(context.Context) ([]backup.OwnKey, error) { return nil, nil }
+
+// The strand sends every answer the plane gives, a refused restore frame's
+// error frame included; a refused round frame still sends nothing, through
+// the product's own plane, and its refusal is logged.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestARoundRefusalStillSendsNothing(t *testing.T) {
+	logs := captureLogs(t)
+
+	plane := workersannouncementresponder.NewBackupPlane(workersannouncementresponder.BackupPlaneParams{
+		Announced: true, Restore: false, Rounds: refusingRounds{}, Keys: quietKeys{},
+		Transfers: nil, Restores: nil, Now: nil,
+	})
+
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+	self.supervisor = announcementresponder.NewSupervisor(announcementresponder.Dependencies{
+		Dialer: self.dialer, Pairings: self.pairings, Transactions: &passthroughTransactions{inside: atomic.Int64{}},
+		Identity: self.identity, Control: self.controls, MPC: self.mpc, Drain: self.drain, Settings: self.settings,
+		Support: self.support, Backup: announcementresponder.ProvideBackupSessions(plane), Config: self.config,
+		Announcement: backupAnnouncement(),
+	}, nil)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	for _, class := range []pairing.BackupClass{
+		pairing.BackupClassRoundStart, pairing.BackupClassShareBackups, pairing.BackupClassRoundResult,
+	} {
+		frame := roundStart()
+		frame.Class = class
+		stream.push(t, backupHubFrame(frame))
+	}
+
+	require.Eventually(t, func() bool { return strings.Count(logs.String(), "refusing a backup frame") == 3 },
+		patience, tick/2, "the refusals were not logged")
+	marker(t, stream)
+
+	for _, kind := range []pairing.SignerFrameKind{pairing.SignerFrameShareBackup, pairing.SignerFrameBackupAttestation} {
+		require.Zero(t, countFrames(stream, kind), "a refused round frame was answered with a %s", kind)
+	}
+
+	requireStillRunning(t, self)
 }

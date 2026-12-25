@@ -54,7 +54,8 @@ type session struct {
 	// share backups: until it did, no backup strand runs and every backup
 	// frame is dropped without a word, before it takes a place in the lane.
 	// restoreAnnounced is whether it announced share restore: until it did,
-	// the hub's aborts of attempts go to the relay lane alone.
+	// the hub's aborts of attempts go to the relay lane alone and every
+	// restore frame is dropped without a word (takesRestores).
 	backupSessions   BackupSessions
 	backup           *backupQueue
 	backupAnnounced  bool

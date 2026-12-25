@@ -58,8 +58,12 @@ type SignerFrame struct {
 	LineageRequest   *VaultLineageRequest
 	ConflictReport   *VaultConflictReport
 	// Artifact is the signed artifact of a recovery key announcement, a
-	// share backup or a backup attestation, sent as the node stored it.
+	// share backup, a backup attestation, a restore part or a restore
+	// attestation, sent as the node stored it.
 	Artifact *SignedArtifact
+	// Attached is the share backup copy a restore part was made from, sent
+	// beside the part when the request asked for it.
+	Attached *SignedArtifact
 }
 
 // VaultLineageRequest asks the Hub for the complete lineage of one vault.

@@ -22,6 +22,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/auditservice"
 	"github.com/vilna-io/vks-signer/internal/app/backupservice"
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
@@ -240,10 +241,47 @@ func certifiedChains() chain.Set { return chain.Set{protocol.FamilyEVM: evm.Fami
 
 // composedBackupPlane is the backup plane as the signer process composes it,
 // through the entrypoint's own providers, over database under the signer
-// process's role, with self's backend and custodian.
+// process's role, with self's backend and custodian. It takes no part in
+// transfers: it is composed without them, and without share restore.
 func composedBackupPlane(
 	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
 ) *workersannouncementresponder.BackupPlane {
+	t.Helper()
+
+	parts := composedBackups(t, database, self)
+
+	return workersannouncementresponder.NewBackupPlane(
+		entrypoint.ProvideBackupPlaneParams(parts.rounds, parts.keys, nil, nil, announcement, false, parts.now))
+}
+
+// composedRestorePlane is composedBackupPlane taking part in transfers, as
+// the signer process composes them, under a build that announces share
+// restore.
+func composedRestorePlane(
+	t *testing.T, database *pgtest.Database, self backuptest.Party, announcement pairing.Announcement,
+) *workersannouncementresponder.BackupPlane {
+	t.Helper()
+
+	parts := composedBackups(t, database, self)
+	transfers := composedTransfers(t, parts.handle, self, parts.auditChain, parts.now)
+
+	return workersannouncementresponder.NewBackupPlane(entrypoint.ProvideBackupPlaneParams(parts.rounds, parts.keys,
+		entrypoint.ProvideTransfers(transfers), entrypoint.ProvideRestores(transfers), announcement, true, parts.now))
+}
+
+// backupParts are the pieces of a composed backup plane.
+type backupParts struct {
+	handle     postgres.Handle
+	rounds     *backupservice.Rounds
+	keys       *backupservice.Keys
+	auditChain *auditservice.Chain
+	now        func() time.Time
+}
+
+// composedBackups composes the backup rounds and the recovery keys over
+// database under the signer process's role, with self's backend and
+// custodian.
+func composedBackups(t *testing.T, database *pgtest.Database, self backuptest.Party) backupParts {
 	t.Helper()
 
 	handle := workerHandle(t, database)
@@ -268,10 +306,36 @@ func composedBackupPlane(
 		self.Custodian, auditChain, entrypoint.ProvideChainSet(), now))
 	require.NoError(t, err)
 
-	// The plane takes no part in transfers here: it is composed without
-	// them, and without share restore.
-	return workersannouncementresponder.NewBackupPlane(
-		entrypoint.ProvideBackupPlaneParams(rounds, keys, nil, announcement, false))
+	return backupParts{handle: handle, rounds: rounds, keys: keys, auditChain: auditChain, now: now}
+}
+
+// composedTransfers is the transfers as the signer process composes them,
+// over handle, with self's backend and custodian.
+func composedTransfers(
+	t *testing.T, handle postgres.Handle, self backuptest.Party, auditChain *auditservice.Chain, now func() time.Time,
+) *transferservice.Transfers {
+	t.Helper()
+
+	manager := postgres.NewManager(handle)
+	vaults := postgres.NewVaultRepo(handle)
+	versions := postgres.NewVaultVersionRepo(handle)
+	accounts := postgres.NewAccountRepo(handle)
+	historyRepo := postgres.NewHistoryRepo(handle)
+
+	histories, err := transferservice.NewHistories(entrypoint.ProvideHistoriesParams(
+		manager, vaults, versions, accounts, historyRepo, self.Custodian, entrypoint.ProvideChainSet(), now))
+	require.NoError(t, err)
+
+	tries := postgres.NewTransferRepo(handle)
+
+	transfers, err := transferservice.NewTransfers(entrypoint.ProvideTransfersParams(
+		manager, vaults, versions, accounts, postgres.NewCertificateRepo(handle), historyRepo, histories, tries,
+		postgres.NewBackupRepo(handle), postgres.NewRecoveryKeyRepo(handle),
+		entrypoint.ProvideTransferLibrary(self.Backend), entrypoint.ProvideTransferCustody(self.Custodian),
+		postgres.NewSettingsRepo(handle), auditChain, postgres.NewAuditEventRepo(handle), self.Custodian, now))
+	require.NoError(t, err)
+
+	return transfers
 }
 
 // workerHandle is database under the signer process's own role.

@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 )
@@ -9,10 +10,12 @@ import (
 // BackupClass names one frame the session's backup strand handles: a backup
 // frame a hub sends about a round of an account -- the start of the round
 // with the recovery keys and the account certificate, the holders' copies of
-// their shares, and the round's result -- or the hub's abort of an attempt,
-// offered to the strand as the abort of a transfer try it may name.
+// their shares, and the round's result -- the hub's abort of an attempt,
+// offered to the strand as the abort of a transfer try it may name, or a
+// frame of a restore of one seat: the request for the node's part as an
+// issuer, and the bundle the seat's new holder restores the share from.
 //
-// ENUM(round_start, share_backups, round_result, try_abort)
+// ENUM(round_start, share_backups, round_result, try_abort, restore_request, restore_bundle)
 //
 //go:generate go tool go-enum --values
 type BackupClass string
@@ -81,7 +84,11 @@ type SignedBackupAttestation struct {
 //   - share_backups: Backups;
 //   - round_result: VaultID, KeySetHash and Attestations;
 //   - try_abort: Abort, the hub's abort of the attempt, which names no
-//     round and no vault version.
+//     round and no vault version;
+//   - restore_request: Request;
+//   - restore_bundle: Bundle.
+//
+// A restore frame and a try abort name no round and no vault version.
 type BackupFrame struct {
 	Class      BackupClass
 	AccountID  ids.AccountID
@@ -95,28 +102,51 @@ type BackupFrame struct {
 	Backups      []SignedArtifact
 	Attestations []SignedBackupAttestation
 	Abort        *CeremonyAbort
+	Request      *RestoreRequest
+	Bundle       *RestoreBundle
 }
 
-// BackupKey identifies the work one backup frame asks for: its class, account
-// and round, or for a try abort its account and attempt. A queue holding a
-// frame replaces it with a later one under the same key.
+// BackupKey identifies the work one backup frame asks for: its class,
+// account and round; for a try abort and a restore bundle its account and
+// attempt; for a restore request its account, attempt and seat. A queue
+// holding a frame replaces it with a later one under the same key.
 type BackupKey string
 
-// Key returns the frame's class, account id and round id, separated by
-// colons; a try abort's names its attempt id in the round's place. A class
-// this build does not declare is keyed under InvalidBackupKeyClass, so it
-// shares no key with a declared class.
+// Key returns the frame's class and the ids that name its work, separated
+// by colons: the account and round of a round frame, the account and attempt
+// of a try abort and of a restore bundle, and the account, attempt and seat
+// of a restore request, since each seat of one try is a request of its own.
+// A class this build does not declare is keyed under InvalidBackupKeyClass,
+// so it shares no key with a declared class.
 func (f BackupFrame) Key() BackupKey {
 	switch f.Class {
 	case BackupClassRoundStart, BackupClassShareBackups, BackupClassRoundResult:
-		return BackupKey(string(f.Class) + ":" + f.AccountID.String() + ":" + f.RoundID.String())
+		return f.keyOf(f.RoundID.String())
 	case BackupClassTryAbort:
 		var attemptID ids.AttemptID
 		if f.Abort != nil {
 			attemptID = f.Abort.AttemptID
 		}
 
-		return BackupKey(string(f.Class) + ":" + f.AccountID.String() + ":" + attemptID.String())
+		return f.keyOf(attemptID.String())
+	case BackupClassRestoreRequest:
+		var (
+			attemptID ids.AttemptID
+			seat      string
+		)
+
+		if f.Request != nil {
+			attemptID, seat = f.Request.AttemptID, f.Request.Seat
+		}
+
+		return f.keyOf(attemptID.String(), seat)
+	case BackupClassRestoreBundle:
+		var attemptID ids.AttemptID
+		if f.Bundle != nil {
+			attemptID = f.Bundle.AttemptID
+		}
+
+		return f.keyOf(attemptID.String())
 	default:
 		return BackupKey(InvalidBackupKeyClass + ":" + f.AccountID.String() + ":" + f.RoundID.String())
 	}
@@ -126,35 +156,60 @@ func (f BackupFrame) Key() BackupKey {
 // class this build does not declare.
 const InvalidBackupKeyClass = "invalid"
 
+// accountTurnPrefix starts the turn of a frame that takes its turn by its
+// account, so it never shares one with a round frame's vault version.
+const accountTurnPrefix = "account:"
+
 // Turn names the set of frames a queue serves in turn with the others: a
-// round frame's vault version, a try abort's account, since it names no
-// version, and InvalidBackupKeyClass for a class this build does not
-// declare.
+// round frame's vault version; the account of a try abort and of a restore
+// frame, since they name no version; and InvalidBackupKeyClass for a class
+// this build does not declare.
 func (f BackupFrame) Turn() string {
 	switch f.Class {
 	case BackupClassRoundStart, BackupClassShareBackups, BackupClassRoundResult:
 		return f.VaultHash
-	case BackupClassTryAbort:
-		return f.AccountID.String()
+	case BackupClassTryAbort, BackupClassRestoreRequest, BackupClassRestoreBundle:
+		return accountTurnPrefix + f.AccountID.String()
 	default:
 		return InvalidBackupKeyClass
 	}
 }
 
 // String renders the frame for a log line: its class, its ids and how many of
-// each thing it carries, never a byte or a hash the hub sent.
+// each thing it carries, never a byte, a hash or a seat the hub sent.
 func (f BackupFrame) String() string {
 	certificate, acceptances := "no", 0
 	if f.Certificate != nil {
 		certificate, acceptances = "yes", len(f.Certificate.Acceptances)
 	}
 
-	return fmt.Sprintf(
-		"backup %s account=%s round=%s vault=%s "+
-			"recovery_keys=%d certificate=%s acceptances=%d backups=%d attestations=%d",
-		f.classText(), f.AccountID, f.RoundID, f.VaultID,
-		len(f.RecoveryKeys), certificate, acceptances, len(f.Backups), len(f.Attestations),
+	var (
+		attemptID ids.AttemptID
+		parts     int
 	)
+
+	switch {
+	case f.Request != nil:
+		attemptID = f.Request.AttemptID
+	case f.Bundle != nil:
+		attemptID, parts = f.Bundle.AttemptID, len(f.Bundle.Parts)
+	case f.Abort != nil:
+		attemptID = f.Abort.AttemptID
+	default:
+		// A round frame names no attempt.
+	}
+
+	return fmt.Sprintf(
+		"backup %s account=%s round=%s vault=%s attempt=%s "+
+			"recovery_keys=%d certificate=%s acceptances=%d backups=%d attestations=%d parts=%d",
+		f.classText(), f.AccountID, f.RoundID, f.VaultID, attemptID,
+		len(f.RecoveryKeys), certificate, acceptances, len(f.Backups), len(f.Attestations), parts,
+	)
+}
+
+// keyOf is the key of the frame's class and account followed by parts.
+func (f BackupFrame) keyOf(parts ...string) BackupKey {
+	return BackupKey(strings.Join(append([]string{string(f.Class), f.AccountID.String()}, parts...), ":"))
 }
 
 // classText is the class when it is one of the known ones, so a value the
@@ -165,4 +220,13 @@ func (f BackupFrame) classText() string {
 	}
 
 	return "invalid"
+}
+
+// FrameVerdict is what the backup strand logs about a frame it handled:
+// whether the frame was refused, and why, in the node's own closed set of
+// words for a backup round's or a transfer's refusal, never in bytes the hub
+// sent. A refused frame may still carry an answer, which is sent.
+type FrameVerdict struct {
+	Refused bool
+	Reason  string
 }

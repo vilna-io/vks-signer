@@ -109,7 +109,7 @@ func TestATryAbortIsKeyedByItsAttemptAndTakesItsTurnByItsAccount(t *testing.T) {
 	require.Equal(t,
 		pairing.BackupKey("try_abort:0190a0b1-0000-7000-8000-000000000001:0190a0b1-0000-7000-8000-000000000031"),
 		frame.Key())
-	require.Equal(t, "0190a0b1-0000-7000-8000-000000000001", frame.Turn())
+	require.Equal(t, "account:0190a0b1-0000-7000-8000-000000000001", frame.Turn())
 
 	require.Equal(t, frame.Key(), abortOf(attempt, "sha256:two").Key(),
 		"an abort of the same attempt takes a second place in the queue")
@@ -142,6 +142,8 @@ func TestEveryBackupClassHasAKeyAndATurnOfItsOwn(t *testing.T) {
 	for _, class := range pairing.BackupClassValues() {
 		frame := pairing.BackupFrame{
 			Class: class, AccountID: account, RoundID: round, VaultHash: "sha256:version", Abort: abort,
+			Request: &pairing.RestoreRequest{AttemptID: abort.AttemptID, Seat: "urn:vks:seat:one"},
+			Bundle:  &pairing.RestoreBundle{AttemptID: abort.AttemptID},
 		}
 
 		key := frame.Key()
@@ -162,4 +164,118 @@ func TestEveryBackupClassHasAKeyAndATurnOfItsOwn(t *testing.T) {
 	require.NotPanics(t, func() { _, _ = undeclared.Key(), undeclared.Turn() })
 	require.True(t, strings.HasPrefix(string(undeclared.Key()), pairing.InvalidBackupKeyClass+":"))
 	require.Equal(t, pairing.InvalidBackupKeyClass, undeclared.Turn())
+}
+
+// A restore request is keyed by its account, attempt and seat: the requests
+// for two seats of one try are two pieces of work, and a repeated request for
+// one seat replaces the waiting one. A bundle is keyed by its account and
+// attempt. Both take their turn by their account, never by a vault version
+// a round frame could name.
+func TestRestoreFramesHaveTheirOwnKeys(t *testing.T) {
+	t.Parallel()
+
+	account := ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000001"))
+	attempt := ids.AttemptID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000031"))
+	otherAttempt := ids.AttemptID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000032"))
+	seat := "urn:vks:seat:0190a0b1-0000-7000-8000-0000000000a1"
+	otherSeat := "urn:vks:seat:0190a0b1-0000-7000-8000-0000000000a2"
+
+	requestFor := func(attemptID ids.AttemptID, seat, backupHash string) pairing.BackupFrame {
+		return pairing.BackupFrame{
+			Class:     pairing.BackupClassRestoreRequest,
+			AccountID: account,
+			Request: &pairing.RestoreRequest{
+				AccountID:  account,
+				AttemptID:  attemptID,
+				Seat:       seat,
+				BackupHash: backupHash,
+			},
+		}
+	}
+
+	request := requestFor(attempt, seat, "sha256:one")
+	require.Equal(t, pairing.BackupKey("restore_request:0190a0b1-0000-7000-8000-000000000001:"+
+		"0190a0b1-0000-7000-8000-000000000031:"+seat), request.Key())
+	require.Equal(t, request.Key(), requestFor(attempt, seat, "sha256:two").Key(),
+		"a repeated request for one seat takes a second place in the queue")
+	require.NotEqual(t, request.Key(), requestFor(attempt, otherSeat, "sha256:one").Key(),
+		"two seats of one try share a key")
+	require.NotEqual(t, request.Key(), requestFor(otherAttempt, seat, "sha256:one").Key())
+
+	bundleOf := func(attemptID ids.AttemptID, parts int) pairing.BackupFrame {
+		return pairing.BackupFrame{
+			Class:     pairing.BackupClassRestoreBundle,
+			AccountID: account,
+			Bundle: &pairing.RestoreBundle{
+				AccountID: account,
+				AttemptID: attemptID,
+				Parts:     make([]pairing.SignedArtifact, parts),
+			},
+		}
+	}
+
+	bundle := bundleOf(attempt, 2)
+	require.Equal(t, pairing.BackupKey("restore_bundle:0190a0b1-0000-7000-8000-000000000001:"+
+		"0190a0b1-0000-7000-8000-000000000031"), bundle.Key())
+	require.Equal(t, bundle.Key(), bundleOf(attempt, 3).Key(), "a repeated bundle takes a second place in the queue")
+	require.NotEqual(t, bundle.Key(), bundleOf(otherAttempt, 2).Key())
+
+	for _, frame := range []pairing.BackupFrame{request, bundle} {
+		require.Equal(t, "account:0190a0b1-0000-7000-8000-000000000001", frame.Turn())
+	}
+
+	round := pairing.BackupFrame{
+		Class: pairing.BackupClassRoundStart, AccountID: account,
+		VaultHash: "account:0190a0b1-0000-7000-8000-000000000001",
+	}
+	require.Equal(t, round.VaultHash, round.Turn())
+
+	for _, class := range []pairing.BackupClass{pairing.BackupClassRestoreRequest, pairing.BackupClassRestoreBundle} {
+		bare := pairing.BackupFrame{Class: class, AccountID: account}
+		require.NotPanics(t, func() { _, _, _ = bare.Key(), bare.Turn(), bare.String() })
+	}
+}
+
+// A restore frame's log line names its class, its account and attempt and
+// how many parts it carries, and nothing the hub chose beyond those ids: no
+// seat, no hash, no manifest and no artifact byte.
+func TestARestoreFrameNamesNoByteInItsLogLine(t *testing.T) {
+	t.Parallel()
+
+	secret := "hub-chosen-text"
+	seat := "urn:vks:seat:0190a0b1-0000-7000-8000-0000000000a1"
+	account := ids.AccountID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000001"))
+	attempt := ids.AttemptID(uuid.MustParse("0190a0b1-0000-7000-8000-000000000031"))
+	signed := pairing.SignedArtifact{Canonical: []byte(secret), IdentitySignature: []byte(secret)}
+	certificate := &pairing.CertificateFrame{Canonical: []byte(secret), Acceptances: []pairing.SignedArtifact{signed}}
+
+	for _, frame := range []pairing.BackupFrame{
+		{
+			Class: pairing.BackupClassRestoreRequest, AccountID: account,
+			Request: &pairing.RestoreRequest{
+				AccountID: account, AttemptID: attempt, Manifest: []byte(secret), Seat: seat,
+				BackupHash: "sha256:" + secret, Certificate: certificate,
+			},
+		},
+		{
+			Class: pairing.BackupClassRestoreBundle, AccountID: account,
+			Bundle: &pairing.RestoreBundle{
+				AccountID: account, AttemptID: attempt, Manifest: []byte(secret), Certificate: *certificate,
+				Backup: signed, Parts: []pairing.SignedArtifact{signed, signed}, RecoveryKeys: []pairing.SignedArtifact{signed},
+			},
+		},
+	} {
+		rendered := frame.String()
+		require.NotContains(t, rendered, secret)
+		require.NotContains(t, rendered, seat)
+		require.Contains(t, rendered, string(frame.Class))
+		require.Contains(t, rendered, "account=0190a0b1-0000-7000-8000-000000000001")
+		require.Contains(t, rendered, "attempt=0190a0b1-0000-7000-8000-000000000031")
+	}
+
+	bundle := pairing.BackupFrame{
+		Class:  pairing.BackupClassRestoreBundle,
+		Bundle: &pairing.RestoreBundle{Parts: []pairing.SignedArtifact{signed, signed}},
+	}
+	require.Contains(t, bundle.String(), "parts=2")
 }

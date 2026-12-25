@@ -39,7 +39,8 @@ func encodeSignerFrame(
 		return encodeRelayAccepted(frame.RelayAccepted)
 	case pairing.SignerFrameDirectoryRequest, pairing.SignerFrameVaultLineageRequest,
 		pairing.SignerFrameVaultConflictReport, pairing.SignerFrameRecoveryKeyAnnouncement,
-		pairing.SignerFrameShareBackup, pairing.SignerFrameBackupAttestation:
+		pairing.SignerFrameShareBackup, pairing.SignerFrameBackupAttestation,
+		pairing.SignerFrameShareRestorePart, pairing.SignerFrameShareRestoreAttestation:
 		return encodeBeyondSession(frame)
 	case pairing.SignerFrameError:
 		return encodeErrorFrame(frame.Error)
@@ -335,10 +336,10 @@ func encodeDirectoryRequest(request *pairing.SignerDirectoryRequest) (*relayv1.S
 
 // encodeBeyondSession renders the frames this signer sends about something
 // other than the session and its controls: a directory lookup, a request for
-// a vault's lineage, a conflict report and the three artifacts of its share
-// backups.
+// a vault's lineage, a conflict report, the three artifacts of its share
+// backups and the two of a restore of a seat.
 //
-//nolint:exhaustive // encodeSignerFrame hands this the six kinds above and nothing else.
+//nolint:exhaustive // encodeSignerFrame hands this the eight kinds above and nothing else.
 func encodeBeyondSession(frame pairing.SignerFrame) (*relayv1.SignerFrame, error) {
 	switch frame.Kind {
 	case pairing.SignerFrameDirectoryRequest:
@@ -353,12 +354,14 @@ func encodeBeyondSession(frame pairing.SignerFrame) (*relayv1.SignerFrame, error
 }
 
 // encodeBackupArtifact renders the three signed artifacts of the node's
-// share backups: the announcement of a recovery key, its own copy of a round
-// and its attestation of a round's copies. The bytes travel exactly as
-// stored: nothing here re-encodes or re-signs them. A frame the contract
-// would refuse is refused here instead.
+// share backups -- the announcement of a recovery key, its own copy of a
+// round and its attestation of a round's copies -- and the two of a restore
+// of a seat: its part as an issuer, with the copy the part was made from
+// beside it only when the frame attaches one, and its restore attestation.
+// The bytes travel exactly as stored: nothing here re-encodes or re-signs
+// them. A frame the contract would refuse is refused here instead.
 //
-//nolint:exhaustive // encodeSignerFrame hands this the three backup kinds and nothing else.
+//nolint:exhaustive // encodeSignerFrame hands this the five artifact kinds and nothing else.
 func encodeBackupArtifact(frame pairing.SignerFrame) (*relayv1.SignerFrame, error) {
 	if frame.Artifact == nil {
 		return nil, unmappable("%s frame carries no artifact", frame.Kind)
@@ -374,6 +377,21 @@ func encodeBackupArtifact(frame pairing.SignerFrame) (*relayv1.SignerFrame, erro
 		}.Build())
 	case pairing.SignerFrameShareBackup:
 		wire.SetShareBackup(relayv1.ShareBackup_builder{
+			Canonical: canonicalBytes, IdentitySignature: signature,
+		}.Build())
+	case pairing.SignerFrameShareRestorePart:
+		var attached *relayv1.ShareBackup
+		if frame.Attached != nil {
+			attached = relayv1.ShareBackup_builder{
+				Canonical: frame.Attached.Canonical, IdentitySignature: frame.Attached.IdentitySignature,
+			}.Build()
+		}
+
+		wire.SetShareRestorePart(relayv1.ShareRestorePart_builder{
+			Canonical: canonicalBytes, IdentitySignature: signature, Backup: attached,
+		}.Build())
+	case pairing.SignerFrameShareRestoreAttestation:
+		wire.SetShareRestoreAttestation(relayv1.ShareRestoreAttestation_builder{
 			Canonical: canonicalBytes, IdentitySignature: signature,
 		}.Build())
 	default:
