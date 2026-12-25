@@ -733,6 +733,42 @@ func TestTheDropLogStaysInsideItsBudget(t *testing.T) {
 	}
 }
 
+// An activation request whose challenge does not decode is left
+// unanswered on the account's path and on a try's alike, and logged within
+// the drop log's budget: two thousand of them write at most the budget's
+// lines and one more, each naming its reason and nothing the frame carried.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAnUndecodableChallengeStaysInsideTheDropLogBudget(t *testing.T) {
+	logs := captureLog(t)
+
+	sample := newFixture(t)
+	workers := []*harness{newHarness(t), newRestoreHarness(t)}
+
+	for i := range 2000 {
+		control := sample.tryControl(attemptID(t))
+		control.Canonical = []byte("not a challenge")
+
+		require.Nil(t, workers[i%2].announce(t, control), "an undecodable challenge was answered")
+	}
+
+	var lines []string
+
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.buf.String()), "\n") {
+		if strings.Contains(line, "challenge does not decode") {
+			lines = append(lines, line)
+		}
+	}
+
+	require.NotEmpty(t, lines)
+	require.LessOrEqual(t, len(lines), 2*(dropLogBudget+1))
+
+	for _, line := range lines {
+		require.Contains(t, line, string(transfer.ReasonChallengeInvalid))
+		require.NotContains(t, line, "not a challenge", "a line names the frame's bytes")
+	}
+}
+
 // ── routing by the binding ──────────────────────────────────────────────
 
 // tryBinding is the binding of a live self-test of a try.

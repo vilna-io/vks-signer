@@ -128,6 +128,12 @@ type session struct {
 	// asks for lists in bulk, so a flood of them must silence neither.
 	restoreRefusals   atomic.Int64
 	inventoryRefusals atomic.Int64
+	// controlOverloads counts the controls answered with overload because
+	// the control lane was full, and relaySaturations the relay frames the
+	// relay lane could not take, for the same throttle, each on a plane of
+	// its own: either lane fills as fast as a hub sends.
+	controlOverloads atomic.Int64
+	relaySaturations atomic.Int64
 
 	// refusals is the session-scope refusalMemory: a reconnect forgets it,
 	// which costs one re-run per control per session and no more.
@@ -967,6 +973,8 @@ func (s *Supervisor) newSession(
 		backupRefusals:    atomic.Int64{},
 		restoreRefusals:   atomic.Int64{},
 		inventoryRefusals: atomic.Int64{},
+		controlOverloads:  atomic.Int64{},
+		relaySaturations:  atomic.Int64{},
 		refusals:          refusalMemory{mu: sync.Mutex{}, answers: nil},
 		sendLease:         make(chan struct{}, 1),
 		cancel:            cancel,

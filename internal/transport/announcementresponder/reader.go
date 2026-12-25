@@ -282,14 +282,22 @@ func (s *session) dropRefusedBackup() {
 // and logs it with spoken while the budget lasts, then only a tally on every
 // reporting tick.
 func (*session) budgeted(counter *atomic.Int64, spoken func()) {
+	throttled(counter, spoken, func(count int64) {
+		log.Warn().Int64("refused_so_far", count).
+			Msg("the Hub keeps sending backup frames this signer drops or refuses")
+	})
+}
+
+// throttled counts one frame on counter's plane and logs it with spoken
+// while the budget lasts, then only tally, on every reporting tick.
+func throttled(counter *atomic.Int64, spoken func(), tally func(count int64)) {
 	count, speak := countRefusal(counter)
 
 	switch {
 	case speak:
 		spoken()
 	case count%refusalLogInterval == 0:
-		log.Warn().Int64("refused_so_far", count).
-			Msg("the Hub keeps sending backup frames this signer drops or refuses")
+		tally(count)
 	default:
 		// Past the budget and not on a reporting tick: counted, not spoken
 		// about.
@@ -508,7 +516,15 @@ func (s *session) admitControl(ctx context.Context, control pairing.Control) {
 		s.offerLeaseExtension(control.AttemptID)
 
 	case admissionFull:
-		log.Warn().Str("control", control.String()).Msg("control lane is full, answering overload")
+		// Every such control is answered; the line is throttled with a
+		// budget of its own, since a hub can send controls past the lane's
+		// capacity as fast as the socket allows.
+		throttled(&s.controlOverloads, func() {
+			log.Warn().Str("control", control.String()).Msg("control lane is full, answering overload")
+		}, func(count int64) {
+			log.Warn().Int64("overloaded_so_far", count).
+				Msg("the Hub keeps sending controls past the control lane's capacity")
+		})
 		s.emitOverload(ctx, control)
 
 	case admissionConflict:
@@ -567,7 +583,14 @@ func (s *session) admitMPC(item mpcItem, kind string) {
 		return
 	}
 
-	log.Warn().Str("frame", kind).Msg("relay lane is saturated, leaving the frame unacknowledged")
+	// Throttled with a budget of its own: a hub can send relay frames past
+	// the lane's capacity as fast as the socket allows.
+	throttled(&s.relaySaturations, func() {
+		log.Warn().Str("frame", kind).Msg("relay lane is saturated, leaving the frame unacknowledged")
+	}, func(count int64) {
+		log.Warn().Int64("saturated_so_far", count).
+			Msg("the Hub keeps sending relay frames past the relay lane's capacity")
+	})
 }
 
 // answer hands one outbound frame to the writer.

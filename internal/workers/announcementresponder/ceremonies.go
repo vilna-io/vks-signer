@@ -415,6 +415,11 @@ func (w *Worker) runDKGAttempt(
 // try instead (trySelfTest); nothing of it reads or writes the account's own
 // rows. Without the capability it keeps the account's path, which refuses
 // it.
+//
+// A challenge that does not decode names no account and no epoch to judge
+// or answer it under, on either path: it is left unanswered, like every
+// request the node cannot judge, and logged within the drop log's budget,
+// since a hub can send it as often as it likes.
 func (w *Worker) activationRequest(
 	ctx context.Context,
 	frame announcement,
@@ -422,7 +427,10 @@ func (w *Worker) activationRequest(
 ) (*pairing.SignerFrame, error) {
 	challenge, err := artifacts.DecodeActivationChallenge(frame.Canonical)
 	if err != nil {
-		return nil, werr.Wrapf(err, "decoding the announced activation challenge")
+		w.selfTestDrops.undecodable()
+
+		//nolint:nilerr,nilnil // bytes the hub sent that name nothing to answer under are no failure of the node.
+		return nil, nil
 	}
 
 	// The frame names the attempt and nothing else; the challenge names the

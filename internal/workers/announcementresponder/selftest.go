@@ -106,11 +106,33 @@ type selfTestDrops struct{ seen atomic.Int64 }
 // and nothing the frame carried: a hub can send such requests as often as it
 // likes.
 func (d *selfTestDrops) drop(reason transfer.Reason) {
-	count := d.seen.Add(1)
-	if count > selfTestDropLogBudget && count%selfTestDropLogInterval != 0 {
+	count, speak := d.count()
+	if !speak {
 		return
 	}
 
 	log.Info().Str("reason", string(reason)).Int64("seen_so_far", count).
 		Msg("a self-test request of a transfer try was left unanswered")
+}
+
+// undecodable logs, within the same budget, an activation request whose
+// challenge does not decode. Such a request names neither its account nor
+// its key epoch, so it is one of the account's own self-test or of a try's
+// alike, and a hub can send it as often as it likes.
+func (d *selfTestDrops) undecodable() {
+	count, speak := d.count()
+	if !speak {
+		return
+	}
+
+	log.Info().Str("reason", string(transfer.ReasonChallengeInvalid)).Int64("seen_so_far", count).
+		Msg("an activation request whose challenge does not decode was left unanswered")
+}
+
+// count counts one request left unanswered, reporting whether the budget
+// lets its line be written.
+func (d *selfTestDrops) count() (int64, bool) {
+	count := d.seen.Add(1)
+
+	return count, count <= selfTestDropLogBudget || count%selfTestDropLogInterval == 0
 }
