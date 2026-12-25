@@ -14,6 +14,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 	"github.com/vilna-io/vks-signer/internal/transport/announcementresponder"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // holdGraph puts a stub in front of the graph build that reports it was entered
@@ -101,4 +102,12 @@ func holdWithdrawal(t *testing.T) (<-chan struct{}, func()) {
 	})
 
 	return withdrawn, release
+}
+
+// AdoptedAttemptsForTest joins ceremonies and selfTests as the composition
+// root joins the relay's adopted attempts.
+func AdoptedAttemptsForTest(
+	ceremonies, selfTests workersannouncementresponder.AdoptedAttempts,
+) workersannouncementresponder.AdoptedAttempts {
+	return adoptedAttempts{ceremonies: ceremonies, selfTests: selfTests}
 }

@@ -105,6 +105,11 @@ func Wire(
 		ProvideTransfers,
 		ProvideRestores,
 		ProvideRestoreAnnounced,
+		ProvideSelfTestsParams,
+		ProvideSelfTestLive,
+		transferservice.NewSelfTests,
+		ProvideTrySelfTests,
+		ProvideAdoptedAttempts,
 	))
 }
 

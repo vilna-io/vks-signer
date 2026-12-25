@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"buf.build/go/protovalidate"
+	dcrsecp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/keyprofile"
 	"github.com/vilna-io/vks-core/protocol"
 	relayv1 "github.com/vilna-io/vks-proto/vks/relay/v1"
 
@@ -509,4 +511,64 @@ func TestAnInventoryListMapsToTheContract(t *testing.T) {
 		_, err := encodeSignerFrame(frame, testBackends())
 		require.ErrorIs(t, err, pairing.ErrUnmappableFrame, "%s was encoded", name)
 	}
+}
+
+// activationRequestFrame is a request of a self-test carrying challenge.
+func activationRequestFrame(challenge []byte) *relayv1.HubFrame {
+	attemptID, member := uuid.New(), uuid.New()
+
+	frame := &relayv1.HubFrame{}
+	frame.SetActivationRequest(relayv1.ActivationRequest_builder{
+		AttemptId: attemptID[:], ChallengeCanonical: challenge, QuorumSignerIds: [][]byte{member[:]},
+		AttemptDeadlineUnixMs: new(int64(900)),
+	}.Build())
+
+	return frame
+}
+
+// The challenge an activation request carries is bounded before anything
+// decodes or hashes it: one byte past the bound is refused with its class
+// and carries nothing inland, and the largest challenge the core validates
+// fits.
+func TestAnOversizedActivationChallengeIsUndecodable(t *testing.T) {
+	t.Parallel()
+
+	frame, err := decodeHubFrame(activationRequestFrame(
+		bytes.Repeat([]byte{0x5a}, account.MaxActivationChallengeCanonicalBytes+1)))
+	require.ErrorIs(t, err, pairing.ErrUndecodableFrame)
+	require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, "an oversized challenge must not end the process")
+	require.Equal(t, pairing.HubFrameControl, frame.Kind)
+	require.Equal(t, pairing.ControlActivationRequest, frame.Control.Class)
+	require.Empty(t, frame.Control.Canonical, "a refused challenge was carried inland")
+	require.True(t, frame.Control.AttemptID.IsZero(), "a refused frame carried more than its class")
+	require.Empty(t, frame.Control.QuorumSignerIDs, "a refused frame carried more than its class")
+
+	largest := largestActivationChallenge(t).Canonical()
+	require.LessOrEqual(t, len(largest), account.MaxActivationChallengeCanonicalBytes)
+
+	control := decodedControl(t, activationRequestFrame(largest), pairing.ControlActivationRequest)
+	require.Equal(t, largest, control.Canonical)
+}
+
+// largestActivationChallenge is the longest activation challenge the core
+// validates: an uncompressed account key, the widest key epoch and a
+// manifest hash of its full form.
+func largestActivationChallenge(t *testing.T) *artifacts.ActivationChallenge {
+	t.Helper()
+
+	key, err := dcrsecp256k1.GeneratePrivateKey()
+	require.NoError(t, err)
+
+	challenge := &artifacts.ActivationChallenge{
+		Version: artifacts.ActivationChallengeVersion, AccountID: uuid.New(),
+		AccountManifestHash: "sha256:" + strings.Repeat("f", 64), KeyEpoch: math.MaxUint64,
+		AttemptID: uuid.New(), PublicKey: key.PubKey().SerializeUncompressed(),
+		Nonce: bytes.Repeat([]byte{0x2b}, 32),
+	}
+
+	profile, known := keyprofile.For(protocol.SuiteCBMPCEcdsaMPACv1)
+	require.True(t, known)
+	require.NoError(t, challenge.Validate(profile))
+
+	return challenge
 }

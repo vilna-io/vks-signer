@@ -188,8 +188,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	evidence := announcementresponder2.ProvideEvidence(records)
 	mpc := ProvideMPCBackend(backend)
 	envelopes := announcementresponder2.ProvideEnvelopes(custodian)
-	adoptedAttempts := announcementresponder2.ProvideAdoptedAttempts(ceremonies)
-	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
+	announcementresponderAdoptedAttempts := ProvideAdoptedAttempts(ceremonies, selfTestRepo)
+	relay := announcementresponder2.NewRelay(envelopes, announcementresponderAdoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
 	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, materialRepo)
 	transferRepo := postgres.NewTransferRepo(handle)
@@ -216,6 +216,13 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		return nil, err
 	}
 	announcementresponderTransfers := ProvideTransfers(transfers)
+	liveAttempts := ProvideSelfTestLive(relay)
+	selfTestsParams := ProvideSelfTestsParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, historyRepo, transferRepo, selfTestRepo, ceremonyAttemptRepo, liveAttempts, custodian, v)
+	selfTests, err := transferservice.NewSelfTests(selfTestsParams)
+	if err != nil {
+		return nil, err
+	}
+	announcementresponderTrySelfTests := ProvideTrySelfTests(selfTests)
 	restoreAnnouncement := ProvideRestoreAnnounced(announcement)
 	dependencies := announcementresponder2.Dependencies{
 		Vaults:           vaults,
@@ -230,6 +237,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Closer:           closer,
 		Histories:        announcementresponderHistories,
 		Transfers:        announcementresponderTransfers,
+		TrySelfTests:     announcementresponderTrySelfTests,
 		Relay:            relay,
 		Chains:           chains,
 		Now:              v,

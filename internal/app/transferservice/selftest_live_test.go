@@ -376,7 +376,8 @@ func TestASelfTestOfATryIsAdoptedForAQuorumThatContainsTheNode(t *testing.T) {
 		req.DeadlineUnixMs = time.Now().Add(time.Hour).UnixMilli()
 
 		before := time.Now().UTC()
-		attempt := requireAdopted(t, admitTest(t, selfTestsOf(t, party, selfTestSeams{}), req))
+		admitted := admitTest(t, selfTestsOf(t, party, selfTestSeams{}), req)
+		attempt := requireAdopted(t, admitted)
 		after := time.Now().UTC()
 
 		require.Equal(t, req.AttemptID, attempt.AttemptID)
@@ -388,6 +389,7 @@ func TestASelfTestOfATryIsAdoptedForAQuorumThatContainsTheNode(t *testing.T) {
 		require.True(t, found)
 		require.Equal(t, slices.SortedFunc(slices.Values(quorum), ids.SignerID.Compare), stored.Quorum,
 			"the quorum is not stored as a set in id order")
+		require.Equal(t, stored.Quorum, admitted.Quorum, "the adoption names another quorum than it stored")
 		require.Equal(t, trial.try.attemptID, stored.TryAttemptID)
 		require.Equal(t, req.Challenge, stored.RequestBytes)
 
@@ -424,6 +426,8 @@ func TestARepeatedRequestIsAnsweredFromItsRow(t *testing.T) {
 
 	repeated := admitTest(t, selfTests, again)
 	require.Equal(t, first, requireAdopted(t, repeated), "a repeat is not the stored row")
+	require.Equal(t, slices.SortedFunc(slices.Values(req.Quorum), ids.SignerID.Compare), repeated.Quorum,
+		"a repeat names the quorum in the frame's order rather than as stored")
 	require.Equal(t, rows, everyRow(t, trial.n), "a repeat changed a row")
 	require.Equal(t, 1, trial.started(t, trial.n))
 }

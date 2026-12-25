@@ -224,6 +224,8 @@ func (w *Worker) Terminate(ctx context.Context, reported pairing.ProtocolError) 
 // came from the party being audited and must not control whether audit validation
 // accepts the record. Record a mismatch at most once per attempt so replayed
 // aborts cannot cause unbounded database work on the MPC strand.
+// A mismatch about the self-test of a transfer try leaves the run alive too,
+// and records nothing.
 //
 // An attempt this process holds no live binding for -- unknown to it,
 // already ended, or a repeat of an abort already applied -- answers with
@@ -240,6 +242,13 @@ func (w *Worker) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
 
 	binding := live.binding
 	if binding.AccountID != abort.AccountID || binding.AccountManifestHash != abort.AccountManifestHash {
+		if binding.OfTry {
+			// A self-test of a transfer try records no evidence: the new
+			// holder of a seat holds no account row to file it under, and
+			// an abort of a try records none either.
+			return nil
+		}
+
 		// Claim before writing: a failed write loses this record, rather than
 		// allowing an untrusted peer to trigger unlimited failing transactions.
 		// The recorded subject and hash come from the local binding.

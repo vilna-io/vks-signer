@@ -51,6 +51,7 @@ type frameWindow struct {
 	taken    []time.Time
 }
 
+//nolint:unparam // each window's interval is its own constant; that they agree today is no rule.
 func newFrameWindow(budget int, interval time.Duration) *frameWindow {
 	return &frameWindow{mu: sync.Mutex{}, budget: budget, interval: interval, taken: make([]time.Time, 0, budget)}
 }

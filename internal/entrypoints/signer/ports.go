@@ -2,6 +2,7 @@ package signer
 
 import (
 	"context"
+	"time"
 
 	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/chain"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
 	"github.com/vilna-io/vks-signer/internal/domain/account"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
@@ -170,6 +172,67 @@ func (a transfersAdapter) Issue(
 
 func (a transfersAdapter) Restore(ctx context.Context, bundle pairing.RestoreBundle) (transfer.Outcome, error) {
 	return a.transfers.Restore(ctx, bundle) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+// trySelfTests is the self-tests of transfer tries as the announcement
+// responder's port: a request reaches the admission as the frame carried it,
+// and each answer comes back as the service gave it.
+type trySelfTests struct {
+	selfTests *transferservice.SelfTests
+}
+
+func (a trySelfTests) Admit(
+	ctx context.Context, req workersannouncementresponder.TrySelfTestRequest,
+) (workersannouncementresponder.TrySelfTestAdmission, error) {
+	admitted, err := a.selfTests.Admit(ctx, transferservice.SelfTestRequest{
+		AttemptID: req.AttemptID, Challenge: req.Challenge, Quorum: req.Quorum, DeadlineUnixMs: req.DeadlineUnixMs,
+	})
+
+	return workersannouncementresponder.TrySelfTestAdmission{
+		Attempt: admitted.Attempt, ParentExpiresAt: admitted.ParentExpiresAt, Quorum: admitted.Quorum,
+		Refusal: admitted.Refusal, Silent: admitted.Silent,
+	}, err //nolint:wrapcheck // the service's own wrapped error.
+}
+
+//nolint:revive // the attempt, its cap, whether it is stored, and the failure.
+func (a trySelfTests) Attempt(
+	ctx context.Context, attemptID ids.AttemptID,
+) (*account.Attempt, time.Time, bool, error) {
+	return a.selfTests.Attempt(ctx, attemptID) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+func (a trySelfTests) Begin(ctx context.Context, attemptID ids.AttemptID) error {
+	return a.selfTests.Begin(ctx, attemptID) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+func (a trySelfTests) Succeed(
+	ctx context.Context, attemptID ids.AttemptID, response artifact.Response,
+) (*account.Attempt, error) {
+	return a.selfTests.Succeed(ctx, attemptID, response) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+func (a trySelfTests) Fail(
+	ctx context.Context, attemptID ids.AttemptID, state account.AttemptState, code string,
+) (bool, error) {
+	return a.selfTests.Fail(ctx, attemptID, state, code) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+// adoptedAttempts is the attempts the relay answers for when this process
+// is not running them: the ceremony attempts first, then the self-tests of
+// transfer tries. A self-test never takes an id a ceremony attempt holds, so
+// an id both name was a ceremony's first, and its row is the one answered.
+type adoptedAttempts struct {
+	ceremonies workersannouncementresponder.AdoptedAttempts
+	selfTests  workersannouncementresponder.AdoptedAttempts
+}
+
+func (a adoptedAttempts) Attempt(ctx context.Context, attemptID ids.AttemptID) (*account.Attempt, bool, error) {
+	attempt, found, err := a.ceremonies.Attempt(ctx, attemptID)
+	if err != nil || found {
+		return attempt, found, err //nolint:wrapcheck // the service's own wrapped error.
+	}
+
+	return a.selfTests.Attempt(ctx, attemptID) //nolint:wrapcheck // the repository's own wrapped error.
 }
 
 // backupCustody is the custodian's recovery and material halves as the share

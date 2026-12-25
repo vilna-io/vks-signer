@@ -23,3 +23,4 @@ packages:
       Ceremonies:
       Transactions:
       AttemptExecution:
+      TrySelfTests:

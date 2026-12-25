@@ -119,11 +119,13 @@ type SelfTestRequest struct {
 
 // SelfTestAdmitted is what admitting a request came to. Attempt is the
 // self-test adopted now or stored before, with ParentExpiresAt, the cap of
-// every deadline of the attempt; nil when the request was refused, with
-// Refusal set, or is left unanswered, with Silent naming why.
+// every deadline of the attempt, and Quorum, the quorum it stores, sorted by
+// id; nil when the request was refused, with Refusal set, or is left
+// unanswered, with Silent naming why.
 type SelfTestAdmitted struct {
 	Attempt         *account.Attempt // adopted or stored; nil when refused or silent
 	ParentExpiresAt time.Time
+	Quorum          []ids.SignerID
 	Refusal         *transfer.Refusal
 	Silent          transfer.Reason
 }
@@ -423,7 +425,7 @@ func (s *SelfTests) answerStored(
 	}
 
 	var answered SelfTestAdmitted
-	answered.Attempt, answered.ParentExpiresAt = attempt, stored.ParentExpiresAt
+	answered.Attempt, answered.ParentExpiresAt, answered.Quorum = attempt, stored.ParentExpiresAt, stored.Quorum
 
 	return answered, nil
 }
@@ -886,7 +888,7 @@ func (s *SelfTests) put(ctx context.Context, r testRequest, judged testLook, now
 	}
 
 	var adopted SelfTestAdmitted
-	adopted.Attempt, adopted.ParentExpiresAt = attempt, parent
+	adopted.Attempt, adopted.ParentExpiresAt, adopted.Quorum = attempt, parent, judged.quorum
 
 	return adopted, nil
 }

@@ -225,7 +225,7 @@ func (w *Worker) endAttempt(
 	writeCtx, cancel := terminalContext(ctx)
 	defer cancel()
 
-	recorded, err := w.failNative(writeCtx, aborted.AttemptID, aborted.Kind, outcome.state, outcome.reason)
+	recorded, err := w.failNative(writeCtx, rowOf(aborted), outcome.state, outcome.reason)
 	if err != nil {
 		return none, err
 	}
@@ -245,12 +245,14 @@ func (w *Worker) endAttempt(
 //
 // The caller owns the registry reservation and defers its release. An unclassified
 // failure leaves the row untouched; a classified failure records a terminal
-// outcome. Both paths release only after this method finishes.
+// outcome, through the self-tests of transfer tries for one of a try (ofTry).
+// Both paths release only after this method finishes.
 func (w *Worker) refuseExecution(
 	ctx context.Context,
 	attempt *account.Attempt,
 	control announcement,
 	cause error,
+	ofTry bool,
 ) (*pairing.SignerFrame, error) {
 	outcome, classified := classifyExecution(cause)
 	if !classified {
@@ -275,7 +277,8 @@ func (w *Worker) refuseExecution(
 	// method exists to close: a refusal this signer sent about the same
 	// attempt, or a shutdown, can commit between that read and this write, and
 	// the Hub would then be told two different stories about one attempt.
-	recorded, err := w.failNative(writeCtx, attempt.AttemptID, attempt.Kind, outcome.state, outcome.reason)
+	recorded, err := w.failNative(writeCtx, attemptRow{attemptID: attempt.AttemptID, kind: attempt.Kind, ofTry: ofTry},
+		outcome.state, outcome.reason)
 	if err != nil {
 		return nil, err
 	}

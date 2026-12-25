@@ -455,6 +455,56 @@ func ProvideRestores(transfers *transferservice.Transfers) workersannouncementre
 	return transfersAdapter{transfers: transfers}
 }
 
+// ProvideSelfTestsParams composes the self-tests of transfer tries: the try
+// and the vault they run under, the kept holder's base and the new holder's
+// restored share they sign with, the self-tests and their count, the ceremony
+// attempts whose ids a self-test never takes, and the attempts this process
+// runs, which a live self-test is never expired under.
+func ProvideSelfTestsParams(
+	manager *postgres.Manager,
+	vaults *postgres.VaultRepo,
+	versions *postgres.VaultVersionRepo,
+	accounts *postgres.AccountRepo,
+	materials *postgres.MaterialRepo,
+	certificates *postgres.CertificateRepo,
+	histories *postgres.HistoryRepo,
+	tries *postgres.TransferRepo,
+	selfTests *postgres.SelfTestRepo,
+	ceremonies *postgres.CeremonyAttemptRepo,
+	live transferservice.LiveAttempts,
+	custodian *keyprotector.SignerCustodian,
+	now func() time.Time,
+) transferservice.SelfTestsParams {
+	return transferservice.SelfTestsParams{
+		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Materials: materials,
+		Certificates: certificates, Histories: histories, Tries: tries, Restores: tries,
+		SelfTests: selfTests, Lifecycle: selfTests, Ceremonies: ceremonies, Live: live,
+		Signer: custodian, Now: now,
+	}
+}
+
+// ProvideSelfTestLive hands the self-tests the process's registry of live
+// attempts: whether a self-test runs here, and the deadline its lease is
+// held to.
+func ProvideSelfTestLive(relay *workersannouncementresponder.Relay) transferservice.LiveAttempts {
+	return relay
+}
+
+// ProvideTrySelfTests binds the self-tests of transfer tries to the
+// announcement responder's port.
+func ProvideTrySelfTests(selfTests *transferservice.SelfTests) workersannouncementresponder.TrySelfTests {
+	return trySelfTests{selfTests: selfTests}
+}
+
+// ProvideAdoptedAttempts joins the two kinds of attempt row the relay answers
+// for when this process does not run the attempt: the ceremony attempts
+// and the self-tests of transfer tries, the ceremony first.
+func ProvideAdoptedAttempts(
+	ceremonies *accountservice.Ceremonies, selfTests *postgres.SelfTestRepo,
+) workersannouncementresponder.AdoptedAttempts {
+	return adoptedAttempts{ceremonies: ceremonies, selfTests: selfTests}
+}
+
 // ProvideRestoreAnnounced tells the announcement responder whether the hello
 // announces share restore: a certificate of an account the node never
 // admitted is kept as history only then.

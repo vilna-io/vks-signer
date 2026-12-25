@@ -231,12 +231,14 @@ func (r *Relay) Stop() {
 	r.withdrawAttachment(nil)
 }
 
-// AbortedAttempt names a live attempt this process ended: the two axes the
-// caller needs to move its row to a terminal state. The row itself is the
-// persisting service's, not the registry's.
+// AbortedAttempt names a live attempt this process ended: what the caller
+// needs to move its row to a terminal state -- its id, its kind and whether it
+// is the self-test of a transfer try, whose row is the try's. The row itself
+// is the persisting service's, not the registry's.
 type AbortedAttempt struct {
 	AttemptID ids.AttemptID
 	Kind      account.AttemptKind
+	OfTry     bool
 }
 
 // AbortNativeAttempts ends every live computation and reports which attempts
@@ -287,10 +289,7 @@ func (r *Relay) AbortNativeAttempts() []*AbortedAttempt {
 		attempt.lease.Stop()
 		attempt.cancel()
 
-		aborted = append(aborted, &AbortedAttempt{
-			AttemptID: attempt.binding.AttemptID,
-			Kind:      attempt.binding.Kind,
-		})
+		aborted = append(aborted, abortedOf(attempt.binding))
 	}
 
 	return aborted
@@ -330,7 +329,31 @@ func (r *Relay) Abort(attemptID ids.AttemptID) *AbortedAttempt {
 	attempt.lease.Stop()
 	attempt.cancel()
 
-	return &AbortedAttempt{AttemptID: attempt.binding.AttemptID, Kind: attempt.binding.Kind}
+	return abortedOf(attempt.binding)
+}
+
+// abortedOf names the attempt of binding as ended.
+func abortedOf(binding mpc.AttemptBinding) *AbortedAttempt {
+	return &AbortedAttempt{AttemptID: binding.AttemptID, Kind: binding.Kind, OfTry: binding.OfTry}
+}
+
+// Registered reports whether this process runs the attempt: a live run is
+// registered from its Open until its release or abort.
+func (r *Relay) Registered(attemptID ids.AttemptID) bool {
+	_, live := r.attemptFor(attemptID)
+
+	return live
+}
+
+// LiveDeadline is the deadline the lease of the attempt's live run is held
+// to; false when this process runs no such attempt.
+func (r *Relay) LiveDeadline(attemptID ids.AttemptID) (time.Time, bool) {
+	attempt, live := r.attemptFor(attemptID)
+	if !live {
+		return time.Time{}, false
+	}
+
+	return time.UnixMilli(attempt.deadline()).UTC(), true
 }
 
 // Open registers an attempt over a verified roster after a fresh persisted-state
