@@ -30,8 +30,11 @@ const SelfTestOperations = 4
 // holds it equal to). The count's life is the node's own, whatever
 // window the hub gave the try that took it, so a hub that opens tries with
 // short windows cannot end a count early and start a fresh one: SelfTestCap
-// holds per account and key epoch for this long. A count is never extended;
-// past its end it counts as none, and the expiry sweep deletes it.
+// holds per account and key epoch for this long. A manifest may be created
+// up to artifact.TransferMaxFutureSkewMs ahead of the node's clock, so a
+// try's window can outlast the count taken at its admission by at most that
+// much; a self-test in that tail starts a new count. A count is never
+// extended; past its end it counts as none, and the expiry sweep deletes it.
 const SelfTestCountLifetime = 30 * 24 * time.Hour
 
 // SelfTestCountEnd is the end of a count of self-tests first taken at

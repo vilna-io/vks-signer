@@ -112,8 +112,10 @@ func TestSelfTestCapCountsTheQuorumsThatContainTheNode(t *testing.T) {
 }
 
 // A count of self-tests lives exactly as long as the longest window a
-// transfer manifest may have, so no try's window outlasts the count it
-// starts.
+// transfer manifest may have. A manifest may be created up to the 5-minute
+// future-skew allowance ahead of the node's clock, so a try's window can
+// outlast the count it starts by at most that much; a self-test in that tail
+// starts a new count.
 func TestASelfTestCountLivesForTheLongestTransferWindow(t *testing.T) {
 	t.Parallel()
 
