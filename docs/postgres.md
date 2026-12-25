@@ -9,8 +9,8 @@ one-shot migrator before starting the worker and API.
 
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
-| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Reads the public columns of recovery keys and verified announcements, backup accounts, rounds and their key sets, and which copies are held by hash. Cannot read `key_material`, a sealed recovery key, an announcement's bytes, a copy's bytes or the backup pins, and has no privilege on the transfer tables (`account_history`, `transfer_tries`, `transfer_answers`, `restored_shares`). |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, stores once the acceptances of a vault's first version, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. For transfers it stores the history of accounts it holds no state of, stores, replaces and deletes transfer tries and writes and clears their restore attestation, stores the issuer's answers, and stores and deletes restored shares. Cannot insert or update manager verdicts or revocations, update or delete a recovery key, delete a history row or an answer on its own, or update an answer or a restored share. |
+| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Reads the public columns of recovery keys and verified announcements, backup accounts, rounds and their key sets, and which copies are held by hash. Cannot read `key_material`, a sealed recovery key, an announcement's bytes, a copy's bytes or the backup pins, and has no privilege on the transfer tables (`account_history`, `transfer_tries`, `transfer_answers`, `restored_shares`, `own_public_shares`, `transfer_self_tests`, `transfer_self_test_counts`). |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, stores once the acceptances of a vault's first version, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. For transfers it stores the history of accounts it holds no state of, stores, replaces and deletes transfer tries and writes and clears their restore and key attestations, stores the issuer's answers, stores and deletes restored shares, caches its own public share of an account and key epoch, adopts the self-tests of tries and moves them through their lifecycle, and takes, starts again and deletes their counts. Cannot insert or update manager verdicts or revocations, update or delete a recovery key, delete a history row, an answer or a self-test on its own, update an answer or a restored share, or rewrite or delete a cached own public share. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -259,8 +259,49 @@ the first only for a certificate it verified, and produces the second when
 it seals its own rebuilt share. A refusal names one of the issuer's seven
 refusal codes.
 
+Migration 000036 adds the key attestation of a try to `transfer_tries`:
+three columns for its canonical bytes (at most 2048), its signature (64
+bytes) and the time it was stored. The check
+`transfer_tries_key_attestation_shape_check` holds that all three are set or
+none, and that a try of role `new` holds one only beside its restore
+attestation. The signer capability has UPDATE on the three columns. Its down
+refuses while any try holds a key attestation, since the Hub holds its bytes
+and a signature made again would differ from them.
+
+Migration 000037 adds `own_public_shares`, the public part of the node's own
+share of an account at a key epoch (33 bytes), one row per account and key
+epoch, referencing `key_material` (`ON DELETE RESTRICT`). The signer
+capability has SELECT and INSERT: a row is never rewritten or deleted. Its
+down drops the table: the node reads the value from its share again when it
+needs it.
+
+Migration 000038 adds `transfer_self_tests`, the self-tests of transfer tries
+with the lifecycle of a ceremony attempt of kind activation, and
+`transfer_self_test_counts`, the count of self-tests per account and key
+epoch. A self-test references its try and is deleted with it (`ON DELETE
+CASCADE`). Its primary key is its attempt id; `transfer_self_tests_quorum_key`
+keeps one self-test per try and quorum, and the partial unique index
+`transfer_self_tests_one_live_per_try` at most one `pending` or `running` per
+try. Named checks hold the quorum to one to five ids, the challenge to 1 to
+1024 bytes, the response to at most 4096 bytes, the lifecycle's shape, and
+the deadline to at most `parent_expires_at`. A count is at most 320, has no
+reference to tries or accounts, and outlives the tries it counted; the index
+`transfer_self_test_counts_expiry_idx` serves the expiry sweep. The signer
+capability has SELECT and INSERT on `transfer_self_tests` and UPDATE on its
+lifecycle columns only, with no DELETE, and SELECT, INSERT, DELETE and UPDATE
+of `started`, `expires_at` and `updated_at` on `transfer_self_test_counts`.
+Its down drops both tables: a self-test is disposable, and the Hub mints
+another.
+
+Migration 000039 replaces `audit_events_transfer_payload_idx` with
+`audit_events_once_payload_idx`, a partial index over the type and payload
+hash of the `restore_part_issued`, `share_restored`,
+`account_refused_max_accounts` and `transfer_key_attested` events, which
+serves the check that appends each of these facts once. Its down restores
+the earlier index; an index holds no data.
+
 Where the bundled update script is not used, upgrade to migrations 000033 to
-000035 the same way: stop the API and the signer, apply the migrations,
+000039 the same way: stop the API and the signer, apply the migrations,
 start the signer, then the API.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion
