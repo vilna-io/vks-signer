@@ -15,6 +15,10 @@
 // version. As a seat's new holder it answers the bundle of its try with a
 // signed attestation: the share it rebuilt from a copy and parts it verified
 // against its own facts, held sealed with the try, or why it could not.
+// Beside a rebuilt share it stores, in the same unit, its key attestation
+// of origin restored, which answers the try's next manifest and every
+// repeat byte for byte; a refusal stores none, and a later share of the
+// account clears both attestations of the try whose share it replaces.
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own

@@ -193,9 +193,9 @@ func (s *steppedVaults) GetLockByVaultID(ctx context.Context, vaultID ids.VaultI
 
 // The key attestation's unit takes the vault row and then the try row, as
 // the abort of the same try does. Held after its vault lock until the abort
-// is seen waiting on it, both finish and the abort deletes the attested try; held
-// before its vault lock until the abort finished, the unit finds the try
-// gone and answers try_gone. Neither order deadlocks.
+// is seen waiting on it, both finish and the abort deletes the attested
+// try; held before its vault lock until the abort finished, the unit finds
+// the try gone and answers try_gone. Neither order deadlocks.
 func TestAKeyAttestationAndATryAbortBothFinish(t *testing.T) {
 	t.Parallel()
 

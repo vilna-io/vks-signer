@@ -18,7 +18,7 @@ import (
 // parts from their own stores; the hub's bundle carries A's stored copy, the
 // base certificate, the two parts and the round's recovery key
 // announcements; N restores L's seat, attests the share the base records
-// for the seat, holds it sealed, and signs with it together with A under the
+// for the seat and the share's key, holds it sealed, and signs with it together with A under the
 // version that seats N.
 func TestANewHolderRestoresItsSeatEndToEnd(t *testing.T) {
 	t.Parallel()
@@ -35,6 +35,8 @@ func TestANewHolderRestoresItsSeatEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, r.recordShare(t), attestation.OwnPublicShare, "the share is not the one the base records")
 	require.Equal(t, lost, attestation.OwnPublicShare, "the share is not the one L held")
+	require.Equal(t, lost, r.storedKeyAttestation(t, 1).OwnPublicShare,
+		"the key attestation does not name the share L held")
 
 	share, found := restoredShareOf(t, r.n, r.world.Account.ID)
 	require.True(t, found)
