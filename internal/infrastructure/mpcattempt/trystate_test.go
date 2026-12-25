@@ -548,7 +548,9 @@ func (failingDirectoryAttempts) Directory() (mpcattempt.Directory, error) { retu
 // lookup: the hub keeps the session but withholds the answer.
 type silentDirectoryAttempts struct{ recordingAttempts }
 
-func (silentDirectoryAttempts) Directory() (mpcattempt.Directory, error) { return silentDirectory{}, nil }
+func (silentDirectoryAttempts) Directory() (mpcattempt.Directory, error) {
+	return silentDirectory{}, nil
+}
 
 type silentDirectory struct{}
 
