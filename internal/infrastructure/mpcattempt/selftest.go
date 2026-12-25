@@ -122,11 +122,12 @@ func (e *Execution) RunActivationSelfTest(
 // (tryCommitted): the target version's holders, the try's manifest hash and
 // key epoch, and the try's share (tryShare) -- the active share of a holder
 // that keeps its seat, or the share a new holder restored in this try.
-// Nothing of the account row's own activation is read or written. The
-// session's signer set is admitted under the target version before the
-// share is opened, and the challenge is judged against the try before the
-// session starts, as RunActivationSelfTest orders them. Release is returned
-// as RunActivationSelfTest returns it.
+// Nothing of the account row's own activation is read or written. Every
+// check that needs no share opened runs before the share is opened
+// (trySession), the challenge among them, against the key this signer knows
+// without opening; the challenge is judged again with the opened share's
+// key before the session starts. Release is returned as
+// RunActivationSelfTest returns it.
 func (e *Execution) RunTrySelfTest(
 	ctx context.Context, request mpc.ActivationRequest,
 ) (mpc.ActivationResult, func(), error) {
@@ -142,7 +143,7 @@ func (e *Execution) RunTrySelfTest(
 		return none, nil, err
 	}
 
-	session, descriptor, err := e.trySession(ctx, committed, try, self.SignerID, request.Quorum)
+	session, descriptor, err := e.trySession(ctx, committed, try, self.SignerID, request)
 	if err != nil {
 		return none, nil, err
 	}
@@ -155,12 +156,9 @@ func (e *Execution) RunTrySelfTest(
 	// The share's lifetime is this call's, whichever way it returns.
 	defer share.Zero()
 
-	subject := selfTestSubject{
-		accountID:    try.AccountID,
-		manifestHash: committed.accountManifestHash,
-		keyEpoch:     try.KeyEpoch,
-		publicKey:    held.publicKey,
-	}
+	// Judged again with the key read from the opened share: a new holder's
+	// key is the share's own.
+	subject := trySubject(committed, try, held.publicKey)
 
 	err = challengeAnswerable(request.Challenge, committed.account.Protocol.Suite, subject)
 	if err != nil {
@@ -201,20 +199,22 @@ func (e *Execution) RunTrySelfTest(
 	return mpc.ActivationResult{Attestation: attestation, QuorumSignature: quorumSignature}, release, nil
 }
 
-// trySession admits the hub's quorum for the self-test of a transfer try
-// under the try's target version (admitSession), once the target is known to
-// seat this signer on the try's seat (onOwnSeat), and reports the descriptor
-// the try's manifest runs under (runnable). It runs before this signer's
-// share is opened, as RunActivationSelfTest admits its quorum.
+// trySession makes every check of the self-test of a transfer try that needs
+// no share opened: the target seats this signer on the try's seat
+// (onOwnSeat), the hub's quorum is admitted under the target version
+// (admitSession), the try's manifest runs in this build (runnable), and the
+// challenge names the try and the key this signer knows the try's share
+// holds (knownKey, challengeAnswerable). It reports the admitted session and
+// the descriptor.
 func (e *Execution) trySession(
-	ctx context.Context, committed commitment, try *transfer.Try, self ids.SignerID, quorum []ids.SignerID,
+	ctx context.Context, committed commitment, try *transfer.Try, self ids.SignerID, request mpc.ActivationRequest,
 ) (admittedSession, mpc.Descriptor, error) {
 	err := onOwnSeat(committed, try, self)
 	if err != nil {
 		return admittedSession{}, mpc.Descriptor{}, err
 	}
 
-	session, err := e.admitSession(ctx, committed, quorum)
+	session, err := e.admitSession(ctx, committed, request.Quorum)
 	if err != nil {
 		return admittedSession{}, mpc.Descriptor{}, err
 	}
@@ -224,7 +224,28 @@ func (e *Execution) trySession(
 		return admittedSession{}, mpc.Descriptor{}, err
 	}
 
+	known, err := e.knownKey(ctx, try)
+	if err != nil {
+		return admittedSession{}, mpc.Descriptor{}, err
+	}
+
+	err = challengeAnswerable(request.Challenge, committed.account.Protocol.Suite, trySubject(committed, try, known))
+	if err != nil {
+		return admittedSession{}, mpc.Descriptor{}, err
+	}
+
 	return session, descriptor, nil
+}
+
+// trySubject is the subject of the self-test of try: its account, manifest
+// hash and key epoch, with publicKey.
+func trySubject(committed commitment, try *transfer.Try, publicKey []byte) selfTestSubject {
+	return selfTestSubject{
+		accountID:    try.AccountID,
+		manifestHash: committed.accountManifestHash,
+		keyEpoch:     try.KeyEpoch,
+		publicKey:    publicKey,
+	}
 }
 
 // onOwnSeat refuses a transfer try whose target version does not seat this

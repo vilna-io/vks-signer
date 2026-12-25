@@ -38,16 +38,18 @@ import (
 // run judged and opened, and what became of the opened share.
 
 // tryVault is the vault with its try: the try's manifest, the account key,
-// party 0's material rows by key epoch and N's restored share.
+// party 0's material rows by key epoch, N's restored share and the key
+// attestation N stored with it.
 type tryVault struct {
-	live      *mpcVault
-	newcomer  *mpcParty
-	manifest  artifacts.AccountManifest
-	target    vault.Version
-	attemptID ids.AttemptID
-	key       []byte
-	materials map[int64]*account.Material
-	restored  *transfer.RestoredShare
+	live           *mpcVault
+	newcomer       *mpcParty
+	manifest       artifacts.AccountManifest
+	target         vault.Version
+	attemptID      ids.AttemptID
+	key            []byte
+	materials      map[int64]*account.Material
+	restored       *transfer.RestoredShare
+	keyAttestation *transfer.Signed
 }
 
 func newTryVault(t *testing.T) *tryVault {
@@ -93,7 +95,36 @@ func newTryVault(t *testing.T) *tryVault {
 		Sealed: sealedOf("the restored share"), OwnPublicShare: nil, StoredAt: live.now,
 	}
 
+	fixture.keyAttestation = fixture.restoredKeyAttestation(t, accountKey)
+
 	return fixture
+}
+
+// restoredKeyAttestation is the key attestation N signs of its restored
+// share, naming the base's key.
+func (v *tryVault) restoredKeyAttestation(t *testing.T, accountKey *secp256k1.PrivateKey) *transfer.Signed {
+	t.Helper()
+
+	chainAccount, err := chain.NewAccount(v.live.account.AddressFormat, v.key)
+	require.NoError(t, err)
+
+	family, err := executionChains.ForFormat(v.live.account.AddressFormat)
+	require.NoError(t, err)
+
+	address, err := family.DeriveAddress(chainAccount)
+	require.NoError(t, err)
+
+	signed, err := v.newcomer.SignKeyAttestation(t.Context(), artifacts.KeyAttestation{
+		Version: artifacts.KeyAttestationVersion, AccountID: v.live.accountID.UUID(),
+		AccountManifestHash: v.manifest.Hash(), KeyEpoch: 1, AttemptID: v.attemptID.UUID(), PublicKey: v.key,
+		Address: address, SignerID: v.newcomer.signerID.UUID(), Seat: v.seatOf(v.newcomer),
+		OwnPublicShare: accountKey.PubKey().SerializeCompressed(), Origin: artifacts.KeyOriginRestored,
+		BaseCertificateHash: driftedHash, IdentityPublicKey: nil, CreatedAtUnixMs: v.live.now.UnixMilli(),
+		IdentitySignature: nil,
+	})
+	require.NoError(t, err)
+
+	return &transfer.Signed{Canonical: signed.Canonical, IdentitySignature: signed.IdentitySignature}
 }
 
 // material is party 0's row of the account at keyEpoch in state.
@@ -120,14 +151,21 @@ func (v *tryVault) seatOf(party *mpcParty) string {
 	return seat
 }
 
-// try is the try as party stores it in role.
+// try is the try as party stores it in role: a new holder's holds the key
+// attestation of its restored share.
 func (v *tryVault) try(party *mpcParty, role transfer.Role) *transfer.Try {
-	return &transfer.Try{
+	try := &transfer.Try{
 		AccountID: v.live.accountID, KeyEpoch: 1, VaultID: v.live.vaultID, AttemptID: v.attemptID,
 		Manifest: v.manifest.Canonical(), ManifestHash: v.manifest.Hash(), TargetHash: v.target.VaultHash,
 		BaseCertificateHash: driftedHash, BaseKeyEpoch: 0, Role: role, OwnSeat: v.seatOf(party),
 		ExpiresAt: v.live.now.Add(time.Hour), AdmittedAt: v.live.now,
 	}
+
+	if role == transfer.RoleNew {
+		try.KeyAttestation = v.keyAttestation
+	}
+
+	return try
 }
 
 // selfTest is an adopted self-test of the try and its request for quorum.
@@ -241,11 +279,13 @@ type tryRun struct {
 	execution *mpcattempt.Execution
 }
 
-// tryDoubles are what a tryRun may be built with in place of the defaults.
+// tryDoubles are what a tryRun may be built with in place of the defaults;
+// bend, when set, changes the try the run reads.
 type tryDoubles struct {
 	backend  mpcattempt.MPC
 	attempts mpcattempt.Attempts
 	identity mpcattempt.Attestor
+	bend     func(try *transfer.Try)
 }
 
 // run builds party's execution of the try in role.
@@ -254,6 +294,10 @@ func (v *tryVault) run(party *mpcParty, role transfer.Role, doubles tryDoubles) 
 	lookups := &atomic.Int64{}
 
 	tries := memoryTries{try: v.try(party, role), restored: nil}
+	if doubles.bend != nil {
+		doubles.bend(tries.try)
+	}
+
 	if role == transfer.RoleNew {
 		tries.restored = v.restored
 	}
@@ -396,6 +440,8 @@ type scriptedBackend struct {
 
 	signErr      error
 	publicKeyErr error
+	// publicKey, when set, is the key the opened share holds.
+	publicKey []byte
 }
 
 func (b scriptedBackend) SignDigests(
@@ -415,6 +461,10 @@ func (b scriptedBackend) SignDigests(
 func (b scriptedBackend) PublicKey(ctx context.Context, suite protocol.Suite, material mpc.Material) ([]byte, error) {
 	if b.publicKeyErr != nil {
 		return nil, b.publicKeyErr
+	}
+
+	if b.publicKey != nil {
+		return b.publicKey, nil
 	}
 
 	return b.recordingBackend.PublicKey(ctx, suite, material)
@@ -453,19 +503,23 @@ func (a cancelledAttempts) Open(
 }
 
 // The share a self-test of a try opens is zeroed whichever way the run ends
-// after the open: a session that succeeds, a challenge refused, a roster
-// that cannot be resolved, a session that fails or whose lease ended, a key
-// the library cannot read, and an attestation the custodian refuses to sign.
+// after the open: a session that succeeds, an opened share whose key is not
+// the challenge's, a roster that cannot be resolved, a session that fails or
+// whose lease ended, a key the library cannot read, and an attestation the
+// custodian refuses to sign. A challenge naming a key other than the one the
+// node knows without opening is refused before anything is opened.
 func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 	t.Parallel()
 
 	type exit struct {
 		name          string
 		roles         []transfer.Role
-		doubles       func(fixture *tryVault) tryDoubles
+		doubles       func(t *testing.T, fixture *tryVault) tryDoubles
 		otherKey      bool
 		refuseAttests bool
 		err           error
+		// opens is how many shares the run opens.
+		opens int
 	}
 
 	both := []transfer.Role{transfer.RoleKept, transfer.RoleNew}
@@ -480,29 +534,52 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 	}
 
 	exits := []exit{
-		{name: "a session that succeeds", roles: both, err: nil},
+		{name: "a session that succeeds", roles: both, err: nil, opens: 1},
 		{name: "a challenge naming another key", roles: both, otherKey: true, err: errorz.CeremonyPublicKeyMismatch},
-		{name: "a roster that cannot be resolved", roles: both, err: errDirectory,
-			doubles: func(fixture *tryVault) tryDoubles {
+		{
+			name: "an opened share holding another key", roles: []transfer.Role{transfer.RoleNew},
+			err: errorz.CeremonyPublicKeyMismatch, opens: 1,
+			doubles: func(t *testing.T, fixture *tryVault) tryDoubles {
+				t.Helper()
+
+				return tryDoubles{backend: scriptedBackend{
+					recordingBackend: recordingBackend{into: newRecorder(), key: fixture.key}, publicKey: otherKey(t),
+				}}
+			},
+		},
+		{name: "a roster that cannot be resolved", roles: both, err: errDirectory, opens: 1,
+			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
 				return tryDoubles{attempts: failingDirectoryAttempts{registry(fixture)}}
 			}},
 		{
-			name:    "a failed session",
-			roles:   both,
-			err:     errSession,
-			doubles: func(fixture *tryVault) tryDoubles { return tryDoubles{backend: backend(fixture, errSession, nil)} },
+			name:  "a failed session",
+			roles: both,
+			err:   errSession,
+			opens: 1,
+			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
+				return tryDoubles{backend: backend(fixture, errSession, nil)}
+			},
 		},
-		{name: "a session whose lease ended", roles: both, err: context.Canceled,
-			doubles: func(fixture *tryVault) tryDoubles {
+		{name: "a session whose lease ended", roles: both, err: context.Canceled, opens: 1,
+			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
 				return tryDoubles{backend: backend(fixture, nil, nil), attempts: cancelledAttempts{registry(fixture)}}
 			}},
 		{
-			name:    "a key the library cannot read",
-			roles:   []transfer.Role{transfer.RoleNew},
-			err:     errPublicKey,
-			doubles: func(fixture *tryVault) tryDoubles { return tryDoubles{backend: backend(fixture, nil, errPublicKey)} },
+			name:  "a key the library cannot read",
+			roles: []transfer.Role{transfer.RoleNew},
+			err:   errPublicKey,
+			opens: 1,
+			doubles: func(_ *testing.T, fixture *tryVault) tryDoubles {
+				return tryDoubles{backend: backend(fixture, nil, errPublicKey)}
+			},
 		},
-		{name: "an attestation the custodian refuses to sign", roles: both, refuseAttests: true, err: errAttest},
+		{
+			name:          "an attestation the custodian refuses to sign",
+			roles:         both,
+			refuseAttests: true,
+			err:           errAttest,
+			opens:         1,
+		},
 	}
 
 	for _, exit := range exits {
@@ -519,7 +596,7 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 
 				doubles := tryDoubles{}
 				if exit.doubles != nil {
-					doubles = exit.doubles(fixture)
+					doubles = exit.doubles(t, fixture)
 				}
 
 				if exit.refuseAttests {
@@ -540,7 +617,7 @@ func TestTheTrySelfTestZeroesTheShareOnEveryExit(t *testing.T) {
 					require.ErrorIs(t, err, exit.err)
 				}
 
-				require.Len(t, run.custody.taken(), 1, "the run did not open its share exactly once")
+				require.Len(t, run.custody.taken(), exit.opens, "the run opened another number of shares")
 				run.custody.requireZeroed(t)
 			})
 		}

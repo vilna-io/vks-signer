@@ -1320,7 +1320,7 @@ func TestARestoreFromALayoutOneCertificateComparesTheCopysShare(t *testing.T) {
 // For an account certified in the first layout, which records no own public
 // share for the seat, the restored key attestation names the copy's own
 // public share, the one the restore attestation carries.
-func TestALayoutOneRestoreAttestsTheCopysShareAsTheKeys(t *testing.T) {
+func TestARestoreOnALayoutOneBaseAttestsTheCopysOwnShare(t *testing.T) {
 	t.Parallel()
 
 	r := newRestoring(t, transfertest.LayoutOne)

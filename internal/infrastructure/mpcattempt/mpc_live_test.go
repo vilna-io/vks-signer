@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1046,9 +1048,16 @@ func TestTheAccountSelfTestIsUnchanged(t *testing.T) {
 			bent := live.challenge(adopted, results[0].Material.PublicKey)
 			refusal.bend(bent)
 
-			self.attempts.use(refusingTransport{t: t})
+			// A registry of the subtest's own, so a refusal that reached the
+			// wire would report here.
+			party := *self
+			party.attempts = &liveAttempts{
+				self: self.signerID, directory: live.directory, mu: sync.Mutex{}, transport: refusingTransport{t: t},
+				bindings: nil, opened: atomic.Int64{}, released: atomic.Int64{}, quiesced: atomic.Int64{},
+				directoryErr: nil,
+			}
 
-			_, _, err := live.execution(self).RunActivationSelfTest(t.Context(), mpc.ActivationRequest{
+			_, _, err := live.execution(&party).RunActivationSelfTest(t.Context(), mpc.ActivationRequest{
 				Attempt: adopted, Challenge: bent, Quorum: live.quorum(0, 1),
 			})
 			require.ErrorIs(t, err, refusal.err)
