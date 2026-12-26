@@ -23,6 +23,9 @@ var (
 	_ Attempts          = (*postgres.CeremonyAttemptRepo)(nil)
 	_ SelfTestLoss      = (*postgres.SelfTestRepo)(nil)
 	_ Certificates      = (*postgres.CertificateRepo)(nil)
+	_ Acceptances       = (*postgres.AcceptanceRepo)(nil)
+	_ VaultLocker       = (*postgres.VaultRepo)(nil)
+	_ OutermostManager  = (*postgres.Manager)(nil)
 	_ VersionReader     = (*postgres.VaultVersionRepo)(nil)
 	_ SettingsReader    = (*postgres.SettingsRepo)(nil)
 	_ Manager           = (*postgres.Manager)(nil)
@@ -60,6 +63,12 @@ func ProvideSelfTestLoss(repo *postgres.SelfTestRepo) SelfTestLoss { return repo
 func ProvideMaterials(repo *postgres.MaterialRepo) Materials { return repo }
 
 func ProvideCertificates(repo *postgres.CertificateRepo) Certificates { return repo }
+
+func ProvideAcceptances(repo *postgres.AcceptanceRepo) Acceptances { return repo }
+
+func ProvideVaultLocker(repo *postgres.VaultRepo) VaultLocker { return repo }
+
+func ProvideOutermostManager(manager *postgres.Manager) OutermostManager { return manager }
 
 // ProvideCertificateIdentity adapts the signer process's own custodian to the
 // ceremonies' signing port. Accepting a certificate is not a manager action,

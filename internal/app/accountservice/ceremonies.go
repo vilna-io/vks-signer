@@ -9,6 +9,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/vault"
 )
 
 // Ceremonies is the signer process's half of this package: everything a Hub
@@ -100,6 +101,28 @@ type Certificates interface {
 	) (*account.Certificate, bool, error)
 }
 
+// OutermostManager opens a read-write unit of its own and refuses a context
+// that already carries one: an acceptance is answered to the Hub once the unit
+// that stores it committed.
+type OutermostManager interface {
+	DoOutermost(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// VaultLocker takes a vault's row lock inside the open unit; false when the
+// node holds no row of the vault.
+type VaultLocker interface {
+	GetLockByVaultID(ctx context.Context, vaultID ids.VaultID) (*vault.Vault, bool, error)
+}
+
+// Acceptances is the node's acceptance of each account at its mark, one row
+// per account. GetLock and Raise run inside the unit that holds the account's
+// vault row.
+type Acceptances interface {
+	Get(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
+	GetLock(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
+	Raise(ctx context.Context, a account.Acceptance) (bool, error)
+}
+
 // CertificateIdentity is the narrowest identity capability accepting a
 // certificate needs: who this signer is, and one signature over the canonical
 // acceptance body. It cannot sign any other domain.
@@ -116,6 +139,9 @@ type CertificateIdentity interface {
 // Kind: worker-facing surface.
 type Ceremonies struct {
 	manager      Manager
+	outermost    OutermostManager
+	vaults       VaultLocker
+	acceptances  Acceptances
 	accounts     Accounts
 	epochs       Epochs
 	attempts     Attempts
@@ -131,7 +157,13 @@ type Ceremonies struct {
 // because eight positional parameters of five repository types is a call
 // nobody can read, and a transposed pair of them would compile.
 type CeremoniesParams struct {
-	Manager      Manager
+	Manager Manager
+	// Outermost, Vaults and Acceptances are what accepting a certificate
+	// stores under: a unit of its own, the account's vault row and its
+	// acceptance row.
+	Outermost    OutermostManager
+	Vaults       VaultLocker
+	Acceptances  Acceptances
 	Accounts     Accounts
 	Epochs       Epochs
 	Attempts     Attempts
@@ -149,6 +181,9 @@ type CeremoniesParams struct {
 func NewCeremonies(params CeremoniesParams) *Ceremonies {
 	return &Ceremonies{
 		manager:      params.Manager,
+		outermost:    params.Outermost,
+		vaults:       params.Vaults,
+		acceptances:  params.Acceptances,
 		accounts:     params.Accounts,
 		epochs:       params.Epochs,
 		attempts:     params.Attempts,

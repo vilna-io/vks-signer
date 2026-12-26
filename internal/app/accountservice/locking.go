@@ -14,6 +14,13 @@ import (
 // This file is one concern of the ceremony half: the ONE lock order every
 // attempt mutation takes — the account row first, the attempt row second — and
 // the attempt write that runs under it.
+//
+// The node-wide order these rows sit in is the vault row, the settings row,
+// the account row, then the rows below an account (its attempts, its transfer
+// tries and their leaf rows), then the account's acceptance row, then the
+// audit chain. Accepting a certificate is the one ceremony unit that takes the
+// vault row: it does so before the account row, and no unit here takes the
+// vault row after an account row.
 
 // accountIsLive is the row-locking gate shared by every ceremony door. It is
 // taken before an attempt insert, so adoption and Close serialize under READ

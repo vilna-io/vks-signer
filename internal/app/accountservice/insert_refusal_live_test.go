@@ -111,6 +111,8 @@ func TestAnAccountInsertRefusedByTheVaultIndexIsRefusedAsInProgress(t *testing.T
 }
 
 // staleCertificates hides the stored certificate from the first read by epoch.
+// An acceptance reads the certificate row first in its consistent read and
+// again in the unit that stores, so the unit sees the stored row.
 type staleCertificates struct {
 	*postgres.CertificateRepo
 
@@ -129,48 +131,72 @@ func (s *staleCertificates) GetByAccountIDAndKeyEpoch(
 	return s.CertificateRepo.GetByAccountIDAndKeyEpoch(ctx, accountID, keyEpoch)
 }
 
+// staleAcceptances hides the stored acceptance from the first plain read, as
+// staleCertificates hides the certificate: both rows are stored in one unit,
+// so a view taken before that unit committed misses both. The locked read of
+// the storing unit is not hidden.
+type staleAcceptances struct {
+	*postgres.AcceptanceRepo
+
+	served bool
+}
+
+func (s *staleAcceptances) Get(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error) {
+	if !s.served {
+		s.served = true
+
+		return nil, false, nil
+	}
+
+	return s.AcceptanceRepo.Get(ctx, accountID)
+}
+
 func (l *liveCeremonies) ceremoniesOverCertificates(
 	certificates accountservice.Certificates,
+	acceptances accountservice.Acceptances,
 ) *accountservice.Ceremonies {
-	return accountservice.NewCeremonies(accountservice.CeremoniesParams{
-		Manager:      l.manager,
-		Accounts:     postgres.NewAccountRepo(l.handle),
-		Epochs:       postgres.NewEpochRepo(l.handle),
-		Attempts:     postgres.NewCeremonyAttemptRepo(l.handle),
-		Materials:    postgres.NewMaterialRepo(l.handle),
-		Certificates: certificates,
-		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(l.handle), l.identity),
-		Identity:     l.identity,
-		Now:          liveNow,
+	return l.ceremoniesWith(func(params *accountservice.CeremoniesParams) {
+		params.Certificates = certificates
+		params.Acceptances = acceptances
 	})
 }
 
+// staleCeremonies is an acceptance that read before another one stored the
+// certificate of the epoch and its acceptance row.
+func (l *liveCeremonies) staleCeremonies() *accountservice.Ceremonies {
+	return l.ceremoniesOverCertificates(
+		&staleCertificates{CertificateRepo: postgres.NewCertificateRepo(l.handle)},
+		&staleAcceptances{AcceptanceRepo: postgres.NewAcceptanceRepo(l.handle)},
+	)
+}
+
 // A different certificate for an epoch whose certificate another acceptance
-// stored after this one read none is refused with the conflict code.
+// stored after this one read none is refused with the conflict code: the
+// storing unit judges the certificate row it reads under the locks, and the
+// mark rule is not reached.
 func TestACertificateLosingItsInsertToAnotherIsRefusedAsAConflict(t *testing.T) {
 	t.Parallel()
 
 	live := newLiveCeremonies(t)
 	seeded := live.seedAccount(t)
 
-	stored, err := live.ceremonies.Accept(t.Context(), live.certification(seeded, []byte("the first certificate")))
+	_, err := live.ceremonies.Accept(t.Context(), live.certification(seeded, []byte("the first certificate")))
 	require.NoError(t, err)
 
-	stale := live.ceremoniesOverCertificates(
-		&staleCertificates{CertificateRepo: postgres.NewCertificateRepo(live.handle)},
-	)
+	before := live.storedRows(t, seeded)
+	events := live.auditEvents(t)
 
-	_, err = stale.Accept(t.Context(), live.certification(seeded, []byte("another certificate")))
+	_, err = live.staleCeremonies().Accept(t.Context(), live.certification(seeded, []byte("another certificate")))
 
 	require.ErrorIs(t, err, errorz.AccountCertificateConflict)
-
-	after, _, err := live.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
-	require.NoError(t, err)
-	require.Equal(t, stored.AcceptanceBytes, after.AcceptanceBytes)
+	require.ErrorIs(t, err, account.ErrCertificateConflict)
+	require.Equal(t, before, live.storedRows(t, seeded), "a refused certificate changed the stored rows")
+	require.Equal(t, events, live.auditEvents(t))
 }
 
 // The same certificate accepted again after another acceptance stored it
-// converges on the stored row.
+// converges on the stored row: the acceptance signed outside the unit is
+// returned to no one, and nothing is written.
 func TestACertificateLosingItsInsertToItselfConverges(t *testing.T) {
 	t.Parallel()
 
@@ -181,14 +207,49 @@ func TestACertificateLosingItsInsertToItselfConverges(t *testing.T) {
 	stored, err := live.ceremonies.Accept(t.Context(), certification)
 	require.NoError(t, err)
 
-	stale := live.ceremoniesOverCertificates(
-		&staleCertificates{CertificateRepo: postgres.NewCertificateRepo(live.handle)},
-	)
+	before := live.storedRows(t, seeded)
+	events := live.auditEvents(t)
+	signatures := live.identity.acceptanceSignatures.Load()
 
-	again, err := stale.Accept(t.Context(), certification)
+	again, err := live.staleCeremonies().Accept(t.Context(), certification)
 
 	require.NoError(t, err)
 	require.Equal(t, stored.AcceptanceBytes, again.AcceptanceBytes)
+	require.Equal(t, stored.AcceptanceHash, again.AcceptanceHash)
+	require.Equal(t, signatures+1, live.identity.acceptanceSignatures.Load(),
+		"the acceptance that read a stale view was not signed once")
+	require.Equal(t, before, live.storedRows(t, seeded), "a converging acceptance wrote a row")
+	require.Equal(t, events, live.auditEvents(t), "a converging acceptance recorded an event")
+}
+
+// An acceptance row whose certificate row a view misses is a fault of the
+// node's own storage: the mark rule answers resend, which no writer leaves
+// behind, so nothing is signed, written or recorded.
+func TestAnAcceptanceRowWithoutItsCertificateRowIsAFault(t *testing.T) {
+	t.Parallel()
+
+	live := newLiveCeremonies(t)
+	seeded := live.seedAccount(t)
+	certification := live.certification(seeded, []byte("the certificate"))
+
+	_, err := live.ceremonies.Accept(t.Context(), certification)
+	require.NoError(t, err)
+
+	before := live.storedRows(t, seeded)
+	events := live.auditEvents(t)
+	signatures := live.identity.acceptanceSignatures.Load()
+
+	missing := live.ceremoniesOverCertificates(
+		&staleCertificates{CertificateRepo: postgres.NewCertificateRepo(live.handle)},
+		postgres.NewAcceptanceRepo(live.handle),
+	)
+
+	_, err = missing.Accept(t.Context(), certification)
+
+	require.ErrorIs(t, err, errorz.StorageFailure)
+	require.Equal(t, signatures, live.identity.acceptanceSignatures.Load(), "a fault signed an acceptance")
+	require.Equal(t, before, live.storedRows(t, seeded))
+	require.Equal(t, events, live.auditEvents(t))
 }
 
 // Key material already stored for an epoch is never replaced: an outcome that
@@ -230,17 +291,7 @@ func (staleSiblings) SelectOthersForKind(
 }
 
 func (l *liveCeremonies) ceremoniesOverAttempts(attempts accountservice.Attempts) *accountservice.Ceremonies {
-	return accountservice.NewCeremonies(accountservice.CeremoniesParams{
-		Manager:      l.manager,
-		Accounts:     postgres.NewAccountRepo(l.handle),
-		Epochs:       postgres.NewEpochRepo(l.handle),
-		Attempts:     attempts,
-		Materials:    postgres.NewMaterialRepo(l.handle),
-		Certificates: postgres.NewCertificateRepo(l.handle),
-		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(l.handle), l.identity),
-		Identity:     l.identity,
-		Now:          liveNow,
-	})
+	return l.ceremoniesWith(func(params *accountservice.CeremoniesParams) { params.Attempts = attempts })
 }
 
 // A fresh identifier that passed the sibling read and then lost the one live

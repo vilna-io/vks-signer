@@ -44,11 +44,13 @@ type liveCeremonies struct {
 	admissions *accountservice.Admissions
 	manager    *postgres.Manager
 	handle     postgres.Handle
+	database   *pgtest.Database
 	identity   *liveIdentity
 }
 
 type seededAccount struct {
 	accountID ids.AccountID
+	vaultID   ids.VaultID
 	manifest  artifacts.AccountManifest
 }
 
@@ -64,18 +66,7 @@ func newLiveCeremonies(t *testing.T) *liveCeremonies {
 
 	accounts := postgres.NewAccountRepo(handle)
 
-	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
-		Manager:      manager,
-		Accounts:     accounts,
-		Epochs:       postgres.NewEpochRepo(handle),
-		Attempts:     postgres.NewCeremonyAttemptRepo(handle),
-		Materials:    postgres.NewMaterialRepo(handle),
-		Certificates: postgres.NewCertificateRepo(handle),
-		Auditor:      auditor,
-		Identity:     identity,
-		SelfTests:    postgres.NewSelfTestRepo(handle),
-		Now:          liveNow,
-	})
+	ceremonies := accountservice.NewCeremonies(liveCeremoniesParams(manager, handle, identity))
 
 	// The admission door, real, because Admissions.Start runs it inside the
 	// ceremony transaction. Every account these tests start is seeded first, so
@@ -97,8 +88,41 @@ func newLiveCeremonies(t *testing.T) *liveCeremonies {
 		admissions: accountservice.NewAdmissions(manager, admission, ceremonies),
 		manager:    manager,
 		handle:     handle,
+		database:   database,
 		identity:   identity,
 	}
+}
+
+// liveCeremoniesParams are the ceremonies over the live database's own
+// repositories; a test that stages another view replaces one of them.
+func liveCeremoniesParams(
+	manager *postgres.Manager,
+	handle postgres.Handle,
+	identity *liveIdentity,
+) accountservice.CeremoniesParams {
+	return accountservice.CeremoniesParams{
+		Manager:      manager,
+		Outermost:    manager,
+		Vaults:       postgres.NewVaultRepo(handle),
+		Acceptances:  postgres.NewAcceptanceRepo(handle),
+		Accounts:     postgres.NewAccountRepo(handle),
+		Epochs:       postgres.NewEpochRepo(handle),
+		Attempts:     postgres.NewCeremonyAttemptRepo(handle),
+		Materials:    postgres.NewMaterialRepo(handle),
+		Certificates: postgres.NewCertificateRepo(handle),
+		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(handle), identity),
+		Identity:     identity,
+		SelfTests:    postgres.NewSelfTestRepo(handle),
+		Now:          liveNow,
+	}
+}
+
+// ceremoniesWith is the live ceremonies with the ports change replaces.
+func (l *liveCeremonies) ceremoniesWith(change func(*accountservice.CeremoniesParams)) *accountservice.Ceremonies {
+	params := liveCeremoniesParams(l.manager, l.handle, l.identity)
+	change(&params)
+
+	return accountservice.NewCeremonies(params)
 }
 
 // liveManifest is one admissible EVM account manifest. The vault hash names a
@@ -133,11 +157,46 @@ func liveManifest(accountID ids.AccountID) artifacts.AccountManifest {
 func (l *liveCeremonies) seedAccount(t *testing.T) seededAccount {
 	t.Helper()
 
+	vaultID := ids.VaultID(uuid.Must(uuid.NewV7()))
+	l.seedVault(t, vaultID)
+
+	return l.seedAccountIn(t, vaultID)
+}
+
+// seedVault stores the vault row an account's foundation names. It is seeded
+// in the invited state: the accepted shape carries the manager's signed
+// acceptance, which the ceremony layer never reads — the row exists because
+// the foreign key requires it. Its manifest decodes, because accepting a
+// certificate locks the row.
+func (l *liveCeremonies) seedVault(t *testing.T, vaultID ids.VaultID) {
+	t.Helper()
+
+	now := liveNow()
+	manifest := liveVaultManifest()
+	manifest.VaultID = vaultID.UUID()
+
+	_, err := postgres.NewVaultRepo(l.handle).Insert(t.Context(), &vault.Vault{
+		VaultID:    vaultID,
+		State:      vault.StateInvited,
+		VaultHash:  liveManifest(ids.AccountID(uuid.Nil)).VaultHash,
+		Manifest:   manifest,
+		ReceivedAt: now,
+		ExpiresAt:  now.Add(time.Hour),
+		CreatedAt:  now,
+		UpdatedAt:  now,
+	})
+	require.NoError(t, err)
+}
+
+// seedAccountIn seeds an account of a vault seedVault stored.
+func (l *liveCeremonies) seedAccountIn(t *testing.T, vaultID ids.VaultID) seededAccount {
+	t.Helper()
+
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 	manifest := liveManifest(accountID)
-	seeded := seededAccount{accountID: accountID, manifest: manifest}
+	seeded := seededAccount{accountID: accountID, vaultID: vaultID, manifest: manifest}
 
-	record, err := account.NewAccount(ids.VaultID(uuid.Must(uuid.NewV7())), manifest, liveNow())
+	record, err := account.NewAccount(vaultID, manifest, liveNow())
 	require.NoError(t, err)
 
 	now := liveNow()
@@ -150,29 +209,10 @@ func (l *liveCeremonies) seedAccount(t *testing.T) seededAccount {
 	}
 
 	// The by-account repository speaks only inside a transaction, the way the
-	// admission itself writes it. The vault row is seeded in the invited state:
-	// the accepted shape carries the manager's signed acceptance, which the
-	// ceremony layer never reads — the row exists because the account's
-	// foundation names it, and the foreign key enforces exactly that.
-	vaults := postgres.NewVaultRepo(l.handle)
+	// admission itself writes it.
 	accounts := postgres.NewAccountRepo(l.handle)
 
-	foundation := &vault.Vault{
-		VaultID:    record.VaultID,
-		State:      vault.StateInvited,
-		VaultHash:  manifest.VaultHash,
-		ReceivedAt: now,
-		ExpiresAt:  now.Add(time.Hour),
-		CreatedAt:  now,
-		UpdatedAt:  now,
-	}
-
 	err = l.manager.Do(t.Context(), func(ctx context.Context) error {
-		_, vaultErr := vaults.Insert(ctx, foundation)
-		if vaultErr != nil {
-			return vaultErr
-		}
-
 		inserted, _, insertErr := accounts.Create(ctx, record, epoch)
 		if insertErr != nil {
 			return insertErr
@@ -408,4 +448,31 @@ func (l *liveCeremonies) seedAttemptExpiring(
 	require.NoError(t, l.ceremonies.Begin(t.Context(), id))
 
 	return id
+}
+
+// storedRows is what the node keeps of an account's acceptances: how many
+// certificate rows it holds, the one of key epoch 0 and its acceptance row.
+type storedRows struct {
+	certificates int
+	certificate  *account.Certificate
+	acceptance   *account.Acceptance
+}
+
+func (l *liveCeremonies) storedRows(t *testing.T, seeded seededAccount) storedRows {
+	t.Helper()
+
+	var rows storedRows
+
+	err := l.database.Owner.QueryRow(t.Context(),
+		"SELECT count(*) FROM account_certificates WHERE account_id = $1", seeded.accountID.UUID(),
+	).Scan(&rows.certificates)
+	require.NoError(t, err)
+
+	rows.certificate, _, err = l.ceremonies.Certificate(t.Context(), seeded.accountID, 0)
+	require.NoError(t, err)
+
+	rows.acceptance, _, err = postgres.NewAcceptanceRepo(l.handle).Get(t.Context(), seeded.accountID)
+	require.NoError(t, err)
+
+	return rows
 }

@@ -113,6 +113,10 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	vaultVersions := announcementresponder2.ProvideVaultVersions(versions)
 	versionReader := announcementresponder2.ProvideVersionReader(vaultVersionRepo)
 	accountserviceManager := accountservice.ProvideManager(manager)
+	outermostManager := accountservice.ProvideOutermostManager(manager)
+	accountserviceVaultLocker := accountservice.ProvideVaultLocker(vaultRepo)
+	acceptanceRepo := postgres.NewAcceptanceRepo(handle)
+	acceptances := accountservice.ProvideAcceptances(acceptanceRepo)
 	accountRepo := postgres.NewAccountRepo(handle)
 	accounts := accountservice.ProvideAccounts(accountRepo)
 	epochRepo := postgres.NewEpochRepo(handle)
@@ -129,6 +133,9 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
+		Outermost:    outermostManager,
+		Vaults:       accountserviceVaultLocker,
+		Acceptances:  acceptances,
 		Accounts:     accounts,
 		Epochs:       epochs,
 		Attempts:     attempts,
@@ -301,6 +308,11 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	handle := ProvideHandle(pool)
 	manager := postgres.NewManager(handle)
 	accountserviceManager := accountservice.ProvideManager(manager)
+	outermostManager := accountservice.ProvideOutermostManager(manager)
+	vaultRepo := postgres.NewVaultRepo(handle)
+	vaultLocker := accountservice.ProvideVaultLocker(vaultRepo)
+	acceptanceRepo := postgres.NewAcceptanceRepo(handle)
+	acceptances := accountservice.ProvideAcceptances(acceptanceRepo)
 	accountRepo := postgres.NewAccountRepo(handle)
 	accounts := accountservice.ProvideAccounts(accountRepo)
 	epochRepo := postgres.NewEpochRepo(handle)
@@ -322,6 +334,9 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	v := ProvideClock()
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
+		Outermost:    outermostManager,
+		Vaults:       vaultLocker,
+		Acceptances:  acceptances,
 		Accounts:     accounts,
 		Epochs:       epochs,
 		Attempts:     attempts,

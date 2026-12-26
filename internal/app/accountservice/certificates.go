@@ -44,42 +44,222 @@ type Certification struct {
 // committed, never a fresh signature over the same claim. A DIFFERENT
 // certificate for the same epoch is refused — the table is append-only by
 // (account, epoch) and a second one is the Hub contradicting itself.
+//
+// The stored certificate row of the epoch decides first, whatever the mark;
+// without one the account's acceptance row decides by the mark rule. A
+// repeat is answered from one consistent read and takes no lock. A first
+// acceptance is signed outside any unit, so no lock is held across the
+// custodian; the unit that stores it then locks the vault row, the account
+// row and the acceptance row, judges again on what it reads there, and
+// stores the certificate row and the raised acceptance row together. A
+// signature the second judgement does not need is dropped unsent.
 func (c *Ceremonies) Accept(ctx context.Context, certification Certification) (*account.Certificate, error) {
+	settled, vaultID, err := c.judgeAcceptance(ctx, certification)
+	if err != nil {
+		return nil, werr.Wrapf(err, "accepting the account certificate")
+	}
+
+	if settled != nil {
+		return settled, nil
+	}
+
+	acceptance, err := c.signAcceptance(ctx, certification)
+	if err != nil {
+		return nil, werr.Wrapf(err, "accepting the account certificate")
+	}
+
 	var accepted *account.Certificate
 
-	err := c.manager.Do(ctx, func(ctx context.Context) error {
-		liveErr := c.accountIsLive(ctx, certification.AccountID)
-		if liveErr != nil {
-			return liveErr
-		}
+	err = c.outermost.DoOutermost(ctx, func(ctx context.Context) error {
+		var storeErr error
+		accepted, storeErr = c.storeAcceptance(ctx, vaultID, certification, acceptance)
 
-		stored, present, readErr := c.Certificate(ctx, certification.AccountID, certification.KeyEpoch)
-		if readErr != nil {
-			return readErr
-		}
-
-		if present {
-			var settleErr error
-			accepted, settleErr = settleCertificate(stored, certification)
-
-			return settleErr
-		}
-
-		acceptance, signErr := c.signAcceptance(ctx, certification)
-		if signErr != nil {
-			return signErr
-		}
-
-		var acceptErr error
-		accepted, acceptErr = c.commitAcceptance(ctx, certification, acceptance)
-
-		return acceptErr
+		return storeErr
 	})
 	if err != nil {
 		return nil, werr.Wrapf(err, "accepting the account certificate")
 	}
 
 	return accepted, nil
+}
+
+// judgeAcceptance reads, in one snapshot, the account row, the certificate
+// row of the epoch and the account's acceptance row, and judges them. It
+// answers the stored certificate when nothing is to be signed, and the
+// account's vault otherwise. The two rows are read in one snapshot because
+// every writer stores them in one unit: two statements under read committed
+// could see one without the other.
+func (c *Ceremonies) judgeAcceptance(
+	ctx context.Context,
+	certification Certification,
+) (*account.Certificate, ids.VaultID, error) {
+	var (
+		settled *account.Certificate
+		vaultID ids.VaultID
+	)
+
+	err := c.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		value, found, err := c.accounts.GetByAccountID(ctx, certification.AccountID)
+		if err != nil {
+			return werr.Wrapf(err, "reading the account projection")
+		}
+
+		if !found {
+			return werr.Wrapf(errorz.AccountNotFound, "this signer never admitted account %s", certification.AccountID)
+		}
+
+		if value.Terminated() {
+			return werr.Wrapf(errorz.AccountStateInvalid,
+				"account %s is terminal and runs no ceremony", certification.AccountID)
+		}
+
+		vaultID = value.VaultID
+
+		stored, acceptance, err := c.storedAcceptance(ctx, certification, c.acceptances.Get)
+		if err != nil {
+			return err
+		}
+
+		settled, _, err = judgeStored(stored, acceptance, certification)
+
+		return err
+	})
+	if err != nil {
+		return nil, ids.VaultID{}, werr.Wrapf(err, "judging the stored acceptance")
+	}
+
+	return settled, vaultID, nil
+}
+
+// storeAcceptance is the unit that stores a signed acceptance. The vault row
+// is locked first, as every unit that reads an account's certificate under
+// its vault does, then the account row and the acceptance row; the stored
+// rows are judged again under those locks.
+func (c *Ceremonies) storeAcceptance(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	certification Certification,
+	acceptance artifact.Signed,
+) (*account.Certificate, error) {
+	_, found, err := c.vaults.GetLockByVaultID(ctx, vaultID)
+	if err != nil {
+		return nil, werr.Wrapf(err, "locking the account's vault")
+	}
+
+	if !found {
+		// An account row names its vault by a foreign key.
+		return nil, werr.Wrapf(errorz.StorageFailure, "the vault of account %s is not stored", certification.AccountID)
+	}
+
+	err = c.accountIsLive(ctx, certification.AccountID)
+	if err != nil {
+		return nil, err
+	}
+
+	stored, mark, err := c.storedAcceptance(ctx, certification, c.acceptances.GetLock)
+	if err != nil {
+		return nil, err
+	}
+
+	settled, sign, err := judgeStored(stored, mark, certification)
+	if err != nil || !sign {
+		return settled, err
+	}
+
+	persisted, err := c.commitAcceptance(ctx, certification, acceptance)
+	if err != nil {
+		return nil, err
+	}
+
+	raised, err := c.acceptances.Raise(ctx, account.Acceptance{
+		AccountID:       certification.AccountID,
+		VaultID:         vaultID,
+		KeyEpoch:        keyEpochOf(persisted.KeyEpoch),
+		CertificateHash: persisted.CertificateHash,
+		Bytes:           persisted.AcceptanceBytes,
+		Hash:            persisted.AcceptanceHash,
+		AcceptedAt:      persisted.CreatedAt,
+	})
+	if err != nil {
+		return nil, werr.Wrapf(err, "raising the account's acceptance")
+	}
+
+	if !raised {
+		return nil, werr.Wrapf(errorz.StorageFailure,
+			"the acceptance of account %s raised no row", certification.AccountID)
+	}
+
+	return persisted, nil
+}
+
+// storedAcceptance reads the certificate row of the epoch and the account's
+// acceptance row, the latter through readAcceptance: a plain read in the
+// consistent read, a locking one in the unit that stores.
+func (c *Ceremonies) storedAcceptance(
+	ctx context.Context,
+	certification Certification,
+	readAcceptance func(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error),
+) (*account.Certificate, *account.Acceptance, error) {
+	stored, _, err := c.Certificate(ctx, certification.AccountID, certification.KeyEpoch)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	acceptance, _, err := readAcceptance(ctx, certification.AccountID)
+	if err != nil {
+		return nil, nil, werr.Wrapf(err, "reading the account's acceptance")
+	}
+
+	return stored, acceptance, nil
+}
+
+// judgeStored judges a certification against the stored certificate row of
+// its epoch and the account's acceptance row. It answers the stored
+// certificate when it is the same one, sign when the node may sign, and an
+// error otherwise.
+//
+// A certificate row decides whatever the mark: the hub repeats an account's
+// certificate after the node signed a later epoch, and the stored row
+// answers it. Every writer stores a certificate row with the acceptance row
+// at its epoch, and the migration that created the acceptance rows filled
+// them from the certificate rows, so an acceptance row absent or below a
+// stored certificate's epoch, or one at the mark without its certificate
+// row, is a fault of the node's own storage that no answer repairs.
+func judgeStored(
+	stored *account.Certificate,
+	acceptance *account.Acceptance,
+	certification Certification,
+) (*account.Certificate, bool, error) {
+	keyEpoch := keyEpochOf(certification.KeyEpoch)
+
+	if stored != nil {
+		if acceptance == nil || acceptance.KeyEpoch < keyEpoch {
+			return nil, false, werr.Wrapf(errorz.StorageFailure,
+				"account %s epoch %d carries a certificate without its acceptance row",
+				certification.AccountID, certification.KeyEpoch)
+		}
+
+		settled, err := settleCertificate(stored, certification)
+
+		return settled, false, err
+	}
+
+	verdict := account.JudgeAcceptance(acceptance, keyEpoch, certification.CertificateHash)
+	if verdict == account.AcceptanceVerdictSign {
+		return nil, true, nil
+	}
+
+	if verdict == account.AcceptanceVerdictResend {
+		return nil, false, werr.Wrapf(errorz.StorageFailure,
+			"account %s epoch %d carries an acceptance without its certificate row",
+			certification.AccountID, certification.KeyEpoch)
+	}
+
+	return nil, false, werr.Wrapf(
+		errors.Join(errorz.AccountCertificateConflict, account.ErrCertificateConflict),
+		"account %s epoch %d is not above the mark and is not the certificate accepted there",
+		certification.AccountID, certification.KeyEpoch,
+	)
 }
 
 // settleCertificate answers every situation in which nothing new is signed:
