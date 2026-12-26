@@ -552,7 +552,11 @@ func (s *SelfTests) judgeQuorum(
 // share_not_yet, unanswered, until its restore attestation is stored, or,
 // on an attested share, its key attestation; a refused restore, a try
 // without the key attestation of its share, and a restored share the node
-// holds for another try or none are no_restored_share.
+// holds for another try or none are no_restored_share. A refused restore
+// is no_restored_share even when the node holds an attested share for the
+// seat: a bundle the checks refuse is the try's own failure, and the share
+// an acceptance attests is not what a try's refusal can take away -- it
+// stays as it is, and the next try of the seat signs with it again.
 func (s *SelfTests) material(
 	ctx context.Context, try transfer.Try,
 ) (*artifacts.AccountCertificate, *SelfTestAdmitted, error) {

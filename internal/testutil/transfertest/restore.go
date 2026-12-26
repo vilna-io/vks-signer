@@ -128,7 +128,7 @@ func (w *World) Bundle(t *testing.T, r Restoration) pairing.RestoreBundle {
 }
 
 // roundHolders are the parties seated in the version of the vault's
-// lineage that copied was made under.
+// lineage that copied was made under, in the order of their signer ids.
 func (w *World) roundHolders(t *testing.T, copied pairing.SignedArtifact) []*Party {
 	t.Helper()
 
@@ -148,6 +148,8 @@ func (w *World) roundHolders(t *testing.T, copied pairing.SignedArtifact) []*Par
 			holders = append(holders, party)
 		}
 	}
+
+	slices.SortFunc(holders, compareParties)
 
 	return holders
 }

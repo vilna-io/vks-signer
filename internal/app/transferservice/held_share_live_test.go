@@ -1,12 +1,18 @@
 package transferservice_test
 
 import (
+	"bytes"
+	"crypto/rand"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/app/transferservice"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
@@ -78,6 +84,44 @@ func (s attestedSeat) requireShareKept(t *testing.T, want *transfer.RestoredShar
 	require.True(t, found, "the attested share is gone")
 	require.Equal(t, want, share, "the attested share changed")
 	require.Equal(t, 1, count(t, s.newcomer, "SELECT count(*) FROM restored_shares"))
+}
+
+// selfTestOf is the newcomer's answer to a fresh request of the self-test
+// of r on the first minimal quorum of the target that contains it, with an
+// honest challenge.
+func (s attestedSeat) selfTestOf(t *testing.T, r transfertest.Restoration) transferservice.SelfTestAdmitted {
+	t.Helper()
+
+	world := s.made.world
+
+	minimal, err := world.Current.AccessRule.MinimalQuorums()
+	require.NoError(t, err)
+
+	index := slices.IndexFunc(minimal, func(quorum accessrule.Quorum) bool {
+		return slices.Contains(quorum, s.newcomer.ID.UUID())
+	})
+	require.GreaterOrEqual(t, index, 0, "no quorum of the target contains the newcomer")
+
+	quorum := make([]ids.SignerID, len(minimal[index]))
+	for i, member := range minimal[index] {
+		quorum[i] = ids.SignerID(member)
+	}
+
+	nonce := make([]byte, activationNonceBytes)
+	_, err = rand.Read(nonce)
+	require.NoError(t, err)
+
+	attemptID := newAttemptID()
+	challenge := &artifacts.ActivationChallenge{
+		Version: artifacts.ActivationChallengeVersion, AccountID: world.Account.ID.UUID(),
+		AccountManifestHash: r.Manifest.Hash(), KeyEpoch: r.Manifest.KeyEpoch, AttemptID: attemptID.UUID(),
+		PublicKey: world.Account.Certificate.PublicKey, Nonce: nonce,
+	}
+
+	return admitTest(t, selfTestsOf(t, s.newcomer, selfTestSeams{}), transferservice.SelfTestRequest{
+		AttemptID: attemptID, Challenge: challenge.Canonical(), Quorum: quorum,
+		DeadlineUnixMs: time.Now().Add(selfTestDeadline).UnixMilli(),
+	})
 }
 
 // The manifest of a later try of the attested seat is answered with a key
@@ -240,4 +284,53 @@ func TestAnAttestedShareOfAnotherSeatIsNotUsed(t *testing.T) {
 	try := storedTry(t, held.newcomer, world.Account.ID, 2)
 	require.Nil(t, try.KeyAttestation)
 	require.Equal(t, events, keyAttestedEvents(t, held.newcomer))
+
+	// The try's self-test cannot reach the share either: it answers as a
+	// try that holds no share yet does.
+	requireTestSilent(t, held.selfTestOf(t, held.later), transfer.ReasonShareNotYet)
+}
+
+// A bundle the checks refuse fails its own try even when the node holds a
+// share an acceptance attests on the seat: the signed refusal is stored for
+// the try and its self-test is no_restored_share. The attested share stays
+// byte for byte, and a later try of the seat is answered with the restored
+// key attestation from it again.
+func TestARefusedBundleFailsItsTryAndLeavesTheAttestedShare(t *testing.T) {
+	t.Parallel()
+
+	held := newAttestedSeat(t)
+	world := held.made.world
+	transfers := world.Transfers(t, held.newcomer)
+
+	first := keyAttestationOf(t, world, held.newcomer, held.admitLater(t))
+	require.Equal(t, artifacts.KeyOriginRestored, first.Origin)
+
+	// A copy whose signature is not its holder's: the copy's check refuses
+	// it in a signed attestation.
+	bundle := world.Bundle(t, held.later)
+	bundle.Backup.IdentitySignature = bytes.Clone(bundle.Backup.IdentitySignature)
+	bundle.Backup.IdentitySignature[0] ^= 1
+
+	outcome, err := transfers.Restore(t.Context(), bundle)
+	require.NoError(t, err)
+	require.NotNil(t, outcome.Attestation, "the refusal was not signed")
+
+	attestation, err := artifacts.DecodeShareRestoreAttestation(outcome.Attestation.Canonical)
+	require.NoError(t, err)
+	require.Equal(t, artifacts.RestoreAttestationBackupInvalid, attestation.Refusal)
+
+	try := storedTry(t, held.newcomer, world.Account.ID, 2)
+	require.Equal(t, outcome.Attestation, try.Attestation, "the refusal was not stored for the try")
+	requireTestRefused(t, held.selfTestOf(t, held.later), transfer.ReasonNoRestoredShare)
+	held.requireShareKept(t, held.attested)
+
+	next := held.later
+	next.AttemptID = newAttemptID()
+	held.later = next
+
+	key := keyAttestationOf(t, world, held.newcomer, held.admitLater(t))
+	require.Equal(t, artifacts.KeyOriginRestored, key.Origin)
+	require.Equal(t, held.attested.OwnPublicShare, key.OwnPublicShare)
+	require.Equal(t, next.AttemptID.UUID(), key.AttemptID)
+	held.requireShareKept(t, held.attested)
 }
