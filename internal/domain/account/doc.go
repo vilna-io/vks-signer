@@ -11,8 +11,9 @@
 // ErrTransferEpochRefused. Class 3 here: ErrInvalidAttempt,
 // ErrInvalidEpoch, ErrInvalidMaterial (a constructor refused data the database
 // or transport already validated), ErrCertificateInvalid, ErrUncappedDeadline,
-// ErrReasonMismatch, and the ErrInvalid<Type> parse refusals of the generated
-// enums.
+// ErrReasonMismatch, ErrNoCertifiedState, ErrCertificatesConflict (a defect of
+// the node's own storage), and the ErrInvalid<Type> parse refusals of the
+// generated enums.
 //
 // A refused state edge has no client path: it stays a wrapped *transition.Error
 // (class 2), matched by errors.Is(err, transition.ErrForbidden), with no package
