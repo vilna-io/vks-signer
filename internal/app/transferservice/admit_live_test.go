@@ -425,6 +425,11 @@ func TestTheMarkIsReadFromTheAcceptanceRow(t *testing.T) {
 		made := keptHolderWorld(t)
 		transfers := made.live.transfers(t)
 
+		row, found, err := postgres.NewAcceptanceRepo(made.live.worker).Get(t.Context(), made.account.ID)
+		require.NoError(t, err)
+		require.True(t, found, "the world stores no acceptance row")
+		require.Zero(t, row.KeyEpoch, "the acceptance row does not stand at the certificate")
+
 		for epoch := uint64(1); epoch <= account.TransferEpochWindow; epoch++ {
 			outcome := admitManifest(t, transfers, manifestDoor(made.manifest(epoch), 0))
 			require.Nil(t, outcome.Refusal, "the key epoch %d was refused", epoch)
