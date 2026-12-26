@@ -141,10 +141,11 @@ func (a backupAccounts) Certificate(
 // transfersAdapter is the transfers as the announcement responder's ports: a
 // transfer's account manifest reaches the admission through the manifest
 // door, naming the base key epoch the frame carried; the hub's abort of an
-// attempt reaches the tries as it arrived; a restore request reaches the
-// issuer with the session's directory, which the responder names in its own
-// vocabulary; and a restore bundle reaches the restorer. Each outcome comes
-// back as the service answered it.
+// attempt reaches the tries as it arrived; a held account's complete
+// certificate reaches the record of a try's base as it arrived; a restore
+// request reaches the issuer with the session's directory, which the
+// responder names in its own vocabulary; and a restore bundle reaches the
+// restorer. Each outcome comes back as the service answered it.
 type transfersAdapter struct {
 	transfers *transferservice.Transfers
 }
@@ -161,6 +162,12 @@ func (a transfersAdapter) AdmitManifest(
 
 func (a transfersAdapter) Abort(ctx context.Context, abort pairing.CeremonyAbort) error {
 	return a.transfers.Abort(ctx, abort) //nolint:wrapcheck // the service's own wrapped error.
+}
+
+func (a transfersAdapter) RecordBase(
+	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
+) error {
+	return a.transfers.RecordBase(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
 }
 
 func (a transfersAdapter) Issue(

@@ -904,8 +904,9 @@ func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {
 }
 
 // fakeTransfers records every manifest the worker hands the transfer
-// admission, answering each with outcome, and every abort it hands the
-// tries, answering each with abortErr.
+// admission, answering each with outcome, every abort it hands the tries,
+// answering each with abortErr, and every certificate it hands the record of
+// a try's base, answering each with baseErr.
 type fakeTransfers struct {
 	mu sync.Mutex
 
@@ -914,6 +915,15 @@ type fakeTransfers struct {
 	manifests []workersannouncementresponder.TransferManifest
 	abortErr  error
 	aborts    []pairing.CeremonyAbort
+	baseErr   error
+	bases     []recordedBase
+}
+
+// recordedBase is one certificate the worker handed the record of a try's
+// base, with the account it named.
+type recordedBase struct {
+	accountID ids.AccountID
+	frame     pairing.CertificateFrame
 }
 
 func (f *fakeTransfers) AdmitManifest(
@@ -934,6 +944,22 @@ func (f *fakeTransfers) Abort(_ context.Context, abort pairing.CeremonyAbort) er
 	f.aborts = append(f.aborts, abort)
 
 	return f.abortErr
+}
+
+func (f *fakeTransfers) RecordBase(_ context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.bases = append(f.bases, recordedBase{accountID: accountID, frame: frame})
+
+	return f.baseErr
+}
+
+func (f *fakeTransfers) baseCalls() []recordedBase {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.bases)
 }
 
 func (f *fakeTransfers) calls() []workersannouncementresponder.TransferManifest {

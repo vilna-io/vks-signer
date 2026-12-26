@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/gokern/werr/v2"
+	"github.com/rs/zerolog/log"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/chain"
 
@@ -89,7 +90,49 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 		}
 	}
 
-	return answer(pairing.ResponseCertificateAcceptance, stored.AcceptanceBytes)
+	return w.answerAccepted(ctx, certificate, control, stored)
+}
+
+// answerAccepted answers a certificate the signer accepted with its stored
+// acceptance. A complete certificate -- told apart by the acceptances the
+// frame carries, as verifyCertificate tells the rounds apart -- at key epoch
+// 0 is handed to the record of a transfer try's base only once its answer
+// is decided.
+func (w *Worker) answerAccepted(
+	ctx context.Context, certificate *artifacts.AccountCertificate, control announcement, stored *account.Certificate,
+) (*pairing.SignerFrame, error) {
+	reply, err := answer(pairing.ResponseCertificateAcceptance, stored.AcceptanceBytes)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(control.Acceptances) > 0 && certificate.KeyEpoch == 0 {
+		w.recordBase(ctx, ids.AccountID(certificate.AccountID), control)
+	}
+
+	return reply, nil
+}
+
+// recordBase hands the complete certificate of a held account at key epoch
+// 0 to the record of a transfer try's base, after its answer is decided. A
+// failure to record is logged within the budget of transfer faults and
+// leaves the answer as it is: the hub sends the base again while the try
+// lives, and the record judges each delivery afresh.
+func (w *Worker) recordBase(ctx context.Context, accountID ids.AccountID, control announcement) {
+	err := w.transfers.RecordBase(ctx, accountID, pairing.CertificateFrame{
+		Canonical: control.Canonical, Acceptances: control.Acceptances,
+	})
+	if err == nil {
+		return
+	}
+
+	count := w.transferFaults.Add(1)
+	if count > transferFaultLogBudget && count%transferFaultLogInterval != 0 {
+		return
+	}
+
+	log.Error().Err(err).Int64("seen_so_far", count).
+		Msg("a certificate was answered but not recorded as a transfer base")
 }
 
 // unknownAccountRefusal is the answer to a certificate of an account this

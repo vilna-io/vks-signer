@@ -144,10 +144,14 @@ type TransferManifest struct {
 // without key generation, and answers what that came to: nothing set for an
 // admitted try or a manifest the signer cannot judge yet, and a refusal
 // otherwise. Abort drops the try the hub's abort names exactly, and does
-// nothing for any other abort; an error is the signer's own failure.
+// nothing for any other abort. RecordBase keeps the complete certificate of
+// an account the signer holds as the account's history when the account's
+// open try starts from it, and does nothing for any other certificate. An
+// error is the signer's own failure.
 type Transfers interface {
 	AdmitManifest(ctx context.Context, manifest TransferManifest) (transfer.Outcome, error)
 	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
+	RecordBase(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error
 }
 
 // RestoreAnnouncement says whether this build announces share restore. It is
@@ -244,8 +248,8 @@ type Worker struct {
 	// work, for the budget of their log lines.
 	vaultFrames atomic.Int64
 
-	// transferFaults counts the faults reported beside a transfer refusal,
-	// for the budget of their log lines.
+	// transferFaults counts the faults reported beside a transfer refusal or
+	// a certificate's answer, for the budget of their log lines.
 	transferFaults atomic.Int64
 
 	// selfTestGate, selfTestWindow and selfTestDrops are the process's

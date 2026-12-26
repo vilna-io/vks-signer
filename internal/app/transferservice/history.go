@@ -353,3 +353,39 @@ func inVaultUnit(
 
 	return nil
 }
+
+// RecordBase keeps frame's certificate as the history of accountID while the
+// account's stored try names it as its base and the try's window is open:
+// a holder that keeps its seat holds the complete certificate its try
+// starts from nowhere else, and a successor's draft is judged against it.
+//
+// The certificate door hands over every complete certificate of an account
+// the node holds at key epoch 0, as often as the hub sends it, so one that
+// no open try names costs one read of the try and is neither verified nor
+// stored. One the try names goes through Histories.Record: verified as any
+// history, stored at most once, a repeat answered without verifying it
+// again. The answer Record comes to is not the door's: a certificate it
+// refuses or cannot judge yet is left as it is, and the hub sends the base
+// again while the try lives. An error is the node's own failure.
+func (t *Transfers) RecordBase(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error {
+	try, found, err := t.tries.AccountTry(ctx, accountID)
+	if err != nil {
+		return werr.Wrapf(err, "reading the account's try")
+	}
+
+	if !found || !t.now().Before(try.ExpiresAt) {
+		return nil
+	}
+
+	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
+	if err != nil || certificate.Hash() != try.BaseCertificateHash {
+		return nil //nolint:nilerr // a certificate that does not decode is not the try's base.
+	}
+
+	_, err = t.recorder.Record(ctx, accountID, frame)
+	if err != nil {
+		return werr.Wrapf(err, "keeping the try's base as history")
+	}
+
+	return nil
+}

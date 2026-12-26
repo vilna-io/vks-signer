@@ -2,7 +2,9 @@ package announcementresponder_test
 
 import (
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -138,6 +140,7 @@ func TestControlAccountCertificateAcceptsADraftAndAnswersTheAcceptance(t *testin
 	require.Equal(t, certificate.Hash(), checks.CertificateHash)
 	// No Activate expectation is armed: an unexpected call fails the test by
 	// name — "a draft round activated the account".
+	require.Empty(t, self.transfers.baseCalls(), "a draft was handed over as a try's base")
 }
 
 // The complete round: all acceptances present, all fifteen checks run, and
@@ -547,4 +550,96 @@ func TestWithoutTheRestoreCapabilityACertificateForAnUnknownAccountIsRefusedAsBe
 
 	accounts, _ := self.histories.calls()
 	require.Empty(t, accounts, "nothing is kept as history")
+}
+
+// baseDeliveries announces the complete certificate of sample's account at
+// key epoch 0 deliveries times to a worker whose record of a try's base
+// answers recordErr, and is each answer and the worker's transfers.
+func baseDeliveries(
+	t *testing.T, sample *fixture, deliveries int, recordErr error,
+) ([]*pairing.SignerFrame, *fakeTransfers, pairing.Control) {
+	t.Helper()
+
+	self := newHarness(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.transfers.baseErr = recordErr
+	withAcceptedVault(self, sample)
+	withDKGAttempt(t, self, sample, deliveries)
+
+	stored := &account.Certificate{
+		AcceptanceBytes: artifact.Signed{
+			Canonical: []byte("my acceptance"), IdentitySignature: []byte("my signature"),
+		}.Encode(),
+	}
+	self.ceremonies.EXPECT().Accept(mock.Anything, mock.Anything).Return(stored, nil).Times(deliveries)
+	self.ceremonies.EXPECT().Activate(mock.Anything, mock.Anything).Return(nil).Times(deliveries)
+
+	certificate := sample.certificate(t)
+	control := sample.certificateControl(certificate, sample.acceptancesFor(t, certificate, sample.roster))
+
+	frames := make([]*pairing.SignerFrame, 0, deliveries)
+	for range deliveries {
+		frames = append(frames, self.announce(t, control))
+	}
+
+	return frames, self.transfers, control
+}
+
+// The complete certificate of a held account at key epoch 0 is handed to
+// the record of a try's base after it is answered, as the frame carried it,
+// once per delivery.
+func TestAHeldAccountsCompleteCertificateIsHandedOverAsATrysBase(t *testing.T) {
+	t.Parallel()
+
+	sample := newFixture(t)
+	frames, transfers, control := baseDeliveries(t, sample, 1, nil)
+
+	response := requireResponse(t, frames[0], pairing.ResponseCertificateAcceptance)
+	require.Equal(t, []byte("my acceptance"), response.Artifact.Canonical)
+	require.Equal(t, []recordedBase{{
+		accountID: ids.AccountID(sample.accountID),
+		frame:     pairing.CertificateFrame{Canonical: control.Canonical, Acceptances: control.Acceptances},
+	}}, transfers.baseCalls())
+}
+
+// transferFaultLogBudget is the budget of transfer faults, as ceremonies.go
+// states it.
+const transferFaultLogBudget = 8
+
+// A failure to record a try's base changes nothing the hub sees: every
+// delivery is answered with the stored acceptance exactly as when the
+// record succeeds, and two thousand failures write at most the budget of
+// transfer faults and one more line, naming nothing the frame carried.
+//
+//nolint:paralleltest // swaps the global zerolog writer.
+func TestAFailureToRecordTheBaseKeepsTheAnswer(t *testing.T) {
+	logs := captureLog(t)
+
+	const deliveries = 2000
+
+	sample := newFixture(t)
+	recorded, _, _ := baseDeliveries(t, sample, 1, nil)
+	failed, transfers, _ := baseDeliveries(t, sample, deliveries, errors.New("the database is away"))
+
+	require.Len(t, transfers.baseCalls(), deliveries)
+
+	for _, frame := range failed {
+		require.Equal(t, recorded[0], frame, "a failed record changed the answer")
+	}
+
+	var lines []string
+
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.buf.String()), "\n") {
+		if strings.Contains(line, "transfer base") {
+			lines = append(lines, line)
+		}
+	}
+
+	require.NotEmpty(t, lines)
+	require.LessOrEqual(t, len(lines), transferFaultLogBudget+1)
+
+	for _, line := range lines {
+		require.Contains(t, line, "the database is away")
+		require.NotContains(t, line, sample.accountID.String(), "a line names the frame's account")
+	}
 }
