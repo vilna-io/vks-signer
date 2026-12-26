@@ -418,8 +418,8 @@ type TransferTryInsertParams struct {
 }
 
 // A try is stored once per account and key epoch; a second insert at the key
-// stores nothing and leaves the stored try as it is. The conflict target is
-// named so that an attempt id stored for another account or epoch is not
+// stores nothing and leaves the stored try as it is. The conflict target
+// is named so that an attempt id stored for another account is not
 // swallowed: it fails on transfer_tries_attempt_id_key, and a try of the
 // account at another key epoch fails on transfer_tries_one_per_account_key.
 func (q *Queries) TransferTryInsert(ctx context.Context, db DBTX, arg TransferTryInsertParams) (int64, error) {

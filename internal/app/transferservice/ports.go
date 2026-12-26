@@ -109,9 +109,10 @@ type Settings interface {
 // LockAccountTry and the writes run inside the caller's unit, after the
 // vault lock. PutTry reports false when the account already has a try at the
 // key epoch, and transfer.ErrAttemptReused for an attempt id stored for
-// another account or epoch; after that error the unit runs no further
-// statement. A try of an account that holds one at another key epoch is a
-// storage failure: the caller deletes that one first (DeleteTry). TryByAttempt
+// another account; after that error the unit runs no further statement. A
+// try of an account that holds one at another key epoch is a storage
+// failure: the caller deletes the account's stored try first (DeleteTry),
+// whatever its attempt. TryByAttempt
 // reads the try stored under an attempt without a lock; false when there is
 // none. DeleteAborted deletes the try stored under the attempt only when the
 // account and the manifest hash are its own too, and reports whether it did.

@@ -2,7 +2,7 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '60s';
 
 -- One try per account. A hub may name any key epoch of an account, so the
--- epoch no longer bounds how many tries an account holds; an honest hub runs
+-- epoch does not bound how many tries an account holds; an honest hub runs
 -- one try of an account at a time. Every try of an account but the one of
 -- its greatest key epoch is deleted with its answers, self-tests and
 -- restored share (by their cascades): a hub opens a dropped try again.
@@ -55,8 +55,8 @@ ALTER TABLE public.transfer_tries DROP CONSTRAINT transfer_tries_key_attestation
         OR (key_attestation_canonical IS NOT NULL AND key_attestation_signature IS NOT NULL AND key_attested_at IS NOT NULL));
 
 -- The events the node appends once per fact are found by their type and
--- payload hash. The index is partial so that it covers only those events
--- and its build stays short on a long chain. It replaces the index over
+-- payload hash. The index is partial so that it holds only those events and
+-- stays as small as they are on a long chain. It replaces the index over
 -- four of the six types, whose predicate a lookup with all six in its type
 -- list cannot use.
 CREATE INDEX audit_events_once_fact_idx ON public.audit_events USING btree (event_type, event_payload_hash)

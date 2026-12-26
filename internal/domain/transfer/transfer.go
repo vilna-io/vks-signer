@@ -28,8 +28,9 @@ const (
 var ErrTryGone = errors.New("the transfer try is no longer stored")
 
 // ErrAttemptReused reports an attempt id the node already stores for another
-// account or key epoch. An attempt id names one try, so this is never a
-// repeat. Nothing was stored.
+// account. An attempt id names one try, so this is never a repeat; an
+// account's own stored try under the attempt is replaced before the insert
+// instead. Nothing was stored.
 var ErrAttemptReused = errors.New("the attempt id names another transfer try")
 
 // ErrShareAttested reports that the account holds a restored share an

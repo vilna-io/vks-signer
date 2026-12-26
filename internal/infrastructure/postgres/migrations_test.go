@@ -4433,6 +4433,25 @@ func (s *successorSchema) storedTry(t *testing.T, value transfer.Try) transfer.S
 	return selfTest
 }
 
+// restoredShare stores a restored share of the try, attached to it, its
+// sealed bytes and own public share standing in as bytes the repository
+// does not read.
+func (s *successorSchema) restoredShare(t *testing.T, value transfer.Try) {
+	t.Helper()
+
+	s.do(t, func(ctx context.Context) error {
+		return postgres.NewTransferRepo(s.handle).PutRestored(ctx, transfer.RestoredShare{
+			AccountID: value.AccountID, KeyEpoch: value.KeyEpoch, AttemptID: null.From(value.AttemptID),
+			Seat: value.OwnSeat, Suite: "suite", BackendVersion: "backend",
+			Sealed: secret.Sealed{
+				KDFVersion: 1, WrappedDEK: fixedBytes(0x71, 40), DEKNonce: fixedBytes(0x71, 12),
+				Nonce: fixedBytes(0x71, 12), Ciphertext: fixedBytes(0x71, 64),
+			},
+			OwnPublicShare: fixedBytes(0x71, 33), StoredAt: s.now,
+		})
+	})
+}
+
 // rowsOf counts the rows of the account in the table.
 func (s *successorSchema) rowsOf(t *testing.T, table string, accountID ids.AccountID) int {
 	t.Helper()
@@ -4446,8 +4465,9 @@ func (s *successorSchema) rowsOf(t *testing.T, table string, accountID ids.Accou
 }
 
 // The migration keeps one try per account, the one of its greatest key
-// epoch with its own answer and self-test, and from then on the index
-// refuses a second try of an account at any key epoch.
+// epoch with its own answer and self-test; a deleted try takes its answer,
+// self-test and restored share with it by their cascades. From then on the
+// index refuses a second try of an account at any key epoch.
 func TestTheMigrationKeepsTheGreatestTryOfEachAccount(t *testing.T) {
 	t.Parallel()
 
@@ -4463,6 +4483,8 @@ func TestTheMigrationKeepsTheGreatestTryOfEachAccount(t *testing.T) {
 	schema.storedTry(t, earlier)
 	kept := schema.storedTry(t, greatest)
 	schema.storedTry(t, only)
+	schema.restoredShare(t, earlier)
+	require.Equal(t, 1, schema.rowsOf(t, "restored_shares", twice))
 
 	runTestMigration(t, testDB.databaseDSN, "up")
 
@@ -4477,6 +4499,8 @@ func TestTheMigrationKeepsTheGreatestTryOfEachAccount(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found, "the kept try lost its answer")
 	require.Equal(t, 1, schema.rowsOf(t, "transfer_answers", twice), "an answer of a deleted try outlived it")
+
+	require.Zero(t, schema.rowsOf(t, "restored_shares", twice), "the restored share of a deleted try outlived it")
 
 	_, found, err = postgres.NewSelfTestRepo(schema.handle).SelfTest(t.Context(), kept.AttemptID)
 	require.NoError(t, err)
@@ -4620,29 +4644,15 @@ func TestTheDownRefusesWhileAnAttestedShareIsStored(t *testing.T) {
 	value := schema.try(ids.AccountID(uuid.Must(uuid.NewV7())), 1, transfer.RoleNew)
 
 	schema.do(t, func(ctx context.Context) error {
-		tries := postgres.NewTransferRepo(schema.handle)
-
-		inserted, err := tries.PutTry(ctx, value)
+		inserted, err := postgres.NewTransferRepo(schema.handle).PutTry(ctx, value)
 		require.True(t, inserted)
 
-		if err != nil {
-			return err
-		}
+		return err
+	})
+	schema.restoredShare(t, value)
 
-		err = tries.PutRestored(ctx, transfer.RestoredShare{
-			AccountID: value.AccountID, KeyEpoch: value.KeyEpoch, AttemptID: null.From(value.AttemptID),
-			Seat: value.OwnSeat, Suite: "suite", BackendVersion: "backend",
-			Sealed: secret.Sealed{
-				KDFVersion: 1, WrappedDEK: fixedBytes(0x71, 40), DEKNonce: fixedBytes(0x71, 12),
-				Nonce: fixedBytes(0x71, 12), Ciphertext: fixedBytes(0x71, 64),
-			},
-			OwnPublicShare: fixedBytes(0x71, 33), StoredAt: schema.now,
-		})
-		if err != nil {
-			return err
-		}
-
-		detached, err := tries.Detach(ctx, value.AccountID, value.AttemptID)
+	schema.do(t, func(ctx context.Context) error {
+		detached, err := postgres.NewTransferRepo(schema.handle).Detach(ctx, value.AccountID, value.AttemptID)
 		require.True(t, detached)
 
 		return err

@@ -41,7 +41,7 @@ package transfer
 //   - base_epoch_mismatch: the manifest's base key epoch is not the base's;
 //   - over_limit: the node holds as many accounts as it may;
 //   - no_settings: the node has no settings row to count accounts against;
-//   - attempt_reused: the attempt id is stored for another account or epoch;
+//   - attempt_reused: the attempt id is stored for another account;
 //   - version_moved: the target version moved between the judgement and the
 //     unit that stores;
 //   - copy_changed: the request names another copy than the one the node

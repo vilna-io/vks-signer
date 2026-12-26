@@ -28,6 +28,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
 	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
+	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
 // A transfer is admitted on the node's own stored facts: the base it holds
@@ -1247,4 +1248,51 @@ func TestAnAccountRowBeforeTheUnitMovesTheVersion(t *testing.T) {
 
 	_, found := made.live.try(t, made.account.ID, 1)
 	require.False(t, found)
+}
+
+// A manifest under the attempt id of the account's stored try, at another
+// key epoch, names another manifest of the account, so it replaces the
+// stored try as any other try of the account does: on the issuer and kept
+// holder A the try goes with its answer and its self-test, on the new holder
+// N with its self-test and its restored share, which no acceptance attests,
+// and each node stores the try at the later key epoch under the same
+// attempt. An attempt id the node stores for another account is refused
+// with attempt_reused and stores nothing
+// (TestTransferAdmissionRefusals, "an attempt id stored for another account").
+func TestTheSameAttemptAtAnotherKeyEpochReplacesTheTry(t *testing.T) {
+	t.Parallel()
+
+	trial := newSelfTesting(t)
+	accountID := trial.world.Account.ID
+
+	for _, party := range []*transfertest.Party{trial.a, trial.n} {
+		requireAdopted(t, admitTest(t, selfTestsOf(t, party, selfTestSeams{}),
+			trial.requestFor(t, trial.quorums(t, party)[0], nil)))
+		require.Equal(t, 1, selfTestRows(t, party), "party %s adopted no self-test", party.ID)
+	}
+
+	require.Positive(t, count(t, trial.a, "SELECT count(*) FROM transfer_answers"), "A stored no answer")
+
+	_, found := restoredShareOf(t, trial.n, accountID)
+	require.True(t, found, "N holds no restored share")
+
+	later := trial.world.Manifest(2)
+
+	for _, party := range []*transfertest.Party{trial.a, trial.n} {
+		admission := manifestDoor(later, trial.world.Account.Certificate.KeyEpoch)
+		admission.AttemptID = trial.try.attemptID
+		require.Nil(t, admitManifest(t, trial.world.Transfers(t, party), admission).Refusal,
+			"party %s refused the later manifest under the stored attempt", party.ID)
+
+		stored := storedTry(t, party, accountID, 2)
+		require.Equal(t, trial.try.attemptID, stored.AttemptID)
+		require.Equal(t, later.Hash(), stored.ManifestHash)
+		require.Equal(t, 1, tryRows(t, party), "party %s kept the replaced try", party.ID)
+		require.Zero(t, selfTestRows(t, party), "party %s kept the replaced try's self-test", party.ID)
+	}
+
+	require.Zero(t, count(t, trial.a, "SELECT count(*) FROM transfer_answers"), "A kept the replaced try's answer")
+
+	_, found = restoredShareOf(t, trial.n, accountID)
+	require.False(t, found, "N kept the replaced try's restored share")
 }

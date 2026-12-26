@@ -650,8 +650,8 @@ func TestExpiredTriesAreSweptOldestFirst(t *testing.T) {
 	require.Zero(t, sweep(2))
 }
 
-// An attempt id names one try: a try of another account or epoch under a
-// stored attempt id is ErrAttemptReused, never a repeat, and stores nothing.
+// An attempt id names one try: a try of another account under a stored
+// attempt id is ErrAttemptReused, never a repeat, and stores nothing.
 func TestAPutTryWithAReusedAttemptIdIsRefused(t *testing.T) {
 	t.Parallel()
 
@@ -993,62 +993,6 @@ func (s *transferStore) restoredRow(t *testing.T, accountID ids.AccountID) strin
 		accountID.UUID()).Scan(&row))
 
 	return row
-}
-
-// An account has one try: the admission of a try at another key epoch
-// under another attempt, under the account's try row lock, deletes the
-// stored try with its answer and self-test and stores the new one, which
-// is the account's try.
-func TestAnAccountHasOneTry(t *testing.T) {
-	t.Parallel()
-
-	store := newSelfTestStore(t)
-	accountID := newAccountID()
-	earlier := store.try(accountID, 3, "earlier", transfer.RoleKept)
-	require.True(t, store.putTry(t, earlier))
-
-	require.NoError(t, store.do(t, func(ctx context.Context) error {
-		stored, err := store.tries.PutAnswer(ctx, store.answer(earlier, "seat-2"))
-		require.True(t, stored)
-
-		return err
-	}))
-
-	selfTest := store.selfTest(earlier, newQuorum())
-	stored, err := store.put(t, selfTest)
-	require.NoError(t, err)
-	require.True(t, stored)
-
-	later := store.try(accountID, 7, "later", transfer.RoleKept)
-	require.NoError(t, store.do(t, func(ctx context.Context) error {
-		locked, found, lockErr := store.tries.LockAccountTry(ctx, accountID)
-		require.NoError(t, lockErr)
-		require.True(t, found)
-		require.Equal(t, earlier, *locked)
-
-		deleteErr := store.tries.DeleteTry(ctx, accountID, locked.KeyEpoch)
-		if deleteErr != nil {
-			return deleteErr
-		}
-
-		inserted, putErr := store.tries.PutTry(ctx, later)
-		require.True(t, inserted)
-
-		return putErr
-	}))
-
-	current, found, err := store.tries.AccountTry(t.Context(), accountID)
-	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, later, *current)
-
-	_, found, err = store.tries.Answer(t.Context(), accountID, 3, "seat-2")
-	require.NoError(t, err)
-	require.False(t, found, "the replaced try's answer outlived it")
-
-	_, found, err = store.selfTests.SelfTest(t.Context(), selfTest.AttemptID)
-	require.NoError(t, err)
-	require.False(t, found, "the replaced try's self-test outlived it")
 }
 
 // A share detached from its try outlives the abort of the try, its
