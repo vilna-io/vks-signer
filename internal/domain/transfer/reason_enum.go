@@ -65,6 +65,32 @@ const (
 	ReasonRequestTooSoon Reason = "request_too_soon"
 	// ReasonBundleTooSoon is a Reason of type bundle_too_soon.
 	ReasonBundleTooSoon Reason = "bundle_too_soon"
+	// ReasonTryNotYet is a Reason of type try_not_yet.
+	ReasonTryNotYet Reason = "try_not_yet"
+	// ReasonShareNotYet is a Reason of type share_not_yet.
+	ReasonShareNotYet Reason = "share_not_yet"
+	// ReasonSelfTestBusy is a Reason of type self_test_busy.
+	ReasonSelfTestBusy Reason = "self_test_busy"
+	// ReasonSelfTestTooSoon is a Reason of type self_test_too_soon.
+	ReasonSelfTestTooSoon Reason = "self_test_too_soon"
+	// ReasonAttemptMismatch is a Reason of type attempt_mismatch.
+	ReasonAttemptMismatch Reason = "attempt_mismatch"
+	// ReasonDeadlineMissing is a Reason of type deadline_missing.
+	ReasonDeadlineMissing Reason = "deadline_missing"
+	// ReasonHolderMismatch is a Reason of type holder_mismatch.
+	ReasonHolderMismatch Reason = "holder_mismatch"
+	// ReasonNoRestoredShare is a Reason of type no_restored_share.
+	ReasonNoRestoredShare Reason = "no_restored_share"
+	// ReasonBaseMoved is a Reason of type base_moved.
+	ReasonBaseMoved Reason = "base_moved"
+	// ReasonChallengeInvalid is a Reason of type challenge_invalid.
+	ReasonChallengeInvalid Reason = "challenge_invalid"
+	// ReasonQuorumInvalid is a Reason of type quorum_invalid.
+	ReasonQuorumInvalid Reason = "quorum_invalid"
+	// ReasonQuorumUsed is a Reason of type quorum_used.
+	ReasonQuorumUsed Reason = "quorum_used"
+	// ReasonSelfTestLimit is a Reason of type self_test_limit.
+	ReasonSelfTestLimit Reason = "self_test_limit"
 )
 
 var ErrInvalidReason = errors.New("not a valid Reason")
@@ -99,6 +125,19 @@ func ReasonValues() []Reason {
 		ReasonAccountChanged,
 		ReasonRequestTooSoon,
 		ReasonBundleTooSoon,
+		ReasonTryNotYet,
+		ReasonShareNotYet,
+		ReasonSelfTestBusy,
+		ReasonSelfTestTooSoon,
+		ReasonAttemptMismatch,
+		ReasonDeadlineMissing,
+		ReasonHolderMismatch,
+		ReasonNoRestoredShare,
+		ReasonBaseMoved,
+		ReasonChallengeInvalid,
+		ReasonQuorumInvalid,
+		ReasonQuorumUsed,
+		ReasonSelfTestLimit,
 	}
 }
 
@@ -142,6 +181,19 @@ var _ReasonValue = map[string]Reason{
 	"account_changed":     ReasonAccountChanged,
 	"request_too_soon":    ReasonRequestTooSoon,
 	"bundle_too_soon":     ReasonBundleTooSoon,
+	"try_not_yet":         ReasonTryNotYet,
+	"share_not_yet":       ReasonShareNotYet,
+	"self_test_busy":      ReasonSelfTestBusy,
+	"self_test_too_soon":  ReasonSelfTestTooSoon,
+	"attempt_mismatch":    ReasonAttemptMismatch,
+	"deadline_missing":    ReasonDeadlineMissing,
+	"holder_mismatch":     ReasonHolderMismatch,
+	"no_restored_share":   ReasonNoRestoredShare,
+	"base_moved":          ReasonBaseMoved,
+	"challenge_invalid":   ReasonChallengeInvalid,
+	"quorum_invalid":      ReasonQuorumInvalid,
+	"quorum_used":         ReasonQuorumUsed,
+	"self_test_limit":     ReasonSelfTestLimit,
 }
 
 // ParseReason attempts to convert a string to a Reason.

@@ -313,7 +313,16 @@ func foldComplaints(errs ...error) error {
 	return werr.Wrap(errors.Join(complaints...))
 }
 
+// decodeActivationRequest reads the request of a self-test for one quorum.
+// The challenge is held to its bound before anything decodes or hashes it: a
+// challenge past it is a refused frame carrying nothing but its class, so
+// nothing half-read travels inland.
 func decodeActivationRequest(wire *relayv1.ActivationRequest) (pairing.HubFrame, error) {
+	if len(wire.GetChallengeCanonical()) > account.MaxActivationChallengeCanonicalBytes {
+		return refusedControl(pairing.ControlActivationRequest), undecodable(
+			"challenge_canonical must be at most %d bytes", account.MaxActivationChallengeCanonicalBytes)
+	}
+
 	attemptID, attemptErr := decodeUUID(wire.GetAttemptId(), "attempt_id")
 	quorum, quorumErr := decodeQuorum(wire.GetQuorumSignerIds())
 

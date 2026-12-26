@@ -1179,8 +1179,10 @@ type harness struct {
 	closer         *fakeCloser
 	histories      *fakeHistories
 	transfers      *fakeTransfers
+	trySelfTests   *workersannouncementresponder.MockTrySelfTests
 	relay          *workersannouncementresponder.Relay
 	worker         *workersannouncementresponder.Worker
+	now            func() time.Time
 }
 
 func newHarness(t *testing.T) *harness {
@@ -1201,8 +1203,10 @@ func newHarness(t *testing.T) *harness {
 		closer:         new(fakeCloser),
 		histories:      new(fakeHistories),
 		transfers:      new(fakeTransfers),
+		trySelfTests:   workersannouncementresponder.NewMockTrySelfTests(t),
 		relay:          nil,
 		worker:         nil,
+		now:            testNow,
 	}
 	h.acceptedVaults.byHash = map[string]*vault.Vault{}
 
@@ -1237,9 +1241,10 @@ func (h *harness) dependencies(restoreAnnounced bool) workersannouncementrespond
 		Closer:           h.closer,
 		Histories:        h.histories,
 		Transfers:        h.transfers,
+		TrySelfTests:     h.trySelfTests,
 		Relay:            h.relay,
 		Chains:           testChains,
-		Now:              testNow,
+		Now:              h.now,
 		RestoreAnnounced: workersannouncementresponder.RestoreAnnouncement(restoreAnnounced),
 	}
 }

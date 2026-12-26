@@ -28,7 +28,9 @@ var ErrPartUnopened = transfer.ErrPartUnopened
 
 // RestoreCustodian is the signer custodian's restore capability: it opens
 // this signer's recovery keys and the restore parts sealed to it, seals its
-// decryption parts to a seat's new holder, and signs the restore artifacts.
+// decryption parts to a seat's new holder, signs the restore artifacts and
+// the key attestations of a transfer, and seals and opens the shares it
+// holds.
 // The identity and encryption private keys it works with never leave it.
 // It holds the signer custodian's own keys, material and recovery custody,
 // so closing the signer custodian closes it too.
@@ -273,4 +275,36 @@ func (c *RestoreCustodian) SealMaterial(
 	}
 
 	return c.material.Seal(ctx, binding, plaintext)
+}
+
+// OpenMaterial opens a share this signer sealed as account material, under
+// the binding it was sealed with, as the material custody opens every share.
+// The returned buffer belongs to the caller, who zeroes it as soon as the
+// call it serves is done.
+func (c *RestoreCustodian) OpenMaterial(
+	ctx context.Context,
+	binding domainsigner.MaterialBinding,
+	sealed secret.Sealed,
+) (*secret.Buf, error) {
+	if c == nil {
+		return nil, closedError()
+	}
+
+	return c.material.Open(ctx, binding, sealed)
+}
+
+// SignKeyAttestation signs this signer's key attestation of a share it holds
+// for a transfer, as the signer custodian signs one of a key generation:
+// the signer is always this signer, whatever value names, and what the
+// statement asserts is the caller's to have read from its own share and
+// records.
+func (c *RestoreCustodian) SignKeyAttestation(
+	ctx context.Context,
+	value artifacts.KeyAttestation,
+) (artifact.Signed, error) {
+	if c == nil || c.keys == nil {
+		return artifact.Signed{}, closedError()
+	}
+
+	return signKeyAttestation(ctx, c.keys, c.signerID, value)
 }

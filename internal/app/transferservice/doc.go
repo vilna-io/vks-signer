@@ -5,13 +5,20 @@
 // Transfers admits a try of a transfer: one per account and key epoch, with
 // the node's role in it, counted against the node's account limit when the
 // node holds no row of the account, and drops a try at the hub's abort that
-// names it exactly. As one of a seat's issuers it answers a request for its
-// part of a restore of the seat: a signed refusal, or its part of its own
-// stored copy of the seat, decrypted with its own recovery key and sealed to
-// the seat's holder in its own current final version. As a seat's new
-// holder it answers the bundle of its try with a signed attestation: the
-// share it rebuilt from a copy and parts it verified against its own facts,
-// held sealed with the try, or why it could not.
+// names it exactly. As a holder that keeps its seat it answers the try's
+// manifest with its key attestation of origin carried: signed once, from the
+// base's key and address and its own public share, and stored with the try,
+// so every repeat is answered byte for byte. As one of a seat's issuers it
+// answers a request for its part of a restore of the seat: a signed refusal,
+// or its part of its own stored copy of the seat, decrypted with its own
+// recovery key and sealed to the seat's holder in its own current final
+// version. As a seat's new holder it answers the bundle of its try with a
+// signed attestation: the share it rebuilt from a copy and parts it verified
+// against its own facts, held sealed with the try, or why it could not.
+// Beside a rebuilt share it stores, in the same unit, its key attestation
+// of origin restored, which answers the try's next manifest and every
+// repeat byte for byte; a refusal stores none, and a later share of the
+// account clears both attestations of the try whose share it replaces.
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own
@@ -24,11 +31,18 @@
 // A certificate or a try is judged in one consistent read, outside any unit.
 // The unit that stores it locks the vault row first and judges again on what
 // it reads under the lock, so nothing is kept for a vault state that moved
-// meanwhile. A unit takes its locks in one order: the vault row, the settings
-// row, a try row. No unit locks the account row; the admission's unit reads
-// it under the settings row lock, which a key generation holds while it
-// inserts an account row, and an account row the first look did not see is
-// version_moved.
+// meanwhile. A unit takes its locks in one order: the vault row, the
+// settings row, the try rows by ascending key epoch, then the leaf rows of
+// a try -- the self-test count, the cache of the node's own public shares
+// and the self-tests -- and the audit chain. A unit that moves a self-test
+// through its life locks that self-test's row alone. A kept holder's own public
+// share is cached in a unit of its own as soon as it is read, so a try that
+// ends meanwhile leaves it cached; the key attestation is signed outside any
+// unit, and its unit locks the vault row and then the try row and judges the
+// try, the node's standing and the base again before it stores. No unit
+// locks the account row; the admission's unit reads it under the settings
+// row lock, which a key generation holds while it inserts an account row,
+// and an account row the first look did not see is version_moved.
 //
 // Kind: noun service.
 package transferservice

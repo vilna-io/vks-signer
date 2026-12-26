@@ -20,6 +20,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
+	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
@@ -532,4 +533,119 @@ func (v *mpcVault) conflictReplacing(t *testing.T, index int, newcomer *mpcParty
 	for _, party := range v.parties {
 		party.bindings.removed = append(party.bindings.removed, removed...)
 	}
+}
+
+// TestATrySelfTestRefusesAStaleTarget checks that once a version after the
+// try's target is final, a self-test of the try is MANIFEST_MISMATCH for a
+// kept holder and a new holder alike, before any share is opened or any peer
+// resolved: the try's share would sign for holders the vault no longer has.
+func TestATrySelfTestRefusesAStaleTarget(t *testing.T) {
+	t.Parallel()
+
+	for _, role := range []transfer.Role{transfer.RoleKept, transfer.RoleNew} {
+		t.Run(string(role)+" holder", func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newTryVault(t)
+
+			party, quorum := fixture.live.parties[0], fixture.keptQuorum()
+			if role == transfer.RoleNew {
+				party, quorum = fixture.newcomer, fixture.newQuorum()
+			}
+
+			later := fixture.target
+			later.Sequence = 2
+			later.VaultHash = driftedHash
+			party.bindings.later[later.VaultHash] = later
+			party.bindings.vault.FinalSequence = later.Sequence
+
+			run := fixture.run(party, role, tryDoubles{})
+			_, err := run.selfTest(t, fixture.selfTest(quorum))
+
+			require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+			require.Empty(t, run.custody.taken(), "a share was opened under a superseded target")
+			require.Zero(t, run.lookups.Load(), "the directory was asked under a superseded target")
+			require.Empty(t, run.order.taken())
+		})
+	}
+}
+
+// TestATrySelfTestRefusesTheLostHolder checks that a self-test quorum naming
+// the holder the try's target removed is refused as an untrusted roster,
+// before the share is opened or any peer resolved.
+func TestATrySelfTestRefusesTheLostHolder(t *testing.T) {
+	t.Parallel()
+
+	fixture := newTryVault(t)
+	lost := fixture.live.parties[2]
+	run := fixture.run(fixture.live.parties[0], transfer.RoleKept, tryDoubles{})
+
+	_, err := run.selfTest(t, fixture.selfTest([]ids.SignerID{fixture.live.parties[0].signerID, lost.signerID}))
+
+	require.ErrorIs(t, err, pairing.ErrRosterUntrusted)
+	require.ErrorIs(t, err, errorz.CeremonyPublicKeyMismatch)
+	require.Empty(t, run.custody.taken(), "the share was opened for a quorum naming the lost holder")
+	require.Zero(t, run.lookups.Load(), "the directory was asked for a quorum naming the lost holder")
+	require.Empty(t, run.order.taken())
+}
+
+// TestATrySelfTestRunsOnlyUnderTheTrysOwnRows checks that a self-test whose
+// try does not match the adopted attempt, or whose stored manifest no longer
+// commits to the try, is MANIFEST_MISMATCH before any share is opened or any
+// peer resolved.
+func TestATrySelfTestRunsOnlyUnderTheTrysOwnRows(t *testing.T) {
+	t.Parallel()
+
+	for name, bend := range map[string]func(fixture *tryVault, try *transfer.Try){
+		"a try of another account": func(_ *tryVault, try *transfer.Try) {
+			try.AccountID = ids.AccountID(uuid.New())
+		},
+		"a try of another key epoch": func(_ *tryVault, try *transfer.Try) { try.KeyEpoch = 2 },
+		"a stored manifest that no longer hashes to the try's": func(fixture *tryVault, try *transfer.Try) {
+			drifted := fixture.manifest
+			drifted.ExpiresAtUnixMs++
+			try.Manifest = drifted.Canonical()
+		},
+		"a manifest naming another target version": func(fixture *tryVault, try *transfer.Try) {
+			other := fixture.manifest
+			other.VaultHash = fixture.live.vault.Hash()
+			try.Manifest = other.Canonical()
+			try.ManifestHash = other.Hash()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newTryVault(t)
+			run := fixture.run(fixture.live.parties[0], transfer.RoleKept, tryDoubles{
+				bend: func(try *transfer.Try) { bend(fixture, try) },
+			})
+
+			_, err := run.selfTest(t, fixture.selfTest(fixture.keptQuorum()))
+
+			require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+			require.Empty(t, run.custody.taken(), "a share was opened under rows that do not commit to the try")
+			require.Zero(t, run.lookups.Load())
+			require.Empty(t, run.order.taken())
+		})
+	}
+}
+
+// TestATrySelfTestRefusesATargetThatSeatsTheNodeElsewhere checks that a try
+// whose target version seats the node on a seat other than the try's own is
+// MANIFEST_MISMATCH before any share is opened or any peer resolved.
+func TestATrySelfTestRefusesATargetThatSeatsTheNodeElsewhere(t *testing.T) {
+	t.Parallel()
+
+	fixture := newTryVault(t)
+	run := fixture.run(fixture.live.parties[0], transfer.RoleKept, tryDoubles{
+		bend: func(try *transfer.Try) { try.OwnSeat = fixture.seatOf(fixture.newcomer) },
+	})
+
+	_, err := run.selfTest(t, fixture.selfTest(fixture.keptQuorum()))
+
+	require.ErrorIs(t, err, mpc.ErrManifestMismatch)
+	require.Empty(t, run.custody.taken(), "a share was opened for a seat the target does not give the node")
+	require.Zero(t, run.lookups.Load())
+	require.Empty(t, run.order.taken())
 }

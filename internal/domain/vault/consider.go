@@ -342,7 +342,7 @@ func seatChanges(previous, version artifacts.VaultManifest) []seatChange {
 		seat, _ := previous.SeatOf(held.SignerID)
 
 		holder, _ := version.HolderOf(seat)
-		if !sameHolder(held, holder) {
+		if !SameHolder(held, holder) {
 			changes = append(changes, seatChange{held: held, seated: holder})
 		}
 	}
@@ -521,7 +521,7 @@ func freshHolders(run *evaluation) (Verdict, bool) {
 
 	for _, holder := range proposed.Participants {
 		seat, _ := proposed.SeatOf(holder.SignerID)
-		if held, ok := run.current.HolderOf(seat); ok && sameHolder(held, holder) {
+		if held, ok := run.current.HolderOf(seat); ok && SameHolder(held, holder) {
 			continue
 		}
 
@@ -634,7 +634,7 @@ func namedOnceAsNewcomer(run *evaluation) (Verdict, bool) {
 	}
 
 	seat, _ := run.in.Proposed.SeatOf(named[0].SignerID)
-	if held, ok := run.current.HolderOf(seat); ok && sameHolder(held, named[0]) {
+	if held, ok := run.current.HolderOf(seat); ok && SameHolder(held, named[0]) {
 		return refused(ReasonNewcomerMisnamed)
 	}
 
@@ -742,10 +742,10 @@ func isSelf(participant artifacts.Participant, self Self) bool {
 		participant.EncryptionKeyFingerprint == self.EncryptionFingerprint
 }
 
-// sameHolder reports whether two participants are one holder: the same signer
+// SameHolder reports whether two participants are one holder: the same signer
 // id and both fingerprints. The seat is not compared; a first-layout
 // participant stores none.
-func sameHolder(a, b artifacts.Participant) bool {
+func SameHolder(a, b artifacts.Participant) bool {
 	return a.SignerID == b.SignerID &&
 		a.IdentityKeyFingerprint == b.IdentityKeyFingerprint &&
 		a.EncryptionKeyFingerprint == b.EncryptionKeyFingerprint

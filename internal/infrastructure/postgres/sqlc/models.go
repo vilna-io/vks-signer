@@ -244,6 +244,13 @@ type KeyMaterial struct {
 	UpdatedAt      pgtype.Timestamptz `db:"updated_at"`
 }
 
+type OwnPublicShare struct {
+	AccountID      uuid.UUID          `db:"account_id"`
+	KeyEpoch       int64              `db:"key_epoch"`
+	OwnPublicShare []byte             `db:"own_public_share"`
+	ReadAt         pgtype.Timestamptz `db:"read_at"`
+}
+
 type RecoveryKey struct {
 	VaultID               uuid.UUID          `db:"vault_id"`
 	Issue                 int64              `db:"issue"`
@@ -354,23 +361,55 @@ type TransferAnswer struct {
 	StoredAt      pgtype.Timestamptz `db:"stored_at"`
 }
 
+type TransferSelfTest struct {
+	AttemptID       uuid.UUID          `db:"attempt_id"`
+	AccountID       uuid.UUID          `db:"account_id"`
+	KeyEpoch        int64              `db:"key_epoch"`
+	TryAttemptID    uuid.UUID          `db:"try_attempt_id"`
+	QuorumSignerIds []uuid.UUID        `db:"quorum_signer_ids"`
+	State           string             `db:"state"`
+	RequestBytes    []byte             `db:"request_bytes"`
+	RequestHash     string             `db:"request_hash"`
+	ResponseBytes   []byte             `db:"response_bytes"`
+	ResponseHash    pgtype.Text        `db:"response_hash"`
+	ErrorCode       pgtype.Text        `db:"error_code"`
+	ErrorDetail     pgtype.Text        `db:"error_detail"`
+	ExpiresAt       pgtype.Timestamptz `db:"expires_at"`
+	ParentExpiresAt pgtype.Timestamptz `db:"parent_expires_at"`
+	StartedAt       pgtype.Timestamptz `db:"started_at"`
+	EndedAt         pgtype.Timestamptz `db:"ended_at"`
+	CreatedAt       pgtype.Timestamptz `db:"created_at"`
+	UpdatedAt       pgtype.Timestamptz `db:"updated_at"`
+}
+
+type TransferSelfTestCount struct {
+	AccountID uuid.UUID          `db:"account_id"`
+	KeyEpoch  int64              `db:"key_epoch"`
+	Started   int32              `db:"started"`
+	ExpiresAt pgtype.Timestamptz `db:"expires_at"`
+	UpdatedAt pgtype.Timestamptz `db:"updated_at"`
+}
+
 type TransferTry struct {
-	AccountID            uuid.UUID          `db:"account_id"`
-	KeyEpoch             int64              `db:"key_epoch"`
-	VaultID              uuid.UUID          `db:"vault_id"`
-	AttemptID            uuid.UUID          `db:"attempt_id"`
-	ManifestCanonical    []byte             `db:"manifest_canonical"`
-	ManifestHash         string             `db:"manifest_hash"`
-	TargetVaultHash      string             `db:"target_vault_hash"`
-	BaseCertificateHash  string             `db:"base_certificate_hash"`
-	BaseKeyEpoch         int64              `db:"base_key_epoch"`
-	Role                 string             `db:"role"`
-	OwnSeat              string             `db:"own_seat"`
-	ExpiresAt            pgtype.Timestamptz `db:"expires_at"`
-	AdmittedAt           pgtype.Timestamptz `db:"admitted_at"`
-	AttestationCanonical []byte             `db:"attestation_canonical"`
-	AttestationSignature []byte             `db:"attestation_signature"`
-	AttestedAt           pgtype.Timestamptz `db:"attested_at"`
+	AccountID               uuid.UUID          `db:"account_id"`
+	KeyEpoch                int64              `db:"key_epoch"`
+	VaultID                 uuid.UUID          `db:"vault_id"`
+	AttemptID               uuid.UUID          `db:"attempt_id"`
+	ManifestCanonical       []byte             `db:"manifest_canonical"`
+	ManifestHash            string             `db:"manifest_hash"`
+	TargetVaultHash         string             `db:"target_vault_hash"`
+	BaseCertificateHash     string             `db:"base_certificate_hash"`
+	BaseKeyEpoch            int64              `db:"base_key_epoch"`
+	Role                    string             `db:"role"`
+	OwnSeat                 string             `db:"own_seat"`
+	ExpiresAt               pgtype.Timestamptz `db:"expires_at"`
+	AdmittedAt              pgtype.Timestamptz `db:"admitted_at"`
+	AttestationCanonical    []byte             `db:"attestation_canonical"`
+	AttestationSignature    []byte             `db:"attestation_signature"`
+	AttestedAt              pgtype.Timestamptz `db:"attested_at"`
+	KeyAttestationCanonical []byte             `db:"key_attestation_canonical"`
+	KeyAttestationSignature []byte             `db:"key_attestation_signature"`
+	KeyAttestedAt           pgtype.Timestamptz `db:"key_attested_at"`
 }
 
 type Vault struct {

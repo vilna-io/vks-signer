@@ -73,6 +73,7 @@ func newLiveCeremonies(t *testing.T) *liveCeremonies {
 		Certificates: postgres.NewCertificateRepo(handle),
 		Auditor:      auditor,
 		Identity:     identity,
+		SelfTests:    postgres.NewSelfTestRepo(handle),
 		Now:          liveNow,
 	})
 

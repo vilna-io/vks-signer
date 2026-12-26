@@ -1,7 +1,10 @@
 package announcementresponder_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -561,4 +564,178 @@ func (unusedPorts) FailSigning(
 
 func (unusedPorts) Record(context.Context, audit.Subject, audit.EventType, string, time.Time) error {
 	panic("unused")
+}
+
+// While the self-test of a transfer try runs on one control strand, the
+// other strand stays free for signing: the real worker runs one such
+// self-test at a time and leaves every other self-test request at once, so
+// a signing control sent behind a run and a burst of further self-test
+// requests is taken by the other strand while the run still holds its own.
+//
+// The run is a fake that holds its strand until the test releases it, which
+// it does only after the signing control was taken; the wait for that is
+// the signing control's arrival at the worker seam, bounded by patience.
+// Were a second self-test to take the other strand, the signing control
+// would wait behind runs that end only after that bound.
+func TestASelfTestLeavesAControlStrandForSigning(t *testing.T) {
+	t.Parallel()
+
+	running, release := make(chan struct{}, 8), make(chan struct{})
+	t.Cleanup(func() { close(release) })
+
+	worker := workersannouncementresponder.New(workersannouncementresponder.Dependencies{
+		Ceremonies:       unusedPorts{},
+		Transactions:     unusedPorts{},
+		Evidence:         unusedPorts{},
+		Execution:        heldTrySelfTests{running: running, release: release},
+		TrySelfTests:     &adoptingSelfTests{},
+		Relay:            workersannouncementresponder.NewRelay(nil, nil, time.Now),
+		Now:              time.Now,
+		RestoreAnnounced: true,
+	})
+
+	signing := make(chan time.Time, 1)
+	dialer := alwaysOpens()
+	self := newHarness(t, dialer, nil)
+	self.useControlReactions(signingSeam{worker: worker, signing: signing})
+	self.pairings.appear()
+	self.expectMaybeSessions(t)
+
+	self.start(t)
+
+	stream := dialer.stream(t, 0)
+	self.handshake(t, stream)
+	self.awaitStatus(t, announcementresponder.StatusConnected)
+
+	stream.push(t, trySelfTestRequest(t))
+	waitFor(t, running, "the first self-test never ran")
+
+	for range announcementresponder.NormativeControlConcurrency * 4 {
+		stream.push(t, trySelfTestRequest(t))
+	}
+
+	sent := time.Now()
+	stream.push(t, controlFrame(pairing.ControlSigningAttempt, ids.AttemptID(uuid.New())))
+
+	select {
+	case taken := <-signing:
+		t.Logf("the signing control was taken %v after it was sent", taken.Sub(sent))
+	case <-time.After(patience):
+		t.Fatal("the signing control waited behind the self-test of a try")
+	}
+
+	require.Empty(t, running, "a second self-test of a try ran beside the first")
+}
+
+// trySelfTestRequest is the hub's request of a self-test of a try at key
+// epoch one under a fresh attempt.
+func trySelfTestRequest(t *testing.T) pairing.HubFrame {
+	t.Helper()
+
+	attemptID := ids.AttemptID(uuid.New())
+	challenge := artifacts.ActivationChallenge{
+		Version: artifacts.ActivationChallengeVersion, AccountID: uuid.New(),
+		AccountManifestHash: "sha256:" + strings.Repeat("ab", 32), KeyEpoch: 1, AttemptID: attemptID.UUID(),
+		PublicKey: bytes.Repeat([]byte{2}, 33), Nonce: bytes.Repeat([]byte{7}, 32),
+	}
+
+	frame := controlFrame(pairing.ControlActivationRequest, attemptID)
+	frame.Control.Canonical = challenge.Canonical()
+	frame.Control.QuorumSignerIDs = []ids.SignerID{ids.SignerID(uuid.New()), ids.SignerID(uuid.New())}
+	frame.Control.DeadlineUnixMs = time.Now().Add(time.Hour).UnixMilli()
+
+	return frame
+}
+
+func waitFor(t *testing.T, signal <-chan struct{}, message string) {
+	t.Helper()
+
+	select {
+	case <-signal:
+	case <-time.After(patience):
+		t.Fatal(message)
+	}
+}
+
+// signingSeam hands every control to the real worker but a signing
+// attempt, whose arrival it reports and answers with nothing.
+type signingSeam struct {
+	worker  *workersannouncementresponder.Worker
+	signing chan<- time.Time
+}
+
+func (s signingSeam) Announce(
+	ctx context.Context, control pairing.Control, deadline pairing.Deadline,
+) (*pairing.SignerFrame, error) {
+	if control.Class == pairing.ControlSigningAttempt {
+		s.signing <- time.Now()
+
+		return nil, nil //nolint:nilnil // the signing control's arrival is all the test reads.
+	}
+
+	return s.worker.Announce(ctx, control, deadline)
+}
+
+// adoptingSelfTests adopts every self-test request of a try as a new
+// pending self-test, and lets each begin.
+type adoptingSelfTests struct{}
+
+func (*adoptingSelfTests) Admit(
+	_ context.Context, req workersannouncementresponder.TrySelfTestRequest,
+) (workersannouncementresponder.TrySelfTestAdmission, error) {
+	challenge, err := artifacts.DecodeActivationChallenge(req.Challenge)
+	if err != nil {
+		return workersannouncementresponder.TrySelfTestAdmission{}, err
+	}
+
+	expires := time.UnixMilli(req.DeadlineUnixMs).UTC()
+
+	attempt := &account.Attempt{
+		AttemptID: req.AttemptID, AccountID: ids.AccountID(challenge.AccountID), KeyEpoch: 1,
+		Kind: account.AttemptKindActivation, State: account.AttemptStatePending,
+		RequestBytes: req.Challenge, RequestHash: challenge.Hash(), ExpiresAt: expires,
+	}
+
+	return workersannouncementresponder.TrySelfTestAdmission{
+		Attempt: attempt, ParentExpiresAt: expires, Quorum: req.Quorum, Refusal: nil, Silent: "",
+	}, nil
+}
+
+//nolint:revive // the port's own shape: the attempt, its cap, whether it is stored, and the failure.
+func (*adoptingSelfTests) Attempt(context.Context, ids.AttemptID) (*account.Attempt, time.Time, bool, error) {
+	return nil, time.Time{}, false, nil
+}
+
+func (*adoptingSelfTests) Begin(context.Context, ids.AttemptID) error { return nil }
+
+func (*adoptingSelfTests) Succeed(
+	context.Context, ids.AttemptID, artifact.Response,
+) (*account.Attempt, error) {
+	return nil, errors.New("a held self-test never succeeds")
+}
+
+func (*adoptingSelfTests) Fail(context.Context, ids.AttemptID, account.AttemptState, string) (bool, error) {
+	return true, nil
+}
+
+// heldTrySelfTests is an execution whose self-test of a try reports that
+// it runs and holds its strand until release is closed.
+type heldTrySelfTests struct {
+	workersannouncementresponder.UnimplementedExecution
+
+	running chan<- struct{}
+	release <-chan struct{}
+}
+
+func (h heldTrySelfTests) RunTrySelfTest(
+	ctx context.Context, _ workersannouncementresponder.ActivationRequest,
+) (workersannouncementresponder.ActivationResult, func(), error) {
+	h.running <- struct{}{}
+
+	select {
+	case <-h.release:
+	case <-ctx.Done():
+	}
+
+	return workersannouncementresponder.ActivationResult{}, nil, errors.New("the held self-test was released")
 }

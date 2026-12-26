@@ -12,6 +12,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const accountHistoryFindByCertificateHash = `-- name: AccountHistoryFindByCertificateHash :one
+SELECT account_id, key_epoch, vault_id, vault_hash, certificate_hash, certificate_file, stored_at
+FROM account_history
+WHERE certificate_hash = $1
+  AND account_id = $2
+`
+
+type AccountHistoryFindByCertificateHashParams struct {
+	CertificateHash string    `db:"certificate_hash"`
+	AccountID       uuid.UUID `db:"account_id"`
+}
+
+// The history row of an account with the certificate hash, served by the
+// unique certificate hash.
+func (q *Queries) AccountHistoryFindByCertificateHash(ctx context.Context, db DBTX, arg AccountHistoryFindByCertificateHashParams) (AccountHistory, error) {
+	row := db.QueryRow(ctx, accountHistoryFindByCertificateHash, arg.CertificateHash, arg.AccountID)
+	var i AccountHistory
+	err := row.Scan(
+		&i.AccountID,
+		&i.KeyEpoch,
+		&i.VaultID,
+		&i.VaultHash,
+		&i.CertificateHash,
+		&i.CertificateFile,
+		&i.StoredAt,
+	)
+	return i, err
+}
+
 const accountHistoryFindGreatest = `-- name: AccountHistoryFindGreatest :one
 SELECT account_id, key_epoch, vault_id, vault_hash, certificate_hash, certificate_file, stored_at
 FROM account_history

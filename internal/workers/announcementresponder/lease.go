@@ -9,6 +9,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
+	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
@@ -36,22 +37,14 @@ func (w *Worker) ExtendLease(ctx context.Context, attemptID ids.AttemptID, annou
 		return nil
 	}
 
-	if _, live := w.relay.attemptFor(attemptID); !live {
+	live, running := w.relay.attemptFor(attemptID)
+	if !running {
 		return nil
 	}
 
-	attempt, held, err := w.ceremonies.Attempt(ctx, attemptID)
-	if err != nil {
-		return werr.Wrapf(err, "reading the attempt a lease extension names")
-	}
-
-	if !held {
-		return nil
-	}
-
-	parent, err := w.parentWindow(ctx, attempt)
-	if err != nil {
-		return werr.Wrapf(err, "resolving the parent window a lease extension is capped by")
+	attempt, parent, held, err := w.leaseTerms(ctx, live.binding)
+	if err != nil || !held {
+		return err
 	}
 
 	deadline, err := attempt.EffectiveDeadline(announcedUnixMs, parent)
@@ -62,6 +55,42 @@ func (w *Worker) ExtendLease(ctx context.Context, attemptID ids.AttemptID, annou
 	w.relay.Extend(attemptID, deadline.UnixMilli())
 
 	return nil
+}
+
+// leaseTerms reads the row of the live attempt of binding and the parent
+// window its lease is capped by; false when this process holds no row for
+// it. The self-test of a transfer try is read from the self-tests, with the
+// cap stored beside it; every other attempt from the ceremony attempts, with
+// its parentWindow.
+//
+//nolint:revive // the attempt, its cap, whether it is stored, and the failure.
+func (w *Worker) leaseTerms(
+	ctx context.Context, binding mpc.AttemptBinding,
+) (*account.Attempt, time.Time, bool, error) {
+	if binding.OfTry {
+		attempt, parent, held, err := w.trySelfTests.Attempt(ctx, binding.AttemptID)
+		if err != nil {
+			return nil, time.Time{}, false, werr.Wrapf(err, "reading the self-test a lease extension names")
+		}
+
+		return attempt, parent, held, nil
+	}
+
+	attempt, held, err := w.ceremonies.Attempt(ctx, binding.AttemptID)
+	if err != nil {
+		return nil, time.Time{}, false, werr.Wrapf(err, "reading the attempt a lease extension names")
+	}
+
+	if !held {
+		return nil, time.Time{}, false, nil
+	}
+
+	parent, err := w.parentWindow(ctx, attempt)
+	if err != nil {
+		return nil, time.Time{}, false, werr.Wrapf(err, "resolving the parent window a lease extension is capped by")
+	}
+
+	return attempt, parent, true, nil
 }
 
 // parentWindow resolves the immutable window one attempt runs under: the

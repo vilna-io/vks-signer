@@ -99,6 +99,7 @@ func restartCeremonies(handle postgres.Handle, custodian *keyprotector.SignerCus
 		Certificates: postgres.NewCertificateRepo(handle),
 		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(handle), custodian),
 		Identity:     custodian,
+		SelfTests:    postgres.NewSelfTestRepo(handle),
 		Now:          func() time.Time { return time.Now().UTC() },
 	})
 }

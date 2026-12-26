@@ -18,6 +18,7 @@ import (
 	"github.com/vilna-io/vks-core/identity"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
+	"github.com/vilna-io/vks-signer/internal/domain/artifact"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
@@ -381,16 +382,18 @@ func (l *restoreLibrary) restored() int {
 
 // restoreCustody keeps every part the custodian opened and a copy of its
 // bytes. Its hooks, when set, run on the call they name: opened after the
-// parts are opened, seal in place of sealing.
+// parts are opened, seal in place of sealing, signKey in place of signing a
+// key attestation.
 type restoreCustody struct {
 	transferservice.Custody
 
-	mu     sync.Mutex
-	parts  []*secret.Buf
-	copies [][]byte
-	calls  int
-	opened func()
-	seal   func(ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf) (secret.Sealed, error)
+	mu      sync.Mutex
+	parts   []*secret.Buf
+	copies  [][]byte
+	calls   int
+	opened  func()
+	seal    func(ctx context.Context, binding domainsigner.MaterialBinding, plaintext *secret.Buf) (secret.Sealed, error)
+	signKey func(ctx context.Context, value artifacts.KeyAttestation) (artifact.Signed, error)
 }
 
 func (c *restoreCustody) OpenRestoreParts(
@@ -422,6 +425,16 @@ func (c *restoreCustody) SealMaterial(
 	}
 
 	return c.Custody.SealMaterial(ctx, binding, plaintext)
+}
+
+func (c *restoreCustody) SignKeyAttestation(
+	ctx context.Context, value artifacts.KeyAttestation,
+) (artifact.Signed, error) {
+	if c.signKey != nil {
+		return c.signKey(ctx, value)
+	}
+
+	return c.Custody.SignKeyAttestation(ctx, value)
 }
 
 // asked is how many times the custodian was asked to open parts.
@@ -535,7 +548,7 @@ func TestAnUnmatchedBundleIsUnanswered(t *testing.T) {
 
 	kept := r.world.Manifest(1)
 	keptAdmission := manifestDoor(kept, r.world.Account.Certificate.KeyEpoch)
-	requireAnswersNothing(t, admitManifest(t, r.world.Transfers(t, r.a), keptAdmission), "")
+	require.NotNil(t, admitManifest(t, r.world.Transfers(t, r.a), keptAdmission).KeyAttestation)
 
 	for name, change := range map[string]func(*pairing.RestoreBundle){
 		"an unknown attempt": func(b *pairing.RestoreBundle) { b.AttemptID = ids.AttemptID(uuid.Must(uuid.NewV7())) },
@@ -900,6 +913,149 @@ func TestASecondSuccessfulRestoreReplacesTheShare(t *testing.T) {
 	require.Equal(t, uint64(1), share.KeyEpoch)
 	require.Nil(t, storedTry(t, r.n, accountID, 2).Attestation, "the replaced share's try kept its attestation")
 	require.Equal(t, 2, shareEvents(t, r.n), "a restore of the same facts was recorded again")
+	require.Equal(t, 2, keyAttestedEvents(t, r.n), "a key attestation of the same facts was recorded again")
+}
+
+// ── the new holder's key attestation ─────────────────────────────────────
+
+// storedKeyAttestation is the key attestation stored in N's try at
+// keyEpoch, verified under N's identity key.
+func (r *restoring) storedKeyAttestation(t *testing.T, keyEpoch uint64) *artifacts.KeyAttestation {
+	t.Helper()
+
+	stored := storedTry(t, r.n, r.world.Account.ID, keyEpoch)
+	require.NotNil(t, stored.KeyAttestation, "the try holds no key attestation")
+
+	return keyAttestationOf(t, r.world, r.n, transfer.Outcome{KeyAttestation: stored.KeyAttestation})
+}
+
+// vaultKeyEvents is how many transfer_key_attested events N filed under the
+// vault, with no account row.
+func vaultKeyEvents(t *testing.T, party *transfertest.Party) int {
+	t.Helper()
+
+	return count(t, party, "SELECT count(*) FROM audit_events WHERE event_type = $1 AND account_id IS NULL",
+		string(audit.EventTypeTransferKeyAttested))
+}
+
+// nextManifest is N's answer to the try's manifest sent again under its
+// attempt.
+func (r *restoring) nextManifest(t *testing.T, transfers *transferservice.Transfers, try opened) transfer.Outcome {
+	t.Helper()
+
+	admission := manifestDoor(try.manifest, r.world.Account.Certificate.KeyEpoch)
+	admission.AttemptID = try.attemptID
+
+	return admitManifest(t, transfers, admission)
+}
+
+// A new holder that restores its seat stores, in the try beside its restore
+// attestation, a key attestation of origin restored, signed under its
+// identity key for the try's seat and the own public share the restore
+// attested, and one event filed under the vault. The bundle is still
+// answered with the restore attestation alone.
+func TestANewHolderStoresARestoredKeyAttestationWithItsShare(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+	try := r.open(t, 1)
+
+	outcome := restoreWith(t, r.world.Transfers(t, r.n), r.honest(t, try))
+	require.Nil(t, outcome.KeyAttestation, "the bundle was answered with the key attestation")
+
+	attestation := r.attestationOf(t, outcome)
+	require.Empty(t, attestation.Refusal)
+
+	key := r.storedKeyAttestation(t, 1)
+	require.Equal(t, artifacts.KeyOriginRestored, key.Origin)
+	require.Equal(t, attestation.OwnPublicShare, key.OwnPublicShare)
+	require.Equal(t, r.seat, key.Seat)
+	require.Equal(t, r.n.ID.UUID(), key.SignerID)
+	require.Equal(t, try.attemptID.UUID(), key.AttemptID)
+	require.Equal(t, try.manifest.KeyEpoch, key.KeyEpoch)
+	require.Equal(t, try.manifest.Hash(), key.AccountManifestHash)
+	require.Equal(t, r.world.Account.Certificate.PublicKey, key.PublicKey)
+	require.Equal(t, r.world.Account.Certificate.Hash(), key.BaseCertificateHash)
+
+	require.Equal(t, 1, keyAttestedEvents(t, r.n))
+	require.Equal(t, 1, vaultKeyEvents(t, r.n), "N holds no row of the account: the event is filed under the vault")
+}
+
+// The try's next manifest is answered with the key attestation stored with
+// the share, byte for byte, and so is every repeat; nothing is signed again.
+func TestTheNextManifestAnswersTheRestoredKeyAttestation(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+	try := r.open(t, 1)
+	require.Empty(t, r.attestationOf(t, restoreWith(t, r.world.Transfers(t, r.n), r.honest(t, try))).Refusal)
+
+	stored := storedTry(t, r.n, r.world.Account.ID, 1).KeyAttestation
+	require.NotNil(t, stored)
+
+	transfers, custody := keyWatched(t, r.world, r.n)
+
+	first := r.nextManifest(t, transfers, try)
+	require.Equal(t, artifacts.KeyOriginRestored, keyAttestationOf(t, r.world, r.n, first).Origin)
+	require.Equal(t, stored, first.KeyAttestation, "the answer is not the stored key attestation")
+
+	again := r.nextManifest(t, transfers, try)
+	require.Equal(t, stored, again.KeyAttestation, "a repeat is not answered byte for byte")
+
+	require.Equal(t, custodyCalls{}, custody.counts(), "the manifest made the node open or sign")
+	require.Equal(t, 1, keyAttestedEvents(t, r.n))
+}
+
+// A bundle refused in a signed attestation stores no key attestation and no
+// event, and the try's next manifest is answered with nothing.
+func TestARefusedRestoreSignsNoKeyAttestation(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+	partial := make([]byte, 96)
+	_, err := rand.Read(partial)
+	require.NoError(t, err)
+
+	try := r.open(t, 1)
+	corrupted := r.bundle(t, try, r.part(t, r.a, try), r.sealedBy(t, r.b, try, nil, r.sealToN(try), partial))
+
+	transfers, custody := keyWatched(t, r.world, r.n)
+	refused := r.attestationOf(t, restoreWith(t, transfers, corrupted))
+	require.Equal(t, artifacts.RestoreAttestationPartsInconsistent, refused.Refusal)
+
+	require.Zero(t, custody.counts().signed, "a refused restore signed a key attestation")
+	require.Nil(t, storedTry(t, r.n, r.world.Account.ID, 1).KeyAttestation)
+	require.Zero(t, keyAttestedEvents(t, r.n))
+
+	requireAnswersNothing(t, r.nextManifest(t, transfers, try), "")
+}
+
+// A later restore that replaces the account's share takes both attestations
+// of the replaced share's try with it: that try's next manifest is answered
+// with nothing, while the try that holds the share keeps its own.
+func TestAReplacedShareTakesItsKeyAttestation(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutTwo)
+	accountID := r.world.Account.ID
+	transfers := r.world.Transfers(t, r.n)
+
+	first := r.open(t, 1)
+	require.Empty(t, r.attestationOf(t, restoreWith(t, transfers, r.honest(t, first))).Refusal)
+	require.NotNil(t, storedTry(t, r.n, accountID, 1).KeyAttestation)
+
+	second := r.open(t, 2)
+	require.Empty(t, r.attestationOf(t, restoreWith(t, transfers, r.honest(t, second))).Refusal)
+
+	replaced := storedTry(t, r.n, accountID, 1)
+	require.Nil(t, replaced.Attestation, "the replaced share's try kept its restore attestation")
+	require.Nil(t, replaced.KeyAttestation, "the replaced share's try kept its key attestation")
+	requireAnswersNothing(t, r.nextManifest(t, transfers, first), "")
+
+	holding := r.storedKeyAttestation(t, 2)
+	require.Equal(t, second.attemptID.UUID(), holding.AttemptID)
+	require.Equal(t, storedTry(t, r.n, accountID, 2).KeyAttestation,
+		r.nextManifest(t, transfers, second).KeyAttestation)
 }
 
 // zeroingCase is one way a restore ends after the parts were opened.
@@ -913,7 +1069,10 @@ type zeroingCase struct {
 	failed, panics bool
 }
 
-var errSeal = errors.New("the custodian refused to seal")
+var (
+	errSeal    = errors.New("the custodian refused to seal")
+	errSignKey = errors.New("the custodian refused to sign the key attestation")
+)
 
 func zeroingCases() []zeroingCase {
 	return []zeroingCase{
@@ -923,6 +1082,14 @@ func zeroingCases() []zeroingCase {
 				return func(_ *restoreLibrary, custody *restoreCustody) {
 					custody.seal = func(context.Context, domainsigner.MaterialBinding, *secret.Buf) (secret.Sealed, error) {
 						return secret.Sealed{}, werr.Wrap(errSeal)
+					}
+				}
+			}},
+		{name: "a key attestation signing failure", failed: true, panics: false,
+			change: func(*testing.T, *restoring, opened, context.CancelFunc) func(*restoreLibrary, *restoreCustody) {
+				return func(_ *restoreLibrary, custody *restoreCustody) {
+					custody.signKey = func(context.Context, artifacts.KeyAttestation) (artifact.Signed, error) {
+						return artifact.Signed{}, werr.Wrap(errSignKey)
 					}
 				}
 			}},
@@ -974,8 +1141,9 @@ func zeroingCases() []zeroingCase {
 }
 
 // Whatever the restore opened -- the parts and the restored share -- is
-// zeroed however it ends: restored, failed to seal, panicked in the seal,
-// cancelled, or stopped by a try or version that moved before the unit.
+// zeroed however it ends: restored, failed to seal, failed to sign its key
+// attestation, which leaves nothing stored, panicked in the seal, cancelled,
+// or stopped by a try or version that moved before the unit.
 func TestTheRestorerZeroesWhatItOpenedOnEveryExit(t *testing.T) {
 	t.Parallel()
 
@@ -1009,6 +1177,8 @@ func TestTheRestorerZeroesWhatItOpenedOnEveryExit(t *testing.T) {
 				requireErrorFrame(t, outcome, transfer.ReasonVersionMoved)
 			case "a restore":
 				require.Empty(t, r.attestationOf(t, outcome).Refusal)
+			case "a key attestation signing failure":
+				r.requireNothingStored(t)
 			default:
 			}
 
@@ -1145,6 +1315,29 @@ func TestARestoreFromALayoutOneCertificateComparesTheCopysShare(t *testing.T) {
 
 	refused := r.attestationOf(t, restoreWith(t, transfers, bundle))
 	require.Equal(t, artifacts.RestoreAttestationBackupInvalid, refused.Refusal)
+}
+
+// For an account certified in the first layout, which records no own public
+// share for the seat, the restored key attestation names the copy's own
+// public share, the one the restore attestation carries.
+func TestARestoreOnALayoutOneBaseAttestsTheCopysOwnShare(t *testing.T) {
+	t.Parallel()
+
+	r := newRestoring(t, transfertest.LayoutOne)
+
+	stored := storedCopy(t, r.a, r.backupHash)
+	copied, err := artifacts.DecodeShareBackup(stored.Canonical)
+	require.NoError(t, err)
+
+	try := r.open(t, 1)
+	attestation := r.attestationOf(t, restoreWith(t, r.world.Transfers(t, r.n), r.honest(t, try)))
+	require.Empty(t, attestation.Refusal)
+
+	key := r.storedKeyAttestation(t, 1)
+	require.Equal(t, artifacts.KeyOriginRestored, key.Origin)
+	require.Equal(t, copied.OwnPublicShare, key.OwnPublicShare)
+	require.Equal(t, attestation.OwnPublicShare, key.OwnPublicShare)
+	require.Equal(t, r.seat, key.Seat)
 }
 
 // markRestored sets or clears N's mark of the vault as restored from a

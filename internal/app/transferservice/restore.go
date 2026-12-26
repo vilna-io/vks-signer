@@ -65,14 +65,19 @@ import (
 //     the identity keys that version's acceptances carry; then they are
 //     opened, aggregated and attached (parts_inconsistent), and the restored
 //     share is compared with the base (certificate_invalid);
-//  7. the restored share is sealed and zeroed, and the attestation signed;
+//  7. the restored share is sealed and zeroed, and the restore attestation
+//     and the key attestation of origin restored are signed;
 //  8. the storing unit, which locks the vault row and then the try rows,
-//     judges the try, the mark, the version and the window again, stores the sealed share and the
-//     attestation together with one share_restored event, and reads the
+//     judges the try, the mark, the version and the window again, stores
+//     both attestations and the sealed share together with one
+//     share_restored and one transfer_key_attested event, and reads the
 //     answer back.
 //
 // A refusal of steps 4 to 6 is signed and stored as the try's attestation
-// alone, in the same kind of unit, and answered from storage after that.
+// alone, in the same kind of unit, and answered from storage after that; it
+// signs and stores no key attestation. The bundle is answered with the
+// restore attestation only: the key attestation answers the try's next
+// manifest.
 // Whatever was opened -- the decryption parts and the restored share -- is
 // zeroed however the restore ends, a failed call and a panic included; the
 // sealed share is the only form stored.
@@ -121,11 +126,13 @@ func (t *Transfers) Restore(ctx context.Context, bundle pairing.RestoreBundle) (
 }
 
 func silentWith(reason transfer.Reason) transfer.Outcome {
-	return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, Refusal: nil, Silent: reason}
+	return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: nil, Silent: reason}
 }
 
 func attestedWith(attestation transfer.Signed) transfer.Outcome {
-	return transfer.Outcome{Part: nil, Backup: nil, Attestation: &attestation, Refusal: nil, Silent: ""}
+	return transfer.Outcome{
+		Part: nil, Backup: nil, Attestation: &attestation, KeyAttestation: nil, Refusal: nil, Silent: "",
+	}
 }
 
 // restoring is a bundle matched to a try, with what the node read for it:
@@ -668,8 +675,16 @@ type sealedShare struct {
 	backend string
 }
 
+// restoredSeat is what a restore that succeeded stores beside its restore
+// attestation: the sealed share and the key attestation signed for it.
+type restoredSeat struct {
+	share transfer.RestoredShare
+	key   transfer.Signed
+}
+
 // restoreShare rebuilds the share outside any unit, signs the node's
-// attestation of it and stores both.
+// restore attestation of it and its key attestation, both outside any unit
+// and after the share was zeroed, and stores them.
 func (t *Transfers) restoreShare(ctx context.Context, r restoring, made restorable) (transfer.Outcome, error) {
 	share, refusal, err := t.rebuild(ctx, r, made)
 	if err != nil {
@@ -687,11 +702,40 @@ func (t *Transfers) restoreShare(ctx context.Context, r restoring, made restorab
 		return transfer.Outcome{}, werr.Wrapf(err, "signing the node's restore attestation")
 	}
 
-	return t.storeRestore(ctx, r, signedOf(signed), &transfer.RestoredShare{
-		AccountID: r.try.AccountID, KeyEpoch: r.try.KeyEpoch, AttemptID: r.try.AttemptID, Seat: r.try.OwnSeat,
-		Suite: share.suite, BackendVersion: share.backend, Sealed: share.sealed,
-		OwnPublicShare: bytes.Clone(made.expected), StoredAt: now,
+	key, err := t.custody.SignKeyAttestation(ctx, restoredKey(r, made, now))
+	if err != nil {
+		return transfer.Outcome{}, werr.Wrapf(err, "signing the node's key attestation")
+	}
+
+	return t.storeRestore(ctx, r, signedOf(signed), &restoredSeat{
+		share: transfer.RestoredShare{
+			AccountID: r.try.AccountID, KeyEpoch: r.try.KeyEpoch, AttemptID: r.try.AttemptID, Seat: r.try.OwnSeat,
+			Suite: share.suite, BackendVersion: share.backend, Sealed: share.sealed,
+			OwnPublicShare: bytes.Clone(made.expected), StoredAt: now,
+		},
+		key: signedOf(key),
 	}, now)
+}
+
+// restoredKey is the node's key attestation of the share it restored for
+// the try's seat: every value is the try's, the base certificate's or the
+// own public share the restored share was compared with, so nothing beyond
+// what the restore opened is read for it.
+func restoredKey(r restoring, made restorable, now time.Time) artifacts.KeyAttestation {
+	//nolint:exhaustruct_v5 // the custodian sets the version, the signer, the identity key and the signature.
+	return artifacts.KeyAttestation{
+		AccountID:           r.try.AccountID.UUID(),
+		AccountManifestHash: r.try.ManifestHash,
+		KeyEpoch:            r.try.KeyEpoch,
+		AttemptID:           r.try.AttemptID.UUID(),
+		PublicKey:           made.base.PublicKey,
+		Address:             made.base.Address,
+		Seat:                r.try.OwnSeat,
+		OwnPublicShare:      bytes.Clone(made.expected),
+		Origin:              artifacts.KeyOriginRestored,
+		BaseCertificateHash: r.try.BaseCertificateHash,
+		CreatedAtUnixMs:     now.UnixMilli(),
+	}
 }
 
 // rebuild opens the parts, rebuilds the share from them and seals it, and is
@@ -825,17 +869,19 @@ func (t *Transfers) refuseRestore(
 }
 
 // storeRestore is the unit that stores the try's attestation, and beside a
-// restored one the share: it locks the vault row, then the try row of the
-// account's restored share when another try holds it and this try's row,
-// both rows of the account in key epoch order, and stores only while the try
-// is the one the bundle matched, the target is still the node's current
-// final version on the try's seat, and the try has no attestation yet. An
-// attestation stored meanwhile is answered instead. A restored share
-// replaces the account's previous one, whose try loses its attestation with
-// it, and is recorded on the audit chain once per account, target version,
-// key epoch, seat and copy. The answer is read back from the try's row.
+// restored one the key attestation and the share: it locks the vault row,
+// then the try row of the account's restored share when another try holds
+// it and this try's row, both rows of the account in key epoch order, and
+// stores only while the try is the one the bundle matched, the target is
+// still the node's current final version on the try's seat, and the try has
+// no attestation yet. An attestation stored meanwhile is answered instead.
+// A restored share replaces the account's previous one, whose try loses
+// both its attestations with it, and is recorded on the audit chain once
+// per account, target version, key epoch, seat and copy; its key
+// attestation once per fact of KeyAttestedKey. The answer is read back from
+// the try's row.
 func (t *Transfers) storeRestore(
-	ctx context.Context, r restoring, attestation transfer.Signed, share *transfer.RestoredShare, now time.Time,
+	ctx context.Context, r restoring, attestation transfer.Signed, restored *restoredSeat, now time.Time,
 ) (transfer.Outcome, error) {
 	var outcome transfer.Outcome
 
@@ -843,7 +889,7 @@ func (t *Transfers) storeRestore(
 		func(ctx context.Context, memory vault.Memory) error {
 			var unitErr error
 
-			outcome, unitErr = t.restoreLocked(ctx, r, attestation, share, memory, now)
+			outcome, unitErr = t.restoreLocked(ctx, r, attestation, restored, memory, now)
 
 			return unitErr
 		})
@@ -863,7 +909,7 @@ func (t *Transfers) restoreLocked(
 	ctx context.Context,
 	r restoring,
 	attestation transfer.Signed,
-	share *transfer.RestoredShare,
+	restored *restoredSeat,
 	memory vault.Memory,
 	now time.Time,
 ) (transfer.Outcome, error) {
@@ -895,8 +941,8 @@ func (t *Transfers) restoreLocked(
 			"an attestation the try row lock showed absent was not stored")
 	}
 
-	if share != nil {
-		err = t.putRestored(ctx, r, *share)
+	if restored != nil {
+		err = t.putRestored(ctx, r, *restored)
 		if err != nil {
 			return transfer.Outcome{}, err
 		}
@@ -957,13 +1003,31 @@ func (t *Transfers) epochsToLock(ctx context.Context, try transfer.Try) ([]uint6
 	return epochs, nil
 }
 
-// putRestored stores the restored share and its event: filed under the
-// account in the vault when the node holds the account, under the vault
-// otherwise. The event's key holds the try's account, target, key epoch and
-// seat and the hash of the copy the node verified, none of them a value the
-// node did not judge.
-func (t *Transfers) putRestored(ctx context.Context, r restoring, share transfer.RestoredShare) error {
-	err := t.restores.PutRestored(ctx, share)
+// putRestored stores, after the restore attestation, the key attestation,
+// then the restored share, then their events: filed under the account in
+// the vault when the node holds the account, under the vault otherwise. The
+// share's event key holds the try's account, target, key epoch and seat and
+// the hash of the copy the node verified; the key attestation's holds the
+// try's values, its origin and the own public share the restore compared,
+// none of them a value the node did not judge. The key attestation is
+// stored before the share: storing the share clears the attestations of the
+// try the replaced share belonged to, which is never this try.
+func (t *Transfers) putRestored(ctx context.Context, r restoring, restored restoredSeat) error {
+	share := restored.share
+
+	try := r.try
+
+	attested, err := t.tries.AttestKey(ctx, try.AccountID, try.KeyEpoch, try.AttemptID, restored.key, share.StoredAt)
+	if err != nil {
+		return werr.Wrapf(err, "storing the key attestation")
+	}
+
+	if !attested {
+		return werr.Wrapf(errorz.StorageFailure,
+			"the key attestation of a try the unit holds unattested was not stored")
+	}
+
+	err = t.restores.PutRestored(ctx, share)
 	if err != nil {
 		return werr.Wrapf(err, "storing the restored share")
 	}
@@ -982,6 +1046,15 @@ func (t *Transfers) putRestored(ctx context.Context, r restoring, share transfer
 		ShareKey(r.try.AccountID, r.try.TargetHash, r.try.KeyEpoch, r.try.OwnSeat, r.backupHash), share.StoredAt)
 	if err != nil {
 		return werr.Wrapf(err, "recording the share restored")
+	}
+
+	_, err = t.auditor.AppendIfAbsent(ctx, subject, audit.EventTypeTransferKeyAttested, KeyAttestedKey(KeyAttested{
+		AccountID: r.try.AccountID, TargetHash: r.try.TargetHash, KeyEpoch: r.try.KeyEpoch, Seat: r.try.OwnSeat,
+		Origin: artifacts.KeyOriginRestored, OwnPublicShare: share.OwnPublicShare,
+		BaseCertificateHash: r.try.BaseCertificateHash,
+	}), share.StoredAt)
+	if err != nil {
+		return werr.Wrapf(err, "recording the key attestation")
 	}
 
 	return nil

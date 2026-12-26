@@ -61,22 +61,26 @@ type Refusal struct {
 }
 
 // Outcome is what the node answers a transfer frame with. At most one of
-// Part, Attestation and Refusal is set; Backup is set only beside a Part.
+// Part, Attestation, KeyAttestation and Refusal is set; Backup is set only
+// beside a Part.
 // With all of them nil the frame gets no answer, and Silent names why for
 // the log (empty for an answer that needs none, such as an admitted try).
 type Outcome struct {
 	Part        *Signed
 	Backup      *Signed
 	Attestation *Signed
-	Refusal     *Refusal
-	Silent      Reason
+	// KeyAttestation is the key attestation the node answers a manifest with.
+	KeyAttestation *Signed
+	Refusal        *Refusal
+	Silent         Reason
 }
 
 // Try is a transfer of one account's key at one key epoch that the node
 // admitted: the attempt and manifest it was admitted with, the target
 // version, the base certificate it starts from, the node's role and own seat,
 // and the end of the manifest's window, at which it is deleted. Attestation
-// is the restore attestation the node signed for it, when it signed one.
+// is the restore attestation the node signed for it, when it signed one;
+// KeyAttestation is the key attestation, nil until the node signed it.
 type Try struct {
 	AccountID           ids.AccountID
 	KeyEpoch            uint64
@@ -92,6 +96,7 @@ type Try struct {
 	ExpiresAt           time.Time
 	AdmittedAt          time.Time
 	Attestation         *Signed
+	KeyAttestation      *Signed
 }
 
 // Answer is the node's stored answer to a request for one seat of a try: the

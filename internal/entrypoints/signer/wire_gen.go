@@ -125,6 +125,8 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	certificates := accountservice.ProvideCertificates(certificateRepo)
 	accountserviceAuditAppender := accountservice.ProvideAuditAppender(auditserviceChain)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
+	selfTestRepo := postgres.NewSelfTestRepo(handle)
+	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
 		Accounts:     accounts,
@@ -134,6 +136,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Certificates: certificates,
 		Auditor:      accountserviceAuditAppender,
 		Identity:     certificateIdentity,
+		SelfTests:    selfTestLoss,
 		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)
@@ -185,13 +188,15 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	evidence := announcementresponder2.ProvideEvidence(records)
 	mpc := ProvideMPCBackend(backend)
 	envelopes := announcementresponder2.ProvideEnvelopes(custodian)
-	adoptedAttempts := announcementresponder2.ProvideAdoptedAttempts(ceremonies)
-	relay := announcementresponder2.NewRelay(envelopes, adoptedAttempts, v)
+	announcementresponderAdoptedAttempts := ProvideAdoptedAttempts(ceremonies, selfTestRepo)
+	relay := announcementresponder2.NewRelay(envelopes, announcementresponderAdoptedAttempts, v)
 	mpcattemptAttempts := ProvideNativeAttempts(relay)
 	bindings := ProvideAttemptBindings(accountRepo, vaultVersionRepo, materialRepo)
+	transferRepo := postgres.NewTransferRepo(handle)
+	mpcattemptTryBindings := ProvideTryBindings(selfTestRepo, transferRepo)
 	materialCustody := ProvideMaterialCustody(custodian)
 	attestor := ProvideAttestor(custodian)
-	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, materialCustody, attestor, chains, v)
+	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, mpcattemptTryBindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
 	historyRepo := postgres.NewHistoryRepo(handle)
 	historiesParams := ProvideHistoriesParams(manager, vaultRepo, vaultVersionRepo, accountRepo, historyRepo, custodian, chains, v)
@@ -200,17 +205,24 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		return nil, err
 	}
 	announcementresponderHistories := ProvideHistories(histories)
-	transferRepo := postgres.NewTransferRepo(handle)
+	ownShareRepo := postgres.NewOwnShareRepo(handle)
 	backupRepo := postgres.NewBackupRepo(handle)
 	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
 	library := ProvideTransferLibrary(backend)
 	custody := ProvideTransferCustody(custodian)
-	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, certificateRepo, historyRepo, histories, transferRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
+	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, historyRepo, histories, transferRepo, ownShareRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
 	transfers, err := transferservice.NewTransfers(transfersParams)
 	if err != nil {
 		return nil, err
 	}
 	announcementresponderTransfers := ProvideTransfers(transfers)
+	liveAttempts := ProvideSelfTestLive(relay)
+	selfTestsParams := ProvideSelfTestsParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, historyRepo, transferRepo, selfTestRepo, ceremonyAttemptRepo, liveAttempts, custodian, v)
+	selfTests, err := transferservice.NewSelfTests(selfTestsParams)
+	if err != nil {
+		return nil, err
+	}
+	announcementresponderTrySelfTests := ProvideTrySelfTests(selfTests)
 	restoreAnnouncement := ProvideRestoreAnnounced(announcement)
 	dependencies := announcementresponder2.Dependencies{
 		Vaults:           vaults,
@@ -225,6 +237,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 		Closer:           closer,
 		Histories:        announcementresponderHistories,
 		Transfers:        announcementresponderTransfers,
+		TrySelfTests:     announcementresponderTrySelfTests,
 		Relay:            relay,
 		Chains:           chains,
 		Now:              v,
@@ -304,6 +317,8 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	auditserviceChain := auditservice.NewChain(chainRepository, identity)
 	auditAppender := accountservice.ProvideAuditAppender(auditserviceChain)
 	certificateIdentity := accountservice.ProvideCertificateIdentity(custodian)
+	selfTestRepo := postgres.NewSelfTestRepo(handle)
+	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
 	v := ProvideClock()
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
@@ -314,6 +329,7 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 		Certificates: certificates,
 		Auditor:      auditAppender,
 		Identity:     certificateIdentity,
+		SelfTests:    selfTestLoss,
 		Now:          v,
 	}
 	ceremonies := accountservice.NewCeremonies(ceremoniesParams)
@@ -321,7 +337,8 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 }
 
 // WireExpirySweep builds the loop that retires undecided transactions and
-// invitations, and transfer tries, whose window closed. It needs the
+// invitations, transfer tries and the counts of their self-tests, whose
+// window closed. It needs the
 // repositories, the clock and, for the node's own rejection of a later
 // version at its deadline, the custodian and the audit chain it signs, so it
 // is its own injector and shares nothing with the supervisor's graph. The
@@ -363,7 +380,9 @@ func WireExpirySweep(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian
 	versionStore := ProvideExpiryVersions(ownRejections)
 	transferRepo := postgres.NewTransferRepo(handle)
 	tryStore := ProvideExpiryTries(transferRepo)
-	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, tryStore, cfg, v, track)
+	selfTestRepo := postgres.NewSelfTestRepo(handle)
+	countStore := ProvideExpiryCounts(selfTestRepo)
+	sweeper := ProvideExpirySweeper(transactionStore, vaultStore, versionStore, tryStore, countStore, cfg, v, track)
 	loop := ProvideExpirySweepLoop(sweeper, cfg)
 	return loop, nil
 }

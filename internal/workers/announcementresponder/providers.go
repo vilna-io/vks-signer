@@ -16,13 +16,12 @@ var (
 	_ vaultservice.LineageRequester = (*VaultPlane)(nil)
 	_ vaultservice.ConflictReporter = (*VaultPlane)(nil)
 
-	_ Vaults          = (*vaultservice.Announcements)(nil)
-	_ VaultVersions   = (*vaultservice.Versions)(nil)
-	_ VersionReader   = (*postgres.VaultVersionRepo)(nil)
-	_ Accounts        = (*accountservice.Ceremonies)(nil)
-	_ Evidence        = (*auditservice.Records)(nil)
-	_ Envelopes       = (*keyprotector.SignerCustodian)(nil)
-	_ AdoptedAttempts = (*accountservice.Ceremonies)(nil)
+	_ Vaults        = (*vaultservice.Announcements)(nil)
+	_ VaultVersions = (*vaultservice.Versions)(nil)
+	_ VersionReader = (*postgres.VaultVersionRepo)(nil)
+	_ Accounts      = (*accountservice.Ceremonies)(nil)
+	_ Evidence      = (*auditservice.Records)(nil)
+	_ Envelopes     = (*keyprotector.SignerCustodian)(nil)
 )
 
 // The application seams this worker reacts through.
@@ -51,15 +50,12 @@ func ProvideAccounts(ceremonies *accountservice.Ceremonies) Accounts { return ce
 
 func ProvideEvidence(records *auditservice.Records) Evidence { return records }
 
-// The relay plane's two seams, narrowed here as every other adapter is: the
-// identity custodian may seal and open envelopes and nothing else, and the
-// ceremony service answers for one adopted attempt and nothing else.
+// The relay plane's envelope seam, narrowed here as every other adapter is:
+// the identity custodian may seal and open envelopes and nothing else. Its
+// adopted attempts are the ceremony attempts and the self-tests of transfer
+// tries together, which the composition root joins.
 
 func ProvideEnvelopes(custodian *keyprotector.SignerCustodian) Envelopes { return custodian }
-
-func ProvideAdoptedAttempts(ceremonies *accountservice.Ceremonies) AdoptedAttempts {
-	return ceremonies
-}
 
 // ProvideVaultPlaneStore joins the two reads the vault plane makes when a
 // session attaches: the restored-vault mark is on the vault row, the

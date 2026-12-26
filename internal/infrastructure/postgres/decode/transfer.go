@@ -25,21 +25,25 @@ func (*Decoder) TransferTry(row sqlc.TransferTry) (*transfer.Try, error) {
 		return nil, werr.Wrapf(errorz.StorageFailure, "stored try role: %v", err)
 	}
 
-	var attestation *transfer.Signed
-	if row.AttestationCanonical != nil {
-		attestation = &transfer.Signed{
-			Canonical:         bytes.Clone(row.AttestationCanonical),
-			IdentitySignature: bytes.Clone(row.AttestationSignature),
-		}
-	}
-
 	return &transfer.Try{
 		AccountID: ids.AccountID(row.AccountID), KeyEpoch: uint64(row.KeyEpoch), VaultID: ids.VaultID(row.VaultID),
 		AttemptID: ids.AttemptID(row.AttemptID), Manifest: bytes.Clone(row.ManifestCanonical),
 		ManifestHash: row.ManifestHash, TargetHash: row.TargetVaultHash, BaseCertificateHash: row.BaseCertificateHash,
 		BaseKeyEpoch: uint64(row.BaseKeyEpoch), Role: role, OwnSeat: row.OwnSeat,
-		ExpiresAt: pgconv.UTC(row.ExpiresAt), AdmittedAt: pgconv.UTC(row.AdmittedAt), Attestation: attestation,
+		ExpiresAt: pgconv.UTC(row.ExpiresAt), AdmittedAt: pgconv.UTC(row.AdmittedAt),
+		Attestation:    transferSigned(row.AttestationCanonical, row.AttestationSignature),
+		KeyAttestation: transferSigned(row.KeyAttestationCanonical, row.KeyAttestationSignature),
 	}, nil
+}
+
+// transferSigned is the signed artifact of a pair of nullable columns, nil when
+// they hold none: the table's shape checks set both or neither.
+func transferSigned(canonicalBytes, signature []byte) *transfer.Signed {
+	if canonicalBytes == nil {
+		return nil
+	}
+
+	return &transfer.Signed{Canonical: bytes.Clone(canonicalBytes), IdentitySignature: bytes.Clone(signature)}
 }
 
 // TransferAnswer decodes one answer. A negative key epoch is a storage

@@ -8,6 +8,7 @@ import (
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/chain"
+	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -146,6 +147,14 @@ func (b recordingBackend) OwnPublicShare(context.Context, mpc.Material) ([]byte,
 	}
 
 	return key.SerializeCompressed(), nil
+}
+
+// PublicKey answers with the backend's account key, which is all a caller
+// compares it with.
+func (b recordingBackend) PublicKey(context.Context, protocol.Suite, mpc.Material) ([]byte, error) {
+	b.into.step("public key")
+
+	return b.key, nil
 }
 
 // recordingCustody is passthroughCustody, recording when the share was

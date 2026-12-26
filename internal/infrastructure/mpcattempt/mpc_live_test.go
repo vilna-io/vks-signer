@@ -5,6 +5,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +28,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/mpc"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
 	transactiondomain "github.com/vilna-io/vks-signer/internal/domain/transaction"
+	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // Three signer nodes and real cb-mpc. This is the file that proves the pieces
@@ -968,4 +972,167 @@ func senderOf(t *testing.T, raw []byte) string {
 	require.NoError(t, err)
 
 	return sender.Hex()
+}
+
+// TestTheAccountSelfTestIsUnchanged checks that the self-test of a new
+// account attests the values its account row and the challenge give: the
+// account, its manifest hash and key epoch, the attempt, the challenge hash
+// and the sorted quorum, under a binding of the account and not of a try;
+// and that a challenge of another account, manifest, epoch or key is refused
+// with the class it always was.
+func TestTheAccountSelfTestIsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	live := newMPCVault(t)
+	results := runDKG(t, live)
+	stored := live.parties[0].bindings.account
+
+	attempt := live.attempt(account.AttemptKindActivation)
+	quorum := live.quorum(1, 0)
+	challenge := live.challenge(attempt, results[0].Material.PublicKey)
+
+	live.wire(0, 1)
+
+	selfTests := make([]mpc.ActivationResult, 2)
+	failures := make([]error, 2)
+
+	run(t, 2, func(index int) {
+		party := live.parties[1-index]
+		selfTests[index], _, failures[index] = live.execution(party).RunActivationSelfTest(
+			t.Context(), mpc.ActivationRequest{Attempt: attempt, Challenge: challenge, Quorum: quorum})
+	})
+
+	sorted := []uuid.UUID{live.parties[0].signerID.UUID(), live.parties[1].signerID.UUID()}
+	if bytes.Compare(sorted[0][:], sorted[1][:]) > 0 {
+		sorted[0], sorted[1] = sorted[1], sorted[0]
+	}
+
+	for index, result := range selfTests {
+		require.NoErrorf(t, failures[index], "quorum member %d failed the self-test", index)
+
+		decoded, err := artifacts.DecodeActivationAttestation(result.Attestation.Canonical)
+		require.NoError(t, err)
+
+		require.Equal(t, stored.AccountID.UUID(), decoded.AccountID)
+		require.Equal(t, account.PrefixedHash(stored.AccountManifestHash), decoded.AccountManifestHash)
+		require.Equal(t, uint64(stored.KeyEpoch), decoded.KeyEpoch)
+		require.Equal(t, attempt.AttemptID.UUID(), decoded.AttemptID)
+		require.Equal(t, challenge.Hash(), decoded.ChallengeHash)
+		require.Equal(t, sorted, decoded.QuorumSignerIDs)
+	}
+
+	for _, party := range live.parties[:2] {
+		taken := party.attempts.taken()
+		require.NotEmpty(t, taken)
+		binding := taken[len(taken)-1]
+		require.False(t, binding.OfTry, "the account's own self-test was bound as a try's")
+		require.Equal(t, uint64(stored.KeyEpoch), binding.KeyEpoch)
+		require.Equal(t, live.accountManifestHash(), binding.AccountManifestHash)
+	}
+
+	self := live.parties[0]
+
+	for name, refusal := range map[string]struct {
+		bend func(c *artifacts.ActivationChallenge)
+		err  error
+	}{
+		"another account":   {func(c *artifacts.ActivationChallenge) { c.AccountID = uuid.New() }, errorz.CeremonyAttestationInvalid},
+		"another manifest":  {func(c *artifacts.ActivationChallenge) { c.AccountManifestHash = driftedHash }, errorz.CeremonyAttestationInvalid},
+		"another key epoch": {func(c *artifacts.ActivationChallenge) { c.KeyEpoch = 1 }, errorz.CeremonyAttestationInvalid},
+		"another key":       {func(c *artifacts.ActivationChallenge) { c.PublicKey = otherKey(t) }, errorz.CeremonyPublicKeyMismatch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			adopted := live.attempt(account.AttemptKindActivation)
+			bent := live.challenge(adopted, results[0].Material.PublicKey)
+			refusal.bend(bent)
+
+			// A registry of the subtest's own, so a refusal that reached the
+			// wire would report here.
+			party := *self
+			party.attempts = &liveAttempts{
+				self: self.signerID, directory: live.directory, mu: sync.Mutex{}, transport: refusingTransport{t: t},
+				bindings: nil, opened: atomic.Int64{}, released: atomic.Int64{}, quiesced: atomic.Int64{},
+				directoryErr: nil,
+			}
+
+			_, _, err := live.execution(&party).RunActivationSelfTest(t.Context(), mpc.ActivationRequest{
+				Attempt: adopted, Challenge: bent, Quorum: live.quorum(0, 1),
+			})
+			require.ErrorIs(t, err, refusal.err)
+		})
+	}
+}
+
+// TestATrySelfTestSignsWithEveryQuorumOfTheTarget checks that every minimal
+// quorum of a try's target version that contains the new holder N runs the
+// try's self-test together, each member on its own node and from its own
+// rows: the kept holders with their shares of the base, N with the share it
+// restored. The quorum's first member receives a signature that verifies
+// under the base certificate's key, and every member's attestation verifies
+// under its own identity key.
+func TestATrySelfTestSignsWithEveryQuorumOfTheTarget(t *testing.T) {
+	t.Parallel()
+
+	trial := newTryWorld(t)
+
+	profile, known := keyprofile.For(trial.world.Account.Manifest.Protocol.Suite)
+	require.True(t, known)
+
+	for _, quorum := range trial.quorumsWithN(t) {
+		challenge, results, failures := trial.selfTest(t, quorum)
+
+		for i, member := range quorum {
+			require.NoErrorf(t, failures[i], "member %d of a quorum failed the try's self-test", i)
+
+			decoded, err := artifacts.DecodeActivationAttestation(results[i].Attestation.Canonical)
+			require.NoError(t, err)
+
+			decoded.IdentitySignature = results[i].Attestation.IdentitySignature
+			require.NoError(t, decoded.Verify(trial.signers[member].party.Identity.IdentityPublicKey))
+			require.Equal(t, member.UUID(), decoded.SignerID)
+			require.Equal(t, challenge.Hash(), decoded.ChallengeHash)
+		}
+
+		require.Empty(t, results[1].QuorumSignature, "a member that is not the result party produced one")
+
+		digest := challenge.Digest()
+		require.NoError(
+			t,
+			profile.Verify(trial.world.Account.Certificate.PublicKey, digest[:], results[0].QuorumSignature),
+			"the quorum's signature does not verify under the base certificate's key",
+		)
+	}
+}
+
+// TestTheTryAttestationNamesTheTrysEpoch checks that a kept holder's
+// attestation of a try's self-test names the try's key epoch and manifest
+// hash, not those of the material it signed with, and that its attempt was
+// bound as a try's at that epoch.
+func TestTheTryAttestationNamesTheTrysEpoch(t *testing.T) {
+	t.Parallel()
+
+	trial := newTryWorld(t)
+	quorum := trial.quorumsWithN(t)[0]
+
+	_, results, failures := trial.selfTest(t, quorum)
+
+	kept := slices.IndexFunc(quorum, func(member ids.SignerID) bool { return member != trial.restoration.New.ID })
+	require.GreaterOrEqual(t, kept, 0)
+	require.NoError(t, failures[kept])
+
+	decoded, err := artifacts.DecodeActivationAttestation(results[kept].Attestation.Canonical)
+	require.NoError(t, err)
+
+	require.Zero(t, trial.world.Account.Certificate.KeyEpoch, "the kept holder's material is not of key epoch 0")
+	require.Equal(t, uint64(1), decoded.KeyEpoch, "the attestation names the material's epoch, not the try's")
+	require.Equal(t, trial.restoration.Manifest.Hash(), decoded.AccountManifestHash)
+	require.NotEqual(t, trial.world.Account.Manifest.Hash(), decoded.AccountManifestHash)
+
+	bindings := trial.signers[quorum[kept]].attempts.taken()
+	require.Len(t, bindings, 1)
+	require.True(t, bindings[0].OfTry)
+	require.Equal(t, uint64(1), bindings[0].KeyEpoch)
+	require.Equal(t, trial.restoration.Manifest.Hash(), bindings[0].AccountManifestHash)
 }

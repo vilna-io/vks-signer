@@ -594,6 +594,10 @@ func (b nativeBackend) OwnPublicShare(ctx context.Context, material mpc.Material
 	return b.backend.OwnPublicShare(ctx, material)
 }
 
+func (b nativeBackend) PublicKey(ctx context.Context, suite protocol.Suite, material mpc.Material) ([]byte, error) {
+	return b.backend.PublicKey(ctx, suite, material)
+}
+
 // execution builds the adapter under test for one party, over the real cb-mpc
 // backend and this party's real custodian.
 func (v *mpcVault) execution(party *mpcParty) *mpcattempt.Execution {

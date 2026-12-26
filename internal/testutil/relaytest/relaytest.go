@@ -204,6 +204,10 @@ func (r *Relay) Receive(t *testing.T) *relayv1.SignerFrame {
 	}
 }
 
+// Inbound is the lane Receive reads, for a test that routes what several
+// signers send between them: a frame taken from it is not seen by Receive.
+func (r *Relay) Inbound() <-chan *relayv1.SignerFrame { return r.inbound }
+
 // ReceiveHello returns the next hello the signer sent, skipping past anything
 // else on the way — a heartbeat can overtake nothing, but a test that asserted
 // on frame zero would be asserting on scheduling.

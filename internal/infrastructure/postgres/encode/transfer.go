@@ -70,6 +70,26 @@ func (e *Encoder) TransferTryAttest(
 	}, nil
 }
 
+// TransferTryAttestKey carries a try's key attestation.
+func (e *Encoder) TransferTryAttestKey(
+	accountID ids.AccountID,
+	keyEpoch uint64,
+	attemptID ids.AttemptID,
+	attestation transfer.Signed,
+	attestedAt time.Time,
+) (sqlc.TransferTryAttestKeyParams, error) {
+	epoch, err := e.TransferKeyEpoch(keyEpoch)
+	if err != nil {
+		return sqlc.TransferTryAttestKeyParams{}, err
+	}
+
+	return sqlc.TransferTryAttestKeyParams{
+		KeyAttestationCanonical: attestation.Canonical, KeyAttestationSignature: attestation.IdentitySignature,
+		KeyAttestedAt: pgconv.Timestamptz(attestedAt), AccountID: accountID.UUID(), KeyEpoch: epoch,
+		AttemptID: attemptID.UUID(),
+	}, nil
+}
+
 // TransferAnswerInsert carries one answer; an empty refusal is a part.
 func (e *Encoder) TransferAnswerInsert(a transfer.Answer) (sqlc.TransferAnswerInsertParams, error) {
 	keyEpoch, err := e.TransferKeyEpoch(a.KeyEpoch)

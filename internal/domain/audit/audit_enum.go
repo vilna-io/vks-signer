@@ -151,6 +151,8 @@ const (
 	EventTypeRestorePartIssued EventType = "restore_part_issued"
 	// EventTypeShareRestored is a EventType of type ShareRestored.
 	EventTypeShareRestored EventType = "share_restored"
+	// EventTypeTransferKeyAttested is a EventType of type TransferKeyAttested.
+	EventTypeTransferKeyAttested EventType = "transfer_key_attested"
 )
 
 var ErrInvalidEventType = errors.New("not a valid EventType")
@@ -205,6 +207,7 @@ func EventTypeValues() []EventType {
 		EventTypeBackupRoundConfirmed,
 		EventTypeRestorePartIssued,
 		EventTypeShareRestored,
+		EventTypeTransferKeyAttested,
 	}
 }
 
@@ -268,6 +271,7 @@ var _EventTypeValue = map[string]EventType{
 	"backup_round_confirmed":         EventTypeBackupRoundConfirmed,
 	"restore_part_issued":            EventTypeRestorePartIssued,
 	"share_restored":                 EventTypeShareRestored,
+	"transfer_key_attested":          EventTypeTransferKeyAttested,
 }
 
 // ParseEventType attempts to convert a string to a EventType.

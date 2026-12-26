@@ -31,6 +31,9 @@ import (
 type AttemptExecution interface {
 	RunDKG(ctx context.Context, request DKGRequest) (DKGResult, func(), error)
 	RunActivationSelfTest(ctx context.Context, request ActivationRequest) (ActivationResult, func(), error)
+	// RunTrySelfTest runs the self-test of a transfer try, against the try's
+	// state rather than the account's.
+	RunTrySelfTest(ctx context.Context, request ActivationRequest) (ActivationResult, func(), error)
 	RunSigning(ctx context.Context, request SigningRequest) (SigningResult, func(), error)
 }
 
@@ -69,6 +72,13 @@ func (UnimplementedExecution) RunActivationSelfTest(
 	ActivationRequest,
 ) (ActivationResult, func(), error) {
 	return ActivationResult{}, nil, notComposed("activation self-test")
+}
+
+func (UnimplementedExecution) RunTrySelfTest(
+	context.Context,
+	ActivationRequest,
+) (ActivationResult, func(), error) {
+	return ActivationResult{}, nil, notComposed("transfer self-test")
 }
 
 func (UnimplementedExecution) RunSigning(

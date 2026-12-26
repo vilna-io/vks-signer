@@ -228,6 +228,7 @@ type Worker struct {
 	closer         Closer
 	histories      Histories
 	transfers      Transfers
+	trySelfTests   TrySelfTests
 	relay          *Relay
 	chains         chain.Set
 	now            func() time.Time
@@ -245,6 +246,14 @@ type Worker struct {
 	// transferFaults counts the faults reported beside a transfer refusal,
 	// for the budget of their log lines.
 	transferFaults atomic.Int64
+
+	// selfTestGate, selfTestWindow and selfTestDrops are the process's
+	// bounds on the self-tests of transfer tries: how many run at once, how
+	// many requests reach their admission within an interval, and the log
+	// lines of the requests left unanswered.
+	selfTestGate   selfTestGate
+	selfTestWindow *frameWindow
+	selfTestDrops  selfTestDrops
 }
 
 // Dependencies is Worker's constructor argument. It is a struct because ten
@@ -263,6 +272,7 @@ type Dependencies struct {
 	Closer         Closer
 	Histories      Histories
 	Transfers      Transfers
+	TrySelfTests   TrySelfTests
 	Relay          *Relay
 	Chains         chain.Set
 	Now            func() time.Time
@@ -284,6 +294,7 @@ func New(deps Dependencies) *Worker {
 		closer:         deps.Closer,
 		histories:      deps.Histories,
 		transfers:      deps.Transfers,
+		trySelfTests:   deps.TrySelfTests,
 		relay:          deps.Relay,
 		chains:         deps.Chains,
 		now:            deps.Now,
@@ -291,6 +302,9 @@ func New(deps Dependencies) *Worker {
 		restoreAnnounced: bool(deps.RestoreAnnounced),
 		vaultFrames:      atomic.Int64{},
 		transferFaults:   atomic.Int64{},
+		selfTestGate:     newSelfTestGate(),
+		selfTestWindow:   newFrameWindow(trySelfTestBudget, trySelfTestInterval),
+		selfTestDrops:    selfTestDrops{seen: atomic.Int64{}, undecodable: atomic.Int64{}},
 	}
 }
 
@@ -371,9 +385,7 @@ func (w *Worker) AbortNativeAttempts(ctx context.Context) error {
 	var failures []error
 
 	for _, aborted := range w.relay.AbortNativeAttempts() {
-		_, err := w.failNative(
-			ctx, aborted.AttemptID, aborted.Kind, account.AttemptStateNativeStateLost, account.ReasonNativeStateLost,
-		)
+		_, err := w.failNative(ctx, rowOf(aborted), account.AttemptStateNativeStateLost, account.ReasonNativeStateLost)
 		if err != nil {
 			failures = append(failures, err)
 		}
@@ -411,13 +423,39 @@ func (w *Worker) extendOnFreshAdmission(ctx context.Context, control pairing.Con
 	}
 }
 
+// attemptRow names the row of one attempt: its id, its kind, and whether it
+// is the self-test of a transfer try, whose row the self-tests keep.
+type attemptRow struct {
+	attemptID ids.AttemptID
+	kind      account.AttemptKind
+	ofTry     bool
+}
+
+// rowOf is the row of an attempt the registry ended.
+func rowOf(aborted *AbortedAttempt) attemptRow {
+	return attemptRow{attemptID: aborted.AttemptID, kind: aborted.Kind, ofTry: aborted.OfTry}
+}
+
 // failNative records one attempt's terminal state through the service that
-// owns its kind, and reports whether THIS call is the one that recorded it.
-// Both services commit the transition in one transaction of their own.
+// owns its row -- the self-tests of transfer tries for one of a try, and
+// otherwise the service of its kind -- and reports whether THIS call is the
+// one that recorded it. Each service commits the transition in one
+// transaction of its own.
 func (w *Worker) failNative(
-	ctx context.Context, attemptID ids.AttemptID, kind account.AttemptKind, state account.AttemptState, reason string,
+	ctx context.Context, row attemptRow, state account.AttemptState, reason string,
 ) (bool, error) {
-	if kind == account.AttemptKindSigning {
+	attemptID := row.attemptID
+
+	if row.ofTry {
+		recorded, err := w.trySelfTests.Fail(ctx, attemptID, state, reason)
+		if err != nil {
+			return false, werr.Wrapf(err, "ending the self-test of a transfer try")
+		}
+
+		return recorded, nil
+	}
+
+	if row.kind == account.AttemptKindSigning {
 		recorded, err := w.transactions.FailSigning(ctx, attemptID, state, reason)
 		if err != nil {
 			return false, werr.Wrapf(err, "ending the signing attempt")

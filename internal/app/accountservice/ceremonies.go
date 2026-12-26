@@ -63,6 +63,15 @@ type Attempts interface {
 	) ([]*account.Attempt, error)
 }
 
+// SelfTestLoss is the self-tests of transfer tries, as a restart sees them:
+// MarkNonTerminalNativeStateLost moves every pending or running one to
+// native_state_lost in the caller's unit and reports how many it moved. The
+// tries, their key attestations, the counts and the restored shares are not
+// touched.
+type SelfTestLoss interface {
+	MarkNonTerminalNativeStateLost(ctx context.Context, at time.Time) (int64, error)
+}
+
 // Materials is the sealed local share of one account epoch.
 type Materials interface {
 	Insert(ctx context.Context, value *account.Material) (bool, error)
@@ -114,6 +123,7 @@ type Ceremonies struct {
 	certificates Certificates
 	auditor      AuditAppender
 	identity     CertificateIdentity
+	selfTests    SelfTestLoss
 	now          func() time.Time
 }
 
@@ -129,7 +139,11 @@ type CeremoniesParams struct {
 	Certificates Certificates
 	Auditor      AuditAppender
 	Identity     CertificateIdentity
-	Now          func() time.Time
+	// SelfTests are the self-tests of transfer tries, whose live ones the
+	// restart marks lost beside the ceremony attempts. Required by
+	// ReconcileNativeState.
+	SelfTests SelfTestLoss
+	Now       func() time.Time
 }
 
 func NewCeremonies(params CeremoniesParams) *Ceremonies {
@@ -142,6 +156,7 @@ func NewCeremonies(params CeremoniesParams) *Ceremonies {
 		certificates: params.Certificates,
 		auditor:      params.Auditor,
 		identity:     params.Identity,
+		selfTests:    params.SelfTests,
 		now:          params.Now,
 	}
 }

@@ -148,7 +148,15 @@ func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 				requireAnswersNothing(t, outcome, tc.silent)
 				require.Equal(t, transferservice.Admitted{Silent: tc.silent}, result)
 			default:
-				requireAnswersNothing(t, outcome, "")
+				// The manifest door answers a kept holder's try with its
+				// key attestation, a new holder's with nothing.
+				if tc.role == transfer.RoleKept {
+					require.Nil(t, outcome.Refusal)
+					require.NotNil(t, outcome.KeyAttestation)
+				} else {
+					requireAnswersNothing(t, outcome, "")
+				}
+
 				require.NotNil(t, result.Try)
 
 				viaManifest, found := prepared.live.try(

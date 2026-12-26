@@ -15,12 +15,15 @@ const (
 	constraintOneUnfinishedAccountPerVault = "accounts_one_provisioning_per_vault_key"
 	constraintAuthUsersLogin               = "auth_users_login"
 	constraintTransferAttemptID            = "transfer_tries_attempt_id_key"
+	constraintSelfTestQuorum               = "transfer_self_tests_quorum_key"
+	constraintSelfTestOneLive              = "transfer_self_tests_one_live_per_try"
 )
 
 // The foreign keys this package classifies by name.
 const (
 	constraintTransferAnswerTry = "transfer_answers_try_fkey"
 	constraintRestoredShareTry  = "restored_shares_try_fkey"
+	constraintSelfTestTry       = "transfer_self_tests_try_fkey"
 )
 
 const (

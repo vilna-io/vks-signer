@@ -632,9 +632,9 @@ func (c *SignerCustodian) SignRecoveryKey(
 // SignKeyAttestation signs this signer's statement about the account key it
 // holds a share of. The signer id in value is replaced with this signer's,
 // and the identity key it carries is the one that signs it. It is on the
-// signer custodian alone: an attestation is derived from the share this
-// process holds and from nothing a manager said, and no HTTP route reaches
-// it.
+// signer custodian and its restore capability alone: an attestation is
+// derived from the share this process holds and from nothing a manager
+// said, and no HTTP route reaches it.
 func (c *SignerCustodian) SignKeyAttestation(
 	ctx context.Context,
 	value artifacts.KeyAttestation,
@@ -643,9 +643,17 @@ func (c *SignerCustodian) SignKeyAttestation(
 		return artifact.Signed{}, closedError()
 	}
 
-	value.SignerID = c.metadata.SignerID.UUID()
+	return signKeyAttestation(ctx, c.keys, c.metadata.SignerID, value)
+}
 
-	return signArtifact(ctx, c.keys, func(private identity.PrivateKey) (artifact.Signed, error) {
+// signKeyAttestation signs value as signerID with keys, whatever signer
+// value names.
+func signKeyAttestation(
+	ctx context.Context, keys *identityKeys, signerID ids.SignerID, value artifacts.KeyAttestation,
+) (artifact.Signed, error) {
+	value.SignerID = signerID.UUID()
+
+	return signArtifact(ctx, keys, func(private identity.PrivateKey) (artifact.Signed, error) {
 		signed, err := artifacts.NewKeyAttestation(private, value)
 		if err != nil {
 			return artifact.Signed{}, werr.Wrapf(errors.Join(errorz.BackendFailure, err), "signing own key attestation")

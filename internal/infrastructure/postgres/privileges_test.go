@@ -779,10 +779,12 @@ func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
 
 // The tables of transfers are the signer process's alone, and the API holds
 // no grant on them. A history row is never rewritten or deleted. A try is
-// admitted, replaced, aborted and swept, and only its attestation is ever
+// admitted, replaced, aborted and swept, and only its attestations are ever
 // written after it was stored; an answer is stored and goes only with its
 // try. A restored share is stored, deleted when a later one replaces it and
-// never rewritten.
+// never rewritten. A cached own public share is stored once and never
+// rewritten or deleted. A self-test changes only its lifecycle and goes only
+// with its try; a count is taken, started again and swept.
 //
 //nolint:tparallel // Subtests deliberately share one connection.
 func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
@@ -800,7 +802,10 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 			apiRole: {},
 			signerRole: {
 				selects: true, insert: allColumns(t, owner, "transfer_tries"), delete: true,
-				update: []string{"attestation_canonical", "attestation_signature", "attested_at"},
+				update: []string{
+					"attestation_canonical", "attestation_signature", "attested_at",
+					"key_attestation_canonical", "key_attestation_signature", "key_attested_at",
+				},
 			},
 		},
 		"transfer_answers": {
@@ -810,6 +815,27 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 		"restored_shares": {
 			apiRole:    {},
 			signerRole: {selects: true, insert: allColumns(t, owner, "restored_shares"), delete: true},
+		},
+		"own_public_shares": {
+			apiRole:    {},
+			signerRole: {selects: true, insert: allColumns(t, owner, "own_public_shares")},
+		},
+		"transfer_self_tests": {
+			apiRole: {},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "transfer_self_tests"),
+				update: []string{
+					"state", "response_bytes", "response_hash", "error_code", "error_detail", "started_at",
+					"ended_at", "updated_at",
+				},
+			},
+		},
+		"transfer_self_test_counts": {
+			apiRole: {},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "transfer_self_test_counts"), delete: true,
+				update: []string{"started", "expires_at", "updated_at"},
+			},
 		},
 	})
 }
