@@ -85,7 +85,7 @@ func (t *Transfers) Issue(
 
 	result, err := t.admit(ctx, Admission{
 		AccountID: req.AccountID, AttemptID: req.AttemptID, Manifest: req.Manifest,
-		BaseKeyEpoch: null.Null[uint64]{}, Certificate: req.Certificate,
+		BaseKeyEpoch: null.Null[uint64]{}, Certificate: req.Certificate, Proofs: req.SpentEpochProofs,
 	})
 	if err != nil && result.refusal == nil {
 		return transfer.Outcome{}, err
@@ -98,7 +98,13 @@ func (t *Transfers) Issue(
 		return t.signUnstored(ctx, req, manifest, result)
 	case result.try == nil:
 		return transfer.Outcome{
-			Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: nil, Silent: result.silent,
+			Part:           nil,
+			Backup:         nil,
+			Attestation:    nil,
+			KeyAttestation: nil,
+			Refusal:        nil,
+			Mark:           nil,
+			Silent:         result.silent,
 		}, nil
 	}
 
@@ -114,14 +120,16 @@ func refusedWith(reason transfer.Reason) transfer.Outcome {
 }
 
 func refusedAs(refusal *transfer.Refusal) transfer.Outcome {
-	return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: refusal, Silent: ""}
+	return transfer.Outcome{
+		Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: refusal, Mark: nil, Silent: "",
+	}
 }
 
 // answeredWith is the signed answer part, with the copy it was made from
 // when copied is set.
 func answeredWith(part transfer.Signed, copied *transfer.Signed) transfer.Outcome {
 	return transfer.Outcome{
-		Part: &part, Backup: copied, Attestation: nil, KeyAttestation: nil, Refusal: nil, Silent: "",
+		Part: &part, Backup: copied, Attestation: nil, KeyAttestation: nil, Refusal: nil, Mark: nil, Silent: "",
 	}
 }
 

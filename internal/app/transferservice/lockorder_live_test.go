@@ -3,6 +3,7 @@ package transferservice_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -95,7 +96,7 @@ func steppedRound(t *testing.T, made world, round int) {
 
 	go func() {
 		outcome, err := transfers.AdmitManifest(ctx, manifestDoor(made.manifest(1), 0))
-		if err == nil && outcome != (transfer.Outcome{}) {
+		if err == nil && !reflect.DeepEqual(outcome, transfer.Outcome{}) {
 			err = errUnexpectedOutcome
 		}
 

@@ -155,7 +155,7 @@ func (a transfersAdapter) AdmitManifest(
 	//nolint:wrapcheck // the service's own wrapped error.
 	return a.transfers.AdmitManifest(ctx, transferservice.Admission{
 		AccountID: manifest.AccountID, AttemptID: manifest.AttemptID, Manifest: manifest.Manifest,
-		BaseKeyEpoch: null.From(manifest.BaseKeyEpoch), Certificate: nil,
+		BaseKeyEpoch: null.From(manifest.BaseKeyEpoch), Certificate: nil, Proofs: manifest.Proofs,
 	})
 }
 

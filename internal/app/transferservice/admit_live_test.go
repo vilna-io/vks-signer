@@ -374,28 +374,40 @@ func TestAKeptHolderAdmitsATryWithRoleKept(t *testing.T) {
 
 // raiseMark raises the node's acceptance of the world's account to keyEpoch
 // in one unit after the vault lock, as a writer of the row does, leaving its
-// certificate rows as they are.
-func (w world) raiseMark(t *testing.T, keyEpoch uint64) {
+// certificate rows as they are, and returns the row's bytes.
+func (w world) raiseMark(t *testing.T, keyEpoch uint64) []byte {
 	t.Helper()
 
-	signed := []byte(fmt.Sprintf("acceptance of %s at %d", w.account.ID, keyEpoch))
+	return raiseMarkOn(t, w.live.worker, w.vaultID(), w.account.ID, keyEpoch)
+}
+
+// raiseMarkOn raises the acceptance of accountID in vaultID to keyEpoch
+// through worker, as raiseMark does, and returns the row's bytes.
+func raiseMarkOn(
+	t *testing.T, worker postgres.Handle, vaultID ids.VaultID, accountID ids.AccountID, keyEpoch uint64,
+) []byte {
+	t.Helper()
+
+	signed := []byte(fmt.Sprintf("acceptance of %s at %d", accountID, keyEpoch))
 	raised := false
 
-	require.NoError(t, postgres.NewManager(w.live.worker).DoOutermost(t.Context(), func(ctx context.Context) error {
-		_, _, err := postgres.NewVaultRepo(w.live.worker).GetLockByVaultID(ctx, w.vaultID())
+	require.NoError(t, postgres.NewManager(worker).DoOutermost(t.Context(), func(ctx context.Context) error {
+		_, _, err := postgres.NewVaultRepo(worker).GetLockByVaultID(ctx, vaultID)
 		if err != nil {
 			return err
 		}
 
-		raised, err = postgres.NewAcceptanceRepo(w.live.worker).Raise(ctx, account.Acceptance{
-			AccountID: w.account.ID, VaultID: w.vaultID(), KeyEpoch: keyEpoch,
-			CertificateHash: artifact.Hash([]byte(fmt.Sprintf("certificate of %s at %d", w.account.ID, keyEpoch))),
+		raised, err = postgres.NewAcceptanceRepo(worker).Raise(ctx, account.Acceptance{
+			AccountID: accountID, VaultID: vaultID, KeyEpoch: keyEpoch,
+			CertificateHash: artifact.Hash([]byte(fmt.Sprintf("certificate of %s at %d", accountID, keyEpoch))),
 			Bytes:           signed, Hash: artifact.Hash(signed), AcceptedAt: time.Now().UTC(),
 		})
 
 		return err
 	}))
 	require.True(t, raised, "the mark was not raised")
+
+	return signed
 }
 
 // The mark of an account the node holds is its acceptance row's key epoch,

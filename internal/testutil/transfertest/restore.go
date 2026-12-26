@@ -115,7 +115,7 @@ func (w *World) RestoreSeat(t *testing.T, lost *Party) Restoration {
 func (w *World) Admission(manifest artifacts.AccountManifest, attemptID ids.AttemptID) transferservice.Admission {
 	return transferservice.Admission{
 		AccountID: w.Account.ID, AttemptID: attemptID, Manifest: manifest.Canonical(),
-		BaseKeyEpoch: null.From(w.Account.Certificate.KeyEpoch), Certificate: nil,
+		BaseKeyEpoch: null.From(w.Account.Certificate.KeyEpoch), Certificate: nil, Proofs: nil,
 	}
 }
 

@@ -69,7 +69,7 @@ type Refusal struct {
 
 // Outcome is what the node answers a transfer frame with. At most one of
 // Part, Attestation, KeyAttestation and Refusal is set; Backup is set only
-// beside a Part.
+// beside a Part, and Mark only beside a Refusal.
 // With all of them nil the frame gets no answer, and Silent names why for
 // the log (empty for an answer that needs none, such as an admitted try).
 type Outcome struct {
@@ -79,7 +79,12 @@ type Outcome struct {
 	// KeyAttestation is the key attestation the node answers a manifest with.
 	KeyAttestation *Signed
 	Refusal        *Refusal
-	Silent         Reason
+	// Mark is the node's stored acceptance of the account, as answered,
+	// beside a refusal of a manifest's key epoch: the hub learns from it the
+	// floor the node judged the key epoch against. Nil for any other answer
+	// and when the node accepted nothing of the account.
+	Mark   []byte
+	Silent Reason
 }
 
 // Try is a transfer of one account's key at one key epoch that the node

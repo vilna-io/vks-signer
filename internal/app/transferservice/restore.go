@@ -127,12 +127,14 @@ func (t *Transfers) Restore(ctx context.Context, bundle pairing.RestoreBundle) (
 }
 
 func silentWith(reason transfer.Reason) transfer.Outcome {
-	return transfer.Outcome{Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: nil, Silent: reason}
+	return transfer.Outcome{
+		Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: nil, Mark: nil, Silent: reason,
+	}
 }
 
 func attestedWith(attestation transfer.Signed) transfer.Outcome {
 	return transfer.Outcome{
-		Part: nil, Backup: nil, Attestation: &attestation, KeyAttestation: nil, Refusal: nil, Silent: "",
+		Part: nil, Backup: nil, Attestation: &attestation, KeyAttestation: nil, Refusal: nil, Mark: nil, Silent: "",
 	}
 }
 

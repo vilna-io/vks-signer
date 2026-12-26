@@ -719,8 +719,9 @@ func TestWithoutTheRestoreCapabilityAManifestAboveKeyEpochZeroIsRefused(t *testi
 
 // With the restore capability, an account manifest above key epoch zero is
 // a transfer: it goes to the transfer admission with the frame's account and
-// attempt, the manifest's bytes and the base key epoch it names, and nothing
-// of a key generation runs or is written. An admitted try is answered with no
+// attempt, the manifest's bytes, and the base key epoch and the proofs of a
+// spent key epoch it names, and nothing of a key generation runs or is
+// written. An admitted try is answered with no
 // frame.
 //
 //nolint:paralleltest // three throwaway databases per test; see product_live_test.go.
@@ -743,6 +744,8 @@ func TestAManifestAboveKeyEpochZeroGoesToTheTransfer(t *testing.T) {
 	control.Canonical = manifest.Canonical()
 	control.KeyEpoch = 1
 	control.BaseKeyEpoch = 0
+	proofs := []pairing.SignedArtifact{{Canonical: []byte("a proof"), IdentitySignature: []byte("signed")}}
+	control.SpentEpochProofs = proofs
 
 	frame, err := worker.Announce(t.Context(), control, nil)
 	require.NoError(t, err)
@@ -750,6 +753,7 @@ func TestAManifestAboveKeyEpochZeroGoesToTheTransfer(t *testing.T) {
 
 	require.Equal(t, []workersannouncementresponder.TransferManifest{{
 		AccountID: ids.AccountID(live.accountID), AttemptID: attempt, Manifest: manifest.Canonical(), BaseKeyEpoch: 0,
+		Proofs: proofs,
 	}}, transfers.calls())
 	require.Equal(t, before, ceremonyRows(t, signer), "a transfer's manifest wrote a key generation row")
 }
@@ -834,6 +838,41 @@ func TestAKeyAttestationAnswersTheTransferManifest(t *testing.T) {
 	require.Equal(t, attestation.IdentitySignature, response.Artifact.IdentitySignature)
 	require.Empty(t, response.QuorumSignature)
 	require.Empty(t, self.admissions.started, "a transfer reached key generation admission")
+}
+
+// A refusal of the key epoch beside the node's stored acceptance is told as
+// two frames: the acceptance first, as a certificate_acceptance response of
+// its exact bytes, and the error frame naming the attempt and the account
+// after it, so that the hub reads the node's floor before it judges the
+// refusal.
+func TestTheWorkerAnswersAToldMarkBeforeTheRefusal(t *testing.T) {
+	t.Parallel()
+
+	self := newRestoreHarness(t)
+	sample := newFixture(t)
+	told := artifact.Signed{Canonical: []byte("an acceptance"), IdentitySignature: []byte("signed")}
+	self.transfers.outcome = transfer.Outcome{
+		Refusal: &transfer.Refusal{Expired: false, Reason: transfer.ReasonEpochRefused}, Mark: told.Encode(),
+	}
+
+	attempt := attemptID(t)
+	control := sample.accountManifestControl(attempt)
+	manifest := sample.accountM
+	manifest.KeyEpoch = 40
+	control.Canonical = manifest.Canonical()
+	control.KeyEpoch = 40
+
+	frame := self.announce(t, control)
+	response := requireResponse(t, frame, pairing.ResponseCertificateAcceptance)
+	require.Equal(t, told.Canonical, response.Artifact.Canonical)
+	require.Equal(t, told.IdentitySignature, response.Artifact.IdentitySignature)
+	require.Empty(t, response.QuorumSignature)
+
+	refusal := requireRefusal(t, frame.Follow, pairing.ErrorStaleAttempt)
+	require.Equal(t, attempt, refusal.AttemptID)
+	require.Equal(t, ids.AccountID(manifest.AccountID), refusal.AccountID)
+	require.Equal(t, manifest.Hash(), string(refusal.AccountManifestHash))
+	require.Nil(t, frame.Follow.Follow, "the refusal carries a follower of its own")
 }
 
 // With the restore capability, an account manifest at key epoch zero is

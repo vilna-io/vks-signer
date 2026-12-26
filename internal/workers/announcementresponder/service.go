@@ -129,13 +129,14 @@ type Histories interface {
 
 // TransferManifest is an account manifest above key epoch zero as the
 // worker hands it to the transfer admission: the account and attempt the
-// frame names, the manifest's exact bytes and the base key epoch the frame
-// names beside it.
+// frame names, the manifest's exact bytes, and the base key epoch and the
+// proofs of a spent key epoch the frame names beside it.
 type TransferManifest struct {
 	AccountID    ids.AccountID
 	AttemptID    ids.AttemptID
 	Manifest     []byte
 	BaseKeyEpoch uint64
+	Proofs       []pairing.SignedArtifact
 }
 
 // Transfers is the signer's side of transfers of accounts to it.
