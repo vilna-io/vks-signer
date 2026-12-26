@@ -51,6 +51,19 @@ func (w *Worker) certificate(ctx context.Context, frame announcement) (*pairing.
 		forAccount(certificate.AccountID, certificate.AccountManifestHash, certificate.KeyEpoch).
 		forAttempt(ids.AttemptID(certificate.DKGAttemptID))
 
+	if w.successorDraftOf(certificate, control) {
+		return w.successorDraft(ctx, accountID, control)
+	}
+
+	return w.ceremonyCertificate(ctx, accountID, certificate, control)
+}
+
+// ceremonyCertificate is the reaction to a certificate the account's key
+// generation made, or one of an account the signer holds no state of: every
+// round but the successor's draft successorDraft answers.
+func (w *Worker) ceremonyCertificate(
+	ctx context.Context, accountID ids.AccountID, certificate *artifacts.AccountCertificate, control announcement,
+) (*pairing.SignerFrame, error) {
 	existing, admitted, err := w.accounts.Account(ctx, accountID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the account this certificate names")
@@ -135,6 +148,42 @@ func (w *Worker) recordBase(ctx context.Context, accountID ids.AccountID, contro
 		Msg("a certificate was answered but not recorded as a transfer base")
 }
 
+// successorDraftOf reports whether the announced certificate is a draft of
+// a certificate above key epoch 0 while this build announces share restore:
+// a draft the acceptance of a successor answers (successorDraft).
+func (w *Worker) successorDraftOf(certificate *artifacts.AccountCertificate, control announcement) bool {
+	return w.restoreAnnounced && len(control.Acceptances) == 0 && certificate.KeyEpoch > 0
+}
+
+// successorDraft hands the draft of a certificate above key epoch 0 to the
+// transfer service's acceptance, whether or not the signer holds the
+// account: such a draft continues a transfer try, never a key generation of
+// this signer's, so it reaches neither the local half of a certificate check
+// nor the ceremonies' acceptance. The stored acceptance is answered as a
+// certificate_acceptance response, a refusal with the error frame naming
+// the account, the key epoch and the attempt the draft names (a successor's
+// is the transfer's), and a draft the service cannot judge yet with no
+// frame: the hub sends it again.
+func (w *Worker) successorDraft(
+	ctx context.Context, accountID ids.AccountID, control announcement,
+) (*pairing.SignerFrame, error) {
+	outcome, err := w.transfers.AcceptDraft(ctx, accountID, pairing.CertificateFrame{
+		Canonical: control.Canonical, Acceptances: control.Acceptances,
+	})
+	if err != nil {
+		return nil, werr.Wrapf(err, "accepting a successor's draft")
+	}
+
+	switch {
+	case outcome.Refusal != nil:
+		return transferRefusal(*outcome.Refusal, control), nil
+	case outcome.Acceptance != nil:
+		return answer(pairing.ResponseCertificateAcceptance, outcome.Acceptance)
+	default:
+		return nil, nil //nolint:nilnil // a draft the signer cannot judge yet is not answered.
+	}
+}
+
 // unknownAccountRefusal is the answer to a certificate of an account this
 // signer never admitted and keeps no history of.
 const unknownAccountRefusal = "this signer never admitted the account this certificate names"
@@ -146,11 +195,12 @@ const unknownAccountRefusal = "this signer never admitted the account this certi
 // such an account is kept as its history (Histories.Record) and answered
 // with no frame: there is nothing to accept for an account this signer
 // holds no share of, and a certificate it cannot judge yet stays due and is
-// sent again. One the history refuses, a draft, and every such certificate
-// while share restore is not announced, are refused as an account this
-// signer never admitted. An account row that appeared meanwhile leaves the
-// control due, so the next announcement takes the path of an account this
-// signer holds.
+// sent again. A draft above key epoch 0 never reaches here while share
+// restore is announced (successorDraft). One the history refuses, a draft
+// at key epoch 0, and every such certificate while share restore is not
+// announced, are refused as an account this signer never admitted. An
+// account row that appeared meanwhile leaves the control due, so the next
+// announcement takes the path of an account this signer holds.
 func (w *Worker) certificateWithoutState(
 	ctx context.Context, accountID ids.AccountID, control announcement,
 ) (*pairing.SignerFrame, error) {

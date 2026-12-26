@@ -9,6 +9,7 @@ import (
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
+	"github.com/vilna-io/vks-core/chain"
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/artifact"
@@ -50,6 +51,7 @@ type Transfers struct {
 	auditor      Auditor
 	audits       AuditLookup
 	signer       Signer
+	chains       chain.Set
 	now          func() time.Time
 }
 
@@ -87,7 +89,10 @@ type TransfersParams struct {
 	Auditor  Auditor
 	Audits   AuditLookup
 	Signer   Signer
-	Now      func() time.Time
+	// Chains is the set of chain families this process serves, which a
+	// successor's draft is verified under.
+	Chains chain.Set
+	Now    func() time.Time
 }
 
 // The dependencies the services of this package share, as a constructor
@@ -103,6 +108,7 @@ const (
 	needsTryStore          = "the try store"
 	needsRestoreStore      = "the restore store"
 	needsIdentitySigner    = "the identity signer"
+	needsChains            = "the chain set"
 	needsClock             = "the clock"
 )
 
@@ -132,6 +138,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Auditor == nil, "the audit chain"},
 		{p.Audits == nil, "the audit lookup"},
 		{p.Signer == nil, needsIdentitySigner},
+		{len(p.Chains) == 0, needsChains},
 		{p.Now == nil, needsClock},
 	} {
 		if dependency.missing {
@@ -160,6 +167,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		auditor:      p.Auditor,
 		audits:       p.Audits,
 		signer:       p.Signer,
+		chains:       p.Chains,
 		now:          p.Now,
 	}, nil
 }

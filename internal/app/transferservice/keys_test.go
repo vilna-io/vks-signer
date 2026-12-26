@@ -115,5 +115,29 @@ func TestTheKeyAttestedKeyNamesOnlyFactsTheHubCannotMint(t *testing.T) {
 	}
 }
 
+// The key the node's acceptance of a successor's draft is recorded under
+// names the account, the key epoch and the certificate, each a fact of its
+// own, and no key of another event.
+func TestTheAcceptedKeyNamesTheAccountTheEpochAndTheCertificate(t *testing.T) {
+	t.Parallel()
+
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+	certificate := "sha256:" + hexOf("a")
+
+	base := transferservice.AcceptedKey(accountID, 1, certificate)
+	require.Regexp(t, `^sha256:[0-9a-f]{64}$`, base, "a key is a payload hash the audit chain stores")
+	require.Equal(t, base, transferservice.AcceptedKey(accountID, 1, certificate))
+	require.NotEqual(t, transferservice.LimitKey(accountID, certificate, 1), base,
+		"an acceptance is recorded under a key of its own")
+
+	for name, changed := range map[string]string{
+		"another account":     transferservice.AcceptedKey(ids.AccountID(uuid.Must(uuid.NewV7())), 1, certificate),
+		"another epoch":       transferservice.AcceptedKey(accountID, 2, certificate),
+		"another certificate": transferservice.AcceptedKey(accountID, 1, "sha256:"+hexOf("b")),
+	} {
+		require.NotEqual(t, base, changed, "%s gives a key of its own", name)
+	}
+}
+
 // hexOf is 64 hex characters made of one repeated digit.
 func hexOf(digit string) string { return strings.Repeat(digit, 64) }

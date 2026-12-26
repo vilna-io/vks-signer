@@ -146,12 +146,16 @@ type TransferManifest struct {
 // otherwise. Abort drops the try the hub's abort names exactly, and does
 // nothing for any other abort. RecordBase keeps the complete certificate of
 // an account the signer holds as the account's history when the account's
-// open try starts from it, and does nothing for any other certificate. An
-// error is the signer's own failure.
+// open try starts from it, and does nothing for any other certificate.
+// AcceptDraft answers the draft of a certificate above key epoch zero, of an
+// account the signer holds or not, with the signer's stored acceptance of
+// it, a refusal, or nothing while it cannot judge the draft yet. An error is
+// the signer's own failure.
 type Transfers interface {
 	AdmitManifest(ctx context.Context, manifest TransferManifest) (transfer.Outcome, error)
 	Abort(ctx context.Context, abort pairing.CeremonyAbort) error
 	RecordBase(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) error
+	AcceptDraft(ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame) (transfer.Outcome, error)
 }
 
 // RestoreAnnouncement says whether this build announces share restore. It is

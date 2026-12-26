@@ -905,18 +905,22 @@ func TestTheForkKeepsKeyGenerationAtEpochZero(t *testing.T) {
 
 // fakeTransfers records every manifest the worker hands the transfer
 // admission, answering each with outcome, every abort it hands the tries,
-// answering each with abortErr, and every certificate it hands the record of
-// a try's base, answering each with baseErr.
+// answering each with abortErr, every certificate it hands the record of a
+// try's base, answering each with baseErr, and every draft it hands the
+// acceptance of a successor, answering each with draftOutcome and draftErr.
 type fakeTransfers struct {
 	mu sync.Mutex
 
-	outcome   transfer.Outcome
-	err       error
-	manifests []workersannouncementresponder.TransferManifest
-	abortErr  error
-	aborts    []pairing.CeremonyAbort
-	baseErr   error
-	bases     []recordedBase
+	outcome      transfer.Outcome
+	err          error
+	manifests    []workersannouncementresponder.TransferManifest
+	abortErr     error
+	aborts       []pairing.CeremonyAbort
+	baseErr      error
+	bases        []recordedBase
+	draftOutcome transfer.Outcome
+	draftErr     error
+	drafts       []recordedBase
 }
 
 // recordedBase is one certificate the worker handed the record of a try's
@@ -953,6 +957,24 @@ func (f *fakeTransfers) RecordBase(_ context.Context, accountID ids.AccountID, f
 	f.bases = append(f.bases, recordedBase{accountID: accountID, frame: frame})
 
 	return f.baseErr
+}
+
+func (f *fakeTransfers) AcceptDraft(
+	_ context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
+) (transfer.Outcome, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.drafts = append(f.drafts, recordedBase{accountID: accountID, frame: frame})
+
+	return f.draftOutcome, f.draftErr
+}
+
+func (f *fakeTransfers) draftCalls() []recordedBase {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return slices.Clone(f.drafts)
 }
 
 func (f *fakeTransfers) baseCalls() []recordedBase {

@@ -35,14 +35,23 @@
 // it reads under the lock, so nothing is kept for a vault state that moved
 // meanwhile. A unit takes its locks in one order: the vault row, the
 // settings row, the account's try row, then the leaf rows of a try -- the
-// self-test count, the cache of the node's own public shares and the
-// self-tests -- and the audit chain. No unit here locks an
-// acceptance row: the mark is read from it without a lock, and every writer
-// raises it under the vault row lock, so the storing unit judges again on
-// the mark as it stands. A unit that moves a self-test through its life
-// locks that self-test's row alone. A kept holder's own public share is
-// cached in a unit of its own as soon as it is read, so a try that
-// ends meanwhile leaves it cached; the key attestation is signed outside any
+// self-test count, the cache of the node's own public shares, the
+// self-tests and the account's restored share -- then the account's
+// acceptance row, and the audit chain. The admission reads the mark from
+// the acceptance row without a lock: every writer raises it under the vault
+// row lock, so the storing unit judges again on the mark as it stands.
+// As a holder of a try's target version the node accepts the draft of the
+// certificate that continues the account with the try: judged against its
+// own try, the base its history holds and every share it stores of the
+// other seats, signed outside any unit, and stored once per account and key
+// epoch above its mark in a unit that judges again under the vault row, the
+// try row, a new holder's restored share and the acceptance row. The
+// acceptance detaches a new holder's restored share from its try, so that
+// it outlives the try; nothing of the account's state is written. A unit
+// that moves a self-test through its life locks that self-test's row
+// alone. A kept holder's own public share is cached in a unit of its own as
+// soon as it is read, so a try that ends meanwhile leaves it cached; the key
+// attestation is signed outside any
 // unit, and its unit locks the vault row and then the try row and judges the
 // try, the node's standing and the base again before it stores. No unit
 // here locks the account row. The admission's unit reads it without a row

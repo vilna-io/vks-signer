@@ -18,6 +18,7 @@ const (
 	shareKeyDomain    = "vks-signer:share-restored:v1"
 	limitKeyDomain    = "vks-signer:transfer-refused-at-limit:v1"
 	keyAttestedDomain = "vks-signer:transfer-key-attested:v1"
+	acceptedKeyDomain = "vks-signer:transfer-certificate-accepted:v1"
 )
 
 // PartKey is the key the audit chain records a restore part the node issued
@@ -69,6 +70,20 @@ func KeyAttestedKey(fact KeyAttested) string {
 	sum.field([]byte(fact.Origin))
 	sum.field(fact.OwnPublicShare)
 	sum.field([]byte(fact.BaseCertificateHash))
+
+	return sum.key()
+}
+
+// AcceptedKey is the key the audit chain records the node's acceptance of a
+// successor's draft under: the account, the key epoch and the certificate
+// accepted. The node signs one acceptance per account and key epoch, so a
+// redelivered draft, answered from storage, is the same fact; the signing
+// time, which the node picks, is no part of it. The certificate's hash
+// takes the place the target version's takes in the other keys: it names
+// that version too.
+func AcceptedKey(accountID ids.AccountID, keyEpoch uint64, certificateHash string) string {
+	sum := keyWriter{Hash: sha256.New()}
+	sum.facts(acceptedKeyDomain, accountID, certificateHash, keyEpoch)
 
 	return sum.key()
 }

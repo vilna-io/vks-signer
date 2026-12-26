@@ -410,8 +410,9 @@ func ProvideTransferCustody(custodian *keyprotector.SignerCustodian) transferser
 // answers it stores, the shares a kept holder reads its own public share from
 // and the cache it keeps it in, the backup copies and recovery keys an
 // issuer's part is made from, the library and the custodian that decrypt and
-// seal it, the settings it counts accounts against and the audit chain a try
-// refused at the account limit and a part issued are recorded on.
+// seal it, the settings it counts accounts against, the audit chain a try
+// refused at the account limit and a part issued are recorded on, and the
+// identity and chain families a successor's draft is accepted with.
 func ProvideTransfersParams(
 	manager *postgres.Manager,
 	vaults *postgres.VaultRepo,
@@ -432,6 +433,7 @@ func ProvideTransfersParams(
 	auditChain *auditservice.Chain,
 	audits *postgres.AuditEventRepo,
 	custodian *keyprotector.SignerCustodian,
+	chains chain.Set,
 	now func() time.Time,
 ) transferservice.TransfersParams {
 	return transferservice.TransfersParams{
@@ -440,7 +442,7 @@ func ProvideTransfersParams(
 		Tries: tries, OwnShares: shares,
 		Restores: tries, Copies: backups, Keys: keys,
 		Library: library, Custody: custody, Settings: settings, Auditor: auditChain, Audits: audits,
-		Signer: custodian, Now: now,
+		Signer: custodian, Chains: chains, Now: now,
 	}
 }
 

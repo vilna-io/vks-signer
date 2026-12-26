@@ -104,6 +104,7 @@ func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers
 		Auditor:      with.auditor,
 		Audits:       postgres.NewAuditEventRepo(nd.worker),
 		Signer:       nd.self.Custodian,
+		Chains:       chains(nd.derived),
 		Now:          func() time.Time { return time.Now().UTC() },
 	})
 	require.NoError(t, err)
@@ -226,6 +227,7 @@ func requireRefused(t *testing.T, outcome transfer.Outcome, reason transfer.Reas
 	require.Equal(t, reason == transfer.ReasonExpired, outcome.Refusal.Expired)
 	require.Nil(t, outcome.Part)
 	require.Nil(t, outcome.Attestation)
+	require.Nil(t, outcome.Acceptance)
 }
 
 // requireAnswersNothing checks that outcome sends no frame and names why.

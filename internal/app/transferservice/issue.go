@@ -104,6 +104,7 @@ func (t *Transfers) Issue(
 			KeyAttestation: nil,
 			Refusal:        nil,
 			Mark:           nil,
+			Acceptance:     nil,
 			Silent:         result.silent,
 		}, nil
 	}
@@ -121,7 +122,8 @@ func refusedWith(reason transfer.Reason) transfer.Outcome {
 
 func refusedAs(refusal *transfer.Refusal) transfer.Outcome {
 	return transfer.Outcome{
-		Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: refusal, Mark: nil, Silent: "",
+		Part: nil, Backup: nil, Attestation: nil, KeyAttestation: nil, Refusal: refusal, Mark: nil, Acceptance: nil,
+		Silent: "",
 	}
 }
 
@@ -129,7 +131,8 @@ func refusedAs(refusal *transfer.Refusal) transfer.Outcome {
 // when copied is set.
 func answeredWith(part transfer.Signed, copied *transfer.Signed) transfer.Outcome {
 	return transfer.Outcome{
-		Part: &part, Backup: copied, Attestation: nil, KeyAttestation: nil, Refusal: nil, Mark: nil, Silent: "",
+		Part: &part, Backup: copied, Attestation: nil, KeyAttestation: nil, Refusal: nil, Mark: nil, Acceptance: nil,
+		Silent: "",
 	}
 }
 

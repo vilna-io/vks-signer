@@ -56,7 +56,7 @@ func NewHistories(p HistoriesParams) (*Histories, error) {
 		{p.Versions == nil, needsVaultMemory},
 		{p.Histories == nil, needsHistoryStore},
 		{p.Signer == nil, needsIdentitySigner},
-		{len(p.Chains) == 0, "the chain set"},
+		{len(p.Chains) == 0, needsChains},
 		{p.Now == nil, needsClock},
 	} {
 		if dependency.missing {

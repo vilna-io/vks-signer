@@ -419,6 +419,7 @@ func (w *World) TransfersParams(t *testing.T, party *Party) transferservice.Tran
 		Auditor:      auditservice.NewChain(postgres.NewAuditEventRepo(party.Worker), party.Custodian),
 		Audits:       postgres.NewAuditEventRepo(party.Worker),
 		Signer:       party.Custodian,
+		Chains:       Chains(),
 		Now:          func() time.Time { return time.Now().UTC() },
 	}
 }

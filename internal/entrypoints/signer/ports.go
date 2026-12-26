@@ -170,6 +170,12 @@ func (a transfersAdapter) RecordBase(
 	return a.transfers.RecordBase(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
 }
 
+func (a transfersAdapter) AcceptDraft(
+	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
+) (transfer.Outcome, error) {
+	return a.transfers.AcceptDraft(ctx, accountID, frame) //nolint:wrapcheck // the service's own wrapped error.
+}
+
 func (a transfersAdapter) Issue(
 	ctx context.Context, req pairing.RestoreRequest, directory workersannouncementresponder.Directory,
 ) (transfer.Outcome, error) {

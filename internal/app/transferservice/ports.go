@@ -85,12 +85,20 @@ type Certificates interface {
 	) (*account.Certificate, bool, error)
 }
 
-// Acceptances reads the node's acceptance of an account at its mark, with or
-// without an account row; false when it accepted none.
+// Acceptances keeps the node's acceptance of an account at its mark, with or
+// without an account row. Get reads it and GetLock locks its row for the
+// rest of the caller's unit, after the vault lock, the account's try row
+// lock and its restored share's row lock; each is false when the node
+// accepted none, and GetLock then locks nothing. Raise stores an acceptance
+// as the account's mark inside the caller's unit and reports false when the
+// stored mark is at or above its key epoch, when the stored row names
+// another vault, or when the node holds no row of the vault.
 //
 // Implemented by internal/infrastructure/postgres.AcceptanceRepo.
 type Acceptances interface {
 	Get(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
+	GetLock(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
+	Raise(ctx context.Context, a account.Acceptance) (bool, error)
 }
 
 // Settings reads the node's settings, as they stand or under their row lock
@@ -300,11 +308,14 @@ type HistoryStore interface {
 	States(ctx context.Context, accountID ids.AccountID) ([]transfer.HistoryState, error)
 }
 
-// Signer reads the node's own public identity.
+// Signer reads the node's own public identity and signs the node's
+// acceptance of a certificate with it, over the acceptance's canonical
+// bytes. It signs nothing else.
 //
 // Implemented by internal/infrastructure/keyprotector.SignerCustodian.
 type Signer interface {
 	Metadata(ctx context.Context) (domainsigner.Identity, error)
+	SignCertificateAcceptance(ctx context.Context, value domainsigner.CertificateAcceptanceCanonical) ([]byte, error)
 }
 
 // AuditLookup finds the earliest event of a type the audit chain records
