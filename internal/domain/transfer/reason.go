@@ -3,13 +3,15 @@ package transfer
 // Reason is the node's own word for why it refused a transfer frame or left
 // it unanswered. It is the vocabulary of log lines and error-frame texts.
 //
-// Five reasons are silent, answered with no frame because the node cannot
+// Six reasons are silent, answered with no frame because the node cannot
 // judge the frame yet and the hub sends it again: base_not_yet (the node holds
 // no base the transfer starts from), version_not_yet (the target version is
 // not final for the node yet), not_matched (a bundle matches no try of the
-// node), try_not_yet (a self-test names a try the node has not stored yet)
-// and share_not_yet (a self-test reaches a new holder that has not stored
-// its restore attestation yet). One more is silent because the node is busy:
+// node), try_not_yet (a self-test names a try the node has not stored yet),
+// share_not_yet (a self-test reaches a new holder that has not stored its
+// restore attestation yet) and predecessor_not_yet (the node holds no
+// certificate of the state a successor draft starts from). One more is
+// silent because the node is busy:
 // self_test_busy (a self-test of the try is live, or the node already runs
 // as many self-tests as it may at once). Three more are silent because the
 // hub spent a budget of the node's: request_too_soon and bundle_too_soon
@@ -63,7 +65,19 @@ package transfer
 //   - quorum_used: the try already holds a self-test for the quorum under
 //     another attempt;
 //   - self_test_limit: the node ran as many self-tests of the account and key
-//     epoch as it may.
+//     epoch as it may;
+//   - proof_invalid: a proof of a spent key epoch does not decode, names
+//     another account, is signed by no holder of the target version, repeats
+//     a holder or does not verify;
+//   - certificate_conflict: the node holds or accepted another certificate of
+//     the account at the draft's key epoch;
+//   - certificate_invalid: a successor draft does not decode or does not
+//     verify against the node's own records;
+//   - share_mismatch: the new holder's share is not the one the draft names
+//     for its seat;
+//   - share_attested: a rebuilt share differs from the share the node already
+//     attested for the account;
+//   - no_key_attestation: the try holds no key attestation of the node.
 //
 // ENUM(expired, account_mismatch, manifest_invalid, base_not_yet,
 // base_invalid, base_state_invalid, restored_vault, version_not_yet,
@@ -74,7 +88,9 @@ package transfer
 // request_too_soon, bundle_too_soon, try_not_yet, share_not_yet,
 // self_test_busy, self_test_too_soon, attempt_mismatch, deadline_missing,
 // holder_mismatch, no_restored_share, base_moved, challenge_invalid,
-// quorum_invalid, quorum_used, self_test_limit)
+// quorum_invalid, quorum_used, self_test_limit, proof_invalid,
+// predecessor_not_yet, certificate_conflict, certificate_invalid,
+// share_mismatch, share_attested, no_key_attestation)
 //
 //go:generate go tool go-enum --values
 type Reason string

@@ -764,7 +764,7 @@ func (t *Transfers) checkEpochs(
 		return "", err
 	}
 
-	err = account.CheckTransferEpoch(manifest.KeyEpoch, base.KeyEpoch, mark)
+	err = account.CheckTransferEpoch(manifest.KeyEpoch, base.KeyEpoch, mark, nil, nil)
 	if errors.Is(err, account.ErrTransferEpochRefused) {
 		return transfer.ReasonEpochRefused, nil
 	}

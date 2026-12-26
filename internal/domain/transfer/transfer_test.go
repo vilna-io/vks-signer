@@ -26,6 +26,7 @@ func TestTheTransferVocabularyIsFixed(t *testing.T) {
 		"request_too_soon", "bundle_too_soon", "try_not_yet", "share_not_yet", "self_test_busy",
 		"self_test_too_soon", "attempt_mismatch", "deadline_missing", "holder_mismatch",
 		"no_restored_share", "base_moved", "challenge_invalid", "quorum_invalid", "quorum_used",
-		"self_test_limit",
+		"self_test_limit", "proof_invalid", "predecessor_not_yet", "certificate_conflict",
+		"certificate_invalid", "share_mismatch", "share_attested", "no_key_attestation",
 	}, transfer.ReasonValues())
 }
