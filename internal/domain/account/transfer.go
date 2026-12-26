@@ -5,8 +5,6 @@ import (
 
 	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
-
-	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
 // TransferEpochWindow is how far above the greater of the base's key epoch
@@ -23,25 +21,14 @@ const MaxManifestCanonicalBytes = 2048
 // challenge the core validates, with a 65-byte public key, is well within it.
 const MaxActivationChallengeCanonicalBytes = 1024
 
-// MarkOf is the node's mark of an account: the greatest key epoch among the
-// epochs of the certificates it accepted, and absent when it accepted none.
-// The epochs come from columns that hold a stored key epoch, so a negative
-// one is a defect of the storage and is refused rather than read as a mark.
-func MarkOf(acceptedEpochs []int64) (null.Null[uint64], error) {
-	var mark null.Null[uint64]
-
-	for _, epoch := range acceptedEpochs {
-		if epoch < 0 {
-			return null.Null[uint64]{}, werr.Wrapf(errorz.StorageFailure,
-				"an accepted certificate is stored under the negative key epoch %d", epoch)
-		}
-
-		if !mark.Valid || uint64(epoch) > mark.Val {
-			mark = null.From(uint64(epoch))
-		}
+// MarkOf is the node's mark of an account: the key epoch of its stored
+// acceptance, and absent when it accepted none.
+func MarkOf(stored *Acceptance) null.Null[uint64] {
+	if stored == nil {
+		return null.Null[uint64]{}
 	}
 
-	return mark, nil
+	return null.From(stored.KeyEpoch)
 }
 
 // StorableEpoch reports whether a key epoch fits the int64 columns every key

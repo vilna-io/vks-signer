@@ -561,44 +561,6 @@ func TestExpiredTriesAreSweptOldestFirst(t *testing.T) {
 	require.Zero(t, sweep(2))
 }
 
-// The key epochs of the node's own certificates of an account, in order,
-// and none of another account's.
-func TestAcceptedKeyEpochsListsTheNodesOwnCertificates(t *testing.T) {
-	t.Parallel()
-
-	testDB := newTestDatabase(t)
-	database := postgres.NewHandle(testDB.owner)
-	certificates := postgres.NewCertificateRepo(database)
-
-	_, value := repositoryTestSeededAccount(t, database)
-	_, other := repositoryTestSeededAccount(t, database)
-
-	inserted, err := postgres.NewEpochRepo(database).Insert(t.Context(), &account.Epoch{
-		AccountID: value.AccountID, KeyEpoch: 2, State: account.EpochStatePreparing,
-		CreatedAt: repositoryTestTime(), UpdatedAt: repositoryTestTime(),
-	})
-	require.NoError(t, err)
-	require.True(t, inserted)
-
-	for _, certificate := range []*account.Certificate{
-		repositoryTestCertificate(value, 2, 'a'),
-		repositoryTestCertificate(value, 0, 'c'),
-		repositoryTestCertificate(other, 0, 'e'),
-	} {
-		certified, certifyErr := certificates.Insert(t.Context(), certificate)
-		require.NoError(t, certifyErr)
-		require.True(t, certified)
-	}
-
-	epochs, err := certificates.AcceptedKeyEpochs(t.Context(), value.AccountID)
-	require.NoError(t, err)
-	require.Equal(t, []int64{0, 2}, epochs)
-
-	epochs, err = certificates.AcceptedKeyEpochs(t.Context(), newAccountID())
-	require.NoError(t, err)
-	require.Empty(t, epochs)
-}
-
 // An attempt id names one try: a try of another account or epoch under a
 // stored attempt id is ErrAttemptReused, never a repeat, and stores nothing.
 func TestAPutTryWithAReusedAttemptIdIsRefused(t *testing.T) {

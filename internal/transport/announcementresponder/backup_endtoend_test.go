@@ -371,6 +371,7 @@ func composedTransfers(
 		accounts,
 		postgres.NewMaterialRepo(handle),
 		postgres.NewCertificateRepo(handle),
+		postgres.NewAcceptanceRepo(handle),
 		historyRepo,
 		histories,
 		tries,

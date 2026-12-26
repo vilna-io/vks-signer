@@ -99,31 +99,3 @@ func (q *Queries) AccountCertificateInsert(ctx context.Context, db DBTX, arg Acc
 	)
 	return i, err
 }
-
-const accountCertificateSelectKeyEpochs = `-- name: AccountCertificateSelectKeyEpochs :many
-SELECT key_epoch
-FROM account_certificates
-WHERE account_id = $1
-ORDER BY key_epoch
-`
-
-// The key epochs of the node's own certificates of one account, in order.
-func (q *Queries) AccountCertificateSelectKeyEpochs(ctx context.Context, db DBTX, accountID uuid.UUID) ([]int64, error) {
-	rows, err := db.Query(ctx, accountCertificateSelectKeyEpochs, accountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []int64
-	for rows.Next() {
-		var key_epoch int64
-		if err := rows.Scan(&key_epoch); err != nil {
-			return nil, err
-		}
-		items = append(items, key_epoch)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}

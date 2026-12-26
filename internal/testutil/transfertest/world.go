@@ -389,6 +389,7 @@ func (w *World) TransfersParams(t *testing.T, party *Party) transferservice.Tran
 		Accounts:     postgres.NewAccountRepo(party.Worker),
 		Materials:    postgres.NewMaterialRepo(party.Worker),
 		Certificates: postgres.NewCertificateRepo(party.Worker),
+		Acceptances:  postgres.NewAcceptanceRepo(party.Worker),
 		Histories:    postgres.NewHistoryRepo(party.Worker),
 		Recorder:     w.Histories(t, party),
 		Tries:        postgres.NewTransferRepo(party.Worker),
