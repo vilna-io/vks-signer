@@ -777,6 +777,18 @@ Table "transfer_self_test_counts" {
   }
 }
 
+Table "account_acceptances" {
+  "account_id" uuid [pk, not null]
+  "vault_id" uuid [not null]
+  "key_epoch" int8 [not null, check: `key_epoch >= 0`]
+  "certificate_hash" text [not null, check: `(char_length(certificate_hash) = 71) AND ("left"(certificate_hash, 7) = 'sha256:'::text)`]
+  "acceptance_bytes" bytea [not null, check: `(octet_length(acceptance_bytes) >= 1) AND (octet_length(acceptance_bytes) <= 2048)`]
+  "acceptance_hash" text [not null, check: `(char_length(acceptance_hash) = 71) AND ("left"(acceptance_hash, 7) = 'sha256:'::text)`]
+  "accepted_at" timestamptz [not null]
+}
+
+Ref "account_acceptances_vault_fkey":"vaults"."vault_id" <? "account_acceptances"."vault_id" [delete: restrict]
+
 Ref "account_certificates_epoch_fkey":"account_epochs".("account_id", "key_epoch") <? "account_certificates".("account_id", "key_epoch") [delete: restrict]
 
 Ref "account_epochs_account_fkey":"accounts"."account_id" <? "account_epochs"."account_id" [delete: restrict]

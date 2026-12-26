@@ -784,7 +784,9 @@ func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
 // try. A restored share is stored, deleted when a later one replaces it and
 // never rewritten. A cached own public share is stored once and never
 // rewritten or deleted. A self-test changes only its lifecycle and goes only
-// with its try; a count is taken, started again and swept.
+// with its try; a count is taken, started again and swept. An acceptance
+// row's mark is raised in place, never moved to another vault, and the row
+// is never deleted.
 //
 //nolint:tparallel // Subtests deliberately share one connection.
 func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
@@ -819,6 +821,13 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 		"own_public_shares": {
 			apiRole:    {},
 			signerRole: {selects: true, insert: allColumns(t, owner, "own_public_shares")},
+		},
+		"account_acceptances": {
+			apiRole: {},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "account_acceptances"),
+				update: []string{"key_epoch", "certificate_hash", "acceptance_bytes", "acceptance_hash", "accepted_at"},
+			},
 		},
 		"transfer_self_tests": {
 			apiRole: {},

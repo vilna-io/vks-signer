@@ -46,7 +46,8 @@ import (
 // certified: its identity; the vault row of version, the vault's first version,
 // accepted by its managers; the account row active with the certificate's key
 // and address; its share sealed by its own material custodian and active; and
-// the final certificate with its own acceptance. db is one node's database:
+// the final certificate with its own acceptance, which is also its acceptance
+// row at the certificate's key epoch. db is one node's database:
 // a test stores each node in a database of its own.
 func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.VaultManifest, certified *Account) {
 	t.Helper()
@@ -74,6 +75,14 @@ func StoreNode(t *testing.T, db *pgtest.Database, self Party, version artifacts.
 		inserted, insertErr = postgres.NewCertificateRepo(handle).Insert(ctx, certificate)
 		require.NoError(t, insertErr)
 		require.True(t, inserted)
+
+		raised, raiseErr := postgres.NewAcceptanceRepo(handle).Raise(ctx, account.Acceptance{
+			AccountID: certified.ID, VaultID: vaultID, KeyEpoch: certified.Manifest.KeyEpoch,
+			CertificateHash: certificate.CertificateHash, Bytes: certificate.AcceptanceBytes,
+			Hash: certificate.AcceptanceHash, AcceptedAt: instant,
+		})
+		require.NoError(t, raiseErr)
+		require.True(t, raised)
 
 		activate(ctx, t, handle, certified, material, instant)
 

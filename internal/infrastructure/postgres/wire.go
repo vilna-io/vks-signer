@@ -29,6 +29,7 @@ var ProviderSet = wire.NewSet(
 	NewTransferRepo,
 	NewOwnShareRepo,
 	NewSelfTestRepo,
+	NewAcceptanceRepo,
 	NewMaterialRepo,
 	NewRecoveryKeyRepo,
 	NewSettingsRepo,

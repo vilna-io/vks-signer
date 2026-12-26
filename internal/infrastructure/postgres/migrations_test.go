@@ -45,6 +45,7 @@ func currentProductTables() []string {
 	tables := append(
 		productTables(),
 		"auth_settings", "auth_users", "auth_sessions", "auth_totp", "rpc_sources", "hub_support",
+		"account_acceptances",
 	)
 	tables = append(tables, vaultVersionTables()...)
 	tables = append(tables, backupTables()...)
@@ -4126,4 +4127,210 @@ func TestStoredBackupBytesAreBounded(t *testing.T) {
 			})
 		}
 	}
+}
+
+// acceptanceRow is one account's acceptance as the migration fills it, read
+// either from the account's certificate row and its account row or from its
+// acceptance row.
+type acceptanceRow struct {
+	vaultID         uuid.UUID
+	keyEpoch        int64
+	certificateHash string
+	acceptanceBytes []byte
+	acceptanceHash  string
+	acceptedAt      time.Time
+}
+
+// certificateRowOf reads the acceptance the account's certificate row of its
+// greatest key epoch holds, under the account's vault.
+func certificateRowOf(t *testing.T, conn *pgx.Conn, accountID uuid.UUID) acceptanceRow {
+	t.Helper()
+
+	var row acceptanceRow
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT a.vault_id, c.key_epoch, c.certificate_hash, c.acceptance_bytes, c.acceptance_hash, c.created_at
+		FROM account_certificates AS c
+		JOIN accounts AS a ON a.account_id = c.account_id
+		WHERE c.account_id = $1
+		ORDER BY c.key_epoch DESC
+		LIMIT 1`, accountID).Scan(
+		&row.vaultID, &row.keyEpoch, &row.certificateHash, &row.acceptanceBytes, &row.acceptanceHash, &row.acceptedAt))
+
+	return row
+}
+
+func acceptanceRowOf(t *testing.T, conn *pgx.Conn, accountID uuid.UUID) acceptanceRow {
+	t.Helper()
+
+	var row acceptanceRow
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT vault_id, key_epoch, certificate_hash, acceptance_bytes, acceptance_hash, accepted_at
+		FROM account_acceptances
+		WHERE account_id = $1`, accountID).Scan(
+		&row.vaultID, &row.keyEpoch, &row.certificateHash, &row.acceptanceBytes, &row.acceptanceHash, &row.acceptedAt))
+
+	return row
+}
+
+func hasAcceptance(t *testing.T, conn *pgx.Conn, accountID uuid.UUID) bool {
+	t.Helper()
+
+	var found bool
+	require.NoError(t, conn.QueryRow(t.Context(),
+		`SELECT EXISTS (SELECT 1 FROM account_acceptances WHERE account_id = $1)`, accountID).Scan(&found))
+
+	return found
+}
+
+func count(t *testing.T, conn *pgx.Conn, table string) int {
+	t.Helper()
+
+	var rows int
+	require.NoError(t, conn.QueryRow(t.Context(), "SELECT count(*) FROM "+pgx.Identifier{table}.Sanitize()).Scan(&rows))
+
+	return rows
+}
+
+// acceptanceSchema builds accounts as the database's owner, the way the
+// signer process leaves them, under the schema before the acceptance rows.
+type acceptanceSchema struct {
+	owner *pgx.Conn
+	now   time.Time
+	label int
+}
+
+// certified stores the account's certificate row at key epoch 0 with its own
+// acceptance, distinct from every other one this schema stores.
+func (s *acceptanceSchema) certified(t *testing.T, accountID uuid.UUID) string {
+	t.Helper()
+
+	s.label++
+	certificate := fmt.Sprintf("certificate %d of %s", s.label, accountID)
+	acceptance := fmt.Sprintf("acceptance %d of %s", s.label, accountID)
+	hash := hashOf(certificate)
+	_, err := s.owner.Exec(t.Context(), `
+		INSERT INTO account_certificates (
+			account_id, key_epoch, certificate_bytes, certificate_hash,
+			acceptance_bytes, acceptance_hash, created_at, updated_at
+		) VALUES ($1, 0, $2, $3, $4, $5, $6, $6)`,
+		accountID, []byte(certificate), hash, []byte(acceptance), hashOf(acceptance),
+		s.now.Add(time.Duration(s.label)*time.Minute))
+	require.NoError(t, err)
+
+	return hash
+}
+
+// account stores a provisioning account of the vault.
+func (s *acceptanceSchema) account(t *testing.T, vaultID uuid.UUID) uuid.UUID {
+	t.Helper()
+
+	accountID, err := insertAccount(t, s.owner, vaultID, s.now)
+	require.NoError(t, err)
+
+	return accountID
+}
+
+// active stores an account of the vault active under its certificate.
+func (s *acceptanceSchema) active(t *testing.T, vaultID uuid.UUID) uuid.UUID {
+	t.Helper()
+
+	accountID := s.account(t, vaultID)
+	_, err := s.owner.Exec(t.Context(), `
+		UPDATE accounts
+		SET state = 'active', public_key = $2, address = '0x9f26', active_certificate_hash = $3
+		WHERE account_id = $1`, accountID, make([]byte, 65), s.certified(t, accountID))
+	require.NoError(t, err)
+
+	return accountID
+}
+
+// failed stores an account of the vault that failed after it accepted its
+// certificate.
+func (s *acceptanceSchema) failed(t *testing.T, vaultID uuid.UUID) uuid.UUID {
+	t.Helper()
+
+	accountID := s.account(t, vaultID)
+	s.certified(t, accountID)
+	_, err := s.owner.Exec(t.Context(), `
+		UPDATE accounts SET state = 'failed', failure_code = 'SELF_TEST_FAILED' WHERE account_id = $1`, accountID)
+	require.NoError(t, err)
+
+	return accountID
+}
+
+// Every account that stored a certificate gets the row of its greatest key
+// epoch under its own vault, whatever its state; an account that accepted no
+// certificate gets none.
+func TestTheAcceptanceRowsAreFilledFromTheNodesCertificates(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+	runTestMigration(t, testDB.databaseDSN, "goto", "39")
+
+	schema := &acceptanceSchema{owner: owner, now: time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC)}
+	vaultID := freshVault(t, owner, schema.now)
+	first := schema.active(t, vaultID)
+	second := schema.active(t, vaultID)
+	failed := schema.failed(t, vaultID)
+	accepting := schema.account(t, vaultID)
+	schema.certified(t, accepting)
+	// A vault holds one unfinished account, so the account that accepted
+	// nothing has a vault of its own.
+	provisioning := schema.account(t, freshVault(t, owner, schema.now))
+
+	runTestMigration(t, testDB.databaseDSN, "up")
+
+	require.Equal(t, 4, count(t, owner, "account_acceptances"))
+	for _, id := range []uuid.UUID{first, second, accepting, failed} {
+		require.Equal(t, certificateRowOf(t, owner, id), acceptanceRowOf(t, owner, id))
+	}
+	require.False(t, hasAcceptance(t, owner, provisioning))
+}
+
+// The acceptance migration goes down on an empty database to exactly the
+// schema before it, and comes back up to exactly the schema it makes.
+func TestTheAcceptanceMigrationRoundTripsTheSchema(t *testing.T) {
+	t.Parallel()
+
+	requireMigrationsRoundTrip(t, 39, 40)
+}
+
+// The down refuses while an acceptance row is not a copy of a certificate
+// row: a hub holds its bytes, and a signature made again would differ. With
+// only the rows the migration filled, it runs.
+func TestTheAcceptanceDownRefusesAnAcceptanceKeptNowhereElse(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+	owner := testDB.owner
+	runTestMigration(t, testDB.databaseDSN, "goto", "39")
+
+	schema := &acceptanceSchema{owner: owner, now: time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC)}
+	vaultID := freshVault(t, owner, schema.now)
+	schema.active(t, vaultID)
+
+	runTestMigration(t, testDB.databaseDSN, "up")
+	require.Equal(t, 1, count(t, owner, "account_acceptances"))
+
+	down := func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), downSQL(t, "000040_create_account_acceptances"))
+
+		return err
+	}
+
+	require.NoError(t, inRollback(t, owner, down), "the down with only copies of certificate rows must run")
+
+	_, err := owner.Exec(t.Context(), `
+		INSERT INTO account_acceptances (
+			account_id, vault_id, key_epoch, certificate_hash, acceptance_bytes, acceptance_hash, accepted_at
+		) VALUES ($1, $2, 1, $3, $4, $5, $6)`,
+		uuid.Must(uuid.NewV7()), vaultID, hashOf("certificate kept nowhere else"),
+		[]byte("acceptance kept nowhere else"), hashOf("acceptance kept nowhere else"), schema.now)
+	require.NoError(t, err)
+
+	err = inRollback(t, owner, down)
+	require.Equal(t, "P0001", postgresCode(t, err), "the down must refuse by its own check")
+	require.ErrorContains(t, err, "account acceptances not kept elsewhere prevent downgrade")
+	require.Equal(t, 2, count(t, owner, "account_acceptances"), "the table stays")
 }

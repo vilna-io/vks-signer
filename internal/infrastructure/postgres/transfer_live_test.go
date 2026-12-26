@@ -917,6 +917,7 @@ func TestTheKeyAttestationDownRefusesWhileOneIsStored(t *testing.T) {
 	// The later migrations go down first, as a downgrade runs them.
 	downTo := func(tx pgx.Tx) error {
 		for _, name := range []string{
+			"000040_create_account_acceptances",
 			"000039_alter_audit_events_once_payload_index",
 			"000038_create_transfer_self_tests",
 			"000037_create_own_public_shares",

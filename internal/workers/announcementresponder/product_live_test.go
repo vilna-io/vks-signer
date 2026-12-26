@@ -940,6 +940,15 @@ func (l *liveVault) activate(t *testing.T) {
 
 			certificate := artifact.Hash(certificateBytes)
 
+			// Every certificate row stands with its acceptance row, as the
+			// acceptance stores them together.
+			raised, err := postgres.NewAcceptanceRepo(signer.handle).Raise(ctx, account.Acceptance{
+				AccountID: accountID, VaultID: projection.VaultID, KeyEpoch: 0,
+				CertificateHash: certificate, Bytes: certificateBytes, Hash: certificate, AcceptedAt: productNow(),
+			})
+			require.NoError(t, err)
+			require.True(t, raised)
+
 			projection.State = account.StateActive
 			projection.PublicKey = material.PublicKey
 			projection.Address = null.From(address)
