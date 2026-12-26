@@ -25,9 +25,8 @@ func history(
 }
 
 // A history row is stored once per account and key epoch: a second insert
-// at the key stores nothing and leaves the first row as it was. Greatest
-// reads the row of the greatest key epoch. The API process cannot read the
-// table at all.
+// at the key stores nothing and leaves the first row as it was. The API
+// process cannot read the table at all.
 func TestTheHistoryKeepsOneCertificatePerAccountAndEpoch(t *testing.T) {
 	t.Parallel()
 
@@ -49,29 +48,21 @@ func TestTheHistoryKeepsOneCertificatePerAccountAndEpoch(t *testing.T) {
 		return stored
 	}
 
-	_, found, err := repo.Greatest(t.Context(), accountID)
-	require.NoError(t, err)
-	require.False(t, found)
-
 	first := history(accepted.VaultID, accountID, 0, "first", store.now)
+	second := history(accepted.VaultID, accountID, 0, "second", store.now.Add(time.Minute))
 	require.True(t, put(first))
-	require.False(t, put(history(accepted.VaultID, accountID, 0, "second", store.now.Add(time.Minute))),
-		"a second certificate of the epoch is not stored")
+	require.False(t, put(second), "a second certificate of the epoch is not stored")
 
-	greatest, found, err := repo.Greatest(t.Context(), accountID)
+	stored, found, err := repo.ByHash(t.Context(), accountID, first.CertificateHash)
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, first, *greatest)
+	require.Equal(t, first, *stored)
 
-	later := history(accepted.VaultID, accountID, 2, "later", store.now)
-	require.True(t, put(later))
-
-	greatest, found, err = repo.Greatest(t.Context(), accountID)
+	_, found, err = repo.ByHash(t.Context(), accountID, second.CertificateHash)
 	require.NoError(t, err)
-	require.True(t, found)
-	require.Equal(t, later, *greatest)
+	require.False(t, found, "the second certificate of the epoch was stored")
 
-	_, _, err = postgres.NewHistoryRepo(store.api).Greatest(t.Context(), accountID)
+	_, err = postgres.NewHistoryRepo(store.api).States(t.Context(), accountID)
 	require.Error(t, err, "the API process reads no history")
 }
 

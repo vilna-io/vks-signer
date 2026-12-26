@@ -29,8 +29,6 @@ package transfer
 //   - manifest_invalid: the manifest does not validate, or names a version
 //     of another vault;
 //   - base_invalid: the certificate the frame carries does not verify;
-//   - base_state_invalid: the node's account row is neither active nor
-//     absent;
 //   - restored_vault: the vault is marked restored from a backup;
 //   - version_not_current: the target version is not the node's current
 //     final version;
@@ -80,7 +78,7 @@ package transfer
 //   - no_key_attestation: the try holds no key attestation of the node.
 //
 // ENUM(expired, account_mismatch, manifest_invalid, base_not_yet,
-// base_invalid, base_state_invalid, restored_vault, version_not_yet,
+// base_invalid, restored_vault, version_not_yet,
 // version_not_current, no_seat, version_not_later, epoch_refused,
 // base_epoch_mismatch, over_limit, no_settings, attempt_reused,
 // version_moved, copy_changed, own_seat_requested, not_matched, try_gone,

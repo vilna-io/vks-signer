@@ -248,21 +248,6 @@ func (q *Queries) TransferTryDeleteExpired(ctx context.Context, db DBTX, arg Tra
 	return result.RowsAffected(), nil
 }
 
-const transferTryExistsForAccount = `-- name: TransferTryExistsForAccount :one
-SELECT EXISTS (
-    SELECT 1
-    FROM transfer_tries
-    WHERE account_id = $1
-) AS found
-`
-
-func (q *Queries) TransferTryExistsForAccount(ctx context.Context, db DBTX, accountID uuid.UUID) (bool, error) {
-	row := db.QueryRow(ctx, transferTryExistsForAccount, accountID)
-	var found bool
-	err := row.Scan(&found)
-	return found, err
-}
-
 const transferTryFindByAccount = `-- name: TransferTryFindByAccount :one
 
 SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at

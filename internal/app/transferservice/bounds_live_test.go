@@ -2,6 +2,7 @@ package transferservice_test
 
 import (
 	"crypto/rand"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -29,7 +30,7 @@ const transferEpochWindow = 16
 // A hostile hub cannot grow the transfer state of a node, nor its audit
 // chain, by what it sends, nor make it count more accounts than its limit:
 // it sends certificates of accounts of a vault the node is not in,
-// manifests for one epoch more than the node admits, a hundred tries of one
+// manifests naming bases the node does not hold, manifests for one epoch more than the node admits, a hundred tries of one
 // epoch under fresh attempts, requests for every seat with every hash under
 // fresh attempts, restores of the same facts under fresh attempts, and
 // manifests of fifty accounts without state against a limit of ten, each
@@ -44,6 +45,7 @@ func TestAHostileHubCannotGrowTransferState(t *testing.T) {
 	r := newRestoring(t, transfertest.LayoutTwo)
 
 	foreignCertificatesKeepNothing(t, r)
+	basesAheadKeepNothing(t, r)
 	epochsStayWithinTheWindow(t, r)
 	replacedTriesLeaveNothing(t, r)
 	requestsStoreOnlyOwnSeats(t, r)
@@ -87,6 +89,24 @@ func foreignCertificatesKeepNothing(t *testing.T, r *restoring) {
 	require.Equal(t, 1, historyRows(t, r.n), "a foreign certificate was kept")
 
 	require.Zero(t, tryRows(t, r.a))
+}
+
+// basesAheadKeepNothing sends N manifests naming as their base every key
+// epoch of the window above its base, and epochs no column stores, under
+// fresh attempts: each is unanswered and no row changes.
+func basesAheadKeepNothing(t *testing.T, r *restoring) {
+	t.Helper()
+
+	transfers := r.world.Transfers(t, r.n)
+	before := everyRow(t, r.n)
+	base := r.world.Account.Certificate.KeyEpoch
+
+	for _, stated := range []uint64{base + 1, base + transferEpochWindow, math.MaxInt64, math.MaxUint64} {
+		requireAnswersNothing(t, admitManifest(t, transfers, manifestDoor(r.world.Manifest(base+1), stated)),
+			transfer.ReasonBaseNotYet)
+	}
+
+	require.Equal(t, before, everyRow(t, r.n), "a manifest naming a base the node does not hold changed a row")
 }
 
 // epochsStayWithinTheWindow sends N the manifests of one epoch more than it

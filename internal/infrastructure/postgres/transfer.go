@@ -84,16 +84,6 @@ func (r *TransferRepo) TryByAttempt(ctx context.Context, attemptID ids.AttemptID
 	return r.decodeTry(row)
 }
 
-// HasTries reports whether the account has a try at any key epoch.
-func (r *TransferRepo) HasTries(ctx context.Context, accountID ids.AccountID) (bool, error) {
-	found, err := r.sql.TransferTryExistsForAccount(ctx, r.Client(ctx), accountID.UUID())
-	if err != nil {
-		return false, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the account's transfer tries")
-	}
-
-	return found, nil
-}
-
 // PutTry stores a try and reports whether it did: false when the account
 // already has a try at the key epoch, which is left as it is. Only the
 // account and key epoch arbitrate the conflict, so a repeat of the same try

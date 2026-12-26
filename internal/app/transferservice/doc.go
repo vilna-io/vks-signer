@@ -2,11 +2,12 @@
 // account's key to a later version of its vault, in the worker. Histories
 // keeps the final certificates of accounts, held or not, that the node
 // verified on its chain: the base a later transfer to this node of an
-// account it holds no state of starts from.
-// Transfers admits a try of a transfer: one per account and key epoch, with
-// the node's role in it, counted against the node's account limit when the
-// node holds no row of the account, and drops a try at the hub's abort that
-// names it exactly. As a holder that keeps its seat it answers the try's
+// account it holds no active row of starts from, the certificate among them
+// the node would take as the account's state.
+// Transfers admits a try of a transfer: one per account, with the node's
+// role in it, counted against the node's account limit when no provisioning
+// or active account row counts the account, and drops a try at the hub's
+// abort that names it exactly. As a holder that keeps its seat it answers the try's
 // manifest with its key attestation of origin carried: signed once, from the
 // base's key and address and its own public share, and stored with the try,
 // so every repeat is answered byte for byte. As one of a seat's issuers it
@@ -33,8 +34,7 @@
 // The unit that stores it locks the vault row first and judges again on what
 // it reads under the lock, so nothing is kept for a vault state that moved
 // meanwhile. A unit takes its locks in one order: the vault row, the
-// settings row, the try rows by ascending key epoch, then the leaf rows of
-// a try -- the self-test count, the cache of the node's own public shares
+// settings row, the account's try row, then the leaf rows of a try -- the self-test count, the cache of the node's own public shares
 // and the self-tests -- and the audit chain. No unit here locks an
 // acceptance row: the mark is read from it without a lock, and every writer
 // raises it under the vault row lock, so the storing unit judges again on
@@ -46,7 +46,8 @@
 // try, the node's standing and the base again before it stores. No unit
 // locks the account row; the admission's unit reads it under the settings
 // row lock, which a key generation holds while it inserts an account row,
-// and an account row the first look did not see is version_moved.
+// and an account row whose presence or state differs from the first look's
+// is version_moved.
 //
 // Kind: noun service.
 package transferservice

@@ -821,33 +821,6 @@ func refusalCases() []refusalCase {
 			},
 		},
 		{
-			name: "a failed base account", reason: transfer.ReasonBaseStateInvalid,
-			prepare: func(t *testing.T) scenario {
-				t.Helper()
-
-				made := newHolderWorld(t)
-				failed := made.live.holdAccount(t, made.account.Manifest, made.target.Manifest, account.StateFailed)
-				manifest := made.manifest(1)
-				manifest.AccountID = failed.UUID()
-
-				return sending(made, manifest)
-			},
-		},
-		{
-			name: "a provisioning base account", reason: transfer.ReasonBaseStateInvalid,
-			prepare: func(t *testing.T) scenario {
-				t.Helper()
-
-				made := newHolderWorld(t)
-				provisioning := made.live.holdAccount(t, made.account.Manifest, made.target.Manifest,
-					account.StateProvisioning)
-				manifest := made.manifest(1)
-				manifest.AccountID = provisioning.UUID()
-
-				return sending(made, manifest)
-			},
-		},
-		{
 			name: "an elapsed window", reason: transfer.ReasonExpired,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
@@ -862,14 +835,15 @@ func refusalCases() []refusalCase {
 			},
 		},
 		{
-			name: "a base key epoch other than the base's", reason: transfer.ReasonBaseEpochMismatch,
+			name: "a base key epoch below the base's", reason: transfer.ReasonBaseEpochMismatch,
 			manifestOnly: true,
 			prepare: func(t *testing.T) scenario {
 				t.Helper()
 
 				made := newHolderWorld(t)
+				made.live.putHistory(t, historyOf(backuptest.Recertified(t, made.account, made.first, 1), made.first))
 
-				return scenario{live: made.live, admission: manifestDoor(made.manifest(1), 1), transfers: nil}
+				return scenario{live: made.live, admission: manifestDoor(made.manifest(2), 0), transfers: nil}
 			},
 		},
 		{
@@ -1295,4 +1269,265 @@ func TestTheSameAttemptAtAnotherKeyEpochReplacesTheTry(t *testing.T) {
 
 	_, found = restoredShareOf(t, trial.n, accountID)
 	require.False(t, found, "N kept the replaced try's restored share")
+}
+
+// versionRule is a node that joined a vault of others at its fourth
+// version, after the account was made on the first, and holds the account's
+// history at key epoch 0 under the first version, 5 under the second and 3
+// under the third, stored by its owner. The certificate the node would take
+// as the account's state is the one at 3, whose version is the latest of the
+// three on its chain, though 5 is the greatest key epoch.
+type versionRule struct {
+	world
+
+	at map[uint64]backuptest.Account
+}
+
+func versionRuleWorld(t *testing.T) versionRule {
+	t.Helper()
+
+	live := newNodeOf(t, currentShape(), 6)
+	holders := live.others[:3]
+	first := live.shape.first(t, holders, backuptest.AnyTwo(holders))
+	made := live.shape.certify(t, holders, first, chains(new(atomic.Int32)))
+	second := backuptest.Successor(t, first, holders[:2], live.others[3], holders[2].ID)
+	third := backuptest.Successor(t, second.Manifest, holders[:2], live.others[4], live.others[3].ID)
+	fourth := backuptest.Successor(t, third.Manifest, holders[:2], live.self, live.others[4].ID)
+	backuptest.StoreFinalSuccessor(t, live.database, live.self, fourth)
+	live.settle(t, generousLimit)
+
+	byEpoch := map[uint64]backuptest.Account{
+		0: made,
+		5: backuptest.Recertified(t, made, second.Manifest, 5),
+		3: backuptest.Recertified(t, made, third.Manifest, 3),
+	}
+	for _, held := range byEpoch {
+		live.putHistory(t, historyOf(held, held.Certificate.VaultManifest))
+	}
+
+	return versionRule{
+		world: world{live: live, holders: holders, first: first, account: made, target: fourth},
+		at:    byEpoch,
+	}
+}
+
+// A node without the account's state starts a try from the history row it
+// would take as the account's state by the version rule, not from the row
+// of the greatest key epoch.
+func TestTheBaseOfANodeWithoutStateIsTheCertificateItWouldTake(t *testing.T) {
+	t.Parallel()
+
+	made := versionRuleWorld(t)
+
+	requireAnswersNothing(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(6), 3)), "")
+
+	stored, found := made.live.try(t, made.account.ID, 6)
+	require.True(t, found)
+	require.Equal(t, made.at[3].Certificate.Hash(), stored.BaseCertificateHash)
+	require.Equal(t, uint64(3), stored.BaseKeyEpoch)
+	require.Equal(t, transfer.RoleNew, stored.Role)
+}
+
+// A manifest naming as its base a key epoch at which the node holds a
+// certificate it does not take as the account's state is refused with the
+// error frame, and stores nothing.
+func TestAStatedBaseTheNodeHoldsButDoesNotTakeIsAMismatch(t *testing.T) {
+	t.Parallel()
+
+	made := versionRuleWorld(t)
+	before := made.live.tableCounts(t)
+
+	requireRefused(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(6), 5)),
+		transfer.ReasonBaseEpochMismatch)
+	require.Equal(t, before, made.live.tableCounts(t))
+}
+
+// A history row of a version that is not on the node's chain is no base:
+// with no other row the manifest is answered with nothing and nothing is
+// stored.
+func TestAHistoryRowOffTheChainIsNotABase(t *testing.T) {
+	t.Parallel()
+
+	live := newNode(t, currentShape())
+	made := live.joined(t)
+	live.settle(t, generousLimit)
+
+	sibling, _ := live.sibling(t, made)
+	live.putHistory(t, historyOf(backuptest.Recertified(t, made.account, sibling.Manifest, 1), sibling.Manifest))
+
+	before := live.tableCounts(t)
+	admission := manifestDoor(transferManifest(made.account.Manifest, made.joining.Manifest, 2), 1)
+	transfers := live.transfers(t)
+
+	requireAnswersNothing(t, admitManifest(t, transfers, admission), transfer.ReasonBaseNotYet)
+
+	result, err := transferservice.Admit(t.Context(), transfers, requestDoor(admission))
+	require.NoError(t, err)
+	require.Equal(t, transferservice.Admitted{Silent: transfer.ReasonBaseNotYet}, result)
+	require.Equal(t, before, live.tableCounts(t))
+}
+
+// A failed account row, left by a key generation that never completed,
+// does not hold the account: the node takes the base from its history,
+// admits the try as the seat's new holder and counts the account against
+// its limit, which refuses the try once another account fills it.
+func TestAFailedAccountRowFallsThroughToTheHistory(t *testing.T) {
+	t.Parallel()
+
+	t.Run("admitted", func(t *testing.T) {
+		t.Parallel()
+
+		made := newHolderWorld(t)
+		made.live.holdAccountAs(t, made.account.ID, made.account.Manifest, made.target.Manifest, account.StateFailed)
+
+		requireAnswersNothing(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(1), 0)), "")
+
+		stored, found := made.live.try(t, made.account.ID, 1)
+		require.True(t, found)
+		require.Equal(t, transfer.RoleNew, stored.Role)
+		require.Equal(t, made.account.Certificate.Hash(), stored.BaseCertificateHash)
+	})
+
+	t.Run("at the limit", func(t *testing.T) {
+		t.Parallel()
+
+		made := newHolderWorld(t)
+		made.live.holdAccountAs(t, made.account.ID, made.account.Manifest, made.target.Manifest, account.StateFailed)
+		made.live.holdAccount(t, made.account.Manifest, made.target.Manifest, account.StateProvisioning)
+		made.live.settle(t, 1)
+
+		requireRefused(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(1), 0)),
+			transfer.ReasonOverLimit)
+		require.Equal(t, int64(1), made.live.limitEvents(t, made.vaultID()))
+
+		_, found := made.live.try(t, made.account.ID, 1)
+		require.False(t, found)
+	})
+}
+
+// A provisioning account row does not hold the account either, but counts
+// it: at a limit the row itself fills, the try is admitted from the
+// history, and the count stays where it was.
+func TestAProvisioningAccountRowFallsThroughToTheHistory(t *testing.T) {
+	t.Parallel()
+
+	made := newHolderWorld(t)
+	made.live.holdAccountAs(t, made.account.ID, made.account.Manifest, made.target.Manifest,
+		account.StateProvisioning)
+	made.live.settle(t, 1)
+
+	requireAnswersNothing(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(1), 0)), "")
+
+	stored, found := made.live.try(t, made.account.ID, 1)
+	require.True(t, found)
+	require.Equal(t, transfer.RoleNew, stored.Role)
+	require.Equal(t, made.account.Certificate.Hash(), stored.BaseCertificateHash)
+
+	total, err := postgres.NewAccountRepo(made.live.worker).CountNonterminal(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), total, "the try counted the account a second time")
+	require.Zero(t, made.live.limitEvents(t, made.vaultID()))
+}
+
+// An account row whose state moves between the first look and the storing
+// unit -- a provisioning key generation that fails meanwhile -- makes the
+// unit refuse: the try was judged on another row.
+func TestARowWhoseStateMovedBetweenTheLooksIsVersionMoved(t *testing.T) {
+	t.Parallel()
+
+	made := newHolderWorld(t)
+	made.live.holdAccountAs(t, made.account.ID, made.account.Manifest, made.target.Manifest,
+		account.StateProvisioning)
+	locker := &watchedLocker{
+		VaultLocker: postgres.NewVaultRepo(made.live.worker), once: sync.Once{},
+		before: func() {
+			_, err := made.live.database.Owner.Exec(t.Context(),
+				"UPDATE accounts SET state = 'failed', failure_code = 'test_failure' WHERE account_id = $1",
+				made.account.ID.UUID())
+			require.NoError(t, err)
+		},
+	}
+
+	requireRefused(t, admitManifest(t, made.live.transfersLocking(t, locker), manifestDoor(made.manifest(1), 0)),
+		transfer.ReasonVersionMoved)
+
+	_, found := made.live.try(t, made.account.ID, 1)
+	require.False(t, found)
+}
+
+// An account the node signed an acceptance of above key epoch 0 stays
+// counted without a row and without a try: at the limit it fills, a try of
+// another account is refused and a try of this account is admitted.
+func TestAnAcceptedAccountWithoutATryStaysCounted(t *testing.T) {
+	t.Parallel()
+
+	made := newHolderWorld(t)
+	other := made.live.shape.certify(t, made.holders, made.first, chains(new(atomic.Int32)))
+	require.Equal(t, transfer.RecordedStored,
+		record(t, made.live.histories(t), other.ID, frameOf(other.Certificate)))
+	made.raiseMark(t, 2)
+	made.live.settle(t, 1)
+	transfers := made.live.transfers(t)
+
+	requireRefused(t, admitManifest(t, transfers,
+		manifestDoor(transferManifest(other.Manifest, made.target.Manifest, 1), 0)), transfer.ReasonOverLimit)
+
+	requireAnswersNothing(t, admitManifest(t, transfers, manifestDoor(made.manifest(3), 0)), "")
+
+	_, found := made.live.try(t, made.account.ID, 3)
+	require.True(t, found, "an account its acceptance counts was refused at the limit")
+}
+
+// A manifest naming as its base a key epoch above the node's base, at which
+// the node holds no certificate of the account, is answered with nothing
+// and stores nothing: the base has not reached the node yet. Once the
+// certificate at that epoch is in the history, the same frame is admitted.
+func TestAStatedBaseAheadOfTheNodesIsAnsweredWithNothing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a kept holder", func(t *testing.T) {
+		t.Parallel()
+
+		made := keptHolderWorld(t)
+		before := made.live.tableCounts(t)
+
+		requireAnswersNothing(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(4), 3)),
+			transfer.ReasonBaseNotYet)
+		require.Equal(t, before, made.live.tableCounts(t))
+	})
+
+	t.Run("a new holder", func(t *testing.T) {
+		t.Parallel()
+
+		made := newHolderWorld(t)
+		transfers := made.live.transfers(t)
+		admission := manifestDoor(made.manifest(4), 3)
+		before := made.live.tableCounts(t)
+
+		requireAnswersNothing(t, admitManifest(t, transfers, admission), transfer.ReasonBaseNotYet)
+		require.Equal(t, before, made.live.tableCounts(t))
+
+		later := backuptest.Recertified(t, made.account, made.first, 3)
+		made.live.putHistory(t, historyOf(later, made.first))
+
+		requireAnswersNothing(t, admitManifest(t, transfers, admission), "")
+
+		stored, found := made.live.try(t, made.account.ID, 4)
+		require.True(t, found)
+		require.Equal(t, later.Certificate.Hash(), stored.BaseCertificateHash)
+	})
+}
+
+// A manifest naming as its base a key epoch below the base the node takes
+// is refused with the error frame, and stores nothing.
+func TestAStatedBaseBelowTheNodesIsAMismatch(t *testing.T) {
+	t.Parallel()
+
+	made := newHolderWorld(t)
+	made.live.putHistory(t, historyOf(backuptest.Recertified(t, made.account, made.first, 3), made.first))
+	before := made.live.tableCounts(t)
+
+	requireRefused(t, admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(4), 0)),
+		transfer.ReasonBaseEpochMismatch)
+	require.Equal(t, before, made.live.tableCounts(t))
 }

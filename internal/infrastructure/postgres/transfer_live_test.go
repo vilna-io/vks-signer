@@ -155,14 +155,6 @@ func TestATryIsOnePerAccount(t *testing.T) {
 	stored, found = store.storedTry(t, accountID, 1)
 	require.True(t, found, "a refused try replaced the stored one")
 	require.Equal(t, first, *stored)
-
-	has, err := store.tries.HasTries(t.Context(), accountID)
-	require.NoError(t, err)
-	require.True(t, has)
-
-	has, err = store.tries.HasTries(t.Context(), newAccountID())
-	require.NoError(t, err)
-	require.False(t, has)
 }
 
 // A try's answers go with it when the signer process deletes the try: the

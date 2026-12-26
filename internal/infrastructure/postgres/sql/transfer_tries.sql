@@ -19,13 +19,6 @@ SELECT *
 FROM transfer_tries
 WHERE attempt_id = sqlc.arg('attempt_id');
 
--- name: TransferTryExistsForAccount :one
-SELECT EXISTS (
-    SELECT 1
-    FROM transfer_tries
-    WHERE account_id = sqlc.arg('account_id')
-) AS found;
-
 -- A try is stored once per account and key epoch; a second insert at the key
 -- stores nothing and leaves the stored try as it is. The conflict target
 -- is named so that an attempt id stored for another account is not

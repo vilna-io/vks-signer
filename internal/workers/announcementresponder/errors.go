@@ -169,7 +169,6 @@ func transferRefusals() map[transfer.Reason]string {
 		transfer.ReasonAccountMismatch:     "this transfer names another account than its try",
 		transfer.ReasonManifestInvalid:     "this transfer's account manifest cannot be admitted",
 		transfer.ReasonBaseInvalid:         "this transfer's base certificate does not verify",
-		transfer.ReasonBaseStateInvalid:    "this signer's account is in no state a transfer starts from",
 		transfer.ReasonRestoredVault:       "this signer holds the vault as restored from a backup",
 		transfer.ReasonVersionNotCurrent:   "this transfer names a vault version that is not this signer's current one",
 		transfer.ReasonNoSeat:              "this signer holds no seat in the version this transfer names",

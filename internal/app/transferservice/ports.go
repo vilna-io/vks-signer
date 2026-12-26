@@ -130,7 +130,6 @@ type TryStore interface {
 	AccountTry(ctx context.Context, accountID ids.AccountID) (*transfer.Try, bool, error)
 	LockAccountTry(ctx context.Context, accountID ids.AccountID) (*transfer.Try, bool, error)
 	TryByAttempt(ctx context.Context, attemptID ids.AttemptID) (*transfer.Try, bool, error)
-	HasTries(ctx context.Context, accountID ids.AccountID) (bool, error)
 	PutTry(ctx context.Context, t transfer.Try) (bool, error)
 	AttestKey(
 		ctx context.Context,
@@ -290,15 +289,13 @@ type Auditor interface {
 // the node verified on its chain, one per account and key epoch. Put runs
 // inside the caller's unit, after the vault lock, and reports false when the
 // account already has a row for the epoch, which stays as it was stored.
-// Greatest reads the row with the greatest key epoch, and ByHash the row of
-// a certificate hash; false when the account has none. States reads the key
-// epoch, version and certificate hash of each of the account's rows, by key
-// epoch ascending.
+// ByHash reads the row of a certificate hash; false when the account has
+// none. States reads the key epoch, version and certificate hash of each of
+// the account's rows, by key epoch ascending.
 //
 // Implemented by internal/infrastructure/postgres.HistoryRepo.
 type HistoryStore interface {
 	Put(ctx context.Context, h transfer.History) (bool, error)
-	Greatest(ctx context.Context, accountID ids.AccountID) (*transfer.History, bool, error)
 	ByHash(ctx context.Context, accountID ids.AccountID, certificateHash string) (*transfer.History, bool, error)
 	States(ctx context.Context, accountID ids.AccountID) ([]transfer.HistoryState, error)
 }

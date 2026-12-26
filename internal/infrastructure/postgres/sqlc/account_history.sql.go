@@ -41,30 +41,6 @@ func (q *Queries) AccountHistoryFindByCertificateHash(ctx context.Context, db DB
 	return i, err
 }
 
-const accountHistoryFindGreatest = `-- name: AccountHistoryFindGreatest :one
-SELECT account_id, key_epoch, vault_id, vault_hash, certificate_hash, certificate_file, stored_at
-FROM account_history
-WHERE account_id = $1
-ORDER BY key_epoch DESC
-LIMIT 1
-`
-
-// The history row of an account with the greatest key epoch.
-func (q *Queries) AccountHistoryFindGreatest(ctx context.Context, db DBTX, accountID uuid.UUID) (AccountHistory, error) {
-	row := db.QueryRow(ctx, accountHistoryFindGreatest, accountID)
-	var i AccountHistory
-	err := row.Scan(
-		&i.AccountID,
-		&i.KeyEpoch,
-		&i.VaultID,
-		&i.VaultHash,
-		&i.CertificateHash,
-		&i.CertificateFile,
-		&i.StoredAt,
-	)
-	return i, err
-}
-
 const accountHistoryInsert = `-- name: AccountHistoryInsert :execrows
 
 INSERT INTO account_history (
