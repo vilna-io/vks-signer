@@ -320,8 +320,9 @@ capability has SELECT, INSERT and UPDATE of every column but `account_id` and
 `vault_id`, with no DELETE; the API capability has no privilege on the table.
 Every writer stores a certificate row and its acceptance row together, so the
 node answers a certificate row without one as its own storage failure; only a
-previous build run beside this schema, against the [release
-requirements](release.md), could leave one. Its down refuses while an acceptance row is not a copy
+previous build run on this schema, which [going
+back](release.md#upgrading-to-share-restore) rules out and gives the recovery
+for, could leave one. Its down refuses while an acceptance row is not a copy
 of an `account_certificates` row of the same account, key epoch and certificate
 hash, and otherwise drops the table. A refused down leaves the ledger dirty
 one version below the schema; [the release

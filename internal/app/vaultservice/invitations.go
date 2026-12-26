@@ -739,6 +739,16 @@ func certificateFiles(accountID ids.AccountID, rounds []backup.ConfirmedRound) (
 // the node's chain: it must decode, be the certificate the round names by
 // hash and name the account, and its version must lie on the chain. It
 // returns the certificate's state and the hash of its version.
+//
+// The chain is read through memory.ChainIndex, which places nothing while
+// the memory has no current final version. A vault with confirmed rounds
+// always has one on storage the memory understands: the backup service
+// starts and confirms a round only under the node's current final version,
+// an accepted or joined vault row keeps its state, its chain never shortens
+// and a final version keeps its status (the vault table's transitions and
+// the guards of vaults and vault_versions). A memory without one is storage
+// the node does not understand, and the read fails rather than list fewer
+// accounts.
 func placedCertificate(
 	memory vault.Memory, accountID ids.AccountID, round backup.ConfirmedRound,
 ) (account.CertifiedState, string, error) {
