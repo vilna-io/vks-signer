@@ -173,12 +173,15 @@ func (r *BackupRepo) DeleteStarted(ctx context.Context, accountID ids.AccountID)
 	return affected, nil
 }
 
-// CountUnconfirmed counts every stored attested round of the account and
-// one vault version, older or newer than the newest round the node
-// confirmed: started and confirmed rounds are not counted.
-func (r *BackupRepo) CountUnconfirmed(ctx context.Context, accountID ids.AccountID, vaultHash string) (int64, error) {
+// CountUnconfirmed counts every stored attested round of the account, one
+// vault version and one account certificate, older or newer than the newest
+// round the node confirmed: started and confirmed rounds are not counted,
+// nor rounds of another version or another certificate.
+func (r *BackupRepo) CountUnconfirmed(
+	ctx context.Context, accountID ids.AccountID, vaultHash, certificateHash string,
+) (int64, error) {
 	count, err := r.sql.BackupRoundCountUnconfirmed(ctx, r.Client(ctx),
-		r.encoder.CountUnconfirmed(accountID, vaultHash))
+		r.encoder.CountUnconfirmed(accountID, vaultHash, certificateHash))
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "counting unconfirmed backup rounds")
 	}

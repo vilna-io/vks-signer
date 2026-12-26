@@ -6,13 +6,15 @@ import "time"
 // and the delays the node waits by its own clock.
 const (
 	// MaxUnconfirmedRounds is how many attested rounds of an account's
-	// current vault version the node stores, whatever their order against
-	// the newest round it confirmed. Once that many hold copies, a start of
-	// a further round of the version is refused (RefusalRoundLimit) until
-	// one of them is confirmed or left without a copy: a confirmed round is
-	// not counted, and a round left without a copy is deleted. The limit is
-	// the node's own bound and does not depend on how many rounds a hub
-	// starts.
+	// current vault version and of the account certificate a round runs
+	// under the node stores, whatever their order against the newest round
+	// it confirmed. Once that many hold copies, a start of a further round
+	// of the version under that certificate is refused (RefusalRoundLimit)
+	// until one of them is confirmed or left without a copy: a confirmed
+	// round is not counted, and a round left without a copy is deleted. The
+	// rounds of a certificate the account left are not counted against the
+	// certificate it runs under. The limit is the node's own bound and does
+	// not depend on how many rounds a hub starts.
 	MaxUnconfirmedRounds = 8
 
 	// IssueRaiseInterval is the shortest time, by the node's clock, between

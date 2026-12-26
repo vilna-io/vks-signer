@@ -509,8 +509,12 @@ func (*Encoder) RoundInsert(
 	return params, keys, nil
 }
 
-func (*Encoder) CountUnconfirmed(accountID ids.AccountID, vaultHash string) sqlc.BackupRoundCountUnconfirmedParams {
-	return sqlc.BackupRoundCountUnconfirmedParams{AccountID: accountID.UUID(), VaultHash: vaultHash}
+func (*Encoder) CountUnconfirmed(
+	accountID ids.AccountID, vaultHash, certificateHash string,
+) sqlc.BackupRoundCountUnconfirmedParams {
+	return sqlc.BackupRoundCountUnconfirmedParams{
+		AccountID: accountID.UUID(), VaultHash: vaultHash, CertificateHash: certificateHash,
+	}
 }
 
 func (*Encoder) RoundAttest(

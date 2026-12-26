@@ -126,17 +126,21 @@ DELETE FROM backup_rounds
 WHERE account_id = sqlc.arg('account_id')
   AND state = 'started';
 
--- The account's stored attested rounds of one vault version, whatever their
--- order against the newest round the node confirmed: a copy goes only when a
--- newer confirmed round holds a copy of the same seat, so an older attested
--- round may keep copies for good, and every stored one counts. The primary
+-- The account's stored attested rounds of one vault version and one account
+-- certificate, whatever their order against the newest round the node
+-- confirmed: a copy goes only when a newer confirmed round holds a copy of
+-- the same seat, so an older attested round may keep copies for good, and
+-- every stored one counts. Rounds of a certificate the account left are not
+-- counted: a hub supersedes them without a result, so they would hold the
+-- limit of the certificate the account runs under for good. The primary
 -- key's account prefix serves it, and an account holds few rounds.
 -- name: BackupRoundCountUnconfirmed :one
 SELECT count(*)
 FROM backup_rounds
 WHERE account_id = sqlc.arg('account_id')
   AND state = 'attested'
-  AND vault_hash = sqlc.arg('vault_hash');
+  AND vault_hash = sqlc.arg('vault_hash')
+  AND certificate_hash = sqlc.arg('certificate_hash');
 
 -- A round moves from started to attested once and from nowhere else.
 -- name: BackupRoundAttest :execrows
