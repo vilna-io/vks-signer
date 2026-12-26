@@ -67,8 +67,8 @@ type SignerFrame struct {
 	// Inventory is the list of the copies the node holds of one account,
 	// answering the hub's inventory request.
 	Inventory *InventoryList
-	// Follow is a second frame the session sends right after this one,
-	// stamped the same way; nil for none. It is never nested: a follower
+	// Follow is a second frame the session sends after this one, on the
+	// same session and stamped the same way; nil for none. It is never nested: a follower
 	// with a follower of its own is a defect of the node, and the session
 	// does not send the inner one. Only the session's settling of a control
 	// reaction sends a follower, and it splits it off before either frame

@@ -325,17 +325,45 @@ func TestAFollowingFrameIsSentAfterTheFirst(t *testing.T) {
 		self.handshake(t, stream)
 		self.awaitStatus(t, announcementresponder.StatusConnected)
 
-		stream.push(t, controlFrame(pairing.ControlAccountManifest, attemptID))
+		control := controlFrame(pairing.ControlAccountManifest, attemptID)
+		stream.push(t, control)
 		require.Eventually(t, func() bool { return len(errorAnswers(stream, pairing.ErrorStaleAttempt)) == 1 },
 			patience, tick/2, "%s: the follower never reached the Hub", name)
 
+		// A marker the lane sends only after the first reaction settled: the
+		// same control again, answered by a run that starts once the first
+		// one released its key, so every frame the first settling sent,
+		// a wrongly sent third one included, is on the wire before it.
+		self.controls.reply = &pairing.SignerFrame{
+			Kind: pairing.SignerFrameResponse,
+			Response: &pairing.ControlResponse{
+				Class: pairing.ResponseTransactionApproval,
+				Artifact: pairing.SignedArtifact{
+					Canonical: []byte("the marker"), IdentitySignature: []byte("the signature"),
+				},
+			},
+		}
+
 		var answers []pairing.SignerFrame
 
-		for _, frame := range stream.written() {
-			if frame.Kind == pairing.SignerFrameResponse || frame.Kind == pairing.SignerFrameError {
-				answers = append(answers, frame)
+		require.Eventually(t, func() bool {
+			stream.push(t, control)
+
+			answers = answers[:0]
+
+			for _, frame := range stream.written() {
+				if frame.Kind == pairing.SignerFrameResponse &&
+					frame.Response.Class == pairing.ResponseTransactionApproval {
+					return true
+				}
+
+				if frame.Kind == pairing.SignerFrameResponse || frame.Kind == pairing.SignerFrameError {
+					answers = append(answers, frame)
+				}
 			}
-		}
+
+			return false
+		}, patience, tick/2, "%s: the marker never reached the Hub", name)
 
 		require.Len(t, answers, 2, name)
 		require.Equal(t, pairing.SignerFrameResponse, answers[0].Kind, "%s: the follower went first", name)
