@@ -200,7 +200,7 @@ func transferRefusals() map[transfer.Reason]string {
 		transfer.ReasonSelfTestLimit:       "this signer ran as many self-tests of this account as it may",
 		transfer.ReasonProofInvalid:        "this transfer carries a proof of a spent key epoch this signer cannot admit",
 		transfer.ReasonPredecessorNotYet:   "this signer holds no certificate this draft starts from yet",
-		transfer.ReasonCertificateConflict: "this signer holds another certificate of this account at this key epoch",
+		transfer.ReasonCertificateConflict: "this signer accepts no other certificate of this account at this key epoch",
 		transfer.ReasonCertificateInvalid:  "this certificate draft cannot be admitted",
 		transfer.ReasonShareMismatch:       "the new holder's share is not the one this draft names for its seat",
 		transfer.ReasonShareAttested:       "this signer attested another share of this account",

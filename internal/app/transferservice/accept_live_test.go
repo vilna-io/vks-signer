@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -545,4 +546,167 @@ func TestTheAcceptanceIsSignedOutsideTheUnit(t *testing.T) {
 // newAttemptID is a fresh attempt id.
 func newAttemptID() ids.AttemptID {
 	return ids.AttemptID(uuid.Must(uuid.NewV7()))
+}
+
+// completeOf is draft with the acceptance every holder of the world's
+// current version answered it with, accepted by each now: the final
+// certificate an honest hub would make of it.
+func (a accepting) completeOf(t *testing.T) *artifacts.AccountCertificate {
+	t.Helper()
+
+	complete := *a.draft
+	complete.Acceptances = nil
+
+	for _, holder := range a.world.Holders() {
+		if holder.ID != a.restoration.New.ID {
+			a.recordBase(t, holder)
+		}
+
+		outcome, err := a.world.Transfers(t, holder).AcceptDraft(t.Context(), a.world.Account.ID, draftFrame(a.draft))
+		require.NoError(t, err)
+		requireAccepted(t, outcome, a.draft, holder)
+
+		signed, err := artifact.Decode(outcome.Acceptance)
+		require.NoError(t, err)
+
+		acceptance, err := artifacts.DecodeCertificateAcceptance(signed.Canonical)
+		require.NoError(t, err)
+
+		acceptance.IdentitySignature = signed.IdentitySignature
+		complete.Acceptances = append(complete.Acceptances, acceptance)
+	}
+
+	return &complete
+}
+
+// A draft of the certificate whose final form the node holds in its history
+// at the draft's key epoch is answered with the node's own acceptance in
+// that file, whatever its acceptance row says, and nothing is signed.
+func TestADraftTheHistoryHoldsIsAnsweredFromItsFile(t *testing.T) {
+	t.Parallel()
+
+	made := newAccepting(t, transfertest.LayoutTwo)
+	party := made.kept
+	original := made.storedAcceptanceOf(t, party)
+	complete := made.completeOf(t)
+	accepted := made.storedAcceptanceOf(t, party).Bytes
+
+	require.NoError(t, postgres.NewManager(party.Owner).DoOutermost(t.Context(), func(ctx context.Context) error {
+		stored, err := postgres.NewHistoryRepo(party.Owner).Put(ctx, transfer.History{
+			AccountID: made.world.Account.ID, KeyEpoch: complete.KeyEpoch, VaultID: made.world.VaultID(),
+			VaultHash: complete.VaultHash, CertificateHash: complete.Hash(), File: complete.EncodeFile(),
+			StoredAt: time.Now().UTC(),
+		})
+		if err == nil && !stored {
+			err = errUnexpectedOutcome
+		}
+
+		return err
+	}))
+
+	// The acceptance row alone would let the node sign again.
+	made.resetRound(t, party, original)
+
+	signer := newCountingSigner()
+	outcome, err := made.signing(t, party, signer).
+		AcceptDraft(t.Context(), made.world.Account.ID, draftFrame(made.draft))
+	require.NoError(t, err)
+	requireAccepted(t, outcome, made.draft, party)
+	require.Equal(t, accepted, outcome.Acceptance, "the answer is not the node's acceptance in the history file")
+	require.Empty(t, signer.signed(), "a draft the history holds was signed")
+	require.Zero(t, made.storedAcceptanceOf(t, party).KeyEpoch, "the answer from the history raised the mark")
+}
+
+// A try the node replaces between the first look and the acceptance's unit
+// is not_matched there: the signature made meanwhile is answered to no one,
+// and nothing is stored.
+func TestATryReplacedWhileTheAcceptanceIsSignedIsNotAccepted(t *testing.T) {
+	t.Parallel()
+
+	made := newAccepting(t, transfertest.LayoutTwo)
+	party := made.kept
+	made.recordBase(t, party)
+
+	signer := newCountingSigner()
+	signer.before = func(ctx context.Context) {
+		replaced, err := made.world.Transfers(t, party).AdmitManifest(ctx,
+			made.world.Admission(made.world.Manifest(2), newAttemptID()))
+		require.NoError(t, err)
+		require.Nil(t, replaced.Refusal, "the later try was refused")
+	}
+
+	outcome, err := made.signing(t, party, signer).
+		AcceptDraft(t.Context(), made.world.Account.ID, draftFrame(made.draft))
+	require.NoError(t, err)
+	requireRefused(t, outcome, transfer.ReasonNotMatched)
+	require.Len(t, signer.signed(), 1, "the acceptance was not signed before the unit")
+	require.Zero(t, made.storedAcceptanceOf(t, party).KeyEpoch, "an acceptance of a replaced try was stored")
+	require.Zero(t, acceptedEvents(t, party))
+}
+
+// A frame that is no draft of a successor of the account named is
+// certificate_invalid before anything is read or signed: one that carries
+// acceptances, one of another account, one at key epoch 0 and bytes that
+// are no certificate.
+func TestAFrameThatIsNoSuccessorsDraftIsRefused(t *testing.T) {
+	t.Parallel()
+
+	made := newAccepting(t, transfertest.LayoutTwo)
+	party := made.kept
+	made.recordBase(t, party)
+
+	signer := newCountingSigner()
+	transfers := made.signing(t, party, signer)
+
+	complete := made.completeOf(t)
+	withAcceptances := *transfertest.CertificateFrame(complete)
+
+	for name, tc := range map[string]struct {
+		accountID ids.AccountID
+		frame     pairing.CertificateFrame
+	}{
+		"with acceptances":   {accountID: made.world.Account.ID, frame: withAcceptances},
+		"of another account": {accountID: ids.AccountID(uuid.Must(uuid.NewV7())), frame: draftFrame(made.draft)},
+		"at key epoch 0":     {accountID: made.world.Account.ID, frame: draftFrame(made.world.Account.Certificate)},
+		"not a certificate":  {accountID: made.world.Account.ID, frame: pairing.CertificateFrame{Canonical: []byte("x")}},
+	} {
+		outcome, err := transfers.AcceptDraft(t.Context(), tc.accountID, tc.frame)
+		require.NoError(t, err, name)
+		requireRefused(t, outcome, transfer.ReasonCertificateInvalid)
+	}
+
+	require.Empty(t, signer.signed(), "a frame that is no draft was signed")
+}
+
+// A new holder at its account limit that holds no account row, only its
+// acceptance of a successor and the share that acceptance attests, still
+// admits a later try of that account: the acceptance counts the account,
+// so the later try adds nothing to the count.
+func TestANewHolderAtItsLimitAdmitsALaterTryOfAnAccountItAccepted(t *testing.T) {
+	t.Parallel()
+
+	made := newAccepting(t, transfertest.LayoutTwo)
+	newcomer := made.restoration.New
+	transfers := made.world.Transfers(t, newcomer)
+
+	outcome, err := transfers.AcceptDraft(t.Context(), made.world.Account.ID, draftFrame(made.draft))
+	require.NoError(t, err)
+	requireAccepted(t, outcome, made.draft, newcomer)
+
+	require.NoError(t, transfers.Abort(t.Context(), pairing.CeremonyAbort{
+		AttemptID: made.restoration.AttemptID, AccountID: made.world.Account.ID,
+		AccountManifestHash: made.restoration.Manifest.Hash(),
+	}))
+	require.Zero(t, count(t, newcomer, "SELECT count(*) FROM transfer_tries"), "the abort left the try")
+
+	share, found := restoredShareOf(t, newcomer, made.world.Account.ID)
+	require.True(t, found, "the abort dropped the attested share")
+	require.True(t, share.Attested())
+
+	made.world.Settle(t, newcomer, 1)
+
+	later, err := transfers.AdmitManifest(t.Context(), made.world.Admission(made.world.Manifest(2), newAttemptID()))
+	require.NoError(t, err)
+	require.Nil(t, later.Refusal, "a later try of an account the acceptance counts was refused at the limit")
+	require.Equal(t, 1, count(t, newcomer, "SELECT count(*) FROM transfer_tries WHERE key_epoch = 2"))
 }

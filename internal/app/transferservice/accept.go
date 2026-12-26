@@ -31,12 +31,14 @@ type draftRows struct {
 }
 
 // draftJudged is what judging a draft came to: the outcome that decides the
-// frame, or, with none, the try to sign the acceptance for and the
-// predecessor the draft continues.
+// frame, or, with none, the try to sign the acceptance for, the predecessor
+// the draft continues and the node's memory of the try's vault the
+// judgement read.
 type draftJudged struct {
 	decided     *transfer.Outcome
 	try         transfer.Try
 	predecessor *artifacts.AccountCertificate
+	memory      vault.Memory
 }
 
 func decidedDraft(outcome transfer.Outcome) draftJudged {
@@ -256,7 +258,10 @@ func (t *Transfers) judgeDraft(
 		return decidedDraft(refusedWith(reason)), nil
 	}
 
-	return t.judgePredecessor(ctx, try, rows.held)
+	judged, err := t.judgePredecessor(ctx, try, rows.held)
+	judged.memory = memory
+
+	return judged, err
 }
 
 // judgePredecessor is the judgement of a draft of try that reached its
@@ -275,7 +280,11 @@ func (t *Transfers) judgePredecessor(
 	case reason != "":
 		return decidedDraft(refusedWith(reason)), nil
 	default:
-		return draftJudged{decided: nil, try: try, predecessor: predecessor}, nil
+		var judged draftJudged
+
+		judged.try, judged.predecessor = try, predecessor
+
+		return judged, nil
 	}
 }
 
@@ -325,18 +334,13 @@ func (t *Transfers) verifyDraft(
 		return draftJudged{}, werr.Wrapf(err, "reading the own public shares of the other seats")
 	}
 
-	memory, err := t.versions.LoadMemory(ctx, try.VaultID)
-	if err != nil {
-		return draftJudged{}, werr.Wrapf(err, "reading the try's vault")
-	}
-
 	err = artifact.VerifySuccessorDraft(judged.predecessor, draft, artifact.SuccessorLocal{
 		AccountID: try.AccountID, AccountManifestHash: try.ManifestHash, KeyEpoch: try.KeyEpoch,
 		TargetHash: try.TargetHash, Seat: try.OwnSeat,
 		KeyAttestation: artifact.Signed{
 			Canonical: try.KeyAttestation.Canonical, IdentitySignature: try.KeyAttestation.IdentitySignature,
 		},
-		Chain: chainHashes(memory), Shares: shares,
+		Chain: chainHashes(judged.memory), Shares: shares,
 	}, t.chains)
 
 	switch {
@@ -521,8 +525,9 @@ func shareAsDrafted(share *transfer.RestoredShare, try transfer.Try, draft *arti
 	return index >= 0 && bytes.Equal(draft.KeyAttestations[index].OwnPublicShare, share.OwnPublicShare)
 }
 
-// signAcceptance signs the node's acceptance of draft, outside any unit,
-// and is it as answered: encoded as every acceptance the node stores.
+// signAcceptance signs the node's acceptance of draft outside any unit. The
+// caller stores and answers it encoded, as the node stores every
+// acceptance.
 func (t *Transfers) signAcceptance(
 	ctx context.Context, draft *artifacts.AccountCertificate, self domainsigner.Identity,
 ) (artifact.Signed, error) {

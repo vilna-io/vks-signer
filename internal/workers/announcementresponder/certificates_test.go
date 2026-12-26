@@ -817,3 +817,27 @@ func TestTheAnswerToADraftAboveKeyEpochZeroIsTheAcceptancesOutcome(t *testing.T)
 		})
 	}
 }
+
+// A complete certificate above key epoch 0 keeps the path of a key
+// generation's certificate while the build announces share restore: it
+// never reaches the acceptance of a successor, and the stale-attempt
+// refusal answers it, with nothing accepted (no Accept expectation is
+// armed).
+func TestACompleteCertificateAboveKeyEpochZeroIsNotASuccessorsDraft(t *testing.T) {
+	t.Parallel()
+
+	self := newRestoreHarness(t)
+	sample := newFixture(t)
+	self.accounts.value = sample.accountRow(account.StateProvisioning)
+	self.accounts.value.KeyEpoch = 1
+	withAcceptedVault(self, sample)
+	withDKGAttempt(t, self, sample, 1)
+
+	certificate := sample.certificate(t)
+	certificate.KeyEpoch = 1
+	acceptances := sample.acceptancesFor(t, certificate, sample.roster)
+	frame := self.announce(t, sample.certificateControl(certificate, acceptances))
+
+	requireRefusal(t, frame, pairing.ErrorStaleAttempt)
+	require.Empty(t, self.transfers.draftCalls(), "a complete certificate reached the acceptance of a successor")
+}
