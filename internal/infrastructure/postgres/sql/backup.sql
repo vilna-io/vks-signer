@@ -247,6 +247,19 @@ SELECT EXISTS (
       AND seat = sqlc.arg('seat')
 ) AS found;
 
+-- Every own public share the node stores for a seat of an account, in a
+-- copy of any round or in the seat's pin, once each; served by the account
+-- prefix of backup_copies_seat_idx and backup_pins_pkey.
+-- name: BackupCopySelectSeatShares :many
+SELECT DISTINCT c.seat, c.own_public_share
+FROM backup_copies AS c
+WHERE c.account_id = sqlc.arg('account_id')
+UNION
+SELECT p.seat, p.own_public_share
+FROM backup_pins AS p
+WHERE p.account_id = sqlc.arg('account_id')
+ORDER BY seat, own_public_share;
+
 -- name: BackupCopySelect :many
 SELECT *
 FROM backup_copies

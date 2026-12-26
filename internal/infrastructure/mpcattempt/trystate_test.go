@@ -12,6 +12,7 @@ import (
 	"time"
 
 	secp256k1 "github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
@@ -90,7 +91,7 @@ func newTryVault(t *testing.T) *tryVault {
 	fixture.materials[1] = fixture.material(1, account.MaterialStatePending)
 
 	fixture.restored = &transfer.RestoredShare{
-		AccountID: live.accountID, KeyEpoch: 1, AttemptID: fixture.attemptID, Seat: fixture.seatOf(newcomer),
+		AccountID: live.accountID, KeyEpoch: 1, AttemptID: null.From(fixture.attemptID), Seat: fixture.seatOf(newcomer),
 		Suite: string(live.account.Protocol.Suite), BackendVersion: live.account.Protocol.BackendVersion,
 		Sealed: sealedOf("the restored share"), OwnPublicShare: nil, StoredAt: live.now,
 	}
@@ -410,7 +411,7 @@ func TestASelfTestOfATryOpensOnlyTheTrysMaterial(t *testing.T) {
 
 	for name, bend := range map[string]func(share *transfer.RestoredShare){
 		"a share restored in another try": func(share *transfer.RestoredShare) {
-			share.AttemptID = ids.AttemptID(uuid.New())
+			share.AttemptID = null.From(ids.AttemptID(uuid.New()))
 		},
 		"a share of another key epoch": func(share *transfer.RestoredShare) { share.KeyEpoch = 2 },
 		"a share of another seat":      func(share *transfer.RestoredShare) { share.Seat = driftedHash },

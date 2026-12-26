@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -709,8 +710,8 @@ func (t *Transfers) restoreShare(ctx context.Context, r restoring, made restorab
 
 	return t.storeRestore(ctx, r, signedOf(signed), &restoredSeat{
 		share: transfer.RestoredShare{
-			AccountID: r.try.AccountID, KeyEpoch: r.try.KeyEpoch, AttemptID: r.try.AttemptID, Seat: r.try.OwnSeat,
-			Suite: share.suite, BackendVersion: share.backend, Sealed: share.sealed,
+			AccountID: r.try.AccountID, KeyEpoch: r.try.KeyEpoch, AttemptID: null.From(r.try.AttemptID),
+			Seat: r.try.OwnSeat, Suite: share.suite, BackendVersion: share.backend, Sealed: share.sealed,
 			OwnPublicShare: bytes.Clone(made.expected), StoredAt: now,
 		},
 		key: signedOf(key),
@@ -951,56 +952,21 @@ func (t *Transfers) restoreLocked(
 	return t.attestationBack(ctx, r.try)
 }
 
-// lockRestoreTries takes the try row locks of the storing unit and is this
-// try's row: the row of the try that holds the account's restored share as
-// well, when another try holds it, both rows of the account in key epoch
-// order. try_gone when this try was deleted or replaced since the bundle was
+// lockRestoreTries takes the account's try row, the one row of the storing
+// unit: the account's restored share, if it holds one, belongs to that try.
+// try_gone when this try was deleted or replaced since the bundle was
 // matched.
 func (t *Transfers) lockRestoreTries(ctx context.Context, try transfer.Try) (*transfer.Try, transfer.Reason, error) {
-	epochs, err := t.epochsToLock(ctx, try)
+	own, found, err := t.tries.LockAccountTry(ctx, try.AccountID)
 	if err != nil {
-		return nil, "", err
+		return nil, "", werr.Wrapf(err, "locking the transfer try")
 	}
 
-	var own *transfer.Try
-
-	for _, epoch := range epochs {
-		stored, found, lockErr := t.tries.LockTry(ctx, try.AccountID, epoch)
-		if lockErr != nil {
-			return nil, "", werr.Wrapf(lockErr, "locking the transfer try")
-		}
-
-		if epoch == try.KeyEpoch && found {
-			own = stored
-		}
-	}
-
-	if own == nil || own.AttemptID != try.AttemptID || own.ManifestHash != try.ManifestHash {
+	if !found || !sameTry(*own, try) {
 		return nil, transfer.ReasonTryGone, nil
 	}
 
 	return own, "", nil
-}
-
-// epochsToLock are the key epochs of the account's try rows the storing
-// unit locks, ascending: this try's, and the epoch of the try that holds the
-// account's restored share, when another try holds it. A refusal stores no
-// share, and takes the same locks so that every unit of the restore takes
-// them in one order.
-func (t *Transfers) epochsToLock(ctx context.Context, try transfer.Try) ([]uint64, error) {
-	epochs := []uint64{try.KeyEpoch}
-
-	previous, found, err := t.restores.Restored(ctx, try.AccountID)
-	if err != nil {
-		return nil, werr.Wrapf(err, "reading the account's restored share")
-	}
-
-	if found && previous.KeyEpoch != try.KeyEpoch {
-		epochs = append(epochs, previous.KeyEpoch)
-		slices.Sort(epochs)
-	}
-
-	return epochs, nil
 }
 
 // putRestored stores, after the restore attestation, the key attestation,
@@ -1009,9 +975,7 @@ func (t *Transfers) epochsToLock(ctx context.Context, try transfer.Try) ([]uint6
 // share's event key holds the try's account, target, key epoch and seat and
 // the hash of the copy the node verified; the key attestation's holds the
 // try's values, its origin and the own public share the restore compared,
-// none of them a value the node did not judge. The key attestation is
-// stored before the share: storing the share clears the attestations of the
-// try the replaced share belonged to, which is never this try.
+// none of them a value the node did not judge.
 func (t *Transfers) putRestored(ctx context.Context, r restoring, restored restoredSeat) error {
 	share := restored.share
 
@@ -1062,12 +1026,12 @@ func (t *Transfers) putRestored(ctx context.Context, r restoring, restored resto
 
 // attestationBack is the try's attestation, read back from its row.
 func (t *Transfers) attestationBack(ctx context.Context, try transfer.Try) (transfer.Outcome, error) {
-	stored, found, err := t.tries.LockTry(ctx, try.AccountID, try.KeyEpoch)
+	stored, found, err := t.tries.LockAccountTry(ctx, try.AccountID)
 	if err != nil {
 		return transfer.Outcome{}, werr.Wrapf(err, "reading the attestation back")
 	}
 
-	if !found || stored.Attestation == nil {
+	if !found || stored.Attestation == nil || !sameTry(*stored, try) {
 		return transfer.Outcome{}, werr.Wrapf(errorz.StorageFailure, "the attestation stored is not read back")
 	}
 

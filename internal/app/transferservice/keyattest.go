@@ -365,7 +365,7 @@ func (t *Transfers) keyAttestationLocked(
 	share []byte,
 	memory vault.Memory,
 ) (*transfer.Signed, transfer.Reason, error) {
-	locked, found, err := t.tries.LockTry(ctx, try.AccountID, try.KeyEpoch)
+	locked, found, err := t.tries.LockAccountTry(ctx, try.AccountID)
 	if err != nil {
 		return nil, "", werr.Wrapf(err, "locking the transfer try")
 	}
@@ -394,12 +394,12 @@ func (t *Transfers) keyAttestationLocked(
 
 // keyAttestationBack is the try's key attestation, read back from its row.
 func (t *Transfers) keyAttestationBack(ctx context.Context, try transfer.Try) (*transfer.Signed, error) {
-	back, found, err := t.tries.LockTry(ctx, try.AccountID, try.KeyEpoch)
+	back, found, err := t.tries.LockAccountTry(ctx, try.AccountID)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading the key attestation back")
 	}
 
-	if !found || back.KeyAttestation == nil {
+	if !found || back.KeyAttestation == nil || !sameTry(*back, try) {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the key attestation stored is not read back")
 	}
 

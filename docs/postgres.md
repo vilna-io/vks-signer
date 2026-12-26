@@ -328,8 +328,35 @@ hash, and otherwise drops the table. A refused down leaves the ledger dirty
 one version below the schema; [the release
 notes](release.md#upgrading-to-share-restore) give the recovery.
 
+Migration 000041 keeps one transfer try per account, whatever its key
+epoch. It deletes every try of an account but the one of its greatest key
+epoch, with that try's answers, self-tests and restored share, and adds the
+unique index `transfer_tries_one_per_account_key`; a deleted try is opened
+again by the Hub. It keys `transfer_self_test_counts` by account: counts
+whose end has passed are deleted, and the rest of an account merge into one
+row that holds their sum (at most 320), ends at the earliest of their ends
+and records the greatest of their key epochs; from then on `key_epoch` is the
+key epoch of the try that started the count, and the signer capability may
+update it. `restored_shares.attempt_id` becomes nullable: a share the node's
+signed acceptance attests is detached from its try, so that no abort,
+replacement or expiry sweep of the try removes it, and the signer capability
+may update that column. `transfer_tries_key_attestation_shape_check` holds
+only that the three key attestation columns are set together, so that a try
+of role `new` can hold a key attestation signed from such a share without a
+restore attestation of its own. `audit_events_once_fact_idx` replaces
+`audit_events_once_payload_idx` and adds the `transfer_certificate_accepted`
+and `account_switched` events to the once-per-fact lookup, and the partial
+index `account_acceptances_successor_idx` serves the account count's read of
+acceptances above key epoch 0. Its down refuses while a share is detached
+from its try, or while a try of role `new` holds a key attestation without a
+restore attestation; otherwise it restores the earlier keys, check, grants
+and index, and leaves the merged counts and the remaining tries as they
+are. A refused down leaves the ledger dirty one version below the schema;
+[the release notes](release.md#upgrading-to-share-restore) give the
+recovery.
+
 Where the bundled update script is not used, upgrade to migrations 000033 to
-000040 the same way: stop the API and the signer, apply the migrations,
+000041 the same way: stop the API and the signer, apply the migrations,
 start the signer, then the API.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion

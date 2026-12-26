@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/canonical"
 	"github.com/vilna-io/vks-core/envelope"
@@ -30,6 +31,11 @@ var ErrTryGone = errors.New("the transfer try is no longer stored")
 // account or key epoch. An attempt id names one try, so this is never a
 // repeat. Nothing was stored.
 var ErrAttemptReused = errors.New("the attempt id names another transfer try")
+
+// ErrShareAttested reports that the account holds a restored share an
+// acceptance the node signed attests: a later restore never replaces it.
+// Nothing was stored.
+var ErrShareAttested = errors.New("the account holds a restored share an acceptance attests")
 
 // ErrPartUnopened reports that a restore part sealed to the node did not
 // open: it is not sealed to the node, not sealed by the issuer it names, or
@@ -126,19 +132,37 @@ type History struct {
 	StoredAt        time.Time
 }
 
+// HistoryState is where one history row of an account stands: its key
+// epoch, the version it was final in and the hash of its certificate.
+type HistoryState struct {
+	KeyEpoch        uint64
+	VaultID         ids.VaultID
+	VaultHash       string
+	CertificateHash string
+}
+
 // RestoredShare is a seat's share the node restored as its new holder,
 // sealed, with the suite and backend version it is sealed under and its own
-// public share. It belongs to the try with AttemptID and goes with it.
+// public share. While AttemptID is set it belongs to the try with that
+// attempt and goes with it; without one an acceptance the node signed
+// attests it, and it outlives every try of the account. KeyEpoch is the key
+// epoch it was sealed under either way.
 type RestoredShare struct {
 	AccountID      ids.AccountID
 	KeyEpoch       uint64
-	AttemptID      ids.AttemptID
+	AttemptID      null.Null[ids.AttemptID]
 	Seat           string
 	Suite          string
 	BackendVersion string
 	Sealed         secret.Sealed
 	OwnPublicShare []byte
 	StoredAt       time.Time
+}
+
+// Attested reports whether an acceptance the node signed attests the share,
+// which then belongs to no try.
+func (s RestoredShare) Attested() bool {
+	return !s.AttemptID.Valid
 }
 
 // StoredCopy is a backup copy the node holds, with the round and version it

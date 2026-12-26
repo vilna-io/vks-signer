@@ -1,10 +1,25 @@
--- The seat shares the node restored as a seat's new holder, one per account.
+-- The seat shares the node restored as a seat's new holder, one per account,
+-- each with the try it belongs to or detached from every try.
 
 -- The share the node holds of an account; one at most.
 -- name: RestoredShareFind :one
 SELECT *
 FROM restored_shares
 WHERE account_id = sqlc.arg('account_id');
+
+-- name: RestoredShareGetLock :one
+SELECT *
+FROM restored_shares
+WHERE account_id = sqlc.arg('account_id')
+FOR UPDATE;
+
+-- A share is detached from its try only from the try it belongs to; a share
+-- detached already, or one of another try, is left as it is.
+-- name: RestoredShareDetach :execrows
+UPDATE restored_shares
+SET attempt_id = NULL
+WHERE account_id = sqlc.arg('account_id')
+  AND attempt_id = sqlc.arg('attempt_id')::uuid;
 
 -- A later restore of the account replaces its share: the unit deletes the
 -- one it holds before it stores the next.

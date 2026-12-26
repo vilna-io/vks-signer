@@ -66,21 +66,28 @@ FROM accounts;
 
 -- name: AccountCountNonterminal :one
 -- Counts the accounts which consume one of the manager's admission slots:
--- those in provisioning or active, and every account the node holds no row
--- of but a transfer try, once however many epochs its tries name. Failed
--- accounts remain retained and visible in listing totals, and a try of one
--- does not count it again.
+-- those in provisioning or active, and, once each, every account without a
+-- provisioning or active row that has a transfer try or an acceptance above
+-- key epoch zero. Failed accounts remain retained and visible in listing
+-- totals; an acceptance at key epoch zero is of an account the node created,
+-- which counts through its own row. The acceptances are read through
+-- account_acceptances_successor_idx.
 SELECT ((
     SELECT count(*)
     FROM accounts
     WHERE state IN ('provisioning', 'active')
 ) + (
-    SELECT count(DISTINCT t.account_id)
-    FROM transfer_tries AS t
+    SELECT count(*)
+    FROM (
+        SELECT t.account_id FROM transfer_tries AS t
+        UNION
+        SELECT r.account_id FROM account_acceptances AS r WHERE r.key_epoch >= 1
+    ) AS pending
     WHERE NOT EXISTS (
         SELECT 1
         FROM accounts AS a
-        WHERE a.account_id = t.account_id
+        WHERE a.account_id = pending.account_id
+          AND a.state IN ('provisioning', 'active')
     )
 ))::bigint AS count;
 

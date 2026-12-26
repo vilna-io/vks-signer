@@ -285,9 +285,10 @@ type RecoveryKeysSeen struct {
 }
 
 type RestoredShare struct {
-	AccountID      uuid.UUID          `db:"account_id"`
-	KeyEpoch       int64              `db:"key_epoch"`
-	AttemptID      uuid.UUID          `db:"attempt_id"`
+	AccountID uuid.UUID `db:"account_id"`
+	KeyEpoch  int64     `db:"key_epoch"`
+	// The try the share belongs to and goes with; null once an acceptance the node signed attests the share, after which no abort, replacement or sweep removes it.
+	AttemptID      pgtype.UUID        `db:"attempt_id"`
 	Seat           string             `db:"seat"`
 	Suite          string             `db:"suite"`
 	BackendVersion string             `db:"backend_version"`
@@ -393,7 +394,8 @@ type TransferSelfTest struct {
 }
 
 type TransferSelfTestCount struct {
-	AccountID uuid.UUID          `db:"account_id"`
+	AccountID uuid.UUID `db:"account_id"`
+	// The key epoch of the try that started the count.
 	KeyEpoch  int64              `db:"key_epoch"`
 	Started   int32              `db:"started"`
 	ExpiresAt pgtype.Timestamptz `db:"expires_at"`

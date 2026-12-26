@@ -848,8 +848,8 @@ var errRefusedInUnit = errors.New("the storing unit refused the try")
 // under them, the account limit included. A judgement that differs from the
 // first look on the version, the base or the node's seat is version_moved,
 // and so is an account row the first look did not see. The same try stored
-// already is a repeat; a try of the account and key epoch under another
-// attempt or manifest is replaced.
+// already is a repeat; the account's try under another attempt or manifest,
+// at any key epoch, is replaced.
 func (t *Transfers) store(
 	ctx context.Context, a Admission, manifest artifacts.AccountManifest, self ids.SignerID, first admitted,
 ) (admitted, error) {
@@ -881,8 +881,8 @@ func (t *Transfers) store(
 
 // underLocks is what the storing unit reads under its locks: the settings,
 // nil when the unit takes no settings lock or the node has none; the
-// account row, nil when the node holds none; and the stored try of the
-// account and key epoch, nil when there is none.
+// account row, nil when the node holds none; and the account's stored try,
+// whatever its key epoch, nil when there is none.
 type underLocks struct {
 	settings *domainsettings.Settings
 	held     *account.Account
@@ -898,7 +898,7 @@ func (t *Transfers) storeLocked(
 	first admitted,
 	memory vault.Memory,
 ) (admitted, error) {
-	rows, err := t.lockRows(ctx, a.AccountID, manifest.KeyEpoch, first.held)
+	rows, err := t.lockRows(ctx, a.AccountID, first.held)
 	if err != nil {
 		return admitted{}, err
 	}
@@ -959,9 +959,9 @@ func (t *Transfers) limitLocked(ctx context.Context, try transfer.Try, rows unde
 
 // lockRows takes, in the lock order, the settings row when the first look
 // found no account row (firstHeld nil), reads the account row and takes the
-// try row of the account and key epoch.
+// account's try row, whatever its key epoch.
 func (t *Transfers) lockRows(
-	ctx context.Context, accountID ids.AccountID, keyEpoch uint64, firstHeld *account.Account,
+	ctx context.Context, accountID ids.AccountID, firstHeld *account.Account,
 ) (underLocks, error) {
 	var rows underLocks
 
@@ -981,7 +981,7 @@ func (t *Transfers) lockRows(
 		return rows, err
 	}
 
-	stored, found, err := t.tries.LockTry(ctx, accountID, keyEpoch)
+	stored, found, err := t.tries.LockAccountTry(ctx, accountID)
 	if err != nil {
 		return rows, werr.Wrapf(err, "locking the transfer try")
 	}
@@ -1021,7 +1021,7 @@ func movedSince(first, again admitted) *admitted {
 
 // limitReason judges the account limit for an account the node holds no
 // row of, against settings, nil when the node has none: an account with a
-// try at any key epoch is counted already, and any other is refused while
+// try is counted already, and any other is refused while
 // the node holds as many accounts as its settings allow.
 func (t *Transfers) limitReason(
 	ctx context.Context, accountID ids.AccountID, settings *domainsettings.Settings,
@@ -1052,15 +1052,17 @@ func (t *Transfers) limitReason(
 }
 
 // put stores try under the try row lock: nothing for the same try stored
-// already, a replacement of a stored try of another attempt or manifest,
-// and an insert otherwise. A failed insert ends the unit with its error.
+// already, a replacement of the account's stored try of another attempt or
+// manifest, whatever its key epoch, and an insert otherwise. A replaced try
+// goes with everything stored for it. A failed insert ends the unit with
+// its error.
 func (t *Transfers) put(ctx context.Context, try transfer.Try, stored *transfer.Try) error {
 	if stored != nil {
 		if stored.AttemptID == try.AttemptID && stored.ManifestHash == try.ManifestHash {
 			return nil
 		}
 
-		err := t.tries.DeleteTry(ctx, try.AccountID, try.KeyEpoch)
+		err := t.tries.DeleteTry(ctx, stored.AccountID, stored.KeyEpoch)
 		if err != nil {
 			return werr.Wrapf(err, "replacing the transfer try")
 		}

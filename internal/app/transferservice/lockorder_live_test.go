@@ -317,12 +317,8 @@ type steppedTries struct {
 	at func(ctx context.Context) bool
 }
 
-func (s steppedTries) LockTry(
-	ctx context.Context,
-	accountID ids.AccountID,
-	keyEpoch uint64,
-) (*transfer.Try, bool, error) {
-	locked, found, err := s.TryStore.LockTry(ctx, accountID, keyEpoch)
+func (s steppedTries) LockAccountTry(ctx context.Context, accountID ids.AccountID) (*transfer.Try, bool, error) {
+	locked, found, err := s.TryStore.LockAccountTry(ctx, accountID)
 	if err == nil && !s.at(ctx) {
 		return nil, false, werr.Wrapf(ctx.Err(), "waiting for the other unit")
 	}

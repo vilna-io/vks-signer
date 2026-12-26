@@ -266,7 +266,7 @@ Table "audit_events" {
 
   Indexes {
     (signer_id, sequence) [type: btree, unique, name: "audit_events_signer_sequence_key"]
-    (event_type, event_payload_hash) [type: btree, name: "audit_events_once_payload_idx"]
+    (event_type, event_payload_hash) [type: btree, name: "audit_events_once_fact_idx"]
     (created_at, event_id) [type: btree, name: "audit_events_page_idx"]
   }
 }
@@ -661,7 +661,7 @@ Table "account_history" {
 }
 
 Table "transfer_tries" {
-  "account_id" uuid [not null]
+  "account_id" uuid [unique, not null]
   "key_epoch" int8 [not null, check: `key_epoch >= 1`]
   "vault_id" uuid [not null]
   "attempt_id" uuid [unique, not null]
@@ -684,7 +684,7 @@ Table "transfer_tries" {
   Checks {
     `(base_key_epoch >= 0) AND (base_key_epoch < key_epoch)` [name: 'transfer_tries_base_key_epoch_check']
     `((attestation_canonical IS NULL) AND (attestation_signature IS NULL) AND (attested_at IS NULL)) OR ((attestation_canonical IS NOT NULL) AND (attestation_signature IS NOT NULL) AND (attested_at IS NOT NULL) AND (role = 'new'::text))` [name: 'transfer_tries_attestation_shape_check']
-    `((key_attestation_canonical IS NULL) AND (key_attestation_signature IS NULL) AND (key_attested_at IS NULL)) OR ((key_attestation_canonical IS NOT NULL) AND (key_attestation_signature IS NOT NULL) AND (key_attested_at IS NOT NULL) AND ((role = 'kept'::text) OR (attestation_canonical IS NOT NULL)))` [name: 'transfer_tries_key_attestation_shape_check']
+    `((key_attestation_canonical IS NULL) AND (key_attestation_signature IS NULL) AND (key_attested_at IS NULL)) OR ((key_attestation_canonical IS NOT NULL) AND (key_attestation_signature IS NOT NULL) AND (key_attested_at IS NOT NULL))` [name: 'transfer_tries_key_attestation_shape_check']
   }
 
   Indexes {
@@ -713,7 +713,7 @@ Table "transfer_answers" {
 Table "restored_shares" {
   "account_id" uuid [pk, not null]
   "key_epoch" int8 [not null, check: `key_epoch >= 1`]
-  "attempt_id" uuid [not null]
+  "attempt_id" uuid [note: 'The try the share belongs to and goes with; null once an acceptance the node signed attests the share, after which no abort, replacement or sweep removes it.']
   "seat" text [not null, check: `(char_length(seat) >= 1) AND (char_length(seat) <= 256)`]
   "suite" text [not null, check: `char_length(suite) > 0`]
   "backend_version" text [not null, check: `char_length(backend_version) > 0`]
@@ -765,14 +765,13 @@ Table "transfer_self_tests" {
 }
 
 Table "transfer_self_test_counts" {
-  "account_id" uuid [not null]
-  "key_epoch" int8 [not null, check: `key_epoch >= 1`]
+  "account_id" uuid [pk, not null]
+  "key_epoch" int8 [not null, check: `key_epoch >= 1`, note: 'The key epoch of the try that started the count.']
   "started" int4 [not null, check: `(started >= 1) AND (started <= 320)`]
   "expires_at" timestamptz [not null]
   "updated_at" timestamptz [not null]
 
   Indexes {
-    (account_id, key_epoch) [pk, type: btree, name: "transfer_self_test_counts_pkey"]
     expires_at [type: btree, name: "transfer_self_test_counts_expiry_idx"]
   }
 }
@@ -785,6 +784,10 @@ Table "account_acceptances" {
   "acceptance_bytes" bytea [not null, check: `(octet_length(acceptance_bytes) >= 1) AND (octet_length(acceptance_bytes) <= 2048)`]
   "acceptance_hash" text [not null, check: `(char_length(acceptance_hash) = 71) AND ("left"(acceptance_hash, 7) = 'sha256:'::text)`]
   "accepted_at" timestamptz [not null]
+
+  Indexes {
+    account_id [type: btree, name: "account_acceptances_successor_idx"]
+  }
 }
 
 Ref "account_acceptances_vault_fkey":"vaults"."vault_id" <? "account_acceptances"."vault_id" [delete: restrict]
@@ -839,7 +842,7 @@ Ref "recovery_keys_vault_fkey":"vaults"."vault_id" <? "recovery_keys"."vault_id"
 
 Ref "recovery_keys_seen_vault_fkey":"vaults"."vault_id" <? "recovery_keys_seen"."vault_id" [delete: restrict]
 
-Ref "restored_shares_try_fkey":"transfer_tries".("account_id", "key_epoch", "attempt_id") <? "restored_shares".("account_id", "key_epoch", "attempt_id") [delete: cascade]
+Ref "restored_shares_try_fkey":"transfer_tries".("account_id", "key_epoch", "attempt_id") ?<? "restored_shares".("account_id", "key_epoch", "attempt_id") [delete: cascade]
 
 Ref "transactions_epoch_identity_fkey":"account_epochs".("account_id", "key_epoch") <? "transactions".("account_id", "key_epoch") [delete: restrict]
 

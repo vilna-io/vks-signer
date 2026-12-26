@@ -1,5 +1,5 @@
 -- The self-tests of transfer tries the node adopted, one per try and quorum,
--- and the count of self-tests per account and key epoch.
+-- and the count of self-tests per account.
 
 -- A self-test is adopted pending, its quorum sorted and carried as text,
 -- which the exec query mode sends without a type description. A repeat of a
@@ -142,17 +142,29 @@ JOIN transfer_self_tests
  AND transfer_self_tests.try_attempt_id = transfer_tries.attempt_id
 WHERE transfer_self_tests.attempt_id = sqlc.arg('attempt_id');
 
--- A take counts one self-test of the account and key epoch and returns the
--- count; no row means the count is at its cap. A count whose end has
--- passed and the sweep has not deleted yet counts as absent: it starts again
--- at one with expires_at, the count's own end, thirty days from this take,
--- whatever the window of the try that took it.
+-- A take counts one self-test of the account and returns the count; no row
+-- means the count is at its cap, whatever the key epoch of the try that
+-- takes it. The try that takes it is the account's one try, which the unit
+-- holds locked; without one key_epoch is null and the take fails. A count
+-- whose end has passed and the sweep has not deleted yet counts as absent:
+-- it starts again at one with expires_at, the count's own end, thirty days
+-- from this take, whatever the window of the try that took it, and with the
+-- key epoch of that try. A count that goes on keeps the key epoch of the try
+-- that started it.
 -- name: TransferSelfTestCountTake :one
 INSERT INTO transfer_self_test_counts (account_id, key_epoch, started, expires_at, updated_at)
-VALUES (sqlc.arg('account_id'), sqlc.arg('key_epoch'), 1, sqlc.arg('expires_at'), sqlc.arg('now'))
-ON CONFLICT (account_id, key_epoch) DO UPDATE
+VALUES (
+    sqlc.arg('account_id'),
+    (SELECT t.key_epoch FROM transfer_tries AS t WHERE t.account_id = sqlc.arg('account_id')),
+    1,
+    sqlc.arg('expires_at'),
+    sqlc.arg('now')
+)
+ON CONFLICT (account_id) DO UPDATE
 SET started = CASE WHEN transfer_self_test_counts.expires_at <= sqlc.arg('now') THEN 1
                    ELSE transfer_self_test_counts.started + 1 END,
+    key_epoch = CASE WHEN transfer_self_test_counts.expires_at <= sqlc.arg('now') THEN excluded.key_epoch
+                     ELSE transfer_self_test_counts.key_epoch END,
     expires_at = CASE WHEN transfer_self_test_counts.expires_at <= sqlc.arg('now') THEN sqlc.arg('expires_at')
                       ELSE transfer_self_test_counts.expires_at END,
     updated_at = sqlc.arg('now')
@@ -160,14 +172,13 @@ WHERE transfer_self_test_counts.expires_at <= sqlc.arg('now')
    OR transfer_self_test_counts.started < sqlc.arg('cap')::integer
 RETURNING started;
 
--- The self-tests counted for the account and key epoch; a count whose
--- end has passed counts none, as a take treats it.
+-- The self-tests counted for the account; a count whose end has passed
+-- counts none, as a take treats it.
 -- name: TransferSelfTestCountStarted :one
 SELECT COALESCE((
     SELECT started
     FROM transfer_self_test_counts
     WHERE account_id = sqlc.arg('account_id')
-      AND key_epoch = sqlc.arg('key_epoch')
       AND expires_at > sqlc.arg('now')
 ), 0)::integer AS started;
 
@@ -176,11 +187,11 @@ SELECT COALESCE((
 -- next call, so a unit that takes a count never waits on the sweep.
 -- name: TransferSelfTestCountDeleteExpired :execrows
 DELETE FROM transfer_self_test_counts
-WHERE (account_id, key_epoch) IN (
-    SELECT due.account_id, due.key_epoch
+WHERE account_id IN (
+    SELECT due.account_id
     FROM transfer_self_test_counts AS due
     WHERE due.expires_at <= sqlc.arg('now')
-    ORDER BY due.expires_at, due.account_id, due.key_epoch
+    ORDER BY due.expires_at, due.account_id
     LIMIT sqlc.arg('batch_limit')::bigint
     FOR UPDATE SKIP LOCKED
 );

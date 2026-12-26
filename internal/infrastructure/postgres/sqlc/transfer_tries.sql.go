@@ -161,8 +161,7 @@ type TransferTryAttestKeyParams struct {
 }
 
 // A try's key attestation is written once, only under the attempt the try
-// was admitted with, and only while it has none. The table's shape check
-// refuses one on a try of role new that holds no restore attestation.
+// was admitted with, and only while it has none.
 func (q *Queries) TransferTryAttestKey(ctx context.Context, db DBTX, arg TransferTryAttestKeyParams) (int64, error) {
 	result, err := db.Exec(ctx, transferTryAttestKey,
 		arg.KeyAttestationCanonical,
@@ -176,30 +175,6 @@ func (q *Queries) TransferTryAttestKey(ctx context.Context, db DBTX, arg Transfe
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const transferTryClearAttestation = `-- name: TransferTryClearAttestation :exec
-UPDATE transfer_tries
-SET attestation_canonical = NULL,
-    attestation_signature = NULL,
-    attested_at = NULL,
-    key_attestation_canonical = NULL,
-    key_attestation_signature = NULL,
-    key_attested_at = NULL
-WHERE account_id = $1
-  AND key_epoch = $2
-`
-
-type TransferTryClearAttestationParams struct {
-	AccountID uuid.UUID `db:"account_id"`
-	KeyEpoch  int64     `db:"key_epoch"`
-}
-
-// Clearing a try's restore attestation clears its key attestation with it,
-// so neither outlives the share they were signed for.
-func (q *Queries) TransferTryClearAttestation(ctx context.Context, db DBTX, arg TransferTryClearAttestationParams) error {
-	_, err := db.Exec(ctx, transferTryClearAttestation, arg.AccountID, arg.KeyEpoch)
-	return err
 }
 
 const transferTryDelete = `-- name: TransferTryDelete :execrows
@@ -288,23 +263,19 @@ func (q *Queries) TransferTryExistsForAccount(ctx context.Context, db DBTX, acco
 	return found, err
 }
 
-const transferTryFind = `-- name: TransferTryFind :one
+const transferTryFindByAccount = `-- name: TransferTryFindByAccount :one
 
 SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at
 FROM transfer_tries
 WHERE account_id = $1
-  AND key_epoch = $2
 `
 
-type TransferTryFindParams struct {
-	AccountID uuid.UUID `db:"account_id"`
-	KeyEpoch  int64     `db:"key_epoch"`
-}
-
-// The transfer tries the node admitted, one per account and key epoch, with
-// their attestations, and its answers to requests for one seat of a try.
-func (q *Queries) TransferTryFind(ctx context.Context, db DBTX, arg TransferTryFindParams) (TransferTry, error) {
-	row := db.QueryRow(ctx, transferTryFind, arg.AccountID, arg.KeyEpoch)
+// The transfer tries the node admitted, one per account whatever its key
+// epoch, with their attestations, and its answers to requests for one seat
+// of a try.
+// The account's try, served by transfer_tries_one_per_account_key.
+func (q *Queries) TransferTryFindByAccount(ctx context.Context, db DBTX, accountID uuid.UUID) (TransferTry, error) {
+	row := db.QueryRow(ctx, transferTryFindByAccount, accountID)
 	var i TransferTry
 	err := row.Scan(
 		&i.AccountID,
@@ -363,21 +334,15 @@ func (q *Queries) TransferTryFindByAttempt(ctx context.Context, db DBTX, attempt
 	return i, err
 }
 
-const transferTryGetLock = `-- name: TransferTryGetLock :one
+const transferTryGetLockByAccount = `-- name: TransferTryGetLockByAccount :one
 SELECT account_id, key_epoch, vault_id, attempt_id, manifest_canonical, manifest_hash, target_vault_hash, base_certificate_hash, base_key_epoch, role, own_seat, expires_at, admitted_at, attestation_canonical, attestation_signature, attested_at, key_attestation_canonical, key_attestation_signature, key_attested_at
 FROM transfer_tries
 WHERE account_id = $1
-  AND key_epoch = $2
 FOR UPDATE
 `
 
-type TransferTryGetLockParams struct {
-	AccountID uuid.UUID `db:"account_id"`
-	KeyEpoch  int64     `db:"key_epoch"`
-}
-
-func (q *Queries) TransferTryGetLock(ctx context.Context, db DBTX, arg TransferTryGetLockParams) (TransferTry, error) {
-	row := db.QueryRow(ctx, transferTryGetLock, arg.AccountID, arg.KeyEpoch)
+func (q *Queries) TransferTryGetLockByAccount(ctx context.Context, db DBTX, accountID uuid.UUID) (TransferTry, error) {
+	row := db.QueryRow(ctx, transferTryGetLockByAccount, accountID)
 	var i TransferTry
 	err := row.Scan(
 		&i.AccountID,
@@ -455,7 +420,8 @@ type TransferTryInsertParams struct {
 // A try is stored once per account and key epoch; a second insert at the key
 // stores nothing and leaves the stored try as it is. The conflict target is
 // named so that an attempt id stored for another account or epoch is not
-// swallowed: it fails on transfer_tries_attempt_id_key.
+// swallowed: it fails on transfer_tries_attempt_id_key, and a try of the
+// account at another key epoch fails on transfer_tries_one_per_account_key.
 func (q *Queries) TransferTryInsert(ctx context.Context, db DBTX, arg TransferTryInsertParams) (int64, error) {
 	result, err := db.Exec(ctx, transferTryInsert,
 		arg.AccountID,

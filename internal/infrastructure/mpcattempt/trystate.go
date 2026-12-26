@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
@@ -192,7 +193,7 @@ func (e *Execution) restoredShare(
 	}
 
 	if !held || share.AccountID != try.AccountID || share.KeyEpoch != try.KeyEpoch ||
-		share.AttemptID != try.AttemptID || share.Seat != try.OwnSeat {
+		share.Seat != try.OwnSeat || share.AttemptID != null.From(try.AttemptID) {
 		return heldShare{}, nil, werr.Wrapf(
 			mpc.ErrMaterialUnusable,
 			"this signer holds no share of account %s restored in this transfer try",

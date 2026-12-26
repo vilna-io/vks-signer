@@ -20,7 +20,7 @@ import (
 
 // SelfTestRepo keeps the self-tests of transfer tries the node adopted, one
 // per try and quorum and at most one live per try, and the count of
-// self-tests per account and key epoch. A self-test belongs to its try and
+// self-tests per account. A self-test belongs to its try and
 // is deleted with it; a count outlives its tries until the sweep deletes it
 // after its end.
 //
@@ -276,20 +276,18 @@ func (r *SelfTestRepo) TryOf(ctx context.Context, attemptID ids.AttemptID) (*tra
 	return value, true, nil
 }
 
-// TakeCount counts one self-test of the account at the key epoch and
-// reports whether it did: false when the count is at limit. A count whose
-// end has passed by now counts as absent and starts again at one with
-// expiresAt; a count that does not exist starts at one with expiresAt.
+// TakeCount counts one self-test of the account and reports whether it
+// did: false when the count is at limit, whatever the key epoch of the try
+// that takes it. A count whose end has passed by now counts as absent and
+// starts again at one with expiresAt; a count that does not exist starts at
+// one with expiresAt. A count that starts records the key epoch of the
+// account's try, which the caller holds locked; without a try the take is a
+// storage failure.
 func (r *SelfTestRepo) TakeCount(
-	ctx context.Context, accountID ids.AccountID, keyEpoch uint64, limit int32, expiresAt, now time.Time,
+	ctx context.Context, accountID ids.AccountID, limit int32, expiresAt, now time.Time,
 ) (bool, error) {
-	epoch, err := r.encoder.TransferKeyEpoch(keyEpoch)
-	if err != nil {
-		return false, werr.Wrapf(err, "taking a transfer self-test count")
-	}
-
-	_, err = r.sql.TransferSelfTestCountTake(ctx, r.TxClient(ctx), sqlc.TransferSelfTestCountTakeParams{
-		AccountID: accountID.UUID(), KeyEpoch: epoch, ExpiresAt: pgconv.Timestamptz(expiresAt),
+	_, err := r.sql.TransferSelfTestCountTake(ctx, r.TxClient(ctx), sqlc.TransferSelfTestCountTakeParams{
+		AccountID: accountID.UUID(), ExpiresAt: pgconv.Timestamptz(expiresAt),
 		Now: pgconv.Timestamptz(now), Cap: limit,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -303,19 +301,12 @@ func (r *SelfTestRepo) TakeCount(
 	return true, nil
 }
 
-// Started reads how many self-tests of the account at the key epoch the
-// count holds at now: none when there is no count or its end has passed by
-// now, as TakeCount treats it.
-func (r *SelfTestRepo) Started(
-	ctx context.Context, accountID ids.AccountID, keyEpoch uint64, now time.Time,
-) (int32, error) {
-	epoch, err := r.encoder.TransferKeyEpoch(keyEpoch)
-	if err != nil {
-		return 0, werr.Wrapf(err, "reading a transfer self-test count")
-	}
-
+// Started reads how many self-tests of the account the count holds at now:
+// none when there is no count or its end has passed by now, as TakeCount
+// treats it.
+func (r *SelfTestRepo) Started(ctx context.Context, accountID ids.AccountID, now time.Time) (int32, error) {
 	started, err := r.sql.TransferSelfTestCountStarted(ctx, r.Client(ctx), sqlc.TransferSelfTestCountStartedParams{
-		AccountID: accountID.UUID(), KeyEpoch: epoch, Now: pgconv.Timestamptz(now),
+		AccountID: accountID.UUID(), Now: pgconv.Timestamptz(now),
 	})
 	if err != nil {
 		return 0, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading a transfer self-test count")

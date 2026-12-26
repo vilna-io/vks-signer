@@ -99,24 +99,29 @@ func (s *transferStore) putTry(t *testing.T, value transfer.Try) bool {
 	return stored
 }
 
+// storedTry reads the account's try when it is at the key epoch.
 func (s *transferStore) storedTry(t *testing.T, accountID ids.AccountID, keyEpoch uint64) (*transfer.Try, bool) {
 	t.Helper()
 
-	stored, found, err := s.tries.Try(t.Context(), accountID, keyEpoch)
+	stored, found, err := s.tries.AccountTry(t.Context(), accountID)
 	require.NoError(t, err)
 
-	return stored, found
+	if !found || stored.KeyEpoch != keyEpoch {
+		return nil, false
+	}
+
+	return stored, true
 }
 
 func newAccountID() ids.AccountID {
 	return ids.AccountID(uuid.Must(uuid.NewV7()))
 }
 
-// A try is stored once per account and key epoch: a second insert at the key
-// stores nothing and leaves the first try as it was, while another epoch of
-// the account stores a try of its own. The try reads back by its key and by
-// its attempt.
-func TestATryIsOnePerAccountAndEpoch(t *testing.T) {
+// A try is stored once per account: a second insert at the key stores
+// nothing and leaves the first try as it was, and one at another epoch of
+// the account is refused by transfer_tries_one_per_account_key. The try
+// reads back by its account and by its attempt.
+func TestATryIsOnePerAccount(t *testing.T) {
 	t.Parallel()
 
 	store := newTransferStore(t)
@@ -136,7 +141,20 @@ func TestATryIsOnePerAccountAndEpoch(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, first, *byAttempt)
 
-	require.True(t, store.putTry(t, store.try(accountID, 2, "later", transfer.RoleKept)))
+	err = store.do(t, func(ctx context.Context) error {
+		_, putErr := store.tries.PutTry(ctx, store.try(accountID, 2, "later", transfer.RoleKept))
+
+		return putErr
+	})
+	require.ErrorIs(t, err, errorz.StorageFailure)
+
+	postgresError, ok := errorsAsPg(err)
+	require.True(t, ok, "%v", err)
+	require.Equal(t, "transfer_tries_one_per_account_key", postgresError.ConstraintName)
+
+	stored, found = store.storedTry(t, accountID, 1)
+	require.True(t, found, "a refused try replaced the stored one")
+	require.Equal(t, first, *stored)
 
 	has, err := store.tries.HasTries(t.Context(), accountID)
 	require.NoError(t, err)
@@ -235,8 +253,7 @@ func TestAnAnswerOfAReplacedTryIsRefused(t *testing.T) {
 }
 
 // An attestation is written once, only on a try of role new and only under
-// the attempt the try holds; clearing it leaves the try without one, ready
-// for the next.
+// the attempt the try holds.
 func TestAnAttestationIsWrittenOnceOnANewTry(t *testing.T) {
 	t.Parallel()
 
@@ -270,15 +287,6 @@ func TestAnAttestationIsWrittenOnceOnANewTry(t *testing.T) {
 	stored, found := store.storedTry(t, fresh.AccountID, 1)
 	require.True(t, found)
 	require.Equal(t, &attestation, stored.Attestation)
-
-	require.NoError(t, store.do(t, func(ctx context.Context) error {
-		return store.tries.ClearAttestation(ctx, fresh.AccountID, 1)
-	}))
-
-	stored, found = store.storedTry(t, fresh.AccountID, 1)
-	require.True(t, found)
-	require.Nil(t, stored.Attestation)
-	require.True(t, attest(fresh, fresh.AttemptID, other))
 }
 
 // The table's checks refuse what no admitted try or stored answer has, each
@@ -355,7 +363,7 @@ func TestTheAPIRoleReadsNoTransferRow(t *testing.T) {
 	value := store.try(newAccountID(), 1, "hidden", transfer.RoleKept)
 	require.True(t, store.putTry(t, value))
 
-	_, _, err := store.apiTries.Try(t.Context(), value.AccountID, value.KeyEpoch)
+	_, _, err := store.apiTries.AccountTry(t.Context(), value.AccountID)
 	requirePermissionDenied(t, err, "the API process read a try")
 
 	_, _, err = store.apiTries.Answer(t.Context(), value.AccountID, value.KeyEpoch, "seat-2")
@@ -386,7 +394,7 @@ func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
 		SELECT pg_get_expr(i.indpred, i.indrelid)
 		FROM pg_index AS i
 		JOIN pg_class AS c ON c.oid = i.indexrelid
-		WHERE c.relname = 'audit_events_once_payload_idx'`).Scan(&predicate))
+		WHERE c.relname = 'audit_events_once_fact_idx'`).Scan(&predicate))
 
 	indexed := quotedNames(predicate)
 
@@ -405,13 +413,63 @@ func TestTheOncePerFactTypesAreTheIndexedOnes(t *testing.T) {
 
 	for _, eventType := range audit.RecordedOnceTypes() {
 		require.Contains(t, indexed, string(eventType),
-			"the predicate of audit_events_once_payload_idx is behind: it does not cover %s", eventType)
+			"the predicate of audit_events_once_fact_idx is behind: it does not cover %s", eventType)
 		require.Contains(t, searched, string(eventType),
 			"the type list of AuditEventFindByTypeAndPayload is behind: it does not name %s", eventType)
 	}
 
 	require.ElementsMatch(t, indexed, searched,
 		"the index predicate and the statement's type list name different types")
+}
+
+// The lookup of each once-per-fact type, the two this schema indexes ahead
+// of their writers included, is served by audit_events_once_fact_idx: the
+// statement's type list is the index predicate, so every plan can use it.
+func TestTheOnceIndexServesTheTransferEvents(t *testing.T) {
+	t.Parallel()
+
+	testDB := newTestDatabase(t)
+
+	source, err := os.ReadFile(filepath.Join("sql", "audit_events.sql"))
+	require.NoError(t, err)
+
+	_, statement, found := strings.Cut(string(source), "-- name: AuditEventFindByTypeAndPayload :one")
+	require.True(t, found, "the statement is not in sql/audit_events.sql")
+
+	statement, _, _ = strings.Cut(statement, ";")
+
+	for _, eventType := range []string{
+		"restore_part_issued", "share_restored", "account_refused_max_accounts", "transfer_key_attested",
+		"transfer_certificate_accepted", "account_switched",
+	} {
+		query := strings.NewReplacer(
+			"sqlc.arg('event_type')", "'"+eventType+"'",
+			"sqlc.arg('event_payload_hash')", "'"+hashOf("payload")+"'",
+		).Replace(statement)
+
+		var plan strings.Builder
+
+		require.NoError(t, inRollback(t, testDB.owner, func(tx pgx.Tx) error {
+			_, execErr := tx.Exec(t.Context(), "SET LOCAL enable_seqscan = off")
+			require.NoError(t, execErr)
+
+			rows, queryErr := tx.Query(t.Context(), "EXPLAIN "+query)
+			require.NoError(t, queryErr)
+
+			defer rows.Close()
+
+			for rows.Next() {
+				var line string
+				require.NoError(t, rows.Scan(&line))
+				plan.WriteString(line + "\n")
+			}
+
+			return rows.Err()
+		}))
+
+		require.Contains(t, plan.String(), "audit_events_once_fact_idx",
+			"the lookup of %s is not served by the index:\n%s", eventType, plan.String())
+	}
 }
 
 // quotedNames lists the single-quoted names in text, in order.
@@ -426,10 +484,12 @@ func quotedNames(text string) []string {
 	return names
 }
 
-// An account the node holds no row of counts once against the limit however
-// many epochs its tries name; an account the node holds counts once with or
-// without a try; a failed account counts neither for its row nor for its try.
-func TestAnAccountWithoutStateCountsOnceAgainstTheLimit(t *testing.T) {
+// An account counts once against the limit: through its provisioning or
+// active row, with or without a try; and an account without such a row
+// through its try or its acceptance above key epoch zero, once when it has
+// both. A failed row counts nothing for itself, nor does its acceptance at
+// key epoch zero, but its try counts it.
+func TestTheCountHoldsAnAcceptedAccountWithoutARow(t *testing.T) {
 	t.Parallel()
 
 	store := newTransferStore(t)
@@ -443,22 +503,51 @@ func TestAnAccountWithoutStateCountsOnceAgainstTheLimit(t *testing.T) {
 		return counted
 	}
 
-	require.Zero(t, count())
-
-	withoutState := newAccountID()
-	for epoch := uint64(1); epoch <= 3; epoch++ {
-		require.True(t, store.putTry(t, store.try(withoutState, epoch, "without state", transfer.RoleNew)))
+	accept := func(accountID ids.AccountID, vaultID ids.VaultID, keyEpoch int64) {
+		label := accountID.String()
+		_, err := store.owner.Exec(t.Context(), `
+			INSERT INTO account_acceptances (
+				account_id, vault_id, key_epoch, certificate_hash, acceptance_bytes, acceptance_hash, accepted_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			accountID.UUID(), vaultID.UUID(), keyEpoch, hashOf("certificate "+label),
+			[]byte("acceptance "+label), hashOf("acceptance "+label), store.now)
+		require.NoError(t, err)
 	}
 
-	require.Equal(t, int64(1), count(), "the tries of one account counted it more than once")
+	require.Zero(t, count())
 
-	held := heldAccount(t, owner, account.StateProvisioning)
-	require.True(t, store.putTry(t, store.try(held.AccountID, 1, "held", transfer.RoleKept)))
-	require.Equal(t, int64(2), count(), "a held account with a try counted twice")
+	accepted := newAccountID()
+	accept(accepted, store.vault.VaultID, 2)
+	require.Equal(t, int64(1), count(), "an acceptance above key epoch zero did not count its account")
+
+	require.True(t, store.putTry(t, store.try(accepted, 3, "accepted", transfer.RoleNew)))
+	require.Equal(t, int64(1), count(), "an account with a try and an acceptance counted twice")
 
 	failed := heldAccount(t, owner, account.StateFailed)
+	accept(failed.AccountID, failed.VaultID, 0)
+	require.Equal(t, int64(1), count(), "a failed account or its acceptance at key epoch zero counted")
+
 	require.True(t, store.putTry(t, store.try(failed.AccountID, 1, "failed", transfer.RoleKept)))
-	require.Equal(t, int64(2), count(), "a failed account counted")
+	require.Equal(t, int64(2), count(), "the try of a failed account did not count it once")
+
+	active := heldAccount(t, owner, account.StateProvisioning)
+	certificateHash := hashOf("certificate of " + active.AccountID.String())
+	_, err := store.owner.Exec(t.Context(), `
+		INSERT INTO account_certificates (
+			account_id, key_epoch, certificate_bytes, certificate_hash,
+			acceptance_bytes, acceptance_hash, created_at, updated_at
+		) VALUES ($1, 0, '\x01', $2, '\x02', $3, $4, $4)`,
+		active.AccountID.UUID(), certificateHash, hashOf("acceptance of "+active.AccountID.String()), store.now)
+	require.NoError(t, err)
+	_, err = store.owner.Exec(t.Context(), `
+		UPDATE accounts
+		SET state = 'active', public_key = $2, address = '0x9f26', active_certificate_hash = $3
+		WHERE account_id = $1`, active.AccountID.UUID(), make([]byte, 65), certificateHash)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), count())
+
+	require.True(t, store.putTry(t, store.try(active.AccountID, 1, "active", transfer.RoleKept)))
+	require.Equal(t, int64(3), count(), "an active account with a try counted twice")
 }
 
 // heldAccount is an account row of its own vault in the state, through the
@@ -572,7 +661,6 @@ func TestAPutTryWithAReusedAttemptIdIsRefused(t *testing.T) {
 
 	for name, reused := range map[string]transfer.Try{
 		"another account": store.try(newAccountID(), 1, "another account", transfer.RoleKept),
-		"another epoch":   store.try(first.AccountID, 2, "another epoch", transfer.RoleKept),
 	} {
 		reused.AttemptID = first.AttemptID
 
@@ -592,7 +680,7 @@ func TestAPutTryWithAReusedAttemptIdIsRefused(t *testing.T) {
 // public share standing in as bytes the repository does not read.
 func (s *transferStore) restoredShare(try transfer.Try, marker byte) transfer.RestoredShare {
 	return transfer.RestoredShare{
-		AccountID: try.AccountID, KeyEpoch: try.KeyEpoch, AttemptID: try.AttemptID, Seat: try.OwnSeat,
+		AccountID: try.AccountID, KeyEpoch: try.KeyEpoch, AttemptID: null.From(try.AttemptID), Seat: try.OwnSeat,
 		Suite: "suite", BackendVersion: "backend",
 		Sealed: secret.Sealed{
 			KDFVersion: 1, WrappedDEK: fixedBytes(marker, 40), DEKNonce: fixedBytes(marker, 12),
@@ -629,41 +717,35 @@ func (s *transferStore) restored(t *testing.T, accountID ids.AccountID) (*transf
 	return share, found
 }
 
-// An account holds one restored share. A later one replaces it, and the try
-// the replaced share belonged to loses its attestation with it, so no
-// attestation outlives its share; the share reads back as it was stored.
+// An account holds one restored share. A later restore of its try replaces
+// it, and the try keeps its attestation; the share reads back as it was
+// stored.
 func TestARestoredShareReplacesTheAccountsPreviousOne(t *testing.T) {
 	t.Parallel()
 
 	store := newTransferStore(t)
 	accountID := newAccountID()
-	first := store.try(accountID, 1, "first", transfer.RoleNew)
-	second := store.try(accountID, 2, "second", transfer.RoleNew)
-	require.True(t, store.putTry(t, first))
-	require.True(t, store.putTry(t, second))
+	value := store.try(accountID, 1, "restored", transfer.RoleNew)
+	require.True(t, store.putTry(t, value))
 
-	store.attest(t, first)
-	require.NoError(t, store.putRestored(t, store.restoredShare(first, 0x11)))
+	store.attest(t, value)
+	require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x11)))
 
 	stored, found := store.restored(t, accountID)
 	require.True(t, found)
-	require.Equal(t, store.restoredShare(first, 0x11), *stored)
+	require.Equal(t, store.restoredShare(value, 0x11), *stored)
 
-	store.attest(t, second)
-	require.NoError(t, store.putRestored(t, store.restoredShare(second, 0x22)))
+	require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x22)))
 
 	stored, found = store.restored(t, accountID)
 	require.True(t, found)
-	require.Equal(t, second.KeyEpoch, stored.KeyEpoch)
+	require.Equal(t, store.restoredShare(value, 0x22), *stored)
+
 	var rows int
 	require.NoError(t, store.owner.QueryRow(t.Context(), "SELECT count(*) FROM restored_shares").Scan(&rows))
 	require.Equal(t, 1, rows)
 
-	replaced, found := store.storedTry(t, accountID, 1)
-	require.True(t, found, "the try of the replaced share was deleted")
-	require.Nil(t, replaced.Attestation, "the try of the replaced share kept its attestation")
-
-	kept, found := store.storedTry(t, accountID, 2)
+	kept, found := store.storedTry(t, accountID, 1)
 	require.True(t, found)
 	require.NotNil(t, kept.Attestation, "the try of the stored share lost its attestation")
 }
@@ -782,8 +864,9 @@ func (s *transferStore) keyAttest(
 
 // A try holds one key attestation, written only under the attempt it was
 // admitted with: a second one stores nothing and the first stays. A try of
-// role new takes one only beside its restore attestation, and an oversized
-// one is refused, each by its own check.
+// role new takes one without a restore attestation as well, as it does from
+// a share an acceptance attests, and an oversized one is refused by its
+// check.
 func TestAKeyAttestationIsStoredOncePerTry(t *testing.T) {
 	t.Parallel()
 
@@ -823,43 +906,19 @@ func TestAKeyAttestationIsStoredOncePerTry(t *testing.T) {
 		require.Equal(t, constraint, postgresError.ConstraintName)
 	}
 
-	refusedBy("transfer_tries_key_attestation_shape_check", fresh, first)
-
 	oversizedTry := store.try(newAccountID(), 1, "oversized", transfer.RoleKept)
 	require.True(t, store.putTry(t, oversizedTry))
 	refusedBy("transfer_tries_key_attestation_canonical_check", oversizedTry,
 		transfer.Signed{Canonical: bytes.Repeat([]byte{0x6b}, 2049), IdentitySignature: fixedBytes(0x63, 64)})
 
-	store.attest(t, fresh)
-
 	written, err = store.keyAttest(t, fresh, fresh.AttemptID, first)
 	require.NoError(t, err)
-	require.True(t, written, "a new try with its restore attestation took no key attestation")
-}
+	require.True(t, written, "a new try without a restore attestation took no key attestation")
 
-// Clearing a try's restore attestation clears its key attestation in the
-// same statement, so a key attestation never outlives the share it names.
-func TestClearingTheAttestationTakesTheKeyAttestationToo(t *testing.T) {
-	t.Parallel()
-
-	store := newTransferStore(t)
-	value := store.try(newAccountID(), 1, "cleared", transfer.RoleNew)
-	require.True(t, store.putTry(t, value))
-	store.attest(t, value)
-
-	written, err := store.keyAttest(t, value, value.AttemptID,
-		transfer.Signed{Canonical: []byte("key attestation"), IdentitySignature: fixedBytes(0x64, 64)})
-	require.NoError(t, err)
-	require.True(t, written)
-
-	require.NoError(t, store.do(t, func(ctx context.Context) error {
-		return store.tries.ClearAttestation(ctx, value.AccountID, value.KeyEpoch)
-	}))
-
-	stored, found := store.storedTry(t, value.AccountID, value.KeyEpoch)
+	stored, found = store.storedTry(t, fresh.AccountID, 1)
 	require.True(t, found)
 	require.Nil(t, stored.Attestation)
-	require.Nil(t, stored.KeyAttestation, "the key attestation outlived the restore attestation")
+	require.Equal(t, &first, stored.KeyAttestation)
 }
 
 // The down of the key attestation columns refuses while a try holds one:
@@ -879,6 +938,7 @@ func TestTheKeyAttestationDownRefusesWhileOneIsStored(t *testing.T) {
 	// The later migrations go down first, as a downgrade runs them.
 	downTo := func(tx pgx.Tx) error {
 		for _, name := range []string{
+			"000041_alter_transfer_successor_acceptance",
 			"000040_create_account_acceptances",
 			"000039_alter_audit_events_once_payload_index",
 			"000038_create_transfer_self_tests",
@@ -903,4 +963,258 @@ func TestTheKeyAttestationDownRefusesWhileOneIsStored(t *testing.T) {
 
 		return downTo(tx)
 	}), "the down without a key attestation must run")
+}
+
+// detach detaches the account's share from the try with the attempt in one
+// signer-process unit and reports whether it did.
+func (s *transferStore) detach(t *testing.T, accountID ids.AccountID, attemptID ids.AttemptID) bool {
+	t.Helper()
+
+	var detached bool
+
+	require.NoError(t, s.do(t, func(ctx context.Context) error {
+		var err error
+		detached, err = s.tries.Detach(ctx, accountID, attemptID)
+
+		return err
+	}))
+
+	return detached
+}
+
+// restoredRow is the account's restored share row as the owner reads it,
+// every column included.
+func (s *transferStore) restoredRow(t *testing.T, accountID ids.AccountID) string {
+	t.Helper()
+
+	var row string
+	require.NoError(t, s.owner.QueryRow(t.Context(),
+		`SELECT row_to_json(r)::text FROM restored_shares AS r WHERE r.account_id = $1`,
+		accountID.UUID()).Scan(&row))
+
+	return row
+}
+
+// An account has one try: the admission of a try at another key epoch
+// under another attempt, under the account's try row lock, deletes the
+// stored try with its answer and self-test and stores the new one, which
+// is the account's try.
+func TestAnAccountHasOneTry(t *testing.T) {
+	t.Parallel()
+
+	store := newSelfTestStore(t)
+	accountID := newAccountID()
+	earlier := store.try(accountID, 3, "earlier", transfer.RoleKept)
+	require.True(t, store.putTry(t, earlier))
+
+	require.NoError(t, store.do(t, func(ctx context.Context) error {
+		stored, err := store.tries.PutAnswer(ctx, store.answer(earlier, "seat-2"))
+		require.True(t, stored)
+
+		return err
+	}))
+
+	selfTest := store.selfTest(earlier, newQuorum())
+	stored, err := store.put(t, selfTest)
+	require.NoError(t, err)
+	require.True(t, stored)
+
+	later := store.try(accountID, 7, "later", transfer.RoleKept)
+	require.NoError(t, store.do(t, func(ctx context.Context) error {
+		locked, found, lockErr := store.tries.LockAccountTry(ctx, accountID)
+		require.NoError(t, lockErr)
+		require.True(t, found)
+		require.Equal(t, earlier, *locked)
+
+		deleteErr := store.tries.DeleteTry(ctx, accountID, locked.KeyEpoch)
+		if deleteErr != nil {
+			return deleteErr
+		}
+
+		inserted, putErr := store.tries.PutTry(ctx, later)
+		require.True(t, inserted)
+
+		return putErr
+	}))
+
+	current, found, err := store.tries.AccountTry(t.Context(), accountID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, later, *current)
+
+	_, found, err = store.tries.Answer(t.Context(), accountID, 3, "seat-2")
+	require.NoError(t, err)
+	require.False(t, found, "the replaced try's answer outlived it")
+
+	_, found, err = store.selfTests.SelfTest(t.Context(), selfTest.AttemptID)
+	require.NoError(t, err)
+	require.False(t, found, "the replaced try's self-test outlived it")
+}
+
+// A share detached from its try outlives the abort of the try, its
+// replacement by another try and the sweep past its window; it keeps the
+// key epoch it was sealed under. An attached share goes with its try in
+// each case (TestARestoredShareGoesWithItsTry).
+//
+//nolint:tparallel,paralleltest // Subtests deliberately share one store, each with an account of its own.
+func TestADetachedShareOutlivesAbortsReplacementsAndTheSweep(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+
+	for name, drop := range map[string]func(t *testing.T, value transfer.Try){
+		"an abort": func(t *testing.T, value transfer.Try) {
+			t.Helper()
+
+			require.NoError(t, store.do(t, func(ctx context.Context) error {
+				deleted, err := store.tries.DeleteAborted(ctx, value.AttemptID, value.AccountID, value.ManifestHash)
+				require.True(t, deleted)
+
+				return err
+			}))
+		},
+		"a replacement": func(t *testing.T, value transfer.Try) {
+			t.Helper()
+
+			require.NoError(t, store.do(t, func(ctx context.Context) error {
+				err := store.tries.DeleteTry(ctx, value.AccountID, value.KeyEpoch)
+				if err != nil {
+					return err
+				}
+
+				inserted, err := store.tries.PutTry(ctx, store.try(value.AccountID, 4, "replacing", transfer.RoleNew))
+				require.True(t, inserted)
+
+				return err
+			}))
+		},
+		"the sweep": func(t *testing.T, value transfer.Try) {
+			t.Helper()
+
+			swept, err := store.tries.ExpireSweep(t.Context(), value.ExpiresAt.Add(time.Hour), 10)
+			require.NoError(t, err)
+			require.Positive(t, swept)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			value := store.try(newAccountID(), 2, name, transfer.RoleNew)
+			require.True(t, store.putTry(t, value))
+			require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x46)))
+			require.True(t, store.detach(t, value.AccountID, value.AttemptID))
+
+			drop(t, value)
+
+			_, found := store.storedTry(t, value.AccountID, value.KeyEpoch)
+			require.False(t, found, "the try was not dropped")
+
+			share, found := store.restored(t, value.AccountID)
+			require.True(t, found, "the detached share went with its try")
+			require.True(t, share.Attested())
+
+			want := store.restoredShare(value, 0x46)
+			want.AttemptID = null.Null[ids.AttemptID]{}
+			require.Equal(t, want, *share)
+		})
+	}
+}
+
+// Detach changes only the share of the try with the attempt: another
+// attempt's detach reports false and changes nothing, the share's own
+// reports true once, and a second one reports false.
+func TestDetachChangesOnlyTheShareOfThatAttempt(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	value := store.try(newAccountID(), 1, "detached", transfer.RoleNew)
+	require.True(t, store.putTry(t, value))
+	require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x47)))
+
+	before := store.restoredRow(t, value.AccountID)
+	require.False(t, store.detach(t, value.AccountID, ids.AttemptID(uuid.Must(uuid.NewV7()))),
+		"another attempt detached the share")
+	require.False(t, store.detach(t, newAccountID(), value.AttemptID), "another account's detach reported one")
+	require.Equal(t, before, store.restoredRow(t, value.AccountID))
+
+	require.True(t, store.detach(t, value.AccountID, value.AttemptID))
+	require.False(t, store.detach(t, value.AccountID, value.AttemptID), "a detached share was detached again")
+
+	share, found := store.restored(t, value.AccountID)
+	require.True(t, found)
+	require.True(t, share.Attested())
+}
+
+// A later restore never replaces a share an acceptance attests: it is
+// ErrShareAttested, stores nothing, and the stored share stays byte for
+// byte.
+func TestALaterRestoreDoesNotReplaceAnAttestedShare(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	accountID := newAccountID()
+	first := store.try(accountID, 1, "attested", transfer.RoleNew)
+	require.True(t, store.putTry(t, first))
+	require.NoError(t, store.putRestored(t, store.restoredShare(first, 0x48)))
+	require.True(t, store.detach(t, accountID, first.AttemptID))
+
+	before := store.restoredRow(t, accountID)
+
+	require.NoError(t, store.do(t, func(ctx context.Context) error {
+		err := store.tries.DeleteTry(ctx, accountID, first.KeyEpoch)
+		if err != nil {
+			return err
+		}
+
+		inserted, err := store.tries.PutTry(ctx, store.try(accountID, 2, "later", transfer.RoleNew))
+		require.True(t, inserted)
+
+		return err
+	}))
+
+	later, found := store.storedTry(t, accountID, 2)
+	require.True(t, found)
+
+	err := store.putRestored(t, store.restoredShare(*later, 0x49))
+	require.ErrorIs(t, err, transfer.ErrShareAttested)
+	require.Equal(t, before, store.restoredRow(t, accountID), "the attested share changed")
+}
+
+// LockRestored reads the account's share under its row lock, attached or
+// detached; false when there is none.
+func TestLockRestoredReadsTheShare(t *testing.T) {
+	t.Parallel()
+
+	store := newTransferStore(t)
+	value := store.try(newAccountID(), 1, "locked", transfer.RoleNew)
+	require.True(t, store.putTry(t, value))
+
+	lock := func(accountID ids.AccountID) (*transfer.RestoredShare, bool) {
+		var (
+			share *transfer.RestoredShare
+			found bool
+		)
+
+		require.NoError(t, store.do(t, func(ctx context.Context) error {
+			var err error
+			share, found, err = store.tries.LockRestored(ctx, accountID)
+
+			return err
+		}))
+
+		return share, found
+	}
+
+	_, found := lock(value.AccountID)
+	require.False(t, found)
+
+	require.NoError(t, store.putRestored(t, store.restoredShare(value, 0x4a)))
+
+	share, found := lock(value.AccountID)
+	require.True(t, found)
+	require.Equal(t, store.restoredShare(value, 0x4a), *share)
+
+	require.True(t, store.detach(t, value.AccountID, value.AttemptID))
+
+	share, found = lock(value.AccountID)
+	require.True(t, found)
+	require.True(t, share.Attested())
 }

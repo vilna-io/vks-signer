@@ -19,8 +19,8 @@
 // Errors: three classes. Class 1 is a refusal a client sees, carried by a public
 // code sentinel in internal/errorz; class 2 is an outcome or vocabulary a
 // consumer classifies with errors.Is; class 3 is an internal contract violation,
-// never public. Class 2 here: ErrTryGone and ErrAttemptReused (nothing was
-// stored). Class 3 here: the ErrInvalid<Type> parse refusals of the generated
-// enums. A refusal of a hub frame is not an error: it is a Refusal or a silent
-// Reason in an Outcome.
+// never public. Class 2 here: ErrTryGone, ErrAttemptReused and
+// ErrShareAttested (nothing was stored). Class 3 here: the ErrInvalid<Type>
+// parse refusals of the generated enums. A refusal of a hub frame is not an
+// error: it is a Refusal or a silent Reason in an Outcome.
 package transfer

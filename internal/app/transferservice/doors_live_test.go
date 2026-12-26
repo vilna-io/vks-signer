@@ -115,7 +115,8 @@ func doorCases() []doorCase {
 // of the node's seat in it. Both doors judge one prepared node: a refusal
 // and a silence change nothing a judgement reads, and an admitted case runs
 // the request door one key epoch higher, so that it is judged afresh rather
-// than answered as a repeat.
+// than answered as a repeat; its try replaces the manifest door's, which is
+// read before.
 func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 	t.Parallel()
 
@@ -128,7 +129,16 @@ func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 			outcome := admitManifest(t, transfers, prepared.admission)
 
 			request := requestDoor(prepared.admission)
+
+			var viaManifest *transfer.Try
+
 			if tc.role != "" {
+				var found bool
+
+				viaManifest, found = prepared.live.try(t, prepared.admission.AccountID,
+					keyEpochOf(t, prepared.admission))
+				require.True(t, found)
+
 				request = nextEpoch(t, request)
 			}
 
@@ -159,12 +169,6 @@ func TestBothDoorsAdmitAndRefuseTheSameTries(t *testing.T) {
 
 				require.NotNil(t, result.Try)
 
-				viaManifest, found := prepared.live.try(
-					t,
-					prepared.admission.AccountID,
-					keyEpochOf(t, prepared.admission),
-				)
-				require.True(t, found)
 				viaRequest, found := prepared.live.try(t, request.AccountID, keyEpochOf(t, request))
 				require.True(t, found)
 

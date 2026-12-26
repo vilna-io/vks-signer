@@ -38,11 +38,11 @@ func (q *Queries) TransferSelfTestBegin(ctx context.Context, db DBTX, arg Transf
 
 const transferSelfTestCountDeleteExpired = `-- name: TransferSelfTestCountDeleteExpired :execrows
 DELETE FROM transfer_self_test_counts
-WHERE (account_id, key_epoch) IN (
-    SELECT due.account_id, due.key_epoch
+WHERE account_id IN (
+    SELECT due.account_id
     FROM transfer_self_test_counts AS due
     WHERE due.expires_at <= $1
-    ORDER BY due.expires_at, due.account_id, due.key_epoch
+    ORDER BY due.expires_at, due.account_id
     LIMIT $2::bigint
     FOR UPDATE SKIP LOCKED
 )
@@ -69,21 +69,19 @@ SELECT COALESCE((
     SELECT started
     FROM transfer_self_test_counts
     WHERE account_id = $1
-      AND key_epoch = $2
-      AND expires_at > $3
+      AND expires_at > $2
 ), 0)::integer AS started
 `
 
 type TransferSelfTestCountStartedParams struct {
 	AccountID uuid.UUID          `db:"account_id"`
-	KeyEpoch  int64              `db:"key_epoch"`
 	Now       pgtype.Timestamptz `db:"now"`
 }
 
-// The self-tests counted for the account and key epoch; a count whose
-// end has passed counts none, as a take treats it.
+// The self-tests counted for the account; a count whose end has passed
+// counts none, as a take treats it.
 func (q *Queries) TransferSelfTestCountStarted(ctx context.Context, db DBTX, arg TransferSelfTestCountStartedParams) (int32, error) {
-	row := db.QueryRow(ctx, transferSelfTestCountStarted, arg.AccountID, arg.KeyEpoch, arg.Now)
+	row := db.QueryRow(ctx, transferSelfTestCountStarted, arg.AccountID, arg.Now)
 	var started int32
 	err := row.Scan(&started)
 	return started, err
@@ -91,35 +89,45 @@ func (q *Queries) TransferSelfTestCountStarted(ctx context.Context, db DBTX, arg
 
 const transferSelfTestCountTake = `-- name: TransferSelfTestCountTake :one
 INSERT INTO transfer_self_test_counts (account_id, key_epoch, started, expires_at, updated_at)
-VALUES ($1, $2, 1, $3, $4)
-ON CONFLICT (account_id, key_epoch) DO UPDATE
-SET started = CASE WHEN transfer_self_test_counts.expires_at <= $4 THEN 1
+VALUES (
+    $1,
+    (SELECT t.key_epoch FROM transfer_tries AS t WHERE t.account_id = $1),
+    1,
+    $2,
+    $3
+)
+ON CONFLICT (account_id) DO UPDATE
+SET started = CASE WHEN transfer_self_test_counts.expires_at <= $3 THEN 1
                    ELSE transfer_self_test_counts.started + 1 END,
-    expires_at = CASE WHEN transfer_self_test_counts.expires_at <= $4 THEN $3
+    key_epoch = CASE WHEN transfer_self_test_counts.expires_at <= $3 THEN excluded.key_epoch
+                     ELSE transfer_self_test_counts.key_epoch END,
+    expires_at = CASE WHEN transfer_self_test_counts.expires_at <= $3 THEN $2
                       ELSE transfer_self_test_counts.expires_at END,
-    updated_at = $4
-WHERE transfer_self_test_counts.expires_at <= $4
-   OR transfer_self_test_counts.started < $5::integer
+    updated_at = $3
+WHERE transfer_self_test_counts.expires_at <= $3
+   OR transfer_self_test_counts.started < $4::integer
 RETURNING started
 `
 
 type TransferSelfTestCountTakeParams struct {
 	AccountID uuid.UUID          `db:"account_id"`
-	KeyEpoch  int64              `db:"key_epoch"`
 	ExpiresAt pgtype.Timestamptz `db:"expires_at"`
 	Now       pgtype.Timestamptz `db:"now"`
 	Cap       int32              `db:"cap"`
 }
 
-// A take counts one self-test of the account and key epoch and returns the
-// count; no row means the count is at its cap. A count whose end has
-// passed and the sweep has not deleted yet counts as absent: it starts again
-// at one with expires_at, the count's own end, thirty days from this take,
-// whatever the window of the try that took it.
+// A take counts one self-test of the account and returns the count; no row
+// means the count is at its cap, whatever the key epoch of the try that
+// takes it. The try that takes it is the account's one try, which the unit
+// holds locked; without one key_epoch is null and the take fails. A count
+// whose end has passed and the sweep has not deleted yet counts as absent:
+// it starts again at one with expires_at, the count's own end, thirty days
+// from this take, whatever the window of the try that took it, and with the
+// key epoch of that try. A count that goes on keeps the key epoch of the try
+// that started it.
 func (q *Queries) TransferSelfTestCountTake(ctx context.Context, db DBTX, arg TransferSelfTestCountTakeParams) (int32, error) {
 	row := db.QueryRow(ctx, transferSelfTestCountTake,
 		arg.AccountID,
-		arg.KeyEpoch,
 		arg.ExpiresAt,
 		arg.Now,
 		arg.Cap,
@@ -408,7 +416,7 @@ type TransferSelfTestInsertParams struct {
 }
 
 // The self-tests of transfer tries the node adopted, one per try and quorum,
-// and the count of self-tests per account and key epoch.
+// and the count of self-tests per account.
 // A self-test is adopted pending, its quorum sorted and carried as text,
 // which the exec query mode sends without a type description. A repeat of a
 // stored attempt id stores nothing. A self-test of a try that was replaced

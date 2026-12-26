@@ -103,13 +103,15 @@ type Settings interface {
 	GetLockBySingleton(ctx context.Context) (*domainsettings.Settings, bool, error)
 }
 
-// TryStore keeps the tries the node admitted, one per account and key
-// epoch, and its answers to requests for one seat of a try. Try reads the
-// try of an account and key epoch without a lock; false when there is none.
-// LockTry and the writes run inside the caller's unit, after the vault lock.
-// PutTry reports false when the account already has a try at the key epoch,
-// and transfer.ErrAttemptReused for an attempt id stored for another account
-// or epoch; after that error the unit runs no further statement. TryByAttempt
+// TryStore keeps the tries the node admitted, one per account whatever its
+// key epoch, and its answers to requests for one seat of a try. AccountTry
+// reads the account's try without a lock; false when there is none.
+// LockAccountTry and the writes run inside the caller's unit, after the
+// vault lock. PutTry reports false when the account already has a try at the
+// key epoch, and transfer.ErrAttemptReused for an attempt id stored for
+// another account or epoch; after that error the unit runs no further
+// statement. A try of an account that holds one at another key epoch is a
+// storage failure: the caller deletes that one first (DeleteTry). TryByAttempt
 // reads the try stored under an attempt without a lock; false when there is
 // none. DeleteAborted deletes the try stored under the attempt only when the
 // account and the manifest hash are its own too, and reports whether it did.
@@ -124,8 +126,8 @@ type Settings interface {
 //
 // Implemented by internal/infrastructure/postgres.TransferRepo.
 type TryStore interface {
-	Try(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) (*transfer.Try, bool, error)
-	LockTry(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) (*transfer.Try, bool, error)
+	AccountTry(ctx context.Context, accountID ids.AccountID) (*transfer.Try, bool, error)
+	LockAccountTry(ctx context.Context, accountID ids.AccountID) (*transfer.Try, bool, error)
 	TryByAttempt(ctx context.Context, attemptID ids.AttemptID) (*transfer.Try, bool, error)
 	HasTries(ctx context.Context, accountID ids.AccountID) (bool, error)
 	PutTry(ctx context.Context, t transfer.Try) (bool, error)
@@ -147,14 +149,18 @@ type TryStore interface {
 
 // RestoreStore keeps what the node restored as a seat's new holder: the
 // restore attestation of a try, and the seat share it restored, one per
-// account. The writes run inside the caller's unit, after the vault lock
-// and the try row locks. Attest stores the attestation of a try of role new
-// admitted under the attempt and reports false when the try has one
-// already. PutRestored stores the account's restored share in place of the
-// one it holds and clears the attestation of the try the replaced share
-// belonged to; transfer.ErrTryGone when no stored try holds the share's
-// attempt, after which the unit runs no further statement. Restored reads
-// the account's restored share; false when there is none.
+// account, which belongs to its try until an acceptance the node signed
+// attests it. The writes and LockRestored run inside the caller's unit,
+// after the vault lock and the account's try row lock. Attest stores the
+// attestation of a try of role new admitted under the attempt and reports
+// false when the try has one already. PutRestored stores the account's
+// restored share in place of the one it holds;
+// transfer.ErrShareAttested when the share it holds is attested, and
+// transfer.ErrTryGone when no stored try holds the share's attempt, after
+// which the unit runs no further statement. Restored reads the account's
+// restored share and LockRestored locks its row as well; false when there is
+// none. Detach detaches the share of the try with the attempt from it and
+// reports false when the account holds no share of that attempt.
 //
 // Implemented by internal/infrastructure/postgres.TransferRepo.
 type RestoreStore interface {
@@ -168,6 +174,8 @@ type RestoreStore interface {
 	) (bool, error)
 	PutRestored(ctx context.Context, share transfer.RestoredShare) error
 	Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error)
+	LockRestored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error)
+	Detach(ctx context.Context, accountID ids.AccountID, attemptID ids.AttemptID) (bool, error)
 }
 
 // OwnShares caches the node's own public share of an account at the key
@@ -187,6 +195,8 @@ type OwnShares interface {
 // account by its backup hash, with the round it was stored under; false when
 // there is none. It runs inside a unit or a consistent read. HasCopyOfSeat
 // reports whether the node holds any copy of the seat of the account.
+// SeatShares reads every own public share the node stores for a seat of the
+// account, in its copies and its pins, once each, by seat.
 //
 // Implemented by internal/infrastructure/postgres.BackupRepo.
 type CopyStore interface {
@@ -194,6 +204,7 @@ type CopyStore interface {
 		ctx context.Context, accountID ids.AccountID, seat, backupHash string,
 	) (*transfer.StoredCopy, bool, error)
 	HasCopyOfSeat(ctx context.Context, accountID ids.AccountID, seat string) (bool, error)
+	SeatShares(ctx context.Context, accountID ids.AccountID) (map[string][][]byte, error)
 }
 
 // KeyStore reads the node's own recovery key of a vault by its issue, with
@@ -279,13 +290,16 @@ type Auditor interface {
 // inside the caller's unit, after the vault lock, and reports false when the
 // account already has a row for the epoch, which stays as it was stored.
 // Greatest reads the row with the greatest key epoch, and ByHash the row of
-// a certificate hash; false when the account has none.
+// a certificate hash; false when the account has none. States reads the key
+// epoch, version and certificate hash of each of the account's rows, by key
+// epoch ascending.
 //
 // Implemented by internal/infrastructure/postgres.HistoryRepo.
 type HistoryStore interface {
 	Put(ctx context.Context, h transfer.History) (bool, error)
 	Greatest(ctx context.Context, accountID ids.AccountID) (*transfer.History, bool, error)
 	ByHash(ctx context.Context, accountID ids.AccountID, certificateHash string) (*transfer.History, bool, error)
+	States(ctx context.Context, accountID ids.AccountID) ([]transfer.HistoryState, error)
 }
 
 // Signer reads the node's own public identity.
@@ -305,22 +319,23 @@ type AuditLookup interface {
 
 // SelfTestStore keeps the self-tests of transfer tries the node adopted, one
 // per try and quorum and at most one live per try, and the count of
-// self-tests per account and key epoch, which outlives the tries it counted.
+// self-tests per account, which outlives the tries it counted.
 //
 // SelfTest reads a self-test as it was adopted, Attempt its lifecycle as an
 // attempt of kind activation, ByQuorum the try's self-test for a sorted
 // quorum, and Live the try's pending or running one; each is false when
 // there is none. Started is how many self-tests the count of the account
-// and key epoch holds at now, none once its window ended.
+// holds at now, none once its window ended.
 //
 // Put, TakeCount and ExpireOverdue run inside the caller's unit, after the
 // vault row and the try row locks, the count first. Put reports false for
 // an attempt id stored already, which stays as it is; transfer.ErrTryGone,
 // transfer.ErrQuorumUsed and transfer.ErrSelfTestBusy each store nothing,
 // and the unit runs no further statement after them. TakeCount counts one
-// self-test and reports false when the count is at limit; a count that
-// does not exist, or whose end has passed, starts with expiresAt as its end,
-// and a count that exists keeps its end. ExpireOverdue ends a live
+// self-test of the account, whatever the key epoch of its try, and reports
+// false when the count is at limit; a count that does not exist, or whose
+// end has passed, starts with expiresAt as its end and the key epoch of the
+// account's try, and a count that exists keeps both. ExpireOverdue ends a live
 // self-test whose stored deadline is not after at, and reports whether it
 // did.
 //
@@ -332,11 +347,9 @@ type SelfTestStore interface {
 		ctx context.Context, accountID ids.AccountID, keyEpoch uint64, quorum []ids.SignerID,
 	) (*transfer.SelfTest, bool, error)
 	Live(ctx context.Context, accountID ids.AccountID, keyEpoch uint64) (*transfer.SelfTest, bool, error)
-	Started(ctx context.Context, accountID ids.AccountID, keyEpoch uint64, now time.Time) (int32, error)
+	Started(ctx context.Context, accountID ids.AccountID, now time.Time) (int32, error)
 	Put(ctx context.Context, s transfer.SelfTest) (bool, error)
-	TakeCount(
-		ctx context.Context, accountID ids.AccountID, keyEpoch uint64, limit int32, expiresAt, now time.Time,
-	) (bool, error)
+	TakeCount(ctx context.Context, accountID ids.AccountID, limit int32, expiresAt, now time.Time) (bool, error)
 	ExpireOverdue(ctx context.Context, attemptID ids.AttemptID, at time.Time) (bool, error)
 }
 

@@ -114,3 +114,47 @@ func TestTheHistoryIsFoundByItsCertificateHash(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, ok)
 }
+
+// The states of an account's history rows read back by key epoch ascending,
+// whatever order they were stored in, each with its version and certificate;
+// another account's rows are not read, and an account without rows reads
+// none.
+func TestTheHistoryStatesAreReadInKeyEpochOrder(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	accepted := store.acceptedVault(t)
+	repo := postgres.NewHistoryRepo(store.worker)
+	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
+	other := ids.AccountID(uuid.Must(uuid.NewV7()))
+
+	stored := []transfer.History{
+		history(accepted.VaultID, accountID, 4, "fourth", store.now),
+		history(accepted.VaultID, accountID, 0, "first", store.now),
+		history(accepted.VaultID, accountID, 2, "second", store.now),
+		history(accepted.VaultID, other, 1, "another account", store.now),
+	}
+	for _, h := range stored {
+		store.asWorker(t, accepted.VaultID, func(ctx context.Context) error {
+			put, err := repo.Put(ctx, h)
+			require.True(t, put)
+
+			return err
+		})
+	}
+
+	states, err := repo.States(t.Context(), accountID)
+	require.NoError(t, err)
+
+	want := make([]transfer.HistoryState, 0, 3)
+	for _, h := range []transfer.History{stored[1], stored[2], stored[0]} {
+		want = append(want, transfer.HistoryState{
+			KeyEpoch: h.KeyEpoch, VaultID: h.VaultID, VaultHash: h.VaultHash, CertificateHash: h.CertificateHash,
+		})
+	}
+	require.Equal(t, want, states)
+
+	states, err = repo.States(t.Context(), ids.AccountID(uuid.Must(uuid.NewV7())))
+	require.NoError(t, err)
+	require.Empty(t, states)
+}

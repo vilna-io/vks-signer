@@ -117,3 +117,45 @@ func (q *Queries) AccountHistoryInsert(ctx context.Context, db DBTX, arg Account
 	}
 	return result.RowsAffected(), nil
 }
+
+const accountHistorySelectStates = `-- name: AccountHistorySelectStates :many
+SELECT key_epoch, vault_id, vault_hash, certificate_hash
+FROM account_history
+WHERE account_id = $1
+ORDER BY key_epoch
+`
+
+type AccountHistorySelectStatesRow struct {
+	KeyEpoch        int64     `db:"key_epoch"`
+	VaultID         uuid.UUID `db:"vault_id"`
+	VaultHash       string    `db:"vault_hash"`
+	CertificateHash string    `db:"certificate_hash"`
+}
+
+// The key epoch, version and certificate hash of each history row of an
+// account, by key epoch, served by the account prefix of
+// account_history_pkey.
+func (q *Queries) AccountHistorySelectStates(ctx context.Context, db DBTX, accountID uuid.UUID) ([]AccountHistorySelectStatesRow, error) {
+	rows, err := db.Query(ctx, accountHistorySelectStates, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AccountHistorySelectStatesRow
+	for rows.Next() {
+		var i AccountHistorySelectStatesRow
+		if err := rows.Scan(
+			&i.KeyEpoch,
+			&i.VaultID,
+			&i.VaultHash,
+			&i.CertificateHash,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

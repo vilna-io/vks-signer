@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -311,9 +312,9 @@ func restoredShareOf(t *testing.T, party *transfertest.Party, accountID ids.Acco
 func storedTry(t *testing.T, party *transfertest.Party, accountID ids.AccountID, keyEpoch uint64) *transfer.Try {
 	t.Helper()
 
-	try, found, err := postgres.NewTransferRepo(party.Owner).Try(t.Context(), accountID, keyEpoch)
+	try, found, err := postgres.NewTransferRepo(party.Owner).AccountTry(t.Context(), accountID)
 	require.NoError(t, err)
-	require.True(t, found, "no try is stored at key epoch %d", keyEpoch)
+	require.True(t, found && try.KeyEpoch == keyEpoch, "no try is stored at key epoch %d", keyEpoch)
 
 	return try
 }
@@ -876,13 +877,13 @@ func TestAWrongPartThenAnotherSetRestores(t *testing.T) {
 
 	share, found := restoredShareOf(t, r.n, r.world.Account.ID)
 	require.True(t, found)
-	require.Equal(t, second.attemptID, share.AttemptID)
+	require.Equal(t, null.From(second.attemptID), share.AttemptID)
 }
 
-// A later successful restore of the account replaces its share: one share
-// row remains, the try of the replaced share loses its attestation, and its
-// bundle, sent again, is restored again rather than answered with an
-// attestation of a share N no longer holds.
+// A later try of the account replaces the earlier one with its share and
+// attestations: after the later try's restore one share row remains, the
+// later try's; the earlier try is gone, and its bundle, sent again, stores
+// nothing and leaves the later try's share as it is.
 func TestASecondSuccessfulRestoreReplacesTheShare(t *testing.T) {
 	t.Parallel()
 
@@ -895,25 +896,28 @@ func TestASecondSuccessfulRestoreReplacesTheShare(t *testing.T) {
 	require.Empty(t, r.attestationOf(t, restoreWith(t, transfers, firstBundle)).Refusal)
 
 	second := r.open(t, 2)
+	require.Equal(t, 1, count(t, r.n, "SELECT count(*) FROM transfer_tries"), "the earlier try outlived the later")
+	require.Zero(t, count(t, r.n, "SELECT count(*) FROM restored_shares"),
+		"the earlier try's share outlived its try")
+
 	require.Empty(t, r.attestationOf(t, restoreWith(t, transfers, r.honest(t, second))).Refusal)
 
-	share, found := restoredShareOf(t, r.n, accountID)
-	require.True(t, found)
-	require.Equal(t, uint64(2), share.KeyEpoch)
-	require.Equal(t, 1, count(t, r.n, "SELECT count(*) FROM restored_shares"))
-	require.Nil(t, storedTry(t, r.n, accountID, 1).Attestation, "the replaced share's try kept its attestation")
-	require.NotNil(t, storedTry(t, r.n, accountID, 2).Attestation)
+	requireLaterShare := func() {
+		t.Helper()
 
-	again := r.attestationOf(t, restoreWith(t, transfers, firstBundle))
-	require.Empty(t, again.Refusal)
-	r.requireNamesTheTry(t, again, first)
+		share, found := restoredShareOf(t, r.n, accountID)
+		require.True(t, found)
+		require.Equal(t, uint64(2), share.KeyEpoch)
+		require.Equal(t, null.From(second.attemptID), share.AttemptID)
+		require.Equal(t, 1, count(t, r.n, "SELECT count(*) FROM restored_shares"))
+		require.NotNil(t, storedTry(t, r.n, accountID, 2).Attestation)
+	}
 
-	share, found = restoredShareOf(t, r.n, accountID)
-	require.True(t, found)
-	require.Equal(t, uint64(1), share.KeyEpoch)
-	require.Nil(t, storedTry(t, r.n, accountID, 2).Attestation, "the replaced share's try kept its attestation")
-	require.Equal(t, 2, shareEvents(t, r.n), "a restore of the same facts was recorded again")
-	require.Equal(t, 2, keyAttestedEvents(t, r.n), "a key attestation of the same facts was recorded again")
+	requireLaterShare()
+
+	again := restoreWith(t, transfers, firstBundle)
+	require.Nil(t, again.Attestation, "the bundle of a replaced try was answered with an attestation")
+	requireLaterShare()
 }
 
 // ── the new holder's key attestation ─────────────────────────────────────
@@ -1030,9 +1034,9 @@ func TestARefusedRestoreSignsNoKeyAttestation(t *testing.T) {
 	requireAnswersNothing(t, r.nextManifest(t, transfers, try), "")
 }
 
-// A later restore that replaces the account's share takes both attestations
-// of the replaced share's try with it: that try's next manifest is answered
-// with nothing, while the try that holds the share keeps its own.
+// A later try that replaces the account's try takes the earlier try's
+// attestations and share with it, and the later try's restore stores its
+// own key attestation, which the later try's next manifest is answered with.
 func TestAReplacedShareTakesItsKeyAttestation(t *testing.T) {
 	t.Parallel()
 
@@ -1045,12 +1049,9 @@ func TestAReplacedShareTakesItsKeyAttestation(t *testing.T) {
 	require.NotNil(t, storedTry(t, r.n, accountID, 1).KeyAttestation)
 
 	second := r.open(t, 2)
+	require.Nil(t, storedTry(t, r.n, accountID, 2).KeyAttestation,
+		"the later try took the replaced try's key attestation")
 	require.Empty(t, r.attestationOf(t, restoreWith(t, transfers, r.honest(t, second))).Refusal)
-
-	replaced := storedTry(t, r.n, accountID, 1)
-	require.Nil(t, replaced.Attestation, "the replaced share's try kept its restore attestation")
-	require.Nil(t, replaced.KeyAttestation, "the replaced share's try kept its key attestation")
-	requireAnswersNothing(t, r.nextManifest(t, transfers, first), "")
 
 	holding := r.storedKeyAttestation(t, 2)
 	require.Equal(t, second.attemptID.UUID(), holding.AttemptID)

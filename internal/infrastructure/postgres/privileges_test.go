@@ -781,10 +781,11 @@ func TestBackupTablesHoldExactlyTheirGrants(t *testing.T) {
 // no grant on them. A history row is never rewritten or deleted. A try is
 // admitted, replaced, aborted and swept, and only its attestations are ever
 // written after it was stored; an answer is stored and goes only with its
-// try. A restored share is stored, deleted when a later one replaces it and
-// never rewritten. A cached own public share is stored once and never
-// rewritten or deleted. A self-test changes only its lifecycle and goes only
-// with its try; a count is taken, started again and swept. An acceptance
+// try. A restored share is stored, deleted when a later one replaces it,
+// and otherwise only detached from its try. A cached own public share is
+// stored once and never rewritten or deleted. A self-test changes only its
+// lifecycle and goes only with its try; a count is taken, started again
+// with the key epoch of the try that takes it, and swept. An acceptance
 // row's mark is raised in place, never moved to another vault, and the row
 // is never deleted.
 //
@@ -815,8 +816,11 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 			signerRole: {selects: true, insert: allColumns(t, owner, "transfer_answers")},
 		},
 		"restored_shares": {
-			apiRole:    {},
-			signerRole: {selects: true, insert: allColumns(t, owner, "restored_shares"), delete: true},
+			apiRole: {},
+			signerRole: {
+				selects: true, insert: allColumns(t, owner, "restored_shares"), delete: true,
+				update: []string{"attempt_id"},
+			},
 		},
 		"own_public_shares": {
 			apiRole:    {},
@@ -843,7 +847,7 @@ func TestTransferTablesHoldExactlyTheirGrants(t *testing.T) {
 			apiRole: {},
 			signerRole: {
 				selects: true, insert: allColumns(t, owner, "transfer_self_test_counts"), delete: true,
-				update: []string{"started", "expires_at", "updated_at"},
+				update: []string{"key_epoch", "started", "expires_at", "updated_at"},
 			},
 		},
 	})

@@ -69,6 +69,22 @@ func (r *HistoryRepo) Greatest(ctx context.Context, accountID ids.AccountID) (*t
 	return history, true, nil
 }
 
+// States reads where each history row of the account stands, by key epoch
+// ascending; none when the account has no row.
+func (r *HistoryRepo) States(ctx context.Context, accountID ids.AccountID) ([]transfer.HistoryState, error) {
+	rows, err := r.sql.AccountHistorySelectStates(ctx, r.Client(ctx), r.encoder.AccountID(accountID))
+	if err != nil {
+		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "reading the account history states")
+	}
+
+	states, err := r.decoder.HistoryStates(rows)
+	if err != nil {
+		return nil, werr.Wrapf(err, "decoding the account history states")
+	}
+
+	return states, nil
+}
+
 // ByHash reads the history row of the account with the certificate hash;
 // false when the account has none.
 func (r *HistoryRepo) ByHash(

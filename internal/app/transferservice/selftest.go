@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/keyprofile"
@@ -345,12 +346,12 @@ func (s *SelfTests) lookOnRead(ctx context.Context, r testRequest) (testLook, er
 		return decidedLook(stored), err
 	}
 
-	try, found, err := s.tries.Try(ctx, ids.AccountID(r.challenge.AccountID), r.challenge.KeyEpoch)
+	try, found, err := s.tries.AccountTry(ctx, ids.AccountID(r.challenge.AccountID))
 	if err != nil {
 		return testLook{}, werr.Wrapf(err, "reading the transfer try")
 	}
 
-	if !found || try.ManifestHash != r.challenge.AccountManifestHash {
+	if !found || try.KeyEpoch != r.challenge.KeyEpoch || try.ManifestHash != r.challenge.AccountManifestHash {
 		return decidedLook(silentTest(transfer.ReasonTryNotYet)), nil
 	}
 
@@ -370,7 +371,7 @@ func (s *SelfTests) lookOnRead(ctx context.Context, r testRequest) (testLook, er
 // limitOnRead refuses an admissible request whose try's count is at its
 // cap: self_test_limit.
 func (s *SelfTests) limitOnRead(ctx context.Context, judged testLook) (testLook, error) {
-	started, err := s.selfTests.Started(ctx, judged.try.AccountID, judged.try.KeyEpoch, s.now())
+	started, err := s.selfTests.Started(ctx, judged.try.AccountID, s.now())
 	if err != nil {
 		return testLook{}, werr.Wrapf(err, "reading the self-test count")
 	}
@@ -608,7 +609,8 @@ func (s *SelfTests) restoredMaterial(
 		return nil, nil, werr.Wrapf(err, "reading the account's restored share")
 	}
 
-	if !found || share.KeyEpoch != try.KeyEpoch || share.AttemptID != try.AttemptID || share.Seat != try.OwnSeat {
+	if !found || share.KeyEpoch != try.KeyEpoch || share.Seat != try.OwnSeat ||
+		share.AttemptID != null.From(try.AttemptID) {
 		none := refusedTest(transfer.ReasonNoRestoredShare)
 
 		return nil, &none, nil
@@ -799,8 +801,7 @@ func (s *SelfTests) adoptLocked(
 
 	// The count's end is the node's own, never the try's window: a count
 	// first taken now ends then, and a count that exists keeps its end.
-	taken, err := s.selfTests.TakeCount(ctx, again.try.AccountID, again.try.KeyEpoch, again.limit,
-		transfer.SelfTestCountEnd(now), now)
+	taken, err := s.selfTests.TakeCount(ctx, again.try.AccountID, again.limit, transfer.SelfTestCountEnd(now), now)
 	if err != nil {
 		return SelfTestAdmitted{}, werr.Wrapf(err, "taking the self-test count")
 	}
@@ -828,7 +829,7 @@ func (s *SelfTests) adoptLocked(
 func (s *SelfTests) lookLocked(
 	ctx context.Context, r testRequest, judged transfer.Try, memory vault.Memory,
 ) (testLook, error) {
-	locked, found, err := s.tries.LockTry(ctx, judged.AccountID, judged.KeyEpoch)
+	locked, found, err := s.tries.LockAccountTry(ctx, judged.AccountID)
 	if err != nil {
 		return testLook{}, werr.Wrapf(err, "locking the transfer try")
 	}

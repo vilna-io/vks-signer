@@ -316,10 +316,9 @@ func transferUnitBound(handle postgres.Handle, now time.Time) []unitBound {
 	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
 	return []unitBound{
-		{"TransferRepo.LockTry", func(ctx context.Context) { _, _, _ = tries.LockTry(ctx, accountID, 1) }},
+		{"TransferRepo.LockAccountTry", func(ctx context.Context) { _, _, _ = tries.LockAccountTry(ctx, accountID) }},
 		{"TransferRepo.PutTry", func(ctx context.Context) { _, _ = tries.PutTry(ctx, transfer.Try{}) }},
 		{"TransferRepo.DeleteTry", func(ctx context.Context) { _ = tries.DeleteTry(ctx, accountID, 1) }},
-		{"TransferRepo.ClearAttestation", func(ctx context.Context) { _ = tries.ClearAttestation(ctx, accountID, 1) }},
 		{"TransferRepo.DeleteAborted", func(ctx context.Context) {
 			_, _ = tries.DeleteAborted(ctx, attemptID, accountID, "")
 		}},
@@ -327,6 +326,8 @@ func transferUnitBound(handle postgres.Handle, now time.Time) []unitBound {
 			_, _ = tries.Attest(ctx, accountID, 1, attemptID, transfer.Signed{}, now)
 		}},
 		{"TransferRepo.PutAnswer", func(ctx context.Context) { _, _ = tries.PutAnswer(ctx, transfer.Answer{}) }},
+		{"TransferRepo.LockRestored", func(ctx context.Context) { _, _, _ = tries.LockRestored(ctx, accountID) }},
+		{"TransferRepo.Detach", func(ctx context.Context) { _, _ = tries.Detach(ctx, accountID, attemptID) }},
 		{"AcceptanceRepo.GetLock", func(ctx context.Context) { _, _, _ = acceptances.GetLock(ctx, accountID) }},
 		{"AcceptanceRepo.Raise", func(ctx context.Context) {
 			_, _ = acceptances.Raise(ctx, account.Acceptance{AccountID: accountID})

@@ -324,6 +324,14 @@ func attemptIDValue(value pgtype.UUID) ids.AttemptID {
 	return ids.AttemptID(value.Bytes)
 }
 
+func attemptIDNull(value pgtype.UUID) null.Null[ids.AttemptID] {
+	if !value.Valid {
+		return null.Null[ids.AttemptID]{}
+	}
+
+	return null.From(ids.AttemptID(value.Bytes))
+}
+
 func vaultIDNull(value pgtype.UUID) null.Null[ids.VaultID] {
 	if !value.Valid {
 		return null.Null[ids.VaultID]{}

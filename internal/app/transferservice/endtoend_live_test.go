@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"testing"
 
+	"github.com/gokern/null"
 	"github.com/stretchr/testify/require"
 	coresecp256k1 "github.com/vilna-io/vks-core/secp256k1"
 
@@ -41,7 +42,7 @@ func TestANewHolderRestoresItsSeatEndToEnd(t *testing.T) {
 
 	share, found := restoredShareOf(t, r.n, r.world.Account.ID)
 	require.True(t, found)
-	require.Equal(t, try.attemptID, share.AttemptID)
+	require.Equal(t, null.From(try.attemptID), share.AttemptID)
 	require.Equal(t, r.seat, share.Seat)
 
 	protocol := r.world.Account.Manifest.Protocol

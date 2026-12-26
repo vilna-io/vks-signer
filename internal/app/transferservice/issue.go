@@ -486,12 +486,12 @@ func (t *Transfers) answerLocked(
 // since the request was admitted, then the standing the restorer's storing
 // unit judges (tryStanding) on the try as the row has it.
 func (t *Transfers) judgeLocked(ctx context.Context, r request, memory vault.Memory) (transfer.Reason, error) {
-	stored, found, err := t.tries.LockTry(ctx, r.req.AccountID, r.try.KeyEpoch)
+	stored, found, err := t.tries.LockAccountTry(ctx, r.req.AccountID)
 	if err != nil {
 		return "", werr.Wrapf(err, "locking the transfer try")
 	}
 
-	if !found || stored.AttemptID != r.try.AttemptID || stored.ManifestHash != r.try.ManifestHash {
+	if !found || !sameTry(*stored, r.try) {
 		return transfer.ReasonTryGone, nil
 	}
 

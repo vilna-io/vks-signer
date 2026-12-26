@@ -234,14 +234,18 @@ func requireAnswersNothing(t *testing.T, outcome transfer.Outcome, silent transf
 	require.Equal(t, transfer.Outcome{Silent: silent}, outcome)
 }
 
-// try reads the node's try of the account at the key epoch.
+// try reads the node's try of the account when it is at the key epoch.
 func (nd *node) try(t *testing.T, accountID ids.AccountID, keyEpoch uint64) (*transfer.Try, bool) {
 	t.Helper()
 
-	stored, found, err := postgres.NewTransferRepo(nd.worker).Try(t.Context(), accountID, keyEpoch)
+	stored, found, err := postgres.NewTransferRepo(nd.worker).AccountTry(t.Context(), accountID)
 	require.NoError(t, err)
 
-	return stored, found
+	if !found || stored.KeyEpoch != keyEpoch {
+		return nil, false
+	}
+
+	return stored, true
 }
 
 // tableCounts counts the rows of every table of the node's database.
