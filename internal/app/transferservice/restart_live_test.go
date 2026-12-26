@@ -22,8 +22,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/testutil/transfertest"
 )
 
-// snapshot is every row of the tables a transfer writes and of the one
-// table of shares a restart quarantines, each row rendered whole, by table.
+// snapshot is every row of the tables a transfer writes, of the node's
+// acceptance rows (account_acceptances) and of the one table of shares a
+// restart quarantines, each row rendered whole, by table.
 func (nd *node) snapshot(t *testing.T) map[string][]string {
 	t.Helper()
 

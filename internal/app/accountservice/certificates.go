@@ -374,9 +374,11 @@ func (c *Ceremonies) commitAcceptance(
 	}
 
 	// What comes back is what is on disk, never what was just built. The
-	// caller holds the vault row and the acceptance row and judged under them
-	// that no certificate row of this epoch is stored, and every writer of a
-	// certificate row holds both, so the insert stores this row.
+	// caller holds the vault row and judged under it that no certificate row
+	// of this epoch is stored, and every writer of a certificate row holds
+	// the vault row, so the insert stores this row. The caller also holds the
+	// account's acceptance row when one exists; for a first acceptance no such
+	// row exists yet, and the invariant rests on the vault row alone.
 	persisted, found, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, candidate.AccountID, candidate.KeyEpoch)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading back the account certificate")
