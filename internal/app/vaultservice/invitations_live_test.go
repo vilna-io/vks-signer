@@ -1479,11 +1479,14 @@ func (j judging) under(t *testing.T, own artifacts.VaultManifest) []vault.AtRisk
 // An account the node knows only from rounds confirmed under several of its
 // certificates is judged under the one the node would take as current: the
 // highest key epoch whose version is not earlier on the node's chain, here
-// a certificate under the joined version, whichever round is newest and
-// whatever the order the rounds were confirmed in. A round under it that
-// holds B's seat, opened by A and the node itself, keeps the account off
-// the list, though under the account's first version, where C's seat needs
-// restoring too, it would stay listed.
+// a certificate under the joined version, whatever the order the rounds
+// were confirmed in. The oldest and the newest round run under the first
+// certificate, and a certificate of a higher key epoch under the first
+// version is not taken, since its version lies before the joined one. A
+// round that holds B's seat, opened by A and the node itself, keeps the
+// account off the list under the joined version, though under the
+// account's first version, where C's seat needs restoring too, it would
+// stay listed.
 func TestTheAtRiskListTakesTheCertificateTheNodeWouldMakeCurrent(t *testing.T) {
 	t.Parallel()
 
@@ -1501,9 +1504,12 @@ func TestTheAtRiskListTakesTheCertificateTheNodeWouldMakeCurrent(t *testing.T) {
 				"made":    known.made.Certificate,
 				"next":    backuptest.Recertified(t, known.made, known.joined.Manifest, 1).Certificate,
 				"sibling": backuptest.Recertified(t, known.made, known.joined.Manifest, 2).Certificate,
+				"earlier": backuptest.Recertified(t, known.made, known.first, 3).Certificate,
 			}
 
-			for _, label := range order {
+			known.confirmUnder(t, certificates["made"], known.joinerSeat(t))
+
+			for _, label := range append(slices.Clone(order), "earlier") {
 				known.confirmUnder(t, certificates[label], known.joinerSeat(t))
 			}
 
@@ -1514,7 +1520,7 @@ func TestTheAtRiskListTakesTheCertificateTheNodeWouldMakeCurrent(t *testing.T) {
 
 			holdsIssues(t, known.owner, known.vaultID(), known.a.ID, known.now, 1)
 			ownIssue(t, known.owner, known.vaultID(), 1, known.now)
-			known.confirmUnder(t, certificates["next"], seatOf(t, known.joined.Manifest, known.b.ID.UUID()))
+			known.confirmUnder(t, certificates["made"], seatOf(t, known.joined.Manifest, known.b.ID.UUID()))
 
 			shown = known.reads.invitation(t, known.invitation.InvitationID)
 			require.Empty(t, shown.AccountsLosingRestorability,

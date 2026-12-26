@@ -150,6 +150,48 @@ func TestARoundAfterASwitchRunsUnderTheNewCertificate(t *testing.T) {
 		round, listed)
 }
 
+// A copy from C, who held a seat under made and holds none under next, is
+// refused in a round under next: alone it leaves nothing verified and no
+// row, and beside the honest copies it is left out of the attestation and
+// not stored.
+func TestACopyFromTheLeavingHolderIsRefusedUnderTheNewCertificate(t *testing.T) {
+	t.Parallel()
+
+	live := newSwitching(t)
+	alice, carol := live.all[0], live.all[2]
+	live.switchAccount(t)
+
+	round := live.started(t)
+	require.Equal(t, live.next.Certificate.Hash(), round.CertificateHash)
+
+	leftSeat, seated := live.first.SeatOf(carol.ID.UUID())
+	require.True(t, seated)
+
+	leaver := live.copyWith(t, carol, round, backuptest.CopyMaking{Seat: leftSeat})
+
+	requireRefused(t, live.verify(t, copiesFrame(round, leaver)), backup.RefusalNothingVerified)
+	require.Equal(t, [2]int{}, live.copyRows(t))
+
+	stored, found := live.storedRound(t, round.AccountID, round.RoundID)
+	require.True(t, found)
+	require.Equal(t, backup.RoundStateStarted, stored.State)
+
+	listed := map[string]pairing.SignedArtifact{
+		live.seatOf(t, alice): live.copyOf(t, alice, round), live.seatOf(t, live.self): ownCopy(t, round),
+	}
+	live.requireAttested(t, live.verify(t, copiesFrame(round, append(slices.Collect(maps.Values(listed)), leaver)...)),
+		round, listed)
+
+	seats := make([]string, 0, len(listed))
+	for _, held := range live.copiesOf(t, round) {
+		require.NotEqual(t, carol.ID, held.SignerID, "the leaving holder's copy was stored")
+
+		seats = append(seats, held.Seat)
+	}
+
+	require.Equal(t, sortedSeats(live.seatOf(t, alice), live.seatOf(t, live.self)), sortedSeats(seats...))
+}
+
 // A start that carries made's certificate to B after the switch runs under
 // next, as one that carries none: a node that holds the account reads its
 // own certificate and never the frame's.
