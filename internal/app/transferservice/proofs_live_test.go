@@ -3,6 +3,7 @@ package transferservice_test
 import (
 	"bytes"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -113,9 +114,11 @@ func TestASigningSetsProofsCarryTheFloorBeyondOneHoldersReach(t *testing.T) {
 	requireAdmitted(t, admitManifest(t, transfers, withProofs(made.manifest(spent+5), proofs...)))
 }
 
-// The node's own acceptance is a proof like any other: a node whose mark
-// reads below an epoch it signed at counts its own word towards a signing
-// set beside another holder's.
+// The node's own acceptance is a proof like any other: a node whose stored
+// mark was set back below an epoch it signed at -- its row raised to 2^40,
+// then returned to key epoch 0 by its owner -- counts its own word towards
+// a signing set beside another holder's, and counts it once: its own proof
+// alone, with its row, is no signing set of 2-of-3.
 func TestTheNodesOwnAcceptanceIsAProof(t *testing.T) {
 	t.Parallel()
 
@@ -123,11 +126,24 @@ func TestTheNodesOwnAcceptanceIsAProof(t *testing.T) {
 
 	const spent = uint64(1) << 40
 
-	proofs := []pairing.SignedArtifact{
-		proofOf(t, made.live.self, made.account.ID, spent), proofOf(t, made.live.all[2], made.account.ID, spent),
-	}
+	made.raiseMark(t, spent)
 
-	requireAdmitted(t, admitManifest(t, made.live.transfers(t), withProofs(made.manifest(spent+1), proofs...)))
+	_, err := made.live.database.Owner.Exec(t.Context(),
+		"UPDATE account_acceptances SET key_epoch = 0 WHERE account_id = $1", made.account.ID.UUID())
+	require.NoError(t, err)
+
+	row, found, err := postgresAcceptance(t, made)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Zero(t, row.KeyEpoch, "the node's mark was not set back")
+
+	own := proofOf(t, made.live.self, made.account.ID, spent)
+	transfers := made.live.transfers(t)
+
+	requireRefused(t, admitManifest(t, transfers, withProofs(made.manifest(spent+1), own)),
+		transfer.ReasonEpochRefused)
+	requireAdmitted(t, admitManifest(t, transfers,
+		withProofs(made.manifest(spent+1), own, proofOf(t, made.live.all[2], made.account.ID, spent))))
 }
 
 // A valid proof at or below the floor raises nothing and refuses nothing.
@@ -197,11 +213,9 @@ func TestAProofTheNodeCannotPlaceRefusesTheFrame(t *testing.T) {
 
 			requireRefused(t, admitManifest(t, transfers, admission), transfer.ReasonProofInvalid)
 
-			result, err := transferservice.Admit(t.Context(), transfers, requestDoor(admission))
-			require.NoError(t, err)
-			require.Nil(t, result.Try)
-			require.NotNil(t, result.Refusal, "the request door did not refuse the frame")
-			require.Equal(t, transfer.ReasonProofInvalid, result.Refusal.Reason)
+			req := requestWith(made.manifest(1), "urn:vks:seat:"+uuid.NewString(), "sha256:"+hexOf("a"))
+			req.SpentEpochProofs = admission.Proofs
+			requireErrorFrame(t, issue(t, transfers, req, nil), transfer.ReasonProofInvalid)
 
 			require.Equal(t, before, made.live.tableCounts(t), "a refused proof left a row")
 		})
@@ -295,9 +309,10 @@ func TestTheNodesOwnFailureToReadTheVersionKeysIsNotARefusal(t *testing.T) {
 }
 
 // The request door judges the proofs a request carries as the manifest
-// door does: an issuer whose mark is at the base issues its part for a
-// request at 17 on another holder's proof at 16, and refuses the request
-// without it.
+// door does, through Issue as the worker reaches it: an issuer whose mark is
+// at the base issues its part for a request at 17 on another holder's proof
+// at 16, and answers the request without it with the error frame for
+// epoch_refused and no part.
 func TestTheRequestDoorJudgesTheSameProofs(t *testing.T) {
 	t.Parallel()
 
@@ -313,7 +328,7 @@ func TestTheRequestDoorJudgesTheSameProofs(t *testing.T) {
 }
 
 // Once the node signed at the stored try's key epoch, its mark stands at
-// that epoch and the window above it no longer holds the try; a repeat of
+// that epoch and the window above the mark does not hold the try; a repeat of
 // the stored try (the same attempt and manifest) is still answered from the
 // try: the manifest with its stored key attestation, a request with its
 // stored part.
@@ -418,4 +433,29 @@ func postgresAcceptance(t *testing.T, made world) (*account.Acceptance, bool, er
 	t.Helper()
 
 	return postgres.NewAcceptanceRepo(made.live.worker).Get(t.Context(), made.account.ID)
+}
+
+// An epoch refusal the storing unit decides tells the node's stored
+// acceptance too: the first look admits the key epoch, the mark rises above
+// it before the unit takes the vault lock, and the unit's judgement refuses
+// the epoch with the raised row beside it. Nothing is stored.
+func TestAnEpochRefusalInTheStoringUnitTellsTheStoredAcceptance(t *testing.T) {
+	t.Parallel()
+
+	made := keptHolderWorld(t)
+
+	var raised []byte
+
+	locker := &watchedLocker{
+		VaultLocker: postgres.NewVaultRepo(made.live.worker), once: sync.Once{},
+		before: func() { raised = made.raiseMark(t, 7) },
+	}
+
+	outcome := admitManifest(t, made.live.transfersLocking(t, locker), manifestDoor(made.manifest(5), 0))
+	requireRefused(t, outcome, transfer.ReasonEpochRefused)
+	require.NotNil(t, raised, "the mark was not raised between the looks")
+	require.Equal(t, raised, outcome.Mark)
+
+	_, found := made.live.try(t, made.account.ID, 5)
+	require.False(t, found, "a try refused in the storing unit was stored")
 }
