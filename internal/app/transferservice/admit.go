@@ -298,10 +298,11 @@ func (t *Transfers) AdmitManifest(ctx context.Context, a Admission) (transfer.Ou
 // included. Only a try that passed opens the storing unit, which takes the
 // vault row, the settings row when no provisioning or active account row
 // counts the account, and the account's try row, in that order, and judges
-// again on what it reads under them: it is the authority for admitting. A try refused at the account limit is
-// recorded on the audit chain once per account, target version and key
-// epoch, in a unit of its own after any storing unit ended; a refusal the
-// chain holds already is answered from the read alone. A failure to record
+// again on what it reads under them: it is the authority for admitting. A
+// try refused at the account limit is recorded on the audit chain once per
+// account, target version and key epoch, in a unit of its own after any
+// storing unit ended; a refusal the chain holds already is answered from
+// the read alone. A failure to record
 // it is returned beside the refusal, which stands.
 func (t *Transfers) admit(ctx context.Context, a Admission) (admitted, error) {
 	manifest, err := artifacts.DecodeAccountManifest(a.Manifest)

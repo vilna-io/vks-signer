@@ -34,8 +34,9 @@
 // The unit that stores it locks the vault row first and judges again on what
 // it reads under the lock, so nothing is kept for a vault state that moved
 // meanwhile. A unit takes its locks in one order: the vault row, the
-// settings row, the account's try row, then the leaf rows of a try -- the self-test count, the cache of the node's own public shares
-// and the self-tests -- and the audit chain. No unit here locks an
+// settings row, the account's try row, then the leaf rows of a try -- the
+// self-test count, the cache of the node's own public shares and the
+// self-tests -- and the audit chain. No unit here locks an
 // acceptance row: the mark is read from it without a lock, and every writer
 // raises it under the vault row lock, so the storing unit judges again on
 // the mark as it stands. A unit that moves a self-test through its life
@@ -44,10 +45,17 @@
 // ends meanwhile leaves it cached; the key attestation is signed outside any
 // unit, and its unit locks the vault row and then the try row and judges the
 // try, the node's standing and the base again before it stores. No unit
-// locks the account row; the admission's unit reads it under the settings
-// row lock, which a key generation holds while it inserts an account row,
-// and an account row whose presence or state differs from the first look's
-// is version_moved.
+// here locks the account row. The admission's unit reads it without a row
+// lock: under the settings row lock, which a key generation holds while it
+// inserts an account row, when no provisioning or active row counted the
+// account in the first look, and without it otherwise. A row that appeared,
+// or whose state moved, before that read is version_moved. A key
+// generation that activates or fails a provisioning row after the read
+// locks only the account row, so the unit does not see it; that is
+// harmless: the stored try is the one the two units give when the
+// admission commits first, and the count stays as it was, since a
+// provisioning or active row counts the account and a failed one leaves it
+// counted through its try.
 //
 // Kind: noun service.
 package transferservice

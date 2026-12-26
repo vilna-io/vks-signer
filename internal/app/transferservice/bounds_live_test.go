@@ -30,12 +30,13 @@ const transferEpochWindow = 16
 // A hostile hub cannot grow the transfer state of a node, nor its audit
 // chain, by what it sends, nor make it count more accounts than its limit:
 // it sends certificates of accounts of a vault the node is not in,
-// manifests naming bases the node does not hold, manifests for one epoch more than the node admits, a hundred tries of one
-// epoch under fresh attempts, requests for every seat with every hash under
-// fresh attempts, restores of the same facts under fresh attempts, and
-// manifests of fifty accounts without state against a limit of ten, each
-// refused one redelivered three times under fresh attempts. The tries stay
-// within one per account, whatever epoch each names, the answers within one per seat
+// manifests naming bases the node does not hold, manifests for one epoch
+// more than the node admits, a hundred tries of one epoch under fresh
+// attempts, requests for every seat with every hash under fresh attempts,
+// restores of the same facts under fresh attempts, and manifests of fifty
+// accounts without state against a limit of ten, each refused one
+// redelivered three times under fresh attempts. The tries stay within one
+// per account, whatever epoch each names, the answers within one per seat
 // of the node's own version and try, the restored shares within one per
 // account; the account count never passes the limit; and the chain holds one
 // event per fact, whatever the number of attempts.

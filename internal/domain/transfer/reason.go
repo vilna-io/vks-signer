@@ -5,9 +5,10 @@ package transfer
 //
 // Six reasons are silent, answered with no frame because the node cannot
 // judge the frame yet and the hub sends it again: base_not_yet (the node holds
-// no base the transfer starts from), version_not_yet (the target version is
-// not final for the node yet), not_matched (a bundle matches no try of the
-// node), try_not_yet (a self-test names a try the node has not stored yet),
+// no base the transfer starts from, or the manifest names a base key epoch
+// above the node's base at which the node holds no certificate of the
+// account), version_not_yet (the target version is not final for the node
+// yet), not_matched (a bundle matches no try of the node), try_not_yet (a self-test names a try the node has not stored yet),
 // share_not_yet (a self-test reaches a new holder that has not stored its
 // restore attestation yet) and predecessor_not_yet (the node holds no
 // certificate of the state a successor draft starts from). One more is
@@ -36,7 +37,9 @@ package transfer
 //   - version_not_later: the target version is not later on the node's chain
 //     than the base certificate's;
 //   - epoch_refused: the key epoch is outside the epochs the node admits;
-//   - base_epoch_mismatch: the manifest's base key epoch is not the base's;
+//   - base_epoch_mismatch: the manifest's base key epoch is below the base
+//     the node takes, or one at which the node holds a certificate of the
+//     account it does not take as the account's state;
 //   - over_limit: the node holds as many accounts as it may;
 //   - no_settings: the node has no settings row to count accounts against;
 //   - attempt_reused: the attempt id is stored for another account;
