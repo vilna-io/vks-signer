@@ -312,15 +312,17 @@ the certificate the node accepted there, the signed acceptance it answers for
 it (1 to 2048 bytes) and that acceptance's hash. The row references `vaults`
 (`ON DELETE RESTRICT`) and not `accounts`, so that the vault can be locked
 without an account row. Named checks hold the key epoch to 0 or more and both
-hashes to the `sha256:` form. The migration fills one row per account from
-the account's `account_certificates` row of the greatest key epoch. The signer
+hashes to the `sha256:` form. The migration fills one row for each account
+that has an `account_certificates` row, from its row of the greatest key
+epoch; an account without one is not certified yet, so the node has accepted
+nothing for it, and its row is written with its first acceptance. The signer
 capability has SELECT, INSERT and UPDATE of every column but `account_id` and
 `vault_id`, with no DELETE; the API capability has no privilege on the table.
 Every writer stores a certificate row and its acceptance row together, so the
 node answers a certificate row without one as its own storage failure; only a
 previous build run beside this schema, against the [release
-requirements](release.md), could leave one. Its down refuses while an acceptance row is not a copy of an
-`account_certificates` row of the same account, key epoch and certificate
+requirements](release.md), could leave one. Its down refuses while an acceptance row is not a copy
+of an `account_certificates` row of the same account, key epoch and certificate
 hash, and otherwise drops the table. A refused down leaves the ledger dirty
 one version below the schema; [the release
 notes](release.md#upgrading-to-share-restore) give the recovery.
