@@ -2,6 +2,7 @@ package announcementresponder_test
 
 import (
 	"bytes"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -785,4 +786,40 @@ func namesAttempt(frame *relayv1.SignerFrame, attemptID ids.AttemptID) bool {
 	wanted := attemptID.UUID()
 
 	return frame.HasProtocolError() && bytes.Equal(frame.GetProtocolError().GetAttemptId(), wanted[:])
+}
+
+// A key generation spends no key epoch, so the contract refuses a manifest
+// at key epoch zero that lists a proof of a spent one: the frame is refused
+// at the transport, no reaction runs for it, so no key generation starts,
+// and the session stays up.
+func TestProofsOnAKeyGenerationManifestAreRefused(t *testing.T) {
+	t.Parallel()
+
+	relay, self := connectedOverTheWire(t)
+
+	accountID, attemptID := uuid.New(), uuid.New()
+	wire := &relayv1.HubFrame{}
+	wire.SetAccountManifest(relayv1.AccountManifest_builder{
+		AccountId: accountID[:], AttemptId: attemptID[:],
+		StartsAtUnixMs: new(time.Now().UnixMilli()), ManifestCanonical: []byte("account manifest"),
+		KeyEpoch: new(uint64(0)), AttemptDeadlineUnixMs: new(time.Now().Add(time.Minute).UnixMilli()),
+		SpentEpochProofs: []*relayv1.CertificateAcceptance{relayv1.CertificateAcceptance_builder{
+			Canonical: []byte("a proof"), IdentitySignature: bytes.Repeat([]byte{1}, 64),
+		}.Build()},
+	}.Build())
+
+	invalid, refused := errors.AsType[*protovalidate.ValidationError](protovalidate.Validate(wire))
+	require.True(t, refused, "the contract admits proofs on a key generation manifest")
+	require.Len(t, invalid.Violations, 1)
+	require.Equal(t, "spent_epoch_proofs_only_for_transfer", invalid.Violations[0].Proto.GetRuleId())
+
+	relay.Send(t, wire)
+	relay.Send(t, laterContractFrame(t))
+
+	// The frame of a later contract is answered only once everything sent
+	// before it was read.
+	awaitUnsupportedOnTheWire(t, relay, 1)
+	require.Empty(t, self.controls.announced(), "a refused key generation manifest reached the reaction")
+	requireSameSession(t, relay, self)
+	require.NoError(t, self.stop(t))
 }

@@ -230,15 +230,27 @@ func (b0 VaultAcceptance_builder) Build() *VaultAcceptance {
 // A transfer manifest keeps the account id, the address format and the protocol block of
 // the account's certificate at the base key epoch. A signer that holds that certificate
 // refuses a manifest that changes any of them, before it stores or decrypts anything.
+//
+// A signer admits a transfer manifest only at a key epoch above its floor and at most 16
+// above it. The floor is the greater of the key epoch of the certificate the transfer
+// starts from and the greatest key epoch at which the signer itself signed a certificate
+// acceptance of the account. spent_epoch_proofs let a signer that did not sign at the key
+// epochs the other holders signed at admit the next one: see that field. A signer that
+// refuses a transfer manifest for its key epoch and has itself signed a certificate
+// acceptance of the account also sends that stored acceptance again in
+// SignerFrame.certificate_acceptance. A Hub keeps a verified acceptance it was sent even
+// when it matches no certificate it is collecting acceptances for, and does not treat it as
+// a fault.
 type AccountManifest struct {
-	state                            protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_AccountId             []byte                 `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
-	xxx_hidden_AttemptId             []byte                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId"`
-	xxx_hidden_StartsAtUnixMs        int64                  `protobuf:"varint,3,opt,name=starts_at_unix_ms,json=startsAtUnixMs"`
-	xxx_hidden_ManifestCanonical     []byte                 `protobuf:"bytes,4,opt,name=manifest_canonical,json=manifestCanonical"`
-	xxx_hidden_KeyEpoch              uint64                 `protobuf:"varint,5,opt,name=key_epoch,json=keyEpoch"`
-	xxx_hidden_AttemptDeadlineUnixMs int64                  `protobuf:"varint,6,opt,name=attempt_deadline_unix_ms,json=attemptDeadlineUnixMs"`
-	xxx_hidden_BaseKeyEpoch          uint64                 `protobuf:"varint,7,opt,name=base_key_epoch,json=baseKeyEpoch"`
+	state                            protoimpl.MessageState    `protogen:"opaque.v1"`
+	xxx_hidden_AccountId             []byte                    `protobuf:"bytes,1,opt,name=account_id,json=accountId"`
+	xxx_hidden_AttemptId             []byte                    `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId"`
+	xxx_hidden_StartsAtUnixMs        int64                     `protobuf:"varint,3,opt,name=starts_at_unix_ms,json=startsAtUnixMs"`
+	xxx_hidden_ManifestCanonical     []byte                    `protobuf:"bytes,4,opt,name=manifest_canonical,json=manifestCanonical"`
+	xxx_hidden_KeyEpoch              uint64                    `protobuf:"varint,5,opt,name=key_epoch,json=keyEpoch"`
+	xxx_hidden_AttemptDeadlineUnixMs int64                     `protobuf:"varint,6,opt,name=attempt_deadline_unix_ms,json=attemptDeadlineUnixMs"`
+	xxx_hidden_BaseKeyEpoch          uint64                    `protobuf:"varint,7,opt,name=base_key_epoch,json=baseKeyEpoch"`
+	xxx_hidden_SpentEpochProofs      *[]*CertificateAcceptance `protobuf:"bytes,8,rep,name=spent_epoch_proofs,json=spentEpochProofs"`
 	XXX_raceDetectHookData           protoimpl.RaceDetectHookData
 	XXX_presence                     [1]uint32
 	unknownFields                    protoimpl.UnknownFields
@@ -319,12 +331,21 @@ func (x *AccountManifest) GetBaseKeyEpoch() uint64 {
 	return 0
 }
 
+func (x *AccountManifest) GetSpentEpochProofs() []*CertificateAcceptance {
+	if x != nil {
+		if x.xxx_hidden_SpentEpochProofs != nil {
+			return *x.xxx_hidden_SpentEpochProofs
+		}
+	}
+	return nil
+}
+
 func (x *AccountManifest) SetAccountId(v []byte) {
 	if v == nil {
 		v = []byte{}
 	}
 	x.xxx_hidden_AccountId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
 }
 
 func (x *AccountManifest) SetAttemptId(v []byte) {
@@ -332,12 +353,12 @@ func (x *AccountManifest) SetAttemptId(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_AttemptId = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *AccountManifest) SetStartsAtUnixMs(v int64) {
 	x.xxx_hidden_StartsAtUnixMs = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
 }
 
 func (x *AccountManifest) SetManifestCanonical(v []byte) {
@@ -345,22 +366,26 @@ func (x *AccountManifest) SetManifestCanonical(v []byte) {
 		v = []byte{}
 	}
 	x.xxx_hidden_ManifestCanonical = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
 }
 
 func (x *AccountManifest) SetKeyEpoch(v uint64) {
 	x.xxx_hidden_KeyEpoch = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
 }
 
 func (x *AccountManifest) SetAttemptDeadlineUnixMs(v int64) {
 	x.xxx_hidden_AttemptDeadlineUnixMs = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
 }
 
 func (x *AccountManifest) SetBaseKeyEpoch(v uint64) {
 	x.xxx_hidden_BaseKeyEpoch = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 7)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *AccountManifest) SetSpentEpochProofs(v []*CertificateAcceptance) {
+	x.xxx_hidden_SpentEpochProofs = &v
 }
 
 func (x *AccountManifest) HasAccountId() bool {
@@ -457,6 +482,21 @@ type AccountManifest_builder struct {
 	KeyEpoch              *uint64
 	AttemptDeadlineUnixMs *int64
 	BaseKeyEpoch          *uint64
+	// Proofs that key epochs of the account were spent. Each entry is an exact signed
+	// canonical core CertificateAcceptance of this account by a holder of the vault version
+	// the manifest names; the Hub attaches at most one per holder. No signature or hash of
+	// the manifest covers the field. The signer verifies every proof itself, under the
+	// identity key its own record of that vault version gives the proof's signer, and
+	// requires each to name the manifest's account and no two to have one signer. It refuses
+	// a frame with a proof that fails any of this and stores nothing.
+	//
+	// From valid proofs the signer raises its floor for this one judgement, in two ways: to
+	// the greatest proof key epoch that is above the floor and at most 4294967296 above it;
+	// and, without that limit, to the greatest key epoch v such that the signers of the
+	// proofs at or above v are a set the vault version's access rule authorises to sign. It
+	// stores nothing from a proof and judges the proofs again on every frame. A proof that
+	// raises nothing is not an error.
+	SpentEpochProofs []*CertificateAcceptance
 }
 
 func (b0 AccountManifest_builder) Build() *AccountManifest {
@@ -464,33 +504,34 @@ func (b0 AccountManifest_builder) Build() *AccountManifest {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.AccountId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
 		x.xxx_hidden_AccountId = b.AccountId
 	}
 	if b.AttemptId != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_AttemptId = b.AttemptId
 	}
 	if b.StartsAtUnixMs != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
 		x.xxx_hidden_StartsAtUnixMs = *b.StartsAtUnixMs
 	}
 	if b.ManifestCanonical != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
 		x.xxx_hidden_ManifestCanonical = b.ManifestCanonical
 	}
 	if b.KeyEpoch != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
 		x.xxx_hidden_KeyEpoch = *b.KeyEpoch
 	}
 	if b.AttemptDeadlineUnixMs != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
 		x.xxx_hidden_AttemptDeadlineUnixMs = *b.AttemptDeadlineUnixMs
 	}
 	if b.BaseKeyEpoch != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 7)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
 		x.xxx_hidden_BaseKeyEpoch = *b.BaseKeyEpoch
 	}
+	x.xxx_hidden_SpentEpochProofs = &b.SpentEpochProofs
 	return m0
 }
 
@@ -1872,7 +1913,7 @@ const file_vks_relay_v1_control_proto_rawDesc = "" +
 	"\x14acceptance_canonical\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02\x10\x01R\x13acceptanceCanonical\x129\n" +
 	"\x12identity_signature\x18\x02 \x01(\fB\n" +
-	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignatureX\x02\"\x9a\x04\n" +
+	"\xbaH\a\xc8\x01\x01z\x02h@R\x11identitySignatureX\x02\"\x92\x06\n" +
 	"\x0fAccountManifest\x12)\n" +
 	"\n" +
 	"account_id\x18\x01 \x01(\fB\n" +
@@ -1885,8 +1926,10 @@ const file_vks_relay_v1_control_proto_rawDesc = "" +
 	"\xbaH\a\xc8\x01\x01z\x02\x10\x01R\x11manifestCanonical\x12\x1b\n" +
 	"\tkey_epoch\x18\x05 \x01(\x04R\bkeyEpoch\x127\n" +
 	"\x18attempt_deadline_unix_ms\x18\x06 \x01(\x03R\x15attemptDeadlineUnixMs\x12$\n" +
-	"\x0ebase_key_epoch\x18\a \x01(\x04R\fbaseKeyEpoch:\xcc\x01\xbaH\xc8\x01\x1a\xc5\x01\n" +
-	"\x1ebase_key_epoch_below_key_epoch\x12Jbase_key_epoch must be 0 when key_epoch is 0 and below key_epoch otherwise\x1aWthis.key_epoch == 0u ? this.base_key_epoch == 0u : this.base_key_epoch < this.key_epochX\x02\"{\n" +
+	"\x0ebase_key_epoch\x18\a \x01(\x04R\fbaseKeyEpoch\x12[\n" +
+	"\x12spent_epoch_proofs\x18\b \x03(\v2#.vks.relay.v1.CertificateAcceptanceB\b\xbaH\x05\x92\x01\x02\x10\x05R\x10spentEpochProofs:\xe7\x02\xbaH\xe3\x02\x1a\xc5\x01\n" +
+	"\x1ebase_key_epoch_below_key_epoch\x12Jbase_key_epoch must be 0 when key_epoch is 0 and below key_epoch otherwise\x1aWthis.key_epoch == 0u ? this.base_key_epoch == 0u : this.base_key_epoch < this.key_epoch\x1a\x98\x01\n" +
+	"$spent_epoch_proofs_only_for_transfer\x124spent_epoch_proofs must be empty when key_epoch is 0\x1a:this.key_epoch != 0u || size(this.spent_epoch_proofs) == 0X\x02\"{\n" +
 	"\x0eDKGAttestation\x12(\n" +
 	"\tcanonical\x18\x01 \x01(\fB\n" +
 	"\xbaH\a\xc8\x01\x01z\x02\x10\x01R\tcanonical\x129\n" +
@@ -1970,12 +2013,13 @@ var file_vks_relay_v1_control_proto_goTypes = []any{
 	(*TransactionResult)(nil),          // 13: vks.relay.v1.TransactionResult
 }
 var file_vks_relay_v1_control_proto_depIdxs = []int32{
-	6, // 0: vks.relay.v1.AccountCertificate.acceptances:type_name -> vks.relay.v1.CertificateAcceptance
-	1, // [1:1] is the sub-list for method output_type
-	1, // [1:1] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	6, // 0: vks.relay.v1.AccountManifest.spent_epoch_proofs:type_name -> vks.relay.v1.CertificateAcceptance
+	6, // 1: vks.relay.v1.AccountCertificate.acceptances:type_name -> vks.relay.v1.CertificateAcceptance
+	2, // [2:2] is the sub-list for method output_type
+	2, // [2:2] is the sub-list for method input_type
+	2, // [2:2] is the sub-list for extension type_name
+	2, // [2:2] is the sub-list for extension extendee
+	0, // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_vks_relay_v1_control_proto_init() }

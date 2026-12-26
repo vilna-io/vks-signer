@@ -43,9 +43,16 @@ type Control struct {
 	// of the base the Hub starts the transfer from. It is zero for every
 	// other announcement. It never makes the signer act: it can only refuse
 	// a manifest whose base is not the one the signer holds.
-	BaseKeyEpoch   uint64
-	StartsAtUnixMs int64
-	DeadlineUnixMs int64
+	BaseKeyEpoch uint64
+	// SpentEpochProofs are, for an account manifest of a transfer, the
+	// signed certificate acceptances of the account the Hub lists as proof
+	// that key epochs were spent, exactly as they travelled. They are empty
+	// for every other announcement. Nothing here is evidence until the
+	// transfers have verified each one against the node's own record of the
+	// version the manifest names.
+	SpentEpochProofs []SignedArtifact
+	StartsAtUnixMs   int64
+	DeadlineUnixMs   int64
 	// AccountManifestHash is the closure's own binding: the manifest hash the
 	// Hub closes the account under, as the string the Hub compares. It is a
 	// field rather than an artifact reference because the closure carries no
@@ -111,9 +118,9 @@ type OwnDecisionsFrame struct {
 type ControlKey string
 
 // IdentityDigest is the digest of WHICH DUE CONTROL this announcement is: the
-// class, the artifact bytes, the acceptances, the quorum, and the correlation
-// axes -- account, attempt, key epoch and the base key epoch a transfer's
-// manifest names -- plus, for a closure, the manifest
+// class, the artifact bytes, the acceptances, the proofs of a spent key epoch,
+// the quorum, and the correlation axes -- account, attempt, key epoch and the
+// base key epoch a transfer's manifest names -- plus, for a closure, the manifest
 // hash it binds the statement to, and for a vault revision class the whole of
 // its arm: a notice's manifest, outcome and decisions, a lineage's vault and
 // every version with its decisions, an own-decision list's vault and every
@@ -147,6 +154,15 @@ func (c Control) IdentityDigest() [sha256.Size]byte {
 
 	for _, acceptance := range c.Acceptances {
 		sum.fields(acceptance.Canonical, acceptance.IdentitySignature)
+	}
+
+	// The proofs are a fact of the try a manifest announces: the Hub fixes
+	// them per try, so an honest repeat coalesces, and a frame that changes
+	// them under a queued attempt is a contradiction rather than a repeat.
+	sum.count(len(c.SpentEpochProofs))
+
+	for _, proof := range c.SpentEpochProofs {
+		sum.fields(proof.Canonical, proof.IdentitySignature)
 	}
 
 	sum.count(len(c.QuorumSignerIDs))

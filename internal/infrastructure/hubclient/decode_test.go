@@ -572,3 +572,145 @@ func largestActivationChallenge(t *testing.T) *artifacts.ActivationChallenge {
 
 	return challenge
 }
+
+// wireProof is a proof of a spent key epoch as the hub lists one: a signed
+// certificate acceptance whose canonical bytes are canonical.
+func wireProof(canonical []byte, tag byte) *relayv1.CertificateAcceptance {
+	return relayv1.CertificateAcceptance_builder{Canonical: canonical, IdentitySignature: signature(tag)}.Build()
+}
+
+// wireProofs is count proofs, each with canonical bytes of its own.
+func wireProofs(count int) []*relayv1.CertificateAcceptance {
+	proofs := make([]*relayv1.CertificateAcceptance, 0, count)
+	for i := range count {
+		proofs = append(proofs, wireProof([]byte{'p', byte('a' + i)}, byte(i+1)))
+	}
+
+	return proofs
+}
+
+// The proofs of a spent key epoch a transfer's manifest lists reach the
+// worker as the hub sent them, the largest proof the bound admits included;
+// a manifest listing none carries none.
+func TestAManifestCarriesItsProofs(t *testing.T) {
+	t.Parallel()
+
+	largest := filled(account.MaxAcceptanceBytes, 0x61)
+	frame := accountManifestFrame([]byte("account-manifest"), 1)
+	frame.GetAccountManifest().SetKeyEpoch(3)
+	frame.GetAccountManifest().SetSpentEpochProofs([]*relayv1.CertificateAcceptance{
+		wireProof([]byte("first proof"), 1), wireProof(largest, 2),
+	})
+
+	control := decodedControl(t, frame, pairing.ControlAccountManifest)
+	require.Equal(t, uint64(3), control.KeyEpoch)
+	require.Equal(t, []pairing.SignedArtifact{
+		{Canonical: []byte("first proof"), IdentitySignature: signature(1)},
+		{Canonical: largest, IdentitySignature: signature(2)},
+	}, control.SpentEpochProofs)
+
+	bare := decodedControl(t, accountManifestFrame([]byte("account-manifest"), 1), pairing.ControlAccountManifest)
+	require.Empty(t, bare.SpentEpochProofs, "a manifest without proofs carried some")
+}
+
+// A manifest listing more proofs than a version has holders, or one proof
+// past the bound of a signed acceptance, is refused at decode as a malformed
+// field of its class, and so is a key generation listing any: the refusal
+// keeps the account and attempt it names, and no proof travels inland.
+func TestTooManyOrTooLargeProofsRefuseTheManifest(t *testing.T) {
+	t.Parallel()
+
+	generation := accountManifestFrame([]byte("account-manifest"), 0)
+	generation.GetAccountManifest().SetKeyEpoch(0)
+
+	for name, tc := range map[string]struct {
+		frame  *relayv1.HubFrame
+		proofs []*relayv1.CertificateAcceptance
+	}{
+		"six proofs": {accountManifestFrame([]byte("account-manifest"), 1), wireProofs(account.MaxSpentEpochProofs + 1)},
+		"a proof past its bound": {
+			accountManifestFrame([]byte("account-manifest"), 1),
+			[]*relayv1.CertificateAcceptance{wireProof(overLong(account.MaxAcceptanceBytes, 0x61), 1)},
+		},
+		"a proof on a key generation": {generation, wireProofs(1)},
+	} {
+		frame := tc.frame
+		frame.GetAccountManifest().SetSpentEpochProofs(tc.proofs)
+
+		decoded, err := decodeHubFrame(frame)
+		require.ErrorIs(t, err, pairing.ErrUndecodableFrame, name)
+		require.NotErrorIs(t, err, pairing.ErrUnmappableFrame, name)
+		require.Equal(t, pairing.ControlAccountManifest, decoded.Control.Class, name)
+		require.False(t, decoded.Control.AccountID.IsZero(), "%s: the refusal lost the account it names", name)
+		require.False(t, decoded.Control.AttemptID.IsZero(), "%s: the refusal lost the attempt it names", name)
+		require.Empty(t, decoded.Control.SpentEpochProofs, "%s: a refused proof was carried inland", name)
+	}
+}
+
+// The proofs of a spent key epoch a restore request lists reach the
+// transfers as the hub sent them; a request listing none carries none.
+func TestARestoreRequestCarriesItsProofs(t *testing.T) {
+	t.Parallel()
+
+	id := newRestoreIDs()
+	largest := filled(account.MaxAcceptanceBytes, 0x61)
+	frame := restoreRequestFrame(id, []byte("manifest"), nil)
+	frame.GetShareRestoreRequest().SetSpentEpochProofs([]*relayv1.CertificateAcceptance{
+		wireProof([]byte("first proof"), 1), wireProof(largest, 2),
+	})
+
+	decoded, err := decodeHubFrame(frame)
+	require.NoError(t, err)
+	require.Equal(t, []pairing.SignedArtifact{
+		{Canonical: []byte("first proof"), IdentitySignature: signature(1)},
+		{Canonical: largest, IdentitySignature: signature(2)},
+	}, decoded.Backup.Request.SpentEpochProofs)
+
+	bare, err := decodeHubFrame(restoreRequestFrame(id, []byte("manifest"), nil))
+	require.NoError(t, err)
+	require.Empty(t, bare.Backup.Request.SpentEpochProofs, "a request without proofs carried some")
+}
+
+// A restore request listing more proofs than a version has holders, or one
+// proof past the bound of a signed acceptance, is refused at decode like
+// any other malformed restore request: it carries nothing but its kind.
+func TestTooManyOrTooLargeProofsRefuseTheRestoreRequest(t *testing.T) {
+	t.Parallel()
+
+	for name, proofs := range map[string][]*relayv1.CertificateAcceptance{
+		"six proofs":             wireProofs(account.MaxSpentEpochProofs + 1),
+		"a proof past its bound": {wireProof(overLong(account.MaxAcceptanceBytes, 0x61), 1)},
+	} {
+		frame := restoreRequestFrame(newRestoreIDs(), []byte("manifest"), nil)
+		frame.GetShareRestoreRequest().SetSpentEpochProofs(proofs)
+
+		decoded, err := decodeHubFrame(frame)
+		requireRefusedBackup(t, decoded, err, name)
+	}
+}
+
+// Only the session's settling of a reaction may send a frame's follower,
+// and it splits the follower off before either frame is encoded: a frame
+// that still carries one is the node's defect, refused here rather than
+// sent without its follower.
+func TestAFrameWithAFollowerIsNotEncoded(t *testing.T) {
+	t.Parallel()
+
+	refusal := &pairing.SignerFrame{
+		Kind:  pairing.SignerFrameError,
+		Error: &pairing.ProtocolError{Code: pairing.ErrorStaleAttempt, Message: "refused"},
+	}
+
+	_, err := encodeSignerFrame(*refusal, testBackends())
+	require.NoError(t, err, "the follower alone is an ordinary frame")
+
+	_, err = encodeSignerFrame(pairing.SignerFrame{
+		Kind: pairing.SignerFrameResponse,
+		Response: &pairing.ControlResponse{
+			Class:    pairing.ResponseCertificateAcceptance,
+			Artifact: pairing.SignedArtifact{Canonical: []byte("acceptance"), IdentitySignature: signature(1)},
+		},
+		Follow: refusal,
+	}, testBackends())
+	require.ErrorIs(t, err, pairing.ErrUnmappableFrame)
+}

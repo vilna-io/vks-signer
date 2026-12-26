@@ -9,6 +9,7 @@ import (
 	"github.com/gokern/null"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/vilna-io/vks-core/accessrule"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/keyprofile"
 	"github.com/vilna-io/vks-core/protocol"
@@ -103,4 +104,13 @@ func TestAnActivationChallengeOfTheLargestSizeFits(t *testing.T) {
 	require.NoError(t, challenge.Validate(profile), "the challenge must be one the core accepts")
 
 	require.LessOrEqual(t, len(challenge.Canonical()), account.MaxActivationChallengeCanonicalBytes)
+}
+
+// A hub attaches at most one proof of a spent key epoch per holder of the
+// version, so the bound on the proofs a frame carries is the bound on the
+// participants of a vault version.
+func TestTheProofBoundIsTheParticipantBound(t *testing.T) {
+	t.Parallel()
+
+	require.Equal(t, accessrule.MaxParticipants, account.MaxSpentEpochProofs)
 }

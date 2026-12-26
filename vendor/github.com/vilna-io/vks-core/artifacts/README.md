@@ -207,6 +207,16 @@ when that holder also held the seat in prev and `restored` otherwise; and each
 seat's own public share is unchanged. The prefix check refuses a successor from
 a sibling history and a successor at the predecessor's own version.
 
+A successor has no acceptances until its holders sign them, so it cannot pass
+`VerifySuccessor` while they still decide. `VerifySuccessorDraft(prev, next,
+set)` is the check for that stage: a holder runs it before signing its
+acceptance. It reports eight checks. The first two replace "both certificates
+verify": prev passes Verify, and next passes VerifyDraft and is layout 2. The
+other six are the relation checks of `VerifySuccessor`, under the same names
+and in the same order. It does not read next's acceptances, so passing it does
+not make next final: check the certificate that replaces its predecessor with
+`VerifySuccessor`.
+
 Own public shares are each holder's own signed claim. VerifySuccessor checks
 only that a seat's share stays the same between the two certificates; with a
 layout-1 predecessor there is nothing to compare and the check passes. Two

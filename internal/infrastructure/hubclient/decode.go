@@ -272,7 +272,10 @@ func decodeHeartbeatFrame(wire *relayv1.Heartbeat) (pairing.HubFrame, error) {
 // nothing half-read travels inland. A transfer's manifest names the base key
 // epoch it starts from beside it; a key generation starts from no base, so a
 // manifest at key epoch zero naming one is refused, and an absent base key
-// epoch reads as zero.
+// epoch reads as zero. The proofs of a spent key epoch it lists are held to
+// their count and to the bound of a signed acceptance, and a key generation,
+// which spends no key epoch, lists none; proofs past either rule are refused
+// with the correlation, and none of them travels inland.
 func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, error) {
 	accountID, accountErr := decodeUUID(wire.GetAccountId(), "account_id")
 	attemptID, attemptErr := decodeUUID(wire.GetAttemptId(), "attempt_id")
@@ -284,17 +287,35 @@ func decodeAccountManifest(wire *relayv1.AccountManifest) (pairing.HubFrame, err
 		baseErr = undecodable("base_key_epoch names a base for a key generation")
 	}
 
+	proofs, proofsErr := decodeSpentEpochProofs(wire.GetSpentEpochProofs())
+	if len(proofs) != 0 && wire.GetKeyEpoch() == 0 {
+		proofs, proofsErr = nil, undecodable("spent_epoch_proofs listed for a key generation")
+	}
+
 	//nolint:exhaustruct_v5 // an account manifest announcement names no quorum and carries no acceptances.
 	return controlFrame(pairing.Control{
-		Class:          pairing.ControlAccountManifest,
-		Canonical:      manifest,
-		AccountID:      ids.AccountID(accountID),
-		AttemptID:      ids.AttemptID(attemptID),
-		KeyEpoch:       wire.GetKeyEpoch(),
-		BaseKeyEpoch:   wire.GetBaseKeyEpoch(),
-		StartsAtUnixMs: wire.GetStartsAtUnixMs(),
-		DeadlineUnixMs: wire.GetAttemptDeadlineUnixMs(),
-	}), foldComplaints(accountErr, attemptErr, manifestErr, baseErr)
+		Class:            pairing.ControlAccountManifest,
+		Canonical:        manifest,
+		AccountID:        ids.AccountID(accountID),
+		AttemptID:        ids.AttemptID(attemptID),
+		KeyEpoch:         wire.GetKeyEpoch(),
+		BaseKeyEpoch:     wire.GetBaseKeyEpoch(),
+		SpentEpochProofs: proofs,
+		StartsAtUnixMs:   wire.GetStartsAtUnixMs(),
+		DeadlineUnixMs:   wire.GetAttemptDeadlineUnixMs(),
+	}), foldComplaints(accountErr, attemptErr, manifestErr, baseErr, proofsErr)
+}
+
+// decodeSpentEpochProofs reads the proofs of a spent key epoch a transfer
+// frame lists: at most one per holder of a version, each within the bound of
+// a signed acceptance the node stores. An empty list reads as none.
+func decodeSpentEpochProofs(listed []*relayv1.CertificateAcceptance) ([]pairing.SignedArtifact, error) {
+	if len(listed) == 0 {
+		return nil, nil
+	}
+
+	return decodeBackupArtifacts(listed, 0, account.MaxSpentEpochProofs, account.MaxAcceptanceBytes,
+		"spent_epoch_proofs")
 }
 
 // foldComplaints classifies malformed fields inside a known frame class without
@@ -1042,7 +1063,8 @@ func decodeBackupAttestations(listed []*relayv1.SignedBackupAttestation) ([]pair
 // decodeShareRestoreRequest reads a request for the node's part of a restore
 // of one seat: the account and attempt it names, the account manifest, the
 // seat, the hash of the copy it names, its deadline, whether the copy is to
-// ride along, and the account certificate when it carries one.
+// ride along, the account certificate when it carries one, and the proofs of
+// a spent key epoch it lists.
 func decodeShareRestoreRequest(wire *relayv1.ShareRestoreRequest) (pairing.HubFrame, error) {
 	accountID, attemptID, err := decodeRestoreIDs(wire.GetAccountId(), wire.GetAttemptId())
 	if err != nil {
@@ -1078,19 +1100,25 @@ func decodeShareRestoreRequest(wire *relayv1.ShareRestoreRequest) (pairing.HubFr
 		}
 	}
 
+	proofs, err := decodeSpentEpochProofs(wire.GetSpentEpochProofs())
+	if err != nil {
+		return refusedBackup(), err
+	}
+
 	//nolint:exhaustruct_v5 // a restore request carries its request and none of the other classes' fields.
 	return backupFrame(pairing.BackupFrame{
 		Class:     pairing.BackupClassRestoreRequest,
 		AccountID: accountID,
 		Request: &pairing.RestoreRequest{
-			AccountID:      accountID,
-			AttemptID:      attemptID,
-			Manifest:       manifest,
-			Seat:           seat,
-			BackupHash:     backupHash,
-			DeadlineUnixMs: wire.GetAttemptDeadlineUnixMs(),
-			IncludeBackup:  wire.GetIncludeBackup(),
-			Certificate:    certificate,
+			AccountID:        accountID,
+			AttemptID:        attemptID,
+			Manifest:         manifest,
+			Seat:             seat,
+			BackupHash:       backupHash,
+			DeadlineUnixMs:   wire.GetAttemptDeadlineUnixMs(),
+			IncludeBackup:    wire.GetIncludeBackup(),
+			Certificate:      certificate,
+			SpentEpochProofs: proofs,
 		},
 	}), nil
 }

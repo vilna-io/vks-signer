@@ -53,15 +53,59 @@ import (
 // certificates verify", since Verify refuses it; the origin and own-share
 // checks skip it, and fail only for a seat left with no key attestation.
 func VerifySuccessor(prev, next *AccountCertificate, set chain.Set) VerifyResult {
-	return VerifyResult{Checks: []Check{
+	return VerifyResult{Checks: append([]Check{
 		checkBothCertificatesVerify(prev, next, set),
+	}, successorRelationChecks(prev, next)...)}
+}
+
+// VerifySuccessorDraft checks a successor that does not carry its acceptances
+// yet against the predecessor certificate it names. A holder runs it before it
+// signs its acceptance of next, and whoever assembles next runs it before
+// asking for one.
+//
+// VerifySuccessor cannot do this: its first check runs Verify on next, which
+// requires every holder's acceptance. VerifySuccessorDraft replaces that
+// check with two and runs the six relation checks of VerifySuccessor
+// unchanged, in the same order, so a draft and the final certificate are held
+// to the same relation with the predecessor. Its eight checks:
+//
+//   - "predecessor verifies": prev passes Verify under set. The predecessor
+//     is a final certificate, never a draft;
+//   - "successor verifies as a draft": next passes VerifyDraft under set and
+//     is layout 2, the only layout that can continue a key;
+//   - the six checks VerifySuccessor lists after its first, under the same
+//     names.
+//
+// VerifySuccessorDraft does not read next's acceptances: next passes with
+// none, with some and with all of them, valid or not. Passing therefore says
+// nothing about whether next is final. Check a certificate that is to
+// replace its predecessor with VerifySuccessor.
+//
+// What VerifySuccessor says about own public shares and about sibling
+// successors holds here as well. Like VerifySuccessor, it evaluates each
+// check on its own, fails every check for a nil certificate and never
+// panics. A nil key attestation fails "predecessor verifies" or "successor
+// verifies as a draft", whichever certificate carries it; the origin and
+// own-share checks treat it as they do in VerifySuccessor.
+func VerifySuccessorDraft(prev, next *AccountCertificate, set chain.Set) VerifyResult {
+	return VerifyResult{Checks: append([]Check{
+		checkPredecessorVerifies(prev, next, set),
+		checkSuccessorVerifiesAsDraft(prev, next, set),
+	}, successorRelationChecks(prev, next)...)}
+}
+
+// successorRelationChecks is the comparison of a successor with its
+// predecessor that a draft and a final certificate share. It reads no
+// acceptance of either certificate.
+func successorRelationChecks(prev, next *AccountCertificate) []Check {
+	return []Check{
 		checkSuccessorNamesPredecessor(prev, next),
 		checkAccountKeyAndAddressUnchanged(prev, next),
 		checkKeyEpochIncreases(prev, next),
 		checkPredecessorLineageIsProperPrefix(prev, next),
 		checkOriginsMatchHolderChanges(prev, next),
 		checkOwnPublicSharesUnchanged(prev, next),
-	}}
+	}
 }
 
 // missingCertificate is the detail of every successor check when prev or
@@ -85,20 +129,68 @@ func checkBothCertificatesVerify(prev, next *AccountCertificate, set chain.Set) 
 		return Check{name, false, detail}
 	}
 
-	if failure, failed := prev.Verify(set).FirstFailure(); failed {
-		return Check{name, false, fmt.Sprintf("the predecessor fails %q: %s", failure.Name, failure.Detail)}
+	if detail := predecessorFailure(prev.Verify(set)); detail != "" {
+		return Check{name, false, detail}
 	}
 
-	if failure, failed := next.Verify(set).FirstFailure(); failed {
-		return Check{name, false, fmt.Sprintf("the successor fails %q: %s", failure.Name, failure.Detail)}
-	}
-
-	if next.Version != AccountCertificateVersion2 {
-		return Check{name, false, fmt.Sprintf(
-			"the successor is layout %d, only layout %d continues a key", next.Version, AccountCertificateVersion2)}
+	if detail := successorFailure(next, next.Verify(set)); detail != "" {
+		return Check{name, false, detail}
 	}
 
 	return Check{name, true, ""}
+}
+
+func checkPredecessorVerifies(prev, next *AccountCertificate, set chain.Set) Check {
+	const name = "predecessor verifies"
+	if detail := missingCertificate(prev, next); detail != "" {
+		return Check{name, false, detail}
+	}
+
+	if detail := predecessorFailure(prev.Verify(set)); detail != "" {
+		return Check{name, false, detail}
+	}
+
+	return Check{name, true, ""}
+}
+
+func checkSuccessorVerifiesAsDraft(prev, next *AccountCertificate, set chain.Set) Check {
+	const name = "successor verifies as a draft"
+	if detail := missingCertificate(prev, next); detail != "" {
+		return Check{name, false, detail}
+	}
+
+	if detail := successorFailure(next, next.VerifyDraft(set)); detail != "" {
+		return Check{name, false, detail}
+	}
+
+	return Check{name, true, ""}
+}
+
+// predecessorFailure is the detail of the first check the predecessor's own
+// verification failed; "" when it passed.
+func predecessorFailure(verified VerifyResult) string {
+	if failure, failed := verified.FirstFailure(); failed {
+		return fmt.Sprintf("the predecessor fails %q: %s", failure.Name, failure.Detail)
+	}
+
+	return ""
+}
+
+// successorFailure is the detail of the first check next's own verification
+// failed, or of its layout when that cannot continue a key; "" when verified
+// passed and next is layout 2. verified is the result of Verify for a final
+// certificate and of VerifyDraft for a draft.
+func successorFailure(next *AccountCertificate, verified VerifyResult) string {
+	if failure, failed := verified.FirstFailure(); failed {
+		return fmt.Sprintf("the successor fails %q: %s", failure.Name, failure.Detail)
+	}
+
+	if next.Version != AccountCertificateVersion2 {
+		return fmt.Sprintf(
+			"the successor is layout %d, only layout %d continues a key", next.Version, AccountCertificateVersion2)
+	}
+
+	return ""
 }
 
 func checkSuccessorNamesPredecessor(prev, next *AccountCertificate) Check {

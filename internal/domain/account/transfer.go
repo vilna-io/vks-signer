@@ -12,6 +12,12 @@ import (
 // a hub can open tries for, and so the rows a node keeps for one account.
 const TransferEpochWindow uint64 = 16
 
+// MaxSpentEpochProofs bounds the proofs of a spent key epoch one transfer
+// frame lists. A hub attaches at most one per holder of the vault version the
+// transfer names, so the bound is the core's bound on the participants of a
+// version; a test holds the two equal.
+const MaxSpentEpochProofs = 5
+
 // MaxManifestCanonicalBytes bounds the canonical bytes of an account manifest
 // a hub sends, before they are decoded.
 const MaxManifestCanonicalBytes = 2048

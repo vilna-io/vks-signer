@@ -67,7 +67,7 @@ func (w *World) RestoreSeat(t *testing.T, lost *Party) Restoration {
 	request := pairing.RestoreRequest{
 		AccountID: w.Account.ID, AttemptID: attemptID, Manifest: manifest.Canonical(), Seat: seat,
 		BackupHash: w.copyHash(t, kept[0], seat), DeadlineUnixMs: time.Now().Add(restoreDeadline).UnixMilli(),
-		IncludeBackup: false, Certificate: nil,
+		IncludeBackup: false, Certificate: nil, SpentEpochProofs: nil,
 	}
 
 	parts := make([]pairing.SignedArtifact, 0, len(kept))

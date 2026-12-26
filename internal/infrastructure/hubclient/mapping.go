@@ -26,6 +26,20 @@ import (
 func encodeSignerFrame(
 	frame pairing.SignerFrame, backends []pairing.BackendDescriptor,
 ) (*relayv1.SignerFrame, error) {
+	// A follower is sent as a frame of its own, split off by the session
+	// before encoding; one that reaches here would be dropped unsent.
+	if frame.Follow != nil {
+		return nil, unmappable("outbound frame still carries the frame that follows it")
+	}
+
+	return encodeFrameOfKind(frame, backends)
+}
+
+// encodeFrameOfKind renders one outbound frame that carries no follower by
+// the arm its kind names.
+func encodeFrameOfKind(
+	frame pairing.SignerFrame, backends []pairing.BackendDescriptor,
+) (*relayv1.SignerFrame, error) {
 	switch frame.Kind {
 	case pairing.SignerFrameHello:
 		return encodeHello(frame.Hello, backends)
