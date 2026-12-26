@@ -79,7 +79,8 @@ func StorableEpoch(keyEpoch uint64) bool {
 // epoch is the greatest. A signer named twice counts once.
 //
 // The caller's proofs keep their order, and authorizes is asked only about
-// epochs above the floor rule (a) gives. Nothing is read or stored.
+// epochs above the floor rule (a) gives. A nil authorizes authorises no set,
+// so rule (b) raises nothing. Nothing is read or stored.
 func RaisedFloor(floor uint64, proofs []SpentEpoch, authorizes func(signers []ids.SignerID) bool) uint64 {
 	raised := oneHolderFloor(floor, proofs)
 
@@ -111,6 +112,10 @@ func oneHolderFloor(floor uint64, proofs []SpentEpoch) uint64 {
 func authorisedEpoch(
 	above uint64, proofs []SpentEpoch, authorizes func(signers []ids.SignerID) bool,
 ) (uint64, bool) {
+	if authorizes == nil {
+		return 0, false
+	}
+
 	byEpoch := slices.Clone(proofs)
 	slices.SortFunc(byEpoch, func(x, y SpentEpoch) int { return cmp.Compare(y.KeyEpoch, x.KeyEpoch) })
 

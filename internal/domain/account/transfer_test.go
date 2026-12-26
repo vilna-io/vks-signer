@@ -195,7 +195,26 @@ func TestRaisedFloor(t *testing.T) {
 			"one holder's reach above an authorised set", 0,
 			[]account.SpentEpoch{spent(sig.a, 50), spent(sig.b, 40), spent(sig.c, 30)}, sig.twoOfThree, 50,
 		},
-		{"a tie of an authorised set", 0, []account.SpentEpoch{spent(sig.a, 10), spent(sig.b, 10)}, sig.twoOfThree, 10},
+		{
+			"a tie of an authorised set past one holder's reach", 0,
+			[]account.SpentEpoch{spent(sig.a, 1<<40), spent(sig.b, 1<<40)}, sig.twoOfThree, 1 << 40,
+		},
+		{
+			"an authorised set above one holder's reach", 0,
+			[]account.SpentEpoch{spent(sig.a, 5), spent(sig.b, 1<<40), spent(sig.c, 1<<40)}, sig.twoOfThree, 1 << 40,
+		},
+		{
+			"one holder's reach does not chain", 0,
+			[]account.SpentEpoch{spent(sig.a, reach), spent(sig.oneA, 2*reach)}, sig.twoOfThree, reach,
+		},
+		{
+			"one holder past its reach above a floor", 10,
+			[]account.SpentEpoch{spent(sig.a, 10+reach+1)}, sig.twoOfThree, 10,
+		},
+		{
+			"no access rule authorises no set", 0,
+			[]account.SpentEpoch{spent(sig.a, 5), spent(sig.b, 1<<40), spent(sig.c, 1<<40)}, nil, 5,
+		},
 		{
 			"one signer named twice", 0,
 			[]account.SpentEpoch{spent(sig.a, 1<<40), spent(sig.a, 1<<40)}, sig.twoOfThree, 0,

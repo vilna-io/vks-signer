@@ -149,6 +149,10 @@ func refuse(code pairing.ErrorCode, message string, about announcement) *pairing
 	}
 }
 
+// unnamedTransferRefusal is the text of a refusal whose reason has no words
+// of its own in transferRefusals.
+const unnamedTransferRefusal = "this transfer cannot be admitted"
+
 // transferRefusals are the signer's own words for each reason it refuses a
 // transfer for, or leaves a transfer frame or an inventory request
 // unanswered for; a reason that is never answered keeps its words here too,
@@ -223,7 +227,7 @@ func transferRefusalAbout(r transfer.Refusal, about pairing.ControlCorrelation) 
 
 	message, named := transferRefusals()[r.Reason]
 	if !named {
-		message = "this transfer cannot be admitted"
+		message = unnamedTransferRefusal
 	}
 
 	//nolint:exhaustruct_v5 // a tagged union: the kind names the one arm that is set.
