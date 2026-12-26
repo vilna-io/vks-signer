@@ -379,7 +379,10 @@ func (t *Transfers) RecordBase(ctx context.Context, accountID ids.AccountID, fra
 
 	certificate, err := artifacts.DecodeAccountCertificate(frame.Canonical)
 	if err != nil || certificate.Hash() != try.BaseCertificateHash {
-		return nil //nolint:nilerr // a certificate that does not decode is not the try's base.
+		// The certificate door decoded these very bytes before it accepted
+		// and answered them, so they do not fail to decode here; bytes that
+		// did would be no try's base, and nothing is recorded.
+		return nil //nolint:nilerr // the door decoded the frame already; undecodable bytes are no base.
 	}
 
 	_, err = t.recorder.Record(ctx, accountID, frame)

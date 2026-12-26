@@ -126,8 +126,8 @@ func (w *Worker) recordBase(ctx context.Context, accountID ids.AccountID, contro
 		return
 	}
 
-	count := w.transferFaults.Add(1)
-	if count > transferFaultLogBudget && count%transferFaultLogInterval != 0 {
+	count, logged := w.transferFaultLogged()
+	if !logged {
 		return
 	}
 

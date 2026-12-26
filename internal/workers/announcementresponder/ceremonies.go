@@ -128,13 +128,22 @@ const (
 // logTransferFault logs a fault reported beside a transfer refusal, with
 // the refusal's reason code and nothing the frame carried.
 func (w *Worker) logTransferFault(cause error, reason transfer.Reason) {
-	count := w.transferFaults.Add(1)
-	if count > transferFaultLogBudget && count%transferFaultLogInterval != 0 {
+	count, logged := w.transferFaultLogged()
+	if !logged {
 		return
 	}
 
 	log.Error().Err(cause).Str("reason", string(reason)).Int64("seen_so_far", count).
 		Msg("a transfer refusal was answered but not recorded")
+}
+
+// transferFaultLogged counts one more transfer fault and reports whether
+// its line is within the budget: one rule for every fault reported beside
+// an answer, whichever frame it came with.
+func (w *Worker) transferFaultLogged() (int64, bool) {
+	count := w.transferFaults.Add(1)
+
+	return count, count <= transferFaultLogBudget || count%transferFaultLogInterval == 0
 }
 
 // checkAnnouncedBinding refuses an announcement whose own correlation fields

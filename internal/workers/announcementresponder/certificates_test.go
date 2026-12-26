@@ -21,6 +21,7 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/errorz"
 	"github.com/vilna-io/vks-signer/internal/testutil/waittest"
+	workersannouncementresponder "github.com/vilna-io/vks-signer/internal/workers/announcementresponder"
 )
 
 // withDKGAttempt arms the Attempt lookup that answers the succeeded DKG
@@ -602,9 +603,57 @@ func TestAHeldAccountsCompleteCertificateIsHandedOverAsATrysBase(t *testing.T) {
 	}}, transfers.baseCalls())
 }
 
-// transferFaultLogBudget is the budget of transfer faults, as ceremonies.go
-// states it.
-const transferFaultLogBudget = 8
+// A complete certificate the door refuses -- one that fails verification,
+// conflicts with the stored certificate of its epoch, or names an account
+// that turned terminal -- is answered with its refusal as before and handed
+// to the record of a try's base never: only an accepted certificate is.
+func TestARefusedCompleteCertificateIsNotHandedOverAsATrysBase(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		code    pairing.ErrorCode
+		prepare func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact
+	}{
+		{name: "it fails verification", code: pairing.ErrorStaleAttempt,
+			prepare: func(_ *testing.T, _ *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
+				altered := slices.Clone(acceptances)
+				altered[0].Canonical = []byte("not an acceptance")
+
+				return altered
+			}},
+		{name: "it conflicts with the stored certificate", code: pairing.ErrorStaleAttempt,
+			prepare: func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
+				t.Helper()
+				self.acceptCertificate(t, nil, errWrap(errorz.AccountCertificateConflict))
+
+				return acceptances
+			}},
+		{name: "its account turned terminal", code: pairing.ErrorAccountStateInvalid,
+			prepare: func(t *testing.T, self *harness, acceptances []pairing.SignedArtifact) []pairing.SignedArtifact {
+				t.Helper()
+				self.acceptCertificate(t, &account.Certificate{
+					AcceptanceBytes: artifact.Signed{Canonical: []byte("accepted")}.Encode(),
+				}, nil)
+				self.activate(t, errWrap(errorz.AccountStateInvalid))
+
+				return acceptances
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			self, sample := withAcceptedCertificateFixture(t, 1)
+			certificate := sample.certificate(t)
+			acceptances := tc.prepare(t, self, sample.acceptancesFor(t, certificate, sample.roster))
+
+			frame := self.announce(t, sample.certificateControl(certificate, acceptances))
+
+			requireRefusal(t, frame, tc.code)
+			require.Empty(t, self.transfers.baseCalls(), "a refused certificate was handed over as a try's base")
+		})
+	}
+}
 
 // A failure to record a try's base changes nothing the hub sees: every
 // delivery is answered with the stored acceptance exactly as when the
@@ -636,7 +685,7 @@ func TestAFailureToRecordTheBaseKeepsTheAnswer(t *testing.T) {
 	}
 
 	require.NotEmpty(t, lines)
-	require.LessOrEqual(t, len(lines), transferFaultLogBudget+1)
+	require.LessOrEqual(t, len(lines), workersannouncementresponder.TransferFaultLogBudget+1)
 
 	for _, line := range lines {
 		require.Contains(t, line, "the database is away")

@@ -22,6 +22,11 @@ import (
 // envelope count is an account that dies mid-DKG.
 const DedupeCapacity = dedupeCapacity
 
+// TransferFaultLogBudget is transferFaultLogBudget, for the external tests
+// that bound the log lines of transfer faults: aliased so the bound a test
+// checks moves with the production constant.
+const TransferFaultLogBudget = transferFaultLogBudget
+
 // ProtocolCodeForTest exposes the production resolver to external tests
 // without duplicating its classification table.
 func ProtocolCodeForTest(err error) pairing.ErrorCode { return protocolCode(err) }
