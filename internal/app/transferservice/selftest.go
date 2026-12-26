@@ -7,7 +7,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/keyprofile"
@@ -548,10 +547,12 @@ func (s *SelfTests) judgeQuorum(
 // the base certificate whose key it holds. A kept holder's account row
 // must be active on the try's base certificate and key epoch, and its share
 // of that epoch active and holding the base's key, else base_moved. A new
-// holder's try is share_not_yet, unanswered, until its restore attestation
-// is stored; a refused restore, a try without the key attestation of its
-// restored share, and a restored share the node holds for another try or
-// none are no_restored_share.
+// holder signs with the share restored in its try, or with the share an
+// acceptance attests on the try's seat, whatever its key epoch. Its try is
+// share_not_yet, unanswered, until its restore attestation is stored, or,
+// on an attested share, its key attestation; a refused restore, a try
+// without the key attestation of its share, and a restored share the node
+// holds for another try or none are no_restored_share.
 func (s *SelfTests) material(
 	ctx context.Context, try transfer.Try,
 ) (*artifacts.AccountCertificate, *SelfTestAdmitted, error) {
@@ -599,18 +600,21 @@ func (s *SelfTests) keptMaterial(
 func (s *SelfTests) restoredMaterial(
 	ctx context.Context, try transfer.Try,
 ) (*artifacts.AccountCertificate, *SelfTestAdmitted, error) {
-	decided, done, err := restoreStanding(try)
-	if err != nil || done {
-		return nil, &decided, err
-	}
-
 	share, found, err := s.restores.Restored(ctx, try.AccountID)
 	if err != nil {
 		return nil, nil, werr.Wrapf(err, "reading the account's restored share")
 	}
 
-	if !found || share.KeyEpoch != try.KeyEpoch || share.Seat != try.OwnSeat ||
-		share.AttemptID != null.From(try.AttemptID) {
+	if !found {
+		share = nil
+	}
+
+	decided, done, err := restoreStanding(try, share)
+	if err != nil || done {
+		return nil, &decided, err
+	}
+
+	if share == nil || !share.Serves(try) {
 		none := refusedTest(transfer.ReasonNoRestoredShare)
 
 		return nil, &none, nil
@@ -619,12 +623,22 @@ func (s *SelfTests) restoredMaterial(
 	return s.historyBase(ctx, try)
 }
 
-// restoreStanding judges a new holder's try on its own row: share_not_yet
-// before its restore attestation is stored, and no_restored_share for a
-// refused restore or a try without the key attestation of its restored
-// share.
-func restoreStanding(try transfer.Try) (SelfTestAdmitted, bool, error) {
+// restoreStanding judges a new holder's try on its own row and share, the
+// account's restored share or nil: share_not_yet before its restore
+// attestation is stored, and no_restored_share for a refused restore or a
+// try without the key attestation of its restored share. A try without a
+// restore attestation stands on a share an acceptance attests on its seat
+// once it holds its key attestation, which attestHeld signed from that
+// share: the node never replaces an attested share, so no restore is
+// awaited.
+func restoreStanding(try transfer.Try, share *transfer.RestoredShare) (SelfTestAdmitted, bool, error) {
+	var admissible SelfTestAdmitted
+
 	if try.Attestation == nil {
+		if share != nil && share.Attested() && share.Serves(try) && keyAttestsRestore(try) {
+			return admissible, false, nil
+		}
+
 		return silentTest(transfer.ReasonShareNotYet), true, nil
 	}
 
@@ -637,8 +651,6 @@ func restoreStanding(try transfer.Try) (SelfTestAdmitted, bool, error) {
 	if attestation.Refusal != "" || !keyAttestsRestore(try) {
 		return refusedTest(transfer.ReasonNoRestoredShare), true, nil
 	}
-
-	var admissible SelfTestAdmitted
 
 	return admissible, false, nil
 }
@@ -668,8 +680,8 @@ func (s *SelfTests) historyBase(
 }
 
 // keyAttestsRestore reports whether the try holds the key attestation of
-// its restored share, as the restore stored it: of origin restored, for the
-// try's account, key epoch, attempt and seat.
+// its share, as the restore or attestHeld stored it: of origin restored,
+// for the try's account, key epoch, attempt and seat.
 func keyAttestsRestore(try transfer.Try) bool {
 	if try.KeyAttestation == nil {
 		return false

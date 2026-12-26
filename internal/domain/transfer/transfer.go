@@ -174,6 +174,21 @@ func (s RestoredShare) Attested() bool {
 	return !s.AttemptID.Valid
 }
 
+// Serves reports whether the share is the one try signs with on its seat:
+// a share of the try's account and seat that an acceptance attests,
+// whatever key epoch it was sealed under, or the share restored in the try
+// itself. A share attested once is never replaced, so a later try of its
+// seat takes it instead of restoring another.
+func (s RestoredShare) Serves(try Try) bool {
+	if s.AccountID != try.AccountID || s.Seat != try.OwnSeat {
+		return false
+	}
+
+	attemptID, attached := s.AttemptID.Get()
+
+	return !attached || (attemptID == try.AttemptID && s.KeyEpoch == try.KeyEpoch)
+}
+
 // StoredCopy is a backup copy the node holds, with the round and version it
 // was made under and the key set it was encrypted to.
 type StoredCopy struct {

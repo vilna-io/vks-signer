@@ -72,7 +72,11 @@ import (
 //     judges the try, the mark, the version and the window again, stores
 //     both attestations and the sealed share together with one
 //     share_restored and one transfer_key_attested event, and reads the
-//     answer back.
+//     answer back. When the account holds a share an acceptance attests,
+//     the unit locks it after the try row: a rebuilt share with its own
+//     public share stores the restore attestation alone, the try's key
+//     attestation being signed from the attested share (attestHeld); one
+//     with another is share_attested and stores nothing.
 //
 // A refusal of steps 4 to 6 is signed and stored as the try's attestation
 // alone, in the same kind of unit, and answered from storage after that; it
@@ -936,24 +940,73 @@ func (t *Transfers) restoreLocked(
 		return refusedWith(judged), nil
 	}
 
-	attested, err := t.restores.Attest(ctx, r.try.AccountID, r.try.KeyEpoch, r.try.AttemptID, attestation, now)
+	share, reason, err := t.heldRestore(ctx, r.try.AccountID, restored)
+	if err != nil || reason != "" {
+		return refusedWith(reason), err
+	}
+
+	err = t.putAttestation(ctx, r.try, attestation, now)
 	if err != nil {
-		return transfer.Outcome{}, werr.Wrapf(err, "storing the restore attestation")
+		return transfer.Outcome{}, err
 	}
 
-	if !attested {
-		return transfer.Outcome{}, werr.Wrapf(errorz.StorageFailure,
-			"an attestation the try row lock showed absent was not stored")
-	}
-
-	if restored != nil {
-		err = t.putRestored(ctx, r, *restored)
+	if share != nil {
+		err = t.putRestored(ctx, r, *share)
 		if err != nil {
 			return transfer.Outcome{}, err
 		}
 	}
 
 	return t.attestationBack(ctx, r.try)
+}
+
+// putAttestation stores the try's restore attestation, which the try row
+// lock showed absent.
+func (t *Transfers) putAttestation(
+	ctx context.Context, try transfer.Try, attestation transfer.Signed, now time.Time,
+) error {
+	attested, err := t.restores.Attest(ctx, try.AccountID, try.KeyEpoch, try.AttemptID, attestation, now)
+	if err != nil {
+		return werr.Wrapf(err, "storing the restore attestation")
+	}
+
+	if !attested {
+		return werr.Wrapf(errorz.StorageFailure, "an attestation the try row lock showed absent was not stored")
+	}
+
+	return nil
+}
+
+// heldRestore judges a rebuilt share against a share an acceptance attests,
+// which the node never replaces, and is what the unit stores beside the
+// restore attestation: it locks the account's restored share, after the try
+// row. A rebuilt share with the attested share's own public share is that
+// share again, so nothing is stored beside the restore attestation and the
+// attested share stays as it is; one with another is share_attested, and
+// nothing is stored. Without an attested share, restored is stored as it
+// is; a refusal of the restore rebuilt nothing and is stored as for any
+// try.
+func (t *Transfers) heldRestore(
+	ctx context.Context, accountID ids.AccountID, restored *restoredSeat,
+) (*restoredSeat, transfer.Reason, error) {
+	if restored == nil {
+		return nil, "", nil
+	}
+
+	share, found, err := t.restores.LockRestored(ctx, accountID)
+	if err != nil {
+		return nil, "", werr.Wrapf(err, "locking the account's restored share")
+	}
+
+	if !found || !share.Attested() {
+		return restored, "", nil
+	}
+
+	if !bytes.Equal(share.OwnPublicShare, restored.share.OwnPublicShare) {
+		return nil, transfer.ReasonShareAttested, nil
+	}
+
+	return nil, "", nil
 }
 
 // lockRestoreTries takes the account's try row, the one row of the storing

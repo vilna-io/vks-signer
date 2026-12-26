@@ -20,7 +20,12 @@
 // Beside a rebuilt share it stores, in the same unit, its key attestation
 // of origin restored, which answers the try's next manifest and every
 // repeat byte for byte; a refusal stores none, and a later share of the
-// account clears both attestations of the try whose share it replaces.
+// account clears both attestations of the try whose share it replaces. A
+// share an acceptance attests is never replaced: a later try of its seat
+// is answered with a key attestation of origin restored signed from it,
+// its self-test signs with it, and a bundle of that try stores the restore
+// attestation alone when it rebuilds the same share and is share_attested
+// otherwise.
 //
 // The hub is not trusted, and nothing it says makes the node keep a
 // certificate: the node keeps one only after it verified it against its own

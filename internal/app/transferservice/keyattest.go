@@ -11,6 +11,7 @@ import (
 
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/audit"
+	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/secret"
 	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
@@ -29,10 +30,12 @@ type keptBase struct {
 }
 
 // keyAttestation is the try's key attestation for the manifest door:
-// the stored one, or, for role kept, one signed now and stored. A new
+// the stored one, or one signed now and stored: of origin carried for role
+// kept, and of origin restored for a new holder whose account holds a share
+// an acceptance attests on the try's seat (attestHeld). Any other new
 // holder's try without one answers nothing: its key attestation is signed
-// with its restored share, never here. A reason is a refusal the error frame
-// answers; the try stays stored.
+// with the share its restore rebuilds, never here. A reason is a refusal the
+// error frame answers; the try stays stored.
 //
 // For role kept it reads the try back by its attempt, judges the node's
 // standing in it and the base in one consistent read, reads the own public
@@ -52,11 +55,143 @@ func (t *Transfers) keyAttestation(ctx context.Context, try transfer.Try) (*tran
 		return nil, transfer.ReasonTryGone, nil
 	case stored.KeyAttestation != nil:
 		return stored.KeyAttestation, "", nil
-	case stored.Role != transfer.RoleKept:
-		return nil, "", nil
-	default:
+	case stored.Role == transfer.RoleKept:
 		return t.attestCarried(ctx, *stored)
 	}
+
+	share, held, err := t.attestedShare(ctx, *stored, t.restores.Restored)
+	if err != nil || !held {
+		return nil, "", err
+	}
+
+	return t.attestHeld(ctx, *stored, *share)
+}
+
+// attestedShare is the account's restored share when an acceptance attests
+// it and it serves try's seat, read with read; false otherwise.
+func (*Transfers) attestedShare(
+	ctx context.Context,
+	try transfer.Try,
+	read func(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error),
+) (*transfer.RestoredShare, bool, error) {
+	share, found, err := read(ctx, try.AccountID)
+	if err != nil {
+		return nil, false, werr.Wrapf(err, "reading the account's restored share")
+	}
+
+	if !found || !share.Attested() || !share.Serves(try) {
+		return nil, false, nil
+	}
+
+	return share, true, nil
+}
+
+// attestHeld signs, outside any unit, a new holder's key attestation of
+// try, which holds none, from share, the share an acceptance attests on the
+// try's seat, and stores it: of origin restored, with the share's own
+// public share and the key and address of the try's base. The node never
+// replaces an attested share, so a rebuild could only give the same one;
+// the manifest is answered at once, whether or not the hub runs the restore
+// again. Nothing is opened: the share's own public share was compared with
+// the base when it was restored.
+func (t *Transfers) attestHeld(
+	ctx context.Context, stored transfer.Try, share transfer.RestoredShare,
+) (*transfer.Signed, transfer.Reason, error) {
+	self, err := t.signer.Metadata(ctx)
+	if err != nil {
+		return nil, "", werr.Wrapf(err, "reading the node's identity")
+	}
+
+	base, reason, err := t.lookHeld(ctx, stored, self)
+	if err != nil || reason != "" {
+		return nil, reason, err
+	}
+
+	now := t.now()
+
+	//nolint:exhaustruct_v5 // the custodian sets the version, the signer, the identity key and the signature.
+	signed, err := t.custody.SignKeyAttestation(ctx, artifacts.KeyAttestation{
+		AccountID:           stored.AccountID.UUID(),
+		AccountManifestHash: stored.ManifestHash,
+		KeyEpoch:            stored.KeyEpoch,
+		AttemptID:           stored.AttemptID.UUID(),
+		PublicKey:           base.PublicKey,
+		Address:             base.Address,
+		Seat:                stored.OwnSeat,
+		OwnPublicShare:      bytes.Clone(share.OwnPublicShare),
+		Origin:              artifacts.KeyOriginRestored,
+		BaseCertificateHash: stored.BaseCertificateHash,
+		CreatedAtUnixMs:     now.UnixMilli(),
+	})
+	if err != nil {
+		return nil, "", werr.Wrapf(err, "signing the key attestation")
+	}
+
+	return t.storeKeyAttestation(ctx, stored, self, signedOf(signed), keyFact{
+		origin: artifacts.KeyOriginRestored, share: share.OwnPublicShare,
+	})
+}
+
+// lookHeld judges, in one consistent read, the node's standing in the try
+// (restored_vault, version_moved, expired) and is the try's base, read from
+// the node's history by the try's base hash; base_moved when the history
+// holds none.
+func (t *Transfers) lookHeld(
+	ctx context.Context, try transfer.Try, self domainsigner.Identity,
+) (*artifacts.AccountCertificate, transfer.Reason, error) {
+	var (
+		base   *artifacts.AccountCertificate
+		reason transfer.Reason
+	)
+
+	err := t.manager.DoConsistentRead(ctx, func(ctx context.Context) error {
+		memory, err := t.versions.LoadMemory(ctx, try.VaultID)
+		if err != nil {
+			return werr.Wrapf(err, "reading the try's vault")
+		}
+
+		if _, reason = tryStanding(memory, try, self.SignerID, t.now()); reason != "" {
+			return nil
+		}
+
+		base, reason, err = t.triedBase(ctx, try)
+
+		return err
+	})
+	if err != nil {
+		return nil, "", werr.Wrapf(err, "judging the key attestation")
+	}
+
+	return base, reason, nil
+}
+
+// triedBase is the try's base certificate, read from the node's history by
+// the try's base hash; base_moved when the history holds none.
+func (t *Transfers) triedBase(
+	ctx context.Context, try transfer.Try,
+) (*artifacts.AccountCertificate, transfer.Reason, error) {
+	history, found, err := t.histories.ByHash(ctx, try.AccountID, try.BaseCertificateHash)
+	if err != nil {
+		return nil, "", werr.Wrapf(err, "reading the try's base from the account history")
+	}
+
+	if !found {
+		return nil, transfer.ReasonBaseMoved, nil
+	}
+
+	base, err := artifacts.DecodeAccountCertificateFile(history.File)
+	if err != nil || base.Hash() != try.BaseCertificateHash {
+		return nil, "", werr.Wrapf(errorz.StorageFailure, "the stored account history is not the certificate it names")
+	}
+
+	return base, "", nil
+}
+
+// keyFact is what a key attestation states beside the try's values: its
+// origin and the own public share it attests.
+type keyFact struct {
+	origin artifacts.KeyOrigin
+	share  []byte
 }
 
 // attestCarried signs a kept holder's key attestation of try, which holds
@@ -104,7 +239,9 @@ func (t *Transfers) attestCarried(ctx context.Context, stored transfer.Try) (*tr
 		return nil, "", werr.Wrapf(err, "signing the key attestation")
 	}
 
-	return t.storeKeyAttestation(ctx, stored, self, signedOf(signed), share)
+	return t.storeKeyAttestation(ctx, stored, self, signedOf(signed), keyFact{
+		origin: artifacts.KeyOriginCarried, share: share,
+	})
 }
 
 // sameTry reports whether stored is the try admitted: the same account, key
@@ -324,15 +461,17 @@ func ownRecord(base *artifacts.AccountCertificate, seat string, self domainsigne
 	return bytes.Clone(record.OwnPublicShare), true
 }
 
-// storeKeyAttestation is the unit that stores a kept holder's key
-// attestation: it takes the vault row and then the try row, and answers
+// storeKeyAttestation is the unit that stores a key attestation signed
+// outside it: it takes the vault row and then the try row, and answers
 // try_gone when the try is no longer the one signed for. A key attestation
-// stored meanwhile is the answer, and nothing is stored. Otherwise the
-// standing and the base are judged again on what the unit reads, and the
-// attestation, the cached own public share and the event are stored; the
-// answer is read back from the try row.
+// stored meanwhile is the answer, and nothing is stored. Otherwise what the
+// attestation stands on is judged again on what the unit reads -- for one of
+// origin carried the standing and the base, for one of origin restored the
+// standing and, under its row lock, the attested share it was signed from --
+// and the attestation and its event are stored; the answer is read back
+// from the try row.
 func (t *Transfers) storeKeyAttestation(
-	ctx context.Context, try transfer.Try, self domainsigner.Identity, signed transfer.Signed, share []byte,
+	ctx context.Context, try transfer.Try, self domainsigner.Identity, signed transfer.Signed, fact keyFact,
 ) (*transfer.Signed, transfer.Reason, error) {
 	var (
 		answer *transfer.Signed
@@ -343,7 +482,7 @@ func (t *Transfers) storeKeyAttestation(
 		func(ctx context.Context, memory vault.Memory) error {
 			var unitErr error
 
-			answer, reason, unitErr = t.keyAttestationLocked(ctx, try, self, signed, share, memory)
+			answer, reason, unitErr = t.keyAttestationLocked(ctx, try, self, signed, fact, memory)
 
 			return unitErr
 		})
@@ -362,7 +501,7 @@ func (t *Transfers) keyAttestationLocked(
 	try transfer.Try,
 	self domainsigner.Identity,
 	signed transfer.Signed,
-	share []byte,
+	fact keyFact,
 	memory vault.Memory,
 ) (*transfer.Signed, transfer.Reason, error) {
 	locked, found, err := t.tries.LockAccountTry(ctx, try.AccountID)
@@ -377,12 +516,12 @@ func (t *Transfers) keyAttestationLocked(
 		return locked.KeyAttestation, "", nil
 	}
 
-	_, reason, err := t.judgeKept(ctx, *locked, self, memory)
-	if err != nil || reason != "" {
+	stands, reason, err := t.judgeAttested(ctx, *locked, self, fact, memory)
+	if err != nil || reason != "" || !stands {
 		return nil, reason, err
 	}
 
-	err = t.putKeyAttestation(ctx, try, signed, share)
+	err = t.putKeyAttestation(ctx, try, signed, fact)
 	if err != nil {
 		return nil, "", err
 	}
@@ -390,6 +529,34 @@ func (t *Transfers) keyAttestationLocked(
 	back, err := t.keyAttestationBack(ctx, try)
 
 	return back, "", err
+}
+
+// judgeAttested judges again, in the storing unit, what a key attestation of
+// fact stands on. Of origin carried: the node's standing and the base
+// (judgeKept). Of origin restored: the node's standing, then the account's
+// restored share under its row lock, after the try row's, which must still
+// be attested, serve the try's seat and have the own public share signed
+// for; false, and nothing is stored or answered, when it does not. The
+// node never replaces an attested share, so that is defence only.
+func (t *Transfers) judgeAttested(
+	ctx context.Context, try transfer.Try, self domainsigner.Identity, fact keyFact, memory vault.Memory,
+) (bool, transfer.Reason, error) {
+	if fact.origin == artifacts.KeyOriginCarried {
+		_, reason, err := t.judgeKept(ctx, try, self, memory)
+
+		return err == nil && reason == "", reason, err
+	}
+
+	if _, reason := tryStanding(memory, try, self.SignerID, t.now()); reason != "" {
+		return false, reason, nil
+	}
+
+	share, held, err := t.attestedShare(ctx, try, t.restores.LockRestored)
+	if err != nil || !held {
+		return false, "", err
+	}
+
+	return bytes.Equal(share.OwnPublicShare, fact.share), "", nil
 }
 
 // keyAttestationBack is the try's key attestation, read back from its row.
@@ -407,11 +574,12 @@ func (t *Transfers) keyAttestationBack(ctx context.Context, try transfer.Try) (*
 }
 
 // putKeyAttestation stores try's key attestation and records it on the
-// audit chain once per fact, filed under the account in the vault: a kept
-// holder holds the account row. share is the own public share it attests,
-// cached already.
+// audit chain once per fact: filed under the account in the vault when the
+// node holds the account row, as a kept holder does, under the vault
+// otherwise. fact is the attestation's origin and the own public share it
+// attests, cached already for origin carried.
 func (t *Transfers) putKeyAttestation(
-	ctx context.Context, try transfer.Try, signed transfer.Signed, share []byte,
+	ctx context.Context, try transfer.Try, signed transfer.Signed, fact keyFact,
 ) error {
 	now := t.now()
 
@@ -424,11 +592,20 @@ func (t *Transfers) putKeyAttestation(
 		return werr.Wrapf(errorz.StorageFailure, "a key attestation the try row lock showed absent was not stored")
 	}
 
-	_, err = t.auditor.AppendIfAbsent(ctx, audit.AccountInVault(try.VaultID, try.AccountID),
-		audit.EventTypeTransferKeyAttested, KeyAttestedKey(KeyAttested{
-			AccountID: try.AccountID, TargetHash: try.TargetHash, KeyEpoch: try.KeyEpoch, Seat: try.OwnSeat,
-			Origin: artifacts.KeyOriginCarried, OwnPublicShare: share, BaseCertificateHash: try.BaseCertificateHash,
-		}), now)
+	held, err := t.heldAccount(ctx, try.AccountID)
+	if err != nil {
+		return err
+	}
+
+	subject := audit.VaultSubject(try.VaultID)
+	if held != nil {
+		subject = audit.AccountInVault(try.VaultID, try.AccountID)
+	}
+
+	_, err = t.auditor.AppendIfAbsent(ctx, subject, audit.EventTypeTransferKeyAttested, KeyAttestedKey(KeyAttested{
+		AccountID: try.AccountID, TargetHash: try.TargetHash, KeyEpoch: try.KeyEpoch, Seat: try.OwnSeat,
+		Origin: fact.origin, OwnPublicShare: fact.share, BaseCertificateHash: try.BaseCertificateHash,
+	}), now)
 	if err != nil {
 		return werr.Wrapf(err, "recording the key attestation")
 	}

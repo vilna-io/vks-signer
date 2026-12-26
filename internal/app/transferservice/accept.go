@@ -509,12 +509,7 @@ func (t *Transfers) predecessorOf(
 // acceptance attests, on the try's seat, with the draft's own public share
 // of that seat.
 func shareAsDrafted(share *transfer.RestoredShare, try transfer.Try, draft *artifacts.AccountCertificate) bool {
-	if share == nil || share.Seat != try.OwnSeat {
-		return false
-	}
-
-	attemptID, attached := share.AttemptID.Get()
-	if attached && (attemptID != try.AttemptID || share.KeyEpoch != try.KeyEpoch) {
+	if share == nil || !share.Serves(try) {
 		return false
 	}
 

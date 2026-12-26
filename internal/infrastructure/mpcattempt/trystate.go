@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/gokern/null"
 	"github.com/gokern/werr/v2"
 	"github.com/vilna-io/vks-core/artifacts"
 	"github.com/vilna-io/vks-core/protocol"
@@ -38,9 +37,10 @@ type heldShare struct {
 //
 // The share is the try's and nothing a frame names: a holder that keeps its
 // seat signs with its active share at the try's base key epoch, and the
-// seat's new holder with the share it restored in this very try. Every row
-// is judged before anything is opened; a row of another epoch, another try
-// or another seat is MATERIAL_UNUSABLE, and nothing is opened for it.
+// seat's new holder with the share it restored in this very try or the
+// share an acceptance attests on the try's seat. Every row is judged before
+// anything is opened; a row of another seat, or a share still attached to
+// another try or epoch, is MATERIAL_UNUSABLE, and nothing is opened for it.
 //
 // The plaintext belongs to the caller, which zeroes it.
 func (e *Execution) tryShare(
@@ -176,11 +176,13 @@ func (e *Execution) keptMaterial(ctx context.Context, try *transfer.Try) (*accou
 	return material, nil
 }
 
-// restoredShare opens the share a new holder restored in this try, under
-// the binding it was sealed with, and reads the account key from the opened
-// share through the library. The key is the suite's the try's manifest
-// declares; the restore compared it with the base's, and the caller compares
-// it with the challenge's.
+// restoredShare opens the share a new holder signs with in this try -- the
+// one it restored in the try, or the one an acceptance attests on the try's
+// seat, whatever key epoch that was sealed under -- under the binding it
+// was sealed with, and reads the account key from the opened share through
+// the library. The key is the suite's the try's manifest declares; the
+// restore compared it with the base's, and the caller compares it with the
+// challenge's.
 //
 // The share is zeroed here on every way this fails, a panic included, and is
 // the caller's only once it is returned.
@@ -192,11 +194,10 @@ func (e *Execution) restoredShare(
 		return heldShare{}, nil, werr.Wrapf(err, "reading the share this signer restored")
 	}
 
-	if !held || share.AccountID != try.AccountID || share.KeyEpoch != try.KeyEpoch ||
-		share.Seat != try.OwnSeat || share.AttemptID != null.From(try.AttemptID) {
+	if !held || !share.Serves(*try) {
 		return heldShare{}, nil, werr.Wrapf(
 			mpc.ErrMaterialUnusable,
-			"this signer holds no share of account %s restored in this transfer try",
+			"this signer holds no share of account %s this transfer try signs with",
 			try.AccountID,
 		)
 	}
