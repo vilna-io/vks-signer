@@ -3,7 +3,9 @@ package accountservice_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/gokern/null"
 	"github.com/google/uuid"
@@ -47,8 +49,10 @@ func TestAnAcceptanceStoresItsCertificateAndItsRowTogether(t *testing.T) {
 
 // Every case that signs nothing (a repeat, another certificate of the epoch,
 // a closed or an unknown account) is answered without a signature, with its
-// own error, and leaves both tables as they were.
-func TestAcceptAnswersEveryCaseAsBefore(t *testing.T) {
+// own error, and leaves both tables as they were. Another certificate of the
+// epoch is refused before any lock: it is answered while another unit holds
+// the vault row and the account row.
+func TestAnAcceptanceThatSignsNothingWritesNothing(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -57,6 +61,9 @@ func TestAcceptAnswersEveryCaseAsBefore(t *testing.T) {
 		// certification it accepts.
 		arrange func(t *testing.T, live *liveCeremonies) (seededAccount, accountservice.Certification)
 		wantErr error
+		// heldRows runs the acceptance while another unit holds the
+		// account's vault row and account row.
+		heldRows bool
 	}{
 		{
 			name: "the same certificate again",
@@ -82,7 +89,8 @@ func TestAcceptAnswersEveryCaseAsBefore(t *testing.T) {
 
 				return seeded, live.certification(seeded, []byte("another certificate"))
 			},
-			wantErr: errorz.AccountCertificateConflict,
+			wantErr:  errorz.AccountCertificateConflict,
+			heldRows: true,
 		},
 		{
 			name: "a closed account with a stored acceptance",
@@ -125,7 +133,19 @@ func TestAcceptAnswersEveryCaseAsBefore(t *testing.T) {
 			before := live.storedRows(t, seeded)
 			signatures := live.identity.acceptanceSignatures.Load()
 
-			accepted, err := live.ceremonies.Accept(t.Context(), certification)
+			ctx := t.Context()
+
+			if tc.heldRows {
+				release := live.holdRows(t, seeded.vaultID, &seeded.accountID)
+				defer release()
+
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Second)
+
+				defer cancel()
+			}
+
+			accepted, err := live.ceremonies.Accept(ctx, certification)
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -170,7 +190,8 @@ func TestAStoredCertificateBelowTheMarkIsAnsweredAgain(t *testing.T) {
 
 // Below the mark the node signs nothing: an epoch without a certificate row
 // is refused by the mark rule, and another certificate of an epoch with one
-// is the conflict of that row.
+// is the conflict of that row. Both are refused before any lock: they are
+// answered while another unit holds the vault row and the account row.
 func TestAnAcceptanceBelowTheMarkIsNotSigned(t *testing.T) {
 	t.Parallel()
 
@@ -189,13 +210,20 @@ func TestAnAcceptanceBelowTheMarkIsNotSigned(t *testing.T) {
 	below := live.certification(seeded, []byte("a certificate below the mark"))
 	below.KeyEpoch = 2
 
-	_, err = live.ceremonies.Accept(t.Context(), below)
+	release := live.holdRows(t, seeded.vaultID, &seeded.accountID)
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+
+	_, err = live.ceremonies.Accept(ctx, below)
 	require.ErrorIs(t, err, errorz.AccountCertificateConflict)
 	require.ErrorIs(t, err, account.ErrCertificateConflict)
 
-	_, err = live.ceremonies.Accept(t.Context(), live.certification(seeded, []byte("another certificate")))
+	_, err = live.ceremonies.Accept(ctx, live.certification(seeded, []byte("another certificate")))
 	require.ErrorIs(t, err, errorz.AccountCertificateConflict)
 	require.ErrorIs(t, err, account.ErrCertificateConflict)
+
+	release()
 
 	require.Equal(t, signatures, live.identity.acceptanceSignatures.Load(), "an acceptance below the mark was signed")
 	require.Equal(t, before, live.storedRows(t, seeded))
@@ -234,6 +262,85 @@ func TestACertificateRowWithoutItsAcceptanceRowIsAFault(t *testing.T) {
 	require.Zero(t, live.identity.acceptanceSignatures.Load())
 	require.Equal(t, before, live.storedRows(t, seeded))
 	require.Equal(t, events, live.auditEvents(t))
+}
+
+// unraisedAcceptances raises no row: the storing unit finds the account's
+// acceptance row not raised after it inserted the certificate row.
+type unraisedAcceptances struct {
+	accountservice.Acceptances
+}
+
+func (unraisedAcceptances) Raise(context.Context, account.Acceptance) (bool, error) {
+	return false, nil
+}
+
+// refusingAuditor refuses every append with the storage failure of an audit
+// chain that cannot store its event.
+type refusingAuditor struct {
+	accountservice.AuditAppender
+}
+
+func (refusingAuditor) Append(
+	context.Context, audit.Subject, audit.EventType, string, time.Time,
+) (*audit.Event, error) {
+	return nil, errors.Join(errorz.StorageFailure, errors.New("the audit chain refused the event"))
+}
+
+// The certificate row, the acceptance row and the audit event are stored in
+// one unit: when the raise or the append fails after the certificate row was
+// inserted, none of the three is stored, and the next acceptance of the same
+// certificate signs again and stores them.
+func TestAFailedAcceptanceStoresNothingAndTheNextOneStores(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		change func(params *accountservice.CeremoniesParams)
+	}{
+		{
+			name: "the acceptance row is not raised",
+			change: func(params *accountservice.CeremoniesParams) {
+				params.Acceptances = unraisedAcceptances{Acceptances: params.Acceptances}
+			},
+		},
+		{
+			name: "the audit event is not appended",
+			change: func(params *accountservice.CeremoniesParams) {
+				params.Auditor = refusingAuditor{AuditAppender: params.Auditor}
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newLiveCeremonies(t)
+			seeded := live.seedAccount(t)
+			certification := live.certification(seeded, []byte("the certificate"))
+			events := live.auditEvents(t)
+
+			_, err := live.ceremoniesWith(tc.change).Accept(t.Context(), certification)
+			require.ErrorIs(t, err, errorz.StorageFailure)
+
+			rows := live.storedRows(t, seeded)
+			require.Zero(t, rows.certificates, "a failed acceptance stored its certificate row")
+			require.Nil(t, rows.acceptance, "a failed acceptance stored its acceptance row")
+			require.Equal(t, events, live.auditEvents(t), "a failed acceptance recorded an event")
+			require.Equal(t, int64(1), live.identity.acceptanceSignatures.Load())
+
+			accepted, err := live.ceremonies.Accept(t.Context(), certification)
+			require.NoError(t, err)
+			require.Equal(t, int64(2), live.identity.acceptanceSignatures.Load(), "the next acceptance did not sign")
+
+			rows = live.storedRows(t, seeded)
+			require.Equal(t, 1, rows.certificates)
+			require.NotNil(t, rows.acceptance)
+			require.Equal(t, accepted.AcceptanceBytes, rows.certificate.AcceptanceBytes)
+			require.Equal(t, accepted.AcceptanceHash, rows.acceptance.Hash)
+			require.Equal(t, 1, live.acceptedEvents(t, rows.acceptance.Hash))
+		})
+	}
 }
 
 // raise stores the account's mark at keyEpoch, as an acceptance of a later

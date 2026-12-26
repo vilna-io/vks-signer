@@ -802,7 +802,7 @@ func TestARepeatIsFoundByItsHashAtAnyEpoch(t *testing.T) {
 // a node without the account's state starts from its greatest history row,
 // and a node that holds the account from its active certificate, though it
 // holds a history row of the account at a greater key epoch.
-func TestTheBaseOfAnAccountWithoutStateIsStillItsGreatestHistory(t *testing.T) {
+func TestTheBaseOfAnAccountWithoutStateIsItsGreatestHistory(t *testing.T) {
 	t.Parallel()
 
 	t.Run("without state", func(t *testing.T) {
