@@ -97,7 +97,8 @@ type AccountHistoryInsertParams struct {
 	StoredAt        pgtype.Timestamptz `db:"stored_at"`
 }
 
-// The final certificates of accounts the node holds no state of.
+// The final certificates of an account the node verified on its own chain,
+// whether or not it holds the account.
 // A certificate is stored once per account and key epoch; a second insert at
 // the key is the answer that the epoch has its row already, which stays as it
 // was stored.

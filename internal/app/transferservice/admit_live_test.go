@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"sync"
 	"sync/atomic"
@@ -88,6 +89,7 @@ func (nd *node) transfersOf(t *testing.T, with seams) *transferservice.Transfers
 		Accounts:     postgres.NewAccountRepo(nd.worker),
 		Materials:    postgres.NewMaterialRepo(nd.worker),
 		Certificates: postgres.NewCertificateRepo(nd.worker),
+		Acceptances:  postgres.NewAcceptanceRepo(nd.worker),
 		Histories:    postgres.NewHistoryRepo(nd.worker),
 		Recorder:     nd.histories(t),
 		Tries:        postgres.NewTransferRepo(nd.worker),
@@ -363,6 +365,97 @@ func TestAKeptHolderAdmitsATryWithRoleKept(t *testing.T) {
 	require.Equal(t, made.vaultID(), stored.VaultID)
 	require.True(t, stored.ExpiresAt.Equal(time.UnixMilli(manifest.ExpiresAtUnixMs)), "the try ends with the window")
 	require.Nil(t, stored.Attestation)
+}
+
+// raiseMark raises the node's acceptance of the world's account to keyEpoch
+// in one unit after the vault lock, as a writer of the row does, leaving its
+// certificate rows as they are.
+func (w world) raiseMark(t *testing.T, keyEpoch uint64) {
+	t.Helper()
+
+	signed := []byte(fmt.Sprintf("acceptance of %s at %d", w.account.ID, keyEpoch))
+	raised := false
+
+	require.NoError(t, postgres.NewManager(w.live.worker).DoOutermost(t.Context(), func(ctx context.Context) error {
+		_, _, err := postgres.NewVaultRepo(w.live.worker).GetLockByVaultID(ctx, w.vaultID())
+		if err != nil {
+			return err
+		}
+
+		raised, err = postgres.NewAcceptanceRepo(w.live.worker).Raise(ctx, account.Acceptance{
+			AccountID: w.account.ID, VaultID: w.vaultID(), KeyEpoch: keyEpoch,
+			CertificateHash: artifact.Hash([]byte(fmt.Sprintf("certificate of %s at %d", w.account.ID, keyEpoch))),
+			Bytes:           signed, Hash: artifact.Hash(signed), AcceptedAt: time.Now().UTC(),
+		})
+
+		return err
+	}))
+	require.True(t, raised, "the mark was not raised")
+}
+
+// The mark of an account the node holds is its acceptance row's key epoch,
+// not the greatest epoch among its certificates: with the row raised above
+// the only certificate, the window starts above the row. A node whose row
+// stands at its certificate admits the window above the base as before.
+func TestTheMarkIsReadFromTheAcceptanceRow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("raised above the certificates", func(t *testing.T) {
+		t.Parallel()
+
+		made := keptHolderWorld(t)
+		made.raiseMark(t, 5)
+		transfers := made.live.transfers(t)
+
+		for _, epoch := range []uint64{5, 22} {
+			requireRefused(t, admitManifest(t, transfers, manifestDoor(made.manifest(epoch), 0)),
+				transfer.ReasonEpochRefused)
+		}
+
+		for _, epoch := range []uint64{6, 21} {
+			outcome := admitManifest(t, transfers, manifestDoor(made.manifest(epoch), 0))
+			require.Nil(t, outcome.Refusal, "the key epoch %d was refused", epoch)
+			require.NotNil(t, outcome.KeyAttestation)
+		}
+	})
+
+	t.Run("at the certificate", func(t *testing.T) {
+		t.Parallel()
+
+		made := keptHolderWorld(t)
+		transfers := made.live.transfers(t)
+
+		row, found, err := postgres.NewAcceptanceRepo(made.live.worker).Get(t.Context(), made.account.ID)
+		require.NoError(t, err)
+		require.True(t, found, "the world stores no acceptance row")
+		require.Zero(t, row.KeyEpoch, "the acceptance row does not stand at the certificate")
+
+		for epoch := uint64(1); epoch <= account.TransferEpochWindow; epoch++ {
+			outcome := admitManifest(t, transfers, manifestDoor(made.manifest(epoch), 0))
+			require.Nil(t, outcome.Refusal, "the key epoch %d was refused", epoch)
+		}
+
+		requireRefused(t, admitManifest(t, transfers, manifestDoor(made.manifest(account.TransferEpochWindow+1), 0)),
+			transfer.ReasonEpochRefused)
+	})
+}
+
+// A node that holds only the account's history reads its mark from its
+// acceptance row as well, though it holds no account row.
+func TestANodeWithoutStateReadsItsMarkFromItsRowToo(t *testing.T) {
+	t.Parallel()
+
+	made := newHolderWorld(t)
+	made.raiseMark(t, 4)
+	transfers := made.live.transfers(t)
+
+	requireRefused(t, admitManifest(t, transfers, manifestDoor(made.manifest(4), 0)), transfer.ReasonEpochRefused)
+
+	for _, epoch := range []uint64{5, 20} {
+		requireAnswersNothing(t, admitManifest(t, transfers, manifestDoor(made.manifest(epoch), 0)), "")
+	}
+
+	requireRefused(t, admitManifest(t, transfers, manifestDoor(made.manifest(21), 0)), transfer.ReasonEpochRefused)
 }
 
 // A newcomer that holds only the account's history admits a try with role

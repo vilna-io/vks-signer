@@ -16,27 +16,14 @@ import (
 	"github.com/vilna-io/vks-signer/internal/domain/account"
 )
 
-// The mark is the greatest key epoch the node accepted a certificate of, and
-// a node that accepted none has no mark. A negative epoch cannot come from a
-// column that stores a uint64 key epoch, so it is a defect of the storage and
-// never read as a mark.
-func TestMarkOfIsTheGreatestAcceptedEpoch(t *testing.T) {
+// The mark is the key epoch of the node's acceptance row, and a node that
+// accepted nothing has no mark.
+func TestTheMarkIsTheKeyEpochOfTheAcceptanceRow(t *testing.T) {
 	t.Parallel()
 
-	mark, err := account.MarkOf(nil)
-	require.NoError(t, err)
-	require.False(t, mark.Valid, "no accepted epoch gives no mark")
-
-	mark, err = account.MarkOf([]int64{0})
-	require.NoError(t, err)
-	require.Equal(t, null.From(uint64(0)), mark)
-
-	mark, err = account.MarkOf([]int64{0, 3, 1})
-	require.NoError(t, err)
-	require.Equal(t, null.From(uint64(3)), mark)
-
-	_, err = account.MarkOf([]int64{0, -1, 3})
-	require.Error(t, err)
+	require.False(t, account.MarkOf(nil).Valid, "no acceptance row gives no mark")
+	require.Equal(t, null.From(uint64(0)), account.MarkOf(&account.Acceptance{KeyEpoch: 0}))
+	require.Equal(t, null.From(uint64(5)), account.MarkOf(&account.Acceptance{KeyEpoch: 5}))
 }
 
 // A transfer names a key epoch above both the base's and the mark, at most

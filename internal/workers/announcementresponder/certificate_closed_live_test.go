@@ -82,6 +82,9 @@ func TestDelayedDraftCertificateForClosedAccountIsRefusedWithoutAcceptance(t *te
 	})
 	ceremonies := accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      manager,
+		Outermost:    manager,
+		Vaults:       postgres.NewVaultRepo(handle),
+		Acceptances:  postgres.NewAcceptanceRepo(handle),
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(handle),
 		Attempts:     attempts,

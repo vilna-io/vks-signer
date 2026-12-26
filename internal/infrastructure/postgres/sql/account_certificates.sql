@@ -26,10 +26,3 @@ SELECT *
 FROM account_certificates
 WHERE account_id = sqlc.arg('account_id')
   AND key_epoch = sqlc.arg('key_epoch');
-
--- The key epochs of the node's own certificates of one account, in order.
--- name: AccountCertificateSelectKeyEpochs :many
-SELECT key_epoch
-FROM account_certificates
-WHERE account_id = sqlc.arg('account_id')
-ORDER BY key_epoch;

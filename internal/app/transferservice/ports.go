@@ -73,9 +73,8 @@ type Materials interface {
 	) (*account.Material, bool, error)
 }
 
-// Certificates reads the node's own certificates of an account it holds:
-// the one of a key epoch, false when there is none, and the key epochs of
-// all of them, every one carrying the node's acceptance.
+// Certificates reads the node's own certificate of an account it holds at a
+// key epoch; false when there is none.
 //
 // Implemented by internal/infrastructure/postgres.CertificateRepo.
 type Certificates interface {
@@ -84,7 +83,14 @@ type Certificates interface {
 		accountID ids.AccountID,
 		keyEpoch int64,
 	) (*account.Certificate, bool, error)
-	AcceptedKeyEpochs(ctx context.Context, accountID ids.AccountID) ([]int64, error)
+}
+
+// Acceptances reads the node's acceptance of an account at its mark, with or
+// without an account row; false when it accepted none.
+//
+// Implemented by internal/infrastructure/postgres.AcceptanceRepo.
+type Acceptances interface {
+	Get(ctx context.Context, accountID ids.AccountID) (*account.Acceptance, bool, error)
 }
 
 // Settings reads the node's settings, as they stand or under their row lock
@@ -268,12 +274,12 @@ type Auditor interface {
 	) (*audit.Event, error)
 }
 
-// HistoryStore keeps the final certificates of accounts the node holds no
-// state of, one per account and key epoch. Put runs inside the caller's
-// unit, after the vault lock, and reports false when the account already has
-// a row for the epoch, which stays as it was stored. Greatest reads the row
-// with the greatest key epoch, and ByHash the row of a certificate hash;
-// false when the account has none.
+// HistoryStore keeps the final certificates of accounts, held or not, that
+// the node verified on its chain, one per account and key epoch. Put runs
+// inside the caller's unit, after the vault lock, and reports false when the
+// account already has a row for the epoch, which stays as it was stored.
+// Greatest reads the row with the greatest key epoch, and ByHash the row of
+// a certificate hash; false when the account has none.
 //
 // Implemented by internal/infrastructure/postgres.HistoryRepo.
 type HistoryStore interface {

@@ -355,8 +355,8 @@ func (*World) Settle(t *testing.T, party *Party, maxAccounts int) {
 	require.NoError(t, settings.SetMaxAccounts(t.Context(), maxAccounts, time.Now().UTC()))
 }
 
-// Histories composes party's history of accounts it holds no state of over
-// its database under the signer process's role.
+// Histories composes party's history of accounts over its database under
+// the signer process's role.
 func (*World) Histories(t *testing.T, party *Party) *transferservice.Histories {
 	t.Helper()
 
@@ -364,7 +364,6 @@ func (*World) Histories(t *testing.T, party *Party) *transferservice.Histories {
 		Manager:   postgres.NewManager(party.Worker),
 		Vaults:    postgres.NewVaultRepo(party.Worker),
 		Versions:  postgres.NewVaultVersionRepo(party.Worker),
-		Accounts:  postgres.NewAccountRepo(party.Worker),
 		Histories: postgres.NewHistoryRepo(party.Worker),
 		Signer:    party.Custodian,
 		Chains:    Chains(),
@@ -389,6 +388,7 @@ func (w *World) TransfersParams(t *testing.T, party *Party) transferservice.Tran
 		Accounts:     postgres.NewAccountRepo(party.Worker),
 		Materials:    postgres.NewMaterialRepo(party.Worker),
 		Certificates: postgres.NewCertificateRepo(party.Worker),
+		Acceptances:  postgres.NewAcceptanceRepo(party.Worker),
 		Histories:    postgres.NewHistoryRepo(party.Worker),
 		Recorder:     w.Histories(t, party),
 		Tries:        postgres.NewTransferRepo(party.Worker),

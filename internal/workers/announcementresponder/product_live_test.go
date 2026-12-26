@@ -347,6 +347,9 @@ func newLiveSigner(t *testing.T, hub *relayhubtest.Hub, name string) *liveSigner
 
 	self.ceremonies = accountservice.NewCeremonies(accountservice.CeremoniesParams{
 		Manager:      manager,
+		Outermost:    manager,
+		Vaults:       postgres.NewVaultRepo(handle),
+		Acceptances:  postgres.NewAcceptanceRepo(handle),
 		Accounts:     accounts,
 		Epochs:       postgres.NewEpochRepo(handle),
 		Attempts:     attemptRepo,
@@ -939,6 +942,15 @@ func (l *liveVault) activate(t *testing.T) {
 			require.True(t, inserted)
 
 			certificate := artifact.Hash(certificateBytes)
+
+			// Every certificate row stands with its acceptance row, as the
+			// acceptance stores them together.
+			raised, err := postgres.NewAcceptanceRepo(signer.handle).Raise(ctx, account.Acceptance{
+				AccountID: accountID, VaultID: projection.VaultID, KeyEpoch: 0,
+				CertificateHash: certificate, Bytes: certificateBytes, Hash: certificate, AcceptedAt: productNow(),
+			})
+			require.NoError(t, err)
+			require.True(t, raised)
 
 			projection.State = account.StateActive
 			projection.PublicKey = material.PublicKey

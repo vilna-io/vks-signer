@@ -9,8 +9,8 @@ one-shot migrator before starting the worker and API.
 
 | Connection | Stable NOLOGIN capability | Operations |
 | --- | --- | --- |
-| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Reads the public columns of recovery keys and verified announcements, backup accounts, rounds and their key sets, and which copies are held by hash. Cannot read `key_material`, a sealed recovery key, an announcement's bytes, a copy's bytes or the backup pins, and has no privilege on the transfer tables (`account_history`, `transfer_tries`, `transfer_answers`, `restored_shares`, `own_public_shares`, `transfer_self_tests`, `transfer_self_test_counts`). |
-| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, stores once the acceptances of a vault's first version, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. For transfers it stores the history of accounts it holds no state of, stores, replaces and deletes transfer tries and writes and clears their restore and key attestations, stores the issuer's answers, stores and deletes restored shares, caches its own public share of an account and key epoch, adopts the self-tests of tries and moves them through their lifecycle, and takes, starts again and deletes their counts. Cannot insert or update manager verdicts or revocations, update or delete a recovery key, delete a history row, an answer or a self-test on its own, update an answer or a restored share, or rewrite or delete a cached own public share. |
+| Management API | `vks_signer_api` | Read public signer state; write manager verdicts, local settings and pairing; append audit events; own local auth settings, users, sessions and encrypted TOTP. Reads the public columns of recovery keys and verified announcements, backup accounts, rounds and their key sets, and which copies are held by hash. Cannot read `key_material`, a sealed recovery key, an announcement's bytes, a copy's bytes or the backup pins, and has no privilege on the transfer tables (`account_history`, `transfer_tries`, `transfer_answers`, `restored_shares`, `own_public_shares`, `transfer_self_tests`, `transfer_self_test_counts`) or on `account_acceptances`. |
+| Signer | `vks_signer_signer` | Read key material; write announcements, ceremony state, signing results and the Hub support record. For later vault versions it stores and moves versions, inserts their invitations and writes the node's own rejection, the expiry and the expiry notice on them, records how far a vault's chain reaches, the node's seat and the restore mark, creates, replaces the first version of and deletes undecided joining vaults, stores once the acceptances of a vault's first version, records known and removed participants, conflicts and acceptances known only by hash, holds lineages, and deletes the removal records and own rejections it may clear or evict. Stores the node's recovery keys and the announcements it verified, backup accounts, rounds with their key sets, the verified copies and the pins, and deletes rounds and copies it no longer keeps. Stores and raises the node's acceptance row of each account. For transfers it stores the history of accounts it verified, held or not, stores, replaces and deletes transfer tries and writes and clears their restore and key attestations, stores the issuer's answers, stores and deletes restored shares, caches its own public share of an account and key epoch, adopts the self-tests of tries and moves them through their lifecycle, and takes, starts again and deletes their counts. Cannot insert or update manager verdicts or revocations, delete an acceptance row or move it to another vault, update or delete a recovery key, delete a history row, an answer or a self-test on its own, update an answer or a restored share, or rewrite or delete a cached own public share. |
 | Migrator | None | DDL and migration ledger, with ownership of the application objects it creates. Never supplied to runtime. |
 
 The [owning migrations](https://github.com/vilna-io/vks-signer/blob/main/database/postgres/migrations/000001_initialize_postgres_baseline.up.sql)
@@ -214,7 +214,7 @@ shows a transfer only through the `restore_part_issued`, `share_restored` and
 `account_refused_max_accounts` events it lists from `audit_events`.
 
 Migration 000033 adds `account_history`, the final certificates of accounts
-the node holds no state of, one row per account and key epoch with the
+the node verified on its own chain, whether or not it holds them, one row per account and key epoch with the
 vault, the version hash and the certificate with every holder's acceptance.
 Its primary key `(account_id, key_epoch)` serves the read of an account's
 row of the greatest key epoch, and a certificate hash is stored once. The
@@ -304,8 +304,32 @@ hash of the `restore_part_issued`, `share_restored`,
 serves the check that appends each of these facts once. Its down restores
 the earlier index; an index holds no data.
 
+Migration 000040 adds `account_acceptances`, the node's acceptance of each
+account at its mark ([the account
+certificate](overview.md#the-account-certificate)): one row per account (the
+primary key) with the account's vault, the key epoch of the mark, the hash of
+the certificate the node accepted there, the signed acceptance it answers for
+it (1 to 2048 bytes) and that acceptance's hash. The row references `vaults`
+(`ON DELETE RESTRICT`) and not `accounts`, so that the vault can be locked
+without an account row. Named checks hold the key epoch to 0 or more and both
+hashes to the `sha256:` form. The migration fills one row for each account
+that has an `account_certificates` row, from its row of the greatest key
+epoch; an account without one is not certified yet, so the node has accepted
+nothing for it, and its row is written with its first acceptance. The signer
+capability has SELECT, INSERT and UPDATE of every column but `account_id` and
+`vault_id`, with no DELETE; the API capability has no privilege on the table.
+Every writer stores a certificate row and its acceptance row together, so the
+node answers a certificate row without one as its own storage failure; only a
+previous build run on this schema, which [going
+back](release.md#upgrading-to-share-restore) rules out and gives the recovery
+for, could leave one. Its down refuses while an acceptance row is not a copy
+of an `account_certificates` row of the same account, key epoch and certificate
+hash, and otherwise drops the table. A refused down leaves the ledger dirty
+one version below the schema; [the release
+notes](release.md#upgrading-to-share-restore) give the recovery.
+
 Where the bundled update script is not used, upgrade to migrations 000033 to
-000039 the same way: stop the API and the signer, apply the migrations,
+000040 the same way: stop the API and the signer, apply the migrations,
 start the signer, then the API.
 
 Owners use `GET /v1/settings/rpc-sources` and full replacement/idempotent deletion

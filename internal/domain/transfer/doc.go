@@ -2,8 +2,8 @@
 // key to a later version of its vault: the tries the node admitted, the parts
 // it issued as a seat's issuer from an encrypted backup, the shares it
 // restored as a seat's new holder, the final certificates it keeps as the
-// history of accounts it holds no state of, the key attestations it signs for
-// a try, the self-tests it runs for a try with the quorums that may run them,
+// history of accounts, held or not, the key attestations it signs for a
+// try, the self-tests it runs for a try with the quorums that may run them,
 // and the outcomes it answers a hub with.
 //
 // A hub is untrusted and may send anything. Nothing here carries a value the

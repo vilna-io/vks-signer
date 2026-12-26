@@ -273,17 +273,6 @@ func (r *CertificateRepo) GetByAccountIDAndKeyEpoch(
 	return r.decoder.Certificate(row), true, nil
 }
 
-// AcceptedKeyEpochs lists the key epochs of the node's own certificates of
-// the account, in order: every row carries the node's acceptance.
-func (r *CertificateRepo) AcceptedKeyEpochs(ctx context.Context, accountID ids.AccountID) ([]int64, error) {
-	epochs, err := r.sql.AccountCertificateSelectKeyEpochs(ctx, r.Client(ctx), accountID.UUID())
-	if err != nil {
-		return nil, werr.Wrapf(errors.Join(errorz.StorageFailure, err), "listing the account's certificate epochs")
-	}
-
-	return epochs, nil
-}
-
 // CeremonyAttemptRepo persists the Hub-minted ceremony attempts this signer
 // adopted, on the (account, key epoch) axis each attempt runs over.
 type CeremonyAttemptRepo struct {

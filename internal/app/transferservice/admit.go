@@ -34,6 +34,7 @@ type Transfers struct {
 	accounts     AccountReader
 	materials    Materials
 	certificates Certificates
+	acceptances  Acceptances
 	histories    HistoryStore
 	recorder     *Histories
 	tries        TryStore
@@ -60,7 +61,10 @@ type TransfersParams struct {
 	// public share from one when its base records none the node can trust.
 	Materials    Materials
 	Certificates Certificates
-	Histories    HistoryStore
+	// Acceptances are the node's acceptances of accounts, which hold the
+	// mark of each.
+	Acceptances Acceptances
+	Histories   HistoryStore
 	// Recorder keeps the certificate a request carries as the history of an
 	// account the node holds no state of, when that is the try's base.
 	Recorder *Histories
@@ -112,6 +116,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		{p.Accounts == nil, needsAccountReader},
 		{p.Materials == nil, needsShareReader},
 		{p.Certificates == nil, needsCertificateReader},
+		{p.Acceptances == nil, "the acceptance reader"},
 		{p.Histories == nil, needsHistoryStore},
 		{p.Recorder == nil, "the history recorder"},
 		{p.Tries == nil, needsTryStore},
@@ -139,6 +144,7 @@ func NewTransfers(p TransfersParams) (*Transfers, error) {
 		accounts:     p.Accounts,
 		materials:    p.Materials,
 		certificates: p.Certificates,
+		acceptances:  p.Acceptances,
 		histories:    p.Histories,
 		recorder:     p.Recorder,
 		tries:        p.Tries,
@@ -348,7 +354,7 @@ func (t *Transfers) firstLook(
 		return refused(transfer.ReasonBaseInvalid), nil
 	case transfer.RecordedNotYet:
 		return silenced(transfer.ReasonBaseNotYet), nil
-	case transfer.RecordedStored, transfer.RecordedRepeated, transfer.RecordedHeld:
+	case transfer.RecordedStored, transfer.RecordedRepeated:
 		return t.look(ctx, a, manifest, self)
 	default:
 		return admitted{}, werr.Wrapf(errorz.BackendFailure, "keeping a certificate came to %q", recorded)
@@ -560,7 +566,7 @@ func (t *Transfers) judgeTarget(
 		return signedRefusal(signed, target, found.base), nil
 	}
 
-	reason, err := t.checkEpochs(ctx, a, manifest, found.base, held, found.memory)
+	reason, err := t.checkEpochs(ctx, a, manifest, found.base, found.memory)
 	if err != nil {
 		return admitted{}, err
 	}
@@ -744,7 +750,6 @@ func (t *Transfers) checkEpochs(
 	a Admission,
 	manifest artifacts.AccountManifest,
 	base *artifacts.AccountCertificate,
-	held *account.Account,
 	memory vault.Memory,
 ) (transfer.Reason, error) {
 	targetDepth, _ := memory.ChainIndex(manifest.VaultHash)
@@ -754,7 +759,7 @@ func (t *Transfers) checkEpochs(
 		return transfer.ReasonVersionNotLater, nil
 	}
 
-	mark, err := t.mark(ctx, held)
+	mark, err := t.mark(ctx, a.AccountID)
 	if err != nil {
 		return "", err
 	}
@@ -775,24 +780,21 @@ func (t *Transfers) checkEpochs(
 	return "", nil
 }
 
-// mark is the node's mark of an account it holds; absent for one it holds
-// no row of.
-func (t *Transfers) mark(ctx context.Context, held *account.Account) (null.Null[uint64], error) {
-	if held == nil {
+// mark is the node's mark of the account, read from its acceptance row
+// whether or not the node holds the account; absent when it accepted none.
+// The row rises only under the vault row lock, which the storing unit holds
+// when it judges again.
+func (t *Transfers) mark(ctx context.Context, accountID ids.AccountID) (null.Null[uint64], error) {
+	stored, found, err := t.acceptances.Get(ctx, accountID)
+	if err != nil {
+		return null.Null[uint64]{}, werr.Wrapf(err, "reading the account's acceptance")
+	}
+
+	if !found {
 		return null.Null[uint64]{}, nil
 	}
 
-	epochs, err := t.certificates.AcceptedKeyEpochs(ctx, held.AccountID)
-	if err != nil {
-		return null.Null[uint64]{}, werr.Wrapf(err, "reading the account's accepted epochs")
-	}
-
-	mark, err := account.MarkOf(epochs)
-	if err != nil {
-		return null.Null[uint64]{}, werr.Wrapf(err, "reading the account's mark")
-	}
-
-	return mark, nil
+	return account.MarkOf(stored), nil
 }
 
 // tryOf is the try the judgement admits. The node keeps its seat's share

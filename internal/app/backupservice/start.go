@@ -90,9 +90,9 @@ func refusalOf(err error) (backup.Refusal, error) {
 // nothing is recomputed. Otherwise:
 //
 //  1. in one consistent read, judge the frame: the node's current final
-//     version under the frame's hash, its seat and membership, the round id
-//     and the limit of unconfirmed rounds, the account certificate, the key
-//     set it builds itself, its own entry and every other holder's
+//     version under the frame's hash, its seat and membership, the round id,
+//     the account certificate and the limit of unconfirmed rounds under it,
+//     the key set it builds itself, its own entry and every other holder's
 //     announcement against the newest the node saw from it;
 //  2. outside any unit, when it publishes: open its share (the custody
 //     gate), encrypt it to the set (the library gate), zero it and sign the
@@ -266,6 +266,11 @@ func (r *Rounds) store(
 	}
 
 	err = r.startCertificateStill(ctx, frame.AccountID, look)
+	if err != nil {
+		return err
+	}
+
+	err = r.underRoundLimit(ctx, frame.AccountID, look.current.VaultHash, look.certificateHash)
 	if err != nil {
 		return err
 	}

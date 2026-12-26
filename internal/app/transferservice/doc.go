@@ -1,7 +1,8 @@
 // Package transferservice runs the node's side of transfers of an existing
 // account's key to a later version of its vault, in the worker. Histories
-// keeps the final certificates of accounts the node holds no state of, as
-// the base a later transfer of such an account to this node starts from.
+// keeps the final certificates of accounts, held or not, that the node
+// verified on its chain: the base a later transfer to this node of an
+// account it holds no state of starts from.
 // Transfers admits a try of a transfer: one per account and key epoch, with
 // the node's role in it, counted against the node's account limit when the
 // node holds no row of the account, and drops a try at the hub's abort that
@@ -34,9 +35,12 @@
 // meanwhile. A unit takes its locks in one order: the vault row, the
 // settings row, the try rows by ascending key epoch, then the leaf rows of
 // a try -- the self-test count, the cache of the node's own public shares
-// and the self-tests -- and the audit chain. A unit that moves a self-test
-// through its life locks that self-test's row alone. A kept holder's own public
-// share is cached in a unit of its own as soon as it is read, so a try that
+// and the self-tests -- and the audit chain. No unit here locks an
+// acceptance row: the mark is read from it without a lock, and every writer
+// raises it under the vault row lock, so the storing unit judges again on
+// the mark as it stands. A unit that moves a self-test through its life
+// locks that self-test's row alone. A kept holder's own public share is
+// cached in a unit of its own as soon as it is read, so a try that
 // ends meanwhile leaves it cached; the key attestation is signed outside any
 // unit, and its unit locks the vault row and then the try row and judges the
 // try, the node's standing and the base again before it stores. No unit

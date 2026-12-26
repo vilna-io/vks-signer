@@ -376,28 +376,49 @@ func TestDeleteStartedRemovesOnlyTheStartedRound(t *testing.T) {
 }
 
 // The bound on unconfirmed rounds counts every stored attested round of one
-// version, older or newer than a confirmed one: neither a started nor a
-// confirmed round, nor another version's.
-func TestCountUnconfirmedCountsEveryAttestedRoundOfTheVersion(t *testing.T) {
+// version and one certificate, older or newer than a confirmed one: neither
+// a started nor a confirmed round, nor one of another version or of another
+// certificate.
+func TestCountUnconfirmedCountsTheAttestedRoundsOfAVersionAndACertificate(t *testing.T) {
 	t.Parallel()
 
 	store := newBackupStore(t)
 	fixture := store.backupAccount(t, store.acceptedVault(t))
 	current := hashOf("version one")
 	previous := hashOf("version zero")
+	certificate := fixture.started(roundAt(1), current).CertificateHash
+	left := hashOf("left certificate " + fixture.account.String())
 
 	fixture.attested(t, roundAt(1), current, "a-seat")
 	fixture.attested(t, roundAt(2), current, "a-seat")
 	fixture.confirm(t, roundAt(2))
 	fixture.attested(t, roundAt(3), current, "a-seat")
 	fixture.attested(t, roundAt(4), previous, "a-seat")
-	fixture.attested(t, roundAt(5), current, "a-seat")
+	fixture.attestedUnder(t, roundAt(5), current, left, "a-seat")
 	fixture.attested(t, roundAt(6), current, "a-seat")
-	fixture.start(t, roundAt(7), current)
+	fixture.attested(t, roundAt(7), current, "a-seat")
+	fixture.start(t, roundAt(8), current)
 
-	counted, err := store.backups.CountUnconfirmed(t.Context(), fixture.account, current)
+	counted, err := store.backups.CountUnconfirmed(t.Context(), fixture.account, current, certificate)
 	require.NoError(t, err)
-	require.Equal(t, int64(4), counted, "rounds 1, 3, 5 and 6")
+	require.Equal(t, int64(4), counted, "rounds 1, 3, 6 and 7")
+
+	counted, err = store.backups.CountUnconfirmed(t.Context(), fixture.account, current, left)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), counted, "round 5")
+}
+
+// attestedUnder starts a round under certificateHash and attests the given
+// seats' copies.
+func (f *accountRounds) attestedUnder(
+	t *testing.T, roundID ids.RoundID, vaultHash, certificateHash string, seats ...string,
+) {
+	t.Helper()
+
+	round := f.started(roundID, vaultHash)
+	round.CertificateHash = certificateHash
+	f.do(t, func(ctx context.Context) error { return f.store.backups.InsertRound(ctx, round) })
+	f.attest(t, roundID, seats...)
 }
 
 func (f *accountRounds) deleteOlder(t *testing.T, roundID ids.RoundID, seats ...string) int64 {

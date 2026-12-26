@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/artifacts"
 
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/auth"
 	"github.com/vilna-io/vks-signer/internal/domain/backup"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
@@ -306,9 +307,11 @@ func backupUnitBound(handle postgres.Handle, vaultID ids.VaultID, now time.Time)
 }
 
 // transferUnitBound lists the transfer methods that lock a try or write one
-// or its answers: each one runs inside the caller's unit.
+// or its answers, and the lock and the raise of an acceptance row: each one
+// runs inside the caller's unit.
 func transferUnitBound(handle postgres.Handle, now time.Time) []unitBound {
 	tries := postgres.NewTransferRepo(handle)
+	acceptances := postgres.NewAcceptanceRepo(handle)
 	accountID := ids.AccountID(uuid.Must(uuid.NewV7()))
 	attemptID := ids.AttemptID(uuid.Must(uuid.NewV7()))
 
@@ -324,5 +327,9 @@ func transferUnitBound(handle postgres.Handle, now time.Time) []unitBound {
 			_, _ = tries.Attest(ctx, accountID, 1, attemptID, transfer.Signed{}, now)
 		}},
 		{"TransferRepo.PutAnswer", func(ctx context.Context) { _, _ = tries.PutAnswer(ctx, transfer.Answer{}) }},
+		{"AcceptanceRepo.GetLock", func(ctx context.Context) { _, _, _ = acceptances.GetLock(ctx, accountID) }},
+		{"AcceptanceRepo.Raise", func(ctx context.Context) {
+			_, _ = acceptances.Raise(ctx, account.Acceptance{AccountID: accountID})
+		}},
 	}
 }

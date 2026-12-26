@@ -459,13 +459,15 @@ func accountsLosingSigning(
 //   - an account the node holds is judged under the version its manifest
 //     names; a version the memory does not hold fails the call, as for
 //     signing;
-//   - an account the node does not hold is judged under the version the
-//     certificate of its confirmed rounds names. Every one of those rounds
-//     must have run under the same certificate (by its stored hash), and
-//     the newest one's file must be that certificate: rounds that disagree,
-//     a round stored without its file, a file that does not decode, is not
-//     the certificate its round names, names another account or a version
-//     the memory does not hold fail the call;
+//   - an account the node does not hold is judged under the version of the
+//     certificate it would take as current (account.CurrentOf) among the
+//     certificates its confirmed rounds ran under. Each certificate's file
+//     must decode, be the certificate its rounds name by hash and name the
+//     account, and its version must lie on the node's chain: a round stored
+//     without its file, a file that fails any of these, and two different
+//     certificates at one key epoch fail the call. No certificate is
+//     verified again: each was verified as final on the node's chain when
+//     its round started;
 //   - a round whose version the memory does not hold fails the call; one
 //     whose version is not a final version of the chain fails it too (the
 //     core refuses it). A round that ran under a final version later than
@@ -487,7 +489,7 @@ func (r *invitationReader) accountsLosingRestorability(
 
 	chain, later, follows := chainBefore(memory, proposed)
 
-	accounts, err := restorabilityAccounts(manifests, held, facts.rounds, later)
+	accounts, err := restorabilityAccounts(memory, manifests, held, facts.rounds, later)
 	if err != nil {
 		return nil, err
 	}
@@ -545,8 +547,8 @@ func chainBefore(
 // do not count. Each case it refuses is listed on
 // accountsLosingRestorability.
 func restorabilityAccounts(
-	manifests map[string]artifacts.VaultManifest, held []*account.Account, rounds []backup.ConfirmedRound,
-	later map[string]struct{},
+	memory vault.Memory, manifests map[string]artifacts.VaultManifest, held []*account.Account,
+	rounds []backup.ConfirmedRound, later map[string]struct{},
 ) ([]backup.RestorabilityAccount, error) {
 	roundsOf, order := roundsByAccount(rounds)
 	accounts := make([]backup.RestorabilityAccount, 0, len(held)+len(order))
@@ -567,7 +569,7 @@ func restorabilityAccounts(
 			continue
 		}
 
-		own, err := certifiedVersion(manifests, accountID, roundsOf[accountID])
+		own, err := certifiedVersion(memory, manifests, accountID, roundsOf[accountID])
 		if err != nil {
 			return nil, err
 		}
@@ -656,67 +658,126 @@ func restorableRounds(
 	return placed, nil
 }
 
-// newestOfOneCertificate is the newest of an account's confirmed rounds,
-// once every round is known to carry a certificate file and to name the same
-// certificate by hash. rounds is not empty.
-func newestOfOneCertificate(accountID ids.AccountID, rounds []backup.ConfirmedRound) (backup.ConfirmedRound, error) {
-	newest := rounds[0]
-
-	for _, round := range rounds {
-		if len(round.CertificateFile) == 0 {
-			return newest, werr.Wrapf(errorz.StorageFailure,
-				"backup round %s of account %s, which this signer does not hold, has no certificate file",
-				round.RoundID, accountID)
-		}
-
-		if round.CertificateHash != newest.CertificateHash {
-			return newest, werr.Wrapf(errorz.StorageFailure,
-				"the confirmed backup rounds of account %s ran under different certificates", accountID)
-		}
-
-		if round.RoundID.Compare(newest.RoundID) > 0 {
-			newest = round
-		}
-	}
-
-	return newest, nil
-}
-
-// certifiedVersion is the version an account the node does not hold was
-// made under, as the certificate its confirmed rounds ran under names it.
-// rounds is not empty. Every round must name the same certificate by hash;
-// the newest round's file is decoded and must be that certificate.
+// certifiedVersion is the version an account the node does not hold is
+// judged under: the version of the certificate the node would take as
+// current (account.CurrentOf) among the certificates its confirmed rounds
+// ran under, each placed on the node's chain by its version. rounds is not
+// empty. The rounds are grouped by the certificate hash they name, and one
+// file of each group is decoded; every round must carry a file. The read
+// verifies no certificate: each was verified as final on the node's chain
+// when its round started.
 func certifiedVersion(
-	manifests map[string]artifacts.VaultManifest, accountID ids.AccountID, rounds []backup.ConfirmedRound,
+	memory vault.Memory, manifests map[string]artifacts.VaultManifest, accountID ids.AccountID,
+	rounds []backup.ConfirmedRound,
 ) (artifacts.VaultManifest, error) {
 	var none artifacts.VaultManifest
 
-	newest, err := newestOfOneCertificate(accountID, rounds)
+	files, err := certificateFiles(accountID, rounds)
 	if err != nil {
 		return none, err
 	}
 
-	certificate, err := artifacts.DecodeAccountCertificateFile(newest.CertificateFile)
+	states := make([]account.CertifiedState, 0, len(files))
+	versions := make(map[string]string, len(files))
+
+	for _, round := range files {
+		state, vaultHash, placeErr := placedCertificate(memory, accountID, round)
+		if placeErr != nil {
+			return none, placeErr
+		}
+
+		states = append(states, state)
+		versions[state.CertificateHash] = vaultHash
+	}
+
+	current, err := account.CurrentOf(states)
 	if err != nil {
-		return none, werr.Wrapf(errorz.StorageFailure,
-			"the certificate file of backup round %s of account %s does not decode", newest.RoundID, accountID)
+		return none, werr.Wrapf(errors.Join(errorz.StorageFailure, err),
+			"the certificates the confirmed backup rounds of account %s ran under do not order", accountID)
 	}
 
-	if certificate.Hash() != newest.CertificateHash {
-		return none, werr.Wrapf(errorz.StorageFailure,
-			"the certificate file of backup round %s is not the certificate the round ran under", newest.RoundID)
-	}
-
-	if ids.AccountID(certificate.AccountID) != accountID {
-		return none, werr.Wrapf(errorz.StorageFailure,
-			"the certificate file of backup round %s names another account than %s", newest.RoundID, accountID)
-	}
-
-	own, ok := manifests[certificate.VaultHash]
+	own, ok := manifests[versions[current.CertificateHash]]
 	if !ok {
 		return none, werr.Wrapf(errors.Join(errorz.BackendFailure, vault.ErrIncompleteMemory),
-			"the vault version account %s was made under is not stored", accountID)
+			"the vault version account %s is judged under is not stored", accountID)
 	}
 
 	return own, nil
+}
+
+// certificateFiles is one round of each certificate an account's confirmed
+// rounds name by hash, the newest of them, in the order the certificates
+// first appear. Every round must carry a certificate file.
+func certificateFiles(accountID ids.AccountID, rounds []backup.ConfirmedRound) ([]backup.ConfirmedRound, error) {
+	newest := make(map[string]int, len(rounds))
+	files := make([]backup.ConfirmedRound, 0, len(rounds))
+
+	for _, round := range rounds {
+		if len(round.CertificateFile) == 0 {
+			return nil, werr.Wrapf(errorz.StorageFailure,
+				"backup round %s of account %s, which this signer does not hold, has no certificate file",
+				round.RoundID, accountID)
+		}
+
+		index, seen := newest[round.CertificateHash]
+		if !seen {
+			newest[round.CertificateHash] = len(files)
+			files = append(files, round)
+
+			continue
+		}
+
+		if round.RoundID.Compare(files[index].RoundID) > 0 {
+			files[index] = round
+		}
+	}
+
+	return files, nil
+}
+
+// placedCertificate decodes the certificate file of round and places it on
+// the node's chain: it must decode, be the certificate the round names by
+// hash and name the account, and its version must lie on the chain. It
+// returns the certificate's state and the hash of its version.
+//
+// The chain is read through memory.ChainIndex, which places nothing while
+// the memory has no current final version. A vault with confirmed rounds
+// always has one on storage the memory understands: the backup service
+// starts and confirms a round only under the node's current final version,
+// an accepted or joined vault row keeps its state, its chain never shortens
+// and a final version keeps its status (the vault table's transitions and
+// the guards of vaults and vault_versions). A memory without one is storage
+// the node does not understand, and the read fails rather than list fewer
+// accounts.
+func placedCertificate(
+	memory vault.Memory, accountID ids.AccountID, round backup.ConfirmedRound,
+) (account.CertifiedState, string, error) {
+	var none account.CertifiedState
+
+	certificate, err := artifacts.DecodeAccountCertificateFile(round.CertificateFile)
+	if err != nil {
+		return none, "", werr.Wrapf(errorz.StorageFailure,
+			"the certificate file of backup round %s of account %s does not decode", round.RoundID, accountID)
+	}
+
+	if certificate.Hash() != round.CertificateHash {
+		return none, "", werr.Wrapf(errorz.StorageFailure,
+			"the certificate file of backup round %s is not the certificate the round ran under", round.RoundID)
+	}
+
+	if ids.AccountID(certificate.AccountID) != accountID {
+		return none, "", werr.Wrapf(errorz.StorageFailure,
+			"the certificate file of backup round %s names another account than %s", round.RoundID, accountID)
+	}
+
+	index, onChain := memory.ChainIndex(certificate.VaultHash)
+	if !onChain {
+		return none, "", werr.Wrapf(errorz.StorageFailure,
+			"the certificate of backup round %s of account %s names a vault version off this signer's chain",
+			round.RoundID, accountID)
+	}
+
+	return account.CertifiedState{
+		CertificateHash: round.CertificateHash, KeyEpoch: certificate.KeyEpoch, ChainIndex: index,
+	}, certificate.VaultHash, nil
 }

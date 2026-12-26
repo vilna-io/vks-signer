@@ -13,6 +13,7 @@ var (
 	_ AccountReader     = (*postgres.AccountRepo)(nil)
 	_ Materials         = (*postgres.MaterialRepo)(nil)
 	_ Certificates      = (*postgres.CertificateRepo)(nil)
+	_ Acceptances       = (*postgres.AcceptanceRepo)(nil)
 	_ Settings          = (*postgres.SettingsRepo)(nil)
 	_ TryStore          = (*postgres.TransferRepo)(nil)
 	_ OwnShares         = (*postgres.OwnShareRepo)(nil)

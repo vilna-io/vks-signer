@@ -28,7 +28,8 @@ import (
 // read; a refusal is returned as a refusal error, with the conflicting
 // announcements it found. The cheap checks on the node's own rows come
 // first; the certificate and the key set are verified only for a frame that
-// passed them.
+// passed them, and the limit of unconfirmed rounds is counted under the
+// certificate the round runs under.
 func (r *Rounds) judge(
 	ctx context.Context, frame pairing.BackupFrame, self domainsigner.Identity, now time.Time,
 ) (started, []announced, error) {
@@ -53,14 +54,9 @@ func (r *Rounds) judge(
 		return none, nil, err
 	}
 
-	certificate, held, err := r.certificateOf(ctx, frame, memory, look.vaultID)
+	certificate, held, err := r.underCertificate(ctx, &look, frame, memory)
 	if err != nil {
 		return none, nil, err
-	}
-
-	look.certificateHash = certificate.Hash()
-	if held == nil {
-		look.certificateFile = certificate.EncodeFile()
 	}
 
 	keys, err := r.keySet(ctx, &look, frame, certificate, self)
@@ -86,8 +82,8 @@ func (r *Rounds) judge(
 }
 
 // admitted judges, on memory, the node's current final version against the
-// frame's hash, its seat in it, the round id and the limit of unconfirmed
-// rounds, and returns the vault and version the round runs under.
+// frame's hash, its seat in it and the round id, and returns the vault and
+// version the round runs under.
 func (r *Rounds) admitted(
 	ctx context.Context, memory vault.Memory, frame pairing.BackupFrame, self ids.SignerID, now time.Time,
 ) (started, error) {
@@ -96,7 +92,7 @@ func (r *Rounds) admitted(
 		return started{}, err
 	}
 
-	err = r.roundAdmitted(ctx, frame, current.VaultID, current.VaultHash, now)
+	err = r.roundAdmitted(ctx, frame, current.VaultID, now)
 	if err != nil {
 		return started{}, err
 	}
@@ -105,6 +101,31 @@ func (r *Rounds) admitted(
 		vaultID: current.VaultID, current: current, certificateHash: "", certificateFile: nil, set: nil,
 		others: nil, publish: publishing{seat: "", material: nil}, own: nil,
 	}, nil
+}
+
+// underCertificate records into look the account certificate the round
+// runs under, keeping its file for a holder without the account, and judges
+// the limit of unconfirmed rounds under it. It returns the certificate and
+// the account row when the node holds the account.
+func (r *Rounds) underCertificate(
+	ctx context.Context, look *started, frame pairing.BackupFrame, memory vault.Memory,
+) (*artifacts.AccountCertificate, *account.Account, error) {
+	certificate, held, err := r.certificateOf(ctx, frame, memory, look.vaultID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	look.certificateHash = certificate.Hash()
+	if held == nil {
+		look.certificateFile = certificate.EncodeFile()
+	}
+
+	err = r.underRoundLimit(ctx, frame.AccountID, look.current.VaultHash, look.certificateHash)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return certificate, held, nil
 }
 
 // keySet builds the round's key set into look and checks the node's own
@@ -162,16 +183,10 @@ func currentFor(memory vault.Memory, vaultHash string, self ids.SignerID) (vault
 }
 
 // roundAdmitted judges the frame's round id against the greatest the node
-// saw for the account, and every attested round of the account and version
-// the node stores against the limit, whatever its order against the newest
-// confirmed one: a confirmed list need not name every seat, and an older
-// attested round keeps the copies of the seats it does not name. Once
-// MaxUnconfirmedRounds attested rounds of the version hold copies, the node
-// takes no further round of that version for the account until one of
-// them is confirmed or left without a copy. An account whose backup record
-// names another vault is refused.
+// saw for the account. An account whose backup record names another vault
+// is refused.
 func (r *Rounds) roundAdmitted(
-	ctx context.Context, frame pairing.BackupFrame, vaultID ids.VaultID, vaultHash string, now time.Time,
+	ctx context.Context, frame pairing.BackupFrame, vaultID ids.VaultID, now time.Time,
 ) error {
 	record, recorded, err := r.backups.Account(ctx, frame.AccountID)
 	if err != nil {
@@ -187,7 +202,23 @@ func (r *Rounds) roundAdmitted(
 		return refuse(reason)
 	}
 
-	unconfirmed, err := r.backups.CountUnconfirmed(ctx, frame.AccountID, vaultHash)
+	return nil
+}
+
+// underRoundLimit judges every attested round of the account, the version
+// and the certificate the round runs under against the limit, whatever its
+// order against the newest confirmed one: a confirmed list need not name
+// every seat, and an older attested round keeps the copies of the seats it
+// does not name. Once MaxUnconfirmedRounds such rounds hold copies, the node
+// takes no further round of that version and certificate for the account
+// until one of them is confirmed or left without a copy. The rounds of a
+// certificate the account left are not counted: a hub supersedes them
+// without a result, so they would refuse every round of the account's
+// certificate for good.
+func (r *Rounds) underRoundLimit(
+	ctx context.Context, accountID ids.AccountID, vaultHash, certificateHash string,
+) error {
+	unconfirmed, err := r.backups.CountUnconfirmed(ctx, accountID, vaultHash, certificateHash)
 	if err != nil {
 		return werr.Wrapf(err, "counting the account's unconfirmed rounds")
 	}

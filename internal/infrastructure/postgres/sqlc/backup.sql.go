@@ -559,20 +559,25 @@ FROM backup_rounds
 WHERE account_id = $1
   AND state = 'attested'
   AND vault_hash = $2
+  AND certificate_hash = $3
 `
 
 type BackupRoundCountUnconfirmedParams struct {
-	AccountID uuid.UUID `db:"account_id"`
-	VaultHash string    `db:"vault_hash"`
+	AccountID       uuid.UUID `db:"account_id"`
+	VaultHash       string    `db:"vault_hash"`
+	CertificateHash string    `db:"certificate_hash"`
 }
 
-// The account's stored attested rounds of one vault version, whatever their
-// order against the newest round the node confirmed: a copy goes only when a
-// newer confirmed round holds a copy of the same seat, so an older attested
-// round may keep copies for good, and every stored one counts. The primary
+// The account's stored attested rounds of one vault version and one account
+// certificate, whatever their order against the newest round the node
+// confirmed: a copy goes only when a newer confirmed round holds a copy of
+// the same seat, so an older attested round may keep copies for good, and
+// every stored one counts. Rounds of a certificate the account left are not
+// counted: a hub supersedes them without a result, so they would hold the
+// limit of the certificate the account runs under for good. The primary
 // key's account prefix serves it, and an account holds few rounds.
 func (q *Queries) BackupRoundCountUnconfirmed(ctx context.Context, db DBTX, arg BackupRoundCountUnconfirmedParams) (int64, error) {
-	row := db.QueryRow(ctx, backupRoundCountUnconfirmed, arg.AccountID, arg.VaultHash)
+	row := db.QueryRow(ctx, backupRoundCountUnconfirmed, arg.AccountID, arg.VaultHash, arg.CertificateHash)
 	var count int64
 	err := row.Scan(&count)
 	return count, err

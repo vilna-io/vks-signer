@@ -23,8 +23,10 @@ import (
 	"github.com/vilna-io/vks-core/protocol"
 
 	"github.com/vilna-io/vks-signer/internal/app/transferservice"
+	"github.com/vilna-io/vks-signer/internal/domain/account"
 	"github.com/vilna-io/vks-signer/internal/domain/ids"
 	"github.com/vilna-io/vks-signer/internal/domain/pairing"
+	domainsigner "github.com/vilna-io/vks-signer/internal/domain/signer"
 	"github.com/vilna-io/vks-signer/internal/domain/transfer"
 	"github.com/vilna-io/vks-signer/internal/domain/vault"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
@@ -51,10 +53,10 @@ type countingFamily struct {
 	derived *atomic.Int32
 }
 
-func (f countingFamily) DeriveAddress(account chain.Account) (string, error) {
+func (f countingFamily) DeriveAddress(key chain.Account) (string, error) {
 	f.derived.Add(1)
 
-	return f.Family.DeriveAddress(account)
+	return f.Family.DeriveAddress(key)
 }
 
 // chains is the set the fixture's EVM account is certified under, counting
@@ -138,7 +140,6 @@ func (nd *node) historiesLocking(t *testing.T, vaults transferservice.VaultLocke
 		Manager:   postgres.NewManager(nd.worker),
 		Vaults:    vaults,
 		Versions:  postgres.NewVaultVersionRepo(nd.worker),
-		Accounts:  postgres.NewAccountRepo(nd.worker),
 		Histories: postgres.NewHistoryRepo(nd.worker),
 		Signer:    nd.self.Custodian,
 		Chains:    chains(nd.derived),
@@ -164,10 +165,10 @@ func (nd *node) vaultOfOthers(t *testing.T) vaultOfOthers {
 
 	holders := nd.others[:3]
 	first := nd.shape.first(t, holders, backuptest.AnyTwo(holders))
-	account := nd.shape.certify(t, holders, first, chains(new(atomic.Int32)))
+	certified := nd.shape.certify(t, holders, first, chains(new(atomic.Int32)))
 	joining := backuptest.Successor(t, first, holders[:2], nd.self, holders[2].ID)
 
-	return vaultOfOthers{holders: holders, first: first, account: account, joining: joining}
+	return vaultOfOthers{holders: holders, first: first, account: certified, joining: joining}
 }
 
 // joined is a vault of others the node joined as a newcomer, the account
@@ -644,16 +645,7 @@ func TestADifferentCertificateOfAStoredEpochKeepsTheFirstRow(t *testing.T) {
 		CertificateHash: "sha256:" + strings.Repeat("ab", 32), File: []byte("the certificate stored first"),
 		StoredAt: time.Now().UTC(),
 	}
-	live.inOwnerUnit(t, func(ctx context.Context) {
-		handle := postgres.NewHandle(live.database.Pool(t))
-
-		_, _, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, vaultID)
-		require.NoError(t, err)
-
-		stored, err := postgres.NewHistoryRepo(handle).Put(ctx, first)
-		require.NoError(t, err)
-		require.True(t, stored)
-	})
+	live.putHistory(t, first)
 
 	before := live.rows(t)
 
@@ -662,17 +654,210 @@ func TestADifferentCertificateOfAStoredEpochKeepsTheFirstRow(t *testing.T) {
 	require.Equal(t, before, live.rows(t), "the row stored first stays")
 }
 
-// The certificate of an account the node holds is not history: the node
-// takes it down the path of an account it holds, and stores no row.
-func TestAHeldAccountsCertificateIsNotHistory(t *testing.T) {
+// A kept holder's own complete certificate, the base of a transfer of an
+// account the node holds, is kept as history like any other: ByHash and
+// Greatest read the row with the complete file, every acceptance included.
+func TestAHeldAccountsCompleteCertificateIsKeptAsHistory(t *testing.T) {
+	t.Parallel()
+
+	for name, made := range map[string]shape{"second layout": currentShape(), "first layout": earlierShape()} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			live := newNode(t, made)
+			holders := live.all[:3]
+			first := live.shape.first(t, holders, backuptest.AnyTwo(holders))
+			held := live.shape.certify(t, holders, first, chains(new(atomic.Int32)))
+			backuptest.StoreNode(t, live.database, live.self, first, &held)
+			certificate := held.Certificate
+
+			require.Equal(t, transfer.RecordedStored, record(t, live.histories(t), held.ID, frameOf(certificate)))
+
+			repo := postgres.NewHistoryRepo(live.worker)
+
+			byHash, found, err := repo.ByHash(t.Context(), held.ID, certificate.Hash())
+			require.NoError(t, err)
+			require.True(t, found)
+
+			greatest, found, err := repo.Greatest(t.Context(), held.ID)
+			require.NoError(t, err)
+			require.True(t, found)
+			require.Equal(t, byHash, greatest)
+
+			require.Equal(t, certificate.KeyEpoch, byHash.KeyEpoch)
+			require.Equal(t, ids.VaultID(first.VaultID), byHash.VaultID)
+			require.Equal(t, certificate.Hash(), byHash.CertificateHash)
+			require.Equal(t, certificate.EncodeFile(), byHash.File)
+
+			file, err := artifacts.DecodeAccountCertificateFile(byHash.File)
+			require.NoError(t, err)
+			require.Len(t, file.Acceptances, len(certificate.Acceptances))
+		})
+	}
+}
+
+// acceptedAgain is certificate as a frame carries it, every acceptance signed
+// again by its party a millisecond later: the same certificate with another
+// valid set of acceptances.
+func acceptedAgain(
+	t *testing.T, parties []backuptest.Party, certificate *artifacts.AccountCertificate,
+) pairing.CertificateFrame {
+	t.Helper()
+
+	frame := pairing.CertificateFrame{Canonical: certificate.Canonical(), Acceptances: nil}
+
+	for _, acceptance := range certificate.Acceptances {
+		index := slices.IndexFunc(parties, func(party backuptest.Party) bool {
+			return party.ID.UUID() == acceptance.SignerID
+		})
+		require.GreaterOrEqual(t, index, 0, "no party signed acceptance of %s", acceptance.SignerID)
+
+		again := *acceptance
+		again.CreatedAtUnixMs++
+		again.IdentitySignature = nil
+
+		signature, err := parties[index].Custodian.SignCertificateAcceptance(
+			t.Context(), domainsigner.CertificateAcceptanceCanonical(again.Canonical()))
+		require.NoError(t, err)
+
+		frame.Acceptances = append(frame.Acceptances, pairing.SignedArtifact{
+			Canonical: again.Canonical(), IdentitySignature: signature,
+		})
+	}
+
+	return frame
+}
+
+// The same certificate delivered again with another valid set of
+// acceptances is a repeat: its hash leaves the acceptances out, and the file
+// stored first stays.
+func TestARedeliveredCertificateWritesNoSecondRow(t *testing.T) {
 	t.Parallel()
 
 	live := newNode(t, currentShape())
-	holders := live.all[:3]
-	first := live.shape.first(t, holders, backuptest.AnyTwo(holders))
-	account := live.shape.certify(t, holders, first, chains(new(atomic.Int32)))
-	backuptest.StoreNode(t, live.database, live.self, first, &account)
+	made := live.joined(t)
+	histories := live.histories(t)
 
-	require.Equal(t, transfer.RecordedHeld, record(t, live.histories(t), account.ID, frameOf(account.Certificate)))
-	require.Empty(t, live.rows(t))
+	require.Equal(t, transfer.RecordedStored,
+		record(t, histories, made.account.ID, frameOf(made.account.Certificate)))
+
+	first := live.rows(t)
+	again := acceptedAgain(t, made.holders, made.account.Certificate)
+	require.NotEqual(t, frameOf(made.account.Certificate), again)
+
+	require.Equal(t, transfer.RecordedRepeated, record(t, histories, made.account.ID, again))
+	require.Equal(t, first, live.rows(t), "the file stored first stays")
+}
+
+// putHistory stores history as the node's history row, in one unit after
+// the lock of its vault.
+func (nd *node) putHistory(t *testing.T, history transfer.History) {
+	t.Helper()
+
+	nd.inOwnerUnit(t, func(ctx context.Context) {
+		handle := postgres.NewHandle(nd.database.Pool(t))
+
+		_, _, err := postgres.NewVaultRepo(handle).GetLockByVaultID(ctx, history.VaultID)
+		require.NoError(t, err)
+
+		stored, err := postgres.NewHistoryRepo(handle).Put(ctx, history)
+		require.NoError(t, err)
+		require.True(t, stored)
+	})
+}
+
+// historyOf is the history row of later, an account certified under
+// version.
+func historyOf(later backuptest.Account, version artifacts.VaultManifest) transfer.History {
+	return transfer.History{
+		AccountID: later.ID, KeyEpoch: later.Certificate.KeyEpoch, VaultID: ids.VaultID(version.VaultID),
+		VaultHash: version.Hash(), CertificateHash: later.Certificate.Hash(), File: later.Certificate.EncodeFile(),
+		StoredAt: time.Now().UTC(),
+	}
+}
+
+// A certificate the account has a row of is a repeat whatever the epoch of
+// the account's greatest row: with rows at key epochs 0 and 1, the
+// certificate of epoch 0 sent again is answered without verifying it.
+func TestARepeatIsFoundByItsHashAtAnyEpoch(t *testing.T) {
+	t.Parallel()
+
+	live := newNode(t, currentShape())
+	made := live.joined(t)
+	histories := live.histories(t)
+	frame := frameOf(made.account.Certificate)
+
+	require.Equal(t, transfer.RecordedStored, record(t, histories, made.account.ID, frame))
+	live.putHistory(t, historyOf(backuptest.Recertified(t, made.account, made.first, 1), made.first))
+
+	before := live.rows(t)
+	live.derived.Store(0)
+
+	require.Equal(t, transfer.RecordedRepeated, record(t, histories, made.account.ID, frame))
+	require.Zero(t, live.derived.Load(), "a repeat is not verified again")
+	require.Equal(t, before, live.rows(t))
+}
+
+// The base of a try is chosen as it is without history of held accounts:
+// a node without the account's state starts from its greatest history row,
+// and a node that holds the account from its active certificate, though it
+// holds a history row of the account at a greater key epoch.
+func TestTheBaseOfAnAccountWithoutStateIsItsGreatestHistory(t *testing.T) {
+	t.Parallel()
+
+	t.Run("without state", func(t *testing.T) {
+		t.Parallel()
+
+		made := newHolderWorld(t)
+		later := backuptest.Recertified(t, made.account, made.first, 1)
+		made.live.putHistory(t, historyOf(later, made.first))
+
+		requireAnswersNothing(t,
+			admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(2), 1)), "")
+
+		stored, found := made.live.try(t, made.account.ID, 2)
+		require.True(t, found)
+		require.Equal(t, later.Certificate.Hash(), stored.BaseCertificateHash)
+		require.Equal(t, uint64(1), stored.BaseKeyEpoch)
+	})
+
+	t.Run("held", func(t *testing.T) {
+		t.Parallel()
+
+		made := keptHolderWorld(t)
+		require.Equal(t, transfer.RecordedStored,
+			record(t, made.live.histories(t), made.account.ID, frameOf(made.account.Certificate)))
+		made.live.putHistory(t, historyOf(backuptest.Recertified(t, made.account, made.first, 1), made.first))
+
+		outcome := admitManifest(t, made.live.transfers(t), manifestDoor(made.manifest(1), 0))
+		require.Nil(t, outcome.Refusal)
+
+		stored, found := made.live.try(t, made.account.ID, 1)
+		require.True(t, found)
+		require.Equal(t, made.account.Certificate.Hash(), stored.BaseCertificateHash)
+		require.Equal(t, uint64(0), stored.BaseKeyEpoch)
+	})
+}
+
+// An account row that appears between the first judgement and the unit
+// that stores changes nothing: the certificate is stored as history.
+func TestAnAccountRowAppearingMeanwhileStoresItsHistory(t *testing.T) {
+	t.Parallel()
+
+	live := newNode(t, currentShape())
+	made := live.joined(t)
+	locker := &watchedLocker{
+		VaultLocker: postgres.NewVaultRepo(live.worker), once: sync.Once{},
+		before: func() {
+			live.holdAccountAs(t, made.account.ID, made.account.Manifest, made.first, account.StateProvisioning)
+		},
+	}
+
+	require.Equal(t, transfer.RecordedStored,
+		record(t, live.historiesLocking(t, locker), made.account.ID, frameOf(made.account.Certificate)))
+	require.Len(t, live.rows(t), 1)
+
+	_, held, err := postgres.NewAccountRepo(live.worker).GetByAccountID(t.Context(), made.account.ID)
+	require.NoError(t, err)
+	require.True(t, held, "the account row did not appear")
 }

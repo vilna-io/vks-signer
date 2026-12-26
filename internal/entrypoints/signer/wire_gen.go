@@ -113,6 +113,10 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	vaultVersions := announcementresponder2.ProvideVaultVersions(versions)
 	versionReader := announcementresponder2.ProvideVersionReader(vaultVersionRepo)
 	accountserviceManager := accountservice.ProvideManager(manager)
+	outermostManager := accountservice.ProvideOutermostManager(manager)
+	accountserviceVaultLocker := accountservice.ProvideVaultLocker(vaultRepo)
+	acceptanceRepo := postgres.NewAcceptanceRepo(handle)
+	acceptances := accountservice.ProvideAcceptances(acceptanceRepo)
 	accountRepo := postgres.NewAccountRepo(handle)
 	accounts := accountservice.ProvideAccounts(accountRepo)
 	epochRepo := postgres.NewEpochRepo(handle)
@@ -129,6 +133,9 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	selfTestLoss := accountservice.ProvideSelfTestLoss(selfTestRepo)
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
+		Outermost:    outermostManager,
+		Vaults:       accountserviceVaultLocker,
+		Acceptances:  acceptances,
 		Accounts:     accounts,
 		Epochs:       epochs,
 		Attempts:     attempts,
@@ -199,7 +206,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, mpcattemptTryBindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
 	historyRepo := postgres.NewHistoryRepo(handle)
-	historiesParams := ProvideHistoriesParams(manager, vaultRepo, vaultVersionRepo, accountRepo, historyRepo, custodian, chains, v)
+	historiesParams := ProvideHistoriesParams(manager, vaultRepo, vaultVersionRepo, historyRepo, custodian, chains, v)
 	histories, err := transferservice.NewHistories(historiesParams)
 	if err != nil {
 		return nil, err
@@ -210,7 +217,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	recoveryKeyRepo := postgres.NewRecoveryKeyRepo(handle)
 	library := ProvideTransferLibrary(backend)
 	custody := ProvideTransferCustody(custodian)
-	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, historyRepo, histories, transferRepo, ownShareRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
+	transfersParams := ProvideTransfersParams(manager, vaultRepo, vaultVersionRepo, accountRepo, materialRepo, certificateRepo, acceptanceRepo, historyRepo, histories, transferRepo, ownShareRepo, backupRepo, recoveryKeyRepo, library, custody, settingsRepo, auditserviceChain, auditEventRepo, custodian, v)
 	transfers, err := transferservice.NewTransfers(transfersParams)
 	if err != nil {
 		return nil, err
@@ -301,6 +308,11 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	handle := ProvideHandle(pool)
 	manager := postgres.NewManager(handle)
 	accountserviceManager := accountservice.ProvideManager(manager)
+	outermostManager := accountservice.ProvideOutermostManager(manager)
+	vaultRepo := postgres.NewVaultRepo(handle)
+	vaultLocker := accountservice.ProvideVaultLocker(vaultRepo)
+	acceptanceRepo := postgres.NewAcceptanceRepo(handle)
+	acceptances := accountservice.ProvideAcceptances(acceptanceRepo)
 	accountRepo := postgres.NewAccountRepo(handle)
 	accounts := accountservice.ProvideAccounts(accountRepo)
 	epochRepo := postgres.NewEpochRepo(handle)
@@ -322,6 +334,9 @@ func WireReconciler(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian)
 	v := ProvideClock()
 	ceremoniesParams := accountservice.CeremoniesParams{
 		Manager:      accountserviceManager,
+		Outermost:    outermostManager,
+		Vaults:       vaultLocker,
+		Acceptances:  acceptances,
 		Accounts:     accounts,
 		Epochs:       epochs,
 		Attempts:     attempts,

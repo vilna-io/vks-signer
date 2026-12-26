@@ -15,8 +15,6 @@ const (
 	RecordedStored Recorded = "stored"
 	// RecordedRepeated is a Recorded of type repeated.
 	RecordedRepeated Recorded = "repeated"
-	// RecordedHeld is a Recorded of type held.
-	RecordedHeld Recorded = "held"
 	// RecordedRefused is a Recorded of type refused.
 	RecordedRefused Recorded = "refused"
 	// RecordedNotYet is a Recorded of type not_yet.
@@ -30,7 +28,6 @@ func RecordedValues() []Recorded {
 	return []Recorded{
 		RecordedStored,
 		RecordedRepeated,
-		RecordedHeld,
 		RecordedRefused,
 		RecordedNotYet,
 	}
@@ -51,7 +48,6 @@ func (x Recorded) IsValid() bool {
 var _RecordedValue = map[string]Recorded{
 	"stored":   RecordedStored,
 	"repeated": RecordedRepeated,
-	"held":     RecordedHeld,
 	"refused":  RecordedRefused,
 	"not_yet":  RecordedNotYet,
 }

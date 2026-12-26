@@ -31,6 +31,16 @@ type Account struct {
 	UpdatedAt             pgtype.Timestamptz `db:"updated_at"`
 }
 
+type AccountAcceptance struct {
+	AccountID       uuid.UUID          `db:"account_id"`
+	VaultID         uuid.UUID          `db:"vault_id"`
+	KeyEpoch        int64              `db:"key_epoch"`
+	CertificateHash string             `db:"certificate_hash"`
+	AcceptanceBytes []byte             `db:"acceptance_bytes"`
+	AcceptanceHash  string             `db:"acceptance_hash"`
+	AcceptedAt      pgtype.Timestamptz `db:"accepted_at"`
+}
+
 type AccountCertificate struct {
 	AccountID        uuid.UUID          `db:"account_id"`
 	KeyEpoch         int64              `db:"key_epoch"`
