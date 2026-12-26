@@ -63,6 +63,11 @@ func TestCurrentOfAppliesTheRuleInKeyEpochOrder(t *testing.T) {
 		{"two certificates at one epoch", []account.CertifiedState{
 			state("h1", 1, 1), state("h1'", 1, 1),
 		}, "", account.ErrCertificatesConflict},
+		// One certificate at two places on the chain is a conflict too: a
+		// certificate names one version.
+		{"one certificate at one epoch with two chain indexes", []account.CertifiedState{
+			state("h1", 1, 1), state("h1", 1, 2),
+		}, "", account.ErrCertificatesConflict},
 		{"two certificates at one epoch beside a later one", []account.CertifiedState{
 			state("h1", 1, 1), state("h1'", 1, 1), state("h2", 2, 2),
 		}, "", account.ErrCertificatesConflict},

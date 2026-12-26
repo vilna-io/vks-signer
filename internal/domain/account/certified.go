@@ -28,10 +28,11 @@ func Supersedes(current, next CertifiedState) bool {
 // CurrentOf is the certificate the node takes as current among states: it
 // applies Supersedes in ascending key epoch, the order final certificates are
 // delivered in, so the answer does not depend on the order of states. Two
-// different certificates at one key epoch are ErrCertificatesConflict, judged
-// over the whole input before any is taken: one acceptance per account and
-// epoch makes them a defect of the node's own storage. No state is
-// ErrNoCertifiedState.
+// states at one key epoch that differ in any field are ErrCertificatesConflict,
+// judged over the whole input before any is taken: two certificates at the
+// epoch, or one certificate placed at two indexes of the chain. One acceptance
+// per account and epoch, and one version per certificate, make either a defect
+// of the node's own storage. No state is ErrNoCertifiedState.
 func CurrentOf(states []CertifiedState) (CertifiedState, error) {
 	if len(states) == 0 {
 		return CertifiedState{}, werr.Wrap(ErrNoCertifiedState)
@@ -43,8 +44,9 @@ func CurrentOf(states []CertifiedState) (CertifiedState, error) {
 	for i := 1; i < len(ordered); i++ {
 		if ordered[i].KeyEpoch == ordered[i-1].KeyEpoch && ordered[i] != ordered[i-1] {
 			return CertifiedState{}, werr.Wrapf(ErrCertificatesConflict,
-				"key epoch %d carries certificates %s and %s",
-				ordered[i].KeyEpoch, ordered[i-1].CertificateHash, ordered[i].CertificateHash)
+				"key epoch %d carries certificate %s at chain index %d and certificate %s at chain index %d",
+				ordered[i].KeyEpoch, ordered[i-1].CertificateHash, ordered[i-1].ChainIndex,
+				ordered[i].CertificateHash, ordered[i].ChainIndex)
 		}
 	}
 

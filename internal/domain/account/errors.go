@@ -74,8 +74,10 @@ var (
 	// among none.
 	ErrNoCertifiedState = errors.New("there is no certificate to take as current")
 
-	// ErrCertificatesConflict reports two different certificates of one
-	// account at one key epoch. The node accepts one certificate per account
-	// and epoch, so meeting two is a defect of its own storage.
-	ErrCertificatesConflict = errors.New("one key epoch carries two different certificates")
+	// ErrCertificatesConflict reports two states of one account at one key
+	// epoch that differ: two certificates, or one certificate at two indexes of
+	// the node's chain. The node accepts one certificate per account and epoch,
+	// and a certificate names one version, so meeting either is a defect of its
+	// own storage.
+	ErrCertificatesConflict = errors.New("one key epoch carries two different certified states")
 )
