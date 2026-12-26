@@ -21,7 +21,11 @@ import (
 // the vault by hash, its first version at index 0. Shares holds, for every
 // other seat, each own public share this node stores for it: the one of
 // every backup copy of the seat it keeps and the one it pinned for the
-// seat. A seat with no entry has nothing stored to compare with.
+// seat. A seat with no entry has nothing stored to compare with, and an
+// empty map says the node stores no copy and no pin of the account. A nil
+// map is the caller's defect, not a statement about storage: it would turn
+// off the one comparison of the other seats' shares, so the check refuses
+// it (ErrLocalIncomplete).
 type SuccessorLocal struct {
 	AccountID           ids.AccountID
 	AccountManifestHash string
@@ -55,8 +59,9 @@ type SuccessorLocal struct {
 // share it names is the one the copies hold.
 //
 // chains is the set of chain families this process serves, as for
-// VerifyCertificate. A failed core check wraps ErrCertificateInvalid, a
-// failed local one ErrManifestMismatch. Every refusal names the check that
+// VerifyCertificate. A local half without Shares is refused before any
+// check (ErrLocalIncomplete). A failed core check wraps
+// ErrCertificateInvalid, a failed local one ErrManifestMismatch. Every refusal names the check that
 // failed and quotes no byte of either certificate: an error is a channel out
 // of this process, and the certificates come from an untrusted hub.
 func VerifySuccessorDraft(
@@ -64,6 +69,10 @@ func VerifySuccessorDraft(
 ) error {
 	if predecessor == nil || draft == nil {
 		return werr.Wrapf(ErrCertificateInvalid, "no predecessor or no draft was given")
+	}
+
+	if local.Shares == nil {
+		return werr.Wrapf(ErrLocalIncomplete, "no stored own public shares of the other seats were given")
 	}
 
 	err := coreVerified(artifacts.VerifySuccessorDraft(predecessor, draft, chains))

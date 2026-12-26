@@ -3,13 +3,10 @@ package transfertest
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/gokern/werr/v2"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/vilna-io/vks-core/accessrule"
@@ -27,22 +24,12 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/cbmpc"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/mpcattempt"
 	"github.com/vilna-io/vks-signer/internal/infrastructure/postgres"
+	"github.com/vilna-io/vks-signer/internal/testutil/backuptest"
 )
 
-const (
-	// challengeNonceLen is the length of an activation challenge's nonce.
-	challengeNonceLen = 32
-	// selfTestDeadline is how far ahead a self-test request's deadline is
-	// set, the hub's attempt lifetime.
-	selfTestDeadline = 2 * time.Minute
-	// meshInboxSize buffers every ordered pair of a quorum: the library
-	// sends several messages of a round before any peer reads them.
-	meshInboxSize = 64
-	// meshTimeout turns a protocol that stopped into a named failure.
-	meshTimeout = time.Minute
-	// quorumTimeout bounds one quorum's whole self-test.
-	quorumTimeout = 2 * time.Minute
-)
+// selfTestDeadline is how far ahead a self-test request's deadline is set,
+// the hub's attempt lifetime.
+const selfTestDeadline = 2 * time.Minute
 
 // Tested is a restored try every holder of its target attested and every
 // minimal quorum of the target self-tested, each through the node's own
@@ -155,7 +142,7 @@ func (w *World) selfTest(t *testing.T, r Restoration, quorum accessrule.Quorum) 
 		DeadlineUnixMs: time.Now().Add(selfTestDeadline).UnixMilli(),
 	}
 
-	transports := newMesh(members)
+	transports := backuptest.NewMesh(members)
 	parties := make([]*Party, len(members))
 	services := make([]*transferservice.SelfTests, len(members))
 	runs := make([]mpc.ActivationRequest, len(members))
@@ -176,7 +163,7 @@ func (w *World) selfTest(t *testing.T, r Restoration, quorum accessrule.Quorum) 
 	results := make([]mpc.ActivationResult, len(members))
 	errs := make([]error, len(members))
 
-	runQuorum(t, len(members), func(i int) {
+	backuptest.RunAll(t, len(members), func(i int) {
 		var release func()
 
 		results[i], release, errs[i] = w.execution(parties[i], transports[members[i]]).
@@ -221,7 +208,7 @@ func (w *World) selfTest(t *testing.T, r Restoration, quorum accessrule.Quorum) 
 func (w *World) tryChallenge(t *testing.T, r Restoration, attemptID ids.AttemptID) *artifacts.ActivationChallenge {
 	t.Helper()
 
-	nonce := make([]byte, challengeNonceLen)
+	nonce := make([]byte, backuptest.ActivationNonceLen)
 	_, err := rand.Read(nonce)
 	require.NoError(t, err)
 
@@ -373,100 +360,4 @@ func (b tryBindings) TryOf(ctx context.Context, attemptID ids.AttemptID) (*trans
 
 func (b tryBindings) Restored(ctx context.Context, accountID ids.AccountID) (*transfer.RestoredShare, bool, error) {
 	return b.tries.Restored(ctx, accountID) //nolint:wrapcheck // a test composition.
-}
-
-var (
-	// errMeshPeer is a send to, or a receive from, a party outside the
-	// quorum.
-	errMeshPeer = errors.New("mesh transport: the party is not a member of the quorum")
-	// errMeshStalled is a send or a receive that waited longer than
-	// meshTimeout.
-	errMeshStalled = errors.New("mesh transport: the peer stopped")
-)
-
-// mesh is one member's end of an in-memory transport between the members
-// of one quorum, addressed by signer id.
-type mesh struct {
-	self  ids.SignerID
-	inbox map[ids.SignerID]chan []byte
-	peers map[ids.SignerID]*mesh
-}
-
-func (m *mesh) Send(to ids.SignerID, payload []byte) error {
-	peer, known := m.peers[to]
-	if !known {
-		return werr.Wrapf(errMeshPeer, "%s sends to %s", m.self, to)
-	}
-
-	select {
-	case peer.inbox[m.self] <- payload:
-		return nil
-	case <-time.After(meshTimeout):
-		return werr.Wrapf(errMeshStalled, "%s sends to %s", m.self, to)
-	}
-}
-
-func (m *mesh) Receive(from ids.SignerID) ([]byte, error) {
-	inbox, known := m.inbox[from]
-	if !known {
-		return nil, werr.Wrapf(errMeshPeer, "%s receives from %s", m.self, from)
-	}
-
-	select {
-	case payload := <-inbox:
-		return payload, nil
-	case <-time.After(meshTimeout):
-		return nil, werr.Wrapf(errMeshStalled, "%s receives from %s", m.self, from)
-	}
-}
-
-// newMesh gives every member a buffered channel per other member, so a
-// member may send before its peer reads.
-func newMesh(members []ids.SignerID) map[ids.SignerID]*mesh {
-	transports := make(map[ids.SignerID]*mesh, len(members))
-
-	for _, member := range members {
-		inbox := make(map[ids.SignerID]chan []byte, len(members)-1)
-
-		for _, peer := range members {
-			if peer != member {
-				inbox[peer] = make(chan []byte, meshInboxSize)
-			}
-		}
-
-		transports[member] = &mesh{self: member, inbox: inbox, peers: nil}
-	}
-
-	for _, transport := range transports {
-		transport.peers = transports
-	}
-
-	return transports
-}
-
-// runQuorum runs fn for every member concurrently and waits for all of
-// them: a multi-party computation stops when one side is late, and the
-// bounded wait names that as a failure instead of a hung test.
-func runQuorum(t *testing.T, members int, fn func(index int)) {
-	t.Helper()
-
-	done := make(chan struct{})
-
-	go func() {
-		defer close(done)
-
-		var workers sync.WaitGroup
-
-		for index := range members {
-			workers.Go(func() { fn(index) })
-		}
-
-		workers.Wait()
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(quorumTimeout):
-		t.Fatal("the self-test of a quorum never finished")
-	}
 }

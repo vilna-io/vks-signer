@@ -32,16 +32,17 @@ const (
 // errMesh is the leaf of every failure the in-memory mesh reports.
 var errMesh = errors.New("mesh transport")
 
-// mesh is one party's end of an in-memory transport between the parties of
-// one ceremony. It is addressed by signer id, as the backend's transport is.
-type mesh struct {
+// Mesh is one party's end of an in-memory transport between the parties of
+// one ceremony. It is addressed by signer id, as the backend's transport and
+// an attempt's are.
+type Mesh struct {
 	self  ids.SignerID
 	inbox map[ids.SignerID]chan []byte
-	peers map[ids.SignerID]*mesh
+	peers map[ids.SignerID]*Mesh
 }
 
 // Send queues payload in the peer's inbox for this party.
-func (m *mesh) Send(to ids.SignerID, payload []byte) error {
+func (m *Mesh) Send(to ids.SignerID, payload []byte) error {
 	peer, ok := m.peers[to]
 	if !ok {
 		return werr.Wrapf(errMesh, "%s: unknown peer %s", m.self, to)
@@ -61,7 +62,7 @@ func (m *mesh) Send(to ids.SignerID, payload []byte) error {
 }
 
 // Receive takes the next payload the peer sent this party.
-func (m *mesh) Receive(from ids.SignerID) ([]byte, error) {
+func (m *Mesh) Receive(from ids.SignerID) ([]byte, error) {
 	inbox, ok := m.inbox[from]
 	if !ok {
 		return nil, werr.Wrapf(errMesh, "%s: no inbox for %s", m.self, from)
@@ -75,10 +76,10 @@ func (m *mesh) Receive(from ids.SignerID) ([]byte, error) {
 	}
 }
 
-// newMesh gives every party a buffered channel per sender, so a party may
+// NewMesh gives every party a buffered channel per sender, so a party may
 // send before its peer is ready to read. One mesh serves one ceremony.
-func newMesh(parties []ids.SignerID) map[ids.SignerID]*mesh {
-	transports := make(map[ids.SignerID]*mesh, len(parties))
+func NewMesh(parties []ids.SignerID) map[ids.SignerID]*Mesh {
+	transports := make(map[ids.SignerID]*Mesh, len(parties))
 
 	for _, party := range parties {
 		inbox := make(map[ids.SignerID]chan []byte, len(parties)-1)
@@ -89,7 +90,7 @@ func newMesh(parties []ids.SignerID) map[ids.SignerID]*mesh {
 			}
 		}
 
-		transports[party] = &mesh{self: party, inbox: inbox, peers: nil}
+		transports[party] = &Mesh{self: party, inbox: inbox, peers: nil}
 	}
 
 	for _, transport := range transports {
@@ -99,10 +100,10 @@ func newMesh(parties []ids.SignerID) map[ids.SignerID]*mesh {
 	return transports
 }
 
-// runAll runs fn for every index concurrently and waits for all of them. A
+// RunAll runs fn for every index concurrently and waits for all of them. A
 // multi-party computation stops if one side is late, so the bounded wait is
 // what turns a hang into a named failure.
-func runAll(t *testing.T, count int, fn func(index int)) {
+func RunAll(t *testing.T, count int, fn func(index int)) {
 	t.Helper()
 
 	done := make(chan struct{})
@@ -170,11 +171,11 @@ func SignEach(
 		members[i] = party.ID
 	}
 
-	transports := newMesh(members)
+	transports := NewMesh(members)
 	signatures := make([][]chain.Signature, len(members))
 	errs := make([]error, len(members))
 
-	runAll(t, len(members), func(i int) {
+	RunAll(t, len(members), func(i int) {
 		party := quorum[i]
 		signatures[i], errs[i] = party.signDigests(t.Context(), cbmpc.SignDigestsRequest{
 			Self: party.ID, Quorum: members, Version: version, Suite: suite, MaterialSuite: suite,

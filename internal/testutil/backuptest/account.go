@@ -20,9 +20,9 @@ import (
 	"github.com/vilna-io/vks-signer/internal/infrastructure/keyprotector"
 )
 
-// activationNonceLen is the length of an activation challenge's one-time
+// ActivationNonceLen is the length of an activation challenge's one-time
 // nonce.
-const activationNonceLen = 32
+const ActivationNonceLen = 32
 
 // accountWindow is how long the account manifest the fixture makes stays
 // open.
@@ -320,11 +320,11 @@ func generateKey(
 		roster[i] = party.ID
 	}
 
-	transports := newMesh(roster)
+	transports := NewMesh(roster)
 	results := make([]mpc.CreateShareResult, len(parties))
 	errs := make([]error, len(parties))
 
-	runAll(t, len(parties), func(i int) {
+	RunAll(t, len(parties), func(i int) {
 		results[i], errs[i] = parties[i].createShare(t.Context(), cbmpc.CreateShareRequest{
 			Self: parties[i].ID, Roster: roster, Version: version, Suite: suite,
 		}, transports[parties[i].ID])
@@ -398,7 +398,7 @@ func activationTest(
 ) *artifacts.ActivationTest {
 	t.Helper()
 
-	nonce := make([]byte, activationNonceLen)
+	nonce := make([]byte, ActivationNonceLen)
 	_, err := rand.Read(nonce)
 	require.NoError(t, err)
 
@@ -421,11 +421,11 @@ func activationTest(
 		signers[i] = partyOf(t, parties, members[i])
 	}
 
-	transports := newMesh(members)
+	transports := NewMesh(members)
 	signatures := make([][]chain.Signature, len(members))
 	errs := make([]error, len(members))
 
-	runAll(t, len(members), func(i int) {
+	RunAll(t, len(members), func(i int) {
 		party := signers[i]
 		signatures[i], errs[i] = party.signDigests(t.Context(), cbmpc.SignDigestsRequest{
 			Self: party.ID, Quorum: members, Version: version, Suite: suite, MaterialSuite: suite,
