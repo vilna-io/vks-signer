@@ -431,6 +431,7 @@ func TestTwoDifferentFirstCertificatesStoreOne(t *testing.T) {
 
 	require.NoError(t, results[winner].err)
 	require.ErrorIs(t, results[loser].err, errorz.AccountCertificateConflict)
+	require.ErrorIs(t, results[loser].err, account.ErrCertificateConflict)
 	require.Nil(t, results[loser].certificate, "the refused acceptance was returned")
 	require.Equal(t, int64(2), live.identity.acceptanceSignatures.Load())
 

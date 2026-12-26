@@ -154,8 +154,8 @@ type Ceremonies struct {
 }
 
 // CeremoniesParams is Ceremonies' constructor argument. It is a struct
-// because eight positional parameters of five repository types is a call
-// nobody can read, and a transposed pair of them would compile.
+// because a long list of positional parameters, most of them repositories,
+// is a call nobody can read, and a transposed pair of them would compile.
 type CeremoniesParams struct {
 	Manager Manager
 	// Outermost, Vaults and Acceptances are what accepting a certificate

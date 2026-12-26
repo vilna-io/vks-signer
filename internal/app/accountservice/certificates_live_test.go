@@ -45,8 +45,9 @@ func TestAnAcceptanceStoresItsCertificateAndItsRowTogether(t *testing.T) {
 	require.Equal(t, 1, live.acceptedEvents(t, rows.acceptance.Hash))
 }
 
-// Every answer of an acceptance without a signature is the one it gave
-// before the acceptance row existed, and leaves both tables as they were.
+// Every case that signs nothing (a repeat, another certificate of the epoch,
+// a closed or an unknown account) is answered without a signature, with its
+// own error, and leaves both tables as they were.
 func TestAcceptAnswersEveryCaseAsBefore(t *testing.T) {
 	t.Parallel()
 
@@ -169,7 +170,7 @@ func TestAStoredCertificateBelowTheMarkIsAnsweredAgain(t *testing.T) {
 
 // Below the mark the node signs nothing: an epoch without a certificate row
 // is refused by the mark rule, and another certificate of an epoch with one
-// is the conflict of that row, as before.
+// is the conflict of that row.
 func TestAnAcceptanceBelowTheMarkIsNotSigned(t *testing.T) {
 	t.Parallel()
 

@@ -166,13 +166,33 @@ func (c *Ceremonies) storeAcceptance(
 		return settled, err
 	}
 
-	persisted, err := c.commitAcceptance(ctx, certification, acceptance)
+	now := c.now()
+
+	persisted, err := c.commitAcceptance(ctx, certification, acceptance, now)
 	if err != nil {
 		return nil, err
 	}
 
+	err = c.recordAcceptance(ctx, vaultID, persisted, now)
+	if err != nil {
+		return nil, err
+	}
+
+	return persisted, nil
+}
+
+// recordAcceptance raises the account's acceptance row to a stored
+// certificate row and then appends its audit event. The raise comes first so
+// that a first acceptance, whose row the raise creates, takes that row before
+// the audit chain lock, in the lock order every unit keeps.
+func (c *Ceremonies) recordAcceptance(
+	ctx context.Context,
+	vaultID ids.VaultID,
+	persisted *account.Certificate,
+	now time.Time,
+) error {
 	raised, err := c.acceptances.Raise(ctx, account.Acceptance{
-		AccountID:       certification.AccountID,
+		AccountID:       persisted.AccountID,
 		VaultID:         vaultID,
 		KeyEpoch:        keyEpochOf(persisted.KeyEpoch),
 		CertificateHash: persisted.CertificateHash,
@@ -181,15 +201,21 @@ func (c *Ceremonies) storeAcceptance(
 		AcceptedAt:      persisted.CreatedAt,
 	})
 	if err != nil {
-		return nil, werr.Wrapf(err, "raising the account's acceptance")
+		return werr.Wrapf(err, "raising the account's acceptance")
 	}
 
 	if !raised {
-		return nil, werr.Wrapf(errorz.StorageFailure,
-			"the acceptance of account %s raised no row", certification.AccountID)
+		return werr.Wrapf(errorz.StorageFailure,
+			"the acceptance of account %s raised no row", persisted.AccountID)
 	}
 
-	return persisted, nil
+	subject := audit.AccountSubject(persisted.AccountID)
+	_, err = c.auditor.Append(ctx, subject, audit.EventTypeCertificateAccepted, persisted.AcceptanceHash, now)
+	if err != nil {
+		return werr.Wrapf(err, "recording the certificate acceptance")
+	}
+
+	return nil
 }
 
 // storedAcceptance reads the certificate row of the epoch and the account's
@@ -327,8 +353,8 @@ func (c *Ceremonies) commitAcceptance(
 	ctx context.Context,
 	certification Certification,
 	acceptance artifact.Signed,
+	now time.Time,
 ) (*account.Certificate, error) {
-	now := c.now()
 	stored := acceptance.Encode()
 
 	candidate := &account.Certificate{
@@ -347,32 +373,27 @@ func (c *Ceremonies) commitAcceptance(
 		return nil, werr.Wrapf(err, "inserting the account certificate")
 	}
 
-	// The row may already have existed with a DIFFERENT acceptance — this
-	// signer's own, from a previous process that committed before answering.
-	// What comes back is what is on disk, never what was just built.
+	// What comes back is what is on disk, never what was just built. The
+	// caller holds the vault row and the acceptance row and judged under them
+	// that no certificate row of this epoch is stored, and every writer of a
+	// certificate row holds both, so the insert stores this row.
 	persisted, found, err := c.certificates.GetByAccountIDAndKeyEpoch(ctx, candidate.AccountID, candidate.KeyEpoch)
 	if err != nil {
 		return nil, werr.Wrapf(err, "reading back the account certificate")
 	}
 
 	if !inserted && (!found || !persisted.SameImmutableInput(candidate)) {
-		// Another acceptance stored this epoch's certificate between the read
-		// in front of the insert and the insert, with other input: the table
-		// is append-only by (account, epoch), so the second one is refused.
+		// The table is append-only by (account, epoch): a row of this epoch
+		// with other input is a different certificate of the epoch, and this
+		// one is refused.
 		return nil, werr.Wrapf(
-			errorz.AccountCertificateConflict,
+			errors.Join(errorz.AccountCertificateConflict, account.ErrCertificateConflict),
 			"account certificate was reused with different immutable input",
 		)
 	}
 
 	if !found {
 		return nil, werr.Wrapf(errorz.StorageFailure, "the account certificate insert stored no row")
-	}
-
-	subject := audit.AccountSubject(certification.AccountID)
-	_, err = c.auditor.Append(ctx, subject, audit.EventTypeCertificateAccepted, persisted.AcceptanceHash, now)
-	if err != nil {
-		return nil, werr.Wrapf(err, "recording the certificate acceptance")
 	}
 
 	return persisted, nil
