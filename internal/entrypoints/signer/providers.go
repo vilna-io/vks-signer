@@ -374,14 +374,13 @@ func ProvideHistoriesParams(
 	manager *postgres.Manager,
 	vaults *postgres.VaultRepo,
 	versions *postgres.VaultVersionRepo,
-	accounts *postgres.AccountRepo,
 	histories *postgres.HistoryRepo,
 	custodian *keyprotector.SignerCustodian,
 	chains chain.Set,
 	now func() time.Time,
 ) transferservice.HistoriesParams {
 	return transferservice.HistoriesParams{
-		Manager: manager, Vaults: vaults, Versions: versions, Accounts: accounts, Histories: histories,
+		Manager: manager, Vaults: vaults, Versions: versions, Histories: histories,
 		Signer: custodian, Chains: chains, Now: now,
 	}
 }

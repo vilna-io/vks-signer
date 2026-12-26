@@ -102,10 +102,10 @@ func backupTables() []string {
 }
 
 // transferTables are the tables of transfers of accounts to this node: the
-// final certificates of accounts it holds no state of, the tries it admitted,
-// its answers to requests for a seat of a try, the shares it restored, the
-// cache of its own public shares, and the self-tests of tries with their
-// counts.
+// final certificates of accounts the node verified, held or not, the tries
+// it admitted, its answers to requests for a seat of a try, the shares it
+// restored, the cache of its own public shares, and the self-tests of tries
+// with their counts.
 func transferTables() []string {
 	return []string{
 		"account_history",

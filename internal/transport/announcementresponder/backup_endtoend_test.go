@@ -359,7 +359,7 @@ func composedTransfers(
 	historyRepo := postgres.NewHistoryRepo(handle)
 
 	histories, err := transferservice.NewHistories(entrypoint.ProvideHistoriesParams(
-		manager, vaults, versions, accounts, historyRepo, self.Custodian, entrypoint.ProvideChainSet(), now))
+		manager, vaults, versions, historyRepo, self.Custodian, entrypoint.ProvideChainSet(), now))
 	require.NoError(t, err)
 
 	tries := postgres.NewTransferRepo(handle)

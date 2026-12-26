@@ -206,7 +206,7 @@ func Wire(pool *pgxpool.Pool, custodian *keyprotector.SignerCustodian, session c
 	attemptExecution := ProvideAttemptExecution(mpc, mpcattemptAttempts, bindings, mpcattemptTryBindings, materialCustody, attestor, chains, v)
 	closer := ProvideCloser(lifecycle)
 	historyRepo := postgres.NewHistoryRepo(handle)
-	historiesParams := ProvideHistoriesParams(manager, vaultRepo, vaultVersionRepo, accountRepo, historyRepo, custodian, chains, v)
+	historiesParams := ProvideHistoriesParams(manager, vaultRepo, vaultVersionRepo, historyRepo, custodian, chains, v)
 	histories, err := transferservice.NewHistories(historiesParams)
 	if err != nil {
 		return nil, err

@@ -113,8 +113,9 @@ type Answer struct {
 	StoredAt   time.Time
 }
 
-// History is a final certificate of an account the node holds no state of,
-// kept as the base a later transfer of the account starts from.
+// History is a final certificate of an account the node verified on its own
+// chain, whether or not it holds the account, kept as the base a later
+// transfer of an account it holds no state of starts from.
 type History struct {
 	AccountID       ids.AccountID
 	KeyEpoch        uint64

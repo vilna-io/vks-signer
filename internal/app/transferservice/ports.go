@@ -274,12 +274,12 @@ type Auditor interface {
 	) (*audit.Event, error)
 }
 
-// HistoryStore keeps the final certificates of accounts the node holds no
-// state of, one per account and key epoch. Put runs inside the caller's
-// unit, after the vault lock, and reports false when the account already has
-// a row for the epoch, which stays as it was stored. Greatest reads the row
-// with the greatest key epoch, and ByHash the row of a certificate hash;
-// false when the account has none.
+// HistoryStore keeps the final certificates of accounts, held or not, that
+// the node verified on its chain, one per account and key epoch. Put runs
+// inside the caller's unit, after the vault lock, and reports false when the
+// account already has a row for the epoch, which stays as it was stored.
+// Greatest reads the row with the greatest key epoch, and ByHash the row of
+// a certificate hash; false when the account has none.
 //
 // Implemented by internal/infrastructure/postgres.HistoryRepo.
 type HistoryStore interface {

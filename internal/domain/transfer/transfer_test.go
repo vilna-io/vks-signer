@@ -16,7 +16,7 @@ func TestTheTransferVocabularyIsFixed(t *testing.T) {
 	t.Parallel()
 
 	require.Equal(t, []transfer.Role{"kept", "new"}, transfer.RoleValues())
-	require.Equal(t, []transfer.Recorded{"stored", "repeated", "held", "refused", "not_yet"}, transfer.RecordedValues())
+	require.Equal(t, []transfer.Recorded{"stored", "repeated", "refused", "not_yet"}, transfer.RecordedValues())
 	require.Equal(t, []transfer.Reason{
 		"expired", "account_mismatch", "manifest_invalid", "base_not_yet", "base_invalid",
 		"base_state_invalid", "restored_vault", "version_not_yet", "version_not_current", "no_seat",

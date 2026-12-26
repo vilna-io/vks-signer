@@ -354,7 +354,7 @@ func (t *Transfers) firstLook(
 		return refused(transfer.ReasonBaseInvalid), nil
 	case transfer.RecordedNotYet:
 		return silenced(transfer.ReasonBaseNotYet), nil
-	case transfer.RecordedStored, transfer.RecordedRepeated, transfer.RecordedHeld:
+	case transfer.RecordedStored, transfer.RecordedRepeated:
 		return t.look(ctx, a, manifest, self)
 	default:
 		return admitted{}, werr.Wrapf(errorz.BackendFailure, "keeping a certificate came to %q", recorded)

@@ -17,16 +17,15 @@ import (
 	"github.com/vilna-io/vks-signer/internal/errorz"
 )
 
-// Histories keeps the final certificates of accounts the node holds no
-// state of. A later transfer of such an account to this node starts from the
-// row of its greatest key epoch.
+// Histories keeps the final certificates of accounts, held or not, that the
+// node verified on its chain. A later transfer to this node of an account it
+// holds no row of starts from the row of its greatest key epoch.
 //
 // Kind: worker-facing surface.
 type Histories struct {
 	manager   Manager
 	vaults    VaultLocker
 	versions  Versions
-	accounts  AccountReader
 	histories HistoryStore
 	signer    Signer
 	chains    chain.Set
@@ -38,7 +37,6 @@ type HistoriesParams struct {
 	Manager   Manager
 	Vaults    VaultLocker
 	Versions  Versions
-	Accounts  AccountReader
 	Histories HistoryStore
 	Signer    Signer
 	// Chains is the set of chain families this process serves: a
@@ -56,7 +54,6 @@ func NewHistories(p HistoriesParams) (*Histories, error) {
 		{p.Manager == nil, needsManager},
 		{p.Vaults == nil, needsVaultLocker},
 		{p.Versions == nil, needsVaultMemory},
-		{p.Accounts == nil, needsAccountReader},
 		{p.Histories == nil, needsHistoryStore},
 		{p.Signer == nil, needsIdentitySigner},
 		{len(p.Chains) == 0, "the chain set"},
@@ -68,19 +65,18 @@ func NewHistories(p HistoriesParams) (*Histories, error) {
 	}
 
 	return &Histories{
-		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, accounts: p.Accounts,
-		histories: p.Histories, signer: p.Signer, chains: p.Chains, now: p.Now,
+		manager: p.Manager, vaults: p.Vaults, versions: p.Versions, histories: p.Histories,
+		signer: p.Signer, chains: p.Chains, now: p.Now,
 	}, nil
 }
 
-// Record keeps frame's certificate as the history of accountID, and answers
-// what that came to (transfer.Recorded):
+// Record keeps frame's certificate as the history of accountID, whether or
+// not the node holds an account row of accountID, and answers what that came
+// to (transfer.Recorded):
 //
-//   - held when the node holds an account row of accountID: the certificate
-//     takes the path of an account the node holds;
-//   - repeated when the account's history row of the certificate's key epoch
-//     holds this very certificate, answered without verifying it again: the
-//     hub sends a certificate again on every pass while a transfer is open;
+//   - repeated when the account has a history row of this very certificate,
+//     at any key epoch, answered without verifying it again: the hub sends a
+//     certificate again on every pass while a transfer is open;
 //   - not_yet when the node cannot judge the certificate yet: its vault has
 //     no current final version for the node, or the certificate's version is
 //     off the node's chain and may still become final for it
@@ -94,10 +90,9 @@ func NewHistories(p HistoriesParams) (*Histories, error) {
 //     which is the row stored first when it had one already.
 //
 // The certificate is verified in one consistent read; the unit that stores
-// it locks the vault row and judges the vault and the account row again
-// under the lock. Only the vault row is locked: the account row is read, and
-// an account row that appears concurrently takes precedence over the
-// history wherever a base is chosen.
+// it locks the vault row and judges the vault again under the lock. No
+// account row is read: a history row stands beside an account row, and an
+// account row takes precedence over the history wherever a base is chosen.
 func (h *Histories) Record(
 	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame,
 ) (transfer.Recorded, error) {
@@ -149,20 +144,11 @@ type judged struct {
 func decided(answer transfer.Recorded) judged { return judged{answer: answer, history: nil} }
 
 // judge is the first judgement of a certificate, in the open consistent
-// read: the cheap checks on the node's own rows come first, and the
-// certificate is verified only for a frame that passed them.
+// read: the cheap checks on the frame and the node's own rows come first,
+// and the certificate is verified only for a frame that passed them.
 func (h *Histories) judge(
 	ctx context.Context, accountID ids.AccountID, frame pairing.CertificateFrame, self ids.SignerID,
 ) (judged, error) {
-	_, held, err := h.accounts.GetByAccountID(ctx, accountID)
-	if err != nil {
-		return judged{}, werr.Wrapf(err, "reading the account")
-	}
-
-	if held {
-		return decided(transfer.RecordedHeld), nil
-	}
-
 	certificate, assembled, err := assemble(frame)
 	if err != nil {
 		return judged{}, err
@@ -236,41 +222,32 @@ func (h *Histories) verifyFinal(
 	return true, nil
 }
 
-// repeats reports whether the account's stored history row of the
-// certificate's key epoch holds this very certificate. Only the row of the
-// greatest key epoch is read: a certificate of a lower epoch is verified
-// again, and its stored row stays.
+// repeats reports whether the account has a stored history row of this very
+// certificate, found by its hash at any key epoch. The hash leaves the
+// acceptances out, so the same certificate with another set of acceptances
+// is a repeat too, and the file stored first stays.
 func (h *Histories) repeats(
 	ctx context.Context, accountID ids.AccountID, certificate *artifacts.AccountCertificate,
 ) (bool, error) {
-	stored, found, err := h.histories.Greatest(ctx, accountID)
+	_, found, err := h.histories.ByHash(ctx, accountID, certificate.Hash())
 	if err != nil {
 		return false, werr.Wrapf(err, "reading the account history")
 	}
 
-	return found && stored.KeyEpoch == certificate.KeyEpoch && stored.CertificateHash == certificate.Hash(), nil
+	return found, nil
 }
 
-// store judges the vault and the account row again under the vault lock and
-// stores the history row when both still allow it.
+// store judges the vault again under its lock and stores the history row
+// when it still allows it.
 func (h *Histories) store(
 	ctx context.Context, memory vault.Memory, history transfer.History, self ids.SignerID,
 ) (transfer.Recorded, error) {
-	_, held, err := h.accounts.GetByAccountID(ctx, history.AccountID)
-	if err != nil {
-		return "", werr.Wrapf(err, "reading the account under the vault lock")
-	}
-
-	if held {
-		return transfer.RecordedHeld, nil
-	}
-
 	answer, anchored := anchor(memory, history.VaultHash, self)
 	if !anchored {
 		return answer, nil
 	}
 
-	_, err = h.histories.Put(ctx, history)
+	_, err := h.histories.Put(ctx, history)
 	if err != nil {
 		return "", werr.Wrapf(err, "storing the history row")
 	}
