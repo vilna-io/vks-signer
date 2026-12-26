@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,7 +173,8 @@ func TestAnAcceptanceRowIsReadAndLockedByItsAccount(t *testing.T) {
 }
 
 // A node accepts before it holds the account, so a row needs only its
-// stored vault; a joining vault takes none.
+// stored vault; a joining vault takes none, and neither does a vault the
+// node does not store.
 func TestAnAcceptanceRowNeedsNoAccountRow(t *testing.T) {
 	t.Parallel()
 
@@ -192,9 +194,41 @@ func TestAnAcceptanceRowNeedsNoAccountRow(t *testing.T) {
 	_, found, err := repo.Get(t.Context(), refused)
 	require.NoError(t, err)
 	require.False(t, found)
+
+	unstored := newAccountID()
+	var raised bool
+	require.NoError(t, store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
+		var raiseErr error
+		raised, raiseErr = repo.Raise(ctx, acceptanceAt(ids.VaultID(uuid.Must(uuid.NewV7())), unstored, 0, store.now))
+
+		return raiseErr
+	}))
+	require.False(t, raised, "a vault the node does not store took an acceptance")
+
+	_, found, err = repo.Get(t.Context(), unstored)
+	require.NoError(t, err)
+	require.False(t, found)
 }
 
-// The table refuses a row its checks do not admit, each by its own name.
+// insertAcceptanceRow inserts an acceptance row as the database's owner,
+// past the repository, so that the table's own checks judge it.
+func insertAcceptanceRow(
+	t *testing.T, store *versionStore, vaultID ids.VaultID,
+	keyEpoch int64, certificateHash string, acceptance []byte, acceptanceHash string,
+) error {
+	t.Helper()
+
+	_, err := store.owner.Exec(t.Context(), `
+		INSERT INTO account_acceptances (
+			account_id, vault_id, key_epoch, certificate_hash, acceptance_bytes, acceptance_hash, accepted_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		uuid.Must(uuid.NewV7()), vaultID.UUID(), keyEpoch, certificateHash, acceptance, acceptanceHash, store.now)
+
+	return err
+}
+
+// The table refuses a row its checks do not admit, each by its own name and
+// each case for one reason alone.
 //
 //nolint:tparallel,paralleltest // Subtests deliberately share one connection.
 func TestTheAcceptanceRowShapeIsEnforced(t *testing.T) {
@@ -202,27 +236,44 @@ func TestTheAcceptanceRowShapeIsEnforced(t *testing.T) {
 
 	store := newVersionStore(t)
 	accepted := store.acceptedVault(t)
+	valid := hashOf("certificate")
+	unprefixed := strings.Repeat("f", len(valid))
+	short := valid[:len(valid)-1]
+	acceptance := []byte("acceptance")
 
 	for _, tc := range []struct {
-		constraint string
-		keyEpoch   int64
-		hash       string
-		bytes      []byte
+		name           string
+		constraint     string
+		keyEpoch       int64
+		hash           string
+		bytes          []byte
+		acceptanceHash string
 	}{
-		{"account_acceptances_key_epoch_check", -1, hashOf("certificate"), []byte("acceptance")},
-		{"account_acceptances_certificate_hash_check", 0, "0123456789abcdef", []byte("acceptance")},
+		{"a negative key epoch", "account_acceptances_key_epoch_check", -1, valid, acceptance, artifact.Hash(acceptance)},
 		{
-			"account_acceptances_acceptance_bytes_check", 0, hashOf("certificate"),
-			bytes.Repeat([]byte{0x61}, account.MaxAcceptanceBytes+1),
+			"a certificate hash without its prefix", "account_acceptances_certificate_hash_check",
+			0, unprefixed, acceptance, artifact.Hash(acceptance),
+		},
+		{
+			"a certificate hash of another length", "account_acceptances_certificate_hash_check",
+			0, short, acceptance, artifact.Hash(acceptance),
+		},
+		{"no acceptance bytes", "account_acceptances_acceptance_bytes_check", 0, valid, []byte{}, artifact.Hash(nil)},
+		{
+			"acceptance bytes over the bound", "account_acceptances_acceptance_bytes_check", 0, valid,
+			bytes.Repeat([]byte{0x61}, account.MaxAcceptanceBytes+1), valid,
+		},
+		{
+			"an acceptance hash without its prefix", "account_acceptances_acceptance_hash_check",
+			0, valid, acceptance, unprefixed,
+		},
+		{
+			"an acceptance hash of another length", "account_acceptances_acceptance_hash_check",
+			0, valid, acceptance, short,
 		},
 	} {
-		t.Run(tc.constraint, func(t *testing.T) {
-			_, err := store.owner.Exec(t.Context(), `
-				INSERT INTO account_acceptances (
-					account_id, vault_id, key_epoch, certificate_hash, acceptance_bytes, acceptance_hash, accepted_at
-				) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-				uuid.Must(uuid.NewV7()), accepted.VaultID.UUID(), tc.keyEpoch, tc.hash, tc.bytes,
-				artifact.Hash(tc.bytes), store.now)
+		t.Run(tc.name, func(t *testing.T) {
+			err := insertAcceptanceRow(t, store, accepted.VaultID, tc.keyEpoch, tc.hash, tc.bytes, tc.acceptanceHash)
 			require.Equal(t, "23514", postgresCode(t, err))
 
 			var postgresError *pgconn.PgError
@@ -230,6 +281,18 @@ func TestTheAcceptanceRowShapeIsEnforced(t *testing.T) {
 			require.Equal(t, tc.constraint, postgresError.ConstraintName)
 		})
 	}
+}
+
+// An acceptance of exactly the bound is stored.
+func TestAnAcceptanceOfTheBoundIsStored(t *testing.T) {
+	t.Parallel()
+
+	store := newVersionStore(t)
+	accepted := store.acceptedVault(t)
+	largest := bytes.Repeat([]byte{0x61}, account.MaxAcceptanceBytes)
+
+	require.NoError(t, insertAcceptanceRow(t, store, accepted.VaultID, 0, hashOf("certificate"), largest,
+		artifact.Hash(largest)))
 }
 
 // The signed acceptance with the longest values a certificate the core

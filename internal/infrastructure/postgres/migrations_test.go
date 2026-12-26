@@ -4200,7 +4200,8 @@ type acceptanceSchema struct {
 }
 
 // certified stores the account's certificate row at key epoch 0 with its own
-// acceptance, distinct from every other one this schema stores.
+// acceptance, distinct from every other one this schema stores. The row was
+// updated after it was created, so the two times differ.
 func (s *acceptanceSchema) certified(t *testing.T, accountID uuid.UUID) string {
 	t.Helper()
 
@@ -4208,13 +4209,14 @@ func (s *acceptanceSchema) certified(t *testing.T, accountID uuid.UUID) string {
 	certificate := fmt.Sprintf("certificate %d of %s", s.label, accountID)
 	acceptance := fmt.Sprintf("acceptance %d of %s", s.label, accountID)
 	hash := hashOf(certificate)
+	createdAt := s.now.Add(time.Duration(s.label) * time.Minute)
 	_, err := s.owner.Exec(t.Context(), `
 		INSERT INTO account_certificates (
 			account_id, key_epoch, certificate_bytes, certificate_hash,
 			acceptance_bytes, acceptance_hash, created_at, updated_at
-		) VALUES ($1, 0, $2, $3, $4, $5, $6, $6)`,
+		) VALUES ($1, 0, $2, $3, $4, $5, $6, $7)`,
 		accountID, []byte(certificate), hash, []byte(acceptance), hashOf(acceptance),
-		s.now.Add(time.Duration(s.label)*time.Minute))
+		createdAt, createdAt.Add(time.Second))
 	require.NoError(t, err)
 
 	return hash
@@ -4259,8 +4261,8 @@ func (s *acceptanceSchema) failed(t *testing.T, vaultID uuid.UUID) uuid.UUID {
 }
 
 // Every account that stored a certificate gets the row of its greatest key
-// epoch under its own vault, whatever its state; an account that accepted no
-// certificate gets none.
+// epoch under its own vault, accepted when the certificate row was created,
+// whatever its state; an account that accepted no certificate gets none.
 func TestTheAcceptanceRowsAreFilledFromTheNodesCertificates(t *testing.T) {
 	t.Parallel()
 
@@ -4270,20 +4272,31 @@ func TestTheAcceptanceRowsAreFilledFromTheNodesCertificates(t *testing.T) {
 
 	schema := &acceptanceSchema{owner: owner, now: time.Date(2026, time.December, 26, 9, 0, 0, 0, time.UTC)}
 	vaultID := freshVault(t, owner, schema.now)
+	otherVaultID := freshVault(t, owner, schema.now)
 	first := schema.active(t, vaultID)
-	second := schema.active(t, vaultID)
+	second := schema.active(t, otherVaultID)
 	failed := schema.failed(t, vaultID)
 	accepting := schema.account(t, vaultID)
 	schema.certified(t, accepting)
 	// A vault holds one unfinished account, so the account that accepted
 	// nothing has a vault of its own.
 	provisioning := schema.account(t, freshVault(t, owner, schema.now))
+	vaultOf := map[uuid.UUID]uuid.UUID{first: vaultID, second: otherVaultID, failed: vaultID, accepting: vaultID}
 
 	runTestMigration(t, testDB.databaseDSN, "up")
 
 	require.Equal(t, 4, count(t, owner, "account_acceptances"))
-	for _, id := range []uuid.UUID{first, second, accepting, failed} {
-		require.Equal(t, certificateRowOf(t, owner, id), acceptanceRowOf(t, owner, id))
+	for id, vault := range vaultOf {
+		filled := acceptanceRowOf(t, owner, id)
+		require.Equal(t, certificateRowOf(t, owner, id), filled)
+		require.Equal(t, vault, filled.vaultID, "the row is not under the account's vault")
+
+		var createdAt, updatedAt time.Time
+		require.NoError(t, owner.QueryRow(t.Context(),
+			`SELECT created_at, updated_at FROM account_certificates WHERE account_id = $1`, id).
+			Scan(&createdAt, &updatedAt))
+		require.NotEqual(t, createdAt, updatedAt, "the seeded row does not tell its times apart")
+		require.Equal(t, createdAt, filled.acceptedAt)
 	}
 	require.False(t, hasAcceptance(t, owner, provisioning))
 }
