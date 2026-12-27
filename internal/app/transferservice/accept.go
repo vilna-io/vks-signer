@@ -711,16 +711,9 @@ func (t *Transfers) putAcceptance(
 		return refusedWith(transfer.ReasonAcceptanceLimit), nil
 	}
 
-	if rows.restored != nil && !rows.restored.Attested() {
-		detached, err := t.restores.Detach(ctx, try.AccountID, try.AttemptID)
-		if err != nil {
-			return transfer.Outcome{}, werr.Wrapf(err, "detaching the restored share from its try")
-		}
-
-		if !detached {
-			return transfer.Outcome{}, werr.Wrapf(errorz.StorageFailure,
-				"a restored share the unit locked attached to the try was not detached")
-		}
+	err = t.detachRestored(ctx, try, rows.restored)
+	if err != nil {
+		return transfer.Outcome{}, err
 	}
 
 	stored := signed.Encode()
@@ -751,4 +744,25 @@ func (t *Transfers) putAcceptance(
 	}
 
 	return acceptedWith(stored), nil
+}
+
+// detachRestored detaches a new holder's restored share from try when it is
+// still attached to it; a share detached already, and no share, are left as
+// they are.
+func (t *Transfers) detachRestored(ctx context.Context, try transfer.Try, restored *transfer.RestoredShare) error {
+	if restored == nil || restored.Attested() {
+		return nil
+	}
+
+	detached, err := t.restores.Detach(ctx, try.AccountID, try.AttemptID)
+	if err != nil {
+		return werr.Wrapf(err, "detaching the restored share from its try")
+	}
+
+	if !detached {
+		return werr.Wrapf(errorz.StorageFailure,
+			"a restored share the unit locked attached to the try was not detached")
+	}
+
+	return nil
 }

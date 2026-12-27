@@ -316,7 +316,7 @@ func TestTheLargestAcceptanceFits(t *testing.T) {
 // takeAcceptanceCount takes one acceptance from the account's count in one
 // signer-process unit.
 func takeAcceptanceCount(
-	t *testing.T, store *versionStore, repo *postgres.AcceptanceRepo, accountID ids.AccountID, at time.Time,
+	t *testing.T, store *versionStore, repo *postgres.AcceptanceRepo, accountID ids.AccountID, takenAt time.Time,
 ) bool {
 	t.Helper()
 
@@ -325,7 +325,8 @@ func takeAcceptanceCount(
 	require.NoError(t, store.workerUnit.Do(t.Context(), func(ctx context.Context) error {
 		var err error
 
-		taken, err = repo.TakeCount(ctx, accountID, account.MaxAcceptancesPerCount, account.AcceptanceCountEnd(at), at)
+		taken, err = repo.TakeCount(ctx, accountID, account.MaxAcceptancesPerCount,
+			account.AcceptanceCountEnd(takenAt), takenAt)
 
 		return err
 	}))

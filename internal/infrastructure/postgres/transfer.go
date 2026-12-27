@@ -289,15 +289,9 @@ func (r *TransferRepo) PutRestored(ctx context.Context, share transfer.RestoredS
 	}
 
 	if found {
-		deleted, deleteErr := r.sql.RestoredShareDelete(ctx, r.TxClient(ctx), previous.AccountID.UUID())
-		if deleteErr != nil {
-			return werr.Wrapf(errors.Join(errorz.StorageFailure, deleteErr), "deleting a replaced restored share")
-		}
-
-		// The statement deletes no detached share: one detached since the
-		// read above is attested, and stays.
-		if deleted == 0 {
-			return werr.Wrapf(transfer.ErrShareAttested, "storing a restored share")
+		err = r.deleteAttached(ctx, previous.AccountID)
+		if err != nil {
+			return err
 		}
 	}
 
@@ -357,6 +351,22 @@ func (r *TransferRepo) Detach(ctx context.Context, accountID ids.AccountID, atte
 	}
 
 	return affected == 1, nil
+}
+
+// deleteAttached deletes the account's restored share while it is attached
+// to a try. The statement deletes no detached share: one detached since the
+// caller's read is attested, stays, and is transfer.ErrShareAttested.
+func (r *TransferRepo) deleteAttached(ctx context.Context, accountID ids.AccountID) error {
+	deleted, err := r.sql.RestoredShareDelete(ctx, r.TxClient(ctx), accountID.UUID())
+	if err != nil {
+		return werr.Wrapf(errors.Join(errorz.StorageFailure, err), "deleting a replaced restored share")
+	}
+
+	if deleted == 0 {
+		return werr.Wrapf(transfer.ErrShareAttested, "storing a restored share")
+	}
+
+	return nil
 }
 
 // decodeRestored decodes a restored share that was found.
