@@ -42,7 +42,8 @@
 // self-test count, the cache of the node's own public shares, the
 // self-tests and the account's restored share -- then the account's
 // acceptance row, the account's count of acceptances, and the audit chain.
-// Only the acceptance's unit takes the count, after the acceptance row.
+// Only the acceptance's unit takes the count: after it locks the
+// acceptance row, when the node holds one, and before it raises that row.
 // The admission reads the mark from
 // the acceptance row without a lock: every writer raises it under the vault
 // row lock, so the storing unit judges again on the mark as it stands.

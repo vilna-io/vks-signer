@@ -95,9 +95,9 @@ type Certificates interface {
 // another vault, or when the node holds no row of the vault. Counted reads
 // how many acceptances of the account above key epoch 0 its count holds at
 // now, none past the count's end. TakeCount counts one inside the caller's
-// unit, after the acceptance row lock, and reports false when the count is
-// at limit; a count it starts, or starts again past its end, ends at
-// expiresAt.
+// unit, after the lock of the acceptance row when one exists and before
+// that row is raised, and reports false when the count is at limit; a
+// count it starts, or starts again past its end, ends at expiresAt.
 //
 // Implemented by internal/infrastructure/postgres.AcceptanceRepo.
 type Acceptances interface {
